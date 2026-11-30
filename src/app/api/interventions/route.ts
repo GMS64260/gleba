@@ -542,6 +542,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
+/** L'arrosage noté à remplacer n'existe plus : un autre envoi l'a déjà complété. */
+class ArrosageDejaComplete extends Error {}
+
 export async function POST(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
@@ -580,6 +583,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: MESSAGE_NATURE_AVEC_AMM, champ: 'natureProduit' }, { status: 400 })
     }
 
+    const remplace = Number(body.remplaceArrosageNoteId)
     const intervention = await prisma.$transaction(async tx => {
       await verrouillerReglements(tx, session!.user.id)
       // Contexte du registre (culture, localisation, conduite biologique)
@@ -694,29 +698,32 @@ export async function POST(request: NextRequest) {
       if (intervention.coutTotal && intervention.coutTotal > 0) {
         await createDepenseFromIntervention(userId, intervention, tx)
       }
+      // « Modifier » un arrosage noté : l'intervention complète (volume, durée)
+      // remplace la trace « Noter », sans double compte (ticket QA cmv2rfmzl).
+      // Seulement pour un arrosage réalisé : une intervention « planifiée » ne
+      // remplace pas un arrosage qui a eu lieu. La trace est retirée DANS la
+      // transaction, sous le verrou par compte pris plus haut : un second
+      // onglet qui complète le même arrosage ne trouve plus la trace, et rien
+      // n'est créé (double volume au registre, équipe debug, D265).
+      if (intervention.type === 'arrosage' && intervention.fait && Number.isInteger(remplace) && remplace > 0) {
+        const retrait = await supprimerArrosageNote({ userId, traceId: remplace, db: tx })
+        if (!retrait.supprime) throw new ArrosageDejaComplete()
+      }
       return intervention
     })
 
-    // « Modifier » un arrosage noté : l'intervention complète (volume, durée)
-    // remplace la trace « Noter », sans double compte (ticket QA cmv2rfmzl).
-    // Seulement pour un arrosage réalisé : une intervention « planifiée » ne
-    // remplace pas un arrosage qui a eu lieu. Un échec de suppression laisse la
-    // trace (le plein l'emporte dans le bilan) plutôt que de renvoyer une 500
-    // qui ferait recréer l'intervention.
-    const remplace = Number(body.remplaceArrosageNoteId)
-    if (intervention.type === 'arrosage' && intervention.fait && Number.isInteger(remplace) && remplace > 0) {
-      try {
-        await supprimerArrosageNote({ userId, traceId: remplace })
-      } catch (e) {
-        console.error('POST /api/interventions : trace d\'arrosage non remplacée', e)
-      }
-    }
     // Un arrosage saisi ici nourrit le bilan hydrique (ticket QA cmv2rdmdn).
     invalidateKpi(userId)
     irrigationCache.invalidateUser(userId)
 
     return NextResponse.json(intervention, { status: 201 })
   } catch (err) {
+    if (err instanceof ArrosageDejaComplete) {
+      return NextResponse.json(
+        { error: "Cet arrosage noté a déjà été complété ou supprimé (autre onglet ?). Rien n'a été enregistré : rechargez la page." },
+        { status: 409 },
+      )
+    }
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error('Erreur POST /api/interventions:', err)
     return NextResponse.json({ error: 'Erreur serveur' }, { status: 500 })

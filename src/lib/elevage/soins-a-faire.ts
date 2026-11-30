@@ -33,11 +33,27 @@ export const sqlSoinAnimalPresent = Prisma.sql`(s.animal_id IS NULL OR a.statut 
  * injections d'un vrai protocole (plusieurs injections) portent une
  * information que le soin n'a pas ; une injection dont le soin n'est pas dans
  * la liste reste affichée, faute d'autre ligne pour la représenter.
+ *
+ * Exception : un soin simple À FAIRE qui porte un rappel est représenté par ce
+ * rappel, dans la semaine de son échéance. Son injection n° 1 reste datée du
+ * jour du soin : après un report, elle réapparaissait seule dans l'ancienne
+ * semaine, « Injection 1/1 », et le soin était compté deux fois (équipe debug,
+ * D118 et D298). `soinFait` et `soinDatePrevue` viennent de la requête ; sans
+ * eux, la règle d'avant s'applique.
  */
-export function injectionsHorsSoinsListes<I extends { soinId: number; nombreInjections: number }>(
+export function injectionsHorsSoinsListes<I extends {
+  soinId: number
+  nombreInjections: number
+  soinFait?: boolean | null
+  soinDatePrevue?: Date | string | null
+}>(
   injections: I[],
   idsSoinsListes: Iterable<number>,
 ): I[] {
   const listes = new Set(idsSoinsListes)
-  return injections.filter((i) => i.nombreInjections > 1 || !listes.has(i.soinId))
+  return injections.filter((i) => {
+    if (i.nombreInjections > 1) return true
+    if (listes.has(i.soinId)) return false
+    return !(i.soinFait === false && i.soinDatePrevue != null)
+  })
 }

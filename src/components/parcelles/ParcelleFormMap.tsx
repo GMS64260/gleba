@@ -178,8 +178,8 @@ export function ParcelleFormMap({ geometry, onGeometryChange }: ParcelleFormMapP
                     <Move className="h-3 w-3 mr-1" />
                     Déplacer
                   </Button>
-                  <Button type="button" variant="outline" size="sm" onClick={clearGeometry}>
-                    <Trash2 className="h-3 w-3" />
+                  <Button type="button" variant="outline" size="sm" onClick={clearGeometry} aria-label="Effacer le tracé" title="Effacer le tracé">
+                    <Trash2 className="h-3 w-3" aria-hidden="true" />
                   </Button>
                 </>
               )}

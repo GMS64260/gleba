@@ -5,7 +5,7 @@
  */
 
 import { useDernierChargeur } from "@/hooks/use-chargement"
-import { positionsEnGrille } from "@/lib/jardin/grille-planches"
+import { grilleDansLePlan, positionsEnGrille } from "@/lib/jardin/grille-planches"
 import { useMenuOuvertAuClic } from "@/hooks/use-menu-ouvert-au-clic"
 import type { AssociationEvaluable } from "@/lib/associations-alertes"
 import { liaisonEntrePlanches } from "@/lib/associations-voisinage"
@@ -597,7 +597,8 @@ function JardinContent() {
 
         unpositioned.forEach((p, i) => {
           p.posX = (i % 3) * 2
-          p.posY = maxY + Math.floor(i / 3) * 3 + 0.5
+          // Jamais au-delà du plan : la position serait refusée à l'enregistrement (D258).
+          p.posY = Math.min(maxY + Math.floor(i / 3) * 3 + 0.5, 100 - (p.longueur || 2))
         })
         data = [...positioned, ...unpositioned]
       }
@@ -1567,9 +1568,19 @@ function JardinContent() {
     if (!(await confirmDialog(
       `Réorganiser le plan ?\n\nLes ${planches.length} planche(s) seront replacées en grille et leur emplacement actuel sera perdu. Les objets et les arbres ne bougent pas.`
     ))) return
+    // La grille entière est contrôlée avant d'être appliquée : une planche hors
+    // du plan (100 m) serait refusée à l'enregistrement, les autres écrites (D258).
+    if (!grilleDansLePlan(positionsEnGrille(planches))) {
+      toast({
+        variant: "destructive",
+        title: "Réorganisation impossible",
+        description: "La grille dépasserait les 100 m du plan (une planche est très longue). Rien n'a été déplacé : placez vos planches à la main.",
+      })
+      return
+    }
     setPlanches(prev => {
       const positions = positionsEnGrille(prev)
-      return prev.map((p, i) => ({ ...p, ...positions[i] }))
+      return grilleDansLePlan(positions) ? prev.map((p, i) => ({ ...p, ...positions[i] })) : prev
     })
     marquerChangement()
   }
@@ -1677,10 +1688,18 @@ function JardinContent() {
   // Repartir du nom réel dès qu'on change de sélection.
   React.useEffect(() => { setNomPlancheEdite(null) }, [selectedPlanche])
 
+  // Échap annule le renommage : le blur qui suit ne doit rien enregistrer. Une
+  // référence, parce que le blur s'exécute avec le brouillon du rendu courant,
+  // avant que sa remise à zéro ne soit appliquée (équipe debug, D284).
+  const annulationRenommageRef = React.useRef(false)
   const renommerPlanche = async () => {
     const source = selectedPlancheData
     const saisi = nomPlancheEdite?.trim()
     setNomPlancheEdite(null)
+    if (annulationRenommageRef.current) {
+      annulationRenommageRef.current = false
+      return
+    }
     if (!source || !saisi || saisi === source.nom) return
 
     try {
@@ -2921,7 +2940,13 @@ function JardinContent() {
                       onBlur={() => void renommerPlanche()}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") e.currentTarget.blur()
-                        if (e.key === "Escape") { setNomPlancheEdite(null); e.currentTarget.blur() }
+                        if (e.key === "Escape") {
+                          // Annuler la saisie, sans fermer la fiche de la planche.
+                          e.stopPropagation()
+                          annulationRenommageRef.current = true
+                          setNomPlancheEdite(null)
+                          e.currentTarget.blur()
+                        }
                       }}
                       title="Cliquez pour renommer la planche"
                       id="nom-planche-selection"

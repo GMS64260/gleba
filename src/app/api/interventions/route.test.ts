@@ -101,6 +101,37 @@ describe('intervention réalisée datée dans le futur (QA cmv3jatw8)', () => {
 // le formulaire renvoie la culture et la planche stockées, et une culture
 // supprimée (aucune clé étrangère) ou une planche renommée depuis rendaient
 // l'intervention impossible à corriger (400).
+describe('POST : compléter un arrosage noté depuis deux onglets (D265)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-10-12T10:00:00.000Z'))
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: 'u1' } } })
+    mocks.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: 1, ...data }))
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('retire la trace dans la transaction, puis refuse le second envoi en 409', async () => {
+    const { supprimerArrosageNote } = await import('@/lib/irrigation-recording')
+    const retirer = vi.mocked(supprimerArrosageNote)
+    retirer.mockResolvedValueOnce({ supprime: true, cultureIds: [461] }).mockResolvedValueOnce({ supprime: false, cultureIds: [] })
+    const corps = { ...corpsArrosage('2026-10-12', true), remplaceArrosageNoteId: 7 }
+
+    expect((await POST(requete('POST', corps))).status).toBe(201)
+    expect(retirer.mock.calls[0][0]).toMatchObject({ userId: 'u1', traceId: 7, db: expect.anything() })
+
+    const second = await POST(requete('POST', corps))
+    expect(second.status).toBe(409)
+    expect((await second.json()).error).toContain('déjà été complété')
+  })
+
+  it('ne touche à aucune trace pour un arrosage seulement planifié', async () => {
+    const { supprimerArrosageNote } = await import('@/lib/irrigation-recording')
+    expect((await POST(requete('POST', { ...corpsArrosage('2026-10-14', false), remplaceArrosageNoteId: 7 }))).status).toBe(201)
+    expect(vi.mocked(supprimerArrosageNote)).not.toHaveBeenCalled()
+  })
+})
+
 describe('PATCH : références inchangées non revalidées', () => {
   const stockee = { id: 113, userId: 'u1', fait: true, dureeMinutes: 30, date: new Date('2026-10-05T00:00:00Z'), cultureId: 999, plancheId: 'Ancienne B2', arbreId: null }
 

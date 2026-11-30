@@ -60,6 +60,7 @@ import { useDernierChargeur } from "@/hooks/use-chargement"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { verifierPrixAliment, type CategorieAliment } from "@/lib/elevage/prix-aliment-seuils"
 import { symboleDevise, formatMontantDevise, todayLocalISO } from '@/lib/format-utils'
+import { MESSAGE_SOIN_FAIT_FUTUR } from '@/lib/interventions/date-realisee'
 import { dateSoinARenvoyer, jourSoin } from '@/lib/elevage/date-soin'
 import { useFiliereSelection, capacitesSelection, filiereMatch } from "@/lib/elevage/filiere-context"
 import { SelecteurPeriodeExercice, parametreAnnee, type PeriodeListe } from "./SelecteurPeriodeExercice"
@@ -1654,6 +1655,14 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
         return
       }
     }
+    // Le serveur garde un jour de marge pour les fuseaux en avance : c'est
+    // l'écran qui connaît le jour de l'utilisateur (D282). Un soin ancien déjà
+    // enregistré ainsi reste modifiable tant que sa date ne change pas.
+    const dejaFaitCeJour = !!soinEnEdition?.fait && String(soinEnEdition.date).slice(0, 10) === dateSoinSoumise
+    if (formData.fait && dateSoinSoumise > todayLocalISO() && !dejaFaitCeJour) {
+      setSoinSubmitError(MESSAGE_SOIN_FAIT_FUTUR)
+      return
+    }
     if (lotPharmacieManquant) {
       toast({
         variant: "destructive",
@@ -2149,7 +2158,23 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
                       const nb = Math.max(1, parseInt(formData.nbInjections, 10) || 1)
                       const interH = parseInt(formData.intervalleInjectionsHeures, 10) || 0
                       const base = new Date(formData.date)
-                      const derniere = nb > 1 && interH ? new Date(base.getTime() + (nb - 1) * interH * 3_600_000) : base
+                      const theorique = nb > 1 && interH ? new Date(base.getTime() + (nb - 1) * interH * 3_600_000) : base
+                      // En modification, tant que le calendrier n'a pas changé, la
+                      // fin d'attente part de la dernière injection RÉELLE, comme
+                      // le fait le serveur : une injection faite en retard
+                      // repoussait la remise en vente, l'aperçu l'annonçait deux
+                      // jours trop tôt (équipe debug, D302).
+                      const calendrierInchange = !!soinEnEdition &&
+                        String(soinEnEdition.date).slice(0, 10) === formData.date &&
+                        (soinEnEdition.nbInjections ?? 1) === nb &&
+                        (soinEnEdition.intervalleInjectionsHeures ?? 0) === interH
+                      const reelles = calendrierInchange
+                        ? (soinEnEdition?.injections ?? [])
+                            .filter((i) => i.statut !== 'annulee')
+                            .map((i) => new Date(i.dateRealisee ?? i.datePrevue).getTime())
+                            .filter((t) => !Number.isNaN(t))
+                        : []
+                      const derniere = reelles.length > 0 ? new Date(Math.max(...reelles)) : theorique
                       const remise = (j: number) => { const d = new Date(derniere); d.setDate(d.getDate() + j + 1); return d.toLocaleDateString('fr-FR') }
                       return (
                         <div className="text-xs rounded-md bg-amber-50 border border-amber-200 p-2 text-amber-800">

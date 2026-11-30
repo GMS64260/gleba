@@ -1,4 +1,5 @@
-import { jourChange, motifArriveeAvantNaissance } from '@/lib/elevage/chronologie'
+import { jourChange, motifArriveeAvantNaissance, refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
+import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -200,9 +201,28 @@ export async function PATCH(
       // transaction, peut dater d'avant une requête concurrente.
       const avant = await lireFicheSousVerrou(tx, session.user.id, existing.id)
       await garantirRemiseActifPossible(tx, session.user.id, avant, body.statut)
+      // Un décès (ou toute sortie) ne se date pas avant l'arrivée de l'animal :
+      // le registre l'inscrivait mort avant son entrée (équipe debug, D278).
+      // Seulement quand le jour change, pour qu'une fiche ancienne reste modifiable.
+      if (data.dateSortie instanceof Date && jourChange(data.dateSortie, avant.dateSortie)) {
+        refuserSortieAvantEntree(data.dateSortie, avant, {
+          evenement: body.statut === 'mort' ? 'Décès' : 'Sortie',
+          sujet: "de l'animal",
+        })
+      }
+      // Note de la sortie : ajoutée ICI à la note relue sous verrou. L'écran
+      // envoyait un champ `notes` que cette route n'a jamais lu : la note saisie
+      // en déclarant un décès était perdue (équipe debug, D279).
+      const noteSortie = typeof body.noteSortie === 'string' ? body.noteSortie.trim().slice(0, 2000) : ''
+      // Une déclaration renvoyée (liste restée ouverte) n'ajoute pas la note deux fois.
+      if (noteSortie && !(avant.notes ?? '').includes(noteSortie)) data.notes = [avant.notes, noteSortie].filter(Boolean).join('\n')
+      // Ces champs figurent dans le formulaire de la fiche : la version avance,
+      // pour qu'un formulaire ouvert avant le décès soit refusé au lieu de
+      // réécrire la note et le statut qu'il avait lus.
+      const toucheLaFiche = ['notes', 'statut', 'dateSortie', 'causeSortie'].some((champ) => champ in data)
       const animal = await tx.animal.update({
         where: { id: parseInt(id) },
-        data,
+        data: toucheLaFiche ? { ...data, ...INCREMENT_VERSION } : data,
         include: { especeAnimale: true, lot: true },
       })
       // « Abattu » posé à la main, ou jour de sortie corrigé : garde du délai

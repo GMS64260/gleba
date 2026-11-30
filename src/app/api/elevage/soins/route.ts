@@ -1,5 +1,7 @@
 import { apresDemain, MESSAGE_SOIN_FAIT_FUTUR } from '@/lib/interventions/date-realisee'
-import { creerSoinAnimal } from '@/lib/elevage/creation-soin'
+import { jourCivilStocke } from '@/lib/jour-civil'
+import { jourChange } from '@/lib/elevage/chronologie'
+import { creerSoinAnimal, materialiserRappelSoinFait } from '@/lib/elevage/creation-soin'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -422,6 +424,7 @@ export async function PATCH(request: NextRequest) {
       }
     }
 
+    let rappelCree: number | null = null
     const soin = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
       await controlerVersionFiche(tx, 'soins_animaux', id, lecture.version, 'Soin')
@@ -516,11 +519,24 @@ export async function PATCH(request: NextRequest) {
           ? await effectifTraiteAuJour(tx, session.user.id, lotFinal, updateData.date ?? existing.date)
           : null
       }
+      // Rappel ajouté à un soin fait : il devient un vrai soin à faire, comme à
+      // la création, et le soin fait ne garde pas cette date (équipe debug, D303).
+      const dateSoinFinale = (updateData.date as Date | undefined) ?? existing.date
+      // Seulement une date ENVOYÉE par l'écran : la « date prévue d'origine »
+      // posée plus haut quand un soin planifié passe à fait n'est pas un rappel.
+      const rappelDemande = datePrevue && updateData.datePrevue instanceof Date ? updateData.datePrevue : null
+      const rappelAMaterialiser = Boolean(
+        (updateData.fait ?? existing.fait) && rappelDemande &&
+        jourChange(rappelDemande, existing.datePrevue) &&
+        (jourCivilStocke(rappelDemande) ?? '') > (jourCivilStocke(dateSoinFinale) ?? ''),
+      )
+      if (rappelAMaterialiser) updateData.datePrevue = null
       const updated = await tx.soinAnimal.update({
         where: { id },
         data: { ...updateData, ...INCREMENT_VERSION },
         include: { animal: true, lot: true, produitVeterinaire: true },
       })
+      if (rappelAMaterialiser && rappelDemande) rappelCree = await materialiserRappelSoinFait(tx, session.user.id, updated, rappelDemande)
       let finalSoin = updated
 
       const injectionsExistantes = await lireInjections(tx, session.user.id, id)
@@ -581,7 +597,8 @@ export async function PATCH(request: NextRequest) {
     })
     invalidateKpi(session.user.id)
 
-    return NextResponse.json({ data: soin })
+    // `rappel` : même champ que la création, l'écran annonce le rappel planifié.
+    return NextResponse.json({ data: soin, ...(rappelCree != null ? { rappel: { id: rappelCree } } : {}) })
   } catch (error) {
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     if (error instanceof RefusDelaisSousVerrou) {

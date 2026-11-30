@@ -1,5 +1,6 @@
 "use client"
 
+import { formatJourPiece } from "@/lib/facture-regles"
 import * as React from "react"
 import { useSession } from "next-auth/react"
 import { Button } from "@/components/ui/button"
@@ -149,7 +150,7 @@ function CorrectionCommande({ commande, peutCorriger, onCorrige }: {
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="min-w-0">
           <h3 className="break-words font-medium">Commande {commande.numero}</h3>
-          <p className="text-sm text-muted-foreground">{new Date(commande.date).toLocaleDateString("fr-FR")}</p>
+          <p className="text-sm text-muted-foreground">{formatJourPiece(commande.date)}</p>
         </div>
         <p className="text-sm font-medium">{montant(commande.totalTTC, devise)} TTC</p>
       </div>

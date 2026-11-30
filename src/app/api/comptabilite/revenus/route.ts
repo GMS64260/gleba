@@ -83,6 +83,7 @@ export async function GET(request: NextRequest) {
         montant: v.montant, client: v.clientNom || (v.sourceType === 'commande_boutique' && v.sourceId != null ? clientsCommandes.get(v.sourceId) ?? null : null), paye: v.paye,
         categorie: CATEGORIES[v.categorie] ?? origine?.categorie ?? v.categorie, modeReglement: v.modeReglement,
         numeroPiece: v.numeroPiece, tauxTVA: v.tauxTVA, monnaie: deviseVente(v),
+        pjUrl: v.pjUrl ?? null,
       }
     })
     for (const f of facturesRetenues) lignes.push({

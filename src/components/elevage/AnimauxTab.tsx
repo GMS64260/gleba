@@ -823,12 +823,11 @@ function AnimauxSubTab() {
       // (perdue). Le PATCH écrase le champ notes tel quel (pas de merge côté
       // serveur) : on APPEND donc à la note existante de l'animal, avec un
       // préfixe daté, sans jamais écraser ce qui était déjà saisi.
+      // Seule la ligne du décès part : le serveur l'ajoute à la note relue sous
+      // verrou, sans réécrire une note modifiée ailleurs entre-temps (D279).
       const noteDeces = mortForm.notes.trim()
-      const notesFusionnees = noteDeces
-        ? [
-            mortDialog.notes,
-            `Décès ${mortForm.date.split('-').reverse().join('/')} (${mortForm.cause || 'Mort'}) : ${noteDeces}`,
-          ].filter(Boolean).join('\n')
+      const noteSortie = noteDeces
+        ? `Décès ${mortForm.date.split('-').reverse().join('/')} (${mortForm.cause || 'Mort'}) : ${noteDeces}`
         : undefined
       const res = await fetch(`/api/elevage/animaux/${mortDialog.id}`, {
         method: 'PATCH',
@@ -837,7 +836,7 @@ function AnimauxSubTab() {
           statut: 'mort',
           dateSortie: mortForm.date,
           causeSortie: mortForm.cause || 'Mort',
-          ...(notesFusionnees !== undefined ? { notes: notesFusionnees } : {}),
+          ...(noteSortie !== undefined ? { noteSortie } : {}),
         }),
       })
       if (!res.ok) throw new Error(await motifRefus(res, "Impossible d'enregistrer le décès"))
@@ -2474,6 +2473,26 @@ function LotsSubTab() {
                         <Button className="col-span-2 min-h-11" variant="outline" onClick={() => ouvrirComposition(lot)}>
                           <UserPlus className="mr-2 h-4 w-4" />
                           Ajouter / retirer des animaux
+                        </Button>
+                      )}
+                      {/* Réformer, clôturer et réactiver n'existaient que dans le
+                          tableau, masqué sur téléphone : un lot vide ne pouvait
+                          pas y être clôturé (équipe debug, D301). */}
+                      {lot.statut === "actif" ? (
+                        <>
+                          <Button className="min-h-11" variant="outline" onClick={() => handleReformerLot(lot)}>
+                            <Archive className="mr-2 h-4 w-4" aria-hidden="true" />
+                            Réformer
+                          </Button>
+                          <Button className="min-h-11" variant="outline" onClick={() => handleCloturerLot(lot)}>
+                            <CheckCircle2 className="mr-2 h-4 w-4" aria-hidden="true" />
+                            Clôturer
+                          </Button>
+                        </>
+                      ) : (
+                        <Button className="col-span-2 min-h-11" variant="outline" onClick={() => handleReactiverLot(lot)}>
+                          <RotateCcw className="mr-2 h-4 w-4" aria-hidden="true" />
+                          Réactiver le lot
                         </Button>
                       )}
                       {/* La suppression n'existait que dans le tableau, masqué sur téléphone (D176). */}

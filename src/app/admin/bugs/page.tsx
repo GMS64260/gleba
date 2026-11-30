@@ -4,13 +4,14 @@ import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Shield, ChevronLeft } from "lucide-react"
 import { BugsDashboard } from "./BugsDashboard"
+import { rangerRetoursParStatut, TRI_RETOURS_RECENTS } from "@/lib/admin/ordre-retours"
 
 export const dynamic = "force-dynamic"
 
 export default async function AdminBugsPage() {
   await requireAdmin()
 
-  const bugs = await prisma.bugReport.findMany({
+  const recents = await prisma.bugReport.findMany({
     include: {
       user: { select: { id: true, email: true, name: true } },
       statusLogs: {
@@ -18,9 +19,10 @@ export default async function AdminBugsPage() {
         orderBy: { changedAt: "desc" },
       },
     },
-    orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+    orderBy: TRI_RETOURS_RECENTS,
     take: 500,
   })
+  const bugs = rangerRetoursParStatut(recents)
 
   const counts = await prisma.bugReport.groupBy({
     by: ["status"],

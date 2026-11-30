@@ -433,16 +433,21 @@ export async function POST(request: NextRequest) {
     let warning: string | null = null
     if (type === 'lait') {
       const saleDate = date || new Date()
-      const attentes = await prisma.soinAnimal.findMany({
-        where: { userId: session.user.id, fait: true, finAttenteLait: { gte: saleDate } },
+      // Fenêtre bornée des DEUX côtés, en jours civils : un soin fait le
+      // lendemain de la vente ne la concerne pas (équipe debug, D304).
+      const jourVente = jourParis(saleDate)
+      const lendemainVente = new Date(new Date(saleDate).getTime() + 2 * 86_400_000)
+      const attentes = (await prisma.soinAnimal.findMany({
+        where: { userId: session.user.id, fait: true, date: { lt: lendemainVente }, finAttenteLait: { gte: new Date(new Date(saleDate).getTime() - 2 * 86_400_000) } },
         select: {
+          date: true,
           finAttenteLait: true,
           animal: { select: { id: true, nom: true, identifiant: true } },
           lot: { select: { id: true, nom: true } },
         },
         orderBy: { finAttenteLait: 'desc' },
-        take: 20,
-      })
+        take: 500,
+      })).filter((s) => jourParis(s.date) <= jourVente && s.finAttenteLait != null && jourParis(s.finAttenteLait) >= jourVente).slice(0, 20)
       if (attentes.length > 0) {
         const cibles = attentes.map((a) =>
           a.animal ? a.animal.nom || a.animal.identifiant || `#${a.animal.id}` : a.lot?.nom || `lot #${a.lot?.id}`

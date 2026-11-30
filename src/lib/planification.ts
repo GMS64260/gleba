@@ -694,6 +694,10 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
   const debutAnnee = new Date(Date.UTC(annee, 0, 1) - 7 * 86_400_000)
   const finAnnee = new Date(Date.UTC(annee + 1, 0, 1) + 7 * 86_400_000)
   const dansAnnee = { gte: debutAnnee, lt: finAnnee }
+  // Lundi de la semaine 1 ISO de l'année suivante (la semaine du 4 janvier).
+  const quatreJanvier = new Date(Date.UTC(annee + 1, 0, 4))
+  const lundiSemaineUn = new Date(quatreJanvier.getTime() - ((quatreJanvier.getUTCDay() + 6) % 7) * 86_400_000)
+  const avantPremiereSemaineSuivante = { gte: debutAnnee, lt: lundiSemaineUn }
   const culturesDirectes = await prisma.culture.findMany({
     where: {
       userId,
@@ -702,7 +706,17 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
           // précédente : un avocatier planté en 2026 et récolté en 2029 n'entrait
           // dans les récoltes d'aucune année. Une culture n'a qu'un millésime :
           // elle sort de la branche `annee` ou de celle-ci, jamais des deux.
-          { OR: [{ annee }, { annee: { lt: annee }, OR: [{ dateRecolte: dansAnnee }, { datePlantation: dansAnnee }] }] }
+          //
+          // Millésime SUIVANT aussi, pour ses seules dates tombées dans la
+          // dernière semaine ISO de l'année demandée : une récolte du 2 janvier
+          // 2027 est en S53 de 2026, et n'apparaissait dans les semaines
+          // d'aucune des deux années (équipe debug, D306). Comme toute culture
+          // « reportée », seules ses dates réelles sont lues.
+          { OR: [
+            { annee },
+            { annee: { lt: annee }, OR: [{ dateRecolte: dansAnnee }, { datePlantation: dansAnnee }] },
+            { annee: annee + 1, OR: [{ dateRecolte: avantPremiereSemaineSuivante }, { datePlantation: avantPremiereSemaineSuivante }, { dateSemis: avantPremiereSemaineSuivante }] },
+          ] }
         : { annee }),
       ...(!options?.includeAllCultures && {
         terminee: null,

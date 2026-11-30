@@ -5,8 +5,8 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { sansChamps } from '@/lib/sans-champs'
 
-const contratSchema = z.object({ entity: z.literal('contrat'), client: z.string().trim().min(1).max(200), production: z.string().trim().min(1).max(100), dateDebut: z.coerce.date(), dateFin: z.coerce.date().nullable().optional(), prix: z.string().trim().max(500).nullable().optional(), notes: z.string().trim().max(5000).nullable().optional() })
-const echeanceSchema = z.object({ entity: z.literal('echeance'), libelle: z.string().trim().min(1).max(200, 'Libellé : 200 caractères au maximum.'), categorie: z.enum(['PAC', 'IDENTIFICATION', 'SANITAIRE', 'ASSURANCE', 'AUTRE']), dateEcheance: z.coerce.date(), montant: z.number().nonnegative().nullable().optional(), notes: z.string().trim().max(5000).nullable().optional() })
+const contratSchema = z.object({ entity: z.literal('contrat'), client: z.string().trim().min(1, 'Client : champ obligatoire.').max(200), production: z.string().trim().min(1, 'Production : champ obligatoire.').max(100), dateDebut: z.coerce.date(), dateFin: z.coerce.date().nullable().optional(), prix: z.string().trim().max(500).nullable().optional(), notes: z.string().trim().max(5000).nullable().optional() })
+const echeanceSchema = z.object({ entity: z.literal('echeance'), libelle: z.string().trim().min(1, 'Libellé : champ obligatoire.').max(200, 'Libellé : 200 caractères au maximum.'), categorie: z.enum(['PAC', 'IDENTIFICATION', 'SANITAIRE', 'ASSURANCE', 'AUTRE']), dateEcheance: z.coerce.date(), montant: z.number().nonnegative().nullable().optional(), notes: z.string().trim().max(5000).nullable().optional() })
 
 export async function GET() {
   const { session, error } = await requireAuthApi(); if (error) return error

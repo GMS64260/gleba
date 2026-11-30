@@ -349,6 +349,11 @@ const rotationColumns: ColumnDef<RotationWithRelations>[] = [
 function RotationsSubTab() {
   const router = useRouter()
   const { toast } = useToast()
+  // Référentiel partagé : écriture réservée à l'administration, comme sur le
+  // catalogue des rotations. Proposer Ajouter à tous laissait remplir un
+  // formulaire refusé à l'enregistrement (D266).
+  const { data: session } = useSession()
+  const estAdmin = session?.user?.role === "ADMIN"
   const [data, setData] = React.useState<RotationWithRelations[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
 
@@ -384,19 +389,11 @@ function RotationsSubTab() {
         data={data}
         isLoading={isLoading}
         showPagination={false}
-        onAdd={() => router.push("/maraichage/rotations/new")}
+        onAdd={estAdmin ? () => router.push("/maraichage/rotations/new") : undefined}
         onRefresh={fetchData}
         onRowClick={(row) => router.push(`/maraichage/rotations/${encodeURIComponent(row.id)}`)}
-        onRowEdit={(row) => router.push(`/maraichage/rotations/${encodeURIComponent(row.id)}`)}
-        onRowDelete={async (row) => {
-          if (row._count.planches > 0) {
-            toast({
-              variant: "destructive",
-              title: "Impossible",
-              description: `Utilisee par ${row._count.planches} planche(s)`,
-            })
-            return
-          }
+        onRowEdit={estAdmin ? (row) => router.push(`/maraichage/rotations/${encodeURIComponent(row.id)}`) : undefined}
+        onRowDelete={!estAdmin ? undefined : async (row) => {
           if (!(await confirmDialog(`Supprimer "${row.id}" ?`))) return
           try {
             const res = await fetch(`/api/rotations/${encodeURIComponent(row.id)}`, { method: "DELETE" })

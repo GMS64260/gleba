@@ -122,6 +122,19 @@ export function compteVente(categorie: string | null | undefined): { num: string
   return COMPTES_VENTES[categorie] || COMPTES_VENTES.autre
 }
 
+/**
+ * Catégorie qui n'existe que dans l'autre sens : une dépense rangée « œufs »
+ * (catégorie de vente restée en mémoire du formulaire) tombait sans le dire sur
+ * le compte « autres charges » (D290). Une catégorie inconnue des deux tables
+ * (historique, miroir automatique) n'est pas concernée.
+ */
+export function categorieDeLAutreSens(categorie: string | null | undefined, sens: 'vente' | 'depense'): boolean {
+  if (!categorie) return false
+  const dansVentes = Object.prototype.hasOwnProperty.call(COMPTES_VENTES, categorie)
+  const dansAchats = Object.prototype.hasOwnProperty.call(COMPTES_ACHATS, categorie)
+  return sens === 'depense' ? dansVentes && !dansAchats : dansAchats && !dansVentes
+}
+
 export function compteAchat(categorie: string | null | undefined): { num: string; lib: string } {
   if (!categorie) return COMPTES_ACHATS.autre
   return COMPTES_ACHATS[categorie] || COMPTES_ACHATS.autre

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { positionsEnGrille } from './grille-planches'
+import { grilleDansLePlan, positionsEnGrille } from './grille-planches'
 
 describe('positionsEnGrille (D236)', () => {
   it('ne superpose pas des planches de tailles différentes', () => {
@@ -25,5 +25,17 @@ describe('positionsEnGrille (D236)', () => {
 
   it('garde le pas par défaut pour une planche sans dimensions', () => {
     expect(positionsEnGrille([{}, {}])).toEqual([{ posX: 0, posY: 0 }, { posX: 1.3, posY: 0 }])
+  })
+})
+
+describe('grilleDansLePlan (D258)', () => {
+  it('refuse une grille dont une planche partirait au-delà des 100 m du plan', () => {
+    const positions = positionsEnGrille([{ largeur: 4, longueur: 8 }, { largeur: 1, longueur: 99.6 }, { largeur: 2, longueur: 3 }])
+    expect(positions[2].posY).toBeCloseTo(100.1)
+    expect(grilleDansLePlan(positions)).toBe(false)
+  })
+
+  it('accepte une grille ordinaire', () => {
+    expect(grilleDansLePlan(positionsEnGrille([{ largeur: 4, longueur: 8 }, { largeur: 1, longueur: 2 }]))).toBe(true)
   })
 })

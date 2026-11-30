@@ -30,6 +30,7 @@ import { lienChezMoiEspece } from "@/lib/especes/fiche-url"
 import { midiLocalDuJour } from "@/lib/cultures/champ-date"
 import { estPreteARecolter as estPreteLeJour } from "@/lib/cultures/tri-recolte"
 import { jourLocalISO } from "@/lib/jour-civil"
+import { MESSAGE_RECOLTE_FUTURE } from "@/lib/interventions/date-realisee"
 import {
   ajouterQuantite,
   formatQuantiteParUnite,
@@ -63,8 +64,13 @@ const TAILLE_PAGE_CULTURES = 50
 const NB_SAISIES_AFFICHEES = 5
 
 /** Vérifie si une culture est prête à récolter (dateRecolte dans ±14 jours). */
-function estPreteARecolter(culture: Culture, reference = new Date()): boolean {
-  return estPreteLeJour(culture.dateRecolte, jourLocalISO(reference))
+/**
+ * Le jour de référence est toujours fourni : la date saisie dans le formulaire.
+ * Avec « aujourd'hui » par défaut, le badge « Prête » contredisait le
+ * classement du sélecteur pour une récolte saisie à une autre date (D307).
+ */
+function estPreteARecolter(culture: Culture, jourReference: string): boolean {
+  return estPreteLeJour(culture.dateRecolte, jourReference)
 }
 
 /** Formate une date de recolte pour l'affichage dans le sélecteur */
@@ -108,6 +114,10 @@ export default function SaisieRecoltePage() {
   const jourNavigateur = useJourNavigateur()
   const [dateChoisie, setDate] = React.useState<string | null>(null)
   const date = dateChoisie ?? jourNavigateur ?? ""
+  // Jour civil de référence des classements « prête à récolter » : la date du formulaire.
+  const jourReference = date || jourLocalISO(new Date())
+  // Dernier jour pour lequel la liste a été demandée.
+  const jourLu = React.useRef(jourReference)
   const champDate = React.useRef<HTMLInputElement>(null)
   React.useEffect(() => {
     // Une date tapée avant l'hydratation (champ alors vide côté React) reste
@@ -126,6 +136,15 @@ export default function SaisieRecoltePage() {
   // Recherche et pagination côté serveur. La temporisation regroupe la frappe ;
   // une nouvelle demande annule la précédente, y compris au démontage.
   React.useEffect(() => {
+    // Date changée : l'ordre « prêtes d'abord » aussi, la lecture repart de la
+    // page 1, après un court délai (la frappe d'une année émet une date
+    // complète à chaque chiffre).
+    const dateChangee = jourReference !== jourLu.current
+    jourLu.current = jourReference
+    if (dateChangee && pageCultures !== 1) {
+      setPageCultures(1)
+      return
+    }
     const controller = new AbortController()
     setEtatCultures("chargement")
     setCultures([])
@@ -133,7 +152,8 @@ export default function SaisieRecoltePage() {
     const params = new URLSearchParams({
       enCours: "1",
       tri: "recolte",
-      jour: jourLocalISO(new Date()),
+      // Tri du serveur sur la date saisie, comme le classement à l'écran (D307).
+      jour: jourReference,
       page: String(pageCultures),
       pageSize: String(TAILLE_PAGE_CULTURES),
       search: rechercheCultures.trim(),
@@ -163,12 +183,12 @@ export default function SaisieRecoltePage() {
         setCultures([])
         setEtatCultures("erreur")
       })
-    }, rechercheCultures.trim() ? 300 : 0)
+    }, rechercheCultures.trim() || dateChangee ? 300 : 0)
     return () => {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [pageCultures, rechercheCultures, essaiCultures])
+  }, [pageCultures, rechercheCultures, essaiCultures, jourReference])
 
   /**
    * Unité de la culture sélectionnée — celle du rendement effectif de l'espèce
@@ -271,6 +291,12 @@ export default function SaisieRecoltePage() {
     // Un champ vidé partait en `new Date("")`, que le serveur lisait 01/01/1970.
     if (!dateSoumise) {
       setSubmitError("Indiquez la date de la récolte.")
+      return
+    }
+    // Le serveur garde un jour de marge pour les fuseaux en avance : c'est
+    // l'écran qui connaît le jour de l'utilisateur (D282).
+    if (dateSoumise > jourLocalISO(new Date())) {
+      setSubmitError(MESSAGE_RECOLTE_FUTURE)
       return
     }
 
@@ -417,6 +443,7 @@ export default function SaisieRecoltePage() {
                     type="date"
                     name="date"
                     value={date}
+                    max={jourNavigateur ?? undefined}
                     onChange={(e) => setDate(e.target.value)}
                     onBlur={(e) => {
                       const valeur = e.currentTarget.value
@@ -470,11 +497,8 @@ export default function SaisieRecoltePage() {
                   // avec une longue liste et les navigateurs mobiles. Le
                   // regroupement se base sur la date saisie dans le formulaire
                   // plutôt que sur la date du jour.
-                  const reference = date
-                    ? new Date(`${date}T12:00:00`)
-                    : new Date()
-                  const pretes = cultures.filter((c) => estPreteARecolter(c, reference))
-                  const autres = cultures.filter((c) => !estPreteARecolter(c, reference))
+                  const pretes = cultures.filter((c) => estPreteARecolter(c, jourReference))
+                  const autres = cultures.filter((c) => !estPreteARecolter(c, jourReference))
                   return (
                     <select
                       id="saisie-recolte-culture"
@@ -557,7 +581,7 @@ export default function SaisieRecoltePage() {
                         <span>
                           {" — Récolte prévue : "}
                           {format(midiLocalDuJour(selectedCultureData.dateRecolte) ?? new Date(selectedCultureData.dateRecolte), "d MMMM yyyy", { locale: fr })}
-                          {estPreteARecolter(selectedCultureData) && (
+                          {estPreteARecolter(selectedCultureData, jourReference) && (
                             <Badge variant="outline" className="ml-2 text-green-700 border-green-300 bg-green-50">
                               Prête
                             </Badge>
@@ -625,7 +649,7 @@ export default function SaisieRecoltePage() {
                   </p>
                 )}
                 {/* Raccourcis */}
-                <div className="flex gap-2 mt-2">
+                <div className="flex flex-wrap gap-2 mt-2">
                   {quickQuantities.map((q) => (
                     <Button
                       key={q}

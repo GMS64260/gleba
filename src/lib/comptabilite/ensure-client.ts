@@ -91,7 +91,8 @@ export async function ensureClientForUser(
   // Recherche par email d'abord (clé naturelle la plus fiable)
   if (input.email) {
     const byEmail = await tx.client.findFirst({
-      where: { userId, email: input.email.trim().toLowerCase() },
+      // Sans égard à la casse : une fiche saisie à la main garde l'adresse telle que tapée.
+      where: { userId, email: { equals: input.email.trim(), mode: "insensitive" } },
       select: { id: true },
     })
     if (byEmail) return byEmail.id
@@ -101,9 +102,15 @@ export async function ensureClientForUser(
   const nomNormalise = normaliserNomClient(nom)
   const candidats = await tx.client.findMany({
     where: { userId },
-    select: { id: true, nom: true },
+    select: { id: true, nom: true, email: true },
   })
-  const match = candidats.find((c) => normaliserNomClient(c.nom) === nomNormalise)
+  // Un homonyme qui porte une AUTRE adresse est une autre personne : la vente
+  // du second « Camille Martin » partait sur la fiche du premier (D273). Avec
+  // une adresse fournie, seul un homonyme sans adresse peut être repris.
+  const emailFourni = input.email?.trim().toLowerCase() || null
+  const match = candidats.find((c) =>
+    normaliserNomClient(c.nom) === nomNormalise &&
+    (!emailFourni || !c.email?.trim() || c.email.trim().toLowerCase() === emailFourni))
   if (match) return match.id
 
   // Création

@@ -23,7 +23,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SelectNatif } from "@/components/ui/select-natif"
-import { CATEGORIES_OPERATION, LABELS_CATEGORIE_OPERATION } from "@/lib/facture-regles"
+import { CATEGORIES_OPERATION, LABELS_CATEGORIE_OPERATION, formatJourPiece } from "@/lib/facture-regles"
 import { getAvailableYears } from "@/components/year-selector"
 import { useExploitation } from '@/hooks/use-exploitation'
 import { useToast } from "@/hooks/use-toast"
@@ -830,7 +830,7 @@ export default function FacturesPage() {
                             {/* QA cmswu9r5x — le numéro était calculé par le
                                 helper mais jamais affiché. */}
                             <TableCell className="text-muted-foreground">{item.numero || '—'}</TableCell>
-                            <TableCell>{new Date(item.date).toLocaleDateString('fr-FR')}</TableCell>
+                            <TableCell>{formatJourPiece(item.date)}</TableCell>
                             <TableCell>
                               <Badge className={
                                 days > 30 ? "bg-red-100 text-red-800" :
@@ -910,7 +910,7 @@ export default function FacturesPage() {
                       {facturesEmises.map((f) => (
                         <TableRow key={f.id}>
                           <TableCell className="font-medium">{f.numero}</TableCell>
-                          <TableCell>{new Date(f.date).toLocaleDateString("fr-FR")}</TableCell>
+                          <TableCell>{formatJourPiece(f.date)}</TableCell>
                           <TableCell className="capitalize">{f.type}</TableCell>
                           <TableCell className="max-w-[180px] truncate">{f.clientNom}</TableCell>
                           <TableCell className="max-w-[200px] truncate text-muted-foreground">

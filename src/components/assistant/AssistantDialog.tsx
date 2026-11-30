@@ -275,7 +275,10 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
   // ---- State updaters ----
 
   const handleModeChange = React.useCallback((mode: string) => {
-    setState(prev => ({ ...prev, mode: mode as AssistantState['mode'] }))
+    setState(prev => mode === 'new-planche'
+      // Passer à « Nouvelle planche » oublie la planche existante choisie avant (D285).
+      ? { ...prev, mode: 'new-planche', selectedPlancheId: null, planche: { ...prev.planche, id: undefined, isNew: true } }
+      : { ...prev, mode: mode as AssistantState['mode'] })
   }, [])
 
   const handlePlancheChange = React.useCallback((data: Partial<PlancheData>) => {
@@ -548,7 +551,7 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
                 itp={state.itp}
                 culture={state.culture}
                 planche={state.planche}
-                selectedPlancheId={state.selectedPlancheId || state.planche.id || null}
+                selectedPlancheId={state.mode === 'new-planche' ? null : (state.selectedPlancheId || state.planche.id || null)}
                 mode={state.mode || ''}
                 onCultureChange={updateCulture}
                 dateMode={state.dateMode ?? 'calculated'}
@@ -622,9 +625,11 @@ export function AssistantButton({ onClick }: { onClick: () => void }) {
   return (
     <Button
       onClick={onClick}
+      aria-label="Assistant"
+      title="Assistant"
       className="gap-2 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white shadow-md hover:shadow-lg transition-all"
     >
-      <Wand2 className="h-4 w-4" />
+      <Wand2 className="h-4 w-4" aria-hidden="true" />
       <span className="hidden sm:inline">Assistant</span>
     </Button>
   )

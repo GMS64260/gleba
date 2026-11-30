@@ -121,7 +121,9 @@ const Tabs = React.forwardRef<
     const currentParams = new URLSearchParams(window.location.search)
     const hasExplicitDeepLink = Array.from(currentParams.values()).some((requested) => allowedValues.includes(requested))
     if (hasExplicitDeepLink) return
-    const stored = window.localStorage.getItem(storageKey)
+    // Stockage refusé (navigation privée, quota) : l'écran reste utilisable.
+    let stored: string | null = null
+    try { stored = window.localStorage.getItem(storageKey) } catch { return }
     if (!stored || !allowedValues.includes(stored)) return
     if (controlled) onValueChangeRef.current?.(stored)
     else setInternalValue(stored)
@@ -136,13 +138,18 @@ const Tabs = React.forwardRef<
     const avant = precedente.current
     precedente.current = { cle: storageKey, valeur: value }
     if (controlled && storageKey && value !== undefined && ongletAMemoriser(avant, storageKey, value, signature.split("|"))) {
-      window.localStorage.setItem(storageKey, value)
+      // Un onglet imposé par l'adresse (lien de recherche, de notification) ne
+      // remplace pas la préférence : seul un choix fait dans l'écran la change.
+      if (Array.from(new URLSearchParams(window.location.search).values()).includes(value)) return
+      // Dans un effet, une erreur de stockage démonterait l'écran : elle est ignorée.
+      try { window.localStorage.setItem(storageKey, value) } catch { /* préférence non mémorisée */ }
     }
   }, [controlled, signature, storageKey, value])
 
   const handleValueChange = React.useCallback((next: string) => {
     if (!controlled) setInternalValue(next)
-    if (storageKey) window.localStorage.setItem(storageKey, next)
+    // Un stockage refusé (quota, navigation privée) ne bloque pas le changement d'onglet.
+    if (storageKey) { try { window.localStorage.setItem(storageKey, next) } catch { /* préférence non mémorisée */ } }
     onValueChangeRef.current?.(next)
   }, [controlled, storageKey])
 

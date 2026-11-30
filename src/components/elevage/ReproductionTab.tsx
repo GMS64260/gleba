@@ -59,7 +59,7 @@ import { BarChart, Bar, XAxis, YAxis, Legend } from "recharts"
 import { ResponsiveContainer } from "@/components/ui/responsive-container"
 import { todayLocalISO } from '@/lib/format-utils'
 import { merePresenteALaNaissance } from "@/lib/elevage/sortie-animal"
-import { jourCivilStocke } from "@/lib/jour-civil"
+import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
 
 // ============================================================
 // Types
@@ -1912,6 +1912,8 @@ function CalculateurSubTab() {
 interface SaillieRow {
   /** Version de fiche, renvoyée à la modification. */
   version?: number
+  /** Campagne de lutte à laquelle la saillie est rattachée. */
+  campagneId?: string | null
   id: string
   date: string
   type: string
@@ -1998,22 +2000,26 @@ function SailliesSubTab({ year }: { year?: number } = {}) {
   // Alertes : calculées sur TOUTES les saillies de l'atelier (pas la liste
   // filtrée par année), mises-bas dans les 7 prochains jours OU dépassées et
   // jamais soldées (un retard n'a pas de borne basse), tarissements ≤ 14 j.
-  const now = new Date()
-  const dans7j = new Date(now.getTime() + 7 * 86_400_000)
-  const dans14j = new Date(now.getTime() + 14 * 86_400_000)
-  const misesBasImminentes = sailliesFiliere.filter(
-    (s) => s.statut === "Gestante" && new Date(s.dateMiseBasAttendue) <= dans7j && new Date(s.dateMiseBasAttendue) >= now
-  )
-  const misesBasDepassees = sailliesFiliere.filter(
-    (s) => s.statut === "Gestante" && new Date(s.dateMiseBasAttendue) < now
-  )
-  const tarissementsAProgrammer = sailliesFiliere.filter(
-    (s) =>
-      s.statut === "Gestante" &&
-      s.dateTarissementPrevue &&
-      new Date(s.dateTarissementPrevue) <= dans14j &&
-      new Date(s.dateTarissementPrevue) >= now
-  )
+  // Comparaison en JOURS civils : une mise bas prévue aujourd'hui, stockée à
+  // minuit, était « dépassée » dès le matin et sortait du bandeau des 7 jours
+  // (équipe debug, D321). Même règle pour un tarissement prévu aujourd'hui.
+  const aujourdhui = todayLocalISO()
+  const dansJours = (n: number) => jourLocalISO(new Date(Date.now() + n * 86_400_000))
+  const dans7j = dansJours(7)
+  const dans14j = dansJours(14)
+  const jourDe = (d: string | Date | null | undefined) => jourCivilStocke(d)
+  const misesBasImminentes = sailliesFiliere.filter((s) => {
+    const jour = jourDe(s.dateMiseBasAttendue)
+    return s.statut === "Gestante" && !!jour && jour >= aujourdhui && jour <= dans7j
+  })
+  const misesBasDepassees = sailliesFiliere.filter((s) => {
+    const jour = jourDe(s.dateMiseBasAttendue)
+    return s.statut === "Gestante" && !!jour && jour < aujourdhui
+  })
+  const tarissementsAProgrammer = sailliesFiliere.filter((s) => {
+    const jour = jourDe(s.dateTarissementPrevue)
+    return s.statut === "Gestante" && !!jour && jour >= aujourdhui && jour <= dans14j
+  })
 
   return (
     <div className="space-y-4">
@@ -2201,7 +2207,7 @@ function SailliesSubTab({ year }: { year?: number } = {}) {
 function DialogSaillie(props: {
   open: boolean
   onOpenChange: (b: boolean) => void
-  animaux: { id: number; nom: string | null; identifiant: string | null; sexe: string | null; race: string | null; especeAnimale?: { nom?: string | null; filiere?: string | null } | null }[]
+  animaux: { id: number; nom: string | null; identifiant: string | null; sexe: string | null; race: string | null; especeAnimaleId?: string | null; especeAnimale?: { id?: string | null; nom?: string | null; filiere?: string | null } | null }[]
   onCreated: () => void
   editingSaillie?: SaillieRow | null
 }) {
@@ -2217,7 +2223,23 @@ function DialogSaillie(props: {
     semenceLot: "",
     pereExterneRef: "",
     notes: "",
+    campagneId: "",
   })
+  // Campagnes de lutte proposées : le formulaire n'en parlait pas, et aucune
+  // saillie saisie ici n'était rattachée à sa campagne (équipe debug, D320).
+  const [campagnes, setCampagnes] = React.useState<Campagne[]>([])
+  // Vrai dès que la personne a choisi (ou retiré) la campagne elle-même.
+  const campagneChoisie = React.useRef(false)
+  React.useEffect(() => {
+    if (!props.open) return
+    let actif = true
+    campagneChoisie.current = false
+    fetch("/api/elevage/campagnes")
+      .then((r) => (r.ok ? r.json() : { data: [] }))
+      .then((j) => { if (actif) setCampagnes(Array.isArray(j.data) ? j.data : []) })
+      .catch(() => { if (actif) setCampagnes([]) })
+    return () => { actif = false }
+  }, [props.open])
 
   // Pré-remplir depuis editingSaillie quand on ouvre en mode édition
   React.useEffect(() => {
@@ -2233,15 +2255,34 @@ function DialogSaillie(props: {
         semenceLot: s.semenceLot ?? "",
         pereExterneRef: s.pereExterneRef ?? "",
         notes: s.notes ?? "",
+        campagneId: s.campagneId ?? "",
       })
     } else if (props.open && !props.editingSaillie) {
       setForm({
         date: todayLocalISO(),
         femelleId: 0, maleId: 0, type: "Monte naturelle",
-        agentInseminateur: "", semenceLot: "", pereExterneRef: "", notes: "",
+        agentInseminateur: "", semenceLot: "", pereExterneRef: "", notes: "", campagneId: "",
       })
     }
   }, [props.open, props.editingSaillie, versionSaillie])
+
+  // Campagnes de l'ESPÈCE de la femelle (la filière « rente » réunit chèvres,
+  // brebis et vaches) dont la période contient la date. Rien n'est proposé
+  // d'office tant que la femelle n'est pas choisie.
+  const femelleChoisie = props.animaux.find((a) => a.id === form.femelleId)
+  const especeFemelle = femelleChoisie?.especeAnimaleId ?? femelleChoisie?.especeAnimale?.id ?? null
+  const campagnesProposees = campagnes.filter((c) => !especeFemelle || !c.especeAnimaleId || c.especeAnimaleId === especeFemelle)
+  const idCampagneDeLaDate = (() => {
+    if (!form.date || !femelleChoisie) return ""
+    const dansPeriode = campagnesProposees.filter((c) =>
+      c.dateDebut.slice(0, 10) <= form.date && (!c.dateFin || c.dateFin.slice(0, 10) >= form.date))
+    return dansPeriode.length === 1 ? dansPeriode[0].id : ""
+  })()
+  // À la création, la seule campagne en cours à cette date est proposée d'office.
+  React.useEffect(() => {
+    if (isEdit || campagneChoisie.current || !props.open) return
+    setForm((f) => (f.campagneId === idCampagneDeLaDate ? f : { ...f, campagneId: idCampagneDeLaDate }))
+  }, [idCampagneDeLaDate, isEdit, props.open])
   const [warning, setWarning] = React.useState<string | null>(null)
   const [saving, setSaving] = React.useState(false)
 
@@ -2286,6 +2327,9 @@ function DialogSaillie(props: {
         semenceLot: form.type === "IA" ? form.semenceLot || null : null,
         pereExterneRef: form.pereExterneRef || null,
         notes: form.notes || null,
+        // En modification, la campagne ne part que si elle a été changée ici :
+        // un formulaire qui ne l'aurait pas relue ne détache rien.
+        ...(!isEdit || campagneChoisie.current ? { campagneId: form.campagneId || null } : {}),
       }
       const res = await fetch("/api/elevage/saillies", {
         method: isEdit ? "PATCH" : "POST",
@@ -2337,6 +2381,22 @@ function DialogSaillie(props: {
               <option value="Transfert embryon">Transfert d’embryon</option>
             </select>
           </div>
+          {campagnesProposees.length > 0 && (
+            <div className="col-span-2">
+              <Label htmlFor="saillie-campagne">Campagne de lutte</Label>
+              <select
+                id="saillie-campagne"
+                className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white"
+                value={form.campagneId}
+                onChange={(e) => { campagneChoisie.current = true; setForm({ ...form, campagneId: e.target.value }) }}
+              >
+                <option value="">Aucune campagne</option>
+                {campagnesProposees.map((c) => (
+                  <option key={c.id} value={c.id}>{c.nom}</option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="col-span-2">
             <Label>Femelle *</Label>
             <AnimalCombobox

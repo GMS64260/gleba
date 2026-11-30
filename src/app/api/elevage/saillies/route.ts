@@ -30,13 +30,17 @@ import {
  * Partagé par POST et PATCH : le PATCH rattachait la saillie à la campagne
  * d'un autre compte sans rien vérifier (audit 2026-10-19).
  */
-async function refusCampagneHorsCompte(campagneId: string, userId: string): Promise<NextResponse | null> {
+async function refusCampagneHorsCompte(campagneId: string, userId: string, especeFemelleId?: string | null): Promise<NextResponse | null> {
   const campagne = await prisma.campagneReproduction.findFirst({
     where: { id: campagneId, userId },
-    select: { id: true },
+    select: { id: true, especeAnimaleId: true },
   })
-  if (campagne) return null
-  return NextResponse.json({ error: 'Campagne introuvable', champ: 'campagneId' }, { status: 404 })
+  if (!campagne) return NextResponse.json({ error: 'Campagne introuvable', champ: 'campagneId' }, { status: 404 })
+  // Une campagne de lutte d'une espèce ne compte pas les saillies d'une autre.
+  if (campagne.especeAnimaleId && especeFemelleId && campagne.especeAnimaleId !== especeFemelleId) {
+    return NextResponse.json({ error: "Cette campagne de lutte concerne une autre espèce que la femelle.", champ: 'campagneId' }, { status: 422 })
+  }
+  return null
 }
 
 export async function GET(request: NextRequest) {
@@ -126,7 +130,7 @@ export async function POST(request: NextRequest) {
 
     // PROMPT 24 — validation tenant de la campagne rattachée
     if (data.campagneId) {
-      const refusCampagne = await refusCampagneHorsCompte(data.campagneId, session.user.id)
+      const refusCampagne = await refusCampagneHorsCompte(data.campagneId, session.user.id, femelle.especeAnimaleId)
       if (refusCampagne) return refusCampagne
     }
 
@@ -194,7 +198,7 @@ export async function PATCH(request: NextRequest) {
 
     // Même validation tenant qu'à la création.
     if (updates.campagneId) {
-      const refusCampagne = await refusCampagneHorsCompte(updates.campagneId, session.user.id)
+      const refusCampagne = await refusCampagneHorsCompte(updates.campagneId, session.user.id, existing.femelle.especeAnimaleId)
       if (refusCampagne) return refusCampagne
     }
 

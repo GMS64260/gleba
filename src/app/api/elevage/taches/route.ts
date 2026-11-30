@@ -217,6 +217,8 @@ export async function GET(request: NextRequest) {
       soinId: number
       numero: number
       nombreInjections: number
+      soinFait: boolean
+      soinDatePrevue: Date | null
       datePrevue: Date
       dateRealisee: Date | null
       statut: string
@@ -241,6 +243,7 @@ export async function GET(request: NextRequest) {
                WHERE protocole.soin_id = i.soin_id AND protocole.statut <> 'annulee'
              )::int AS "nombreInjections",
              i.date_prevue AS "datePrevue", i.date_realisee AS "dateRealisee", i.statut,
+             s.fait AS "soinFait", s.date_prevue AS "soinDatePrevue",
              s.type, s.description, s.produit, s.dose, s.voie, s.cout,
              s.fin_attente_lait AS "finAttenteLait", s.fin_attente_viande AS "finAttenteViande",
              s.fin_attente_oeufs AS "finAttenteOeufs",
@@ -372,6 +375,9 @@ export async function GET(request: NextRequest) {
         kind: r.kind,
         date: r.date,
         femelle: r.femelle,
+        // Début ou fin de quelle campagne de mises bas : le libellé construit
+        // plus haut se perdait dans cette projection (équipe debug, D299).
+        ...('libelle' in r && r.libelle ? { libelle: r.libelle } : {}),
       })),
       // Revue 2026-10-19 : un seul ordre, par échéance (plus en retard d'abord),
       // soins et injections mêlés, avant toute troncature côté écran.

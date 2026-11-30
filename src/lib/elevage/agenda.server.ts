@@ -179,6 +179,8 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
     soinId: number
     numero: number
     nombreInjections: number
+    soinFait: boolean
+    soinDatePrevue: Date | null
     datePrevue: Date
     produit: string | null
     type: string
@@ -199,6 +201,7 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
              WHERE protocole.soin_id = i.soin_id AND protocole.statut <> 'annulee'
            )::int AS "nombreInjections",
            i.date_prevue AS "datePrevue",
+           s.fait AS "soinFait", s.date_prevue AS "soinDatePrevue",
            s.produit, s.type, s.dose, s.voie,
            s.fin_attente_lait AS "finAttenteLait", s.fin_attente_viande AS "finAttenteViande",
            s.fin_attente_oeufs AS "finAttenteOeufs",

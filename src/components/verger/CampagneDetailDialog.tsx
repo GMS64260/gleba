@@ -397,9 +397,9 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                       </div>
                     )}
                   </div>
-                  <Info label="Surface" value={campagne.surfaceHa ? `${campagne.surfaceHa} ha` : "—"} />
-                  <Info label="Plants prévus" value={campagne.nombrePlants?.toLocaleString("fr-FR") || "—"} />
-                  <Info label="Densité" value={campagne.densitePlantsParHa ? `${Math.round(campagne.densitePlantsParHa)}/ha` : "—"} />
+                  <Info label="Surface" value={campagne.surfaceHa != null ? `${campagne.surfaceHa} ha` : "—"} />
+                  <Info label="Plants prévus" value={campagne.nombrePlants != null ? campagne.nombrePlants.toLocaleString("fr-FR") : "—"} />
+                  <Info label="Densité" value={campagne.densitePlantsParHa != null ? `${Math.round(campagne.densitePlantsParHa)}/ha` : "—"} />
                   <Info label="Essence" value={nomEssenceCampagne(campagne) || "—"} />
                   <Info label="Variété/Provenance" value={campagne.varieteOuProvenance || "—"} />
                   {/* QA cmsqn6gds — porte-greffe, type de plant et conduite,
@@ -421,9 +421,9 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                   <Info label="Localisation" value={campagne.parcelleGeo?.nom || campagne.zoneVerger?.nom || "—"} />
                   <Info label="Protection" value={campagne.protectionType || "—"} />
                   <Info label="Objectifs" value={campagne.objectifs || "—"} />
-                  <Info label="Budget prévu" value={campagne.budgetPrevu ? formatMontant(campagne.budgetPrevu) : "—"} />
-                  <Info label="Coût réel" value={campagne.coutReel ? formatMontant(campagne.coutReel) : "—"} />
-                  <Info label="Aides perçues" value={campagne.montantAides ? formatMontant(campagne.montantAides) : "—"} />
+                  <Info label="Budget prévu" value={campagne.budgetPrevu != null ? formatMontant(campagne.budgetPrevu) : "—"} />
+                  <Info label="Coût réel" value={campagne.coutReel != null ? formatMontant(campagne.coutReel) : "—"} />
+                  <Info label="Aides perçues" value={campagne.montantAides != null ? formatMontant(campagne.montantAides) : "—"} />
                 </CardContent>
               </Card>
               {/* Contexte de la replantation (si applicable) */}
@@ -435,7 +435,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                       <Info label="Cause" value={campagne.cause ? (CAUSE_LIBELLES[campagne.cause] || campagne.cause) : "—"} />
                       <Info label="Essence précédente" value={campagne.essencePrecedente || "—"} />
                       <Info label="Âge à la coupe" value={campagne.ageAvantCoupe ? `${campagne.ageAvantCoupe} ans` : "—"} />
-                      <Info label="Surface initiale" value={campagne.surfacePrecedenteHa ? `${campagne.surfacePrecedenteHa} ha` : "—"} />
+                      <Info label="Surface initiale" value={campagne.surfacePrecedenteHa != null ? `${campagne.surfacePrecedenteHa} ha` : "—"} />
                       {campagne.productionBois && (
                         <div className="col-span-2 md:col-span-3">
                           <p className="text-xs text-muted-foreground">Coupe d&apos;origine</p>

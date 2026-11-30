@@ -5,6 +5,7 @@
  * DELETE /api/elevage/naissances?id=X - Supprimer une naissance
  */
 
+import { Prisma } from '@prisma/client'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
@@ -248,6 +249,14 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ data: naissance }, { status: 201 })
   } catch (error) {
+    // Une saillie n'a qu'une mise-bas (contrainte d'unicité) : un second onglet
+    // qui l'enregistre à nouveau recevait une « erreur serveur » (équipe debug, D322).
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return NextResponse.json(
+        { error: 'Une mise-bas est déjà enregistrée pour cette saillie (autre onglet ?). Rechargez la liste des naissances.' },
+        { status: 409 },
+      )
+    }
     console.error('POST /api/elevage/naissances error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la création', details: "Erreur interne du serveur" },

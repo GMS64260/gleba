@@ -1,3 +1,4 @@
+import { arrondiCentimes } from '@/lib/comptabilite/arrondi'
 /**
  * Paie du lait (PROMPT 26) — fonctions pures.
  *
@@ -29,8 +30,14 @@ export const GRILLE_DEFAUT: GrilleQualite = {
   malusGermes: 15,
 }
 
-/** Valeur telle que la garde une colonne à deux décimales. */
-export const auCentime = (n: number) => Math.round((n + Math.sign(n) * Number.EPSILON) * 100) / 100
+/**
+ * Valeur telle que la garde une colonne `numeric(…, 2)` : arrondie au demi
+ * supérieur, loin de zéro, sur l'écriture DÉCIMALE du nombre. `10.075 * 100`
+ * vaut 1007,4999… en binaire : arrondi là-dessus, la prime comptait 10,07 dans
+ * le total alors que la base enregistrait 10,08 (un centime d'écart dans la
+ * paie et le FEC, équipe debug, D262).
+ */
+export const auCentime = (n: number) => arrondiCentimes(n) / 100
 
 /**
  * Montant HT d'une paie : (litres/1000) × prix base + prime − pénalité.

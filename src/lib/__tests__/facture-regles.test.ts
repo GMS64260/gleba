@@ -61,3 +61,15 @@ describe("validations lot 1", () => {
     expect(mentionsFactureSchema.safeParse({ categorieOperation: "x" }).success).toBe(false)
   })
 })
+
+describe("jour de pièce à l'écran (D311, D312)", () => {
+  it("affiche le jour de Paris, pas celui du fuseau de l'appareil", async () => {
+    const { formatJourPiece, aujourdhuiPiece } = await import("../facture-regles")
+    // Facture du 1er janvier, stockée à minuit UTC : 20 h le 31 décembre en Guadeloupe.
+    expect(formatJourPiece("2027-01-01T00:00:00.000Z")).toBe("01/01/2027")
+    // 23 h 30 à Paris le 30 novembre : déjà le 1er décembre à Nouméa.
+    expect(aujourdhuiPiece(new Date("2026-11-30T22:30:00.000Z"))).toBe("2026-11-30")
+    expect(formatJourPiece(null)).toBe("")
+    expect(formatJourPiece("pas une date")).toBe("")
+  })
+})

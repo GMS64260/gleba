@@ -123,23 +123,29 @@ function LoginLogsPanel() {
   const [emailApplique, setEmailApplique] = React.useState("")
   // La réponse d'un filtre quitté entre-temps ne remplace pas la liste (D168).
   const demandeLogs = React.useRef(0)
+  // Une lecture en échec n'est pas « aucun log » : elle se dit et se relance (D261).
+  const [erreur, setErreur] = React.useState<string | null>(null)
 
   const fetchLogs = React.useCallback(async (p: number, email?: string) => {
     const numero = ++demandeLogs.current
     setLoading(true)
+    setErreur(null)
     try {
       const params = new URLSearchParams({ page: String(p), limit: "30" })
       if (email) params.set("email", email)
       const res = await fetch(`/api/admin/logs?${params}`)
-      if (!res.ok) throw new Error()
+      if (!res.ok) throw new Error(`Le serveur a répondu ${res.status}.`)
       const data = await res.json()
       if (numero !== demandeLogs.current) return
       setLogs(data.logs)
       setPages(data.pages)
       setTotal(data.total)
       setPage(data.page)
-    } catch {
-      if (numero === demandeLogs.current) setLogs([])
+    } catch (e) {
+      if (numero === demandeLogs.current) {
+        setLogs([])
+        setErreur(e instanceof TypeError ? "Connexion interrompue." : e instanceof Error ? e.message : "Lecture impossible.")
+      }
     } finally {
       if (numero === demandeLogs.current) setLoading(false)
     }
@@ -159,7 +165,7 @@ function LoginLogsPanel() {
     <Card>
       <CardHeader>
         <CardTitle>Logs de connexion</CardTitle>
-        <CardDescription>{total} entrees au total</CardDescription>
+        <CardDescription>{erreur ? "Lecture impossible" : `${total} entrées au total`}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {/* Filtre par email */}
@@ -193,6 +199,11 @@ function LoginLogsPanel() {
         {loading ? (
           <div className="flex items-center justify-center py-8">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+          </div>
+        ) : erreur ? (
+          <div className="space-y-3 py-8 text-center">
+            <p role="alert" className="text-sm text-red-700">Les logs de connexion n’ont pas pu être chargés. {erreur}</p>
+            <Button variant="outline" size="sm" onClick={() => fetchLogs(page, emailApplique || undefined)}>Réessayer</Button>
           </div>
         ) : logs.length === 0 ? (
           <p className="text-center text-muted-foreground py-8">Aucun log de connexion</p>

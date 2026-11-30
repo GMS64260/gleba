@@ -329,6 +329,24 @@ describe('sorties et filiation — /api/elevage/animaux/[id]', () => {
     expect(data.causeSortie).toBe('Mort')
   })
 
+  it("refuse (422) un décès daté avant l'arrivée de l'animal, sans rien écrire (D278)", async () => {
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, statut: 'actif', dateSortie: null, dateArrivee: new Date('2026-03-20'), notes: null })
+
+    const response = await callPatch({ statut: 'mort', dateSortie: '2026-03-15', causeSortie: 'Mort' })
+
+    expect(response.status).toBe(422)
+    expect((await response.json()).error).toContain("précède l'arrivée")
+    expect(mocks.animalUpdate).not.toHaveBeenCalled()
+  })
+
+  it("ajoute la note du décès à la note relue sous verrou, et ignore l'ancien champ notes (D279)", async () => {
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, statut: 'actif', dateSortie: null, dateArrivee: new Date('2026-01-10'), notes: 'Achetée au marché' })
+
+    await callPatch({ statut: 'mort', dateSortie: '2026-03-15', causeSortie: 'Mort', noteSortie: 'Décès 15/03/2026 (Mort) : entérotoxémie', notes: 'réécriture périmée' })
+
+    expect(mocks.animalUpdate.mock.calls[0][0].data.notes).toBe('Achetée au marché\nDécès 15/03/2026 (Mort) : entérotoxémie')
+  })
+
   it('accepte une mère morte pour un petit né avant sa mort', async () => {
     mocks.animalFindFirst
       .mockResolvedValueOnce({ id: 7, especeAnimaleId: 'caprin', dateNaissance: null })

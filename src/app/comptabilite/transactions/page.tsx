@@ -1,5 +1,6 @@
 "use client"
 
+import { formatJourPiece } from "@/lib/facture-regles"
 import { bornesDateEcriture } from "@/lib/exercices"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
@@ -39,6 +40,7 @@ import {
   compteVente,
   compteAchat,
   JOURNAUX,
+  categorieDeLAutreSens,
 } from "@/lib/comptabilite/plan-comptable-agricole"
 import { formatMontantDevise, todayLocalISO } from '@/lib/format-utils'
 import { getAvailableYears } from "@/components/year-selector"
@@ -113,6 +115,8 @@ interface Transaction {
   modeReglement?: string | null
   numeroPiece?: string | null
   tauxTVA?: number | null
+  /** Pièce justificative enregistrée avec l'écriture (D260). */
+  pjUrl?: string | null
   categorie: string
   // false = coût interne de production : visible ici mais non ajouté au FEC,
   // à la TVA déductible ni au total comptable.
@@ -658,13 +662,27 @@ function TransactionsPageInner() {
   // saisie voulue. L'URL reste synchronisée aussi lors des clics dans la page.
   React.useEffect(() => {
     setActiveTab(isTransactionTab(requestedTab) ? requestedTab : "revenus")
-    if (isManualTransactionType(requestedType)) setFormType(requestedType)
+    if (isManualTransactionType(requestedType)) {
+      setFormType(requestedType)
+      setFormData((prev) => categorieDeLAutreSens(prev.categorie, requestedType) ? { ...prev, categorie: "" } : prev)
+    }
     setSelectedModule(isTransactionModule(requestedModule) ? requestedModule : "all")
   }, [requestedTab, requestedType, requestedModule])
 
   const cellulActions = (t: Transaction, nature: 'vente' | 'depense') => {
     const cible = cibleReglementLigne(t, nature)
     return <div className="flex flex-wrap items-center justify-end gap-2">
+      {t.pjUrl && (
+        <a
+          href={t.pjUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-sm text-blue-700 underline underline-offset-2 hover:text-blue-900"
+          aria-label={`Ouvrir le justificatif de « ${t.description} »`}
+        >
+          Justificatif
+        </a>
+      )}
       {cible && t.montant > 0 && <ReglementsDialog type={cible.type} id={cible.id} onChange={fetchData} />}
       {anciennesActions(t)}
     </div>
@@ -695,6 +713,9 @@ function TransactionsPageInner() {
 
   const handleFormTypeChange = React.useCallback((value: ManualTransactionType) => {
     setFormType(value)
+    // La catégorie de l'autre sens ne figure plus dans la liste : la garder en
+    // mémoire enregistrait une dépense sous une catégorie de vente masquée (D290).
+    setFormData((prev) => categorieDeLAutreSens(prev.categorie, value) ? { ...prev, categorie: "" } : prev)
     const params = new URLSearchParams(searchQuery)
     params.set("tab", "saisie")
     params.set("type", value)
@@ -1150,7 +1171,7 @@ function TransactionsPageInner() {
                       <TableBody>
                         {revenusAffiches.visibles.map((r) => (
                           <TableRow key={r.id}>
-                            <TableCell className="whitespace-nowrap">{new Date(r.date).toLocaleDateString('fr-FR')}</TableCell>
+                            <TableCell className="whitespace-nowrap">{formatJourPiece(r.date)}</TableCell>
                             <TableCell>
                               <div className="flex items-center gap-1">
                                 {MODULE_ICONS[r.module]}
@@ -1250,7 +1271,7 @@ function TransactionsPageInner() {
                       <TableBody>
                         {depensesAffichees.visibles.map((d) => (
                           <TableRow key={d.id}>
-                            <TableCell className="whitespace-nowrap">{new Date(d.date).toLocaleDateString('fr-FR')}</TableCell>
+                            <TableCell className="whitespace-nowrap">{formatJourPiece(d.date)}</TableCell>
                             <TableCell>
                               <div className="flex items-center gap-1">
                                 {MODULE_ICONS[d.module]}
@@ -1701,7 +1722,7 @@ function TransactionsPageInner() {
             <div className="space-y-3">
               <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 rounded-md border bg-slate-50 p-3 text-sm">
                 <dt className="text-muted-foreground">Date</dt>
-                <dd>{new Date(suivant.date).toLocaleDateString("fr-FR")}</dd>
+                <dd>{formatJourPiece(suivant.date)}</dd>
                 <dt className="text-muted-foreground">Libellé</dt>
                 <dd className="break-words">{suivant.description}</dd>
                 <dt className="text-muted-foreground">Montant</dt>
@@ -1782,7 +1803,7 @@ function TransactionsPageInner() {
         onOpenChange={(open) => !open && setDeleting(null)}
         entityLabel={
           deleting
-            ? `${deleting.source === "VenteManuelle" ? "la vente" : "la dépense"} « ${deleting.description} » du ${new Date(deleting.date).toLocaleDateString("fr-FR")}`
+            ? `${deleting.source === "VenteManuelle" ? "la vente" : "la dépense"} « ${deleting.description} » du ${formatJourPiece(deleting.date)}`
             : ""
         }
         warning="Le montant sera retiré de vos totaux, de la TVA et de l'export FEC de l'année."

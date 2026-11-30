@@ -191,10 +191,13 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
   const handleCreate = async () => {
     setLoading(true)
     try {
-      let plancheId = planche.id || state.selectedPlancheId
+      // Le mode décide : en « Nouvelle planche », l'identifiant d'une planche
+      // choisie plus tôt (ou restauré d'un brouillon) n'est jamais repris, sinon
+      // la culture partait sur l'ancienne planche (équipe debug, D285).
+      let plancheId = state.mode === 'new-planche' ? undefined : (state.selectedPlancheId || planche.id)
 
       // 1. Creer la planche si nouvelle
-      if (state.mode === 'new-planche' && !planche.id) {
+      if (state.mode === 'new-planche') {
         const basePlancheData = {
           largeur: planche.largeur,
           longueur: planche.longueur,
@@ -222,14 +225,10 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
             description: `La planche "${plancheName}" a été créée`,
           })
         } else if (plancheRes.status === 409) {
-          // Name already exists for this user — fetch and reuse
-          const existingRes = await fetch(`/api/planches/${encodeURIComponent(plancheName)}`)
-          if (existingRes.ok) {
-            const existingPlanche = await existingRes.json()
-            plancheId = existingPlanche.id // cuid for FK
-          } else {
-            throw new Error(`La planche "${plancheName}" existe déjà`)
-          }
+          // « Nouvelle planche » ne se rattache jamais en silence à une planche
+          // existante du même nom (nom repris d'un choix précédent) : la culture
+          // partait sur l'ancienne planche (équipe debug, D285).
+          throw new Error(`Une planche porte déjà le nom « ${plancheName} ». Donnez un autre nom à la nouvelle planche, ou choisissez « Planche existante ».`)
         } else {
           const err = await plancheRes.json()
           throw new Error(err.error || 'Erreur de création de la planche')

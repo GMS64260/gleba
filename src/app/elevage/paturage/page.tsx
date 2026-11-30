@@ -57,7 +57,16 @@ export default function PaturagePage() {
   }
   async function save(p: Paddock) {
     const s = settings[p.id]
-    const res = await fetch('/api/elevage/paturage', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parcelleId: p.id, disponibiliteFourragereKgMsHa: s.fourrage ? Number(s.fourrage) : null, eauDisponible: s.eau === 'inconnu' ? null : s.eau === 'oui', etatCloture: s.cloture }) })
+    // Seuls les champs modifiés ici partent : renvoyer les trois réécrivait,
+    // depuis un onglet ancien, un état de l'eau changé ailleurs (équipe debug, D281).
+    const fourrage = s.fourrage ? Number(s.fourrage) : null
+    const eau = s.eau === 'inconnu' ? null : s.eau === 'oui'
+    const corps: Record<string, unknown> = { parcelleId: p.id }
+    if (fourrage !== (p.disponibiliteFourragereKgMsHa ?? null)) corps.disponibiliteFourragereKgMsHa = fourrage
+    if (eau !== (p.eauDisponible ?? null)) corps.eauDisponible = eau
+    if (s.cloture !== (p.etatCloture || 'a_surveiller')) corps.etatCloture = s.cloture
+    if (Object.keys(corps).length === 1) { toast({ title: 'Aucune modification à enregistrer' }); return }
+    const res = await fetch('/api/elevage/paturage', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) })
     if (res.ok) { await reload(); toast({ title: 'État du paddock mis à jour' }); return }
     // Un refus se dit : il était muet (équipe debug, D134).
     const refus = await res.json().catch(() => null)

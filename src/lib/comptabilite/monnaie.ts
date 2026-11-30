@@ -1,3 +1,4 @@
+import { arrondiCentimes } from './arrondi'
 /** Les sommes de règlements sont calculées en centimes entiers. */
 export class ErreurReglement extends Error {
   constructor(
@@ -18,7 +19,7 @@ export function entierCentimes(valeur: number | bigint): number {
 
 export function enCentimes(valeur: number): number {
   if (!Number.isFinite(valeur)) throw new ErreurReglement('Montant invalide.', 400)
-  return entierCentimes(Math.round((valeur + Math.sign(valeur) * Number.EPSILON) * 100))
+  return entierCentimes(arrondiCentimes(valeur))
 }
 
 export function lireMontant(valeur: unknown): number {

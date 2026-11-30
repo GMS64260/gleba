@@ -147,7 +147,9 @@ export async function GET(request: NextRequest) {
             select: { id: true, recolteOrigineId: true, quantite: true, unite: true },
           },
         },
-        ...(idsPage ? {} : { orderBy: { [sortBy]: sortOrder }, skip, take: pageSize }),
+        // Départage par identifiant : sans lui, les ex-aequo d'un tri (même
+        // année, même date) changent de page d'une lecture à l'autre.
+        ...(idsPage ? {} : { orderBy: sortBy === 'id' ? { id: sortOrder } : [{ [sortBy]: sortOrder }, { id: sortOrder }], skip, take: pageSize }),
       }),
       prisma.culture.count({ where }),
     ])

@@ -20,6 +20,17 @@ interface Params {
 }
 
 // GET /api/arbres/campagnes/[id]
+/**
+ * Nombre saisi dans un formulaire : `0` est une valeur, pas une absence. Le
+ * test « valeur ? … : null » effaçait une surface enregistrée à 0 ha (équipe
+ * debug, D267).
+ */
+function nombreSaisi(valeur: unknown, entier = false): number | null {
+  if (valeur == null || valeur === '') return null
+  const n = entier ? parseInt(String(valeur), 10) : parseFloat(String(valeur))
+  return Number.isFinite(n) ? n : null
+}
+
 export async function GET(_request: NextRequest, { params }: Params) {
   const { error, session } = await requireAuthApi()
   if (error) return error
@@ -96,11 +107,11 @@ export async function PUT(request: NextRequest, { params }: Params) {
         peuplementPrecedent: body.peuplementPrecedent !== undefined ? (body.peuplementPrecedent || null) : undefined,
         essencePrecedente: body.essencePrecedente !== undefined ? (body.essencePrecedente || null) : undefined,
         ageAvantCoupe: body.ageAvantCoupe !== undefined ? (body.ageAvantCoupe ? parseInt(body.ageAvantCoupe) : null) : undefined,
-        surfacePrecedenteHa: body.surfacePrecedenteHa !== undefined ? (body.surfacePrecedenteHa ? parseFloat(body.surfacePrecedenteHa) : null) : undefined,
+        surfacePrecedenteHa: body.surfacePrecedenteHa !== undefined ? (nombreSaisi(body.surfacePrecedenteHa)) : undefined,
         productionBoisId: body.productionBoisId !== undefined ? (body.productionBoisId ? parseInt(body.productionBoisId) : null) : undefined,
         parcelleGeoId: body.parcelleGeoId !== undefined ? (body.parcelleGeoId || null) : undefined,
         zoneVergerId: body.zoneVergerId !== undefined ? (body.zoneVergerId ? parseInt(body.zoneVergerId) : null) : undefined,
-        surfaceHa: body.surfaceHa !== undefined ? (body.surfaceHa ? parseFloat(body.surfaceHa) : null) : undefined,
+        surfaceHa: body.surfaceHa !== undefined ? (nombreSaisi(body.surfaceHa)) : undefined,
         especeId: body.especeId !== undefined ? (body.especeId || null) : undefined,
         essenceLibre: body.essenceLibre !== undefined ? (body.essenceLibre || null) : undefined,
         varieteOuProvenance: body.varieteOuProvenance !== undefined ? (body.varieteOuProvenance || null) : undefined,
@@ -108,7 +119,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
         typePlant: body.typePlant !== undefined ? (body.typePlant || null) : undefined,
         conduite: body.conduite !== undefined ? (body.conduite || null) : undefined,
         labelProvenance: body.labelProvenance !== undefined ? (body.labelProvenance || null) : undefined,
-        nombrePlants: body.nombrePlants !== undefined ? (body.nombrePlants ? parseInt(body.nombrePlants) : null) : undefined,
+        nombrePlants: body.nombrePlants !== undefined ? (nombreSaisi(body.nombrePlants, true)) : undefined,
         densitePlantsParHa: body.densitePlantsParHa !== undefined ? (body.densitePlantsParHa ? parseFloat(body.densitePlantsParHa) : null) : undefined,
         ecartementRang: body.ecartementRang !== undefined ? (body.ecartementRang ? parseFloat(body.ecartementRang) : null) : undefined,
         ecartementPlant: body.ecartementPlant !== undefined ? (body.ecartementPlant ? parseFloat(body.ecartementPlant) : null) : undefined,

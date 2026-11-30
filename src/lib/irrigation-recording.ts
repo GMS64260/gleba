@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma"
+import type { Prisma } from "@prisma/client"
 import { arrondirLitres, litresEnregistrables } from '@/lib/irrigation/quantite-versee'
 import { irrigationCache } from "@/lib/irrigation-cache"
 import { cultureIrrigationDemarreeWhere } from "@/lib/irrigation-eligibility"
@@ -338,18 +339,26 @@ export async function annulerArrosageCultures({ userId, dateEffective, avant, tr
 export async function supprimerArrosageNote({
   userId,
   traceId,
+  db,
 }: {
   userId: string
   traceId: number
+  /**
+   * Transaction de l'appelant : la suppression y est faite, et annulée avec
+   * elle. Le cache d'irrigation reste alors à vider par l'appelant, après
+   * validation.
+   */
+  db?: Prisma.TransactionClient
 }): Promise<{ supprime: boolean; cultureIds: number[] }> {
-  const trace = await prisma.irrigationPlanifiee.findFirst({
+  const lecture = db ?? prisma
+  const trace = await lecture.irrigationPlanifiee.findFirst({
     where: { id: traceId, userId, AND: [whereArrosageNote()] },
     select: { id: true, cultureId: true, dateEffective: true, culture: { select: { plancheId: true } } },
   })
   if (!trace || !trace.dateEffective) return { supprime: false, cultureIds: [] }
   const geste = trace.dateEffective
 
-  const traces = await prisma.irrigationPlanifiee.findMany({
+  const traces = await lecture.irrigationPlanifiee.findMany({
     where: {
       userId,
       dateEffective: geste,
@@ -362,11 +371,11 @@ export async function supprimerArrosageNote({
   const cultureIds = Array.from(new Set(traces.map((t) => t.cultureId)))
 
   const [cultures, precedentes] = await Promise.all([
-    prisma.culture.findMany({
+    lecture.culture.findMany({
       where: { userId, id: { in: cultureIds } },
       select: { id: true, derniereIrrigation: true },
     }),
-    prisma.irrigationPlanifiee.findMany({
+    lecture.irrigationPlanifiee.findMany({
       where: {
         userId,
         cultureId: { in: cultureIds },
@@ -385,6 +394,13 @@ export async function supprimerArrosageNote({
     (c) => c.derniereIrrigation && c.derniereIrrigation.getTime() >= geste.getTime() && c.derniereIrrigation.getTime() <= finGeste,
   )
 
+  if (db) {
+    await db.irrigationPlanifiee.deleteMany({ where: { id: { in: ids }, userId } })
+    for (const c of aRetablir) {
+      await db.culture.update({ where: { id: c.id }, data: { derniereIrrigation: precedente.get(c.id) ?? null } })
+    }
+    return { supprime: true, cultureIds }
+  }
   await prisma.$transaction([
     prisma.irrigationPlanifiee.deleteMany({ where: { id: { in: ids }, userId } }),
     ...aRetablir.map((c) =>

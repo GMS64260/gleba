@@ -277,12 +277,15 @@ export function ReferentielTab() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="inline-flex rounded-md border bg-white">
+        {/* Défile dans sa largeur au lieu d'élargir la page : à 360 px, la page
+            débordait et les dialogues, centrés sur elle, perdaient leur bouton
+            « Ajouter » hors de l'écran (équipe debug, D295). */}
+        <div className="flex max-w-full overflow-x-auto rounded-md border bg-white">
           {SOUS_REFS.map(({ key, label, icon: Icon }) => (
             <button
               key={key}
               onClick={() => setSousRef(key)}
-              className={`inline-flex items-center gap-1 px-3 py-1.5 text-sm border-l first:border-l-0 ${
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap px-3 py-1.5 text-sm border-l first:border-l-0 ${
                 sousRef === key ? "bg-lime-600 text-white" : "text-slate-700 hover:bg-slate-100"
               }`}
             >

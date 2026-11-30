@@ -192,6 +192,13 @@ export function VergerCalendarView({ year }: VergerCalendarViewProps) {
     return map
   }, [operations])
 
+  // Panneau du jour sur téléphone : sa liste est relue dans `eventsByDay` à
+  // chaque rendu, comme la bulle sur ordinateur. Figée à l'ouverture, une taille
+  // marquée faite restait sous son ancienne date (équipe debug, D110).
+  const operationsDuPanneau = selectedDayForMobile
+    ? eventsByDay.get(format(selectedDayForMobile.date, "yyyy-MM-dd")) ?? []
+    : []
+
   // Count operations this month
   const monthOpsCount = React.useMemo(() => {
     let total = 0
@@ -458,7 +465,9 @@ export function VergerCalendarView({ year }: VergerCalendarViewProps) {
 
             {/* Mobile Sheet */}
             <Sheet open={daySheetOpen} onOpenChange={setDaySheetOpen}>
-              <SheetContent side="bottom" className="h-auto max-h-[70dvh]">
+              {/* La feuille défile elle-même : plafonnée sans défilement, ses
+                  dernières opérations restaient sous le bas de l'écran (D268). */}
+              <SheetContent side="bottom" className="h-auto max-h-[70dvh] overflow-y-auto overscroll-contain">
                 <SheetHeader>
                   <SheetTitle>
                     {selectedDayForMobile &&
@@ -469,13 +478,11 @@ export function VergerCalendarView({ year }: VergerCalendarViewProps) {
                       )}
                   </SheetTitle>
                   <SheetDescription>
-                    {selectedDayForMobile?.events.length} opération(s)
+                    {operationsDuPanneau.length} opération(s)
                   </SheetDescription>
                 </SheetHeader>
-                <div className="py-4 space-y-2 overflow-y-auto">
-                  {selectedDayForMobile?.events.map((ouverte) => {
-                    // Opération à jour, pas la copie prise à l'ouverture du panneau.
-                    const op = operations.find((o) => o.id === ouverte.id) ?? ouverte
+                <div className="py-4 space-y-2">
+                  {operationsDuPanneau.map((op) => {
                     const config = TYPE_CONFIG[op.type] || TYPE_CONFIG.autre
                     const Icon = config.icon
                     return (

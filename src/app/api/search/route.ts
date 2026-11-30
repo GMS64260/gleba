@@ -75,7 +75,7 @@ export async function GET(request: NextRequest) {
       ] },
       take: TAKE,
       orderBy: { id: 'desc' },
-      select: { id: true, especeId: true, varieteId: true, plancheId: true, annee: true, espece: { select: SELECT_NOM_VISIBLE }, variete: { select: { ...SELECT_NOM_VISIBLE, espece: { select: SELECT_NOM_VISIBLE } } } },
+      select: { id: true, especeId: true, varieteId: true, plancheId: true, annee: true, planche: { select: { nom: true } }, espece: { select: SELECT_NOM_VISIBLE }, variete: { select: { ...SELECT_NOM_VISIBLE, espece: { select: SELECT_NOM_VISIBLE } } } },
     }),
     // Variétés que le compte voit, comme GET /api/varietes (règle cascadée sur
     // l'espèce) : la recherche listait les variétés privées des autres comptes.
@@ -159,7 +159,8 @@ export async function GET(request: NextRequest) {
     ...cultures.map((c): SearchItem => ({
       id: `culture-${c.id}`,
       label: `${nomVisible(c.espece, userId) ?? c.especeId ?? '?'}${c.varieteId ? ` — ${nomVisible(c.variete, userId) ?? c.varieteId}` : ''}`,
-      sub: `Culture ${c.annee} · planche ${c.plancheId || '—'}`,
+      // Le nom de la planche, jamais son identifiant technique (D300).
+      sub: `Culture ${c.annee} · planche ${c.planche?.nom ?? '—'}`,
       type: 'Culture',
       href: `/maraichage/cultures/${c.id}`,
     })),
