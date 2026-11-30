@@ -453,14 +453,17 @@ export default function EditEspecePage() {
         form.reset({
           familleId: especeData.familleId || null,
           nomLatin: especeData.nomLatin || null,
-          rendement: especeData.rendement || null,
+          // `??` et non `||` sur les nombres : 0 est une valeur (rendement à 0 kg,
+          // besoin en azote nul). Relu « vide », il était effacé à l'enregistrement
+          // suivant, quel que soit le champ modifié (équipe debug, D294).
+          rendement: especeData.rendement ?? null,
           uniteRendement:
             especeData.uniteRendement ?? uniteRendementParType(especeData.type),
           vivace: especeData.vivace || false,
-          besoinN: especeData.besoinN || null,
-          besoinP: especeData.besoinP || null,
-          besoinK: especeData.besoinK || null,
-          besoinEau: especeData.besoinEau || null,
+          besoinN: especeData.besoinN ?? null,
+          besoinP: especeData.besoinP ?? null,
+          besoinK: especeData.besoinK ?? null,
+          besoinEau: especeData.besoinEau ?? null,
           aPlanifier: especeData.aPlanifier ?? true,
           couleur: especeData.couleur || null,
           // Ticket QA cmvnu7ad8 — une sentinelle d'import (« NON_TROUVE ») ne
@@ -468,19 +471,19 @@ export default function EditEspecePage() {
           description: valeurRenseignee(especeData.description),
           categorie: especeData.categorie || null,
           niveau: especeData.niveau || null,
-          densite: especeData.densite || null,
-          etalement: especeData.etalement || null,
-          doseSemis: especeData.doseSemis || null,
-          tauxGermination: especeData.tauxGermination || null,
+          densite: especeData.densite ?? null,
+          etalement: especeData.etalement ?? null,
+          doseSemis: especeData.doseSemis ?? null,
+          tauxGermination: especeData.tauxGermination ?? null,
           temperatureGerm: valeurRenseignee(especeData.temperatureGerm),
-          joursLevee: especeData.joursLevee || null,
+          joursLevee: especeData.joursLevee ?? null,
           irrigation: valeurRenseignee(especeData.irrigation),
           conservation: especeData.conservation || null,
           effet: valeurRenseignee(especeData.effet),
           usages: valeurRenseignee(especeData.usages),
-          objectifAnnuel: especeData.objectifAnnuel || null,
-          prixKg: especeData.prixKg || null,
-          semaineTaille: especeData.semaineTaille || null,
+          objectifAnnuel: especeData.objectifAnnuel ?? null,
+          prixKg: especeData.prixKg ?? null,
+          semaineTaille: especeData.semaineTaille ?? null,
         })
         setIsLoading(false)
       })

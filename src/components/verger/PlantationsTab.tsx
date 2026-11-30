@@ -129,7 +129,9 @@ export function PlantationsTab() {
   const kpi = React.useMemo(() => {
     const total = campagnes.length
     const enCours = campagnes.filter((c) => ["planifiee", "prep_sol", "plantation", "suivi"].includes(c.statut)).length
-    const surfaceTotale = campagnes.reduce((s, c) => s + (c.surfaceHa || 0), 0)
+    // « Surface plantée » : seulement les plantations RÉALISÉES. Une campagne
+    // encore planifiée (ou rouverte) n'a rien planté (équipe debug, D274).
+    const surfaceTotale = campagnes.filter((c) => c.datePlantationReelle != null).reduce((s, c) => s + (c.surfaceHa || 0), 0)
     const plantsTotal = campagnes.reduce((s, c) => s + (c.nombrePlants || 0), 0)
     const reprises = campagnes.filter((c) => c.tauxReprise !== null).map((c) => c.tauxReprise as number)
     const tauxMoyen = reprises.length > 0 ? reprises.reduce((a, b) => a + b, 0) / reprises.length : null
@@ -298,7 +300,7 @@ export function PlantationsTab() {
                   <div className="grid grid-cols-3 gap-2 text-xs pt-1">
                     <div>
                       <p className="text-muted-foreground">Surface</p>
-                      <p className="font-medium">{c.surfaceHa ? `${c.surfaceHa} ha` : "—"}</p>
+                      <p className="font-medium">{c.surfaceHa != null ? `${c.surfaceHa} ha` : "—"}</p>
                     </div>
                     <div>
                       <p className="text-muted-foreground">Plants</p>

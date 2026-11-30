@@ -511,9 +511,11 @@ function TraçabilitéContent() {
                 variant="outline"
                 size="sm"
                 onClick={handlePrint}
+                aria-label="Imprimer / PDF"
+                title="Imprimer / PDF"
                 className="text-indigo-700 border-indigo-300 hover:bg-indigo-50"
               >
-                <Printer className="h-4 w-4 mr-1" />
+                <Printer className="h-4 w-4 mr-1" aria-hidden="true" />
                 <span className="hidden sm:inline">Imprimer / PDF</span>
               </Button>
               {/* PROMPT 11 LOT C — Export PDF / CSV du registre phyto (arrêté du 4 mai 2017 modifié). */}

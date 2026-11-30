@@ -6,9 +6,9 @@ import { convertirQuantitePharmacie } from '@/lib/elevage/unite-pharmacie'
 
 const schema = z.object({
   produitId: z.string().min(1),
-  numeroLot: z.string().trim().min(1).max(100),
+  numeroLot: z.string().trim().min(1, 'Numéro de lot : champ obligatoire.').max(100),
   quantite: z.coerce.number().min(0),
-  unite: z.string().trim().min(1).max(30),
+  unite: z.string().trim().min(1, 'Unité : champ obligatoire.').max(30),
   datePeremption: z.coerce.date().nullable().optional(),
   ordonnanceUrl: z.string().url().nullable().optional().or(z.literal('')),
   fournisseur: z.string().max(200).nullable().optional(),

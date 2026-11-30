@@ -3,13 +3,15 @@ import { dateEcritureSchema } from '@/lib/exercices'
 import { refusVentilationFournie } from '@/lib/comptabilite/ventilation-ttc'
 import { modeReglementSchema } from './reglement'
 import { pjUrlSchema } from './justificatif'
+import { categorieDeLAutreSens } from '@/lib/comptabilite/plan-comptable-agricole'
 
 const JOURNAUX = ['VE', 'AC', 'BQ', 'CA', 'OD'] as const
 
 const venteManuelleBase = z.object({
   // Dans l'horizon des exercices : au-delà, l'écriture serait introuvable (D73).
   date: dateEcritureSchema.optional(),
-  categorie: z.string().min(1, 'Catégorie requise'),
+  categorie: z.string().min(1, 'Catégorie requise')
+    .refine((c) => !categorieDeLAutreSens(c, 'vente'), 'Cette catégorie est une catégorie de dépense : choisissez une catégorie de vente.'),
   description: z.string().min(1, 'Description requise').max(500),
   quantite: z.number().min(0).nullable().optional(),
   unite: z.string().max(50).nullable().optional(),

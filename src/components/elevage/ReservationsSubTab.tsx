@@ -219,8 +219,8 @@ export function ReservationsSubTab() {
                       <DropdownMenuItem onClick={() => ouvrirApercu(`/api/elevage/reservations/${r.id}/document?type=attestation`, `Projet d'attestation — ${r.acquereurNom}`)}>Projet d’attestation</DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                  <Button variant="ghost" size="sm" onClick={() => openEdit(r)}><Pencil className="h-4 w-4" /></Button>
-                  <Button variant="ghost" size="sm" className="text-red-600" onClick={() => supprimer(r)}><Trash2 className="h-4 w-4" /></Button>
+                  <Button variant="ghost" size="sm" onClick={() => openEdit(r)} aria-label="Modifier la réservation" title="Modifier"><Pencil className="h-4 w-4" aria-hidden="true" /></Button>
+                  <Button variant="ghost" size="sm" className="text-red-600" onClick={() => supprimer(r)} aria-label="Supprimer la réservation" title="Supprimer"><Trash2 className="h-4 w-4" aria-hidden="true" /></Button>
                 </div>
               )
             })}

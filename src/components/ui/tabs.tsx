@@ -138,6 +138,9 @@ const Tabs = React.forwardRef<
     const avant = precedente.current
     precedente.current = { cle: storageKey, valeur: value }
     if (controlled && storageKey && value !== undefined && ongletAMemoriser(avant, storageKey, value, signature.split("|"))) {
+      // Un onglet imposé par l'adresse (lien de recherche, de notification) ne
+      // remplace pas la préférence : seul un choix fait dans l'écran la change.
+      if (Array.from(new URLSearchParams(window.location.search).values()).includes(value)) return
       // Dans un effet, une erreur de stockage démonterait l'écran : elle est ignorée.
       try { window.localStorage.setItem(storageKey, value) } catch { /* préférence non mémorisée */ }
     }

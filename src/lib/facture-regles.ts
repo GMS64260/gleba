@@ -102,6 +102,26 @@ export function dateIsoFacture(d: Date | string): string {
   return `${j.annee}-${j.mois}-${j.jour}`
 }
 
+/**
+ * Jour d'une pièce comptable à l'écran et dans les exports, « JJ/MM/AAAA », en
+ * heure de Paris quel que soit le fuseau de l'appareil : le même jour que sur
+ * le PDF et que dans les bornes d'exercice. `toLocaleDateString` du navigateur
+ * montrait une facture du 1er janvier au 31 décembre en Guadeloupe (D311).
+ * Chaîne vide pour une date absente ou illisible.
+ */
+export function formatJourPiece(d: Date | string | null | undefined): string {
+  if (d == null || d === "") return ""
+  const date = new Date(d)
+  if (Number.isNaN(date.getTime())) return ""
+  const j = jourFacture(date)
+  return `${j.jour}/${j.mois}/${j.annee}`
+}
+
+/** Aujourd'hui « AAAA-MM-JJ » à Paris : le jour que le serveur compare aux pièces (D312). */
+export function aujourdhuiPiece(maintenant: Date = new Date()): string {
+  return dateIsoFacture(maintenant)
+}
+
 /** AAAAMMJJ (CII, format 102). */
 export function date102Facture(d: Date | string): string {
   const j = jourFacture(d)

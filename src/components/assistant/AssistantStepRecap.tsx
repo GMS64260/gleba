@@ -191,10 +191,13 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
   const handleCreate = async () => {
     setLoading(true)
     try {
-      let plancheId = planche.id || state.selectedPlancheId
+      // Le mode décide : en « Nouvelle planche », l'identifiant d'une planche
+      // choisie plus tôt (ou restauré d'un brouillon) n'est jamais repris, sinon
+      // la culture partait sur l'ancienne planche (équipe debug, D285).
+      let plancheId = state.mode === 'new-planche' ? undefined : (state.selectedPlancheId || planche.id)
 
       // 1. Creer la planche si nouvelle
-      if (state.mode === 'new-planche' && !planche.id) {
+      if (state.mode === 'new-planche') {
         const basePlancheData = {
           largeur: planche.largeur,
           longueur: planche.longueur,

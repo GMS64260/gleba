@@ -101,12 +101,26 @@ export async function creerMouvementCheptel(
       const fiche = cible.animalId
         ? await tx.animal.findFirst({ where: { id: cible.animalId, userId }, select: { parcelleGeoId: true } })
         : await tx.lotAnimaux.findFirst({ where: { id: cible.lotId!, userId }, select: { parcelleGeoId: true } })
-      // Une bête sans position connue garde une origine libre (premier mouvement saisi).
+      // Une bête sans position connue garde une origine libre, mais seulement
+      // pour son PREMIER mouvement. Ensuite, « sans parcelle » est une position
+      // comme une autre : la même sortie envoyée depuis un second onglet
+      // annonçait encore l'ancienne parcelle et s'enregistrait deux fois
+      // (équipe debug, D280).
       const positionReelle = fiche?.parcelleGeoId ?? null
-      if (positionReelle !== null && (d.parcelleAvantId ?? null) !== positionReelle) {
+      if ((dernier || positionReelle !== null) && (d.parcelleAvantId ?? null) !== positionReelle) {
         throw new ErreurMouvementCheptel("La position a changé depuis l'ouverture de cet écran (autre onglet ou autre membre). Rechargez la page avant d'enregistrer ce déplacement : rien n'a été enregistré.", 409)
       }
     }
+  }
+  // Un déplacement change de place : « aucune parcelle → aucune parcelle » (une
+  // sortie pour un lot qui n'est nulle part) ou « A → A » n'en est pas un
+  // (équipe debug, D319). Contrôlé APRÈS l'origine : un écran périmé apprend
+  // d'abord que la position a changé.
+  if ((d.parcelleAvantId ?? null) === (d.parcelleApresId ?? null)) {
+    throw new ErreurMouvementCheptel(
+      d.parcelleApresId ? 'Le lot ou l’animal est déjà sur cette parcelle : aucun déplacement à enregistrer.' : 'Le lot ou l’animal n’est sur aucune parcelle : choisissez une parcelle de destination.',
+      422,
+    )
   }
   const mouvement = await tx.mouvementCheptel.create({
     data: {

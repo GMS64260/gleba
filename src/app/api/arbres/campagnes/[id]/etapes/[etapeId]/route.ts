@@ -4,6 +4,7 @@
  * DELETE - Supprimer
  */
 
+import { calculerResumeReprise } from "@/lib/verger/chronologie-reprise"
 import { NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
@@ -75,9 +76,19 @@ export async function PUT(request: NextRequest, { params }: Params) {
       })
 
       if (!plantation.campagne) return { etape, miroirRegenere: false }
+      // La reprise suit la plantation : rouverte, la campagne n'affiche plus
+      // un taux de reprise (elle gardait « 100 % » alors que la fiche la disait
+      // non réalisée, équipe debug, D289) ; recochée, elle retrouve le résumé
+      // de ses observations, qui restent à l'historique.
+      const reprise = plantation.campagne.datePlantationReelle === null
+        ? { tauxReprise: null, dateDernObservation: null }
+        : calculerResumeReprise(await tx.observationCampagne.findMany({
+            where: { campagneId, userId },
+            select: { id: true, date: true, tauxReprise: true },
+          }))
       const source = await tx.campagnePlantation.update({
         where: { id: campagneId, userId },
-        data: plantation.campagne,
+        data: { ...plantation.campagne, ...reprise },
       })
       // COM-05 : la dépense miroir du coût de la campagne est datée par la
       // plantation réelle, sinon prévue, sinon la création. Sans cette

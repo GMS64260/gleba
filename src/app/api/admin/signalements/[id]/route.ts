@@ -27,7 +27,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ error: 'Statut invalide.' }, { status: 400 })
     }
 
-    const existing = await prisma.signalement.findUnique({ where: { id }, select: { id: true } })
+    const existing = await prisma.signalement.findUnique({ where: { id }, select: { id: true, refType: true, refId: true, userId: true } })
     if (!existing) {
       return NextResponse.json({ error: 'Signalement introuvable.' }, { status: 404 })
     }
@@ -40,7 +40,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     if (depuis !== undefined && !STATUTS.includes(depuis as (typeof STATUTS)[number])) {
       return NextResponse.json({ error: 'Statut invalide.' }, { status: 400 })
     }
-    const maj = await prisma.signalement.updateMany({
+    const ecrire = (db: Pick<typeof prisma, 'signalement'>) => db.signalement.updateMany({
       where: { id, ...(depuis ? { statut: depuis } : {}) },
       data: {
         statut,
@@ -48,7 +48,31 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         resolvedById: rouvert ? null : getActeurId(session),
       },
     })
-    if (maj.count === 0) {
+    let maj: { count: number }
+    if (rouvert) {
+      // Un seul signalement OUVERT par membre et par entrée, règle tenue au
+      // dépôt sous ce même verrou : rouvrir un ancien signalement à côté d'un
+      // autre encore ouvert faisait ignorer le signalement suivant (D271).
+      const autre = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:signalement:${existing.userId}:${existing.refType}:${existing.refId}`}))`
+        const ouvert = await tx.signalement.findFirst({
+          where: { refType: existing.refType, refId: existing.refId, userId: existing.userId, statut: 'ouvert', NOT: { id } },
+          select: { id: true },
+        })
+        if (ouvert) return true
+        maj = await ecrire(tx)
+        return false
+      })
+      if (autre) {
+        return NextResponse.json(
+          { error: 'Ce membre a déjà un signalement ouvert sur cette entrée : traitez-le avant de rouvrir celui-ci.', code: 'DEJA_OUVERT' },
+          { status: 409 },
+        )
+      }
+    } else {
+      maj = await ecrire(prisma)
+    }
+    if (maj!.count === 0) {
       return NextResponse.json(
         { error: 'Ce signalement a déjà été traité ou rejeté depuis un autre onglet. Actualisez la liste.', code: 'MODIFIE_AILLEURS' },
         { status: 409 },

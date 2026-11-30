@@ -101,9 +101,14 @@ export async function ensureClientForUser(
   const nomNormalise = normaliserNomClient(nom)
   const candidats = await tx.client.findMany({
     where: { userId },
-    select: { id: true, nom: true },
+    select: { id: true, nom: true, email: true },
   })
-  const match = candidats.find((c) => normaliserNomClient(c.nom) === nomNormalise)
+  // Un homonyme qui porte une AUTRE adresse est une autre personne : la vente
+  // du second « Camille Martin » partait sur la fiche du premier (D273). Avec
+  // une adresse fournie, seul un homonyme sans adresse peut être repris.
+  const emailFourni = input.email?.trim().toLowerCase() || null
+  const match = candidats.find((c) =>
+    normaliserNomClient(c.nom) === nomNormalise && (!emailFourni || !c.email?.trim()))
   if (match) return match.id
 
   // Création

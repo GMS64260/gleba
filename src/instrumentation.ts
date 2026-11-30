@@ -16,6 +16,13 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
     try {
+      // Refus de validation en français pour toutes les routes (D256, D283).
+      await import('@/lib/validations/zod-fr')
+    } catch (error) {
+      console.error("[instrumentation] Messages de validation en français indisponibles:", error)
+    }
+
+    try {
       const { installErrorJournal } = await import('@/lib/error-journal')
       installErrorJournal()
     } catch (error) {

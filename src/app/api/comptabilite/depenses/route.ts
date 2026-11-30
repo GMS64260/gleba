@@ -289,6 +289,7 @@ export async function GET(request: NextRequest) {
       modeReglement?: string | null
       numeroPiece?: string | null
       tauxTVA?: number | null
+      pjUrl?: string | null
       comptable: boolean
     }
 
@@ -526,6 +527,8 @@ export async function GET(request: NextRequest) {
         modeReglement: d.modeReglement ?? null,
         numeroPiece: d.numeroPiece ?? null,
         tauxTVA: d.tauxTVA ?? null,
+        // Le justificatif enregistré se rouvre depuis la liste (D260).
+        pjUrl: d.pjUrl ?? null,
         categorie: libelleCategorieDepense(d.categorie),
         comptable: d.comptable,
       })

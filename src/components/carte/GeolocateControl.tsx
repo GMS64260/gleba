@@ -5,7 +5,7 @@
  * Centre la carte sur la position GPS de l'utilisateur
  */
 
-import { useState, useCallback } from "react"
+import { useState, useCallback, useEffect, useRef } from "react"
 import { useMap } from "react-leaflet"
 import L from "leaflet"
 import { Crosshair, Loader2 } from "lucide-react"
@@ -16,7 +16,17 @@ const GEOLOC_ZOOM = 16
 export default function GeolocateControl() {
   const map = useMap()
   const [loading, setLoading] = useState(false)
-  const [marker, setMarker] = useState<L.Marker | null>(null)
+  // Repère affiché et son minuteur, en références : le minuteur d'un ancien
+  // repère vidait l'état du suivant, qui restait alors sur la carte à côté du
+  // nouveau (équipe debug, D257).
+  const markerRef = useRef<L.Marker | null>(null)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current)
+    markerRef.current?.remove()
+    markerRef.current = null
+  }, [])
 
   const handleGeolocate = useCallback(async () => {
     if (!navigator.geolocation) {
@@ -35,9 +45,8 @@ export default function GeolocateControl() {
         map.setView(latlng, GEOLOC_ZOOM)
 
         // Supprimer l'ancien marqueur s'il existe
-        if (marker) {
-          marker.remove()
-        }
+        if (timerRef.current) clearTimeout(timerRef.current)
+        markerRef.current?.remove()
 
         // Ajouter un marqueur temporaire a la position
         // La bulle ne recentre pas la carte (`autoPan: false`) : son recentrage
@@ -49,12 +58,12 @@ export default function GeolocateControl() {
           .openPopup()
 
         // Supprimer le marqueur apres 10 secondes
-        setTimeout(() => {
+        markerRef.current = newMarker
+        timerRef.current = setTimeout(() => {
           newMarker.remove()
-          setMarker(null)
+          if (markerRef.current === newMarker) markerRef.current = null
         }, 10000)
 
-        setMarker(newMarker)
         setLoading(false)
       },
       (error) => {
@@ -79,7 +88,7 @@ export default function GeolocateControl() {
         maximumAge: 60000,
       }
     )
-  }, [map, marker])
+  }, [map])
 
   // bottom-20 : la bulle de l'assistant (48 px, à 1 rem du bas de la carte) est
   // peinte au-dessus de la carte et recouvrait ce bouton, dont le tap ouvrait

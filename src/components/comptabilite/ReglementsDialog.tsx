@@ -1,4 +1,5 @@
 'use client'
+import { formatJourPiece } from "@/lib/facture-regles"
 import * as React from 'react'
 import { useSession } from 'next-auth/react'
 import { Button } from '@/components/ui/button'
@@ -321,7 +322,7 @@ export function ReglementsDialog({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span>
-                      {new Date(r.date).toLocaleDateString('fr-FR')} · {r.modeReglement} ·{' '}
+                      {formatJourPiece(r.date)} · {r.modeReglement} ·{' '}
                       {argent(r.montant)}
                     </span>
                     {r.annuleLe ? (

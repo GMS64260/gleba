@@ -7,6 +7,8 @@
 import { SessionProvider as NextAuthSessionProvider } from "next-auth/react"
 import { IconContext } from "@phosphor-icons/react"
 import { GardeSession } from "./GardeSession"
+// Refus de validation en français dans tous les formulaires (D283).
+import "@/lib/validations/zod-fr"
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   return (

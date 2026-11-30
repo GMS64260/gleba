@@ -8,7 +8,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { SelectNatif } from '@/components/ui/select-natif'
 import { calculerDocument, contenuDocumentSchema, factureSansTaxe, type ContenuDocument } from '@/lib/commercial/regles'
-import { todayLocalISO } from '@/lib/format-utils'
+import { aujourdhuiPiece } from '@/lib/facture-regles'
 import { ChoisirStock, prixHTDuStock } from './ChoisirStock'
 import type { ArticleStockCommercial, TypeStockCommercial } from '@/lib/commercial/stock-types'
 import type { DocumentVue } from './DocumentsCommerciaux'
@@ -29,7 +29,8 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
   const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, prixUnitaire: String(l.prixUnitaire), tauxTVA: String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId })) || [nouvelleLigne()])
   const verrou = React.useRef(false)
   const [sauve, setSauve] = React.useState(false)
-  const today = todayLocalISO()
+  // Jour de Paris, celui que le serveur compare aux pièces (D312).
+  const today = aujourdhuiPiece()
   const [dateBrouillon, setDateBrouillon] = React.useState(copie ? today : initial?.date.slice(0, 10) || today)
   const [dateLivraison, setDateLivraison] = React.useState(copie ? '' : initial?.dateLivraison?.slice(0, 10) || '')
   const dans30jours = (() => { const d = new Date(); d.setDate(d.getDate() + 30); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()

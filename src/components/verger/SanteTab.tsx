@@ -8,6 +8,7 @@
  * Feature différenciante : aucun concurrent open-source ne propose ça
  */
 
+import { useRouter } from "next/navigation"
 import * as React from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -204,6 +205,7 @@ export function SanteTab() {
 // ============================================================
 
 function ObservationsSubTab() {
+  const router = useRouter()
   const { toast } = useToast()
   const [observations, setObservations] = React.useState<Observation[]>([])
   const [arbres, setArbres] = React.useState<Arbre[]>([])
@@ -309,7 +311,10 @@ function ObservationsSubTab() {
       justification: `Observation #${obs.id} — ${obs.diagnostic || obs.symptome || obs.type}`,
       observationLieeId: String(obs.id),
     })
-    window.location.href = `/interventions?prefill=${encodeURIComponent(params.toString())}`
+    // Navigation dans l'application, pas un chargement complet : après un
+    // rechargement, la vérification d'accès remonte la page, qui a déjà retiré
+    // `prefill` de l'adresse, et le formulaire ne s'ouvrait pas (équipe debug, D296).
+    router.push(`/interventions?prefill=${encodeURIComponent(params.toString())}`)
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -1667,6 +1672,20 @@ function RegistrePhytoSubTab() {
                 )}
               </CardContent>
             </Card>
+
+            {/* Surface traitée d'un produit de biocontrôle : mention obligatoire
+                du registre pour tout produit phytopharmaceutique, que le bloc
+                Conformité (réservé aux méthodes à Certiphyto) ne proposait pas
+                (équipe debug, D297). */}
+            {estMethodeProduitPhytopharmaceutique(addForm.methodeTraitement) && !methodeExigeCertiphyto(addForm.methodeTraitement) && (
+              <Card>
+                <CardContent className="pt-4">
+                  <Label htmlFor="ajout-surface-traitee">Surface traitée (ha) <span className="text-red-600">*</span></Label>
+                  <Input id="ajout-surface-traitee" type="number" step="0.01" min="0" value={addForm.surfaceTraiteeHa}
+                    onChange={(e) => setAddForm((f) => majBouillie({ ...f, surfaceTraiteeHa: e.target.value }))} placeholder="0.5" />
+                </CardContent>
+              </Card>
+            )}
 
             {/* DEV3 audit Marc — Bloc Conformité réglementaire (Bloquant #1)
                 Visible uniquement pour les méthodes chimiques (Certiphyto obligatoire). */}

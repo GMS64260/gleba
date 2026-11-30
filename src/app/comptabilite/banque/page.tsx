@@ -1,4 +1,5 @@
 'use client'
+import { formatJourPiece } from "@/lib/facture-regles"
 import * as React from 'react'
 import Link from 'next/link'
 import { FAMILLES_VIREMENT as VIREMENTS } from '@/lib/comptabilite/banque/familles-virement'
@@ -639,7 +640,7 @@ export default function BanquePage() {
                       <tr key={o.id} className="border-b align-top">
                         <td className="max-w-xs p-2">
                           <p>
-                            {new Date(o.date).toLocaleDateString('fr-FR')} ·{' '}
+                            {formatJourPiece(o.date)} ·{' '}
                             {compte(o.compteId)?.nom}
                           </p>
                           <p className="font-medium">{o.libelle}</p>
@@ -940,7 +941,7 @@ export default function BanquePage() {
               <optgroup label="Règlements déjà saisis">
                 {existants.map((r) => (
                   <option key={r.id} value={'reg:' + r.id}>
-                    {r.piece || r.libelle} · {new Date(r.date).toLocaleDateString('fr-FR')} ·{' '}
+                    {r.piece || r.libelle} · {formatJourPiece(r.date)} ·{' '}
                     {r.reference || r.libelle} · {argent(r.montant, r.devise)}
                   </option>
                 ))}
@@ -1079,7 +1080,7 @@ export default function BanquePage() {
               )
               .map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.compteNom} · {new Date(c.date).toLocaleDateString('fr-FR')} · {c.libelle}{' '}
+                  {c.compteNom} · {formatJourPiece(c.date)} · {c.libelle}{' '}
                   · {argent(c.montant, c.devise)}
                 </option>
               ))}

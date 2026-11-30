@@ -223,8 +223,10 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
                   size="sm"
                   onClick={() => handleDelete(station.id)}
                   className="text-red-400 hover:text-red-600"
+                  aria-label="Supprimer la station"
+                  title="Supprimer la station"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
                 </Button>
               </div>
             </div>

@@ -5,6 +5,7 @@
  * Bilan, Analyse, Export
  */
 
+import { formatJourPiece } from "@/lib/facture-regles"
 import { celluleCsv } from "@/lib/csv-cellule"
 import * as React from "react"
 import { useDevise } from "@/hooks/use-devise"
@@ -374,13 +375,13 @@ export default function RapportsPage() {
     if (type === 'revenus') {
       csv = 'Date;Module;Catégorie;Description;Montant;Devise;Client;Payé\n'
       revenus.forEach(r => {
-        csv += `${new Date(r.date).toLocaleDateString('fr-FR')};${celluleCsv(r.module)};${celluleCsv(r.categorie)};${celluleCsv(r.description)};${r.montant};${libelleDevise(r.monnaie === undefined ? devise : r.monnaie)};${celluleCsv(r.client || '')};${r.paye ? 'Oui' : 'Non'}\n`
+        csv += `${formatJourPiece(r.date)};${celluleCsv(r.module)};${celluleCsv(r.categorie)};${celluleCsv(r.description)};${r.montant};${libelleDevise(r.monnaie === undefined ? devise : r.monnaie)};${celluleCsv(r.client || '')};${r.paye ? 'Oui' : 'Non'}\n`
       })
       filename = `revenus_${selectedYear}.csv`
     } else if (type === 'depenses') {
       csv = 'Date;Module;Catégorie;Description;Montant;Devise;Fournisseur;Payé\n'
       depenses.forEach(d => {
-        csv += `${new Date(d.date).toLocaleDateString('fr-FR')};${celluleCsv(d.module)};${celluleCsv(d.categorie)};${celluleCsv(d.description)};${d.montant};${libelleDevise(d.monnaie === undefined ? devise : d.monnaie)};${celluleCsv(d.fournisseur || '')};${d.paye === null ? 'N/A' : d.paye ? 'Oui' : 'Non'}\n`
+        csv += `${formatJourPiece(d.date)};${celluleCsv(d.module)};${celluleCsv(d.categorie)};${celluleCsv(d.description)};${d.montant};${libelleDevise(d.monnaie === undefined ? devise : d.monnaie)};${celluleCsv(d.fournisseur || '')};${d.paye === null ? 'N/A' : d.paye ? 'Oui' : 'Non'}\n`
       })
       filename = `depenses_${selectedYear}.csv`
     } else {
@@ -997,7 +998,7 @@ export default function RapportsPage() {
                   </div>
                   {tvaData?.periode && (
                     <CardDescription>
-                      Période : {new Date(tvaData.periode.debut).toLocaleDateString('fr-FR')} au {new Date(tvaData.periode.fin).toLocaleDateString('fr-FR')}
+                      Période : {formatJourPiece(tvaData.periode.debut)} au {formatJourPiece(tvaData.periode.fin)}
                     </CardDescription>
                   )}
                 </CardHeader>

@@ -441,6 +441,18 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
     if (suivant !== state.nombrePlants) update({ nombrePlants: suivant })
   }, [state.surfaceHa, state.densitePlantsParHa, plantsEditesManuellement]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Symétrique : le nombre de plants saisi à la main refait la densité tant
+  // qu'elle n'a pas été saisie elle aussi. Sinon le dossier gardait la densité
+  // par défaut du type (500 plants/ha) pour 10 plants sur 0,1 ha (équipe debug, D288).
+  React.useEffect(() => {
+    if (!plantsEditesManuellement || densiteEditeeManuellement) return
+    const s = parseFloat(state.surfaceHa)
+    const n = parseFloat(state.nombrePlants)
+    if (!Number.isFinite(s) || !Number.isFinite(n) || s <= 0 || n < 0) return
+    const suivante = Math.round(n / s).toString()
+    if (suivante !== state.densitePlantsParHa) update({ densitePlantsParHa: suivante })
+  }, [state.surfaceHa, state.nombrePlants, plantsEditesManuellement, densiteEditeeManuellement]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const progress = ((state.step - 1) / STEPS.length) * 100
 
   const aides = state.typeFormation ? getAidesByType(state.typeFormation) : []

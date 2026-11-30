@@ -5,6 +5,7 @@
  */
 
 // Un import qui met à jour une fiche fait avancer sa version (formulaire ouvert prévenu).
+import { refusNombresImportes } from '@/lib/import/nombres-importes'
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { surfacePlanche } from '@/lib/planches/surface'
 import { typeAssociationImporte, desactivationAssociationImportee } from "@/lib/validations/association"
@@ -294,6 +295,10 @@ export async function POST(request: NextRequest) {
     } catch {
       return NextResponse.json({ error: 'Format JSON invalide' }, { status: 400 })
     }
+
+    // Avant toute écriture : une dimension négative n'entre pas par l'import (D264).
+    const refusNombres = refusNombresImportes(data)
+    if (refusNombres) return NextResponse.json({ error: refusNombres }, { status: 400 })
 
     const userId = session!.user.id
     // Sécurité (audit 2026-07 #29) : les référentiels (familles, fournisseurs,

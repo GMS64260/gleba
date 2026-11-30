@@ -12,6 +12,17 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import { ETAPES_TYPES, datePrevueEtapeType, type TypeFormation } from "@/data/essences-forestieres"
 
 // GET /api/arbres/campagnes?statut=...&type=...
+/**
+ * Nombre saisi dans un formulaire : `0` est une valeur, pas une absence. Le
+ * test « valeur ? … : null » effaçait une surface enregistrée à 0 ha (équipe
+ * debug, D267).
+ */
+function nombreSaisi(valeur: unknown, entier = false): number | null {
+  if (valeur == null || valeur === '') return null
+  const n = entier ? parseInt(String(valeur), 10) : parseFloat(String(valeur))
+  return Number.isFinite(n) ? n : null
+}
+
 export async function GET(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
@@ -106,15 +117,15 @@ export async function POST(request: NextRequest) {
         peuplementPrecedent: body.peuplementPrecedent || null,
         essencePrecedente: body.essencePrecedente || null,
         ageAvantCoupe: body.ageAvantCoupe ? parseInt(body.ageAvantCoupe) : null,
-        surfacePrecedenteHa: body.surfacePrecedenteHa ? parseFloat(body.surfacePrecedenteHa) : null,
+        surfacePrecedenteHa: nombreSaisi(body.surfacePrecedenteHa),
         productionBoisId: body.productionBoisId ? parseInt(body.productionBoisId) : null,
         parcelleGeoId: body.parcelleGeoId || null,
         zoneVergerId: body.zoneVergerId ? parseInt(body.zoneVergerId) : null,
-        surfaceHa: body.surfaceHa ? parseFloat(body.surfaceHa) : null,
+        surfaceHa: nombreSaisi(body.surfaceHa),
         especeId: body.especeId || null,
         essenceLibre: body.essenceLibre || null,
         varieteOuProvenance: body.varieteOuProvenance || null,
-        nombrePlants: body.nombrePlants ? parseInt(body.nombrePlants) : null,
+        nombrePlants: nombreSaisi(body.nombrePlants, true),
         densitePlantsParHa: densite,
         ecartementRang: body.ecartementRang ? parseFloat(body.ecartementRang) : null,
         ecartementPlant: body.ecartementPlant ? parseFloat(body.ecartementPlant) : null,

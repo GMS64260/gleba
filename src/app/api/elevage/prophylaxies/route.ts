@@ -7,7 +7,7 @@ import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVe
 const schema = z.object({
   id: z.string().optional(),
   especeAnimaleId: z.string().nullable().optional(),
-  type: z.string().trim().min(1).max(200),
+  type: z.string().trim().min(1, 'Type de prophylaxie : champ obligatoire.').max(200),
   datePrevue: z.coerce.date(),
   dateRealisee: z.coerce.date().nullable().optional(),
   statut: z.enum(['a_faire', 'realisee', 'annulee']).default('a_faire'),

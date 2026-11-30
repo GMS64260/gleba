@@ -129,6 +129,7 @@ function createColumns(
     },
     {
       accessorKey: "planche.nom",
+      enableSorting: false,
       header: "Planche",
       cell: ({ getValue }) => getValue() || "-",
     },
@@ -251,6 +252,7 @@ function createColumns(
     },
     {
       accessorKey: "etat",
+      enableSorting: false,
       header: "État",
       cell: ({ getValue }) => {
         const etat = getValue() as string
@@ -274,10 +276,23 @@ function createColumns(
     },
     {
       accessorKey: "_count.recoltes",
+      enableSorting: false,
       header: "Récoltes",
       cell: ({ getValue }) => getValue() || 0,
     },
   ]
+}
+
+/** Colonne du tableau → champ que `GET /api/cultures` sait trier. */
+const CHAMP_TRI_CULTURE: Record<string, string> = {
+  id: "id",
+  espece_id: "especeId",
+  variete_id: "varieteId",
+  annee: "annee",
+  dateSemis: "dateSemis",
+  datePlantation: "datePlantation",
+  dateRecolte: "dateRecolte",
+  quantite: "quantite",
 }
 
 export default function CulturesPage() {
@@ -312,6 +327,8 @@ function CulturesPageInner() {
   const [updatingIds, setUpdatingIds] = React.useState<ReadonlySet<number>>(new Set())
   const [pageIndex, setPageIndex] = React.useState(0)
   const [pageCount, setPageCount] = React.useState(0)
+  // Tri demandé au serveur, sur toute la liste et pas sur la page chargée (D308).
+  const [tri, setTri] = React.useState<{ champ: string; ordre: "asc" | "desc" } | null>(null)
   const [selectedEtat, setSelectedEtat] = React.useState('all')
   // Recherche envoyée au serveur : filtrer les 50 lignes de la page chargée
   // laissait croire qu'une culture d'une autre page n'existait pas.
@@ -416,6 +433,9 @@ function CulturesPageInner() {
       if (debouncedSearch) {
         url += `&search=${encodeURIComponent(debouncedSearch)}`
       }
+      if (tri) {
+        url += `&sortBy=${tri.champ}&sortOrder=${tri.ordre}`
+      }
       const response = await fetch(url)
       if (!response.ok) throw new Error("Erreur lors du chargement")
       const result = await response.json()
@@ -438,7 +458,7 @@ function CulturesPageInner() {
     } finally {
       if (demande === demandeRef.current) setIsLoading(false)
     }
-  }, [pageIndex, selectedEtat, toast, varieteId, plancheFiltre, anneeFiltre, debouncedSearch])
+  }, [pageIndex, selectedEtat, toast, varieteId, plancheFiltre, anneeFiltre, debouncedSearch, tri])
 
   // Anti-rebond de la recherche (300 ms), comme la liste des espèces.
   React.useEffect(() => {
@@ -559,7 +579,8 @@ function CulturesPageInner() {
               {plancheFiltre && (
                 <>
                   Filtre planche :{" "}
-                  <strong>{data.find((c) => c.planche?.id === plancheFiltre)?.planche?.nom ?? plancheFiltre}</strong>
+                  {/* Le nom, jamais l'identifiant technique : sans ligne chargée, un libellé neutre (D324). */}
+                  <strong>{data.find((c) => c.planche?.id === plancheFiltre)?.planche?.nom ?? "planche choisie"}</strong>
                 </>
               )}
               {plancheFiltre && anneeFiltre !== null && " · "}
@@ -580,7 +601,8 @@ function CulturesPageInner() {
         <div className="container mx-auto max-w-[1600px] px-4 pt-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
             <span>
-              Filtre variété : <strong>{varieteId}</strong>
+              Filtre variété :{" "}
+              <strong>{data.find((c) => c.variete?.id === varieteId)?.variete?.nom ?? "variété choisie"}</strong>
             </span>
             <Button variant="outline" size="sm" asChild>
               <Link href={urlSans("variete")}>Retirer ce filtre</Link>
@@ -625,6 +647,12 @@ function CulturesPageInner() {
           pageIndex={pageIndex}
           pageSize={pageSize}
           onPaginationChange={(page) => setPageIndex(page)}
+          onTriServeur={(etat) => {
+            const premier = etat[0]
+            const champ = premier ? CHAMP_TRI_CULTURE[premier.id] : undefined
+            setTri(champ ? { champ, ordre: premier.desc ? "desc" : "asc" } : null)
+            setPageIndex(0)
+          }}
           onAdd={handleAdd}
           onRefresh={fetchData}
           onRowClick={handleRowClick}

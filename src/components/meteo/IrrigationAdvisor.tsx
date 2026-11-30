@@ -313,8 +313,17 @@ function IrrigationAdvisorInterne({ parcelleId, lat, lng, scopeLabel }: Irrigati
     <div className="border rounded-lg bg-white overflow-hidden">
       {/* En-tete — cliquable pour réduire/agrandir */}
       <div
-        className="p-3 flex items-center justify-between cursor-pointer hover:bg-slate-50/50 transition-colors select-none"
+        className="p-3 flex items-center justify-between cursor-pointer hover:bg-slate-50/50 transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-600"
         onClick={() => setCollapsed(!collapsed)}
+        role="button"
+        tabIndex={0}
+        aria-expanded={!collapsed}
+        onKeyDown={(e) => {
+          // Repliable au clavier comme à la souris (équipe debug, D323).
+          if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return
+          e.preventDefault()
+          setCollapsed(!collapsed)
+        }}
       >
         <div className="flex items-center gap-2">
           <Droplets className="h-5 w-5 text-blue-500" />

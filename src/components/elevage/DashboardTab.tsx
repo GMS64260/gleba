@@ -406,7 +406,8 @@ export function DashboardTab({ year }: DashboardTabProps) {
         toast({ variant: 'destructive', title: `${echecs} soin${echecs > 1 ? 's' : ''} non enregistré${echecs > 1 ? 's' : ''}`, description: motif })
         fetchSoins()
       } else {
-        toast({ title: `${soins.length} soin(s) marqué(s) comme fait(s)` })
+        // Seuls les soins dus ont été envoyés, pas toute la liste chargée (D270).
+        toast({ title: `${soinsDus.length} soin(s) marqué(s) comme fait(s)` })
         // Recompte serveur (`stats.echeancesSoins`) : bandeau, badge et tuile
         // ne doivent pas garder les soins qui viennent d'être faits.
         fetchSoins()

@@ -78,6 +78,12 @@ interface DataTableProps<TData, TValue> {
   onRowClick?: (row: TData) => void
   onRowEdit?: (row: TData) => void
   onRowDelete?: (row: TData) => void
+  /**
+   * Liste paginée par le serveur : le tri lui est demandé (l'écran relit la
+   * page 1 dans l'ordre voulu) au lieu de trier les seules lignes chargées.
+   * Les colonnes que le serveur ne sait pas trier portent `enableSorting: false`.
+   */
+  onTriServeur?: (tri: SortingState) => void
   rowEditLabel?: string
   // Personnalisation
   title?: string
@@ -123,6 +129,7 @@ export function DataTable<TData, TValue>({
   onRowClick,
   onRowEdit,
   onRowDelete,
+  onTriServeur,
   rowEditLabel = "Modifier",
   title,
   searchPlaceholder = "Rechercher...",
@@ -209,6 +216,7 @@ export function DataTable<TData, TValue>({
                 className="h-8 w-8 p-0 hover:bg-red-100 hover:text-red-600"
                 onClick={() => onRowDelete(row.original)}
                 title="Supprimer"
+                aria-label="Supprimer"
               >
                 <Trash2 className="h-4 w-4" />
               </Button>
@@ -236,7 +244,11 @@ export function DataTable<TData, TValue>({
       globalFilter,
       pagination: onPaginationChange ? { pageIndex, pageSize } : paginationState,
     },
-    onSortingChange: setSorting,
+    onSortingChange: onTriServeur ? (updater) => {
+      const suivant = typeof updater === 'function' ? updater(sorting) : updater
+      setSorting(suivant)
+      onTriServeur(suivant)
+    } : setSorting,
     onColumnFiltersChange: setColumnFilters,
     onColumnVisibilityChange: setColumnVisibility,
     onRowSelectionChange: setRowSelection,
@@ -253,6 +265,9 @@ export function DataTable<TData, TValue>({
     getFilteredRowModel: getFilteredRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
     manualPagination: !!onPaginationChange,
+    // Tri demandé au serveur : trier la seule page chargée laissait les plus
+    // petits numéros sur la dernière page (équipe debug, D308).
+    manualSorting: !!onTriServeur,
   })
 
   const lignesFiltrees = table.getFilteredRowModel().rows

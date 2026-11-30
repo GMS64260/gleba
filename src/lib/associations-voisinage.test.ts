@@ -108,6 +108,15 @@ describe("semainesRecolteEffectives", () => {
     expect(semainesRecolteEffectives(debut, prolongee, null)).toBe(9)
   })
 
+  it("compte en semaines de calendrier : la culture suivante sur la planche ne cohabite pas (D293)", () => {
+    // Carotte récoltée du jeudi 01/07 (S26) au vendredi 20/08 (S33) ; poireau planté le lundi 23/08 (S34).
+    const semaines = semainesRecolteEffectives(new Date("2027-07-01T00:00:00Z"), new Date("2027-08-20T00:00:00Z"), 4)
+    expect(semaines).toBe(7)
+    const carotte = culture("A", "Carotte", 12, 26, semaines)
+    const poireau = culture("A", "Poireau", 34, 44, 6)
+    expect(cohabitent(carotte, poireau)).toBe(false)
+  })
+
   it("retombe sur l'itinéraire sans fin enregistrée ou quand la fin ne dépasse pas le début", () => {
     expect(semainesRecolteEffectives(debut, null, 3)).toBe(3)
     expect(semainesRecolteEffectives(null, prolongee, 3)).toBe(3)

@@ -84,11 +84,11 @@ function ParcelleCard({
       <div className="flex items-center justify-between">
         <span className="font-medium text-base">{parcelle.nom}</span>
         <div className="flex items-center gap-1">
-          <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => onEdit(parcelle)}>
-            <Pencil className="h-4 w-4 text-blue-600" />
+          <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => onEdit(parcelle)} aria-label={`Modifier ${parcelle.nom}`} title="Modifier">
+            <Pencil className="h-4 w-4 text-blue-600" aria-hidden="true" />
           </Button>
-          <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => onDelete(parcelle)}>
-            <Trash2 className="h-4 w-4 text-red-600" />
+          <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => onDelete(parcelle)} aria-label={`Supprimer ${parcelle.nom}`} title="Supprimer">
+            <Trash2 className="h-4 w-4 text-red-600" aria-hidden="true" />
           </Button>
         </div>
       </div>

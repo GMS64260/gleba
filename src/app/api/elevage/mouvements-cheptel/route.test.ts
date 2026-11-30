@@ -42,8 +42,9 @@ describe('POST mouvements-cheptel', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: 'user-1' } } })
-    mocks.lotFindFirst.mockResolvedValue({ id: 12 })
-    mocks.animalFindFirst.mockResolvedValue({ id: 7 })
+    // Position réelle des fiches : l'origine annoncée par l'écran lui est comparée (D223, D280).
+    mocks.lotFindFirst.mockResolvedValue({ id: 12, parcelleGeoId: 'parcelle-1' })
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, parcelleGeoId: 'parcelle-1' })
     mocks.parcelleFindFirst.mockResolvedValue({ id: 'parcelle-1' })
     mocks.mouvementCreate.mockResolvedValue({ id: 'mouvement-1' })
     // Le mouvement saisi est le plus récent : la position suit sa destination.
@@ -112,5 +113,27 @@ describe('POST mouvements-cheptel', () => {
       data: { parcelleGeoId: 'parcelle-2', version: { increment: 1 } },
     })
     expect(mocks.lotUpdateMany).not.toHaveBeenCalled()
+  })
+
+  it('refuse (409) la même sortie envoyée une seconde fois : le lot n’est plus sur la parcelle annoncée (D280)', async () => {
+    // Après la première sortie : lot sans parcelle, avec un mouvement au journal.
+    mocks.lotFindFirst.mockResolvedValue({ id: 12, parcelleGeoId: null })
+    mocks.mouvementFindFirst.mockResolvedValue({ parcelleApresId: null, date: new Date('2026-07-22T09:00:00.000Z') })
+
+    const response = await POST(request({ lotId: 12, parcelleAvantId: 'parcelle-1', parcelleApresId: null, date: '2026-07-22T10:00:00.000Z' }))
+
+    expect(response.status).toBe(409)
+    expect(mocks.mouvementCreate).not.toHaveBeenCalled()
+  })
+
+  it('refuse (422) une sortie pour un lot qui n’est sur aucune parcelle (D319)', async () => {
+    mocks.lotFindFirst.mockResolvedValue({ id: 12, parcelleGeoId: null })
+    mocks.mouvementFindFirst.mockResolvedValue(null)
+
+    const response = await POST(request({ lotId: 12, parcelleAvantId: null, parcelleApresId: null, date: '2026-07-22T10:00:00.000Z' }))
+
+    expect(response.status).toBe(422)
+    expect((await response.json()).error).toMatch(/aucune parcelle/)
+    expect(mocks.mouvementCreate).not.toHaveBeenCalled()
   })
 })

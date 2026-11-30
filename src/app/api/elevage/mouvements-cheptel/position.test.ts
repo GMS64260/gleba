@@ -30,11 +30,11 @@ vi.mock('@/lib/prisma', () => {
     $queryRaw: async () => [],
     $executeRaw: async () => 0,
     animal: {
-      findFirst: async () => ({ id: 7 }),
+      findFirst: async () => ({ id: 7, parcelleGeoId: etat.positionAnimal }),
       updateMany: async ({ data }: { data: { parcelleGeoId: string | null } }) => { etat.positionAnimal = data.parcelleGeoId; return { count: 1 } },
     },
     lotAnimaux: {
-      findFirst: async () => ({ id: 12 }),
+      findFirst: async () => ({ id: 12, parcelleGeoId: etat.positionLot }),
       updateMany: async ({ data }: { data: { parcelleGeoId: string | null } }) => { etat.positionLot = data.parcelleGeoId; return { count: 1 } },
     },
     parcelleGeo: { findFirst: async ({ where }: { where: { id: string } }) => ({ id: where.id }) },

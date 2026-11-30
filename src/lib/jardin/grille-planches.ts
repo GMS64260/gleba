@@ -46,3 +46,15 @@ export function positionsEnGrille<T extends PlancheEnGrille>(
     }
   })
 }
+
+/** Borne des positions du plan, en mètres : celle du schéma des planches (`posX`, `posY`). */
+export const POSITION_PLAN_MAX = 100
+
+/**
+ * Vrai si toutes les positions tiennent dans le plan. À vérifier AVANT
+ * d'appliquer une grille : l'enregistrement se fait planche par planche, et
+ * une position refusée laissait une grille à moitié écrite (D258).
+ */
+export function grilleDansLePlan(positions: ReadonlyArray<{ posX: number; posY: number }>): boolean {
+  return positions.every((p) => Math.abs(p.posX) <= POSITION_PLAN_MAX && Math.abs(p.posY) <= POSITION_PLAN_MAX)
+}

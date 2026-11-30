@@ -543,8 +543,8 @@ export default function ITPsPage() {
           </div>
         </div>
         <Link href="/maraichage/itps/calendrier">
-          <Button variant="outline" size="sm">
-            <Calendar className="h-4 w-4 mr-2" />
+          <Button variant="outline" size="sm" aria-label="Calendrier" title="Calendrier">
+            <Calendar className="h-4 w-4 mr-2" aria-hidden="true" />
             <span className="hidden sm:inline">Calendrier</span>
           </Button>
         </Link>

@@ -1393,7 +1393,7 @@ export function SanitaireReglementaireSubTab() {
         <form onSubmit={enregistrerTransmission} className="space-y-3">
           <div><Label>Déclaration</Label><Input value={declarationSelectionnee?.libelle || ''} disabled /></div>
           <div className="grid grid-cols-2 gap-3">
-            <div><Label>Date d’envoi</Label><Input required type="date" value={transmissionForm.transmisAt} onChange={e => setTransmissionForm(f => ({ ...f, transmisAt: e.target.value }))} /></div>
+            <div><Label>Date d’envoi</Label><Input required type="date" max={dateISO()} value={transmissionForm.transmisAt} onChange={e => setTransmissionForm(f => ({ ...f, transmisAt: e.target.value }))} /></div>
             <div><Label>Canal</Label><Select value={transmissionForm.canalTransmission} onValueChange={v => setTransmissionForm(f => ({ ...f, canalTransmission: v }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Portail EDE">Portail EDE</SelectItem><SelectItem value="Courriel">Courriel</SelectItem><SelectItem value="Courrier">Courrier</SelectItem><SelectItem value="Autre">Autre</SelectItem></SelectContent></Select></div>
           </div>
           <div><Label>Référence ou preuve</Label><Input required value={transmissionForm.referenceTransmission} onChange={e => setTransmissionForm(f => ({ ...f, referenceTransmission: e.target.value }))} placeholder="Accusé, bordereau, nom du fichier…" /></div>

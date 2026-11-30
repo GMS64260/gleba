@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { dateEcritureSchema } from '@/lib/exercices'
 import { refusVentilationFournie } from '@/lib/comptabilite/ventilation-ttc'
 import { pjUrlSchema } from './justificatif'
+import { categorieDeLAutreSens } from '@/lib/comptabilite/plan-comptable-agricole'
 
 const JOURNAUX = ['VE', 'AC', 'BQ', 'CA', 'OD'] as const
 const MODES_REGLEMENT = ['Espèces', 'Chèque', 'Virement', 'CB', 'Prélèvement', 'À crédit'] as const
@@ -9,7 +10,8 @@ const MODES_REGLEMENT = ['Espèces', 'Chèque', 'Virement', 'CB', 'Prélèvement
 const depenseManuelleBase = z.object({
   // Dans l'horizon des exercices : au-delà, l'écriture serait introuvable (D73).
   date: dateEcritureSchema.optional(),
-  categorie: z.string().min(1, 'Catégorie requise'),
+  categorie: z.string().min(1, 'Catégorie requise')
+    .refine((c) => !categorieDeLAutreSens(c, 'depense'), 'Cette catégorie est une catégorie de vente : choisissez une catégorie de dépense.'),
   description: z.string().min(1, 'Description requise').max(500),
   tauxTVA: z.number().min(0).max(100).optional().default(20),
   montant: z.number().min(0, 'Montant requis'),

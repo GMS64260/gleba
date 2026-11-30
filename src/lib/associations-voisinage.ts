@@ -6,6 +6,8 @@
  * `getAssociations` (planification) ne fait plus que charger les données.
  */
 
+import { differenceInCalendarISOWeeks } from 'date-fns'
+import { jourCivilStocke } from '@/lib/jour-civil'
 import {
   evaluerAssociations,
   type AlerteAssociation,
@@ -137,7 +139,15 @@ export function semainesRecolteEffectives(
   const jours = (finRecolte.getTime() - dateRecolte.getTime()) / 86_400_000
   // Une fin qui ne dépasse pas le début ne dit rien de la durée : repli.
   if (jours <= 0) return semainesItineraire
-  return Math.ceil(jours / 7)
+  // Semaines de calendrier entre les deux jours, pas « jours / 7 arrondi au
+  // dessus » : une récolte du jeudi S26 au vendredi S33 finit en S33, et non
+  // en S34 où elle « cohabitait » avec la culture plantée après elle sur la
+  // même planche (équipe debug, D293).
+  const midi = (d: Date) => {
+    const jour = jourCivilStocke(d)
+    return jour ? new Date(`${jour}T12:00:00`) : d
+  }
+  return differenceInCalendarISOWeeks(midi(finRecolte), midi(dateRecolte))
 }
 
 /**
