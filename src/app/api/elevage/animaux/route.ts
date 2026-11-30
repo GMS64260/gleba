@@ -1,4 +1,4 @@
-import { jourChange, motifArriveeAvantNaissance } from '@/lib/elevage/chronologie'
+import { jourChange, motifArriveeAvantNaissance, motifSortieAvantEntree } from '@/lib/elevage/chronologie'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -637,6 +637,14 @@ export async function PATCH(request: NextRequest) {
       if (refusChronologie) {
         return NextResponse.json({ error: refusChronologie, champ: 'dateArrivee' }, { status: 400 })
       }
+      // Même règle que la déclaration de décès : une arrivée corrigée ne passe
+      // pas après la sortie déjà enregistrée (équipe debug, D278).
+      const sortieFinale = 'dateSortie' in updateData ? (updateData.dateSortie as Date | null) : existing.dateSortie
+      const refusSortie = sortieFinale ? motifSortieAvantEntree(sortieFinale, {
+        dateNaissance: 'dateNaissance' in updateData ? (updateData.dateNaissance as Date | null) : existing.dateNaissance,
+        dateArrivee: 'dateArrivee' in updateData ? (updateData.dateArrivee as Date | null) : existing.dateArrivee,
+      }, { evenement: 'Sortie', sujet: "de l'animal" }) : null
+      if (refusSortie) return NextResponse.json({ error: refusSortie, champ: 'dateArrivee' }, { status: 400 })
     }
     if (pereIdentifiant !== undefined) updateData.pereIdentifiant = pereIdentifiant ?? null
     if (mereIdentifiant !== undefined) updateData.mereIdentifiant = mereIdentifiant ?? null

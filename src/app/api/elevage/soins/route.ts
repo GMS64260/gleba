@@ -424,6 +424,7 @@ export async function PATCH(request: NextRequest) {
       }
     }
 
+    let rappelCree: number | null = null
     const soin = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
       await controlerVersionFiche(tx, 'soins_animaux', id, lecture.version, 'Soin')
@@ -535,7 +536,7 @@ export async function PATCH(request: NextRequest) {
         data: { ...updateData, ...INCREMENT_VERSION },
         include: { animal: true, lot: true, produitVeterinaire: true },
       })
-      if (rappelAMaterialiser && rappelDemande) await materialiserRappelSoinFait(tx, session.user.id, updated, rappelDemande)
+      if (rappelAMaterialiser && rappelDemande) rappelCree = await materialiserRappelSoinFait(tx, session.user.id, updated, rappelDemande)
       let finalSoin = updated
 
       const injectionsExistantes = await lireInjections(tx, session.user.id, id)
@@ -596,7 +597,8 @@ export async function PATCH(request: NextRequest) {
     })
     invalidateKpi(session.user.id)
 
-    return NextResponse.json({ data: soin })
+    // `rappel` : même champ que la création, l'écran annonce le rappel planifié.
+    return NextResponse.json({ data: soin, ...(rappelCree != null ? { rappel: { id: rappelCree } } : {}) })
   } catch (error) {
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     if (error instanceof RefusDelaisSousVerrou) {

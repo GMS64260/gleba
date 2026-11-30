@@ -14,13 +14,16 @@ export const STERE_PER_M3_PLEIN = 1 / 0.6 // ≈ 1.667 stères par m³ plein
 export const M3_PLEIN_PER_STERE = 0.6     // 0.6 m³ plein par stère
 
 /**
- * Deux décimales, sauf quand elles écraseraient un petit volume à zéro : 2
- * litres de bois devenaient 0 stère, et le lot était refusé « sans quantité »
- * malgré son poids (équipe debug, D287). Six décimales dans ce seul cas.
+ * Deux décimales écrasaient un petit volume : 2 litres de bois devenaient
+ * 0 stère, et le lot était refusé « sans quantité » malgré son poids (équipe
+ * debug, D287). La précision suit donc la grandeur.
  */
 function arrondiVolume(converti: number, source: number): number {
-  const deuxDecimales = Math.round(converti * 100) / 100
-  return deuxDecimales !== 0 || source === 0 ? deuxDecimales : Math.round(converti * 1e6) / 1e6
+  // Sous une unité, quatre décimales (erreur relative sous 0,5 %), six si même
+  // elles donnaient zéro ; au-delà, deux décimales comme avant.
+  if (Math.abs(converti) >= 1 || source === 0) return Math.round(converti * 100) / 100
+  const quatre = Math.round(converti * 1e4) / 1e4
+  return quatre !== 0 ? quatre : Math.round(converti * 1e6) / 1e6
 }
 
 /** Convertit un volume en m³ plein vers stères. */

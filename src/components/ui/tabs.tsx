@@ -148,7 +148,8 @@ const Tabs = React.forwardRef<
 
   const handleValueChange = React.useCallback((next: string) => {
     if (!controlled) setInternalValue(next)
-    if (storageKey) window.localStorage.setItem(storageKey, next)
+    // Un stockage refusé (quota, navigation privée) ne bloque pas le changement d'onglet.
+    if (storageKey) { try { window.localStorage.setItem(storageKey, next) } catch { /* préférence non mémorisée */ } }
     onValueChangeRef.current?.(next)
   }, [controlled, storageKey])
 

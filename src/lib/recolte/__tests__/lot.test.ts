@@ -82,7 +82,8 @@ describe('conversion bois m³ / stère', () => {
 
   it('un très petit volume ne devient pas zéro stère (D287)', () => {
     expect(m3PleinToStere(0.002)).toBeGreaterThan(0)
-    expect(m3PleinToStere(0.002)).toBeCloseTo(0.003333, 6)
+    expect(m3PleinToStere(0.002)).toBe(0.0033)
+    expect(m3PleinToStere(0.003)).toBe(0.005)
   })
 
   it('null → null pour les deux fonctions', () => {

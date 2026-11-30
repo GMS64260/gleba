@@ -446,7 +446,7 @@ export async function POST(request: NextRequest) {
           lot: { select: { id: true, nom: true } },
         },
         orderBy: { finAttenteLait: 'desc' },
-        take: 60,
+        take: 500,
       })).filter((s) => jourParis(s.date) <= jourVente && s.finAttenteLait != null && jourParis(s.finAttenteLait) >= jourVente).slice(0, 20)
       if (attentes.length > 0) {
         const cibles = attentes.map((a) =>

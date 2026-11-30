@@ -83,7 +83,9 @@ export async function PUT(request: NextRequest, { params }: Params) {
       const reprise = plantation.campagne.datePlantationReelle === null
         ? { tauxReprise: null, dateDernObservation: null }
         : calculerResumeReprise(await tx.observationCampagne.findMany({
-            where: { campagneId, userId },
+            // Depuis cette plantation seulement : une observation antérieure
+            // à une plantation refaite ne dit rien de sa reprise.
+            where: { campagneId, userId, date: { gte: plantation.campagne.datePlantationReelle } },
             select: { id: true, date: true, tauxReprise: true },
           }))
       const source = await tx.campagnePlantation.update({

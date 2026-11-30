@@ -33,7 +33,8 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
   const today = aujourdhuiPiece()
   const [dateBrouillon, setDateBrouillon] = React.useState(copie ? today : initial?.date.slice(0, 10) || today)
   const [dateLivraison, setDateLivraison] = React.useState(copie ? '' : initial?.dateLivraison?.slice(0, 10) || '')
-  const dans30jours = (() => { const d = new Date(); d.setDate(d.getDate() + 30); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
+  // Trente jours après « aujourd'hui à Paris », en jours civils.
+  const dans30jours = new Date(Date.parse(`${today}T00:00:00Z`) + 30 * 86_400_000).toISOString().slice(0, 10)
   const sansTaxe = factureSansTaxe(regime) || !!clients.find((c) => c.id === Number(clientId))?.exonererTVA
   const nombre = (s: string) => Number(s.replace(',', '.'))
   const totaux = calculerDocument(lignes.map((l) => ({ ...l, quantite: nombre(l.quantite), prixUnitaire: nombre(l.prixUnitaire), tauxTVA: nombre(l.tauxTVA) as 5.5 })), sansTaxe)

@@ -2207,7 +2207,7 @@ function SailliesSubTab({ year }: { year?: number } = {}) {
 function DialogSaillie(props: {
   open: boolean
   onOpenChange: (b: boolean) => void
-  animaux: { id: number; nom: string | null; identifiant: string | null; sexe: string | null; race: string | null; especeAnimale?: { nom?: string | null; filiere?: string | null } | null }[]
+  animaux: { id: number; nom: string | null; identifiant: string | null; sexe: string | null; race: string | null; especeAnimaleId?: string | null; especeAnimale?: { id?: string | null; nom?: string | null; filiere?: string | null } | null }[]
   onCreated: () => void
   editingSaillie?: SaillieRow | null
 }) {
@@ -2266,11 +2266,14 @@ function DialogSaillie(props: {
     }
   }, [props.open, props.editingSaillie, versionSaillie])
 
-  // Campagnes de l'atelier de la femelle dont la période contient la date.
-  const filiereFemelle = props.animaux.find((a) => a.id === form.femelleId)?.especeAnimale?.filiere ?? null
-  const campagnesProposees = campagnes.filter((c) => !filiereFemelle || !c.filiere || c.filiere === filiereFemelle)
+  // Campagnes de l'ESPÈCE de la femelle (la filière « rente » réunit chèvres,
+  // brebis et vaches) dont la période contient la date. Rien n'est proposé
+  // d'office tant que la femelle n'est pas choisie.
+  const femelleChoisie = props.animaux.find((a) => a.id === form.femelleId)
+  const especeFemelle = femelleChoisie?.especeAnimaleId ?? femelleChoisie?.especeAnimale?.id ?? null
+  const campagnesProposees = campagnes.filter((c) => !especeFemelle || !c.especeAnimaleId || c.especeAnimaleId === especeFemelle)
   const idCampagneDeLaDate = (() => {
-    if (!form.date) return ""
+    if (!form.date || !femelleChoisie) return ""
     const dansPeriode = campagnesProposees.filter((c) =>
       c.dateDebut.slice(0, 10) <= form.date && (!c.dateFin || c.dateFin.slice(0, 10) >= form.date))
     return dansPeriode.length === 1 ? dansPeriode[0].id : ""

@@ -116,6 +116,8 @@ export default function SaisieRecoltePage() {
   const date = dateChoisie ?? jourNavigateur ?? ""
   // Jour civil de référence des classements « prête à récolter » : la date du formulaire.
   const jourReference = date || jourLocalISO(new Date())
+  // Dernier jour pour lequel la liste a été demandée.
+  const jourLu = React.useRef(jourReference)
   const champDate = React.useRef<HTMLInputElement>(null)
   React.useEffect(() => {
     // Une date tapée avant l'hydratation (champ alors vide côté React) reste
@@ -134,6 +136,15 @@ export default function SaisieRecoltePage() {
   // Recherche et pagination côté serveur. La temporisation regroupe la frappe ;
   // une nouvelle demande annule la précédente, y compris au démontage.
   React.useEffect(() => {
+    // Date changée : l'ordre « prêtes d'abord » aussi, la lecture repart de la
+    // page 1, après un court délai (la frappe d'une année émet une date
+    // complète à chaque chiffre).
+    const dateChangee = jourReference !== jourLu.current
+    jourLu.current = jourReference
+    if (dateChangee && pageCultures !== 1) {
+      setPageCultures(1)
+      return
+    }
     const controller = new AbortController()
     setEtatCultures("chargement")
     setCultures([])
@@ -172,7 +183,7 @@ export default function SaisieRecoltePage() {
         setCultures([])
         setEtatCultures("erreur")
       })
-    }, rechercheCultures.trim() ? 300 : 0)
+    }, rechercheCultures.trim() || dateChangee ? 300 : 0)
     return () => {
       clearTimeout(timer)
       controller.abort()

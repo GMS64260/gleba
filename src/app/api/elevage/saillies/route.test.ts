@@ -60,7 +60,7 @@ describe('PATCH /api/elevage/saillies — campagneId', () => {
     expect(await res.json()).toEqual({ error: 'Campagne introuvable', champ: 'campagneId' })
     expect(mocks.campagneFindFirst).toHaveBeenCalledWith({
       where: { id: 'campagne-autre-compte', userId: 'user-1' },
-      select: { id: true },
+      select: { id: true, especeAnimaleId: true },
     })
     expect(mocks.saillieUpdate).not.toHaveBeenCalled()
   })

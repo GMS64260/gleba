@@ -313,17 +313,8 @@ function IrrigationAdvisorInterne({ parcelleId, lat, lng, scopeLabel }: Irrigati
     <div className="border rounded-lg bg-white overflow-hidden">
       {/* En-tete — cliquable pour réduire/agrandir */}
       <div
-        className="p-3 flex items-center justify-between cursor-pointer hover:bg-slate-50/50 transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-600"
+        className="p-3 flex items-center justify-between cursor-pointer hover:bg-slate-50/50 transition-colors select-none"
         onClick={() => setCollapsed(!collapsed)}
-        role="button"
-        tabIndex={0}
-        aria-expanded={!collapsed}
-        onKeyDown={(e) => {
-          // Repliable au clavier comme à la souris (équipe debug, D323).
-          if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return
-          e.preventDefault()
-          setCollapsed(!collapsed)
-        }}
       >
         <div className="flex items-center gap-2">
           <Droplets className="h-5 w-5 text-blue-500" />
@@ -358,14 +349,25 @@ function IrrigationAdvisorInterne({ parcelleId, lat, lng, scopeLabel }: Irrigati
             disabled={refreshing}
             className="p-1 rounded hover:bg-slate-100 transition-colors text-slate-400 hover:text-slate-600 disabled:opacity-40"
             title="Recalculer maintenant"
+            aria-label="Recalculer maintenant"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
           </button>
-          {collapsed ? (
-            <ChevronDown className="h-4 w-4 text-slate-400" />
-          ) : (
-            <ChevronUp className="h-4 w-4 text-slate-400" />
-          )}
+          {/* Repli au clavier : un vrai bouton, à côté de « Recalculer », pas
+              un rôle posé sur l'en-tête qui contient déjà un bouton (D323). */}
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); setCollapsed(!collapsed) }}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? "Afficher le conseil d'irrigation" : "Replier le conseil d'irrigation"}
+            className="p-1 rounded hover:bg-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+          >
+            {collapsed ? (
+              <ChevronDown className="h-4 w-4 text-slate-400" aria-hidden="true" />
+            ) : (
+              <ChevronUp className="h-4 w-4 text-slate-400" aria-hidden="true" />
+            )}
+          </button>
         </div>
       </div>
 

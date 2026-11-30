@@ -100,6 +100,8 @@ function createColumns(
     },
     {
       accessorKey: "espece.id",
+      // Le serveur ne sait trier que sur l'identifiant, pas sur le nom affiché.
+      enableSorting: false,
       header: "Espèce",
       cell: ({ row }) => {
         const espece = row.original.espece
@@ -117,6 +119,8 @@ function createColumns(
     },
     {
       accessorKey: "variete.id",
+      // Le serveur ne sait trier que sur l'identifiant, pas sur le nom affiché.
+      enableSorting: false,
       header: "Variété",
       // Quand la variété n'est pas renseignée, l'API assigne un placeholder
       // nommé « <Espèce> — Non spécifiée » → redondant avec la colonne
@@ -286,8 +290,6 @@ function createColumns(
 /** Colonne du tableau → champ que `GET /api/cultures` sait trier. */
 const CHAMP_TRI_CULTURE: Record<string, string> = {
   id: "id",
-  espece_id: "especeId",
-  variete_id: "varieteId",
   annee: "annee",
   dateSemis: "dateSemis",
   datePlantation: "datePlantation",

@@ -8,8 +8,8 @@ function base(clients: Array<{ id: number; nom: string; email: string | null }>)
   const create = vi.fn().mockResolvedValue({ id: 99 })
   const tx = {
     client: {
-      findFirst: vi.fn(async ({ where }: { where: { email?: string } }) =>
-        clients.find((c) => c.email === where.email) ?? null),
+      findFirst: vi.fn(async ({ where }: { where: { email?: { equals: string } } }) =>
+        clients.find((c) => c.email?.toLowerCase() === where.email?.equals.toLowerCase()) ?? null),
       findMany: vi.fn(async () => clients),
       create,
     },
@@ -42,5 +42,11 @@ describe("ensureClientForUser : homonymes (D273)", () => {
   it("sans adresse fournie, garde le rapprochement par nom", async () => {
     const { tx } = base([{ id: 1, nom: "Camille Martin", email: "camille.un@example.org" }])
     expect(await ensureClientForUser("u1", { nom: "Camille Martin" }, tx)).toBe(1)
+  })
+
+  it("retrouve une fiche saisie à la main avec des majuscules dans l'adresse", async () => {
+    const { tx, create } = base([{ id: 1, nom: "Camille Martin", email: "Camille.Martin@example.org" }])
+    expect(await ensureClientForUser("u1", { nom: "Camille Martin", email: "camille.martin@example.org" }, tx)).toBe(1)
+    expect(create).not.toHaveBeenCalled()
   })
 })

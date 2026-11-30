@@ -416,7 +416,7 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
  * sur le soin fait, et aucun rappel n'apparaissait. Même matérialisation ici,
  * à partir du soin tel qu'il vient d'être enregistré. Idempotent : un soin à
  * faire de même cible, même type et même jour n'est pas créé une seconde fois.
- * Renvoie l'identifiant du rappel créé, ou `null` s'il existait déjà.
+ * Renvoie l'identifiant du rappel, créé ou déjà présent à l'identique.
  */
 export async function materialiserRappelSoinFait(
   tx: Prisma.TransactionClient,
@@ -427,16 +427,18 @@ export async function materialiserRappelSoinFait(
     | 'unite' | 'veterinaire' | 'nbInjections' | 'intervalleInjectionsHeures' | 'tempsAttenteLaitJ'
     | 'tempsAttenteViandeJ' | 'tempsAttenteOeufsJ' | 'delaiAttenteSource'>,
   datePrevue: Date,
-): Promise<number | null> {
+): Promise<number> {
   const debutJour = new Date(Date.UTC(datePrevue.getUTCFullYear(), datePrevue.getUTCMonth(), datePrevue.getUTCDate()))
   const dejaPlanifie = await tx.soinAnimal.findFirst({
     where: {
       userId, fait: false, animalId: soin.animalId, lotId: soin.lotId, type: soin.type,
+      // Même produit : deux vaccins du même jour ont chacun leur rappel.
+      produitId: soin.produitId, produit: soin.produit,
       datePrevue: { gte: debutJour, lt: new Date(debutJour.getTime() + 86_400_000) },
     },
     select: { id: true },
   })
-  if (dejaPlanifie) return null
+  if (dejaPlanifie) return dejaPlanifie.id
   const rappel = await tx.soinAnimal.create({
     data: {
       userId,

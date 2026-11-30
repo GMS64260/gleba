@@ -23,8 +23,8 @@ export function BoutiqueHeaderButton() {
   }
   return (
     <Link href="/boutique">
-      <Button variant="outline" size="sm" aria-label="Boutique" title="Boutique" className="border-lin bg-craie text-encre hover:bg-papier hover:text-encre">
-        <Store className="mr-1 h-4 w-4 text-ardoise" aria-hidden="true" />
+      <Button variant="outline" size="sm" className="border-lin bg-craie text-encre hover:bg-papier hover:text-encre">
+        <Store className="mr-1 h-4 w-4 text-ardoise" />
         <span className="hidden sm:inline">Boutique</span>
       </Button>
     </Link>
