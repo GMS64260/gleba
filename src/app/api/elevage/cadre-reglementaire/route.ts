@@ -214,11 +214,12 @@ export async function PATCH(request: NextRequest) {
 
     const result = await prisma.$transaction(async (tx) => {
       if (parsed.data.kind === "lieu") {
-        await controlerVersionFiche(tx, 'lieux_detention_elevage', parsed.data.id!, lecture.version, 'Lieu')
         const before = await tx.lieuDetentionElevage.findFirst({
           where: { id: parsed.data.id, exploitationId: exploitation.id },
         })
         if (!before) throw new ErreurCadreReglementaire("Lieu introuvable", 404)
+        // Appartenance d'abord : la version d'une fiche d'un autre compte ne se lit ni ne se verrouille.
+        await controlerVersionFiche(tx, 'lieux_detention_elevage', before.id, lecture.version, 'Lieu')
         await verifierParentLieu(
           tx,
           exploitation.id,
@@ -247,11 +248,11 @@ export async function PATCH(request: NextRequest) {
         return updated
       }
 
-      await controlerVersionFiche(tx, 'intervenants_elevage', parsed.data.id!, lecture.version, 'Intervenant')
       const before = await tx.intervenantElevage.findFirst({
         where: { id: parsed.data.id, exploitationId: exploitation.id },
       })
       if (!before) throw new ErreurCadreReglementaire("Intervenant introuvable", 404)
+      await controlerVersionFiche(tx, 'intervenants_elevage', before.id, lecture.version, 'Intervenant')
       const updated = await tx.intervenantElevage.update({
         where: { id: before.id },
         data: { ...parsed.data.data, ...INCREMENT_VERSION },

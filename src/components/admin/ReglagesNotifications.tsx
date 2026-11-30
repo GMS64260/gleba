@@ -191,7 +191,14 @@ export function ReglagesNotifications() {
   const [emailTestInput, setEmailTestInput] = React.useState("")
   const [sendingTest, setSendingTest] = React.useState(false)
 
-  const chargerReglages = React.useCallback(async (afficherChargement = true): Promise<boolean> => {
+  // Valeurs du serveur à la dernière lecture : sert à reconnaître un brouillon
+  // d'une autre carte, à garder quand une carte vient d'être enregistrée (D276).
+  const initiauxRef = React.useRef<Reglages | null>(null)
+
+  const chargerReglages = React.useCallback(async (
+    afficherChargement = true,
+    enregistre?: { cles: readonly SettingKey[]; secret?: "smtp" | "vapid" },
+  ): Promise<boolean> => {
     if (afficherChargement) setLoading(true)
 
     try {
@@ -202,10 +209,30 @@ export function ReglagesNotifications() {
       }
 
       const valeurs = data as Reglages
-      setReglages(valeurs)
+      const anciens = initiauxRef.current
+      if (enregistre && anciens) {
+        // Relecture après l'enregistrement d'UNE carte : les saisies en cours
+        // des autres cartes restent à l'écran.
+        setReglages((precedent) => {
+          if (!precedent) return valeurs
+          const suivant = { ...valeurs }
+          for (const cle of Object.keys(valeurs) as SettingKey[]) {
+            if (enregistre.cles.includes(cle) || !precedent[cle] || !anciens[cle]) continue
+            if (!valeursEgales(precedent[cle].valeur, anciens[cle].valeur)) {
+              suivant[cle] = { ...valeurs[cle], valeur: precedent[cle].valeur }
+            }
+          }
+          return suivant
+        })
+        if (enregistre.secret === "smtp") setMotDePasseSaisi("")
+        if (enregistre.secret === "vapid") setClePriveeVapidSaisie("")
+      } else {
+        setReglages(valeurs)
+        setMotDePasseSaisi("")
+        setClePriveeVapidSaisie("")
+      }
+      initiauxRef.current = valeurs
       setReglagesInitiaux(valeurs)
-      setMotDePasseSaisi("")
-      setClePriveeVapidSaisie("")
       setErreur(null)
       return true
     } catch (error) {
@@ -276,7 +303,7 @@ export function ReglagesNotifications() {
         }
       }
 
-      const actualises = await chargerReglages(false)
+      const actualises = await chargerReglages(false, { cles: clesModifiees })
       if (actualises) {
         toast({ title: "Réglages enregistrés" })
       }
@@ -372,7 +399,7 @@ export function ReglagesNotifications() {
         }
       }
 
-      const actualises = await chargerReglages(false)
+      const actualises = await chargerReglages(false, { cles: modifiees, secret: "smtp" })
       if (actualises) {
         toast({ title: "Réglages enregistrés" })
       }
@@ -473,7 +500,7 @@ export function ReglagesNotifications() {
         }
       }
 
-      const actualises = await chargerReglages(false)
+      const actualises = await chargerReglages(false, { cles: modifiees, secret: "vapid" })
       if (actualises) {
         toast({ title: "Réglages VAPID enregistrés" })
       }

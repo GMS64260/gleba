@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { requireAdminApi } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
 import type { BugStatus, BugType, BugPriority, Prisma } from "@prisma/client"
+import { rangerRetoursParStatut, TRI_RETOURS_RECENTS } from "@/lib/admin/ordre-retours"
 
 export const dynamic = "force-dynamic"
 
@@ -46,7 +47,7 @@ export async function GET(request: Request) {
     ]
   }
 
-  const bugs = await prisma.bugReport.findMany({
+  const recents = await prisma.bugReport.findMany({
     where,
     include: {
       user: { select: { id: true, email: true, name: true } },
@@ -55,9 +56,10 @@ export async function GET(request: Request) {
         orderBy: { changedAt: "desc" },
       },
     },
-    orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+    orderBy: TRI_RETOURS_RECENTS,
     take: 500,
   })
+  const bugs = rangerRetoursParStatut(recents)
 
   return NextResponse.json({ bugs })
 }

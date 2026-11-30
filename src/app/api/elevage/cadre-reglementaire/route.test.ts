@@ -3,6 +3,7 @@ import { NextRequest } from "next/server"
 
 const mocks = vi.hoisted(() => ({
   requireAuthApi: vi.fn(),
+  versionEnBase: vi.fn(),
   exploitationFindUnique: vi.fn(),
   transaction: vi.fn(),
   lieuFindFirst: vi.fn(),
@@ -105,7 +106,48 @@ describe("API cadre réglementaire élevage", () => {
       declarationReglementaireEvenement: {
         create: mocks.auditCreate,
       },
+      $queryRawUnsafe: mocks.versionEnBase,
     }))
+  })
+
+  describe("version de fiche (D291)", () => {
+    const corps = (versionLue?: number) => ({
+      kind: "intervenant",
+      id: "intervenant-1",
+      ...(versionLue === undefined ? {} : { versionLue }),
+      data: { role: "DETENTEUR", statut: "ACTIF", nom: "Alice Martin", especes: [], typesProduction: [] },
+    })
+    beforeEach(() => {
+      mocks.exploitationFindUnique.mockResolvedValue({ id: "exploitation-1" })
+      mocks.intervenantFindFirst.mockResolvedValue({ id: "intervenant-1", exploitationId: "exploitation-1", nom: "Alice Martin" })
+      mocks.versionEnBase.mockResolvedValue([{ version: 3 }])
+    })
+
+    it("refuse en 409 le formulaire resté ouvert, sans rien écrire", async () => {
+      const response = await PATCH(request("PATCH", corps(2)))
+      expect(response.status).toBe(409)
+      expect(await response.json()).toMatchObject({ code: "MODIFIE_AILLEURS", versionActuelle: 3 })
+      expect(mocks.intervenantUpdate).not.toHaveBeenCalled()
+    })
+
+    it("écrit et fait avancer la version quand la fiche lue est à jour", async () => {
+      const response = await PATCH(request("PATCH", corps(3)))
+      expect(response.status).toBe(200)
+      expect(mocks.intervenantUpdate.mock.calls[0][0].data).toMatchObject({ version: { increment: 1 } })
+    })
+
+    it("ne lit pas la version d'une fiche d'une autre exploitation", async () => {
+      mocks.intervenantFindFirst.mockResolvedValue(null)
+      const response = await PATCH(request("PATCH", corps(2)))
+      expect(response.status).toBe(404)
+      expect(mocks.versionEnBase).not.toHaveBeenCalled()
+    })
+
+    it("un onglet ouvert avant la livraison (sans version lue) écrit comme avant", async () => {
+      const response = await PATCH(request("PATCH", corps()))
+      expect(response.status).toBe(200)
+      expect(mocks.versionEnBase).not.toHaveBeenCalled()
+    })
   })
 
   it("scope la lecture sur l’exploitation du compte authentifié", async () => {

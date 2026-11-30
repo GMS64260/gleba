@@ -540,8 +540,8 @@ function EspecesPageContent() {
           <Tabs value={selectedType} onValueChange={handleTypeChange}>
             <TabsList className="flex-wrap h-auto gap-1">
               {displayTypes.map(({ value, label, icon: Icon }) => (
-                <TabsTrigger key={value} value={value} className="flex items-center gap-1">
-                  <Icon className="h-4 w-4" />
+                <TabsTrigger key={value} value={value} aria-label={label} title={label} className="flex items-center gap-1">
+                  <Icon className="h-4 w-4" aria-hidden="true" />
                   <span className="hidden sm:inline">{label}</span>
                 </TabsTrigger>
               ))}

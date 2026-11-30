@@ -63,11 +63,23 @@ export async function lireCommunauteVegetal(especeId: string, acteurId: string |
       reponses: d.reponses.slice().reverse().map(r => ({ id: r.id, contenu: r.contenu, signature: r.signature, createdAt: r.createdAt.toISOString(), supprimable: admin || (acteurId !== null && r.userId === acteurId) })) })),
   }
 }
+/** Texte JSON à clés triées : `jsonb` ne rend pas les clés dans l'ordre d'écriture. */
+function jsonStable(valeur: unknown): string {
+  return JSON.stringify(valeur, (_cle, v) => v && typeof v === "object" && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b))) : v)
+}
 export async function proposerContribution(especeId: string, acteurId: string, proposition: PropositionEncyclopedie) {
   return prisma.$transaction(async tx => {
     await especePublique(especeId, tx)
     const actuelle = await tx.revisionEncyclopedie.findFirst({ where: { especeId, section: proposition.section, cibleType: "SECTION", refId: "" }, orderBy: { version: "desc" } })
     if ((actuelle?.id ?? null) !== proposition.revisionBaseId) throw new ErreurEncyclopedie(409, "Cette section a changé. Actualisez la fiche avant de soumettre votre texte.")
+    // Le même texte envoyé deux fois (deux onglets, double clic) ne laisse qu'une
+    // proposition en attente : lecture et création sous le même verrou (D275).
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:contribution:${acteurId}:${especeId}:${proposition.section}`}))`
+    const deja = await tx.contributionEncyclopedie.findFirst({
+      where: { especeId, userId: acteurId, section: proposition.section, cibleType: "SECTION", refId: "", statut: "EN_ATTENTE", contenu: proposition.contenu },
+      include: { espece: { select: { id: true, nom: true } } }, orderBy: { createdAt: "desc" } })
+    if (deja) return { ...contributionVue(deja), deja: true as const }
     const c = await tx.contributionEncyclopedie.create({ data: { especeId, userId: acteurId, section: proposition.section,
       contenu: proposition.contenu, source: proposition.source, motif: proposition.motif, signature: proposition.signature,
       revisionBaseId: proposition.revisionBaseId, licence: "CC BY 4.0", cibleType: "SECTION", refId: "" }, include: { espece: { select: { id: true, nom: true } } } })
@@ -85,6 +97,14 @@ export async function proposerCorrectionCiblee(acteurId: string, proposition: Pr
     const json = snapshotJson(snapshot)
     const detail = detailCorrection(json, changements)
     if (!detail) throw new ErreurEncyclopedie(400, "Correction invalide.")
+    // Même garde que pour un texte de section : une correction identique déjà en
+    // attente n'est pas déposée une seconde fois (D275).
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:contribution:${acteurId}:${snapshot.espece.id}:${snapshot.cibleType}:${snapshot.refId}`}))`
+    const enAttente = await tx.contributionEncyclopedie.findMany({
+      where: { especeId: snapshot.espece.id, userId: acteurId, section, cibleType: snapshot.cibleType, refId: snapshot.refId, statut: "EN_ATTENTE" },
+      include: { espece: { select: { id: true, nom: true } } }, orderBy: { createdAt: "desc" }, take: 20 })
+    const deja = enAttente.find(c => jsonStable(c.changements) === jsonStable(changements))
+    if (deja) return { ...contributionVue(deja), deja: true as const }
     const c = await tx.contributionEncyclopedie.create({ data: {
       especeId: snapshot.espece.id, userId: acteurId, signature: proposition.signature, section,
       cibleType: snapshot.cibleType, refId: snapshot.refId, snapshot: json, changements,

@@ -121,7 +121,9 @@ const Tabs = React.forwardRef<
     const currentParams = new URLSearchParams(window.location.search)
     const hasExplicitDeepLink = Array.from(currentParams.values()).some((requested) => allowedValues.includes(requested))
     if (hasExplicitDeepLink) return
-    const stored = window.localStorage.getItem(storageKey)
+    // Stockage refusé (navigation privée, quota) : l'écran reste utilisable.
+    let stored: string | null = null
+    try { stored = window.localStorage.getItem(storageKey) } catch { return }
     if (!stored || !allowedValues.includes(stored)) return
     if (controlled) onValueChangeRef.current?.(stored)
     else setInternalValue(stored)
@@ -136,7 +138,8 @@ const Tabs = React.forwardRef<
     const avant = precedente.current
     precedente.current = { cle: storageKey, valeur: value }
     if (controlled && storageKey && value !== undefined && ongletAMemoriser(avant, storageKey, value, signature.split("|"))) {
-      window.localStorage.setItem(storageKey, value)
+      // Dans un effet, une erreur de stockage démonterait l'écran : elle est ignorée.
+      try { window.localStorage.setItem(storageKey, value) } catch { /* préférence non mémorisée */ }
     }
   }, [controlled, signature, storageKey, value])
 

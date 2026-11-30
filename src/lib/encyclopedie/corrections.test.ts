@@ -11,7 +11,7 @@ vi.mock("@/lib/prisma", () => ({ default: {
   iTP: { findFirst: m.itp, update: m.itpUpdate }, variete: { findFirst: m.variete, update: m.varieteUpdate },
   revisionEncyclopedie: { findFirst: m.revisionFirst, findMany: m.revisions, create: m.revisionCreate },
   contributionEncyclopedie: { findUnique: m.contribution, create: m.contributionCreate, findMany: m.contributions, updateMany: m.contributionUpdate },
-  discussionEncyclopedie: { findMany: m.discussions }, $queryRaw: m.raw, $transaction: m.transaction,
+  discussionEncyclopedie: { findMany: m.discussions }, $queryRaw: m.raw, $executeRaw: vi.fn().mockResolvedValue(0), $transaction: m.transaction,
 } }))
 import prisma from "@/lib/prisma"
 import { correctionCibleeSchema } from "./validation"

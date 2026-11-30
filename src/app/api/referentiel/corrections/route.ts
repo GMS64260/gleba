@@ -8,6 +8,9 @@ export async function POST(request: Request) {
   if (error) return error
   const body = correctionCibleeSchema.safeParse(await request.json().catch(() => null))
   if (!body.success) return corpsInvalide()
-  try { return NextResponse.json({ contribution: await proposerCorrectionCiblee(getActeurId(session), body.data) }, { status: 201 }) }
+  try {
+    const contribution = await proposerCorrectionCiblee(getActeurId(session), body.data)
+    return NextResponse.json({ contribution }, { status: "deja" in contribution ? 200 : 201 })
+  }
   catch (e) { return reponseErreurEncyclopedie(e) }
 }

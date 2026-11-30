@@ -59,7 +59,10 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json()
-    const { email, password, name, role, active, createSampleData = true } = body
+    const { password, name, role, active, createSampleData = true } = body
+    // Même forme que la connexion et l'inscription, qui cherchent l'adresse en
+    // minuscules : « U37@… » créé tel quel ne pouvait jamais se connecter (D318).
+    const email = typeof body.email === "string" ? body.email.toLowerCase().trim() : ""
 
     // Validation
     if (!email || !password) {
@@ -69,7 +72,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    if (password.length < 12) {
+    if (typeof password !== "string" || password.length < 12) {
       return NextResponse.json(
         { error: "Le mot de passe doit contenir au moins 12 caractères" },
         { status: 400 }

@@ -10,9 +10,9 @@ vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: () => null, getClientIP: ()
 vi.mock("@/lib/prisma", () => ({ default: {
   user: { findUnique: m.user }, mediaReferentiel: { findMany: m.photos }, espece: { findFirst: m.espece },
   revisionEncyclopedie: { findFirst: m.revisionFirst, findMany: m.revisions, create: m.revisionCreate },
-  contributionEncyclopedie: { create: m.contributionCreate, findMany: m.contributions, findUnique: m.contribution, updateMany: m.contributionUpdate },
+  contributionEncyclopedie: { findFirst: vi.fn().mockResolvedValue(null), create: m.contributionCreate, findMany: m.contributions, findUnique: m.contribution, updateMany: m.contributionUpdate },
   discussionEncyclopedie: { findFirst: m.discussion, findMany: m.discussions, create: m.discussionCreate, update: m.discussionUpdate, deleteMany: m.discussionDelete, count: m.discussionCount },
-  reponseEncyclopedie: { findFirst: m.reponse, findMany: m.reponses, create: m.reponseCreate, delete: m.reponseDelete }, $transaction: m.transaction, $queryRaw: m.verrouAuteur,
+  reponseEncyclopedie: { findFirst: m.reponse, findMany: m.reponses, create: m.reponseCreate, delete: m.reponseDelete }, $transaction: m.transaction, $queryRaw: m.verrouAuteur, $executeRaw: vi.fn().mockResolvedValue(0),
 } }))
 import prisma from "@/lib/prisma"
 import { GET as publicGet } from "@/app/api/public/referentiel/vegetaux/[id]/communaute/route"
