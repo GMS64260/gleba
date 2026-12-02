@@ -385,6 +385,11 @@ export default function FacturesPage() {
     const bouton = boutonReglementsImpayee.current
     ;(bouton?.isConnected ? bouton : ongletImpayees.current)?.focus()
   }, [])
+  // La fenêtre vit dans l'onglet : le quitter, y compris par l'historique du
+  // navigateur, la démonte. Elle ne doit pas se rouvrir seule au retour.
+  React.useEffect(() => {
+    if (activeTab !== 'impayees') setReglementsImpayeeOuverts(false)
+  }, [activeTab])
 
   React.useEffect(() => {
     void rafraichirFactures()

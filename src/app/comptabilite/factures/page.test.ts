@@ -328,6 +328,27 @@ describe('Factures : actualisation des créances après mutation', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('tabpanel', { name: /Impayées/ })))
   })
 
+  it('ne rouvre pas la fenêtre quand on revient sur Impayées après l’avoir quitté par l’historique', async () => {
+    factures = [facture()]
+    await ouvrir()
+    fireEvent.click(onglet('Impayées').getByRole('button', { name: 'Règlements' }))
+    await within(await screen.findByRole('dialog')).findByLabelText('Montant reçu ou versé')
+    // « Précédent » du navigateur vers Factures émises, fenêtre encore ouverte…
+    act(() => {
+      window.history.pushState(null, '', '/comptabilite/factures?tab=emises')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // … puis retour sur Impayées : la fenêtre reste fermée.
+    act(() => {
+      window.history.pushState(null, '', '/comptabilite/factures?tab=impayees')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await screen.findByText('Créances en attente de paiement')
+    await act(async () => { await new Promise(resoudre => setTimeout(resoudre, 50)) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('n’applique que la dernière relecture des impayés quand deux réponses se croisent (D374)', async () => {
     factures = [facture()]
     await ouvrir()
