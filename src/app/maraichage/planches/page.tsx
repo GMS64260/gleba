@@ -261,7 +261,7 @@ export default function PlanchesPage() {
         {showOnboardingBanner && (
           <div className="mb-4 p-4 bg-amber-50 rounded-lg border border-amber-300 flex items-start gap-3">
             <AlertTriangle className="h-5 w-5 text-amber-600 mt-0.5 shrink-0" />
-            <div className="flex-1 text-sm text-amber-900">
+            <div className="min-w-0 flex-1 text-sm text-amber-900">
               <p className="font-medium">
                 Votre terrain est incomplet ({planchesCompletes}/{totalPlanches} planches renseignées)
               </p>
@@ -269,9 +269,10 @@ export default function PlanchesPage() {
                 Sans Type / Sol / Rétention, les rotations, les recommandations d&apos;irrigation et
                 les ITPs sol-spécifiques ne peuvent pas fonctionner correctement.
               </p>
+              {/* D371 : le libellé passe à la ligne à 360 px au lieu de sortir du cadre. */}
               <Button
                 size="sm"
-                className="mt-2"
+                className="mt-2 h-auto whitespace-normal py-2 text-left"
                 onClick={() => setShowCompleter(true)}
               >
                 <Wand2 className="h-4 w-4 mr-2" />
