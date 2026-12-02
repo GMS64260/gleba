@@ -375,6 +375,16 @@ export default function FacturesPage() {
   // doit rester ouverte sur le versement confirmé (D374).
   const [reglementsImpayee, setReglementsImpayee] = React.useState<Pick<Impayee, 'source' | 'id'> | null>(null)
   const [reglementsImpayeeOuverts, setReglementsImpayeeOuverts] = React.useState(false)
+  // Sans DialogTrigger, Radix ne rend pas le focus à la fermeture : la page le
+  // rend au bouton qui a ouvert la fenêtre ou, si le versement a soldé la
+  // créance et retiré sa ligne, au contenu de l'onglet.
+  const boutonReglementsImpayee = React.useRef<HTMLButtonElement | null>(null)
+  const ongletImpayees = React.useRef<HTMLDivElement | null>(null)
+  const rendreFocusApresReglements = React.useCallback((event: Event) => {
+    event.preventDefault()
+    const bouton = boutonReglementsImpayee.current
+    ;(bouton?.isConnected ? bouton : ongletImpayees.current)?.focus()
+  }, [])
 
   React.useEffect(() => {
     void rafraichirFactures()
@@ -776,7 +786,7 @@ export default function FacturesPage() {
           <TabsContent value="livraisons"><DocumentsCommerciaux type="livraison" onFacture={() => { void rafraichirFactures(); changerOnglet('emises') }} /></TabsContent>
 
           {/* Onglet Impayées */}
-          <TabsContent value="impayees">
+          <TabsContent value="impayees" ref={ongletImpayees}>
             <div className="grid gap-4 md:grid-cols-2 mb-6">
               <Card className={impayees.length > 0 ? "border-amber-200 bg-amber-50" : ""}>
                 <CardHeader className="pb-2">
@@ -869,7 +879,8 @@ export default function FacturesPage() {
                                 size="sm"
                                 aria-haspopup="dialog"
                                 aria-expanded={reglementsImpayeeOuverts && reglementsImpayee?.source === item.source && reglementsImpayee.id === item.id}
-                                onClick={() => {
+                                onClick={(event) => {
+                                  boutonReglementsImpayee.current = event.currentTarget
                                   setReglementsImpayee({ source: item.source, id: item.id })
                                   setReglementsImpayeeOuverts(true)
                                 }}
@@ -893,6 +904,7 @@ export default function FacturesPage() {
                 declencheur={false}
                 ouvert={reglementsImpayeeOuverts}
                 onOuvertChange={setReglementsImpayeeOuverts}
+                onCloseAutoFocus={rendreFocusApresReglements}
                 onChange={relireApresReglement}
               />
             )}

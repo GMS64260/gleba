@@ -50,6 +50,7 @@ export function ReglementsDialog({
   ouvert: ouvertParent,
   onOuvertChange,
   declencheur = true,
+  onCloseAutoFocus,
 }: {
   type: TypeCibleReglement
   id: number
@@ -63,6 +64,12 @@ export function ReglementsDialog({
   onOuvertChange?: (ouvert: boolean) => void
   /** Bouton d'ouverture ; sans lui, le parent ouvre la fenêtre par `ouvert`. */
   declencheur?: boolean
+  /**
+   * Sans déclencheur, Radix ne sait pas où rendre le focus à la fermeture et
+   * le laisse tomber sur la page : le parent le rend lui-même ici, après
+   * `event.preventDefault()`.
+   */
+  onCloseAutoFocus?: (event: Event) => void
 }) {
   const [ouvertInterne, setOuvertInterne] = React.useState(false),
     [suivi, setSuivi] = React.useState<Suivi | null>(null)
@@ -189,7 +196,7 @@ export function ReglementsDialog({
           </Button>
         </DialogTrigger>
       )}
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>Règlements et reste à payer</DialogTitle>
           <DialogDescription>

@@ -299,6 +299,35 @@ describe('Factures : actualisation des créances après mutation', () => {
     expect(dialogue.getByText('Reste à payer').nextElementSibling?.textContent).toMatch(/^0,00\s€$/)
   })
 
+  it('rend le focus au bouton Règlements de la créance quand la fenêtre se ferme (D374)', async () => {
+    factures = [facture()]
+    await ouvrir()
+    const bouton = onglet('Impayées').getByRole('button', { name: 'Règlements' })
+    bouton.focus()
+    fireEvent.click(bouton)
+    const dialogue = await screen.findByRole('dialog')
+    await within(dialogue).findByLabelText('Montant reçu ou versé')
+    fireEvent.keyDown(dialogue, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(bouton))
+  })
+
+  it('pose le focus sur l’onglet Impayées quand la créance soldée a quitté la liste (D374)', async () => {
+    factures = [facture()]
+    await ouvrir()
+    fireEvent.click(onglet('Impayées').getByRole('button', { name: 'Règlements' }))
+    const dialogue = within(await screen.findByRole('dialog'))
+    await dialogue.findByLabelText('Montant reçu ou versé')
+    fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Espèces' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer ce règlement' }))
+    expect(await screen.findByText('Toutes les factures sont payées !')).toBeTruthy()
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // Le bouton a disparu avec sa ligne : le focus va au contenu de l'onglet,
+    // pas au corps de la page.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('tabpanel', { name: /Impayées/ })))
+  })
+
   it('n’applique que la dernière relecture des impayés quand deux réponses se croisent (D374)', async () => {
     factures = [facture()]
     await ouvrir()
