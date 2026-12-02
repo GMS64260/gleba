@@ -1343,8 +1343,11 @@ function VentesSubTab({ year }: { year?: number } = {}) {
     setIsDialogOpen(true)
   }
 
-  const fetchData = React.useCallback(async () => {
-    setIsLoading(true)
+  // `squelette` à faux : relecture après un règlement (D374). Le tableau reste
+  // monté, et avec lui la fenêtre des règlements ouverte dans sa ligne :
+  // l'utilisateur relit le versement et le reste à payer.
+  const lireVentes = React.useCallback(async (squelette: boolean) => {
+    if (squelette) setIsLoading(true)
     try {
       const response = await fetch(`/api/elevage/ventes?limit=500&${parametreAnnee(periode, anneeExercice)}`)
       if (response.ok) {
@@ -1358,6 +1361,8 @@ function VentesSubTab({ year }: { year?: number } = {}) {
       setIsLoading(false)
     }
   }, [toast, periode, anneeExercice])
+  const fetchData = React.useCallback(() => lireVentes(true), [lireVentes])
+  const relireApresReglement = React.useCallback(() => { void lireVentes(false) }, [lireVentes])
 
   React.useEffect(() => { fetchData() }, [fetchData])
 
@@ -1729,7 +1734,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1 justify-end">
-                        {vente.prixTotal > 0 && <ReglementsDialog type={vente.factureId ? "Facture" : "VenteProduit"} id={vente.factureId ?? vente.id} onChange={fetchData} />}
+                        {vente.prixTotal > 0 && <ReglementsDialog type={vente.factureId ? "Facture" : "VenteProduit"} id={vente.factureId ?? vente.id} onChange={relireApresReglement} />}
                         {vente.factureId ? <Link href="/comptabilite/factures" className="text-xs underline">Suivre la facture</Link> : <Button variant="ghost" size="sm" onClick={() => handleEdit(vente)} title="Modifier" className="text-slate-600 hover:text-slate-900">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>}

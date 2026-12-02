@@ -264,6 +264,25 @@ describe('Factures : actualisation des créances après mutation', () => {
     expect(lecturesEmises()).toBe(3)
   })
 
+  it('garde la fenêtre des règlements ouverte après un versement partiel depuis Impayées (D374)', async () => {
+    factures = [facture()]
+    await ouvrir()
+    fireEvent.click(onglet('Impayées').getByRole('button', { name: 'Règlements' }))
+    const dialogue = within(await screen.findByRole('dialog'))
+    fireEvent.change(await dialogue.findByLabelText('Montant reçu ou versé'), { target: { value: '25' } })
+    fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Espèces' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer ce règlement' }))
+    await waitFor(() => expect(lecturesImpayees()).toBe(2))
+    // La liste relue derrière la fenêtre…
+    await waitFor(() => {
+      const carte = screen.getByText('Montant total dû').parentElement!.parentElement!
+      expect(carte.textContent?.replace(/\s/g, ' ')).toContain('75,00 €')
+    })
+    // … et la fenêtre, restée ouverte, avec le reste à payer relu.
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(dialogue.getByText('Reste à payer').nextElementSibling?.textContent).toMatch(/^75,00\s€$/)
+  })
+
   it('conserve la créance et affiche l’erreur HTTP d’un règlement refusé', async () => {
     factures = [facture()]
     refus = 'Règlement fictif refusé'

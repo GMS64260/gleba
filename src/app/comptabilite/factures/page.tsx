@@ -289,8 +289,11 @@ export default function FacturesPage() {
   const avoirMultiTaux = tauxOrigineAvoir.length > 1
   const avoirVentileSaisi = Object.values(avoirData.ventilation).some((v) => (parseFloat(v) || 0) > 0)
 
-  const fetchImpayees = React.useCallback(async () => {
-    setIsLoading(true)
+  // `squelette` à faux : relecture après un règlement (D374, onglet Impayées).
+  // La liste reste montée, et avec elle la fenêtre des règlements ouverte dans
+  // sa ligne : l'utilisateur relit le versement et le reste à payer.
+  const fetchImpayees = React.useCallback(async (squelette = true) => {
+    if (squelette) setIsLoading(true)
     try {
       const [ventesRes, manuellesRes, facturesRes] = await Promise.all([
         // Une vente d'élevage à crédit est un impayé quel que soit son exercice,
@@ -357,6 +360,9 @@ export default function FacturesPage() {
   // l'onglet Impayées n'est pas affiché au moment de son succès.
   const rafraichirFactures = React.useCallback(async () => {
     await Promise.all([fetchFacturesEmises(), fetchImpayees()])
+  }, [fetchFacturesEmises, fetchImpayees])
+  const relireApresReglement = React.useCallback(async () => {
+    await Promise.all([fetchFacturesEmises(), fetchImpayees(false)])
   }, [fetchFacturesEmises, fetchImpayees])
 
   React.useEffect(() => {
@@ -846,7 +852,7 @@ export default function FacturesPage() {
                               {item.monnaie !== undefined ? (item.monnaie === null ? "—" : formatMontantDevise(item.montant, item.monnaie)) : item.source === 'Facture' ? formatPiece(item.montant, item.emetteurSnapshot, item.date) : formatMontant(item.montant)}
                             </TableCell>
                             <TableCell>
-                              <ReglementsDialog type={item.source} id={item.id} onChange={rafraichirFactures} />
+                              <ReglementsDialog type={item.source} id={item.id} onChange={relireApresReglement} />
                             </TableCell>
                           </TableRow>
                         )
@@ -957,7 +963,7 @@ export default function FacturesPage() {
                             }}>Retour en stock</Button>)}
                             <div className="flex flex-wrap items-center justify-end gap-1">
                               {['emise', 'payee'].includes(f.statut) && <EnvoyerDocument type="facture" id={f.id} numero={f.numero} />}
-                              {f.type !== 'avoir' && ['emise', 'payee'].includes(f.statut) && <ReglementsDialog type="Facture" id={f.id} onChange={rafraichirFactures} />}
+                              {f.type !== 'avoir' && ['emise', 'payee'].includes(f.statut) && <ReglementsDialog type="Facture" id={f.id} onChange={relireApresReglement} />}
                               {f.statut === "emise" && (
                                 <>
 
