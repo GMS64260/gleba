@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Objets stables : un objet neuf à chaque rendu relancerait les chargements.
@@ -77,5 +77,35 @@ describe('élevage — règlements d’une vente (même défaut que D374)', () =
     expect(lecturesVentes()).toBe(2)
     expect(screen.getByRole('dialog')).toBeTruthy()
     expect(dialogue.getByText('Reste à payer').nextElementSibling?.textContent).toMatch(/^104,70\s€$/)
+  })
+
+  it('n’applique que la dernière relecture des ventes quand deux réponses se croisent', async () => {
+    render(createElement(ProductionTab))
+    fireEvent.click(await screen.findByRole('button', { name: 'Règlements' }))
+    // Chaque relecture des ventes attend désormais qu'on la libère, avec les
+    // données du moment où elle a été demandée.
+    const retenues: Array<() => void> = []
+    const sansRetenue = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!String(url).startsWith('/api/elevage/ventes?')) return sansRetenue(url, init)
+      const reponse = await sansRetenue(url, init)
+      return new Promise<Response>(resoudre => { retenues.push(() => resoudre(reponse)) })
+    })
+    const dialogue = within(await screen.findByRole('dialog'))
+    for (const [montant, relectures] of [['32,45', 1], ['50', 2]] as const) {
+      const enregistrer = await dialogue.findByRole('button', { name: 'Enregistrer ce règlement' })
+      fireEvent.change(dialogue.getByLabelText('Montant reçu ou versé'), { target: { value: montant } })
+      fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Virement' } })
+      fireEvent.click(enregistrer)
+      await waitFor(() => expect(retenues).toHaveLength(relectures))
+    }
+    // La seconde relecture (reste 54,70 €) répond avant la première (reste 104,70 €).
+    retenues[1]()
+    expect(await screen.findByText(/reste : 54,70\s€/)).toBeTruthy()
+    await act(async () => {
+      retenues[0]()
+      await new Promise(resoudre => setTimeout(resoudre, 50))
+    })
+    expect(screen.getByText(/reste : 54,70\s€/)).toBeTruthy()
   })
 })

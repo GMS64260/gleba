@@ -1346,19 +1346,25 @@ function VentesSubTab({ year }: { year?: number } = {}) {
   // `squelette` à faux : relecture après un règlement (D374). Le tableau reste
   // monté, et avec lui la fenêtre des règlements ouverte dans sa ligne :
   // l'utilisateur relit le versement et le reste à payer.
+  // Numéro de la dernière demande : une relecture dépassée (deux règlements
+  // de suite, ou période changée entre-temps) ne remplace pas la liste à jour
+  // et ne retire pas le squelette d'une lecture encore en cours.
+  const demandeVentes = React.useRef(0)
   const lireVentes = React.useCallback(async (squelette: boolean) => {
+    const numero = ++demandeVentes.current
     if (squelette) setIsLoading(true)
     try {
       const response = await fetch(`/api/elevage/ventes?limit=500&${parametreAnnee(periode, anneeExercice)}`)
       if (response.ok) {
         const result = await response.json()
+        if (numero !== demandeVentes.current) return
         setVentes(result.data)
         setStats(result.stats)
       }
     } catch {
-      toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les ventes" })
+      if (numero === demandeVentes.current) toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les ventes" })
     } finally {
-      setIsLoading(false)
+      if (numero === demandeVentes.current) setIsLoading(false)
     }
   }, [toast, periode, anneeExercice])
   const fetchData = React.useCallback(() => lireVentes(true), [lireVentes])

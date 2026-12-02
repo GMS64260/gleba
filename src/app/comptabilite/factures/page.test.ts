@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { createElement } from 'react'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import FacturesPage from './page'
 import * as anciennete from '@/lib/comptabilite/anciennete-impayees'
@@ -297,6 +297,38 @@ describe('Factures : actualisation des créances après mutation', () => {
     // … sans emporter la fenêtre, qui montre le versement confirmé.
     expect(screen.getByRole('dialog')).toBeTruthy()
     expect(dialogue.getByText('Reste à payer').nextElementSibling?.textContent).toMatch(/^0,00\s€$/)
+  })
+
+  it('n’applique que la dernière relecture des impayés quand deux réponses se croisent (D374)', async () => {
+    factures = [facture()]
+    await ouvrir()
+    // Chaque relecture des impayés attend désormais qu'on la libère, avec les
+    // données du moment où elle a été demandée.
+    const retenues: Array<() => void> = []
+    const sansRetenue = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url !== '/api/comptabilite/factures?year=all') return sansRetenue(url, init)
+      const instantane = factures.map(f => ({ ...f }))
+      return new Promise<Response>(resoudre => { retenues.push(() => resoudre(Response.json({ data: instantane }))) })
+    })
+    const totalDu = () => screen.getByText('Montant total dû').parentElement!.parentElement!.textContent?.replace(/\s/g, ' ')
+    fireEvent.click(onglet('Impayées').getByRole('button', { name: 'Règlements' }))
+    const dialogue = within(await screen.findByRole('dialog'))
+    for (const relectures of [1, 2]) {
+      const enregistrer = await dialogue.findByRole('button', { name: 'Enregistrer ce règlement' })
+      fireEvent.change(dialogue.getByLabelText('Montant reçu ou versé'), { target: { value: '25' } })
+      fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Espèces' } })
+      fireEvent.click(enregistrer)
+      await waitFor(() => expect(retenues).toHaveLength(relectures))
+    }
+    // La seconde relecture (50 € dus) répond avant la première (75 € dus).
+    retenues[1]()
+    await waitFor(() => expect(totalDu()).toContain('50,00 €'))
+    await act(async () => {
+      retenues[0]()
+      await new Promise(resoudre => setTimeout(resoudre, 50))
+    })
+    expect(totalDu()).toContain('50,00 €')
   })
 
   it('conserve la créance et affiche l’erreur HTTP d’un règlement refusé', async () => {

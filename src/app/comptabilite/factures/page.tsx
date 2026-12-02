@@ -295,9 +295,14 @@ export default function FacturesPage() {
   const avoirVentileSaisi = Object.values(avoirData.ventilation).some((v) => (parseFloat(v) || 0) > 0)
 
   // `squelette` à faux : relecture après un règlement (D374, onglet Impayées).
-  // La liste reste montée, et avec elle la fenêtre des règlements ouverte dans
-  // sa ligne : l'utilisateur relit le versement et le reste à payer.
+  // La liste reste montée derrière la fenêtre des règlements : l'utilisateur
+  // relit le versement et le reste à payer.
+  // Numéro de la dernière demande : la fenêtre restant ouverte, un règlement
+  // puis son annulation lancent deux relectures, et la plus ancienne, si elle
+  // répond la dernière, ne remplace pas la liste à jour.
+  const demandeImpayees = React.useRef(0)
   const fetchImpayees = React.useCallback(async (squelette = true) => {
+    const numero = ++demandeImpayees.current
     if (squelette) setIsLoading(true)
     try {
       const [ventesRes, manuellesRes, facturesRes] = await Promise.all([
@@ -329,13 +334,14 @@ export default function FacturesPage() {
       // QA cmsqlqcuq / cmsqmbfxs — l'agrégation vit dans une fonction partagée :
       // elle impute les avoirs sur leur facture d'origine (comme le Bilan) et
       // écarte les ventes déjà portées par une facture (double comptage).
+      if (numero !== demandeImpayees.current) return
       const { items } = construireImpayees({ factures, ventes, ventesManuelles })
       // Devise figée de chaque créance, lue dans ses pièces sources.
       setImpayees(projeterDevisesImpayees(items, { factures, ventesManuelles }))
     } catch {
-      toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
+      if (numero === demandeImpayees.current) toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
     } finally {
-      setIsLoading(false)
+      if (numero === demandeImpayees.current) setIsLoading(false)
     }
   }, [toast])
 
