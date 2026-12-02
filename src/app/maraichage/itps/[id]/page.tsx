@@ -442,7 +442,7 @@ export default function EditITPPage() {
               <CardContent className="space-y-4">
                 <div className="p-3 bg-slate-100 rounded-md">
                   <span className="text-sm text-slate-500">Identifiant technique : </span>
-                  <span className="font-medium">{idItp}</span>
+                  <span className="break-all font-medium">{idItp}</span>
                 </div>
 
                 {/* Le nom est un affichage, pas une clé : il reste corrigeable
@@ -988,8 +988,9 @@ export default function EditITPPage() {
             </Card>
             </fieldset>
 
-            {/* Actions */}
-            <div className="flex justify-between">
+            {/* Actions. D378 : à 360 px, les boutons passent sur deux lignes
+                au lieu de pousser « Enregistrer » hors de l'écran. */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
               {canEdit ? (
                 <Button
                   type="button"
@@ -1002,7 +1003,7 @@ export default function EditITPPage() {
                   Supprimer
                 </Button>
               ) : <span />}
-              <div className="flex gap-4">
+              <div className="ml-auto flex gap-4">
                 <Link href="/maraichage/itps">
                   <Button variant="outline" type="button">
                     {canEdit ? "Annuler" : "Retour"}
