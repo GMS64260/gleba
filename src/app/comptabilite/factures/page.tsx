@@ -161,11 +161,6 @@ export default function FacturesPage() {
   const [isLoading, setIsLoading] = React.useState(true)
   const [impayees, setImpayees] = React.useState<Array<Impayee & ImpayeeEnDevise>>([])
   const [facturesEmises, setFacturesEmises] = React.useState<FactureEmise[]>([])
-  // Règlements d'une créance de l'onglet Impayées. La fenêtre vit hors de la
-  // ligne : un versement qui solde la créance retire la ligne, et la fenêtre
-  // doit rester ouverte sur le versement confirmé (D374).
-  const [reglementsImpayee, setReglementsImpayee] = React.useState<Pick<Impayee, 'source' | 'id'> | null>(null)
-  const [reglementsImpayeeOuverts, setReglementsImpayeeOuverts] = React.useState(false)
 
   // Les factures conservent leur devise d'émission ; seules les ventes sans
   // facture utilisent celle de l'exploitation. Aucun taux de conversion implicite.
@@ -375,6 +370,11 @@ export default function FacturesPage() {
   const relireApresReglement = React.useCallback(async () => {
     await Promise.all([fetchFacturesEmises(), fetchImpayees(false)])
   }, [fetchFacturesEmises, fetchImpayees])
+  // Règlements d'une créance de l'onglet Impayées. La fenêtre vit hors de la
+  // ligne : un versement qui solde la créance retire la ligne, et la fenêtre
+  // doit rester ouverte sur le versement confirmé (D374).
+  const [reglementsImpayee, setReglementsImpayee] = React.useState<Pick<Impayee, 'source' | 'id'> | null>(null)
+  const [reglementsImpayeeOuverts, setReglementsImpayeeOuverts] = React.useState(false)
 
   React.useEffect(() => {
     void rafraichirFactures()
