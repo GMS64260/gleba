@@ -10,6 +10,7 @@ import Link from 'next/link'
 import { PlancheHistory, RotationAdvice } from '@/components/planche'
 import { PlancheInfoTable } from '@/components/planches/PlancheInfoTable'
 import { etapeCycleRotation } from '@/lib/rotation/etape-cycle'
+import { nomAffichableItp, type ItpNommable } from '@/lib/itp-label'
 import { useToast } from '@/hooks/use-toast'
 
 interface Planche {
@@ -39,7 +40,7 @@ interface Planche {
   rotation: {
     id: string
     nbAnnees: number | null
-    details: { annee: number; itpId: string | null }[]
+    details: { annee: number; itpId: string | null; itp?: ItpNommable | null }[]
   } | null
   typeSol: string | null
   retentionEau: string | null
@@ -237,7 +238,9 @@ function RotationAncrage({ planche }: { planche: Planche }) {
   const nbAnnees = planche.rotation?.nbAnnees || planche.rotation?.details.length || 0
   const anneeCourante = new Date().getFullYear()
   const etape = nbAnnees ? etapeCycleRotation(anneeCourante, planche.annee, nbAnnees) : null
-  const itpEtape = planche.rotation?.details.find((d) => d.annee === etape)?.itpId ?? null
+  // D339 : l'identifiant d'un itinéraire personnel est une clé technique ; on affiche son nom.
+  const detailEtape = planche.rotation?.details.find((d) => d.annee === etape)
+  const itpEtape = detailEtape?.itp ? nomAffichableItp(detailEtape.itp) : detailEtape?.itpId ?? null
 
   return (
     <div className="rounded-lg border border-slate-200 bg-white p-4">

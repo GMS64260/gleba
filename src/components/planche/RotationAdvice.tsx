@@ -66,7 +66,7 @@ export function RotationAdvice({ plancheId, year }: RotationAdviceProps) {
         )}
         {advice.soilStatus.lastHeavyFeeder && (
           <p className="mt-2 text-sm text-slate-500">
-            Dernière culture gourmande : {advice.soilStatus.lastHeavyFeeder.especeId} en{' '}
+            Dernière culture gourmande : {advice.soilStatus.lastHeavyFeeder.especeNom} en{' '}
             {advice.soilStatus.lastHeavyFeeder.year}
           </p>
         )}
@@ -143,7 +143,7 @@ export function RotationAdvice({ plancheId, year }: RotationAdviceProps) {
                 key={idx}
                 className="rounded-full bg-slate-100 px-3 py-1 text-sm text-slate-700"
               >
-                {culture.annee} - {culture.especeId}
+                {culture.annee} - {culture.especeNom}
                 {culture.besoinN !== null && culture.besoinN >= 4 && (
                   <span className="ml-1 text-orange-600" title="Culture gourmande en azote">
                     *

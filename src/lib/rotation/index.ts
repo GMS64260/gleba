@@ -10,12 +10,15 @@ import {
   EspeceAdvice,
   RotationAdvice,
 } from './types'
+import { nomEspece } from '@/lib/especes/affichage'
 
 interface CultureData {
   annee: number
   especeId: string
   espece: {
     id: string
+    /** Nom d'une espèce personnelle (son identifiant est une clé technique). */
+    nom?: string | null
     familleId: string | null
     famille: {
       id: string
@@ -107,7 +110,11 @@ function calculateSoilStatus(
     .sort((a, b) => b.annee - a.annee)
 
   const lastHeavyFeeder = heavyFeeders[0]
-    ? { year: heavyFeeders[0].annee, especeId: heavyFeeders[0].especeId }
+    ? {
+        year: heavyFeeders[0].annee,
+        especeId: heavyFeeders[0].especeId,
+        especeNom: nomEspece({ id: heavyFeeders[0].especeId, nom: heavyFeeders[0].espece.nom }),
+      }
     : null
 
   // Suggestion basée sur l'état (les noms latins APG IV sont les IDs en base
@@ -369,6 +376,8 @@ export function calculateRotationAdvice(ctx: RotationContext): RotationAdvice {
       annee: c.annee,
       familleId: c.espece.familleId,
       especeId: c.especeId,
+      // D339 : l'identifiant d'une espèce personnelle est une clé technique.
+      especeNom: nomEspece({ id: c.especeId, nom: c.espece.nom }),
       besoinN: c.espece.besoinN,
     }))
     .sort((a, b) => b.annee - a.annee)

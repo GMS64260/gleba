@@ -71,7 +71,7 @@ export interface SoilAnalysis {
   estimatedN: SoilStatus
   estimatedP: SoilStatus
   estimatedK: SoilStatus
-  lastHeavyFeeder: { year: number; especeId: string } | null
+  lastHeavyFeeder: { year: number; especeId: string; especeNom: string } | null
   suggestion: string
 }
 
@@ -90,6 +90,8 @@ export interface RotationAdvice {
     annee: number
     familleId: string | null
     especeId: string
+    /** Libellé à afficher ; `especeId` reste la clé. */
+    especeNom: string
     besoinN: number | null
   }[]
   blockedFamilies: BlockedFamily[]
