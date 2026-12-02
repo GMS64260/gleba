@@ -14,7 +14,6 @@ import {
   Trash2,
   Bird,
   ArrowRight,
-  BarChart3,
 } from "lucide-react"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -302,6 +301,9 @@ export function EspecesTab() {
     }
   }
 
+  // D375 : chaque carte agit sur l'écran. Les paramètres zootechniques
+  // (poids, ponte, gestation, consommation) se modifient par le crayon d'un
+  // profil ; la carte qui les annonçait ne faisait rien et a été retirée.
   const NAV_CARDS = [
     {
       title: "Animaux par espèce",
@@ -310,14 +312,6 @@ export function EspecesTab() {
       color: "text-amber-600",
       bgColor: "bg-amber-100",
       onClick: () => setSelectedType("all"),
-    },
-    {
-      title: "Paramètres zootechniques",
-      description: "Poids, ponte, gestation, conso/jour",
-      icon: BarChart3,
-      color: "text-blue-600",
-      bgColor: "bg-blue-100",
-      onClick: () => {},
     },
     {
       title: "Ajouter une espèce",
@@ -332,7 +326,7 @@ export function EspecesTab() {
   return (
     <div className="space-y-4">
       {/* Cartes de navigation */}
-      <div className="grid gap-3 grid-cols-1 md:grid-cols-3">
+      <div className="grid gap-3 grid-cols-1 md:grid-cols-2">
         {NAV_CARDS.map((item) => (
           <button
             key={item.title}
