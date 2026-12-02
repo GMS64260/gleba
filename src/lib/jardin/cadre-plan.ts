@@ -2,7 +2,7 @@
  * Emprise du nom d'une planche sur le plan du jardin (D357).
  *
  * Le nom est centré sur la planche et peut la déborder largement : en corps
- * 0,4 m, « QA grille export 360 C » mesure environ 4,2 m sur une planche de
+ * 0,4 m, « QA grille export 360 C » mesure environ 4,3 m sur une planche de
  * 2 m de large. Le cadre du plan ne comptait que les planches, et l'export
  * PNG, qui reprend ce cadre, rognait le début du nom au bord gauche.
  */
@@ -13,10 +13,11 @@ export function corpsNomPlanche(largeur: number, longueur: number): number {
 }
 
 // Le texte n'est mesurable qu'une fois rendu : sa longueur est estimée d'après
-// une chasse par caractère, en corps. En Geist demi-gras, un nom courant tient
-// en 0,5 corps par caractère et des capitales larges approchent 0,7 ; une
-// estimation basse rognerait encore le nom, une haute ne fait qu'ajouter du blanc.
-const CHASSE_PAR_CARACTERE = 0.65
+// une chasse par caractère, en corps. Mesuré dans Chromium en Geist demi-gras :
+// 0,49 pour un nom courant, de 0,57 à 0,69 pour des noms en capitales
+// (« PLANCHE NORD WWW »). Une estimation basse rognerait encore le nom, une
+// haute ne fait qu'ajouter du blanc, à peu près la marge d'un mètre du plan.
+const CHASSE_PAR_CARACTERE = 0.7
 
 export interface EmpriseNom {
   minX: number

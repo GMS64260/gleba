@@ -430,6 +430,8 @@ export function GardenView({
   liaisons,
 }: GardenViewProps) {
   const calques: GardenLayers = { ...DEFAULT_LAYERS, ...layers }
+  // Valeur simple pour le cadrage : `calques` est un objet neuf à chaque rendu.
+  const nomsAffiches = calques.etiquettes
   const svgRef = React.useRef<SVGSVGElement>(null)
   const containerRef = React.useRef<HTMLDivElement>(null)
   const [dragging, setDragging] = React.useState<{ type: 'planche' | 'objet' | 'arbre'; id: string | number } | null>(null)
@@ -609,18 +611,20 @@ export function GardenView({
     const margin = 1
     // Le nom d'une planche, centré sur elle, peut déborder cette marge : le
     // cadre le contient aussi, sinon l'écran et l'export PNG le rognaient
-    // (D357). Compté que le calque soit affiché ou non, comme la projection
-    // adulte des arbres : afficher les noms ne décale pas le plan.
+    // (D357). Seulement quand les noms sont affichés : la tuile Plan de
+    // l'accueil les masque et cadre le plan sur ses seules planches.
     const margeNom = 0.2
     let gauche = minX - margin, haut = minY - margin
     let droite = maxX + margin, bas = maxY + margin
-    planches.forEach(p => {
-      const nom = empriseNomPlanche(p)
-      gauche = Math.min(gauche, nom.minX - margeNom)
-      haut = Math.min(haut, nom.minY - margeNom)
-      droite = Math.max(droite, nom.maxX + margeNom)
-      bas = Math.max(bas, nom.maxY + margeNom)
-    })
+    if (nomsAffiches) {
+      planches.forEach(p => {
+        const nom = empriseNomPlanche(p)
+        gauche = Math.min(gauche, nom.minX - margeNom)
+        haut = Math.min(haut, nom.minY - margeNom)
+        droite = Math.max(droite, nom.maxX + margeNom)
+        bas = Math.max(bas, nom.maxY + margeNom)
+      })
+    }
     const x = Math.min(gauche, -1)
     const y = Math.min(haut, -1)
     setViewBox({
@@ -629,7 +633,7 @@ export function GardenView({
       w: Math.max(droite - x, 10),
       h: Math.max(bas - y, 8)
     })
-  }, [planches, objets, arbres, backgroundImage, bgImageSize, dragging, fondDragging])
+  }, [planches, objets, arbres, backgroundImage, bgImageSize, dragging, fondDragging, nomsAffiches])
 
   // Check if an item is in the current selection
   const isItemSelected = React.useCallback((type: SelectionItem['type'], id: string | number) => {

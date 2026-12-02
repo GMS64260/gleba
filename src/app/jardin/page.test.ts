@@ -25,12 +25,25 @@ vi.mock("next/navigation", async () => {
 vi.mock("next/dynamic", () => ({ default: () => () => null }))
 vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => null }))
 vi.mock("@/hooks/use-fond-plan", () => ({ useFondPlan: () => ({ fond: null }) }))
+// Le plan dessine un SVG que l'export PNG recopie : jsdom n'en calcule pas la
+// taille, donnée ici en pixels.
+const tailleSvg = (svg: SVGSVGElement | null) => {
+  if (svg) Object.defineProperties(svg, {
+    width: { configurable: true, value: { baseVal: { value: 320 } } },
+    height: { configurable: true, value: { baseVal: { value: 200 } } },
+  })
+}
 vi.mock("@/components/garden/GardenView", () => ({
   DEFAULT_LAYERS: { fond: true, grille: true, etiquettes: true, associations: false },
-  GardenView: ({ planches, onPlancheMove }: {
+  GardenView: ({ planches, onPlancheMove, recadrage }: {
     planches: { id: string; posX: number; cultures: { espece: { nom: string } }[] }[]
     onPlancheMove: (id: string, x: number, y: number) => void
-  }) => React.createElement("div", { "data-testid": "plan" }, planches.map(p =>
+    recadrage?: number
+  }) => React.createElement("div", { "data-testid": "plan", "data-recadrage": recadrage ?? 0 },
+    // La famille que le plan hérite de `body` dans l'application (jsdom ne
+    // calcule pas l'héritage de font-family).
+    React.createElement("svg", { ref: tailleSvg, viewBox: "-1 -1 20 12", style: { fontFamily: '"__geist_essai", sans-serif' } }),
+    planches.map(p =>
     React.createElement("div", { key: p.id },
       React.createElement("span", null, p.cultures.map(c => c.espece.nom).join(", ")),
       React.createElement("span", { "data-testid": "position" }, String(p.posX)),
@@ -249,5 +262,39 @@ describe("Plan 2D : année dans l'URL et dans chaque lecture", () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, options]) => String(url) === "/api/planches/orpheline" && options?.method === "PUT")).toBe(true))
     await waitFor(() => expect(appelsPlan().filter(([url]) => String(url) === `/api/jardin?annee=${N + 1}&parcelle=none`).length).toBeGreaterThanOrEqual(2))
     expect(appelsPlan().filter(([url]) => String(url) === `/api/jardin?annee=${N + 1}&parcelle=a`).length).toBeGreaterThanOrEqual(2)
+  })
+})
+
+describe("Plan 2D : recadrage et export", () => {
+  it("« Recentrer » demande au plan de remettre aussi son défilement (D384)", async () => {
+    render(React.createElement(JardinPage))
+    await waitFor(() => expect(cultureAffichee()).toContain(`Culture ferme-a ${N}`))
+    const plan = screen.getByTestId("plan")
+    const avant = Number(plan.dataset.recadrage)
+    fireEvent.click(screen.getByRole("button", { name: "Recentrer le plan" }))
+    expect(Number(screen.getByTestId("plan").dataset.recadrage)).toBe(avant + 1)
+  })
+
+  it("l'image exportée emporte la police du plan, sinon ses noms prennent celle du navigateur (D357)", async () => {
+    const feuille = document.createElement("style")
+    feuille.textContent = '@font-face { font-family: "__geist_essai"; src: url("/_next/static/media/geist-essai.woff") format("woff"); font-weight: 100 900; }'
+    document.head.appendChild(feuille)
+    const serialiser = vi.spyOn(XMLSerializer.prototype, "serializeToString")
+    // jsdom n'a ni URL d'objet ni chargement d'image : l'export s'arrête après la sérialisation.
+    URL.createObjectURL = vi.fn(() => "blob:plan-fictif")
+    URL.revokeObjectURL = vi.fn()
+    try {
+      render(React.createElement(JardinPage))
+      await waitFor(() => expect(cultureAffichee()).toContain(`Culture ferme-a ${N}`))
+      fireEvent.click(screen.getByRole("button", { name: "Exporter le plan en PNG" }))
+      await waitFor(() => expect(serialiser).toHaveBeenCalled())
+      const xml = String(serialiser.mock.results[0]?.value)
+      expect(xml).toMatch(/@font-face\{font-family:"__geist_essai";src:url\("data:[^"]+"\)/)
+      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/_next/static/media/geist-essai.woff"))).toBe(true)
+    } finally {
+      feuille.remove()
+      Reflect.deleteProperty(URL, "createObjectURL")
+      Reflect.deleteProperty(URL, "revokeObjectURL")
+    }
   })
 })

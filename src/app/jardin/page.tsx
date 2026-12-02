@@ -79,6 +79,7 @@ import {
 } from "@/lib/jardin/rechargement-plan"
 import { lienVue3D, parcelleDeCreation } from "@/lib/jardin/filtre-parcelle"
 import { nomsCopiesEnLot } from "@/lib/jardin/noms-copie"
+import { embarquerPolicePlan } from "@/lib/jardin/police-export"
 import { parcelleParDefautArbre } from "@/lib/verger/espece-arbre"
 import {
   TYPES_CONVERSION_PLANCHE,
@@ -2253,6 +2254,9 @@ function JardinContent() {
     try {
       const clone = svg.cloneNode(true) as SVGSVGElement
       clone.setAttribute("xmlns", "http://www.w3.org/2000/svg")
+      // La police du plan suit l'image, sinon les noms prennent celle du
+      // navigateur, plus large, et débordent du cadre (D357).
+      await embarquerPolicePlan(svg, clone).catch(() => false)
       const wPx = svg.width.baseVal.value
       const hPx = svg.height.baseVal.value
       const facteur = Math.max(0.5, Math.min(2, 8192 / Math.max(wPx, hPx)))
