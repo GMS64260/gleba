@@ -382,6 +382,8 @@ interface GardenViewProps {
   ) => void
   scale?: number // pixels per meter
   onScaleChange?: (scale: number) => void
+  /** Chaque nouvelle valeur ramène le défilement au cadrage d'ouverture (Recentrer). */
+  recadrage?: number
   // Couleurs personnalisables
   plancheColor?: string
   selectedColor?: string
@@ -416,6 +418,7 @@ export function GardenView({
   onArbreMoveEnd,
   scale = 50,
   onScaleChange,
+  recadrage,
   plancheColor = "#8B5A2B",
   gridColor = "#e5e7eb",
   backgroundImage,
@@ -453,6 +456,16 @@ export function GardenView({
   const scrollRef = React.useRef<HTMLDivElement>(null)
   const panStart = React.useRef<{ clientX: number; clientY: number; scrollLeft: number; scrollTop: number } | null>(null)
   const [panning, setPanning] = React.useState(false)
+
+  // D384 : le glissement fait défiler ce conteneur ; « Recentrer » le ramène
+  // donc au cadrage d'ouverture en plus de l'échelle, sinon le haut du plan
+  // restait hors champ.
+  React.useEffect(() => {
+    const scroller = scrollRef.current
+    if (!scroller) return
+    scroller.scrollLeft = 0
+    scroller.scrollTop = 0
+  }, [recadrage])
 
   // Outils mesure/calibration : points cliqués (monde, mètres) + survol live.
   // Le point n'est posé qu'au pointerup si le doigt/curseur n'a pas bougé,

@@ -421,6 +421,7 @@ function JardinContent() {
   const [erreurPlanches, setErreurPlanches] = React.useState(false)
   const isLoading = chargementPlanches || vueChargee !== vue
   const [scale, setScale] = React.useState(16)
+  const [recadrage, setRecadrage] = React.useState(0)
   const [isPlanFullscreen, setIsPlanFullscreen] = React.useState(false)
   const [hasChanges, setHasChanges] = React.useState(false)
 
@@ -1587,8 +1588,9 @@ function JardinContent() {
 
   // Recentrer la vue
   const handleRecenter = () => {
-    // Reset scale et laisser le GardenView recalculer le viewBox
+    // Échelle d'ouverture, et défilement remis au début du plan (D384).
     setScale(16)
+    setRecadrage((n) => n + 1)
   }
 
   // Créer une nouvelle planche
@@ -2786,6 +2788,7 @@ function JardinContent() {
                     onArbreMoveEnd={handleArbreMoveEnd}
                     scale={scale}
                     onScaleChange={setScale}
+                    recadrage={recadrage}
                     plancheColor={settings.plancheColor}
                     selectedColor={settings.plancheSelectedColor}
                     gridColor={settings.gridColor}
