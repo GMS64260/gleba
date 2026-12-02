@@ -6,7 +6,7 @@ import { embarquerPolicePlan } from "./police-export"
 // plan doit y être recopiée, sans quoi ses noms prennent celle du navigateur.
 const NS = "http://www.w3.org/2000/svg"
 let feuille: HTMLStyleElement
-const fetchMock = vi.fn<(adresse: string | URL) => Promise<Response>>(async () => new Response(new Uint8Array([1, 2, 3, 250]), { headers: { "content-type": "font/woff" } }))
+const fetchMock = vi.fn<(adresse: string | URL, init?: RequestInit) => Promise<Response>>(async () => new Response(new Uint8Array([1, 2, 3, 250]), { headers: { "content-type": "font/woff" } }))
 
 beforeEach(() => {
   feuille = document.createElement("style")
@@ -48,5 +48,23 @@ describe("export PNG du plan — police", () => {
     expect(await embarquerPolicePlan(source, clone)).toBe(false)
     expect(clone.querySelector("style")).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("renonce à une police qui tarde : l'export ne reste pas bloqué", async () => {
+    vi.useFakeTimers()
+    try {
+      // Réseau lent : la police ne répond jamais, sauf à être abandonnée.
+      fetchMock.mockImplementationOnce((_adresse, init) => new Promise((_resoudre, rejeter) => {
+        init?.signal?.addEventListener("abort", () => rejeter(new DOMException("Police abandonnée", "AbortError")))
+      }))
+      const source = plan()
+      const clone = source.cloneNode(true) as SVGSVGElement
+      const issue = expect(embarquerPolicePlan(source, clone)).rejects.toThrow("Police abandonnée")
+      await vi.advanceTimersByTimeAsync(5000)
+      await issue
+      expect(clone.querySelector("style")).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

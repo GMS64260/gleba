@@ -2254,12 +2254,15 @@ function JardinContent() {
     try {
       const clone = svg.cloneNode(true) as SVGSVGElement
       clone.setAttribute("xmlns", "http://www.w3.org/2000/svg")
-      // La police du plan suit l'image, sinon les noms prennent celle du
-      // navigateur, plus large, et débordent du cadre (D357).
-      await embarquerPolicePlan(svg, clone).catch(() => false)
+      // Taille lue avec la copie : un zoom pendant le chargement de la police
+      // change le plan affiché, pas l'image, qui serait alors déformée.
       const wPx = svg.width.baseVal.value
       const hPx = svg.height.baseVal.value
       const facteur = Math.max(0.5, Math.min(2, 8192 / Math.max(wPx, hPx)))
+      // La police du plan suit l'image, sinon les noms prennent celle du
+      // navigateur, plus large, et débordent du cadre (D357). Introuvable,
+      // illisible ou trop lente : l'export se fait sans elle.
+      await embarquerPolicePlan(svg, clone).catch(() => false)
       const xml = new XMLSerializer().serializeToString(clone)
       svgUrl = URL.createObjectURL(new Blob([xml], { type: "image/svg+xml;charset=utf-8" }))
       const img = new window.Image()

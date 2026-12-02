@@ -297,4 +297,53 @@ describe("Plan 2D : recadrage et export", () => {
       Reflect.deleteProperty(URL, "revokeObjectURL")
     }
   })
+
+  it("l'image garde la taille du plan au clic, même s'il change pendant le chargement de la police (D357)", async () => {
+    const feuille = document.createElement("style")
+    feuille.textContent = '@font-face { font-family: "__geist_essai"; src: url("/_next/static/media/geist-essai.woff") format("woff"); font-weight: 100 900; }'
+    document.head.appendChild(feuille)
+    URL.createObjectURL = vi.fn(() => "blob:plan-fictif")
+    URL.revokeObjectURL = vi.fn()
+    // jsdom ne charge pas d'image et n'a pas de contexte 2D : l'image « se
+    // charge » aussitôt, et la taille du canevas est relevée au dessin.
+    const imageOrigine = Object.getOwnPropertyDescriptor(window, "Image")!
+    Object.defineProperty(window, "Image", {
+      configurable: true, writable: true,
+      value: class {
+        onload: (() => void) | null = null
+        onerror: (() => void) | null = null
+        set src(_adresse: string) { setTimeout(() => this.onload?.()) }
+      },
+    })
+    const canevas: Array<[number, number]> = []
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+      canevas.push([this.width, this.height])
+      return null
+    })
+    let libererPolice: (() => void) | undefined
+    fetchMock.mockImplementation(async (url, options) => {
+      if (!String(url).endsWith("/_next/static/media/geist-essai.woff")) return repondre(url, options)
+      await new Promise<void>(resoudre => { libererPolice = resoudre })
+      return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "font/woff" } })
+    })
+    try {
+      render(React.createElement(JardinPage))
+      await waitFor(() => expect(cultureAffichee()).toContain(`Culture ferme-a ${N}`))
+      fireEvent.click(screen.getByRole("button", { name: "Exporter le plan en PNG" }))
+      await waitFor(() => expect(libererPolice).toBeDefined())
+      // Zoom pendant le chargement de la police : le plan affiché double.
+      const svg = screen.getByTestId("plan").querySelector("svg")!
+      Object.defineProperty(svg, "width", { configurable: true, value: { baseVal: { value: 640 } } })
+      Object.defineProperty(svg, "height", { configurable: true, value: { baseVal: { value: 400 } } })
+      libererPolice!()
+      await waitFor(() => expect(canevas).toHaveLength(1))
+      // 320 × 200 px au clic, agrandis deux fois pour l'image.
+      expect(canevas[0]).toEqual([640, 400])
+    } finally {
+      feuille.remove()
+      Object.defineProperty(window, "Image", imageOrigine)
+      Reflect.deleteProperty(URL, "createObjectURL")
+      Reflect.deleteProperty(URL, "revokeObjectURL")
+    }
+  })
 })
