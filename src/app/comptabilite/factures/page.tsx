@@ -161,6 +161,11 @@ export default function FacturesPage() {
   const [isLoading, setIsLoading] = React.useState(true)
   const [impayees, setImpayees] = React.useState<Array<Impayee & ImpayeeEnDevise>>([])
   const [facturesEmises, setFacturesEmises] = React.useState<FactureEmise[]>([])
+  // Règlements d'une créance de l'onglet Impayées. La fenêtre vit hors de la
+  // ligne : un versement qui solde la créance retire la ligne, et la fenêtre
+  // doit rester ouverte sur le versement confirmé (D374).
+  const [reglementsImpayee, setReglementsImpayee] = React.useState<Pick<Impayee, 'source' | 'id'> | null>(null)
+  const [reglementsImpayeeOuverts, setReglementsImpayeeOuverts] = React.useState(false)
 
   // Les factures conservent leur devise d'émission ; seules les ventes sans
   // facture utilisent celle de l'exploitation. Aucun taux de conversion implicite.
@@ -852,7 +857,19 @@ export default function FacturesPage() {
                               {item.monnaie !== undefined ? (item.monnaie === null ? "—" : formatMontantDevise(item.montant, item.monnaie)) : item.source === 'Facture' ? formatPiece(item.montant, item.emetteurSnapshot, item.date) : formatMontant(item.montant)}
                             </TableCell>
                             <TableCell>
-                              <ReglementsDialog type={item.source} id={item.id} onChange={relireApresReglement} />
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                aria-haspopup="dialog"
+                                aria-expanded={reglementsImpayeeOuverts && reglementsImpayee?.source === item.source && reglementsImpayee.id === item.id}
+                                onClick={() => {
+                                  setReglementsImpayee({ source: item.source, id: item.id })
+                                  setReglementsImpayeeOuverts(true)
+                                }}
+                              >
+                                Règlements
+                              </Button>
                             </TableCell>
                           </TableRow>
                         )
@@ -862,6 +879,17 @@ export default function FacturesPage() {
                 )}
               </CardContent>
             </Card>
+            {reglementsImpayee && (
+              <ReglementsDialog
+                key={`${reglementsImpayee.source}-${reglementsImpayee.id}`}
+                type={reglementsImpayee.source}
+                id={reglementsImpayee.id}
+                declencheur={false}
+                ouvert={reglementsImpayeeOuverts}
+                onOuvertChange={setReglementsImpayeeOuverts}
+                onChange={relireApresReglement}
+              />
+            )}
           </TabsContent>
 
           {/* Onglet Factures émises */}

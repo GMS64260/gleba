@@ -283,6 +283,22 @@ describe('Factures : actualisation des créances après mutation', () => {
     expect(dialogue.getByText('Reste à payer').nextElementSibling?.textContent).toMatch(/^75,00\s€$/)
   })
 
+  it('garde la fenêtre ouverte quand le versement solde la créance depuis Impayées (D374)', async () => {
+    factures = [facture()]
+    await ouvrir()
+    fireEvent.click(onglet('Impayées').getByRole('button', { name: 'Règlements' }))
+    const dialogue = within(await screen.findByRole('dialog'))
+    // Le montant proposé est le reste à payer : l'action par défaut solde la créance.
+    expect((await dialogue.findByLabelText<HTMLInputElement>('Montant reçu ou versé')).value).toBe('100')
+    fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Espèces' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer ce règlement' }))
+    // La créance soldée quitte la liste…
+    expect(await screen.findByText('Toutes les factures sont payées !')).toBeTruthy()
+    // … sans emporter la fenêtre, qui montre le versement confirmé.
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(dialogue.getByText('Reste à payer').nextElementSibling?.textContent).toMatch(/^0,00\s€$/)
+  })
+
   it('conserve la créance et affiche l’erreur HTTP d’un règlement refusé', async () => {
     factures = [facture()]
     refus = 'Règlement fictif refusé'
