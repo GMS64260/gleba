@@ -4,6 +4,7 @@ import * as React from "react"
 
 import { formatDistance } from "@/lib/plan-fond-utils"
 import { couleurObjet, typeObjet } from "@/lib/jardin/objets-plan"
+import { corpsNomPlanche, empriseNomPlanche } from "@/lib/jardin/cadre-plan"
 import { COULEURS_TYPES_ARBRE } from "@/lib/verger/types-arbre"
 
 export interface SelectionItem {
@@ -606,13 +607,27 @@ export function GardenView({
     // une parcelle filtrée loin de l'origine (planches à x = 45 m) tombait
     // en partie ou entièrement hors du cadre.
     const margin = 1
-    const x = Math.min(minX - margin, -1)
-    const y = Math.min(minY - margin, -1)
+    // Le nom d'une planche, centré sur elle, peut déborder cette marge : le
+    // cadre le contient aussi, sinon l'écran et l'export PNG le rognaient
+    // (D357). Compté que le calque soit affiché ou non, comme la projection
+    // adulte des arbres : afficher les noms ne décale pas le plan.
+    const margeNom = 0.2
+    let gauche = minX - margin, haut = minY - margin
+    let droite = maxX + margin, bas = maxY + margin
+    planches.forEach(p => {
+      const nom = empriseNomPlanche(p)
+      gauche = Math.min(gauche, nom.minX - margeNom)
+      haut = Math.min(haut, nom.minY - margeNom)
+      droite = Math.max(droite, nom.maxX + margeNom)
+      bas = Math.max(bas, nom.maxY + margeNom)
+    })
+    const x = Math.min(gauche, -1)
+    const y = Math.min(haut, -1)
     setViewBox({
       x,
       y,
-      w: Math.max(maxX + margin - x, 10),
-      h: Math.max(maxY + margin - y, 8)
+      w: Math.max(droite - x, 10),
+      h: Math.max(bas - y, 8)
     })
   }, [planches, objets, arbres, backgroundImage, bgImageSize, dragging, fondDragging])
 
@@ -2011,7 +2026,7 @@ export function GardenView({
                   y={l / 2}
                   textAnchor="middle"
                   dominantBaseline="middle"
-                  fontSize={Math.min(w * 0.4, l * 0.15, 0.4)}
+                  fontSize={corpsNomPlanche(w, l)}
                   fill="#1f2937"
                   fontWeight="600"
                   stroke="#ffffff"
