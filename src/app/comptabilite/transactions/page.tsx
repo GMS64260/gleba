@@ -683,7 +683,7 @@ function TransactionsPageInner() {
           Justificatif
         </a>
       )}
-      {cible && t.montant > 0 && <ReglementsDialog type={cible.type} id={cible.id} onChange={fetchData} />}
+      {cible && t.montant > 0 && <ReglementsDialog type={cible.type} id={cible.id} onChange={relireApresReglement} />}
       {anciennesActions(t)}
     </div>
   }
@@ -740,9 +740,12 @@ function TransactionsPageInner() {
   const years = getAvailableYears()
 
   const demandeDonnees = React.useRef(0)
-  const fetchData = React.useCallback(async () => {
+  // `squelette` à faux : relecture après un règlement (D374). Le tableau reste
+  // monté, donc la fenêtre des règlements ouverte dans sa ligne aussi, et
+  // l'utilisateur relit le versement et le reste à payer qu'elle vient de recharger.
+  const lireDonnees = React.useCallback(async (squelette: boolean) => {
     const numero = ++demandeDonnees.current
-    setIsLoading(true)
+    if (squelette) setIsLoading(true)
     try {
       const params = new URLSearchParams({ year: selectedYear.toString() })
       if (selectedModule && selectedModule !== 'all') params.set('module', selectedModule)
@@ -780,6 +783,8 @@ function TransactionsPageInner() {
       if (numero === demandeDonnees.current) setIsLoading(false)
     }
   }, [selectedYear, selectedModule, toast])
+  const fetchData = React.useCallback(() => lireDonnees(true), [lireDonnees])
+  const relireApresReglement = React.useCallback(() => { void lireDonnees(false) }, [lireDonnees])
 
   // QA cmsoamukd — pas de fetch avant l'hydratation de l'année persistée.
   React.useEffect(() => {

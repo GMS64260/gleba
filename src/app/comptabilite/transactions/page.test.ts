@@ -1,0 +1,137 @@
+// @vitest-environment jsdom
+import { createElement } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import TransactionsPage from './page'
+
+// Objets stables : un objet neuf à chaque rendu relancerait les chargements.
+const m = vi.hoisted(() => ({
+  toast: vi.fn(),
+  router: { replace: vi.fn(), push: vi.fn() },
+  recherche: { valeur: new URLSearchParams('tab=revenus') },
+  session: { data: { user: { id: 'compte-fictif' } }, status: 'authenticated' },
+}))
+vi.mock('next/navigation', () => ({
+  useRouter: () => m.router,
+  useSearchParams: () => m.recherche.valeur,
+  usePathname: () => '/comptabilite/transactions',
+}))
+vi.mock('next-auth/react', () => ({ useSession: () => m.session }))
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: m.toast }) }))
+vi.mock('@/hooks/use-devise', () => ({ useDevise: () => 'EUR' }))
+
+// D374 : vente saisie à la main, 137,15 € TTC, pas encore encaissée.
+const TOTAL = 137.15
+interface Versement {
+  id: string; montant: number; date: string; modeReglement: string; reference: null; notes: null
+  annuleLe: string | null; motifAnnulation: string | null; operationBancaireId: null
+}
+let versements: Versement[]
+let attenteRevenus: Promise<void> | null
+const regle = () => Math.round(versements.filter((v) => !v.annuleLe).reduce((s, v) => s + v.montant, 0) * 100) / 100
+const reste = () => Math.round((TOTAL - regle()) * 100) / 100
+const vente = () => ({
+  id: 'vente-manuelle-fictive', source: 'VenteManuelle', sourceId: 1, module: 'potager', date: '2026-12-01',
+  description: 'Vente de légumes fictive', quantite: null, unite: null, prixUnitaire: null, montant: TOTAL,
+  client: 'Client fictif', paye: false, modeReglement: 'Virement', monnaie: 'EUR', categorie: 'Ventes de légumes',
+  comptable: true, corrigeable: true, reglementsDisponibles: true, montantRegle: regle(), resteAPayer: reste(),
+})
+const fetchMock = vi.fn<typeof fetch>()
+const lecturesRevenus = () => fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/comptabilite/revenus?')).length
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  versements = []
+  attenteRevenus = null
+  m.recherche.valeur = new URLSearchParams('tab=revenus')
+  window.history.replaceState(null, '', '/comptabilite/transactions?tab=revenus')
+  window.localStorage.clear()
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  fetchMock.mockImplementation(async (url, init) => {
+    const chemin = String(url)
+    if (chemin.startsWith('/api/comptabilite/revenus?')) {
+      if (attenteRevenus) await attenteRevenus
+      return Response.json({ data: [vente()], stats: { total: TOTAL, count: 1, parModule: { potager: TOTAL }, parCategorie: [] } })
+    }
+    if (chemin.startsWith('/api/comptabilite/depenses?')) return Response.json({ data: [], stats: { total: 0, count: 0, parModule: {}, parCategorie: [] } })
+    if (chemin.startsWith('/api/comptabilite/sources?')) return Response.json({ sources: [] })
+    if (chemin === '/api/comptabilite/reglements' && init?.method === 'POST') {
+      const corps = JSON.parse(init.body as string)
+      versements = [...versements, {
+        id: `versement-fictif-${versements.length + 1}`, montant: Number(String(corps.montant).replace(',', '.')),
+        date: corps.date, modeReglement: corps.modeReglement, reference: null, notes: null,
+        annuleLe: null, motifAnnulation: null, operationBancaireId: null,
+      }]
+      return Response.json({ data: versements.at(-1) }, { status: 201 })
+    }
+    if (chemin === '/api/comptabilite/reglements' && init?.method === 'DELETE') {
+      const corps = JSON.parse(init.body as string)
+      versements = versements.map((v) => v.id === corps.id ? { ...v, annuleLe: '2026-12-02T10:00:00.000Z', motifAnnulation: corps.motif } : v)
+      return Response.json({ ok: true })
+    }
+    if (chemin === '/api/comptabilite/reglements?type=VenteManuelle&id=1') {
+      return Response.json({
+        cible: { type: 'VenteManuelle', id: 1 }, devise: 'EUR', libelle: 'Vente de légumes fictive',
+        montantTotal: TOTAL, montantPieceAvantAvoirs: TOTAL, montantRegle: regle(), resteAPayer: reste(), tropPercu: 0,
+        detaille: versements.length > 0, historiquePaye: false, historiqueDeclarePaye: false, reglements: versements,
+      })
+    }
+    throw new Error(`Requête inattendue : ${chemin}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+function resteDansLaFenetre(dialogue: ReturnType<typeof within>) {
+  return dialogue.getByText('Reste à payer').nextElementSibling?.textContent
+}
+
+describe('transactions — fenêtre des règlements d’une vente (D374)', () => {
+  it('reste ouverte après un versement puis son annulation, la liste se mettant à jour derrière', async () => {
+    render(createElement(TransactionsPage))
+    expect(await screen.findByText('À encaisser')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Règlements' }))
+    const dialogue = within(await screen.findByRole('dialog'))
+    fireEvent.change(await dialogue.findByLabelText('Montant reçu ou versé'), { target: { value: '32,45' } })
+    fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Virement' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer ce règlement' }))
+
+    // La liste relue montre le règlement partiel…
+    expect(await screen.findByText(/^Partiel · reste 104,70\s€$/)).toBeTruthy()
+    expect(lecturesRevenus()).toBe(2)
+    // … et la fenêtre, restée ouverte, le versement et le reste à payer.
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(resteDansLaFenetre(dialogue)).toMatch(/^104,70\s€$/)
+    expect(dialogue.getByText(/· Virement · 32,45\s€$/)).toBeTruthy()
+
+    fireEvent.click(dialogue.getByRole('button', { name: 'Annuler la saisie' }))
+    fireEvent.change(dialogue.getByLabelText('Motif de correction de cette saisie'), { target: { value: 'Erreur de saisie fictive' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Confirmer l’annulation' }))
+
+    expect(await screen.findByText('À encaisser')).toBeTruthy()
+    expect(lecturesRevenus()).toBe(3)
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(resteDansLaFenetre(dialogue)).toMatch(/^137,15\s€$/)
+    expect(dialogue.getByText('Annulé')).toBeTruthy()
+  })
+
+  it('garde le chargement visible quand le filtre d’atelier change', async () => {
+    const { rerender } = render(createElement(TransactionsPage))
+    expect(await screen.findByRole('table')).toBeTruthy()
+
+    let liberer!: () => void
+    attenteRevenus = new Promise((resolve) => { liberer = resolve })
+    m.recherche.valeur = new URLSearchParams('tab=revenus&module=potager')
+    rerender(createElement(TransactionsPage))
+
+    await waitFor(() => expect(screen.queryByRole('table')).toBeNull())
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/comptabilite\/revenus\?.*module=potager/))
+    await act(async () => liberer())
+    expect(await screen.findByRole('table')).toBeTruthy()
+  })
+})
