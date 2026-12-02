@@ -442,7 +442,7 @@ export default function EditITPPage() {
               <CardContent className="space-y-4">
                 <div className="p-3 bg-slate-100 rounded-md">
                   <span className="text-sm text-slate-500">Identifiant technique : </span>
-                  <span className="break-all font-medium">{idItp}</span>
+                  <span className="break-words font-medium [overflow-wrap:anywhere]">{idItp}</span>
                 </div>
 
                 {/* Le nom est un affichage, pas une clé : il reste corrigeable

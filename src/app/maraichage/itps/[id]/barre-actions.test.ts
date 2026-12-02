@@ -44,6 +44,7 @@ describe("fiche d'un itinéraire personnel — barre d'actions à 360 px (D378)"
     expect(barre.className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-wrap"]))
     expect(groupe.className.split(" ")).toContain("ml-auto")
     expect(within(barre).getByRole("button", { name: "Supprimer" })).toBeDefined()
-    expect(screen.getByText(itp.id).className).toContain("break-all")
+    // Coupé seulement s'il ne tient pas seul sur sa ligne (pas `break-all`).
+    expect(screen.getByText(itp.id).className).toContain("[overflow-wrap:anywhere]")
   })
 })
