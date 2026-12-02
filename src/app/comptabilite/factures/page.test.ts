@@ -381,6 +381,42 @@ describe('Factures : actualisation des créances après mutation', () => {
     expect(totalDu()).toContain('50,00 €')
   })
 
+  it('garde le squelette d’une actualisation en cours quand une relecture dépassée des impayés répond (D374)', async () => {
+    factures = [facture()]
+    await ouvrir()
+    const retenues: Array<() => void> = []
+    const sansRetenue = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url !== '/api/comptabilite/factures?year=all') return sansRetenue(url, init)
+      const instantane = factures.map(f => ({ ...f }))
+      return new Promise<Response>(resoudre => { retenues.push(() => resoudre(Response.json({ data: instantane }))) })
+    })
+    fireEvent.click(onglet('Impayées').getByRole('button', { name: 'Règlements' }))
+    const dialogue = within(await screen.findByRole('dialog'))
+    fireEvent.change(await dialogue.findByLabelText('Montant reçu ou versé'), { target: { value: '25' } })
+    fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Espèces' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer ce règlement' }))
+    await waitFor(() => expect(retenues).toHaveLength(1))
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // Fenêtre fermée, la relecture d'après règlement toujours en route,
+    // l'utilisateur actualise la page : lecture avec squelette.
+    fireEvent.click(document.querySelector('svg.lucide-refresh-cw')!.closest('button')!)
+    await waitFor(() => expect(retenues).toHaveLength(2))
+    const squelette = () => screen.getByRole('tabpanel').querySelectorAll('.animate-pulse').length > 0
+    expect(squelette()).toBe(true)
+    // La relecture dépassée répond la première, sans retirer le squelette…
+    await act(async () => {
+      retenues[0]()
+      await new Promise(resoudre => setTimeout(resoudre, 50))
+    })
+    expect(squelette()).toBe(true)
+    // … que seule l'actualisation retire.
+    retenues[1]()
+    await waitFor(() => expect(squelette()).toBe(false))
+    await montantDu('75,00')
+  })
+
   it('conserve la créance et affiche l’erreur HTTP d’un règlement refusé', async () => {
     factures = [facture()]
     refus = 'Règlement fictif refusé'

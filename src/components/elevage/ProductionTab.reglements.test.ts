@@ -108,4 +108,40 @@ describe('élevage — règlements d’une vente (même défaut que D374)', () =
     })
     expect(screen.getByText(/reste : 54,70\s€/)).toBeTruthy()
   })
+
+  it('garde le squelette de la nouvelle période quand une relecture dépassée répond', async () => {
+    render(createElement(ProductionTab))
+    fireEvent.click(await screen.findByRole('button', { name: 'Règlements' }))
+    const retenues: Array<() => void> = []
+    const sansRetenue = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!String(url).startsWith('/api/elevage/ventes?')) return sansRetenue(url, init)
+      const reponse = await sansRetenue(url, init)
+      return new Promise<Response>(resoudre => { retenues.push(() => resoudre(reponse)) })
+    })
+    const dialogue = within(await screen.findByRole('dialog'))
+    fireEvent.change(await dialogue.findByLabelText('Montant reçu ou versé'), { target: { value: '32,45' } })
+    fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Virement' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer ce règlement' }))
+    await waitFor(() => expect(retenues).toHaveLength(1))
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // Fenêtre fermée, la relecture d'après règlement toujours en route,
+    // l'utilisateur change de période : lecture avec squelette.
+    fireEvent.change(screen.getByLabelText('Période des ventes affichées'), { target: { value: 'toutes' } })
+    await waitFor(() => expect(retenues).toHaveLength(2))
+    const squelette = () => document.querySelectorAll('.animate-pulse').length > 0
+    expect(squelette()).toBe(true)
+    // La relecture dépassée répond la première, sans retirer le squelette…
+    await act(async () => {
+      retenues[0]()
+      await new Promise(resoudre => setTimeout(resoudre, 50))
+    })
+    expect(squelette()).toBe(true)
+    expect(screen.queryByRole('table')).toBeNull()
+    // … que seule la lecture de la nouvelle période retire.
+    retenues[1]()
+    expect(await screen.findByText(/reste : 104,70\s€/)).toBeTruthy()
+    expect(squelette()).toBe(false)
+  })
 })
