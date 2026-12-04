@@ -47,14 +47,37 @@ export function ReglementsDialog({
   id,
   onChange,
   label = 'Règlements',
+  ouvert: ouvertParent,
+  onOuvertChange,
+  declencheur = true,
+  onCloseAutoFocus,
 }: {
   type: TypeCibleReglement
   id: number
   onChange?: () => void
   label?: string
+  /**
+   * Fenêtre ouverte par le parent, pour une ligne qu'un règlement peut faire
+   * disparaître (onglet Impayées, D374) : la fenêtre ne vit pas dans la ligne.
+   */
+  ouvert?: boolean
+  onOuvertChange?: (ouvert: boolean) => void
+  /** Bouton d'ouverture ; sans lui, le parent ouvre la fenêtre par `ouvert`. */
+  declencheur?: boolean
+  /**
+   * Sans déclencheur, Radix ne sait pas où rendre le focus à la fermeture et
+   * le laisse tomber sur la page : le parent le rend lui-même ici, après
+   * `event.preventDefault()`.
+   */
+  onCloseAutoFocus?: (event: Event) => void
 }) {
-  const [ouvert, setOuvert] = React.useState(false),
+  const [ouvertInterne, setOuvertInterne] = React.useState(false),
     [suivi, setSuivi] = React.useState<Suivi | null>(null)
+  const ouvert = ouvertParent ?? ouvertInterne
+  const setOuvert = (valeur: boolean) => {
+    setOuvertInterne(valeur)
+    onOuvertChange?.(valeur)
+  }
   const [montant, setMontant] = React.useState(''),
     [date, setDate] = React.useState(todayLocalISO()),
     [mode, setMode] = React.useState(''),
@@ -166,12 +189,14 @@ export function ReglementsDialog({
   }
   return (
     <Dialog open={ouvert} onOpenChange={setOuvert}>
-      <DialogTrigger asChild>
-        <Button type="button" variant="outline" size="sm">
-          {label}
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+      {declencheur && (
+        <DialogTrigger asChild>
+          <Button type="button" variant="outline" size="sm">
+            {label}
+          </Button>
+        </DialogTrigger>
+      )}
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>Règlements et reste à payer</DialogTitle>
           <DialogDescription>

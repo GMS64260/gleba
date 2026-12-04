@@ -289,8 +289,16 @@ export default function FacturesPage() {
   const avoirMultiTaux = tauxOrigineAvoir.length > 1
   const avoirVentileSaisi = Object.values(avoirData.ventilation).some((v) => (parseFloat(v) || 0) > 0)
 
-  const fetchImpayees = React.useCallback(async () => {
-    setIsLoading(true)
+  // `squelette` à faux : relecture après un règlement (D374, onglet Impayées).
+  // La liste reste montée derrière la fenêtre des règlements : l'utilisateur
+  // relit le versement et le reste à payer.
+  // Numéro de la dernière demande : la fenêtre restant ouverte, un règlement
+  // puis son annulation lancent deux relectures, et la plus ancienne, si elle
+  // répond la dernière, ne remplace pas la liste à jour.
+  const demandeImpayees = React.useRef(0)
+  const fetchImpayees = React.useCallback(async (squelette = true) => {
+    const numero = ++demandeImpayees.current
+    if (squelette) setIsLoading(true)
     try {
       const [ventesRes, manuellesRes, facturesRes] = await Promise.all([
         // Une vente d'élevage à crédit est un impayé quel que soit son exercice,
@@ -321,13 +329,14 @@ export default function FacturesPage() {
       // QA cmsqlqcuq / cmsqmbfxs — l'agrégation vit dans une fonction partagée :
       // elle impute les avoirs sur leur facture d'origine (comme le Bilan) et
       // écarte les ventes déjà portées par une facture (double comptage).
+      if (numero !== demandeImpayees.current) return
       const { items } = construireImpayees({ factures, ventes, ventesManuelles })
       // Devise figée de chaque créance, lue dans ses pièces sources.
       setImpayees(projeterDevisesImpayees(items, { factures, ventesManuelles }))
     } catch {
-      toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
+      if (numero === demandeImpayees.current) toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
     } finally {
-      setIsLoading(false)
+      if (numero === demandeImpayees.current) setIsLoading(false)
     }
   }, [toast])
 
@@ -358,6 +367,29 @@ export default function FacturesPage() {
   const rafraichirFactures = React.useCallback(async () => {
     await Promise.all([fetchFacturesEmises(), fetchImpayees()])
   }, [fetchFacturesEmises, fetchImpayees])
+  const relireApresReglement = React.useCallback(async () => {
+    await Promise.all([fetchFacturesEmises(), fetchImpayees(false)])
+  }, [fetchFacturesEmises, fetchImpayees])
+  // Règlements d'une créance de l'onglet Impayées. La fenêtre vit hors de la
+  // ligne : un versement qui solde la créance retire la ligne, et la fenêtre
+  // doit rester ouverte sur le versement confirmé (D374).
+  const [reglementsImpayee, setReglementsImpayee] = React.useState<Pick<Impayee, 'source' | 'id'> | null>(null)
+  const [reglementsImpayeeOuverts, setReglementsImpayeeOuverts] = React.useState(false)
+  // Sans DialogTrigger, Radix ne rend pas le focus à la fermeture : la page le
+  // rend au bouton qui a ouvert la fenêtre ou, si le versement a soldé la
+  // créance et retiré sa ligne, au contenu de l'onglet.
+  const boutonReglementsImpayee = React.useRef<HTMLButtonElement | null>(null)
+  const ongletImpayees = React.useRef<HTMLDivElement | null>(null)
+  const rendreFocusApresReglements = React.useCallback((event: Event) => {
+    event.preventDefault()
+    const bouton = boutonReglementsImpayee.current
+    ;(bouton?.isConnected ? bouton : ongletImpayees.current)?.focus()
+  }, [])
+  // La fenêtre vit dans l'onglet : le quitter, y compris par l'historique du
+  // navigateur, la démonte. Elle ne doit pas se rouvrir seule au retour.
+  React.useEffect(() => {
+    if (activeTab !== 'impayees') setReglementsImpayeeOuverts(false)
+  }, [activeTab])
 
   React.useEffect(() => {
     void rafraichirFactures()
@@ -759,7 +791,7 @@ export default function FacturesPage() {
           <TabsContent value="livraisons"><DocumentsCommerciaux type="livraison" onFacture={() => { void rafraichirFactures(); changerOnglet('emises') }} /></TabsContent>
 
           {/* Onglet Impayées */}
-          <TabsContent value="impayees">
+          <TabsContent value="impayees" ref={ongletImpayees}>
             <div className="grid gap-4 md:grid-cols-2 mb-6">
               <Card className={impayees.length > 0 ? "border-amber-200 bg-amber-50" : ""}>
                 <CardHeader className="pb-2">
@@ -846,7 +878,20 @@ export default function FacturesPage() {
                               {item.monnaie !== undefined ? (item.monnaie === null ? "—" : formatMontantDevise(item.montant, item.monnaie)) : item.source === 'Facture' ? formatPiece(item.montant, item.emetteurSnapshot, item.date) : formatMontant(item.montant)}
                             </TableCell>
                             <TableCell>
-                              <ReglementsDialog type={item.source} id={item.id} onChange={rafraichirFactures} />
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                aria-haspopup="dialog"
+                                aria-expanded={reglementsImpayeeOuverts && reglementsImpayee?.source === item.source && reglementsImpayee.id === item.id}
+                                onClick={(event) => {
+                                  boutonReglementsImpayee.current = event.currentTarget
+                                  setReglementsImpayee({ source: item.source, id: item.id })
+                                  setReglementsImpayeeOuverts(true)
+                                }}
+                              >
+                                Règlements
+                              </Button>
                             </TableCell>
                           </TableRow>
                         )
@@ -856,6 +901,18 @@ export default function FacturesPage() {
                 )}
               </CardContent>
             </Card>
+            {reglementsImpayee && (
+              <ReglementsDialog
+                key={`${reglementsImpayee.source}-${reglementsImpayee.id}`}
+                type={reglementsImpayee.source}
+                id={reglementsImpayee.id}
+                declencheur={false}
+                ouvert={reglementsImpayeeOuverts}
+                onOuvertChange={setReglementsImpayeeOuverts}
+                onCloseAutoFocus={rendreFocusApresReglements}
+                onChange={relireApresReglement}
+              />
+            )}
           </TabsContent>
 
           {/* Onglet Factures émises */}
@@ -957,7 +1014,7 @@ export default function FacturesPage() {
                             }}>Retour en stock</Button>)}
                             <div className="flex flex-wrap items-center justify-end gap-1">
                               {['emise', 'payee'].includes(f.statut) && <EnvoyerDocument type="facture" id={f.id} numero={f.numero} />}
-                              {f.type !== 'avoir' && ['emise', 'payee'].includes(f.statut) && <ReglementsDialog type="Facture" id={f.id} onChange={rafraichirFactures} />}
+                              {f.type !== 'avoir' && ['emise', 'payee'].includes(f.statut) && <ReglementsDialog type="Facture" id={f.id} onChange={relireApresReglement} />}
                               {f.statut === "emise" && (
                                 <>
 

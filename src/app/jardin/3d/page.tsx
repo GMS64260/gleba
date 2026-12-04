@@ -19,8 +19,7 @@ import { PluviometriePlanche } from "@/components/meteo/PluviometriePlanche"
 import { cultureSelectionnee } from "@/components/garden/garden3d/detail"
 import { useFondPlan } from "@/hooks/use-fond-plan"
 import { projeterGpsSurPlan } from "@/lib/gps-plan-utils"
-
-const JOUR_MS = 24 * 3600 * 1000
+import { decalageUnAnPlusTard, decalerJoursCivils } from "@/lib/dates/jours-civils"
 
 function formatDate(value?: string | null) {
   if (!value) return "Non renseignée"
@@ -117,7 +116,7 @@ function Jardin3DContent() {
   // Date d'ancrage stable (aujourd'hui) + date affichée (barre de temps)
   const today = React.useMemo(() => new Date(), [])
   const dateAffichee = React.useMemo(
-    () => new Date(today.getTime() + offsetDays * JOUR_MS),
+    () => decalerJoursCivils(today, offsetDays),
     [today, offsetDays]
   )
   const estAujourdhui = offsetDays === 0
@@ -327,7 +326,7 @@ function Jardin3DContent() {
               />
               <button
                 type="button"
-                onClick={() => setOffsetDays((d) => d + 365)}
+                onClick={() => setOffsetDays((d) => decalageUnAnPlusTard(today, d))}
                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
                 title="Avancer d'un an"
               >

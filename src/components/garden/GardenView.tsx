@@ -4,6 +4,7 @@ import * as React from "react"
 
 import { formatDistance } from "@/lib/plan-fond-utils"
 import { couleurObjet, typeObjet } from "@/lib/jardin/objets-plan"
+import { corpsNomPlanche, empriseNomPlanche } from "@/lib/jardin/cadre-plan"
 import { COULEURS_TYPES_ARBRE } from "@/lib/verger/types-arbre"
 
 export interface SelectionItem {
@@ -382,6 +383,16 @@ interface GardenViewProps {
   ) => void
   scale?: number // pixels per meter
   onScaleChange?: (scale: number) => void
+  /** Chaque nouvelle valeur ramène le défilement au cadrage d'ouverture (Recentrer). */
+  recadrage?: number
+  /**
+   * Cadre limité à ce qui est affiché. Par défaut, le cadre compte les noms
+   * des planches et la projection adulte des arbres même masqués : masquer
+   * un calque ne fait pas sauter le plan. La tuile Plan de l'accueil, qui les
+   * masque toujours, cadre sur ce qu'elle montre, comme la boîte qu'elle
+   * donne au plan (D357).
+   */
+  cadreAffichageSeul?: boolean
   // Couleurs personnalisables
   plancheColor?: string
   selectedColor?: string
@@ -416,6 +427,8 @@ export function GardenView({
   onArbreMoveEnd,
   scale = 50,
   onScaleChange,
+  recadrage,
+  cadreAffichageSeul = false,
   plancheColor = "#8B5A2B",
   gridColor = "#e5e7eb",
   backgroundImage,
@@ -426,6 +439,9 @@ export function GardenView({
   liaisons,
 }: GardenViewProps) {
   const calques: GardenLayers = { ...DEFAULT_LAYERS, ...layers }
+  // Valeurs simples pour le cadrage : `calques` est un objet neuf à chaque rendu.
+  const nomsDansLeCadre = !cadreAffichageSeul || calques.etiquettes
+  const projectionDansLeCadre = !cadreAffichageSeul || calques.projectionAdulte
   const svgRef = React.useRef<SVGSVGElement>(null)
   const containerRef = React.useRef<HTMLDivElement>(null)
   const [dragging, setDragging] = React.useState<{ type: 'planche' | 'objet' | 'arbre'; id: string | number } | null>(null)
@@ -453,6 +469,16 @@ export function GardenView({
   const scrollRef = React.useRef<HTMLDivElement>(null)
   const panStart = React.useRef<{ clientX: number; clientY: number; scrollLeft: number; scrollTop: number } | null>(null)
   const [panning, setPanning] = React.useState(false)
+
+  // D384 : le glissement fait défiler ce conteneur ; « Recentrer » le ramène
+  // donc au cadrage d'ouverture en plus de l'échelle, sinon le haut du plan
+  // restait hors champ.
+  React.useEffect(() => {
+    const scroller = scrollRef.current
+    if (!scroller) return
+    scroller.scrollLeft = 0
+    scroller.scrollTop = 0
+  }, [recadrage])
 
   // Outils mesure/calibration : points cliqués (monde, mètres) + survol live.
   // Le point n'est posé qu'au pointerup si le doigt/curseur n'a pas bougé,
@@ -575,7 +601,7 @@ export function GardenView({
 
     arbres.forEach(a => {
       // Inclure la projection adulte (cercle pointillé) dans le cadrage
-      const r = Math.max(a.envergure, envergureProjetee(a) ?? 0) / 2
+      const r = Math.max(a.envergure, projectionDansLeCadre ? envergureProjetee(a) ?? 0 : 0) / 2
       minX = Math.min(minX, a.posX - r)
       minY = Math.min(minY, a.posY - r)
       maxX = Math.max(maxX, a.posX + r)
@@ -593,15 +619,31 @@ export function GardenView({
     // une parcelle filtrée loin de l'origine (planches à x = 45 m) tombait
     // en partie ou entièrement hors du cadre.
     const margin = 1
-    const x = Math.min(minX - margin, -1)
-    const y = Math.min(minY - margin, -1)
+    // Le nom d'une planche, centré sur elle, peut déborder cette marge : le
+    // cadre le contient aussi, sinon l'écran et l'export PNG le rognaient
+    // (D357). Masqué, il compte encore, sauf pour un cadre limité à ce qui
+    // est affiché (`cadreAffichageSeul`).
+    const margeNom = 0.2
+    let gauche = minX - margin, haut = minY - margin
+    let droite = maxX + margin, bas = maxY + margin
+    if (nomsDansLeCadre) {
+      planches.forEach(p => {
+        const nom = empriseNomPlanche(p)
+        gauche = Math.min(gauche, nom.minX - margeNom)
+        haut = Math.min(haut, nom.minY - margeNom)
+        droite = Math.max(droite, nom.maxX + margeNom)
+        bas = Math.max(bas, nom.maxY + margeNom)
+      })
+    }
+    const x = Math.min(gauche, -1)
+    const y = Math.min(haut, -1)
     setViewBox({
       x,
       y,
-      w: Math.max(maxX + margin - x, 10),
-      h: Math.max(maxY + margin - y, 8)
+      w: Math.max(droite - x, 10),
+      h: Math.max(bas - y, 8)
     })
-  }, [planches, objets, arbres, backgroundImage, bgImageSize, dragging, fondDragging])
+  }, [planches, objets, arbres, backgroundImage, bgImageSize, dragging, fondDragging, nomsDansLeCadre, projectionDansLeCadre])
 
   // Check if an item is in the current selection
   const isItemSelected = React.useCallback((type: SelectionItem['type'], id: string | number) => {
@@ -1998,7 +2040,7 @@ export function GardenView({
                   y={l / 2}
                   textAnchor="middle"
                   dominantBaseline="middle"
-                  fontSize={Math.min(w * 0.4, l * 0.15, 0.4)}
+                  fontSize={corpsNomPlanche(w, l)}
                   fill="#1f2937"
                   fontWeight="600"
                   stroke="#ffffff"

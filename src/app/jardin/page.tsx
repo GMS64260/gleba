@@ -79,6 +79,7 @@ import {
 } from "@/lib/jardin/rechargement-plan"
 import { lienVue3D, parcelleDeCreation } from "@/lib/jardin/filtre-parcelle"
 import { nomsCopiesEnLot } from "@/lib/jardin/noms-copie"
+import { embarquerPolicePlan } from "@/lib/jardin/police-export"
 import { parcelleParDefautArbre } from "@/lib/verger/espece-arbre"
 import {
   TYPES_CONVERSION_PLANCHE,
@@ -421,6 +422,7 @@ function JardinContent() {
   const [erreurPlanches, setErreurPlanches] = React.useState(false)
   const isLoading = chargementPlanches || vueChargee !== vue
   const [scale, setScale] = React.useState(16)
+  const [recadrage, setRecadrage] = React.useState(0)
   const [isPlanFullscreen, setIsPlanFullscreen] = React.useState(false)
   const [hasChanges, setHasChanges] = React.useState(false)
 
@@ -1587,8 +1589,9 @@ function JardinContent() {
 
   // Recentrer la vue
   const handleRecenter = () => {
-    // Reset scale et laisser le GardenView recalculer le viewBox
+    // Échelle d'ouverture, et défilement remis au début du plan (D384).
     setScale(16)
+    setRecadrage((n) => n + 1)
   }
 
   // Créer une nouvelle planche
@@ -2251,9 +2254,15 @@ function JardinContent() {
     try {
       const clone = svg.cloneNode(true) as SVGSVGElement
       clone.setAttribute("xmlns", "http://www.w3.org/2000/svg")
+      // Taille lue avec la copie : un zoom pendant le chargement de la police
+      // change le plan affiché, pas l'image, qui serait alors déformée.
       const wPx = svg.width.baseVal.value
       const hPx = svg.height.baseVal.value
       const facteur = Math.max(0.5, Math.min(2, 8192 / Math.max(wPx, hPx)))
+      // La police du plan suit l'image, sinon les noms prennent celle du
+      // navigateur, plus large, et débordent du cadre (D357). Introuvable,
+      // illisible ou trop lente : l'export se fait sans elle.
+      await embarquerPolicePlan(svg, clone).catch(() => false)
       const xml = new XMLSerializer().serializeToString(clone)
       svgUrl = URL.createObjectURL(new Blob([xml], { type: "image/svg+xml;charset=utf-8" }))
       const img = new window.Image()
@@ -2786,6 +2795,7 @@ function JardinContent() {
                     onArbreMoveEnd={handleArbreMoveEnd}
                     scale={scale}
                     onScaleChange={setScale}
+                    recadrage={recadrage}
                     plancheColor={settings.plancheColor}
                     selectedColor={settings.plancheSelectedColor}
                     gridColor={settings.gridColor}

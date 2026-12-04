@@ -175,6 +175,7 @@ export function PlanVivant({ onPret, className }: PlanVivantProps) {
             editable={false}
             scale={boite.echelle}
             layers={{ fond: true, grille: false, etiquettes: false, projectionAdulte: false, associations: false }}
+            cadreAffichageSeul
             backgroundImage={
               fond?.image
                 ? {

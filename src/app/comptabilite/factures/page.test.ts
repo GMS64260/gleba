@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { createElement } from 'react'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import FacturesPage from './page'
 import * as anciennete from '@/lib/comptabilite/anciennete-impayees'
@@ -262,6 +262,159 @@ describe('Factures : actualisation des créances après mutation', () => {
     }
     expect(screen.getByText('Toutes les factures sont payées !')).toBeTruthy()
     expect(lecturesEmises()).toBe(3)
+  })
+
+  it('garde la fenêtre des règlements ouverte après un versement partiel depuis Impayées (D374)', async () => {
+    factures = [facture()]
+    await ouvrir()
+    fireEvent.click(onglet('Impayées').getByRole('button', { name: 'Règlements' }))
+    const dialogue = within(await screen.findByRole('dialog'))
+    fireEvent.change(await dialogue.findByLabelText('Montant reçu ou versé'), { target: { value: '25' } })
+    fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Espèces' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer ce règlement' }))
+    await waitFor(() => expect(lecturesImpayees()).toBe(2))
+    // La liste relue derrière la fenêtre…
+    await waitFor(() => {
+      const carte = screen.getByText('Montant total dû').parentElement!.parentElement!
+      expect(carte.textContent?.replace(/\s/g, ' ')).toContain('75,00 €')
+    })
+    // … et la fenêtre, restée ouverte, avec le reste à payer relu.
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(dialogue.getByText('Reste à payer').nextElementSibling?.textContent).toMatch(/^75,00\s€$/)
+  })
+
+  it('garde la fenêtre ouverte quand le versement solde la créance depuis Impayées (D374)', async () => {
+    factures = [facture()]
+    await ouvrir()
+    fireEvent.click(onglet('Impayées').getByRole('button', { name: 'Règlements' }))
+    const dialogue = within(await screen.findByRole('dialog'))
+    // Le montant proposé est le reste à payer : l'action par défaut solde la créance.
+    expect((await dialogue.findByLabelText<HTMLInputElement>('Montant reçu ou versé')).value).toBe('100')
+    fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Espèces' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer ce règlement' }))
+    // La créance soldée quitte la liste…
+    expect(await screen.findByText('Toutes les factures sont payées !')).toBeTruthy()
+    // … sans emporter la fenêtre, qui montre le versement confirmé.
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(dialogue.getByText('Reste à payer').nextElementSibling?.textContent).toMatch(/^0,00\s€$/)
+  })
+
+  it('rend le focus au bouton Règlements de la créance quand la fenêtre se ferme (D374)', async () => {
+    factures = [facture()]
+    await ouvrir()
+    const bouton = onglet('Impayées').getByRole('button', { name: 'Règlements' })
+    bouton.focus()
+    fireEvent.click(bouton)
+    const dialogue = await screen.findByRole('dialog')
+    await within(dialogue).findByLabelText('Montant reçu ou versé')
+    fireEvent.keyDown(dialogue, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(bouton))
+  })
+
+  it('pose le focus sur l’onglet Impayées quand la créance soldée a quitté la liste (D374)', async () => {
+    factures = [facture()]
+    await ouvrir()
+    fireEvent.click(onglet('Impayées').getByRole('button', { name: 'Règlements' }))
+    const dialogue = within(await screen.findByRole('dialog'))
+    await dialogue.findByLabelText('Montant reçu ou versé')
+    fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Espèces' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer ce règlement' }))
+    expect(await screen.findByText('Toutes les factures sont payées !')).toBeTruthy()
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // Le bouton a disparu avec sa ligne : le focus va au contenu de l'onglet,
+    // pas au corps de la page.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('tabpanel', { name: /Impayées/ })))
+  })
+
+  it('ne rouvre pas la fenêtre quand on revient sur Impayées après l’avoir quitté par l’historique', async () => {
+    factures = [facture()]
+    await ouvrir()
+    fireEvent.click(onglet('Impayées').getByRole('button', { name: 'Règlements' }))
+    await within(await screen.findByRole('dialog')).findByLabelText('Montant reçu ou versé')
+    // « Précédent » du navigateur vers Factures émises, fenêtre encore ouverte…
+    act(() => {
+      window.history.pushState(null, '', '/comptabilite/factures?tab=emises')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // … puis retour sur Impayées : la fenêtre reste fermée.
+    act(() => {
+      window.history.pushState(null, '', '/comptabilite/factures?tab=impayees')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await screen.findByText('Créances en attente de paiement')
+    await act(async () => { await new Promise(resoudre => setTimeout(resoudre, 50)) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('n’applique que la dernière relecture des impayés quand deux réponses se croisent (D374)', async () => {
+    factures = [facture()]
+    await ouvrir()
+    // Chaque relecture des impayés attend désormais qu'on la libère, avec les
+    // données du moment où elle a été demandée.
+    const retenues: Array<() => void> = []
+    const sansRetenue = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url !== '/api/comptabilite/factures?year=all') return sansRetenue(url, init)
+      const instantane = factures.map(f => ({ ...f }))
+      return new Promise<Response>(resoudre => { retenues.push(() => resoudre(Response.json({ data: instantane }))) })
+    })
+    const totalDu = () => screen.getByText('Montant total dû').parentElement!.parentElement!.textContent?.replace(/\s/g, ' ')
+    fireEvent.click(onglet('Impayées').getByRole('button', { name: 'Règlements' }))
+    const dialogue = within(await screen.findByRole('dialog'))
+    for (const relectures of [1, 2]) {
+      const enregistrer = await dialogue.findByRole('button', { name: 'Enregistrer ce règlement' })
+      fireEvent.change(dialogue.getByLabelText('Montant reçu ou versé'), { target: { value: '25' } })
+      fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Espèces' } })
+      fireEvent.click(enregistrer)
+      await waitFor(() => expect(retenues).toHaveLength(relectures))
+    }
+    // La seconde relecture (50 € dus) répond avant la première (75 € dus).
+    retenues[1]()
+    await waitFor(() => expect(totalDu()).toContain('50,00 €'))
+    await act(async () => {
+      retenues[0]()
+      await new Promise(resoudre => setTimeout(resoudre, 50))
+    })
+    expect(totalDu()).toContain('50,00 €')
+  })
+
+  it('garde le squelette d’une actualisation en cours quand une relecture dépassée des impayés répond (D374)', async () => {
+    factures = [facture()]
+    await ouvrir()
+    const retenues: Array<() => void> = []
+    const sansRetenue = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url !== '/api/comptabilite/factures?year=all') return sansRetenue(url, init)
+      const instantane = factures.map(f => ({ ...f }))
+      return new Promise<Response>(resoudre => { retenues.push(() => resoudre(Response.json({ data: instantane }))) })
+    })
+    fireEvent.click(onglet('Impayées').getByRole('button', { name: 'Règlements' }))
+    const dialogue = within(await screen.findByRole('dialog'))
+    fireEvent.change(await dialogue.findByLabelText('Montant reçu ou versé'), { target: { value: '25' } })
+    fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Espèces' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer ce règlement' }))
+    await waitFor(() => expect(retenues).toHaveLength(1))
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // Fenêtre fermée, la relecture d'après règlement toujours en route,
+    // l'utilisateur actualise la page : lecture avec squelette.
+    fireEvent.click(document.querySelector('svg.lucide-refresh-cw')!.closest('button')!)
+    await waitFor(() => expect(retenues).toHaveLength(2))
+    const squelette = () => screen.getByRole('tabpanel').querySelectorAll('.animate-pulse').length > 0
+    expect(squelette()).toBe(true)
+    // La relecture dépassée répond la première, sans retirer le squelette…
+    await act(async () => {
+      retenues[0]()
+      await new Promise(resoudre => setTimeout(resoudre, 50))
+    })
+    expect(squelette()).toBe(true)
+    // … que seule l'actualisation retire.
+    retenues[1]()
+    await waitFor(() => expect(squelette()).toBe(false))
+    await montantDu('75,00')
   })
 
   it('conserve la créance et affiche l’erreur HTTP d’un règlement refusé', async () => {

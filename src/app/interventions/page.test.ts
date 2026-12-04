@@ -207,3 +207,30 @@ describe("Intervention : saisie des semences et plants traités C/D", () => {
     expect(corps()).toMatchObject({ type: "arrosage", utilisationPhyto: null, substancesActives: null, densiteSemis: null, gpsLat: null })
   })
 })
+
+// D366 — le bouclier d'une observation de santé du verger ouvre une fiche
+// préremplie : l'arbre lié doit s'y voir et pouvoir se corriger.
+describe("Intervention déclenchée depuis une observation du verger", () => {
+  beforeEach(() => {
+    const prefill = new URLSearchParams({
+      type: "traitement_phyto", arbreId: "7", cible: "Tavelure fictive",
+      justification: "Observation #12 — Tavelure fictive", observationLieeId: "12",
+    })
+    window.history.replaceState(null, "", `/interventions?prefill=${encodeURIComponent(prefill.toString())}`)
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => String(url) === "/api/arbres"
+      ? Response.json([{ id: 7, nom: "Pommier fictif" }, { id: 8, nom: "Poirier fictif" }])
+      : base(url, init))
+  })
+
+  it("montre l'arbre prérempli, le laisse corriger et envoie le choix avec l'observation", async () => {
+    render(createElement(InterventionsPage))
+    const dialogue = await screen.findByRole("dialog")
+    expect(within(dialogue).getByText("🔗 Lié à l'observation santé #12")).toBeTruthy()
+    const arbre = within(dialogue).getByLabelText("Arbre") as HTMLSelectElement
+    await waitFor(() => expect(arbre.selectedOptions[0]?.textContent).toBe("Pommier fictif"))
+    fireEvent.change(arbre, { target: { value: "8" } })
+    await enregistrer(dialogue)
+    expect(corps()).toMatchObject({ arbreId: 8, observationLieeId: 12, cibleTraitement: "Tavelure fictive" })
+  })
+})

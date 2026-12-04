@@ -274,6 +274,9 @@ export default function InterventionsPage() {
   const [isLoading, setIsLoading] = React.useState(true)
   const [cultures, setCultures] = React.useState<Culture[]>([])
   const [planches, setPlanches] = React.useState<Planche[]>([])
+  // D366 : arbres du verger, chargés seulement quand une fiche porte un arbre
+  // (traitement déclenché depuis une observation de santé). `null` : pas encore lus.
+  const [arbres, setArbres] = React.useState<{ id: number; nom: string | null }[] | null>(null)
 
   // Filter state
   const [filterType, setFilterType] = React.useState("")
@@ -353,6 +356,17 @@ export default function InterventionsPage() {
   const [erreurSaisie, setErreurSaisie] = React.useState<ErreurSaisieIntervention>(null)
   const erreurChamp = (champ: string) => <ErreurChampIntervention champ={champ} erreur={erreurSaisie} />
   React.useEffect(() => { setErreurSaisie(null) }, [form, dialogOpen])
+
+  const ficheAvecArbre = dialogOpen && Boolean(form.arbreId || form.observationLieeId)
+  React.useEffect(() => {
+    if (!ficheAvecArbre || arbres !== null) return
+    let actif = true
+    fetch("/api/arbres")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((data) => { if (actif) setArbres(Array.isArray(data) ? data : data?.data ?? []) })
+      .catch(() => { if (actif) setArbres([]) })
+    return () => { actif = false }
+  }, [ficheAvecArbre, arbres])
   React.useEffect(() => {
     if (erreurSaisie) document.getElementsByName(erreurSaisie.champ)[0]?.focus()
   }, [erreurSaisie])
@@ -1065,6 +1079,36 @@ export default function InterventionsPage() {
                       {erreurChamp("plancheId")}
                     </div>
                   </div>
+
+                  {/* D366 : l'arbre de l'observation liée est montré et modifiable,
+                      comme l'annonce le bandeau. */}
+                  {(form.arbreId || form.observationLieeId) && (
+                    <div>
+                      <Label htmlFor="intervention-arbre">Arbre</Label>
+                      <select
+                        id="intervention-arbre"
+                        name="arbreId"
+                        aria-invalid={erreurSaisie?.champ === "arbreId" || undefined}
+                        aria-describedby={erreurSaisie?.champ === "arbreId" ? "erreur-intervention-arbreId" : undefined}
+                        value={form.arbreId}
+                        onChange={(e) => setForm({ ...form, arbreId: e.target.value })}
+                        className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                      >
+                        <option value="">-- Aucun --</option>
+                        {(arbres ?? []).map((a) => (
+                          <option key={a.id} value={String(a.id)}>
+                            {a.nom || `Arbre n° ${a.id}`}
+                          </option>
+                        ))}
+                        {form.arbreId && !(arbres ?? []).some((a) => String(a.id) === form.arbreId) && (
+                          <option value={form.arbreId}>
+                            {arbres === null ? "Chargement de l'arbre…" : `Arbre n° ${form.arbreId}`}
+                          </option>
+                        )}
+                      </select>
+                      {erreurChamp("arbreId")}
+                    </div>
+                  )}
 
                   {/* Description */}
                   <div>

@@ -725,17 +725,19 @@ export function CalendrierTab() {
                       >
                         <div className="flex items-center gap-1">
                           <CalendarClock className={`h-3 w-3 flex-shrink-0 ${r.kind === 'tarissement' ? 'text-purple-500' : 'text-pink-500'}`} />
-                          <span className="truncate font-medium">
+                          <span className="break-words font-medium [overflow-wrap:anywhere]">
                             {r.kind === 'mise_bas' ? 'Mise-bas prévue' : r.kind === 'fenetre_mise_bas' ? 'Mises bas (fenêtre)' : 'Tarissement'}
                           </span>
                         </div>
                         {r.femelle && (
-                          <p className="text-[10px] opacity-70 truncate ml-4">
+                          <p className="ml-4 break-words text-[10px] opacity-70 [overflow-wrap:anywhere]">
                             {r.femelle.nom && r.femelle.identifiant ? `${r.femelle.nom} · ${r.femelle.identifiant}` : r.femelle.nom || r.femelle.identifiant || ''}
                           </p>
                         )}
+                        {/* D299 : le nom de la campagne est en fin de libellé ; il passe
+                            à la ligne comme les soins au lieu d'être coupé. */}
                         {r.libelle && (
-                          <p className="text-[10px] opacity-70 truncate ml-4">{r.libelle}</p>
+                          <p className="ml-4 break-words text-[10px] opacity-70 [overflow-wrap:anywhere]">{r.libelle}</p>
                         )}
                       </div>
                     ))}
