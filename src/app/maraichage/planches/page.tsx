@@ -255,8 +255,8 @@ export default function PlanchesPage() {
         </div>
       </PageToolbar>
 
-      {/* Content */}
-      <main className="container mx-auto px-4 py-6">
+      {/* Content — marge basse : la dernière ligne ne reste pas sous la barre du téléphone (D409). */}
+      <main className="container mx-auto px-4 py-6 pb-24">
         {/* Bug #11 — Banner onboarding terrain incomplet */}
         {showOnboardingBanner && (
           <div className="mb-4 p-4 bg-amber-50 rounded-lg border border-amber-300 flex items-start gap-3">

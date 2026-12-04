@@ -223,6 +223,13 @@ function Jardin3DContent() {
         envergure: envergureArbreADate(a as never, dateAffichee, today),
       }
     })
+      // D369 — avant sa plantation l'arbre n'existe pas : la scène lui gardait
+      // un modèle à sa taille minimale. Même seuil que le plan 2D.
+      .filter((a) => {
+        if (a.envergure > 0.05) return true
+        const plantation = (a as { datePlantation?: string | Date | null }).datePlantation
+        return !(plantation && new Date(plantation).getTime() > dateAffichee.getTime())
+      })
     return { planches: planches as never, objets: raw.objets as never, arbres: arbres as never }
   }, [raw, dateAffichee, today, fond, fond3D, parcelleId])
 

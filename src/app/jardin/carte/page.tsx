@@ -551,8 +551,10 @@ function CartePageContent() {
       {/* Contenu principal */}
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {/* Liste des parcelles (gauche) */}
+        {/* D400 — au téléphone la liste couvre toute la carte : pendant
+            l'édition d'un tracé, elle s'efface pour laisser les sommets. */}
         {showList && (
-          <div className="absolute inset-0 z-40 min-h-0 md:static md:block md:shrink-0">
+          <div className={`absolute inset-0 z-40 min-h-0 md:static md:block md:shrink-0${isEditing ? " max-md:hidden" : ""}`}>
             <ParcelleList
               parcelles={parcelles}
               selectedId={selectedParcelle?.id ?? null}
@@ -569,7 +571,7 @@ function CartePageContent() {
             (rail + liste à ~1040 px de large) : boutons radio des fonds
             inaccessibles, menu refermé au passage de la souris sur la barre.
             Les contrôles du coin haut droit passent sous la barre. */}
-        <div className="relative min-h-0 min-w-0 flex-1 [&_.leaflet-top.leaflet-right]:top-[60px]">
+        <div className="relative min-h-0 min-w-0 flex-1 [&_.leaflet-top.leaflet-right]:top-[60px] [&_.leaflet-top.leaflet-left]:top-[60px]">
           {loading ? (
             <div className="h-full w-full flex items-center justify-center bg-muted">
               <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />

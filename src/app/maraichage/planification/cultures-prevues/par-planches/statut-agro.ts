@@ -10,6 +10,14 @@
  */
 export type StatutAgro = "empty" | "overlap" | "ok" | "todo"
 
+/** Libellé du statut, le même à l'écran et dans l'export CSV (D363). */
+export const LIBELLE_STATUT_AGRO: Record<StatutAgro, string> = {
+  overlap: "Chevauchement",
+  empty: "Dates vides",
+  todo: "À créer",
+  ok: "OK",
+}
+
 export interface CultureAStatuer {
   plancheId: string
   semaineSemis: number | null
@@ -28,7 +36,10 @@ export interface CultureAStatuer {
 const SEUIL_CHEVAUCHEMENT_SEM = 2
 
 function periode(c: CultureAStatuer): [number, number] | null {
-  const debut = c.semaineSemis ?? c.semainePlantation
+  // D364 — la planche est occupée à partir de la plantation ; le semis ne
+  // compte que pour un semis direct (même règle que `debutOccupation`). Un
+  // poireau semé en pépinière ne chevauche pas la carotte encore en place.
+  const debut = c.semainePlantation ?? c.semaineSemis
   const fin = c.semaineRecolte
   if (debut == null || fin == null) return null
   return [debut, Math.max(debut, fin)]

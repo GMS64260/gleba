@@ -161,8 +161,8 @@ export function ParcelleFormMap({ geometry, onGeometryChange }: ParcelleFormMapP
         </MapContainer>
       </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1">
           {!isDrawing && !isEditing && (
             <>
               <Button type="button" variant="outline" size="sm" onClick={startDraw}>
@@ -191,7 +191,7 @@ export function ParcelleFormMap({ geometry, onGeometryChange }: ParcelleFormMapP
             </span>
           )}
           {isEditing && (
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               <span className="text-sm text-blue-600 font-medium">
                 Mode {editMode === "vertices" ? "sommets" : "déplacement"}
               </span>

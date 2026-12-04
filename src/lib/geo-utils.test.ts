@@ -116,3 +116,18 @@ describe("géométrie mal formée", () => {
   })
 })
 
+
+describe("geometrieEditable (D399)", () => {
+  const anneau = [[0, 0], [0, 1], [1, 1], [0, 0]]
+  it("ramène une parcelle du cadastre (MultiPolygon à une composante) au polygone équivalent", async () => {
+    const { geometrieEditable } = await import("./geo-utils")
+    expect(geometrieEditable({ type: "MultiPolygon", coordinates: [[anneau]] })).toEqual({ type: "Polygon", coordinates: [anneau] })
+    expect(geometrieEditable({ type: "Polygon", coordinates: [anneau] })).toEqual({ type: "Polygon", coordinates: [anneau] })
+  })
+  it("renonce à une géométrie à plusieurs contours ou illisible", async () => {
+    const { geometrieEditable } = await import("./geo-utils")
+    expect(geometrieEditable({ type: "MultiPolygon", coordinates: [[anneau], [anneau]] })).toBeNull()
+    expect(geometrieEditable({ type: "Point", coordinates: [0, 0] })).toBeNull()
+    expect(geometrieEditable(null)).toBeNull()
+  })
+})

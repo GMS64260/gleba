@@ -167,6 +167,7 @@ interface ObjetJardin {
   posY: number
   rotation2D: number
   couleur: string | null
+  parcelleGeoId?: string | null
 }
 
 interface Espece {
@@ -839,6 +840,16 @@ function JardinContent() {
    */
   const [arbresSansParcelle, setArbresSansParcelle] = React.useState<number[]>([])
   const [rattachementArbresEnCours, setRattachementArbresEnCours] = React.useState(false)
+  // D348 — bandeau « arbres sans parcelle » reporté pour la session : lu dans
+  // un effet (jamais pendant le rendu), il ne réapparaît pas à chaque visite.
+  const [bandeauArbresReporte, setBandeauArbresReporte] = React.useState(false)
+  React.useEffect(() => {
+    try { setBandeauArbresReporte(sessionStorage.getItem("gleba_plan_arbres_sans_parcelle") === "plus-tard") } catch { /* stockage indisponible */ }
+  }, [])
+  const reporterBandeauArbres = () => {
+    setBandeauArbresReporte(true)
+    try { sessionStorage.setItem("gleba_plan_arbres_sans_parcelle", "plus-tard") } catch { /* stockage indisponible */ }
+  }
   const fetchArbresSansParcelle = React.useCallback(async () => {
     try {
       const response = await fetch("/api/arbres?parcelle=none")
@@ -1972,7 +1983,9 @@ function JardinContent() {
             posY,
             rotation2D: source.rotation2D,
             couleur: source.couleur,
-            parcelleGeoId: parcelleDeCreation(selectedParcelleId),
+            // D349 — la copie reste dans la parcelle de sa source, quel que soit
+            // le filtre affiché (elle partait en « Non assigné » sous « Toutes »).
+            parcelleGeoId: source.parcelleGeoId ?? null,
           })
         })
 
@@ -2865,7 +2878,7 @@ function JardinContent() {
                 </div>
               )}
 
-              {!isLoading && arbresSansParcelle.length > 0 && parcelleCibleArbres && (
+              {!isLoading && arbresSansParcelle.length > 0 && parcelleCibleArbres && !bandeauArbresReporte && (
                   <div className="rounded-lg border border-amber-300 bg-amber-50/95 p-3 shadow-lg backdrop-blur">
                     <p className="text-sm font-medium text-amber-900">
                       {arbresSansParcelle.length > 1
@@ -2878,6 +2891,11 @@ function JardinContent() {
                     <div className="mt-2 flex flex-wrap gap-2">
                       <Button size="sm" onClick={rattacherArbresSansParcelle} disabled={rattachementArbresEnCours}>
                         {rattachementArbresEnCours ? "Rattachement…" : `Rattacher à ${parcelleCibleArbres.nom}`}
+                      </Button>
+                      {/* D348 — le bandeau recouvre le haut du plan : au téléphone,
+                          une planche placée dessous ne se touchait plus. */}
+                      <Button size="sm" variant="outline" onClick={reporterBandeauArbres} disabled={rattachementArbresEnCours}>
+                        Plus tard
                       </Button>
                     </div>
                   </div>

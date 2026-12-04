@@ -21,7 +21,7 @@ import {
   SelecteurAnneePlanification,
 } from "@/components/maraichage/SelecteurAnneePlanification"
 import { telechargerCsv } from "../../export-csv"
-import { statutsAgro, type StatutAgro } from "./statut-agro"
+import { statutsAgro, type StatutAgro, LIBELLE_STATUT_AGRO } from "./statut-agro"
 
 interface CulturePrevue {
   plancheId: string
@@ -152,7 +152,7 @@ const columns: ColumnDef<LigneCulture>[] = [
         return (
           <span className="inline-flex items-center gap-1 text-amber-700" title="Chevauchement avec une autre culture sur cette planche">
             <AlertTriangle className="h-4 w-4" />
-            <span className="text-xs">Chevauchement</span>
+            <span className="text-xs">{LIBELLE_STATUT_AGRO.overlap}</span>
           </span>
         )
       }
@@ -160,7 +160,7 @@ const columns: ColumnDef<LigneCulture>[] = [
         return (
           <span className="inline-flex items-center gap-1 text-orange-600" title="Aucune date de semis/plantation/récolte renseignée">
             <AlertTriangle className="h-4 w-4" />
-            <span className="text-xs">Dates vides</span>
+            <span className="text-xs">{LIBELLE_STATUT_AGRO.empty}</span>
           </span>
         )
       }
@@ -168,14 +168,14 @@ const columns: ColumnDef<LigneCulture>[] = [
         return (
           <span className="inline-flex items-center gap-1 text-slate-400" title="Culture planifiée à créer">
             <XCircle className="h-4 w-4" />
-            <span className="text-xs">À créer</span>
+            <span className="text-xs">{LIBELLE_STATUT_AGRO.todo}</span>
           </span>
         )
       }
       return (
         <span className="inline-flex items-center gap-1 text-green-600" title="Plan agronomique cohérent">
           <CheckCircle2 className="h-4 w-4" />
-          <span className="text-xs">OK</span>
+          <span className="text-xs">{LIBELLE_STATUT_AGRO.ok}</span>
         </span>
       )
     },
@@ -217,7 +217,8 @@ function CulturesPrevuesParPlanchesContent() {
         c.semainePlantation?.toString() || "",
         c.semaineRecolte?.toString() || "",
         c.surface.toFixed(1),
-        c.existante ? "Créée" : "À créer",
+        // D363 — le statut de l'écran, alertes de chevauchement comprises.
+        LIBELLE_STATUT_AGRO[c.statut],
       ]),
     ])
   }

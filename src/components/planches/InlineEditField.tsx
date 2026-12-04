@@ -83,15 +83,18 @@ export function InlineEditField({
 
   if (!isEditing) {
     return (
-      <span
+      // D425 — un vrai bouton : la cellule se modifie aussi au clavier et se
+      // présente comme une commande aux lecteurs d'écran.
+      <button
+        type="button"
         onClick={handleEdit}
         // PROMPT 20c — Indicateur visuel d'édition rapide :
         // underline dotted en hover + curseur "text", tooltip explicite
-        className={`cursor-text hover:bg-yellow-50 hover:ring-1 hover:ring-yellow-400 hover:underline hover:decoration-dotted hover:decoration-yellow-500 rounded px-2 py-1 transition-all ${className}`}
+        className={`cursor-text text-left hover:bg-yellow-50 hover:ring-1 hover:ring-yellow-400 hover:underline hover:decoration-dotted hover:decoration-yellow-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yellow-500 rounded px-2 py-1 transition-all ${className}`}
         title="Cliquez pour éditer (Entrée = valider, Échap = annuler)"
       >
         {displayValue}
-      </span>
+      </button>
     )
   }
 

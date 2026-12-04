@@ -8,7 +8,7 @@ export interface ParcelleWithRelations {
   geometry: string
   centroidLat: number | null
   centroidLng: number | null
-  _count: { planches: number; arbres: number; lotsAnimaux: number }
+  _count: { planches: number; arbres: number; lotsAnimaux: number; objetsJardin?: number }
 }
 
 // QA cmswu0bql — options de type de sol partagées entre le panneau de la
@@ -84,10 +84,12 @@ export function formatSurface(ha: number | null): string {
     : `${Math.round(m2)} m\u00B2`
 }
 
-export function formatEntites(count: { planches: number; arbres: number; lotsAnimaux: number }): string {
+export function formatEntites(count: { planches: number; arbres: number; lotsAnimaux: number; objetsJardin?: number }): string {
   const parts: string[] = []
   if (count.planches > 0) parts.push(`${count.planches} planche${count.planches > 1 ? "s" : ""}`)
   if (count.arbres > 0) parts.push(`${count.arbres} arbre${count.arbres > 1 ? "s" : ""}`)
   if (count.lotsAnimaux > 0) parts.push(`${count.lotsAnimaux} lot${count.lotsAnimaux > 1 ? "s" : ""}`)
+  const objets = count.objetsJardin ?? 0
+  if (objets > 0) parts.push(`${objets} objet${objets > 1 ? "s" : ""} du plan`)
   return parts.join(", ")
 }

@@ -164,3 +164,22 @@ export function calculateCentroid(geojsonStr: string): { lat: number; lng: numbe
   const somme = sommets.reduce((acc, c) => [acc[0] + c[0], acc[1] + c[1]], [0, 0])
   return { lng: somme[0] / sommets.length, lat: somme[1] / sommets.length }
 }
+
+/**
+ * Géométrie éditable sur la carte (un seul contour), ou `null`.
+ *
+ * Une parcelle importée du cadastre est enregistrée en `MultiPolygon`, même
+ * avec une seule composante. L'éditeur de sommets de Leaflet.Draw ne sait
+ * manier qu'un polygone : il plantait à l'ouverture (« Cannot read properties
+ * of null (reading 'lat') », équipe debug, D399). Une composante unique se
+ * ramène au polygone équivalent ; plusieurs composantes ne s'éditent pas ici.
+ */
+export function geometrieEditable(geometrie: unknown): { type: 'Polygon'; coordinates: number[][][] } | null {
+  const g = geometrie as { type?: string; coordinates?: unknown } | null
+  if (!g || !Array.isArray(g.coordinates)) return null
+  if (g.type === 'Polygon') return { type: 'Polygon', coordinates: g.coordinates as number[][][] }
+  if (g.type === 'MultiPolygon' && g.coordinates.length === 1 && Array.isArray(g.coordinates[0])) {
+    return { type: 'Polygon', coordinates: g.coordinates[0] as number[][][] }
+  }
+  return null
+}
