@@ -90,6 +90,12 @@ function TachesContent() {
     | { kind: "report"; cultureId: number; type: "semis" | "plantation" | "recolte"; label: string; unite?: undefined }
     | null
   >(null)
+  // Commande qui a ouvert la fenêtre d'action : le focus lui est rendu à la fermeture (D426).
+  const declencheurActionRef = React.useRef<HTMLElement | null>(null)
+  const ouvrirAction = (action: NonNullable<typeof pendingAction>) => {
+    declencheurActionRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setPendingAction(action)
+  }
   const [actionValue, setActionValue] = React.useState("")
   const [actionLoading, setActionLoading] = React.useState(false)
 
@@ -151,13 +157,13 @@ function TachesContent() {
       setActionValue("")
       // L'unité vient de la tâche : la quantité récoltée se saisit en kilos,
       // en tiges, en pièces ou en bottes selon l'espèce (2026-08-20).
-      setPendingAction({ kind: "recolte", cultureId, especeId, label, unite })
+      ouvrirAction({ kind: "recolte", cultureId, especeId, label, unite })
       return
     }
 
     if (type === "recolte" && currentValue) {
       setActionValue("")
-      setPendingAction({ kind: "annulation-recolte", cultureId, especeId, label, unite })
+      ouvrirAction({ kind: "annulation-recolte", cultureId, especeId, label, unite })
       return
     }
 
@@ -307,7 +313,7 @@ function TachesContent() {
   const LIBELLE_REPORT = { semis: "Semis", plantation: "Plantation", recolte: "Récolte" } as const
   const ouvrirReport = (item: TacheItem, type: "semis" | "plantation" | "recolte") => {
     setActionValue(format(new Date(), "yyyy-MM-dd"))
-    setPendingAction({
+    ouvrirAction({
       kind: "report",
       cultureId: item.id,
       type,
@@ -650,7 +656,7 @@ function TachesContent() {
                           arrosage.sousAbri ? "sous abri" : null,
                         ]}
                         onAction={() => {
-                          setPendingAction({
+                          ouvrirAction({
                             kind: "irrigation",
                             arrosage,
                             label: [arrosage.plancheNom, arrosage.especes].filter(Boolean).join(" · "),
@@ -685,7 +691,17 @@ function TachesContent() {
       <Dialog open={pendingAction !== null} onOpenChange={(nextOpen) => {
         if (!nextOpen && !actionLoading) setPendingAction(null)
       }}>
-        <DialogContent className="max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-w-[430px]">
+        <DialogContent
+          className="max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-w-[430px]"
+          // D426 — la fenêtre s'ouvre par un bouton de la liste, pas par un
+          // déclencheur Radix : à la fermeture le focus partait sur BODY. Il
+          // revient à la commande d'origine, si elle est encore à l'écran.
+          onCloseAutoFocus={(event) => {
+            const declencheur = declencheurActionRef.current
+            if (declencheur?.isConnected) { event.preventDefault(); declencheur.focus() }
+            declencheurActionRef.current = null
+          }}
+        >
           {pendingAction?.kind === "recolte" && (
             <>
               <DialogHeader>

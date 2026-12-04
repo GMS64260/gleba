@@ -383,7 +383,7 @@ export function UserTable({ users }: UserTableProps) {
             <Button
               type="button"
               variant="secondary"
-              className="w-full"
+              className="w-full h-auto min-h-11 whitespace-normal"
               onClick={() => window.open(impersonation.url, "_blank", "noopener")}
             >
               <ExternalLink className="h-4 w-4 mr-1.5" />

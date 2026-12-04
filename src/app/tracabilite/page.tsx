@@ -484,8 +484,10 @@ function TraçabilitéContent() {
       {/* ============================================================ */}
       <nav className="border-b bg-white sticky top-[var(--app-header-h,61px)] z-40 no-print">
         <div className="container mx-auto px-4 max-w-[1600px]">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center -mb-px overflow-x-auto">
+          {/* D408 — au téléphone, onglets puis commandes sur deux lignes : côte à
+              côte, les boutons d'export sortaient de l'écran. */}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center -mb-px overflow-x-auto min-w-0 w-full sm:w-auto">
               {TABS.map((tab) => {
                 const isActive = activeTab === tab.id
                 return (
@@ -506,7 +508,7 @@ function TraçabilitéContent() {
               })}
             </div>
 
-            <div className="flex items-center gap-2 py-2">
+            <div className="flex flex-wrap items-center gap-2 py-2">
               <Button
                 variant="outline"
                 size="sm"
