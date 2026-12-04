@@ -161,16 +161,20 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       where: { userId_especeId: { userId, especeId: espece.id } },
       select: { id: true },
     })
-    if (existe) {
-      await prisma.userStockEspece.update({
-        where: { userId_especeId: { userId, especeId: espece.id } },
-        data: { rendement: null, uniteRendement: null },
-      })
-    }
+    // D325 — la réponse rend la ligne restante : en répondant `null`, l'écran
+    // vidait son champ « objectif annuel » et l'enregistrement suivant
+    // l'effaçait en base.
+    const restante = existe
+      ? await prisma.userStockEspece.update({
+          where: { userId_especeId: { userId, especeId: espece.id } },
+          data: { rendement: null, uniteRendement: null },
+          select: { rendement: true, uniteRendement: true, objectifAnnuel: true },
+        })
+      : null
 
     return NextResponse.json({
-      monRendement: null,
-      rendementEffectif: rendementEffectif(espece, null),
+      monRendement: restante,
+      rendementEffectif: rendementEffectif(espece, restante),
     })
   } catch (err) {
     const conflitStock = messageConflitStockCaisse(err)

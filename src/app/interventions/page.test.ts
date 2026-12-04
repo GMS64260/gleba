@@ -234,3 +234,56 @@ describe("Intervention déclenchée depuis une observation du verger", () => {
     expect(corps()).toMatchObject({ arbreId: 8, observationLieeId: 12, cibleTraitement: "Tavelure fictive" })
   })
 })
+
+describe("Intervention : planche déduite de la culture (D351)", () => {
+  const charger = () => fetchMock.mockImplementation(async (url, init) => {
+    if (init?.method) return Response.json({ id: 42 })
+    const u = String(url)
+    if (u.startsWith("/api/interventions?")) return Response.json({ data: [], stats: null })
+    if (u.startsWith("/api/cultures")) return Response.json({ data: [
+      { id: 1, especeId: "Carotte", plancheId: "pl-a", planche: { id: "pl-a", nom: "A1" } },
+      { id: 2, especeId: "Poireau", plancheId: "pl-b", planche: { id: "pl-b", nom: "B1" } },
+    ] })
+    if (u.startsWith("/api/planches")) return Response.json({ data: [
+      { id: "pl-a", nom: "A1" }, { id: "pl-b", nom: "B1" }, { id: "pl-c", nom: "C1" },
+    ] })
+    return Response.json({ data: [] })
+  })
+  const planche = () => (document.getElementsByName("plancheId")[0] as HTMLSelectElement).value
+
+  it("suit la nouvelle culture tant que la planche n'a pas été choisie à la main", async () => {
+    charger()
+    await ouvrir()
+    await waitFor(() => expect(document.querySelector('[name="cultureId"] option[value="2"]')).not.toBeNull())
+    changer("cultureId", "1")
+    await waitFor(() => expect(planche()).toBe("pl-a"))
+    changer("cultureId", "2")
+    await waitFor(() => expect(planche()).toBe("pl-b"))
+  })
+
+  it("garde une planche choisie à la main quand la culture change", async () => {
+    charger()
+    await ouvrir()
+    await waitFor(() => expect(document.querySelector('[name="cultureId"] option[value="2"]')).not.toBeNull())
+    changer("cultureId", "1")
+    await waitFor(() => expect(planche()).toBe("pl-a"))
+    changer("plancheId", "pl-c")
+    changer("cultureId", "2")
+    await waitFor(() => expect((document.getElementsByName("cultureId")[0] as HTMLSelectElement).value).toBe("2"))
+    expect(planche()).toBe("pl-c")
+  })
+})
+
+describe("Intervention : décimales à la virgule (D362)", () => {
+  it("envoie 2.5 pour une dose saisie « 2,50 », et additionne les coûts saisis à la virgule", async () => {
+    const dialogue = await ouvrir()
+    const dose = document.getElementsByName("doseAppliquee")[0] as HTMLInputElement
+    expect(dose.type).toBe("text")
+    expect(dose.inputMode).toBe("decimal")
+    changer("doseAppliquee", "2,50")
+    changer("surfaceTraitee", "20")
+    changer("coutMainOeuvre", "1,25")
+    await enregistrer(dialogue)
+    expect(corps()).toMatchObject({ doseAppliquee: "2.5", surfaceTraitee: "20", coutMainOeuvre: 1.25 })
+  })
+})

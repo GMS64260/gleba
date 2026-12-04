@@ -8,6 +8,7 @@ import { useDevise } from "@/hooks/use-devise"
  */
 
 import * as React from "react"
+import { arrondiEuros } from "@/lib/comptabilite/arrondi"
 import Link from "next/link"
 import { format, differenceInCalendarDays } from "date-fns"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
@@ -397,7 +398,9 @@ export default function RecoltesPage() {
       })
       return
     }
-    const prixTotal = prixKg * quantite
+    // D394 — au centime, comme l'écriture de recette : le dialogue annonçait
+    // 10,67 € pour une vente enregistrée à 10,68 €.
+    const prixTotal = arrondiEuros(prixKg * quantite)
 
     setVenteSubmitting(true)
     try {
@@ -1064,7 +1067,7 @@ export default function RecoltesPage() {
                   <div className="p-3 bg-blue-50 rounded-lg">
                     <p className="text-sm text-blue-700">
                       Total: <span className="font-bold">
-                        {formatMontant(parseFloat(venteData.prixKg) * parseFloat(venteData.quantiteVendue))}
+                        {formatMontant(arrondiEuros(parseFloat(venteData.prixKg) * parseFloat(venteData.quantiteVendue)))}
                       </span>
                     </p>
                   </div>
