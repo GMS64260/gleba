@@ -12,6 +12,7 @@
 
 import { useLecture } from "@/hooks/use-chargement"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
+import { ChampDecimal } from "@/components/ui/champ-decimal"
 import * as React from "react"
 import { urlApercu } from "@/lib/apercu-document"
 import { useSearchParams } from "next/navigation"
@@ -735,6 +736,8 @@ function CollecteView() {
   const [loading, setLoading] = React.useState(true)
   const [savingKey, setSavingKey] = React.useState<string | null>(null)
   const [showMobileGrid, setShowMobileGrid] = React.useState(false)
+  // D334 — collecte dont on saisit les analyses (cellules, TB, TP).
+  const [collecteAnalysee, setCollecteAnalysee] = React.useState<Collecte | null>(null)
   const [target, setTarget] = React.useState<"animal" | "lot">(cibleUrl)
   const [selectedId, setSelectedId] = React.useState<number | null>(Number.isFinite(idUrl) ? idUrl : null)
 
@@ -1048,6 +1051,8 @@ function CollecteView() {
                           ecarte={collecte?.ecarteAttente}
                           causeAttente={collecte?.causeAttente}
                           affecte={collecte?.lotFromage != null}
+                          analysesSaisies={collecte ? aDesAnalyses(collecte) : false}
+                          onAnalyses={collecte ? () => setCollecteAnalysee(collecte) : undefined}
                           onSave={(value) => saveCollecte(today, traite, value)}
                           onIdemHier={() => idemHier(today, traite)}
                         />
@@ -1093,6 +1098,8 @@ function CollecteView() {
                               ecarte={c?.ecarteAttente}
                               causeAttente={c?.causeAttente}
                               affecte={c?.lotFromage != null}
+                              analysesSaisies={c ? aDesAnalyses(c) : false}
+                              onAnalyses={c ? () => setCollecteAnalysee(c) : undefined}
                               onSave={(v) => saveCollecte(d, traite, v)}
                               onIdemHier={() => idemHier(d, traite)}
                             />
@@ -1173,8 +1180,106 @@ function CollecteView() {
           </div>
         )}
         <BilanLaitResume bilans={bilans} />
+        <DialogueAnalysesCollecte
+          collecte={collecteAnalysee}
+          onFermer={() => setCollecteAnalysee(null)}
+          onEnregistre={() => { setCollecteAnalysee(null); reload() }}
+        />
       </CardContent>
     </Card>
+  )
+}
+
+const aDesAnalyses = (c: Collecte) => c.cellulesParMl != null || c.mgGpl != null || c.mpGpl != null
+
+/**
+ * D334 — résultats d'analyse d'une traite (numération cellulaire, taux
+ * butyreux et protéique). L'onglet Qualité les lit sur la collecte, mais
+ * aucun écran ne permettait de les saisir. Un lait déjà transformé garde ses
+ * analyses modifiables : seul son volume est protégé.
+ */
+export function DialogueAnalysesCollecte(props: {
+  collecte: Pick<Collecte, "id" | "date" | "traite" | "quantiteLitres" | "cellulesParMl" | "mgGpl" | "mpGpl"> | null
+  onFermer: () => void
+  onEnregistre: () => void
+}) {
+  const { toast } = useToast()
+  const { collecte } = props
+  const [cellules, setCellules] = React.useState("")
+  const [tb, setTb] = React.useState("")
+  const [tp, setTp] = React.useState("")
+  const [envoi, setEnvoi] = React.useState(false)
+  const [erreur, setErreur] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    setCellules(collecte?.cellulesParMl != null ? String(collecte.cellulesParMl) : "")
+    setTb(collecte?.mgGpl != null ? versChampNombre(Number(collecte.mgGpl)) : "")
+    setTp(collecte?.mpGpl != null ? versChampNombre(Number(collecte.mpGpl)) : "")
+    setErreur(null)
+  }, [collecte])
+  if (!collecte) return null
+
+  const enregistrer = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const lus = { cellulesParMl: lireNombreSaisi(cellules), mgGpl: lireNombreSaisi(tb), mpGpl: lireNombreSaisi(tp) }
+    if (Object.values(lus).some((n) => Number.isNaN(n))) return setErreur("Un des résultats n’est pas un nombre.")
+    if (lus.cellulesParMl !== null && (!Number.isInteger(lus.cellulesParMl) || lus.cellulesParMl < 0 || lus.cellulesParMl > 20000)) {
+      return setErreur("Cellules : un nombre entier de milliers par mL (ex. 650 pour 650 000), 20 000 au plus.")
+    }
+    for (const taux of [lus.mgGpl, lus.mpGpl]) {
+      if (taux !== null && (taux < 0 || taux > 80)) return setErreur("Taux butyreux et protéique : entre 0 et 80 g/L.")
+    }
+    setEnvoi(true)
+    setErreur(null)
+    try {
+      const res = await fetch("/api/elevage/collectes-lait", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: collecte.id, ...lus }),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) return setErreur((typeof json?.error === "string" && json.error) || "Analyses non enregistrées.")
+      toast({ title: "Analyses enregistrées" })
+      props.onEnregistre()
+    } catch {
+      setErreur("Analyses non enregistrées. Vérifiez votre connexion puis réessayez.")
+    } finally {
+      setEnvoi(false)
+    }
+  }
+
+  const jour = new Date(collecte.date).toLocaleDateString("fr-FR")
+  return (
+    <Dialog open onOpenChange={(ouvert) => { if (!ouvert) props.onFermer() }}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Analyses de la traite</DialogTitle>
+          <DialogDescription>
+            {collecte.traite} du {jour}, {Number(collecte.quantiteLitres).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L. Laissez vide un résultat non mesuré.
+          </DialogDescription>
+        </DialogHeader>
+        <form className="space-y-3" onSubmit={enregistrer} noValidate>
+          <div className="space-y-1">
+            <Label htmlFor="analyse-cellules">Cellules (milliers par mL)</Label>
+            <ChampDecimal id="analyse-cellules" value={cellules} onValeur={setCellules} placeholder="ex. 650" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label htmlFor="analyse-tb">Taux butyreux (g/L)</Label>
+              <ChampDecimal id="analyse-tb" value={tb} onValeur={setTb} placeholder="ex. 42,6" />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="analyse-tp">Taux protéique (g/L)</Label>
+              <ChampDecimal id="analyse-tp" value={tp} onValeur={setTp} placeholder="ex. 36,2" />
+            </div>
+          </div>
+          {erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={props.onFermer} disabled={envoi}>Annuler</Button>
+            <Button type="submit" disabled={envoi}>{envoi ? "Enregistrement…" : "Enregistrer les analyses"}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -1184,6 +1289,10 @@ function CellSaisie(props: {
   ecarte?: boolean
   causeAttente?: Collecte["causeAttente"]
   affecte?: boolean
+  /** Des résultats d'analyse sont déjà saisis sur cette collecte. */
+  analysesSaisies?: boolean
+  /** Ouvre la saisie des analyses ; absent tant qu'aucune traite n'existe. */
+  onAnalyses?: () => void
   onSave: (v: number) => void
   onIdemHier: () => void
 }) {
@@ -1236,6 +1345,15 @@ function CellSaisie(props: {
           className="inline-flex min-h-11 touch-manipulation items-center gap-1 px-2 text-xs text-slate-600 hover:text-slate-800"
         >
           <Copy className="inline h-2.5 w-2.5" /> hier
+        </button>
+      )}
+      {props.value != null && props.onAnalyses && (
+        <button
+          type="button"
+          onClick={props.onAnalyses}
+          className="inline-flex min-h-11 touch-manipulation items-center px-2 text-xs text-slate-600 underline-offset-2 hover:text-slate-800 hover:underline"
+        >
+          {props.analysesSaisies ? "Analyses ✓" : "Analyses"}
         </button>
       )}
     </div>
@@ -1327,7 +1445,7 @@ function FabricationsView() {
                     <td className="p-2 font-mono">{l.numeroLot}</td>
                     <td className="p-2">{new Date(l.dateFabrication).toLocaleDateString("fr-FR")}</td>
                     <td className="p-2">{l.typeFromage}</td>
-                    <td className="p-2 text-right">{Number(l.volumeLaitUtiliseL).toFixed(1)} L</td>
+                    <td className="p-2 text-right">{Number(l.volumeLaitUtiliseL).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L</td>
                     <td className="p-2 text-right">{l.nbPieces}</td>
                     <td className="p-2 text-right">{Number(l.poidsTotalKg).toFixed(2)} kg</td>
                     <td className="p-2 text-center">

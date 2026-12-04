@@ -1,0 +1,48 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { describe, expect, it } from "vitest"
+
+/**
+ * Champs à décimales signalés par l'équipe debug (« 2,50 » enregistré 250) :
+ * un `<input type="number">` suit la langue du navigateur et avale la virgule.
+ * Ces champs passent par `ChampDecimal` ; ce test empêche leur retour en
+ * champ numérique natif. Chaque entrée : fichier, puis l'état ou le nom du
+ * champ tel qu'il apparaît dans la balise.
+ */
+const CHAMPS: [fichier: string, reperes: string[]][] = [
+  ["components/elevage/LivraisonLaitSubTab.tsx", ["paieForm.litres", "paieForm.prixBaseMille", "livForm.litres", "livForm.tb", "livForm.tp"]],
+  ["app/interventions/page.tsx", ['name="doseAppliquee"', 'name="surfaceTraitee"', 'name="coutMainOeuvre"', 'name="intrantQuantite"', 'name="intrantCout"']],
+  ["components/elevage/ProductionTab.tsx", ["formData.prixUnitaire", "formData.poidsVif", "formData.poidsCarcasse", "formData.prixVente"]],
+  ["app/maraichage/especes/[id]/page.tsx", ['id="rendement-ferme"', 'id="objectif-ferme"']],
+  ["app/parametres/page.tsx", ['id="jardin-defaultPlancheLargeur"', 'id="jardin-defaultPlancheLongueur"']],
+  ["components/elevage/AffinageSubTab.tsx", ["form.poidsKg", "form.prixUnitaire"]],
+  ["app/maraichage/recoltes/[id]/page.tsx", ["field.value"]],
+  ["components/elevage/ReservationsSubTab.tsx", ["form.acompte", "form.montant"]],
+  ["components/commercial/FormulaireDocument.tsx", ["-quantite`} name=", "-prixUnitaire`} name="]],
+  ["app/comptabilite/factures/page.tsx", ["ligne.prixUnitaire"]],
+  ["components/elevage/EspecesTab.tsx", ["formData.poidsAdulte", "formData.rendementCarcasse", "formData.consommationJour", "formData.prixAchat"]],
+  ["app/onboarding/page.tsx", ["s.plancheLongueur", "s.plancheLargeur"]],
+]
+
+/** Balises JSX ouvrantes d'un fichier dont le texte contient le repère. */
+function balises(source: string, repere: string): string[] {
+  return [...source.matchAll(/<(Input|input|ChampDecimal|ChampDecimalNombre)\b[\s\S]*?\/>/g)]
+    .map((m) => m[0])
+    .filter((balise) => balise.includes(`value={${repere}}`) || balise.includes(repere))
+}
+
+describe("champs décimaux : pas de champ numérique natif (D360 à D432)", () => {
+  for (const [fichier, reperes] of CHAMPS) {
+    it(fichier, () => {
+      const source = readFileSync(join(process.cwd(), "src", fichier), "utf8")
+      for (const repere of reperes) {
+        const trouvees = balises(source, repere).filter((b) => b.includes(`value={${repere}}`) || /name=|id=/.test(repere))
+        expect(trouvees.length, `${fichier} : champ ${repere} introuvable`).toBeGreaterThan(0)
+        for (const balise of trouvees) {
+          expect(balise, `${fichier} : ${repere}`).not.toMatch(/type="number"/)
+          expect(balise, `${fichier} : ${repere}`).toMatch(/^<ChampDecimal/)
+        }
+      }
+    })
+  }
+})

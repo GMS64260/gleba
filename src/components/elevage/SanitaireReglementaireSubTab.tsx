@@ -24,6 +24,7 @@ import {
 import {
   LABELS_TYPE_JUSTIFICATIF_EQUARRISSAGE,
   TYPES_JUSTIFICATIF_EQUARRISSAGE,
+  optionsMortalitesBon,
   type TypeJustificatifEquarrissage,
 } from "@/lib/elevage/justificatifs-equarrissage"
 import { confirmDialog } from "@/lib/global-dialog"
@@ -604,7 +605,12 @@ export function SanitaireReglementaireSubTab() {
     toast({ title: archived ? "Justificatif archivé" : "Justificatif réactivé" })
   }
 
+  // D392 — animaux déjà rattachés au bon ouvert : proposés même hors exercice.
+  const [animauxDuBon, setAnimauxDuBon] = React.useState<JustificatifEquarrissage["animaux"][number]["animal"][]>([])
+  const optionsMortalites = optionsMortalitesBon(mortalites, animauxDuBon)
+
   function ouvrirEquarrissage(justificatif?: JustificatifEquarrissage) {
+    setAnimauxDuBon(justificatif ? justificatif.animaux.map((lien) => lien.animal) : [])
     setEquarrissageForm(justificatif ? {
       id: justificatif.id,
       typeDocument: justificatif.typeDocument,
@@ -1816,12 +1822,12 @@ export function SanitaireReglementaireSubTab() {
           <div className="space-y-2">
             <Label>Mortalités individuelles de {annee}</Label>
             <div className="max-h-52 space-y-2 overflow-y-auto rounded-lg border p-3">
-              {mortalites.length === 0 && (
+              {optionsMortalites.length === 0 && (
                 <p className="text-sm text-muted-foreground">
                   Aucune mortalité individuelle enregistrée cette année.
                 </p>
               )}
-              {mortalites.map((mortalite) => {
+              {optionsMortalites.map((mortalite) => {
                 const id = `equarrissage-animal-${mortalite.id}`
                 return (
                   <label key={mortalite.id} htmlFor={id} className="flex items-start gap-3 text-sm">
@@ -1836,9 +1842,10 @@ export function SanitaireReglementaireSubTab() {
                       <span className="font-medium">
                         {mortalite.identifiant || mortalite.nom || `Animal #${mortalite.id}`}
                       </span>
-                      {" · "}{mortalite.especeAnimale.nom}
-                      {" · "}{new Date(mortalite.dateSortie).toLocaleDateString("fr-FR")}
+                      {" · "}{mortalite.especeNom}
+                      {mortalite.dateSortie ? ` · ${new Date(mortalite.dateSortie).toLocaleDateString("fr-FR")}` : ""}
                       {mortalite.causeSortie ? ` · ${mortalite.causeSortie}` : ""}
+                      {mortalite.horsExercice ? " · déjà rattaché à ce bon" : ""}
                     </span>
                   </label>
                 )

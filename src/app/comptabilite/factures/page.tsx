@@ -42,6 +42,8 @@ import { DocumentsCommerciaux } from '@/components/commercial/DocumentsCommercia
 import { EnvoyerDocument } from '@/components/commercial/EnvoyerDocument'
 import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
 import { lignesAvoirVentile, ventilationOrigine } from '@/lib/comptabilite/ventilation-avoir'
+import { arrondir, montantsLigne } from '@/lib/commercial/regles'
+import { ChampDecimal, ChampDecimalNombre } from '@/components/ui/champ-decimal'
 
 interface LigneFacture {
   articleStockType?: string | null
@@ -345,6 +347,12 @@ export default function FacturesPage() {
   // avoirs, encaissements) sortaient du seul écran qui les gère.
   const [selectedYear, setSelectedYear] = React.useState(new Date().getFullYear())
   const years = React.useMemo(() => getAvailableYears(), [])
+  // D419 — un lien de la recherche globale porte l'exercice de la facture
+  // (`?annee=`) : sans lui, une facture de l'an passé restait hors de la liste.
+  React.useEffect(() => {
+    const annee = Number(new URLSearchParams(window.location.search).get('annee'))
+    if (Number.isInteger(annee) && years.includes(annee)) setSelectedYear(annee)
+  }, [years])
   // Numéro de la dernière demande : la réponse d'un exercice quitté entre-temps
   // ne remplace pas la liste de l'exercice affiché (équipe debug, D165).
   const demandeEmises = React.useRef(0)
@@ -476,11 +484,9 @@ export default function FacturesPage() {
 
   /** Montants d'une ligne ; en franchise ou pour un client exonéré, la TVA est nulle quelle que soit la catégorie. */
   const calculerLigne = (l: LigneFacture, exonere: boolean): LigneFacture => {
-    const ht = Math.round(l.quantite * l.prixUnitaire * 100) / 100
     const tauxEffectif = exonere ? 0 : l.tauxChoisi
-    const tva = Math.round(ht * (tauxEffectif / 100) * 100) / 100
-    const ttc = Math.round((ht + tva) * 100) / 100
-    return { ...l, tauxTVA: tauxEffectif, montantHT: ht, montantTVA: tva, montantTTC: ttc }
+    // D341 — même arrondi décimal que les devis et les bons (23 × 5,5 % = 1,27).
+    return { ...l, tauxTVA: tauxEffectif, ...montantsLigne(l.quantite, l.prixUnitaire, tauxEffectif) }
   }
   const recalcLigne = (l: LigneFacture): LigneFacture => calculerLigne(l, sansTaxe)
 
@@ -516,9 +522,9 @@ export default function FacturesPage() {
     }
   }
 
-  const totalHT = lignes.reduce((s, l) => s + l.montantHT, 0)
-  const totalTVA = lignes.reduce((s, l) => s + l.montantTVA, 0)
-  const totalFacture = lignes.reduce((s, l) => s + l.montantTTC, 0)
+  const totalHT = arrondir(lignes.reduce((s, l) => s + l.montantHT, 0))
+  const totalTVA = arrondir(lignes.reduce((s, l) => s + l.montantTVA, 0))
+  const totalFacture = arrondir(lignes.reduce((s, l) => s + l.montantTTC, 0))
   // Ventilation par taux pour affichage
   const totauxParTaux: Record<number, { ht: number; tva: number }> = {}
   for (const l of lignes) {
@@ -1316,11 +1322,11 @@ export default function FacturesPage() {
                             {ligne.articleStockId && <div className="mt-1 text-xs text-green-800">Liée au stock <button type="button" className="underline" onClick={() => setLignes((ls) => ls.map((l) => l.id === ligne.id ? { ...l, articleStockType: null, articleStockId: null } : l))}>Détacher</button></div>}
                           </TableCell>
                           <TableCell>
-                            <Input
-                              type="number"
-                              step="0.001"
+                            {/* D416 — comme le prix : « 2,5 » kg ne devient pas 25. */}
+                            <ChampDecimalNombre
+                              aria-label="Quantité"
                               value={ligne.quantite}
-                              onChange={(e) => updateLigne(ligne.id, 'quantite', parseFloat(e.target.value) || 0)}
+                              onNombre={(n) => updateLigne(ligne.id, 'quantite', n ?? 0)}
                               className="w-20"
                             />
                           </TableCell>
@@ -1342,11 +1348,11 @@ export default function FacturesPage() {
                             </select>
                           </TableCell>
                           <TableCell>
-                            <Input
-                              type="number"
-                              step="0.01"
+                            {/* D416 — « 4,80 » accepté quelle que soit la langue du navigateur. */}
+                            <ChampDecimalNombre
+                              aria-label="Prix unitaire HT"
                               value={ligne.prixUnitaire}
-                              onChange={(e) => updateLigne(ligne.id, 'prixUnitaire', parseFloat(e.target.value) || 0)}
+                              onNombre={(n) => updateLigne(ligne.id, 'prixUnitaire', n ?? 0)}
                               className="w-24"
                             />
                           </TableCell>
@@ -1490,11 +1496,11 @@ export default function FacturesPage() {
                     <>
                       <div>
                         <Label>Montant TTC ({deviseAvoir ?? "…"}) *</Label>
-                        <Input
-                          type="number"
-                          step={deviseAvoir === "XPF" ? "1" : "0.01"}
+                        {/* D416 — la saisie est gardée avec un point, lue telle quelle à
+                            l'envoi ; en francs Pacifique, sans décimales. */}
+                        <ChampDecimal
                           value={avoirData.montant}
-                          onChange={(e) => setAvoirData({ ...avoirData, montant: e.target.value })}
+                          onValeur={(v) => setAvoirData({ ...avoirData, montant: deviseAvoir === "XPF" ? v.replace(/[.,].*$/, '') : v.replace(',', '.') })}
                           placeholder={deviseAvoir === "XPF" ? "0" : "0.00"}
                           required
                         />

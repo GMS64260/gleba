@@ -61,7 +61,7 @@ export function genererPdfCommercial(d: DocumentComplet): Promise<Buffer> {
       if (y + h > 760) { doc.addPage(); y = 45; entete() }
       doc.font('Helvetica').fontSize(9)
       doc.fillColor('#1e293b').text(l.description, 50, y, { width: 205 })
-      doc.text(`${l.quantite.toLocaleString('fr-FR')} ${l.unite}`, 260, y, { width: 65, align: 'right' })
+      doc.text(`${l.quantite.toLocaleString('fr-FR', { maximumFractionDigits: 4 })} ${l.unite}`, 260, y, { width: 65, align: 'right' })
       doc.text(formatPrixUnitaire(l.prixUnitaire, devise), 330, y, { width: 65, align: 'right' })
       doc.text(`${l.tauxTVA.toLocaleString('fr-FR')} %`, 400, y, { width: 45, align: 'right' })
       doc.text(montant(l.montantTTC), 450, y, { width: 95, align: 'right' })

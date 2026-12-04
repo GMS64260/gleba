@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   cultureFindMany: vi.fn(),
   irrigationFindMany: vi.fn(),
   userStockEspeceFindMany: vi.fn(),
+  interventionFindMany: vi.fn(),
+  plancheFindMany: vi.fn(),
 }))
 
 vi.mock('@/lib/auth-utils', () => ({
@@ -23,6 +25,8 @@ vi.mock('@/lib/prisma', () => ({
     culture: { findMany: mocks.cultureFindMany },
     irrigationPlanifiee: { findMany: mocks.irrigationFindMany },
     userStockEspece: { findMany: mocks.userStockEspeceFindMany },
+    intervention: { findMany: mocks.interventionFindMany },
+    planche: { findMany: mocks.plancheFindMany },
   },
 }))
 
@@ -44,6 +48,8 @@ describe('GET /api/calendrier — unité des récoltes', () => {
     vi.clearAllMocks()
     mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: 'u1' } } })
     mocks.irrigationFindMany.mockResolvedValue([])
+    mocks.interventionFindMany.mockResolvedValue([])
+    mocks.plancheFindMany.mockResolvedValue([])
     mocks.cultureFindMany.mockImplementation(async ({ where }: { where: Record<string, unknown> }) =>
       'dateRecolte' in where
         ? [recolte(1, 'Dahlia', 'kg_m2'), recolte(2, 'Carotte', 'kg_m2'), recolte(3, 'Zinnia', 'tiges_m2')]
@@ -69,5 +75,49 @@ describe('GET /api/calendrier — unité des récoltes', () => {
     const filtre = mocks.userStockEspeceFindMany.mock.calls[0][0].where
     expect(filtre.userId).toBe('u1')
     expect([...filtre.especeId.in].sort()).toEqual(['Carotte', 'Dahlia', 'Zinnia'])
+  })
+})
+
+describe('GET /api/calendrier — arrosages mesurés (D391)', () => {
+  const url = 'http://localhost/api/calendrier?start=2026-12-01T00:00:00.000Z&end=2026-12-31T23:59:59.000Z'
+  const culture = { id: 7, especeId: 'Carotte', espece: { couleur: '#f80', nom: 'Carotte' }, planche: { nom: 'P1', ilot: 'A' } }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: 'u1' } } })
+    mocks.irrigationFindMany.mockResolvedValue([])
+    mocks.userStockEspeceFindMany.mockResolvedValue([])
+    mocks.plancheFindMany.mockResolvedValue([{ id: 'pl-2', nom: 'P2', ilot: null }])
+    mocks.cultureFindMany.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => ('id' in where ? [culture] : []))
+  })
+
+  const irrigations = async () => {
+    const res = await GET(new NextRequest(url))
+    expect(res.status).toBe(200)
+    return ((await res.json()).events as { type: string }[]).filter((e) => e.type === 'irrigation') as unknown as Record<string, unknown>[]
+  }
+
+  it('affiche un arrosage noté avec une quantité, à la date du passage', async () => {
+    mocks.interventionFindMany.mockResolvedValue([{ id: 41, date: new Date('2026-12-02T09:00:00.000Z'), cultureId: 7, plancheId: 'pl-1' }])
+    const evenements = await irrigations()
+    expect(evenements).toHaveLength(1)
+    expect(evenements[0]).toMatchObject({ id: -41, fait: true, plancheName: 'P1', especeNom: 'Carotte', cultureId: 7, cultureIds: [7], date: '2026-12-02T09:00:00.000Z' })
+    // Seuls les arrosages réalisés du compte et de la période sont lus.
+    expect(mocks.interventionFindMany.mock.calls[0][0].where).toMatchObject({ userId: 'u1', fait: true })
+  })
+
+  it('garde un arrosage noté sur la planche seule, sans culture à ouvrir', async () => {
+    mocks.interventionFindMany.mockResolvedValue([{ id: 42, date: new Date('2026-12-03T09:00:00.000Z'), cultureId: null, plancheId: 'pl-2' }])
+    const evenements = await irrigations()
+    expect(evenements).toHaveLength(1)
+    expect(evenements[0]).toMatchObject({ id: -42, plancheName: 'P2', cultureId: null, cultureIds: [], especeNom: 'Arrosage' })
+  })
+
+  it('ne double pas le passage déjà tracé le même jour sur la même planche', async () => {
+    mocks.irrigationFindMany.mockResolvedValue([{ id: 9, datePrevue: new Date('2026-12-02T07:00:00.000Z'), dateEffective: new Date('2026-12-02T07:00:00.000Z'), culture: { ...culture, varieteId: null, variete: null } }])
+    mocks.interventionFindMany.mockResolvedValue([{ id: 41, date: new Date('2026-12-02T09:00:00.000Z'), cultureId: 7, plancheId: 'pl-1' }])
+    const evenements = await irrigations()
+    expect(evenements).toHaveLength(1)
+    expect(evenements[0]).toMatchObject({ id: 9, cultureId: 7, cultureIds: [7] })
   })
 })

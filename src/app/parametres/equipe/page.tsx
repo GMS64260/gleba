@@ -274,9 +274,10 @@ export default function EquipePage() {
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label>Rôle</Label>
+                    {/* D427 — le sélecteur porte son nom pour les lecteurs d'écran. */}
+                    <Label htmlFor="invitation-role">Rôle</Label>
                     <Select value={role} onValueChange={(v) => setRole(v as Membre['role'])}>
-                      <SelectTrigger>
+                      <SelectTrigger id="invitation-role">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -344,7 +345,9 @@ export default function EquipePage() {
                 <ul className="divide-y">
                   {membres.map((membre) => (
                     <li key={membre.id} className="flex flex-wrap items-center gap-3 py-3">
-                      <div className="min-w-0 flex-1">
+                      {/* D367 — au téléphone le nom prend sa ligne : coincé à côté du
+                          badge et du sélecteur, l'adresse était tronquée à quelques lettres. */}
+                      <div className="min-w-0 flex-1 basis-full sm:basis-0">
                         <p className="truncate text-sm font-medium">
                           {membre.nom ? `${membre.nom} · ` : ''}
                           {membre.email}
@@ -361,7 +364,7 @@ export default function EquipePage() {
                           value={membre.role}
                           onValueChange={(v) => changerRole(membre, v as Membre['role'])}
                         >
-                          <SelectTrigger className="w-[200px]">
+                          <SelectTrigger className="w-[200px]" aria-label={`Rôle de ${membre.nom || membre.email}`}>
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>

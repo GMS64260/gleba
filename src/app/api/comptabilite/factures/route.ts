@@ -1,7 +1,7 @@
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { tauxEtrangerALaFacture } from '@/lib/comptabilite/taux-avoir'
 import { refusPlafondsAvoir } from '@/lib/comptabilite/plafonds-avoir'
-import { ErreurCommerciale } from '@/lib/commercial/regles'
+import { ErreurCommerciale, arrondir, montantsLigne } from '@/lib/commercial/regles'
 import { verifierLignesStock, verrouillerStocksDesLignes, sortirStockCommercial } from '@/lib/commercial/stock'
 /**
  * API Factures
@@ -260,7 +260,21 @@ export async function POST(request: NextRequest) {
       // Sérialise aussi le brouillon avec un rattachement de produit : sa
       // référence ne doit pas disparaître entre validation et enregistrement.
       await verrouillerStocksDesLignes(tx, userId, d.lignes)
-      const lignesValidees = await verifierLignesStock(tx, userId, d.lignes, d.dateLivraison ?? d.date ?? new Date())
+      const lignesRecues = await verifierLignesStock(tx, userId, d.lignes, d.dateLivraison ?? d.date ?? new Date())
+      // D341 — les montants reçus de l'écran ne font pas foi : la pièce est
+      // recalculée ici, avec l'arrondi des devis et des bons. Un avoir garde
+      // ses montants, saisis en TTC puis ventilés par taux.
+      const recalcule = d.type !== 'avoir'
+      const lignesValidees = recalcule
+        ? lignesRecues.map((l) => ({ ...l, ...montantsLigne(l.quantite, l.prixUnitaire, l.tauxTVA) }))
+        : lignesRecues
+      const totaux = recalcule
+        ? {
+            totalHT: arrondir(lignesValidees.reduce((s, l) => s + l.montantHT, 0)),
+            totalTVA: arrondir(lignesValidees.reduce((s, l) => s + l.montantTVA, 0)),
+            totalTTC: arrondir(lignesValidees.reduce((s, l) => s + l.montantTTC, 0)),
+          }
+        : { totalHT: d.totalHT, totalTVA: d.totalTVA, totalTTC: d.totalTTC }
 
       if (d.type === 'avoir' && d.factureOrigineId) {
         const origine = await verrouillerOrigineAvoir(tx, userId, d.factureOrigineId)
@@ -295,9 +309,7 @@ export async function POST(request: NextRequest) {
         date: d.date ?? new Date(),
         dateEcheance: d.dateEcheance ?? null,
         objet: d.objet,
-        totalHT: d.totalHT,
-        totalTVA: d.totalTVA,
-        totalTTC: d.totalTTC,
+        ...totaux,
         statut: d.statut,
         modePaiement: d.modePaiement ?? null,
         factureOrigineId: d.factureOrigineId ?? null,

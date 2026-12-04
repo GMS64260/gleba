@@ -33,7 +33,7 @@ import {
 import { RationSubTab } from "./RationSubTab"
 import { AnimalCombobox } from "./AnimalCombobox"
 import { SanitaireReglementaireSubTab } from "./SanitaireReglementaireSubTab"
-import { DialogueAnnulationSoin, type DemandeAnnulationSoin, type RequeteAnnulationSoin } from "./DialogueAnnulationSoin"
+import { CONSEQUENCE_REOUVERTURE, CONSEQUENCE_REOUVERTURE_INJECTION, DialogueAnnulationSoin, type DemandeAnnulationSoin, type RequeteAnnulationSoin } from "./DialogueAnnulationSoin"
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -1116,9 +1116,6 @@ function lotPharmacieFormVide() {
   }
 }
 
-const CONSEQUENCE_REOUVERTURE =
-  "Le soin redevient prévu : le médicament prélevé revient en stock, la dépense automatique est retirée et ses délais d’attente sont levés."
-
 function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { initialAnimalId?: string | null; initialOpen?: boolean; year?: number }) {
   const devise = useDevise()
   const symbole = devise === null ? "—" : symboleDevise(devise)
@@ -1571,7 +1568,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
     if (injection.statut === "realisee") {
       annulation = await demanderAnnulation(
         statut === "annulee" ? `Annuler l’injection n° ${injection.numero}` : `Rouvrir l’injection n° ${injection.numero}`,
-        "L’injection n’est plus comptée comme faite : le délai d’attente est recalculé sans elle et, si c’était la première, le médicament prélevé revient en stock.",
+        CONSEQUENCE_REOUVERTURE_INJECTION,
         statut === "annulee" ? "Annuler l’injection" : "Rouvrir l’injection",
       )
       if (!annulation) return

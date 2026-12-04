@@ -104,3 +104,49 @@ export const justificatifEquarrissageArchiveSchema = z.object({
   id: z.string().trim().min(1),
   archived: z.boolean().default(true),
 })
+
+export interface OptionMortaliteBon {
+  id: number
+  nom: string | null
+  identifiant: string | null
+  causeSortie: string | null
+  dateSortie: string | null
+  especeNom: string
+  /** Rattaché au bon mais mort hors de l'exercice affiché. */
+  horsExercice: boolean
+}
+
+interface AnimalMortPourBon {
+  id: number
+  nom: string | null
+  identifiant: string | null
+  causeSortie: string | null
+  dateSortie: string | null
+  especeAnimale: { nom: string }
+}
+
+/**
+ * Animaux proposés dans le formulaire d'un bon d'enlèvement (D392) : les
+ * mortalités de l'exercice affiché, plus les animaux déjà rattachés au bon.
+ * Un bon de janvier peut porter un animal mort en décembre : absent de la
+ * liste, il restait coché sans qu'on puisse le voir ni le retirer.
+ */
+export function optionsMortalitesBon(
+  mortalitesExercice: readonly AnimalMortPourBon[],
+  rattachesAuBon: readonly AnimalMortPourBon[] = [],
+): OptionMortaliteBon[] {
+  const vers = (a: AnimalMortPourBon, horsExercice: boolean): OptionMortaliteBon => ({
+    id: a.id,
+    nom: a.nom,
+    identifiant: a.identifiant,
+    causeSortie: a.causeSortie,
+    dateSortie: a.dateSortie,
+    especeNom: a.especeAnimale.nom,
+    horsExercice,
+  })
+  const connus = new Set(mortalitesExercice.map((a) => a.id))
+  return [
+    ...rattachesAuBon.filter((a) => !connus.has(a.id)).map((a) => vers(a, true)),
+    ...mortalitesExercice.map((a) => vers(a, false)),
+  ]
+}

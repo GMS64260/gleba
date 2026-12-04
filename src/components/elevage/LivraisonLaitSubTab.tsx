@@ -13,6 +13,8 @@ import { Truck, Plus, Trash2, Euro, Calculator } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
@@ -118,10 +120,11 @@ export function LivraisonLaitSubTab() {
   const submitLiv = () => unSeulEnvoi("livraison", envoyerLivraison)
   const envoyerLivraison = async () => {
     if (!livForm.litres) { toast({ variant: "destructive", title: "Litres requis" }); return }
-    const corps = {
-      date: livForm.date, litres: livForm.litres, laiterie: livForm.laiterie || null,
-      tb: livForm.tb || null, tp: livForm.tp || null, cellules: livForm.cellules || null, germes: livForm.germes || null,
-    }
+    // D360 — la saisie est relue ici (« 2,50 » comme « 2.50 ») : le serveur
+    // refusait la virgule, que le champ numérique du navigateur avalait.
+    const nombres = { litres: lireNombreSaisi(livForm.litres), tb: lireNombreSaisi(livForm.tb), tp: lireNombreSaisi(livForm.tp), cellules: lireNombreSaisi(livForm.cellules), germes: lireNombreSaisi(livForm.germes) }
+    if (Object.values(nombres).some((v) => Number.isNaN(v))) { toast({ variant: "destructive", title: "Nombre invalide", description: "Vérifiez les valeurs saisies (exemple : 2,5)." }); return }
+    const corps = { date: livForm.date, laiterie: livForm.laiterie || null, ...nombres }
     // Bilan matière du lait (2026-11-03) : une livraison au-delà de la traite
     // des 7 derniers jours demande confirmation.
     const envoi = await envoyerAvecConfirmationLait((confirmer) => fetch("/api/elevage/livraisons-lait", {
@@ -156,6 +159,8 @@ export function LivraisonLaitSubTab() {
   const submitPaie = () => unSeulEnvoi("paie", envoyerPaie)
   const envoyerPaie = async () => {
     if (!paieForm.litres || !paieForm.prixBaseMille) { toast({ variant: "destructive", title: "Litres et prix de base requis" }); return }
+    const paieLue = { litres: lireNombreSaisi(paieForm.litres), prixBaseMille: lireNombreSaisi(paieForm.prixBaseMille), primeQualite: lireNombreSaisi(paieForm.primeQualite) ?? 0, penalite: lireNombreSaisi(paieForm.penalite) ?? 0 }
+    if (Object.values(paieLue).some((v) => Number.isNaN(v))) { toast({ variant: "destructive", title: "Nombre invalide", description: "Vérifiez les valeurs saisies (exemple : 2,5)." }); return }
     // Une seule paie par mois : en enregistrer une seconde REMPLACE la première
     // (litres, montant, laiterie, notes), donc sa recette. On le dit avant.
     // Le contrôle relit les paies de l'année au moment de l'envoi : la liste à
@@ -174,7 +179,7 @@ export function LivraisonLaitSubTab() {
     ))) return
     const res = await fetch("/api/elevage/paies-lait", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ annee, mois: paieForm.mois, litres: paieForm.litres, prixBaseMille: paieForm.prixBaseMille, primeQualite: paieForm.primeQualite || 0, penalite: paieForm.penalite || 0, laiterie: paieForm.laiterie || null }),
+      body: JSON.stringify({ annee, mois: paieForm.mois, ...paieLue, laiterie: paieForm.laiterie || null }),
     })
     if (res.ok) { toast({ title: "Paie enregistrée" }); reload() }
     else {
@@ -187,7 +192,7 @@ export function LivraisonLaitSubTab() {
     await supprimer(`/api/elevage/paies-lait?id=${p.id}`)
   }
 
-  const montantEstime = montantPaie(Number(paieForm.litres) || 0, Number(paieForm.prixBaseMille) || 0, Number(paieForm.primeQualite) || 0, Number(paieForm.penalite) || 0)
+  const montantEstime = montantPaie(lireNombreSaisi(paieForm.litres) || 0, lireNombreSaisi(paieForm.prixBaseMille) || 0, lireNombreSaisi(paieForm.primeQualite) || 0, lireNombreSaisi(paieForm.penalite) || 0)
 
   return (
     <div className="space-y-4">
@@ -214,10 +219,10 @@ export function LivraisonLaitSubTab() {
           {/* Formulaire paie */}
           <div className="grid grid-cols-2 md:grid-cols-6 gap-2 items-end border rounded-lg p-3 bg-slate-50">
             <div><Label className="text-xs">Mois</Label><select className="block h-9 w-full rounded-md border border-slate-300 px-1 bg-white text-sm" value={paieForm.mois} onChange={(e) => setPaieForm((f) => ({ ...f, mois: parseInt(e.target.value, 10) }))}>{MOIS.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}</select></div>
-            <div><Label className="text-xs">Litres</Label><Input type="number" value={paieForm.litres} onChange={(e) => setPaieForm((f) => ({ ...f, litres: e.target.value }))} /></div>
-            <div><Label className="text-xs">Prix /1000L</Label><Input type="number" value={paieForm.prixBaseMille} onChange={(e) => setPaieForm((f) => ({ ...f, prixBaseMille: e.target.value }))} /></div>
-            <div><Label className="text-xs">Prime {symbole}</Label><Input type="number" value={paieForm.primeQualite} onChange={(e) => setPaieForm((f) => ({ ...f, primeQualite: e.target.value }))} /></div>
-            <div><Label className="text-xs">Pénalité {symbole}</Label><Input type="number" value={paieForm.penalite} onChange={(e) => setPaieForm((f) => ({ ...f, penalite: e.target.value }))} /></div>
+            <div><Label className="text-xs">Litres</Label><ChampDecimal value={paieForm.litres} onValeur={(v) => setPaieForm((f) => ({ ...f, litres: v }))} /></div>
+            <div><Label className="text-xs">Prix /1000L</Label><ChampDecimal value={paieForm.prixBaseMille} onValeur={(v) => setPaieForm((f) => ({ ...f, prixBaseMille: v }))} /></div>
+            <div><Label className="text-xs">Prime {symbole}</Label><ChampDecimal value={paieForm.primeQualite} onValeur={(v) => setPaieForm((f) => ({ ...f, primeQualite: v }))} /></div>
+            <div><Label className="text-xs">Pénalité {symbole}</Label><ChampDecimal value={paieForm.penalite} onValeur={(v) => setPaieForm((f) => ({ ...f, penalite: v }))} /></div>
             <div className="flex gap-1">
               <Button size="sm" variant="outline" onClick={estimerPaie} title="Estimer d'après les livraisons du mois"><Calculator className="h-4 w-4" /></Button>
               <Button size="sm" onClick={submitPaie} disabled={envoi !== null}>{formatMontant(montantEstime)}</Button>
@@ -255,11 +260,11 @@ export function LivraisonLaitSubTab() {
         <CardContent className="space-y-4">
           <div className="grid grid-cols-2 md:grid-cols-7 gap-2 items-end border rounded-lg p-3 bg-slate-50">
             <div><Label className="text-xs">Date</Label><Input type="date" value={livForm.date} onChange={(e) => setLivForm((f) => ({ ...f, date: e.target.value }))} /></div>
-            <div><Label className="text-xs">Litres</Label><Input type="number" value={livForm.litres} onChange={(e) => setLivForm((f) => ({ ...f, litres: e.target.value }))} /></div>
-            <div><Label className="text-xs">TB g/L</Label><Input type="number" step="0.1" value={livForm.tb} onChange={(e) => setLivForm((f) => ({ ...f, tb: e.target.value }))} /></div>
-            <div><Label className="text-xs">TP g/L</Label><Input type="number" step="0.1" value={livForm.tp} onChange={(e) => setLivForm((f) => ({ ...f, tp: e.target.value }))} /></div>
-            <div><Label className="text-xs">Cellules (×1000/mL)</Label><Input type="number" placeholder="ex. 650" value={livForm.cellules} onChange={(e) => setLivForm((f) => ({ ...f, cellules: e.target.value }))} /></div>
-            <div><Label className="text-xs">Germes (×1000/mL)</Label><Input type="number" placeholder="ex. 25" value={livForm.germes} onChange={(e) => setLivForm((f) => ({ ...f, germes: e.target.value }))} /></div>
+            <div><Label className="text-xs">Litres</Label><ChampDecimal value={livForm.litres} onValeur={(v) => setLivForm((f) => ({ ...f, litres: v }))} /></div>
+            <div><Label className="text-xs">TB g/L</Label><ChampDecimal value={livForm.tb} onValeur={(v) => setLivForm((f) => ({ ...f, tb: v }))} /></div>
+            <div><Label className="text-xs">TP g/L</Label><ChampDecimal value={livForm.tp} onValeur={(v) => setLivForm((f) => ({ ...f, tp: v }))} /></div>
+            <div><Label className="text-xs">Cellules (×1000/mL)</Label><ChampDecimal placeholder="ex. 650" value={livForm.cellules} onValeur={(v) => setLivForm((f) => ({ ...f, cellules: v }))} /></div>
+            <div><Label className="text-xs">Germes (×1000/mL)</Label><ChampDecimal placeholder="ex. 25" value={livForm.germes} onValeur={(v) => setLivForm((f) => ({ ...f, germes: v }))} /></div>
             <div><Button size="sm" onClick={submitLiv} disabled={envoi !== null}><Plus className="h-4 w-4 mr-1" />Ajouter</Button></div>
           </div>
           {livStats && <p className="text-xs text-slate-500">{livStats.nb} livraison(s) · {livStats.litresTotal.toLocaleString("fr-FR")} L livrés en {annee}</p>}

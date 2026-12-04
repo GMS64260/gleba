@@ -5,6 +5,8 @@
  */
 
 import * as React from "react"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
+import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { useExploitation } from "@/hooks/use-exploitation"
 import Link from "next/link"
 import { useRouter, useParams } from "next/navigation"
@@ -379,9 +381,9 @@ export default function EditEspecePage() {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                rendement: rendementFermeSaisi === "" ? null : parseFloat(rendementFermeSaisi),
+                rendement: lireNombreSaisi(rendementFermeSaisi),
                 uniteRendement: uniteFermeSaisie === "" ? null : uniteFermeSaisie,
-                objectifAnnuel: objectifFermeSaisi === "" ? null : parseFloat(objectifFermeSaisi),
+                objectifAnnuel: lireNombreSaisi(objectifFermeSaisi),
               }),
             }
       )
@@ -1424,13 +1426,11 @@ export default function EditEspecePage() {
                         <Label htmlFor="rendement-ferme">
                           Mon rendement ({libelleUniteRendement(uniteFermeEffective)})
                         </Label>
-                        <Input
+                        <ChampDecimal
                           id="rendement-ferme"
-                          type="number"
-                          step="0.1"
                           placeholder="Ex: 40"
                           value={rendementFermeSaisi}
-                          onChange={(e) => setRendementFermeSaisi(e.target.value)}
+                          onValeur={setRendementFermeSaisi}
                         />
                       </div>
 
@@ -1457,13 +1457,11 @@ export default function EditEspecePage() {
                         <Label htmlFor="objectif-ferme">
                           Mon objectif annuel ({libelleUniteObjectif(uniteFermeEffective)})
                         </Label>
-                        <Input
+                        <ChampDecimal
                           id="objectif-ferme"
-                          type="number"
-                          step="0.1"
                           placeholder="Ex: 1300"
                           value={objectifFermeSaisi}
-                          onChange={(e) => setObjectifFermeSaisi(e.target.value)}
+                          onValeur={setObjectifFermeSaisi}
                         />
                       </div>
                     </div>

@@ -12,7 +12,9 @@ import * as React from "react"
 import { useRouter, usePathname } from "next/navigation"
 import { useSession } from "next-auth/react"
 
-const EXEMPTS = ["/login", "/onboarding", "/feedback", "/raccourcis", "/aide", "/parametres", "/tarifs", "/conditions-service"]
+// « /invitation » : un invité qui accepte un lien n'a pas à configurer une
+// exploitation avant d'entrer dans celle qui l'invite (D417).
+const EXEMPTS = ["/login", "/onboarding", "/feedback", "/raccourcis", "/aide", "/parametres", "/tarifs", "/conditions-service", "/invitation"]
 
 export function OnboardingRedirect() {
   const router = useRouter()

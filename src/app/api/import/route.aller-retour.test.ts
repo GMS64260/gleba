@@ -45,6 +45,10 @@ vi.mock('@/lib/prisma', () => {
         findFirst: chercher,
         findMany: async () => [],
         update: async ({ data }: { data: Ligne }) => data,
+        upsert: async ({ create }: { create: Ligne }) => {
+          base.creations.push({ modele, data: create })
+          return create
+        },
         create: async ({ data }: { data: Ligne }) => {
           const ligne = { id: `nouveau-${base.creations.length + 1}`, ...data }
           if (modele === 'planche') base.planches.push(ligne)
@@ -98,6 +102,24 @@ describe('POST /api/import, aller-retour de l’export partiel', () => {
 
     expect(corps.ignores).toBe(0)
     expect(corps.message).toBe('3 enregistrements importés')
+  })
+
+  it('restaure les analyses de sol que l’export a écrites, rattachées à la planche recréée (D428)', async () => {
+    const { corps } = await importer({
+      ...fichierExporte,
+      analyses: [
+        { id: 'a1', nom: 'Analyse fictive 2026', plancheId: 'ancien-cuid', dateAnalyse: '2026-03-10T00:00:00.000Z', ph: 6.4, matiereOrg: 3.1, argile: null },
+        { id: 'a2', nom: 'Analyse sans planche', plancheId: 'planche-disparue', ph: 7 },
+      ],
+    })
+
+    expect(creees('analyseSol')).toEqual([
+      expect.objectContaining({ nom: 'Analyse fictive 2026', userId: 'moi', plancheId: base.planches[0].id, ph: 6.4, matiereOrg: 3.1, argile: null }),
+      expect.objectContaining({ nom: 'Analyse sans planche', plancheId: null, ph: 7 }),
+    ])
+    expect(creees('analyseSol')[0]).not.toHaveProperty('id')
+    expect(corps.stats.analyses).toBe(2)
+    expect(corps.message).toBe('5 enregistrements importés')
   })
 
   it('relit toujours l’ancien format, où la planche est désignée par son nom', async () => {

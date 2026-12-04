@@ -21,6 +21,13 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/prisma', () => ({ default: mocks.db }))
+// La garde par formule reste réelle, sauf pour le test des liens de l'élevage :
+// seule la destination y est vérifiée, pas la formule.
+const acces = vi.hoisted(() => ({ ouvert: false }))
+vi.mock('@/lib/abonnement/requetes', async (importOriginal) => {
+  const reel = await importOriginal<typeof import('@/lib/abonnement/requetes')>()
+  return { ...reel, operationPermise: (...args: Parameters<typeof reel.operationPermise>) => acces.ouvert || reel.operationPermise(...args) }
+})
 
 import { GET } from './route'
 
@@ -38,6 +45,7 @@ const surEspecePrivee = { ...varietes.gleba, id: 'v-sur-espece-privee', nom: 'Co
 
 beforeEach(() => {
   vi.clearAllMocks()
+  acces.ouvert = false
   mocks.requireAuthApi.mockResolvedValue(sessionDe(MOI))
   const vide = { findMany: vi.fn(async () => []) }
   for (const modele of ['culture', 'arbre', 'animal', 'lotAnimaux', 'client', 'facture', 'documentCommercial', 'parcelleGeo', 'soinAnimal', 'recolte', 'produitBoutique']) {
@@ -145,6 +153,34 @@ describe('B4/B5 — noms de cultures et récoltes', () => {
     expect((await chercher('cm-var-42')).map(i => i.id)).toEqual(['culture-42', 'variete-cm-var-42'])
     expect(await chercher('— —')).toEqual([])
     expect(await chercher(' é ')).toEqual([])
+  })
+
+  // D420 — un soin s'ouvrait sur les stocks d'aliments, un lot sur la liste des animaux.
+  it('ouvre un soin sur le sous-onglet des soins et un lot sur celui des lots', async () => {
+    acces.ouvert = true
+    mocks.db.soinAnimal = { findMany: vi.fn(async () => [
+      { id: 7, type: 'Vermifuge', produit: 'Produit essai', date: new Date('2026-12-01T00:00:00.000Z'), animal: { nom: 'Chèvre 1' }, lot: null },
+    ]) }
+    mocks.db.lotAnimaux = { findMany: vi.fn(async () => [{ id: 3, nom: 'Vermifuge du lot', especeAnimale: { nom: 'Caprin' } }]) }
+    const { items } = await (await GET(new NextRequest('http://localhost/api/search?q=vermifuge'))).json()
+    expect(items.find((i: { type: string }) => i.type === 'Soin')).toEqual(
+      expect.objectContaining({ id: 'soin-7', href: '/elevage?tab=alimentation&sub=soins' }),
+    )
+    expect(items.find((i: { type: string }) => i.type === 'Lot')).toEqual(
+      expect.objectContaining({ id: 'lot-3', href: '/elevage?tab=animaux&sub=lots' }),
+    )
+  })
+
+  // D419 — une facture soldée s'ouvrait sur l'onglet des impayés, où elle n'est pas.
+  it("ouvre une facture sur les factures émises de son exercice", async () => {
+    mocks.db.facture = { findMany: vi.fn(async () => [
+      { id: 'f-1', numero: 'F-2025-0042', clientNom: 'Coeur local', totalTTC: 12.5, statut: 'payee', date: new Date('2025-12-31T23:30:00.000Z') },
+    ]) }
+    const { items } = await (await GET(new NextRequest('http://localhost/api/search?q=coeur'))).json()
+    // 31 décembre 23:30 UTC = 1er janvier à Paris.
+    expect(items.find((i: { type: string }) => i.type === 'Facture')).toEqual(
+      expect.objectContaining({ id: 'facture-f-1', href: '/comptabilite/factures?tab=emises&annee=2026' }),
+    )
   })
 
   it('conserve le refus sans session', async () => {

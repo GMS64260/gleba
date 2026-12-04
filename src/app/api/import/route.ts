@@ -195,6 +195,16 @@ interface ImportData {
     quantite: number
     notes?: string | null
   }>
+  /** Analyses de sol, telles que l'export les écrit (équipe debug, D428). */
+  analyses?: Array<{
+    id?: string
+    nom: string
+    plancheId?: string | null
+    dateAnalyse?: string | null
+    laboratoire?: string | null
+    notes?: string | null
+    [mesure: string]: unknown
+  }>
   objetsJardin?: Array<{
     id: number
     nom?: string | null
@@ -339,6 +349,7 @@ export async function POST(request: NextRequest) {
       culturesVarieteIgnore: 0,
       recoltes: 0,
       fertilisations: 0,
+      analyses: 0,
       objetsJardin: 0,
       arbres: 0,
       associations: 0,
@@ -1084,6 +1095,49 @@ export async function POST(request: NextRequest) {
           },
         })
         stats.fertilisations++
+      }
+    }
+
+    // 14 bis. Analyses de sol. L'export les écrit depuis toujours, l'import les
+    // ignorait : le fichier rendu par « Exporter » ne restaurait aucune analyse
+    // alors que l'écran annonçait un import réussi (équipe debug, D428).
+    // Unicité par (nom, compte) : une analyse déjà présente est mise à jour.
+    if (data.analyses?.length) {
+      const MESURES = ['argile', 'limon', 'sable', 'ph', 'matiereOrg', 'cec', 'n', 'p', 'k', 'ca', 'mg', 'na', 'fe', 'mn', 'cu', 'zn', 'b'] as const
+      for (const item of data.analyses) {
+        const nom = typeof item.nom === 'string' ? item.nom.trim() : ''
+        if (!nom) continue
+        // Planche : ancien identifiant ou nom du fichier, sinon planche du compte,
+        // sinon analyse conservée sans planche plutôt que perdue.
+        let plancheId: string | null = null
+        if (typeof item.plancheId === 'string' && item.plancheId) {
+          plancheId = plancheNameToIdMap.get(item.plancheId) ?? null
+          if (!plancheId) {
+            const planche =
+              (await tx.planche.findFirst({ where: { id: item.plancheId, userId }, select: { id: true } })) ??
+              (await tx.planche.findUnique({ where: { nom_userId: { nom: item.plancheId, userId } }, select: { id: true } }))
+            plancheId = planche?.id ?? null
+          }
+        }
+        const date = item.dateAnalyse ? new Date(item.dateAnalyse) : null
+        const mesures: Partial<Record<(typeof MESURES)[number], number | null>> = {}
+        for (const cle of MESURES) {
+          const v = item[cle]
+          mesures[cle] = typeof v === 'number' && Number.isFinite(v) ? v : null
+        }
+        const champs = {
+          plancheId,
+          dateAnalyse: date && !Number.isNaN(date.getTime()) ? date : null,
+          laboratoire: typeof item.laboratoire === 'string' ? item.laboratoire : null,
+          notes: typeof item.notes === 'string' ? item.notes : null,
+          ...mesures,
+        }
+        await tx.analyseSol.upsert({
+          where: { nom_userId: { nom, userId } },
+          create: { nom, userId, ...champs },
+          update: champs,
+        })
+        stats.analyses++
       }
     }
 

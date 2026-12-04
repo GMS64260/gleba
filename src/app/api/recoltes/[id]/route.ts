@@ -1,6 +1,7 @@
 import { CHAMPS_HORS_FICHE, FicheModifieeAilleurs, INCREMENT_VERSION, avecVersionSiFiche, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
+import { arrondiCentimes, arrondiEuros } from '@/lib/comptabilite/arrondi'
 import { apresDemain, MESSAGE_RECOLTE_FUTURE } from '@/lib/interventions/date-realisee'
 import { verrouillerRecolteLibre } from '@/lib/commercial/verrou-lot'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
@@ -370,15 +371,17 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       if (statut === 'vendu') {
         // Un prix unitaire seul est une vente complète aussi pour TVA/FEC.
         // Une correction du PU recalcule le total ; un total seul déduit le PU.
-        prixTotal = body.prixTotal != null ? donnees.prixTotal! :
+        // D394 — le total s'enregistre au centime (2,5 × 4,27 = 10,68, pas
+        // 10,675) : l'écran, la recette et le FEC lisent le même montant.
+        prixTotal = arrondiEuros(body.prixTotal != null ? donnees.prixTotal! :
           body.prixKg != null || existing.prixTotal == null || reliquat > 0
-            ? quantiteVendue * (donnees.prixKg ?? 0) : existing.prixTotal
+            ? quantiteVendue * (donnees.prixKg ?? 0) : existing.prixTotal)
         prixKg = body.prixKg != null ? donnees.prixKg! : body.prixTotal != null
           ? prixTotal / quantiteVendue : existing.prixKg ?? prixTotal / quantiteVendue
         if (!(Number.isFinite(prixTotal) && prixTotal > 0 && Number.isFinite(prixKg) && prixKg > 0)) {
           return refuser('Indiquez un montant de vente strictement positif.', 400, { champ: 'prixTotal' })
         }
-        if (Math.abs(quantiteVendue * prixKg - prixTotal) > 0.005) {
+        if (arrondiCentimes(quantiteVendue * prixKg) !== arrondiCentimes(prixTotal)) {
           return refuser('Le prix total doit correspondre à la quantité vendue multipliée par le prix unitaire.', 400, { champ: 'prixTotal' })
         }
         Object.assign(updateData, { prixTotal, prixKg })

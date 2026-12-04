@@ -21,7 +21,7 @@ import {
   SelecteurAnneePlanification,
 } from "@/components/maraichage/SelecteurAnneePlanification"
 import { telechargerCsv } from "../export-csv"
-import { besoinEnUnites, formatUnites } from "./besoin-unites"
+import { besoinEnUnites, formatUnites, grammesCsv } from "./besoin-unites"
 import { ColumnDef } from "@tanstack/react-table"
 import { ArrowLeft, Sprout, AlertTriangle, Package, Clock } from "lucide-react"
 
@@ -515,11 +515,11 @@ function SemencesContent() {
         b.mode,
         b.surfaceTotale.toFixed(1),
         b.nbPlants,
-        graines.toFixed(1),
+        grammesCsv(graines),
         b.mode === "bulbe_caieu" ? besoinCaieuxAffiche(b, appliquerMarge) : b.besoinCaieux,
-        b.stockActuel.toFixed(1),
+        grammesCsv(b.stockActuel),
         b.stockUnites,
-        (appliquerMarge || besoinEnUnites(b) ? b.aCommander : Math.max(0, graines - b.stockActuel)).toFixed(1),
+        grammesCsv(appliquerMarge || besoinEnUnites(b) ? b.aCommander : Math.max(0, graines - b.stockActuel)),
         b.mode === "bulbe_caieu" ? caieuxACommanderAffiches(b, appliquerMarge) : b.caieuxACommander,
         b.mode === "bulbe_caieu" ? statutCaieuxAffiche(b, appliquerMarge) : statutAffiche(b, appliquerMarge),
       ]),

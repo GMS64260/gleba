@@ -275,6 +275,18 @@ describe('POST /api/comptabilite/factures — rattachement à la fiche client', 
     ])
   })
 
+  it('recalcule les montants reçus : 23 € à 5,5 % s’enregistrent avec 1,27 € de TVA, quoi qu’envoie l’écran (D341)', async () => {
+    const res = await POST(request(corpsEcran({
+      clientId: null, totalHT: 23, totalTVA: 1.26, totalTTC: 24.26,
+      lignes: [{ description: 'Légumes', quantite: 1, unite: 'kg', prixUnitaire: 23, tauxTVA: 5.5, montantHT: 23, montantTVA: 1.26, montantTTC: 24.26 }],
+    }), 'POST'))
+    expect(res.status).toBe(201)
+    expect(mocks.creerFacture).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      totalHT: 23, totalTVA: 1.27, totalTTC: 24.27,
+      lignes: [expect.objectContaining({ montantHT: 23, montantTVA: 1.27, montantTTC: 24.27 })],
+    }))
+  })
+
   it('ne choisit pas entre deux homonymes ni pour un nom sans fiche', async () => {
     mocks.clientFindMany.mockResolvedValue([
       { id: 9, nom: 'Restaurant du Port' },

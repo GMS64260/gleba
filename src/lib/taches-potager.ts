@@ -109,10 +109,13 @@ export async function getTachesPotager(
   // semisFait. Désormais on exclut les cultures dont l'état a déjà
   // dépassé le semis (plantationFaite / recolteFaite / terminee).
 
+  // D333 — la semaine se lit sur ses seules dates, sans l'année de saison :
+  // un semis du 1er janvier (culture de la saison suivante) ou un ail planté
+  // en octobre pour l'année d'après disparaissaient de la semaine en cours.
   // Semis : cette semaine OU en retard
   const [semisSemaine, semisRetard] = await Promise.all([
     prisma.culture.findMany({
-      where: { userId, annee, dateSemis: { gte: start, lte: end } },
+      where: { userId, dateSemis: { gte: start, lte: end } },
       select: CULTURE_SELECT_IMPLANTATION,
       orderBy: { dateSemis: 'asc' },
     }),
@@ -134,7 +137,7 @@ export async function getTachesPotager(
   // Plantations : cette semaine OU en retard
   const [plantationsSemaine, plantationsRetard] = await Promise.all([
     prisma.culture.findMany({
-      where: { userId, annee, datePlantation: { gte: start, lte: end } },
+      where: { userId, datePlantation: { gte: start, lte: end } },
       select: CULTURE_SELECT_IMPLANTATION,
       orderBy: { datePlantation: 'asc' },
     }),
@@ -155,7 +158,7 @@ export async function getTachesPotager(
   // Récoltes : cette semaine OU en retard
   const [recoltesSemaine, recoltesRetard] = await Promise.all([
     prisma.culture.findMany({
-      where: { userId, annee, dateRecolte: { gte: start, lte: end } },
+      where: { userId, dateRecolte: { gte: start, lte: end } },
       select: CULTURE_SELECT,
       orderBy: { dateRecolte: 'asc' },
     }),

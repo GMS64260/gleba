@@ -141,7 +141,8 @@ describe("Intervention maraîchère (traitement_phyto, purin sans sélecteur de 
     ;(find(root, (e) => e.props.title === "Modifier").props.onClick as () => void)()
     root = rerender(InterventionsPage)
     expect(find(root, (e) => e.type === DarField).props.value).toBe("0")
-    change(find(root, (e) => e.props.value === "2" && e.props.step === "0.01"), "3")
+    // La dose est un champ décimal en texte depuis D362 : plus de `step`.
+    ;(find(root, (e) => e.props.name === "doseAppliquee" && e.props.value === "2").props.onValeur as (v: string) => void)("3")
     root = rerender(InterventionsPage)
     changeMotif(root, "   ")
     await submit(rerender(InterventionsPage))

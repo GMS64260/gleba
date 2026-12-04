@@ -34,6 +34,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
+import { useExploitation } from "@/hooks/use-exploitation"
 import { confirmDialog } from "@/lib/global-dialog"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { cultureUpdateFormSchemaPour, type UpdateCultureInput } from "@/lib/validations"
@@ -84,6 +85,9 @@ export default function EditCulturePage() {
   const params = useParams()
   const cultureId = params.id as string
   const { toast } = useToast()
+  // D418 — un membre en Consultation voyait un formulaire actif, puis un refus
+  // 403 à l'enregistrement : la lecture seule s'annonce avant la saisie.
+  const lectureSeule = !useExploitation().peutEcrire
   const [especes, setEspeces] = React.useState<{ id: string; nom?: string | null }[]>([])
   const [varietes, setVarietes] = React.useState<{ id: string; nom: string | null; especeId: string }[]>([])
   const [itps, setItps] = React.useState<ITPData[]>([])
@@ -564,27 +568,31 @@ export default function EditCulturePage() {
           </Link>
           <div className="flex items-center gap-2">
             <Sprout className="h-6 w-6 text-green-600" />
-            <h1 className="text-xl font-bold">Modifier culture #{cultureId}</h1>
+            <h1 className="text-xl font-bold">{lectureSeule ? "Culture" : "Modifier culture"} #{cultureId}</h1>
           </div>
         </div>
         <div className="flex items-center gap-2">
           {/* QA cmsbu1q0s — la saisie phyto (AMM, dose, DAR, ZNT) vit dans
               Interventions ; sans ce lien elle était introuvable depuis la
               fiche culture. Même pattern de prefill que le verger (SanteTab). */}
-          <Link
-            href={`/interventions?prefill=${encodeURIComponent(
-              new URLSearchParams({ type: "traitement_phyto", cultureId: String(cultureId) }).toString()
-            )}`}
-          >
-            <Button variant="outline" size="sm">
-              <SprayCan className="h-4 w-4 mr-2" />
-              Traitement phyto
-            </Button>
-          </Link>
-          <Button variant="destructive" size="sm" onClick={handleDelete}>
-            <Trash2 className="h-4 w-4 mr-2" />
-            Supprimer
-          </Button>
+          {!lectureSeule && (
+            <>
+              <Link
+                href={`/interventions?prefill=${encodeURIComponent(
+                  new URLSearchParams({ type: "traitement_phyto", cultureId: String(cultureId) }).toString()
+                )}`}
+              >
+                <Button variant="outline" size="sm">
+                  <SprayCan className="h-4 w-4 mr-2" />
+                  Traitement phyto
+                </Button>
+              </Link>
+              <Button variant="destructive" size="sm" onClick={handleDelete}>
+                <Trash2 className="h-4 w-4 mr-2" />
+                Supprimer
+              </Button>
+            </>
+          )}
         </div>
       </PageToolbar>
 
@@ -607,6 +615,13 @@ export default function EditCulturePage() {
             })}
             className="space-y-6"
           >
+            {lectureSeule && (
+              <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                Vous consultez cette exploitation en lecture seule : la fiche ne peut pas être modifiée.
+              </p>
+            )}
+            {/* `disabled` sur le fieldset neutralise tous les champs et boutons qu'il contient. */}
+            <fieldset disabled={lectureSeule} className="space-y-6 min-w-0 border-0 p-0 m-0">
             <Card>
               <CardHeader>
                 <CardTitle>Plante et emplacement</CardTitle>
@@ -619,6 +634,7 @@ export default function EditCulturePage() {
                     <FormItem>
                       <FormLabel>Espèce *</FormLabel>
                       <Select
+                        disabled={lectureSeule || undefined}
                         onValueChange={(value) => {
                           // La variété et l'ITP appartiennent à une espèce :
                           // en changer les rend caducs (signalement 2026-09-25).
@@ -658,7 +674,7 @@ export default function EditCulturePage() {
                       <Select
                         onValueChange={field.onChange}
                         value={field.value || undefined}
-                        disabled={!selectedEspece || varietes.length === 0}
+                        disabled={lectureSeule || !selectedEspece || varietes.length === 0}
                       >
                         <FormControl>
                           <SelectTrigger>
@@ -687,7 +703,7 @@ export default function EditCulturePage() {
                       <Select
                         onValueChange={field.onChange}
                         value={field.value || undefined}
-                        disabled={!selectedEspece || itps.length === 0}
+                        disabled={lectureSeule || !selectedEspece || itps.length === 0}
                       >
                         <FormControl>
                           <SelectTrigger>
@@ -730,6 +746,7 @@ export default function EditCulturePage() {
                     <FormItem>
                       <FormLabel>Planche</FormLabel>
                       <Select
+                        disabled={lectureSeule || undefined}
                         onValueChange={field.onChange}
                         value={field.value || undefined}
                       >
@@ -939,6 +956,7 @@ export default function EditCulturePage() {
                       {/* « Non terminée » est un choix comme les autres : sans lui,
                           une culture close par erreur ne pouvait plus être rouverte. */}
                       <Select
+                        disabled={lectureSeule || undefined}
                         onValueChange={(value) => field.onChange(value === NON_TERMINEE ? null : value)}
                         value={field.value || NON_TERMINEE}
                       >
@@ -1108,15 +1126,18 @@ export default function EditCulturePage() {
                 />
               </CardContent>
             </Card>
+            </fieldset>
 
             <div className="flex justify-end gap-4">
               <Link href="/maraichage/cultures">
-                <Button variant="outline">Annuler</Button>
+                <Button variant="outline">{lectureSeule ? "Retour" : "Annuler"}</Button>
               </Link>
-              <Button type="submit" disabled={isSubmitting}>
-                <Save className="h-4 w-4 mr-2" />
-                {isSubmitting ? "Enregistrement..." : "Enregistrer"}
-              </Button>
+              {!lectureSeule && (
+                <Button type="submit" disabled={isSubmitting}>
+                  <Save className="h-4 w-4 mr-2" />
+                  {isSubmitting ? "Enregistrement..." : "Enregistrer"}
+                </Button>
+              )}
             </div>
           </form>
         </Form>

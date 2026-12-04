@@ -98,12 +98,21 @@ export const facturationDocumentsSchema = z.object({
 export type ContenuDocument = z.infer<typeof contenuDocumentSchema>
 
 /** Les montants reçus du navigateur ne sont jamais une source de vérité. PU saisi HT. */
+/**
+ * Montants d'une ligne de pièce commerciale, au centime décimal exact.
+ * Seule règle d'arrondi des devis, bons et factures (D341 : l'écran des
+ * factures arrondissait en binaire, 23 × 5,5 % donnait 1,26 au lieu de 1,27).
+ */
+export function montantsLigne(quantite: number, prixUnitaire: number, tauxTVA: number) {
+  const montantHT = arrondirProduit(quantite, prixUnitaire)
+  const montantTVA = arrondirProduit(montantHT, tauxTVA, 100)
+  return { montantHT, montantTVA, montantTTC: arrondir(montantHT + montantTVA) }
+}
+
 export function calculerDocument(lignes: ContenuDocument['lignes'], sansTaxe = false) {
   const calculees = lignes.map((l, ordre) => {
     const tauxTVA = sansTaxe ? 0 : l.tauxTVA
-    const montantHT = arrondirProduit(l.quantite, l.prixUnitaire)
-    const montantTVA = arrondirProduit(montantHT, tauxTVA, 100)
-    return { ...l, ordre, tauxTVA, montantHT, montantTVA, montantTTC: arrondir(montantHT + montantTVA) }
+    return { ...l, ordre, tauxTVA, ...montantsLigne(l.quantite, l.prixUnitaire, tauxTVA) }
   })
   return {
     lignes: calculees,

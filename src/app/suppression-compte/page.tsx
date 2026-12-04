@@ -131,7 +131,7 @@ export default function SuppressionComptePage() {
             <p>
               Vous pouvez aussi effacer vos données d&apos;exploitation{" "}
               <strong>en gardant votre compte</strong>, pour repartir d&apos;une base
-              vierge : Paramètres, Zone de danger, « Supprimer toutes mes données ».
+              vierge : Paramètres, Zone de danger, « Supprimer mes données de culture ».
             </p>
           </section>
 

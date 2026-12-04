@@ -21,6 +21,7 @@
  */
 
 import * as React from "react"
+import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { useRouter } from "next/navigation"
 import {
   ChevronRight,
@@ -739,8 +740,8 @@ export default function OnboardingPage() {
                       <Label className="flex items-center gap-2"><Sprout className="h-4 w-4 text-green-600" /> Première planche de culture</Label>
                       <div className="grid md:grid-cols-4 gap-2">
                         <Input className="md:col-span-2" aria-label="Nom de la planche" placeholder="Nom (ex : Planche 1, Jardin Est)" value={s.plancheNom} onChange={(e) => set("plancheNom", e.target.value)} />
-                        <Input type="number" inputMode="decimal" aria-label="Longueur de la planche (m)" placeholder="Longueur (m)" value={s.plancheLongueur} onChange={(e) => set("plancheLongueur", e.target.value)} />
-                        <Input type="number" inputMode="decimal" aria-label="Largeur de la planche (m)" placeholder="Largeur (m)" value={s.plancheLargeur} onChange={(e) => set("plancheLargeur", e.target.value)} />
+                        <ChampDecimal aria-label="Longueur de la planche (m)" placeholder="Longueur (m)" value={s.plancheLongueur} onValeur={(v) => set("plancheLongueur", v)} />
+                        <ChampDecimal aria-label="Largeur de la planche (m)" placeholder="Largeur (m)" value={s.plancheLargeur} onValeur={(v) => set("plancheLargeur", v)} />
                       </div>
                       <div className="flex items-center gap-2">
                         <Label htmlFor="onboarding-plancheSol" className="text-xs text-muted-foreground shrink-0">Type de sol</Label>

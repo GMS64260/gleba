@@ -5,6 +5,7 @@
 'use client'
 
 import * as React from 'react'
+import { ChampDecimalNombre } from '@/components/ui/champ-decimal'
 import { AbonnementSection } from '@/components/abonnement/AbonnementSection'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -840,27 +841,19 @@ function ParametresContent() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="jardin-defaultPlancheLargeur" className="block text-sm text-slate-600 mb-1">Largeur (m)</label>
-                  <input id="jardin-defaultPlancheLargeur"
-                    type="number"
+                  <ChampDecimalNombre id="jardin-defaultPlancheLargeur"
                     name="defaultPlancheLargeur"
                     value={settings.defaultPlancheLargeur}
-                    onChange={handleChange}
-                    min="0.3"
-                    max="2"
-                    step="0.1"
+                    onNombre={(n) => setSettings((prev) => ({ ...prev, defaultPlancheLargeur: n ?? 0 }))}
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
                   <label htmlFor="jardin-defaultPlancheLongueur" className="block text-sm text-slate-600 mb-1">Longueur (m)</label>
-                  <input id="jardin-defaultPlancheLongueur"
-                    type="number"
+                  <ChampDecimalNombre id="jardin-defaultPlancheLongueur"
                     name="defaultPlancheLongueur"
                     value={settings.defaultPlancheLongueur}
-                    onChange={handleChange}
-                    min="1"
-                    max="50"
-                    step="0.5"
+                    onNombre={(n) => setSettings((prev) => ({ ...prev, defaultPlancheLongueur: n ?? 0 }))}
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -1317,11 +1310,13 @@ function ParametresContent() {
               <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
                 <div className="flex-1">
                   <h4 className="text-sm font-medium text-slate-900 mb-1">
-                    Supprimer toutes mes données
+                    Supprimer mes données de culture
                   </h4>
+                  {/* D411 — la portée exacte : la boutique restait publiée sans que rien ne le dise. */}
                   <p className="text-sm text-slate-600">
-                    Supprime toutes vos cultures, planches, récoltes, arbres et objets.
-                    Les référentiels (espèces, ITPs, etc.) sont conservés.
+                    Supprime vos cultures, planches, récoltes, arbres et objets du plan.
+                    Sont conservés : les référentiels (espèces, ITP, etc.), la boutique en ligne
+                    et ses produits, l&apos;élevage, la comptabilité et la caisse.
                   </p>
                 </div>
                 <Button
@@ -1421,8 +1416,11 @@ function ParametresContent() {
             <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl bg-red-100">
               <Trash2 className="h-5 w-5 text-red-700" />
             </div>
-            <DialogTitle>Supprimer toutes vos données ?</DialogTitle>
-            <DialogDescription>Cette action est irréversible. Les référentiels Gleba seront conservés.</DialogDescription>
+            <DialogTitle>Supprimer vos données de culture ?</DialogTitle>
+            <DialogDescription>
+              Cette action est irréversible. Elle ne touche ni les référentiels, ni la boutique en ligne
+              (qui reste publiée avec ses produits), ni l&apos;élevage, ni la comptabilité, ni la caisse.
+            </DialogDescription>
           </DialogHeader>
           <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
             <p className="font-medium">Seront définitivement supprimés :</p>

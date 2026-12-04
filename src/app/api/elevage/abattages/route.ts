@@ -548,6 +548,23 @@ export async function PATCH(request: NextRequest) {
           lot: { select: { id: true, nom: true } },
         },
       })
+      // D385 — le registre d'élevage, la déclaration de sortie et l'inventaire
+      // lisent la sortie d'un abattage individuel sur la fiche de l'animal :
+      // une date ou un abattoir corrigés ici y sont reportés, comme à la création.
+      if (updated.animal) {
+        await tx.animal.updateMany({
+          where: { id: updated.animal.id, userId, statut: 'abattu', causeSortie: 'Abattage' },
+          data: {
+            dateSortie: updated.date,
+            // Le numéro n'est reporté que s'il change ici : le formulaire le
+            // renvoie toujours, vide compris, et effacerait celui saisi sur la
+            // fiche de l'animal à la moindre correction de poids.
+            ...((updated.nEtablissementDestination || null) !== (existing.nEtablissementDestination || null)
+              ? { nExploitationDestination: updated.nEtablissementDestination || null }
+              : {}),
+          },
+        })
+      }
       await createVenteFromAbattage(userId, {
         id: updated.id,
         prixVente: updated.prixVente,

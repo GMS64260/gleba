@@ -4,6 +4,7 @@
  * DELETE - Supprimer
  */
 
+import { jourCivilStocke } from "@/lib/jour-civil"
 import { calculerResumeReprise } from "@/lib/verger/chronologie-reprise"
 import { NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
@@ -80,14 +81,19 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // un taux de reprise (elle gardait « 100 % » alors que la fiche la disait
       // non réalisée, équipe debug, D289) ; recochée, elle retrouve le résumé
       // de ses observations, qui restent à l'historique.
-      const reprise = plantation.campagne.datePlantationReelle === null
+      // Depuis cette plantation seulement : une observation antérieure à une
+      // plantation refaite ne dit rien de sa reprise. La comparaison se fait au
+      // JOUR civil : la plantation recochée porte l'heure du clic, et
+      // l'observation saisie plus tôt le même jour était écartée, laissant le
+      // taux de reprise vide (D359). La requête prend un jour de marge, le
+      // filtre tranche au jour.
+      const jourPlantation = jourCivilStocke(plantation.campagne.datePlantationReelle)
+      const reprise = plantation.campagne.datePlantationReelle === null || jourPlantation === null
         ? { tauxReprise: null, dateDernObservation: null }
-        : calculerResumeReprise(await tx.observationCampagne.findMany({
-            // Depuis cette plantation seulement : une observation antérieure
-            // à une plantation refaite ne dit rien de sa reprise.
-            where: { campagneId, userId, date: { gte: plantation.campagne.datePlantationReelle } },
+        : calculerResumeReprise((await tx.observationCampagne.findMany({
+            where: { campagneId, userId, date: { gte: new Date(Date.parse(`${jourPlantation}T00:00:00.000Z`) - 86_400_000) } },
             select: { id: true, date: true, tauxReprise: true },
-          }))
+          })).filter((o) => (jourCivilStocke(o.date) ?? "") >= jourPlantation))
       const source = await tx.campagnePlantation.update({
         where: { id: campagneId, userId },
         data: { ...plantation.campagne, ...reprise },

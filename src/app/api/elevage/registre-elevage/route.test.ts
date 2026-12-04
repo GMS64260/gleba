@@ -79,6 +79,43 @@ describe("registre des mouvements PDF", () => {
     expect(mocks.animalFindMany).not.toHaveBeenCalled()
   })
 
+  // D407 — un cabri importé « Naissance sur l'exploitation », sans mise bas
+  // enregistrée, disparaissait du registre : aucune ligne ne le représentait.
+  it("garde l'entrée d'un animal né sur l'exploitation sans mise bas enregistrée", async () => {
+    const date = new Date("2026-02-03T00:00:00.000Z")
+    mocks.animalFindMany
+      .mockResolvedValueOnce([{
+        id: 13,
+        identifiant: "FR0013",
+        nom: "Cabri importé",
+        dateArrivee: date,
+        dateNaissance: date,
+        createdAt: date,
+        dateSortie: null,
+        provenance: "Naissance sur l’exploitation",
+        nExploitationOrigine: null,
+        nExploitationDestination: null,
+        motifSortie: null,
+        causeSortie: null,
+        ficheNaissance: null,
+        especeAnimale: { nom: "Caprin" },
+        lot: null,
+      }])
+      .mockResolvedValueOnce([])
+    mocks.naissanceFindMany.mockResolvedValueOnce([])
+
+    const response = await GET(new NextRequest(
+      "http://localhost/api/elevage/registre-elevage?year=2026",
+    ))
+
+    expect(response.status).toBe(200)
+    expect(mocks.auditCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        metadata: expect.objectContaining({ mouvements: 1 }),
+      }),
+    })
+  })
+
   it("ne double pas une naissance comme entrée individuelle", async () => {
     const date = new Date("2026-02-03T00:00:00.000Z")
     mocks.animalFindMany

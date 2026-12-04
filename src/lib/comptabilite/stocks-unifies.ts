@@ -15,6 +15,8 @@ import { finJourLivraison } from '@/lib/commercial/dates-stock'
 import { chargerCaveEnStock } from '@/lib/elevage/stock-cave'
 import prisma from '@/lib/prisma'
 import { disponibleCommercial, quantiteBois } from '@/lib/commercial/stock-types'
+import { concilierRecoltes } from './conciliation-recoltes'
+import { libelleTypeBois } from '@/lib/verger/production-bois'
 import { calculerStockOeufs, chargerIdsRecoltesHorsStock, OEUFS_PAR_UNITE } from '@/lib/stocks-helpers'
 import { arrondiQuantiteStock, computeStocksTotaux, moyennePrix } from '@/lib/stocks/agregation'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
@@ -24,7 +26,7 @@ import {
   projectionRecolte,
   type UniteQuantite,
 } from '@/lib/recolte/projection'
-import { ajouterQuantite, partKg, formatQuantiteParUnite, type QuantiteParUnite } from '@/lib/recolte/quantites'
+import { partKg, formatQuantiteParUnite } from '@/lib/recolte/quantites'
 import { prixReferenceKg, PRIX_REF_OEUF_UNITAIRE } from '@/lib/stocks/prix-reference'
 import {
   chargerPrixVentesMoyens,
@@ -680,7 +682,9 @@ export async function computeStocksUnifies(userId: string) {
       id: `bois-${b.id}`,
       module: 'verger',
       categorie: 'Bois en stock',
-      nom: b.arbre?.nom || `Arbre #${b.arbreId}`,
+      // D415 — un lot sans arbre s'affichait « Arbre #null » : il porte son
+      // type et son numéro de lot.
+      nom: b.arbre?.nom || [libelleTypeBois(b.type), b.numLot].filter(Boolean).join(' · '),
       stock: volume,
       unite: q.unite,
       stockMin: null,
@@ -746,20 +750,14 @@ export async function computeStocksUnifies(userId: string) {
   // Ventilé par unité (règle : tout `groupBy` sur une quantité de récolte met
   // `unite` dans son `by`). Les champs numériques ne gardent que la part en
   // kilos ; les champs `*Texte` sont la vérité affichable (« 12 kg + 360 tiges »).
-  const recoltesParStatut = await prisma.recolte.groupBy({
-    by: ['statut', 'unite'],
+  // D388 — lecture lot par lot : la part livrée d'un lot encore « en stock »
+  // se lit dans sa quantité disponible, pas dans son statut.
+  const recoltesAnnee = await prisma.recolte.findMany({
     // Récoltes de l'année : sans les lots d'inventaire, nés d'un comptage.
     where: { userId, date: { gte: startOfYear, lte: endOfYear }, cultureId: { not: null } },
-    _sum: { quantite: true },
+    select: { statut: true, unite: true, quantite: true, stockDisponibleCommercial: true },
   })
-  const parStatutVentile: Record<string, QuantiteParUnite> = {}
-  const totalVentile: QuantiteParUnite = {}
-  for (const r of recoltesParStatut) {
-    const q = r._sum.quantite ?? 0
-    const unite = (r.unite ?? 'kg') as UniteQuantite
-    parStatutVentile[r.statut] = ajouterQuantite(parStatutVentile[r.statut] ?? {}, unite, q)
-    ajouterQuantite(totalVentile, unite, q)
-  }
+  const { parStatut: parStatutVentile, total: totalVentile } = concilierRecoltes(recoltesAnnee)
   const parStatut: Record<string, number> = {}
   const parStatutTexte: Record<string, string> = {}
   for (const [statut, ventilation] of Object.entries(parStatutVentile)) {
@@ -772,7 +770,7 @@ export async function computeStocksUnifies(userId: string) {
     stats,
     reconciliationPotager: {
       annee: year,
-      aDesRecoltes: recoltesParStatut.length > 0,
+      aDesRecoltes: recoltesAnnee.length > 0,
       totalRecoltesAnnee: partKg(totalVentile),
       totalRecoltesAnneeTexte: formatQuantiteParUnite(totalVentile),
       parStatut,

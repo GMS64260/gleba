@@ -38,7 +38,7 @@ import type { AvisStatsListe } from "@/lib/avis/types"
 import { libelleForesterie } from "@/lib/verger/libelles-foresterie"
 // Bug #cmp8e4qut puis ticket cmsx5wjsb : les libellés de catégorie vivent
 // désormais dans la SSOT du référentiel espèces, jamais recopiés par écran.
-import { estTypeVerger, libelleCategorieEspece, libelleTypeEspece } from "@/lib/validations/espece"
+import { estTypeVerger, formatRendement, libelleCategorieEspece, libelleTypeEspece, libelleUniteRendement } from "@/lib/validations/espece"
 
 const ESPECE_TYPES = [
   { value: "all", label: "Tous", icon: Leaf },
@@ -231,13 +231,7 @@ const columns: ColumnDef<EspeceWithRelations>[] = [
     cell: ({ row }) => {
       const val = row.original.rendement
       const unite = (row.original as { uniteRendement?: string }).uniteRendement ?? "kg_m2"
-      if (val == null) return "-"
-      const label = unite === "kg_arbre"
-        ? "kg/arbre"
-        : unite === "biomasse_t_ha"
-          ? "t/ha"
-          : "kg/m²"
-      return `${val.toFixed(1)} ${label}`
+      return formatRendement(val, unite)
     },
   },
   {
@@ -536,15 +530,10 @@ function EspecesReferentiel() {
                     {/* Même logique d'unité que la colonne du tableau (V2 Bug 5) :
                         les arbres sont en kg/arbre, pas en kg/m². */}
                     <p className="font-medium">
-                      {detail.rendement
-                        ? `${detail.rendement} ${
-                            ((detail as { uniteRendement?: string }).uniteRendement ?? "kg_m2") === "kg_arbre"
-                              ? "kg/arbre"
-                              : ((detail as { uniteRendement?: string }).uniteRendement ?? "kg_m2") === "biomasse_t_ha"
-                                ? "t/ha"
-                                : "kg/m²"
-                          }`
-                        : "-"}
+                      {/* D358 — un rendement de 0 est une valeur, pas une absence. */}
+                      {detail.rendement == null
+                        ? "-"
+                        : `${detail.rendement.toLocaleString("fr-FR")} ${libelleUniteRendement((detail as { uniteRendement?: string }).uniteRendement)}`}
                     </p>
                   </div>
                   <div>

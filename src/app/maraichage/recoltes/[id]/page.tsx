@@ -6,6 +6,7 @@
 
 import { jourCivilStocke } from "@/lib/jour-civil"
 import * as React from "react"
+import { ChampDecimalNombre } from "@/components/ui/champ-decimal"
 import Link from "next/link"
 import { useRouter, useParams } from "next/navigation"
 import { ArrowLeft, BarChart3, Save, Trash2 } from "lucide-react"
@@ -321,16 +322,13 @@ export default function EditRecoltePage() {
                     <FormItem>
                       <FormLabel>Quantité ({libelleUniteQuantite(recolteInfo?.unite ?? "kg")})</FormLabel>
                       <FormControl>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          {...field}
-                          onChange={(e) =>
-                            field.onChange(
-                              e.target.value ? parseFloat(e.target.value) : 0
-                            )
-                          }
+                        {/* D393 — « 2,50 » accepté quelle que soit la langue du navigateur. */}
+                        <ChampDecimalNombre
+                          name={field.name}
+                          ref={field.ref}
+                          onBlur={field.onBlur}
+                          value={field.value}
+                          onNombre={(n) => field.onChange(n ?? 0)}
                         />
                       </FormControl>
                       {recolteInfo && (

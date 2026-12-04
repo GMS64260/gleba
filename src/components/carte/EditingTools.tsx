@@ -11,6 +11,7 @@ import { useMap } from "react-leaflet"
 import L from "leaflet"
 import "leaflet-draw"
 import type { Feature, Geometry } from "geojson"
+import { geometrieEditable } from "@/lib/geo-utils"
 
 /**
  * Polygone Leaflet enrichi par Leaflet.Draw : `editing` est le handler
@@ -74,7 +75,20 @@ export default function EditingTools({
 
     let geoObj: Geometry
     try {
-      geoObj = JSON.parse(geometry)
+      // D399 — une parcelle du cadastre (MultiPolygon à une composante) s'édite
+      // comme le polygone qu'elle est ; à plusieurs composantes, on renonce
+      // proprement au lieu de planter l'écran.
+      const lue = JSON.parse(geometry) as Geometry
+      const editable = geometrieEditable(lue)
+      if (editable) geoObj = editable
+      // Le déplacement sait translater plusieurs contours : seul le mode
+      // « Sommets » renonce.
+      else if (mode === "move") geoObj = lue
+      else {
+        console.warn("EditingTools: géométrie à plusieurs contours, non éditable ici")
+        onCancel()
+        return
+      }
     } catch {
       console.error("EditingTools: géométrie invalide")
       onCancel()
@@ -110,48 +124,65 @@ export default function EditingTools({
     const polygon = layers[0] as PolygoneEditable
     fg.addLayer(polygon)
     polygonRef.current = polygon
+    let retirerEcouteurs: (() => void) | null = null
 
     if (mode === "vertices") {
       if (polygon.editing) {
         polygon.editing.enable()
       }
     } else if (mode === "move") {
+      // D398 — événements de pointeur (souris, doigt, stylet) posés sur le
+      // tracé : avec les seuls événements souris de Leaflet, le déplacement
+      // au doigt faisait glisser la carte, jamais la parcelle.
       const el = polygon._path
-      if (el) el.style.cursor = "grab"
+      if (el) {
+        el.style.cursor = "grab"
+        el.style.touchAction = "none"
 
-      const onMouseDown = (e: L.LeafletMouseEvent) => {
-        // Leaflet accepte ici son propre événement (il marque `originalEvent._stopped`),
-        // mais le type déclaré n'admet qu'un Event DOM.
-        L.DomEvent.stopPropagation(e as unknown as Event)
-        isDraggingRef.current = true
-        dragStartRef.current = e.latlng
-        map.dragging.disable()
-        const pathEl = polygon._path
-        if (pathEl) pathEl.style.cursor = "grabbing"
-        map.on("mousemove", onMouseMove)
-        map.on("mouseup", onMouseUp)
+        // Un seul pointeur déplace la parcelle : un second doigt (pincement)
+        // ou un autre bouton de souris ne reprend pas le glissement en cours.
+        let pointeurSuivi: number | null = null
+        const onPointerDown = (e: PointerEvent) => {
+          if (pointeurSuivi !== null || (e.pointerType === "mouse" && e.button !== 0)) return
+          pointeurSuivi = e.pointerId
+          e.stopPropagation()
+          e.preventDefault()
+          isDraggingRef.current = true
+          dragStartRef.current = map.mouseEventToLatLng(e)
+          map.dragging.disable()
+          el.style.cursor = "grabbing"
+          try { el.setPointerCapture(e.pointerId) } catch { /* pointeur déjà relâché */ }
+        }
+        const onPointerMove = (e: PointerEvent) => {
+          if (e.pointerId !== pointeurSuivi || !isDraggingRef.current || !dragStartRef.current) return
+          e.preventDefault()
+          const position = map.mouseEventToLatLng(e)
+          const dlat = position.lat - dragStartRef.current.lat
+          const dlng = position.lng - dragStartRef.current.lng
+          const latlngs = polygon.getLatLngs() as L.LatLng[][] | L.LatLng[][][]
+          polygon.setLatLngs(translateLatLngs(latlngs, dlat, dlng))
+          dragStartRef.current = position
+        }
+        const onPointerUp = (e: PointerEvent) => {
+          if (e.pointerId !== pointeurSuivi || !isDraggingRef.current) return
+          pointeurSuivi = null
+          isDraggingRef.current = false
+          dragStartRef.current = null
+          map.dragging.enable()
+          el.style.cursor = "grab"
+          try { el.releasePointerCapture(e.pointerId) } catch { /* capture déjà perdue */ }
+        }
+        el.addEventListener("pointerdown", onPointerDown)
+        el.addEventListener("pointermove", onPointerMove)
+        el.addEventListener("pointerup", onPointerUp)
+        el.addEventListener("pointercancel", onPointerUp)
+        retirerEcouteurs = () => {
+          el.removeEventListener("pointerdown", onPointerDown)
+          el.removeEventListener("pointermove", onPointerMove)
+          el.removeEventListener("pointerup", onPointerUp)
+          el.removeEventListener("pointercancel", onPointerUp)
+        }
       }
-
-      const onMouseMove = (e: L.LeafletMouseEvent) => {
-        if (!isDraggingRef.current || !dragStartRef.current) return
-        const dlat = e.latlng.lat - dragStartRef.current.lat
-        const dlng = e.latlng.lng - dragStartRef.current.lng
-        const latlngs = polygon.getLatLngs() as L.LatLng[][] | L.LatLng[][][]
-        polygon.setLatLngs(translateLatLngs(latlngs, dlat, dlng))
-        dragStartRef.current = e.latlng
-      }
-
-      const onMouseUp = () => {
-        isDraggingRef.current = false
-        dragStartRef.current = null
-        map.dragging.enable()
-        const pathEl = polygon._path
-        if (pathEl) pathEl.style.cursor = "grab"
-        map.off("mousemove", onMouseMove)
-        map.off("mouseup", onMouseUp)
-      }
-
-      polygon.on("mousedown", onMouseDown)
     }
 
     const bounds = polygon.getBounds()
@@ -163,6 +194,7 @@ export default function EditingTools({
       if (mode === "vertices" && polygon.editing) {
         polygon.editing.disable()
       }
+      retirerEcouteurs?.()
       isDraggingRef.current = false
       map.dragging.enable()
       map.removeLayer(fg)

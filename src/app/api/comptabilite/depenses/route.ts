@@ -73,6 +73,9 @@ export async function GET(request: NextRequest) {
           userId,
           date: { gte: startOfYear, lte: endOfYear },
           cout: { not: null },
+          // D430 — une opération planifiée n'est pas une dépense : même règle
+          // que les totaux de l'exercice et que Transactions.
+          NOT: { fait: false },
         },
         orderBy: { date: 'desc' },
         include: {

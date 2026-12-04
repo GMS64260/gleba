@@ -13,6 +13,8 @@ import { Warehouse, ArrowDownToLine, AlertTriangle } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
@@ -103,14 +105,15 @@ export function AffinageSubTab() {
 
   const envoyerSortie = async () => {
     if (!sortie) return
+    // D386 — « 2,50 » se lit comme « 2.50 » (le champ numérique avalait la virgule).
     const nbPieces = Number(form.nbPieces) || 0
-    const poidsKg = Number(form.poidsKg) || 0
+    const poidsKg = lireNombreSaisi(form.poidsKg) || 0
 
     // Une VENTE passe par l'endpoint ventes (type 'fromage') : il décrémente la
     // cave, enregistre la recette en compta ET trace le lot — une seule action.
     // Les autres sorties (perte/don/ajustement) restent de simples mouvements.
     if (form.type === "sortie_vente") {
-      const prixUnitaire = Number(form.prixUnitaire)
+      const prixUnitaire = lireNombreSaisi(form.prixUnitaire) ?? NaN
       if (!(prixUnitaire > 0)) { toast({ variant: "destructive", title: "Prix requis", description: "Saisissez un prix unitaire pour une vente." }); return }
       // La vente porte sur UNE dimension : au poids (kg) OU à la pièce.
       if (poidsKg > 0 && nbPieces > 0) { toast({ variant: "destructive", title: "Une seule unité", description: "Vendez soit au poids (kg), soit à la pièce — pas les deux." }); return }
@@ -258,12 +261,12 @@ export function AffinageSubTab() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div><Label>Pièces</Label><Input type="number" min="0" value={form.nbPieces} onChange={(e) => setForm((f) => ({ ...f, nbPieces: e.target.value }))} /></div>
-              <div><Label>Poids (kg)</Label><Input type="number" step="0.01" min="0" value={form.poidsKg} onChange={(e) => setForm((f) => ({ ...f, poidsKg: e.target.value }))} /></div>
+              <div><Label>Poids (kg)</Label><ChampDecimal name="poidsKg" value={form.poidsKg} onValeur={(v) => setForm((f) => ({ ...f, poidsKg: v }))} /></div>
             </div>
             {form.type === "sortie_vente" ? (
               <>
                 <div className="grid grid-cols-2 gap-3">
-                  <div><Label>Prix unitaire (€)</Label><Input type="number" step="0.01" min="0" placeholder="par pièce ou par kg" value={form.prixUnitaire} onChange={(e) => setForm((f) => ({ ...f, prixUnitaire: e.target.value }))} /></div>
+                  <div><Label>Prix unitaire (€)</Label><ChampDecimal name="prixUnitaire" placeholder="par pièce ou par kg" value={form.prixUnitaire} onValeur={(v) => setForm((f) => ({ ...f, prixUnitaire: v }))} /></div>
                   <div><Label>Client (optionnel)</Label><Input value={form.client} onChange={(e) => setForm((f) => ({ ...f, client: e.target.value }))} /></div>
                 </div>
                 <ChampsEncaissement
@@ -271,9 +274,9 @@ export function AffinageSubTab() {
                   value={form}
                   onChange={(changement) => setForm(f => ({ ...f, ...changement }))}
                 />
-                {Number(form.prixUnitaire) > 0 && (Number(form.nbPieces) > 0 || Number(form.poidsKg) > 0) && (
+                {(lireNombreSaisi(form.prixUnitaire) || 0) > 0 && (Number(form.nbPieces) > 0 || (lireNombreSaisi(form.poidsKg) || 0) > 0) && (
                   <p className="text-xs text-emerald-700">
-                    Recette : {((Number(form.poidsKg) > 0 ? Number(form.poidsKg) : Number(form.nbPieces)) * Number(form.prixUnitaire)).toLocaleString("fr-FR")} € — enregistrée en comptabilité et déduite du stock de cave.
+                    Recette : {(((lireNombreSaisi(form.poidsKg) || 0) > 0 ? lireNombreSaisi(form.poidsKg)! : Number(form.nbPieces)) * (lireNombreSaisi(form.prixUnitaire) || 0)).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} € — enregistrée en comptabilité et déduite du stock de cave.
                   </p>
                 )}
               </>

@@ -45,6 +45,10 @@ export interface SearchItem {
   href: string
 }
 
+/** Année civile de Paris d'une facture : l'exercice que la page des factures doit ouvrir. */
+const ANNEE_PARIS = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', year: 'numeric' })
+const anneeExerciceFacture = (date: Date) => ANNEE_PARIS.format(new Date(date))
+
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
@@ -118,7 +122,7 @@ export async function GET(request: NextRequest) {
       where: { userId, OR: [{ numero: like }, { clientNom: like }, { objet: like }] },
       take: TAKE,
       orderBy: { date: 'desc' },
-      select: { id: true, numero: true, clientNom: true, totalTTC: true, statut: true },
+      select: { id: true, numero: true, clientNom: true, totalTTC: true, statut: true, date: true },
     }),
     prisma.documentCommercial.findMany({
       where: { userId, OR: [{ numero: like }, { clientNom: like }, { objet: like }] },
@@ -190,7 +194,7 @@ export async function GET(request: NextRequest) {
       label: l.nom || `Lot #${l.id}`,
       sub: l.especeAnimale?.nom || null,
       type: 'Lot',
-      href: `/elevage?tab=animaux`,
+      href: `/elevage?tab=animaux&sub=lots`,
     })),
     ...clients.map((c): SearchItem => ({
       id: `client-${c.id}`,
@@ -204,7 +208,9 @@ export async function GET(request: NextRequest) {
       label: f.numero,
       sub: `${f.clientNom || ''} · ${f.totalTTC.toFixed(2)} €${f.statut ? ` · ${f.statut}` : ''}`,
       type: 'Facture',
-      href: `/comptabilite/factures`,
+      // D419 — sans onglet, la page s'ouvre sur les impayés, où une facture
+      // soldée n'est pas ; l'exercice est celui de la facture.
+      href: `/comptabilite/factures?tab=emises&annee=${anneeExerciceFacture(f.date)}`,
     })),
     ...documents.map((d): SearchItem => ({
       id: `document-${d.id}`,
@@ -228,7 +234,8 @@ export async function GET(request: NextRequest) {
       label: `${s.type}${s.produit ? ` — ${s.produit}` : ''}`,
       sub: `${s.animal?.nom || s.lot?.nom || ''} · ${new Date(s.date).toLocaleDateString('fr-FR')}`,
       type: 'Soin',
-      href: `/elevage?tab=alimentation`,
+      // D420 — sans `sub`, l'onglet s'ouvre sur les stocks d'aliments.
+      href: `/elevage?tab=alimentation&sub=soins`,
     })),
     ...recoltes.map((r): SearchItem => ({
       id: `recolte-${r.id}`,

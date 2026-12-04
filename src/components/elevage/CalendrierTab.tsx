@@ -27,6 +27,13 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  CONSEQUENCE_REOUVERTURE,
+  CONSEQUENCE_REOUVERTURE_INJECTION,
+  DialogueAnnulationSoin,
+  type DemandeAnnulationSoin,
+  type RequeteAnnulationSoin,
+} from "./DialogueAnnulationSoin"
 import { useToast } from "@/hooks/use-toast"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 import { useFiliereSelection, capacitesSelection } from "@/lib/elevage/filiere-context"
@@ -301,13 +308,26 @@ export function CalendrierTab() {
 
   const { validerSoin, dialogue: dialogueDelais } = useSaisieDelaisAttente()
 
+  // D356 — rouvrir un soin fait (ou une injection réalisée) est une annulation
+  // motivée : le serveur la refuse sans motif, comme dans l'onglet Soins.
+  const [requeteAnnulation, setRequeteAnnulation] = React.useState<RequeteAnnulationSoin | null>(null)
+  const demanderAnnulation = (titre: string, consequence: string, libelleConfirmer: string) =>
+    new Promise<DemandeAnnulationSoin | null>((resolve) => {
+      setRequeteAnnulation({ titre, consequence, libelleConfirmer, resolve })
+    })
+
   // Toggle soin fait
   const toggleSoin = async (id: number, fait: boolean, echeance?: string | null) => {
     // Échéance ancienne : la date réelle est demandée, pas l'instant du clic.
     const dateFait = fait ? undefined : dateRealisationPourFait(echeance)
     if (dateFait === null) return
+    let annulation: DemandeAnnulationSoin | null = null
+    if (fait) {
+      annulation = await demanderAnnulation("Remettre le soin « à faire »", CONSEQUENCE_REOUVERTURE, "Remettre à faire")
+      if (!annulation) return
+    }
     try {
-      const response = await validerSoin('/api/elevage/soins', { id, fait: !fait, date: dateFait })
+      const response = await validerSoin('/api/elevage/soins', { id, fait: !fait, date: dateFait, ...(annulation ? { annulation } : {}) })
       if (!response.ok) {
         // Le serveur dit pourquoi (délais d'attente manquants, motif de
         // réouverture…) : le taire laissait un « Erreur » sans issue.
@@ -329,11 +349,17 @@ export function CalendrierTab() {
     if (!soin.injectionId) return toggleSoin(soin.id, fait, soin.datePrevue ?? soin.date)
     const dateInjection = fait ? null : dateRealisationPourFait(soin.date, 'Cette injection')
     if (!fait && dateInjection === null) return
+    let annulation: DemandeAnnulationSoin | null = null
+    if (fait) {
+      annulation = await demanderAnnulation("Rouvrir l’injection", CONSEQUENCE_REOUVERTURE_INJECTION, "Rouvrir l’injection")
+      if (!annulation) return
+    }
     try {
       const response = await validerSoin(`/api/elevage/soins/${soin.id}/injections`, {
         injectionId: soin.injectionId,
         statut: fait ? 'a_faire' : 'realisee',
         dateRealisee: dateInjection,
+        ...(annulation ? { annulation } : {}),
       })
       if (!response.ok) {
         const corps = await response.json().catch(() => null)
@@ -394,6 +420,7 @@ export function CalendrierTab() {
   return (
     <div className="space-y-6">
       {dialogueDelais}
+      <DialogueAnnulationSoin requete={requeteAnnulation} onFermer={() => setRequeteAnnulation(null)} />
       {/* Navigation semaine */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">

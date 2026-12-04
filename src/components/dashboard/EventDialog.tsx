@@ -51,7 +51,7 @@ interface CalendarEvent {
   date: string
   fait: boolean
   couleur: string | null
-  cultureId?: number // Pour les irrigations, ID de la culture liée
+  cultureId?: number | null // Pour les irrigations, ID de la culture liée (nul : arrosage noté sur la planche seule)
   cultureCount?: number
   /** Récolte : unité de saisie de l'espèce sur la ferme (`/api/calendrier`). */
   unite?: UniteQuantite | null
@@ -283,12 +283,14 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
                 )}
               </div>
             </div>
-            <Link href={`/maraichage/cultures/${event.type === 'irrigation' ? event.cultureId : event.id}`}>
-              <Button variant="ghost" size="sm">
-                <ExternalLink className="h-4 w-4 mr-1" />
-                Ouvrir
-              </Button>
-            </Link>
+            {!(event.type === 'irrigation' && event.cultureId == null) && (
+              <Link href={`/maraichage/cultures/${event.type === 'irrigation' ? event.cultureId : event.id}`}>
+                <Button variant="ghost" size="sm">
+                  <ExternalLink className="h-4 w-4 mr-1" />
+                  Ouvrir
+                </Button>
+              </Link>
+            )}
           </div>
 
           {/* Destination */}
@@ -370,9 +372,12 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
               <div className="text-xs text-muted-foreground p-3 bg-muted/50 rounded-lg">
                 Arrosage noté. Les planches à arroser aujourd&apos;hui sont dans les tâches du jour.
               </div>
-              <Link href={`/maraichage/cultures/${event.cultureId}`} className="block">
-                <Button variant="outline" className="w-full">Voir la culture</Button>
-              </Link>
+              {/* Un arrosage noté sur la planche seule n'a pas de culture à ouvrir (D391). */}
+              {event.cultureId != null && (
+                <Link href={`/maraichage/cultures/${event.cultureId}`} className="block">
+                  <Button variant="outline" className="w-full">Voir la culture</Button>
+                </Link>
+              )}
             </div>
           ) : (
           <div className="flex flex-col-reverse gap-2 sm:flex-row">

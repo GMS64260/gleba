@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { statutsAgro, type CultureAStatuer } from "./statut-agro"
+import { LIBELLE_STATUT_AGRO, statutsAgro, type CultureAStatuer } from "./statut-agro"
 
 const culture = (extra: Partial<CultureAStatuer>): CultureAStatuer => ({
   plancheId: "A1",
@@ -24,6 +24,29 @@ describe("statut agronomique par planche", () => {
         culture({ plancheId: "B2", semaineSemis: 15, semaineRecolte: 30 }),
       ]),
     ).toEqual(["overlap", "overlap", "ok"])
+  })
+
+  // D364 — carotte en place des semaines 12 à 34 ; poireau semé en pépinière
+  // semaine 25, planté semaine 37 : la planche est libre à la plantation.
+  it("compte l'occupation à partir de la plantation, pas du semis en pépinière", () => {
+    expect(
+      statutsAgro([
+        culture({ semaineSemis: 12, semaineRecolte: 34 }),
+        culture({ semaineSemis: 25, semainePlantation: 37, semaineRecolte: 45 }),
+      ]),
+    ).toEqual(["ok", "ok"])
+    // Plantée pendant que la carotte est encore là : chevauchement réel.
+    expect(
+      statutsAgro([
+        culture({ semaineSemis: 12, semaineRecolte: 34 }),
+        culture({ semaineSemis: 20, semainePlantation: 28, semaineRecolte: 45 }),
+      ]),
+    ).toEqual(["overlap", "overlap"])
+  })
+
+  // D363 — l'export CSV écrit le libellé de l'écran.
+  it("nomme chaque statut comme la colonne de l'écran", () => {
+    expect(LIBELLE_STATUT_AGRO).toEqual({ overlap: "Chevauchement", empty: "Dates vides", todo: "À créer", ok: "OK" })
   })
 
   it("tolère une passation de moins de deux semaines", () => {

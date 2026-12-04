@@ -58,6 +58,7 @@ import {
 import { BarChart, Bar, XAxis, YAxis, Legend } from "recharts"
 import { ResponsiveContainer } from "@/components/ui/responsive-container"
 import { todayLocalISO } from '@/lib/format-utils'
+import { termePrevu } from '@/lib/elevage/terme-gestation'
 import { merePresenteALaNaissance } from "@/lib/elevage/sortie-animal"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
 
@@ -1814,19 +1815,10 @@ function CalculateurSubTab() {
   const duree = espece?.type === 'volaille' ? espece.dureeCouvaison : espece?.dureeGestation
   const typeLabel = espece?.type === 'volaille' ? 'Couvaison' : 'Gestation'
 
-  const dateNaissancePrevue = React.useMemo(() => {
-    // Une durée négative (donnée ancienne) ne prévoit pas une naissance avant l'accouplement.
-    if (!duree || duree <= 0 || !dateAccouplement) return null
-    const d = new Date(dateAccouplement)
-    d.setDate(d.getDate() + duree)
-    return d
-  }, [duree, dateAccouplement])
-
-  const joursRestants = React.useMemo(() => {
-    if (!dateNaissancePrevue) return null
-    const diff = dateNaissancePrevue.getTime() - new Date().getTime()
-    return Math.ceil(diff / (1000 * 60 * 60 * 24))
-  }, [dateNaissancePrevue])
+  // D387 — terme compté en jours civils (src/lib/elevage/terme-gestation.ts).
+  const terme = React.useMemo(() => termePrevu(dateAccouplement, duree), [duree, dateAccouplement])
+  const dateNaissancePrevue = terme?.date ?? null
+  const joursRestants = terme?.joursRestants ?? null
 
   return (
     <div className="space-y-4 max-w-lg">
@@ -1876,7 +1868,7 @@ function CalculateurSubTab() {
                 </p>
                 {joursRestants !== null && (
                   <Badge className={`mt-2 ${joursRestants <= 0 ? 'bg-green-100 text-green-800' : joursRestants <= 7 ? 'bg-orange-100 text-orange-800' : 'bg-pink-100 text-pink-800'}`}>
-                    {joursRestants <= 0 ? 'Terme depasse !' : joursRestants === 1 ? 'Demain !' : `Dans ${joursRestants} jours`}
+                    {terme?.libelle}
                   </Badge>
                 )}
               </div>
@@ -2290,8 +2282,11 @@ function DialogSaillie(props: {
   const males = props.animaux.filter((a) => a.sexe === "male")
 
   // Détection consanguinité à la volée
+  // D346 — hors monte naturelle le mâle est masqué et n'est pas envoyé : son
+  // alerte de parenté ne concerne plus la saillie saisie.
+  const maleControle = form.type === "Monte naturelle" ? form.maleId : 0
   React.useEffect(() => {
-    if (!form.femelleId || !form.maleId) {
+    if (!form.femelleId || !maleControle) {
       setWarning(null)
       return
     }
@@ -2299,7 +2294,7 @@ function DialogSaillie(props: {
     // toujours celui du couple choisi.
     let annule = false
     setWarning(null)
-    fetch(`/api/elevage/consanguinite?femelleId=${form.femelleId}&maleId=${form.maleId}`)
+    fetch(`/api/elevage/consanguinite?femelleId=${form.femelleId}&maleId=${maleControle}`)
       .then((r) => (r.ok ? (r.json() as Promise<ReponseConsanguinite>) : null))
       .then((j) => {
         if (annule || !j) return
@@ -2308,7 +2303,7 @@ function DialogSaillie(props: {
       })
       .catch(() => {})
     return () => { annule = true }
-  }, [form.femelleId, form.maleId])
+  }, [form.femelleId, maleControle])
 
   const submit = async () => {
     if (!form.femelleId) {

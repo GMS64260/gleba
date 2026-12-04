@@ -26,7 +26,7 @@ const tx = {
   soinAnimal: { findMany: m.soins },
   venteManuelle: { findFirst: vi.fn().mockResolvedValue(null) },
   lotAnimaux: { findFirst: m.lot, update: m.lotUpdate },
-  animal: { findFirst: m.animal, update: m.animalUpdate },
+  animal: { findFirst: m.animal, update: m.animalUpdate, updateMany: vi.fn(async () => ({ count: 1 })) },
   abattage: { create: m.abattageCreate, update: m.abattageUpdate, findFirst: async () => Object.fromEntries(Object.entries(await m.abattageAvant()).filter(([k]) => k !== 'animal' && k !== 'lot')) },
 }
 const request = (method: string, body: object) => new NextRequest('http://local.test/api/elevage/abattages', {

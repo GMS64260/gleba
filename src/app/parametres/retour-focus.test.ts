@@ -41,7 +41,7 @@ afterEach(() => {
 })
 
 const dialogues = [
-  { bouton: 'Tout supprimer', titre: 'Supprimer toutes vos données ?', annuler: 'Conserver mes données', confirmer: 'Supprimer définitivement', compte: false },
+  { bouton: 'Tout supprimer', titre: 'Supprimer vos données de culture ?', annuler: 'Conserver mes données', confirmer: 'Supprimer définitivement', compte: false },
   { bouton: 'Supprimer mon compte', titre: 'Supprimer définitivement votre compte ?', annuler: 'Conserver mon compte', confirmer: 'Supprimer mon compte', compte: true },
 ] as const
 type Dialogue = typeof dialogues[number]

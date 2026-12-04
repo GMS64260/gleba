@@ -45,6 +45,9 @@ export async function GET() {
             planches: true,
             arbres: { where: filtreArbresVivants(session!.user.id) },
             lotsAnimaux: true,
+            // D406 — murs, clôtures et autres ouvrages du plan : rattachés à
+            // la parcelle, ils manquaient à ses « entités rattachées ».
+            objetsJardin: true,
           },
         },
       },
