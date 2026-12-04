@@ -4,6 +4,7 @@
  * Onglet Productions - Récoltes fruits + Production bois
  */
 
+import { arrondiCentimes } from "@/lib/comptabilite/arrondi"
 import * as React from "react"
 import { ReglementVente, paiementVenteInitial } from "./ReglementVente"
 import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
@@ -18,6 +19,7 @@ import { Button } from "@/components/ui/button"
 import { confirmDialog } from "@/lib/global-dialog"
 import { alerteSaisonRecolteArbre, retirerMarqueSaison, type PeriodeRecolteVariete } from "@/lib/verger/saison-recolte-arbre"
 import { Input } from "@/components/ui/input"
+import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Badge } from "@/components/ui/badge"
@@ -287,7 +289,9 @@ function RecoltesFruitsSubTab() {
   const perteRecoltes = [
     ...recoltes.filter(r => r.statut === "perte" || r.statut === "consomme").map(r => ({ ...r, cleHistorique: `lot-${r.id}`, sortieId: null as string | null })),
     ...recoltes.flatMap(r => (r.mouvementsCommerciaux ?? []).map(m => ({ ...r, cleHistorique: m.id, sortieId: m.id as string | null,
-      statut: m.nature, date: m.date, quantite: m.quantite, notes: m.notes }))),
+      // D401 — la ligne prend la date de la sortie ; la saison, elle, se juge
+      // toujours à la date de RÉCOLTE du lot.
+      statut: m.nature, date: m.date, dateRecolte: r.date as string | undefined, quantite: m.quantite, notes: m.notes }))),
   ].sort((a, b) => b.date.localeCompare(a.date))
 
   const now = new Date()
@@ -302,7 +306,9 @@ function RecoltesFruitsSubTab() {
   const venduKg = venduRecoltes.reduce((sum, r) => sum + r.quantite, 0) + livraisonsFruits.reduce((sum, r) => sum + r.vente.quantiteNette, 0)
   const totalCA = venduRecoltes.reduce((sum, r) => sum + montantVenteFruit(r), 0)
   const perteKg = perteRecoltes.reduce((sum, r) => sum + r.quantite, 0)
-  const stockValeur = stockRecoltes.reduce((sum, r) => sum + r.quantite * (r.prixKg || 0), 0)
+  // D353 — valeur au centime par lot : 0,29 kg à 50 € font 14,50 €, que le
+  // produit binaire (14,499…) arrondissait à 14 €.
+  const stockValeur = stockRecoltes.reduce((sum, r) => sum + arrondiCentimes(r.quantite * (r.prixKg || 0)), 0) / 100
 
   const clientOptions = React.useMemo(() =>
     clients.map(c => ({ value: c.nom, label: c.nom })),
@@ -315,13 +321,13 @@ function RecoltesFruitsSubTab() {
   // liste. Calculée à l'affichage par la même règle que le formulaire et la
   // route (revue du 2026-10-23) : elle suit la date corrigée, au lieu d'une
   // mention figée dans les notes.
-  const alerteSaisonDe = (r: RecolteArbre) => {
+  const alerteSaisonDe = (r: RecolteArbre & { dateRecolte?: string }) => {
     const arbre = arbres.find((a) => a.id === r.arbreId)
     return arbre
-      ? alerteSaisonRecolteArbre({ espece: arbre.espece, variete: arbre.periodeRecolteVariete, date: new Date(r.date) })
+      ? alerteSaisonRecolteArbre({ espece: arbre.espece, variete: arbre.periodeRecolteVariete, date: new Date(r.dateRecolte ?? r.date) })
       : null
   }
-  const celluleDate = (r: RecolteArbre) => {
+  const celluleDate = (r: RecolteArbre & { dateRecolte?: string }) => {
     const alerte = alerteSaisonDe(r)
     return (
       <span className="inline-flex items-center gap-1">
@@ -586,6 +592,20 @@ function RecoltesFruitsSubTab() {
 
   // Revue du 2026-10-29 : une perte ou une consommation se rattrape ; la
   // quantité revient au reliquat (route idempotente, mêmes verrous que la sortie).
+  // D414 — même manque que pour le bois : une vente sans facture s'annule ici.
+  const handleAnnulerVente = async (lotId: number) => {
+    if (sortieEnCours) return
+    setSortieEnCours(true)
+    try {
+      if (!(await confirmDialog("Annuler cette vente ? Le lot revient en stock et sa recette est retirée de la comptabilité.", { confirmLabel: "Annuler la vente", cancelLabel: "Conserver la vente", variant: "warning" }))) return
+      const res = await fetch(`/api/arbres/recoltes/${lotId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ statut: 'en_stock' }) })
+      if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.error || `Erreur ${res.status}`) }
+      toast({ title: 'Vente annulée', description: 'Le lot est revenu en stock.' })
+      await fetchData()
+    } catch (e) { toast({ title: 'Annulation refusée', description: e instanceof Error ? e.message : 'Erreur', variant: 'destructive' }) }
+    finally { setSortieEnCours(false) }
+  }
+
   const handleAnnulerSortie = async (lotId: number, sortie: { id: string; quantite: number; statut: string }) => {
     if (sortieEnCours) return
     setSortieEnCours(true)
@@ -628,7 +648,7 @@ function RecoltesFruitsSubTab() {
           <CardContent className="pb-3 px-4">
             <p className="text-2xl font-bold">{stockKg.toFixed(1)} kg</p>
             {stockValeur > 0 && (
-              <p className="text-xs text-muted-foreground">{stockValeur.toFixed(0)} € estimé</p>
+              <p className="text-xs text-muted-foreground">{Math.round(stockValeur)} € estimé</p>
             )}
           </CardContent>
         </Card>
@@ -813,7 +833,10 @@ function RecoltesFruitsSubTab() {
                       <TableCell className="text-right font-bold">{r.prixTotal ? `${r.prixTotal.toFixed(2)} EUR` : "-"}</TableCell>
                       <TableCell>{r.clientNom || "-"}</TableCell>
                       <TableCell>{r.dateVente ? new Date(r.dateVente).toLocaleDateString("fr-FR") : "-"}</TableCell>
-                      <TableCell>{r.factureId ? <><Link className="block text-sm text-primary underline" href={`/comptabilite/factures?id=${r.factureId}`}>Facture</Link><ReglementsDialog type="Facture" id={r.factureId} onChange={fetchData} /></> : r.ecriture ? <ReglementsDialog type="VenteManuelle" id={r.ecriture.id} onChange={fetchData} /> : "-"}</TableCell>
+                      <TableCell>
+                        {r.factureId ? <><Link className="block text-sm text-primary underline" href={`/comptabilite/factures?id=${r.factureId}`}>Facture</Link><ReglementsDialog type="Facture" id={r.factureId} onChange={fetchData} /></> : r.ecriture ? <ReglementsDialog type="VenteManuelle" id={r.ecriture.id} onChange={fetchData} /> : "-"}
+                        {!r.factureId && <Button variant="ghost" size="sm" className="text-red-700" disabled={sortieEnCours} onClick={() => handleAnnulerVente(r.id)}>Annuler la vente</Button>}
+                      </TableCell>
                     </TableRow>
                   ))}
                   {livraisonsFruits.map(({ lot, vente }) => (
@@ -1186,12 +1209,10 @@ function RecoltesFruitsSubTab() {
               </div>
               <div>
                 <Label>Prix/kg</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
+                {/* D414 — « 24,60 » ne devient pas 2460 à la revente. */}
+                <ChampDecimal
                   value={venteData.prixKg}
-                  onChange={(e) => setVenteData({ ...venteData, prixKg: e.target.value })}
+                  onValeur={(v) => setVenteData({ ...venteData, prixKg: v.replace(',', '.') })}
                 />
               </div>
               {venteData.prixKg && (
@@ -1483,6 +1504,23 @@ function ProductionBoisSubTab() {
     } finally { setIsSubmitting(false) }
   }
 
+  // D414 — une vente de bois sans facture n'avait ni correction ni annulation
+  // à l'écran, alors que Transactions y renvoie. L'annulation remet le lot en
+  // stock et retire sa recette ; il se revend ensuite au bon prix.
+  const handleAnnulerVente = async (lotId: number) => {
+    if (isSubmitting) return
+    setIsSubmitting(true)
+    try {
+      if (!(await confirmDialog("Annuler cette vente ? Le lot revient en stock et sa recette est retirée de la comptabilité.", { confirmLabel: "Annuler la vente", cancelLabel: "Conserver la vente", variant: "warning" }))) return
+      const res = await fetch(`/api/arbres/bois/${lotId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ statut: "en_stock" }) })
+      if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.error || `Erreur ${res.status}`) }
+      toast({ title: "Vente annulée", description: "Le lot est revenu en stock." })
+      fetchData()
+    } catch (e) {
+      toast({ title: "Annulation refusée", description: e instanceof Error ? e.message : "Erreur", variant: "destructive" })
+    } finally { setIsSubmitting(false) }
+  }
+
   const handleUtiliser = async () => {
     if (!selectedProduction || isSubmitting) return
     setIsSubmitting(true)
@@ -1704,7 +1742,10 @@ function ProductionBoisSubTab() {
                           </Link>
                         ) : "-"}
                       </TableCell>
-                      <TableCell>{p.factureId ? <ReglementsDialog type="Facture" id={p.factureId} onChange={fetchData} /> : p.ecriture ? <ReglementsDialog type="VenteManuelle" id={p.ecriture.id} onChange={fetchData} /> : "-"}</TableCell>
+                      <TableCell>
+                        {p.factureId ? <ReglementsDialog type="Facture" id={p.factureId} onChange={fetchData} /> : p.ecriture ? <ReglementsDialog type="VenteManuelle" id={p.ecriture.id} onChange={fetchData} /> : "-"}
+                        {!p.factureId && <Button variant="ghost" size="sm" className="text-red-700" disabled={isSubmitting} onClick={() => handleAnnulerVente(p.id)}>Annuler la vente</Button>}
+                      </TableCell>
                     </TableRow>
                   ))}
                   {livraisonsBois.map(({ lot, vente }) => (
@@ -1927,12 +1968,9 @@ function ProductionBoisSubTab() {
               </div>
               <div>
                 <Label>Prix de vente (EUR) *</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
+                <ChampDecimal
                   value={venteData.prixVente}
-                  onChange={(e) => setVenteData({ ...venteData, prixVente: e.target.value })}
+                  onValeur={(v) => setVenteData({ ...venteData, prixVente: v.replace(',', '.') })}
                   placeholder="Ex: 150.00"
                 />
               </div>

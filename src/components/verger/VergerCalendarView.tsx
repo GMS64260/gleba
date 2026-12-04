@@ -70,6 +70,8 @@ interface OperationEvent {
 interface VergerCalendarViewProps {
   year: number
   onToggleFait?: (op: OperationEvent) => void
+  /** Compteur du parent : chaque changement fait relire les opérations (D365). */
+  rafraichir?: number
 }
 
 const TYPE_CONFIG: Record<string, { icon: React.ComponentType<{ className?: string }>; color: string; bg: string; label: string }> = {
@@ -83,7 +85,7 @@ const TYPE_CONFIG: Record<string, { icon: React.ComponentType<{ className?: stri
 
 const WEEK_DAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
 
-export function VergerCalendarView({ year }: VergerCalendarViewProps) {
+export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewProps) {
   const { toast } = useToast()
   const [currentMonth, setCurrentMonth] = React.useState(() => {
     const now = new Date()
@@ -123,7 +125,7 @@ export function VergerCalendarView({ year }: VergerCalendarViewProps) {
       }
     }
     fetchOps()
-  }, [displayedYear])
+  }, [displayedYear, rafraichir])
 
   const prevMonth = () => setCurrentMonth(subMonths(currentMonth, 1))
   const nextMonth = () => setCurrentMonth(addMonths(currentMonth, 1))

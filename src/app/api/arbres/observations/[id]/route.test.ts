@@ -131,6 +131,20 @@ describe("PUT /api/arbres/observations/[id] — conformité réglementaire", () 
   })
 })
 
+describe("PUT /api/arbres/observations/[id] — champs de texte laissés vides (D328)", () => {
+  it("corriger la gravité d'un simple diagnostic ne lui invente pas un traitement : les textes vides restent NULL", async () => {
+    const diagnostic = { id: 70, userId: "user-1", type: "maladie", gravite: "critique", diagnostic: "Chancre fictif", methodeTraitement: null, produit: null, numAMM: null, traitement: null, uniteDose: null, dateResolution: null }
+    mocks.observationFindFirst.mockResolvedValue(diagnostic)
+    const res = await put({ type: "maladie", gravite: "grave", diagnostic: "Chancre fictif", symptome: "", organe: "", traitement: "", methodeTraitement: "", produit: "  ", uniteDose: "", numAMM: "", doseAppliquee: null, dar: null })
+    expect(res.status).toBe(200)
+    expect(mocks.observationUpdate.mock.calls[0][0].data).toMatchObject({
+      gravite: "grave", diagnostic: "Chancre fictif", symptome: null, organe: null,
+      traitement: null, methodeTraitement: null, produit: null, uniteDose: null, numAMM: null,
+    })
+    expect(mocks.historiqueCreate).not.toHaveBeenCalled()
+  })
+})
+
 describe("PUT /api/arbres/observations/[id] — clés étrangères", () => {
   it("operateurId d'un compte tiers : 400 qui nomme operateurId", async () => {
     const res = await put({ operateurId: "user-tiers" })

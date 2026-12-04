@@ -24,7 +24,7 @@ import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVe
 import { requireAuthApi } from "@/lib/auth-utils"
 import { deleteAutoEntry } from "@/lib/auto-compta"
 import { annulerFactureLiee } from "@/lib/facture-utils"
-import { estNumeroLotAuto } from "@/lib/recolte/lot"
+import { estNumeroLotAuto, genererNumeroLot } from "@/lib/recolte/lot"
 import { prochainNumeroLotVerger } from '@/lib/verger/numero-lot'
 import { alerteSaisonRecolteArbre, chargerPeriodesRecolteVarietes, retirerMarqueSaison } from "@/lib/verger/saison-recolte-arbre"
 
@@ -240,7 +240,21 @@ export async function PUT(request: NextRequest, { params }: Params) {
         const dateChange = nouvelleDate !== undefined && nouvelleDate.getTime() !== existing.date.getTime()
         const parcelleChange = nouvelleParcelleId !== undefined && nouvelleParcelleId !== existing.parcelleId
         const especeChange = especeLot !== (existing.arbre?.espece ?? null)
-        if ((dateChange || parcelleChange || especeChange) && estNumeroLotAuto(existing.numLot)) {
+        // D354 — la forme seule ne dit pas qu'un lot est automatique : un numéro
+        // d'étiquetage saisi à la main sous la même forme (« 20261023-QALOT-
+        // Pommier-77 ») était régénéré au premier changement de date. Un lot
+        // n'est automatique que s'il porte le préfixe que Gleba aurait généré
+        // pour cette récolte (sa date, sa parcelle, son espèce).
+        const lotExistantAuto = async () => {
+          if (!existing.numLot) return true
+          if (!estNumeroLotAuto(existing.numLot)) return false
+          const parcelleNomExistante = existing.parcelleId
+            ? (await tx.parcelleGeo.findFirst({ where: { id: existing.parcelleId, userId }, select: { nom: true } }))?.nom ?? null
+            : null
+          const prefixe = genererNumeroLot({ date: existing.date, parcelleNom: parcelleNomExistante, espece: existing.arbre?.espece ?? null }).replace(/\d+$/, "")
+          return existing.numLot.startsWith(prefixe)
+        }
+        if ((dateChange || parcelleChange || especeChange) && await lotExistantAuto()) {
           const dateLot = nouvelleDate ?? existing.date
           const parcelleIdLot = nouvelleParcelleId !== undefined ? nouvelleParcelleId : existing.parcelleId
           let parcelleNomLot = nouvelleParcelleNom

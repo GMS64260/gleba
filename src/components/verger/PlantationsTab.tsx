@@ -187,7 +187,8 @@ export function PlantationsTab() {
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-xs text-muted-foreground">Surface plantée</p>
-                <p className="text-2xl font-bold text-emerald-700">{kpi.surfaceTotale.toFixed(1)}</p>
+                <p className="text-2xl font-bold text-emerald-700">{/* D380 — 0,04 ha s'affichait « 0.0 » : jusqu'à deux décimales, à la française. */}
+                  {kpi.surfaceTotale.toLocaleString("fr-FR", { maximumFractionDigits: 2 })}</p>
                 <p className="text-xs text-muted-foreground">hectares</p>
               </div>
               <Sprout className="h-8 w-8 text-emerald-300" />

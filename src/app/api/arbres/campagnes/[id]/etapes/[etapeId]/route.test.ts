@@ -58,6 +58,8 @@ describe("PUT étape Plantation d'une campagne", () => {
   })
 
   it("rouvrir la plantation retire le taux de reprise ; la recocher retrouve celui des observations (D289)", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-11-18T12:34:56.789Z"))
     const observation = { id: 3, date: new Date("2026-11-20T00:00:00Z"), tauxReprise: 100 }
     m.tx.observationCampagne.findMany.mockResolvedValue([observation])
     await put({ fait: true })
@@ -66,6 +68,23 @@ describe("PUT étape Plantation d'une campagne", () => {
     expect(m.campagne).toMatchObject({ datePlantationReelle: null, tauxReprise: null, dateDernObservation: null })
     await put({ fait: true })
     expect(m.campagne).toMatchObject({ tauxReprise: 100 })
+  })
+
+  it("recochée le même jour, la plantation retrouve l'observation saisie plus tôt ce jour-là (D359)", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-01T09:00:00.000Z"))
+    await put({ fait: true })
+    // Observation du 1er décembre, saisie à 10 h ; plantation recochée à 15 h.
+    const observation = { id: 4, date: new Date("2026-12-01T10:00:00.000Z"), tauxReprise: 100 }
+    const veille = { id: 5, date: new Date("2026-11-30T10:00:00.000Z"), tauxReprise: 40 }
+    m.tx.observationCampagne.findMany.mockResolvedValue([veille, observation])
+    await put({ fait: false })
+    vi.setSystemTime(new Date("2026-12-01T15:00:00.000Z"))
+    await put({ fait: true })
+    expect(m.campagne).toMatchObject({ tauxReprise: 100, dateDernObservation: observation.date })
+    // La requête ne remonte pas au-delà de la veille du jour de plantation.
+    const where = (m.tx.observationCampagne.findMany.mock.calls.at(-1) as unknown as [{ where: { date: { gte: Date } } }])[0].where
+    expect(where.date.gte.toISOString()).toBe("2026-11-30T00:00:00.000Z")
   })
 
   it("rejouer un cochage sans date conserve sa date et son miroir", async () => {

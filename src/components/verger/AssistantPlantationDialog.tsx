@@ -8,6 +8,7 @@
  * Conçu pour les replantations forestières, haies, agroforesterie, vergers.
  */
 
+import { arrondiEuros } from "@/lib/comptabilite/arrondi"
 import * as React from "react"
 import type { EspeceTypeVerger } from "@/lib/validations/espece"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
@@ -196,6 +197,9 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
   const [plantsEditesManuellement, setPlantsEditesManuellement] = React.useState<boolean>(
     () => Boolean(prefill?.nombrePlants)
   )
+  const [budgetEditeManuellement, setBudgetEditeManuellement] = React.useState<boolean>(
+    () => Boolean(prefill?.budgetPrevu)
+  )
   // Densité saisie par l'utilisateur : tant qu'elle ne l'est pas, elle suit
   // le type de plantation. Remplie une fois puis figée, elle gardait la
   // densité du verger après un passage à « Haie », et le nombre de plants
@@ -241,12 +245,14 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
     if (ouverture) {
       setState({ ...INITIAL, ...(prefill || {}) })
       setPlantsEditesManuellement(Boolean(prefill?.nombrePlants))
+      setBudgetEditeManuellement(Boolean(prefill?.budgetPrevu))
       setDensiteEditeeManuellement(Boolean(prefill?.densitePlantsParHa))
       return
     }
     if (prefill) {
       setState((s) => ({ ...s, ...prefill }))
       if (prefill.nombrePlants) setPlantsEditesManuellement(true)
+      if (prefill.budgetPrevu) setBudgetEditeManuellement(true)
       if (prefill.densitePlantsParHa) setDensiteEditeeManuellement(true)
     }
   }, [open, prefill])
@@ -256,6 +262,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
       const timer = setTimeout(() => {
         setState({ ...INITIAL, ...(prefill || {}) })
         setPlantsEditesManuellement(Boolean(prefill?.nombrePlants))
+        setBudgetEditeManuellement(Boolean(prefill?.budgetPrevu))
         setDensiteEditeeManuellement(Boolean(prefill?.densitePlantsParHa))
       }, 300)
       return () => clearTimeout(timer)
@@ -440,6 +447,18 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
     const suivant = Number.isFinite(s) && Number.isFinite(d) && s >= 0 && d >= 0 ? Math.round(s * d).toString() : ""
     if (suivant !== state.nombrePlants) update({ nombrePlants: suivant })
   }, [state.surfaceHa, state.densitePlantsParHa, plantsEditesManuellement]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // D381 — le budget prérempli (plants × prix unitaire) suit AUSSI le nombre
+  // de plants : corrigé de 12 à 16 plants, il restait à 12 × 3,35 €. Il n'est
+  // figé que s'il a été saisi à la main.
+  React.useEffect(() => {
+    if (budgetEditeManuellement) return
+    const n = parseInt(state.nombrePlants)
+    const p = parseFloat(state.prixUnitaire)
+    if (!(n > 0 && p > 0)) return
+    const suivant = arrondiEuros(n * p).toFixed(2)
+    if (suivant !== state.budgetPrevu) update({ budgetPrevu: suivant })
+  }, [state.nombrePlants, state.prixUnitaire, budgetEditeManuellement]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Symétrique : le nombre de plants saisi à la main refait la densité tant
   // qu'elle n'a pas été saisie elle aussi. Sinon le dossier gardait la densité
@@ -991,15 +1010,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                   type="number"
                   step="0.01"
                   value={state.prixUnitaire}
-                  onChange={(e) => {
-                    update({ prixUnitaire: e.target.value })
-                    // Auto-calcul budget si nombre de plants connu
-                    if (state.nombrePlants && e.target.value) {
-                      const n = parseInt(state.nombrePlants)
-                      const p = parseFloat(e.target.value)
-                      if (n > 0 && p > 0) update({ budgetPrevu: (n * p).toFixed(2) })
-                    }
-                  }}
+                  onChange={(e) => update({ prixUnitaire: e.target.value })}
                   placeholder="ex: 1.20"
                 />
               </div>
@@ -1010,7 +1021,12 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                   type="number"
                   step="0.01"
                   value={state.budgetPrevu}
-                  onChange={(e) => update({ budgetPrevu: e.target.value })}
+                  onChange={(e) => {
+                    // Saisi à la main, le budget ne suit plus plants × prix, même
+                    // vidé : sinon l'effacer pour retaper le remplissait aussitôt.
+                    setBudgetEditeManuellement(true)
+                    update({ budgetPrevu: e.target.value })
+                  }}
                 />
               </div>
             </div>
@@ -1110,6 +1126,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                   onClick={() => {
                     setState({ ...INITIAL, ...(prefill || {}) })
                     setPlantsEditesManuellement(Boolean(prefill?.nombrePlants))
+                    setBudgetEditeManuellement(Boolean(prefill?.budgetPrevu))
                   }}
                 >
                   Nouvelle campagne

@@ -141,6 +141,23 @@ describe("PUT /api/arbres/recoltes/[id] — changement d'arbre", () => {
     expect(mocks.recolteUpdate.mock.calls[0][0].data.numLot).toBe("ETIQUETTE-42")
   })
 
+  it("garde un lot saisi à la main sous la forme d'un lot automatique quand la date change (D354)", async () => {
+    mocks.recolteFindUnique.mockResolvedValue({ ...RECOLTE, numLot: "20261010-QALOT-Prunier-77" })
+    mocks.parcelleFindFirst.mockResolvedValue({ id: "parc-1", nom: "Verger" })
+
+    await modifier({ arbreId: 10, numLot: "20261010-QALOT-Prunier-77", date: "2026-10-11T12:00:00.000Z" })
+
+    expect(mocks.recolteUpdate.mock.calls[0][0].data.numLot).toBeUndefined()
+  })
+
+  it("régénère toujours le lot automatique de la récolte quand la date change (D354)", async () => {
+    mocks.parcelleFindFirst.mockResolvedValue({ id: "parc-1", nom: "Verger" })
+
+    await modifier({ arbreId: 10, numLot: RECOLTE.numLot, date: "2026-10-11T12:00:00.000Z" })
+
+    expect(mocks.recolteUpdate.mock.calls[0][0].data.numLot).toBe("20261011-Verger-Prunier-01")
+  })
+
   it("ne touche jamais un lot saisi à la main", async () => {
     mocks.recolteFindUnique.mockResolvedValue({ ...RECOLTE, numLot: "LOT-MANUEL-1010" })
     mocks.arbreFindFirst.mockResolvedValue({ id: 30, espece: "Pommier" })
