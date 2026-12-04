@@ -21,6 +21,13 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/prisma', () => ({ default: mocks.db }))
+// La garde par formule reste réelle, sauf pour le test des liens de l'élevage :
+// seule la destination y est vérifiée, pas la formule.
+const acces = vi.hoisted(() => ({ ouvert: false }))
+vi.mock('@/lib/abonnement/requetes', async (importOriginal) => {
+  const reel = await importOriginal<typeof import('@/lib/abonnement/requetes')>()
+  return { ...reel, operationPermise: (...args: Parameters<typeof reel.operationPermise>) => acces.ouvert || reel.operationPermise(...args) }
+})
 
 import { GET } from './route'
 
@@ -38,6 +45,7 @@ const surEspecePrivee = { ...varietes.gleba, id: 'v-sur-espece-privee', nom: 'Co
 
 beforeEach(() => {
   vi.clearAllMocks()
+  acces.ouvert = false
   mocks.requireAuthApi.mockResolvedValue(sessionDe(MOI))
   const vide = { findMany: vi.fn(async () => []) }
   for (const modele of ['culture', 'arbre', 'animal', 'lotAnimaux', 'client', 'facture', 'documentCommercial', 'parcelleGeo', 'soinAnimal', 'recolte', 'produitBoutique']) {
@@ -149,6 +157,7 @@ describe('B4/B5 — noms de cultures et récoltes', () => {
 
   // D420 — un soin s'ouvrait sur les stocks d'aliments, un lot sur la liste des animaux.
   it('ouvre un soin sur le sous-onglet des soins et un lot sur celui des lots', async () => {
+    acces.ouvert = true
     mocks.db.soinAnimal = { findMany: vi.fn(async () => [
       { id: 7, type: 'Vermifuge', produit: 'Produit essai', date: new Date('2026-12-01T00:00:00.000Z'), animal: { nom: 'Chèvre 1' }, lot: null },
     ]) }
