@@ -5,6 +5,8 @@
  */
 
 import * as React from "react"
+import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { useExploitation } from "@/hooks/use-exploitation"
 import { useSession } from "next-auth/react"
 import {
@@ -233,7 +235,8 @@ export function EspecesTab() {
     for (const [champ, message, mini, maxi] of nombresAControler) {
       const brut = (formData as unknown as Record<string, string>)[champ]
       if (!brut) continue
-      const valeur = Number(brut)
+      // D432 — « 3,5 » se lit comme « 3.5 ».
+      const valeur = lireNombreSaisi(brut) ?? NaN
       const strictementPositif = champ === "poidsAdulte"
       if (
         !Number.isFinite(valeur) ||
@@ -262,11 +265,11 @@ export function EspecesTab() {
           : (formData.dureeGestation ? parseInt(formData.dureeGestation) : null),
         dureeCouvaison: formData.dureeCouvaison ? parseInt(formData.dureeCouvaison) : null,
         dureeElevage: formData.dureeElevage ? parseInt(formData.dureeElevage) : null,
-        poidsAdulte: formData.poidsAdulte ? parseFloat(formData.poidsAdulte) : null,
+        poidsAdulte: lireNombreSaisi(formData.poidsAdulte),
         rendementCarcasse: rendementSaisi.ratio,
         ponteAnnuelle: formData.ponteAnnuelle ? parseInt(formData.ponteAnnuelle) : null,
-        consommationJour: formData.consommationJour ? parseFloat(formData.consommationJour) : null,
-        prixAchat: formData.prixAchat ? parseFloat(formData.prixAchat) : null,
+        consommationJour: lireNombreSaisi(formData.consommationJour),
+        prixAchat: lireNombreSaisi(formData.prixAchat),
         partageCommunaute: formData.partageCommunaute,
       }
 
@@ -574,13 +577,13 @@ export function EspecesTab() {
               <div /> {/* placeholder pour conserver la grille à 3 cols */}
             </div>
             <div className="grid grid-cols-3 gap-4">
-              <div className="space-y-2"><Label>Poids adulte (kg)</Label><Input type="number" min="0" step="any" value={formData.poidsAdulte} onChange={(e) => setFormData(f => ({ ...f, poidsAdulte: e.target.value }))} placeholder="3.5" /></div>
-              {prodRente && <div className="space-y-2"><Label>Rendement carc. (%)</Label><Input type="number" min="1" max="100" step="any" value={formData.rendementCarcasse} onChange={(e) => setFormData(f => ({ ...f, rendementCarcasse: e.target.value }))} placeholder="72" title="Poids de carcasse en pourcentage du poids vif (ex. 72 pour 72 %)" /></div>}
+              <div className="space-y-2"><Label>Poids adulte (kg)</Label><ChampDecimal name="poidsAdulte" value={formData.poidsAdulte} onValeur={(v) => setFormData(f => ({ ...f, poidsAdulte: v }))} placeholder="3.5" /></div>
+              {prodRente && <div className="space-y-2"><Label>Rendement carc. (%)</Label><ChampDecimal name="rendementCarcasse" value={formData.rendementCarcasse} onValeur={(v) => setFormData(f => ({ ...f, rendementCarcasse: v }))} placeholder="72" title="Poids de carcasse en pourcentage du poids vif (ex. 72 pour 72 %)" /></div>}
               {prodRente && <div className="space-y-2"><Label>Ponte/an</Label><Input type="number" min="0" value={formData.ponteAnnuelle} onChange={(e) => setFormData(f => ({ ...f, ponteAnnuelle: e.target.value }))} placeholder="280" /></div>}
             </div>
             <div className="grid grid-cols-2 gap-4">
-              {prodRente && <div className="space-y-2"><Label>Conso/jour (kg)</Label><Input type="number" min="0" step="any" value={formData.consommationJour} onChange={(e) => setFormData(f => ({ ...f, consommationJour: e.target.value }))} placeholder="0.12" /></div>}
-              <div className="space-y-2"><Label>Prix d&apos;achat (&euro;)</Label><Input type="number" min="0" step="any" value={formData.prixAchat} onChange={(e) => setFormData(f => ({ ...f, prixAchat: e.target.value }))} placeholder="15" /></div>
+              {prodRente && <div className="space-y-2"><Label>Conso/jour (kg)</Label><ChampDecimal name="consommationJour" value={formData.consommationJour} onValeur={(v) => setFormData(f => ({ ...f, consommationJour: v }))} placeholder="0.12" /></div>}
+              <div className="space-y-2"><Label>Prix d&apos;achat (&euro;)</Label><ChampDecimal name="prixAchat" value={formData.prixAchat} onValeur={(v) => setFormData(f => ({ ...f, prixAchat: v }))} placeholder="15" /></div>
             </div>
             {!isAdmin ? (
               <label className="flex items-center gap-2 text-sm text-slate-600">

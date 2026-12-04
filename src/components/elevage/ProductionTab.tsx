@@ -1,6 +1,7 @@
 "use client"
 
-import { versChampNombre } from "@/lib/saisie/nombre"
+import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
+import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { formatMontantPiece, totalDansDeviseCourante, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
 import { useDevise } from "@/hooks/use-devise"
 
@@ -1383,10 +1384,18 @@ function VentesSubTab({ year }: { year?: number } = {}) {
       toast({ title: "Renseignez le prix unitaire", variant: "destructive" })
       return
     }
+    // D368 — « 4,80 » se lit comme « 4.80 » : le champ numérique du navigateur
+    // avalait la virgule selon sa langue, et la vente partait à 480.
+    const quantiteLue = lireNombreSaisi(formData.quantite)
+    const prixLu = lireNombreSaisi(formData.prixUnitaire)
+    if (quantiteLue === null || prixLu === null || Number.isNaN(quantiteLue) || Number.isNaN(prixLu)) {
+      toast({ title: "Quantité ou prix illisible", description: "Exemple de saisie : 2,5", variant: "destructive" })
+      return
+    }
     // Ticket cms1vqsqu — garde-fous animal vivant : un prix à 0 € n'est admis
     // qu'en cession gratuite explicite, et l'acquéreur est requis (traçabilité).
     if (formData.type === 'animal_vivant') {
-      if (!formData.cessionGratuite && parseFloat(formData.prixUnitaire) <= 0) {
+      if (!formData.cessionGratuite && prixLu <= 0) {
         toast({
           variant: "destructive",
           title: "Prix de vente manquant",
@@ -1432,9 +1441,9 @@ function VentesSubTab({ year }: { year?: number } = {}) {
         date: formData.date,
         type: formData.type,
         description: formData.description || null,
-        quantite: formData.quantite ? parseFloat(formData.quantite) : 0,
+        quantite: quantiteLue,
         unite: formData.unite,
-        prixUnitaire: formData.prixUnitaire ? parseFloat(formData.prixUnitaire) : 0,
+        prixUnitaire: prixLu,
         client: formData.client || null,
         paye: formData.paye,
         modeReglement: formData.modeReglement || null,
@@ -1473,7 +1482,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
         toast({ variant: "destructive", title: "Erreur", description: json?.error || "Impossible d'enregistrer" })
         return
       }
-      const total = parseFloat(formData.quantite) * parseFloat(formData.prixUnitaire)
+      const total = quantiteLue * prixLu
       toast({
         title: "Vente enregistrée",
         description: formData.cessionGratuite ? "Cession à titre gratuit" : formatMontant(total),
@@ -1592,7 +1601,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                 <div className="space-y-2">
                   <Label>Quantité *</Label>
-                  <Input type="number" step="0.01" value={formData.quantite} onChange={(e) => setFormData(f => ({ ...f, quantite: e.target.value }))} />
+                  <ChampDecimal name="quantite" value={formData.quantite} onValeur={(v) => setFormData(f => ({ ...f, quantite: v }))} />
                 </div>
                 <div className="space-y-2">
                   <Label>Unité *</Label>
@@ -1610,7 +1619,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
                 <div className="space-y-2">
                   <Label>Prix unit. *</Label>
                   {/* Ticket cms1vqsqu — prix verrouillé à 0 quand cession gratuite. */}
-                  <Input type="number" step="any" value={formData.prixUnitaire} onChange={(e) => setFormData(f => ({ ...f, prixUnitaire: e.target.value }))} placeholder={symbole} disabled={formData.cessionGratuite} />
+                  <ChampDecimal name="prixUnitaire" value={formData.prixUnitaire} onValeur={(v) => setFormData(f => ({ ...f, prixUnitaire: v }))} placeholder={symbole} disabled={formData.cessionGratuite} />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="vente-taux-tva">TVA *</Label>
@@ -1670,7 +1679,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
                 <div className="text-center py-2 bg-green-50 rounded-lg">
                   <span className="text-sm text-muted-foreground">Total: </span>
                   <span className="text-xl font-bold text-green-700">
-                    {formatMontant(parseFloat(formData.quantite) * parseFloat(formData.prixUnitaire))}
+                    {formatMontant((lireNombreSaisi(formData.quantite) || 0) * (lireNombreSaisi(formData.prixUnitaire) || 0))}
                   </span>
                 </div>
               )}
@@ -1935,10 +1944,10 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
         lotId: submittedLotId ? parseInt(submittedLotId) : null,
         date: formData.date,
         quantite: formData.quantite ? parseInt(formData.quantite) : 1,
-        poidsVif: formData.poidsVif ? parseFloat(formData.poidsVif) : null,
-        poidsCarcasse: formData.poidsCarcasse ? parseFloat(formData.poidsCarcasse) : null,
+        poidsVif: lireNombreSaisi(formData.poidsVif),
+        poidsCarcasse: lireNombreSaisi(formData.poidsCarcasse),
         destination: formData.destination,
-        prixVente: formData.destination === 'vente' && formData.prixVente ? parseFloat(formData.prixVente) : null,
+        prixVente: formData.destination === 'vente' ? lireNombreSaisi(formData.prixVente) : null,
         lieu: formData.lieu || null,
         nEtablissementDestination: formData.nEtablissementDestination.trim() || null,
         notes: formData.notes || null,
@@ -2081,8 +2090,8 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
                 })()} value={formData.quantite} onChange={(e) => setFormData(f => ({ ...f, quantite: e.target.value }))} /></div>
               </div>
               <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2"><Label>Poids vif (kg)</Label><Input type="number" min="0" step="0.1" value={formData.poidsVif} onChange={(e) => setFormData(f => ({ ...f, poidsVif: e.target.value }))} /></div>
-                <div className="space-y-2"><Label>Poids carcasse (kg)</Label><Input type="number" min="0" step="0.1" value={formData.poidsCarcasse} onChange={(e) => setFormData(f => ({ ...f, poidsCarcasse: e.target.value }))} /></div>
+                <div className="space-y-2"><Label>Poids vif (kg)</Label><ChampDecimal name="poidsVif" value={formData.poidsVif} onValeur={(v) => setFormData(f => ({ ...f, poidsVif: v }))} /></div>
+                <div className="space-y-2"><Label>Poids carcasse (kg)</Label><ChampDecimal name="poidsCarcasse" value={formData.poidsCarcasse} onValeur={(v) => setFormData(f => ({ ...f, poidsCarcasse: v }))} /></div>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
@@ -2096,7 +2105,7 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-2"><Label>Prix vente</Label><Input type="number" min="0" step="0.01" value={formData.prixVente} onChange={(e) => setFormData(f => ({ ...f, prixVente: e.target.value }))} disabled={formData.destination !== 'vente'} /></div>
+                <div className="space-y-2"><Label>Prix vente</Label><ChampDecimal name="prixVente" value={formData.prixVente} onValeur={(v) => setFormData(f => ({ ...f, prixVente: v }))} disabled={formData.destination !== 'vente'} /></div>
               </div>
               {formData.destination === 'vente' && <p className="text-sm text-muted-foreground">La vente est enregistrée payée. Pour une vente à crédit, décochez « Encaissement confirmé » depuis Comptabilité &gt; Transactions, bouton « Règlement et pièce ».</p>}
               {/* Ticket cmsog52qx — lieu et notes étaient persistés (formData/API) mais absents du dialog. */}

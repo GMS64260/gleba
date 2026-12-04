@@ -4,6 +4,7 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { ugbParTete } from '@/lib/elevage/ugb'
+import { chargeParParcelle } from '@/lib/elevage/charge-parcelles'
 
 const patchSchema = z.object({
   parcelleId: z.string().min(1),
@@ -15,14 +16,16 @@ export async function GET() {
   const { session, error } = await requireAuthApi()
   if (error) return error
   const userId = session.user.id
-  const [parcelles, lotsBruts, mouvements] = await Promise.all([
+  const [parcelles, lotsBruts, mouvements, fiches] = await Promise.all([
     prisma.parcelleGeo.findMany({
-      where: { userId, OR: [{ couches: { has: 'PATURAGE' } }, { usage: { contains: 'prairie', mode: 'insensitive' } }, { lotsAnimaux: { some: {} } }] },
+      where: { userId, OR: [{ couches: { has: 'PATURAGE' } }, { usage: { contains: 'prairie', mode: 'insensitive' } }, { lotsAnimaux: { some: {} } }, { animaux: { some: { statut: 'actif' } } }] },
       select: { id: true, nom: true, surface: true, disponibiliteFourragereKgMsHa: true, eauDisponible: true, etatCloture: true },
       orderBy: { nom: 'asc' },
     }),
     prisma.lotAnimaux.findMany({ where: { userId, statut: 'actif' }, select: { id: true, nom: true, quantiteInitiale: true, quantiteActuelle: true, parcelleGeoId: true, especeAnimale: { select: { id: true, nom: true } } } }),
     prisma.mouvementCheptel.findMany({ where: { userId, lotId: { not: null } }, select: { lotId: true, parcelleAvantId: true, parcelleApresId: true, date: true }, orderBy: { date: 'asc' } }),
+    // D361 — animaux suivis en fiche et posés sur une parcelle (comme la carte).
+    prisma.animal.findMany({ where: { userId, statut: 'actif', parcelleGeoId: { not: null } }, select: { parcelleGeoId: true, lotId: true, especeAnimale: { select: { id: true, nom: true } } } }),
   ])
   // Revue 2026-10-20 — têtes et UGB sur l'effectif reconstitué (écran Lots),
   // pas sur le compteur stocké qui dérive (champ `quantiteActuelle` conservé).
@@ -33,15 +36,22 @@ export async function GET() {
   }))
   const now = new Date()
   const jours = (d: Date) => Math.max(0, Math.floor((now.getTime() - d.getTime()) / 86_400_000))
+  const charges = chargeParParcelle(
+    lots.map((l) => ({ id: l.id, parcelleGeoId: l.parcelleGeoId, effectif: l.quantiteActuelle, ugbParTete: ugbParTete(l.especeAnimale) })),
+    fiches.map((f) => ({ parcelleGeoId: f.parcelleGeoId, lotId: f.lotId, ugbParTete: ugbParTete(f.especeAnimale) })),
+  )
   const data = parcelles.map(p => {
-    const presents = lots.filter(l => l.parcelleGeoId === p.id)
-    const totalUgb = presents.reduce((sum, l) => sum + l.quantiteActuelle * ugbParTete(l.especeAnimale), 0)
+    const charge = charges.get(p.id)
+    const presents = lots
+      .filter(l => l.parcelleGeoId === p.id)
+      .map(l => ({ ...l, tetesPresentes: charge?.tetesParLot.get(l.id) ?? l.quantiteActuelle }))
+    const totalUgb = charge?.ugb ?? 0
     const mv = mouvements.filter(m => m.parcelleAvantId === p.id || m.parcelleApresId === p.id)
     const derniereEntree = [...mv].reverse().find(m => m.parcelleApresId === p.id)?.date ?? null
     const derniereSortie = [...mv].reverse().find(m => m.parcelleAvantId === p.id)?.date ?? null
-    const occupee = presents.length > 0
+    const occupee = (charge?.tetes ?? 0) > 0 || presents.length > 0
     return {
-      ...p, lots: presents, totalTetes: presents.reduce((s, l) => s + l.quantiteActuelle, 0),
+      ...p, lots: presents, totalTetes: charge?.tetes ?? 0, animauxIndividuels: charge?.individuels ?? 0,
       ugb: Math.round(totalUgb * 100) / 100,
       chargementUgbHa: p.surface && p.surface > 0 ? Math.round(totalUgb / p.surface * 100) / 100 : null,
       joursOccupation: occupee && derniereEntree ? jours(derniereEntree) : null,

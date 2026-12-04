@@ -39,6 +39,13 @@ export interface RequeteAnnulationSoin {
 
 const MOTIF_MIN = 3
 
+/** Ce que fait la réouverture d'un soin fait (texte commun aux Soins et au Calendrier). */
+export const CONSEQUENCE_REOUVERTURE =
+  "Le soin redevient prévu : le médicament prélevé revient en stock, la dépense automatique est retirée et ses délais d’attente sont levés."
+
+export const CONSEQUENCE_REOUVERTURE_INJECTION =
+  "L’injection n’est plus comptée comme faite : le délai d’attente est recalculé sans elle et, si c’était la première, le médicament prélevé revient en stock."
+
 export function DialogueAnnulationSoin({ requete, onFermer }: {
   requete: RequeteAnnulationSoin | null
   onFermer: () => void

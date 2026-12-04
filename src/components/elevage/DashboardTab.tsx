@@ -991,7 +991,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                       Lait non affecté (30 j)
                     </CardDescription>
                     <CardTitle className={`text-2xl ${data.stats.bilanLait30j.nonAffecte < 0 ? "text-amber-700" : "text-cyan-700"}`}>
-                      {data.stats.bilanLait30j.nonAffecte.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} L
+                      {data.stats.bilanLait30j.nonAffecte.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="pb-3 px-4">

@@ -11,6 +11,8 @@ import { CalendarClock, Plus, Trash2, Pencil, FileText } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -108,11 +110,16 @@ export function ReservationsSubTab() {
     e.preventDefault()
     if (isSubmitting) return
     if (!form.acquereurNom.trim()) { toast({ variant: "destructive", title: "Nom de l'acquéreur requis" }); return }
+    // D396 — acompte et prix relus ici : le serveur refuse « 150,50 », que le
+    // champ numérique du navigateur transformait selon sa langue.
+    const acompte = lireNombreSaisi(form.acompte)
+    const montant = lireNombreSaisi(form.montant)
+    if (Number.isNaN(acompte) || Number.isNaN(montant)) { toast({ variant: "destructive", title: "Montant illisible", description: "Exemple de saisie : 150,50" }); return }
     const payload = {
       ...(editingId ? { id: editingId } : {}),
       acquereurNom: form.acquereurNom, acquereurEmail: form.acquereurEmail || null, acquereurTel: form.acquereurTel || null,
       naissanceId: form.naissanceId ? Number(form.naissanceId) : null,
-      statut: form.statut, acompte: form.acompte || null, montant: form.montant || null,
+      statut: form.statut, acompte: acompte || null, montant: montant || null,
       dateLivraison: form.dateLivraison || null, notes: form.notes || null,
     }
     setIsSubmitting(true)
@@ -250,8 +257,8 @@ export function ReservationsSubTab() {
               </Select>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-2"><Label>Acompte (€)</Label><Input type="number" step="0.01" value={form.acompte} onChange={(e) => setForm((f) => ({ ...f, acompte: e.target.value }))} /></div>
-              <div className="space-y-2"><Label>Prix (€)</Label><Input type="number" step="0.01" value={form.montant} onChange={(e) => setForm((f) => ({ ...f, montant: e.target.value }))} /></div>
+              <div className="space-y-2"><Label>Acompte (€)</Label><ChampDecimal name="acompte" value={form.acompte} onValeur={(v) => setForm((f) => ({ ...f, acompte: v }))} /></div>
+              <div className="space-y-2"><Label>Prix (€)</Label><ChampDecimal name="montant" value={form.montant} onValeur={(v) => setForm((f) => ({ ...f, montant: v }))} /></div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
