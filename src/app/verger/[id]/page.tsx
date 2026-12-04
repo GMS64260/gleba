@@ -26,6 +26,7 @@ import { TYPES_ARBRE, categoriesEspecePourTypeArbre, estTypeArbre, libelleTypeAr
 import { libelleVarieteOption } from "@/lib/verger/variete-arbre"
 import { lienOperationsArbre } from "@/lib/verger/lien-operations-arbre"
 import { ChampPorteGreffe } from "@/components/verger/ChampPorteGreffe"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface Arbre {
   id: number
@@ -526,8 +527,7 @@ export default function DetailArbrePage() {
                   </div>
                   <div>
                     <Label>Circonférence tronc (cm)</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       step="0.1"
                       min="0"
                       value={arbre.circonferenceCm ?? ""}
@@ -546,8 +546,7 @@ export default function DetailArbrePage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <Label>GPS Latitude</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       step="0.000001"
                       value={arbre.gpsLat ?? ""}
                       onChange={(e) => {
@@ -562,8 +561,7 @@ export default function DetailArbrePage() {
                   </div>
                   <div>
                     <Label>GPS Longitude</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       step="0.000001"
                       value={arbre.gpsLng ?? ""}
                       onChange={(e) => {
@@ -617,8 +615,7 @@ export default function DetailArbrePage() {
                   </div>
                   <div>
                     <Label>Âge à la plantation (ans)</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre entier
                       min="0"
                       value={arbre.age ?? ""}
                       onChange={(e) =>
@@ -647,8 +644,7 @@ export default function DetailArbrePage() {
                   </div>
                   <div>
                     <Label>Prix d’achat (€)</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       step="0.01"
                       min="0"
                       value={arbre.prixAchat ?? ""}
@@ -666,8 +662,7 @@ export default function DetailArbrePage() {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
                     <Label>Envergure (m)</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       step="0.1"
                       min="0"
                       value={arbre.envergure}
@@ -678,8 +673,7 @@ export default function DetailArbrePage() {
                   </div>
                   <div>
                     <Label>Hauteur (m)</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       step="0.1"
                       min="0"
                       value={arbre.hauteur ?? ""}
@@ -741,8 +735,7 @@ export default function DetailArbrePage() {
                   </div>
                   <div>
                     <Label>Première année de production</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre entier
                       min="1900"
                       max="2100"
                       value={arbre.anneeProduction ?? ""}
@@ -756,8 +749,7 @@ export default function DetailArbrePage() {
                   </div>
                   <div>
                     <Label>Rendement moyen (kg/an)</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       step="0.1"
                       min="0"
                       value={arbre.rendementMoyen ?? ""}

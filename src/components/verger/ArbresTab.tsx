@@ -48,6 +48,7 @@ import { libelleVarieteOption } from "@/lib/verger/variete-arbre"
 import { choisirEspeceArbre } from "@/lib/verger/espece-arbre"
 import type { ZoneClimat } from "@/lib/terroir"
 import { Snowflake } from "lucide-react"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 // Ticket cmvnopnsu (2026-10-25) : le calendrier d'entretien est généré à la
 // création (`genererCalendrierEntretien`), ce que le formulaire ne disait pas.
@@ -1107,7 +1108,7 @@ export function ArbresTab() {
               return <div key={lot.id} className="space-y-2 rounded-lg border bg-white p-3">
                 <p className="font-medium">{lot.nom} · {lot.espece}{lot.variete ? ` ${lot.variete}` : ""}</p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <Input aria-label={`Effectif ${lot.nom}`} type="number" min="1" step="1" value={draft.effectif} onChange={(e) => setLotDrafts((all) => ({ ...all, [lot.id]: { ...draft, effectif: e.target.value } }))} />
+                  <ChampNombre entier aria-label={`Effectif ${lot.nom}`} min="1" step="1" value={draft.effectif} onChange={(e) => setLotDrafts((all) => ({ ...all, [lot.id]: { ...draft, effectif: e.target.value } }))} />
                   <Select value={draft.parcelleGeoId} onValueChange={(value) => setLotDrafts((all) => ({ ...all, [lot.id]: { ...draft, parcelleGeoId: value } }))}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>{parcelles.filter(estParcelleVerger).map((p) => <SelectItem key={p.id} value={p.id}>{p.nom}</SelectItem>)}</SelectContent>
@@ -1306,8 +1307,7 @@ export function ArbresTab() {
               </div>
               <div>
                 <Label>Prix d&apos;achat (EUR)</Label>
-                <Input
-                  type="number"
+                <ChampNombre
                   step="0.01"
                   min="0"
                   value={newArbre.prixAchat}
@@ -1402,8 +1402,8 @@ export function ArbresTab() {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label>Envergure (m)</Label>
-                <Input
-                  type="number" step="0.1" min="0"
+                <ChampNombre
+                  step="0.1" min="0"
                   value={newArbre.envergure}
                   onChange={(e) => setNewArbre((current) => ({ ...current, envergure: e.target.value }))}
                   placeholder="2.5"
@@ -1411,8 +1411,8 @@ export function ArbresTab() {
               </div>
               <div>
                 <Label>Hauteur (m)</Label>
-                <Input
-                  type="number" step="0.1" min="0"
+                <ChampNombre
+                  step="0.1" min="0"
                   value={newArbre.hauteur}
                   onChange={(e) => setNewArbre((current) => ({ ...current, hauteur: e.target.value }))}
                   placeholder="3"
@@ -1420,8 +1420,8 @@ export function ArbresTab() {
               </div>
               <div>
                 <Label>Circonférence tronc (cm)</Label>
-                <Input
-                  type="number" step="0.1" min="0"
+                <ChampNombre
+                  step="0.1" min="0"
                   value={newArbre.circonferenceCm}
                   onChange={(e) => setNewArbre((current) => ({ ...current, circonferenceCm: e.target.value }))}
                   placeholder="ex: 15 (utile PCAE/HVE)"
@@ -1429,8 +1429,8 @@ export function ArbresTab() {
               </div>
               <div>
                 <Label>1ère année de production</Label>
-                <Input
-                  type="number" min="1900" max="2100"
+                <ChampNombre entier
+                  min="1900" max="2100"
                   value={newArbre.anneeProduction}
                   onChange={(e) => setNewArbre((current) => ({ ...current, anneeProduction: e.target.value }))}
                   placeholder="2028"
@@ -1438,8 +1438,8 @@ export function ArbresTab() {
               </div>
               <div className="col-span-2">
                 <Label>Rendement moyen attendu (kg/an)</Label>
-                <Input
-                  type="number" step="0.5" min="0"
+                <ChampNombre
+                  step="0.5" min="0"
                   value={newArbre.rendementMoyen}
                   onChange={(e) => setNewArbre((current) => ({ ...current, rendementMoyen: e.target.value }))}
                   placeholder="ex: 50"
@@ -1447,8 +1447,8 @@ export function ArbresTab() {
               </div>
               <div>
                 <Label>Latitude GPS</Label>
-                <Input
-                  type="number" step="0.000001"
+                <ChampNombre
+                  step="0.000001"
                   value={newArbre.gpsLat}
                   onChange={(e) => {
                     setNewArbre((current) => ({ ...current, gpsLat: e.target.value }))
@@ -1459,8 +1459,8 @@ export function ArbresTab() {
               </div>
               <div>
                 <Label>Longitude GPS</Label>
-                <Input
-                  type="number" step="0.000001"
+                <ChampNombre
+                  step="0.000001"
                   value={newArbre.gpsLng}
                   onChange={(e) => {
                     setNewArbre((current) => ({ ...current, gpsLng: e.target.value }))
@@ -1543,8 +1543,8 @@ export function ArbresTab() {
                     </div>
                     <div>
                       <Label className="text-xs">Quantité (1-200)</Label>
-                      <Input
-                        type="number" min="1" max="200"
+                      <ChampNombre entier
+                        min="1" max="200"
                         value={batchCount}
                         onChange={(e) => setBatchCount(e.target.value)}
                       />

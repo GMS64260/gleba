@@ -40,6 +40,7 @@ import type { CultureData, PlancheData, EspeceData, ITPData } from "./AssistantD
 import { formatQuantite } from "@/lib/recolte/quantites"
 import { jourEnvoye } from "./corps-culture-semer"
 import { alerteSaisonCulture } from "@/lib/cultures/saison-culture"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 type DateMode = "calculated" | "manual"
 
@@ -450,8 +451,7 @@ export function AssistantStepDates({
             <div className="space-y-2">
               <Label>Année de culture</Label>
               <div className="flex items-center gap-2">
-                <Input
-                  type="number"
+                <ChampNombre entier
                   value={annee}
                   onChange={(e) => onCultureChange({ annee: parseInt(e.target.value) })}
                   className="w-24"
@@ -566,8 +566,7 @@ export function AssistantStepDates({
             <div className="space-y-2">
               <Label>Année de culture</Label>
               <div className="flex items-center gap-2">
-                <Input
-                  type="number"
+                <ChampNombre entier
                   value={annee}
                   onChange={(e) => onCultureChange({ annee: parseInt(e.target.value) })}
                   className="w-24"
@@ -676,9 +675,8 @@ export function AssistantStepDates({
                 </TooltipContent>
               </Tooltip>
             </div>
-            <Input
+            <ChampNombre entier
               id="nbRangs"
-              type="number"
               min={1}
               max={20}
               value={culture.nbRangs || ''}
@@ -710,9 +708,8 @@ export function AssistantStepDates({
                 </TooltipContent>
               </Tooltip>
             </div>
-            <Input
+            <ChampNombre
               id="longueur"
-              type="number"
               step="0.5"
               min={0.5}
               value={culture.longueur || ''}
@@ -740,9 +737,8 @@ export function AssistantStepDates({
               </TooltipContent>
             </Tooltip>
           </div>
-          <Input
+          <ChampNombre entier
             id="espacement"
-            type="number"
             min={5}
             max={200}
             value={culture.espacement || ''}

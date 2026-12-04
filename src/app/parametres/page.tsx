@@ -5,7 +5,7 @@
 'use client'
 
 import * as React from 'react'
-import { ChampDecimalNombre } from '@/components/ui/champ-decimal'
+import { ChampDecimalNombre, ChampNombre } from '@/components/ui/champ-decimal'
 import { AbonnementSection } from '@/components/abonnement/AbonnementSection'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -803,8 +803,7 @@ function ParametresContent() {
               <div className="grid grid-cols-3 gap-4">
                 <div>
                   <label htmlFor="jardin-planWidth" className="block text-sm text-slate-600 mb-1">Largeur (m)</label>
-                  <input id="jardin-planWidth"
-                    type="number"
+                  <ChampNombre brut id="jardin-planWidth"
                     name="planWidth"
                     value={settings.planWidth}
                     onChange={handleChange}
@@ -815,8 +814,7 @@ function ParametresContent() {
                 </div>
                 <div>
                   <label htmlFor="jardin-planHeight" className="block text-sm text-slate-600 mb-1">Hauteur (m)</label>
-                  <input id="jardin-planHeight"
-                    type="number"
+                  <ChampNombre brut id="jardin-planHeight"
                     name="planHeight"
                     value={settings.planHeight}
                     onChange={handleChange}
@@ -827,8 +825,7 @@ function ParametresContent() {
                 </div>
                 <div>
                   <label htmlFor="jardin-gridSize" className="block text-sm text-slate-600 mb-1">Grille (m)</label>
-                  <input id="jardin-gridSize"
-                    type="number"
+                  <ChampNombre brut id="jardin-gridSize"
                     name="gridSize"
                     value={settings.gridSize}
                     onChange={handleChange}

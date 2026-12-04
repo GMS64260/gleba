@@ -12,7 +12,7 @@
 
 import { useLecture } from "@/hooks/use-chargement"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
-import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import * as React from "react"
 import { urlApercu } from "@/lib/apercu-document"
 import { useSearchParams } from "next/navigation"
@@ -1314,8 +1314,7 @@ function CellSaisie(props: {
             : undefined
       }
     >
-      <input
-        type="number"
+      <ChampNombre brut
         step="0.1"
         min="0"
         value={v}
@@ -1629,11 +1628,11 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
           </div>
           <div>
             <Label>Nombre de pièces</Label>
-            <Input type="number" min="1" step="1" inputMode="numeric" value={form.nbPieces} onChange={(e) => setForm({ ...form, nbPieces: e.target.value })} />
+            <ChampNombre entier min="1" step="1" inputMode="numeric" value={form.nbPieces} onChange={(e) => setForm({ ...form, nbPieces: e.target.value })} />
           </div>
           <div>
             <Label>Poids total (kg)</Label>
-            <Input type="number" step="0.01" min="0" inputMode="decimal" value={form.poidsTotalKg} onChange={(e) => setForm({ ...form, poidsTotalKg: e.target.value })} />
+            <ChampNombre step="0.01" min="0" inputMode="decimal" value={form.poidsTotalKg} onChange={(e) => setForm({ ...form, poidsTotalKg: e.target.value })} />
           </div>
           <div>
             <Label>DLUO</Label>
@@ -1672,9 +1671,8 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
         {selection.size === 0 && (
           <div className="mt-4 space-y-1">
             <Label htmlFor="volume-sans-collecte">Volume de lait utilisé, sans collecte saisie (L)</Label>
-            <Input
+            <ChampNombre
               id="volume-sans-collecte"
-              type="number"
               min={0}
               step="0.1"
               value={volumeSansCollecte}

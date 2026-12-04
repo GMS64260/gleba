@@ -26,7 +26,6 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
   Tooltip,
@@ -52,6 +51,7 @@ import { fr } from "date-fns/locale"
 import { kpiCardClass, kpiSubtleClass } from "@/lib/kpi-theme"
 import { formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface DashboardStats {
   culturesActives: number
@@ -829,9 +829,8 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           <div className="space-y-2 rounded-xl border border-purple-200 bg-purple-50/60 p-4">
             <Label htmlFor="calendar-harvest-quantity">Quantité récoltée</Label>
             <div className="relative">
-              <Input
+              <ChampNombre
                 id="calendar-harvest-quantity"
-                type="number"
                 inputMode="decimal"
                 min="0.01"
                 step="0.01"

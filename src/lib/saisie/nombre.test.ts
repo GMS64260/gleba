@@ -73,3 +73,48 @@ describe('filtrerSaisieDecimale', () => {
     expect(filtrerSaisieDecimale('4-2')).toBe('42')
   })
 })
+
+describe('champ numérique en texte (ChampNombre)', () => {
+  it('ne laisse taper que des chiffres et un signe en tête dans un champ entier', async () => {
+    const { filtrerSaisieEntiere } = await import('./nombre')
+    expect(filtrerSaisieEntiere('2,5')).toBe('25')
+    expect(filtrerSaisieEntiere('12 jours')).toBe('12')
+    expect(filtrerSaisieEntiere('-3')).toBe('-3')
+    expect(filtrerSaisieEntiere('3-')).toBe('3')
+  })
+
+  it('transmet le nombre en notation à point, vide pour un champ vide ou illisible', async () => {
+    const { valeurDeSaisie } = await import('./nombre')
+    expect(valeurDeSaisie('2,50')).toBe('2.5')
+    expect(valeurDeSaisie('2,')).toBe('2')
+    expect(valeurDeSaisie('1 200,5')).toBe('1200.5')
+    expect(valeurDeSaisie('0')).toBe('0')
+    expect(valeurDeSaisie('')).toBe('')
+    expect(valeurDeSaisie('1,2,3')).toBe('')
+    expect(valeurDeSaisie('-')).toBe('')
+  })
+
+  it('affiche la valeur de l’état telle quelle, zéro compris', async () => {
+    const { versSaisieNombre } = await import('./nombre')
+    expect(versSaisieNombre(0)).toBe('0')
+    expect(versSaisieNombre(2.5)).toBe('2.5')
+    expect(versSaisieNombre('2.50')).toBe('2.50')
+    expect(versSaisieNombre(null)).toBe('')
+    expect(versSaisieNombre(NaN)).toBe('')
+  })
+
+  it('applique les bornes d’un champ numérique natif, en français', async () => {
+    const { motifRefusNombre } = await import('./nombre')
+    expect(motifRefusNombre('', { min: 1 })).toBe('')
+    expect(motifRefusNombre('2,5', { min: '0', step: '0.1' })).toBe('')
+    expect(motifRefusNombre('0,3', { min: '0', step: '0.1' })).toBe('')
+    expect(motifRefusNombre('-2', { min: '0' })).toBe('La valeur doit être supérieure ou égale à 0.')
+    expect(motifRefusNombre('2,5', { max: 2 })).toBe('La valeur doit être inférieure ou égale à 2.')
+    expect(motifRefusNombre('0,2', { min: '0.3' })).toBe('La valeur doit être supérieure ou égale à 0,3.')
+    expect(motifRefusNombre('2,5', { step: '1' })).toBe('Indiquez un nombre entier.')
+    expect(motifRefusNombre('0,25', { step: '0.1' })).toBe('Valeur non admise : le pas est de 0,1.')
+    expect(motifRefusNombre('0,25', { step: 'any' })).toBe('')
+    expect(motifRefusNombre('2,5', {})).toBe('')
+    expect(motifRefusNombre('1,2,3', {})).toBe('Indiquez un nombre.')
+  })
+})

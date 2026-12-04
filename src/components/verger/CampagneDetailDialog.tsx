@@ -41,6 +41,7 @@ import { getAidesByType, NIVEAU_LIBELLE } from "@/data/aides-plantation"
 import { nomEssenceCampagne } from "@/lib/verger/essence-campagne"
 import { libelleVolumeBois } from "@/lib/verger/production-bois"
 import { formatMontantDevise } from "@/lib/format-utils"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 const ETAPE_LIBELLES: Record<string, string> = {
   preparation_sol: "Préparation du sol",
@@ -561,19 +562,19 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                       <div>
                         <Label className="text-xs">Plants vivants</Label>
-                        <Input type="number" min={0} step={1} max={campagne.nombrePlants ?? undefined} value={obsForm.nbVivants} onChange={(e) => setObsForm({ ...obsForm, nbVivants: e.target.value })} className="h-8" />
+                        <ChampNombre entier min={0} step={1} max={campagne.nombrePlants ?? undefined} value={obsForm.nbVivants} onChange={(e) => setObsForm({ ...obsForm, nbVivants: e.target.value })} className="h-8" />
                       </div>
                       <div>
                         <Label className="text-xs">Morts</Label>
-                        <Input type="number" value={obsForm.nbMorts} onChange={(e) => setObsForm({ ...obsForm, nbMorts: e.target.value })} className="h-8" />
+                        <ChampNombre entier value={obsForm.nbMorts} onChange={(e) => setObsForm({ ...obsForm, nbMorts: e.target.value })} className="h-8" />
                       </div>
                       <div>
                         <Label className="text-xs">Manquants</Label>
-                        <Input type="number" value={obsForm.nbManquants} onChange={(e) => setObsForm({ ...obsForm, nbManquants: e.target.value })} className="h-8" />
+                        <ChampNombre entier value={obsForm.nbManquants} onChange={(e) => setObsForm({ ...obsForm, nbManquants: e.target.value })} className="h-8" />
                       </div>
                       <div>
                         <Label className="text-xs">Hauteur moy. (cm)</Label>
-                        <Input type="number" step="0.1" value={obsForm.hauteurMoyenneCm} onChange={(e) => setObsForm({ ...obsForm, hauteurMoyenneCm: e.target.value })} className="h-8" />
+                        <ChampNombre step="0.1" value={obsForm.hauteurMoyenneCm} onChange={(e) => setObsForm({ ...obsForm, hauteurMoyenneCm: e.target.value })} className="h-8" />
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-2">

@@ -1,6 +1,7 @@
 "use client"
 
 import { Input } from "@/components/ui/input"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 import { Label } from "@/components/ui/label"
 import {
   LIBELLES_UTILISATION,
@@ -41,10 +42,13 @@ export function UtilisationPhytoFields({ value, typeIntervention, onChange, erre
 }) {
   const semences = value.utilisationPhyto !== ""
   const semis = value.utilisationPhyto === UTILISATION_SEMIS_TRAITE
-  const champ = (nom: keyof Valeurs, label: string, options: { type?: "number"; placeholder?: string; maxLength?: number } = {}) => (
+  const champ = (nom: keyof Valeurs, label: string, { type, ...options }: { type?: "number"; placeholder?: string; maxLength?: number } = {}) => {
+    // Un nombre se saisit en texte (virgule admise) ; la valeur transmise reste en notation à point.
+    const Champ = type === "number" ? ChampNombre : Input
+    return (
     <div className="min-w-0">
       <Label htmlFor={`phyto-${nom}`}>{label}</Label>
-      <Input
+      <Champ
         id={`phyto-${nom}`}
         name={nom}
         value={value[nom]}
@@ -52,12 +56,12 @@ export function UtilisationPhytoFields({ value, typeIntervention, onChange, erre
         className="min-w-0"
         aria-invalid={erreur?.champ === nom || undefined}
         aria-describedby={erreur?.champ === nom ? `erreur-intervention-${nom}` : undefined}
-        step={options.type === "number" ? "any" : undefined}
         {...options}
       />
       <ErreurChampIntervention champ={nom} erreur={erreur} />
     </div>
-  )
+    )
+  }
 
   // Sur un semis ou une plantation ordinaire, la question « semences ou plants
   // traités ? » reste repliée : elle ne concerne que le registre phyto.

@@ -71,3 +71,71 @@ export function filtrerSaisieDecimale(saisie: string): string {
   }
   return sortie
 }
+
+/** Ce qu'un champ d'entier laisse taper : des chiffres, et un signe en tête. Ni virgule ni point. */
+export function filtrerSaisieEntiere(saisie: string): string {
+  let sortie = ''
+  for (const c of saisie) {
+    if (c >= '0' && c <= '9') sortie += c
+    else if (c === '-' && sortie === '') sortie += c
+  }
+  return sortie
+}
+
+const versNombre = (v: string | number | undefined): number | undefined => {
+  if (v === undefined || v === '' || v === 'any') return undefined
+  const n = typeof v === 'number' ? v : Number(v)
+  return Number.isFinite(n) ? n : undefined
+}
+
+const enFrancais = (n: number) => String(n).replace('.', ',')
+
+/**
+ * Motif de refus d'une saisie selon les bornes d'un champ numérique natif
+ * (`min`, `max`, `step`), ou `''` si elle est acceptable. Un champ en texte
+ * perd la validation du navigateur : ce contrôle la remplace, avec les mêmes
+ * règles (un champ vide n'est jamais refusé ici, c'est le rôle de `required`).
+ */
+export function motifRefusNombre(
+  saisie: string,
+  bornes: { min?: string | number; max?: string | number; step?: string | number } = {},
+): string {
+  const n = lireNombreSaisi(saisie)
+  if (n === null) return ''
+  if (Number.isNaN(n)) return 'Indiquez un nombre.'
+  const min = versNombre(bornes.min)
+  const max = versNombre(bornes.max)
+  const pas = versNombre(bornes.step)
+  if (min !== undefined && n < min) return `La valeur doit être supérieure ou égale à ${enFrancais(min)}.`
+  if (max !== undefined && n > max) return `La valeur doit être inférieure ou égale à ${enFrancais(max)}.`
+  if (pas !== undefined && pas > 0) {
+    const rang = (n - (min ?? 0)) / pas
+    if (Math.abs(rang - Math.round(rang)) > 1e-7) {
+      return Number.isInteger(pas) && pas === 1 && Number.isInteger(min ?? 0)
+        ? 'Indiquez un nombre entier.'
+        : `Valeur non admise : le pas est de ${enFrancais(pas)}.`
+    }
+  }
+  return ''
+}
+
+/**
+ * Texte d'un champ pour une valeur venue de l'état (nombre ou chaîne), telle
+ * quelle : même affichage que `versChampNombre`, 0 reste « 0 ».
+ */
+export function versSaisieNombre(valeur: string | number | null | undefined): string {
+  if (valeur === null || valeur === undefined) return ''
+  if (typeof valeur === 'number') return Number.isFinite(valeur) ? String(valeur) : ''
+  return valeur
+}
+
+/**
+ * Valeur transmise au code appelant pour une saisie : le nombre en notation
+ * à point (« 2,50 » devient « 2.5 »), `''` pour un champ vide ou une saisie
+ * illisible, comme le faisait un champ numérique natif.
+ */
+export function valeurDeSaisie(saisie: string): string {
+  const n = lireNombreSaisi(saisie)
+  return n === null || Number.isNaN(n) ? '' : String(n)
+}
+

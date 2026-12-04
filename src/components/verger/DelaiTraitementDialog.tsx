@@ -10,12 +10,12 @@
 import * as React from "react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { SelectNatif } from "@/components/ui/select-natif"
 import { useToast } from "@/hooks/use-toast"
 import { LIBELLES_NATURE_PRODUIT, NATURES_PRODUIT_DECLAREES } from "@/lib/phyto/delai-avant-recolte"
 import { corpsDelaiModifie, type OperationDelai } from "@/lib/verger/delai-traitement"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface Props {
   /** Traitement à compléter ; `null` ferme la fenêtre. */
@@ -99,9 +99,8 @@ export function DelaiTraitementDialog({ operation, onClose, onSaved }: Props) {
           </div>
           <div>
             <Label htmlFor="delai-traitement-dar">Délai (jours)</Label>
-            <Input
+            <ChampNombre entier
               id="delai-traitement-dar"
-              type="number"
               inputMode="numeric"
               min="0"
               step="1"

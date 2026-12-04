@@ -45,6 +45,7 @@ import { nomAffichableItp } from "@/lib/itp-label"
 import { badgeOrigine, origineReferentiel } from "@/lib/referentiel-communaute"
 import type { ZoneClimat } from "@/lib/terroir"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface Espece {
   id: string
@@ -539,8 +540,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Semaine semis</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={52}
                             placeholder="1-52"
@@ -561,8 +561,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Semaine plantation</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={52}
                             placeholder="1-52"
@@ -583,8 +582,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Semaine récolte</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={52}
                             placeholder="1-52"
@@ -607,8 +605,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Début fenêtre d&apos;implantation</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={52}
                             placeholder="1-52"
@@ -631,8 +628,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Fin fenêtre d&apos;implantation</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={52}
                             placeholder="1-52"
@@ -655,8 +651,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Fin fenêtre de récolte</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={52}
                             placeholder="1-52"
@@ -682,8 +677,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Durée récolte (semaines)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={0}
                             max={52}
                             placeholder="Ex: 4"
@@ -704,8 +698,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Décalage max (semaines)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={0}
                             max={52}
                             placeholder="Flexibilité"
@@ -737,8 +730,7 @@ export default function EditITPPage() {
                     <FormItem>
                       <FormLabel>Durée pépinière (jours)</FormLabel>
                       <FormControl>
-                        <Input
-                          type="number"
+                        <ChampNombre entier
                           min={0}
                           max={365}
                           placeholder="Jours en pépinière"
@@ -778,8 +770,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Durée culture (jours)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={0}
                             max={365}
                             placeholder="Jours en planche"
@@ -850,8 +841,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Nombre de rangs</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={20}
                             placeholder="Rangs par planche"
@@ -872,8 +862,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Espacement plants (cm)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             min={1}
                             max={200}
                             step={0.5}
@@ -895,8 +884,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Espacement rangs (cm)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={200}
                             placeholder="Entre rangs"
@@ -919,8 +907,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Graines par plant</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             min={0}
                             step={0.1}
                             placeholder="Ex: 2"
@@ -942,8 +929,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Dose semis (g/m2)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             min={0}
                             step={0.1}
                             placeholder="Ex: 3"

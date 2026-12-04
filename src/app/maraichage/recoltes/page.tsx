@@ -68,6 +68,7 @@ import {
   formatQuantiteParUnite,
   type QuantiteParUnite,
 } from "@/lib/recolte/quantites"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 /** Unité d'une ligne de récolte ; null = kg (lignes antérieures au 2026-08-20). */
 const uniteRecolte = (unite: string | null | undefined): UniteQuantite =>
@@ -976,9 +977,8 @@ export default function RecoltesPage() {
                 <div className="grid grid-cols-1 gap-4 min-[360px]:grid-cols-2">
                   <div>
                     <Label htmlFor="sortie-quantite">Quantité ({libelleUniteQuantite(uniteRecolte(sortieRecolte.unite), 2)})</Label>
-                    <Input
+                    <ChampNombre
                       id="sortie-quantite"
-                      type="number"
                       step={uniteRecolte(sortieRecolte.unite) === "kg" ? "any" : "1"}
                       min="0"
                       value={sortieData.quantite}
@@ -1044,8 +1044,7 @@ export default function RecoltesPage() {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <Label>Prix {prixParUnite(uniteRecolte(selectedRecolte.unite))} ({symbole})</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       step="0.01"
                       min="0"
                       value={venteData.prixKg}
@@ -1054,8 +1053,7 @@ export default function RecoltesPage() {
                   </div>
                   <div>
                     <Label>Quantité vendue ({libelleUniteQuantite(uniteRecolte(selectedRecolte.unite), 2)})</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       step={uniteRecolte(selectedRecolte.unite) === "kg" ? "0.01" : "1"}
                       min="0"
                       value={venteData.quantiteVendue}

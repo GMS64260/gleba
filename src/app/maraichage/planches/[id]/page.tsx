@@ -12,6 +12,7 @@ import { PlancheInfoTable } from '@/components/planches/PlancheInfoTable'
 import { etapeCycleRotation } from '@/lib/rotation/etape-cycle'
 import { nomAffichableItp, type ItpNommable } from '@/lib/itp-label'
 import { useToast } from '@/hooks/use-toast'
+import { ChampNombre } from '@/components/ui/champ-decimal'
 
 interface Planche {
   id: string
@@ -491,8 +492,7 @@ function RotationAncrage({ planche }: { planche: Planche }) {
             <label className="block text-sm font-medium text-slate-700">
               Année de départ du cycle de rotation
             </label>
-            <input
-              type="number"
+            <ChampNombre entier brut
               name="annee"
               min="2000"
               max="2100"
@@ -524,8 +524,7 @@ function RotationAncrage({ planche }: { planche: Planche }) {
 
           <div>
             <label className="block text-sm font-medium text-slate-700">Largeur (m)</label>
-            <input
-              type="number"
+            <ChampNombre brut
               name="largeur"
               step="0.01"
               value={formData.largeur}
@@ -536,8 +535,7 @@ function RotationAncrage({ planche }: { planche: Planche }) {
 
           <div>
             <label className="block text-sm font-medium text-slate-700">Longueur (m)</label>
-            <input
-              type="number"
+            <ChampNombre brut
               name="longueur"
               step="0.1"
               value={formData.longueur}
@@ -558,8 +556,7 @@ function RotationAncrage({ planche }: { planche: Planche }) {
 
           <div>
             <label className="block text-sm font-medium text-slate-700">Rotation 2D (°)</label>
-            <input
-              type="number"
+            <ChampNombre brut
               name="rotation2D"
               step="1"
               value={formData.rotation2D}
@@ -570,8 +567,7 @@ function RotationAncrage({ planche }: { planche: Planche }) {
 
           <div>
             <label className="block text-sm font-medium text-slate-700">Position X</label>
-            <input
-              type="number"
+            <ChampNombre brut
               name="posX"
               step="0.1"
               value={formData.posX}
@@ -582,8 +578,7 @@ function RotationAncrage({ planche }: { planche: Planche }) {
 
           <div>
             <label className="block text-sm font-medium text-slate-700">Position Y</label>
-            <input
-              type="number"
+            <ChampNombre brut
               name="posY"
               step="0.1"
               value={formData.posY}

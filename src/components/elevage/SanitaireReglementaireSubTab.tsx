@@ -30,6 +30,7 @@ import {
 import { confirmDialog } from "@/lib/global-dialog"
 import { CANAL_HORS_GLEBA, declarationATraiter } from "@/lib/elevage/declarations-constantes"
 import { SyntheseSanitaireCheptel } from "@/components/elevage/SyntheseSanitaireCheptel"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 type Produit = { id: string; nom: string; amm: string | null; especesCibles?: string[] }
 
@@ -1856,9 +1857,8 @@ export function SanitaireReglementaireSubTab() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="equarrissage-nombre">Animaux non identifiés</Label>
-              <Input
+              <ChampNombre entier
                 id="equarrissage-nombre"
-                type="number"
                 min="0"
                 step="1"
                 value={equarrissageForm.nombreAnimauxNonIdentifies}
@@ -2200,7 +2200,7 @@ export function SanitaireReglementaireSubTab() {
           <form onSubmit={saveStock} className="space-y-3">
             <div><Label>Produit</Label><Select value={stockForm.produitId} onValueChange={(v) => setStockForm(f => ({ ...f, produitId: v }))}><SelectTrigger><SelectValue placeholder="Choisir" /></SelectTrigger><SelectContent>{produitsFiltres.map(p => <SelectItem key={p.id} value={p.id}>{p.nom}{p.amm ? ` · ${p.amm}` : ''}</SelectItem>)}</SelectContent></Select></div>
             <div className="grid grid-cols-2 gap-3"><div><Label>N° lot</Label><Input required value={stockForm.numeroLot} onChange={e => setStockForm(f => ({ ...f, numeroLot: e.target.value }))} /></div><div><Label>Péremption</Label><Input type="date" name="datePeremption" value={stockForm.datePeremption} onChange={e => setStockForm(f => ({ ...f, datePeremption: e.target.value }))} onBlur={e => { const v = e.currentTarget.value; if (v) setStockForm(f => (f.datePeremption === v ? f : { ...f, datePeremption: v })) }} /></div></div>
-            <div className="grid grid-cols-2 gap-3"><div><Label>Quantité</Label><Input required type="number" min="0" step="any" value={stockForm.quantite} onChange={e => setStockForm(f => ({ ...f, quantite: e.target.value }))} /></div><div><Label>Unité</Label><Input required value={stockForm.unite} onChange={e => setStockForm(f => ({ ...f, unite: e.target.value }))} /></div></div>
+            <div className="grid grid-cols-2 gap-3"><div><Label>Quantité</Label><ChampNombre required min="0" step="any" value={stockForm.quantite} onChange={e => setStockForm(f => ({ ...f, quantite: e.target.value }))} /></div><div><Label>Unité</Label><Input required value={stockForm.unite} onChange={e => setStockForm(f => ({ ...f, unite: e.target.value }))} /></div></div>
             <div><Label>URL ordonnance</Label><Input type="url" value={stockForm.ordonnanceUrl} onChange={e => setStockForm(f => ({ ...f, ordonnanceUrl: e.target.value }))} /></div>
             <Button type="submit" disabled={isSavingStock || !stockForm.produitId}>{isSavingStock ? "Enregistrement..." : "Enregistrer"}</Button>
           </form>

@@ -13,7 +13,7 @@ import { Warehouse, ArrowDownToLine, AlertTriangle } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -260,7 +260,7 @@ export function AffinageSubTab() {
               <div><Label>Type</Label><select className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white" value={form.type} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value }))}>{TYPES_SORTIE.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}</select></div>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div><Label>Pièces</Label><Input type="number" min="0" value={form.nbPieces} onChange={(e) => setForm((f) => ({ ...f, nbPieces: e.target.value }))} /></div>
+              <div><Label>Pièces</Label><ChampNombre entier min="0" value={form.nbPieces} onChange={(e) => setForm((f) => ({ ...f, nbPieces: e.target.value }))} /></div>
               <div><Label>Poids (kg)</Label><ChampDecimal name="poidsKg" value={form.poidsKg} onValeur={(v) => setForm((f) => ({ ...f, poidsKg: v }))} /></div>
             </div>
             {form.type === "sortie_vente" ? (

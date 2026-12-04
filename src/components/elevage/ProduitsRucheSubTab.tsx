@@ -43,6 +43,7 @@ import {
 } from "@/lib/elevage/produits-ruche"
 import { todayLocalISO } from "@/lib/format-utils"
 import { confirmDialog } from "@/lib/global-dialog"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface ProductionRuche {
   /** Version de fiche, renvoyée à la modification. */
@@ -489,9 +490,8 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                 <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2">
                   <div className="space-y-2">
                     <Label htmlFor="sortie-ruche-quantite">Quantité *</Label>
-                    <Input
+                    <ChampNombre
                       id="sortie-ruche-quantite"
-                      type="number"
                       min="0"
                       step="0.001"
                       required
@@ -599,9 +599,8 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
               <div className="grid grid-cols-[minmax(0,1fr)_8rem] gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="ruche-quantite">Quantité *</Label>
-                  <Input
+                  <ChampNombre
                     id="ruche-quantite"
-                    type="number"
                     min="0"
                     step="0.001"
                     required

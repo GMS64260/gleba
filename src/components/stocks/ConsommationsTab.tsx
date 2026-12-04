@@ -45,6 +45,7 @@ import { formatQuantite } from "@/lib/recolte/quantites"
 import { uniteSortieAffichee } from "@/lib/stocks/unite-sortie"
 import { symboleDevise, formatMontantDevise } from "@/lib/format-utils"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 /** Une vente ne se saisit pas ici (recette, facture) : voir Récoltes > Stock. */
 const DESTINATION_VENTE = "Vente"
@@ -327,9 +328,8 @@ export function ConsommationsTab() {
                     <Label htmlFor="quantite">Quantité ({libelleUniteQuantite(uniteSaisie, 2)}) *</Label>
                     {/* Une tige, une pièce ou une botte se compte : la route
                         refuse un nombre décimal, l'écran ne le propose pas. */}
-                    <Input
+                    <ChampNombre
                       id="quantite"
-                      type="number"
                       step={uniteSaisie === "kg" ? "0.1" : "1"}
                       min={uniteSaisie === "kg" ? "0.1" : "1"}
                       value={formData.quantite}
@@ -340,9 +340,8 @@ export function ConsommationsTab() {
 
                   <div className="space-y-2">
                     <Label htmlFor="prix">Prix total ({symbole})</Label>
-                    <Input
+                    <ChampNombre
                       id="prix"
-                      type="number"
                       step="0.01"
                       min="0"
                       value={formData.prix}

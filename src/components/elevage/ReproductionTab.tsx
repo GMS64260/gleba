@@ -61,6 +61,8 @@ import { todayLocalISO } from '@/lib/format-utils'
 import { termePrevu } from '@/lib/elevage/terme-gestation'
 import { merePresenteALaNaissance } from "@/lib/elevage/sortie-animal"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
+import { ChampNombre } from "@/components/ui/champ-decimal"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
 
 // ============================================================
 // Types
@@ -1086,9 +1088,9 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
         return Number.isFinite(n) ? n : null
       }
       const toFloatOrNull = (s: string) => {
-        if (!s || s.trim() === "") return null
-        const n = parseFloat(s)
-        return Number.isFinite(n) ? n : null
+        // Relu du formulaire, le poids garde sa virgule : `parseFloat("2,5")` rendait 2.
+        const n = lireNombreSaisi(s)
+        return n !== null && Number.isFinite(n) ? n : null
       }
       // cms1vadee — lorsque le détail par petit est utilisé, les listes
       // agrégées sont dérivées des mêmes lignes : aucune double saisie des
@@ -1526,25 +1528,25 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>Nombre nés *</Label>
-                  <Input name="nombreNes" type="number" min="0" value={formData.nombreNes} onChange={(e) => setFormData(f => ({ ...f, nombreNes: e.target.value }))} />
+                  <ChampNombre entier name="nombreNes" min="0" value={formData.nombreNes} onChange={(e) => setFormData(f => ({ ...f, nombreNes: e.target.value }))} />
                 </div>
                 <div className="space-y-2">
                   <Label>Nombre vivants *</Label>
-                  <Input name="nombreVivants" type="number" min="0" value={formData.nombreVivants} onChange={(e) => setFormData(f => ({ ...f, nombreVivants: e.target.value }))} />
+                  <ChampNombre entier name="nombreVivants" min="0" value={formData.nombreVivants} onChange={(e) => setFormData(f => ({ ...f, nombreVivants: e.target.value }))} />
                 </div>
               </div>
               <div className="grid grid-cols-3 gap-4">
                 <div className="space-y-2">
                   <Label>Mâles</Label>
-                  <Input name="nombreMales" type="number" min="0" value={formData.nombreMales} onChange={(e) => setFormData(f => ({ ...f, nombreMales: e.target.value }))} />
+                  <ChampNombre entier name="nombreMales" min="0" value={formData.nombreMales} onChange={(e) => setFormData(f => ({ ...f, nombreMales: e.target.value }))} />
                 </div>
                 <div className="space-y-2">
                   <Label>Femelles</Label>
-                  <Input name="nombreFemelles" type="number" min="0" value={formData.nombreFemelles} onChange={(e) => setFormData(f => ({ ...f, nombreFemelles: e.target.value }))} />
+                  <ChampNombre entier name="nombreFemelles" min="0" value={formData.nombreFemelles} onChange={(e) => setFormData(f => ({ ...f, nombreFemelles: e.target.value }))} />
                 </div>
                 <div className="space-y-2">
                   <Label>Poids total (kg)</Label>
-                  <Input name="poidsTotal" type="number" step="0.01" value={formData.poidsTotal} onChange={(e) => setFormData(f => ({ ...f, poidsTotal: e.target.value }))} />
+                  <ChampNombre name="poidsTotal" step="0.01" value={formData.poidsTotal} onChange={(e) => setFormData(f => ({ ...f, poidsTotal: e.target.value }))} />
                 </div>
               </div>
 
@@ -1602,9 +1604,8 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
                           <option value="sous_mere">{libellesModeElevage.sous_mere}</option>
                           <option value="biberon">{libellesModeElevage.biberon}</option>
                         </select>
-                        <Input
+                        <ChampNombre
                           className="col-span-4 sm:col-span-2 h-9"
-                          type="number"
                           step="0.01"
                           value={p.poids}
                           onChange={(e) => majPetit(i, { poids: e.target.value })}

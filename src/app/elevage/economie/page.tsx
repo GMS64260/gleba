@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 type Atelier = { code: string; libelle: string; effectif: number; couts: { total: number }; revenus: { total: number }; marge: number; production: { oeufs: number; litresLivres: number; kgCarcasse: number; kgMiel?: number }; metriques: { coutParOeuf: number | null; coutParKgCarcasse: number | null; coutParLitre: number | null; coutParKgMiel?: number | null } }
 type Rapprochement = { mois: number; litresLivres: number; litresPayes: number; ecartLitres: number; montantHT: number; statut: string }
@@ -98,7 +99,7 @@ export default function EconomieElevagePage() {
     <main className="mx-auto max-w-7xl p-4 space-y-4">
       <div className="flex items-center justify-between gap-3">
         <div><h1 className="text-2xl font-bold">Économie de l’élevage</h1><p className="text-sm text-muted-foreground">Marges par atelier et contrôle de la paie du lait.</p></div>
-        <div className="flex gap-2"><Input aria-label="Année" className="w-24" type="number" value={annee} onChange={e => setAnnee(Number(e.target.value))} /><Button asChild variant="outline"><Link href="/elevage"><ArrowLeft className="h-4 w-4 mr-1" />Retour</Link></Button></div>
+        <div className="flex gap-2"><ChampNombre entier aria-label="Année" className="w-24" value={annee} onChange={e => setAnnee(Number(e.target.value))} /><Button asChild variant="outline"><Link href="/elevage"><ArrowLeft className="h-4 w-4 mr-1" />Retour</Link></Button></div>
       </div>
       {erreurAdmin?.entity === 'analyse' ? <Card role="alert"><CardContent className="p-8 text-center text-red-700">Année {annee} : {erreurAdmin.message}</CardContent></Card> : loading || !analyse ? <Card><CardContent className="p-8 text-center">Calcul en cours…</CardContent></Card> : <>
         <div className="grid gap-3 sm:grid-cols-3">

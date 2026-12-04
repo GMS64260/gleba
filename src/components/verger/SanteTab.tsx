@@ -59,6 +59,7 @@ import { champObligatoireObservation } from "@/lib/tracabilite/conformite-observ
 import { observationAuRegistre } from "@/lib/tracabilite/historique-phyto"
 import { DarField } from "@/components/phyto/DarField"
 import { MotifRectificationField } from "@/components/phyto/MotifRectificationField"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface Arbre {
   id: number
@@ -779,7 +780,7 @@ function ObservationsSubTab() {
                       <div className="grid grid-cols-3 gap-4">
                         <div>
                           <Label>Dose</Label>
-                          <Input type="number" step="0.01" value={formData.doseAppliquee} onChange={(e) => setFormData({ ...formData, doseAppliquee: e.target.value })} />
+                          <ChampNombre step="0.01" value={formData.doseAppliquee} onChange={(e) => setFormData({ ...formData, doseAppliquee: e.target.value })} />
                         </div>
                         <div>
                           <Label>Unité</Label>
@@ -1511,7 +1512,7 @@ function RegistrePhytoSubTab() {
                 <div className="grid grid-cols-3 gap-4">
                   <div>
                     <Label>Dose{champObligatoireObservation(editForm.methodeTraitement, "doseAppliquee") && <span className="text-red-600"> *</span>}</Label>
-                    <Input type="number" step="0.01" value={editForm.doseAppliquee} onChange={(e) => setEditForm({ ...editForm, doseAppliquee: e.target.value })} />
+                    <ChampNombre step="0.01" value={editForm.doseAppliquee} onChange={(e) => setEditForm({ ...editForm, doseAppliquee: e.target.value })} />
                   </div>
                   <div>
                     <Label>Unité</Label>
@@ -1534,9 +1535,8 @@ function RegistrePhytoSubTab() {
                       Surface traitée (ha)
                       {champObligatoireObservation(editForm.methodeTraitement, "surfaceTraitee") && <span className="text-red-600"> *</span>}
                     </Label>
-                    <Input
+                    <ChampNombre
                       id="edition-surface-ha"
-                      type="number"
                       step="0.01"
                       min="0"
                       value={editForm.surfaceTraiteeHa}
@@ -1651,7 +1651,7 @@ function RegistrePhytoSubTab() {
                     <div className="grid grid-cols-3 gap-4">
                       <div>
                         <Label>Dose{champObligatoireObservation(addForm.methodeTraitement, "doseAppliquee") && <span className="text-red-600"> *</span>}</Label>
-                        <Input type="number" step="0.01" value={addForm.doseAppliquee} onChange={(e) => setAddForm({ ...addForm, doseAppliquee: e.target.value })} />
+                        <ChampNombre step="0.01" value={addForm.doseAppliquee} onChange={(e) => setAddForm({ ...addForm, doseAppliquee: e.target.value })} />
                       </div>
                       <div>
                         <Label>Unité</Label>
@@ -1681,7 +1681,7 @@ function RegistrePhytoSubTab() {
               <Card>
                 <CardContent className="pt-4">
                   <Label htmlFor="ajout-surface-traitee">Surface traitée (ha) <span className="text-red-600">*</span></Label>
-                  <Input id="ajout-surface-traitee" type="number" step="0.01" min="0" value={addForm.surfaceTraiteeHa}
+                  <ChampNombre id="ajout-surface-traitee" step="0.01" min="0" value={addForm.surfaceTraiteeHa}
                     onChange={(e) => setAddForm((f) => majBouillie({ ...f, surfaceTraiteeHa: e.target.value }))} placeholder="0.5" />
                 </CardContent>
               </Card>
@@ -1701,7 +1701,7 @@ function RegistrePhytoSubTab() {
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <Label>Surface traitée (ha) <span className="text-red-600">*</span></Label>
-                      <Input type="number" step="0.01" value={addForm.surfaceTraiteeHa}
+                      <ChampNombre step="0.01" value={addForm.surfaceTraiteeHa}
                         onChange={(e) => setAddForm((f) => majBouillie({ ...f, surfaceTraiteeHa: e.target.value }))} placeholder="0.5" />
                     </div>
                     <div>
@@ -1719,12 +1719,12 @@ function RegistrePhytoSubTab() {
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <Label>Volume bouillie (L/ha) <span className="text-red-600">*</span></Label>
-                      <Input type="number" step="0.5" value={addForm.volumeBouillieLHa}
+                      <ChampNombre step="0.5" value={addForm.volumeBouillieLHa}
                         onChange={(e) => setAddForm((f) => majBouillie({ ...f, volumeBouillieLHa: e.target.value }))} placeholder="500" />
                     </div>
                     <div>
                       <Label>Volume bouillie (L total)</Label>
-                      <Input type="number" step="0.5" value={addForm.volumeBouillieLTotal}
+                      <ChampNombre step="0.5" value={addForm.volumeBouillieLTotal}
                         onChange={(e) => { bouillieSaisieManuellement.current = e.target.value !== ""; setAddForm({ ...addForm, volumeBouillieLTotal: e.target.value }) }} placeholder="(auto si surface × L/ha)" />
                     </div>
                   </div>

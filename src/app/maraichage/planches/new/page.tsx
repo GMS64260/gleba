@@ -35,6 +35,7 @@ import { useToast } from "@/hooks/use-toast"
 import { createPlancheSchema, type CreatePlancheInput } from "@/lib/validations"
 import { TYPES_PLANCHE, TYPES_IRRIGATION, PRESETS_DIMENSIONS_PLANCHE } from "@/lib/assistant-helpers"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 export default function NewPlanchePage() {
   const router = useRouter()
@@ -262,8 +263,7 @@ export default function NewPlanchePage() {
                       <FormItem>
                         <FormLabel>Largeur (m)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             step="0.1"
                             min="0"
                             {...field}
@@ -287,8 +287,7 @@ export default function NewPlanchePage() {
                       <FormItem>
                         <FormLabel>Longueur (m)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             step="0.1"
                             min="0"
                             {...field}

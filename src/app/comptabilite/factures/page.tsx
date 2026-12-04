@@ -43,7 +43,7 @@ import { EnvoyerDocument } from '@/components/commercial/EnvoyerDocument'
 import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
 import { lignesAvoirVentile, ventilationOrigine } from '@/lib/comptabilite/ventilation-avoir'
 import { arrondir, montantsLigne } from '@/lib/commercial/regles'
-import { ChampDecimal, ChampDecimalNombre } from '@/components/ui/champ-decimal'
+import { ChampDecimal, ChampDecimalNombre, ChampNombre } from '@/components/ui/champ-decimal'
 
 interface LigneFacture {
   articleStockType?: string | null
@@ -1543,9 +1543,8 @@ export default function FacturesPage() {
                           <Label htmlFor={`avoir-taux-${t.taux}`}>
                             TVA {t.taux} % <span className="font-normal text-muted-foreground">(origine {t.ttc.toFixed(2).replace(".", ",")}{deviseAvoir ? ` ${deviseAvoir}` : ""} TTC)</span>
                           </Label>
-                          <Input
+                          <ChampNombre
                             id={`avoir-taux-${t.taux}`}
-                            type="number"
                             inputMode="decimal"
                             step="0.01"
                             min="0"

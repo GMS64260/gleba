@@ -45,6 +45,7 @@ import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 import { lireArbreOuverture, operationsDeLArbre } from "@/lib/verger/lien-operations-arbre"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
 import { delaiTraitementASaisir, type OperationDelai } from "@/lib/verger/delai-traitement"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 const FILTER_STATES = [
   { value: "all", label: "Toutes", icon: Wrench },
@@ -783,8 +784,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
               </div>
               <div>
                 <Label>Quantité</Label>
-                <Input
-                  type="number"
+                <ChampNombre
                   step="0.1"
                   value={newOperation.quantite}
                   onChange={(e) => setNewOperation((prev) => ({ ...prev, quantite: e.target.value }))}
@@ -802,8 +802,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label>Coût ({symbole})</Label>
-                <Input
-                  type="number"
+                <ChampNombre
                   step="0.01"
                   value={newOperation.cout}
                   onChange={(e) => setNewOperation((prev) => ({ ...prev, cout: e.target.value }))}
@@ -834,8 +833,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
               </div>
               <div>
                 <Label>Temps de travail (h)</Label>
-                <Input
-                  type="number"
+                <ChampNombre
                   step="0.25"
                   min="0"
                   value={newOperation.tempsHeures}
@@ -873,9 +871,8 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                 </div>
                 <div>
                   <Label htmlFor="operation-dar">Délai avant récolte (jours)</Label>
-                  <Input
+                  <ChampNombre entier
                     id="operation-dar"
-                    type="number"
                     min="0"
                     step="1"
                     value={newOperation.dar}

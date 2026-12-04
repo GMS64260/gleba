@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
+import { readFileSync, readdirSync } from "node:fs"
+import { join, relative } from "node:path"
 import { describe, expect, it } from "vitest"
 
 /**
@@ -46,3 +46,44 @@ describe("champs décimaux : pas de champ numérique natif (D360 à D432)", () =
     })
   }
 })
+
+/**
+ * Règle générale depuis le lot 16 : plus aucun champ de saisie numérique natif
+ * dans l'application. Un nombre se saisit par `ChampDecimal`,
+ * `ChampDecimalNombre` ou `ChampNombre` (remplaçant direct, mêmes props). Les
+ * seules balises qui gardent `type="number"` ne sont pas des champs natifs.
+ */
+const BALISES_ADMISES = new Set([
+  // Axes de graphique (recharts) : `type` y désigne l'échelle.
+  "XAxis",
+  "YAxis",
+  // Champ maison, qui rend un `ChampNombre` pour ce type.
+  "InlineEditField",
+])
+
+function fichiersTsx(dossier: string): string[] {
+  return readdirSync(dossier, { withFileTypes: true }).flatMap((e) => {
+    const chemin = join(dossier, e.name)
+    if (e.isDirectory()) return fichiersTsx(chemin)
+    return /\.tsx$/.test(e.name) && !/\.test\.tsx$/.test(e.name) ? [chemin] : []
+  })
+}
+
+describe("aucun champ numérique natif dans l'application", () => {
+  const racine = join(process.cwd(), "src")
+  it("aucune balise de saisie ne porte type=\"number\"", () => {
+    const fautes: string[] = []
+    for (const chemin of fichiersTsx(racine)) {
+      // Sans les commentaires, qui citent volontiers la balise interdite.
+      const source = readFileSync(chemin, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "")
+      for (const m of source.matchAll(/\btype=(?:"number"|\{\s*["']number["']\s*\})|\?\s*["']number["']\s*:/g)) {
+        const avant = source.slice(0, m.index)
+        const balise = [...avant.matchAll(/<([A-Za-z][\w.]*)/g)].pop()?.[1] ?? "?"
+        if (BALISES_ADMISES.has(balise)) continue
+        fautes.push(`${relative(racine, chemin)}:${avant.split("\n").length} <${balise}>`)
+      }
+    }
+    expect(fautes, "champ numérique natif : utiliser ChampNombre ou ChampDecimal").toEqual([])
+  })
+})
+

@@ -1,0 +1,94 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { createElement, useState, type ChangeEvent } from "react"
+import { cleanup, fireEvent, render } from "@testing-library/react"
+import { ChampNombre } from "./champ-decimal"
+
+afterEach(cleanup)
+
+/** Formulaire témoin : l'état garde une chaîne, comme les écrans convertis. */
+function Temoin(props: { initiale?: string; recu: (v: string) => void; entier?: boolean; min?: string; max?: string; step?: string }) {
+  const [valeur, setValeur] = useState(props.initiale ?? "")
+  return createElement(ChampNombre, {
+    "aria-label": "Quantité",
+    value: valeur,
+    entier: props.entier,
+    min: props.min,
+    max: props.max,
+    step: props.step,
+    onChange: (e: ChangeEvent<HTMLInputElement>) => {
+      props.recu(e.target.value)
+      setValeur(e.target.value)
+    },
+  })
+}
+
+const champ = (c: HTMLElement) => c.querySelector("input") as HTMLInputElement
+
+describe("ChampNombre : remplaçant d'un champ numérique natif", () => {
+  it("est un champ texte à clavier décimal, jamais type=number", () => {
+    const { container } = render(createElement(Temoin, { recu: vi.fn() }))
+    expect(champ(container).type).toBe("text")
+    expect(champ(container).getAttribute("inputmode")).toBe("decimal")
+  })
+
+  it("accepte la virgule : l'écran reçoit « 2.5 » et la saisie reste « 2,5 »", () => {
+    const recu = vi.fn()
+    const { container } = render(createElement(Temoin, { recu }))
+    fireEvent.change(champ(container), { target: { value: "2," } })
+    expect(recu).toHaveBeenLastCalledWith("2")
+    expect(champ(container).value).toBe("2,")
+    fireEvent.change(champ(container), { target: { value: "2,5" } })
+    expect(recu).toHaveBeenLastCalledWith("2.5")
+    expect(champ(container).value).toBe("2,5")
+  })
+
+  it("accepte aussi le point et rend vide une saisie illisible, comme un champ natif", () => {
+    const recu = vi.fn()
+    const { container } = render(createElement(Temoin, { recu }))
+    fireEvent.change(champ(container), { target: { value: "43.2" } })
+    expect(recu).toHaveBeenLastCalledWith("43.2")
+    expect(champ(container).value).toBe("43.2")
+    fireEvent.change(champ(container), { target: { value: "1,2,3" } })
+    expect(recu).toHaveBeenLastCalledWith("")
+    expect(champ(container).value).toBe("1,2,3")
+    expect(champ(container).validity.valid).toBe(false)
+  })
+
+  it("affiche la valeur de l'état et se réaligne quand elle change d'ailleurs", () => {
+    const { container, rerender } = render(createElement(ChampNombre, { value: 7, onChange: vi.fn() }))
+    expect(champ(container).value).toBe("7")
+    rerender(createElement(ChampNombre, { value: 0, onChange: vi.fn() }))
+    expect(champ(container).value).toBe("0")
+    rerender(createElement(ChampNombre, { value: "", onChange: vi.fn() }))
+    expect(champ(container).value).toBe("")
+  })
+
+  it("un champ entier ne laisse taper ni virgule ni point", () => {
+    const recu = vi.fn()
+    const { container } = render(createElement(Temoin, { recu, entier: true }))
+    expect(champ(container).getAttribute("inputmode")).toBe("numeric")
+    fireEvent.change(champ(container), { target: { value: "2,5" } })
+    expect(champ(container).value).toBe("25")
+    expect(recu).toHaveBeenLastCalledWith("25")
+  })
+
+  it("garde les bornes : un formulaire refuse une valeur hors bornes, avec un message en français", () => {
+    const { container } = render(createElement(Temoin, { recu: vi.fn(), min: "0", max: "10", step: "0.1" }))
+    fireEvent.change(champ(container), { target: { value: "-2" } })
+    expect(champ(container).validationMessage).toBe("La valeur doit être supérieure ou égale à 0.")
+    expect(champ(container).getAttribute("aria-invalid")).toBe("true")
+    fireEvent.change(champ(container), { target: { value: "2,5" } })
+    expect(champ(container).validity.valid).toBe(true)
+    expect(champ(container).getAttribute("aria-invalid")).toBeNull()
+  })
+
+  it("transmet le nom du champ et un type « number » aux gestionnaires génériques", () => {
+    const recu = vi.fn()
+    const { container } = render(createElement(ChampNombre, {
+      name: "planWidth", value: "", onChange: (e: ChangeEvent<HTMLInputElement>) => recu(e.target.name, e.target.type, e.target.value),
+    }))
+    fireEvent.change(champ(container), { target: { value: "50,5" } })
+    expect(recu).toHaveBeenCalledWith("planWidth", "number", "50.5")
+  })
+})

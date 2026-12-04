@@ -21,7 +21,7 @@
  */
 
 import * as React from "react"
-import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { useRouter } from "next/navigation"
 import {
   ChevronRight,
@@ -786,8 +786,7 @@ export default function OnboardingPage() {
                                 {c.libelle}
                               </button>
                               {actif && (
-                                <Input
-                                  type="number"
+                                <ChampNombre entier
                                   inputMode="numeric"
                                   min={1}
                                   placeholder="Nb"

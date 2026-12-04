@@ -5,7 +5,7 @@
  */
 
 import * as React from "react"
-import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { useExploitation } from "@/hooks/use-exploitation"
 import { useSession } from "next-auth/react"
@@ -567,19 +567,19 @@ export function EspecesTab() {
                 pour Poule Marans) qui faussent les calculs de mise-bas. */}
             <div className="grid grid-cols-3 gap-4">
               {formData.type === 'volaille' ? (
-                <div className="space-y-2"><Label>Couvaison (j)</Label><Input type="number" min="0" value={formData.dureeCouvaison} onChange={(e) => setFormData(f => ({ ...f, dureeCouvaison: e.target.value }))} placeholder="21" /></div>
+                <div className="space-y-2"><Label>Couvaison (j)</Label><ChampNombre entier min="0" value={formData.dureeCouvaison} onChange={(e) => setFormData(f => ({ ...f, dureeCouvaison: e.target.value }))} placeholder="21" /></div>
               ) : (
-                <div className="space-y-2"><Label>Gestation (j)</Label><Input type="number" min="0" value={formData.dureeGestation} onChange={(e) => setFormData(f => ({ ...f, dureeGestation: e.target.value }))} placeholder="31" /></div>
+                <div className="space-y-2"><Label>Gestation (j)</Label><ChampNombre entier min="0" value={formData.dureeGestation} onChange={(e) => setFormData(f => ({ ...f, dureeGestation: e.target.value }))} placeholder="31" /></div>
               )}
               {/* QA cmv5jfsol — pour une espèce pondeuse ou mixte, ce champ sert
                   d'âge d'entrée en ponte (src/lib/elevage/pondeuses.ts). */}
-              <div className="space-y-2"><Label>Élevage (j)</Label><Input type="number" min="0" value={formData.dureeElevage} onChange={(e) => setFormData(f => ({ ...f, dureeElevage: e.target.value }))} placeholder="90" title="Jours jusqu'à maturité ou abattage ; pour une espèce pondeuse ou mixte, âge d'entrée en ponte (150 j si vide)" /></div>
+              <div className="space-y-2"><Label>Élevage (j)</Label><ChampNombre entier min="0" value={formData.dureeElevage} onChange={(e) => setFormData(f => ({ ...f, dureeElevage: e.target.value }))} placeholder="90" title="Jours jusqu'à maturité ou abattage ; pour une espèce pondeuse ou mixte, âge d'entrée en ponte (150 j si vide)" /></div>
               <div /> {/* placeholder pour conserver la grille à 3 cols */}
             </div>
             <div className="grid grid-cols-3 gap-4">
               <div className="space-y-2"><Label>Poids adulte (kg)</Label><ChampDecimal name="poidsAdulte" value={formData.poidsAdulte} onValeur={(v) => setFormData(f => ({ ...f, poidsAdulte: v }))} placeholder="3.5" /></div>
               {prodRente && <div className="space-y-2"><Label>Rendement carc. (%)</Label><ChampDecimal name="rendementCarcasse" value={formData.rendementCarcasse} onValeur={(v) => setFormData(f => ({ ...f, rendementCarcasse: v }))} placeholder="72" title="Poids de carcasse en pourcentage du poids vif (ex. 72 pour 72 %)" /></div>}
-              {prodRente && <div className="space-y-2"><Label>Ponte/an</Label><Input type="number" min="0" value={formData.ponteAnnuelle} onChange={(e) => setFormData(f => ({ ...f, ponteAnnuelle: e.target.value }))} placeholder="280" /></div>}
+              {prodRente && <div className="space-y-2"><Label>Ponte/an</Label><ChampNombre entier min="0" value={formData.ponteAnnuelle} onChange={(e) => setFormData(f => ({ ...f, ponteAnnuelle: e.target.value }))} placeholder="280" /></div>}
             </div>
             <div className="grid grid-cols-2 gap-4">
               {prodRente && <div className="space-y-2"><Label>Conso/jour (kg)</Label><ChampDecimal name="consommationJour" value={formData.consommationJour} onValeur={(v) => setFormData(f => ({ ...f, consommationJour: v }))} placeholder="0.12" /></div>}
