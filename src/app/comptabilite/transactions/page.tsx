@@ -14,6 +14,7 @@ import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
  * Onglets: Revenus, Dépenses, Saisie
  */
 
+import { lienSource } from "@/lib/comptabilite/lien-source"
 import * as React from "react"
 import { useDevise } from "@/hooks/use-devise"
 import Link from "next/link"
@@ -179,19 +180,6 @@ const ECRAN_SOURCE: Record<string, string> = {
   Animal: "le prix d'achat de l'animal, sur sa fiche",
   Arbre: "l'arbre, sur sa fiche",
   CampagnePlantation: "la campagne, dans Verger > Plantations",
-}
-
-/** Écran de la source d'une ligne dérivée, quand il a une adresse fixe. */
-const LIEN_SOURCE: Record<string, string> = {
-  CampagnePlantation: "/verger?tab=plantations",
-  Recolte: "/maraichage/recoltes",
-  RecolteArbre: "/verger?tab=productions",
-  ProductionBois: "/verger?tab=productions",
-  // Sous-onglet de la source : sans `sub`, la vente ouvrait le dernier onglet
-  // de Production mémorisé, et l'abattage la liste des animaux, où il n'est pas.
-  VenteProduit: "/elevage?tab=production&sub=ventes",
-  PaieLait: "/elevage?tab=production&sub=livraisons",
-  Abattage: "/elevage?tab=production&sub=abattages",
 }
 
 const CATEGORIES_VENTE = [
@@ -1735,8 +1723,8 @@ function TransactionsPageInner() {
                 <dt className="text-muted-foreground">Client</dt>
                 <dd className="break-words">{suivant.client || "—"}</dd>
               </dl>
-              {LIEN_SOURCE[suivant.source] && (
-                <Link href={LIEN_SOURCE[suivant.source]} className="inline-block text-sm text-teal-700 underline">
+              {lienSource(suivant.source, suivant.date) && (
+                <Link href={lienSource(suivant.source, suivant.date)!} className="inline-block text-sm text-teal-700 underline">
                   Ouvrir la source
                 </Link>
               )}

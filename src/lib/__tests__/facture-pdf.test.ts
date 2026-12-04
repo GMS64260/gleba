@@ -163,6 +163,24 @@ describe("prix unitaire de facture : une seule règle d'affichage", () => {
     expect(mentionPrixUnitaireTTC({ prixUnitaire: PU_HT_EXACT, tauxTVA: 0 })).toBeNull()
   })
 
+  it("imprime la quantité à quatre décimales : 0,3617 stère à 100 € font bien 36,17 € (D413)", async () => {
+    const ev = await dessiner(
+      facture({
+        totalHT: 36.17, totalTVA: 0, totalTTC: 36.17,
+        totauxParTauxTva: { "0": { ht: 36.17, tva: 0, ttc: 36.17 } },
+        lignes: [
+          {
+            id: 1, factureId: 1, ordre: 0, description: "Branchage", quantite: 0.3617, unite: "stère",
+            prixUnitaire: 100, tauxTVA: 0, montantHT: 36.17, montantTVA: 0, montantTTC: 36.17, statutBio: null,
+          },
+        ],
+      }),
+    )
+    const t = textes(ev)
+    expect(t).toContain("0,3617 stère")
+    expect(t).not.toContain("0,362 stère")
+  })
+
   it("le PDF de la vente de 40 tiges imprime 1,1374, le PU TTC saisi, et des totaux inchangés", async () => {
     const ev = await dessiner(
       facture({

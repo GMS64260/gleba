@@ -206,7 +206,7 @@ describe('Factures : actualisation des créances après mutation', () => {
     const panneau = onglet('Nouvelle facture')
     fireEvent.change(panneau.getByLabelText('Nom du client *'), { target: { value: 'Client fictif' } })
     fireEvent.change(panneau.getByPlaceholderText('Description'), { target: { value: 'Prestation fictive' } })
-    fireEvent.change(panneau.getAllByRole('spinbutton')[1], { target: { value: '100' } })
+    fireEvent.change(panneau.getByLabelText('Prix unitaire HT'), { target: { value: '100' } })
     fireEvent.click(panneau.getByRole('button', { name: 'Enregistrer et générer le PDF' }))
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Facture enregistrée' })))
     expect((await montantDu('100,00')).getByText('TEST-F-001')).toBeTruthy()

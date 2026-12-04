@@ -1,3 +1,4 @@
+import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 /**
@@ -174,7 +175,8 @@ export async function createVenteFromRecolte(
     })
   }
 
-  const montantTTC = recolte.prixTotal ?? (recolte.quantite * (recolte.prixKg || 0))
+  // D394 — recette au centime : 2,5 kg à 4,27 € s'écrivaient 10,675 €.
+  const montantTTC = arrondiEuros(recolte.prixTotal ?? (recolte.quantite * (recolte.prixKg || 0)))
   if (montantTTC <= 0) { await deleteAutoEntry('recolte', recolte.id, 'vente', userId, tx); return null }
 
   const uniteVente = (recolte.unite ?? 'kg') as UniteQuantite

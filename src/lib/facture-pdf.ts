@@ -467,8 +467,13 @@ function formatMontant(n: number, devise: string = "EUR"): string {
   return sansEspaceFine(n.toLocaleString("fr-FR", { minimumFractionDigits: decimals, maximumFractionDigits: decimals }))
 }
 
+/**
+ * Quantité d'une ligne : quatre décimales, comme la facture structurée
+ * (`quantity()` de l'UBL). À trois, 0,3617 stère s'imprimait 0,362 et la ligne
+ * ne se recalculait plus : 0,362 × 100 € ≠ 36,17 € (D413).
+ */
 function formatNumber(n: number): string {
-  return sansEspaceFine(n.toLocaleString("fr-FR", { maximumFractionDigits: 3 }))
+  return sansEspaceFine(n.toLocaleString("fr-FR", { maximumFractionDigits: 4 }))
 }
 
 function labelModePaiement(m: string): string {

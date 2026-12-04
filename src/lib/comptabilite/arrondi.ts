@@ -13,3 +13,8 @@ export function arrondiCentimes(valeur: number): number {
   const centimes = Math.round(Number(`${Math.abs(valeur).toFixed(10)}e2`))
   return valeur < 0 ? -centimes || 0 : centimes
 }
+
+/** Montant en euros arrondi au centime, même règle (10,675 → 10,68). */
+export function arrondiEuros(valeur: number): number {
+  return Number.isFinite(valeur) ? arrondiCentimes(valeur) / 100 : valeur
+}

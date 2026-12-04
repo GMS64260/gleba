@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { arrondiCentimes } from "./arrondi"
+import { arrondiCentimes, arrondiEuros } from "./arrondi"
 import { auCentime, montantPaie } from "@/lib/elevage/paie-lait"
 
 describe("arrondi au centime, comme une colonne numeric (D262)", () => {
@@ -21,5 +21,14 @@ describe("arrondi au centime, comme une colonne numeric (D262)", () => {
   it("paie du lait : 125 L à 680 € les 1 000 L, prime de 10,075 € → 95,08 €", () => {
     expect(auCentime(10.075)).toBe(10.08)
     expect(montantPaie(125, 680, 10.075, 0)).toBe(95.08)
+  })
+})
+
+describe("arrondiEuros (D394)", () => {
+  it("rend le montant au centime, demi-centime vers le haut", () => {
+    expect(arrondiEuros(2.5 * 4.27)).toBe(10.68)
+    expect(arrondiEuros(10.674)).toBe(10.67)
+    expect(arrondiEuros(-10.675)).toBe(-10.68)
+    expect(arrondiEuros(Number.NaN)).toBeNaN()
   })
 })

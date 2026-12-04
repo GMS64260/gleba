@@ -4,6 +4,8 @@ import * as React from 'react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { ChampDecimal } from '@/components/ui/champ-decimal'
+import { lireNombreSaisi } from '@/lib/saisie/nombre'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { SelectNatif } from '@/components/ui/select-natif'
@@ -36,7 +38,8 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
   // Trente jours après « aujourd'hui à Paris », en jours civils.
   const dans30jours = new Date(Date.parse(`${today}T00:00:00Z`) + 30 * 86_400_000).toISOString().slice(0, 10)
   const sansTaxe = factureSansTaxe(regime) || !!clients.find((c) => c.id === Number(clientId))?.exonererTVA
-  const nombre = (s: string) => Number(s.replace(',', '.'))
+  // D402 — même lecture que les autres formulaires (« 2,50 », « 1 200,5 »).
+  const nombre = (s: string) => lireNombreSaisi(s) ?? NaN
   const totaux = calculerDocument(lignes.map((l) => ({ ...l, quantite: nombre(l.quantite), prixUnitaire: nombre(l.prixUnitaire), tauxTVA: nombre(l.tauxTVA) as 5.5 })), sansTaxe)
   const argent = (n: number) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: devise }).format(Number.isFinite(n) ? n : 0)
 
@@ -97,9 +100,9 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
     <div className="space-y-3">{lignes.map((l, index) => <fieldset key={l.cle} className="grid gap-3 rounded-lg border bg-slate-50 p-3 sm:grid-cols-6">
       <legend className="px-1 text-sm font-medium">Ligne {index + 1}{l.articleStockId ? ' · Liée au stock' : ' · Ligne libre'}</legend>
       <div className="sm:col-span-6"><Label htmlFor={`${l.cle}-description`}>Désignation *</Label><Input id={`${l.cle}-description`} name={`${l.cle}-description`} required maxLength={500} value={l.description} onChange={(e) => changerLigne(l.cle, 'description', e.target.value)} /></div>
-      <div><Label htmlFor={`${l.cle}-quantite`}>Quantité *</Label><Input id={`${l.cle}-quantite`} name={`${l.cle}-quantite`} type="number" step="any" min="0.000001" max="1000000" required value={l.quantite} onChange={(e) => changerLigne(l.cle, 'quantite', e.target.value)} /></div>
+      <div><Label htmlFor={`${l.cle}-quantite`}>Quantité *</Label><ChampDecimal id={`${l.cle}-quantite`} name={`${l.cle}-quantite`} required value={l.quantite} onValeur={(v) => changerLigne(l.cle, 'quantite', v)} /></div>
       <div><Label htmlFor={`${l.cle}-unite`}>Unité *</Label><Input id={`${l.cle}-unite`} name={`${l.cle}-unite`} required readOnly={!!l.articleStockId} maxLength={20} value={l.unite} onChange={(e) => changerLigne(l.cle, 'unite', e.target.value)} /></div>
-      <div className="sm:col-span-2"><Label htmlFor={`${l.cle}-prixUnitaire`}>Prix unitaire HT *</Label><Input id={`${l.cle}-prixUnitaire`} name={`${l.cle}-prixUnitaire`} type="number" step="any" min="0" max="1000000" required value={l.prixUnitaire} onChange={(e) => changerLigne(l.cle, 'prixUnitaire', e.target.value)} /></div>
+      <div className="sm:col-span-2"><Label htmlFor={`${l.cle}-prixUnitaire`}>Prix unitaire HT *</Label><ChampDecimal id={`${l.cle}-prixUnitaire`} name={`${l.cle}-prixUnitaire`} required value={l.prixUnitaire} onValeur={(v) => changerLigne(l.cle, 'prixUnitaire', v)} /></div>
       <div><Label htmlFor={`${l.cle}-tauxTVA`}>TVA</Label><SelectNatif id={`${l.cle}-tauxTVA`} name={`${l.cle}-tauxTVA`} value={sansTaxe ? '0' : l.tauxTVA} onChange={(e) => changerLigne(l.cle, 'tauxTVA', e.target.value)}>{[0, 2.1, 5.5, 10, 20].map((t) => <option key={t} value={t}>{t.toLocaleString('fr-FR')} %</option>)}</SelectNatif></div>
       <div className="flex items-end"><Button type="button" variant="ghost" disabled={lignes.length === 1} onClick={() => setLignes((ls) => ls.filter((v) => v.cle !== l.cle))} aria-label={`Retirer la ligne ${index + 1}`}>Retirer</Button></div>
       {l.articleStockId && <div className="sm:col-span-6"><Button type="button" variant="ghost" size="sm" onClick={() => setLignes((ls) => ls.map((v) => v.cle === l.cle ? { ...v, articleStockType: null, articleStockId: null } : v))}>Passer en ligne libre (sans sortie de stock)</Button></div>}

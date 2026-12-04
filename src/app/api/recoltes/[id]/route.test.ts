@@ -422,6 +422,13 @@ describe("PATCH /api/recoltes/[id] — sortie hors vente, partielle et datée", 
     expect(mocks.recolteUpdate).not.toHaveBeenCalled()
   })
 
+  it("enregistre le total d'une vente au centime : 2,5 kg à 4,27 € font 10,68 € (D394)", async () => {
+    mocks.recolteFindUnique.mockResolvedValue({ ...LOT, quantite: 2.5 })
+    const res = await sortir({ statut: "vendu", dateVente: "2027-02-20", prixKg: 4.27, quantiteVendue: 2.5, clientNom: "Marché" })
+    expect(res.status).toBe(200)
+    expect(mocks.recolteUpdate.mock.calls[0][0].data).toMatchObject({ prixKg: 4.27, prixTotal: 10.68 })
+  })
+
   it("refuse de vendre un lot sorti sans le remettre en stock", async () => {
     mocks.recolteFindUnique.mockResolvedValue({ ...LOT, statut: "don", dateSortie: new Date("2027-02-10T00:00:00.000Z") })
     const res = await sortir({ statut: "vendu", dateVente: "2027-02-20", prixKg: 2, clientNom: "Marché" })
