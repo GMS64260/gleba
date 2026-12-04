@@ -30,6 +30,7 @@ vi.mock("@/hooks/use-devise", () => ({ useDevise: () => "EUR" }))
 import InterventionsPage from "@/app/interventions/page"
 import { SanteTab } from "@/components/verger/SanteTab"
 import { DarField } from "./DarField"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 import { MotifRectificationField } from "./MotifRectificationField"
 
 type Props = Record<string, unknown> & { children?: ReactNode; actions?: ReactNode }
@@ -86,7 +87,7 @@ function changeDar(root: ReactNode, value: string) {
   const props = champ.props as unknown as Parameters<typeof DarField>[0]
   const rendered = DarField(props)
   expect(renderToStaticMarkup(rendered)).toContain("0 = aucun délai")
-  change(find(rendered, (e) => e.props.type === "number"), value)
+  change(find(rendered, (e) => e.type === ChampNombre), value)
 }
 function changeMotif(root: ReactNode, value: string) {
   const champ = find(root, (e) => e.type === MotifRectificationField)

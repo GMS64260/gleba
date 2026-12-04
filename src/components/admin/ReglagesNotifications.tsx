@@ -25,6 +25,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { useToast } from "@/hooks/use-toast"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 type Provenance = "db" | "env" | "defaut"
 type SettingValue = boolean | number | string
@@ -629,9 +630,8 @@ export function ReglagesNotifications() {
               <ProvenanceBadge provenance={reglages["notif.meteoIntervalMin"].provenance} />
             </div>
             <div className="flex items-center gap-2">
-              <Input
+              <ChampNombre entier
                 id="notif-meteo-interval"
-                type="number"
                 min={5}
                 max={1440}
                 value={String(reglages["notif.meteoIntervalMin"].valeur)}
@@ -702,9 +702,9 @@ export function ReglagesNotifications() {
                   <ProvenanceBadge provenance={reglages[champ.cle].provenance} />
                 </div>
                 <div className="flex items-center gap-2">
-                  <Input
+                  <ChampNombre
+                    negatif={champ.cle === "seuil.gel"}
                     id={champ.cle}
-                    type="number"
                     value={String(reglages[champ.cle].valeur)}
                     onChange={(event) => modifierValeur(champ.cle, event.target.value)}
                     disabled={saving !== null}
@@ -760,9 +760,8 @@ export function ReglagesNotifications() {
                 <Label htmlFor="smtp-port">Port</Label>
                 <ProvenanceBadge provenance={reglages["smtp.port"].provenance} />
               </div>
-              <Input
+              <ChampNombre entier
                 id="smtp-port"
-                type="number"
                 min={1}
                 max={65535}
                 value={String(reglages["smtp.port"].valeur)}

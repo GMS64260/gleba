@@ -52,3 +52,28 @@ describe('mise-bas, saillie et dates futures (D106, D135)', () => {
     expect(estApresAujourdhui(null, maintenant)).toBe(false)
   })
 })
+
+describe('saillie et naissance des reproducteurs (D347)', () => {
+  it('refuse une saillie datée de la veille ou du jour de la naissance de la femelle', async () => {
+    const { motifSaillieAvantNaissance } = await import('./chronologie')
+    expect(motifSaillieAvantNaissance('2026-02-28', { dateNaissance: '2026-03-01' }, 'femelle')).toBe(
+      "Saillie du 28/02/2026 : la femelle est née le 01/03/2026. Corrigez l'une des deux dates.",
+    )
+    expect(motifSaillieAvantNaissance('2026-03-01', { dateNaissance: '2026-03-01' }, 'femelle')).not.toBeNull()
+    expect(motifSaillieAvantNaissance('2026-03-02', { dateNaissance: '2026-03-01' }, 'femelle')).toBeNull()
+  })
+
+  it('nomme le mâle, et ne regarde pas la date d’arrivée (femelle achetée pleine)', async () => {
+    const { motifSaillieAvantNaissance } = await import('./chronologie')
+    expect(motifSaillieAvantNaissance('2017-01-01', { dateNaissance: '2018-03-01' }, 'mâle')).toContain('le mâle est né le 01/03/2018')
+    expect(
+      motifSaillieAvantNaissance('2026-02-28', { dateNaissance: '2024-03-01', dateArrivee: '2026-04-01' }, 'femelle'),
+    ).toBeNull()
+  })
+
+  it('ne refuse rien sans date de naissance connue', async () => {
+    const { motifSaillieAvantNaissance } = await import('./chronologie')
+    expect(motifSaillieAvantNaissance('2026-02-28', { dateNaissance: null }, 'femelle')).toBeNull()
+    expect(motifSaillieAvantNaissance('2026-02-28', null, 'mâle')).toBeNull()
+  })
+})

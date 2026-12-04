@@ -11,9 +11,9 @@
 
 import * as React from "react"
 import { Waves } from "lucide-react"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ARRETE_PHYTO } from "@/lib/phyto/mentions-legales"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface ZntFieldsetProps {
   /** Distance ZNT effective déclarée par l'opérateur (m). */
@@ -42,8 +42,7 @@ export function ZntFieldset({ distanceM, respectee, onChange, zntProduitM, requi
       <div className="grid grid-cols-2 gap-3">
         <div>
           <Label className="text-xs">Distance effective (m)</Label>
-          <Input
-            type="number"
+          <ChampNombre
             min={0}
             step="0.5"
             value={distanceM ?? ""}

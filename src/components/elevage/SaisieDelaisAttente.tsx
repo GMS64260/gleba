@@ -10,12 +10,12 @@
 import * as React from "react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import type { DelaiAttente } from "@/lib/elevage/delais-saisie-libre"
 import {
   DELAI_ATTENTE_MAX_J, corpsDelaisSaisis, delaisManquantsDuRefus, libelleDelaiAttente,
 } from "@/lib/elevage/delais-saisie-ecran"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 type Demande = {
   manquants: DelaiAttente[]
@@ -89,9 +89,8 @@ export function useSaisieDelaisAttente() {
           {demande?.manquants.map((delai) => (
             <div key={delai}>
               <Label htmlFor={`delai-attente-${delai}`}>{libelleDelaiAttente(delai)}</Label>
-              <Input
+              <ChampNombre entier
                 id={`delai-attente-${delai}`}
-                type="number"
                 inputMode="numeric"
                 min="0"
                 max={DELAI_ATTENTE_MAX_J}

@@ -21,7 +21,6 @@ import {
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Sprout, Leaf, Package, Droplets, ExternalLink, Loader2, MapPin } from "lucide-react"
@@ -31,6 +30,7 @@ import {
   UNITES_QUANTITE,
   type UniteQuantite,
 } from "@/lib/recolte/projection"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 /** Unité servie par la route ; une valeur absente ou inconnue compte des kilos. */
 function uniteConnue(valeur: unknown): UniteQuantite | null {
@@ -326,9 +326,8 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
               <div className="space-y-1.5">
                 <Label htmlFor="event-recolte-quantite">Quantité récoltée</Label>
                 <div className="relative">
-                  <Input
+                  <ChampNombre
                     id="event-recolte-quantite"
-                    type="number"
                     inputMode="decimal"
                     min="0.01"
                     step="0.01"

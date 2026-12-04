@@ -20,6 +20,7 @@ import { useToast } from "@/hooks/use-toast"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { besoinsMonogastrique, besoinsRuminant, bilanRation, bilanRationMonogastrique, type ProfilEspeceRation, type StadeGestation, type LigneRation } from "@/lib/elevage/ration"
 import { symboleDevise, formatMontantDevise } from "@/lib/format-utils"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 type Aliment = {
   id: string
@@ -249,15 +250,15 @@ export function RationSubTab() {
           <div><Label className="text-xs">Catégorie nutritionnelle</Label><select className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white text-sm" value={profilEspece} onChange={e => setProfilEspece(e.target.value as ProfilEspeceRation)}>{['caprin','ovin','bovin','porcin','volaille','lapin'].map(p => <option value={p} key={p}>{p}</option>)}</select></div>
           {estRuminant && <div>
             <Label className="text-xs">Poids vif (kg)</Label>
-            <Input type="number" min="10" value={poids} onChange={(e) => setPoids(parseFloat(e.target.value) || 0)} />
+            <ChampNombre min="10" value={poids} onChange={(e) => setPoids(parseFloat(e.target.value) || 0)} />
           </div>}
           {estRuminant && <div>
             <Label className="text-xs">Lait (L/j)</Label>
-            <Input type="number" min="0" step="0.1" value={lait} onChange={(e) => setLait(parseFloat(e.target.value) || 0)} />
+            <ChampNombre min="0" step="0.1" value={lait} onChange={(e) => setLait(parseFloat(e.target.value) || 0)} />
           </div>}
           <div>
             <Label className="text-xs">TB (g/L)</Label>
-            <Input type="number" min="20" step="0.5" value={tb} onChange={(e) => setTb(parseFloat(e.target.value) || 0)} />
+            <ChampNombre min="20" step="0.5" value={tb} onChange={(e) => setTb(parseFloat(e.target.value) || 0)} />
           </div>
           <div>
             <Label className="text-xs">Gestation</Label>
@@ -316,8 +317,7 @@ export function RationSubTab() {
                     <td className="p-2 text-right text-slate-600">{a.pdin ?? "—"} / {a.pdie ?? "—"}</td>
                     <td className="p-2 text-right text-slate-600">{a.prix != null ? a.prix.toFixed(2) : "—"}</td>
                     <td className="p-2 text-right">
-                      <Input
-                        type="number"
+                      <ChampNombre
                         min="0"
                         step="0.1"
                         value={quantites[a.id] ?? ""}

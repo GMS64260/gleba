@@ -1,6 +1,6 @@
 "use client"
 
-import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
 import { useDevise } from "@/hooks/use-devise"
@@ -391,18 +391,18 @@ function StocksSubTab() {
                 <div className="space-y-2"><Label htmlFor="nouvel-aliment-nom">Nom *</Label><Input id="nouvel-aliment-nom" value={formData.nom} onChange={(e) => setFormData(f => ({ ...f, nom: e.target.value }))} placeholder="Granules pondeuses" /></div>
               </div>
               <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2"><Label htmlFor="nouvel-aliment-prix">Prix (&euro;/kg)</Label><Input id="nouvel-aliment-prix" type="number" step="0.01" value={formData.prix} onChange={(e) => setFormData(f => ({ ...f, prix: e.target.value }))} /></div>
-                <div className="space-y-2"><Label htmlFor="nouvel-aliment-stock">Stock (kg)</Label><Input id="nouvel-aliment-stock" type="number" step="0.1" value={formData.stock} onChange={(e) => setFormData(f => ({ ...f, stock: e.target.value }))} /></div>
+                <div className="space-y-2"><Label htmlFor="nouvel-aliment-prix">Prix (&euro;/kg)</Label><ChampNombre id="nouvel-aliment-prix" step="0.01" value={formData.prix} onChange={(e) => setFormData(f => ({ ...f, prix: e.target.value }))} /></div>
+                <div className="space-y-2"><Label htmlFor="nouvel-aliment-stock">Stock (kg)</Label><ChampNombre id="nouvel-aliment-stock" step="0.1" value={formData.stock} onChange={(e) => setFormData(f => ({ ...f, stock: e.target.value }))} /></div>
               </div>
-              <div className="space-y-2"><Label htmlFor="nouvel-aliment-stock-min">Stock minimum (alerte)</Label><Input id="nouvel-aliment-stock-min" type="number" step="0.1" value={formData.stockMin} onChange={(e) => setFormData(f => ({ ...f, stockMin: e.target.value }))} /></div>
+              <div className="space-y-2"><Label htmlFor="nouvel-aliment-stock-min">Stock minimum (alerte)</Label><ChampNombre id="nouvel-aliment-stock-min" step="0.1" value={formData.stockMin} onChange={(e) => setFormData(f => ({ ...f, stockMin: e.target.value }))} /></div>
               {/* PROMPT 25 — valeurs alimentaires INRA (par kg brut) pour le calcul de ration */}
               <div className="pt-2 border-t">
                 <p className="text-xs text-muted-foreground mb-2">Valeurs alimentaires (par kg brut) — pour le calculateur de ration</p>
                 <div className="grid grid-cols-4 gap-2">
-                  <div className="space-y-1"><Label className="text-xs">UFL</Label><Input type="number" step="0.01" value={formData.ufl} onChange={(e) => setFormData(f => ({ ...f, ufl: e.target.value }))} placeholder="0.85" /></div>
-                  <div className="space-y-1"><Label className="text-xs">PDIN (g)</Label><Input type="number" step="1" value={formData.pdin} onChange={(e) => setFormData(f => ({ ...f, pdin: e.target.value }))} placeholder="90" /></div>
-                  <div className="space-y-1"><Label className="text-xs">PDIE (g)</Label><Input type="number" step="1" value={formData.pdie} onChange={(e) => setFormData(f => ({ ...f, pdie: e.target.value }))} placeholder="95" /></div>
-                  <div className="space-y-1"><Label className="text-xs">UEL</Label><Input type="number" step="0.01" value={formData.uel} onChange={(e) => setFormData(f => ({ ...f, uel: e.target.value }))} placeholder="1.0" /></div>
+                  <div className="space-y-1"><Label className="text-xs">UFL</Label><ChampNombre step="0.01" value={formData.ufl} onChange={(e) => setFormData(f => ({ ...f, ufl: e.target.value }))} placeholder="0.85" /></div>
+                  <div className="space-y-1"><Label className="text-xs">PDIN (g)</Label><ChampNombre entier step="1" value={formData.pdin} onChange={(e) => setFormData(f => ({ ...f, pdin: e.target.value }))} placeholder="90" /></div>
+                  <div className="space-y-1"><Label className="text-xs">PDIE (g)</Label><ChampNombre entier step="1" value={formData.pdie} onChange={(e) => setFormData(f => ({ ...f, pdie: e.target.value }))} placeholder="95" /></div>
+                  <div className="space-y-1"><Label className="text-xs">UEL</Label><ChampNombre step="0.01" value={formData.uel} onChange={(e) => setFormData(f => ({ ...f, uel: e.target.value }))} placeholder="1.0" /></div>
                 </div>
               </div>
               <div className="flex justify-end gap-2 pt-4">
@@ -458,7 +458,7 @@ function StocksSubTab() {
                       <TableCell className="text-right">
                         {editingPrix === a.id ? (
                           <div className="flex items-center gap-1 justify-end">
-                            <Input type="number" step="0.01" min="0" value={newPrix} onChange={(e) => setNewPrix(e.target.value)} className="w-24 h-8" autoFocus />
+                            <ChampNombre step="0.01" min="0" value={newPrix} onChange={(e) => setNewPrix(e.target.value)} className="w-24 h-8" autoFocus />
                             <span className="text-xs text-muted-foreground">{"\u20ac"}/kg</span>
                             <Button size="sm" variant="ghost" onClick={() => updatePrix(a.id)}>&#10003;</Button>
                             <Button size="sm" variant="ghost" onClick={() => { setEditingPrix(null); setNewPrix("") }}>&times;</Button>
@@ -482,7 +482,7 @@ function StocksSubTab() {
                       <TableCell className="text-right">
                         {editingStock === a.id ? (
                           <div className="flex items-center gap-1 justify-end">
-                            <Input type="number" step="0.1" value={newStock} onChange={(e) => setNewStock(e.target.value)} className="w-20 h-8" autoFocus />
+                            <ChampNombre step="0.1" value={newStock} onChange={(e) => setNewStock(e.target.value)} className="w-20 h-8" autoFocus />
                             <Button size="sm" variant="ghost" onClick={() => updateStock(a.id)}>&#10003;</Button>
                             <Button size="sm" variant="ghost" onClick={() => { setEditingStock(null); setNewStock("") }}>&times;</Button>
                           </div>
@@ -871,7 +871,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2"><Label>Date</Label><Input type="date" value={formData.date} onChange={(e) => dispatchConsoForm({ type: "saisir", champs: { date: e.target.value } })} /></div>
-                  <div className="space-y-2"><Label>Quantité (kg) *</Label><Input type="number" min="0" step="0.1" value={formData.quantite} onChange={(e) => dispatchConsoForm({ type: "saisir", champs: { quantite: e.target.value } })} placeholder="0" /></div>
+                  <div className="space-y-2"><Label>Quantité (kg) *</Label><ChampNombre min="0" step="0.1" value={formData.quantite} onChange={(e) => dispatchConsoForm({ type: "saisir", champs: { quantite: e.target.value } })} placeholder="0" /></div>
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="conso-notes">Notes</Label>
@@ -2020,8 +2020,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
                                   </div>
                                   <div className="space-y-1">
                                     <Label className="text-xs">Quantité disponible *</Label>
-                                    <Input
-                                      type="number"
+                                    <ChampNombre
                                       min="0.01"
                                       step="0.01"
                                       value={lotPharmacieForm.quantite}
@@ -2107,13 +2106,13 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div className="space-y-1">
                         <Label className="text-xs">Délai d&apos;attente lait (j) — espèces laitières</Label>
-                        <Input type="number" min="0" max="365" value={formData.tempsAttenteLaitJ}
+                        <ChampNombre entier min="0" max="365" value={formData.tempsAttenteLaitJ}
                           onChange={(e) => setFormData(f => ({ ...f, tempsAttenteLaitJ: e.target.value }))}
                           placeholder={formData.produitId ? "" : "—"} />
                       </div>
                       <div className="space-y-1">
                         <Label className="text-xs">Délai d&apos;attente viande (j)</Label>
-                        <Input type="number" min="0" max="365" value={formData.tempsAttenteViandeJ}
+                        <ChampNombre entier min="0" max="365" value={formData.tempsAttenteViandeJ}
                           onChange={(e) => setFormData(f => ({ ...f, tempsAttenteViandeJ: e.target.value }))}
                           placeholder={formData.produitId ? "" : "—"} />
                       </div>
@@ -2124,7 +2123,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
                           reporte automatiquement un délai lait saisi ici. */}
                       <div className="space-y-1 sm:col-span-2">
                         <Label className="text-xs">Délai d&apos;attente œufs (j) — volailles pondeuses</Label>
-                        <Input type="number" min="0" max="365" value={formData.tempsAttenteOeufsJ}
+                        <ChampNombre entier min="0" max="365" value={formData.tempsAttenteOeufsJ}
                           onChange={(e) => setFormData(f => ({ ...f, tempsAttenteOeufsJ: e.target.value }))}
                           placeholder={formData.produitId ? "" : "—"} />
                       </div>
@@ -2196,7 +2195,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-2">
                     <Label>Nombre d&apos;injections</Label>
-                    <Input type="number" min="1" max="30" value={formData.nbInjections} onChange={(e) => setFormData(f => ({ ...f, nbInjections: e.target.value }))} />
+                    <ChampNombre entier min="1" max="30" value={formData.nbInjections} onChange={(e) => setFormData(f => ({ ...f, nbInjections: e.target.value }))} />
                   </div>
                   <div className="space-y-2">
                     <Label>Intervalle entre injections</Label>
@@ -2263,8 +2262,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
                     <Label>
                       {stockSelectionne ? `Quantité prélevée (${stockSelectionne.unite}) *` : "Quantité"}
                     </Label>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       step="0.01"
                       min={stockSelectionne ? "0.01" : undefined}
                       required={Boolean(stockSelectionne)}

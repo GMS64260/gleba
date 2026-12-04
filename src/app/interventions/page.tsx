@@ -17,7 +17,7 @@ import { getAvailableYears } from "@/components/year-selector"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -1147,8 +1147,7 @@ export default function InterventionsPage() {
                   <div className="grid gap-4 sm:grid-cols-4">
                     <div>
                       <Label>Heures</Label>
-                      <Input
-                        type="number"
+                      <ChampNombre entier
                         min="0"
                         name="dureeHeures"
                         aria-invalid={erreurSaisie?.champ === "dureeHeures" || undefined}
@@ -1161,8 +1160,7 @@ export default function InterventionsPage() {
                     </div>
                     <div>
                       <Label>Minutes</Label>
-                      <Input
-                        type="number"
+                      <ChampNombre entier
                         min="0"
                         max="59"
                         name="dureeMinutes"
@@ -1176,8 +1174,7 @@ export default function InterventionsPage() {
                     </div>
                     <div>
                       <Label>Nb personnes</Label>
-                      <Input
-                        type="number"
+                      <ChampNombre entier
                         min="1"
                         name="nbPersonnes"
                         aria-invalid={erreurSaisie?.champ === "nbPersonnes" || undefined}

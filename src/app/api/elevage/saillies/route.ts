@@ -17,6 +17,7 @@ import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVersionLue } from '@/lib/api/version-fiche'
 import { Prisma } from '@prisma/client'
 import { saillieSchema, updateSaillieSchema } from '@/lib/validations/saillie'
+import { jourChange, motifSaillieAvantNaissance } from '@/lib/elevage/chronologie'
 import {
   dateMiseBasAttendue,
   dateTarissementPrevue,
@@ -104,10 +105,15 @@ export async function POST(request: NextRequest) {
     if (data.maleId) {
       const male = await prisma.animal.findFirst({
         where: { id: data.maleId, userId: session.user.id },
-        select: { id: true },
+        select: { id: true, dateNaissance: true },
       })
       if (!male) return NextResponse.json({ error: 'Mâle introuvable' }, { status: 404 })
+      const refusMale = motifSaillieAvantNaissance(data.date, male, 'mâle')
+      if (refusMale) return NextResponse.json({ error: refusMale, champ: 'date' }, { status: 422 })
     }
+    // Une saillie ne précède pas la naissance de la femelle (D347).
+    const refusFemelle = motifSaillieAvantNaissance(data.date, femelle, 'femelle')
+    if (refusFemelle) return NextResponse.json({ error: refusFemelle, champ: 'date' }, { status: 422 })
 
     const duree = dureeGestationEspece(femelle.especeAnimale)
     if (!duree) {
@@ -192,7 +198,11 @@ export async function PATCH(request: NextRequest) {
 
     const existing = await prisma.saillie.findFirst({
       where: { id, userId: session.user.id },
-      include: { femelle: { include: { especeAnimale: true } }, miseBas: { select: { id: true } } },
+      include: {
+        femelle: { include: { especeAnimale: true } },
+        male: { select: { dateNaissance: true } },
+        miseBas: { select: { id: true } },
+      },
     })
     if (!existing) return NextResponse.json({ error: 'Saillie non trouvée' }, { status: 404 })
 
@@ -218,6 +228,15 @@ export async function PATCH(request: NextRequest) {
           { status: 400 }
         )
       }
+    }
+
+    // Même garde qu'à la création, seulement quand le jour change : une saillie
+    // ancienne déjà incohérente reste modifiable sur ses autres champs (D347).
+    if (updates.date && jourChange(updates.date, existing.date)) {
+      const refus =
+        motifSaillieAvantNaissance(updates.date, existing.femelle, 'femelle') ??
+        motifSaillieAvantNaissance(updates.date, existing.male, 'mâle')
+      if (refus) return NextResponse.json({ error: refus, champ: 'date' }, { status: 422 })
     }
 
     const data: Prisma.SaillieUncheckedUpdateInput = { ...updates }

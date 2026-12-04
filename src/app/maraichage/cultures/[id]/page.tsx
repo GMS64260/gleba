@@ -49,6 +49,7 @@ import { finRecolteApresModification } from "@/lib/cultures/fenetre-recolte"
 import { jourCivilStocke } from "@/lib/jour-civil"
 import { datesApresChangementItp, datesCalculeesEnJoursSeuls, valeurChampDate } from "@/lib/cultures/champ-date"
 import { compterLignees } from "@/lib/recolte/lignee"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 /** Valeur du menu « Terminée » pour une culture en cours (Radix refuse la chaîne vide). */
 const NON_TERMINEE = "en-cours"
@@ -775,8 +776,7 @@ export default function EditCulturePage() {
                     <FormItem>
                       <FormLabel>Année</FormLabel>
                       <FormControl>
-                        <Input
-                          type="number"
+                        <ChampNombre entier
                           min="2000"
                           max="2100"
                           {...field}
@@ -992,8 +992,7 @@ export default function EditCulturePage() {
                       <FormItem>
                         <FormLabel>Longueur (m)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             step="0.1"
                             {...field}
                             value={field.value ?? ""}
@@ -1016,8 +1015,7 @@ export default function EditCulturePage() {
                       <FormItem>
                         <FormLabel>Nb rangs</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min="1"
                             {...field}
                             value={field.value ?? ""}
@@ -1045,8 +1043,7 @@ export default function EditCulturePage() {
                       <FormItem>
                         <FormLabel>Espacement (cm)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min="1"
                             {...field}
                             value={field.value ?? ""}
@@ -1074,8 +1071,7 @@ export default function EditCulturePage() {
                           {libelleQuantitePlants(quantiteManuelle)} ⓘ
                         </FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             step="0.1"
                             {...field}
                             value={field.value ?? ""}

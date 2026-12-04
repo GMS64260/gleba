@@ -55,6 +55,21 @@ export function jourCivilStocke(date: Date | string | null | undefined): string 
 }
 
 /**
+ * Libellé français d'un jour civil stocké (« jeudi 31 décembre »), le même
+ * dans tous les fuseaux. `toLocaleDateString` sans fuseau lisait le minuit UTC
+ * d'un retrait du 31/12 comme le mercredi 30 dans un navigateur réglé sur
+ * Toronto ou la Guadeloupe (D331). `null` si la date est absente ou illisible.
+ */
+export function libelleJourCivil(
+  date: Date | string | null | undefined,
+  options: Intl.DateTimeFormatOptions,
+): string | null {
+  const jour = jourCivilStocke(date)
+  if (!jour) return null
+  return new Date(`${jour}T12:00:00.000Z`).toLocaleDateString("fr-FR", { ...options, timeZone: "UTC" })
+}
+
+/**
  * Date à ÉCRIRE pour un jour seul : minuit UTC du jour civil de `date` (règle
  * `jourCivilStocke`), la forme qu'écrit une saisie « AAAA-MM-JJ ».
  *  - Minuit local (`new Date(a, m, j)`, `semaineVersDate`, `setDate`) : son jour

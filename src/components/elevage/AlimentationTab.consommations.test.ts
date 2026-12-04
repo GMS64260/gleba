@@ -23,7 +23,8 @@ const fetchMock = vi.fn<typeof fetch>()
 const ecrire = vi.fn<() => Promise<Response>>()
 const mutations = () => fetchMock.mock.calls.filter(([, options]) => options?.method && options.method !== "GET")
 const dialogue = () => screen.getByRole("dialog", { name: /consommation/ })
-const quantite = () => within(dialogue()).getByRole("spinbutton") as HTMLInputElement
+// Champ en texte depuis le passage à ChampNombre : repéré par son clavier décimal.
+const quantite = () => dialogue().querySelector<HTMLInputElement>('input[inputmode="decimal"]')!
 const date = () => dialogue().querySelector<HTMLInputElement>('input[type="date"]')!
 const notes = () => dialogue().querySelector<HTMLTextAreaElement>("textarea")!
 const soumettre = () => fireEvent.submit(dialogue().querySelector("form")!)

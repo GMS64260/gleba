@@ -43,6 +43,7 @@ import { phraseExcluesTournee, phraseHorsTournee, type CultureHorsTournee } from
 import { notifierEnregistrement } from "@/lib/notifications-ecran"
 import { LigneArrosage, LigneTache } from "@/components/potager/LigneTache"
 import { SaisieArrosage } from "@/components/potager/SaisieArrosage"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface TacheItem {
   id: number
@@ -714,9 +715,8 @@ function TachesContent() {
               <div className="space-y-2 rounded-xl border border-purple-200 bg-purple-50/60 p-4">
                 <Label htmlFor="task-recolte-quantite">Quantité récoltée</Label>
                 <div className="relative">
-                  <Input
+                  <ChampNombre
                     id="task-recolte-quantite"
-                    type="number"
                     inputMode="decimal"
                     min="0.01"
                     step="0.01"

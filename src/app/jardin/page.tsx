@@ -117,6 +117,7 @@ import { libelleVarieteOption } from "@/lib/verger/variete-arbre"
 import { ChampPorteGreffe } from "@/components/verger/ChampPorteGreffe"
 import { MenuDuplicationArbre } from "@/components/verger/MenuDuplicationArbre"
 import { rangJourAnnee } from "@/lib/dates/jours-civils"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface PlancheWithCulture {
   id: string
@@ -3034,8 +3035,7 @@ function JardinContent() {
                   <div className="grid grid-cols-2 gap-2 text-sm">
                     <div>
                       <label htmlFor="selection-planche-largeur" className="text-muted-foreground block text-xs">Largeur (m)</label>
-                      <input
-                        type="number"
+                      <ChampNombre brut
                         step="0.1"
                         min="0.1"
                         className="w-full border rounded px-2 py-1 text-sm font-medium"
@@ -3052,8 +3052,7 @@ function JardinContent() {
                     </div>
                     <div>
                       <label htmlFor="selection-planche-longueur" className="text-muted-foreground block text-xs">Longueur (m)</label>
-                      <input
-                        type="number"
+                      <ChampNombre brut
                         step="0.1"
                         min="0.1"
                         className="w-full border rounded px-2 py-1 text-sm font-medium"
@@ -3202,9 +3201,8 @@ function JardinContent() {
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <Label className="text-xs text-muted-foreground">Largeur (m)</Label>
-                          <Input
+                          <ChampNombre
                             className="h-8 text-sm"
-                            type="number"
                             step="0.1"
                             min="0.1"
                             value={selectedObjetData.largeur}
@@ -3219,9 +3217,8 @@ function JardinContent() {
                         </div>
                         <div>
                           <Label className="text-xs text-muted-foreground">Longueur (m)</Label>
-                          <Input
+                          <ChampNombre
                             className="h-8 text-sm"
-                            type="number"
                             step="0.1"
                             min="0.1"
                             value={selectedObjetData.longueur}
@@ -3504,9 +3501,8 @@ function JardinContent() {
                         </div>
                         <div>
                           <Label className="text-xs text-muted-foreground">Âge plantation (ans)</Label>
-                          <Input
+                          <ChampNombre entier
                             className="h-8 text-sm"
-                            type="number"
                             min="0"
                             value={selectedArbreData.age ?? ""}
                             onChange={(e) => {
@@ -3555,9 +3551,8 @@ function JardinContent() {
                         </div>
                         <div>
                           <Label className="text-xs text-muted-foreground">Prix d&apos;achat (€)</Label>
-                          <Input
+                          <ChampNombre
                             className="h-8 text-sm"
-                            type="number"
                             step="0.01"
                             min="0"
                             value={selectedArbreData.prixAchat ?? ""}
@@ -3576,9 +3571,8 @@ function JardinContent() {
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <Label className="text-xs text-muted-foreground">Envergure (m)</Label>
-                          <Input
+                          <ChampNombre
                             className="h-8 text-sm"
-                            type="number"
                             step="0.5"
                             min="0.5"
                             value={selectedArbreData.envergure}
@@ -3593,9 +3587,8 @@ function JardinContent() {
                         </div>
                         <div>
                           <Label className="text-xs text-muted-foreground">Adulte (m)</Label>
-                          <Input
+                          <ChampNombre
                             className="h-8 text-sm"
-                            type="number"
                             step="0.5"
                             min="0.5"
                             value={selectedArbreData.envergureAdulte ?? ""}
@@ -3619,9 +3612,8 @@ function JardinContent() {
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <Label className="text-xs text-muted-foreground">Hauteur (m)</Label>
-                          <Input
+                          <ChampNombre
                             className="h-8 text-sm"
-                            type="number"
                             step="0.1"
                             min="0"
                             value={selectedArbreData.hauteur ?? ""}
@@ -3636,9 +3628,8 @@ function JardinContent() {
                         </div>
                         <div>
                           <Label className="text-xs text-muted-foreground">Circonf. tronc (cm)</Label>
-                          <Input
+                          <ChampNombre
                             className="h-8 text-sm"
-                            type="number"
                             step="0.1"
                             min="0"
                             value={selectedArbreData.circonferenceCm ?? ""}
@@ -3703,9 +3694,8 @@ function JardinContent() {
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <Label className="text-xs text-muted-foreground">1re année de prod.</Label>
-                          <Input
+                          <ChampNombre entier
                             className="h-8 text-sm"
-                            type="number"
                             min="1900"
                             max="2100"
                             value={selectedArbreData.anneeProduction ?? ""}
@@ -3720,9 +3710,8 @@ function JardinContent() {
                         </div>
                         <div>
                           <Label className="text-xs text-muted-foreground">Rendement (kg/an)</Label>
-                          <Input
+                          <ChampNombre
                             className="h-8 text-sm"
-                            type="number"
                             step="0.1"
                             min="0"
                             value={selectedArbreData.rendementMoyen ?? ""}
@@ -4008,9 +3997,8 @@ function JardinContent() {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label htmlFor="planche-largeur">Largeur (m)</Label>
-                <Input
+                <ChampNombre
                   id="planche-largeur"
-                  type="number"
                   step="0.1"
                   value={newPlanche.largeur}
                   onChange={e => setNewPlanche(p => ({ ...p, largeur: parseFloat(e.target.value) || 0 }))}
@@ -4018,9 +4006,8 @@ function JardinContent() {
               </div>
               <div>
                 <Label htmlFor="planche-longueur">Longueur (m)</Label>
-                <Input
+                <ChampNombre
                   id="planche-longueur"
-                  type="number"
                   step="0.1"
                   value={newPlanche.longueur}
                   onChange={e => setNewPlanche(p => ({ ...p, longueur: parseFloat(e.target.value) || 0 }))}
@@ -4093,9 +4080,8 @@ function JardinContent() {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label htmlFor="objet-largeur">Largeur (m)</Label>
-                <Input
+                <ChampNombre
                   id="objet-largeur"
-                  type="number"
                   step="0.1"
                   value={newObjet.largeur}
                   onChange={e => setNewObjet(o => ({ ...o, largeur: parseFloat(e.target.value) || 0 }))}
@@ -4103,9 +4089,8 @@ function JardinContent() {
               </div>
               <div>
                 <Label htmlFor="objet-longueur">Longueur (m)</Label>
-                <Input
+                <ChampNombre
                   id="objet-longueur"
-                  type="number"
                   step="0.1"
                   value={newObjet.longueur}
                   onChange={e => setNewObjet(o => ({ ...o, longueur: parseFloat(e.target.value) || 0 }))}
@@ -4187,9 +4172,8 @@ function JardinContent() {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label htmlFor="arbre-envergure">Envergure (m)</Label>
-                <Input
+                <ChampNombre
                   id="arbre-envergure"
-                  type="number"
                   step="0.5"
                   min="0.5"
                   value={newArbre.envergure}
@@ -4199,9 +4183,8 @@ function JardinContent() {
               </div>
               <div>
                 <Label htmlFor="arbre-envergure-adulte">Envergure adulte (m)</Label>
-                <Input
+                <ChampNombre
                   id="arbre-envergure-adulte"
-                  type="number"
                   step="0.5"
                   min="0.5"
                   placeholder="Ex : 4"
@@ -4262,8 +4245,7 @@ function JardinContent() {
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="flex items-center gap-1">
                     <span className="text-xs text-muted-foreground">X</span>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       inputMode="decimal"
                       step="0.1"
                       className="h-8 w-24 px-2 text-sm"
@@ -4281,8 +4263,7 @@ function JardinContent() {
                   </div>
                   <div className="flex items-center gap-1">
                     <span className="text-xs text-muted-foreground">Y</span>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       inputMode="decimal"
                       step="0.1"
                       className="h-8 w-24 px-2 text-sm"

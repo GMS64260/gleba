@@ -8,6 +8,7 @@
 import * as React from "react"
 import { Check, X } from "lucide-react"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface InlineEditFieldProps {
   value: string | number | null
@@ -167,16 +168,29 @@ export function InlineEditField({
 
   return (
     <div className="flex items-center gap-1">
-      <input
-        ref={inputRef as React.RefObject<HTMLInputElement>}
-        type={type}
-        value={editValue}
-        onChange={(e) => setEditValue(e.target.value)}
-        onKeyDown={handleKeyDown}
-        disabled={isSaving}
-        step={type === 'number' ? step ?? '0.1' : undefined}
-        className="w-full rounded border border-green-500 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
-      />
+      {type === 'number' ? (
+        // Champ en texte : la virgule se tape, la valeur gardée reste en notation à point.
+        <ChampNombre
+          brut
+          ref={inputRef as React.RefObject<HTMLInputElement>}
+          entier={step === '1'}
+          value={editValue}
+          onChange={(e) => setEditValue(e.target.value)}
+          onKeyDown={handleKeyDown}
+          disabled={isSaving}
+          className="w-full rounded border border-green-500 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
+        />
+      ) : (
+        <input
+          ref={inputRef as React.RefObject<HTMLInputElement>}
+          type="text"
+          value={editValue}
+          onChange={(e) => setEditValue(e.target.value)}
+          onKeyDown={handleKeyDown}
+          disabled={isSaving}
+          className="w-full rounded border border-green-500 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
+        />
+      )}
       <button
         onClick={handleSave}
         disabled={isSaving}

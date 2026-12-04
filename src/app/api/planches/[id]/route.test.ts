@@ -120,6 +120,49 @@ describe("PUT /api/planches/[id] — renommage", () => {
   })
 })
 
+describe("PUT /api/planches/[id] — dimensions (D337, D338)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue(SESSION)
+    mocks.findFirst.mockResolvedValue({ id: EXISTANTE.id })
+  })
+
+  const enregistrer = async (existante: Record<string, unknown>, corps: unknown) => {
+    mocks.findUnique.mockResolvedValueOnce(existante)
+    mocks.update.mockResolvedValue(existante)
+    const res = await PUT(requete(corps), params(EXISTANTE.id))
+    expect(res.status).toBe(200)
+    return mocks.update.mock.calls[0][0].data
+  }
+
+  it("une largeur passée à zéro retire la surface au lieu de garder l'ancienne", async () => {
+    const data = await enregistrer({ ...EXISTANTE, surface: 13.2 }, { largeur: 0 })
+    expect(data.largeur).toBe(0)
+    expect(data.surface).toBeNull()
+  })
+
+  it("une longueur changée sur une planche déjà large de zéro ne rend pas de surface", async () => {
+    const data = await enregistrer({ ...EXISTANTE, largeur: 0, surface: 13.2 }, { longueur: 9 })
+    expect(data.surface).toBeNull()
+  })
+
+  it("recalcule la surface quand les deux dimensions existent", async () => {
+    const data = await enregistrer({ ...EXISTANTE, surface: 13.2 }, { largeur: 1.6 })
+    expect(data.surface).toBe(17.6)
+  })
+
+  it("laisse la surface saisie seule quand aucune dimension n'est touchée", async () => {
+    const data = await enregistrer({ ...EXISTANTE, largeur: null, longueur: null, surface: 40 }, { ilot: "Nord" })
+    expect(data.surface).toBeUndefined()
+  })
+
+  it("refuse une année de départ décimale sans rien écrire", async () => {
+    const res = await PUT(requete({ annee: 2027.5 }), params(EXISTANTE.id))
+    expect(res.status).toBe(400)
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+})
+
 describe("DELETE /api/planches/[id] — traces qui retiennent la planche", () => {
   const suppression = () =>
     new Request("http://localhost/api/planches/x", { method: "DELETE" }) as never

@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast"
 import { useSession } from "next-auth/react"
 import { ajouterOperation, lireFile, lireTachesCachees, oublierAutreActeur, sansTachesEnFile, sauverTaches, synchroniserOperations, type PorteeTournee, type TacheTournee } from "@/lib/elevage/offline-tournee"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 const CATEGORIES: Record<string, string> = {
   alimentation: 'Alimentation',
@@ -287,7 +288,7 @@ export default function TourneePage() {
             </div>
             <div>
               <Label htmlFor={`${id}-recurrence`}>Récurrence en jours</Label>
-              <Input id={`${id}-recurrence`} aria-describedby={`${id}-recurrence-aide`} type="number" min="1" max="366" value={form.recurrenceJours} onChange={e => setForm(f => ({ ...f, recurrenceJours: e.target.value }))} />
+              <ChampNombre entier id={`${id}-recurrence`} aria-describedby={`${id}-recurrence-aide`} min="1" max="366" value={form.recurrenceJours} onChange={e => setForm(f => ({ ...f, recurrenceJours: e.target.value }))} />
               <p id={`${id}-recurrence-aide`} className="text-sm text-muted-foreground">Vide = une seule fois</p>
             </div>
             <Button type="submit" disabled={(form.cible !== 'aucune' && !form.cibleId) || isSubmitting}>{isSubmitting ? "Enregistrement..." : "Créer"}</Button>

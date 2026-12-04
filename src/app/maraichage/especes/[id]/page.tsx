@@ -6,7 +6,7 @@
 
 import * as React from "react"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
-import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { useExploitation } from "@/hooks/use-exploitation"
 import Link from "next/link"
 import { useRouter, useParams } from "next/navigation"
@@ -985,8 +985,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Densité (plants/m²)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre
                                 step="0.1"
                                 placeholder="Ex: 4"
                                 {...field}
@@ -1008,8 +1007,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Étalement à maturité (m)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre
                                 step="0.05"
                                 placeholder="Ex: 0.6"
                                 {...field}
@@ -1031,8 +1029,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Dose semis (g/m²)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre
                                 step="0.1"
                                 placeholder="Ex: 2.5"
                                 {...field}
@@ -1084,8 +1081,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Taux germination (%)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre
                                 min="0"
                                 max="100"
                                 placeholder="Ex: 85"
@@ -1126,8 +1122,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Jours de levée</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre entier
                                 min="0"
                                 placeholder="Ex: 7"
                                 {...field}
@@ -1151,8 +1146,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Besoin N (1-5)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre entier
                                 min="1"
                                 max="5"
                                 {...field}
@@ -1174,8 +1168,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Besoin P (1-5)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre entier
                                 min="1"
                                 max="5"
                                 {...field}
@@ -1197,8 +1190,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Besoin K (1-5)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre entier
                                 min="1"
                                 max="5"
                                 {...field}
@@ -1220,8 +1212,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Besoin eau (1-5)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre entier
                                 min="1"
                                 max="5"
                                 {...field}
@@ -1244,8 +1235,7 @@ export default function EditEspecePage() {
                         <FormItem>
                           <FormLabel>Semaine de taille (1-52)</FormLabel>
                           <FormControl>
-                            <Input
-                              type="number"
+                            <ChampNombre entier
                               min="1"
                               max="52"
                               placeholder="Ex: 10"
@@ -1290,8 +1280,7 @@ export default function EditEspecePage() {
                               Rendement ({libelleUniteRendement(uniteEffective)})
                             </FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre
                                 step="0.1"
                                 placeholder="Ex: 5"
                                 {...field}
@@ -1353,8 +1342,7 @@ export default function EditEspecePage() {
                               Objectif annuel ({libelleUniteObjectif(uniteEffective)})
                             </FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre
                                 step="0.1"
                                 placeholder="Ex: 50"
                                 {...field}
@@ -1383,8 +1371,7 @@ export default function EditEspecePage() {
                               Prix de vente (€/{libelleUniteQuantite(uniteQuantiteRecolte(uniteEffective), 1)})
                             </FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre
                                 step="0.1"
                                 placeholder="Ex: 3.50"
                                 {...field}
@@ -1543,9 +1530,8 @@ export default function EditEspecePage() {
                           <Label htmlFor="stock-ferme">
                             Mon stock actuel ({libelleUniteQuantite(uniteStock, 2)})
                           </Label>
-                          <Input
+                          <ChampNombre
                             id="stock-ferme"
-                            type="number"
                             min={0}
                             step={uniteStock === "kg" ? "0.1" : "1"}
                             placeholder="Ex: 10"
@@ -1913,8 +1899,7 @@ export default function EditEspecePage() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <Label>Graines/gramme</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre
                     step="0.1"
                     min="0"
                     value={varieteForm.nbGrainesG}
@@ -1923,8 +1908,7 @@ export default function EditEspecePage() {
                 </div>
                 <div>
                   <Label>Prix graines (euro)</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre
                     step="0.01"
                     min="0"
                     value={varieteForm.prixGraine}
@@ -1942,8 +1926,7 @@ export default function EditEspecePage() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <Label>Mon stock de graines (g)</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre
                     step="0.1"
                     min="0"
                     value={varieteForm.stockGraines}
@@ -1952,8 +1935,7 @@ export default function EditEspecePage() {
                 </div>
                 <div>
                   <Label>Mes plants</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre entier
                     min="0"
                     value={varieteForm.stockPlants}
                     onChange={(e) => setVarieteForm({ ...varieteForm, stockPlants: e.target.value })}

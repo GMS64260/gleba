@@ -1,7 +1,7 @@
 "use client"
 
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
-import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { formatMontantPiece, totalDansDeviseCourante, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
 import { useDevise } from "@/hooks/use-devise"
 
@@ -862,7 +862,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                 </div>
                 <div className="space-y-2">
                   <Label>Nombre d&apos;œufs *</Label>
-                  <Input name="quantite" type="number" min="0" value={formData.quantite} onChange={(e) => setFormData(f => ({ ...f, quantite: e.target.value }))} placeholder="0" className="text-2xl font-bold text-center" />
+                  <ChampNombre entier name="quantite" min="0" value={formData.quantite} onChange={(e) => setFormData(f => ({ ...f, quantite: e.target.value }))} placeholder="0" className="text-2xl font-bold text-center" />
                 </div>
               </div>
               {/* Bug feedback testeur 2026-05-26 (cmpm7bxyu) — prévision
@@ -897,11 +897,11 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div className="space-y-2">
                   <Label>Casses</Label>
-                  <Input name="casses" type="number" min="0" value={formData.casses} onChange={(e) => setFormData(f => ({ ...f, casses: e.target.value }))} />
+                  <ChampNombre entier name="casses" min="0" value={formData.casses} onChange={(e) => setFormData(f => ({ ...f, casses: e.target.value }))} />
                 </div>
                 <div className="space-y-2">
                   <Label>Œufs souillés</Label>
-                  <Input name="sales" type="number" min="0" value={formData.sales} onChange={(e) => setFormData(f => ({ ...f, sales: e.target.value }))} />
+                  <ChampNombre entier name="sales" min="0" value={formData.sales} onChange={(e) => setFormData(f => ({ ...f, sales: e.target.value }))} />
                 </div>
                 <div className="space-y-2">
                   <Label>Calibre</Label>
@@ -983,8 +983,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                 </div>
                 <div className="space-y-2">
                   <Label>Quantité *</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre entier
                     min="1"
                     value={sortieForm.quantite}
                     onChange={(event) => setSortieForm((form) => ({ ...form, quantite: event.target.value }))}
@@ -1623,9 +1622,8 @@ function VentesSubTab({ year }: { year?: number } = {}) {
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="vente-taux-tva">TVA *</Label>
-                  <Input
+                  <ChampNombre
                     id="vente-taux-tva"
-                    type="number"
                     min="0"
                     max="100"
                     step="0.1"
@@ -2082,7 +2080,7 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2"><Label>Date</Label><Input type="date" value={formData.date} onChange={(e) => setFormData(f => ({ ...f, date: e.target.value }))} /></div>
-                <div className="space-y-2"><Label>Quantité</Label><Input type="number" min="1" max={(() => {
+                <div className="space-y-2"><Label>Quantité</Label><ChampNombre entier min="1" max={(() => {
                   // Plafond de la route (POST) : part collective du lot choisi. Une
                   // modification (PATCH) n'est pas plafonnée par la route.
                   const lot = editingId === null ? lots.find((l) => l.id.toString() === formData.lotId) : undefined

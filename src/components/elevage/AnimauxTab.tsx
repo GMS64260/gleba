@@ -78,6 +78,7 @@ import {
   placeholderIdentifiant,
   type TypeIdentifiant,
 } from '@/lib/identification-animal'
+import { ChampNombre } from '@/components/ui/champ-decimal'
 
 // ============================================================
 // Types
@@ -1188,8 +1189,7 @@ function AnimauxSubTab() {
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>Prix achat</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre
                     min="0"
                     step="0.01"
                     value={formData.prixAchat}
@@ -1215,7 +1215,7 @@ function AnimauxSubTab() {
                 </div>
                 <div className="space-y-2">
                   <Label>Poids (kg)</Label>
-                  <Input type="number" step="0.1" value={formData.poidsActuel} onChange={(e) => setFormData(f => ({ ...f, poidsActuel: e.target.value }))} />
+                  <ChampNombre step="0.1" value={formData.poidsActuel} onChange={(e) => setFormData(f => ({ ...f, poidsActuel: e.target.value }))} />
                 </div>
               </div>
               <div className="space-y-3 rounded-md border p-3">
@@ -1816,11 +1816,11 @@ function AnimauxSubTab() {
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Poids vif (kg)</Label>
-                <Input type="number" step="0.1" value={abattageForm.poidsVif} onChange={(e) => setAbattageForm(f => ({ ...f, poidsVif: e.target.value }))} />
+                <ChampNombre step="0.1" value={abattageForm.poidsVif} onChange={(e) => setAbattageForm(f => ({ ...f, poidsVif: e.target.value }))} />
               </div>
               <div className="space-y-2">
                 <Label>Poids carcasse (kg)</Label>
-                <Input type="number" step="0.1" value={abattageForm.poidsCarcasse} onChange={(e) => setAbattageForm(f => ({ ...f, poidsCarcasse: e.target.value }))} />
+                <ChampNombre step="0.1" value={abattageForm.poidsCarcasse} onChange={(e) => setAbattageForm(f => ({ ...f, poidsCarcasse: e.target.value }))} />
               </div>
             </div>
             {abattageForm.poidsVif && abattageForm.poidsCarcasse && (
@@ -1831,7 +1831,7 @@ function AnimauxSubTab() {
             {abattageForm.destination === 'vente' && (
               <div className="space-y-2">
                 <Label>Prix de vente (€)</Label>
-                <Input type="number" step="0.01" value={abattageForm.prixVente} onChange={(e) => setAbattageForm(f => ({ ...f, prixVente: e.target.value }))} placeholder="Prix total" />
+                <ChampNombre step="0.01" value={abattageForm.prixVente} onChange={(e) => setAbattageForm(f => ({ ...f, prixVente: e.target.value }))} placeholder="Prix total" />
               </div>
             )}
             <div className="space-y-2">
@@ -1878,7 +1878,7 @@ function AnimauxSubTab() {
               </div>
               <div className="space-y-2">
                 <Label>Prix de vente (€) *</Label>
-                <Input type="number" step="0.01" value={venteForm.prixUnitaire} onChange={(e) => setVenteForm(f => ({ ...f, prixUnitaire: e.target.value }))} placeholder="0.00" />
+                <ChampNombre step="0.01" value={venteForm.prixUnitaire} onChange={(e) => setVenteForm(f => ({ ...f, prixUnitaire: e.target.value }))} placeholder="0.00" />
               </div>
             </div>
             <div className="space-y-2">
@@ -2376,7 +2376,7 @@ function LotsSubTab() {
                   </div>
                   <div className="space-y-2">
                     <Label>{editingLotId !== null ? "Quantité à l'arrivée *" : "Quantité *"}</Label>
-                    <Input type="number" min={0} value={formData.quantiteInitiale} onChange={(e) => setFormData(f => ({ ...f, quantiteInitiale: e.target.value }))} />
+                    <ChampNombre entier min={0} value={formData.quantiteInitiale} onChange={(e) => setFormData(f => ({ ...f, quantiteInitiale: e.target.value }))} />
                     {editingLotId !== null && (
                       <p className="text-xs text-muted-foreground">
                         Nombre de têtes entrées à la mise en place. Le corriger déplace l’effectif du même écart ; ce n’est pas l’endroit où noter une perte ou une vente.
@@ -2391,7 +2391,7 @@ function LotsSubTab() {
                   </div>
                   <div className="space-y-2">
                     <Label>Prix total</Label>
-                    <Input type="number" min="0" step="0.01" value={formData.prixAchatTotal} onChange={(e) => setFormData(f => ({ ...f, prixAchatTotal: e.target.value }))} />
+                    <ChampNombre min="0" step="0.01" value={formData.prixAchatTotal} onChange={(e) => setFormData(f => ({ ...f, prixAchatTotal: e.target.value }))} />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
@@ -2757,7 +2757,7 @@ function LotsSubTab() {
               </div>
               <div className="space-y-2">
                 <Label>Quantité *</Label>
-                <Input type="number" min="1" max={abatLotDialog ? partCollectiveLot(abatLotDialog) || undefined : undefined} value={abatLotForm.quantite} onChange={(e) => setAbatLotForm(f => ({ ...f, quantite: e.target.value }))} />
+                <ChampNombre entier min="1" max={abatLotDialog ? partCollectiveLot(abatLotDialog) || undefined : undefined} value={abatLotForm.quantite} onChange={(e) => setAbatLotForm(f => ({ ...f, quantite: e.target.value }))} />
               </div>
               <div className="space-y-2">
                 <Label>Destination *</Label>
@@ -2774,17 +2774,17 @@ function LotsSubTab() {
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Poids vif total (kg)</Label>
-                <Input type="number" step="0.1" value={abatLotForm.poidsVif} onChange={(e) => setAbatLotForm(f => ({ ...f, poidsVif: e.target.value }))} />
+                <ChampNombre step="0.1" value={abatLotForm.poidsVif} onChange={(e) => setAbatLotForm(f => ({ ...f, poidsVif: e.target.value }))} />
               </div>
               <div className="space-y-2">
                 <Label>Poids carcasse total (kg)</Label>
-                <Input type="number" step="0.1" value={abatLotForm.poidsCarcasse} onChange={(e) => setAbatLotForm(f => ({ ...f, poidsCarcasse: e.target.value }))} />
+                <ChampNombre step="0.1" value={abatLotForm.poidsCarcasse} onChange={(e) => setAbatLotForm(f => ({ ...f, poidsCarcasse: e.target.value }))} />
               </div>
             </div>
             {abatLotForm.destination === 'vente' && (
               <div className="space-y-2">
                 <Label>Prix de vente total (€)</Label>
-                <Input type="number" step="0.01" value={abatLotForm.prixVente} onChange={(e) => setAbatLotForm(f => ({ ...f, prixVente: e.target.value }))} />
+                <ChampNombre step="0.01" value={abatLotForm.prixVente} onChange={(e) => setAbatLotForm(f => ({ ...f, prixVente: e.target.value }))} />
               </div>
             )}
             <div className="grid grid-cols-2 gap-4">

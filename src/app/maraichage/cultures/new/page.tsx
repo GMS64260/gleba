@@ -4,7 +4,7 @@
  * Page de création d'une nouvelle culture
  */
 
-import { ChampDecimalNombre } from "@/components/ui/champ-decimal"
+import { ChampDecimalNombre, ChampNombre } from "@/components/ui/champ-decimal"
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -1023,8 +1023,7 @@ export default function NewCulturePage() {
                     <FormItem>
                       <FormLabel>Année</FormLabel>
                       <FormControl>
-                        <Input
-                          type="number"
+                        <ChampNombre entier
                           min="2000"
                           max="2100"
                           {...field}
@@ -1262,8 +1261,7 @@ export default function NewCulturePage() {
                       <FormItem>
                         <FormLabel>Nb rangs</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min="1"
                             {...field}
                             value={field.value ?? ""}
@@ -1289,8 +1287,7 @@ export default function NewCulturePage() {
                       <FormItem>
                         <FormLabel>Espacement (cm)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min="1"
                             {...field}
                             value={field.value ?? ""}
@@ -1316,8 +1313,7 @@ export default function NewCulturePage() {
                           {libelleQuantitePlants(quantiteManuelle)} ⓘ
                         </FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             step="0.1"
                             {...field}
                             value={field.value ?? ""}

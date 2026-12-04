@@ -73,3 +73,45 @@ describe('filtrerSaisieDecimale', () => {
     expect(filtrerSaisieDecimale('4-2')).toBe('42')
   })
 })
+
+describe('champ numérique en texte (ChampNombre)', () => {
+  it('transmet le nombre en notation à point, vide pour un champ vide ou illisible', async () => {
+    const { valeurDeSaisie } = await import('./nombre')
+    expect(valeurDeSaisie('2,50')).toBe('2.5')
+    expect(valeurDeSaisie('2,')).toBe('2')
+    expect(valeurDeSaisie('1 200,5')).toBe('1200.5')
+    expect(valeurDeSaisie('0')).toBe('0')
+    expect(valeurDeSaisie('')).toBe('')
+    expect(valeurDeSaisie('1,2,3')).toBe('')
+    expect(valeurDeSaisie('-')).toBe('')
+  })
+
+  it('affiche la valeur de l’état telle quelle, zéro compris', async () => {
+    const { versSaisieNombre } = await import('./nombre')
+    expect(versSaisieNombre(0)).toBe('0')
+    expect(versSaisieNombre(2.5)).toBe('2.5')
+    expect(versSaisieNombre('2.50')).toBe('2.50')
+    expect(versSaisieNombre(null)).toBe('')
+    expect(versSaisieNombre(NaN)).toBe('')
+  })
+
+  it('applique les bornes d’un champ numérique natif, en français', async () => {
+    const { motifRefusNombre } = await import('./nombre')
+    expect(motifRefusNombre('', { min: 1 })).toBe('')
+    expect(motifRefusNombre('2,5', { min: '0', step: '0.1' })).toBe('')
+    expect(motifRefusNombre('0,3', { min: '0', step: '0.1' })).toBe('')
+    expect(motifRefusNombre('-2', { min: '0' })).toBe('La valeur doit être supérieure ou égale à 0.')
+    expect(motifRefusNombre('2,5', { max: 2 })).toBe('La valeur doit être inférieure ou égale à 2.')
+    expect(motifRefusNombre('0,2', { min: '0.3' })).toBe('La valeur doit être supérieure ou égale à 0,3.')
+    expect(motifRefusNombre('2,5', { min: '0', step: '1' })).toBe('Indiquez un nombre entier.')
+    expect(motifRefusNombre('2,5', { entier: true })).toBe('Indiquez un nombre entier.')
+    expect(motifRefusNombre('25', { entier: true })).toBe('')
+    expect(motifRefusNombre('0,25', { min: 0, step: '0.1' })).toBe('Valeur non admise : le pas est de 0,1.')
+    expect(motifRefusNombre('0,25', { min: 0, step: 'any' })).toBe('')
+    // Sans min, le pas ne refuse rien : dose de 0,075 au pas de 0,01, température de 12,3 au pas de 0,5.
+    expect(motifRefusNombre('0,075', { step: '0.01' })).toBe('')
+    expect(motifRefusNombre('12,3', { step: '0.5' })).toBe('')
+    expect(motifRefusNombre('2,5', {})).toBe('')
+    expect(motifRefusNombre('1,2,3', {})).toBe('Indiquez un nombre.')
+  })
+})

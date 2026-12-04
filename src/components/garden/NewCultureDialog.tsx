@@ -37,6 +37,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { cocherApresSaisieManuelle, etapeDejaRealisable } from "@/lib/cultures/deja-fait"
 import { nbPlantsCulture } from "@/lib/cultures/quantite-plants"
 import { AIDE_QUANTITE_PLANTS, libelleQuantitePlants, useQuantiteManuelle } from "@/hooks/use-quantite-manuelle"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface ITPData {
   id: string
@@ -512,23 +513,22 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label className="text-xs">Longueur (m)</Label>
-              <Input type="number" step="0.1" className="mt-1" value={longueur ?? ""} onChange={e => setLongueur(e.target.value ? parseFloat(e.target.value) : null)} />
+              <ChampNombre step="0.1" className="mt-1" value={longueur ?? ""} onChange={e => setLongueur(e.target.value ? parseFloat(e.target.value) : null)} />
             </div>
             <div>
               <Label className="text-xs">Nb rangs</Label>
-              <Input type="number" min="1" className="mt-1" value={nbRangs ?? ""} onChange={e => setNbRangs(e.target.value ? parseInt(e.target.value) : null)} />
+              <ChampNombre entier min="1" className="mt-1" value={nbRangs ?? ""} onChange={e => setNbRangs(e.target.value ? parseInt(e.target.value) : null)} />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label className="text-xs">Espacement (cm)</Label>
-              <Input type="number" min="1" className="mt-1" value={espacement ?? ""} onChange={e => setEspacement(e.target.value ? parseInt(e.target.value) : null)} />
+              <ChampNombre entier min="1" className="mt-1" value={espacement ?? ""} onChange={e => setEspacement(e.target.value ? parseInt(e.target.value) : null)} />
             </div>
             <div>
               <Label className="text-xs" title={AIDE_QUANTITE_PLANTS}>{libelleQuantitePlants(quantiteManuelle)}</Label>
-              <Input
-                type="number"
+              <ChampNombre
                 className="mt-1"
                 value={quantite ?? ""}
                 onChange={e => {

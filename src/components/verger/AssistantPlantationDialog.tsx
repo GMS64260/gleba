@@ -47,6 +47,7 @@ import {
 } from "@/data/essences-forestieres"
 import { getAidesByType, NIVEAU_LIBELLE } from "@/data/aides-plantation"
 import { libelleForesterie } from "@/lib/verger/libelles-foresterie"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 const TYPES_PROJET: Array<{ value: TypeFormation; label: string; icon: React.ComponentType<{ className?: string }>; description: string }> = [
   { value: "forestier_futaie", label: "Futaie forestière", icon: Trees, description: "Bois d'œuvre, cycle long (50-150 ans). Ex : chêne, hêtre, douglas." },
@@ -641,8 +642,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                       </div>
                       <div>
                         <Label>Âge au moment de la coupe (années)</Label>
-                        <Input
-                          type="number"
+                        <ChampNombre entier
                           value={state.ageAvantCoupe}
                           onChange={(e) => update({ ageAvantCoupe: e.target.value })}
                           placeholder="ex: 50"
@@ -652,8 +652,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
 
                     <div>
                       <Label>Surface initiale (ha) avant la coupe</Label>
-                      <Input
-                        type="number"
+                      <ChampNombre
                         step="0.01"
                         value={state.surfacePrecedenteHa}
                         onChange={(e) => update({ surfacePrecedenteHa: e.target.value })}
@@ -712,8 +711,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
 
               <div>
                 <Label>Surface à replanter (hectares)</Label>
-                <Input
-                  type="number"
+                <ChampNombre
                   step="0.01"
                   value={state.surfaceHa}
                   onChange={(e) => update({ surfaceHa: e.target.value })}
@@ -883,8 +881,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <Label>Densité (plants/ha)</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre
                     value={state.densitePlantsParHa}
                     onChange={(e) => {
                       // Champ vidé : la densité redevient celle du type choisi.
@@ -903,8 +900,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                 </div>
                 <div>
                   <Label>Nombre total de plants</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre entier
                     value={state.nombrePlants}
                     onChange={(e) => {
                       // cmsog29er — une saisie manuelle fige la valeur : plus
@@ -916,8 +912,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                 </div>
                 <div>
                   <Label>Espacement rang (m)</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre
                     step="0.1"
                     value={state.ecartementRang}
                     onChange={(e) => update({ ecartementRang: e.target.value })}
@@ -926,8 +921,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                 </div>
                 <div>
                   <Label>Espacement plant (m)</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre
                     step="0.1"
                     value={state.ecartementPlant}
                     onChange={(e) => update({ ecartementPlant: e.target.value })}
@@ -1006,8 +1000,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
 
               <div>
                 <Label>Prix unitaire (€/plant)</Label>
-                <Input
-                  type="number"
+                <ChampNombre
                   step="0.01"
                   value={state.prixUnitaire}
                   onChange={(e) => update({ prixUnitaire: e.target.value })}
@@ -1017,8 +1010,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
 
               <div>
                 <Label>Budget total prévu (€)</Label>
-                <Input
-                  type="number"
+                <ChampNombre
                   step="0.01"
                   value={state.budgetPrevu}
                   onChange={(e) => {

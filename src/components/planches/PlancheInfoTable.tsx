@@ -12,6 +12,7 @@ import { InlineEditField } from "./InlineEditField"
 import { libelleIrrigation } from "@/lib/planches/libelle-irrigation"
 import { Droplets, Ruler, MapPin, Loader2, Satellite, Pencil, RotateCw } from "lucide-react"
 import { alertDialog } from "@/lib/global-dialog"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
 
 interface Planche {
   id: string
@@ -359,9 +360,11 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                   <InlineEditField
                     value={planche.annee ?? null}
                     onSave={async (v) => {
-                      const annee = v ? parseInt(v, 10) : null
-                      if (v && (!Number.isInteger(annee) || (annee as number) < 2000 || (annee as number) > 2100)) {
-                        await alertDialog("Année invalide : indiquez une année entre 2000 et 2100.")
+                      // `parseInt` tronquait « 2027.5 » en 2027 : l'ancrage de la
+                      // rotation reculait d'un an sans rien dire (D338).
+                      const annee = v ? lireNombreSaisi(v) : null
+                      if (annee !== null && (!Number.isInteger(annee) || annee < 2000 || annee > 2100)) {
+                        await alertDialog("Année invalide : indiquez une année entière entre 2000 et 2100.")
                         return
                       }
                       await handleUpdate('annee', annee)

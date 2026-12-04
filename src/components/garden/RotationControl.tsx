@@ -17,7 +17,7 @@
 import * as React from "react"
 import { RotateCcw, RotateCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 /** Normalise un angle dans [0, 360), arrondi au dixième de degré. */
 export function normaliserAngle(deg: number): number {
@@ -63,9 +63,8 @@ export function RotationControl({ angle, onChange, idPrefix }: RotationControlPr
         <label htmlFor={inputId} className="text-sm text-muted-foreground">
           Rotation
         </label>
-        <Input
+        <ChampNombre
           id={inputId}
-          type="number"
           inputMode="decimal"
           step="0.5"
           min={0}

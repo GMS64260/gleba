@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button"
 import { confirmDialog } from "@/lib/global-dialog"
 import { alerteSaisonRecolteArbre, retirerMarqueSaison, type PeriodeRecolteVariete } from "@/lib/verger/saison-recolte-arbre"
 import { Input } from "@/components/ui/input"
-import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Badge } from "@/components/ui/badge"
@@ -994,8 +994,7 @@ function RecoltesFruitsSubTab() {
               </div>
               <div>
                 <Label>Quantité (kg) *</Label>
-                <Input
-                  type="number"
+                <ChampNombre
                   step="any"
                   min="0"
                   value={newRecolte.quantite}
@@ -1024,8 +1023,7 @@ function RecoltesFruitsSubTab() {
               </div>
               <div>
                 <Label>Prix/kg</Label>
-                <Input
-                  type="number"
+                <ChampNombre
                   step="0.01"
                   min="0"
                   value={newRecolte.prixKg}
@@ -1886,8 +1884,7 @@ function ProductionBoisSubTab() {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label>Volume (m³)</Label>
-                <Input
-                  type="number"
+                <ChampNombre
                   step="any"
                   min="0"
                   value={newProduction.volumeM3}
@@ -1896,8 +1893,7 @@ function ProductionBoisSubTab() {
               </div>
               <div>
                 <Label>Poids (kg)</Label>
-                <Input
-                  type="number"
+                <ChampNombre
                   step="any"
                   min="0"
                   value={newProduction.poidsKg}
