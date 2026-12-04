@@ -755,9 +755,28 @@ export async function computeStocksUnifies(userId: string) {
   const recoltesAnnee = await prisma.recolte.findMany({
     // Récoltes de l'année : sans les lots d'inventaire, nés d'un comptage.
     where: { userId, date: { gte: startOfYear, lte: endOfYear }, cultureId: { not: null } },
-    select: { statut: true, unite: true, quantite: true, stockDisponibleCommercial: true },
+    select: { id: true, statut: true, unite: true, quantite: true, stockDisponibleCommercial: true },
   })
-  const { parStatut: parStatutVentile, total: totalVentile } = concilierRecoltes(recoltesAnnee)
+  // Nature des sorties des lots liés (perte, don…) : lue au journal, sinon
+  // tout ce qui manque à un lot lié serait dit « livré ».
+  const lotsLies = recoltesAnnee.filter((r) => r.statut === 'en_stock' && r.stockDisponibleCommercial != null).map((r) => r.id)
+  const sortiesParLot = new Map<number, Record<string, number>>()
+  if (lotsLies.length) {
+    const mouvements = await prisma.mouvementStockCommercial.groupBy({
+      by: ['recolteId', 'nature'],
+      where: { userId, recolteId: { in: lotsLies } },
+      _sum: { quantite: true },
+    })
+    for (const m of mouvements) {
+      if (m.recolteId == null) continue
+      const sorties = sortiesParLot.get(m.recolteId) ?? {}
+      sorties[m.nature] = (sorties[m.nature] ?? 0) + (m._sum.quantite ?? 0)
+      sortiesParLot.set(m.recolteId, sorties)
+    }
+  }
+  const { parStatut: parStatutVentile, total: totalVentile } = concilierRecoltes(
+    recoltesAnnee.map((r) => ({ ...r, sorties: sortiesParLot.get(r.id) })),
+  )
   const parStatut: Record<string, number> = {}
   const parStatutTexte: Record<string, string> = {}
   for (const [statut, ventilation] of Object.entries(parStatutVentile)) {

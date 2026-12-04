@@ -25,4 +25,32 @@ describe('concilierRecoltes (D388)', () => {
     expect(total).toEqual({ kg: 5, botte: 10 })
     expect(parStatut).toEqual({ vendu: { kg: 4 }, 'livré': { botte: 10 }, perdu: { kg: 1 } })
   })
+
+  it('range au bon poste la perte et le don d’un lot lié, le reste de la part sortie restant « livré »', () => {
+    const { parStatut, total } = concilierRecoltes([
+      {
+        statut: 'en_stock', unite: 'kg', quantite: 20, stockDisponibleCommercial: 16,
+        sorties: { livraison: 2.5, perte: 1, don: 0.5 },
+      },
+    ])
+    expect(total).toEqual({ kg: 20 })
+    expect(parStatut).toEqual({ en_stock: { kg: 16 }, perte: { kg: 1 }, don: { kg: 0.5 }, 'livré': { kg: 2.5 } })
+  })
+
+  it('range les sorties de caisse avec les mêmes postes et ignore une nature annulée ou inconnue', () => {
+    const { parStatut } = concilierRecoltes([
+      {
+        statut: 'en_stock', unite: 'kg', quantite: 10, stockDisponibleCommercial: 6,
+        sorties: { caisse_perte: 1, caisse_personnel: 0.5, perte: 0, don: -1, autre: 2 },
+      },
+    ])
+    expect(parStatut).toEqual({ en_stock: { kg: 6 }, perte: { kg: 1 }, consomme: { kg: 0.5 }, 'livré': { kg: 2.5 } })
+  })
+
+  it('ne sort jamais plus d’un poste que ce qui manque au lot', () => {
+    const { parStatut } = concilierRecoltes([
+      { statut: 'en_stock', unite: 'kg', quantite: 5, stockDisponibleCommercial: 4, sorties: { perte: 3 } },
+    ])
+    expect(parStatut).toEqual({ en_stock: { kg: 4 }, perte: { kg: 1 } })
+  })
 })

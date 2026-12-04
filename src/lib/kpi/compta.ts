@@ -358,15 +358,30 @@ export async function chargerFacturesRevenus(userId: string, debut: Date, fin: D
   }
 
   const moduleParFacture = new Map<number, ModuleCompta | null>()
+  // Facture à ligne de stock qui ne porte aucune vente d'atelier : son revenu
+  // n'existe dans aucune table de ventes (la sortie de stock ne crée ni vente
+  // ni lot « vendu »). Le graphique des revenus la range par ce type (D395).
+  const stockSansVenteParFacture = new Map<number, string | null>()
   for (const f of [...factures, ...origines]) {
+    const typesStock = [...new Set(f.lignes.map((l) => l.articleStockType).filter((t): t is string => !!t))]
+    const ventePortee = moduleDesVentesPortees({ ...f._count, recoltes: recoltesParFacture.get(f.id) ?? 0 }) != null
+    stockSansVenteParFacture.set(f.id, typesStock.length && !ventePortee ? (typesStock.length === 1 ? typesStock[0] : 'mixte') : null)
     const modulesStock = [...new Set(f.lignes.filter((l) => l.articleStockType).map((l): ModuleCompta => l.articleStockType === 'recolte' ? 'potager' : ['fruit', 'bois', 'transforme'].includes(l.articleStockType!) ? 'verger' : ['oeufs', 'ruche', 'fromage'].includes(l.articleStockType!) ? 'elevage' : 'autre'))]
     if (modulesStock.length) { moduleParFacture.set(f.id, modulesStock.length === 1 ? modulesStock[0] : 'autre'); continue }
     moduleParFacture.set(f.id, moduleDesVentesPortees({ ...f._count, recoltes: recoltesParFacture.get(f.id) ?? 0 }))
   }
 
-  return factures.map(f => ({ ...f, moduleSource: f.type === 'avoir'
-    ? f.factureOrigineId != null ? moduleParFacture.get(f.factureOrigineId) ?? null : null
-    : moduleParFacture.get(f.id) ?? null }))
+  // Un avoir suit sa facture d'origine, pour le module comme pour le type de stock.
+  const idDeReference = (f: { id: number; type: string; factureOrigineId: number | null }) =>
+    f.type === 'avoir' ? f.factureOrigineId : f.id
+  return factures.map(f => {
+    const reference = idDeReference(f)
+    return {
+      ...f,
+      moduleSource: reference != null ? moduleParFacture.get(reference) ?? null : null,
+      stockSansVente: reference != null ? stockSansVenteParFacture.get(reference) ?? null : null,
+    }
+  })
 }
 
 /** Revenus par devise et module ; ventilation scalaire indisponible en mélange. */

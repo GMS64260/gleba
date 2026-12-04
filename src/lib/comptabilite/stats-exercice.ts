@@ -471,7 +471,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   const partsFactures = partsFacturesSansVente(
     facturesExercice,
     (f) => monnaieFacture(f.emetteurSnapshot, f.date),
-    COLORS.service,
+    (cle) => COLORS[cle as keyof typeof COLORS] ?? COLORS.autre,
   )
   const partsCategorie: Array<{ categorie: string; montant: number; couleur: string; monnaie: Devise | null }> = [
     ...ventesElevage.map((v) => ({

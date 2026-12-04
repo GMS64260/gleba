@@ -15,6 +15,7 @@ import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { getActeurId } from "@/lib/exploitation/garde-session"
 import { MESSAGES_REFUS_DEMO, refusSiCompteDemo } from "@/lib/demo-garde"
+import { refusReglagesPlan } from "@/lib/jardin/reglages-plan"
 
 export const dynamic = "force-dynamic"
 export const revalidate = 0
@@ -73,6 +74,21 @@ export async function PUT(request: NextRequest) {
 
   if (!body || typeof body !== "object") {
     return NextResponse.json({ error: "Corps invalide" }, { status: 400 })
+  }
+
+  // Réglages du plan du jardin : bornes vérifiées ici aussi, rien n'est écrit
+  // si l'un d'eux est hors bornes (D344).
+  if ("gardenSettings" in body) {
+    let reglages: unknown = (body as Record<string, unknown>).gardenSettings
+    if (typeof reglages === "string") {
+      try {
+        reglages = JSON.parse(reglages)
+      } catch {
+        reglages = null
+      }
+    }
+    const refus = refusReglagesPlan(reglages)
+    if (refus) return NextResponse.json({ error: refus }, { status: 400, headers: NO_STORE })
   }
 
   // Upsert chaque préférence

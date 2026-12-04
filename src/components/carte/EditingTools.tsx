@@ -10,8 +10,8 @@ import { useEffect, useRef, useCallback } from "react"
 import { useMap } from "react-leaflet"
 import L from "leaflet"
 import "leaflet-draw"
-import type { Feature, Geometry } from "geojson"
-import { geometrieEditable } from "@/lib/geo-utils"
+import type { Feature, Geometry, Polygon } from "geojson"
+import { contoursEditables, geometrieEditable, recomposerContours } from "@/lib/geo-utils"
 
 /**
  * Polygone Leaflet enrichi par Leaflet.Draw : `editing` est le handler
@@ -41,15 +41,23 @@ export default function EditingTools({
 }: EditingToolsProps) {
   const map = useMap()
   const featureGroupRef = useRef<L.FeatureGroup | null>(null)
-  const polygonRef = useRef<L.Polygon | null>(null)
+  // Un polygone, sauf en mode « Sommets » sur une parcelle à plusieurs
+  // contours : un polygone éditable par contour.
+  const polygonsRef = useRef<L.Polygon[]>([])
   const isDraggingRef = useRef(false)
   const dragStartRef = useRef<L.LatLng | null>(null)
 
   const extractGeometry = useCallback(() => {
-    const polygon = polygonRef.current
-    if (!polygon) return null
-    const geojson = polygon.toGeoJSON()
-    return JSON.stringify(geojson.geometry)
+    const polygones = polygonsRef.current
+    if (polygones.length === 0) return null
+    if (polygones.length === 1) return JSON.stringify(polygones[0].toGeoJSON().geometry)
+    // Plusieurs contours édités séparément : la parcelle reste un MultiPolygon.
+    const contours = polygones
+      .map((p) => p.toGeoJSON().geometry)
+      .filter((g): g is Polygon => g.type === "Polygon")
+      .map((g) => ({ coordinates: g.coordinates as number[][][] }))
+    const recomposee = recomposerContours(contours)
+    return recomposee ? JSON.stringify(recomposee) : null
   }, [])
 
   // Event custom pour confirmer l'édition depuis le parent
@@ -73,21 +81,25 @@ export default function EditingTools({
   useEffect(() => {
     if (!map || !isEditing || !geometry) return
 
-    let geoObj: Geometry
+    let geoObjs: Geometry[]
     try {
       // D399 — une parcelle du cadastre (MultiPolygon à une composante) s'édite
-      // comme le polygone qu'elle est ; à plusieurs composantes, on renonce
-      // proprement au lieu de planter l'écran.
+      // comme le polygone qu'elle est. À plusieurs composantes, l'éditeur de
+      // sommets de Leaflet.Draw plantait : chaque contour devient un polygone
+      // éditable à part, recomposés à la confirmation.
       const lue = JSON.parse(geometry) as Geometry
       const editable = geometrieEditable(lue)
-      if (editable) geoObj = editable
-      // Le déplacement sait translater plusieurs contours : seul le mode
-      // « Sommets » renonce.
-      else if (mode === "move") geoObj = lue
+      if (editable) geoObjs = [editable]
+      // Le déplacement translate tous les contours d'un seul geste.
+      else if (mode === "move") geoObjs = [lue]
       else {
-        console.warn("EditingTools: géométrie à plusieurs contours, non éditable ici")
-        onCancel()
-        return
+        const contours = contoursEditables(lue)
+        if (!contours) {
+          console.error("EditingTools: géométrie non éditable")
+          onCancel()
+          return
+        }
+        geoObjs = contours
       }
     } catch {
       console.error("EditingTools: géométrie invalide")
@@ -101,35 +113,40 @@ export default function EditingTools({
 
     const color = couleur || "#16a34a"
 
-    const feature: Feature = { type: "Feature", properties: {}, geometry: geoObj }
-    const geoLayer = L.geoJSON(
-      feature,
-      {
-        style: {
-          color: "#2563eb",
-          weight: 3,
-          fillColor: color,
-          fillOpacity: 0.3,
-          dashArray: mode === "move" ? "8 4" : undefined,
-        },
-      }
-    )
+    const polygones: PolygoneEditable[] = []
+    for (const geoObj of geoObjs) {
+      const feature: Feature = { type: "Feature", properties: {}, geometry: geoObj }
+      const geoLayer = L.geoJSON(
+        feature,
+        {
+          style: {
+            color: "#2563eb",
+            weight: 3,
+            fillColor: color,
+            fillOpacity: 0.3,
+            dashArray: mode === "move" ? "8 4" : undefined,
+          },
+        }
+      )
+      const couche = geoLayer.getLayers()[0] as PolygoneEditable | undefined
+      if (couche) polygones.push(couche)
+    }
 
-    const layers = geoLayer.getLayers()
-    if (layers.length === 0) {
+    if (polygones.length !== geoObjs.length) {
+      map.removeLayer(fg)
+      featureGroupRef.current = null
       onCancel()
       return
     }
 
-    const polygon = layers[0] as PolygoneEditable
-    fg.addLayer(polygon)
-    polygonRef.current = polygon
+    for (const p of polygones) fg.addLayer(p)
+    polygonsRef.current = polygones
+    // Le déplacement ne manie qu'un polygone (tous les contours ensemble).
+    const polygon = polygones[0]
     let retirerEcouteurs: (() => void) | null = null
 
     if (mode === "vertices") {
-      if (polygon.editing) {
-        polygon.editing.enable()
-      }
+      for (const p of polygones) p.editing?.enable()
     } else if (mode === "move") {
       // D398 — événements de pointeur (souris, doigt, stylet) posés sur le
       // tracé : avec les seuls événements souris de Leaflet, le déplacement
@@ -185,21 +202,21 @@ export default function EditingTools({
       }
     }
 
-    const bounds = polygon.getBounds()
+    const bounds = fg.getBounds()
     if (bounds.isValid()) {
       map.fitBounds(bounds, { padding: [60, 60], maxZoom: 18 })
     }
 
     return () => {
-      if (mode === "vertices" && polygon.editing) {
-        polygon.editing.disable()
+      if (mode === "vertices") {
+        for (const p of polygones) p.editing?.disable()
       }
       retirerEcouteurs?.()
       isDraggingRef.current = false
       map.dragging.enable()
       map.removeLayer(fg)
       featureGroupRef.current = null
-      polygonRef.current = null
+      polygonsRef.current = []
     }
   }, [map, isEditing, geometry, mode, couleur, onCancel])
 

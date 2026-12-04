@@ -29,6 +29,7 @@ import { confirmDialog } from '@/lib/global-dialog'
 import { todayLocalISO } from '@/lib/format-utils'
 import { useIsDemoAccount } from '@/hooks/use-is-demo'
 import { MESSAGES_REFUS_DEMO } from '@/lib/demo'
+import { nettoyerReglagesPlan, refusReglagesPlan } from '@/lib/jardin/reglages-plan'
 import { DEFAULT_NOTIF_PREFS, parseNotifPrefs, type NotifPrefs } from '@/lib/notifications/prefs'
 import {
   BRIEFING_AUTO_PAR_DEFAUT,
@@ -221,7 +222,7 @@ function ParametresContent() {
       if (stored) {
         try {
           const parsed = JSON.parse(stored)
-          setSettings({ ...defaultSettings, ...parsed })
+          setSettings(nettoyerReglagesPlan({ ...defaultSettings, ...parsed }, defaultSettings))
         } catch {
           // ignore
         }
@@ -233,7 +234,7 @@ function ParametresContent() {
         const prefs = await res.json()
         const remote = prefs?.[SETTINGS_PREF_KEY]
         if (remote && typeof remote === 'object' && !cancelled) {
-          const merged = { ...defaultSettings, ...remote }
+          const merged = nettoyerReglagesPlan({ ...defaultSettings, ...remote }, defaultSettings)
           setSettings(merged)
           localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged))
           setServerSynced(true)
@@ -349,6 +350,13 @@ function ParametresContent() {
   }
 
   const handleSave = async () => {
+    // Les attributs min / max des champs ne bloquent rien (le bouton n'est pas
+    // dans un formulaire) : refus ici, avant toute écriture (D344).
+    const refus = refusReglagesPlan(settings)
+    if (refus) {
+      toast({ variant: 'destructive', title: 'Réglages non enregistrés', description: refus })
+      return
+    }
     setSaving(true)
     // BUG #10 : on écrit localStorage SYNCHRONIQUEMENT (UX immédiate) puis
     // on POST au serveur. Si le POST échoue, on prévient l'utilisateur que

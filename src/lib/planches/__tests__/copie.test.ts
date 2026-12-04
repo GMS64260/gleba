@@ -82,6 +82,8 @@ describe("copie d'une planche (ticket QA du 2026-10-19)", () => {
   it("recalcule la surface depuis les dimensions, garde la surface saisie seule", () => {
     expect(attributsCopiePlanche({ ...SOURCE, surface: 99 }).surface).toBe(18)
     expect(attributsCopiePlanche({ ...SOURCE, largeur: null, longueur: null, surface: 12 }).surface).toBe(12)
+    // Une source large de zéro ne transmet pas sa surface périmée (D337).
+    expect(attributsCopiePlanche({ ...SOURCE, largeur: 0, surface: 12 }).surface).toBeNull()
   })
 
   it("numérote depuis le nom de base et pose les copies côte à côte, 0,4 m d'écart", () => {

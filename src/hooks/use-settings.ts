@@ -4,6 +4,7 @@
  */
 
 import { useState, useEffect } from 'react'
+import { nettoyerReglagesPlan } from '@/lib/jardin/reglages-plan'
 
 export const SETTINGS_KEY = 'gleba_settings'
 
@@ -64,7 +65,9 @@ export function useSettings(parcelleId?: string | null): GardenSettings {
     if (stored) {
       try {
         const parsed = JSON.parse(stored)
-        setSettings({ ...defaultSettings, ...parsed })
+        // Un réglage enregistré hors bornes (largeur de planche négative, D344)
+        // reprend sa valeur par défaut.
+        setSettings(nettoyerReglagesPlan({ ...defaultSettings, ...parsed }, defaultSettings))
       } catch {
         // Ignorer les erreurs de parsing
       }

@@ -101,6 +101,25 @@ export function motifMiseBasAvantNaissanceMere(dateMiseBas: Date | string, mere:
   return `Mise-bas du ${jourFr(jour)} : la mère est née le ${jourFr(naissance)}. Corrigez l'une des deux dates.`
 }
 
+/**
+ * Message de refus si la saillie ne suit pas la naissance d'un des deux
+ * reproducteurs, sinon `null` (D347 : saillie datée de la veille de la
+ * naissance de la femelle, reprise au carnet de saillies avec une mise-bas
+ * attendue). La date d'arrivée n'est pas regardée : une femelle achetée pleine
+ * a été saillie avant d'arriver.
+ */
+export function motifSaillieAvantNaissance(
+  dateSaillie: Date | string,
+  reproducteur: Presence | null | undefined,
+  role: 'femelle' | 'mâle',
+): string | null {
+  const jour = jourCivilStocke(dateSaillie)
+  const naissance = jourCivilStocke(reproducteur?.dateNaissance)
+  if (!jour || !naissance || jour > naissance) return null
+  const sujet = role === 'femelle' ? 'la femelle est née' : 'le mâle est né'
+  return `Saillie du ${jourFr(jour)} : ${sujet} le ${jourFr(naissance)}. Corrigez l'une des deux dates.`
+}
+
 /** Lève un refus 422 si l'événement précède l'entrée du sujet. */
 export function refuserSortieAvantEntree(
   date: Date | string,

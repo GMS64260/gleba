@@ -15,7 +15,7 @@ import { resoudreIdPlanche } from '@/lib/planches/resolution'
 import { compterTracesPlanches, refusSuppressionPlanche } from '@/lib/planches/traces'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { parcelleRefusee } from '@/lib/parcelles/appartenance'
-import { surfacePlanche } from '@/lib/planches/surface'
+import { surfaceRetenue } from '@/lib/planches/surface'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -153,8 +153,12 @@ export async function PUT(
     const dimensionEffacee =
       ('largeur' in data && data.largeur == null && existing.largeur != null) ||
       ('longueur' in data && data.longueur == null && existing.longueur != null)
-    const surface =
-      surfacePlanche(largeur, longueur) ?? ('surface' in data ? data.surface : dimensionEffacee ? null : undefined)
+    // Une dimension à zéro retire la surface, comme une dimension effacée (D337).
+    const surface = surfaceRetenue(
+      largeur,
+      longueur,
+      'surface' in data ? data.surface : dimensionEffacee ? null : undefined,
+    )
 
     // Mise à jour
     const planche = await prisma.planche.update({

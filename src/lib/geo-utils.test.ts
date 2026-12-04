@@ -131,3 +131,34 @@ describe("geometrieEditable (D399)", () => {
     expect(geometrieEditable(null)).toBeNull()
   })
 })
+
+describe("contours d'une parcelle à plusieurs morceaux (suite de D399)", () => {
+  const a = [[0, 0], [0, 1], [1, 1], [0, 0]]
+  const b = [[5, 5], [5, 6], [6, 6], [5, 5]]
+  const trou = [[0.2, 0.2], [0.2, 0.4], [0.4, 0.4], [0.2, 0.2]]
+
+  it("rend un polygone éditable par contour, trous gardés avec leur contour", async () => {
+    const { contoursEditables } = await import("./geo-utils")
+    expect(contoursEditables({ type: "MultiPolygon", coordinates: [[a, trou], [b]] })).toEqual([
+      { type: "Polygon", coordinates: [a, trou] },
+      { type: "Polygon", coordinates: [b] },
+    ])
+    expect(contoursEditables({ type: "Polygon", coordinates: [a] })).toEqual([{ type: "Polygon", coordinates: [a] }])
+  })
+
+  it("renonce à une géométrie illisible ou d'un autre type", async () => {
+    const { contoursEditables } = await import("./geo-utils")
+    expect(contoursEditables({ type: "MultiPolygon", coordinates: [[a], []] })).toBeNull()
+    expect(contoursEditables({ type: "MultiPolygon", coordinates: [] })).toBeNull()
+    expect(contoursEditables({ type: "LineString", coordinates: a })).toBeNull()
+    expect(contoursEditables(null)).toBeNull()
+  })
+
+  it("recompose un MultiPolygon de plusieurs contours, un Polygon d'un seul", async () => {
+    const { contoursEditables, recomposerContours } = await import("./geo-utils")
+    const origine = { type: "MultiPolygon", coordinates: [[a, trou], [b]] }
+    expect(recomposerContours(contoursEditables(origine)!)).toEqual(origine)
+    expect(recomposerContours([{ coordinates: [a] }])).toEqual({ type: "Polygon", coordinates: [a] })
+    expect(recomposerContours([])).toBeNull()
+  })
+})

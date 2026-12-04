@@ -7,7 +7,29 @@ export type RecolteConciliee = {
   unite: string | null
   quantite: number
   stockDisponibleCommercial?: number | null
+  /**
+   * Sorties du lot inscrites au journal, par nature (quantité nette, retours
+   * déduits). Sans ce détail, toute la part sortie est dite « livré ».
+   */
+  sorties?: Record<string, number>
 }
+
+/**
+ * Poste de conciliation d'une sortie du journal. Les natures d'un lot lié à un
+ * document reprennent les statuts d'un lot libre ; celles de la caisse s'y
+ * rangent. Toute autre nature (livraison, vente au marché) reste « livré ».
+ */
+const POSTE_PAR_NATURE: Record<string, string> = {
+  perte: 'perte',
+  don: 'don',
+  consomme: 'consomme',
+  ecart: 'ecart',
+  caisse_perte: 'perte',
+  caisse_don: 'don',
+  caisse_personnel: 'consomme',
+}
+
+const auGramme = (q: number) => Math.round(q * 1000) / 1000
 
 /**
  * Conciliation des récoltes de l'année : total récolté et répartition par poste.
@@ -17,6 +39,10 @@ export type RecolteConciliee = {
  * « En stock » au total récolté après une livraison, alors que la table des
  * récoltes en stock avait bien baissé. La part livrée d'un lot en stock
  * devient un poste à part ; le total récolté, lui, ne bouge pas.
+ *
+ * Une perte ou un don sur un lot lié passe aussi par le journal, sans changer
+ * le statut : avec `sorties`, cette part va au poste « perte » ou « don » au
+ * lieu d'être dite « livré », dans la limite de ce qui manque au lot.
  */
 export function concilierRecoltes(recoltes: RecolteConciliee[]) {
   const parStatut: Record<string, QuantiteParUnite> = {}
@@ -32,7 +58,15 @@ export function concilierRecoltes(recoltes: RecolteConciliee[]) {
     const disponible = Math.min(r.quantite, Math.max(0, disponibleCommercial(r)))
     poser('en_stock', unite, disponible)
     // Au gramme : une différence de flottants ne doit pas créer un poste « 0 kg ».
-    poser('livré', unite, Math.round((r.quantite - disponible) * 1000) / 1000)
+    let sorti = auGramme(r.quantite - disponible)
+    for (const [nature, quantite] of Object.entries(r.sorties ?? {})) {
+      const poste = POSTE_PAR_NATURE[nature]
+      if (!poste || !(quantite > 0)) continue
+      const part = Math.min(sorti, auGramme(quantite))
+      poser(poste, unite, part)
+      sorti = auGramme(sorti - part)
+    }
+    poser('livré', unite, sorti)
   }
   return { parStatut, total }
 }

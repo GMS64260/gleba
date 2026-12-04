@@ -7,7 +7,7 @@
 // Un import qui met à jour une fiche fait avancer sa version (formulaire ouvert prévenu).
 import { refusNombresImportes } from '@/lib/import/nombres-importes'
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
-import { surfacePlanche } from '@/lib/planches/surface'
+import { surfaceRetenue } from '@/lib/planches/surface'
 import { typeAssociationImporte, desactivationAssociationImportee } from "@/lib/validations/association"
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
@@ -840,7 +840,7 @@ export async function POST(request: NextRequest) {
               ilot: item.ilot,
               // Recalculée depuis les dimensions, comme à la création à l'écran :
               // la surface du fichier était recopiée telle quelle, 400 m² pour 1 × 4 m (D204).
-              surface: surfacePlanche(item.largeur, item.longueur) ?? item.surface,
+              surface: surfaceRetenue(item.largeur, item.longueur, item.surface),
               largeur: item.largeur,
               longueur: item.longueur,
               posX: item.posX,
@@ -867,7 +867,7 @@ export async function POST(request: NextRequest) {
               ilot: item.ilot,
               // Recalculée depuis les dimensions, comme à la création à l'écran :
               // la surface du fichier était recopiée telle quelle, 400 m² pour 1 × 4 m (D204).
-              surface: surfacePlanche(item.largeur, item.longueur) ?? item.surface,
+              surface: surfaceRetenue(item.largeur, item.longueur, item.surface),
               largeur: item.largeur,
               longueur: item.longueur,
               posX: item.posX,

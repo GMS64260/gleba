@@ -83,3 +83,50 @@ describe('PATCH /api/elevage/saillies — campagneId', () => {
     expect(mocks.campagneFindFirst).not.toHaveBeenCalled()
   })
 })
+
+describe('PATCH /api/elevage/saillies — date et naissance des reproducteurs (D347)', () => {
+  const existante = (plus: object = {}) => ({
+    id: 's1',
+    statut: 'En attente',
+    date: new Date('2026-06-10T00:00:00.000Z'),
+    miseBas: null,
+    femelle: { especeAnimale: { id: 'chevre' }, dateNaissance: new Date('2026-03-01T00:00:00.000Z') },
+    male: { dateNaissance: new Date('2018-03-01T00:00:00.000Z') },
+    ...plus,
+  })
+
+  it('refuse une date antérieure à la naissance de la femelle et n’écrit rien', async () => {
+    mocks.saillieFindFirst.mockResolvedValue(existante())
+
+    const res = await patch({ id: 's1', date: '2026-02-28' })
+
+    expect(res.status).toBe(422)
+    expect(await res.json()).toEqual({
+      error: "Saillie du 28/02/2026 : la femelle est née le 01/03/2026. Corrigez l'une des deux dates.",
+      champ: 'date',
+    })
+    expect(mocks.saillieUpdate).not.toHaveBeenCalled()
+  })
+
+  it('refuse une date antérieure à la naissance du mâle', async () => {
+    mocks.saillieFindFirst.mockResolvedValue(existante({
+      femelle: { especeAnimale: { id: 'chevre' }, dateNaissance: new Date('2015-03-01T00:00:00.000Z') },
+    }))
+
+    const res = await patch({ id: 's1', date: '2017-05-01' })
+
+    expect(res.status).toBe(422)
+    expect((await res.json()).error).toContain('le mâle est né le 01/03/2018')
+    expect(mocks.saillieUpdate).not.toHaveBeenCalled()
+  })
+
+  it('laisse modifier les notes d’une saillie ancienne déjà incohérente, date renvoyée inchangée', async () => {
+    mocks.saillieFindFirst.mockResolvedValue(existante({ date: new Date('2026-02-28T00:00:00.000Z') }))
+
+    const res = await patch({ id: 's1', date: '2026-02-28', notes: 'Relue' })
+
+    expect(res.status).toBe(200)
+    expect(mocks.saillieUpdate).toHaveBeenCalled()
+  })
+})
+

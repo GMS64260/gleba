@@ -183,3 +183,33 @@ export function geometrieEditable(geometrie: unknown): { type: 'Polygon'; coordi
   }
   return null
 }
+
+type PolygoneGeo = { type: 'Polygon'; coordinates: number[][][] }
+
+/**
+ * Contours d'une parcelle, un polygone par composante, ou `null` si la
+ * géométrie n'est ni un `Polygon` ni un `MultiPolygon` lisible.
+ *
+ * L'éditeur de sommets ne manie qu'un polygone à la fois : une parcelle à
+ * plusieurs contours (deux morceaux de part et d'autre d'un chemin) s'édite
+ * donc contour par contour, puis se recompose (`recomposerContours`). Suite de
+ * D399, où ces parcelles ne pouvaient qu'être déplacées.
+ */
+export function contoursEditables(geometrie: unknown): PolygoneGeo[] | null {
+  const g = geometrie as { type?: string; coordinates?: unknown } | null
+  if (!g || !Array.isArray(g.coordinates) || g.coordinates.length === 0) return null
+  if (g.type === 'Polygon') return [{ type: 'Polygon', coordinates: g.coordinates as number[][][] }]
+  if (g.type !== 'MultiPolygon') return null
+  const composantes = g.coordinates as unknown[]
+  if (!composantes.every((c) => Array.isArray(c) && c.length > 0)) return null
+  return composantes.map((c) => ({ type: 'Polygon', coordinates: c as number[][][] }))
+}
+
+/** Géométrie d'une parcelle à partir de ses contours : `Polygon` s'il n'y en a qu'un, sinon `MultiPolygon`. */
+export function recomposerContours(
+  contours: readonly { coordinates: number[][][] }[],
+): PolygoneGeo | { type: 'MultiPolygon'; coordinates: number[][][][] } | null {
+  if (contours.length === 0) return null
+  if (contours.length === 1) return { type: 'Polygon', coordinates: contours[0].coordinates }
+  return { type: 'MultiPolygon', coordinates: contours.map((c) => c.coordinates) }
+}

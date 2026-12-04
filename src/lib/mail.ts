@@ -5,6 +5,7 @@
 import nodemailer from "nodemailer"
 import type { Devise } from "@/lib/territoires"
 import { formatMontantDevise } from "@/lib/format-utils"
+import { libelleJourCivil } from "@/lib/jour-civil"
 
 /**
  * URL publique de l'instance (dérivée de NEXTAUTH_URL, bascule propre en
@@ -266,9 +267,8 @@ interface CommandeBoutiqueEmailArgs {
 }
 
 export function commandeBoutiqueEmail(args: CommandeBoutiqueEmailArgs) {
-  const dateRetrait = args.dateRetraitSouhaitee
-    ? args.dateRetraitSouhaitee.toLocaleDateString("fr-FR", { weekday: "long", day: "2-digit", month: "long" })
-    : null
+  // Jour civil, indépendant du fuseau du processus (D331).
+  const dateRetrait = libelleJourCivil(args.dateRetraitSouhaitee, { weekday: "long", day: "2-digit", month: "long" })
   const lignesHtml = args.lignes
     .map(
       (l) => `
@@ -609,9 +609,8 @@ export function commandeSuiviUrl(slug: string, numero: string, token: string): s
  */
 export function commandeClientConfirmationEmail(args: CommandeClientEmailArgs) {
   const suiviUrl = commandeSuiviUrl(args.slug, args.numero, args.suiviToken)
-  const dateRetrait = args.dateRetraitSouhaitee
-    ? args.dateRetraitSouhaitee.toLocaleDateString("fr-FR", { weekday: "long", day: "2-digit", month: "long" })
-    : null
+  // Jour civil, indépendant du fuseau du processus (D331).
+  const dateRetrait = libelleJourCivil(args.dateRetraitSouhaitee, { weekday: "long", day: "2-digit", month: "long" })
   const lignesHtml = args.lignes
     .map(
       (l) => `
