@@ -41,10 +41,10 @@ describe('concilierRecoltes (D388)', () => {
     const { parStatut } = concilierRecoltes([
       {
         statut: 'en_stock', unite: 'kg', quantite: 10, stockDisponibleCommercial: 6,
-        sorties: { caisse_perte: 1, caisse_personnel: 0.5, perte: 0, don: -1, autre: 2 },
+        sorties: { caisse_perte: 1, caisse_personnel: 0.5, caisse_transformation: 0.25, perte: 0, don: -1, autre: 2 },
       },
     ])
-    expect(parStatut).toEqual({ en_stock: { kg: 6 }, perte: { kg: 1 }, consomme: { kg: 0.5 }, 'livré': { kg: 2.5 } })
+    expect(parStatut).toEqual({ en_stock: { kg: 6 }, perte: { kg: 1 }, consomme: { kg: 0.5 }, 'transformé': { kg: 0.25 }, 'livré': { kg: 2.25 } })
   })
 
   it('ne sort jamais plus d’un poste que ce qui manque au lot', () => {

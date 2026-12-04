@@ -75,7 +75,7 @@ export function WeatherFieldset({
             <Thermometer className="h-3 w-3 text-orange-500" />
             Température (°C)
           </Label>
-          <ChampNombre
+          <ChampNombre negatif
             step="0.5"
             value={value.temperatureC ?? ""}
             onChange={(e) =>

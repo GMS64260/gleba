@@ -546,7 +546,7 @@ export default function DetailArbrePage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <Label>GPS Latitude</Label>
-                    <ChampNombre
+                    <ChampNombre negatif
                       step="0.000001"
                       value={arbre.gpsLat ?? ""}
                       onChange={(e) => {
@@ -561,7 +561,7 @@ export default function DetailArbrePage() {
                   </div>
                   <div>
                     <Label>GPS Longitude</Label>
-                    <ChampNombre
+                    <ChampNombre negatif
                       step="0.000001"
                       value={arbre.gpsLng ?? ""}
                       onChange={(e) => {

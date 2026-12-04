@@ -74,9 +74,14 @@ describe("aucun champ numérique natif dans l'application", () => {
   it("aucune balise de saisie ne porte type=\"number\"", () => {
     const fautes: string[] = []
     for (const chemin of fichiersTsx(racine)) {
-      // Sans les commentaires, qui citent volontiers la balise interdite.
-      const source = readFileSync(chemin, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "")
-      for (const m of source.matchAll(/\btype=(?:"number"|\{\s*["']number["']\s*\})|\?\s*["']number["']\s*:/g)) {
+      // Sans les commentaires, qui citent volontiers la balise interdite ; les
+      // sauts de ligne sont gardés pour que les numéros de ligne restent justes.
+      const blanchir = (texte: string) => texte.replace(/[^\n]/g, " ")
+      const source = readFileSync(chemin, "utf8")
+        .replace(/\{\s*\/\*[\s\S]*?\*\/\s*\}|^\s*\/\*[\s\S]*?\*\//gm, blanchir)
+        .replace(/^\s*\/\/.*$/gm, blanchir)
+      // `type="number"`, `type={'number'}`, ou un type conditionnel dont une branche vaut "number".
+      for (const m of source.matchAll(/\btype=(?:["']number["']|\{[^}\n]*["'`]number["'`][^}\n]*\})/g)) {
         const avant = source.slice(0, m.index)
         const balise = [...avant.matchAll(/<([A-Za-z][\w.]*)/g)].pop()?.[1] ?? "?"
         if (BALISES_ADMISES.has(balise)) continue

@@ -45,10 +45,13 @@ export function UtilisationPhytoFields({ value, typeIntervention, onChange, erre
   const champ = (nom: keyof Valeurs, label: string, { type, ...options }: { type?: "number"; placeholder?: string; maxLength?: number } = {}) => {
     // Un nombre se saisit en texte (virgule admise) ; la valeur transmise reste en notation à point.
     const Champ = type === "number" ? ChampNombre : Input
+    // Coordonnées : une longitude peut être négative.
+    const signe = type === "number" && (nom === "gpsLat" || nom === "gpsLng") ? { negatif: true } : {}
     return (
     <div className="min-w-0">
       <Label htmlFor={`phyto-${nom}`}>{label}</Label>
       <Champ
+        {...signe}
         id={`phyto-${nom}`}
         name={nom}
         value={value[nom]}

@@ -314,7 +314,7 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-medium text-slate-600">Latitude (optionnel)</label>
-              <ChampNombre brut
+              <ChampNombre negatif brut
                 step="any"
                 value={lat}
                 onChange={(e) => setLat(e.target.value)}
@@ -324,7 +324,7 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
             </div>
             <div>
               <label className="text-xs font-medium text-slate-600">Longitude (optionnel)</label>
-              <ChampNombre brut
+              <ChampNombre negatif brut
                 step="any"
                 value={lng}
                 onChange={(e) => setLng(e.target.value)}

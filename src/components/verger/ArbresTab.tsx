@@ -1447,7 +1447,7 @@ export function ArbresTab() {
               </div>
               <div>
                 <Label>Latitude GPS</Label>
-                <ChampNombre
+                <ChampNombre negatif
                   step="0.000001"
                   value={newArbre.gpsLat}
                   onChange={(e) => {
@@ -1459,7 +1459,7 @@ export function ArbresTab() {
               </div>
               <div>
                 <Label>Longitude GPS</Label>
-                <ChampNombre
+                <ChampNombre negatif
                   step="0.000001"
                   value={newArbre.gpsLng}
                   onChange={(e) => {

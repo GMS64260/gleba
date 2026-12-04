@@ -72,16 +72,6 @@ export function filtrerSaisieDecimale(saisie: string): string {
   return sortie
 }
 
-/** Ce qu'un champ d'entier laisse taper : des chiffres, et un signe en tête. Ni virgule ni point. */
-export function filtrerSaisieEntiere(saisie: string): string {
-  let sortie = ''
-  for (const c of saisie) {
-    if (c >= '0' && c <= '9') sortie += c
-    else if (c === '-' && sortie === '') sortie += c
-  }
-  return sortie
-}
-
 const versNombre = (v: string | number | undefined): number | undefined => {
   if (v === undefined || v === '' || v === 'any') return undefined
   const n = typeof v === 'number' ? v : Number(v)
@@ -95,10 +85,15 @@ const enFrancais = (n: number) => String(n).replace('.', ',')
  * (`min`, `max`, `step`), ou `''` si elle est acceptable. Un champ en texte
  * perd la validation du navigateur : ce contrôle la remplace, avec les mêmes
  * règles (un champ vide n'est jamais refusé ici, c'est le rôle de `required`).
+ *
+ * Le pas n'est vérifié que si `min` est donné, ou pour un champ `entier`. Sans
+ * `min`, un champ natif contrôlé prend sa propre valeur pour base du pas et ne
+ * refuse donc rien : vérifier depuis zéro bloquerait une dose de 0,075 dans un
+ * champ au pas de 0,01, ou une température de 12,3 °C au pas de 0,5.
  */
 export function motifRefusNombre(
   saisie: string,
-  bornes: { min?: string | number; max?: string | number; step?: string | number } = {},
+  bornes: { min?: string | number; max?: string | number; step?: string | number; entier?: boolean } = {},
 ): string {
   const n = lireNombreSaisi(saisie)
   if (n === null) return ''
@@ -108,10 +103,11 @@ export function motifRefusNombre(
   const pas = versNombre(bornes.step)
   if (min !== undefined && n < min) return `La valeur doit être supérieure ou égale à ${enFrancais(min)}.`
   if (max !== undefined && n > max) return `La valeur doit être inférieure ou égale à ${enFrancais(max)}.`
-  if (pas !== undefined && pas > 0) {
-    const rang = (n - (min ?? 0)) / pas
+  if (bornes.entier && !Number.isInteger(n)) return 'Indiquez un nombre entier.'
+  if (pas !== undefined && pas > 0 && min !== undefined) {
+    const rang = (n - min) / pas
     if (Math.abs(rang - Math.round(rang)) > 1e-7) {
-      return Number.isInteger(pas) && pas === 1 && Number.isInteger(min ?? 0)
+      return pas === 1 && Number.isInteger(min)
         ? 'Indiquez un nombre entier.'
         : `Valeur non admise : le pas est de ${enFrancais(pas)}.`
     }

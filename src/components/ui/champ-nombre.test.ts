@@ -64,13 +64,27 @@ describe("ChampNombre : remplaçant d'un champ numérique natif", () => {
     expect(champ(container).value).toBe("")
   })
 
-  it("un champ entier ne laisse taper ni virgule ni point", () => {
+  it("un champ entier garde la virgule tapée et refuse la valeur, sans la changer en silence", () => {
     const recu = vi.fn()
     const { container } = render(createElement(Temoin, { recu, entier: true }))
     expect(champ(container).getAttribute("inputmode")).toBe("numeric")
-    fireEvent.change(champ(container), { target: { value: "2,5" } })
-    expect(champ(container).value).toBe("25")
-    expect(recu).toHaveBeenLastCalledWith("25")
+    fireEvent.change(champ(container), { target: { value: "1,5" } })
+    expect(champ(container).value).toBe("1,5")
+    expect(recu).toHaveBeenLastCalledWith("1.5")
+    expect(champ(container).validationMessage).toBe("Indiquez un nombre entier.")
+    fireEvent.change(champ(container), { target: { value: "15" } })
+    expect(champ(container).validity.valid).toBe(true)
+  })
+
+  it("sans min, le pas ne bloque pas une valeur déjà enregistrée plus fine que lui", () => {
+    const { container } = render(createElement(Temoin, { recu: vi.fn(), initiale: "0.075", step: "0.01" }))
+    expect(champ(container).validity.valid).toBe(true)
+  })
+
+  it("une valeur négative légitime ouvre le clavier complet", () => {
+    const { container } = render(createElement(ChampNombre, { negatif: true, value: "-0.37", onChange: vi.fn() }))
+    expect(champ(container).getAttribute("inputmode")).toBe("text")
+    expect(champ(container).value).toBe("-0.37")
   })
 
   it("garde les bornes : un formulaire refuse une valeur hors bornes, avec un message en français", () => {

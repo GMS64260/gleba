@@ -44,6 +44,13 @@ export default function EditingTools({
   // Un polygone, sauf en mode « Sommets » sur une parcelle à plusieurs
   // contours : un polygone éditable par contour.
   const polygonsRef = useRef<L.Polygon[]>([])
+  // L'appelant peut passer une fonction recréée à chaque rendu (formulaire de
+  // parcelle) : lue par référence, elle ne relance pas l'effet d'édition, qui
+  // remettait sinon les sommets déplacés à leur place d'origine à chaque frappe.
+  const onCancelRef = useRef(onCancel)
+  useEffect(() => {
+    onCancelRef.current = onCancel
+  }, [onCancel])
   const isDraggingRef = useRef(false)
   const dragStartRef = useRef<L.LatLng | null>(null)
 
@@ -96,14 +103,14 @@ export default function EditingTools({
         const contours = contoursEditables(lue)
         if (!contours) {
           console.error("EditingTools: géométrie non éditable")
-          onCancel()
+          onCancelRef.current()
           return
         }
         geoObjs = contours
       }
     } catch {
       console.error("EditingTools: géométrie invalide")
-      onCancel()
+      onCancelRef.current()
       return
     }
 
@@ -135,7 +142,7 @@ export default function EditingTools({
     if (polygones.length !== geoObjs.length) {
       map.removeLayer(fg)
       featureGroupRef.current = null
-      onCancel()
+      onCancelRef.current()
       return
     }
 
@@ -218,7 +225,7 @@ export default function EditingTools({
       featureGroupRef.current = null
       polygonsRef.current = []
     }
-  }, [map, isEditing, geometry, mode, couleur, onCancel])
+  }, [map, isEditing, geometry, mode, couleur])
 
   return null
 }

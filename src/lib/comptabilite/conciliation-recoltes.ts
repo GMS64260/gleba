@@ -27,6 +27,7 @@ const POSTE_PAR_NATURE: Record<string, string> = {
   caisse_perte: 'perte',
   caisse_don: 'don',
   caisse_personnel: 'consomme',
+  caisse_transformation: 'transformé',
 }
 
 const auGramme = (q: number) => Math.round(q * 1000) / 1000
@@ -59,7 +60,8 @@ export function concilierRecoltes(recoltes: RecolteConciliee[]) {
     poser('en_stock', unite, disponible)
     // Au gramme : une différence de flottants ne doit pas créer un poste « 0 kg ».
     let sorti = auGramme(r.quantite - disponible)
-    for (const [nature, quantite] of Object.entries(r.sorties ?? {})) {
+    // Ordre fixe : si le journal dépasse ce qui manque au lot, la répartition ne dépend pas de la base.
+    for (const [nature, quantite] of Object.entries(r.sorties ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
       const poste = POSTE_PAR_NATURE[nature]
       if (!poste || !(quantite > 0)) continue
       const part = Math.min(sorti, auGramme(quantite))

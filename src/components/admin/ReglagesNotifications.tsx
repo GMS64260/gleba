@@ -703,6 +703,7 @@ export function ReglagesNotifications() {
                 </div>
                 <div className="flex items-center gap-2">
                   <ChampNombre
+                    negatif={champ.cle === "seuil.gel"}
                     id={champ.cle}
                     value={String(reglages[champ.cle].valeur)}
                     onChange={(event) => modifierValeur(champ.cle, event.target.value)}

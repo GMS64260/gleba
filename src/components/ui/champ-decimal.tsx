@@ -5,7 +5,6 @@ import * as React from "react"
 import { Input } from "@/components/ui/input"
 import {
   filtrerSaisieDecimale,
-  filtrerSaisieEntiere,
   lireNombreSaisi,
   motifRefusNombre,
   valeurDeSaisie,
@@ -87,8 +86,14 @@ ChampDecimalNombre.displayName = "ChampDecimalNombre"
 
 type PropsChampNombre = Omit<React.ComponentProps<"input">, "type" | "value"> & {
   value?: string | number | null
-  /** Entier seul : ni virgule ni point ne se tapent, clavier à chiffres sur téléphone. */
+  /**
+   * Entier attendu : clavier à chiffres sur téléphone, et une valeur à
+   * décimales est refusée (« Indiquez un nombre entier. »). La virgule n'est
+   * pas retirée de la saisie : « 1,5 » deviendrait 15 sans rien dire.
+   */
   entier?: boolean
+  /** Valeur négative légitime (longitude, température) : clavier complet, celui des décimales n'a pas de signe moins sur iPhone. */
+  negatif?: boolean
   /** Balise `<input>` nue, sans les classes du champ standard (écrans qui stylent eux-mêmes). */
   brut?: boolean
 }
@@ -112,10 +117,11 @@ const nombreOuNull = (v: string | number | null | undefined): number | null => {
  * Les bornes `min`, `max` et `step` ne sont plus vérifiées par le navigateur
  * sur un champ texte : elles le sont ici (`setCustomValidity`), de sorte qu'un
  * formulaire refuse toujours l'envoi d'une valeur hors bornes, avec un message
- * en français.
+ * en français. Le pas n'est vérifié que si `min` est donné, comme le faisait
+ * en pratique un champ natif contrôlé (voir `motifRefusNombre`).
  */
 export const ChampNombre = React.forwardRef<HTMLInputElement, PropsChampNombre>(
-  ({ value, defaultValue, onChange, entier, brut, min, max, step, ...props }, ref) => {
+  ({ value, defaultValue, onChange, entier, negatif, brut, min, max, step, ...props }, ref) => {
     const controle = value !== undefined
     const [saisie, setSaisie] = React.useState(() =>
       versSaisieNombre(controle ? value : (defaultValue as string | number | undefined)),
@@ -136,7 +142,7 @@ export const ChampNombre = React.forwardRef<HTMLInputElement, PropsChampNombre>(
       },
       [ref],
     )
-    const refus = motifRefusNombre(saisie, { min, max, step: entier && step === undefined ? 1 : step })
+    const refus = motifRefusNombre(saisie, { min, max, step, entier })
     React.useEffect(() => {
       interne.current?.setCustomValidity?.(refus)
     }, [refus])
@@ -146,13 +152,14 @@ export const ChampNombre = React.forwardRef<HTMLInputElement, PropsChampNombre>(
       <Balise
         ref={poserRef}
         type="text"
-        inputMode={entier ? "numeric" : "decimal"}
+        inputMode={negatif ? "text" : entier ? "numeric" : "decimal"}
         autoComplete="off"
-        aria-invalid={refus ? true : undefined}
         {...props}
+        // Après les props : le refus des bornes reste annoncé même si l'appelant passe son propre état.
+        aria-invalid={refus ? true : props["aria-invalid"]}
         value={saisie}
         onChange={(e) => {
-          const texte = entier ? filtrerSaisieEntiere(e.target.value) : filtrerSaisieDecimale(e.target.value)
+          const texte = filtrerSaisieDecimale(e.target.value)
           setSaisie(texte)
           if (!onChange) return
           const n = lireNombreSaisi(texte)
