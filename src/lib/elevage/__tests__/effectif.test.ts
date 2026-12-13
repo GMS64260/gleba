@@ -3,14 +3,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({
   naissanceFindMany: vi.fn(),
   abattageGroupBy: vi.fn(),
+  abattageFindMany: vi.fn(),
   animalGroupBy: vi.fn(),
+  animalFindMany: vi.fn(),
+  historiqueFindMany: vi.fn(),
 }))
 
 vi.mock("@/lib/prisma", () => ({
   default: {
     naissanceAnimale: { findMany: mocks.naissanceFindMany },
-    abattage: { groupBy: mocks.abattageGroupBy },
-    animal: { groupBy: mocks.animalGroupBy },
+    abattage: { groupBy: mocks.abattageGroupBy, findMany: mocks.abattageFindMany },
+    animal: { groupBy: mocks.animalGroupBy, findMany: mocks.animalFindMany },
+    historiqueLotAnimal: { findMany: mocks.historiqueFindMany },
   },
 }))
 
@@ -38,6 +42,55 @@ describe("reconstituerEffectifsLots", () => {
     vi.clearAllMocks()
     mockAbattages()
     mockAnimaux()
+    mocks.historiqueFindMany.mockResolvedValue([])
+    mocks.animalFindMany.mockResolvedValue([])
+    mocks.abattageFindMany.mockResolvedValue([])
+  })
+
+  // Signalement du 2026-12-11 : lot de 11 têtes, 9 fiches actives passées dans
+  // un autre lot, 2 fiches mortes restées rattachées. Le lot affichait 9 têtes
+  // et refusait sa clôture.
+  it("retire du lot les fiches parties dans un autre lot ou détachées", async () => {
+    mocks.naissanceFindMany.mockResolvedValue([])
+    mockAnimaux({ sorties: [{ lotId: 31, _count: { _all: 2 } }] })
+    const parties = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    mocks.historiqueFindMany.mockResolvedValue(parties.map((animalId) => ({ lotId: 31, animalId })))
+    mocks.animalFindMany.mockResolvedValue(parties.map((id) => ({ id, lotId: id <= 3 ? 32 : null })))
+    const result = await reconstituerEffectifsLots("u1", [{ id: 31, quantiteInitiale: 11, quantiteActuelle: 11 }])
+    expect(result.get(31)?.effectifCalcule).toBe(0)
+    expect(result.get(31)?.effectifCollectif).toBe(0)
+    expect(mocks.historiqueFindMany).toHaveBeenCalledWith({
+      where: { userId: "u1", lotId: { in: [31] }, dateFin: { not: null } },
+      select: { lotId: true, animalId: true },
+      distinct: ["lotId", "animalId"],
+    })
+  })
+
+  it("ne retire pas deux fois la fiche abattue sur le lot puis retirée du lot", async () => {
+    mocks.naissanceFindMany.mockResolvedValue([])
+    mockAbattages({
+      lot: [{ lotId: 9, _sum: { quantite: 1 } }],
+      nominatifs: [{ lotId: 9, _count: { _all: 1 } }],
+    })
+    mocks.historiqueFindMany.mockResolvedValue([{ lotId: 9, animalId: 1 }])
+    mocks.animalFindMany.mockResolvedValue([{ id: 1, lotId: null }])
+    mocks.abattageFindMany.mockResolvedValue([{ lotId: 9, animalId: 1 }])
+    const result = await reconstituerEffectifsLots("u1", [{ id: 9, quantiteInitiale: 5, quantiteActuelle: 5 }])
+    expect(result.get(9)?.effectifCalcule).toBe(4)
+  })
+
+  it("ne retire ni la fiche revenue dans le lot ni la fiche supprimée", async () => {
+    mocks.naissanceFindMany.mockResolvedValue([])
+    mockAnimaux({ actifs: [{ lotId: 5, _count: { _all: 1 } }] })
+    // 1 : sortie puis revenue ; 2 : fiche supprimée ; 3 : partie ailleurs.
+    mocks.historiqueFindMany.mockResolvedValue([
+      { lotId: 5, animalId: 1 },
+      { lotId: 5, animalId: 2 },
+      { lotId: 5, animalId: 3 },
+    ])
+    mocks.animalFindMany.mockResolvedValue([{ id: 1, lotId: 5 }, { id: 3, lotId: 6 }])
+    const result = await reconstituerEffectifsLots("u1", [{ id: 5, quantiteInitiale: 10, quantiteActuelle: 10 }])
+    expect(result.get(5)?.effectifCalcule).toBe(9)
   })
 
   it("ne recherche que les naissances explicitement rattachées aux lots", async () => {

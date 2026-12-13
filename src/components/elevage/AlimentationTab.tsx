@@ -2475,7 +2475,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
                               ) : (
                                 <>
                                   {injection.statut === "realisee" && (
-                                    <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[11px]" onClick={() => ouvrirDatation(soin.id, injection)}>Dater</Button>
+                                    <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[11px]" onClick={() => ouvrirDatation(soin.id, injection)} title={`Corriger la date réelle de l'injection n°${injection.numero}`}>Corriger la date</Button>
                                   )}
                                   <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[11px]" onClick={() => changerInjection(soin.id, injection, "a_faire")}>Rouvrir</Button>
                                 </>
@@ -2593,7 +2593,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
                             ) : (
                               <div className="flex gap-1 shrink-0">
                                 {injection.statut === "realisee" && (
-                                  <Button type="button" variant="outline" size="sm" className="h-8 px-2 text-xs" onClick={() => ouvrirDatation(soin.id, injection)}>Dater</Button>
+                                  <Button type="button" variant="outline" size="sm" className="h-8 px-2 text-xs" onClick={() => ouvrirDatation(soin.id, injection)} title={`Corriger la date réelle de l'injection n°${injection.numero}`}>Corriger la date</Button>
                                 )}
                                 <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => changerInjection(soin.id, injection, "a_faire")}>Rouvrir</Button>
                               </div>
