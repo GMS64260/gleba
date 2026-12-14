@@ -96,7 +96,7 @@
     "@types/three": "^0.169.0",
     "@types/web-push": "^3.6.4",
     "eslint": "^8",
-    "eslint-config-next": "14.2.18",
+    "eslint-config-next": "16.5.1",
     "fake-indexeddb": "^6.2.8",
     "jsdom": "^26.1.0",
     "postcss": "^8",
