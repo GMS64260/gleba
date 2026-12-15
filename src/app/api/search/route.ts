@@ -3,7 +3,7 @@
  *
  * GET /api/search?q=carot
  *
- * Sources : Cultures, Planches, Variétés (catalogue partagé), Arbres, Animaux,
+ * Sources : Espèces du catalogue, Cultures, Planches, Variétés (catalogue partagé), Arbres, Animaux,
  * Lots, Clients, Factures, Produits boutique, Parcelles, Soins, Récoltes.
  *
  * Format réponse : { items: SearchItem[] } où SearchItem = {
@@ -23,10 +23,11 @@ import { chargerAccesService } from '@/lib/abonnement/serveur'
 import { operationPermise } from '@/lib/abonnement/requetes'
 import { cheminOuvert } from '@/lib/exploitation/modules-chemins'
 import { estVisibleReferentiel, visibiliteReferentiel, type EntreeReferentiel } from '@/lib/referentiel-communaute'
+import { libelleTypeEspece } from '@/lib/validations/espece'
 import { normalizeReferentielKey } from '@/lib/normalize'
 import { formatSurface } from '@/components/parcelles/parcelle-constants'
 import { formatQuantite } from '@/lib/recolte/quantites'
-import { lienVarieteFicheEspece } from '@/lib/especes/fiche-url'
+import { lienFicheEspece, lienVarieteFicheEspece } from '@/lib/especes/fiche-url'
 import { formaterStockGrainesVariete } from '@/lib/stocks/affichage-stock-variete'
 import { UNITES_QUANTITE, type UniteQuantite } from '@/lib/recolte/projection'
 import { nomAnimal, nomLot } from '@/lib/elevage/cible'
@@ -83,7 +84,14 @@ export async function GET(request: NextRequest) {
   const trouves = await idsSansAccent(userId, q, ['planche', 'arbre', 'animal', 'lot', 'client', 'parcelle', 'facture', 'document', 'soin', 'produit'], TAKE)
   const dans = (ids: string[]) => ({ id: { in: ids.map(Number) } })
 
-  const [cultures, planches, varietes, arbres, animaux, lots, clients, factures, documents, parcelles, soins, recoltes, produitsBout, exploitation] = await Promise.all([
+  const [especes, cultures, planches, varietes, arbres, animaux, lots, clients, factures, documents, parcelles, soins, recoltes, produitsBout, exploitation] = await Promise.all([
+    // Espèces que le compte voit (même règle que les variétés), nom ou clé normalisée.
+    prisma.espece.findMany({
+      where: especeRecherchee,
+      take: TAKE,
+      orderBy: { nom: 'asc' },
+      select: { id: true, nom: true, type: true },
+    }),
     prisma.culture.findMany({
       where: { userId, OR: [
         // Compatibilité des identifiants historiques, en complément des noms visibles.
@@ -192,6 +200,15 @@ export async function GET(request: NextRequest) {
   }
 
   const items: SearchItem[] = [
+    // Les espèces d'abord : « tomate » doit proposer l'espèce avant ses variétés.
+    ...especes.map((e): SearchItem => ({
+      id: `espece-${e.id}`,
+      label: e.nom ?? e.id,
+      sub: ['Espèce', libelleTypeEspece(e.type)].filter(Boolean).join(' · '),
+      type: 'Espèce',
+      // Même fiche que le référentiel du verger pour un arbre fruitier.
+      href: lienFicheEspece(e.id),
+    })),
     ...cultures.map((c): SearchItem => ({
       id: `culture-${c.id}`,
       label: `${nomVisible(c.espece, userId) ?? c.especeId ?? '?'}${c.varieteId ? ` — ${nomVisible(c.variete, userId) ?? c.varieteId}` : ''}`,
