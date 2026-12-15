@@ -103,7 +103,19 @@ describe('GET /api/especes — variétés visibles pour la recherche', () => {
     const where = JSON.stringify(espece.findMany.mock.calls[0][0]?.where)
     expect(where).toContain('"varietes":{"some"')
     expect(where).toContain(MOI)
-    expect(where).toContain('"nomNormalise":{"contains":"marmande"}')
+    expect(where).toContain('"nomNormalise":{"startsWith":"marmande","mode":"insensitive"}')
+    expect(where).toContain('"nomNormalise":{"contains":" marmande","mode":"insensitive"}')
+  })
+
+  it("le rapprochement par variété part d'un début de mot, jamais d'une sous-chaîne quelconque", async () => {
+    mocks.db.$queryRaw = vi.fn(async () => [])
+    await LISTE(requete('GET', '/api/especes?search=mande'))
+    const where = JSON.stringify(espece.findMany.mock.calls[0][0]?.where)
+    const variete = where.slice(where.indexOf('"varietes":{"some"'))
+    expect(variete).not.toContain('"nomNormalise":{"contains":"mande"')
+    expect(variete).not.toContain('"id":{"contains":"mande"')
+    expect(variete).not.toContain('"nom":{"contains":"mande"')
+    expect(variete).toContain('"startsWith":"mande"')
   })
 })
 

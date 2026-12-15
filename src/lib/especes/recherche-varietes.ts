@@ -7,6 +7,12 @@
  * client avec la même normalisation que les clés de variété (sans accents, sans
  * casse, tirets et ligatures repliés). Une variété officielle du seed n'a pas
  * de nom (`nom` NULL) : son id (« Tomate-Marmande ») est alors son libellé.
+ *
+ * Le nom d'une variété n'est cherché qu'à partir d'un début de mot (après un
+ * espace, un tiret, une apostrophe ou en tête) : « marma » trouve Marmande,
+ * « mande » non, et « poire » ne rattache pas une espèce à une variété qui
+ * contient « poire » au milieu d'un mot. Le nom de l'espèce, lui, reste cherché
+ * par sous-chaîne comme avant.
  */
 
 import { normalizeVarieteName } from "@/lib/normalize"
@@ -29,6 +35,16 @@ function contient(texte: string | null | undefined, cle: string): boolean {
   return !!texte && normalizeVarieteName(texte).includes(cle)
 }
 
+/**
+ * Vrai si la clé normalisée du texte contient celle de la recherche au début
+ * d'un mot. La normalisation a déjà fait des tirets des espaces.
+ */
+function contientDebutDeMot(texte: string | null | undefined, cle: string): boolean {
+  if (!texte) return false
+  const normalise = ` ${normalizeVarieteName(texte).replace(/'/g, " ")}`
+  return normalise.includes(` ${cle}`)
+}
+
 function especeCorrespond(espece: EspeceRecherchable, cle: string): boolean {
   return (
     contient(espece.nom, cle) ||
@@ -40,7 +56,7 @@ function especeCorrespond(espece: EspeceRecherchable, cle: string): boolean {
 
 function varieteCorrespondanteCle(espece: EspeceRecherchable, cle: string): VarieteRecherchable | null {
   return (
-    espece.varietesVisibles?.find((v) => contient(v.nom, cle) || contient(v.id, cle)) ?? null
+    espece.varietesVisibles?.find((v) => contientDebutDeMot(v.nom, cle) || contientDebutDeMot(v.id, cle)) ?? null
   )
 }
 
@@ -56,9 +72,21 @@ export function varieteCorrespondante(espece: EspeceRecherchable, recherche: str
 }
 
 /**
+ * Rang de pertinence : 0 espèce dont un mot commence par la saisie, 1 espèce
+ * trouvée par une variété, 2 espèce dont le nom contient la saisie au milieu
+ * d'un mot.
+ */
+function rang(espece: EspeceRecherchable, cle: string, parVariete: boolean): number {
+  if (parVariete) return 1
+  const debut = [espece.nom, espece.id, espece.nomLatin, espece.famille?.id].some((t) => contientDebutDeMot(t, cle))
+  return debut ? 0 : 2
+}
+
+/**
  * Espèces qui correspondent à la saisie, par elles-mêmes ou par une de leurs
- * variétés (alors renvoyée dans `varieteTrouvee`). Saisie vide : tout, sans
- * variété mise en avant.
+ * variétés (alors renvoyée dans `varieteTrouvee`), les débuts de mot d'abord
+ * (tri stable : l'ordre d'origine est gardé à rang égal). Saisie vide : tout,
+ * sans variété mise en avant.
  */
 export function filtrerEspecesParRecherche<T extends EspeceRecherchable>(
   especes: T[],
@@ -66,14 +94,14 @@ export function filtrerEspecesParRecherche<T extends EspeceRecherchable>(
 ): Array<T & { varieteTrouvee: VarieteRecherchable | null }> {
   const cle = normalizeVarieteName(recherche)
   if (!cle) return especes.map((e) => ({ ...e, varieteTrouvee: null }))
-  const retenues: Array<T & { varieteTrouvee: VarieteRecherchable | null }> = []
+  const retenues: Array<{ ligne: T & { varieteTrouvee: VarieteRecherchable | null }; rang: number }> = []
   for (const espece of especes) {
     if (especeCorrespond(espece, cle)) {
-      retenues.push({ ...espece, varieteTrouvee: null })
+      retenues.push({ ligne: { ...espece, varieteTrouvee: null }, rang: rang(espece, cle, false) })
       continue
     }
     const variete = varieteCorrespondanteCle(espece, cle)
-    if (variete) retenues.push({ ...espece, varieteTrouvee: variete })
+    if (variete) retenues.push({ ligne: { ...espece, varieteTrouvee: variete }, rang: rang(espece, cle, true) })
   }
-  return retenues
+  return retenues.sort((a, b) => a.rang - b.rang).map((r) => r.ligne)
 }

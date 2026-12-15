@@ -67,4 +67,45 @@ describe("recherche d'une espèce par le nom de ses variétés", () => {
   it("« tomate marmande » (id complet) est trouvé par la variété", () => {
     expect(varieteCorrespondante(tomate, "tomate marmande")?.id).toBe("Tomate-Marmande")
   })
+
+  it("« marma » (saisie en cours) trouve Marmande", () => {
+    const res = filtrerEspecesParRecherche(toutes, "marma")
+    expect(ids(res)).toEqual(["Tomate"])
+    expect(res[0].varieteTrouvee?.id).toBe("Tomate-Marmande")
+  })
+
+  it("« mande » ne trouve PAS Marmande : le motif doit partir d'un début de mot", () => {
+    expect(ids(filtrerEspecesParRecherche(toutes, "mande"))).toEqual([])
+    expect(varieteCorrespondante(tomate, "mande")).toBeNull()
+  })
+
+  it("« coeur » trouve Cœur de bœuf (ligature), « boeuf » trouve le mot suivant", () => {
+    expect(filtrerEspecesParRecherche(toutes, "coeur")[0].varieteTrouvee?.id).toBe("Tomate-Coeur-de-boeuf")
+    expect(filtrerEspecesParRecherche(toutes, "boeuf")[0].varieteTrouvee?.id).toBe("Tomate-Coeur-de-boeuf")
+  })
+
+  it("une apostrophe ouvre aussi un mot (« étoile » dans « Fleur d'étoile »)", () => {
+    const fleur = { id: "Rose", nom: null, varietesVisibles: [{ id: "cm-1", nom: "Fleur d'étoile" }] }
+    expect(ids(filtrerEspecesParRecherche([fleur], "etoile"))).toEqual(["Rose"])
+  })
+
+  it("« poire » ne remonte pas une espèce dont une variété contient « poire » en milieu de mot", () => {
+    const poireau = { id: "Poireau", nom: null, varietesVisibles: [{ id: "cm-2", nom: "Mapoire d'hiver" }] }
+    expect(ids(filtrerEspecesParRecherche([poireau, carotte], "poire"))).toEqual(["Poireau"])
+    const autre = { id: "Navet", nom: null, varietesVisibles: [{ id: "cm-3", nom: "Mapoire" }] }
+    expect(ids(filtrerEspecesParRecherche([autre], "poire"))).toEqual([])
+  })
+
+  it("« tomate » trouve toujours l'espèce, même au milieu d'un mot de son nom", () => {
+    expect(ids(filtrerEspecesParRecherche([{ id: "Pomme de terre", nom: null }], "terre"))).toEqual(["Pomme de terre"])
+    expect(ids(filtrerEspecesParRecherche([{ id: "Groseillier", nom: null }], "rose"))).toEqual(["Groseillier"])
+  })
+
+  it("classe d'abord les espèces au début de mot, puis les variétés, puis les sous-chaînes d'espèce", () => {
+    const groseillier = { id: "Groseillier", nom: null }
+    const rose = { id: "Rose", nom: null }
+    const tomateRose = { id: "Tomate", nom: null, varietesVisibles: [{ id: "Tomate-Rose de Berne", nom: null }] }
+    const res = filtrerEspecesParRecherche([groseillier, tomateRose, rose], "rose")
+    expect(ids(res)).toEqual(["Rose", "Tomate", "Groseillier"])
+  })
 })

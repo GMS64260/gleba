@@ -17,6 +17,7 @@ import { statsAvisPourRefs } from '@/lib/avis/stats-liste'
 import { appliquerSurcharges, chargerSurchargesRendement } from '@/lib/recolte/rendement-effectif'
 import { isAvisFiltre, retenuParAvis, whereZoneCultivable } from '@/lib/especes/filtres'
 import { ZONES_CLIMAT, type ZoneClimat } from '@/lib/terroir'
+import { debutDeMotLitteral } from '@/lib/recherche/like'
 
 // GET /api/especes - Référentiel global (lecture)
 export async function GET(request: NextRequest) {
@@ -65,6 +66,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (search) {
+      const cleRecherche = normalizeReferentielKey(search)
       // `nom` est indispensable : une espèce perso a un id technique (cuid) et
       // ne porte son libellé que dans `nom`. Sans cette clause, un membre ne
       // retrouvait aucune de ses propres espèces par leur nom (friction
@@ -95,14 +97,19 @@ export async function GET(request: NextRequest) {
         ...(idsSansAccents.length > 0
           ? [{ id: { in: idsSansAccents.map((r) => r.espece) } }]
           : []),
-        // « Marmande » retrouve la tomate : une variété visible dont le nom
-        // (ou l'id, pour une variété officielle sans nom) correspond.
+        // « Marmande » retrouve la tomate : une variété visible dont le nom (ou
+        // l'id, pour une variété officielle sans nom) a un mot qui commence par
+        // la saisie. « marma » oui, « mande » non : une sous-chaîne au milieu d'un
+        // mot rattachait Poireau à « automne » (« tom »). Même règle que le filtre
+        // client (`recherche-varietes`) ; la clé normalisée a déjà des espaces
+        // pour les tirets.
         { varietes: { some: { AND: [
           visibiliteReferentiel(session!.user.id),
           { OR: [
-            { id: { contains: search, mode: 'insensitive' } },
-            { nom: { contains: search, mode: 'insensitive' } },
-            { nomNormalise: { contains: normalizeReferentielKey(search) } },
+            ...debutDeMotLitteral(search).flatMap((m) => [{ id: m }, { nom: m }]),
+            ...(cleRecherche
+              ? debutDeMotLitteral(cleRecherche, [' ', "'"]).map((m) => ({ nomNormalise: m }))
+              : []),
           ] },
         ] } } },
       ]
