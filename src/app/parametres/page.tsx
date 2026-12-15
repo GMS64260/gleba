@@ -1431,8 +1431,12 @@ function ParametresContent() {
             <p className="font-medium">Seront définitivement supprimés :</p>
             <ul className="mt-2 list-disc space-y-1 pl-5 text-red-800">
               <li>Cultures, récoltes et irrigations</li>
+              <li>Sorties de stock et comptages des récoltes</li>
               <li>Planches et fertilisations</li>
-              <li>Arbres, objets du jardin et notes</li>
+              <li>Analyses de sol, y compris celles sans planche</li>
+              <li>Arbres, lots transformés et sorties du verger</li>
+              <li>Objets du jardin et notes</li>
+              <li>Capteurs connectés et leurs mesures</li>
             </ul>
           </div>
           <div className="space-y-2">

@@ -84,7 +84,22 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
   try {
     const { refType: type, refId } = await params, refType = parseAvisRefType(type)
     if (!refType) throw new ErreurAvis(400, 'Type invalide.')
-    await prisma.avis.deleteMany({ where: { refType, refId, userId: getActeurId(session) } })
+    const acteur = getActeurId(session)
+    // L'écran dit quel avis il a demandé de retirer (sa date de dernière
+    // modification). Une confirmation restée ouverte dans un ancien onglet
+    // effaçait l'avis republié depuis, photos et témoignages compris. Sans
+    // `versionLue`, l'appelant garde le comportement d'avant, comme à l'envoi.
+    const versionLue = new URL(request.url).searchParams.get('versionLue')
+    await prisma.$transaction(async tx => {
+      await verrouAuteurAvis(tx, acteur)
+      if (versionLue && versionLue !== 'aucun') {
+        const existant = await tx.avis.findUnique({ where: { refType_refId_userId: { refType, refId, userId: acteur } }, select: { updatedAt: true } })
+        if (existant && versionPerimee(versionLue, existant.updatedAt)) {
+          throw new ErreurAvis(409, 'Votre avis a été modifié depuis un autre onglet ou un autre appareil. Relisez-le ci-dessous : rien n’a été supprimé.')
+        }
+      }
+      await tx.avis.deleteMany({ where: { refType, refId, userId: acteur } })
+    })
     return NextResponse.json({ data: { ok: true } }, { headers: ENTETES_PRIVES })
   } catch (e) { return reponseErreurAvis(e) }
 }

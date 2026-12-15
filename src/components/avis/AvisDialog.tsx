@@ -234,8 +234,13 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
     if (!base) return
     if (!(await confirmDialog(data?.monAvis?.nbTemoignages ? "Supprimer votre avis, ses photos et tous ses témoignages de récolte ? Les récoltes restent dans votre registre." : "Supprimer votre avis et ses photos ?", "Supprimer"))) return
     try {
-      const res = await fetch(base, { method: "DELETE" })
-      if (!res.ok) throw new Error("Erreur")
+      const res = await fetch(`${base}?versionLue=${encodeURIComponent(versionLueRef.current)}`, { method: "DELETE" })
+      if (!res.ok) {
+        const corps = await res.json().catch(() => null)
+        // Avis modifié ailleurs : on montre sa version actuelle, rien n'est supprimé.
+        if (res.status === 409) await charger({ adopterVersion: true })
+        throw new Error(corps?.error || "Erreur")
+      }
       toast({ title: "Avis supprimé" })
       await charger()
       onSaved?.()
