@@ -47,6 +47,7 @@ import { AlertTriangle } from "lucide-react"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
+import { lienFicheEspece, lienVarieteFicheEspece } from "@/lib/especes/fiche-url"
 import { estEnStockSemences } from "@/lib/stocks/affichage-stock-variete"
 import { formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
 
@@ -678,8 +679,16 @@ function StocksPageContent() {
                   <TableBody>
                     {grainesAffichees.visibles.map((v) => (
                       <TableRow key={v.id}>
-                        <TableCell className="font-medium">{v.varieteNom ?? v.id}</TableCell>
-                        <TableCell>{v.especeNom ?? v.especeId}</TableCell>
+                        <TableCell className="font-medium">
+                          <Link href={lienVarieteFicheEspece(v.especeId, v.id)} className="hover:underline" title="Ouvrir la fiche de la variété">
+                            {v.varieteNom ?? v.id}
+                          </Link>
+                        </TableCell>
+                        <TableCell>
+                          <Link href={lienFicheEspece(v.especeId)} className="hover:underline">
+                            {v.especeNom ?? v.especeId}
+                          </Link>
+                        </TableCell>
                         <TableCell>{v.nbGrainesG || "-"}</TableCell>
                         <TableCell>
                           <StockInput

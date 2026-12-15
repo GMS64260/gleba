@@ -63,6 +63,7 @@ import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import {
   ANCRE_CHEZ_MOI,
   estOngletFicheEspece,
+  PARAM_VARIETE,
   type OngletFicheEspece,
 } from "@/lib/especes/fiche-url"
 import {
@@ -191,6 +192,13 @@ export default function EditEspecePage() {
       document.getElementById(ANCRE_CHEZ_MOI)?.scrollIntoView({ block: "start" })
     })
   }, [isLoading, onglet])
+  // `?variete=<id>` (lien depuis Stocks) : défilement jusqu'à la ligne de la
+  // variété, surlignée quelques secondes. L'onglet vient de `?tab=varietes`.
+  const [varieteSurlignee, setVarieteSurlignee] = React.useState<string | null>(null)
+  const varieteDemandee = React.useRef<string | null>(null)
+  React.useEffect(() => {
+    varieteDemandee.current = new URLSearchParams(window.location.search).get(PARAM_VARIETE)
+  }, [])
   const changerOnglet = (valeur: string) => {
     if (!estOngletFicheEspece(valeur)) return
     setOnglet(valeur)
@@ -238,6 +246,17 @@ export default function EditEspecePage() {
   }, [especeId])
 
   const actions = useReferentielActions("/api/varietes", reloadVarietes, toast)
+
+  React.useEffect(() => {
+    const id = varieteDemandee.current
+    if (!id || onglet !== "varietes" || !varietes.some((v) => v.id === id)) return
+    varieteDemandee.current = null
+    setVarieteSurlignee(id)
+    requestAnimationFrame(() => {
+      document.getElementById(`variete-${id}`)?.scrollIntoView({ block: "center" })
+    })
+    setTimeout(() => setVarieteSurlignee(null), 4000)
+  }, [varietes, onglet])
 
   const varietesAffichees = React.useMemo(() => {
     const filtrees = filtrerParOrigine(varietes, filtreOrigine, proprietaireId)
@@ -1704,7 +1723,11 @@ export default function EditEspecePage() {
                             </TableRow>
                           )}
                           {varietesAffichees.map((v) => (
-                            <TableRow key={v.id}>
+                            <TableRow
+                              key={v.id}
+                              id={`variete-${v.id}`}
+                              className={v.id === varieteSurlignee ? "bg-amber-100 transition-colors" : undefined}
+                            >
                               <TableCell className="font-medium">{v.nom ?? v.id}</TableCell>
                               <TableCell>{v.fournisseur?.id || "-"}</TableCell>
                               <TableCell>{v.bio ? "Oui" : "-"}</TableCell>
