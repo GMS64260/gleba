@@ -48,6 +48,8 @@ import {
   AVIS_FILTRE_LABELS,
   type AvisFiltre,
 } from "@/lib/especes/filtres"
+import { lienVarieteFicheEspece } from "@/lib/especes/fiche-url"
+import { varieteCorrespondante, type VarieteRecherchable } from "@/lib/especes/recherche-varietes"
 import {
   formatRendement,
   libelleTypeEspece,
@@ -113,6 +115,11 @@ interface EspeceWithRelations {
   besoinFroid: string | null
   famille: { id: string; couleur: string | null; nomFr: string | null } | null
   _count: { varietes: number; cultures: number; arbres?: number }
+  // Variétés visibles (id, nom) : l'API les joint pour que la recherche trouve
+  // une espèce par le nom d'une variété.
+  varietesVisibles?: VarieteRecherchable[]
+  // Variété qui a fait remonter la ligne (recherche), pour la mention et le lien.
+  varieteTrouvee?: VarieteRecherchable | null
 }
 
 // Composant pour afficher les besoins NPK
@@ -160,6 +167,11 @@ const columns: ColumnDef<EspeceWithRelations>[] = [
             />
           )}
           <span className="font-medium">{espece.nom ?? espece.id}</span>
+          {espece.varieteTrouvee && (
+            <Badge variant="outline" className="text-xs font-normal">
+              variété : {espece.varieteTrouvee.nom ?? espece.varieteTrouvee.id}
+            </Badge>
+          )}
           {espece.vivace && (
             <Badge variant="outline" className="text-xs">Vivace</Badge>
           )}
@@ -408,7 +420,11 @@ function EspecesPageContent() {
   }
 
   const handleRowClick = (row: EspeceWithRelations) => {
-    router.push(`/maraichage/especes/${encodeURIComponent(row.id)}`)
+    router.push(
+      row.varieteTrouvee
+        ? lienVarieteFicheEspece(row.id, row.varieteTrouvee.id)
+        : `/maraichage/especes/${encodeURIComponent(row.id)}`,
+    )
   }
 
   const handleEdit = (row: EspeceWithRelations) => {
@@ -514,7 +530,7 @@ function EspecesPageContent() {
 
   // Filtre client par origine (combiné au filtre de type géré côté serveur).
   // Le filtre par origine est appliqué côté serveur (via l'URL) → data est déjà filtré.
-  const displayedData = data
+  const displayedData = data.map((e) => ({ ...e, varieteTrouvee: varieteCorrespondante(e, debouncedSearch) }))
 
   // Determine which types to show based on mode
   const displayTypes = isArbresMode ? ESPECE_TYPES_ARBRES : ESPECE_TYPES

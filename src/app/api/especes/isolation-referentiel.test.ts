@@ -84,6 +84,29 @@ describe('GET /api/especes — liste', () => {
   })
 })
 
+describe('GET /api/especes — variétés visibles pour la recherche', () => {
+  it("joint les noms des variétés visibles (id et nom seuls), jamais une variété privée d'un autre compte", async () => {
+    const corps = await (await LISTE(requete('GET', '/api/especes?pageSize=100'))).json()
+    const gleba = corps.data.find((e: Ligne) => e.id === 'gleba-1')
+    expect(gleba.varietesVisibles).toEqual([
+      { id: 'v-gleba-1', nom: 'Variété Entrée Gleba' },
+      { id: 'v-cm-moi', nom: 'Variété Entrée du compte' },
+      { id: 'v-cm-partagee', nom: 'Variété Entrée partagée' },
+    ])
+    expect(gleba).not.toHaveProperty('varietes')
+    expect(JSON.stringify(corps)).not.toContain('v-cm-privee')
+  })
+
+  it('une recherche étend le filtre aux variétés visibles du compte', async () => {
+    mocks.db.$queryRaw = vi.fn(async () => [])
+    await LISTE(requete('GET', '/api/especes?search=marmande'))
+    const where = JSON.stringify(espece.findMany.mock.calls[0][0]?.where)
+    expect(where).toContain('"varietes":{"some"')
+    expect(where).toContain(MOI)
+    expect(where).toContain('"nomNormalise":{"contains":"marmande"}')
+  })
+})
+
 describe('GET /api/especes/[id] — fiche', () => {
   it("la fiche ne liste ni la variété ni l'itinéraire privés d'un autre compte, sans id tiers", async () => {
     const res = await GET(requete('GET', '/api/especes/gleba-1'), params('gleba-1'))

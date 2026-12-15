@@ -95,6 +95,16 @@ export async function GET(request: NextRequest) {
         ...(idsSansAccents.length > 0
           ? [{ id: { in: idsSansAccents.map((r) => r.espece) } }]
           : []),
+        // « Marmande » retrouve la tomate : une variété visible dont le nom
+        // (ou l'id, pour une variété officielle sans nom) correspond.
+        { varietes: { some: { AND: [
+          visibiliteReferentiel(session!.user.id),
+          { OR: [
+            { id: { contains: search, mode: 'insensitive' } },
+            { nom: { contains: search, mode: 'insensitive' } },
+            { nomNormalise: { contains: normalizeReferentielKey(search) } },
+          ] },
+        ] } } },
       ]
     }
 
@@ -169,6 +179,13 @@ export async function GET(request: NextRequest) {
         where: whereVisible,
         include: {
           famille: true,
+          // Noms seuls, mêmes règles de visibilité que GET /api/varietes : sert à
+          // retrouver une espèce par une de ses variétés.
+          varietes: {
+            where: visibiliteReferentiel(me),
+            select: { id: true, nom: true },
+            orderBy: { id: 'asc' },
+          },
           _count: {
             select: {
               // Variétés que le compte voit : le total brut comptait aussi les
@@ -202,7 +219,11 @@ export async function GET(request: NextRequest) {
     const data = appliquerSurcharges(
       avecAvis,
       await chargerSurchargesRendement(me, avecAvis.map((e) => e.id)),
-    ).map((e) => ({ ...masquerEntree(e, me), origine: originePourBadge(e, me) }))
+    ).map(({ varietes, ...e }) => ({
+      ...masquerEntree(e, me),
+      varietesVisibles: varietes,
+      origine: originePourBadge(e, me),
+    }))
 
     return NextResponse.json({
       data,
