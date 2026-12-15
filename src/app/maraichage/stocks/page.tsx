@@ -21,6 +21,7 @@ import {
   Sprout,
   Leaf,
   Apple,
+  Plus,
   RefreshCw,
   Search,
   TrendingDown,
@@ -653,10 +654,25 @@ function StocksPageContent() {
           <TabsContent value="graines">
             <Card>
               <CardHeader>
-                <CardTitle>Stock de semences</CardTitle>
-                <CardDescription>
-                  Cliquez sur une valeur pour la modifier. Les modifications sont sauvegardées automatiquement.
-                </CardDescription>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-1.5">
+                    <CardTitle>Stock de semences</CardTitle>
+                    <CardDescription>
+                      Cliquez sur une valeur pour la modifier. Les modifications sont sauvegardées automatiquement.
+                    </CardDescription>
+                  </div>
+                  <div className="flex flex-col items-end gap-1">
+                    <Button size="sm" asChild>
+                      <Link href="/maraichage/especes">
+                        <Plus className="h-4 w-4 mr-2" />
+                        Ajouter une variété
+                      </Link>
+                    </Button>
+                    <p className="text-xs text-muted-foreground">
+                      Les variétés se créent depuis la fiche de leur espèce
+                    </p>
+                  </div>
+                </div>
               </CardHeader>
               <CardContent>
                 <StockSearchInput
