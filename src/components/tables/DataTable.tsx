@@ -196,7 +196,11 @@ export function DataTable<TData, TValue>({
       header: "",
       cell: ({ row }) => {
         return (
-          <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+          // pr-16 : la bulle de l'assistant est fixe dans le coin bas droit de
+          // l'écran (3 rem + 1 rem de retrait). Sans ce retrait, la corbeille
+          // de la ligne qui passe à sa hauteur est dessous, à toute position
+          // de défilement (la marge basse de la page ne dégage que la fin).
+          <div className="flex items-center gap-1 pr-16" onClick={(e) => e.stopPropagation()}>
             {onRowEdit && (
               <Button
                 variant="ghost"
@@ -254,8 +258,11 @@ export function DataTable<TData, TValue>({
     onRowSelectionChange: setRowSelection,
     onGlobalFilterChange: setGlobalFilter,
     onPaginationChange: onPaginationChange ? (updater) => {
+      // Page suivante calculée depuis la page AFFICHÉE (celle du parent), pas
+      // depuis l'état interne : quand un filtre remet le parent en page 1,
+      // l'état interne gardait l'ancienne page et « Suivant » en sautait une.
       const newState = typeof updater === 'function'
-        ? updater(paginationState)
+        ? updater({ pageIndex, pageSize })
         : updater
       setPaginationState(newState)
       onPaginationChange?.(newState.pageIndex, newState.pageSize)

@@ -276,7 +276,12 @@ function TachesContent() {
         const detail = await response.json().catch(() => null)
         throw new Error(detail?.error || "Erreur")
       }
-      const avertissements = avertissementsReponse(await response.json().catch(() => null))
+      const reponse = await response.json().catch(() => null)
+      const avertissements = avertissementsReponse(reponse)
+      // La route recale la date de l'étape (jour de réalisation, ou plan rendu
+      // à l'annulation) : la ligne la reprend, sans attendre un rechargement.
+      const champDate = type === "semis" ? "dateSemis" : type === "plantation" ? "datePlantation" : "dateRecolte"
+      const dateServeur = typeof reponse?.[champDate] === "string" ? (reponse[champDate] as string) : null
 
       // Mettre a jour localement
       setData(prev => {
@@ -285,7 +290,7 @@ function TachesContent() {
         return {
           ...prev,
           [key]: prev[key].map(t =>
-            t.id === cultureId ? { ...t, fait: !currentValue } : t
+            t.id === cultureId ? { ...t, fait: !currentValue, ...(dateServeur ? { date: dateServeur } : {}) } : t
           ),
         }
       })
@@ -407,7 +412,11 @@ function TachesContent() {
     }
   }
 
-  const TaskCard = ({
+  // Fonction de rendu, pas composant : déclarée dans le rendu, un composant
+  // changerait d'identité à chaque passage et React remonterait toute la carte.
+  // Le bouton qui a ouvert la fenêtre de report n'existait alors plus à sa
+  // fermeture, et le focus partait sur BODY malgré D426.
+  const rendreCarteTaches = ({
     title,
     icon: Icon,
     iconColor,
@@ -595,32 +604,32 @@ function TachesContent() {
         {/* Sections de taches */}
         {data && (
           <>
-            <TaskCard
-              title="Semis à faire"
-              icon={Sprout}
-              iconColor="text-orange-600"
-              items={data.semis}
-              type="semis"
-              emptyText="Aucun semis prévu cette semaine"
-            />
+            {rendreCarteTaches({
+              title: "Semis à faire",
+              icon: Sprout,
+              iconColor: "text-orange-600",
+              items: data.semis,
+              type: "semis",
+              emptyText: "Aucun semis prévu cette semaine",
+            })}
 
-            <TaskCard
-              title="Plantations"
-              icon={Leaf}
-              iconColor="text-green-600"
-              items={data.plantations}
-              type="plantation"
-              emptyText="Aucune plantation prévue cette semaine"
-            />
+            {rendreCarteTaches({
+              title: "Plantations",
+              icon: Leaf,
+              iconColor: "text-green-600",
+              items: data.plantations,
+              type: "plantation",
+              emptyText: "Aucune plantation prévue cette semaine",
+            })}
 
-            <TaskCard
-              title="Récoltes"
-              icon={Package}
-              iconColor="text-purple-600"
-              items={data.recoltes}
-              type="recolte"
-              emptyText="Aucune récolte prévue cette semaine"
-            />
+            {rendreCarteTaches({
+              title: "Récoltes",
+              icon: Package,
+              iconColor: "text-purple-600",
+              items: data.recoltes,
+              type: "recolte",
+              emptyText: "Aucune récolte prévue cette semaine",
+            })}
 
             {/* Irrigation */}
             <Card>

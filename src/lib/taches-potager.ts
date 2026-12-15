@@ -115,7 +115,10 @@ export async function getTachesPotager(
   // Semis : cette semaine OU en retard
   const [semisSemaine, semisRetard] = await Promise.all([
     prisma.culture.findMany({
-      where: { userId, dateSemis: { gte: start, lte: end } },
+      // Une culture terminée n'a plus rien à faire : seule une étape déjà
+      // faite reste lisible dans sa semaine (équipe debug, culture terminée
+      // sans récolte revenue dans « à récolter » après rechargement).
+      where: { userId, dateSemis: { gte: start, lte: end }, OR: [{ terminee: null }, { semisFait: true }] },
       select: CULTURE_SELECT_IMPLANTATION,
       orderBy: { dateSemis: 'asc' },
     }),
@@ -137,7 +140,7 @@ export async function getTachesPotager(
   // Plantations : cette semaine OU en retard
   const [plantationsSemaine, plantationsRetard] = await Promise.all([
     prisma.culture.findMany({
-      where: { userId, datePlantation: { gte: start, lte: end } },
+      where: { userId, datePlantation: { gte: start, lte: end }, OR: [{ terminee: null }, { plantationFaite: true }] },
       select: CULTURE_SELECT_IMPLANTATION,
       orderBy: { datePlantation: 'asc' },
     }),
@@ -158,7 +161,7 @@ export async function getTachesPotager(
   // Récoltes : cette semaine OU en retard
   const [recoltesSemaine, recoltesRetard] = await Promise.all([
     prisma.culture.findMany({
-      where: { userId, dateRecolte: { gte: start, lte: end } },
+      where: { userId, dateRecolte: { gte: start, lte: end }, OR: [{ terminee: null }, { recolteFaite: true }] },
       select: CULTURE_SELECT,
       orderBy: { dateRecolte: 'asc' },
     }),

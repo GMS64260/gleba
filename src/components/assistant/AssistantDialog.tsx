@@ -572,6 +572,11 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
               <AssistantStepSuccess
                 cultureId={state.cultureId ?? undefined}
                 plancheId={state.plancheId ?? undefined}
+                plancheNom={
+                  (state.mode === 'new-planche'
+                    ? state.planche.nom
+                    : planches.find(p => p.id === state.plancheId)?.nom ?? state.planche.nom) || undefined
+                }
                 onAddAnother={() => {
                   const preservedMode = state.mode
                   const preservedPlanche = state.planche

@@ -23,6 +23,8 @@ export interface CultureAStatuer {
   semaineSemis: number | null
   semainePlantation: number | null
   semaineRecolte: number | null
+  /** Fin de récolte, quand la culture en porte une (absente d'une suggestion de rotation). */
+  semaineFinRecolte?: number | null
   existante: boolean
 }
 
@@ -40,7 +42,11 @@ function periode(c: CultureAStatuer): [number, number] | null {
   // compte que pour un semis direct (même règle que `debutOccupation`). Un
   // poireau semé en pépinière ne chevauche pas la carotte encore en place.
   const debut = c.semainePlantation ?? c.semaineSemis
-  const fin = c.semaineRecolte
+  // `semaineRecolte` est le début de la récolte : la planche reste occupée
+  // jusqu'à sa fin. Sans elle, un haricot récolté des semaines 28 à 35 ne
+  // gênait pas une laitue plantée semaine 30 (équipe debug).
+  const fin = c.semaineRecolte == null ? c.semaineFinRecolte ?? null
+    : Math.max(c.semaineRecolte, c.semaineFinRecolte ?? c.semaineRecolte)
   if (debut == null || fin == null) return null
   return [debut, Math.max(debut, fin)]
 }
