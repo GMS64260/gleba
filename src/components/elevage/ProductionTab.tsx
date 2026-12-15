@@ -916,9 +916,11 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                   </Select>
                 </div>
               </div>
-              <div className="flex justify-end gap-2 pt-4">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-4">
                 {productionSubmitError && (
-                  <p role="alert" className="mr-auto text-sm text-red-600">{productionSubmitError}</p>
+                  // Pleine largeur sur téléphone : à côté des boutons, un refus
+                  // long débordait à gauche du dialogue.
+                  <p role="alert" className="min-w-0 basis-full break-words text-sm text-red-600 sm:mr-auto sm:basis-auto">{productionSubmitError}</p>
                 )}
                 <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)} disabled={isSubmittingProd}>Annuler</Button>
                 {/* Bug feedback testeur 2026-05-26 (cmploo6ye) — désactiver

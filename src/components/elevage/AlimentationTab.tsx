@@ -511,6 +511,12 @@ function StocksSubTab() {
                             title={a.dateRupture ? `Rupture estim\u00e9e le ${new Date(a.dateRupture).toLocaleDateString('fr-FR')} (conso moy. ${a.consoMoyJour} kg/j)` : undefined}
                           >
                             {a.joursAutonomie} j
+                            {/* La date se lit aussi au toucher : une infobulle ne s'ouvre pas sur téléphone. */}
+                            {a.dateRupture && (
+                              <span className="block text-[11px] font-normal text-muted-foreground">
+                                jusqu&apos;au {new Date(a.dateRupture).toLocaleDateString('fr-FR')}
+                              </span>
+                            )}
                           </span>
                         ) : (
                           <span className="text-xs text-slate-300">{'\u2014'}</span>

@@ -416,6 +416,8 @@ type LigneQualite = {
   moyenneMg: number | null
   moyenneMp: number | null
   nbMesures: number
+  nbAnalyses?: number
+  derniereAnalyse?: { date: string; mg: number | null; mp: number | null } | null
   tendance: "hausse" | "baisse" | "stable" | null
   statut: "ok" | "surveillance" | "alerte"
 }
@@ -554,7 +556,9 @@ function QualiteView({ year }: { year?: number }) {
     }
   }, [parametres, bornesInvalides, tentative])
 
-  const visibles = masquerSansMesure ? lignes.filter((l) => l.nbMesures > 0) : lignes
+  // Une analyse aux seuls taux butyreux et protéique est une analyse : la
+  // ligne reste affichée, sans statut de numération.
+  const visibles = masquerSansMesure ? lignes.filter((l) => (l.nbAnalyses ?? l.nbMesures) > 0) : lignes
 
   return (
     <Card>
@@ -684,6 +688,8 @@ function QualiteView({ year }: { year?: number }) {
                         <Badge variant="outline" className={STATUT_BADGE[l.statut]}>
                           {STATUT_LABEL[l.statut]}
                         </Badge>
+                      ) : (l.nbAnalyses ?? 0) > 0 ? (
+                        <span className="text-xs text-slate-500">sans numération</span>
                       ) : (
                         <span className="text-xs text-slate-400">pas d’analyse</span>
                       )}
@@ -698,11 +704,11 @@ function QualiteView({ year }: { year?: number }) {
                     </td>
                     <td className="p-2 text-right text-slate-600">{fmtCellules(l.moyenneCellules)}</td>
                     <td className="p-2 text-right text-slate-600">
-                      {l.derniere?.mg ?? l.moyenneMg ?? "—"} / {l.derniere?.mp ?? l.moyenneMp ?? "—"}
+                      {l.derniere?.mg ?? l.derniereAnalyse?.mg ?? l.moyenneMg ?? "—"} / {l.derniere?.mp ?? l.derniereAnalyse?.mp ?? l.moyenneMp ?? "—"}
                     </td>
-                    <td className="p-2 text-center text-slate-500">{l.nbMesures}</td>
+                    <td className="p-2 text-center text-slate-500">{l.nbAnalyses ?? l.nbMesures}</td>
                     <td className="p-2 text-right text-xs text-slate-500">
-                      {l.derniere ? new Date(l.derniere.date).toLocaleDateString("fr-FR") : "—"}
+                      {(l.derniere ?? l.derniereAnalyse) ? new Date((l.derniere ?? l.derniereAnalyse)!.date).toLocaleDateString("fr-FR") : "—"}
                     </td>
                   </tr>
                 ))}

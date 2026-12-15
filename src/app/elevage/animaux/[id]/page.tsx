@@ -1,5 +1,6 @@
 "use client"
 
+import { compterDescendance } from "@/lib/elevage/descendance"
 import { useDevise } from "@/hooks/use-devise"
 
 /**
@@ -101,6 +102,7 @@ interface AnimalDetail {
     sexe: string | null
     dateNaissance: string | null
     statut: string
+    ficheNaissance?: { naissanceId: number } | null
   }[]
   naissancesMere: {
     id: number
@@ -472,7 +474,9 @@ export default function AnimalDetailPage() {
                 // l'ambiguïté avec la mère.
                 const enfantsRef = animal.enfants.length
                 const totalNes = animal.naissancesMere.reduce((s, n) => s + n.nombreVivants, 0)
-                const totalDescendants = enfantsRef + Math.max(0, totalNes - enfantsRef)
+                // Une fiche née d'une autre naissance s'ajoute aux petits des
+                // portées déclarées (règle : `compterDescendance`).
+                const totalDescendants = compterDescendance(animal.enfants, animal.naissancesMere)
                 return (
                   <Card>
                     <CardHeader className="pb-1 pt-3 px-4">
