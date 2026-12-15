@@ -68,3 +68,24 @@ export function categorieFecLigneFactureElevage(facture: {
   if (abattages.length === 1 && ventes.length === 0) return 'viande'
   return null
 }
+
+/**
+ * Catégorie d'une ligne d'avoir, lue sur la facture d'origine.
+ *
+ * Les lignes d'un avoir ventilé par taux portent le motif de l'avoir
+ * (« Retour de légumes et cagettes (TVA 20 %) ») : classées par leur libellé,
+ * elles partaient toutes au compte des légumes. Une ligne d'avoir reprend la
+ * catégorie des lignes d'origine au même taux quand elles s'accordent.
+ * `null` quand ce taux couvre plusieurs comptes sur la facture d'origine (la
+ * répartition serait une règle comptable à arrêter) ou n'y figure pas :
+ * l'appelant garde alors le classement par libellé.
+ */
+export function categorieFecLigneAvoir(
+  tauxTVA: number,
+  lignesOrigine: ReadonlyArray<{ tauxTVA: number; categorie: string }>,
+): string | null {
+  const categories = new Set(
+    lignesOrigine.filter((l) => Math.abs(l.tauxTVA - tauxTVA) < 0.005).map((l) => l.categorie),
+  )
+  return categories.size === 1 ? [...categories][0] : null
+}

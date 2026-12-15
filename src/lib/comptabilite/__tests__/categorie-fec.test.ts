@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  categorieFecLigneAvoir,
   categorieFecLigneFactureElevage,
   categorieFecMiroirDepense,
   categorieFecMiroirVente,
@@ -28,5 +29,24 @@ describe('classement FEC des écritures d’élevage', () => {
     // Facture libre, ou à plusieurs lignes : classement par libellé (null ici).
     expect(categorieFecLigneFactureElevage({ lignes: ligne, ventesProduits: [], abattages: [] })).toBeNull()
     expect(categorieFecLigneFactureElevage({ lignes: [...ligne, ...ligne], ventesProduits: [{ type: 'oeufs' }] })).toBeNull()
+  })
+})
+
+describe('classement FEC des lignes d’avoir', () => {
+  const origine = [
+    { tauxTVA: 5.5, categorie: 'legumes' },
+    { tauxTVA: 5.5, categorie: 'legumes' },
+    { tauxTVA: 20, categorie: 'autre' },
+  ]
+
+  it('une ligne d’avoir reprend la catégorie des lignes d’origine au même taux', () => {
+    expect(categorieFecLigneAvoir(5.5, origine)).toBe('legumes')
+    expect(categorieFecLigneAvoir(20, origine)).toBe('autre')
+  })
+
+  it('ne tranche pas quand un taux couvre plusieurs comptes ou n’est pas dans l’origine', () => {
+    expect(categorieFecLigneAvoir(5.5, [...origine, { tauxTVA: 5.5, categorie: 'fruits' }])).toBeNull()
+    expect(categorieFecLigneAvoir(10, origine)).toBeNull()
+    expect(categorieFecLigneAvoir(20, [])).toBeNull()
   })
 })

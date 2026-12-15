@@ -114,6 +114,8 @@ export async function GET(request: NextRequest) {
         },
         orderBy: { date: 'desc' },
         include: {
+          // Le nom de la planche : son identifiant est une clé technique.
+          planche: { select: { nom: true } },
           fertilisant: {
             include: {
               userStocks: {
@@ -389,7 +391,7 @@ export async function GET(request: NextRequest) {
           sourceId: f.id,
           module: 'potager',
           date: f.date.toISOString(),
-          description: `${f.fertilisant.id} sur planche ${f.plancheId}`,
+          description: `${f.fertilisant.id} sur ${f.planche?.nom ? `planche ${f.planche.nom}` : 'une planche supprimée'}`,
           quantite: f.quantite,
           unite: 'kg',
           // Le montant d'un miroir est figé au prix du jour de sa création.

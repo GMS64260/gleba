@@ -162,7 +162,9 @@ export async function computeStocksUnifies(userId: string) {
     prisma.userStockAliment.findMany({
       where: {
         userId,
-        stock: { gt: 0 },
+        // Un aliment épuisé qui porte un seuil reste listé : c'est là que son
+        // alerte de stock bas est la plus utile.
+        OR: [{ stock: { gt: 0 } }, { stockMin: { gt: 0 } }],
       },
       include: {
         aliment: true,
@@ -504,7 +506,8 @@ export async function computeStocksUnifies(userId: string) {
 
   // Aliments -> stocks (per-user)
   userAliments.forEach(ua => {
-    const alerteBas = ua.stockMin !== null && ua.stock !== null && ua.stock <= ua.stockMin
+    // Stock jamais saisi (null) : zéro, donc sous le seuil.
+    const alerteBas = ua.stockMin !== null && (ua.stock ?? 0) <= ua.stockMin
     stocks.push({
       id: `aliment-${ua.alimentId}`,
       module: 'elevage',

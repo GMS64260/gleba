@@ -4,6 +4,8 @@
  * Page Gestion des Fournisseurs
  */
 
+import { FOURNISSEUR_TYPES } from "@/lib/iban"
+import { LIBELLES_TYPE_FOURNISSEUR, typeFournisseurCanonique } from "@/lib/comptabilite/type-fournisseur"
 import * as React from "react"
 import Link from "next/link"
 import { ArrowLeft, Truck, RefreshCw, Plus, Search, Edit, Trash2, ExternalLink } from "lucide-react"
@@ -42,13 +44,6 @@ interface Fournisseur {
   _count?: { varietes: number; aliments: number }
 }
 
-const TYPE_LABELS: Record<string, string> = {
-  semences: "Semences",
-  aliments: "Aliments animaux",
-  animaux: "Animaux",
-  materiel: "Matériel",
-  mixte: "Mixte",
-}
 
 /** Compteurs renvoyés par GET /api/comptabilite/fournisseurs. */
 interface FournisseursStats {
@@ -86,7 +81,7 @@ export default function FournisseursPage() {
     codePostal: "",
     siteWeb: "",
     siret: "",
-    type: "mixte",
+    type: "Mixte",
     conditionsPaiement: "30",
     notes: "",
   })
@@ -124,7 +119,7 @@ export default function FournisseursPage() {
       codePostal: "",
       siteWeb: "",
       siret: "",
-      type: "mixte",
+      type: "Mixte",
       conditionsPaiement: "30",
       notes: "",
     })
@@ -143,7 +138,7 @@ export default function FournisseursPage() {
       codePostal: fournisseur.codePostal || "",
       siteWeb: fournisseur.siteWeb || "",
       siret: fournisseur.siret || "",
-      type: fournisseur.type || "mixte",
+      type: typeFournisseurCanonique(fournisseur.type),
       conditionsPaiement: String(fournisseur.conditionsPaiement ?? 30),
       notes: fournisseur.notes || "",
     })
@@ -214,15 +209,15 @@ export default function FournisseursPage() {
     <div className="min-h-screen bg-slate-50 aurora-bg-subtle">
       <div className="fixed inset-0 dot-grid opacity-40 pointer-events-none" aria-hidden="true" />
       <header className="border-b bg-white/80 backdrop-blur-sm sticky top-0 z-50">
-        <div className="container mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-4">
+        <div className="container mx-auto px-4 py-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 flex-wrap items-center gap-4">
             <Link href="/comptabilite"><Button variant="ghost" size="sm"><ArrowLeft className="h-4 w-4 mr-2" />Comptabilité</Button></Link>
             <div className="flex items-center gap-2">
               <Truck className="h-6 w-6 text-orange-600" />
               <h1 className="text-xl font-bold">Fournisseurs</h1>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {peutModifier && (
             <Dialog open={dialogOpen} onOpenChange={(open) => { setDialogOpen(open); if (!open) resetForm(); }}>
               <DialogTrigger asChild>
@@ -249,11 +244,9 @@ export default function FournisseursPage() {
                       <Select value={formData.type} onValueChange={(v) => setFormData({ ...formData, type: v })}>
                         <SelectTrigger><SelectValue /></SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="semences">Semences</SelectItem>
-                          <SelectItem value="aliments">Aliments animaux</SelectItem>
-                          <SelectItem value="animaux">Animaux</SelectItem>
-                          <SelectItem value="materiel">Matériel</SelectItem>
-                          <SelectItem value="mixte">Mixte</SelectItem>
+                          {FOURNISSEUR_TYPES.map((type) => (
+                            <SelectItem key={type} value={type}>{LIBELLES_TYPE_FOURNISSEUR[type]}</SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                     </div>
@@ -369,7 +362,7 @@ export default function FournisseursPage() {
               </DialogContent>
             </Dialog>
             )}
-            <Button variant="outline" size="sm" onClick={fetchData}><RefreshCw className="h-4 w-4" /></Button>
+            <Button variant="outline" size="sm" aria-label="Actualiser les fournisseurs" onClick={fetchData}><RefreshCw className="h-4 w-4" /></Button>
           </div>
         </div>
       </header>
@@ -384,15 +377,15 @@ export default function FournisseursPage() {
             </Card>
             <Card>
               <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Semences</CardTitle></CardHeader>
-              <CardContent><p className="text-2xl font-bold">{stats.parType?.semences || 0}</p></CardContent>
+              <CardContent><p className="text-2xl font-bold">{stats.parType?.Semencier || 0}</p></CardContent>
             </Card>
             <Card>
               <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Aliments</CardTitle></CardHeader>
-              <CardContent><p className="text-2xl font-bold">{stats.parType?.aliments || 0}</p></CardContent>
+              <CardContent><p className="text-2xl font-bold">{stats.parType?.Aliment || 0}</p></CardContent>
             </Card>
             <Card>
               <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Matériel</CardTitle></CardHeader>
-              <CardContent><p className="text-2xl font-bold">{stats.parType?.materiel || 0}</p></CardContent>
+              <CardContent><p className="text-2xl font-bold">{stats.parType?.Materiel || 0}</p></CardContent>
             </Card>
           </div>
         )}
@@ -467,7 +460,7 @@ export default function FournisseursPage() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline">{TYPE_LABELS[fournisseur.type || 'mixte']}</Badge>
+                        <Badge variant="outline">{LIBELLES_TYPE_FOURNISSEUR[typeFournisseurCanonique(fournisseur.type)]}</Badge>
                       </TableCell>
                       <TableCell>
                         <div className="text-sm">
@@ -490,11 +483,11 @@ export default function FournisseursPage() {
                         <div className="flex gap-1">
                           {peutModifier && (
                             <>
-                              <Button variant="ghost" size="sm" onClick={() => openEdit(fournisseur)}>
+                              <Button variant="ghost" size="sm" aria-label={`Modifier le fournisseur ${fournisseur.id}`} onClick={() => openEdit(fournisseur)}>
                                 <Edit className="h-4 w-4" />
                               </Button>
                               {fournisseur.actif && (
-                                <Button variant="ghost" size="sm" onClick={() => handleDelete(fournisseur)}>
+                                <Button variant="ghost" size="sm" aria-label={`Désactiver le fournisseur ${fournisseur.id}`} onClick={() => handleDelete(fournisseur)}>
                                   <Trash2 className="h-4 w-4 text-red-500" />
                                 </Button>
                               )}
