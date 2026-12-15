@@ -245,3 +245,50 @@ describe('B4/B5 — noms de cultures et récoltes', () => {
     expect((await GET(new NextRequest('http://localhost/api/search?q=epinard'))).status).toBe(401)
   })
 })
+
+describe('variété : lien vers la fiche espèce et stock', () => {
+  const marmande = { id: 'Tomate-Marmande', nom: null, nomNormalise: null, userId: null, partageCommunaute: false, especeId: 'Tomate', espece: especeGleba }
+  const autreAvecStock = { ...marmande, id: 'Tomate/Rose', nom: 'Rose de Berne', nomNormalise: 'rose de berne' }
+
+  async function variete(q: string, id: string) {
+    const res = await GET(new NextRequest(`http://localhost/api/search?q=${encodeURIComponent(q)}`))
+    const { items } = await res.json()
+    return items.find((i: { id: string }) => i.id === id)
+  }
+
+  it('mène à la fiche de l’espèce, variété mise en évidence, ids encodés', async () => {
+    mocks.db.variete = delegueMemoire([{ ...marmande, userStocks: [] }, { ...autreAvecStock, userStocks: [] }] as Ligne[])
+    expect((await variete('marmande', 'variete-Tomate-Marmande')).href).toBe('/maraichage/especes/Tomate?tab=varietes&variete=Tomate-Marmande')
+    expect((await variete('berne', 'variete-Tomate/Rose')).href).toBe('/maraichage/especes/Tomate?tab=varietes&variete=Tomate%2FRose')
+  })
+
+  it('ajoute « Mon stock » au sous-libellé quand le compte a des graines, sinon rien', async () => {
+    mocks.db.variete = delegueMemoire([
+      { ...marmande, userStocks: [{ userId: MOI, stockGraines: null, stockNbGraines: 45 }] },
+      { ...autreAvecStock, userStocks: [{ userId: AUTRE, stockGraines: 12, stockNbGraines: 900 }] },
+    ] as Ligne[])
+    expect((await variete('marmande', 'variete-Tomate-Marmande')).sub).toBe('Variété (Tomate) · Mon stock : 45 graines')
+    expect((await variete('berne', 'variete-Tomate/Rose')).sub).toBe('Variété (Tomate)')
+  })
+
+  it('affiche le poids seul, et ignore un stock nul', async () => {
+    mocks.db.variete = delegueMemoire([
+      { ...marmande, userStocks: [{ userId: MOI, stockGraines: 2.5, stockNbGraines: null }] },
+      { ...autreAvecStock, userStocks: [{ userId: MOI, stockGraines: 0, stockNbGraines: 0 }] },
+    ] as Ligne[])
+    expect((await variete('marmande', 'variete-Tomate-Marmande')).sub).toBe('Variété (Tomate) · Mon stock : 2,5 g')
+    expect((await variete('berne', 'variete-Tomate/Rose')).sub).toBe('Variété (Tomate)')
+  })
+
+  it('ne lit que le stock du compte, avec un select minimal', async () => {
+    const delegue = delegueMemoire([{ ...marmande, userStocks: [] }] as Ligne[])
+    mocks.db.variete = delegue
+    await variete('marmande', 'variete-Tomate-Marmande')
+    const select = (delegue.findMany.mock.calls[0][0] as { select: { userStocks: unknown } }).select
+    expect(select.userStocks).toEqual({
+      where: { userId: MOI },
+      select: { stockGraines: true, stockNbGraines: true },
+      take: 1,
+    })
+  })
+})

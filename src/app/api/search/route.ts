@@ -26,6 +26,8 @@ import { estVisibleReferentiel, visibiliteReferentiel, type EntreeReferentiel } 
 import { normalizeReferentielKey } from '@/lib/normalize'
 import { formatSurface } from '@/components/parcelles/parcelle-constants'
 import { formatQuantite } from '@/lib/recolte/quantites'
+import { lienVarieteFicheEspece } from '@/lib/especes/fiche-url'
+import { formaterStockGrainesVariete } from '@/lib/stocks/affichage-stock-variete'
 import { UNITES_QUANTITE, type UniteQuantite } from '@/lib/recolte/projection'
 import { nomAnimal, nomLot } from '@/lib/elevage/cible'
 import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
@@ -109,7 +111,12 @@ export async function GET(request: NextRequest) {
       },
       take: TAKE,
       orderBy: { id: 'asc' },
-      select: { id: true, nom: true, nomNormalise: true, especeId: true },
+      // Stock du compte seul (une ligne au plus : unique userId + variété), lu
+      // dans la même requête que les variétés.
+      select: {
+        id: true, nom: true, nomNormalise: true, especeId: true,
+        userStocks: { where: { userId }, select: { stockGraines: true, stockNbGraines: true }, take: 1 },
+      },
     }),
     prisma.arbre.findMany({
       where: { userId, OR: [{ nom: like }, { espece: like }, { variete: like }, dans(trouves.arbre)] },
@@ -200,13 +207,24 @@ export async function GET(request: NextRequest) {
       type: 'Planche',
       href: `/maraichage/planches/${encodeURIComponent(p.id)}`,
     })),
-    ...varietes.map((v): SearchItem => ({
-      id: `variete-${v.id}`,
-      label: v.nom ?? v.id,
-      sub: `Variété (${v.especeId || '?'})`,
-      type: 'Variété',
-      href: `/maraichage/cultures?variete=${encodeURIComponent(v.id)}`,
-    })),
+    ...varietes.map((v): SearchItem => {
+      // Un stock nul n'est pas un stock : rien à afficher.
+      const stock = v.userStocks?.[0]
+      const poids = (stock?.stockGraines ?? 0) > 0 ? stock!.stockGraines : null
+      const nbGraines = (stock?.stockNbGraines ?? 0) > 0 ? stock!.stockNbGraines : null
+      const monStock = poids != null || nbGraines != null
+        ? ` · Mon stock : ${formaterStockGrainesVariete(poids, nbGraines)}`
+        : ''
+      return {
+        id: `variete-${v.id}`,
+        label: v.nom ?? v.id,
+        sub: `Variété (${v.especeId || '?'})${monStock}`,
+        type: 'Variété',
+        // La fiche de l'espèce, variété mise en évidence : la liste des cultures
+        // filtrée par variété était vide pour une variété jamais cultivée.
+        href: v.especeId ? lienVarieteFicheEspece(v.especeId, v.id) : `/maraichage/cultures?variete=${encodeURIComponent(v.id)}`,
+      }
+    }),
     ...arbres.map((a): SearchItem => ({
       id: `arbre-${a.id}`,
       label: a.nom || `Arbre #${a.id}`,
