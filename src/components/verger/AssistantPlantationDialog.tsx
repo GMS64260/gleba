@@ -185,9 +185,11 @@ interface Props {
   onSuccess?: () => void
   /** État initial pour pré-remplir le wizard (ex: depuis une coupe) */
   prefill?: Partial<WizardState>
+  /** Ouvre la liste des campagnes quand l'assistant est lancé d'un autre onglet. */
+  onVoirCampagnes?: () => void
 }
 
-export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefill }: Props) {
+export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefill, onVoirCampagnes }: Props) {
   const { toast } = useToast()
   const [state, setState] = React.useState<WizardState>(() => ({ ...INITIAL, ...(prefill || {}) }))
   // Ticket cmsog29er — tant que l'utilisateur n'a pas édité lui-même le
@@ -1112,7 +1114,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                 Votre campagne de plantation est enregistrée. Le calendrier des étapes a été généré automatiquement.
                 Vous pouvez maintenant suivre la progression et enregistrer vos observations de reprise.
               </p>
-              <div className="flex items-center justify-center gap-2 pt-2">
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -1123,7 +1125,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                 >
                   Nouvelle campagne
                 </Button>
-                <Button onClick={() => onOpenChange(false)} className="bg-gradient-to-r from-green-500 to-emerald-600 text-white">
+                <Button onClick={() => { onVoirCampagnes?.(); onOpenChange(false) }} className="bg-gradient-to-r from-green-500 to-emerald-600 text-white">
                   Voir mes campagnes
                 </Button>
               </div>

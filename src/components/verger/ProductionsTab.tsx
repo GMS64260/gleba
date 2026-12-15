@@ -50,6 +50,7 @@ import { useToast } from "@/hooks/use-toast"
 import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/hooks/use-version-fiche"
 import { AssistantPlantationDialog } from "./AssistantPlantationDialog"
 import { todayLocalISO, formatNombre } from '@/lib/format-utils'
+import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
 import { labelStatutRecolteArbre } from '@/lib/verger/statut-recolte-arbre'
 import { estTypeArbreFruitier } from '@/lib/verger/types-arbre'
 // QA cmsjhmi58 puis cmvnp0dm9 — type et volume d'un lot de bois affichés par
@@ -646,7 +647,7 @@ function RecoltesFruitsSubTab() {
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
-            <p className="text-2xl font-bold">{stockKg.toFixed(1)} kg</p>
+            <p className="text-2xl font-bold">{formatNombre(stockKg, 2)} kg</p>
             {stockValeur > 0 && (
               <p className="text-xs text-muted-foreground">{Math.round(stockValeur)} € estimé</p>
             )}
@@ -660,7 +661,7 @@ function RecoltesFruitsSubTab() {
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
-            <p className="text-2xl font-bold">{venduKg.toFixed(1)} kg</p>
+            <p className="text-2xl font-bold">{formatNombre(venduKg, 2)} kg</p>
             <RevenusProductions direct={totalCA} commercial={livraisonsFruits.map(r => r.vente)} className="text-xs text-muted-foreground" />
           </CardContent>
         </Card>
@@ -672,7 +673,7 @@ function RecoltesFruitsSubTab() {
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
-            <p className="text-2xl font-bold">{perteKg.toFixed(1)} kg</p>
+            <p className="text-2xl font-bold">{formatNombre(perteKg, 2)} kg</p>
           </CardContent>
         </Card>
         <Card>
@@ -1726,7 +1727,7 @@ function ProductionBoisSubTab() {
                     <TableRow key={p.id}>
                       <TableCell>{p.dateVente ? new Date(p.dateVente).toLocaleDateString("fr-FR") : "-"}</TableCell>
                       <TableCell>{libelleTypeBois(p.type)}</TableCell>
-                      <TableCell className="text-right">{formatNombre(quantiteBois(p).quantite, 3)} {quantiteBois(p).unite}</TableCell>
+                      <TableCell className="text-right">{formatNombre(quantiteBois(p).quantite, 4)} {quantiteBois(p).unite}</TableCell>
                       <TableCell>{p.clientNom || "-"}</TableCell>
                       <TableCell className="text-right font-medium text-green-600">
                         {p.prixVente ? `${p.prixVente} EUR` : "-"}
@@ -2042,6 +2043,14 @@ function ProductionBoisSubTab() {
         prefill={replanterPrefill || undefined}
         onSuccess={() => {
           toast({ title: "Campagne de replantation créée" })
+        }}
+        // « Voir mes campagnes » : l'onglet Plantations, pas le stock de bois
+        // d'où la replantation a été lancée.
+        onVoirCampagnes={() => {
+          const params = new URLSearchParams(window.location.search)
+          params.set("tab", "plantations")
+          params.delete("sub")
+          updateDashboardSearchParams(params, "push")
         }}
       />
     </div>

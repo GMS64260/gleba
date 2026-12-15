@@ -52,6 +52,8 @@ import {
   compatibiliteFloraison,
   refusPollinisateurFloraison,
   type FloraisonVariete,
+  LIBELLES_COMPATIBILITE,
+  NIVEAUX_ASSOCIATION,
 } from "@/lib/verger/compatibilite-floraison"
 import { libellePeriodeSemaines, libellePeriodeSemainesCourt } from "@/lib/semaines-lisibles"
 import { arbreSupprimeDansNotes } from "@/lib/verger/preserver-traces-phyto"
@@ -120,6 +122,9 @@ interface PollinisationData {
     pollinisateursCompat: {
       id: number
       arbrePollinisateur: { id: number; nom: string; espece: string | null; variete: string | null }
+      /** Niveau et note enregistrés avec l'association. */
+      compatibilite?: string | null
+      notes?: string | null
       // QA cmvgee5s9 — motif quand les floraisons démentent l'association, sinon null.
       floraisonIncompatible?: string | null
     }[]
@@ -1265,7 +1270,8 @@ function RegistrePhytoSubTab() {
   const chimiques = observations.filter((o) => isChimique(getMethode(o)))
   const biologiques = observations.filter((o) => isBiologique(getMethode(o)))
   const mecaniques = observations.filter((o) => isMecanique(getMethode(o)))
-  const complets = chimiques.filter((o) => o.numAMM && o.doseAppliquee && o.dar).length
+  // Un délai avant récolte de 0 jour est renseigné : seul l'absent manque.
+  const complets = chimiques.filter((o) => o.numAMM && o.doseAppliquee && o.dar != null).length
   const incomplets = chimiques.length - complets
 
   return (
@@ -1381,7 +1387,7 @@ function RegistrePhytoSubTab() {
                   const needsDose = isChimique(methode) || isBiologique(methode)
                   // Biocontrôle sous AMM : AMM, dose et surface au registre (arrêté du 24 décembre 2025, annexe I).
                   const isComplete = needsAmm
-                    ? (obs.numAMM && obs.doseAppliquee && obs.dar)
+                    ? (obs.numAMM && obs.doseAppliquee && obs.dar != null)
                     : methode === "biocontrole"
                       ? (obs.numAMM && obs.doseAppliquee && obs.surfaceTraiteeHa)
                       : methode === "macro_organismes"
@@ -1417,7 +1423,7 @@ function RegistrePhytoSubTab() {
                         )}
                       </TableCell>
                       <TableCell>
-                        {obs.dar ? (
+                        {obs.dar != null ? (
                           <Badge variant="outline">{obs.dar}j</Badge>
                         ) : needsAmm ? (
                           <Badge variant="destructive" className="text-xs">Manquant</Badge>
@@ -2135,6 +2141,7 @@ function PollinisationSubTab() {
                             >
                               {p.floraisonIncompatible ? "⚠ " : ""}
                               {p.arbrePollinisateur.nom}
+                              {p.compatibilite && LIBELLES_COMPATIBILITE[p.compatibilite] ? ` · ${LIBELLES_COMPATIBILITE[p.compatibilite]}` : ""}
                               {p.floraisonIncompatible ? " (floraison incompatible)" : ""}
                               <button
                                 type="button"
@@ -2149,6 +2156,13 @@ function PollinisationSubTab() {
                                 ×
                               </button>
                             </Badge>
+                          ))}
+                          {/* La note se lit sous les associations : une infobulle
+                              ne s'ouvre pas au toucher. */}
+                          {arbre.pollinisateursCompat.filter((p) => p.notes?.trim()).map((p) => (
+                            <p key={`note-${p.id}`} className="w-full text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                              {p.arbrePollinisateur.nom} : {p.notes}
+                            </p>
                           ))}
                         </div>
                       ) : isAutofertile ? (
@@ -2275,9 +2289,9 @@ function PollinisationSubTab() {
               <Select value={formData.compatibilite} onValueChange={(v) => setFormData({ ...formData, compatibilite: v })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="excellente">Excellente</SelectItem>
-                  <SelectItem value="bonne">Bonne</SelectItem>
-                  <SelectItem value="partielle">Partielle</SelectItem>
+                  {NIVEAUX_ASSOCIATION.map((niveau) => (
+                    <SelectItem key={niveau} value={niveau}>{LIBELLES_COMPATIBILITE[niveau]}</SelectItem>
+                  ))}
                   {/* QA cmsoeyth0, cmvgee5s9 — valeur suggérée pour un pollinisateur
                       exclu (pollen stérile, floraisons disjointes) : visible mais
                       non sélectionnable à la main, l'association est refusée. */}

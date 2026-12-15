@@ -132,6 +132,7 @@ interface LotArbres {
   effectif: number
   parcelleGeoId: string
   parcelleGeo: { id: string; nom: string }
+  notes?: string | null
 }
 
 interface EspeceRef {
@@ -775,6 +776,20 @@ export function ArbresTab() {
     setNewArbreGpsAccuracy(null)
   }
 
+  // Un lot n'a pas de colonnes pour le porte-greffe ni l'achat : ce qui a été
+  // saisi est gardé dans sa note, au lieu d'être perdu sans message.
+  const notesDuLot = (): string | null => {
+    const porteGreffe = portesGreffeOptions.find((pg) => pg.id === newArbre.porteGreffeId)
+    const lignes = [
+      porteGreffe ? `Porte-greffe : ${porteGreffe.nom}` : null,
+      newArbre.conduite ? `Conduite : ${newArbre.conduite}` : null,
+      newArbre.fournisseur ? `Fournisseur : ${newArbre.fournisseur}` : null,
+      newArbre.dateAchat ? `Acheté le ${new Date(`${newArbre.dateAchat}T12:00:00`).toLocaleDateString("fr-FR")}` : null,
+      newArbre.prixAchat ? `Prix d'achat : ${newArbre.prixAchat}` : null,
+    ].filter(Boolean)
+    return lignes.length > 0 ? lignes.join(" · ") : null
+  }
+
   const buildArbrePayload = (overrideNom?: string, overrideDatePlantation?: string, overrideDateAchat?: string) => ({
     nom: overrideNom ?? newArbre.nom,
     type: newArbre.type,
@@ -863,7 +878,7 @@ export function ArbresTab() {
         const res = await fetch("/api/arbres/lots", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ nom: batchPrefix.trim(), espece: newArbre.espece, variete: newArbre.variete, effectif: n, parcelleGeoId: newArbre.parcelleGeoId, datePlantation }),
+          body: JSON.stringify({ nom: batchPrefix.trim(), espece: newArbre.espece, variete: newArbre.variete, effectif: n, parcelleGeoId: newArbre.parcelleGeoId, datePlantation, notes: notesDuLot() }),
         })
         const payload = await res.json().catch(() => ({}))
         if (!res.ok) {
@@ -1107,6 +1122,7 @@ export function ArbresTab() {
               const draft = lotDrafts[lot.id] ?? { effectif: String(lot.effectif), parcelleGeoId: lot.parcelleGeoId }
               return <div key={lot.id} className="space-y-2 rounded-lg border bg-white p-3">
                 <p className="font-medium">{lot.nom} · {lot.espece}{lot.variete ? ` ${lot.variete}` : ""}</p>
+                {lot.notes && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{lot.notes}</p>}
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <ChampNombre entier aria-label={`Effectif ${lot.nom}`} min="1" step="1" value={draft.effectif} onChange={(e) => setLotDrafts((all) => ({ ...all, [lot.id]: { ...draft, effectif: e.target.value } }))} />
                   <Select value={draft.parcelleGeoId} onValueChange={(value) => setLotDrafts((all) => ({ ...all, [lot.id]: { ...draft, parcelleGeoId: value } }))}>
@@ -1530,7 +1546,9 @@ export function ArbresTab() {
                 <>
                   <p className="text-xs text-muted-foreground">
                     Un seul lot est créé, sous le nom ci-dessous, avec l&apos;effectif indiqué. Aucune fiche
-                    d&apos;arbre individuelle n&apos;est générée et le champ « Nom » est ignoré.
+                    d&apos;arbre individuelle n&apos;est générée et le champ « Nom » est ignoré. Le porte-greffe,
+                    la conduite, le fournisseur, la date et le prix d&apos;achat saisis sont gardés dans la
+                    note du lot ; les autres champs de la fiche (dimensions, position) ne s&apos;appliquent pas à un lot.
                   </p>
                   <div className="grid grid-cols-2 gap-3">
                     <div>

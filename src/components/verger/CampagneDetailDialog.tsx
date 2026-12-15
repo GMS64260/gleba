@@ -42,6 +42,7 @@ import { nomEssenceCampagne } from "@/lib/verger/essence-campagne"
 import { libelleVolumeBois } from "@/lib/verger/production-bois"
 import { formatMontantDevise } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { NATURE_LIBELLES, labelStatut, labelTypeFormation } from "@/lib/verger/libelles-campagne"
 
 const ETAPE_LIBELLES: Record<string, string> = {
   preparation_sol: "Préparation du sol",
@@ -104,50 +105,6 @@ const CAUSE_LIBELLES: Record<string, string> = {
   echec_plantation: "Échec plantation précédente",
   renouvellement_normal: "Renouvellement de cycle",
   autre: "Autre",
-}
-
-const NATURE_LIBELLES: Record<string, string> = {
-  boisement: "Boisement (terrain nu)",
-  replantation_apres_coupe: "Replantation après coupe",
-  replantation_apres_mortalite: "Replantation après mortalité",
-  regarnissage: "Regarnissage",
-  renouvellement: "Renouvellement progressif",
-  // Legacy
-  reboisement: "Reboisement",
-  remplacement: "Remplacement",
-}
-
-// Feedback Marc 2026-05-16 — Bug 09 : l'aperçu campagne affichait
-// `forestier_futaie` / `planifiee` (valeurs brutes DB) alors que la
-// liste utilise les libellés humains. On centralise les labels ici.
-// Clés alignées sur les valeurs réellement persistées en base
-// (cf. TYPES_LIBELLE de PlantationsTab.tsx).
-const TYPE_FORMATION_LIBELLES: Record<string, string> = {
-  verger: "Verger",
-  haie: "Haie",
-  agroforesterie: "Agroforesterie",
-  forestier_futaie: "Futaie forestière",
-  forestier_taillis: "Taillis forestier",
-  bosquet: "Bosquet",
-  miscanthus: "Miscanthus",
-  autre: "Autre",
-}
-
-const STATUT_LIBELLES: Record<string, string> = {
-  planifiee: "Planifiée",
-  prep_sol: "Préparation du sol",
-  plantation: "Plantation",
-  suivi: "Suivi",
-  terminee: "Terminée",
-  echec: "Échec",
-}
-
-function labelTypeFormation(v: string): string {
-  return TYPE_FORMATION_LIBELLES[v] ?? v.replace(/_/g, " ")
-}
-
-function labelStatut(v: string): string {
-  return STATUT_LIBELLES[v] ?? v.replace(/_/g, " ")
 }
 
 interface Etape {
