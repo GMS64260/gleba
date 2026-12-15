@@ -427,6 +427,8 @@ async function exporterFec(request: NextRequest) {
     // Mode vérification : retourne JSON avec le résumé d'équilibre, sans fichier
     return NextResponse.json({
       exercice,
+      // Écritures de l'exercice seulement : pas de journal d'à-nouveaux.
+      sansANouveaux: true,
       nbEcritures: new Set(lignes.map((l) => l.EcritureNum)).size,
       nbLignes: lignes.length,
       validation,

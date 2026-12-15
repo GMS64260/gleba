@@ -2,7 +2,7 @@ import { estFamilleVirement } from './banque/familles-virement'
 import type { Prisma, Reglement } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import type { z } from 'zod'
-import type { CibleDeReglement, nouveauReglementSchema } from '@/lib/validations/reglements'
+import type { CibleDeReglement, corrigerReglementSchema, nouveauReglementSchema } from '@/lib/validations/reglements'
 import { invalidateKpi } from '@/lib/kpi'
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
 import {
@@ -293,9 +293,56 @@ export async function annulerReglement(
       where: { id, userId },
       data: { annuleLe: new Date(), annulePar: acteurId, motifAnnulation: motif },
     })
-    await projeterEtatReglement(db, userId, cible, apres)
+    // Le dossier ne servait qu'à détailler un paiement déjà déclaré payé : sans
+    // saisie active, la pièce retrouve son état d'avant (« payée sans détail »)
+    // au lieu de redevenir due. Le dossier est alors détaché de la pièce, une
+    // fois pour toutes : elle se lit partout comme une pièce sans dossier
+    // (listes, modification, FEC), et une nouvelle saisie ouvrira un dossier
+    // neuf, jugé sur l'état de la pièce à ce moment-là. Les saisies annulées
+    // restent en base, hors journal (`chargerFecReglements`).
+    const actifsRestants = await db.reglement.count({
+      where: { userId, dossierId: r.dossierId, annuleLe: null },
+    })
+    if (r.dossier.historiqueDeclarePaye && actifsRestants === 0) {
+      const datePaiement =
+        cible.type === 'Facture'
+          ? ((await db.facture.findFirst({ where: { id: cible.id, userId }, select: { datePaiement: true } }))
+              ?.datePaiement ?? r.dossier.datePiece)
+          : undefined
+      await projeterEtatReglement(db, userId, cible, cible.total, undefined, datePaiement)
+      await db.cibleReglement.deleteMany({ where: { userId, dossierId: r.dossierId } })
+    } else await projeterEtatReglement(db, userId, cible, apres)
   })
   invalidateKpi(userId)
+}
+
+/**
+ * Corrige en place la référence et la note d'un règlement. Ni l'une ni
+ * l'autre ne change le montant, la date ou le compte de l'écriture : passer
+ * par « Annuler la saisie » puis ressaisir créait, pour un règlement d'un
+ * exercice passé, une contre-écriture datée du jour et doublait la sortie de
+ * banque de l'exercice d'origine au FEC.
+ */
+export async function corrigerReglementSansEffet(
+  userId: string,
+  entree: z.infer<typeof corrigerReglementSchema>,
+) {
+  const corrige = await prisma.$transaction(async (db) => {
+    await verrouillerReglements(db, userId)
+    const courant = await db.reglement.findFirst({ where: { id: entree.id, userId } })
+    if (!courant) throw new ErreurReglement('Règlement introuvable.', 404)
+    if (courant.annuleLe)
+      throw new ErreurReglement('Cette saisie est annulée : elle ne se corrige plus. Saisissez un nouveau règlement.')
+    // Le règlement n'a pas de numéro de version : la référence et la note que
+    // l'écran avait lues sont comparées sous le verrou.
+    if ((courant.reference ?? null) !== (entree.referenceLue || null) || (courant.notes ?? null) !== (entree.notesLue || null))
+      throw new ErreurReglement('Ce règlement a été modifié depuis son ouverture. Actualisez puis réessayez.')
+    return db.reglement.update({
+      where: { id: courant.id, userId },
+      data: { reference: entree.reference || null, notes: entree.notes || null },
+    })
+  })
+  return reglementDTO(corrige)
 }
 
 export { chargerSoldesReglements } from './lecture-reglements'

@@ -17,3 +17,11 @@ export function formatMontantFec(montant: number): string {
   const centimes = Math.round((Number.isFinite(montant) ? montant : 0) * 100) / 100
   return formatMontantDevise(centimes === 0 ? 0 : centimes, 'EUR')
 }
+
+/**
+ * Le FEC de Gleba porte les écritures de l'exercice, sans journal
+ * d'à-nouveaux : Gleba ne tient pas de balance de clôture. L'écran le dit
+ * avant tout téléchargement.
+ */
+export const AVERTISSEMENT_FEC_SANS_A_NOUVEAUX =
+  "Ce fichier contient les écritures de l'exercice, sans les à-nouveaux (créances, dettes et trésorerie reportées de l'exercice précédent). Votre comptable doit les ajouter avant tout dépôt."

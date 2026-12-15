@@ -91,6 +91,10 @@ export function ReglementsDialog({
     [enCours, setEnCours] = React.useState(false)
   const [annuler, setAnnuler] = React.useState<string | null>(null),
     [motif, setMotif] = React.useState('')
+  // Correction en place de la référence et de la note : aucune écriture.
+  const [aCorriger, setACorriger] = React.useState<LigneReglement | null>(null),
+    [referenceCorrigee, setReferenceCorrigee] = React.useState(''),
+    [noteCorrigee, setNoteCorrigee] = React.useState('')
   const { data: session } = useSession()
   const lectureSeule =
     session?.user.peutEcrireExploitation === false || Boolean(session?.user.impersonatedBy)
@@ -162,6 +166,33 @@ export function ReglementsDialog({
       onChange?.()
     } catch (e) {
       setErreur(e instanceof Error ? e.message : 'Enregistrement impossible.')
+    } finally {
+      setEnCours(false)
+    }
+  }
+  const confirmerCorrection = async () => {
+    if (!aCorriger) return
+    setEnCours(true)
+    setErreur(null)
+    try {
+      const r = await fetch('/api/comptabilite/reglements', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: aCorriger.id,
+          reference: referenceCorrigee,
+          notes: noteCorrigee,
+          referenceLue: aCorriger.reference,
+          notesLue: aCorriger.notes,
+        }),
+      })
+      const d = await r.json().catch(() => null)
+      if (!r.ok) throw new Error(d?.error || 'Correction impossible.')
+      setACorriger(null)
+      await charger()
+      onChange?.()
+    } catch (e) {
+      setErreur(e instanceof Error ? e.message : 'Correction impossible.')
     } finally {
       setEnCours(false)
     }
@@ -354,18 +385,35 @@ export function ReglementsDialog({
                       <span>Annulé</span>
                     ) : (
                       !lectureSeule && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          disabled={enCours}
-                          onClick={() => {
-                            setAnnuler(r.id)
-                            setMotif('')
-                          }}
-                        >
-                          Annuler la saisie
-                        </Button>
+                        <span className="flex flex-wrap gap-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={enCours}
+                            onClick={() => {
+                              setAnnuler(null)
+                              setACorriger(r)
+                              setReferenceCorrigee(r.reference ?? '')
+                              setNoteCorrigee(r.notes ?? '')
+                            }}
+                          >
+                            Corriger la référence
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={enCours}
+                            onClick={() => {
+                              setACorriger(null)
+                              setAnnuler(r.id)
+                              setMotif('')
+                            }}
+                          >
+                            Annuler la saisie
+                          </Button>
+                        </span>
                       )
                     )}
                   </div>
@@ -376,6 +424,36 @@ export function ReglementsDialog({
                 </div>
               ))}
             </div>
+            {aCorriger && (
+              <div className="space-y-2 rounded border border-slate-300 p-3">
+                <Label htmlFor="correction-reference-reglement">Référence du règlement</Label>
+                <Input
+                  id="correction-reference-reglement"
+                  value={referenceCorrigee}
+                  onChange={(e) => setReferenceCorrigee(e.target.value)}
+                  maxLength={200}
+                />
+                <Label htmlFor="correction-note-reglement">Note</Label>
+                <Input
+                  id="correction-note-reglement"
+                  value={noteCorrigee}
+                  onChange={(e) => setNoteCorrigee(e.target.value)}
+                  maxLength={2000}
+                />
+                <p className="text-xs text-muted-foreground">
+                  La référence et la note se corrigent sans annuler la saisie : le montant, la date
+                  et le mode du règlement ne changent pas.
+                </p>
+                <div className="flex gap-2">
+                  <Button type="button" variant="outline" onClick={() => setACorriger(null)}>
+                    Conserver
+                  </Button>
+                  <Button type="button" disabled={enCours} onClick={confirmerCorrection}>
+                    Enregistrer la correction
+                  </Button>
+                </div>
+              </div>
+            )}
             {annuler && (
               <div className="space-y-2 rounded border border-amber-300 p-3">
                 <Label htmlFor="annulation-reglement">Motif de correction de cette saisie</Label>
@@ -388,7 +466,8 @@ export function ReglementsDialog({
                 />
                 <p className="text-xs text-muted-foreground">
                   Cette action corrige le journal et conserve la trace. Elle n’effectue aucun
-                  remboursement bancaire.
+                  remboursement bancaire. Pour ne changer que la référence ou la note, utilisez
+                  « Corriger la référence » : aucune écriture n’est créée.
                 </p>
                 <div className="flex gap-2">
                   <Button type="button" variant="outline" onClick={() => setAnnuler(null)}>

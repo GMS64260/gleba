@@ -22,6 +22,21 @@ export const annulerReglementSchema = z.object({
   id: z.string().min(1).max(100),
   motif: z.string().trim().min(3).max(500),
 })
+/**
+ * Correction en place d'un règlement : référence et note seulement. Tout autre
+ * champ (montant, date, mode, pièce) est refusé : il change l'écriture, et
+ * passe par l'annulation de la saisie puis une nouvelle saisie.
+ */
+export const corrigerReglementSchema = z
+  .object({
+    id: z.string().min(1).max(100),
+    reference: z.string().trim().max(200),
+    notes: z.string().trim().max(2000),
+    // Valeurs que l'écran avait sous les yeux (contrôle d'une modification concurrente).
+    referenceLue: z.string().nullable(),
+    notesLue: z.string().nullable(),
+  })
+  .strict()
 export const compteBancaireSchema = z.object({
   nom: z.string().trim().min(1).max(100),
   devise: z

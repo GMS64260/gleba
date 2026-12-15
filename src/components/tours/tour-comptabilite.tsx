@@ -31,7 +31,7 @@ const STEPS = [
   {
     id: "compta-fec",
     title: "Export FEC",
-    text: "L'export FEC (Comptabilité > Export FEC) génère un fichier conforme arrêté du 29/07/2013, exigible en contrôle fiscal. Le validateur intégré vérifie l'équilibre Débit = Crédit.",
+    text: "L'export FEC (Comptabilité > Export FEC) génère un fichier conforme arrêté du 29/07/2013, exigible en contrôle fiscal. Le validateur intégré vérifie l'équilibre Débit = Crédit. Le fichier ne contient pas les à-nouveaux : votre comptable les ajoute avant dépôt.",
   },
 ]
 

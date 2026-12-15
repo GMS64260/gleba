@@ -12,7 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/hooks/use-toast'
 import { formatNombre } from '@/lib/format-utils'
-import { formatMontantFec } from '@/lib/comptabilite/fec-affichage'
+import { AVERTISSEMENT_FEC_SANS_A_NOUVEAUX, formatMontantFec } from '@/lib/comptabilite/fec-affichage'
 
 interface ValidationFec {
   exercice: number
@@ -109,6 +109,9 @@ export default function ExportPage() {
               Ce fichier est l&apos;élément central d&apos;un contrôle fiscal (art. L47 A-I LPF) pour les
               entreprises au réel.
             </CardDescription>
+            <p role="note" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              {AVERTISSEMENT_FEC_SANS_A_NOUVEAUX}
+            </p>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex items-end gap-3">
