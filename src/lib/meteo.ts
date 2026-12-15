@@ -5,7 +5,7 @@
  */
 
 import prisma from '@/lib/prisma'
-import { getOrFetch } from '@/lib/cache-helper'
+import { getOrFetch, getOrFetchAvecFraicheur } from '@/lib/cache-helper'
 import { jourCivilLocalISO } from '@/lib/irrigation-meteo-decision'
 import { jourMeteoISO } from '@/lib/meteo-jour'
 
@@ -80,6 +80,8 @@ export interface MeteoParcelleResponse {
   previsions: MeteoPrevision[]
   historique7j: MeteoJournaliere[]
   source: string
+  /** Heure du relevé quand les prévisions n'ont pas pu être actualisées (fournisseur en panne) ; null si à jour. */
+  previsionsReleveesLe?: string | null
 }
 
 export interface MeteoHistoriqueResponse {
@@ -144,6 +146,16 @@ function roundCoord(v: number): number {
  * rien entre le widget d'en-tête et la page Météo.
  */
 export async function fetchOpenMeteoForecast(lat: number, lng: number): Promise<PrevisionsOpenMeteo> {
+  return getOrFetch(
+    clePrevisionsOpenMeteo(lat, lng),
+    () => fetchOpenMeteoForecastUncached(roundCoord(lat), roundCoord(lng)),
+    DUREE_CACHE_PREVISIONS_MS
+  )
+}
+
+const DUREE_CACHE_PREVISIONS_MS = 30 * 60_000
+
+function clePrevisionsOpenMeteo(lat: number, lng: number): string {
   // 2026-10-23 (motif « un cache sans date dans sa clé sert la veille ») — la
   // clé ne portait pas le jour : jusqu'à 30 min après minuit, les prévisions
   // de la veille étaient servies, et les lectures qui prennent `daily[0]` pour
@@ -154,14 +166,30 @@ export async function fetchOpenMeteoForecast(lat: number, lng: number): Promise<
   // juste après minuit rend une erreur plutôt qu'hier). Outre-mer, la réponse
   // est datée dans le fuseau du lieu (`timezone: auto`) : la demi-heure qui
   // suit SON minuit reste exposée, comme avant.
-  return getOrFetch(
-    `openmeteo:forecast:${roundCoord(lat)},${roundCoord(lng)}:${jourCivilLocalISO(new Date())}`,
-    // La prévision est demandée au point de la clé (coordonnées arrondies) :
-    // demandée au point exact du premier visiteur, deux parcelles voisines
-    // recevaient l'une ou l'autre selon l'ordre des visites (D113).
+  // La prévision est demandée au point de la clé (coordonnées arrondies) :
+  // demandée au point exact du premier visiteur, deux parcelles voisines
+  // recevaient l'une ou l'autre selon l'ordre des visites (D113).
+  return `openmeteo:forecast:${roundCoord(lat)},${roundCoord(lng)}:${jourCivilLocalISO(new Date())}`
+}
+
+/**
+ * Les mêmes prévisions, avec l'heure de leur relevé quand Open-Meteo ne
+ * répond pas et qu'une entrée périmée du cache est servie à la place : la
+ * page Météo l'annonce au lieu de les présenter comme à jour.
+ */
+export async function fetchOpenMeteoForecastAvecFraicheur(
+  lat: number,
+  lng: number,
+): Promise<{ valeur: PrevisionsOpenMeteo; releveLe: Date | null }> {
+  const lecture = await getOrFetchAvecFraicheur(
+    clePrevisionsOpenMeteo(lat, lng),
     () => fetchOpenMeteoForecastUncached(roundCoord(lat), roundCoord(lng)),
-    30 * 60_000
+    DUREE_CACHE_PREVISIONS_MS
   )
+  return {
+    valeur: lecture.valeur,
+    releveLe: lecture.perimeeDepuis ? new Date(lecture.perimeeDepuis.getTime() - DUREE_CACHE_PREVISIONS_MS) : null,
+  }
 }
 
 async function fetchOpenMeteoForecastUncached(lat: number, lng: number): Promise<PrevisionsOpenMeteo> {
@@ -652,7 +680,8 @@ export async function getMeteoForParcelle(
   const historiqueSafe = historiquePromise.catch(() => [] as MeteoJournaliere[])
 
   // Fetch prévisions Open-Meteo (necessaire pour current + daily 7j)
-  const forecast = await fetchOpenMeteoForecast(lat, lng)
+  const lecturePrevisions = await fetchOpenMeteoForecastAvecFraicheur(lat, lng)
+  const forecast = lecturePrevisions.valeur
   let current = forecast.current
   // Copie : le tableau rendu par le cache est partagé entre les appels
   // simultanés, la station ne doit pas le modifier en place.
@@ -750,6 +779,7 @@ export async function getMeteoForParcelle(
     previsions: daily,
     historique7j,
     source,
+    previsionsReleveesLe: lecturePrevisions.releveLe?.toISOString() ?? null,
   }
 }
 

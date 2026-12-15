@@ -27,6 +27,7 @@ import { creerFacture, annulerFactureLiee } from '@/lib/facture-utils'
 import {
   OPTIONS_TRANSACTION_CULTURE,
   SELECT_ETAPES,
+  ecrituresApresRetraitRecolte,
   ecrituresPassageAFait,
   jourCivilLocal,
   verrouillerCultures,
@@ -474,6 +475,9 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     if (!Number.isInteger(recolteId) || recolteId <= 0) return NextResponse.json({ error: 'ID de récolte invalide' }, { status: 400 })
     const userId = session!.user.id
     const resultat = await prisma.$transaction(async tx => {
+      // Même ordre de verrous que la modification : la culture, puis le lot.
+      const apercu = await tx.recolte.findFirst({ where: { id: recolteId, userId }, select: { cultureId: true } })
+      if (apercu?.cultureId != null) await verrouillerCultures(tx, userId, [apercu.cultureId], 'sansCle')
       const recolte = await verrouillerRecolteLibre(tx, userId, recolteId)
       if (recolte.consommationId != null) throw new ErreurCommerciale(MESSAGE_SORTIE_CONSOMMATION, 409)
       if (recolte.cultureId == null) throw new ErreurCommerciale(MESSAGE_LOT_INVENTAIRE, 409)
@@ -486,8 +490,29 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       // Lignée : la part la plus ancienne devient la récolte saisie des autres.
       await cederLaLignee(tx, userId, recolteId)
       await tx.recolte.delete({ where: { id: recolteId } })
+      // La pesée supprimée datait peut-être le début de récolte de sa culture
+      // (saisie par erreur) : la culture reprend le jour de la première pesée
+      // restante, ou son plan s'il est antérieur.
+      if (recolte.cultureId === apercu?.cultureId) {
+        const etat = await tx.culture.findFirst({
+          where: { id: recolte.cultureId, userId },
+          select: { recolteFaite: true, ...SELECT_ETAPES },
+        })
+        if (etat?.recolteFaite && etat.dateRecolte && etat.dateRecoltePlan
+          && jourCivilLocal(etat.dateRecolte) === jourCivilLocal(recolte.date)) {
+          const premiere = await tx.recolte.findFirst({
+            where: { userId, cultureId: recolte.cultureId },
+            orderBy: { date: 'asc' },
+            select: { date: true },
+          })
+          const recalage = ecrituresApresRetraitRecolte(etat, recolte.date, premiere?.date ?? null)
+          if (Object.keys(recalage).length > 0) {
+            await tx.culture.update({ where: { id: recolte.cultureId }, data: { ...recalage, ...INCREMENT_VERSION } })
+          }
+        }
+      }
       return { ok: true as const }
-    })
+    }, OPTIONS_TRANSACTION_CULTURE)
     if (!resultat.ok) return NextResponse.json({ error: resultat.raison }, { status: 409 })
     invalidateKpi(userId)
     return NextResponse.json({ success: true, deleted: recolteId })

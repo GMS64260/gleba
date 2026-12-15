@@ -23,6 +23,8 @@ interface InlineEditFieldProps {
   step?: string
   /** Libellé affiché d'une valeur (liste et lecture), la valeur enregistrée restant inchangée. */
   libelle?: (valeur: string) => string
+  /** Membre en consultation : la valeur se lit, sans commande d'édition. */
+  lectureSeule?: boolean
 }
 
 export function InlineEditField({
@@ -36,6 +38,7 @@ export function InlineEditField({
   className = '',
   step,
   libelle,
+  lectureSeule = false,
 }: InlineEditFieldProps) {
   const [isEditing, setIsEditing] = React.useState(false)
   const [editValue, setEditValue] = React.useState('')
@@ -80,6 +83,10 @@ export function InlineEditField({
     } else if (e.key === 'Escape') {
       handleCancel()
     }
+  }
+
+  if (lectureSeule) {
+    return <span className={`inline-block px-2 py-1 ${className}`}>{displayValue}</span>
   }
 
   if (!isEditing) {

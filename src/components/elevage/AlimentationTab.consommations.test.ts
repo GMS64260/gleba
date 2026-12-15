@@ -45,7 +45,7 @@ async function choisirAliment(nom = autreAliment.nom) {
 async function fermer(mode: string) {
   const d = dialogue()
   if (mode === "Annuler") fireEvent.click(within(d).getByRole("button", { name: "Annuler" }))
-  else if (mode === "croix") fireEvent.click(within(d).getByRole("button", { name: "Close" }))
+  else if (mode === "croix") fireEvent.click(within(d).getByRole("button", { name: "Fermer" }))
   else if (mode === "Échap") fireEvent.keyDown(d, { key: "Escape" })
   else {
     // DismissableLayer installe le listener extérieur au tick suivant.

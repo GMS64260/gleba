@@ -164,12 +164,15 @@ export async function GET(request: NextRequest) {
     const mgMoy = moyenne(toutesMg)
     const mpMoy = moyenne(toutesMp)
 
-    const avecMesure = lignes.filter((l) => l.nbMesures > 0)
+    // Un animal analysé sans numération (taux seuls) compte parmi les animaux analysés.
+    const avecMesure = lignes.filter((l) => l.nbAnalyses > 0)
     const troupeau = {
       fenetreJours: periode.fenetreJours,
       periode: periode.periode,
       nbSuivis: lignes.length,
       nbAvecMesure: avecMesure.length,
+      // La carte « cellules » du tableau de bord ne vaut qu'avec une numération.
+      nbAvecNumeration: lignes.filter((l) => l.nbMesures > 0).length,
       nbSansMesure: lignes.length - avecMesure.length,
       cellulesMoyennes: cellMoy != null ? Math.round(cellMoy) : null,
       tbMoyen: mgMoy != null ? Math.round(mgMoy * 10) / 10 : null,

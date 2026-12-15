@@ -183,6 +183,16 @@ describe('B4/B5 — noms de cultures et récoltes', () => {
     )
   })
 
+  // Équipe debug : le résultat ouvrait le tableau de bord de la boutique, où le produit n'est pas.
+  it("ouvre un produit de la boutique sur l'onglet Produits", async () => {
+    acces.ouvert = true
+    mocks.db.produitBoutique = { findMany: vi.fn(async () => [{ id: 12, nom: 'Persil fictif', prix: 4.25 }]) }
+    const { items } = await (await GET(new NextRequest('http://localhost/api/search?q=persil'))).json()
+    expect(items.find((i: { type: string }) => i.type === 'Produit boutique')).toEqual(
+      expect.objectContaining({ id: 'produit-bout-12', href: '/boutique?tab=produits' }),
+    )
+  })
+
   it('conserve le refus sans session', async () => {
     mocks.requireAuthApi.mockResolvedValue({ session: null, error: NextResponse.json({ error: 'Non authentifié' }, { status: 401 }) })
     expect((await GET(new NextRequest('http://localhost/api/search?q=epinard'))).status).toBe(401)

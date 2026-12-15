@@ -4,6 +4,7 @@
  * Onglet Especes - Referentiel des especes animales
  */
 
+import { origineReferentiel } from "@/lib/referentiel-communaute"
 import * as React from "react"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
@@ -454,9 +455,15 @@ export function EspecesTab() {
                           catalogue. Une action absente doit être motivée, sinon
                           l'utilisateur conclut que l'application est cassée. */}
                       {!(isAdmin || esp.userId === currentUserId) && (
+                        origineReferentiel(esp, proprietaireId) === "gleba" ? (
                         <span className="text-xs text-muted-foreground" title="Entrée du catalogue Gleba, partagée par tous les comptes : elle ne peut être ni modifiée ni supprimée depuis un compte. Créez votre propre entrée pour l'adapter.">
-                        Catalogue Gleba
-                      </span>
+                          Catalogue Gleba
+                        </span>
+                        ) : (
+                        <span className="text-xs text-muted-foreground" title="Entrée partagée par un autre éleveur : seul son auteur peut la modifier ou la supprimer. Créez votre propre entrée pour l'adapter.">
+                          Communauté
+                        </span>
+                        )
                       )}
                     </TableCell>
                   </TableRow>

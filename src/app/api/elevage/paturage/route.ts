@@ -23,7 +23,9 @@ export async function GET() {
       orderBy: { nom: 'asc' },
     }),
     prisma.lotAnimaux.findMany({ where: { userId, statut: 'actif' }, select: { id: true, nom: true, quantiteInitiale: true, quantiteActuelle: true, parcelleGeoId: true, especeAnimale: { select: { id: true, nom: true } } } }),
-    prisma.mouvementCheptel.findMany({ where: { userId, lotId: { not: null } }, select: { lotId: true, parcelleAvantId: true, parcelleApresId: true, date: true }, orderBy: { date: 'asc' } }),
+    // Déplacements de lots ET d'animaux suivis en fiche : un animal déplacé seul
+    // occupait le paddock sans date d'entrée, affiché « Libre ».
+    prisma.mouvementCheptel.findMany({ where: { userId, OR: [{ lotId: { not: null } }, { animalId: { not: null } }] }, select: { lotId: true, parcelleAvantId: true, parcelleApresId: true, date: true }, orderBy: { date: 'asc' } }),
     // D361 — animaux suivis en fiche et posés sur une parcelle (comme la carte).
     prisma.animal.findMany({ where: { userId, statut: 'actif', parcelleGeoId: { not: null } }, select: { parcelleGeoId: true, lotId: true, especeAnimale: { select: { id: true, nom: true } } } }),
   ])

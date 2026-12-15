@@ -113,6 +113,34 @@ export function ecrituresPassageAFait(
 }
 
 /**
+ * Écritures à appliquer à la culture quand une de ses pesées est supprimée.
+ *
+ * La première pesée d'une culture ramène sa date de récolte au jour pesé et
+ * mémorise le plan. Supprimer cette pesée (saisie par erreur) laissait sa date
+ * comme début de récolte. La récolte reprend alors le jour de la première
+ * pesée restante, ou le plan mémorisé s'il est antérieur.
+ *
+ * Rien n'est écrit quand la pesée supprimée ne datait pas l'étape, quand
+ * aucune pesée ne reste (l'étape reste telle que l'utilisateur l'a laissée),
+ * ni sans plan mémorisé : rien ne dit alors que la date venait de la pesée.
+ */
+export function ecrituresApresRetraitRecolte(
+  etat: EtatEtapes & { recolteFaite?: boolean | null },
+  dateRetiree: Date,
+  premiereRestante: Date | null,
+): Partial<Record<ChampDateEtape | ChampPlanEtape, Date | null>> {
+  const actuelle = etat.dateRecolte ?? null
+  const plan = etat.dateRecoltePlan ?? null
+  if (!etat.recolteFaite || !actuelle || !plan || !premiereRestante) return {}
+  if (jourCivilLocal(actuelle) !== jourCivilLocal(dateRetiree)) return {}
+  if (jourCivilLocal(premiereRestante) <= jourCivilLocal(actuelle)) return {}
+  if (jourCivilLocal(premiereRestante) >= jourCivilLocal(plan)) {
+    return { dateRecolte: plan, dateRecoltePlan: null }
+  }
+  return { dateRecolte: premiereRestante }
+}
+
+/**
  * Écritures à appliquer quand une étape repasse à NON FAITE : la date de plan
  * mémorisée reprend sa place et la mémoire est libérée.
  *

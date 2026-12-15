@@ -249,7 +249,7 @@ export async function GET(request: NextRequest) {
       label: p.nom,
       sub: `Boutique · ${p.prix.toFixed(2)} €`,
       type: 'Produit boutique',
-      href: `/boutique`,
+      href: `/boutique?tab=produits`,
     })),
   ]
 

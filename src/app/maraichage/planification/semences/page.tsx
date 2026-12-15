@@ -256,15 +256,15 @@ function GrainesTooltip({ b, appliquerMarge }: { b: BesoinSemence; appliquerMarg
         <TooltipContent className="max-w-xs text-xs">
           <div className="font-semibold mb-1">Formule de besoin semences</div>
           <div>
-            Dose × surface : <strong>{brut.toFixed(1)} g</strong>
+            Dose × surface : <strong>{formatGrammes(brut)}</strong>
             {b.doseSemis !== null && (
               <span className="text-slate-300"> ({b.doseMoyenne ? 'dose moyenne : ' : ''}{b.doseSemis} {uniteLabel(b.uniteDose)} × {b.surfaceTotale.toFixed(1)} m²)</span>
             )}
           </div>
           {b.margeSecuritePct > 0 && (
             <>
-              <div>+ marge sécurité <strong>{b.margeSecuritePct}%</strong> ({margeG.toFixed(1)} g)</div>
-              <div>= total avec marge : <strong>{b.grainesNecessaires.toFixed(1)} g</strong></div>
+              <div>+ marge sécurité <strong>{b.margeSecuritePct}%</strong> ({formatGrammes(margeG)})</div>
+              <div>= total avec marge : <strong>{formatGrammes(b.grainesNecessaires)}</strong></div>
             </>
           )}
           {!appliquerMarge && b.margeSecuritePct > 0 && (
@@ -310,7 +310,7 @@ function makeGrainesColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[]
       cell: ({ row }) =>
         besoinEnUnites(row.original)
           ? formatStockPlants(row.original.stockUnites)
-          : `${row.original.stockActuel.toFixed(1)} g`,
+          : formatGrammes(row.original.stockActuel),
     },
     {
       accessorKey: "aCommander",
@@ -320,7 +320,7 @@ function makeGrainesColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[]
         if (unites) return unites.aCommander > 0 ? formatUnites(unites.aCommander, unites) : "—"
         const cible = appliquerMarge ? row.original.grainesNecessaires : brutGraines(row.original)
         const v = Math.max(0, cible - row.original.stockActuel)
-        return v > 0 ? `${v.toFixed(1)} g` : "—"
+        return v > 0 ? formatGrammes(v) : "—"
       },
     },
     {

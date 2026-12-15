@@ -394,7 +394,7 @@ export function Accueil() {
           {edition && (
             <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-lin bg-sauge-doux px-4 py-2.5 text-[13.5px] accueil-entree" role="region" aria-label="Personnaliser l'accueil">
               <b className="font-semibold text-foret">Personnaliser l&rsquo;accueil</b>
-              <span className="text-ardoise">Glissez par la poignée ou utilisez les flèches ; l&rsquo;œil masque, la taille se change d&rsquo;un clic. Enregistré pour votre compte.</span>
+              <span className="text-ardoise">Glissez par la poignée ou utilisez les flèches ; l&rsquo;œil masque<span className="hidden lg:inline">, la taille se change d&rsquo;un clic</span>. Enregistré pour votre compte.</span>
               <div className="ml-auto flex gap-2">
                 <button type="button" onClick={reinitialiser} className={`${CLASSES_BOUTON} min-h-9 px-3 text-xs`}>
                   Réinitialiser

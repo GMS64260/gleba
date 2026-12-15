@@ -505,8 +505,16 @@ export async function DELETE(request: NextRequest) {
       })
       if (sorties._count > 0) {
         const n = sorties._sum.quantite ?? 0
+        // Le conseil suit la nature des sorties : après un don, il n'y a
+        // aucune vente à annuler (équipe debug).
+        const ventes = await tx.mouvementStockOeuf.count({
+          where: { productionId: existing.id, userId: session!.user.id, type: 'vente' },
+        })
+        const conseil = ventes > 0
+          ? "Annulez d'abord les ventes concernées dans Élevage > Ventes."
+          : "Ces œufs sont sortis par don, autoconsommation ou perte, pas par une vente : il n'y a pas de vente à annuler et la collecte reste enregistrée."
         throw new CollecteEntameeError(
-          `${n} œuf${n > 1 ? 's' : ''} de cette collecte ${n > 1 ? 'sont déjà sortis' : 'est déjà sorti'} du stock : elle ne peut pas être supprimée. Annulez d'abord les ventes concernées dans Élevage > Ventes, ou corrigez sa quantité.`,
+          `${n} œuf${n > 1 ? 's' : ''} de cette collecte ${n > 1 ? 'sont déjà sortis' : 'est déjà sorti'} du stock : elle ne peut pas être supprimée. ${conseil}`,
         )
       }
       await tx.productionOeuf.delete({ where: { id: existing.id } })

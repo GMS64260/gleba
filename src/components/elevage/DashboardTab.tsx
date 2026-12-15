@@ -162,6 +162,7 @@ interface DashboardData {
 interface QualiteLaitSummary {
   nbSuivis: number
   nbAvecMesure: number
+  nbAvecNumeration?: number
   nbAlerte: number
   nbSurveillance: number
   cellulesMoyennes: number | null
@@ -1005,7 +1006,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
               </Link>
             )}
             {/* PROMPT 20 — Qualité du lait / cellules (uniquement si élevage laitier suivi) */}
-            {qualite && qualite.nbSuivis > 0 && qualite.nbAvecMesure > 0 && (
+            {qualite && qualite.nbSuivis > 0 && (qualite.nbAvecNumeration ?? qualite.nbAvecMesure) > 0 && (
               <Link href="/elevage?tab=production" className="block">
                 <Card
                   className={

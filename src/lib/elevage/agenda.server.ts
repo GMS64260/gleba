@@ -13,6 +13,7 @@
  * serveur, sans second calcul. La route reste le seul point d'entrée HTTP.
  */
 
+import { ecartJoursCivils } from '@/lib/dates/jours-civils'
 import prisma from '@/lib/prisma'
 import { chargerAttentesConsolidees } from '@/lib/elevage/attentes-query'
 import { chargerFenetresMiseBas } from '@/lib/elevage/fenetre-mise-bas'
@@ -50,9 +51,10 @@ export type EcheanceElevage = {
 
 const DELAI_DIAGNOSTIC_J = 35 // une saillie « En attente » au-delà → diagnostic à faire
 
-const jours = (from: Date, to: Date) =>
-  Math.round((floorDay(to).getTime() - floorDay(from).getTime()) / 86_400_000)
-const floorDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()))
+// Jours civils de Paris, pas jours UTC : entre minuit et 1 h (2 h l'été), le
+// jour UTC est encore la veille et chaque échéance paraissait un jour plus
+// loin (mise bas à J-4 au lieu de J-3, donc pas encore « urgent »).
+const jours = (from: Date, to: Date) => Math.round(ecartJoursCivils(from, to))
 // QA caprin cms1vbkl4 — afficher nom ET boucle (« Cannelle · FR0041… ») :
 // en bâtiment on reconnaît l'animal par son nom, on vérifie par la boucle.
 const nomAnimal = (a: { nom: string | null; identifiant: string | null; id: number } | null | undefined) => {

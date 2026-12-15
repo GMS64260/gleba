@@ -8,6 +8,7 @@
  * GET /api/elevage/registre-sanitaire?year=2026
  */
 
+import { dateRegistreSoin, filtrePeriodeRegistreSoins, trierSoinsRegistre } from '@/lib/elevage/date-registre-soin'
 import { NextRequest, NextResponse } from 'next/server'
 import { dispositionDocument } from '@/lib/http/disposition-fichier'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -59,7 +60,7 @@ export async function GET(request: NextRequest) {
   const end = new Date(year, 11, 31, 23, 59, 59)
 
   const [
-    soins,
+    soinsLus,
     exploitation,
     prophylaxies,
     animauxSanitaires,
@@ -67,7 +68,8 @@ export async function GET(request: NextRequest) {
     pharmacie,
   ] = await Promise.all([
     prisma.soinAnimal.findMany({
-      where: { userId, date: { gte: start, lte: end } },
+      // Un soin à faire reporté appartient à l'année de sa nouvelle échéance.
+      where: { userId, ...filtrePeriodeRegistreSoins({ gte: start, lte: end }) },
       orderBy: { date: 'asc' },
       include: {
         animal: { select: { id: true, nom: true, identifiant: true } },
@@ -112,6 +114,8 @@ export async function GET(request: NextRequest) {
       include: { produit: { select: { nom: true, amm: true } } },
     }),
   ])
+  // Ordre du registre : réalisation d'un soin fait, échéance d'un soin à faire.
+  const soins = trierSoinsRegistre(soinsLus)
 
   const doc = new PDFDocument({
     size: 'A4',
@@ -188,7 +192,7 @@ export async function GET(request: NextRequest) {
         : ''
       const realisees = soin.injections.filter((injection) => injection.dateRealisee).length
       return {
-        date: new Date(soin.date).toLocaleDateString('fr-FR'),
+        date: dateRegistreSoin(soin).toLocaleDateString('fr-FR'),
         type: soin.fait ? soin.type : `${soin.type} (prévu)`,
         cible,
         produit: `${produit}${lotMedicament}${sourceDelai}`,

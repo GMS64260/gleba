@@ -63,7 +63,8 @@ export async function GET(
           },
         },
         enfants: {
-          select: { id: true, nom: true, identifiant: true, sexe: true, dateNaissance: true, statut: true },
+          // `ficheNaissance` : la portée dont la fiche est issue (compte de la descendance).
+          select: { id: true, nom: true, identifiant: true, sexe: true, dateNaissance: true, statut: true, ficheNaissance: { select: { naissanceId: true } } },
         },
         naissancesMere: {
           orderBy: { date: 'desc' },

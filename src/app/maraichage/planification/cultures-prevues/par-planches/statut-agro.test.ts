@@ -69,4 +69,15 @@ describe("statut agronomique par planche", () => {
   it("une culture sans période exploitable n’entre dans aucun chevauchement", () => {
     expect(statutsAgro([culture({}), culture({ semaineRecolte: null })])).toEqual(["ok", "ok"])
   })
+
+  // Haricot semé S16, récolté des semaines 28 à 35 ; laitue plantée S30.
+  it("compte la planche occupée jusqu'à la fin de la récolte", () => {
+    const haricot = culture({ semaineSemis: 16, semaineRecolte: 28, semaineFinRecolte: 35 })
+    const laitue = culture({ semaineSemis: null, semainePlantation: 30, semaineRecolte: 36, semaineFinRecolte: 38 })
+    expect(statutsAgro([haricot, laitue])).toEqual(["overlap", "overlap"])
+    // Récolte finie semaine 29 : la laitue plantée semaine 30 ne gêne plus.
+    expect(statutsAgro([{ ...haricot, semaineFinRecolte: 29 }, laitue])).toEqual(["ok", "ok"])
+    // Sans fin de récolte connue : calcul d'avant, sur le début.
+    expect(statutsAgro([{ ...haricot, semaineFinRecolte: null }, laitue])).toEqual(["ok", "ok"])
+  })
 })

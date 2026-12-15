@@ -104,6 +104,16 @@ describe("lait", () => {
   })
 
   describe("analyseQualiteLait", () => {
+    it("compte une analyse aux seuls taux butyreux et protéique", () => {
+      const r = analyseQualiteLait([{ date: "2026-12-06", cellules: null, mg: 42.6, mp: 36.2 }], "caprin")
+      expect(r.nbAnalyses).toBe(1)
+      expect(r.derniereAnalyse).toEqual({ date: "2026-12-06", mg: 42.6, mp: 36.2 })
+      // La numération reste absente : ni statut d'alerte ni tendance.
+      expect(r.nbMesures).toBe(0)
+      expect(r.derniere).toBeNull()
+      expect(r.statut).toBe("ok")
+    })
+
     it("retourne un état vide sans mesure", () => {
       const r = analyseQualiteLait([], "caprin")
       expect(r.derniere).toBeNull()

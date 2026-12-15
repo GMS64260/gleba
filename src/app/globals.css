@@ -352,6 +352,7 @@ html.coquille-v2 [data-marketing-navigation] {
   /* Le panneau du plan et la notice de guidage occupent le bas de l'écran :
      la bulle fermée s'efface et revient dès leur fermeture. */
   html.coquille-v2:has(#details-selection-plan.fixed) button.fixed[aria-label="Assistant IA"],
+  html.coquille-v2:has([data-masque-bulle][data-state="open"]) button.fixed[aria-label="Assistant IA"],
   html.coquille-v2:has([data-navigation-basse] [data-guide-notice]) button.fixed[aria-label="Assistant IA"] {
     display: none;
   }

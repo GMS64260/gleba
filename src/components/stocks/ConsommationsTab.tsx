@@ -330,8 +330,10 @@ export function ConsommationsTab() {
                         refuse un nombre décimal, l'écran ne le propose pas. */}
                     <ChampNombre
                       id="quantite"
-                      step={uniteSaisie === "kg" ? "0.1" : "1"}
-                      min={uniteSaisie === "kg" ? "0.1" : "1"}
+                      // Au gramme, comme la route (millièmes) : un pas de 0,1
+                      // refusait un don de 1,25 kg avant tout envoi.
+                      step={uniteSaisie === "kg" ? "0.001" : "1"}
+                      min={uniteSaisie === "kg" ? "0.001" : "1"}
                       value={formData.quantite}
                       onChange={(e) => setFormData(prev => ({ ...prev, quantite: e.target.value }))}
                       required

@@ -100,6 +100,16 @@ export async function PATCH(request: NextRequest) {
     )
   }
 
+  // « Sans objet » ne s'applique pas à une déclaration déjà transmise ou
+  // acceptée : l'écran ne le propose plus dans cet état, mais une confirmation
+  // restée ouverte ailleurs annulait une déclaration attestée.
+  if (data.statut === "ANNULEE" && ["TRANSMISE", "ACCEPTEE"].includes(suiviAvant?.statut ?? "")) {
+    return NextResponse.json(
+      { error: "Cette déclaration est déjà transmise : elle ne peut plus être marquée sans objet. Actualisez la page." },
+      { status: 409 },
+    )
+  }
+
   // Une déclaration ne peut pas avoir été envoyée demain : le registre la
   // comptait comme transmise avec une date future (équipe debug, D255).
   if (data.transmisAt && estApresAujourdhui(data.transmisAt)) {

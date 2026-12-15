@@ -257,7 +257,9 @@ export default function EditCulturePage() {
           // route déduira à l'enregistrement, par la même règle.
           quantite: cultureData.quantite || quantiteCalculee || null,
           nbRangs: cultureData.nbRangs || null,
-          longueur: cultureData.longueur || null,
+          // `??` et non `||` : une longueur enregistrée à 0 m redevenait vide à
+          // l'ouverture, puis NULL au premier enregistrement de la fiche.
+          longueur: cultureData.longueur ?? null,
           espacement: cultureData.espacement || null,
           notes: cultureData.notes || null,
         })

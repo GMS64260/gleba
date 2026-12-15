@@ -68,7 +68,7 @@ async function ouvrir(configuration: Dialogue) {
 async function fermer(configuration: Dialogue, ouverture: Awaited<ReturnType<typeof ouvrir>>, voie: Fermeture) {
   const { bouton, dialogue, champs } = ouverture
   if (voie === 'Échap') fireEvent.keyDown(document.activeElement ?? dialogue, { key: 'Escape', code: 'Escape' })
-  else fireEvent.click(champs.getByRole('button', { name: voie === 'annuler' ? configuration.annuler : 'Close' }))
+  else fireEvent.click(champs.getByRole('button', { name: voie === 'annuler' ? configuration.annuler : 'Fermer' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   await waitFor(() => expect(document.activeElement).toBe(bouton))
 }

@@ -3,6 +3,7 @@
  * GET/POST/PATCH/DELETE /api/comptabilite/fournisseurs
  */
 
+import { typeFournisseurCanonique } from '@/lib/comptabilite/type-fournisseur'
 import { champsReellementEnvoyes } from '@/lib/validations/champs-envoyes'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi, requireAdminApi } from '@/lib/auth-utils'
@@ -63,7 +64,13 @@ export async function GET(request: NextRequest) {
       stats: {
         total: fournisseurs.length,
         actifs: fournisseurs.filter(f => f.actif).length,
-        parType: stats.reduce((acc, s) => ({ ...acc, [s.type || 'autre']: s._count }), {}),
+        // Une seule nomenclature : les anciens codes encore en base comptent
+        // avec leur type canonique.
+        parType: stats.reduce<Record<string, number>>((acc, s) => {
+          const type = typeFournisseurCanonique(s.type)
+          acc[type] = (acc[type] ?? 0) + s._count
+          return acc
+        }, {}),
       },
     })
   } catch (error) {
@@ -116,7 +123,7 @@ export async function POST(request: NextRequest) {
         siret: data.siret || null,
         siren: sirenDerived || null,
         tvaIntra: data.tvaIntra || null,
-        type: data.type || 'Mixte',
+        type: typeFournisseurCanonique(data.type),
         // Bloc bancaire (DEV2 #5)
         iban: data.iban || null,
         bic: data.bic || null,
@@ -186,7 +193,7 @@ export async function PATCH(request: NextRequest) {
         }),
         ...(updateData.siren !== undefined && { siren: updateData.siren || null }),
         ...(updateData.tvaIntra !== undefined && { tvaIntra: updateData.tvaIntra || null }),
-        ...(updateData.type !== undefined && { type: updateData.type }),
+        ...(updateData.type !== undefined && { type: typeFournisseurCanonique(updateData.type) }),
         ...(updateData.iban !== undefined && { iban: updateData.iban || null }),
         ...(updateData.bic !== undefined && { bic: updateData.bic || null }),
         ...(updateData.ribCle !== undefined && { ribCle: updateData.ribCle || null }),

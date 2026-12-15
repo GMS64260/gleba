@@ -578,11 +578,11 @@ export default function ClientsPage() {
                       </TableCell>
                       <TableCell>
                         <div className="flex gap-1">
-                          <Button variant="ghost" size="sm" onClick={() => openEdit(client)}>
+                          <Button variant="ghost" size="sm" aria-label={`Modifier le client ${client.nom}`} onClick={() => openEdit(client)}>
                             <Edit className="h-4 w-4" />
                           </Button>
                           {client.actif && (
-                            <Button variant="ghost" size="sm" onClick={() => handleDelete(client)}>
+                            <Button variant="ghost" size="sm" aria-label={`Désactiver le client ${client.nom}`} onClick={() => handleDelete(client)}>
                               <Trash2 className="h-4 w-4 text-red-500" />
                             </Button>
                           )}

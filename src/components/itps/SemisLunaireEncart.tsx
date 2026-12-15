@@ -17,7 +17,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import {
   categorieLunaire,
-  decalerSemaine,
   decalageItpPourLecteur,
   CATEGORIE_LUNAIRE_LABEL,
   type CategorieLunaire,
@@ -25,7 +24,7 @@ import {
 import type { ZoneClimat } from "@/lib/terroir"
 import { todayLocalISO } from "@/lib/format-utils"
 import { parametreFuseau } from "@/components/lunaire/lecture"
-import { distanceSemainesAvant } from "./distance-semaines"
+import { distanceSemainesDecalee } from "./distance-semaines"
 
 interface JourLunaire {
   date: string
@@ -120,9 +119,8 @@ export function SemisLunaireEncart({
     const map = new Map<CategorieLunaire, Set<string>>()
     for (const itp of itps) {
       const decalage = decalageItpPourLecteur(itp, zone, lecteurId ?? null) + reglageFin
-      const sSemis = decalerSemaine(itp.semaineSemis, decalage)
-      if (sSemis == null) continue
-      const dist = distanceSemainesAvant(semaineCourante, sSemis, semainesAnnee)
+      if (itp.semaineSemis == null) continue
+      const dist = distanceSemainesDecalee(semaineCourante, itp.semaineSemis, decalage, semainesAnnee)
       if (dist > horizonSemaines) continue
       const cat = categorieLunaire({
         especeId: itp.especeId,

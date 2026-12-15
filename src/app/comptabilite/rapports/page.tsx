@@ -1310,9 +1310,11 @@ export default function RapportsPage() {
                             dataKey="montant"
                             nameKey="categorie"
                             cx="50%"
-                            cy="50%"
-                            outerRadius={100}
-                            label={({ name, percent }) => `${name} (${((percent || 0) * 100).toFixed(0)}%)`}
+                            cy="45%"
+                            outerRadius={90}
+                            // Pourcentage seul dans le camembert, noms en légende : à 360 px les
+                            // étiquettes « nom (x %) » sortaient du graphique.
+                            label={({ percent }) => ((percent || 0) >= 0.05 ? `${((percent || 0) * 100).toFixed(0)}%` : '')}
                             labelLine={false}
                           >
                             {charts.revenusParCategorie.map((entry, index) => (
@@ -1320,6 +1322,7 @@ export default function RapportsPage() {
                             ))}
                           </Pie>
                           <Tooltip formatter={(value) => [formatCamembert(charts.revenusParCategorie)(Number(value || 0)), '']} />
+                          <Legend verticalAlign="bottom" height={36} wrapperStyle={{ fontSize: 12 }} />
                         </RechartsPie>
                       </ResponsiveContainer>
                     ) : (
@@ -1351,9 +1354,11 @@ export default function RapportsPage() {
                             dataKey="montant"
                             nameKey="categorie"
                             cx="50%"
-                            cy="50%"
-                            outerRadius={100}
-                            label={({ name, percent }) => `${name} (${((percent || 0) * 100).toFixed(0)}%)`}
+                            cy="45%"
+                            outerRadius={90}
+                            // Pourcentage seul dans le camembert, noms en légende : à 360 px les
+                            // étiquettes « nom (x %) » sortaient du graphique.
+                            label={({ percent }) => ((percent || 0) >= 0.05 ? `${((percent || 0) * 100).toFixed(0)}%` : '')}
                             labelLine={false}
                           >
                             {charts.depensesParCategorie.map((entry, index) => (
@@ -1361,6 +1366,7 @@ export default function RapportsPage() {
                             ))}
                           </Pie>
                           <Tooltip formatter={(value) => [formatCamembert(charts.depensesParCategorie)(Number(value || 0)), '']} />
+                          <Legend verticalAlign="bottom" height={36} wrapperStyle={{ fontSize: 12 }} />
                         </RechartsPie>
                       </ResponsiveContainer>
                     ) : (
@@ -1422,7 +1428,7 @@ export default function RapportsPage() {
                   <div className="w-12 h-12 rounded-lg bg-blue-100 flex items-center justify-center mb-2">
                     <Wallet className="h-6 w-6 text-blue-600" />
                   </div>
-                  <CardTitle>Bilan {selectedYear}</CardTitle>
+                  <CardTitle>Compte de résultat {selectedYear}</CardTitle>
                   <CardDescription>Synthèse revenus, dépenses, résultat par module</CardDescription>
                 </CardHeader>
                 <CardContent>

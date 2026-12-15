@@ -99,6 +99,12 @@ export interface CulturePrevue {
    * création, ou prolongée à la main). Null pour une suggestion de rotation.
    */
   cultureFinRecolte: Date | null
+  /**
+   * Semaine ISO de la fin de récolte dans l'année affichée (dernière semaine
+   * de l'année quand la récolte se prolonge au-delà). `semaineRecolte` est le
+   * DÉBUT de la récolte : la planche reste occupée jusqu'à celle-ci.
+   */
+  semaineFinRecolte?: number | null
   ilot: string | null
   rotationId: string | null
   rotationAnnee: number // Annee dans le cycle (1, 2, 3...)
@@ -309,6 +315,20 @@ function dateVersSemaine(d: Date, anneeAttendue?: number): number | null {
   const midi = midiDuJourCivil(d)
   if (!midi) return null
   if (anneeAttendue != null && getISOWeekYear(midi) !== anneeAttendue) return null
+  return getISOWeek(midi)
+}
+
+/**
+ * Semaine ISO d'une fin de récolte, bornée à l'année affichée : une récolte
+ * qui se prolonge l'année suivante occupe la planche jusqu'à la dernière
+ * semaine ; une fin antérieure à l'année ne dit rien de celle-ci.
+ */
+function semaineFinRecolteDans(fin: Date | null, annee: number): number | null {
+  const midi = fin ? midiDuJourCivil(fin) : null
+  if (!midi) return null
+  const anneeIso = getISOWeekYear(midi)
+  if (anneeIso < annee) return null
+  if (anneeIso > annee) return getISOWeeksInYear(new Date(annee, 6, 1))
   return getISOWeek(midi)
 }
 
@@ -656,6 +676,7 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
         cultureQuantite: cultureExistante?.quantite ?? null,
         cultureDateRecolte: cultureExistante?.dateRecolte ?? null,
         cultureFinRecolte: cultureExistante?.finRecolte ?? null,
+        semaineFinRecolte: semaineFinRecolteDans(cultureExistante?.finRecolte ?? null, annee),
         ilot: deriveIlot(planche.ilot, planche.nom),
         rotationId: planche.rotationId,
         rotationAnnee: detail.annee,
@@ -802,6 +823,7 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
         cultureQuantite: culture.quantite ?? null,
         cultureDateRecolte: culture.dateRecolte ?? null,
         cultureFinRecolte: culture.finRecolte ?? null,
+        semaineFinRecolte: semaineFinRecolteDans(culture.finRecolte ?? null, annee),
         ilot: planche ? deriveIlot(planche.ilot, planche.nom) : null,
         rotationId: planche?.rotationId ?? null,
         // 0 = planche sans rotation. Si elle en a une, on expose sa position

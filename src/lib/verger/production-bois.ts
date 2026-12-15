@@ -49,9 +49,12 @@ export function libelleTypeBois(type: string | null | undefined): string {
   return brut.charAt(0).toLocaleUpperCase("fr-FR") + brut.slice(1)
 }
 
-/** Volume d'un lot en écriture française : « 0,2 m³ ». */
+/**
+ * Volume d'un lot en écriture française : « 0,2 m³ ». Quatre décimales, comme
+ * la saisie : à trois, un lot de 0,0125 m³ s'affichait 0,013 m³.
+ */
 export function libelleVolumeBois(volumeM3: number): string {
-  return `${formatNombre(volumeM3, 3)} m³`
+  return `${formatNombre(volumeM3, 4)} m³`
 }
 
 /** Poids d'un lot en écriture française : « 35,5 kg ». */

@@ -39,6 +39,7 @@ interface CulturePrevue {
   semaineSemis: number | null
   semainePlantation: number | null
   semaineRecolte: number | null
+  semaineFinRecolte?: number | null
   surface: number
   existante: boolean
 }

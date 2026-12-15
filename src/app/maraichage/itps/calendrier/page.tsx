@@ -470,7 +470,7 @@ export default function ITCalendrierPage() {
               <CardTitle>
                 {erreurChargement ? "Itinéraires" : `${itpsFiltres.length} itinéraires`}
               </CardTitle>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {itpsFiltres.length > ganttPageSize && (
                   <>
                     <Button

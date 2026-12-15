@@ -913,9 +913,11 @@ export default function CoutsProductionPage() {
                         dataKey="value"
                         nameKey="name"
                         cx="50%"
-                        cy="50%"
-                        outerRadius={120}
-                        label={({ name, percent }) => `${name} (${((percent || 0) * 100).toFixed(0)}%)`}
+                        cy="45%"
+                        outerRadius={90}
+                        // Pourcentage seul dans le camembert, noms en légende : à 360 px les
+                        // étiquettes « nom (x %) » sortaient du graphique.
+                        label={({ percent }) => ((percent || 0) >= 0.05 ? `${((percent || 0) * 100).toFixed(0)}%` : '')}
                         labelLine={false}
                       >
                         {costBreakdownData.map((entry, index) => (

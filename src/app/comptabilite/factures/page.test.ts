@@ -256,7 +256,7 @@ describe('Factures : actualisation des créances après mutation', () => {
       await waitFor(() => expect(factures[0].montantRegle).toBe(100 - (restant === '0' ? 0 : 75)))
       // Le dialogue peut être démonté par le chargement des impayées.
       await waitFor(() => expect(lecturesImpayees()).toBe(restant === '0' ? 3 : 2))
-      const fermer = screen.queryByRole('button', { name: 'Close' })
+      const fermer = screen.queryByRole('button', { name: 'Fermer' })
       if (fermer) fireEvent.click(fermer)
       await montantDu(restant)
     }
@@ -427,7 +427,7 @@ describe('Factures : actualisation des créances après mutation', () => {
     fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Espèces' } })
     fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer ce règlement' }))
     expect((await dialogue.findByRole('alert')).textContent).toBe(refus)
-    fireEvent.click(dialogue.getByRole('button', { name: 'Close' }))
+    fireEvent.click(dialogue.getByRole('button', { name: 'Fermer' }))
     await montantDu('100,00')
     expect(lecturesImpayees()).toBe(1)
   })

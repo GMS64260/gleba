@@ -1,3 +1,4 @@
+import { labelNature, labelStatut, labelTypeFormation } from "@/lib/verger/libelles-campagne"
 import { masquerReferencesCampagnes } from "@/lib/verger/references-campagne"
 /**
  * GET /api/arbres/campagnes/[id]/export
@@ -86,8 +87,8 @@ export async function GET(request: NextRequest, { params }: Params) {
     y += 18
 
     const infos: [string, string | number | null | undefined][] = [
-      ["Nature", campagne.nature ?? "—"],
-      ["Type de formation", campagne.typeFormation ?? "—"],
+      ["Nature", campagne.nature ? labelNature(campagne.nature) : "—"],
+      ["Type de formation", campagne.typeFormation ? labelTypeFormation(campagne.typeFormation) : "—"],
       ["Espèce", nomEssenceCampagne(campagne) ?? "—"],
       ["Nom latin", campagne.espece?.nomLatin ?? "—"],
       ["Variété / Provenance", campagne.varieteOuProvenance ?? "—"],
@@ -105,7 +106,7 @@ export async function GET(request: NextRequest, { params }: Params) {
       ["Pépinière", campagne.pepiniere ?? "—"],
       ["Prix unitaire (€)", campagne.prixUnitaire ?? "—"],
       ["Budget prévu (€)", campagne.budgetPrevu ?? "—"],
-      ["Statut", campagne.statut],
+      ["Statut", campagne.statut ? labelStatut(campagne.statut) : "—"],
       ["Date plantation prévue", campagne.datePlantationPrevue ? new Date(campagne.datePlantationPrevue).toLocaleDateString("fr-FR") : "—"],
       ["Date plantation réelle", campagne.datePlantationReelle ? new Date(campagne.datePlantationReelle).toLocaleDateString("fr-FR") : "—"],
     ]

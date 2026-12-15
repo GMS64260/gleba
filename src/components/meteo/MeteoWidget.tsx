@@ -81,6 +81,7 @@ interface MeteoData {
   alertes: AlerteMeteo[]
   ensoleillement: EnsoleillementResume
   source: string
+  previsionsReleveesLe?: string | null
 }
 
 // Graphique de pluviométrie : historique 7j + prévisions 7j
@@ -448,6 +449,12 @@ function MeteoWidgetInterne({ parcelleId, lat, lng, compact = false, defaultExpa
               {data.source !== "open-meteo" && <>Relevé du jour : {data.source} · </>}
               {data.parcelle.nom} ({data.parcelle.lat.toFixed(2)}, {data.parcelle.lng.toFixed(2)})
             </p>
+            {data.previsionsReleveesLe && (
+              <p role="status" className="mt-1 text-[11px] leading-4 text-amber-800">
+                Prévisions relevées le {new Date(data.previsionsReleveesLe).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} :
+                l&apos;actualisation n&apos;a pas abouti, elles peuvent avoir changé depuis.
+              </p>
+            )}
           </div>
         </div>
       )}

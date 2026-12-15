@@ -190,7 +190,7 @@ export default function ParcellePanel({
       {/* En-tete */}
       <div className="flex items-center justify-between p-4 border-b">
         <h2 className="text-lg font-semibold text-slate-900">{titre}</h2>
-        <Button variant="ghost" size="icon" onClick={onClose}>
+        <Button variant="ghost" size="icon" onClick={onClose} aria-label="Fermer la fiche" title="Fermer la fiche">
           <X className="h-4 w-4" />
         </Button>
       </div>

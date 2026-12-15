@@ -59,6 +59,8 @@ interface OperationEvent {
   date: string
   datePrevue: string | null
   fait: boolean
+  /** Opération soldée (abandonnée) : ni faite ni à faire. */
+  abandonneeLe?: string | null
   description: string | null
   produit: string | null
   quantite: number | null
@@ -205,14 +207,17 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
   const monthOpsCount = React.useMemo(() => {
     let total = 0
     let done = 0
+    let soldees = 0
     days.forEach((d) => {
       if (!isSameMonth(d, currentMonth)) return
       const dateKey = format(d, "yyyy-MM-dd")
       const dayOps = eventsByDay.get(dateKey) || []
       total += dayOps.length
       done += dayOps.filter((o) => o.fait).length
+      soldees += dayOps.filter((o) => !o.fait && o.abandonneeLe).length
     })
-    return { total, done, remaining: total - done }
+    // Une opération soldée n'est plus à faire (même règle que l'onglet Opérations).
+    return { total, done, remaining: total - done - soldees }
   }, [days, currentMonth, eventsByDay])
 
   return (
@@ -469,7 +474,7 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
             <Sheet open={daySheetOpen} onOpenChange={setDaySheetOpen}>
               {/* La feuille défile elle-même : plafonnée sans défilement, ses
                   dernières opérations restaient sous le bas de l'écran (D268). */}
-              <SheetContent side="bottom" className="h-auto max-h-[70dvh] overflow-y-auto overscroll-contain">
+              <SheetContent side="bottom" data-masque-bulle className="h-auto max-h-[70dvh] overflow-y-auto overscroll-contain">
                 <SheetHeader>
                   <SheetTitle>
                     {selectedDayForMobile &&
@@ -521,6 +526,8 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
                           <Badge className="bg-green-100 text-green-800">
                             Fait
                           </Badge>
+                        ) : op.abandonneeLe ? (
+                          <Badge variant="secondary">Soldée</Badge>
                         ) : (
                           <Badge variant="outline">À faire</Badge>
                         )}

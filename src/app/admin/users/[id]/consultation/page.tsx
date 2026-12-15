@@ -13,6 +13,7 @@ import { WHERE_RECOLTE_SAISIE } from "@/lib/recolte/lignee"
 import { requireAdmin } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
 import type { UniteQuantite } from "@/lib/recolte/projection"
+import { formatMontantDevise } from "@/lib/format-utils"
 import { ajouterQuantite, formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
 import { reconstituerEffectifsLots } from "@/lib/elevage/effectif"
 import { chargerAttentesConsolidees } from "@/lib/elevage/attentes-query"
@@ -200,14 +201,14 @@ export default async function ConsultationUserPage({ params }: PageProps) {
       titre: "Comptabilité",
       icon: Euro,
       couleur: "text-amber-600",
-      kpis: [{ label: `Ventes ${annee}`, value: `${fmt(ca)} €` }],
+      kpis: [{ label: `Ventes ${annee}`, value: formatMontantDevise(ca, "EUR") }],
     },
   ]
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-amber-50 to-white">
       <header className="border-b bg-white/80 backdrop-blur-sm sticky top-0 z-50">
-        <div className="container mx-auto px-4 py-4 flex items-center justify-between gap-4">
+        <div className="container mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex items-center gap-4">
             <Link href="/admin/users">
               <Button variant="ghost" size="sm">

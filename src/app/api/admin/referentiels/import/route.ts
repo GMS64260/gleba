@@ -258,11 +258,17 @@ export async function POST(request: NextRequest) {
       { timeout: 120_000 }
     )
 
-    const total = Object.values(stats).reduce((sum, count) => sum + count, 0)
+    // Les itinéraires sourcés laissés intacts ne sont pas importés : ils ne
+    // comptent pas dans le total annoncé.
+    const { itpsProteges, ...importes } = stats
+    const total = Object.values(importes).reduce((sum, count) => sum + count, 0)
+    const proteges = itpsProteges > 0
+      ? `, ${itpsProteges} itinéraire${itpsProteges > 1 ? 's' : ''} sourcé${itpsProteges > 1 ? 's' : ''} laissé${itpsProteges > 1 ? 's' : ''} intact${itpsProteges > 1 ? 's' : ''}`
+      : ''
 
     return NextResponse.json({
       success: true,
-      message: `${total} enregistrements importés`,
+      message: `${total} enregistrement${total > 1 ? 's' : ''} importé${total > 1 ? 's' : ''}${proteges}`,
       stats,
     })
   } catch (error) {

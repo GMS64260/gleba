@@ -67,12 +67,28 @@ export async function getOrFetch<T>(
   fetcher: () => Promise<T>,
   ttlMs: number
 ): Promise<T> {
+  return (await getOrFetchAvecFraicheur(key, fetcher, ttlMs)).valeur
+}
+
+/** Valeur lue, et date de péremption quand c'est une entrée périmée qui est servie. */
+export type LectureCache<T> = { valeur: T; perimeeDepuis: Date | null }
+
+/**
+ * Comme `getOrFetch`, en disant si la valeur rendue est une entrée périmée
+ * servie parce que l'origine échoue ou est en recul. L'écran peut alors
+ * l'annoncer au lieu de présenter une donnée ancienne comme fraîche.
+ */
+export async function getOrFetchAvecFraicheur<T>(
+  key: string,
+  fetcher: () => Promise<T>,
+  ttlMs: number
+): Promise<LectureCache<T>> {
   // 1. Cache hit ?
   const now = new Date()
   const nowMs = now.getTime()
   const cached = await prisma.genericCache.findUnique({ where: { key } })
   if (cached && cached.expiresAt > now) {
-    return cached.data as T
+    return { valeur: cached.data as T, perimeeDepuis: null }
   }
 
   // Périmé, mais encore dans la fenêtre de grâce : servable si l'origine flanche.
@@ -83,7 +99,7 @@ export async function getOrFetch<T>(
   //    qu'attendre un timeout dont on connaît déjà l'issue).
   const recul = reculs.get(key)
   if (recul && recul.jusqua > nowMs) {
-    if (staleServable) return cached!.data as T
+    if (staleServable) return { valeur: cached!.data as T, perimeeDepuis: cached!.expiresAt }
     throw recul.erreur
   }
 
@@ -103,7 +119,7 @@ export async function getOrFetch<T>(
   try {
     const value = await vol
     reculs.delete(key)
-    return value
+    return { valeur: value, perimeeDepuis: null }
   } catch (err) {
     // La cause fait partie du message : sans elle, un échec horaire répété
     // (Open-Meteo, 2026-08-31 → 2026-09-02) restait indéchiffrable — timeout,
@@ -126,7 +142,7 @@ export async function getOrFetch<T>(
             `origine en recul ${COOLDOWN_ECHEC_MS / 60_000} min`
         )
       }
-      return cached!.data as T
+      return { valeur: cached!.data as T, perimeeDepuis: cached!.expiresAt }
     }
     throw err
   }

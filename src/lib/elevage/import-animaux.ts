@@ -59,6 +59,28 @@ function parseLine(line: string, separator: string): string[] {
   return values
 }
 
+/**
+ * Découpe le fichier en enregistrements : un saut de ligne ne termine la
+ * ligne que hors guillemets. Une note sur deux lignes, que tout tableur
+ * exporte entre guillemets, faisait refuser le fichier entier.
+ */
+function decouperEnregistrements(content: string): string[] {
+  const enregistrements: string[] = []
+  let courant = ''
+  let quoted = false
+  for (let i = 0; i < content.length; i++) {
+    const char = content[i]
+    if (char === '"') quoted = !quoted
+    if (!quoted && (char === '\n' || (char === '\r' && content[i + 1] === '\n'))) {
+      if (char === '\r') i++
+      enregistrements.push(courant)
+      courant = ''
+    } else courant += char
+  }
+  enregistrements.push(courant)
+  return enregistrements.filter((ligne) => ligne.trim())
+}
+
 export type AnimauxCsvParse = {
   rows: AnimalCsvRow[]
   /** En-têtes présents dans le fichier mais inconnus : leurs colonnes ne seront PAS importées. */
@@ -66,7 +88,7 @@ export type AnimauxCsvParse = {
 }
 
 export function parseAnimauxCsv(content: string): AnimauxCsvParse {
-  const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.trim())
+  const lines = decouperEnregistrements(content.replace(/^\uFEFF/, ''))
   if (lines.length < 2) throw new Error('Le fichier doit contenir un en-tete et au moins une ligne')
   const separator = ([';', ',', '\t'] as const)
     .map((sep) => ({ sep, n: lines[0].split(sep).length - 1 }))

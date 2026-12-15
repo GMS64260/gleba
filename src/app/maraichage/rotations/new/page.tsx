@@ -249,7 +249,7 @@ export default function NewRotationPage() {
               </CardHeader>
               <CardContent className="space-y-4">
                 {fields.map((field, index) => (
-                  <div key={field.id} className="flex items-center gap-4 p-3 bg-slate-50 rounded-lg">
+                  <div key={field.id} className="flex items-center gap-2 p-3 bg-slate-50 rounded-lg sm:gap-4">
                     <Badge variant="outline" className="shrink-0">
                       Année {index + 1}
                     </Badge>
@@ -257,13 +257,15 @@ export default function NewRotationPage() {
                       control={form.control}
                       name={`details.${index}.itpId`}
                       render={({ field }) => (
-                        <FormItem className="flex-1">
+                        <FormItem className="min-w-0 flex-1">
                           <Select
                             onValueChange={(value) => field.onChange(value === "_none" ? null : value)}
                             value={field.value || "_none"}
                           >
                             <FormControl>
-                              <SelectTrigger>
+                              {/* Libellé long (itinéraire, fenêtre, espèce) : il passe à la ligne
+                                  au lieu d'élargir la page sur téléphone. */}
+                              <SelectTrigger className="h-auto min-h-9 whitespace-normal text-left [&>span]:line-clamp-none">
                                 <SelectValue placeholder="Sélectionner un ITP" />
                               </SelectTrigger>
                             </FormControl>
