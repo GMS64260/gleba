@@ -3454,6 +3454,10 @@ model LotFromage {
   traitementThermique String    @default("cru") @map("traitement_thermique")
   // Allergènes additionnels au-delà du lait (texte libre)
   allergenes          String?   @map("allergenes")
+  // Ingrédients imprimés après « LAIT … » sur l'étiquette, texte libre. Défaut =
+  // ancienne mention en dur : les lots existants gardent leur étiquette. NULL =
+  // étiquette « LAIT … » et allergènes seuls.
+  ingredients         String?   @default("sel, présure, ferments lactiques") @map("ingredients")
   // N° d'agrément sanitaire éventuel (CE FR XX-XXX-XXX)
   numeroAgrement      String?   @map("numero_agrement")
   // PROMPT 27 — cave / affinage : DLC (frais) distincte de la DLUO, cycle de vie

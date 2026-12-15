@@ -121,6 +121,8 @@ export async function POST(request: NextRequest) {
           statutBioSnapshot: data.statutBioSnapshot ?? null,
           traitementThermique: data.traitementThermique ?? 'cru',
           allergenes: data.allergenes ?? null,
+          // Absent : mention par défaut de la base ; vide : aucun ingrédient après le lait.
+          ...(data.ingredients !== undefined ? { ingredients: data.ingredients || null } : {}),
           numeroAgrement: data.numeroAgrement ?? null,
           notes: data.notes ?? null,
         },

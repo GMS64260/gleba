@@ -18,7 +18,7 @@ import { urlApercu } from "@/lib/apercu-document"
 import { useSearchParams } from "next/navigation"
 import { ongletLaitDepuisSub } from "@/lib/elevage/onglets-production"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
-import { Milk, FileText, LineChart, Plus, Copy, Loader2, Trash2, ShieldAlert, TrendingUp, TrendingDown, Minus, Trophy, Truck, Warehouse } from "lucide-react"
+import { Milk, FileText, LineChart, Pencil, Plus, Copy, Loader2, Trash2, ShieldAlert, TrendingUp, TrendingDown, Minus, Trophy, Truck, Warehouse } from "lucide-react"
 import { LivraisonLaitSubTab } from "./LivraisonLaitSubTab"
 import { AffinageSubTab } from "./AffinageSubTab"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -42,6 +42,7 @@ import type { BilanLait } from "@/lib/elevage/bilan-lait"
 import type { OrigineLactation } from "@/lib/elevage/lactation-origine"
 import { BilanLaitResume } from "./BilanLaitResume"
 import { todayLocalISO } from '@/lib/format-utils'
+import { INGREDIENTS_FROMAGE_DEFAUT } from "@/lib/elevage/etiquette-fromage"
 import {
   listerCiblesCollecteLait,
   plafondCollecteLait,
@@ -110,6 +111,7 @@ type LotFromage = {
   dluo: string | null
   statutBioSnapshot: string | null
   traitementThermique: string
+  ingredients?: string | null
   collectes: { id: string }[]
   ventesProduit: { id: number }[]
 }
@@ -1375,6 +1377,30 @@ function FabricationsView() {
   const [loading, setLoading] = React.useState(true)
   const [openCreate, setOpenCreate] = React.useState(false)
   const [year, setYear] = React.useState(new Date().getFullYear())
+  // Correction des ingrédients imprimés sur l'étiquette d'un lot existant.
+  const [lotIngredients, setLotIngredients] = React.useState<LotFromage | null>(null)
+  const [ingredientsSaisis, setIngredientsSaisis] = React.useState("")
+  const [ingredientsEnCours, setIngredientsEnCours] = React.useState(false)
+  const enregistrerIngredients = async () => {
+    if (!lotIngredients) return
+    setIngredientsEnCours(true)
+    try {
+      const res = await fetch(`/api/elevage/lots-fromage/${lotIngredients.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ingredients: ingredientsSaisis.trim() || null }),
+      })
+      if (!res.ok) {
+        const j = await res.json().catch(() => null)
+        toast({ variant: "destructive", title: "Ingrédients non enregistrés", description: j?.error })
+        return
+      }
+      setLotIngredients(null)
+      reload()
+    } finally {
+      setIngredientsEnCours(false)
+    }
+  }
 
   const reload = React.useCallback(() => {
     setLoading(true)
@@ -1480,6 +1506,18 @@ function FabricationsView() {
                       <Button
                         variant="ghost"
                         size="sm"
+                        title="Modifier les ingrédients de l'étiquette"
+                        aria-label={`Modifier les ingrédients du lot ${l.numeroLot}`}
+                        onClick={() => {
+                          setLotIngredients(l)
+                          setIngredientsSaisis(l.ingredients ?? "")
+                        }}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
                         title="Supprimer"
                         onClick={async () => {
                           if (!(await confirmDialog(`Supprimer ${l.numeroLot} ?`))) return
@@ -1511,6 +1549,30 @@ function FabricationsView() {
           else reload()
         }}
       />
+      <Dialog open={lotIngredients !== null} onOpenChange={(ouvert) => { if (!ouvert) setLotIngredients(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Ingrédients du lot {lotIngredients?.numeroLot}</DialogTitle>
+            <DialogDescription>
+              Imprimés tels quels sur l’étiquette, après « LAIT … ». Laissez vide si le lait est le seul ingrédient.
+            </DialogDescription>
+          </DialogHeader>
+          <div>
+            <Label htmlFor="lot-ingredients-correction">Ingrédients après le lait</Label>
+            <Input
+              id="lot-ingredients-correction"
+              maxLength={300}
+              value={ingredientsSaisis}
+              onChange={(e) => setIngredientsSaisis(e.target.value)}
+              placeholder="Par exemple : sel, jus de citron"
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setLotIngredients(null)}>Annuler</Button>
+            <Button onClick={enregistrerIngredients} disabled={ingredientsEnCours}>Enregistrer</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   )
 }
@@ -1532,6 +1594,8 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
     dluo: "",
     traitementThermique: "cru",
     statutBioSnapshot: "",
+    // Prérempli avec la recette la plus courante ; à corriger selon la fabrication.
+    ingredients: INGREDIENTS_FROMAGE_DEFAUT as string,
     allergenes: "",
     numeroAgrement: "",
     notes: "",
@@ -1592,6 +1656,7 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
           dluo: form.dluo || null,
           traitementThermique: form.traitementThermique,
           statutBioSnapshot: form.statutBioSnapshot || null,
+          ingredients: form.ingredients.trim() || null,
           allergenes: form.allergenes || null,
           numeroAgrement: form.numeroAgrement || null,
           notes: form.notes || null,
@@ -1667,6 +1732,11 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
           <div>
             <Label>N° agrément sanitaire</Label>
             <Input value={form.numeroAgrement} onChange={(e) => setForm({ ...form, numeroAgrement: e.target.value })} placeholder="CE FR XX-XXX-XXX (optionnel)" />
+          </div>
+          <div className="md:col-span-2">
+            <Label htmlFor="lot-ingredients">Ingrédients après le lait</Label>
+            <Input id="lot-ingredients" maxLength={300} value={form.ingredients} onChange={(e) => setForm({ ...form, ingredients: e.target.value })} />
+            <p className="mt-1 text-xs text-muted-foreground">Imprimés tels quels sur l’étiquette, après « LAIT … ». Laissez vide si le lait est le seul ingrédient.</p>
           </div>
           <div className="md:col-span-2">
             <Label>Allergènes additionnels</Label>
