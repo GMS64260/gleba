@@ -81,6 +81,8 @@ describe('fetchNappeInfo', () => {
     const stations = new URL(String(f.mock.calls[0][0]))
     expect(Number(stations.searchParams.get('size'))).toBeGreaterThanOrEqual(500)
     expect(stations.searchParams.get('fields')).toContain('date_fin_mesure')
+    // Seules les stations qui ont mesuré depuis 90 jours sont demandées.
+    expect(stations.searchParams.get('date_recherche')).toMatch(/^\d{4}-\d{2}-\d{2}$/)
   })
 
   it('aucune station : rend null, et ce résultat se range en cache', async () => {

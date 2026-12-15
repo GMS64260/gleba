@@ -129,7 +129,7 @@ export default function SuppressionComptePage() {
               Supprimer seulement mes données
             </h2>
             <p>
-              Vous pouvez aussi effacer vos données d&apos;exploitation{" "}
+              Vous pouvez aussi effacer vos données de culture (cultures, jardin, verger et capteurs){" "}
               <strong>en gardant votre compte</strong>, pour repartir d&apos;une base
               vierge : Paramètres, Zone de danger, « Supprimer mes données de culture ».
             </p>

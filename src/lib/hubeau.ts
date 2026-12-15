@@ -128,6 +128,8 @@ async function fetchStationsProches(
   lat: number,
   lng: number,
   distanceKm: number = 50,
+  /** Jour AAAA-MM-JJ : seules les stations ayant mesuré depuis sont rendues. */
+  depuis?: string,
 ): Promise<StationCandidate[]> {
   // Convertir le rayon en degrés approximatifs pour la bbox
   const dLat = distanceKm / 111.32
@@ -138,6 +140,7 @@ async function fetchStationsProches(
     size: TAILLE_PAGE_STATIONS.toString(),
     fields: 'code_bss,nom_commune,nom_departement,x,y,altitude_station,profondeur_investigation,date_fin_mesure',
   })
+  if (depuis) params.set('date_recherche', depuis)
 
   const lignes: Record<string, unknown>[] = []
   let url: string | null = `${HUBEAU_BASE_URL}/stations?${params.toString()}`
@@ -254,7 +257,15 @@ export async function fetchNappeInfo(lat: number, lng: number): Promise<NappeInf
 }
 
 async function _fetchNappeInfoLive(lat: number, lng: number): Promise<NappeInfo | null> {
-  const stations = await fetchStationsProches(lat, lng, RAYON_RECHERCHE_NAPPE_KM)
+  // Seules les stations qui ont mesuré depuis 90 jours sont demandées. En
+  // zone dense (plus de 7 000 stations autour de Paris), la lecture était
+  // coupée à 2 000 stations prises dans un ordre quelconque : une station
+  // arrêtée depuis des mois pouvait être retenue alors qu'une station en
+  // service se trouvait à 2 km.
+  const depuis = new Date(Date.now() - MAX_AGE_MS).toISOString().slice(0, 10)
+  let stations = await fetchStationsProches(lat, lng, RAYON_RECHERCHE_NAPPE_KM, depuis)
+  // Aucune station récente : lecture complète, qui garde le repli des stations non datées.
+  if (stations.length === 0) stations = await fetchStationsProches(lat, lng, RAYON_RECHERCHE_NAPPE_KM)
   if (stations.length === 0) return null
 
   // Stations en service d'abord écartées des arrêtées : `date_fin_mesure` dit

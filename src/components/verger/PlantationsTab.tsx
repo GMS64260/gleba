@@ -4,6 +4,7 @@
  * Onglet Plantations - Gestion des campagnes de plantation forestière, haie, agroforesterie
  */
 
+import { useDernierChargeur } from "@/hooks/use-chargement"
 import * as React from "react"
 import Link from "next/link"
 import {
@@ -92,7 +93,9 @@ export function PlantationsTab() {
   const [selectedId, setSelectedId] = React.useState<number | null>(null)
   const [campagneToDelete, setCampagneToDelete] = React.useState<Campagne | null>(null)
 
-  const load = React.useCallback(async () => {
+  // Seule la dernière demande range sa réponse : après un changement rapide
+  // de filtre, la réponse en retard du choix précédent remplaçait la liste.
+  const charger = React.useCallback(async (estActuelle: () => boolean) => {
     setLoading(true)
     try {
       const params = new URLSearchParams()
@@ -101,18 +104,19 @@ export function PlantationsTab() {
       const res = await fetch(`/api/arbres/campagnes?${params.toString()}`)
       if (res.ok) {
         const data = await res.json()
-        setCampagnes(data)
+        if (estActuelle()) setCampagnes(data)
       }
     } catch {
       // silent
     } finally {
-      setLoading(false)
+      if (estActuelle()) setLoading(false)
     }
   }, [filterStatut, filterType])
+  const load = useDernierChargeur(charger)
 
   React.useEffect(() => {
-    load()
-  }, [load])
+    void load()
+  }, [load, charger])
 
   const confirmDelete = async () => {
     if (!campagneToDelete) return

@@ -10,6 +10,7 @@
 - Rattachement : `proprietaire` (porte le tenant : `userId`, `ownerUserId`… ou une relation vers `User`), `parent` (rattaché par clé à un modèle qui le porte), `instance` (sans tenant), `cle` (table technique sans colonne tenant, dont certaines lignes sont propres au compte par le préfixe de leur clé).
 - Durées de l’élevage : le registre général (arrêté du 5 juin 2000, art. 11 : cinq ans, trois ans pour une bande de volailles hors ordonnances) et les enregistrements médicamenteux (règl. (UE) 2019/6, art. 108 : cinq ans, sans exception volailles) sont distincts ; une donnée soumise aux deux suit la plus longue échéance. « Conservation conditionnelle » : seule la part décrite dans la condition est conservée, le reste est effacé.
 - Phase 1 : rien n’est supprimé ni modifié dans la route ou les écrans. Les conditions décrivent ce que la phase 2 devra mettre en œuvre.
+- Décision du 2026-12-15 : le périmètre du geste ne change pas. Il efface les cultures, le jardin, le verger et les capteurs (liste de la route) ; la comptabilité, l’élevage, la caisse et la boutique restent hors du geste, au titre de leurs durées de conservation légales, et ne partent qu’avec la suppression du compte. Les points « à valider » ci-dessous restent des propositions pour une éventuelle phase 2.
 
 ## Résumé
 

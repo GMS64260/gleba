@@ -1319,7 +1319,7 @@ function ParametresContent() {
                   </h4>
                   {/* D411 — la portée exacte : la boutique restait publiée sans que rien ne le dise. */}
                   <p className="text-sm text-slate-600">
-                    Supprime vos cultures, planches, récoltes, arbres et objets du plan.
+                    Supprime vos cultures, planches, récoltes, arbres, objets du plan et capteurs connectés.
                     Sont conservés : les référentiels (espèces, ITP, etc.), la boutique en ligne
                     et ses produits, l&apos;élevage, la comptabilité et la caisse.
                   </p>
@@ -1341,7 +1341,7 @@ function ParametresContent() {
                   ) : (
                     <>
                       <Trash2 className="h-4 w-4 mr-2" />
-                      Tout supprimer
+                      Supprimer ces données
                     </>
                   )}
                 </Button>

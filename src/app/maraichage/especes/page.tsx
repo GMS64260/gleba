@@ -413,6 +413,12 @@ function EspecesPageContent() {
 
   // Export CSV
   const handleExport = () => {
+    // Pendant le délai de la recherche ou son chargement, le tableau montre
+    // encore la recherche précédente : l'export aurait porté ses lignes.
+    if (searchInput !== debouncedSearch || isLoading) {
+      toast({ title: "Recherche en cours", description: "Relancez l'export quand la liste est à jour." })
+      return
+    }
     const headers = ["Espèce", "Type", "Famille", "Nom latin", "Rendement", "Vivace", "Besoin N", "Besoin P", "Besoin K", "Besoin Eau"]
     const rows = data.map(e => [
       // Le nom, pas la clé : une espèce personnelle a un identifiant technique (D137).
