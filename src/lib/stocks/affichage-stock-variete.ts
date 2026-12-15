@@ -16,3 +16,14 @@ export function formaterStockGrainesVariete(
   }
   return morceaux.length > 0 ? morceaux.join(" · ") : "-"
 }
+
+/**
+ * Une variété de semences est « en stock » dès qu'un nombre de graines OU un
+ * poids strictement positif est renseigné : les deux sont saisis
+ * indépendamment, l'un ne remplace pas l'autre.
+ */
+export function estEnStockSemences(
+  g: { stockGraines?: number | null; stockNbGraines?: number | null },
+): boolean {
+  return (g.stockGraines ?? 0) > 0 || (g.stockNbGraines ?? 0) > 0
+}

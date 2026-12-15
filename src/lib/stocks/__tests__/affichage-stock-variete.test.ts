@@ -3,7 +3,7 @@
  * poids, jamais de conversion de l'un vers l'autre.
  */
 import { describe, expect, it } from 'vitest'
-import { formaterStockGrainesVariete } from '../affichage-stock-variete'
+import { estEnStockSemences, formaterStockGrainesVariete } from '../affichage-stock-variete'
 
 describe('formaterStockGrainesVariete', () => {
   it('affiche le nombre de graines seul', () => {
@@ -30,5 +30,21 @@ describe('formaterStockGrainesVariete', () => {
   it('renvoie un tiret quand rien n\'est renseigné', () => {
     expect(formaterStockGrainesVariete(null, null)).toBe('-')
     expect(formaterStockGrainesVariete(undefined, undefined)).toBe('-')
+  })
+})
+
+describe('estEnStockSemences', () => {
+  it('compte une variété qui n\'a que des graines comptées', () => {
+    expect(estEnStockSemences({ stockGraines: null, stockNbGraines: 30 })).toBe(true)
+  })
+
+  it('compte une variété qui n\'a qu\'un poids', () => {
+    expect(estEnStockSemences({ stockGraines: 2.5, stockNbGraines: null })).toBe(true)
+  })
+
+  it('ne compte pas une variété vide, nulle ou à zéro', () => {
+    expect(estEnStockSemences({ stockGraines: null, stockNbGraines: null })).toBe(false)
+    expect(estEnStockSemences({ stockGraines: 0, stockNbGraines: 0 })).toBe(false)
+    expect(estEnStockSemences({})).toBe(false)
   })
 })
