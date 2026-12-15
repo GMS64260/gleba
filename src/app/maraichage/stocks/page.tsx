@@ -55,6 +55,7 @@ interface VarieteStock {
   especeId: string
   especeNom?: string
   stockGraines: number | null
+  stockNbGraines: number | null
   stockPlants: number | null
   dateStock: string | null
   nbGrainesG: number | null
@@ -668,6 +669,7 @@ function StocksPageContent() {
                       <TableHead>Espèce</TableHead>
                       <TableHead>Graines/g</TableHead>
                       <TableHead>Stock (g)</TableHead>
+                      <TableHead>Nb de graines</TableHead>
                       <TableHead>Fournisseur</TableHead>
                       <TableHead>Date MAJ</TableHead>
                     </TableRow>
@@ -686,6 +688,15 @@ function StocksPageContent() {
                             unit="g"
                           />
                         </TableCell>
+                        <TableCell>
+                          <StockInput
+                            value={v.stockNbGraines}
+                            onChange={(val) => updateLocalStock("graines", v.id, "stockNbGraines", val)}
+                            onSave={(val) => saveStock("nbGraines", v.id, val)}
+                            isInteger
+                            unit="graines"
+                          />
+                        </TableCell>
                         <TableCell>{v.fournisseurId || "-"}</TableCell>
                         <TableCell>
                           {v.dateStock
@@ -697,7 +708,7 @@ function StocksPageContent() {
                     ))}
                     {filteredGraines.length === 0 && (
                       <TableRow>
-                        <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
+                        <TableCell colSpan={7} className="text-center text-muted-foreground py-8">
                           Aucune semence en stock
                         </TableCell>
                       </TableRow>

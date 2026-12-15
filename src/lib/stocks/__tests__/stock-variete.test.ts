@@ -28,7 +28,7 @@ describe('separerStockVariete / porteUnStockVariete', () => {
       dateStock: undefined,
     })
     expect(catalogue).toEqual({ especeId: 'Tomate', nbGrainesG: 300 })
-    expect(stock).toEqual({ stockGraines: 80, stockPlants: null, dateStock: undefined })
+    expect(stock).toEqual({ stockGraines: 80, stockNbGraines: undefined, stockPlants: null, dateStock: undefined })
     expect(porteUnStockVariete(stock)).toBe(true)
     expect(porteUnStockVariete({})).toBe(false)
     expect(porteUnStockVariete({ dateStock: new Date() })).toBe(true)
@@ -38,6 +38,59 @@ describe('separerStockVariete / porteUnStockVariete', () => {
     expect(stockVarieteSchema.safeParse({ stockPlants: -5 }).success).toBe(false)
     expect(stockVarieteSchema.safeParse({ stockPlants: 12.7 }).success).toBe(false)
     expect(stockVarieteSchema.safeParse({ stockGraines: 12.7, stockPlants: 12 }).success).toBe(true)
+  })
+})
+
+describe('nombre de graines', () => {
+  it('le schéma accepte un entier >= 0 ou null, refuse un négatif et un décimal', () => {
+    expect(stockVarieteSchema.safeParse({ stockNbGraines: 15 }).success).toBe(true)
+    expect(stockVarieteSchema.safeParse({ stockNbGraines: 0 }).success).toBe(true)
+    expect(stockVarieteSchema.safeParse({ stockNbGraines: null }).success).toBe(true)
+    expect(stockVarieteSchema.safeParse({ stockNbGraines: -1 }).success).toBe(false)
+    expect(stockVarieteSchema.safeParse({ stockNbGraines: 12.5 }).success).toBe(false)
+  })
+
+  it('une saisie du seul nombre de graines compte comme un stock saisi', () => {
+    expect(porteUnStockVariete({ stockNbGraines: 15 })).toBe(true)
+    expect(porteUnStockVariete({ stockNbGraines: null })).toBe(true)
+  })
+
+  it('separerStockVariete retire le nombre de graines du corps catalogue', () => {
+    const { catalogue, stock } = separerStockVariete({ especeId: 'Tomate', stockNbGraines: 35 })
+    expect(catalogue).toEqual({ especeId: 'Tomate' })
+    expect(stock.stockNbGraines).toBe(35)
+  })
+
+  it('crée la ligne avec le nombre de graines seul, sans poids', async () => {
+    const { db, create } = fauxDb(null)
+    await enregistrerStockVariete(db, 'u1', 'v', { stockNbGraines: 15 })
+    expect(create.mock.calls[0][0].data).toMatchObject({ stockNbGraines: 15, stockGraines: null, stockPlants: null })
+  })
+
+  it('deux quantités vides plus un nombre de graines vide : pas de ligne créée', async () => {
+    const { db, create } = fauxDb(null)
+    await expect(
+      enregistrerStockVariete(db, 'u1', 'v', { stockGraines: null, stockPlants: null, stockNbGraines: null }),
+    ).resolves.toBeNull()
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('écrire le nombre de graines ne touche pas le poids, et inversement', async () => {
+    const existant = { stockGraines: 80, stockNbGraines: 15, stockPlants: null, dateStock: new Date('2026-09-01') }
+    const { db, update } = fauxDb(existant)
+    await enregistrerStockVariete(db, 'u1', 'v', { stockNbGraines: 35 })
+    expect(update.mock.calls[0][0].data).toMatchObject({ stockNbGraines: 35 })
+    expect(update.mock.calls[0][0].data).not.toHaveProperty('stockGraines')
+    await enregistrerStockVariete(db, 'u1', 'v', { stockGraines: 90 })
+    expect(update.mock.calls[1][0].data).toMatchObject({ stockGraines: 90 })
+    expect(update.mock.calls[1][0].data).not.toHaveProperty('stockNbGraines')
+  })
+
+  it('serialiserVariete expose userStockNbGraines', () => {
+    const sortie = serialiserVariete({ id: 'v' }, { stockGraines: 20, stockNbGraines: 15, stockPlants: null, dateStock: null })
+    expect(sortie.userStockNbGraines).toBe(15)
+    expect(sortie.userStockGraines).toBe(20)
+    expect(serialiserVariete({ id: 'v' }, null).userStockNbGraines).toBeNull()
   })
 })
 
@@ -90,9 +143,9 @@ describe('serialiserVariete', () => {
   it("retire les colonnes de stock de la variété et expose le stock de l'appelant", () => {
     const sortie = serialiserVariete(
       { id: 'Tomate Cerise', nbGrainesG: 300, stockGraines: 80, stockPlants: 3, dateStock: new Date() },
-      { stockGraines: 20, stockPlants: null, dateStock: null },
+      { stockGraines: 20, stockNbGraines: null, stockPlants: null, dateStock: null },
     )
-    expect(sortie).toEqual({ id: 'Tomate Cerise', nbGrainesG: 300, userStockGraines: 20, userStockPlants: null, userStockDate: null })
+    expect(sortie).toEqual({ id: 'Tomate Cerise', nbGrainesG: 300, userStockGraines: 20, userStockNbGraines: null, userStockPlants: null, userStockDate: null })
     expect(serialiserVariete({ id: 'v' }, null).userStockGraines).toBeNull()
   })
 })

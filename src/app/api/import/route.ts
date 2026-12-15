@@ -79,6 +79,7 @@ interface ImportData {
     nbGrainesG?: number | null
     prixGraine?: number | null
     stockGraines?: number | null
+    stockNbGraines?: number | null
     stockPlants?: number | null
     dateStock?: string | null
     bio?: boolean
@@ -521,6 +522,7 @@ export async function POST(request: NextRequest) {
         // (ticket cmv29j6q7).
         await enregistrerStockVariete(tx, userId, item.id, {
           stockGraines: item.stockGraines,
+          stockNbGraines: item.stockNbGraines,
           stockPlants: item.stockPlants,
           dateStock: item.dateStock ? new Date(item.dateStock) : undefined,
         })
