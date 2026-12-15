@@ -51,6 +51,8 @@ import { TvaAPreciser } from "@/components/comptabilite/TvaAPreciser"
  * `…ParDevise` porte alors un total par devise, jamais additionnés.
  */
 interface Stats extends StatsRapport {
+  /** Vrai quand le compte collecte la TVA : les montants affichés sont TTC. */
+  collecteTva?: boolean
   margePercent: number | null
   // BUG #2 — sous-totaux non payés (info, charges engagées non décaissées)
   depensesNonPayees?: number | null
@@ -390,12 +392,15 @@ export default function RapportsPage() {
       if (stats) {
         const groupes = groupesRapport(stats, devise)
         const libelles: Record<(typeof MODULES_RAPPORT)[number], string> = { potager: 'Maraîchage', verger: 'Verger', elevage: 'Élevage', autre: 'Autre' }
+        // Compte qui collecte la TVA : les montants sont TTC, le fichier le dit.
+        const ttc = stats.collecteTva ? ' TTC' : ''
         for (const g of groupes) {
           const d = libelleDevise(g.monnaie)
-          csv += `Revenus totaux;${d};${g.revenus}\n`
-          csv += `Dépenses totales;${d};${g.depenses}\n`
-          csv += `Bénéfice;${d};${g.benefice}\n`
+          csv += `Revenus totaux${ttc};${d};${g.revenus}\n`
+          csv += `Dépenses totales${ttc};${d};${g.depenses}\n`
+          csv += `Bénéfice${ttc};${d};${g.benefice}\n`
         }
+        if (stats.collecteTva) csv += `Note;;Montants toutes taxes comprises. Le résultat hors taxes est celui du FEC.\n`
         if (stats.margePercent !== null && groupes.length === 1) csv += `Marge;;${stats.margePercent}%\n`
         for (const g of groupes) {
           csv += `\nRevenus par module;${libelleDevise(g.monnaie)};\n`
@@ -591,7 +596,7 @@ export default function RapportsPage() {
                     <CardHeader className="pb-2">
                       <CardTitle className="text-sm flex items-center gap-2">
                         <TrendingUp className="h-4 w-4" />
-                        Revenus {selectedYear}
+                        Revenus {selectedYear}{stats.collecteTva ? ' TTC' : ''}
                       </CardTitle>
                     </CardHeader>
                     <CardContent>
@@ -602,7 +607,7 @@ export default function RapportsPage() {
                     <CardHeader className="pb-2">
                       <CardTitle className="text-sm flex items-center gap-2">
                         <TrendingDown className="h-4 w-4" />
-                        Dépenses {selectedYear}
+                        Dépenses {selectedYear}{stats.collecteTva ? ' TTC' : ''}
                       </CardTitle>
                     </CardHeader>
                     <CardContent>
@@ -613,7 +618,7 @@ export default function RapportsPage() {
                     <CardHeader className="pb-2">
                       <CardTitle className="text-sm flex items-center gap-2">
                         <Wallet className="h-4 w-4" />
-                        {unique ? (unique.benefice >= 0 ? 'Bénéfice' : 'Perte') : 'Résultat par devise'}
+                        {unique ? (unique.benefice >= 0 ? 'Bénéfice' : 'Perte') : 'Résultat par devise'}{stats.collecteTva ? ' TTC' : ''}
                       </CardTitle>
                     </CardHeader>
                     <CardContent>
@@ -638,6 +643,9 @@ export default function RapportsPage() {
                     </CardContent>
                   </Card>
                 </div>
+                {stats.collecteTva && (
+                  <p className="text-xs text-muted-foreground">Montants toutes taxes comprises. Le résultat hors taxes est celui du FEC.</p>
+                )}
 
                 {/* Détail par module — TICKET cmsoevq3v/cmsoevq3q : « ventilation
                     analytique » (valorisations internes incluses). Un tableau par
@@ -904,8 +912,8 @@ export default function RapportsPage() {
                           </TableRow>
                           <TableRow>
                             <TableCell>
-                              <div className="font-medium">Résultat de l&apos;exercice</div>
-                              <div className="text-xs text-muted-foreground">12 · pivot Actif/Passif</div>
+                              <div className="font-medium">Résultat de l&apos;exercice{stats?.collecteTva ? ' (TTC)' : ''}</div>
+                              <div className="text-xs text-muted-foreground">12 · pivot Actif/Passif{stats?.collecteTva ? ' · le résultat hors taxes est celui du FEC' : ''}</div>
                             </TableCell>
                             <TableCell className={`text-right font-mono font-bold ${bilanData.passif.resultatExercice >= 0 ? 'text-emerald-600' : 'text-orange-600'}`}>
                               {formatMontant(bilanData.passif.resultatExercice)}

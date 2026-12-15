@@ -90,16 +90,30 @@ export async function chargerFecReglements(userId: string, debut: Date, fin: Dat
         'Une opération bancaire modifiée doit être vérifiée dans Comptabilité → Banque avant cet export FEC.',
       )
   }
-  const reglements = await db.reglement.findMany({
+  const reglementsLus = await db.reglement.findMany({
     where: {
       userId,
       OR: [{ date: { gte: debut, lte: fin } }, { annuleLe: { gte: debut, lte: fin } }],
     },
     include: {
-      dossier: { include: { cibles: { where: { userId, type: 'Facture' } } } },
+      dossier: {
+        include: {
+          cibles: { where: { userId, type: 'Facture' } },
+          _count: { select: { cibles: true } },
+        },
+      },
       operationBancaire: { include: { compte: true } },
     },
   })
+  // Dossier détaché de sa pièce (détail entièrement annulé d'un paiement
+  // déclaré payé, voir `annulerReglement`) : la pièce est exportée avec sa
+  // contrepartie d'origine, sans ces règlements ni leur annulation. Sinon la
+  // sortie de banque était comptée deux fois quand l'annulation tombait sur un
+  // autre exercice. Le détachement est définitif : une nouvelle saisie sur la
+  // pièce ouvre un autre dossier et ne les fait pas revenir.
+  const reglements = reglementsLus.filter(
+    (r) => !(r.dossier.historiqueDeclarePaye && r.dossier._count?.cibles === 0),
+  )
   const idsFactures = [
     ...new Set(
       reglements

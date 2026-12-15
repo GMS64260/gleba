@@ -155,6 +155,8 @@ type TotalDeviseApi = { monnaie: Devise | null; total: number; count?: number }
 
 interface ComptaStats {
   stats: {
+    /** Vrai quand le compte collecte la TVA : les montants affichés sont TTC. */
+    collecteTva?: boolean
     // Totaux historiques : `null` dès que deux devises coexistent ; le voisin
     // `…ParDevise` porte alors un total par devise, jamais additionnés.
     revenus: number | null
@@ -402,7 +404,7 @@ export default function DashboardComptabilite() {
                 <CardHeader className="pb-2">
                   <CardTitle className={`text-sm font-medium ${kpiSubtleClass("revenu")} flex items-center gap-2`}>
                     <TrendingUp className="h-4 w-4" />
-                    Revenus {selectedYear}
+                    Revenus {selectedYear}{data.stats.collecteTva ? ' TTC' : ''}
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
@@ -438,7 +440,7 @@ export default function DashboardComptabilite() {
                 <CardHeader className="pb-2">
                   <CardTitle className={`text-sm font-medium ${kpiSubtleClass("depense")} flex items-center gap-2`}>
                     <TrendingDown className="h-4 w-4" />
-                    Dépenses {selectedYear}
+                    Dépenses {selectedYear}{data.stats.collecteTva ? ' TTC' : ''}
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
@@ -460,7 +462,7 @@ export default function DashboardComptabilite() {
                   {/* Ancien texte blanc sur carte saturée : invisible depuis les cartes à plat (kpi-theme). */}
                   <CardTitle className={`text-sm font-medium ${kpiSubtleClass((data.stats.benefice ?? 0) >= 0 ? "revenu" : "depense")} flex items-center gap-2`}>
                     <Wallet className="h-4 w-4" />
-                    {data.stats.benefice === null ? 'Résultat par devise' : data.stats.benefice >= 0 ? 'Bénéfice' : 'Perte'}
+                    {data.stats.benefice === null ? 'Résultat par devise' : data.stats.benefice >= 0 ? 'Bénéfice' : 'Perte'}{data.stats.collecteTva ? ' TTC' : ''}
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
@@ -469,6 +471,9 @@ export default function DashboardComptabilite() {
                       ? totauxParDevise(data.stats.beneficeParDevise, null)
                       : formatUnique(data.stats.beneficeParDevise, Math.abs(data.stats.benefice))}
                   </p>
+                  {data.stats.collecteTva && (
+                    <p className="mt-1 text-xs opacity-80">Montants toutes taxes comprises. Le résultat hors taxes est celui du FEC.</p>
+                  )}
                 </CardContent>
               </Card>
 

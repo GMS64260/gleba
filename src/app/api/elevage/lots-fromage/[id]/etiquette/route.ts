@@ -13,7 +13,7 @@
  *   - Mention AB + organisme certificateur si applicable
  */
 
-import { mentionDateLimite } from '@/lib/elevage/etiquette-fromage'
+import { listeIngredients, mentionDateLimite } from '@/lib/elevage/etiquette-fromage'
 import { NextRequest, NextResponse } from 'next/server'
 import { dispositionDocument } from '@/lib/http/disposition-fichier'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -102,16 +102,13 @@ export async function GET(request: NextRequest, { params }: Params) {
     doc.font('Helvetica-Bold').fontSize(8).fillColor('#0f172a').text('Ingrédients', 20, y)
     y += 10
     doc.font('Helvetica').fontSize(8).fillColor('#1e293b')
-    const ingredients: string[] = []
-    // Allergène lait en majuscule selon Règl. UE 1169/2011 annexe II
-    const traitement = TRAITEMENT_LABELS[lot.traitementThermique] || lot.traitementThermique
-    ingredients.push(`LAIT ${traitement.includes('cru') ? 'cru' : traitement.includes('thermisé') ? 'thermisé' : 'pasteurisé'}`)
-    ingredients.push('sel', 'présure', 'ferments lactiques')
-    if (lot.allergenes) ingredients.push(lot.allergenes)
-    doc.text(ingredients.join(', '), 20, y, { width: 380 })
+    // Ingrédients du lot, tels que saisis (règle : `listeIngredients`).
+    const texteIngredients = listeIngredients(lot)
+    const hauteurIngredients = Math.min(doc.heightOfString(texteIngredients, { width: 380 }), 80)
+    doc.text(texteIngredients, 20, y, { width: 380, height: 80, ellipsis: true })
 
     // Bio
-    y += 28
+    y += Math.max(28, hauteurIngredients + 8)
     if (lot.statutBioSnapshot === 'AB') {
       doc.font('Helvetica-Bold').fontSize(9).fillColor('#16a34a')
       doc.text('Issu de l\'agriculture biologique', 20, y)

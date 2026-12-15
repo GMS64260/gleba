@@ -5,11 +5,13 @@ import {
   cibleReglementSchema,
   nouveauReglementSchema,
   annulerReglementSchema,
+  corrigerReglementSchema,
 } from '@/lib/validations/reglements'
 import {
   lireReglements,
   enregistrerReglement,
   annulerReglement,
+  corrigerReglementSansEffet,
 } from '@/lib/comptabilite/reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 function erreurReponse(e: unknown) {
@@ -87,6 +89,31 @@ export async function DELETE(request: NextRequest) {
       entree.data.motif,
     )
     return NextResponse.json({ success: true })
+  } catch (e) {
+    return erreurReponse(e)
+  }
+}
+
+/** Corrige la référence ou la note d'un règlement, sans annulation ni nouvelle écriture. */
+export async function PATCH(request: NextRequest) {
+  const { session, error } = await requireAuthApi()
+  if (error) return error
+  if (session.user.peutEcrireExploitation === false || session.user.impersonatedBy)
+    return NextResponse.json({ error: 'Cette session est en lecture seule.' }, { status: 403 })
+  let donnees: unknown
+  try {
+    donnees = await lireJsonBorne(request, 16384)
+  } catch (e) {
+    return erreurReponse(e)
+  }
+  const entree = corrigerReglementSchema.safeParse(donnees)
+  if (!entree.success)
+    return NextResponse.json(
+      { error: 'Seules la référence et la note d’un règlement se corrigent ici.' },
+      { status: 400 },
+    )
+  try {
+    return NextResponse.json({ data: await corrigerReglementSansEffet(session.user.id, entree.data) })
   } catch (e) {
     return erreurReponse(e)
   }

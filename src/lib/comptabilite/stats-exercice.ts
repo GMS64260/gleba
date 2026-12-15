@@ -23,7 +23,7 @@ import {
   SELECT_IDENTITE_DEPENSE,
 } from '@/lib/comptabilite/devise-ecritures'
 import { estPresent, soustraireParDevise, sommerParDevise, totalSiUneDevise, type TotalDevise } from '@/lib/comptabilite/totaux-devise'
-import type { Devise } from '@/lib/territoires'
+import { collecteTvaFrancaise, getTerritoire, type Devise } from '@/lib/territoires'
 import { chargerAvoirsBois } from '@/lib/comptabilite/avoirs-bois.server'
 import { chargerEncoursCompta } from '@/lib/comptabilite/encours'
 import { STATUTS_COMMANDES_EN_ATTENTE } from '@/lib/comptabilite/alertes'
@@ -152,7 +152,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   // module Rapports et le module Coûts de production.
   const kpiCompta = await getKpiCompta(userId, year, asOf, { parDevise: true })
   const bornesComptables = bornesExerciceKpi(year, asOf)
-  const exploitation = await prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } })
+  const exploitation = await prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true, regimeTva: true } })
   const devise = deviseCouranteExploitation(exploitation)
 
   // ========================================
@@ -679,6 +679,11 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   const commandesEnAttenteTotalParDevise = sommerParDevise(commandesEnAttente, c => monnaieCommande(c, devise), c => c.total, devise)
   return {
     stats: {
+      // Revenus, dépenses et bénéfice sont des montants TTC. Pour un compte
+      // qui collecte la TVA, ils diffèrent du résultat hors taxes du FEC :
+      // les écrans le disent.
+      // Seulement là où un FEC existe (France au réel) : ailleurs, rien ne change.
+      collecteTva: collecteTvaFrancaise(exploitation?.regimeTva) && getTerritoire(exploitation?.territoire).fecApplicable,
       // Totaux issus de la SSOT (cf. src/lib/kpi/compta.ts).
       revenus: totalSiUneDevise(revenusParDevise),
       revenusParDevise,

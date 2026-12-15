@@ -127,4 +127,14 @@ describe('POST /api/elevage/lots-fromage — date limite et fabrication (D247)',
     expect((await fabrication({ volumeLaitUtiliseL: 40, dluo: '2026-11-01' })).status).toBe(201)
     expect((await fabrication({ volumeLaitUtiliseL: 40, dluo: '2026-12-15' })).status).toBe(201)
   })
+
+  it('garde les ingrédients saisis, la mention par défaut de la base si le champ est absent, rien si vidé', async () => {
+    expect((await fabrication({ volumeLaitUtiliseL: 4 })).status).toBe(201)
+    expect(mocks.lotCreate.mock.calls.at(-1)![0].data).not.toHaveProperty('ingredients')
+    await fabrication({ volumeLaitUtiliseL: 4, ingredients: 'jus de citron' })
+    expect(mocks.lotCreate.mock.calls.at(-1)![0].data.ingredients).toBe('jus de citron')
+    await fabrication({ volumeLaitUtiliseL: 4, ingredients: '' })
+    expect(mocks.lotCreate.mock.calls.at(-1)![0].data.ingredients).toBeNull()
+    expect((await fabrication({ volumeLaitUtiliseL: 4, ingredients: 'x'.repeat(301) })).status).toBe(400)
+  })
 })

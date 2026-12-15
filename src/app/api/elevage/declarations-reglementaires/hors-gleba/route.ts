@@ -64,8 +64,20 @@ export async function POST(request: NextRequest) {
 
   const acteur = acteurReglementaire(session.user)
   const maintenant = new Date()
+  let marquees = 0
   await prisma.$transaction(async (tx) => {
+    // Deux validations du même groupe en même temps (deux onglets) inscrivaient
+    // chaque déclaration deux fois à l'historique : une seule à la fois par
+    // compte, et celles traitées entre-temps (transmises, acceptées, rejetées
+    // ou marquées sans objet) sont laissées.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:declarations-reglementaires:${userId}`}))`
+    const dejaTransmises = new Set((await tx.declarationReglementaireSuivi.findMany({
+      where: { userId, declarationKey: { in: aMarquer.map((d) => d.key) }, statut: { in: ["TRANSMISE", "ACCEPTEE", "REJETEE", "ANNULEE"] } },
+      select: { declarationKey: true },
+    })).map((s) => s.declarationKey))
     for (const declaration of aMarquer) {
+      if (dejaTransmises.has(declaration.key)) continue
+      marquees++
       await enregistrerSuiviDeclaration(tx, {
         userId,
         acteur,
@@ -82,5 +94,5 @@ export async function POST(request: NextRequest) {
     }
   }, { timeout: 30_000 })
 
-  return NextResponse.json({ data: { marquees: aMarquer.length, ignorees } })
+  return NextResponse.json({ data: { marquees, ignorees } })
 }

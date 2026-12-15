@@ -8,6 +8,7 @@
  * Feature différenciante : aucun concurrent open-source ne propose ça
  */
 
+import { useDernierChargeur } from "@/hooks/use-chargement"
 import { useRouter } from "next/navigation"
 import * as React from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -255,7 +256,9 @@ function ObservationsSubTab() {
   const [formData, setFormData] = React.useState(defaultFormData)
   const rectificationPhyto = editingObs !== null && observationAuRegistre(editingObs)
 
-  const fetchData = React.useCallback(async () => {
+  // Seule la dernière demande range sa réponse : la réponse en retard d'un
+  // filtre précédent (« Critique ») remplaçait la liste du filtre affiché.
+  const charger = React.useCallback(async (estActuelle: () => boolean) => {
     setLoading(true)
     try {
       const params = new URLSearchParams()
@@ -267,18 +270,22 @@ function ObservationsSubTab() {
         fetch(`/api/arbres/observations?${params}`),
         fetch("/api/arbres"),
       ])
-      if (obsRes.ok) setObservations(await obsRes.json())
-      if (arbresRes.ok) setArbres(await arbresRes.json())
+      const observationsLues = obsRes.ok ? await obsRes.json() : null
+      const arbresLus = arbresRes.ok ? await arbresRes.json() : null
+      if (!estActuelle()) return
+      if (observationsLues) setObservations(observationsLues)
+      if (arbresLus) setArbres(arbresLus)
     } catch {
-      toast({ variant: "destructive", title: "Erreur" })
+      if (estActuelle()) toast({ variant: "destructive", title: "Erreur" })
     } finally {
-      setLoading(false)
+      if (estActuelle()) setLoading(false)
     }
   }, [filterType, filterGravite, filterResolu, toast])
+  const fetchData = useDernierChargeur(charger)
 
   React.useEffect(() => {
-    fetchData()
-  }, [fetchData])
+    void fetchData()
+  }, [fetchData, charger])
 
   const openEdit = (obs: Observation) => {
     setEditingObs(obs)
