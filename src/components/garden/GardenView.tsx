@@ -557,7 +557,9 @@ export function GardenView({
     // chaque mousemove décalait la conversion, faisant « fuir » l'élément
     // déplacé vers des coordonnées de plus en plus négatives. Le viewBox est
     // figé le temps du drag puis réajusté à la fin (dragging → null).
-    if (dragging || fondDragging) return
+    // Même règle pour un déplacement groupé : le cadre bougeait pendant le
+    // geste et deux planches déplacées ensemble étaient enregistrées trop loin.
+    if (dragging || groupDrag || fondDragging) return
 
     // Inclure l'image de fond meme s'il n'y a pas d'elements
     const hasElements = planches.length > 0 || objets.length > 0 || arbres.length > 0
@@ -643,7 +645,7 @@ export function GardenView({
       w: Math.max(droite - x, 10),
       h: Math.max(bas - y, 8)
     })
-  }, [planches, objets, arbres, backgroundImage, bgImageSize, dragging, fondDragging, nomsDansLeCadre, projectionDansLeCadre])
+  }, [planches, objets, arbres, backgroundImage, bgImageSize, dragging, groupDrag, fondDragging, nomsDansLeCadre, projectionDansLeCadre])
 
   // Check if an item is in the current selection
   const isItemSelected = React.useCallback((type: SelectionItem['type'], id: string | number) => {

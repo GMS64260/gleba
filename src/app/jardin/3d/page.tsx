@@ -240,8 +240,13 @@ function Jardin3DContent() {
     [data, selectedPlancheId]
   )
 
+  // Vide = rien dans le jardin, à aucune date. Un jardin dont le seul arbre
+  // n'est pas encore planté à la date choisie garde sa scène et sa barre de
+  // temps : sans elle, impossible de revenir à aujourd'hui sans recharger.
   const isEmpty =
-    data && data.planches.length === 0 && data.objets.length === 0 && data.arbres.length === 0 && !fond3D
+    data && raw && data.planches.length === 0 && data.objets.length === 0 && raw.arbres.length === 0 && !fond3D
+  const rienACetteDate =
+    !isEmpty && !!data && data.planches.length === 0 && data.objets.length === 0 && data.arbres.length === 0 && !fond3D
 
   const btn = "inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium shadow-sm backdrop-blur transition"
 
@@ -309,6 +314,14 @@ function Jardin3DContent() {
       ) : (
         <>
           <Garden3DView data={data} fond={fond3D} autoRotate={autoRotate} showLabels={showLabels} selectedPlancheId={selectedPlancheId} onSelectPlanche={(planche) => setSelectedPlancheId(planche.id)} />
+
+          {rienACetteDate && (
+            <div className="pointer-events-none absolute inset-x-0 top-1/3 z-10 flex justify-center px-3">
+              <p className="rounded-xl bg-white/90 px-6 py-4 text-center text-sm font-medium text-gray-700 shadow">
+                Rien n&apos;est encore planté à cette date.
+              </p>
+            </div>
+          )}
 
           {/* Barre de temps */}
           {/* Sur mobile : garder 3 rem de bulle + 1 rem de retrait + 1 rem d'écart à droite. */}

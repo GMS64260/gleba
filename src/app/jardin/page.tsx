@@ -3116,7 +3116,7 @@ function JardinContent() {
                           ))}
                         </DropdownMenuContent>
                       </DropdownMenu>
-                      <Button variant="destructive" size="sm" onClick={handleDeletePlanche}>
+                      <Button variant="destructive" size="sm" onClick={handleDeletePlanche} aria-label="Supprimer la planche" title="Supprimer la planche">
                         <Trash2 className="h-4 w-4" />
                       </Button>
                     </div>
