@@ -1,15 +1,21 @@
 "use client"
 
 /**
- * Ligne de stock du dialogue de variété : stock en grammes, nombre de graines
- * et plants. `items-end` aligne les zones de saisie sur la même ligne même si
- * un libellé passe sur deux lignes sur écran étroit.
+ * Section « Graines et plants » du dialogue de variété : caractéristiques de la
+ * variété (graines/gramme, prix), puis stock personnel (nombre de graines,
+ * poids, plants). Aucune conversion n'est enregistrée entre ces champs ; le
+ * repère en grammes est calculé à l'affichage et n'est jamais envoyé à l'API.
+ * `items-end` aligne les zones de saisie même si un libellé passe sur deux
+ * lignes sur écran étroit.
  */
 
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { Label } from "@/components/ui/label"
+import { stockSemencesEffectifG } from "@/lib/semences/stock-effectif"
 
 export interface ValeursStockVariete {
+  nbGrainesG: string
+  prixGraine: string
   stockGraines: string
   stockNbGraines: string
   stockPlants: string
@@ -18,36 +24,90 @@ export interface ValeursStockVariete {
 interface PropsChampsStockVariete {
   valeurs: ValeursStockVariete
   onChange: (champ: keyof ValeursStockVariete, valeur: string) => void
+  catalogueVerrouille?: boolean
 }
 
-export function ChampsStockVariete({ valeurs, onChange }: PropsChampsStockVariete) {
+/** « Repère : environ 0,11 g (35 graines à 325 graines/g), non enregistré. » ou null. */
+function reperePoids(nbGrainesG: string, nbGraines: string): string | null {
+  const stockNbGraines = parseFloat(nbGraines.replace(",", "."))
+  const grainesParGramme = parseFloat(nbGrainesG.replace(",", "."))
+  const { grammes, source } = stockSemencesEffectifG({ stockNbGraines, nbGrainesG: grainesParGramme })
+  if (source !== "estime") return null
+  const g = grammes.toLocaleString("fr-FR", { maximumFractionDigits: 2 })
+  const n = stockNbGraines.toLocaleString("fr-FR")
+  const gg = grainesParGramme.toLocaleString("fr-FR", { maximumFractionDigits: 2 })
+  return `Repère : environ ${g} g (${n} graine${stockNbGraines > 1 ? "s" : ""} à ${gg} graines/g), non enregistré.`
+}
+
+export function ChampsStockVariete({ valeurs, onChange, catalogueVerrouille = false }: PropsChampsStockVariete) {
+  const repere = reperePoids(valeurs.nbGrainesG, valeurs.stockNbGraines)
   return (
-    <div className="grid grid-cols-3 items-end gap-4">
-      <div>
-        <Label title="Mon stock de graines, en grammes">Stock (g)</Label>
-        <ChampNombre
-          step="0.1"
-          min="0"
-          value={valeurs.stockGraines}
-          onChange={(e) => onChange("stockGraines", e.target.value)}
-        />
+    <fieldset className="space-y-3">
+      <legend className="text-sm font-medium">Graines et plants</legend>
+
+      <div className="space-y-1">
+        <p className="text-xs text-muted-foreground">La variété</p>
+        <fieldset disabled={catalogueVerrouille} className="grid grid-cols-2 items-end gap-4">
+          <div>
+            <Label>Graines/gramme</Label>
+            <ChampNombre
+              step="0.1"
+              min="0"
+              value={valeurs.nbGrainesG}
+              onChange={(e) => onChange("nbGrainesG", e.target.value)}
+            />
+          </div>
+          <div>
+            <Label>Prix graines (euro)</Label>
+            <ChampNombre
+              step="0.01"
+              min="0"
+              value={valeurs.prixGraine}
+              onChange={(e) => onChange("prixGraine", e.target.value)}
+            />
+          </div>
+        </fieldset>
+        {catalogueVerrouille && (
+          <p className="text-xs text-muted-foreground">
+            Variété du catalogue : ses caractéristiques ne sont modifiables que par son auteur. Seuls vos stocks sont enregistrés ici.
+          </p>
+        )}
       </div>
-      <div>
-        <Label>Nb de graines</Label>
-        <ChampNombre entier
-          min="0"
-          value={valeurs.stockNbGraines}
-          onChange={(e) => onChange("stockNbGraines", e.target.value)}
-        />
+
+      <div className="space-y-1">
+        <p className="text-xs text-muted-foreground">Mon stock</p>
+        <div className="grid grid-cols-3 items-end gap-4">
+          <div>
+            <Label title="Mon stock de graines, en nombre de graines">Nombre de graines</Label>
+            <ChampNombre entier
+              min="0"
+              value={valeurs.stockNbGraines}
+              onChange={(e) => onChange("stockNbGraines", e.target.value)}
+            />
+          </div>
+          <div>
+            <Label title="Mon stock de graines, en grammes">Poids (g)</Label>
+            <ChampNombre
+              step="0.1"
+              min="0"
+              value={valeurs.stockGraines}
+              onChange={(e) => onChange("stockGraines", e.target.value)}
+            />
+          </div>
+          <div>
+            <Label title="Mes plants, en nombre de plants">Plants</Label>
+            <ChampNombre entier
+              min="0"
+              value={valeurs.stockPlants}
+              onChange={(e) => onChange("stockPlants", e.target.value)}
+            />
+          </div>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Renseignez le nombre de graines, le poids, ou les deux. Ils sont indépendants : rien n&apos;est converti automatiquement.
+        </p>
+        {repere && <p className="text-xs text-muted-foreground">{repere}</p>}
       </div>
-      <div>
-        <Label>Mes plants</Label>
-        <ChampNombre entier
-          min="0"
-          value={valeurs.stockPlants}
-          onChange={(e) => onChange("stockPlants", e.target.value)}
-        />
-      </div>
-    </div>
+    </fieldset>
   )
 }

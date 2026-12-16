@@ -1,20 +1,68 @@
 import { createElement } from "react"
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
-import { ChampsStockVariete } from "./champsStockVariete"
+import { ChampsStockVariete, type ValeursStockVariete } from "./champsStockVariete"
 
-const formulaire = { stockGraines: "", stockNbGraines: "", stockPlants: "" }
-const html = renderToStaticMarkup(createElement(ChampsStockVariete, { valeurs: formulaire, onChange: () => {} }))
+const vide: ValeursStockVariete = { nbGrainesG: "", prixGraine: "", stockGraines: "", stockNbGraines: "", stockPlants: "" }
 
-describe("champs de stock du dialogue de variété", () => {
-  it("trois champs dans une grille dont les zones de saisie sont alignées en bas", () => {
-    expect(html).toMatch(/^<div class="grid grid-cols-3 items-end gap-4">/)
-    expect(html.match(/<input/g)).toHaveLength(3)
+function rendre(valeurs: Partial<ValeursStockVariete> = {}, catalogueVerrouille = false) {
+  return renderToStaticMarkup(
+    createElement(ChampsStockVariete, { valeurs: { ...vide, ...valeurs }, onChange: () => {}, catalogueVerrouille }),
+  )
+}
+
+describe("section « Graines et plants » du dialogue de variété", () => {
+  const html = rendre()
+
+  it("titre de section et deux blocs, la variété avant le stock", () => {
+    expect(html).toContain(">Graines et plants<")
+    expect(html).toContain(">La variété<")
+    expect(html).toContain(">Mon stock<")
+    expect(html.indexOf(">La variété<")).toBeLessThan(html.indexOf(">Mon stock<"))
   })
-  it("libellés courts (alignement conservé même s'ils passent sur deux lignes), avec la précision « mon stock » en title", () => {
-    expect(html).toContain(">Stock (g)<")
-    expect(html).toContain(">Nb de graines<")
-    expect(html).toContain(">Mes plants<")
+  it("bloc variété : graines/gramme et prix inchangés", () => {
+    expect(html).toContain(">Graines/gramme<")
+    expect(html).toContain(">Prix graines (euro)<")
+  })
+  it("bloc stock : Nombre de graines avant Poids (g) puis Plants, sur une grille alignée en bas", () => {
+    const i1 = html.indexOf(">Nombre de graines<")
+    const i2 = html.indexOf(">Poids (g)<")
+    const i3 = html.indexOf(">Plants<")
+    expect(i1).toBeGreaterThan(-1)
+    expect(i1).toBeLessThan(i2)
+    expect(i2).toBeLessThan(i3)
+    expect(html).toContain('class="grid grid-cols-3 items-end gap-4"')
     expect(html).toContain('title="Mon stock de graines, en grammes"')
+    expect(html.match(/<input/g)).toHaveLength(5)
+  })
+  it("aide d'une ligne sous le bloc stock", () => {
+    expect(html).toContain("Renseignez le nombre de graines, le poids, ou les deux. Ils sont indépendants : rien n&#x27;est converti automatiquement.")
+  })
+  it("repère en grammes : valeur exacte pour 35 graines à 325 graines/g", () => {
+    expect(rendre({ nbGrainesG: "325", stockNbGraines: "35" })).toContain(
+      "Repère : environ 0,11 g (35 graines à 325 graines/g), non enregistré.",
+    )
+  })
+  it("repère : décimales françaises, milliers et singulier", () => {
+    expect(rendre({ nbGrainesG: "2,5", stockNbGraines: "1000" })).toContain(
+      "Repère : environ 400 g (1\u202f000 graines à 2,5 graines/g), non enregistré.",
+    )
+    expect(rendre({ nbGrainesG: "2", stockNbGraines: "1" })).toContain("environ 0,5 g (1 graine à 2 graines/g)")
+  })
+  it.each([
+    ["graines/g vide", { nbGrainesG: "", stockNbGraines: "35" }],
+    ["nombre de graines vide", { nbGrainesG: "325", stockNbGraines: "" }],
+    ["graines/g à zéro", { nbGrainesG: "0", stockNbGraines: "35" }],
+    ["nombre de graines à zéro", { nbGrainesG: "325", stockNbGraines: "0" }],
+  ])("pas de repère : %s", (_cas, valeurs) => {
+    expect(rendre(valeurs)).not.toContain("Repère")
+  })
+  it("catalogue verrouillé : champs de la variété désactivés et message conservé, stock non désactivé", () => {
+    const h = rendre({}, true)
+    expect(h).toContain("Variété du catalogue : ses caractéristiques ne sont modifiables que par son auteur. Seuls vos stocks sont enregistrés ici.")
+    expect(h).toMatch(/<fieldset disabled=""[^>]*>/)
+    expect(html).not.toContain("Variété du catalogue")
+    expect(html).not.toContain('disabled=""')
+    expect(h.match(/disabled=""/g)).toHaveLength(1)
   })
 })

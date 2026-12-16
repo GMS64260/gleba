@@ -1927,36 +1927,12 @@ export default function EditEspecePage() {
                 />
               )}
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <Label>Graines/gramme</Label>
-                  <ChampNombre
-                    step="0.1"
-                    min="0"
-                    value={varieteForm.nbGrainesG}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, nbGrainesG: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <Label>Prix graines (euro)</Label>
-                  <ChampNombre
-                    step="0.01"
-                    min="0"
-                    value={varieteForm.prixGraine}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, prixGraine: e.target.value })}
-                  />
-                </div>
-              </div>
               </fieldset>
 
-              {catalogueVerrouille && (
-                <p className="text-xs text-muted-foreground">
-                  Variété du catalogue : ses caractéristiques ne sont modifiables que par son auteur. Seuls vos stocks sont enregistrés ici.
-                </p>
-              )}
               <ChampsStockVariete
                 valeurs={varieteForm}
                 onChange={(champ, valeur) => setVarieteForm({ ...varieteForm, [champ]: valeur })}
+                catalogueVerrouille={catalogueVerrouille}
               />
 
               <div>
