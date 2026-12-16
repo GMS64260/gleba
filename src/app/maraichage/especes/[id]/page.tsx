@@ -7,6 +7,7 @@
 import * as React from "react"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
+import { ChampsStockVariete } from "./champsStockVariete"
 import { useExploitation } from "@/hooks/use-exploitation"
 import Link from "next/link"
 import { useRouter, useParams } from "next/navigation"
@@ -1953,33 +1954,10 @@ export default function EditEspecePage() {
                   Variété du catalogue : ses caractéristiques ne sont modifiables que par son auteur. Seuls vos stocks sont enregistrés ici.
                 </p>
               )}
-              <div className="grid grid-cols-3 gap-4">
-                <div>
-                  <Label>Mon stock de graines (g)</Label>
-                  <ChampNombre
-                    step="0.1"
-                    min="0"
-                    value={varieteForm.stockGraines}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, stockGraines: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <Label>Nb de graines</Label>
-                  <ChampNombre entier
-                    min="0"
-                    value={varieteForm.stockNbGraines}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, stockNbGraines: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <Label>Mes plants</Label>
-                  <ChampNombre entier
-                    min="0"
-                    value={varieteForm.stockPlants}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, stockPlants: e.target.value })}
-                  />
-                </div>
-              </div>
+              <ChampsStockVariete
+                valeurs={varieteForm}
+                onChange={(champ, valeur) => setVarieteForm({ ...varieteForm, [champ]: valeur })}
+              />
 
               <div>
                 <Label>Description</Label>
