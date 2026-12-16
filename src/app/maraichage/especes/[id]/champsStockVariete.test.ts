@@ -16,9 +16,21 @@ describe("section « Graines et plants » du dialogue de variété", () => {
 
   it("titre de section et deux blocs, la variété avant le stock", () => {
     expect(html).toContain(">Graines et plants<")
-    expect(html).toContain(">La variété<")
+    expect(html).toContain(">Caractéristiques de la variété<")
     expect(html).toContain(">Mon stock<")
-    expect(html.indexOf(">La variété<")).toBeLessThan(html.indexOf(">Mon stock<"))
+    expect(html).not.toContain(">La variété<")
+    expect(html.indexOf(">Caractéristiques de la variété<")).toBeLessThan(html.indexOf(">Mon stock<"))
+  })
+  it("sous-titres lisibles : text-xs font-medium, sans couleur atténuée, avec marge", () => {
+    expect(html).toContain('<p class="text-xs font-medium">Caractéristiques de la variété</p>')
+    expect(html).toContain('<p class="text-xs font-medium">Mon stock</p>')
+  })
+  it("aide sous le bloc variété : usage de graines/gramme et du prix, sans unité", () => {
+    const aide = "Graines/gramme : sert aux calculs de quantité de semences. Prix : valeur de référence des graines, utilisée pour valoriser le stock au poids et estimer le coût des semences."
+    expect(html).toContain(aide)
+    expect(html.indexOf(aide)).toBeGreaterThan(html.indexOf(">Prix graines (euro)<"))
+    expect(html.indexOf(aide)).toBeLessThan(html.indexOf(">Mon stock<"))
+    expect(aide).not.toMatch(/€|\/kg|\/1000|par kilo|vente/)
   })
   it("bloc variété : graines/gramme et prix inchangés", () => {
     expect(html).toContain(">Graines/gramme<")

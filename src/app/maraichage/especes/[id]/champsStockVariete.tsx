@@ -42,11 +42,11 @@ function reperePoids(nbGrainesG: string, nbGraines: string): string | null {
 export function ChampsStockVariete({ valeurs, onChange, catalogueVerrouille = false }: PropsChampsStockVariete) {
   const repere = reperePoids(valeurs.nbGrainesG, valeurs.stockNbGraines)
   return (
-    <fieldset className="space-y-3">
+    <fieldset className="space-y-4">
       <legend className="text-sm font-medium">Graines et plants</legend>
 
-      <div className="space-y-1">
-        <p className="text-xs text-muted-foreground">La variété</p>
+      <div className="space-y-2">
+        <p className="text-xs font-medium">Caractéristiques de la variété</p>
         <fieldset disabled={catalogueVerrouille} className="grid grid-cols-2 items-end gap-4">
           <div>
             <Label>Graines/gramme</Label>
@@ -67,6 +67,9 @@ export function ChampsStockVariete({ valeurs, onChange, catalogueVerrouille = fa
             />
           </div>
         </fieldset>
+        <p className="text-xs text-muted-foreground">
+          Graines/gramme : sert aux calculs de quantité de semences. Prix : valeur de référence des graines, utilisée pour valoriser le stock au poids et estimer le coût des semences.
+        </p>
         {catalogueVerrouille && (
           <p className="text-xs text-muted-foreground">
             Variété du catalogue : ses caractéristiques ne sont modifiables que par son auteur. Seuls vos stocks sont enregistrés ici.
@@ -74,8 +77,8 @@ export function ChampsStockVariete({ valeurs, onChange, catalogueVerrouille = fa
         )}
       </div>
 
-      <div className="space-y-1">
-        <p className="text-xs text-muted-foreground">Mon stock</p>
+      <div className="space-y-2">
+        <p className="text-xs font-medium">Mon stock</p>
         <div className="grid grid-cols-3 items-end gap-4">
           <div>
             <Label title="Mon stock de graines, en nombre de graines">Nombre de graines</Label>
