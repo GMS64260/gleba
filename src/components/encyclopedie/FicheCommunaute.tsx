@@ -15,6 +15,7 @@ import { FormContribution, type BrouillonContribution } from "@/components/encyc
 import { FicheDiscussions } from "@/components/encyclopedie/FicheDiscussions"
 import { ReferenceSource } from "@/components/encyclopedie/ReferenceSource"
 import { ContexteCorrections, EditeurCorrection } from "@/components/encyclopedie/CorrectionItem"
+import { cheminFicheVegetal } from "@/lib/referentiel/url-fiche"
 
 interface Props {
   especeId: string
@@ -41,7 +42,7 @@ export function FicheCommunaute({ especeId, nom, description, initialData, child
   const generation = React.useRef(0)
   const deepLink = React.useRef<string | null>(null)
   const peutPublier = status === "authenticated" && !isDemo
-  const fichePath = `/referentiel/vegetaux/${encodeURIComponent(especeId)}`
+  const fichePath = `${cheminFicheVegetal(especeId)}`
   const query = searchParams.toString()
   const connexion = urlConnexion(`${fichePath}${query ? `?${query}` : ""}#communaute-fiche`)
 
@@ -92,7 +93,7 @@ export function FicheCommunaute({ especeId, nom, description, initialData, child
   const invitation = status === "loading" ? <p className="text-sm text-ardoise">Vérification de la connexion…</p> : isDemo ? (
     <p className="rounded-lg border border-lin bg-papier p-4 text-sm leading-6 text-ardoise">Le compte de démonstration est partagé. Utilisez un compte personnel pour proposer un texte ou participer aux échanges.</p>
   ) : (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-lin bg-papier p-4"><p className="max-w-xl text-sm leading-6 text-ardoise">Connectez-vous avec votre compte personnel pour apporter une source, améliorer un passage ou participer aux échanges.</p><Button asChild variant="outline" className="min-h-11"><Link href={connexion}>Se connecter pour contribuer</Link></Button></div>
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-lin bg-papier p-4"><p className="max-w-xl text-sm leading-6 text-ardoise">Connectez-vous avec votre compte personnel pour apporter une source, améliorer un passage ou participer aux échanges.</p><Button asChild variant="outline" className="min-h-11"><Link href={connexion} rel="nofollow">Se connecter pour contribuer</Link></Button></div>
   )
 
   return (

@@ -8,6 +8,7 @@ import { nomPublic, originePublique, visibiliteEnfantPublic, visibiliteReferenti
 import { ESPECE_TYPES, estTypeVerger, libelleTypeEspece } from "@/lib/validations/espece";
 import { ogBase } from "@/lib/seo/og";
 import { valeurRenseignee } from "@/lib/referentiel-valeur";
+import { cheminFicheVegetal } from "@/lib/referentiel/url-fiche"
 
 export const dynamic = "force-dynamic";
 
@@ -100,7 +101,9 @@ export default async function ReferentielPage({ searchParams }: PageProps) {
         },
       },
       orderBy: [{ type: "asc" }, { nom: "asc" }, { id: "asc" }],
-      take: 120,
+      // Le catalogue public dépasse 200 fiches : bornée à 120, la liste laissait
+      // les autres sans aucun lien interne, hors recherche et sitemap.
+      take: 400,
     }),
     prisma.espece.count({ where }),
     prisma.espece.count({ where: visibiliteReferentielPublic }),
@@ -167,7 +170,7 @@ export default async function ReferentielPage({ searchParams }: PageProps) {
                 const isTree = estTypeVerger(espece.type);
                 const Icon = isTree ? TreeDeciduous : Leaf;
                 return (
-                  <Link key={espece.id} href={`/referentiel/vegetaux/${encodeURIComponent(espece.id)}`} className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-md">
+                  <Link key={espece.id} href={`${cheminFicheVegetal(espece.id)}`} className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-md">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"><Icon className="h-5 w-5" /></div>
                       <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${espece.userId === null ? "bg-emerald-50 text-emerald-700" : "bg-sky-50 text-sky-700"}`}>{originePublique(espece)}</span>
