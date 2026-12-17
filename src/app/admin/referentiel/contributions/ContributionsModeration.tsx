@@ -8,6 +8,7 @@ import { ComparaisonCorrection } from "@/components/encyclopedie/ComparaisonCorr
 import { urlCorrection } from "@/components/encyclopedie/correction-liens"
 import { messageErreurReponse } from "@/lib/api-erreur"
 import { TITRES_SECTIONS, type ContributionModerationVue } from "@/lib/encyclopedie/types"
+import { cheminFicheVegetal } from "@/lib/referentiel/url-fiche"
 
 type Decision = "PUBLIER" | "A_REPRENDRE" | "REFUSER"
 
@@ -54,7 +55,7 @@ function Proposition({ item, onDecision, onConflict }: { item: ContributionModer
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const obsolete = item.revisionBaseId !== item.revisionActuelleId || Boolean(item.correctionObsolete)
-  const lienFiche = item.correction ? urlCorrection(item.espece.id, item.correction.cibleType, item.correction.refId) : `/referentiel/vegetaux/${encodeURIComponent(item.espece.id)}#communaute-fiche`
+  const lienFiche = item.correction ? urlCorrection(item.espece.id, item.correction.cibleType, item.correction.refId) : `${cheminFicheVegetal(item.espece.id)}#communaute-fiche`
   async function decide(decision: Decision) {
     if (motif.trim().length < 3) { setError("Expliquez la décision avant de l’enregistrer."); return }
     setBusy(true)
