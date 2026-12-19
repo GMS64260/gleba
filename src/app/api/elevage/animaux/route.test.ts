@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const mocks = vi.hoisted(() => ({
+  ecarterTraitesApresChangementLot: vi.fn(async () => 0),
   requireAuthApi: vi.fn(),
   isAssignableAnimalLot: vi.fn(),
   especeFindUnique: vi.fn(),
@@ -17,6 +18,12 @@ const mocks = vi.hoisted(() => ({
   lotAnimauxFindFirst: vi.fn(),
 }))
 
+// Revue du 2026-12-19 : l'écartement du lait après un changement de lot est
+// éprouvé à part (attente-lait) ; ici, seul son appel compte.
+vi.mock('@/lib/elevage/attente-lait', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/elevage/attente-lait')>()),
+  ecarterTraitesApresChangementLot: mocks.ecarterTraitesApresChangementLot,
+}))
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/elevage/animal-lot', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/elevage/animal-lot')>()),

@@ -166,3 +166,27 @@ describe('ELEV-01 : une traite par jour civil', () => {
     expect(etat.table.find((l) => l.id === 'a')!.traite).toBe('Soir')
   })
 })
+
+// Revue du 2026-12-19 : renvoyer la date inchangée d'une traite (l'écran
+// renvoie toute la fiche) effaçait son écartement manuel.
+describe('écartement d’une traite et date renvoyée', () => {
+  const ecartee = () => {
+    etat.table.push({ id: 'm', date: new Date('2026-11-01T00:00:00Z'), traite: 'Matin', animalId: 501, lotId: null, quantiteLitres: 2, ecarteAttente: true, lotFromageId: null })
+  }
+
+  it('la même date, même avec une heure, garde l’écartement', async () => {
+    ecartee()
+    expect((await PATCH(requete('PATCH', { id: 'm', date: '2026-11-01', notes: 'Pis chaud' }))).status).toBe(200)
+    expect(etat.table[0].ecarteAttente).toBe(true)
+    expect((await PATCH(requete('PATCH', { id: 'm', date: '2026-11-01T09:30:00Z' }))).status).toBe(200)
+    expect(etat.table[0].ecarteAttente).toBe(true)
+  })
+
+  it('un vrai changement de jour hors attente réintègre, sauf consigne explicite', async () => {
+    ecartee()
+    expect((await PATCH(requete('PATCH', { id: 'm', date: '2026-11-03', ecarteAttente: true }))).status).toBe(200)
+    expect(etat.table[0].ecarteAttente).toBe(true)
+    expect((await PATCH(requete('PATCH', { id: 'm', date: '2026-11-04' }))).status).toBe(200)
+    expect(etat.table[0].ecarteAttente).toBe(false)
+  })
+})
