@@ -16,6 +16,7 @@ import prisma from '@/lib/prisma'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { createDepenseFromAchatAnimal } from '@/lib/auto-compta'
 import { enregistrerChangementLot, regleAchatInclusLot } from '@/lib/elevage/animal-lot'
+import { ecarterTraitesApresChangementLot } from '@/lib/elevage/attente-lait'
 import { especeBaseId } from '@/lib/elevage/espece-base'
 import { invalidateKpi } from '@/lib/kpi'
 
@@ -128,6 +129,9 @@ export async function composerLot(
         }, tx)
       }
     }
+    // Revue du 2026-12-19 : une femelle encore en temps d'attente lait écarte
+    // les traites déjà saisies de son lot d'arrivée (jamais de réintégration).
+    await ecarterTraitesApresChangementLot(tx, userId, changements.map(({ animal, lotCible }) => ({ animalId: animal.id, ancienLotId: animal.lotId, nouveauLotId: lotCible })), dateEffet)
     return {
       ok: true as const,
       lot: { id: lot.id, nom: lot.nom },

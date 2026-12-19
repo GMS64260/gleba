@@ -102,6 +102,25 @@ it('PostgreSQL: un BL facturé affecte 12 euros au CA, à l’atelier et à la c
   expect(couts.parCulture[0].revenus).toBe(12)
   console.log('PostgreSQL BL -> facture:', { CA: couts.totaux.revenus, CApotager: couts.parModule.potager.revenus, CAculture: couts.parCulture[0].revenus })
 })
+// Revue du 2026-12-19 : la facture d'un bon ne pose pas Recolte.factureId ; son
+// libellé « BL-… : Radis temoin » sortait au 708000 (activité annexe).
+it('PostgreSQL: un BL de radis facturé sort au 701100 du FEC, plus au 708000', async () => {
+  const r = await db.recolte.create({ data: { userId: u.id, especeId: e.id, cultureId: c.id, quantite: 10, unite: 'kg', date: hier } })
+  const client = await db.client.create({ data: { userId: u.id, nom: 'Client temoin FEC' } })
+  const contenu = contenuDocumentSchema.parse({ type: 'livraison', clientId: client.id, date: jour, dateValidite: null, dateLivraison: null, objet: 'BL temoin FEC', lignes: [{ description: 'Radis temoin', quantite: 4, unite: 'kg', prixUnitaire: 3, tauxTVA: 0, articleStockType: 'recolte', articleStockId: String(r.id) }] })
+  const bl = await creerDocument(u.id, randomUUID(), contenu)
+  await agirSurDocument(u.id, bl.id, 'emettre')
+  await agirSurDocument(u.id, bl.id, 'livrer', jour)
+  const facture = await facturerDocuments(u.id, [bl.id], jour)
+  await db.exploitation.update({ where: { userId: u.id }, data: { siren: '000000000' } })
+  // Exercice pris dans le jour civil de Paris, comme les bornes de l'export.
+  const res = await FEC(req(`/api/comptabilite/export/fec?exercice=${Number(jour.slice(0, 4))}`, 'GET'))
+  expect(res.status).toBe(200)
+  const [entete, ...lignes] = (await res.text()).trim().split('\n').map((l) => l.split('\t'))
+  const fec = lignes.map((l) => Object.fromEntries(entete.map((col, i) => [col, l[i]])))
+  const produits = fec.filter((l) => l.PieceRef === facture.numero && l.CompteNum.startsWith('7')).map((l) => [l.CompteNum, l.Credit])
+  expect(produits).toEqual([['701100', '12,00']])
+})
 
 it('PostgreSQL: un échec comptable annule aussi la vente partielle et son reliquat', async () => {
   const r = await db.recolte.create({ data: { userId: u.id, especeId: e.id, cultureId: c.id, quantite: 10, unite: 'kg', date: hier } })

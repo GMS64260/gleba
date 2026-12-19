@@ -365,7 +365,9 @@ export async function PATCH(request: NextRequest) {
         // Cross-granularité + comparaison au jour (cf. lib attente-lait).
         const soinCouvrant = await soinCouvrantCollecte(tx, session.user.id, existing.animalId, existing.lotId, day)
         if (soinCouvrant) data.ecarteAttente = true
-        else if (updates.date && updates.ecarteAttente === undefined) data.ecarteAttente = false
+        // Revue du 2026-12-19 : renvoyer la date inchangée d'une traite effaçait
+        // son écartement manuel ; seul un vrai changement de jour réintègre.
+        else if (jourChange && updates.ecarteAttente === undefined) data.ecarteAttente = false
       }
 
       return tx.collecteLait.update({ where: { id }, data })

@@ -238,9 +238,19 @@ export async function couvertureCollectes(
   if (animalIds.length) orCible.push({ animalId: { in: animalIds } })
   if (lotIds.length) orCible.push({ lotId: { in: lotIds } })
 
-  const debut = floorDayUTC(dateMin)
+  // Revue du 2026-12-19 : la fenêtre se borne aux jours civils de Paris, comme
+  // `couvre`. Un soin du 2 à 00:30 (heure d'été) est stocké le 1er à 22:30
+  // UTC : lue au jour UTC, la fenêtre prenait aussi le 1er, et le recalcul
+  // levait l'écartement manuel d'une traite de ce jour.
+  const debut = jourCivilAttente(dateMin)
+  // Le dernier jour d'attente se lit EN ENTIER, au jour
+  // civil de Paris comme `couvre`. Borné à l'instant UTC brut de la fin
+  // (2026-01-09T23:00Z pour une fin le 10 à minuit à Paris), le recalcul
+  // ignorait la traite du 10, qu'une saisie ultérieure écartait pourtant :
+  // deux décisions opposées le même jour.
+  const finExclue = new Date(jourCivilAttente(dateMax).getTime() + MS_JOUR)
   const collectes = await db.collecteLait.findMany({
-    where: { userId, date: { gte: debut, lte: dateMax }, OR: orCible },
+    where: { userId, date: { gte: debut, lt: finExclue }, OR: orCible },
     select: { id: true, date: true, animalId: true, lotId: true, ecarteAttente: true },
   })
   if (collectes.length === 0) return []
@@ -252,13 +262,12 @@ export async function couvertureCollectes(
   // (le test précis au jour est fait par `couvre`).
   // Les deux bornes de ce préfiltre gardent un jour de marge : une fin d'attente
   // horodatée la veille au soir en UTC tombe le lendemain en jour civil.
-  const finJourMax = new Date(floorDayUTC(dateMax).getTime() + 86_400_000)
   const soins = await db.soinAnimal.findMany({
     where: {
       userId,
       fait: true,
       finAttenteLait: { not: null, gte: new Date(debut.getTime() - MS_JOUR) },
-      date: { lt: finJourMax },
+      date: { lt: finExclue },
     },
     select: { date: true, finAttenteLait: true, animalId: true, lotId: true },
   })
@@ -280,11 +289,46 @@ export async function couvertureCollectes(
     for (const a of animaux) lotDe.set(a.id, a.lotId)
   }
 
+  // Une traite se juge à son jour, comme `causesAttenteCollectes` et
+  // `soinCouvrantCollecte` : une ancienne traite horodatée le dernier jour
+  // d'attente reste couverte.
   return collectes.map((c) => ({
     id: c.id,
     ecarteAttente: c.ecarteAttente,
-    couverte: soins.some((s) => couvre(s, c, historiques, lotDe)),
+    couverte: soins.some((s) => couvre(s, { ...c, date: floorDayUTC(c.date) }, historiques, lotDe)),
   }))
+}
+
+/**
+ * Après un changement de lot (revue du 2026-12-19) : une femelle encore en
+ * temps d'attente lait apporte son lait au tank de son lot d'arrivée dès le
+ * jour du changement (`couvre`), mais rien ne relisait les traites déjà
+ * saisies ; la traite du lot d'arrivée restait transformable en fromage.
+ *
+ * Écarte les traites des animaux déplacés et de leurs lots de départ et
+ * d'arrivée que couvre un soin en cours, depuis la veille du changement (le
+ * jour se découpe en UTC dans `lotsDurantJour`) jusqu'à la fin d'attente la
+ * plus tardive. Ne réintègre jamais une traite (sens prudent : un écartement
+ * posé à la main reste). À appeler après l'écriture de l'historique.
+ */
+export async function ecarterTraitesApresChangementLot(
+  db: Db,
+  userId: string,
+  changements: ReadonlyArray<{ animalId: number; ancienLotId: number | null; nouveauLotId: number | null }>,
+  dateEffet: Date,
+): Promise<number> {
+  const utiles = changements.filter((c) => c.ancienLotId !== c.nouveauLotId)
+  if (utiles.length === 0) return 0
+  const debut = new Date(jourCivilAttente(dateEffet).getTime() - MS_JOUR)
+  const { _max } = await db.soinAnimal.aggregate({
+    where: { userId, fait: true, finAttenteLait: { gte: debut } },
+    _max: { finAttenteLait: true },
+  })
+  if (!_max.finAttenteLait) return 0
+  const animalIds = [...new Set(utiles.map((c) => c.animalId))]
+  const lotIds = [...new Set(utiles.flatMap((c) => [c.ancienLotId, c.nouveauLotId]).filter((id): id is number => id != null))]
+  const couverture = await couvertureCollectes(db, userId, { animalIds, lotIds }, debut, _max.finAttenteLait)
+  return ecrireEcartement(db, userId, couverture.filter((c) => c.couverte && !c.ecarteAttente).map((c) => c.id), [])
 }
 
 /**

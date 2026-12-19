@@ -15,6 +15,7 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { createDepenseFromAchatAnimal, deleteAutoEntry } from '@/lib/auto-compta'
 import { isPlausibleAnimalDate } from '@/lib/validations/elevage-animal'
+import { ecarterTraitesApresChangementLot } from '@/lib/elevage/attente-lait'
 import { enregistrerChangementLot, isAssignableAnimalLot, isOwnedParcelle, redaterAffectationInitiale } from '@/lib/elevage/animal-lot'
 import { verifierLienParenteSansCycle } from '@/lib/elevage/genealogie-validation'
 import { effacementSortieSiActif, erreurMereSortieAvantNaissance } from '@/lib/elevage/sortie-animal'
@@ -519,7 +520,11 @@ export async function PUT(
         await redaterAffectationInitiale(tx, session.user.id, avant.id, updated.dateArrivee)
       }
       if (lotId !== undefined) {
-        await enregistrerChangementLot(tx, session.user.id, avant.id, avant.lotId, updated.lotId)
+        const dateChangement = new Date()
+        await enregistrerChangementLot(tx, session.user.id, avant.id, avant.lotId, updated.lotId, dateChangement)
+        // Revue du 2026-12-19 : traites déjà saisies du lot d'arrivée d'une
+        // femelle en temps d'attente lait, écartées (jamais réintégrées).
+        await ecarterTraitesApresChangementLot(tx, session.user.id, [{ animalId: avant.id, ancienLotId: avant.lotId, nouveauLotId: updated.lotId }], dateChangement)
       }
       // Garde du délai d'attente viande sur l'état FINAL : après le redatage
       // de l'historique, que la garde lit (elle passait avant, et une arrivée

@@ -12,3 +12,9 @@ export const CODE_LAIT_INDISPONIBLE = 'LAIT_INDISPONIBLE'
  * écartement manuel). Confirmable, comme `LAIT_INDISPONIBLE`.
  */
 export const CODE_FROMAGE_LAIT_ECARTE = 'FROMAGE_LAIT_ECARTE'
+
+/**
+ * Code de la réponse 409 d'une sortie de fromage dont la date limite de
+ * consommation est dépassée : la vente est refusée, sans confirmation.
+ */
+export const CODE_FROMAGE_DLC_DEPASSEE = 'FROMAGE_DLC_DEPASSEE'

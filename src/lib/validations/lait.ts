@@ -60,6 +60,8 @@ export const lotFromageSchema = z.object({
   volumeLaitUtiliseL: z.coerce.number().min(0),
   nbPieces: z.coerce.number().int().min(1),
   poidsTotalKg: z.coerce.number().min(0),
+  // Date limite : DLC (fromage frais) ou DLUO (fromage affiné), déclarée par l'éleveur.
+  dlc: z.coerce.date().nullable().optional(),
   dluo: z.coerce.date().nullable().optional(),
   statutBioSnapshot: z.string().nullable().optional(),
   traitementThermique: z.enum(TRAITEMENTS_THERMIQUES).optional().default('cru'),

@@ -39,6 +39,7 @@ import { formatSiren, formatSiret } from '@/lib/siret'
 import { ChoisirStock, prixHTDuStock } from '@/components/commercial/ChoisirStock'
 import type { ArticleStockCommercial } from '@/lib/commercial/stock-types'
 import { DocumentsCommerciaux } from '@/components/commercial/DocumentsCommerciaux'
+import { envoyerAvecConfirmationLait } from '@/lib/elevage/confirmation-lait'
 import { EnvoyerDocument } from '@/components/commercial/EnvoyerDocument'
 import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
 import { lignesAvoirVentile, ventilationOrigine } from '@/lib/comptabilite/ventilation-avoir'
@@ -545,10 +546,14 @@ export default function FacturesPage() {
     }
     setSavingFacture(true)
     try {
-      const res = await fetch('/api/comptabilite/factures', {
+      // Un fromage au lait écarté demande une confirmation (422
+      // FROMAGE_LAIT_ECARTE, revue du 2026-12-19) ; la facture repart confirmée,
+      // avec la même clé de création (la première tentative n'a rien créé).
+      const envoi = await envoyerAvecConfirmationLait((_confirmer, confirmations) => fetch('/api/comptabilite/factures', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}),
           type: 'facture',
           cleCreationStock: cleStockFacture.current ||= crypto.randomUUID(),
           // Ticket cmvfljaru — fiche choisie : son id ; refus explicite : null ;
@@ -588,8 +593,10 @@ export default function FacturesPage() {
             montantTTC: l.montantTTC,
           })),
         }),
-      })
-      const json = await res.json()
+      }), { libelleConfirmerLaitEcarte: 'Facturer quand même' })
+      if (!envoi) return
+      const { res } = envoi
+      const json = envoi.json as { error?: string; data: { id: number; numero?: string | null; client?: { nom?: string | null } | null } }
       if (!res.ok) {
         toast({ variant: 'destructive', title: 'Erreur', description: json.error || 'Échec de la création' })
         return

@@ -38,6 +38,9 @@ import {
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
+import { champsDateLimite, erreurSaisieDateLimite, libelleDateLimite, type TypeDateLimite } from "@/lib/elevage/date-limite-fromage"
+import { libelleJourCivil } from "@/lib/jour-civil"
+import { ChampDateLimiteFromage } from "./ChampDateLimiteFromage"
 import type { BilanLait } from "@/lib/elevage/bilan-lait"
 import type { OrigineLactation } from "@/lib/elevage/lactation-origine"
 import { BilanLaitResume } from "./BilanLaitResume"
@@ -108,6 +111,7 @@ type LotFromage = {
   volumeLaitUtiliseL: string
   nbPieces: number
   poidsTotalKg: string
+  dlc: string | null
   dluo: string | null
   statutBioSnapshot: string | null
   traitementThermique: string
@@ -1466,7 +1470,7 @@ function FabricationsView() {
                   <th className="p-2 text-right">Poids total</th>
                   <th className="p-2 text-center">Traitement</th>
                   <th className="p-2 text-center">Bio</th>
-                  <th className="p-2 text-center">DLUO</th>
+                  <th className="p-2 text-center">Date limite</th>
                   <th className="p-2"></th>
                 </tr>
               </thead>
@@ -1474,7 +1478,7 @@ function FabricationsView() {
                 {lots.map((l) => (
                   <tr key={l.id} className="border-b hover:bg-slate-50">
                     <td className="p-2 font-mono">{l.numeroLot}</td>
-                    <td className="p-2">{new Date(l.dateFabrication).toLocaleDateString("fr-FR")}</td>
+                    <td className="p-2">{libelleJourCivil(l.dateFabrication, { day: "2-digit", month: "2-digit", year: "numeric" }) ?? "—"}</td>
                     <td className="p-2">{l.typeFromage}</td>
                     <td className="p-2 text-right">{Number(l.volumeLaitUtiliseL).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L</td>
                     <td className="p-2 text-right">{l.nbPieces}</td>
@@ -1489,7 +1493,7 @@ function FabricationsView() {
                         </Badge>
                       )}
                     </td>
-                    <td className="p-2 text-center text-xs">{l.dluo ? new Date(l.dluo).toLocaleDateString("fr-FR") : "—"}</td>
+                    <td className="p-2 text-center text-xs">{libelleDateLimite(l) ?? "—"}</td>
                     <td className="p-2 text-right">
                       <a
                         href={urlApercu(
@@ -1577,7 +1581,7 @@ function FabricationsView() {
   )
 }
 
-function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) => void; onCreated: (anneeFabrication: number) => void }) {
+export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) => void; onCreated: (anneeFabrication: number) => void }) {
   const { toast } = useToast()
   const [collectesDispo, setCollectesDispo] = React.useState<Collecte[]>([])
   const [selection, setSelection] = React.useState<Set<string>>(new Set())
@@ -1591,7 +1595,10 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
     // qu'à l'envoi — même règle que les autres champs numériques du module.
     nbPieces: "1",
     poidsTotalKg: "1",
-    dluo: "",
+    // Date limite : sa nature (DLC d'un frais, DLUO d'un affiné) est déclarée,
+    // sans valeur par défaut (revue du 2026-12-19 : seule la DLUO existait).
+    dateLimite: "",
+    typeDateLimite: "" as TypeDateLimite | "",
     traitementThermique: "cru",
     statutBioSnapshot: "",
     // Prérempli avec la recette la plus courante ; à corriger selon la fabrication.
@@ -1609,7 +1616,7 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
   // désormais la date de fabrication saisie : les 60 jours qui la précèdent.
   const dateFabricationValide = /^\d{4}-\d{2}-\d{2}$/.test(form.dateFabrication)
   const fenetreDebut = dateFabricationValide ? addDaysIso(form.dateFabrication, -FENETRE_COLLECTES_JOURS) : null
-  const dluoAvantFabrication = dateFabricationValide && !!form.dluo && form.dluo < form.dateFabrication
+  const erreurDateLimite = erreurSaisieDateLimite(form.typeDateLimite, form.dateLimite, dateFabricationValide ? form.dateFabrication : null)
   React.useEffect(() => {
     if (!props.open || !fenetreDebut) return
     let annule = false
@@ -1640,6 +1647,8 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
   const volumeFabrication = selection.size > 0 ? volumeSelection : Math.max(0, Number(volumeSansCollecte.replace(",", ".")) || 0)
 
   const submit = async () => {
+    const dates = champsDateLimite(form.typeDateLimite, form.dateLimite)
+    if (erreurDateLimite || !dates) return
     setSaving(true)
     try {
       // Bilan matière du lait (2026-11-03) : du lait déjà vendu ou livré sur
@@ -1653,7 +1662,7 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
           volumeLaitUtiliseL: volumeFabrication,
           nbPieces: Math.max(1, parseInt(form.nbPieces, 10) || 1),
           poidsTotalKg: Math.max(0, parseFloat(form.poidsTotalKg.replace(",", ".")) || 0),
-          dluo: form.dluo || null,
+          ...dates,
           traitementThermique: form.traitementThermique,
           statutBioSnapshot: form.statutBioSnapshot || null,
           ingredients: form.ingredients.trim() || null,
@@ -1670,6 +1679,9 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
         toast({ variant: "destructive", title: "Erreur", description: json.error || "Échec" })
       } else {
         toast({ title: "Lot créé", description: String(json.data?.numeroLot ?? "") })
+        // La date limite et sa nature ne repartent pas sur le lot suivant : un
+        // affiné après un frais garderait sinon « DLC » sans qu'on le voie.
+        setForm((f) => ({ ...f, dateLimite: "", typeDateLimite: "" }))
         props.onOpenChange(false)
         props.onCreated(parseInt(form.dateFabrication.slice(0, 4), 10) || new Date().getFullYear())
       }
@@ -1690,8 +1702,8 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
 
         <div className="grid md:grid-cols-2 gap-3">
           <div>
-            <Label>Date de fabrication</Label>
-            <Input type="date" value={form.dateFabrication} onChange={(e) => setForm({ ...form, dateFabrication: e.target.value })} />
+            <Label htmlFor="lot-date-fabrication">Date de fabrication</Label>
+            <Input id="lot-date-fabrication" type="date" value={form.dateFabrication} onChange={(e) => setForm({ ...form, dateFabrication: e.target.value })} />
           </div>
           <div>
             <Label>Type de fromage</Label>
@@ -1705,11 +1717,14 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
             <Label>Poids total (kg)</Label>
             <ChampNombre step="0.01" min="0" inputMode="decimal" value={form.poidsTotalKg} onChange={(e) => setForm({ ...form, poidsTotalKg: e.target.value })} />
           </div>
-          <div>
-            <Label>DLUO</Label>
-            <Input type="date" min={form.dateFabrication || undefined} aria-invalid={dluoAvantFabrication || undefined} value={form.dluo} onChange={(e) => setForm({ ...form, dluo: e.target.value })} />
-            {dluoAvantFabrication && <p role="alert" className="text-xs text-red-600">La DLUO précède la date de fabrication.</p>}
-          </div>
+          <ChampDateLimiteFromage
+            id="lot-date-limite"
+            type={form.typeDateLimite}
+            jour={form.dateLimite}
+            jourFabrication={dateFabricationValide ? form.dateFabrication : null}
+            onType={(typeDateLimite) => setForm({ ...form, typeDateLimite })}
+            onJour={(dateLimite) => setForm({ ...form, dateLimite })}
+          />
           <div>
             <Label>Traitement thermique</Label>
             <select className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white" value={form.traitementThermique} onChange={(e) => setForm({ ...form, traitementThermique: e.target.value })}>
@@ -1809,7 +1824,7 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => props.onOpenChange(false)}>Annuler</Button>
-          <Button onClick={submit} disabled={saving || volumeFabrication === 0 || dluoAvantFabrication}>
+          <Button onClick={submit} disabled={saving || volumeFabrication === 0 || !!erreurDateLimite}>
             {saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Plus className="h-4 w-4 mr-2" />}
             Créer le lot
           </Button>

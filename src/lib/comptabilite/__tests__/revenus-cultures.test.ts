@@ -16,7 +16,7 @@ const date = new Date('2026-06-01')
 const lot = (extra: Ligne = {}) => ({ id: 1, userId: 'moi', cultureId: 7, factureId: null,
   quantite: 10, unite: 'kg', prixKg: 2, prixTotal: null, statut: 'en_stock', dateVente: date, ...extra })
 const ligne = (extra: Ligne = {}) => ({ articleStockType: 'recolte', articleStockId: '1',
-  quantite: 4, unite: 'kg', montantTTC: 12, ...extra })
+  quantite: 4, unite: 'kg', montantTTC: 12, tauxTVA: 5.5, ...extra })
 const facture = (extra: Ligne = {}) => ({ id: 10, userId: 'moi', type: 'facture', date,
   statut: 'envoyee', totalTTC: 12, factureOrigineId: null, lignes: [ligne()], ...extra })
 const calcul = () => chargerRevenusCultures('moi', debut, fin)
@@ -78,4 +78,57 @@ it('préserve les tiges sans les additionner aux kilos', async () => {
 it('une unité libre différente ne crée pas une fausse quantité vendue', async () => {
   etat.recoltes = [lot({ unite: 'tige' })]; etat.factures = [facture()]
   expect((await calcul()).get(7)).toEqual({ revenus: 12, quantiteVendueParUnite: {} })
+})
+
+// Revue du 2026-12-19 : un avoir n'a jamais de ligne de stock ; sur la facture
+// d'un bon de livraison (lien de stock sur les lignes, pas de
+// `Recolte.factureId`), il était ignoré et la culture gardait son revenu.
+const libre = (ttc: number, tauxTVA = 5.5) => ligne({ articleStockType: null, articleStockId: null, quantite: 1, unite: 'lot', montantTTC: ttc, tauxTVA })
+const avoir = (extra: Ligne = {}) => facture({ id: 11, type: 'avoir', factureOrigineId: 10, ...extra })
+
+it('un avoir total sur la facture d’un bon ramène la culture à zéro, sans retirer la quantité', async () => {
+  etat.recoltes = [lot()]
+  etat.factures = [facture({ lignes: [ligne({ tauxTVA: 5.5 })] }), avoir({ totalTTC: 12, lignes: [libre(12)] })]
+  expect((await calcul()).get(7)).toEqual({ revenus: 0, quantiteVendueParUnite: { kg: 4 } })
+})
+
+it('un avoir partiel se répartit au prorata des lignes d’origine du même taux, la ligne libre reste non affectée', async () => {
+  etat.recoltes = [lot(), lot({ id: 2, cultureId: 8 })]
+  const origine = facture({ totalTTC: 23.5, lignes: [
+    ligne({ montantTTC: 12.66, tauxTVA: 5.5 }), ligne({ articleStockId: '2', quantite: 2, montantTTC: 8.44, tauxTVA: 5.5 }), libre(2.4, 20),
+  ] })
+  etat.factures = [origine, avoir({ totalTTC: 10.55, lignes: [libre(10.55)] })]
+  const r = await calcul()
+  expect(r.get(7)?.revenus).toBeCloseTo(6.33, 6)
+  expect(r.get(8)?.revenus).toBeCloseTo(4.22, 6)
+  expect(r.get(7)?.quantiteVendueParUnite).toEqual({ kg: 4 })
+  // Avoir au taux de la seule ligne libre : aucune culture ne baisse.
+  etat.factures = [origine, avoir({ totalTTC: 2.4, lignes: [libre(2.4, 20)] })]
+  const s = await calcul()
+  expect([s.get(7)?.revenus, s.get(8)?.revenus]).toEqual([12.66, 8.44])
+})
+
+it('un avoir ancien sans ligne, ou à un taux absent de l’origine, se répartit sur toute la facture', async () => {
+  etat.recoltes = [lot(), lot({ id: 2, cultureId: 8 })]
+  const origine = facture({ totalTTC: 20, lignes: [ligne({ montantTTC: 12, tauxTVA: 5.5 }), ligne({ articleStockId: '2', quantite: 2, montantTTC: 8, tauxTVA: 20 })] })
+  etat.factures = [origine, avoir({ totalTTC: 10, lignes: [] })]
+  const r = await calcul()
+  expect([r.get(7)?.revenus, r.get(8)?.revenus]).toEqual([6, 4])
+  etat.factures = [origine, avoir({ totalTTC: 10, lignes: [libre(10, 10)] })]
+  const s = await calcul()
+  expect([s.get(7)?.revenus, s.get(8)?.revenus]).toEqual([6, 4])
+})
+
+it('l’avoir suit son origine : une origine de fruits ne débite pas une récolte qui la désigne', async () => {
+  etat.recoltes = [lot({ statut: 'vendu', factureId: 10, prixTotal: 20 })]
+  etat.factures = [facture({ totalTTC: 20, lignes: [ligne({ articleStockType: 'fruit', articleStockId: '3', montantTTC: 20 })] }),
+    avoir({ totalTTC: 5, lignes: [libre(5)] })]
+  // Ni débit par `Recolte.factureId` (l'ancien -5), ni crédit inventé.
+  expect((await calcul()).has(7)).toBe(false)
+})
+
+it('un avoir sur la facture d’un autre compte n’est jamais réparti', async () => {
+  etat.recoltes = [lot()]
+  etat.factures = [facture({ userId: 'autre', date: new Date('2025-12-01') }), avoir({ totalTTC: 12, lignes: [libre(12)] })]
+  expect((await calcul()).size).toBe(0)
 })

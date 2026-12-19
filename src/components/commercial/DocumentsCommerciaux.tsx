@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { ouvrirApercu } from '@/lib/apercu-document'
 import { confirmDialog } from '@/lib/global-dialog'
+import { envoyerAvecConfirmationLait } from '@/lib/elevage/confirmation-lait'
 import { LABELS_STATUT } from '@/lib/commercial/regles'
 import { aujourdhuiPiece, dateIsoFacture } from '@/lib/facture-regles'
 import { getAvailableYears } from '@/components/year-selector'
@@ -30,6 +31,22 @@ async function requete(url: string, method = 'GET', body?: unknown) {
   // Le code et la version actuelle suivent l'erreur : l'éditeur s'en sert pour le refus « modifié ailleurs ».
   if (!r.ok) throw Object.assign(new Error(j.error || 'Action impossible'), { code: j.code as string | undefined, versionActuelle: j.versionActuelle as number | undefined })
   return j
+}
+
+/**
+ * Livraison ou facturation qui sort un fromage au lait écarté : le serveur
+ * demande une confirmation (422 FROMAGE_LAIT_ECARTE, revue du 2026-12-19),
+ * la requête repart confirmée. `null` si l'utilisateur renonce.
+ */
+async function requeteConfirmantLait(url: string, method: string, body: Record<string, unknown>, libelle: string) {
+  const envoi = await envoyerAvecConfirmationLait((_confirmer, confirmations) => fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...body, ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}) }),
+  }), { libelleConfirmerLaitEcarte: libelle })
+  if (!envoi) return null
+  if (!envoi.res.ok) throw Object.assign(new Error(envoi.json?.error || 'Action impossible'), { code: envoi.json?.code as string | undefined })
+  return envoi.json
 }
 
 export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'livraison'; onFacture: () => void }) {
@@ -118,7 +135,8 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     const ids = facturation
     if (!ids) return
     await mutation(async () => {
-      const j = await requete('/api/comptabilite/documents/facturer', 'POST', { ids, dateEcheance })
+      const j = (await requeteConfirmantLait('/api/comptabilite/documents/facturer', 'POST', { ids, dateEcheance }, 'Facturer quand même')) as { data: { id: number; numero: string } } | null
+      if (!j) return
       setFacturation(null); setSelection([])
       ouvrirApercu(`/api/comptabilite/factures/${j.data.id}/pdf`, `Facture ${j.data.numero}`)
       onFacture()
@@ -190,6 +208,6 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     })}
     {!charge && total > 50 && <div className="flex items-center justify-center gap-3"><Button variant="outline" disabled={page <= 1} onClick={() => setPage((v) => v - 1)}>Précédente</Button><span>Page {page} / {Math.ceil(total / 50)}</span><Button variant="outline" disabled={page * 50 >= total} onClick={() => setPage((v) => v + 1)}>Suivante</Button></div>}
     <Dialog open={!!facturation} onOpenChange={(o) => { if (!o && !actionEnCours) setFacturation(null) }}><DialogContent><DialogHeader><DialogTitle>Émettre la facture</DialogTitle><DialogDescription>{facturation?.length || 0} document(s). Les lignes et conditions seront reprises sur une facture définitive. Les bons groupés doivent concerner le même client et le même mois ; émettez la facture récapitulative avant la fin de ce mois.</DialogDescription></DialogHeader><form onSubmit={facturer} className="space-y-4"><div><Label htmlFor="doc-echeance">Date limite de paiement *</Label><Input id="doc-echeance" name="dateEcheance" type="date" required min={aujourdhuiPiece()} defaultValue={aujourdhuiPiece()} /></div>{erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}<Button type="submit" disabled={actionEnCours}>{actionEnCours ? 'Facturation…' : 'Confirmer et générer la facture'}</Button></form></DialogContent></Dialog>
-    <Dialog open={!!livraison} onOpenChange={(o) => { if (!o && !actionEnCours) setLivraison(null) }}><DialogContent><DialogHeader><DialogTitle>Confirmer la livraison</DialogTitle><DialogDescription>Les produits liés seront déduits du stock à cette confirmation. Indiquez la date réelle et conservez le bon signé par le destinataire.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); const dateLivraison = new FormData(e.currentTarget).get('dateLivraison'); const id = livraison?.id; void mutation(async () => { await requete(`/api/comptabilite/documents/${id}`, 'PATCH', { action: 'livrer', dateLivraison }); setLivraison(null) }) }}><Label htmlFor="doc-livre">Livré le *</Label><Input id="doc-livre" name="dateLivraison" type="date" required max={aujourdhuiPiece()} defaultValue={aujourdhuiPiece()} />{erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}<Button type="submit" disabled={actionEnCours}>Confirmer la livraison</Button></form></DialogContent></Dialog>
+    <Dialog open={!!livraison} onOpenChange={(o) => { if (!o && !actionEnCours) setLivraison(null) }}><DialogContent><DialogHeader><DialogTitle>Confirmer la livraison</DialogTitle><DialogDescription>Les produits liés seront déduits du stock à cette confirmation. Indiquez la date réelle et conservez le bon signé par le destinataire.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); const dateLivraison = new FormData(e.currentTarget).get('dateLivraison'); const id = livraison?.id; void mutation(async () => { if (await requeteConfirmantLait(`/api/comptabilite/documents/${id}`, 'PATCH', { action: 'livrer', dateLivraison }, 'Livrer quand même')) setLivraison(null) }) }}><Label htmlFor="doc-livre">Livré le *</Label><Input id="doc-livre" name="dateLivraison" type="date" required max={aujourdhuiPiece()} defaultValue={aujourdhuiPiece()} />{erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}<Button type="submit" disabled={actionEnCours}>Confirmer la livraison</Button></form></DialogContent></Dialog>
   </div>
 }

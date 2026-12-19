@@ -34,9 +34,12 @@ export interface ConfirmationsLait {
  * `confirmerLaitEcarte` quand `confirmations.laitEcarte` l'est. Chaque refus
  * confirmable (422) ouvre sa question une fois ; la requête repart avec les
  * confirmations données. Rend `null` si l'utilisateur renonce.
+ * `libelleConfirmerLaitEcarte` nomme le geste confirmé (« Livrer quand même ») ;
+ * un refus 409 (DLC dépassée) ne pose aucune question.
  */
 export async function envoyerAvecConfirmationLait(
   envoyer: (confirmer: boolean, confirmations: ConfirmationsLait) => Promise<Response>,
+  options: { libelleConfirmerLaitEcarte?: string } = {},
 ): Promise<ReponseConfirmee | null> {
   let confirmer = false
   const confirmations: ConfirmationsLait = { laitEcarte: false }
@@ -56,7 +59,7 @@ export async function envoyerAvecConfirmationLait(
     } else if (json?.code === CODE_FROMAGE_LAIT_ECARTE && !confirmations.laitEcarte) {
       const confirme = await confirmDialog(String(json.error), {
         title: "Fromage fabriqué avec du lait écarté",
-        confirmLabel: "Vendre quand même",
+        confirmLabel: options.libelleConfirmerLaitEcarte ?? "Vendre quand même",
         cancelLabel: "Revenir à la saisie",
         variant: "warning",
       })

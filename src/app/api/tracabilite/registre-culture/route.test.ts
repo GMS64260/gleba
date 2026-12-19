@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   cultureFindMany: vi.fn(),
   interventionFindMany: vi.fn(),
   fertilisationFindMany: vi.fn(),
+  mouvementFindMany: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -33,6 +34,7 @@ vi.mock("@/lib/prisma", () => {
     culture: { findFirst: mocks.cultureFindFirst, create: mocks.cultureCreate, findMany: mocks.cultureFindMany },
     intervention: { findMany: mocks.interventionFindMany },
     fertilisation: { findMany: mocks.fertilisationFindMany },
+    mouvementStockCommercial: { findMany: mocks.mouvementFindMany },
     // La création par lot pose la variété de repli de l'espèce, comme la
     // création unitaire : elle existe déjà dans ce scénario.
     variete: { findFirst: async () => ({ id: "variete-repli" }) },
@@ -121,6 +123,7 @@ beforeEach(() => {
   mocks.cultureCreate.mockImplementation(async ({ data }) => ({ id: 1237, ...data }))
   mocks.interventionFindMany.mockResolvedValue([])
   mocks.fertilisationFindMany.mockResolvedValue([])
+  mocks.mouvementFindMany.mockResolvedValue([])
 })
 
 describe("Registre de culture : semis d'une culture créée depuis la rotation (cmvnulry1)", () => {
@@ -266,3 +269,88 @@ describe("Registre de culture : une récolte scindée reste une récolte", () =>
   })
 })
 
+
+// Revue du 2026-12-19 : une vivace binée dans l'année sans jalon ni pesée de
+// l'année sortait du cahier ; une perte sur un lot déjà livré en partie par un
+// bon (sortie par le journal, le lot garde son statut) n'y figurait pas.
+describe("Registre de culture : interventions de l'année et sorties du journal", () => {
+  const debut2027 = new Date(2027, 0, 1)
+  const fin2027 = new Date(2027, 11, 31, 23, 59, 59)
+  const lot = (id: number, quantite: number, unite = "kg") => ({
+    id, date: new Date("2027-09-01T00:00:00.000Z"), quantite, unite, statut: "en_stock", dateSortie: null,
+    recolteOrigineId: null, createdAt: new Date("2027-09-01T08:00:00.000Z"), notes: null as string | null,
+  })
+  const evenements = (culture: { chronologie: Array<{ date: string; type: string; description: string }> }) =>
+    culture.chronologie.map((e) => [e.date, e.type, e.description])
+
+  it("une perte, un don de caisse et un écart passés par le journal figurent au cahier, à leur jour", async () => {
+    const base = ligneRegistre(1, "Radis témoin", { dateSemis: null, datePlantation: null })
+    mocks.cultureFindMany.mockResolvedValue([{ ...base, recoltes: [lot(11, 10)] }])
+    mocks.mouvementFindMany.mockResolvedValue([
+      { recolteId: 11, nature: "perte", quantite: 2, date: new Date("2027-09-10T00:00:00.000Z") },
+      { recolteId: 11, nature: "caisse_don", quantite: 0.5, date: new Date(2027, 8, 12, 18, 30) },
+      { recolteId: 11, nature: "ecart", quantite: 0.25, date: new Date("2027-09-14T00:00:00.000Z") },
+    ])
+    const registre = await lireRegistre2027()
+    expect(evenements(registre.registre[0])).toEqual([
+      ["2027-09-01", "recolte", "Récolte : 10 kg"],
+      ["2027-09-10", "sortie", "Perte : 2 kg"],
+      ["2027-09-12", "sortie", "Don : 0,5 kg"],
+      ["2027-09-14", "sortie", "Écart d’inventaire : 0,25 kg"],
+    ])
+    expect(registre.registre[0].totalRecolte).toBe(10)
+    const [{ where }] = mocks.mouvementFindMany.mock.calls[0]
+    expect(where.userId).toBe("u-demo")
+    expect(where.recolteId).toEqual({ in: [11] })
+    expect(where.quantite).toEqual({ gt: 0 })
+    expect(where.nature.in).toEqual(expect.arrayContaining(["perte", "don", "consomme", "ecart", "caisse_perte", "caisse_don", "caisse_personnel", "caisse_transformation"]))
+    expect(where.nature.in).not.toContain("livraison")
+  })
+
+  it("une sortie du journal garde l'unité du lot, et une culture sans lot ne lit pas le journal", async () => {
+    const base = ligneRegistre(1, "Dahlia témoin", { dateSemis: null, datePlantation: null })
+    mocks.cultureFindMany.mockResolvedValue([{ ...base, recoltes: [lot(12, 40, "tige")] }])
+    mocks.mouvementFindMany.mockResolvedValue([{ recolteId: 12, nature: "perte", quantite: 3, date: new Date("2027-09-10T00:00:00.000Z") }])
+    expect(evenements((await lireRegistre2027()).registre[0])).toContainEqual(["2027-09-10", "sortie", "Perte : 3 tiges"])
+
+    mocks.mouvementFindMany.mockClear()
+    mocks.cultureFindMany.mockResolvedValue([base])
+    await lireRegistre2027()
+    expect(mocks.mouvementFindMany).not.toHaveBeenCalled()
+  })
+
+  it("une culture qui porte une intervention réalisée de l'année entre au cahier", async () => {
+    mocks.interventionFindMany.mockImplementation(async (args: { distinct?: unknown }) => (args.distinct ? [{ cultureId: 42 }, { cultureId: null }] : []))
+    mocks.cultureFindMany.mockResolvedValue([])
+    await lireRegistre2027()
+    const lecturePrealable = mocks.interventionFindMany.mock.calls.find(([args]) => args.distinct)?.[0]
+    expect(lecturePrealable.where).toEqual({ userId: "u-demo", fait: true, date: { gte: debut2027, lte: fin2027 }, cultureId: { not: null } })
+    expect(mocks.cultureFindMany.mock.calls[0][0].where.OR).toContainEqual({ id: { in: [42] } })
+  })
+
+  it("filtrée par son identifiant, la culture binée dans l'année reste au cahier", async () => {
+    mocks.interventionFindMany.mockImplementation(async (args: { distinct?: unknown }) => (args.distinct ? [{ cultureId: 42 }] : []))
+    mocks.cultureFindMany.mockResolvedValue([])
+    const res = await GET(new NextRequest("http://localhost/api/tracabilite/registre-culture?annee=2027&cultureId=42"))
+    expect(res.status).toBe(200)
+    const lecturePrealable = mocks.interventionFindMany.mock.calls.find(([args]) => args.distinct)?.[0]
+    expect(lecturePrealable.where.cultureId).toBe(42)
+    const where = mocks.cultureFindMany.mock.calls[0][0].where
+    expect(where.id).toBe(42)
+    expect(where.OR).toContainEqual({ id: { in: [42] } })
+  })
+
+  it("un apport de la table des fertilisations s'arrête à la fin du dernier jour de la culture", async () => {
+    const base = { ...ligneRegistre(1, "Radis témoin", { dateSemis: new Date("2027-03-01T00:00:00.000Z"), datePlantation: null }), finRecolte: new Date("2027-04-30T00:00:00.000Z") }
+    mocks.cultureFindMany.mockResolvedValue([base])
+    await lireRegistre2027()
+    expect(mocks.fertilisationFindMany.mock.calls[0][0].where.date).toEqual({ gte: debut2027, lte: new Date("2027-04-30T23:59:59.999Z") })
+  })
+
+  it("une vivace dont la récolte a fini une année antérieure garde les apports de l'année", async () => {
+    const vivace = { ...ligneRegistre(2, "Asperge témoin", { dateSemis: null, datePlantation: new Date("2025-04-10T00:00:00.000Z") }), finRecolte: new Date("2026-06-15T00:00:00.000Z") }
+    mocks.cultureFindMany.mockResolvedValue([vivace])
+    await lireRegistre2027()
+    expect(mocks.fertilisationFindMany.mock.calls[0][0].where.date).toEqual({ gte: debut2027, lte: fin2027 })
+  })
+})

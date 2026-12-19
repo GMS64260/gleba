@@ -4,10 +4,12 @@
  * GET   ?year=2026
  * POST  crée un lot : numéro auto L-YYYY-Www-NN, affecte des collectes
  *       et décrémente le volume disponible (les collectes affectées
- *       perdent leur statut "disponible").
+ *       perdent leur statut "disponible"). Date limite DLC ou DLUO, jamais
+ *       avant le jour de fabrication.
  */
 
 import { jourCivilStocke } from '@/lib/jour-civil'
+import { refusDatesLimitesFabrication } from '@/lib/elevage/date-limite-fromage'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -50,17 +52,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Données invalides', details: parsed.error.flatten() }, { status: 400 })
     }
     const data = parsed.data
-    // Une date limite ne précède pas la fabrication : l'étiquette imprimait
-    // « à consommer de préférence avant le » une date antérieure (D247).
+    // Une date limite (DLC ou DLUO) ne précède pas la fabrication : l'étiquette
+    // imprimait une date antérieure (D247). La DLC n'était pas saisissable
+    // (revue du 2026-12-19) : elle était retirée sans erreur.
     const jourFabrication = jourCivilStocke(data.dateFabrication)
-    const jourLimite = jourCivilStocke(data.dluo)
-    if (jourFabrication && jourLimite && jourLimite < jourFabrication) {
-      const fr = (jour: string) => jour.split('-').reverse().join('/')
-      return NextResponse.json(
-        { error: `DLUO du ${fr(jourLimite)} : cette date précède la fabrication du ${fr(jourFabrication)}. Corrigez l'une des deux dates.`, champ: 'dluo' },
-        { status: 422 },
-      )
-    }
+    const refusDate = refusDatesLimitesFabrication(data.dateFabrication, { dlc: data.dlc, dluo: data.dluo })
+    if (refusDate) return NextResponse.json(refusDate, { status: 422 })
 
     const result = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session.user.id)
@@ -134,6 +131,7 @@ export async function POST(request: NextRequest) {
           volumeLaitUtiliseL: data.volumeLaitUtiliseL,
           nbPieces: data.nbPieces,
           poidsTotalKg: data.poidsTotalKg,
+          dlc: data.dlc ?? null,
           dluo: data.dluo ?? null,
           statutBioSnapshot: data.statutBioSnapshot ?? null,
           traitementThermique: data.traitementThermique ?? 'cru',
