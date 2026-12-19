@@ -7,7 +7,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { livraisonLaitSchema } from '@/lib/validations/livraison-lait'
-import { corpsLaitIndisponible, jourParis, verifierDisponibiliteLait } from '@/lib/elevage/bilan-lait'
+import { corpsLaitIndisponible, jourParis, LaitIndisponibleError, verifierDisponibiliteLait } from '@/lib/elevage/bilan-lait'
+import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -38,28 +39,35 @@ export async function POST(request: NextRequest) {
     const d = parsed.data
     // Bilan matière du lait (2026-11-03) : une livraison qui dépasse le lait
     // collecté sur 7 jours demande confirmation (422 confirmable).
-    if (d.confirmerLaitIndisponible !== true) {
-      const alerte = await verifierDisponibiliteLait(prisma, session.user.id, {
-        ajout: [{ jour: jourParis(d.date), poste: 'livre', litres: d.litres }],
+    // Revue du 2026-12-19 : contrôle et écriture sous le verrou du compte, que
+    // prennent déjà les ventes, les traites et les fabrications ; sans lui, une
+    // livraison et une vente simultanées passaient toutes les deux.
+    const livraison = await prisma.$transaction(async (tx) => {
+      await verrouillerReglements(tx, session.user.id)
+      if (d.confirmerLaitIndisponible !== true) {
+        const alerte = await verifierDisponibiliteLait(tx, session.user.id, {
+          ajout: [{ jour: jourParis(d.date), poste: 'livre', litres: d.litres }],
+        })
+        if (alerte) throw new LaitIndisponibleError(alerte)
+      }
+      return tx.livraisonLait.create({
+        data: {
+          userId: session.user.id,
+          date: d.date,
+          litres: d.litres,
+          laiterie: d.laiterie ?? null,
+          tb: d.tb ?? null,
+          tp: d.tp ?? null,
+          cellules: d.cellules ?? null,
+          germes: d.germes ?? null,
+          lipolyse: d.lipolyse ?? null,
+          notes: d.notes ?? null,
+        },
       })
-      if (alerte) return NextResponse.json(corpsLaitIndisponible(alerte), { status: 422 })
-    }
-    const livraison = await prisma.livraisonLait.create({
-      data: {
-        userId: session.user.id,
-        date: d.date,
-        litres: d.litres,
-        laiterie: d.laiterie ?? null,
-        tb: d.tb ?? null,
-        tp: d.tp ?? null,
-        cellules: d.cellules ?? null,
-        germes: d.germes ?? null,
-        lipolyse: d.lipolyse ?? null,
-        notes: d.notes ?? null,
-      },
     })
     return NextResponse.json({ data: livraison }, { status: 201 })
   } catch (err) {
+    if (err instanceof LaitIndisponibleError) return NextResponse.json(corpsLaitIndisponible(err.alerte), { status: 422 })
     console.error('POST /api/elevage/livraisons-lait error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
   }

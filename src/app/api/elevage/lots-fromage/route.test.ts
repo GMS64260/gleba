@@ -138,3 +138,25 @@ describe('POST /api/elevage/lots-fromage — date limite et fabrication (D247)',
     expect((await fabrication({ volumeLaitUtiliseL: 4, ingredients: 'x'.repeat(301) })).status).toBe(400)
   })
 })
+
+// Revue du 2026-12-19 : le serveur créait une fabrication du 3 avec le lait du 5.
+describe('POST /api/elevage/lots-fromage — chronologie traite / fabrication', () => {
+  it('refuse une traite postérieure à la fabrication, sans créer de lot ni consommer la collecte', async () => {
+    mocks.collecteFindMany.mockResolvedValue([collecte('c1', 10, '2026-11-03T00:00:00Z')])
+
+    const res = await fabrication({ volumeLaitUtiliseL: 10, collecteIds: ['c1'] })
+
+    expect(res.status).toBe(422)
+    expect((await res.json()).error).toContain('Traite du 03/11/2026 postérieure à la fabrication du 01/11/2026')
+    expect(mocks.lotCreate).not.toHaveBeenCalled()
+    expect(mocks.collecteUpdateMany).not.toHaveBeenCalled()
+  })
+
+  it('accepte la traite du jour même et celle de la veille', async () => {
+    mocks.collecteFindMany.mockResolvedValue([collecte('c1', 4, '2026-11-01T00:00:00Z'), collecte('c2', 6)])
+
+    const res = await fabrication({ volumeLaitUtiliseL: 10, collecteIds: ['c1', 'c2'] })
+
+    expect(res.status).toBe(201)
+  })
+})

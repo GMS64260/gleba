@@ -17,7 +17,7 @@ import { montantVenteFruit, periodeVenteVerger } from '@/lib/verger/montant-vent
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
 import { genererFec, serialiserFec, validerEquilibre, type FecInputVente, type FecInputDepense } from '@/lib/comptabilite/fec'
 import { getTerritoire, collecteTvaFrancaise } from '@/lib/territoires'
-import { categorieFecLigneFactureElevage, categorieFecMiroirDepense, categorieFecMiroirVente, categorieFecVenteElevage } from '@/lib/comptabilite/categorie-fec'
+import { categorieFecBois, categorieFecLigneFactureElevage, categorieFecMiroirDepense, categorieFecMiroirVente, categorieFecVenteElevage } from '@/lib/comptabilite/categorie-fec'
 import { chargerSuiviDesSources, cleSource } from '@/lib/comptabilite/suivi-ecriture'
 import { formatMontantFec } from '@/lib/comptabilite/fec-affichage'
 import { chargerSoldesReglements } from '@/lib/comptabilite/reglements'
@@ -116,7 +116,7 @@ async function exporterFec(request: NextRequest) {
       // une pièce comptable — il ne doit pas sortir dans le FEC.
       where: { userId, date: { gte: start, lte: end }, statut: { notIn: ['annulee', 'brouillon'] } },
       orderBy: { date: 'asc' },
-      include: { lignes: true, ventesProduits: { select: { type: true } }, abattages: { select: { id: true } } },
+      include: { lignes: true, ventesProduits: { select: { type: true } }, abattages: { select: { id: true } }, recoltesArbres: { select: { id: true } }, productionsBois: { select: { qualiteBois: true } } },
     }),
     // DEV3 #5 - Audit Marc : Ventes directes ProductionBois SANS facture
     // (sinon double-comptage). Compte 701820 (Ventes de bois et produits forestiers).
@@ -242,13 +242,7 @@ async function exporterFec(request: NextRequest) {
   // Catégorie 'bois' → compte 701820 ; même taux par défaut que la vente native.
   // Numéro pièce = celle saisie sur le miroir, sinon "BOIS-{id}" pour éviter
   // la collision avec les ventes manuelles.
-  function categorieBois(qualite: string | null): string {
-    if (!qualite) return 'bois'
-    if (qualite === "Bois d'œuvre") return 'bois_oeuvre'
-    if (qualite === 'Bois de chauffage') return 'bois_chauffage'
-    if (qualite === 'BRF' || qualite === 'Plaquette') return 'bois_brf'
-    return 'bois'
-  }
+  const categorieBois = categorieFecBois
   for (const b of ventesBois) {
     const ttc = b.prixVente as number
     // Audit compta 2026-06 : 10 % — aligné sur l'écriture auto et la facture
@@ -393,6 +387,20 @@ async function exporterFec(request: NextRequest) {
     return "autre"
   }
 
+  // Revue du 2026-12-19 : une facture née d'une récolte du potager se classe
+  // comme la vente sans facture (légumes), pas d'après les mots de son libellé.
+  // Les récoltes portent `factureId` sans relation Prisma : lecture à part.
+  const idsFacturesClassees = [...new Set([...factures.map((f) => f.id)])]
+  const recoltesFacturees = idsFacturesClassees.length > 0
+    ? await prisma.recolte.findMany({ where: { userId, factureId: { in: idsFacturesClassees } }, select: { factureId: true } })
+    : []
+  const recoltesParFacture = new Map<number, number>()
+  for (const r of recoltesFacturees) {
+    if (r.factureId != null) recoltesParFacture.set(r.factureId, (recoltesParFacture.get(r.factureId) ?? 0) + 1)
+  }
+  const categorieSource = (f: Parameters<typeof categorieFecLigneFactureElevage>[0] & { id: number }) =>
+    categorieFecLigneFactureElevage(f, recoltesParFacture.get(f.id) ?? 0)
+
   const facturesIn = factures.map((f) => ({
     id: f.id,
     numero: f.numero,
@@ -408,8 +416,8 @@ async function exporterFec(request: NextRequest) {
     modePaiement: f.modePaiement,
     lignes: f.lignes.map((l) => ({
       description: l.description,
-      // Facture d'une vente d'élevage ou d'un abattage : classée par sa source.
-      categorie: categorieFecLigneFactureElevage(f) ?? categoriseLigne(l.description),
+      // Facture née d'une seule vente (élevage, abattage, récolte, fruits, bois) : classée par sa source.
+      categorie: categorieSource(f) ?? categoriseLigne(l.description),
       montantHT: l.montantHT,
       montantTVA: l.montantTVA,
       tauxTVA: l.tauxTVA,

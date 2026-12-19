@@ -176,6 +176,8 @@ export default function RecoltesPage() {
     clientNom: "",
     prixKg: "",
     quantiteVendue: "",
+    // Jour de la vente (AAAA-MM-JJ), proposé à aujourd'hui.
+    dateVente: "",
     creerFacture: false,
   })
   const [venteSubmitting, setVenteSubmitting] = React.useState(false)
@@ -351,6 +353,7 @@ export default function RecoltesPage() {
       // la boutique) : jamais le barème indicatif ni un prix au kilo pour des tiges.
       prixKg: String(prixProposeDeVente(recolte.valorisation) ?? ""),
       quantiteVendue: recolte.quantite.toString(),
+      dateVente: jourLocalISO(new Date()),
       creerFacture: false,
     })
     setShowVenteDialog(true)
@@ -391,6 +394,14 @@ export default function RecoltesPage() {
       })
       return
     }
+    if (!venteData.dateVente) {
+      toast({
+        variant: "destructive",
+        title: "Jour de la vente manquant",
+        description: "Indiquez le jour où la vente a eu lieu.",
+      })
+      return
+    }
     if (!venteData.clientNom.trim()) {
       toast({
         variant: "destructive",
@@ -410,7 +421,9 @@ export default function RecoltesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           statut: "vendu",
-          dateVente: new Date().toISOString(),
+          // Le jour saisi, pas l'instant du clic : une vente de la veille
+          // saisie le 1er tombait dans le mois suivant (revue du 2026-12-19).
+          dateVente: venteData.dateVente,
           prixKg,
           prixTotal,
           quantiteVendue: quantite,
@@ -841,7 +854,7 @@ export default function RecoltesPage() {
                       {venduRecoltes.map((r) => (
                         <TableRow key={r.id}>
                           <TableCell>
-                            {r.dateVente ? format(new Date(r.dateVente), "dd/MM/yyyy", { locale: fr }) : "-"}
+                            {r.dateVente ? format(jourLocal(jourCivilStocke(r.dateVente) ?? r.dateVente), "dd/MM/yyyy", { locale: fr }) : "-"}
                           </TableCell>
                           <TableCell>
                             <div className="flex items-center gap-2">
@@ -1016,6 +1029,9 @@ export default function RecoltesPage() {
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Vendre cette récolte</DialogTitle>
+              <DialogDescription>
+                Indiquez le client, le prix et le jour où la vente a eu lieu.
+              </DialogDescription>
             </DialogHeader>
             {selectedRecolte && (
               <div className="space-y-4">
@@ -1026,8 +1042,9 @@ export default function RecoltesPage() {
                   </p>
                 </div>
                 <div>
-                  <Label>Client</Label>
+                  <Label htmlFor="vente-client">Client</Label>
                   <Combobox
+                    id="vente-client"
                     value={venteData.clientNom}
                     onValueChange={(v) => {
                       const client = clients.find(c => c.nom === v)
@@ -1043,8 +1060,9 @@ export default function RecoltesPage() {
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <Label>Prix {prixParUnite(uniteRecolte(selectedRecolte.unite))} ({symbole})</Label>
+                    <Label htmlFor="vente-prix">Prix {prixParUnite(uniteRecolte(selectedRecolte.unite))} ({symbole})</Label>
                     <ChampNombre
+                      id="vente-prix"
                       step="0.01"
                       min="0"
                       value={venteData.prixKg}
@@ -1052,14 +1070,26 @@ export default function RecoltesPage() {
                     />
                   </div>
                   <div>
-                    <Label>Quantité vendue ({libelleUniteQuantite(uniteRecolte(selectedRecolte.unite), 2)})</Label>
+                    <Label htmlFor="vente-quantite">Quantité vendue ({libelleUniteQuantite(uniteRecolte(selectedRecolte.unite), 2)})</Label>
                     <ChampNombre
+                      id="vente-quantite"
                       step={uniteRecolte(selectedRecolte.unite) === "kg" ? "0.01" : "1"}
                       min="0"
                       value={venteData.quantiteVendue}
                       onChange={(e) => setVenteData({ ...venteData, quantiteVendue: e.target.value })}
                     />
                   </div>
+                </div>
+                <div>
+                  <Label htmlFor="vente-date">Jour de la vente</Label>
+                  <Input
+                    id="vente-date"
+                    type="date"
+                    min={jourCivilStocke(selectedRecolte.date) ?? undefined}
+                    max={jourLocalISO(new Date())}
+                    value={venteData.dateVente}
+                    onChange={(e) => setVenteData({ ...venteData, dateVente: e.target.value })}
+                  />
                 </div>
                 {venteData.prixKg && venteData.quantiteVendue && (
                   <div className="p-3 bg-blue-50 rounded-lg">

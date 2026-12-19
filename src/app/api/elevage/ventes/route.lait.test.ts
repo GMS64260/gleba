@@ -121,3 +121,39 @@ describe('PATCH /api/elevage/ventes — correction d’une vente de lait cru', (
     expect(m.verifier).not.toHaveBeenCalled()
   })
 })
+
+// Revue du 2026-12-19 : le contrôle se faisait avant la transaction et son
+// verrou ; deux ventes simultanées de 8 L sur 10 L collectés passaient.
+describe('ventes de lait cru — contrôle sous le verrou du compte', () => {
+  it('prend le verrou avant de lire le lait disponible, à la création', async () => {
+    const { verrouillerReglements } = await import('@/lib/comptabilite/verrou-reglements')
+    const verrou = vi.mocked(verrouillerReglements)
+
+    await appel('POST', venteLait)
+
+    expect(verrou).toHaveBeenCalled()
+    expect(verrou.mock.invocationCallOrder[0]).toBeLessThan(m.verifier.mock.invocationCallOrder[0])
+  })
+
+  it('une alerte levée dans la transaction rend le 422 confirmable, sans créer la vente', async () => {
+    m.verifier.mockResolvedValue(alerte)
+
+    const res = await appel('POST', venteLait)
+
+    expect(res.status).toBe(422)
+    expect((await res.json()).code).toBe('LAIT_INDISPONIBLE')
+    expect(m.venteCreate).not.toHaveBeenCalled()
+  })
+
+  it('même ordre pour une correction : verrou, puis contrôle, et 422 sans écriture', async () => {
+    const { verrouillerReglements } = await import('@/lib/comptabilite/verrou-reglements')
+    const verrou = vi.mocked(verrouillerReglements)
+    m.verifier.mockResolvedValue(alerte)
+
+    const res = await appel('PATCH', { id: 12, quantite: 30 })
+
+    expect(res.status).toBe(422)
+    expect(verrou.mock.invocationCallOrder[0]).toBeLessThan(m.verifier.mock.invocationCallOrder[0])
+    expect(m.venteUpdate).not.toHaveBeenCalled()
+  })
+})

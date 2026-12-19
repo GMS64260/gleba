@@ -2,9 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import { livraisonLaitSchema } from '@/lib/validations/livraison-lait'
 
-const m = vi.hoisted(() => ({ auth: vi.fn(), create: vi.fn(), verifier: vi.fn() }))
+const m = vi.hoisted(() => ({ auth: vi.fn(), create: vi.fn(), verifier: vi.fn(), verrou: vi.fn() }))
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: m.auth }))
-vi.mock('@/lib/prisma', () => ({ default: { livraisonLait: { create: m.create } } }))
+vi.mock('@/lib/comptabilite/verrou-reglements', () => ({ verrouillerReglements: m.verrou }))
+vi.mock('@/lib/prisma', () => {
+  const tx = { livraisonLait: { create: m.create } }
+  return { default: { $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } }
+})
 vi.mock('@/lib/elevage/bilan-lait', async (original) => ({
   ...(await original<typeof import('@/lib/elevage/bilan-lait')>()),
   verifierDisponibiliteLait: m.verifier,
@@ -69,5 +73,13 @@ describe('POST /api/elevage/livraisons-lait — bilan sur 7 jours (2026-11-03)',
   it('enregistre sans alerte une livraison couverte par la traite', async () => {
     expect((await livrer({})).status).toBe(201)
     expect(m.create).toHaveBeenCalledTimes(1)
+  })
+
+  // Revue du 2026-12-19 : ni transaction ni verrou, une vente simultanée échappait au contrôle.
+  it('contrôle le lait sous le verrou du compte, avant d’écrire', async () => {
+    await livrer({})
+
+    expect(m.verrou.mock.invocationCallOrder[0]).toBeLessThan(m.verifier.mock.invocationCallOrder[0])
+    expect(m.verifier.mock.invocationCallOrder[0]).toBeLessThan(m.create.mock.invocationCallOrder[0])
   })
 })

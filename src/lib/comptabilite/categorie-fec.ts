@@ -50,23 +50,60 @@ export function categorieFecMiroirDepense<C extends string | null | undefined>(
   return categorie
 }
 
+/** Qualité d'un lot de bois → catégorie du plan (701820 et sous-comptes). */
+export function categorieFecBois(qualite: string | null | undefined): string {
+  if (!qualite) return 'bois'
+  if (qualite === "Bois d'œuvre") return 'bois_oeuvre'
+  if (qualite === 'Bois de chauffage') return 'bois_chauffage'
+  if (qualite === 'BRF' || qualite === 'Plaquette') return 'bois_brf'
+  return 'bois'
+}
+
 /**
- * Ligne d'une facture née d'une vente d'élevage ou d'un abattage : la facture
- * ne porte alors qu'une ligne, dont le libellé (« animal_vivant - Brebis 1234 »,
- * ou le seul nom de l'animal abattu) ne se devine pas par mots-clés.
- * `null` : facture sans source d'élevage, à classer par son libellé.
+ * Ligne d'une facture née d'une vente (élevage, abattage, récolte du potager,
+ * fruits ou bois du verger) : la facture ne porte alors qu'une ligne, dont le
+ * libellé (« animal_vivant - Brebis 1234 », « Radis », « Élagage - Noyer 2 »)
+ * ne se devine pas par mots-clés.
+ *
+ * Revue du 2026-12-19 : la même vente de radis sortait au compte 701100 sans
+ * facture et au 708000 avec facture, « radis » n'étant pas dans la liste de
+ * mots du classement par libellé. La source, quand elle est unique, donne la
+ * catégorie que la vente aurait eue sans facture :
+ *  - récolte du potager (`recoltesPotager` : nombre de récoltes qui portent
+ *    cette facture ; elles n'ont pas de relation Prisma) → légumes ;
+ *  - récolte d'arbre → fruits ;
+ *  - production de bois → selon sa qualité.
+ *
+ * `null` : facture sans source unique, à classer par son libellé.
+ *
+ * Limite connue : annuler la vente d'une récolte facturée (avoir total puis
+ * remise en stock) efface le lien de la récolte vers sa facture ; la facture
+ * et son avoir, qui se compensent, retombent alors ensemble sur le classement
+ * par libellé. Une trace d'origine portée par la ligne de facture lèverait
+ * cette limite.
  */
-export function categorieFecLigneFactureElevage(facture: {
-  lignes: unknown[]
-  ventesProduits?: Array<{ type: string | null }>
-  abattages?: unknown[]
-}): string | null {
+export function categorieFecLigneFactureElevage(
+  facture: {
+    lignes: unknown[]
+    ventesProduits?: Array<{ type: string | null }>
+    abattages?: unknown[]
+    recoltesArbres?: unknown[]
+    productionsBois?: Array<{ qualiteBois: string | null }>
+  },
+  recoltesPotager = 0,
+): string | null {
   if (facture.lignes.length !== 1) return null
   const ventes = facture.ventesProduits ?? []
   const abattages = facture.abattages ?? []
-  if (ventes.length === 1 && abattages.length === 0) return categorieFecVenteElevage(ventes[0].type)
-  if (abattages.length === 1 && ventes.length === 0) return 'viande'
-  return null
+  const fruits = facture.recoltesArbres ?? []
+  const bois = facture.productionsBois ?? []
+  // Une seule source, tous types confondus : une facture mixte n'est jamais forcée.
+  if (ventes.length + abattages.length + fruits.length + bois.length + recoltesPotager !== 1) return null
+  if (ventes.length === 1) return categorieFecVenteElevage(ventes[0].type)
+  if (abattages.length === 1) return 'viande'
+  if (recoltesPotager === 1) return 'legumes'
+  if (fruits.length === 1) return 'fruits'
+  return categorieFecBois(bois[0].qualiteBois)
 }
 
 /**

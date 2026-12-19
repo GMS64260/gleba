@@ -1464,11 +1464,19 @@ function VentesSubTab({ year }: { year?: number } = {}) {
       }
       // Bilan matière du lait (2026-11-03) : une vente de lait cru au-delà de
       // la traite des 7 derniers jours demande confirmation.
-      const envoi = await envoyerAvecConfirmationLait((confirmer) => fetch('/api/elevage/ventes', {
-        method: isEdit ? 'PATCH' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isEdit ? versionLigne.joindre(confirmer ? { ...body, confirmerLaitIndisponible: true } : body) : confirmer ? { ...body, confirmerLaitIndisponible: true } : body),
-      }))
+      // Même mécanisme pour un fromage dont le lot contient du lait écarté.
+      const envoi = await envoyerAvecConfirmationLait((confirmer, confirmations) => {
+        const corps = {
+          ...body,
+          ...(confirmer ? { confirmerLaitIndisponible: true } : {}),
+          ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}),
+        }
+        return fetch('/api/elevage/ventes', {
+          method: isEdit ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(isEdit ? versionLigne.joindre(corps) : corps),
+        })
+      })
       if (!envoi) return
       const { res: response, json } = envoi
       // Vente modifiée ailleurs : la saisie reste ouverte, un second envoi l'impose.

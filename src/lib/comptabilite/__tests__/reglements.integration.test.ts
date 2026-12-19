@@ -47,6 +47,7 @@ const entree = (id: number, montant: string, cle = randomUUID()) => ({
   reference: 'REFERENCE-QA',
   cleIdempotence: cle,
 })
+const EMETTEUR_FICTIF = { devise: 'EUR', territoire: 'METROPOLE' }
 async function facture(montant = 100, userId = identite.id) {
   return db.facture.create({
     data: {
@@ -58,6 +59,11 @@ async function facture(montant = 100, userId = identite.id) {
       totalTTC: montant,
       statut: 'emise',
       date: new Date('2026-10-27'),
+      // Une facture émise fige la devise de son émetteur (`facture-utils`).
+      // Sans elle, une pièce datée après le 2026-06-29 est de devise
+      // indéterminée et refusée au règlement : onze tests échouaient sur des
+      // données de test que la production ne produit pas (revue du 2026-12-19).
+      emetteurSnapshot: EMETTEUR_FICTIF,
     },
   })
 }
@@ -365,6 +371,7 @@ describe.skipIf(!active)('règlements et rapprochement sur PostgreSQL isolé', (
         totalHT: 20,
         totalTVA: 0,
         totalTTC: 20,
+        emetteurSnapshot: EMETTEUR_FICTIF,
       },
     })
     expect(

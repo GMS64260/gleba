@@ -22,6 +22,8 @@ import {
   refusStockFromage,
   stockDuLotFromage,
   verrouillerEtVerifierStockFromage,
+  laitEcarteDuLot,
+  FromageLaitEcarteError,
 } from '@/lib/elevage/stock-fromage'
 import { sortieCaveDepuisVente } from '@/lib/elevage/cave-fromage'
 import { createVenteFromVenteProduit, deleteAutoEntry } from '@/lib/auto-compta'
@@ -35,7 +37,8 @@ import { verifierPointageDetaille } from '@/lib/comptabilite/suivi-reglement-sou
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { invalidateKpi } from '@/lib/kpi'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
-import { corpsLaitIndisponible, estVenteEnLitres, jourParis, verifierDisponibiliteLait } from '@/lib/elevage/bilan-lait'
+import { corpsLaitIndisponible, estVenteEnLitres, jourParis, LaitIndisponibleError, verifierDisponibiliteLait } from '@/lib/elevage/bilan-lait'
+import { CODE_FROMAGE_LAIT_ECARTE } from '@/lib/elevage/lait-indisponible'
 import {
   StockOeufsVenteError,
   supprimerStockOeufsVente,
@@ -291,16 +294,18 @@ export async function POST(request: NextRequest) {
 
     // Bilan matière du lait (2026-11-03) : une vente de lait cru qui dépasse
     // le lait collecté sur 7 jours demande confirmation (422 confirmable).
-    // Contrôle indicatif, hors transaction : il ne réserve aucun litre.
-    if (type === 'lait' && estVenteEnLitres(unite) && parsed.data.confirmerLaitIndisponible !== true) {
-      const alerte = await verifierDisponibiliteLait(prisma, session.user.id, {
-        ajout: [{ jour: jourParis(date || new Date()), poste: 'venduCru', litres: quantite }],
-      })
-      if (alerte) return NextResponse.json(corpsLaitIndisponible(alerte), { status: 422 })
-    }
-
+    // Revue du 2026-12-19 : le contrôle se faisait avant la transaction ; deux
+    // ventes simultanées de 8 L sur 10 L collectés passaient toutes les deux.
+    // Il se fait sous le verrou du compte, comme pour une fabrication : la
+    // seconde vente lit la première. Il ne réserve toujours aucun litre.
     const result = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session.user.id)
+      if (type === 'lait' && estVenteEnLitres(unite) && parsed.data.confirmerLaitIndisponible !== true) {
+        const alerte = await verifierDisponibiliteLait(tx, session.user.id, {
+          ajout: [{ jour: jourParis(date || new Date()), poste: 'venduCru', litres: quantite }],
+        })
+        if (alerte) throw new LaitIndisponibleError(alerte)
+      }
       if (type === 'animal_vivant' && parsed.data.animalId) {
         await tx.$queryRaw`SELECT id FROM animaux WHERE id = ${parsed.data.animalId} AND user_id = ${session.user.id} FOR UPDATE`
         const animal = await tx.animal.findFirst({ where: { id: parsed.data.animalId, userId: session.user.id } })
@@ -321,6 +326,11 @@ export async function POST(request: NextRequest) {
         // Même garde de date que le pré-contrôle, sur le lot relu sous verrou.
         const refusDate = refusVenteFromage(lotVerrouille, date || new Date())
         if (refusDate) throw new StockFromageError(refusDate)
+        // Lait écarté dans ce lot : confirmation demandée, jamais de blocage.
+        if (parsed.data.confirmerLaitEcarte !== true) {
+          const ecarte = await laitEcarteDuLot(tx, session.user.id, fromageSortie.lotFromageId)
+          if (ecarte) throw new FromageLaitEcarteError(ecarte)
+        }
       }
       const vente = await tx.venteProduit.create({
         data: {
@@ -475,6 +485,10 @@ export async function POST(request: NextRequest) {
     }
     if (error instanceof StockRucheError) {
       return NextResponse.json({ error: error.message }, { status: error.status })
+    }
+    if (error instanceof LaitIndisponibleError) return NextResponse.json(corpsLaitIndisponible(error.alerte), { status: 422 })
+    if (error instanceof FromageLaitEcarteError) {
+      return NextResponse.json({ error: error.message, code: CODE_FROMAGE_LAIT_ECARTE, details: error.alerte }, { status: 422 })
     }
     console.error('POST /api/elevage/ventes error:', error)
     return NextResponse.json(
@@ -750,6 +764,9 @@ export async function PATCH(request: NextRequest) {
     // Bilan matière du lait (2026-11-03) : une correction qui change le volume,
     // l'unité ou le jour d'une vente de lait cru est recontrôlée, la vente
     // corrigée étant retirée de l'état d'arrivée. Réduire n'alerte jamais.
+    // Revue du 2026-12-19 : contrôlé sous le verrou du compte, dans la
+    // transaction (une vente concurrente échappait au contrôle fait avant).
+    let controleLait: Parameters<typeof verifierDisponibiliteLait>[2] | null = null
     if (existing.type === 'lait' && body.confirmerLaitIndisponible !== true) {
       const dateFinale = updateData.date ?? existing.date
       const quantiteFinale = updateData.quantite ?? existing.quantite
@@ -759,12 +776,11 @@ export async function PATCH(request: NextRequest) {
         || uniteFinale !== existing.unite
       if (change && estVenteEnLitres(uniteFinale)) {
         const source = `vente:${existing.id}`
-        const alerte = await verifierDisponibiliteLait(prisma, userId, {
+        controleLait = {
           ajout: [{ jour: jourParis(dateFinale), poste: 'venduCru', litres: quantiteFinale, source }],
           retirerSource: source,
           jours: [jourParis(existing.date)],
-        })
-        if (alerte) return NextResponse.json(corpsLaitIndisponible(alerte), { status: 422 })
+        }
       }
     }
 
@@ -804,6 +820,10 @@ export async function PATCH(request: NextRequest) {
       })
       if (aChange) {
         throw new ReglementVenteError('Cette vente a changé. Rechargez la liste avant de la modifier.')
+      }
+      if (controleLait) {
+        const alerte = await verifierDisponibiliteLait(tx, userId, controleLait)
+        if (alerte) throw new LaitIndisponibleError(alerte)
       }
       // FOOD-01 (revue du 2026-11-11) : corriger le jour d'une vente de fromage
       // repasse la garde de date de la vente directe, sous le verrou du lot.
@@ -968,6 +988,7 @@ export async function PATCH(request: NextRequest) {
     if (error instanceof StockRucheError) {
       return NextResponse.json({ error: error.message }, { status: error.status })
     }
+    if (error instanceof LaitIndisponibleError) return NextResponse.json(corpsLaitIndisponible(error.alerte), { status: 422 })
     console.error('PATCH /api/elevage/ventes error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la modification', details: "Erreur interne du serveur" },

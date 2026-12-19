@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
 import { todayLocalISO } from "@/lib/format-utils"
+import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 
 type LotCave = {
   id: string
@@ -120,7 +121,9 @@ export function AffinageSubTab() {
       const enKg = poidsKg > 0
       const quantite = enKg ? poidsKg : nbPieces
       if (!(quantite > 0)) { toast({ variant: "destructive", title: "Quantité requise", description: "Indiquez les pièces ou le poids vendus." }); return }
-      const res = await fetch("/api/elevage/ventes", {
+      // Un lot qui contient du lait écarté demande une confirmation (422
+      // `FROMAGE_LAIT_ECARTE`) : la vente repart confirmée, ou la saisie reste ouverte.
+      const envoi = await envoyerAvecConfirmationLait((_confirmer, confirmations) => fetch("/api/elevage/ventes", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           date: form.date,
@@ -133,9 +136,11 @@ export function AffinageSubTab() {
           lotFromageId: sortie.id,
           paye: form.paye,
           modeReglement: form.modeReglement || null,
+          ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}),
         }),
-      })
-      const j = await res.json()
+      }))
+      if (!envoi) return
+      const { res, json: j } = envoi
       if (!res.ok) { toast({ variant: "destructive", title: "Erreur", description: j.error }); return }
       toast({ title: "Vente enregistrée", description: `${quantite} ${enKg ? "kg" : "pièce(s)"} · ${(quantite * prixUnitaire).toLocaleString("fr-FR")} €` })
       setSortie(null); resetForm(); reload()
@@ -269,6 +274,12 @@ export function AffinageSubTab() {
                   <div><Label>Prix unitaire (€)</Label><ChampDecimal name="prixUnitaire" placeholder="par pièce ou par kg" value={form.prixUnitaire} onValeur={(v) => setForm((f) => ({ ...f, prixUnitaire: v }))} /></div>
                   <div><Label>Client (optionnel)</Label><Input value={form.client} onChange={(e) => setForm((f) => ({ ...f, client: e.target.value }))} /></div>
                 </div>
+                {/* Revue du 2026-12-19 : la boutique en ligne ne sort pas encore le
+                    fromage de la cave ; ressaisir ici une commande déjà encaissée
+                    créait une seconde recette. */}
+                <p className="text-xs text-muted-foreground">
+                  Une vente déjà encaissée par la boutique en ligne est déjà en comptabilité : ne la saisissez pas ici en « Vente », la recette serait comptée deux fois. La boutique ne sort pas encore le fromage de la cave.
+                </p>
                 <ChampsEncaissement
                   idPrefix="cave-vente"
                   value={form}

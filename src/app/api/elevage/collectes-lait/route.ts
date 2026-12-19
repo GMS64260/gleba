@@ -20,7 +20,7 @@ import { causesAttenteCollectes, soinCouvrantCollecte } from '@/lib/elevage/atte
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
-import { protegerCollecteAffectee } from '@/lib/elevage/collecte-affectee'
+import { protegerCollecteAffectee, refuserAffectationHorsFabrication } from '@/lib/elevage/collecte-affectee'
 import {
   estAnimalCollectableLait,
   estLotCollectableLait,
@@ -255,6 +255,7 @@ export async function POST(request: NextRequest) {
         },
       })
       if (existing) protegerCollecteAffectee(existing, { ...data, date: day })
+      else refuserAffectationHorsFabrication(data.lotFromageId)
       const ecarte = soinCouvrant !== null || (body.ecarteAttente !== undefined ? data.ecarteAttente : existing?.ecarteAttente ?? false)
 
       const payload = {

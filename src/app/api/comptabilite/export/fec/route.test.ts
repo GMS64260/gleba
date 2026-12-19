@@ -207,3 +207,22 @@ it.each([
   expect(ecriture[0].JournalCode).toBe(journal)
   expect(ecriture.find((l) => l.Debit !== '0,00')?.CompteNum).toBe(paye ? '512100' : '411000')
 })
+
+// Revue du 2026-12-19 : « radis » n'est pas dans les mots du classement par
+// libellé ; la même vente sortait au 701100 sans facture et au 708000 avec.
+it('la facture née d’une récolte de radis sort au 701100, comme la vente sans facture', async () => {
+  const db = (await import('@/lib/prisma')).default as unknown as { facture: { findMany: ReturnType<typeof vi.fn> } }
+  db.facture.findMany.mockResolvedValueOnce([{
+    id: 42, userId: 'u1', numero: 'F-2026-0001', type: 'facture', date: new Date('2026-06-02'), statut: 'payee',
+    clientId: null, clientNom: 'Marché', totalHT: 18.96, totalTVA: 1.04, totalTTC: 20, totauxParTauxTva: null,
+    modePaiement: 'especes', factureOrigineId: null, emetteurSnapshot: { devise: 'EUR', territoire: 'METROPOLE' },
+    lignes: [{ description: 'Radis', montantHT: 18.96, montantTVA: 1.04, tauxTVA: 5.5 }],
+    ventesProduits: [], abattages: [], recoltesArbres: [], productionsBois: [],
+  }])
+  etat.recoltes = [{ id: 8, userId: 'u1', statut: 'vendu', factureId: 42, quantite: 10, prixKg: 2, prixTotal: 20,
+    date: new Date('2026-06-01'), dateVente: new Date('2026-06-02'), especeId: 'Radis', espece: { id: 'Radis' }, clientNom: 'Marché' }]
+  const lignes = (await exporter()).filter((l) => l.PieceRef === 'F-2026-0001')
+  expect(lignes.length).toBeGreaterThan(0)
+  expect(lignes.some((l) => l.CompteNum === '701100')).toBe(true)
+  expect(lignes.some((l) => l.CompteNum === '708000')).toBe(false)
+})

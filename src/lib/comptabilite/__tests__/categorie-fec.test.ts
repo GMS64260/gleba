@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  categorieFecBois,
   categorieFecLigneAvoir,
   categorieFecLigneFactureElevage,
   categorieFecMiroirDepense,
@@ -29,6 +30,43 @@ describe('classement FEC des écritures d’élevage', () => {
     // Facture libre, ou à plusieurs lignes : classement par libellé (null ici).
     expect(categorieFecLigneFactureElevage({ lignes: ligne, ventesProduits: [], abattages: [] })).toBeNull()
     expect(categorieFecLigneFactureElevage({ lignes: [...ligne, ...ligne], ventesProduits: [{ type: 'oeufs' }] })).toBeNull()
+  })
+})
+
+// Revue du 2026-12-19 : la même vente de radis sortait au 701100 sans facture
+// et au 708000 avec facture (« radis » absent des mots du classement par libellé).
+describe('classement FEC d’une facture née d’une récolte, de fruits ou de bois', () => {
+  const ligne = [{ description: 'Radis' }]
+
+  it('une facture liée à une seule récolte du potager est classée en légumes, comme la vente sans facture', () => {
+    expect(categorieFecLigneFactureElevage({ lignes: ligne }, 1)).toBe('legumes')
+    expect(compteVente(categorieFecLigneFactureElevage({ lignes: [{ description: 'Pomme de terre' }] }, 1)).num).toBe('701100')
+  })
+
+  it('fruits du verger et bois sont classés par leur source', () => {
+    expect(categorieFecLigneFactureElevage({ lignes: [{ description: 'Noyer 2 - Noyer' }], recoltesArbres: [{ id: 1 }] })).toBe('fruits')
+    expect(categorieFecLigneFactureElevage({ lignes: [{ description: 'Élagage - Noyer 2' }], productionsBois: [{ qualiteBois: 'Bois de chauffage' }] })).toBe('bois_chauffage')
+    expect(categorieFecLigneFactureElevage({ lignes: [{ description: 'Élagage' }], productionsBois: [{ qualiteBois: null }] })).toBe('bois')
+    expect(categorieFecBois('BRF')).toBe('bois_brf')
+  })
+
+  it('une facture à plusieurs sources ou à plusieurs lignes n’est jamais forcée', () => {
+    expect(categorieFecLigneFactureElevage({ lignes: ligne }, 2)).toBeNull()
+    expect(categorieFecLigneFactureElevage({ lignes: ligne, recoltesArbres: [{ id: 1 }] }, 1)).toBeNull()
+    expect(categorieFecLigneFactureElevage({ lignes: ligne, ventesProduits: [{ type: 'oeufs' }] }, 1)).toBeNull()
+    expect(categorieFecLigneFactureElevage({ lignes: [...ligne, ...ligne] }, 1)).toBeNull()
+  })
+})
+
+// Revue du 2026-12-19 : clés de catégorie de la boutique en ligne.
+describe('catégories de la boutique face au plan comptable', () => {
+  it.each([
+    ['legumes', '701100'], ['fruits', '701200'], ['oeufs', '701300'], ['viande', '701400'],
+    ['transformations', '701500'], ['miel', '701600'],
+    // Pas de compte arrêté pour les fleurs : elles restent en activité annexe.
+    ['fleurs', '708000'], ['autre', '708000'],
+  ])('« %s » sort au compte %s', (cle, compte) => {
+    expect(compteVente(cle).num).toBe(compte)
   })
 })
 
