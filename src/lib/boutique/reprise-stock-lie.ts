@@ -32,6 +32,14 @@ import { motifBlocageRattachement } from '@/lib/commercial/engagements-rattachem
 
 type MouvementARapprocher = { source: 'oeufs' | 'ruche'; id: string; productionId: number; type: string; date: string; quantite: number; unite: string }
 
+/**
+ * La reprise ne connaît que les œufs et la ruche, ses seules règles de
+ * rattachement et de contrôle d'ambiguïté. Un produit relié au fromage de la
+ * cave (2026-12-19) ne fige rien sur d'anciennes commandes, peut-être déjà
+ * ressaisies à la main en cave, et ne sort rien ici.
+ */
+const TYPES_REPRISE = ['oeufs', 'ruche'] as const
+
 export type EvenementReprise =
   | { objet: 'produit'; produitId: number; issue: 'relie'; type: string; ref: string; conditionnement: number }
   | { objet: 'produit'; produitId: number; issue: 'non_relie'; raison: string }
@@ -146,7 +154,7 @@ export async function reprendreStockLieExploitation(prisma: PrismaClient, userId
       // Les produits supprimés sont aussi lus : aucun lien ne peut être déduit,
       // mais leur exclusion doit rester visible, même au prochain passage.
       const aFiger = await tx.ligneCommandeBoutique.findMany({
-        where: { stockLieType: null, commande: { userId }, OR: [{ produit: null }, { produit: { userId, stockLieType: { not: null } } }] },
+        where: { stockLieType: null, commande: { userId }, OR: [{ produit: null }, { produit: { userId, stockLieType: { in: [...TYPES_REPRISE] } } }] },
         include: { produit: true, mouvementsStock: { where: { userId, origineRetourId: null }, select: { id: true } } }, orderBy: { id: 'asc' },
       })
       for (const l of aFiger) {
@@ -172,8 +180,8 @@ export async function reprendreStockLieExploitation(prisma: PrismaClient, userId
 
       // 3. Sortie des lignes des commandes déjà matérialisées, à leur date.
       const commandes = await tx.commandeBoutique.findMany({
-        where: { userId, statut: { not: 'annulee' }, OR: [{ statut: 'livree' }, { paiementStatut: 'Confirmé' }, { venteManuelleId: { not: null } }], lignes: { some: { stockLieType: { not: null } } } },
-        include: { lignes: { where: { stockLieType: { not: null } }, orderBy: { id: 'asc' }, include: { mouvementsStock: { where: { userId, origineRetourId: null }, select: { id: true } } } }, venteManuelle: { select: { date: true } } },
+        where: { userId, statut: { not: 'annulee' }, OR: [{ statut: 'livree' }, { paiementStatut: 'Confirmé' }, { venteManuelleId: { not: null } }], lignes: { some: { stockLieType: { in: [...TYPES_REPRISE] } } } },
+        include: { lignes: { where: { stockLieType: { in: [...TYPES_REPRISE] } }, orderBy: { id: 'asc' }, include: { mouvementsStock: { where: { userId, origineRetourId: null }, select: { id: true } } } }, venteManuelle: { select: { date: true } } },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       })
       // Tout ou rien par ligne : un refus en cours de FIFO ne laisse aucune écriture.

@@ -267,6 +267,7 @@ export const PERIMETRE_EFFACEMENT = {
   Account: { ...COMPTE, domaine: 'compte', motif: 'Liaison de connexion externe (Auth.js).' },
   UserPreference: { ...COMPTE, domaine: 'compte', motif: 'Préférences d’interface du compte.', aValider: 'Certaines préférences décrivent l’exploitation (modules actifs, unités) : les remettre à zéro avec les données ?' },
   Exploitation: { ...COMPTE, domaine: 'compte', bases: ['RGPD_6_1_B', 'COM_L123_22'], motif: 'Identité légale de l’émetteur (factures, FEC, registres).', condition: 'Reste nécessaire tant que des pièces comptables, de caisse ou des registres sont conservés.' },
+  RegimeTvaPeriode: { ...COMPTE, domaine: 'compte', bases: ['RGPD_6_1_B', 'COM_L123_22'], motif: 'Historique du régime de TVA de l’émetteur (FEC, aide CA3).', condition: 'Suit la fiche de l’exploitation.' },
   AbonnementGleba: { ...COMPTE, domaine: 'compte', motif: 'Contrat du service Gleba avec le producteur.' },
 
   // Support et retours (suivent le compte)

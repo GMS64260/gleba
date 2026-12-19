@@ -14,7 +14,7 @@
 
 ## Résumé
 
-183 modèles Prisma classés : 69 à effacer, 93 à conserver, 0 à anonymiser, 21 hors périmètre. 45 modèles portent un point à valider par Guillaume.
+184 modèles Prisma classés : 69 à effacer, 94 à conserver, 0 à anonymiser, 21 hors périmètre. 45 modèles portent un point à valider par Guillaume.
 
 Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la reprise des référentiels partagés par « Communauté Gleba » et la signature « Ancien membre » des versions publiées s’appliquent à la suppression du compte (`reprendreReferentielCommunaute`, `src/lib/account-lifecycle.ts`).
 
@@ -51,6 +51,7 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 | `Account` | Conserver | proprietaire | Liaison de connexion externe (Auth.js). | Tant que le compte existe ; effacé à la suppression du compte. | [Règlement (UE) 2016/679 (RGPD), art. 6, 1, b](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | — |
 | `UserPreference` | Conserver | proprietaire | Préférences d’interface du compte. | Tant que le compte existe ; effacé à la suppression du compte. | [Règlement (UE) 2016/679 (RGPD), art. 6, 1, b](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | Oui |
 | `Exploitation` | Conserver | proprietaire | Identité légale de l’émetteur (factures, FEC, registres). Reste nécessaire tant que des pièces comptables, de caisse ou des registres sont conservés. | Tant que le compte existe ; effacé à la suppression du compte. | [Règlement (UE) 2016/679 (RGPD), art. 6, 1, b](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) ; [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) | — | — |
+| `RegimeTvaPeriode` | Conserver | proprietaire | Historique du régime de TVA de l’émetteur (FEC, aide CA3). Suit la fiche de l’exploitation. | Tant que le compte existe ; effacé à la suppression du compte. | [Règlement (UE) 2016/679 (RGPD), art. 6, 1, b](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) ; [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) | — | — |
 | `AbonnementGleba` | Conserver | proprietaire | Contrat du service Gleba avec le producteur. | Tant que le compte existe ; effacé à la suppression du compte. | [Règlement (UE) 2016/679 (RGPD), art. 6, 1, b](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | — |
 
 ### Support et retours

@@ -1,3 +1,4 @@
+import { chargerHistoriqueRegimeTva, collecteTvaAu, datePaieLait } from '@/lib/comptabilite/regime-tva-historique'
 import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
@@ -20,7 +21,6 @@ import { libellesVenteBois } from '@/lib/verger/production-bois'
 import { montantVenteFruit } from '@/lib/verger/montant-vente'
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
 import { cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
-import { collecteTvaFrancaise } from '@/lib/territoires'
 import { synchroniserReglementSource, verifierSuppressionSourceReglee, rattacherReglementsFacture } from '@/lib/comptabilite/suivi-reglement-source'
 
 // ============================================================
@@ -425,6 +425,33 @@ export async function createVenteFromVenteProduit(
 }
 
 /**
+ * Après un changement dans l'historique du régime de TVA : remet la recette
+ * enregistrée de chaque paie de lait au régime en vigueur à SA date. Sans cela,
+ * une paie saisie au réel (500 € + 27,50 €) puis couverte par une franchise
+ * antidatée sortirait à 527,50 € de produit au FEC. Seules les paies dont le
+ * taux enregistré ne correspond plus sont régénérées ; leur pointage est gardé.
+ */
+export async function realignerMiroirsPaiesLait(tx: Prisma.TransactionClient, userId: string): Promise<number> {
+  const [paies, miroirs, historique, exploitation] = await Promise.all([
+    tx.paieLait.findMany({ where: { userId }, select: { annee: true, mois: true, montantHT: true, litres: true, laiterie: true } }),
+    tx.venteManuelle.findMany({ where: { userId, auto: true, sourceType: 'paie_lait' }, select: { sourceId: true, date: true, tauxTVA: true } }),
+    chargerHistoriqueRegimeTva(tx, userId),
+    tx.exploitation.findUnique({ where: { userId }, select: { regimeTva: true } }),
+  ])
+  const miroir = new Map(miroirs.map((m) => [m.sourceId, m]))
+  let regenerees = 0
+  for (const p of paies) {
+    const m = miroir.get(p.annee * 100 + p.mois)
+    if (!m) continue
+    const attendu = collecteTvaAu(historique, m.date, exploitation?.regimeTva) ? 5.5 : 0
+    if ((m.tauxTVA ?? 0) === attendu) continue
+    await upsertVenteFromPaieLait(tx, userId, { annee: p.annee, mois: p.mois, montantHT: Number(p.montantHT), litres: p.litres == null ? null : Number(p.litres), laiterie: p.laiterie, date: m.date })
+    regenerees++
+  }
+  return regenerees
+}
+
+/**
  * Cree une VenteManuelle quand une PaieLait (chèque de la laiterie) est saisie.
  *
  * Le chèque de lait est le revenu n°1 d'un éleveur laitier livreur : sans cette
@@ -471,11 +498,13 @@ export async function upsertVenteFromPaieLait(
   // remboursement forfaitaire ou non assujettie, la laiterie verse le hors
   // taxe ; majorer créait 5,5 % de chiffre d'affaires fictif (9 495 € pour
   // 9 000 €), repris tel quel par le KPI et le FEC.
+  // Régime en vigueur à la date de la paie, pas celui d'aujourd'hui : corriger
+  // une paie de janvier après un changement de régime ne la requalifie pas.
+  const dateVente = paie.date ? new Date(paie.date) : datePaieLait(paie.annee, paie.mois)
   const exploitation = await tx.exploitation.findUnique({ where: { userId }, select: { regimeTva: true } })
-  const taux = collecteTvaFrancaise(exploitation?.regimeTva) ? 5.5 : 0
+  const taux = collecteTvaAu(await chargerHistoriqueRegimeTva(tx, userId), dateVente, exploitation?.regimeTva) ? 5.5 : 0
   const montantTVA = (montantHT * taux) / 100
   const montantTTC = montantHT + montantTVA
-  const dateVente = paie.date ? new Date(paie.date) : new Date(paie.annee, paie.mois - 1, 1)
   const litres = paie.litres != null ? Number(paie.litres) : null
   const moisLabel = `${String(paie.mois).padStart(2, '0')}/${paie.annee}`
 

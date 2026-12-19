@@ -20,6 +20,8 @@ export interface ArticleStockCommercial {
   statutBio: string | null
   href: string
   dateLot?: string
+  /** Regroupement des lots d'un même produit (type de fromage) : la boutique le vend sans désigner le lot. */
+  groupe?: string
   avertissements?: string[]
   /**
    * Délai avant récolte légal en cours (verdict bloquant de

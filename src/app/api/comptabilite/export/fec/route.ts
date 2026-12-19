@@ -10,12 +10,13 @@
  * sinon le fichier ne peut être nommé conformément au format imposé.
  */
 
+import { chargerHistoriqueRegimeTva, collecteTvaAu } from '@/lib/comptabilite/regime-tva-historique'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { montantVenteFruit, periodeVenteVerger } from '@/lib/verger/montant-vente'
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
-import { genererFec, serialiserFec, validerEquilibre, type FecInputVente, type FecInputDepense } from '@/lib/comptabilite/fec'
+import { genererFec, serialiserFec, validerEquilibre, type FecInputVente, type FecInputDepense, ventilationSourceBruteFec } from '@/lib/comptabilite/fec'
 import { getTerritoire, collecteTvaFrancaise } from '@/lib/territoires'
 import { categorieFecBois, categorieFecLigneFactureElevage, categorieFecMiroirDepense, categorieFecMiroirVente, categorieFecVenteElevage } from '@/lib/comptabilite/categorie-fec'
 import { chargerSuiviDesSources, cleSource } from '@/lib/comptabilite/suivi-ecriture'
@@ -248,8 +249,7 @@ async function exporterFec(request: NextRequest) {
     // Audit compta 2026-06 : 10 % — aligné sur l'écriture auto et la facture
     // bois (auto-compta.ts, arbres/bois/[id]) ; le FEC sortait 20 %.
     const tauxTVA = TAUX_TVA_BOIS_PAR_DEFAUT
-    const ht = Math.round((ttc / (1 + tauxTVA / 100)) * 100) / 100
-    const tva = Math.round((ttc - ht) * 100) / 100
+    const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
     const desc = `Vente bois — ${b.arbre?.espece || b.arbre?.nom || b.qualiteBois || 'lot'} (${b.numLot ?? `#${b.id}`})`
     ventesIn.push({
       id: 1_000_000 + b.id,           // décalage pour éviter collision id
@@ -268,8 +268,7 @@ async function exporterFec(request: NextRequest) {
     const ttc = montantVenteFruit(r)
     if (ttc <= 0) continue
     const tauxTVA = 5.5  // Fruits frais : 5.5% TVA réduite
-    const ht = Math.round((ttc / (1 + tauxTVA / 100)) * 100) / 100
-    const tva = Math.round((ttc - ht) * 100) / 100
+    const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
     const desc = `Vente fruits — ${r.arbre?.espece || r.arbre?.nom || 'lot'} (${r.numLot ?? `#${r.id}`})`
     ventesIn.push({
       id: 2_000_000 + r.id,
@@ -297,8 +296,7 @@ async function exporterFec(request: NextRequest) {
     // Audit compta 2026-06 : taux réel de la vente (le FEC hardcodait 5,5 %
     // même pour une vente saisie à 10/20 %)
     const tauxTVA = v.tauxTVA ?? 5.5
-    const ht = Math.round((ttc / (1 + tauxTVA / 100)) * 100) / 100
-    const tva = Math.round((ttc - ht) * 100) / 100
+    const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
     ventesIn.push({
       id: 3_000_000 + v.id,
       date: v.date,
@@ -315,8 +313,7 @@ async function exporterFec(request: NextRequest) {
   for (const r of ventesPotager) {
     const ttc = r.prixTotal || r.quantite * (r.prixKg || 0)
     const tauxTVA = 5.5
-    const ht = Math.round((ttc / (1 + tauxTVA / 100)) * 100) / 100
-    const tva = Math.round((ttc - ht) * 100) / 100
+    const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
     ventesIn.push({
       id: 4_000_000 + r.id,
       date: r.dateVente ?? r.date,
@@ -338,8 +335,7 @@ async function exporterFec(request: NextRequest) {
     if (!((a.prixVente ?? 0) > 0)) continue
     const ttc = a.prixVente as number
     const tauxTVA = 5.5
-    const ht = Math.round((ttc / (1 + tauxTVA / 100)) * 100) / 100
-    const tva = Math.round((ttc - ht) * 100) / 100
+    const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
     ventesIn.push({
       id: 5_000_000 + a.id,
       date: a.date,
@@ -428,7 +424,11 @@ async function exporterFec(request: NextRequest) {
   // de TVA au FEC (les écritures auto/manuelles ont un taux 5,5/20 par défaut
   // qui contredirait le régime déclaré — audit 2026-07 #10).
   const sansTva = !collecteTvaFrancaise(exploitation?.regimeTva)
-  const lignes = genererFec({ ventes: ventesIn, depenses: depensesIn, factures: facturesIn, sansTva, exercice, ...journalReglements })
+  // Une opération sans contexte figé suit le régime en vigueur à sa date, pas
+  // celui d'aujourd'hui : un changement de régime ne réécrit pas l'exercice passé.
+  const historiqueTva = await chargerHistoriqueRegimeTva(prisma, userId)
+  const sansTvaAu = (date: Date) => !collecteTvaAu(historiqueTva, date, exploitation?.regimeTva)
+  const lignes = genererFec({ ventes: ventesIn, depenses: depensesIn, factures: facturesIn, sansTva, sansTvaAu, exercice, ...journalReglements })
   const validation = validerEquilibre(lignes)
 
   if (check) {

@@ -16,7 +16,12 @@ export type LigneRecetteFromage = { articleStockType: string | null; articleStoc
 export type FactureFromage = { id: number; numero?: string | null; type: string; statut: string; date: Date; factureOrigineId: number | null; totalTTC: number; emetteurSnapshot: unknown; ventesAtelier?: VenteFacturee[]; lignes: LigneRecetteFromage[] }
 export type MouvementVenteFromage = { id: string; lotFromageId: string; date: Date; quantite: number; unite: string; poidsKg: number | null; factureId: number | null; documentId: string | null }
 export type VenteNetteFromage = { lotFromageId: string; typeFromage: string; quantite: number; unite: string; prixTotal: number; kgVendus: number | null; poidsVenduEstime: boolean; avertissementValorisation?: string }
-export type SourcesVentesFromage = { lots: LotVentesFromage[]; atelier: VenteAtelierFromage[]; factures: FactureFromage[]; mouvements: MouvementVenteFromage[] }
+/** Fromage vendu sans pièce commerciale : au marché (ticket de caisse) ou par
+ * la boutique en ligne (commande). La recette comptable existe déjà ailleurs ;
+ * elle est seulement relue. Montant TTC net signé (un remboursement est
+ * négatif), quantité signée (une pièce rendue est négative). */
+export type VenteDirecteFromage = { source: string; lotFromageId: string; date: Date; unite: string; quantite: number; poidsKg: number | null; montant: number }
+export type SourcesVentesFromage = { lots: LotVentesFromage[]; atelier: VenteAtelierFromage[]; factures: FactureFromage[]; mouvements: MouvementVenteFromage[]; directes?: VenteDirecteFromage[] }
 export type PeriodeVentesFromage = { debut: Date; fin: Date }
 /** Pièce dont les recettes n'ont pas pu être réparties : le bilan s'affiche sans elle et la nomme. */
 export type PieceEcarteeFromage = { factureId: number; numero: string | null; type: string; motif: string; /** Types de fromage dont la recette est incomplète. */ typesFromage: string[] }
@@ -91,6 +96,13 @@ export function projeterVentesFromage(sources: SourcesVentesFromage, devise: Dev
   for (const m of sources.mouvements) {
     if (!dansPeriode(m.date)) continue
     ajouter(m.factureId == null ? `bl:${m.documentId}` : sourceFacture(m.factureId), m.lotFromageId, m.unite, m.quantite, 0, m.poidsKg)
+  }
+  // Tickets de caisse et commandes de la boutique : aucune facture ne les
+  // reprend, donc aucun double compte avec les sources ci-dessus.
+  // Remboursements et pièces rendues à leur date.
+  for (const c of sources.directes ?? []) {
+    if (!dansPeriode(c.date)) continue
+    ajouter(c.source, c.lotFromageId, c.unite, c.quantite, c.montant, c.poidsKg)
   }
 
   function lignesAffectees(f: FactureFromage): LigneRecetteFromage[] {

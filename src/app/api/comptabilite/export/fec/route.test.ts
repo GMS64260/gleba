@@ -38,6 +38,7 @@ vi.mock("@/lib/prisma", () => ({
     reglement: { findMany: vi.fn().mockResolvedValue([]) },
     operationBancaire: { findMany: vi.fn().mockResolvedValue([]) },
     virementBancaire: { findMany: vi.fn().mockResolvedValue([]) },
+    regimeTvaPeriode: { findMany: vi.fn().mockResolvedValue([]) },
     exploitation: {
       findUnique: vi.fn().mockResolvedValue({ siren: "123456789", territoire: null, regimeTva: "reel-simplifie" }),
     },

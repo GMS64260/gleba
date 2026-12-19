@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client'
 import { chargerCatalogueStock } from '@/lib/commercial/catalogue-stock'
 import { convertirQuantiteProduitRuche } from '@/lib/elevage/stock-ruche'
 import { uniteProduitRucheParDefaut, type ProduitRuche } from '@/lib/elevage/produits-ruche'
+import { etatsStocksLiesDuCatalogue } from './stock-lie-disponible'
 import { cleStockLie, lireStockLie, quantiteStockLie, stockLieRetenu, type ChampsStockLie } from './stock-lie'
 
 export type SortieStockManquante = { ligneId: number; nom: string; demande: number; disponible: number; unite: string | null }
@@ -12,10 +13,11 @@ type Ligne = ChampsStockLie & { commandeId: number; quantite: number; mouvements
 export function quantiteRestantASortir(ligne: Ligne): number {
   const lie = lireStockLie(ligne)
   if (!lie) return 0
-  const unite = lie.type === 'oeufs' ? 'pièce' : uniteProduitRucheParDefaut(lie.ref as ProduitRuche)
+  const unite = lie.type === 'oeufs' || lie.type === 'fromage' ? 'pièce' : uniteProduitRucheParDefaut(lie.ref as ProduitRuche)
   let sorti = 0
   for (const m of ligne.mouvementsStock) {
-    if (m.commandeBoutiqueId !== ligne.commandeId || m.articleStockType !== lie.type || m.articleStockId !== lie.ref) continue
+    // Fromage : les mouvements désignent les lots servis, pas le type relié.
+    if (m.commandeBoutiqueId !== ligne.commandeId || m.articleStockType !== lie.type || (lie.type !== 'fromage' && m.articleStockId !== lie.ref)) continue
     if (m.unite === unite) sorti += m.quantite
     else if (lie.type === 'ruche' && (m.unite === 'kg' || m.unite === 'g') && (unite === 'kg' || unite === 'g')) {
       sorti += convertirQuantiteProduitRuche(m.quantite, m.unite, unite)
@@ -56,7 +58,7 @@ export async function projeterSortiesStockManquantes(
     return lie && demande > 0 ? [{ ligne, lie, demande }] : []
   })
   if (!manquantes.length) return resultat
-  const catalogue = new Map((await chargerCatalogueStock(userId, db)).map(a => [`${a.type}:${a.id}`, a]))
+  const catalogue = await etatsStocksLiesDuCatalogue(db, userId, await chargerCatalogueStock(userId, db))
   const retenues = new Map<number, Map<string, number>>()
   const consomme = new Map<number, Map<string, number>>()
   for (const { ligne, lie, demande } of manquantes) {

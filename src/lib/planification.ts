@@ -3,6 +3,7 @@
  * Logique métier historique.
  */
 
+import { chargerOccupantsPlanches, chargerRealisesParCulture, dateDuReste, resteARecolter, surfacePrevisionCulture } from '@/lib/recolte/prevision-culture'
 import prisma from '@/lib/prisma'
 import type { Prisma } from '@prisma/client'
 import { getISOWeek, getISOWeekYear, getISOWeeksInYear } from 'date-fns'
@@ -890,9 +891,25 @@ export async function getRecoltesPrevues(
 export async function getRecoltesPrevuesDetail(
   userId: string,
   annee: number,
-  groupBy: 'mois' | 'semaine' = 'mois'
+  groupBy: 'mois' | 'semaine' = 'mois',
+  maintenant: Date = new Date(),
 ): Promise<RecoltesPrevuesDetail> {
-  const culturesPrevues = await getCulturesPrevues(userId, annee, { inclureReportees: true })
+  // Les récoltes commencées restent dans la liste pour leur RESTE à récolter
+  // (revue du 2026-12-19), comme dans l'agrégat annuel.
+  const culturesPrevues = await getCulturesPrevues(userId, annee, { inclureReportees: true, inclureEnRecolte: true })
+  const idsCreees = culturesPrevues.flatMap((c) => (c.existante && c.cultureId ? [c.cultureId] : []))
+  const culturesCreees = idsCreees.length
+    ? await prisma.culture.findMany({
+      where: { userId, id: { in: idsCreees } },
+      select: { id: true, annee: true, recolteFaite: true, plancheId: true, longueur: true, dateSemis: true, datePlantation: true, dateRecolte: true, finRecolte: true, terminee: true,
+        espece: { select: { vivace: true } }, planche: { select: { surface: true, largeur: true, longueur: true } } },
+    })
+    : []
+  const creeeParId = new Map(culturesCreees.map((c) => [c.id, c]))
+  const [realisesParCulture, occupants] = await Promise.all([
+    chargerRealisesParCulture(prisma, userId, culturesCreees.filter((c) => c.recolteFaite).map((c) => c.id)),
+    chargerOccupantsPlanches(prisma, userId, culturesCreees.flatMap((c) => (c.plancheId ? [c.plancheId] : []))),
+  ])
   const projectionCreees: QuantiteParUnite = {}
   const projectionSuggestions: QuantiteParUnite = {}
 
@@ -938,8 +955,27 @@ export async function getRecoltesPrevuesDetail(
     //    janvier 2026, et une du 29 décembre 2025 (S01 de 2026) en décembre 2026.
     // La semaine ne sert au mois que pour les lignes sans date (suggestions de
     // rotation), bornée à l'année affichée.
+    // Culture créée : surface partagée avec ses voisines simultanées, et, une
+    // fois la récolte commencée, seulement ce qu'il reste, là où il reste.
+    const creee = culture.cultureId ? creeeParId.get(culture.cultureId) : undefined
+    const realises = creee?.recolteFaite ? realisesParCulture.get(creee.id) ?? [] : null
+    // Marquée « récoltée » sans aucune pesée : rien ne dit ce qui reste.
+    if (realises && !realises.length) continue
+    const dateReste = creee && realises ? dateDuReste(creee, maintenant) : null
+    if (realises && !dateReste) continue
+    const surfaceRetenue = creee ? surfacePrevisionCulture(creee, creee.plancheId ? occupants.get(creee.plancheId) ?? [] : []) : culture.surface
+
     let periodeNum: number
-    if (groupBy === 'mois') {
+    if (dateReste) {
+      if (groupBy === 'mois') {
+        if (dateReste.getFullYear() !== annee) continue
+        periodeNum = dateReste.getMonth() + 1
+      } else {
+        const semaine = dateVersSemaine(dateReste, annee)
+        if (!semaine) continue
+        periodeNum = semaine
+      }
+    } else if (groupBy === 'mois') {
       const jourRecolte = jourCivilStocke(culture.cultureDateRecolte)
       if (jourRecolte) {
         if (Number(jourRecolte.slice(0, 4)) !== annee) continue
@@ -961,11 +997,14 @@ export async function getRecoltesPrevuesDetail(
     const especeData = especeMap.get(culture.especeId)
 
     const effectif = rendementEffectif(especeData, surcharges.get(culture.especeId))
-    const { quantite, unite } = projectionRecolte(
-      culture.surface,
+    const prevu = projectionRecolte(
+      surfaceRetenue,
       effectif.rendement,
       effectif.uniteRendement,
     )
+    const unite = prevu.unite
+    const quantite = realises ? resteARecolter(prevu, realises) : prevu.quantite
+    if (realises && !(quantite > 0)) continue
     ajouterQuantite(culture.existante ? projectionCreees : projectionSuggestions, unite, quantite)
     const key = culture.especeId
 
@@ -982,7 +1021,7 @@ export async function getRecoltesPrevuesDetail(
     const especeGroup = group.especes.get(key)!
     ajouterQuantite(especeGroup.quantiteParUnite, unite, quantite)
     if (unite === 'kg') especeGroup.quantite += quantite
-    especeGroup.surface += culture.surface
+    especeGroup.surface += surfaceRetenue
   }
 
   // Convertir en tableau
