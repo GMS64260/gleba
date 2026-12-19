@@ -72,3 +72,18 @@ it('une culture sans dose n annule plus le besoin des cultures dosees : besoin p
     expect(aucune).toMatchObject({ grainesNecessaires: 0, besoinPartiel: false, statut: 'DONNEE_MANQUANTE' })
   } finally { Object.assign(espece, avant) }
 })
+
+// Revue du 2026-12-19 : sur une planche en rotation, la commande de semences
+// prenait la dose de l'itinéraire de l'étape (1 g/m²) au lieu de celle de
+// l'itinéraire de la culture créée (3 g/m²).
+it('une culture créée sur une planche en rotation garde la dose de SON itinéraire', async () => {
+  const cultureRotation = { ...culture(2), plancheId: 'p1', planche: { ...culture(1).planche, rotationId: 'rot' }, dateSemis: null, dateRecolte: null }
+  m.cultures = [cultureRotation]
+  m.db.planche.findMany.mockResolvedValue([{
+    id: 'p1', nom: 'P1', largeur: 1, longueur: 10, surface: 10, ilot: null, rotationId: 'rot', annee: 2026,
+    rotation: { nbAnnees: 1, details: [{ annee: 1, itpId: 'itp-0', itp: { ...itps[0], dureeCulture: 60, espece: { couleur: null } } }] },
+    cultures: [{ especeId: 'Radis', espece: { nom: 'Radis' }, itpId: 'itp-1' }],
+  }])
+  const [b] = await getBesoinsSemences('moi', 2026)
+  expect(b).toMatchObject({ surfaceTotale: 10, doseSemis: 3, doseMoyenne: false, grainesNecessaires: 30 })
+})

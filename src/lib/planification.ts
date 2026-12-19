@@ -510,23 +510,11 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
         },
       },
       cultures: {
-        where: { annee },
+        where: { annee, userId },
         select: {
-          id: true,
           especeId: true,
           espece: { select: { nom: true } },
-          varieteId: true,
           itpId: true,
-          dateSemis: true,
-          datePlantation: true,
-          dateRecolte: true,
-          finRecolte: true,
-          longueur: true,
-          quantite: true,
-          nbRangs: true,
-          espacement: true,
-          recolteFaite: true,
-          terminee: true,
         },
       },
     },
@@ -577,28 +565,22 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
         continue
       }
 
-      // Verifier si une culture existe deja
-      const cultureExistante = planche.cultures.find(
-        c => c.itpId === detail.itpId || c.especeId === detail.itp?.especeId
-      )
-
-      // Une culture récoltée/terminée reste visible dans les écrans
-      // d'inventaire, mais ne doit plus alimenter les projections restantes.
-      // On la traite ici avant le fallback rotation pour ne pas recréer une
-      // suggestion fantôme sur une planche déjà occupée cette année.
-      if (
-        cultureExistante &&
-        !options?.includeAllCultures &&
-        (cultureExistante.terminee !== null ||
-          (cultureExistante.recolteFaite && !options?.inclureEnRecolte))
-      ) {
-        continue
-      }
+      // Revue du 2026-12-19 : une étape honorée par une culture de l'année
+      // (même itinéraire, ou même espèce sous un autre itinéraire) ne produit
+      // plus de ligne ici. La culture, pas l'étape, dit ce qui est cultivé :
+      // sa ligne vient du mode 2, construite sur SES données (son itinéraire,
+      // donc sa dose, sa durée et ses semaines ; ses dates, rangs, espacement
+      // et quantité). Les semences d'une culture de radis créée avec un autre
+      // itinéraire que celui de l'étape prenaient la dose de l'étape, et une
+      // étape à deux itinéraires de l'espèce comptait la culture deux fois.
+      // Récoltée ou terminée, elle honore aussi l'étape (pas de suggestion
+      // fantôme) ; le mode 2 applique ses filtres d'inventaire.
+      if (planche.cultures.some((c) => c.itpId === detail.itpId || c.especeId === detail.itp?.especeId)) continue
 
       // Bug R3/B (testeur) : ne pas injecter de culture « fantôme » à créer
       // quand la planche est DÉJÀ occupée par des cultures réelles cette
       // année (la suggestion de rotation polluait l'inventaire réel).
-      if (!cultureExistante && planche.cultures.length > 0) {
+      if (planche.cultures.length > 0) {
         // QA cmv2r2rl8 — écartée des listes, mais pas en silence.
         const itpEtape = detail.itp
           ? appliquerDecalageItp(detail.itp, decalageItpPourLecteur(detail.itp, userZone, userId))
@@ -641,12 +623,8 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
         continue
       }
 
-      // Bug R19/R26 : si une culture réelle existe, ses dates SAISIES priment
-      // sur les semaines théoriques de l'ITP (sinon toutes les successions
-      // d'une planche affichent les mêmes semaines ITP).
-      // Bug #1 : on applique ensuite `coherenceSemaines` pour éviter qu'un
-      // fallback ITP (ex. semis théorique) casse l'ordre vis-à-vis d'une
-      // date réelle (ex. plantation saisie sans semis → semis > plantation).
+      // Suggestion de l'étape sur une planche sans culture cette année : les
+      // semaines théoriques de son itinéraire, calé sur la zone du lecteur.
       const itpCalibreM1 = detail.itp
         ? appliquerDecalageItp(
             detail.itp,
@@ -654,18 +632,13 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
           )
         : null
       const semainesM1 = coherenceSemaines({
-        semaineSemis: cultureExistante?.dateSemis ? dateVersSemaine(cultureExistante.dateSemis, annee) : (itpCalibreM1?.semaineSemis || null),
-        semainePlantation: cultureExistante?.datePlantation ? dateVersSemaine(cultureExistante.datePlantation, annee) : (itpCalibreM1?.semainePlantation || null),
-        semaineRecolte: cultureExistante?.dateRecolte ? dateVersSemaine(cultureExistante.dateRecolte, annee) : (itpCalibreM1?.semaineRecolte || null),
-        semisReel: !!cultureExistante?.dateSemis,
-        plantationReelle: !!cultureExistante?.datePlantation,
-        recolteReelle: !!cultureExistante?.dateRecolte,
+        semaineSemis: itpCalibreM1?.semaineSemis || null,
+        semainePlantation: itpCalibreM1?.semainePlantation || null,
+        semaineRecolte: itpCalibreM1?.semaineRecolte || null,
+        semisReel: false,
+        plantationReelle: false,
+        recolteReelle: false,
       })
-      // Source unique (`surfaceCultureM2`) : portion cultivée, sinon surface
-      // saisie de la planche, sinon longueur × largeur. Multiplier ici les
-      // dimensions comptait 0 m² pour une planche dont seule la surface est
-      // saisie (serre, massif), donc aucune récolte ni aucun besoin.
-      const surface = surfaceCultureM2({ longueur: cultureExistante?.longueur, planche })
 
       culturesPrevues.push({
         plancheId: planche.nom,
@@ -673,11 +646,11 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
         plancheLongueur: planche.longueur,
         plancheLargeur: planche.largeur,
         plancheSurface: planche.surface,
-        cultureLongueur: cultureExistante?.longueur ?? null,
-        cultureQuantite: cultureExistante?.quantite ?? null,
-        cultureDateRecolte: cultureExistante?.dateRecolte ?? null,
-        cultureFinRecolte: cultureExistante?.finRecolte ?? null,
-        semaineFinRecolte: semaineFinRecolteDans(cultureExistante?.finRecolte ?? null, annee),
+        cultureLongueur: null,
+        cultureQuantite: null,
+        cultureDateRecolte: null,
+        cultureFinRecolte: null,
+        semaineFinRecolte: null,
         ilot: deriveIlot(planche.ilot, planche.nom),
         rotationId: planche.rotationId,
         rotationAnnee: detail.annee,
@@ -686,22 +659,25 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
         itpId: detail.itpId,
         especeId: detail.itp?.especeId || null,
         especeCouleur: detail.itp?.espece?.couleur || null,
-        varieteId: cultureExistante?.varieteId ?? null, // A definir lors de la creation
+        varieteId: null, // À définir lors de la création
         annee,
         semaineSemis: semainesM1.semaineSemis,
         semainePlantation: semainesM1.semainePlantation,
         semaineRecolte: semainesM1.semaineRecolte,
         dureeCulture: detail.itp?.dureeCulture || null,
-        nbRangs: cultureExistante?.nbRangs || detail.itp?.nbRangs || null,
-        espacement: cultureExistante?.espacement || detail.itp?.espacement || null,
-        surface,
-        existante: !!cultureExistante,
-        cultureId: cultureExistante?.id || null,
+        nbRangs: detail.itp?.nbRangs || null,
+        espacement: detail.itp?.espacement || null,
+        // Source unique (`surfaceCultureM2`) : surface saisie de la planche,
+        // sinon longueur × largeur.
+        surface: surfaceCultureM2({ planche }),
+        existante: false,
+        cultureId: null,
       })
     }
   }
 
-  // Mode 2: Cultures directes (sans rotation)
+  // Mode 2 : toute culture créée, avec ou sans rotation, sur ses propres
+  // données (la phase de rotation de sa planche vient de `phaseParPlanche`).
   //
   // Bug feedback testeur 2026-05-25 (cmplk8h0e) — `getRecoltesPrevues`
   // utilisait toutes les cultures de l'année (y compris celles dont la
@@ -767,7 +743,8 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
     },
   })
 
-  // Ajouter les cultures directes qui ne sont pas déjà dans les prevues (via rotation)
+  // Le mode 1 n'émet plus de culture créée : toutes viennent d'ici. Garde-fou
+  // conservé contre un doublon.
   const idsDejaPrevus = new Set(culturesPrevues.map((cp) => cp.cultureId))
   for (const culture of culturesDirectes) {
     // `CulturePrevue.plancheId` contient le NOM affiché tandis que
