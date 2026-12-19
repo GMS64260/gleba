@@ -57,3 +57,24 @@ describe('envoyerAvecConfirmationLait', () => {
     expect(confirmDialog).toHaveBeenCalledTimes(1)
   })
 })
+
+// Revue du 2026-12-19 : livraison d'un bon, d'une commande ou facture d'un
+// fromage au lait écarté ; une DLC dépassée est refusée sans question.
+describe('envoyerAvecConfirmationLait, libellé et refus définitif', () => {
+  it('nomme le geste confirmé', async () => {
+    const envoyer = vi.fn(async (_c: boolean, confirmations: { laitEcarte: boolean }) => (confirmations.laitEcarte ? reponse(200, {}) : refusEcarte()))
+    const envoi = await envoyerAvecConfirmationLait(envoyer, { libelleConfirmerLaitEcarte: 'Livrer quand même' })
+    expect(envoi?.res.status).toBe(200)
+    expect(confirmDialog.mock.calls[0][1]).toMatchObject({ confirmLabel: 'Livrer quand même' })
+    expect(envoyer.mock.calls[1][1]).toEqual({ laitEcarte: true })
+  })
+
+  it('une DLC dépassée (409) ne pose aucune question et n’est envoyée qu’une fois', async () => {
+    const envoyer = vi.fn(async () => reponse(409, { code: 'FROMAGE_DLC_DEPASSEE', error: 'Livraison refusée : la date limite de consommation est dépassée.' }))
+    const envoi = await envoyerAvecConfirmationLait(envoyer, { libelleConfirmerLaitEcarte: 'Livrer quand même' })
+    expect(envoi?.res.status).toBe(409)
+    expect(envoi?.json.code).toBe('FROMAGE_DLC_DEPASSEE')
+    expect(envoyer).toHaveBeenCalledTimes(1)
+    expect(confirmDialog).not.toHaveBeenCalled()
+  })
+})

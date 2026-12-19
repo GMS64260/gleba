@@ -3,6 +3,7 @@ import { tauxEtrangerALaFacture } from '@/lib/comptabilite/taux-avoir'
 import { refusPlafondsAvoir } from '@/lib/comptabilite/plafonds-avoir'
 import { ErreurCommerciale, arrondir, montantsLigne } from '@/lib/commercial/regles'
 import { verifierLignesStock, verrouillerStocksDesLignes, sortirStockCommercial } from '@/lib/commercial/stock'
+import { corpsRefusFromage } from '@/lib/commercial/refus-fromage'
 /**
  * API Factures
  * GET/POST/PATCH/DELETE /api/comptabilite/factures
@@ -334,13 +335,16 @@ export async function POST(request: NextRequest) {
           articleStockType: l.articleStockType, articleStockId: l.articleStockId,
         })),
       })
-      if (d.type === 'facture' && ['emise', 'payee'].includes(d.statut)) await sortirStockCommercial(tx, userId, creee.lignes, { factureId: creee.id, numero: creee.numero, date: d.dateLivraison ?? creee.date })
+      if (d.type === 'facture' && ['emise', 'payee'].includes(d.statut)) await sortirStockCommercial(tx, userId, creee.lignes, { factureId: creee.id, numero: creee.numero, date: d.dateLivraison ?? creee.date, confirmerLaitEcarte: d.confirmerLaitEcarte === true })
       return creee
     }, { timeout: 30_000 })
 
     invalidateKpi(session.user.id)
     return NextResponse.json({ data: facture }, { status: 201 })
   } catch (error) {
+    // Fromage au lait écarté (422 confirmable) ou à DLC dépassée (409).
+    const refusFromage = corpsRefusFromage(error)
+    if (refusFromage) return NextResponse.json(refusFromage.corps, { status: refusFromage.status })
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof Error && error.message.startsWith('AVOIR_INVALIDE:')) {
       return NextResponse.json({ error: error.message.slice('AVOIR_INVALIDE:'.length) }, { status: 409 })
@@ -518,7 +522,7 @@ export async function PATCH(request: NextRequest) {
         const typeSeq = existing.type === 'avoir' ? 'AVOIR' : 'FACTURE'
         const { numero } = await reserverProchainNumeroForEmission(tx, session.user.id, exercice, typeSeq)
         data.numero = numero
-        if (courante.type === 'facture') await sortirStockCommercial(tx, session.user.id, courante.lignes, { factureId: courante.id, numero, date: courante.dateLivraison ?? dateEmission })
+        if (courante.type === 'facture') await sortirStockCommercial(tx, session.user.id, courante.lignes, { factureId: courante.id, numero, date: courante.dateLivraison ?? dateEmission, confirmerLaitEcarte: updateData.confirmerLaitEcarte === true })
         data.date = dateEmission
         // La garde partagée a validé l'émission (ou repris l'origine de l'avoir).
         data.emetteurSnapshot = emetteur as unknown as Prisma.InputJsonValue
@@ -549,6 +553,8 @@ export async function PATCH(request: NextRequest) {
     invalidateKpi(session.user.id)
     return NextResponse.json({ data: facture })
   } catch (error) {
+    const refusFromage = corpsRefusFromage(error)
+    if (refusFromage) return NextResponse.json(refusFromage.corps, { status: refusFromage.status })
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('PATCH /api/comptabilite/factures error:', error)
     return NextResponse.json(

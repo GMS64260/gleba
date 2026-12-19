@@ -84,6 +84,9 @@ export const createFactureSchema = z
     villeLivraison: texteCourt(100),
     paysLivraison: texteCourt(100),
     lignes: z.array(ligneSchema).min(1, "Au moins une ligne requise"),
+    // Facture émise d'un fromage au lait écarté, confirmée (422
+    // FROMAGE_LAIT_ECARTE, revue du 2026-12-19).
+    confirmerLaitEcarte: z.boolean().optional(),
   })
   .refine(
     (f) => {

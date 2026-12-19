@@ -85,10 +85,21 @@ export function refusVenteFromage(
   if (jour < jourParis(lot.dateFabrication)) {
     return `Ce lot a été fabriqué le ${jourLisible(lot.dateFabrication)} : la vente ne peut pas être datée avant sa fabrication.`
   }
-  if (lot.dlc && jour > jourParis(lot.dlc)) {
+  if (lot.dlc && dlcDepassee(lot.dlc, dateVente)) {
     return `La date limite de consommation de ce lot (${jourLisible(lot.dlc)}) est dépassée à la date de la vente : il ne peut plus être vendu. Sortez-le de la cave en perte.`
   }
   return null
+}
+
+/**
+ * Jour « AAAA-MM-JJ » de la DLC quand elle est dépassée à `date`, `null`
+ * sinon. Jours comparés à Paris : une DLC du 19 permet de vendre jusqu'au 19 à
+ * minuit, heure de Paris. Règle unique des canaux de vente du fromage.
+ */
+export function dlcDepassee(dlc: Date | null, date: Date): string | null {
+  if (!dlc) return null
+  const limite = jourParis(dlc)
+  return jourParis(date) > limite ? limite : null
 }
 
 /** Message de refus d'une sortie qui dépasse le stock, null si elle passe. */
@@ -141,6 +152,13 @@ export interface LaitEcarteDuLot {
   litres: number
 }
 
+/** Résumé de collectes écartées, `null` s'il n'y en a pas. */
+export function resumerLaitEcarte(ecartees: ReadonlyArray<{ quantiteLitres: unknown }>): LaitEcarteDuLot | null {
+  if (ecartees.length === 0) return null
+  const litres = Math.round(ecartees.reduce((total, c) => total + Number(c.quantiteLitres), 0) * 100) / 100
+  return { collectes: ecartees.length, litres }
+}
+
 export async function laitEcarteDuLot(
   client: { collecteLait: { findMany(args: { where: { userId: string; lotFromageId: string; ecarteAttente: true }; select: { quantiteLitres: true } }): Promise<{ quantiteLitres: unknown }[]> } },
   userId: string,
@@ -150,9 +168,46 @@ export async function laitEcarteDuLot(
     where: { userId, lotFromageId, ecarteAttente: true },
     select: { quantiteLitres: true },
   })
-  if (ecartees.length === 0) return null
-  const litres = Math.round(ecartees.reduce((total, c) => total + Number(c.quantiteLitres), 0) * 100) / 100
-  return { collectes: ecartees.length, litres }
+  return resumerLaitEcarte(ecartees)
+}
+
+/** Ce qui décide de la sortie d'un lot de fromage, lu au moment où il part. */
+export interface VerdictLotFromage {
+  lotFromageId: string
+  /** Libellé d'affichage, jamais une clé. */
+  nom: string
+  /** DLC dépassée à la date de la sortie (« AAAA-MM-JJ »), sinon `null`. */
+  dlcDepassee: string | null
+  laitEcarte: LaitEcarteDuLot | null
+}
+
+/**
+ * Verdict des lots de fromage d'une sortie (revue du 2026-12-19) : DLC
+ * dépassée au jour de Paris, lait écarté par un soin. Un lot d'un autre compte
+ * est absent de la carte. Aucune requête sans lot.
+ */
+export async function verdictsLotsFromage(
+  db: Pick<Prisma.TransactionClient, 'lotFromage' | 'collecteLait'>,
+  userId: string,
+  lotIds: readonly string[],
+  date: Date,
+): Promise<Map<string, VerdictLotFromage>> {
+  const ids = [...new Set(lotIds)]
+  if (ids.length === 0) return new Map()
+  const [lots, ecartees] = await Promise.all([
+    db.lotFromage.findMany({ where: { userId, id: { in: ids } }, select: { id: true, numeroLot: true, typeFromage: true, dlc: true } }),
+    db.collecteLait.findMany({ where: { userId, ecarteAttente: true, lotFromageId: { in: ids } }, select: { lotFromageId: true, quantiteLitres: true } }),
+  ])
+  const parLot = new Map<string, Array<{ quantiteLitres: unknown }>>()
+  for (const c of ecartees) {
+    if (c.lotFromageId) parLot.set(c.lotFromageId, [...(parLot.get(c.lotFromageId) ?? []), c])
+  }
+  return new Map(lots.map((l) => [l.id, {
+    lotFromageId: l.id,
+    nom: `${l.typeFromage} · ${l.numeroLot}`,
+    dlcDepassee: dlcDepassee(l.dlc, date),
+    laitEcarte: resumerLaitEcarte(parLot.get(l.id) ?? []),
+  }]))
 }
 
 export function messageFromageLaitEcarte(a: LaitEcarteDuLot): string {
