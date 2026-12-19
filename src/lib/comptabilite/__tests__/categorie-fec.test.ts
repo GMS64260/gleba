@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
   categorieFecBois,
+  categorieFecLibelle,
+  categorieFecLienStock,
   categorieFecLigneAvoir,
   categorieFecLigneFactureElevage,
   categorieFecMiroirDepense,
   categorieFecMiroirVente,
+  lignesFacturePourFec,
+  repartirAuProrata,
+  type ContexteCategorieFec,
 } from '@/lib/comptabilite/categorie-fec'
+import { TYPES_STOCK_COMMERCIAL } from '@/lib/commercial/stock-types'
 import { compteAchat, compteVente } from '@/lib/comptabilite/plan-comptable-agricole'
 
 describe('classement FEC des écritures d’élevage', () => {
@@ -86,5 +92,117 @@ describe('classement FEC des lignes d’avoir', () => {
     expect(categorieFecLigneAvoir(5.5, [...origine, { tauxTVA: 5.5, categorie: 'fruits' }])).toBeNull()
     expect(categorieFecLigneAvoir(10, origine)).toBeNull()
     expect(categorieFecLigneAvoir(20, [])).toBeNull()
+  })
+})
+
+// Revue du 2026-12-19 : un bon de livraison facturé ou une facture saisie
+// depuis les stocks porte le lien de stock sur chaque ligne, sans
+// `Recolte.factureId` ; ses radis et ses fromages partaient au 708000.
+describe('classement FEC par le lien de stock de la ligne', () => {
+  const vide: ContexteCategorieFec = { recoltesParFacture: new Map(), qualitesBois: new Map(), produitsBoutique: new Map() }
+
+  it.each(TYPES_STOCK_COMMERCIAL.filter((t) => t !== 'boutique').map((t) => [t]))('le type de stock « %s » sort en production agricole (701)', (type) => {
+    expect(compteVente(categorieFecLienStock({ articleStockType: type, articleStockId: '1' })).num).toMatch(/^701/)
+  })
+
+  it('chaque type a son compte', () => {
+    const compte = (type: string) => compteVente(categorieFecLienStock({ articleStockType: type, articleStockId: '1' })).num
+    expect(['recolte', 'fruit', 'bois', 'oeufs', 'ruche', 'fromage', 'transforme'].map(compte))
+      .toEqual(['701100', '701200', '701820', '701300', '701600', '701500', '701500'])
+  })
+
+  it('un lot de bois se classe par sa qualité relue, et en 701820 s’il est introuvable', () => {
+    const qualitesBois = new Map([['5', "Bois d'œuvre"]])
+    expect(categorieFecLienStock({ articleStockType: 'bois', articleStockId: '5' }, { qualitesBois })).toBe('bois_oeuvre')
+    expect(categorieFecLienStock({ articleStockType: 'bois', articleStockId: '6' }, { qualitesBois })).toBe('bois')
+  })
+
+  it('un produit de la boutique : sa catégorie, puis sa récolte, son lait cru, son stock relié', () => {
+    const produitsBoutique = new Map([
+      ['7', { categorie: 'miel', recolteId: null, stockLieType: 'ruche', laitCruLitres: null }],
+      ['8', { categorie: null, recolteId: 81, stockLieType: null, laitCruLitres: null }],
+      ['9', { categorie: '', recolteId: null, stockLieType: 'fromage', laitCruLitres: null }],
+      ['10', { categorie: 'fleurs', recolteId: null, stockLieType: null, laitCruLitres: null }],
+      ['11', { categorie: 'constructor', recolteId: null, stockLieType: null, laitCruLitres: null }],
+      ['12', { categorie: null, recolteId: null, stockLieType: null, laitCruLitres: 0.5 }],
+      ['13', { categorie: null, recolteId: null, stockLieType: null, laitCruLitres: null }],
+    ])
+    const cat = (id: string) => categorieFecLienStock({ articleStockType: 'boutique', articleStockId: id }, { produitsBoutique })
+    expect(['7', '8', '9', '10', '11', '12', '13', '14'].map(cat))
+      .toEqual(['miel', 'legumes', 'produits_transformes', 'autre', 'autre', 'produits_transformes', null, null])
+  })
+
+  it('sans lien, ou avec un type inconnu, rien n’est décidé', () => {
+    expect(categorieFecLienStock({})).toBeNull()
+    expect(categorieFecLienStock({ articleStockType: 'inconnu', articleStockId: '1' })).toBeNull()
+    expect(categorieFecLienStock({ articleStockType: 'toString', articleStockId: '1' })).toBeNull()
+  })
+
+  it('le libellé, dernier recours : « pomme de terre » est un légume, quelle que soit l’espace', () => {
+    expect(['Pomme de terre', 'Pommes de terre nouvelles', 'pomme-de-terre', 'Pomme\u00a0de terre', 'Pommes  de terre'].map(categorieFecLibelle))
+      .toEqual(['legumes', 'legumes', 'legumes', 'legumes', 'legumes'])
+    expect(categorieFecLibelle('Pommes Golden')).toBe('fruits')
+    expect(categorieFecLibelle('Tomme de brebis')).toBe('produits_transformes')
+    expect(categorieFecLibelle('Laitue batavia')).toBe('legumes')
+    expect(categorieFecLibelle('Lait cru')).toBe('produits_transformes')
+    expect(['Bois de chauffage', '3 stères de chêne', 'Stère'].map(categorieFecLibelle)).toEqual(['bois', 'bois', 'bois'])
+    expect(['Lot mystère', 'Boisson pétillante'].map(categorieFecLibelle)).toEqual(['autre', 'autre'])
+    expect([categorieFecLibelle('Radis'), categorieFecLibelle(''), categorieFecLibelle(null)]).toEqual(['autre', 'autre', 'autre'])
+  })
+
+  const ligne = (description: string, montantHT: number, tauxTVA = 5.5, lien?: [string, string]) => ({
+    description, montantHT, montantTVA: Math.round(montantHT * tauxTVA) / 100, tauxTVA,
+    articleStockType: lien?.[0] ?? null, articleStockId: lien?.[1] ?? null,
+  })
+
+  it('une facture de bon : chaque ligne suit son lien, là où le libellé disait 708000', () => {
+    const facture = { id: 77, lignes: [
+      ligne('BL-2026-0004 du 2026-06-02 : Radis rose', 12, 5.5, ['recolte', '81']),
+      ligne('BL-2026-0004 du 2026-06-02 : Pélardon · L12', 15, 5.5, ['fromage', '12']),
+      ligne('BL-2026-0004 du 2026-06-02 : Bleu · L13', 8, 5.5, ['fromage', '13']),
+    ] }
+    expect(lignesFacturePourFec(facture, vide).map((l) => l.categorie)).toEqual(['legumes', 'produits_transformes', 'produits_transformes'])
+    expect(facture.lignes.map((l) => categorieFecLibelle(l.description))).toEqual(['autre', 'autre', 'autre'])
+  })
+
+  it('le lien prime sur la vente portée, qui prime sur le libellé', () => {
+    const contexte = { ...vide, recoltesParFacture: new Map([[42, 1]]) }
+    expect(lignesFacturePourFec({ id: 42, lignes: [ligne('Radis', 10)] }, contexte)[0].categorie).toBe('legumes')
+    expect(lignesFacturePourFec({ id: 42, lignes: [ligne('Radis', 10, 5.5, ['fromage', '3'])] }, contexte)[0].categorie).toBe('produits_transformes')
+    expect(lignesFacturePourFec({ id: 43, lignes: [ligne('Pommes de terre', 10)] }, vide)[0].categorie).toBe('legumes')
+  })
+
+  it('un avoir reprend le compte de sa facture d’origine au même taux, sinon son libellé', () => {
+    const origine = lignesFacturePourFec({ id: 77, lignes: [
+      ligne('Radis', 12, 5.5, ['recolte', '81']), ligne('Carottes', 8, 5.5, ['recolte', '82']), ligne('Consigne cagette', 2, 20),
+    ] }, vide)
+    expect(origine.map((l) => l.categorie)).toEqual(['legumes', 'legumes', 'autre'])
+    const avoir = (montantHT: number, tauxTVA: number) => lignesFacturePourFec({ id: 90, lignes: [ligne('Radis abîmés', montantHT, tauxTVA)] }, vide, origine)
+    expect(avoir(4, 5.5)).toEqual([{ description: 'Radis abîmés', categorie: 'legumes', montantHT: 4, montantTVA: 0.22, tauxTVA: 5.5 }])
+    expect(avoir(2, 20)[0].categorie).toBe('autre')
+    expect(avoir(3, 10)[0].categorie).toBe('autre') // taux absent de l'origine : le libellé
+  })
+
+  it('un avoir dont le taux couvre plusieurs comptes se répartit au prorata du HT d’origine, sans changer ses montants', () => {
+    const origine = lignesFacturePourFec({ id: 78, lignes: [
+      ligne('Radis', 12, 5.5, ['recolte', '81']), ligne('Pélardon', 23, 5.5, ['fromage', '12']),
+    ] }, vide)
+    const lignes = lignesFacturePourFec({ id: 91, lignes: [
+      { ...ligne('Geste commercial', 5), montantTVA: 0.28 }, { ...ligne('Geste commercial', 2), montantTVA: 0.11 },
+    ] }, vide, origine)
+    expect(lignes.map((l) => [l.categorie, l.montantHT, l.montantTVA])).toEqual([
+      ['legumes', 2.4, 0.13],
+      ['produits_transformes', 4.6, 0.26],
+    ])
+    // Un avoir total retrouve exactement les comptes de sa facture.
+    const total = lignesFacturePourFec({ id: 92, lignes: [ligne('Radis', 12), ligne('Pélardon', 23)] }, vide, origine)
+    expect(total.map((l) => [l.categorie, l.montantHT])).toEqual([['legumes', 12], ['produits_transformes', 23]])
+  })
+
+  it('la répartition garde la somme exacte et donne le reste à la plus grosse part', () => {
+    const parts = repartirAuProrata(10, [1, 1, 1])
+    expect(parts).toEqual([3.34, 3.33, 3.33])
+    expect(repartirAuProrata(-7, [12, 23])).toEqual([-2.4, -4.6])
+    expect(() => repartirAuProrata(1, [0])).toThrow()
   })
 })

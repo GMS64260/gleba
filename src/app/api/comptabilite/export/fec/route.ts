@@ -18,7 +18,8 @@ import { montantVenteFruit, periodeVenteVerger } from '@/lib/verger/montant-vent
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
 import { genererFec, serialiserFec, validerEquilibre, type FecInputVente, type FecInputDepense, ventilationSourceBruteFec } from '@/lib/comptabilite/fec'
 import { getTerritoire, collecteTvaFrancaise } from '@/lib/territoires'
-import { categorieFecBois, categorieFecLigneFactureElevage, categorieFecMiroirDepense, categorieFecMiroirVente, categorieFecVenteElevage } from '@/lib/comptabilite/categorie-fec'
+import { categorieFecBois, categorieFecMiroirDepense, categorieFecMiroirVente, categorieFecVenteElevage, lignesFacturePourFec } from '@/lib/comptabilite/categorie-fec'
+import { chargerContexteCategorieFec } from '@/lib/comptabilite/categorie-fec-lecture'
 import { chargerSuiviDesSources, cleSource } from '@/lib/comptabilite/suivi-ecriture'
 import { formatMontantFec } from '@/lib/comptabilite/fec-affichage'
 import { chargerSoldesReglements } from '@/lib/comptabilite/reglements'
@@ -367,35 +368,21 @@ async function exporterFec(request: NextRequest) {
     reglementDetaille: soldesDetail.has(cleMiroirReglement('depense', d)),
   }))
 
-  // POSTREVIEW — Heuristique de catégorisation des lignes de facture pour
-  // ventilation comptable. Le modèle LigneFacture n'a pas de champ `categorie`
-  // explicite : on déduit depuis la description.
-  function categoriseLigne(description: string): string {
-    const d = (description || "").toLowerCase()
-    if (/légume|legume|carotte|tomate|courge|salade|poireau|chou|haricot|épinard/.test(d)) return "legumes"
-    if (/fruit|pomme|poire|abricot|cerise|prune|fraise|raisin|figue/.test(d)) return "fruits"
-    if (/œuf|oeuf/.test(d)) return "oeufs"
-    if (/viande|poulet|porc|agneau|veau|bœuf|boeuf|lapin/.test(d)) return "viande"
-    if (/miel|cire|propolis|pollen|gelée royale|gelee[_ ]royale|autre_ruche|produit de la ruche/.test(d)) return "produits_ruche"
-    if (/bois|stère|stere/.test(d)) return "bois"
-    if (/lait|fromage|tomme|crottin|brique/.test(d)) return "produits_transformes"
-    if (/service|prestation|main-d'?œuvre|main d'?oeuvre|formation|conseil/.test(d)) return "service"
-    return "autre"
-  }
-
-  // Revue du 2026-12-19 : une facture née d'une récolte du potager se classe
-  // comme la vente sans facture (légumes), pas d'après les mots de son libellé.
-  // Les récoltes portent `factureId` sans relation Prisma : lecture à part.
-  const idsFacturesClassees = [...new Set([...factures.map((f) => f.id)])]
-  const recoltesFacturees = idsFacturesClassees.length > 0
-    ? await prisma.recolte.findMany({ where: { userId, factureId: { in: idsFacturesClassees } }, select: { factureId: true } })
+  // Un avoir se classe comme la facture qu'il corrige : ses lignes ventilées
+  // par taux portent le motif de l'avoir, pas le produit rendu.
+  const idsOrigine = [...new Set(factures.filter((f) => f.type === 'avoir' && f.factureOrigineId != null).map((f) => f.factureOrigineId as number))]
+  const facturesOrigine = idsOrigine.length > 0
+    ? await prisma.facture.findMany({
+        where: { userId, id: { in: idsOrigine } },
+        include: { lignes: true, ventesProduits: { select: { type: true } }, abattages: { select: { id: true } }, recoltesArbres: { select: { id: true } }, productionsBois: { select: { qualiteBois: true } } },
+      })
     : []
-  const recoltesParFacture = new Map<number, number>()
-  for (const r of recoltesFacturees) {
-    if (r.factureId != null) recoltesParFacture.set(r.factureId, (recoltesParFacture.get(r.factureId) ?? 0) + 1)
-  }
-  const categorieSource = (f: Parameters<typeof categorieFecLigneFactureElevage>[0] & { id: number }) =>
-    categorieFecLigneFactureElevage(f, recoltesParFacture.get(f.id) ?? 0)
+  // Classement de chaque ligne (revue du 2026-12-19) : son lien de stock, puis
+  // la vente unique portée par la facture, puis, pour un avoir, les lignes de
+  // la facture corrigée au même taux, enfin les mots du libellé
+  // (`lignesFacturePourFec`).
+  const contexteCategories = await chargerContexteCategorieFec(prisma, userId, [...factures, ...facturesOrigine])
+  const lignesOrigine = new Map(facturesOrigine.map((o) => [o.id, lignesFacturePourFec(o, contexteCategories)]))
 
   const facturesIn = factures.map((f) => ({
     id: f.id,
@@ -410,14 +397,8 @@ async function exporterFec(request: NextRequest) {
     totalTTC: f.totalTTC,
     totauxParTauxTva: f.totauxParTauxTva as Record<string, { ht: number; tva: number }> | null,
     modePaiement: f.modePaiement,
-    lignes: f.lignes.map((l) => ({
-      description: l.description,
-      // Facture née d'une seule vente (élevage, abattage, récolte, fruits, bois) : classée par sa source.
-      categorie: categorieSource(f) ?? categoriseLigne(l.description),
-      montantHT: l.montantHT,
-      montantTVA: l.montantTVA,
-      tauxTVA: l.tauxTVA,
-    })),
+    lignes: lignesFacturePourFec(f, contexteCategories,
+      f.type === 'avoir' && f.factureOrigineId != null ? lignesOrigine.get(f.factureOrigineId) ?? [] : undefined),
   }))
 
   // Régime hors champ TVA française (293B, non-assujetti, TGC) : pas de ligne
