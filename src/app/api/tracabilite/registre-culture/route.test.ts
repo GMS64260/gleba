@@ -340,10 +340,17 @@ describe("Registre de culture : interventions de l'année et sorties du journal"
     expect(where.OR).toContainEqual({ id: { in: [42] } })
   })
 
-  it("un apport de la table des fertilisations s'arrête à la fin de la culture", async () => {
+  it("un apport de la table des fertilisations s'arrête à la fin du dernier jour de la culture", async () => {
     const base = { ...ligneRegistre(1, "Radis témoin", { dateSemis: new Date("2027-03-01T00:00:00.000Z"), datePlantation: null }), finRecolte: new Date("2027-04-30T00:00:00.000Z") }
     mocks.cultureFindMany.mockResolvedValue([base])
     await lireRegistre2027()
-    expect(mocks.fertilisationFindMany.mock.calls[0][0].where.date).toEqual({ gte: debut2027, lte: new Date("2027-04-30T00:00:00.000Z") })
+    expect(mocks.fertilisationFindMany.mock.calls[0][0].where.date).toEqual({ gte: debut2027, lte: new Date("2027-04-30T23:59:59.999Z") })
+  })
+
+  it("une vivace dont la récolte a fini une année antérieure garde les apports de l'année", async () => {
+    const vivace = { ...ligneRegistre(2, "Asperge témoin", { dateSemis: null, datePlantation: new Date("2025-04-10T00:00:00.000Z") }), finRecolte: new Date("2026-06-15T00:00:00.000Z") }
+    mocks.cultureFindMany.mockResolvedValue([vivace])
+    await lireRegistre2027()
+    expect(mocks.fertilisationFindMany.mock.calls[0][0].where.date).toEqual({ gte: debut2027, lte: fin2027 })
   })
 })

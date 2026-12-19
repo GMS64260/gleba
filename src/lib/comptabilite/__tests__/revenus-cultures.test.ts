@@ -123,7 +123,8 @@ it('l’avoir suit son origine : une origine de fruits ne débite pas une récol
   etat.recoltes = [lot({ statut: 'vendu', factureId: 10, prixTotal: 20 })]
   etat.factures = [facture({ totalTTC: 20, lignes: [ligne({ articleStockType: 'fruit', articleStockId: '3', montantTTC: 20 })] }),
     avoir({ totalTTC: 5, lignes: [libre(5)] })]
-  expect((await calcul()).get(7)?.revenus).toBe(20)
+  // Ni débit par `Recolte.factureId` (l'ancien -5), ni crédit inventé.
+  expect((await calcul()).has(7)).toBe(false)
 })
 
 it('un avoir sur la facture d’un autre compte n’est jamais réparti', async () => {

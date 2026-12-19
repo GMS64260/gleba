@@ -39,6 +39,7 @@ import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { champsDateLimite, erreurSaisieDateLimite, libelleDateLimite, type TypeDateLimite } from "@/lib/elevage/date-limite-fromage"
+import { libelleJourCivil } from "@/lib/jour-civil"
 import { ChampDateLimiteFromage } from "./ChampDateLimiteFromage"
 import type { BilanLait } from "@/lib/elevage/bilan-lait"
 import type { OrigineLactation } from "@/lib/elevage/lactation-origine"
@@ -1477,7 +1478,7 @@ function FabricationsView() {
                 {lots.map((l) => (
                   <tr key={l.id} className="border-b hover:bg-slate-50">
                     <td className="p-2 font-mono">{l.numeroLot}</td>
-                    <td className="p-2">{new Date(l.dateFabrication).toLocaleDateString("fr-FR")}</td>
+                    <td className="p-2">{libelleJourCivil(l.dateFabrication, { day: "2-digit", month: "2-digit", year: "numeric" }) ?? "—"}</td>
                     <td className="p-2">{l.typeFromage}</td>
                     <td className="p-2 text-right">{Number(l.volumeLaitUtiliseL).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L</td>
                     <td className="p-2 text-right">{l.nbPieces}</td>
@@ -1678,8 +1679,9 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
         toast({ variant: "destructive", title: "Erreur", description: json.error || "Échec" })
       } else {
         toast({ title: "Lot créé", description: String(json.data?.numeroLot ?? "") })
-        // La date limite d'un lot ne repart pas sur le suivant ; sa nature, si.
-        setForm((f) => ({ ...f, dateLimite: "" }))
+        // La date limite et sa nature ne repartent pas sur le lot suivant : un
+        // affiné après un frais garderait sinon « DLC » sans qu'on le voie.
+        setForm((f) => ({ ...f, dateLimite: "", typeDateLimite: "" }))
         props.onOpenChange(false)
         props.onCreated(parseInt(form.dateFabrication.slice(0, 4), 10) || new Date().getFullYear())
       }

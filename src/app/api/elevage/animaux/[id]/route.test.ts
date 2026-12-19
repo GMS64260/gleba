@@ -190,6 +190,21 @@ describe('affectation d’un lot via PUT /api/elevage/animaux/[id]', () => {
     expect(mocks.animalUpdate).not.toHaveBeenCalled()
   })
 
+  // Revue du 2026-12-19 : une femelle en temps d'attente lait qui rejoint un
+  // lot écarte les traites déjà saisies de ce lot ; une fiche sans changement
+  // de lot ne relit rien.
+  it('un changement de lot par la fiche relit l’écartement du lait, une fois', async () => {
+    mocks.isAssignableAnimalLot.mockResolvedValue(true)
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, especeAnimaleId: 'ovin', lotId: 58 })
+    expect((await callPut({ lotId: 42 })).status).toBe(200)
+    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenCalledTimes(1)
+    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenCalledWith(expect.anything(), 'user-1', [{ animalId: 7, ancienLotId: 58, nouveauLotId: 42 }], expect.any(Date))
+
+    mocks.ecarterTraitesApresChangementLot.mockClear()
+    expect((await callPut({ nom: 'Blanchette' })).status).toBe(200)
+    expect(mocks.ecarterTraitesApresChangementLot).not.toHaveBeenCalled()
+  })
+
   it('valide le lot contre l’espèce finale de l’animal', async () => {
     mocks.isAssignableAnimalLot.mockResolvedValue(true)
 

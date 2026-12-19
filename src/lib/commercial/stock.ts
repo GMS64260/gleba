@@ -19,6 +19,15 @@ type Origine = { documentId?: string; factureId?: number; commandeBoutiqueId?: n
 /** Le navigateur choisit une référence ; l'appartenance, l'unité et le bio viennent du serveur. */
 export async function verifierLignesStock<T extends Ligne>(tx: Tx, userId: string, lignes: T[], dateEffet = new Date()): Promise<T[]> {
   if (!lignes.some((l) => l.articleStockType || l.articleStockId)) return lignes
+  // Revue du 2026-12-19 : une DLC dépassée à la date de la pièce est refusée en
+  // nommant le lot ; le catalogue l'écartait avec un refus générique qui
+  // proposait une ligne libre. Le lait écarté se confirme à la sortie.
+  const lotsFromage = lignes.filter((l) => l.articleStockType === 'fromage' && l.articleStockId).map((l) => l.articleStockId!)
+  if (lotsFromage.length) {
+    controlerSortieFromages((await verdictsLotsFromage(tx, userId, lotsFromage, dateEffet)).values(), {
+      refus: 'Enregistrement refusé', verbe: 'vendre', confirmerLaitEcarte: true,
+    })
+  }
   const catalogue = new Map((await chargerCatalogueStock(userId, tx, dateEffet)).map((a) => [cleArticle(a), a]))
   return lignes.map((l) => {
     if (!l.articleStockType && !l.articleStockId) return l

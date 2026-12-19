@@ -254,8 +254,9 @@ type FactureFec = Parameters<typeof categorieFecLigneFactureElevage>[0] & { id: 
  *
  * Avoir dont le taux couvre plusieurs comptes sur la facture d'origine (des
  * radis et un fromage à 5,5 %) : ses lignes de ce taux sont réparties entre
- * ces comptes au prorata du HT d'origine, arrondi au centime, le reste sur la
- * plus grosse part. Un avoir total retrouve ainsi exactement les comptes de
+ * ces comptes au prorata du TTC d'origine (même règle que les revenus par
+ * culture, `repartition-avoir.ts`), arrondi au centime, le reste sur la plus
+ * grosse part. Un avoir total retrouve ainsi exactement les comptes de
  * sa facture, et une réduction ne part pas seule au 708000 quand la vente
  * sort en 701. Les montants et la TVA de la pièce ne changent pas.
  */
@@ -279,7 +280,8 @@ export function lignesFacturePourFec(
     const groupe = enAttente.filter((l) => memeTaux(l.tauxTVA, t))
     const poids = new Map<string, number>()
     for (const o of origine ?? []) {
-      if (memeTaux(o.tauxTVA, t) && o.montantHT > 0) poids.set(o.categorie, (poids.get(o.categorie) ?? 0) + o.montantHT)
+      const ttc = o.montantHT + (o.montantTVA || 0)
+      if (memeTaux(o.tauxTVA, t) && ttc > 0) poids.set(o.categorie, (poids.get(o.categorie) ?? 0) + ttc)
     }
     const unique = categorieFecLigneAvoir(t, origine ?? [])
     if (unique || poids.size === 1) {

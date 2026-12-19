@@ -6,12 +6,14 @@ import { repartirAuProrata } from './categorie-fec'
  * (la route le refuse) : il suit sa facture d'origine. Pour chaque taux de
  * l'avoir, son TTC se répartit au prorata du TTC des lignes d'origine à ce
  * taux, lignes libres comprises, au centime, la plus grosse part prenant le
- * reste. Même règle que le FEC (`lignesFacturePourFec`) : un avoir total
- * retrouve chaque ligne, un taux porté par une seule ligne lui revient.
+ * reste. Même pondération que le FEC (`lignesFacturePourFec`) : un avoir
+ * total retrouve chaque ligne, un taux porté par une seule ligne lui revient.
  *
- * Avoir ancien (avant le contrôle par taux) : taux absent de l'origine,
- * montant supérieur au TTC de ce taux ou avoir sans ligne, réparti sur toute
- * la facture d'origine.
+ * Avoir ancien (avant le contrôle par taux du 2026-11-10) : taux absent de
+ * l'origine, montant supérieur au TTC de ce taux ou avoir sans ligne, réparti
+ * sur toute la facture d'origine. Le FEC classe alors ces lignes par leur
+ * libellé : pour ces seuls avoirs anciens, comptes et cultures peuvent
+ * différer.
  */
 
 export interface MontantAuTaux { tauxTVA: number; montantTTC: number }

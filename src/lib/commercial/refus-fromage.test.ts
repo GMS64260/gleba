@@ -48,3 +48,12 @@ describe('contrôle d’une sortie de fromage', () => {
     expect([simple.status, await simple.json()]).toEqual([409, { error: 'x' }])
   })
 })
+
+describe('textes du refus et de la question', () => {
+  it('élide devant une voyelle et accepte un conseil propre au canal', () => {
+    const e = capter(() => controlerSortieFromages([ecarte], { refus: 'Préparation refusée', verbe: 'emporter au marché', confirmerLaitEcarte: false })) as Error
+    expect(e.message).toContain("Vérifiez ce lot avant de l'emporter au marché.")
+    const dlc = capter(() => controlerSortieFromages([perime], { refus: 'Livraison refusée', verbe: 'livrer', confirmerLaitEcarte: true, suite: 'remboursez puis annulez la commande pour remettre ses pièces en cave, puis sortez le lot en perte.' })) as Error
+    expect(dlc.message).toBe('Livraison refusée : la date limite de consommation du lot Tomme · L-2026-W50-01 (18/12/2026) est dépassée. Ce lot ne peut plus être vendu : remboursez puis annulez la commande pour remettre ses pièces en cave, puis sortez le lot en perte.')
+  })
+})

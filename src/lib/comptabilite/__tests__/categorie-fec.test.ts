@@ -183,7 +183,7 @@ describe('classement FEC par le lien de stock de la ligne', () => {
     expect(avoir(3, 10)[0].categorie).toBe('autre') // taux absent de l'origine : le libellé
   })
 
-  it('un avoir dont le taux couvre plusieurs comptes se répartit au prorata du HT d’origine, sans changer ses montants', () => {
+  it('un avoir dont le taux couvre plusieurs comptes se répartit au prorata du TTC d’origine, sans changer ses montants', () => {
     const origine = lignesFacturePourFec({ id: 78, lignes: [
       ligne('Radis', 12, 5.5, ['recolte', '81']), ligne('Pélardon', 23, 5.5, ['fromage', '12']),
     ] }, vide)

@@ -165,6 +165,9 @@ export async function GET(request: NextRequest) {
         // dans la fenêtre active de cette culture (semis/plantation → récolte).
         const cultureStart = culture.dateSemis || culture.datePlantation || startOfYear
         const cultureEnd = culture.finRecolte || culture.dateRecolte || endOfYear
+        const finApports = cultureEnd >= startOfYear && cultureEnd < endOfYear
+          ? new Date(Date.parse(`${jour(cultureEnd)}T23:59:59.999Z`))
+          : endOfYear
         const interventions = await prisma.intervention.findMany({
           where: {
             userId,
@@ -219,10 +222,12 @@ export async function GET(request: NextRequest) {
               userId,
               plancheId: culture.plancheId,
               // Revue du 2026-12-19 : un apport de juin était attribué aussi
-              // à la culture finie en mars. Borne haute de la culture, comme
-              // pour les interventions de planche ; un apport de fond antérieur
-              // au semis reste sur la culture.
-              date: { gte: startOfYear, lte: cultureEnd < endOfYear ? cultureEnd : endOfYear },
+              // à la culture finie en mars. Borne haute à la fin du jour de la
+              // fin de culture quand elle tombe dans l'année ; une vivace dont
+              // la récolte a fini une année antérieure garde ses apports de
+              // l'année, et un apport de fond antérieur au semis reste sur la
+              // culture.
+              date: { gte: startOfYear, lte: finApports },
             },
             orderBy: { date: 'asc' },
             select: {

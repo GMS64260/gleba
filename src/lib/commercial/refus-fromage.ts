@@ -32,28 +32,34 @@ export class ErreurLaitEcarteAConfirmer extends ErreurCommerciale {
   constructor(readonly lots: LotFromageEnCause[], message: string) { super(message, 422) }
 }
 
+// « le livrer », « l'emporter au marché », « les livrer ».
+const objet = (verbe: string, pluriel: boolean) =>
+  pluriel ? `les ${verbe}` : /^[aeiouyhâàéèêëîïôûù]/i.test(verbe) ? `l'${verbe}` : `le ${verbe}`
+
 /**
  * Refuse la sortie (DLC dépassée), ou demande sa confirmation (lait écarté),
  * avant toute écriture. `refus` ouvre le message (« Livraison refusée ») ;
- * `verbe` termine la question (« avant de le livrer »).
+ * `verbe` termine la question (« avant de le livrer ») ; `suite` remplace le
+ * conseil du refus de DLC (« sortez-le de la cave en perte ») quand les pièces
+ * ne sont plus en cave.
  */
 export function controlerSortieFromages(
   verdicts: Iterable<VerdictLotFromage>,
-  ctx: { refus: string; verbe: string; confirmerLaitEcarte: boolean },
+  ctx: { refus: string; verbe: string; confirmerLaitEcarte: boolean; suite?: string },
 ): void {
   const liste = [...verdicts]
   const perimes = liste.filter((v) => v.dlcDepassee)
   if (perimes.length > 0) {
     const message = perimes.length === 1
-      ? `${ctx.refus} : la date limite de consommation du lot ${perimes[0].nom} (${jourFrancais(perimes[0].dlcDepassee!)}) est dépassée. Ce lot ne peut plus être vendu : sortez-le de la cave en perte.`
-      : `${ctx.refus} : la date limite de consommation est dépassée pour les lots ${perimes.map((v) => `${v.nom} (${jourFrancais(v.dlcDepassee!)})`).join(', ')}. Ces lots ne peuvent plus être vendus : sortez-les de la cave en perte.`
+      ? `${ctx.refus} : la date limite de consommation du lot ${perimes[0].nom} (${jourFrancais(perimes[0].dlcDepassee!)}) est dépassée. Ce lot ne peut plus être vendu : ${ctx.suite ?? 'sortez-le de la cave en perte.'}`
+      : `${ctx.refus} : la date limite de consommation est dépassée pour les lots ${perimes.map((v) => `${v.nom} (${jourFrancais(v.dlcDepassee!)})`).join(', ')}. Ces lots ne peuvent plus être vendus : ${ctx.suite ?? 'sortez-les de la cave en perte.'}`
     throw new ErreurFromageDlcDepassee(perimes.map((v) => ({ lotFromageId: v.lotFromageId, nom: v.nom, dlc: v.dlcDepassee! })), message)
   }
   const ecartes = liste.filter((v) => v.laitEcarte)
   if (ecartes.length > 0 && !ctx.confirmerLaitEcarte) {
     const message = ecartes.length === 1
-      ? `Le lot ${ecartes[0].nom} a été fabriqué avec ${formatLaitEcarte(ecartes[0].laitEcarte!)}, par exemple pour le temps d'attente d'un soin. Vérifiez ce lot avant de le ${ctx.verbe}.`
-      : `Les lots ${ecartes.map((v) => `${v.nom} (${formatLaitEcarte(v.laitEcarte!)})`).join(', ')} ont été fabriqués avec du lait écarté, par exemple pour le temps d'attente d'un soin. Vérifiez ces lots avant de les ${ctx.verbe}.`
+      ? `Le lot ${ecartes[0].nom} a été fabriqué avec ${formatLaitEcarte(ecartes[0].laitEcarte!)}, par exemple pour le temps d'attente d'un soin. Vérifiez ce lot avant de ${objet(ctx.verbe, false)}.`
+      : `Les lots ${ecartes.map((v) => `${v.nom} (${formatLaitEcarte(v.laitEcarte!)})`).join(', ')} ont été fabriqués avec du lait écarté, par exemple pour le temps d'attente d'un soin. Vérifiez ces lots avant de ${objet(ctx.verbe, true)}.`
     throw new ErreurLaitEcarteAConfirmer(ecartes.map((v) => ({ lotFromageId: v.lotFromageId, nom: v.nom, ...v.laitEcarte! })), message)
   }
 }

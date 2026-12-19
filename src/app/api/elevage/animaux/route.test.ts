@@ -245,6 +245,16 @@ describe('affectation d’un lot via /api/elevage/animaux', () => {
     }))
   })
 
+  // Revue du 2026-12-19 : un changement de lot par la liste relit
+  // l'écartement du lait des traites déjà saisies.
+  it('PATCH d’un changement de lot relit l’écartement du lait, une fois', async () => {
+    mocks.isAssignableAnimalLot.mockResolvedValue(true)
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, especeAnimaleId: 'ovin', lotId: 58, prixAchat: null, prixAchatInclusDansLot: false, parcelleGeoId: null })
+    expect((await PATCH(request('PATCH', { id: 7, lotId: 42 }))).status).toBe(200)
+    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenCalledTimes(1)
+    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenCalledWith(expect.anything(), 'user-1', [{ animalId: 7, ancienLotId: 58, nouveauLotId: 42 }], expect.any(Date))
+  })
+
   it('PATCH de « Modifier » conserve un prix d’achat à 0 au lieu de l’effacer', async () => {
     mocks.isAssignableAnimalLot.mockResolvedValue(true)
     mocks.animalFindFirst.mockResolvedValue({ id: 7, especeAnimaleId: 'brebis_solognote', lotId: 42, prixAchat: 0, prixAchatInclusDansLot: false, parcelleGeoId: null })

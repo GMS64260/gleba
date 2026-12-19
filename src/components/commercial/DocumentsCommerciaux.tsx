@@ -135,7 +135,7 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     const ids = facturation
     if (!ids) return
     await mutation(async () => {
-      const j = await requeteConfirmantLait('/api/comptabilite/documents/facturer', 'POST', { ids, dateEcheance }, 'Facturer quand même')
+      const j = (await requeteConfirmantLait('/api/comptabilite/documents/facturer', 'POST', { ids, dateEcheance }, 'Facturer quand même')) as { data: { id: number; numero: string } } | null
       if (!j) return
       setFacturation(null); setSelection([])
       ouvrirApercu(`/api/comptabilite/factures/${j.data.id}/pdf`, `Facture ${j.data.numero}`)

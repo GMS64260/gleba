@@ -399,7 +399,7 @@ export function DialogueDateLimiteLot(props: {
             onType={setType}
             onJour={setJour}
           />
-          {masquee && (
+          {masquee && type === "dlc" && (
             <p className="text-xs text-amber-700">
               Ce lot porte aussi une DLUO du {jourFrancais(masquee)} : elle sera retirée à l’enregistrement.
             </p>

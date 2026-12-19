@@ -171,7 +171,7 @@ describe('ELEV-01 : une traite par jour civil', () => {
 // renvoie toute la fiche) effaçait son écartement manuel.
 describe('écartement d’une traite et date renvoyée', () => {
   const ecartee = () => {
-    etat.table.push({ id: 'm', date: new Date('2026-11-01T00:00:00Z'), traite: 'Matin', animalId: 501, lotId: null, quantiteLitres: 2, ecarteAttente: true, lotFromageId: null })
+    etat.table.push({ id: 'm', userId: 'u1', date: new Date('2026-11-01T00:00:00Z'), traite: 'Matin', animalId: 501, lotId: null, quantiteLitres: 2, ecarteAttente: true, lotFromageId: null })
   }
 
   it('la même date, même avec une heure, garde l’écartement', async () => {

@@ -118,7 +118,7 @@ async function exporterFec(request: NextRequest) {
       // une pièce comptable — il ne doit pas sortir dans le FEC.
       where: { userId, date: { gte: start, lte: end }, statut: { notIn: ['annulee', 'brouillon'] } },
       orderBy: { date: 'asc' },
-      include: { lignes: true, ventesProduits: { select: { type: true } }, abattages: { select: { id: true } }, recoltesArbres: { select: { id: true } }, productionsBois: { select: { qualiteBois: true } } },
+      include: { lignes: { orderBy: [{ ordre: 'asc' }, { id: 'asc' }] }, ventesProduits: { select: { type: true } }, abattages: { select: { id: true } }, recoltesArbres: { select: { id: true } }, productionsBois: { select: { qualiteBois: true } } },
     }),
     // DEV3 #5 - Audit Marc : Ventes directes ProductionBois SANS facture
     // (sinon double-comptage). Compte 701820 (Ventes de bois et produits forestiers).
@@ -374,7 +374,7 @@ async function exporterFec(request: NextRequest) {
   const facturesOrigine = idsOrigine.length > 0
     ? await prisma.facture.findMany({
         where: { userId, id: { in: idsOrigine } },
-        include: { lignes: true, ventesProduits: { select: { type: true } }, abattages: { select: { id: true } }, recoltesArbres: { select: { id: true } }, productionsBois: { select: { qualiteBois: true } } },
+        include: { lignes: { orderBy: [{ ordre: 'asc' }, { id: 'asc' }] }, ventesProduits: { select: { type: true } }, abattages: { select: { id: true } }, recoltesArbres: { select: { id: true } }, productionsBois: { select: { qualiteBois: true } } },
       })
     : []
   // Classement de chaque ligne (revue du 2026-12-19) : son lien de stock, puis
