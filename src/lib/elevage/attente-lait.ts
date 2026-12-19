@@ -238,8 +238,12 @@ export async function couvertureCollectes(
   if (animalIds.length) orCible.push({ animalId: { in: animalIds } })
   if (lotIds.length) orCible.push({ lotId: { in: lotIds } })
 
-  const debut = floorDayUTC(dateMin)
-  // Revue du 2026-12-19 : le dernier jour d'attente se lit EN ENTIER, au jour
+  // Revue du 2026-12-19 : la fenêtre se borne aux jours civils de Paris, comme
+  // `couvre`. Un soin du 2 à 00:30 (heure d'été) est stocké le 1er à 22:30
+  // UTC : lue au jour UTC, la fenêtre prenait aussi le 1er, et le recalcul
+  // levait l'écartement manuel d'une traite de ce jour.
+  const debut = jourCivilAttente(dateMin)
+  // Le dernier jour d'attente se lit EN ENTIER, au jour
   // civil de Paris comme `couvre`. Borné à l'instant UTC brut de la fin
   // (2026-01-09T23:00Z pour une fin le 10 à minuit à Paris), le recalcul
   // ignorait la traite du 10, qu'une saisie ultérieure écartait pourtant :

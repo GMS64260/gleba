@@ -16,7 +16,7 @@ const date = new Date('2026-06-01')
 const lot = (extra: Ligne = {}) => ({ id: 1, userId: 'moi', cultureId: 7, factureId: null,
   quantite: 10, unite: 'kg', prixKg: 2, prixTotal: null, statut: 'en_stock', dateVente: date, ...extra })
 const ligne = (extra: Ligne = {}) => ({ articleStockType: 'recolte', articleStockId: '1',
-  quantite: 4, unite: 'kg', montantTTC: 12, ...extra })
+  quantite: 4, unite: 'kg', montantTTC: 12, tauxTVA: 5.5, ...extra })
 const facture = (extra: Ligne = {}) => ({ id: 10, userId: 'moi', type: 'facture', date,
   statut: 'envoyee', totalTTC: 12, factureOrigineId: null, lignes: [ligne()], ...extra })
 const calcul = () => chargerRevenusCultures('moi', debut, fin)

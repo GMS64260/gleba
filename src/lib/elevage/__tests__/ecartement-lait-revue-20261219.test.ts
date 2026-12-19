@@ -72,3 +72,13 @@ describe('écartement du lait après un changement de lot', () => {
     expect(findMany).not.toHaveBeenCalled()
   })
 })
+
+describe('écartement du lait, premier jour d’attente', () => {
+  it('la fenêtre commence au jour de Paris du soin, pas à son jour UTC', async () => {
+    // 2 juillet à 00:30 à Paris = 1er juillet à 22:30 UTC.
+    const soin = { date: new Date('2026-07-01T22:30:00Z'), finAttenteLait: new Date('2026-07-05T00:00:00Z'), animalId: null, lotId: 4 }
+    const { db, findMany } = base([], [soin], [])
+    await resyncEcartementLait(db as never, 'u', { animalIds: [], lotIds: [4] }, soin.date, soin.finAttenteLait)
+    expect(findMany.mock.calls[0][0].where.date.gte).toEqual(new Date('2026-07-02T00:00:00Z'))
+  })
+})
