@@ -7,6 +7,7 @@
 import * as React from "react"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
+import { ChampsStockVariete } from "./champsStockVariete"
 import { useExploitation } from "@/hooks/use-exploitation"
 import Link from "next/link"
 import { useRouter, useParams } from "next/navigation"
@@ -63,6 +64,7 @@ import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import {
   ANCRE_CHEZ_MOI,
   estOngletFicheEspece,
+  PARAM_VARIETE,
   type OngletFicheEspece,
 } from "@/lib/especes/fiche-url"
 import {
@@ -88,6 +90,7 @@ import {
   type UniteQuantite,
 } from "@/lib/recolte/projection"
 import { formatQuantite, formatQuantiteParUnite } from "@/lib/recolte/quantites"
+import { formaterStockGrainesVariete } from "@/lib/stocks/affichage-stock-variete"
 import { StarRating } from "@/components/avis/StarRating"
 import { AvisDialog } from "@/components/avis/AvisDialog"
 import type { AvisStatsListe } from "@/lib/avis/types"
@@ -133,6 +136,7 @@ interface Variete {
   // Stock de l'utilisateur connecté (`UserStockVariete`), le même que
   // Planification > Stocks ; la variété n'a pas de stock propre (cmv29j6q7).
   userStockGraines: number | null
+  userStockNbGraines: number | null
   userStockPlants: number | null
   bio: boolean
   description: string | null
@@ -153,6 +157,7 @@ const EMPTY_VARIETE_FORM = {
   nbGrainesG: "",
   prixGraine: "",
   stockGraines: "",
+  stockNbGraines: "",
   stockPlants: "",
   description: "",
 }
@@ -188,6 +193,13 @@ export default function EditEspecePage() {
       document.getElementById(ANCRE_CHEZ_MOI)?.scrollIntoView({ block: "start" })
     })
   }, [isLoading, onglet])
+  // `?variete=<id>` (lien depuis Stocks) : défilement jusqu'à la ligne de la
+  // variété, surlignée quelques secondes. L'onglet vient de `?tab=varietes`.
+  const [varieteSurlignee, setVarieteSurlignee] = React.useState<string | null>(null)
+  const varieteDemandee = React.useRef<string | null>(null)
+  React.useEffect(() => {
+    varieteDemandee.current = new URLSearchParams(window.location.search).get(PARAM_VARIETE)
+  }, [])
   const changerOnglet = (valeur: string) => {
     if (!estOngletFicheEspece(valeur)) return
     setOnglet(valeur)
@@ -235,6 +247,17 @@ export default function EditEspecePage() {
   }, [especeId])
 
   const actions = useReferentielActions("/api/varietes", reloadVarietes, toast)
+
+  React.useEffect(() => {
+    const id = varieteDemandee.current
+    if (!id || onglet !== "varietes" || !varietes.some((v) => v.id === id)) return
+    varieteDemandee.current = null
+    setVarieteSurlignee(id)
+    requestAnimationFrame(() => {
+      document.getElementById(`variete-${id}`)?.scrollIntoView({ block: "center" })
+    })
+    setTimeout(() => setVarieteSurlignee(null), 4000)
+  }, [varietes, onglet])
 
   const varietesAffichees = React.useMemo(() => {
     const filtrees = filtrerParOrigine(varietes, filtreOrigine, proprietaireId)
@@ -576,6 +599,7 @@ export default function EditEspecePage() {
       nbGrainesG: v.nbGrainesG?.toString() || "",
       prixGraine: v.prixGraine?.toString() || "",
       stockGraines: v.userStockGraines?.toString() || "",
+      stockNbGraines: v.userStockNbGraines?.toString() || "",
       stockPlants: v.userStockPlants?.toString() || "",
       description: valeurRenseignee(v.description) ?? "",
     })
@@ -597,6 +621,7 @@ export default function EditEspecePage() {
         type: "variete",
         id: varieteId,
         stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
+        stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
         stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
       }),
     })
@@ -634,6 +659,7 @@ export default function EditEspecePage() {
             nbGrainesG: varieteForm.nbGrainesG ? parseFloat(varieteForm.nbGrainesG) : null,
             prixGraine: varieteForm.prixGraine ? parseFloat(varieteForm.prixGraine) : null,
             stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
+            stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
             stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
             description: varieteForm.description || null,
             // Version de la variété ouverte : le serveur refuse si elle a été modifiée ailleurs.
@@ -671,6 +697,7 @@ export default function EditEspecePage() {
             nbGrainesG: varieteForm.nbGrainesG ? parseFloat(varieteForm.nbGrainesG) : null,
             prixGraine: varieteForm.prixGraine ? parseFloat(varieteForm.prixGraine) : null,
             stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
+            stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
             stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
             description: varieteForm.description || null,
           }),
@@ -1683,7 +1710,7 @@ export default function EditEspecePage() {
                             <TableHead>Périodes</TableHead>
                             <TableHead>Avis</TableHead>
                             <TableHead>Origine</TableHead>
-                            <TableHead className="text-right" title="Votre stock, le même que Planification > Stocks">Mon stock graines (g)</TableHead>
+                            <TableHead className="text-right" title="Votre stock, le même que Planification > Stocks">Mon stock graines</TableHead>
                             <TableHead className="text-right" title="Votre stock, le même que Planification > Stocks">Mes plants</TableHead>
                             <TableHead className="text-right">Actions</TableHead>
                           </TableRow>
@@ -1697,7 +1724,11 @@ export default function EditEspecePage() {
                             </TableRow>
                           )}
                           {varietesAffichees.map((v) => (
-                            <TableRow key={v.id}>
+                            <TableRow
+                              key={v.id}
+                              id={`variete-${v.id}`}
+                              className={v.id === varieteSurlignee ? "bg-amber-100 transition-colors" : undefined}
+                            >
                               <TableCell className="font-medium">{v.nom ?? v.id}</TableCell>
                               <TableCell>{v.fournisseur?.id || "-"}</TableCell>
                               <TableCell>{v.bio ? "Oui" : "-"}</TableCell>
@@ -1746,7 +1777,7 @@ export default function EditEspecePage() {
                                   signalerRefType="VARIETE"
                                 />
                               </TableCell>
-                              <TableCell className="text-right">{v.userStockGraines ?? "-"}</TableCell>
+                              <TableCell className="text-right">{formaterStockGrainesVariete(v.userStockGraines, v.userStockNbGraines)}</TableCell>
                               <TableCell className="text-right">{v.userStockPlants ?? "-"}</TableCell>
                               <TableCell className="text-right">
                                 <div className="flex justify-end gap-1">
@@ -1896,52 +1927,13 @@ export default function EditEspecePage() {
                 />
               )}
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <Label>Graines/gramme</Label>
-                  <ChampNombre
-                    step="0.1"
-                    min="0"
-                    value={varieteForm.nbGrainesG}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, nbGrainesG: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <Label>Prix graines (euro)</Label>
-                  <ChampNombre
-                    step="0.01"
-                    min="0"
-                    value={varieteForm.prixGraine}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, prixGraine: e.target.value })}
-                  />
-                </div>
-              </div>
               </fieldset>
 
-              {catalogueVerrouille && (
-                <p className="text-xs text-muted-foreground">
-                  Variété du catalogue : ses caractéristiques ne sont modifiables que par son auteur. Seuls vos stocks sont enregistrés ici.
-                </p>
-              )}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <Label>Mon stock de graines (g)</Label>
-                  <ChampNombre
-                    step="0.1"
-                    min="0"
-                    value={varieteForm.stockGraines}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, stockGraines: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <Label>Mes plants</Label>
-                  <ChampNombre entier
-                    min="0"
-                    value={varieteForm.stockPlants}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, stockPlants: e.target.value })}
-                  />
-                </div>
-              </div>
+              <ChampsStockVariete
+                valeurs={varieteForm}
+                onChange={(champ, valeur) => setVarieteForm({ ...varieteForm, [champ]: valeur })}
+                catalogueVerrouille={catalogueVerrouille}
+              />
 
               <div>
                 <Label>Description</Label>

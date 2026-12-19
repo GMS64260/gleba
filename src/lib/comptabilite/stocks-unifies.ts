@@ -96,6 +96,7 @@ export async function computeStocksUnifies(userId: string) {
         userId,
         OR: [
           { stockGraines: { gt: 0 } },
+          { stockNbGraines: { gt: 0 } },
           { stockPlants: { gt: 0 } },
         ],
       },
@@ -319,6 +320,20 @@ export async function computeStocksUnifies(userId: string) {
         stockMin: 100,
         alerteBas: uv.stockGraines < 100,
         valeur: uv.variete.prixGraine ? uv.stockGraines * uv.variete.prixGraine / 1000 : null,
+      })
+    }
+    // Graines comptées à l'unité : indépendantes du poids, ni seuil ni valeur.
+    if (uv.stockNbGraines && uv.stockNbGraines > 0) {
+      stocks.push({
+        id: `variete-nbgraines-${uv.varieteId}`,
+        module: 'potager',
+        categorie: 'Graines',
+        nom: `${uv.variete.nom ?? uv.variete.id} (${uv.variete.espece.nom ?? uv.variete.espece.id})`,
+        stock: uv.stockNbGraines,
+        unite: 'graines',
+        stockMin: null,
+        alerteBas: false,
+        valeur: null,
       })
     }
     if (uv.stockPlants && uv.stockPlants > 0) {
