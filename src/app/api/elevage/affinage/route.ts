@@ -3,7 +3,7 @@
  * GET  → inventaire : par lot fromage, stock restant (fabrication − sorties),
  *        état, DLC/DLUO et jours restants, valorisation (règles :
  *        `src/lib/elevage/cave-fromage.ts`).
- * PATCH → met à jour l'état et/ou la DLC d'un lot.
+ * PATCH → met à jour l'état, la DLC et/ou la DLUO d'un lot.
  */
 
 import { NextRequest, NextResponse } from 'next/server'
@@ -93,6 +93,7 @@ const patchSchema = z.object({
   id: z.string().min(1),
   etat: z.enum(['affinage', 'pret', 'ecoule']).optional(),
   dlc: z.coerce.date().nullable().optional(),
+  dluo: z.coerce.date().nullable().optional(),
 })
 
 export async function PATCH(request: NextRequest) {

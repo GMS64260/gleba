@@ -128,6 +128,31 @@ describe('POST /api/elevage/lots-fromage — date limite et fabrication (D247)',
     expect((await fabrication({ volumeLaitUtiliseL: 40, dluo: '2026-12-15' })).status).toBe(201)
   })
 
+  // Revue du 2026-12-19 : la DLC d'un fromage frais était retirée sans erreur à
+  // la création ; l'étiquette l'imprimait « à consommer de préférence ».
+  it('écrit la DLC d’un fromage frais', async () => {
+    const res = await fabrication({ volumeLaitUtiliseL: 40, dlc: '2026-11-15' })
+    expect(res.status).toBe(201)
+    expect(mocks.lotCreate.mock.calls.at(-1)?.[0].data).toMatchObject({ dlc: new Date('2026-11-15T00:00:00.000Z'), dluo: null })
+  })
+
+  it('refuse en 422 une DLC antérieure à la fabrication, sans lire les collectes ni créer le lot', async () => {
+    const res = await fabrication({ volumeLaitUtiliseL: 10, collecteIds: ['c1'], dlc: '2026-10-31' })
+    expect(res.status).toBe(422)
+    expect(await res.json()).toEqual({ champ: 'dlc', error: "DLC du 31/10/2026 : cette date précède la fabrication du 01/11/2026. Corrigez l'une des deux dates." })
+    expect(mocks.collecteFindMany).not.toHaveBeenCalled()
+    expect(mocks.lotCreate).not.toHaveBeenCalled()
+  })
+
+  it('accepte une DLC le jour même, sans date limite les deux colonnes restent vides, une date illisible est refusée', async () => {
+    expect((await fabrication({ volumeLaitUtiliseL: 40, dlc: '2026-11-01' })).status).toBe(201)
+    expect((await fabrication({ volumeLaitUtiliseL: 40 })).status).toBe(201)
+    expect(mocks.lotCreate.mock.calls.at(-1)?.[0].data).toMatchObject({ dlc: null, dluo: null })
+    const illisible = await fabrication({ volumeLaitUtiliseL: 40, dlc: 'pas-une-date' })
+    expect(illisible.status).toBe(400)
+    expect((await illisible.json()).error).toBe('Données invalides')
+  })
+
   it('garde les ingrédients saisis, la mention par défaut de la base si le champ est absent, rien si vidé', async () => {
     expect((await fabrication({ volumeLaitUtiliseL: 4 })).status).toBe(201)
     expect(mocks.lotCreate.mock.calls.at(-1)![0].data).not.toHaveProperty('ingredients')

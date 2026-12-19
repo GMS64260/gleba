@@ -9,17 +9,20 @@
 import * as React from "react"
 import { ChampsEncaissement } from "@/components/comptabilite/ChampsEncaissement"
 import { encaissementVenteInitial } from "@/lib/comptabilite/encaissement-vente"
-import { Warehouse, ArrowDownToLine, AlertTriangle } from "lucide-react"
+import { Warehouse, ArrowDownToLine, AlertTriangle, Pencil } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
 import { todayLocalISO } from "@/lib/format-utils"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
+import { jourCivilStocke, libelleJourCivil } from "@/lib/jour-civil"
+import { correctionDateLimite, dateLimiteDuLot, dluoMasquee, erreurSaisieDateLimite, jourFrancais, libelleDateLimite, type TypeDateLimite } from "@/lib/elevage/date-limite-fromage"
+import { ChampDateLimiteFromage } from "./ChampDateLimiteFromage"
 
 type LotCave = {
   id: string
@@ -29,6 +32,8 @@ type LotCave = {
   etat: string
   echeanceType: "DLC" | "DLUO" | null
   joursRestants: number | null
+  dlc: string | null
+  dluo: string | null
   nbPiecesInitial: number
   stockPieces: number
   stockKg: number
@@ -59,6 +64,7 @@ export function AffinageSubTab() {
   const [inclureEcoules, setInclureEcoules] = React.useState(false)
   const [loading, setLoading] = React.useState(true)
   const [sortie, setSortie] = React.useState<LotCave | null>(null)
+  const [lotDateLimite, setLotDateLimite] = React.useState<LotCave | null>(null)
   const [form, setForm] = React.useState({ date: todayLocalISO(), type: "sortie_vente", nbPieces: "", poidsKg: "", prixUnitaire: "", client: "", notes: "", ...encaissementVenteInitial() })
   const resetForm = () => setForm({ date: todayLocalISO(), type: "sortie_vente", nbPieces: "", poidsKg: "", prixUnitaire: "", client: "", notes: "", ...encaissementVenteInitial() })
 
@@ -223,12 +229,22 @@ export function AffinageSubTab() {
                       </select>
                     </td>
                     <td className="p-2 text-right">{l.stockPieces} pc · {l.stockKg} kg</td>
-                    <td className="p-2 text-right">
+                    <td className="p-2 text-right whitespace-nowrap">
                       {l.echeanceType ? (
-                        <span className={dlcClass(l.joursRestants)}>
+                        <span className={dlcClass(l.joursRestants)} title={libelleDateLimite(l) ?? undefined}>
                           {l.echeanceType} {l.joursRestants != null ? (l.joursRestants < 0 ? `dépassée` : `${l.joursRestants} j`) : ""}
                         </span>
                       ) : "—"}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="ml-1 h-7 w-7 p-0"
+                        title="Saisir ou corriger la date limite"
+                        aria-label={`Date limite du lot ${l.numeroLot}`}
+                        onClick={() => setLotDateLimite(l)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
                     </td>
                     <td className="p-2 text-right">
                       {l.valorisation != null ? `${l.valorisation.toLocaleString("fr-FR")} €` : "—"}
@@ -278,7 +294,7 @@ export function AffinageSubTab() {
                     fromage de la cave ; ressaisir ici une commande déjà encaissée
                     créait une seconde recette. */}
                 <p className="text-xs text-muted-foreground">
-                  Une vente déjà encaissée par la boutique en ligne est déjà en comptabilité : ne la saisissez pas ici en « Vente », la recette serait comptée deux fois. La boutique ne sort pas encore le fromage de la cave.
+                  Une vente déjà encaissée par la boutique en ligne est déjà en comptabilité : ne la saisissez pas ici en « Vente », la recette serait comptée deux fois. Un produit de la boutique relié à ce type de fromage sort lui-même ses pièces de la cave.
                 </p>
                 <ChampsEncaissement
                   idPrefix="cave-vente"
@@ -301,6 +317,100 @@ export function AffinageSubTab() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <DialogueDateLimiteLot
+        lot={lotDateLimite}
+        onFermer={() => setLotDateLimite(null)}
+        onEnregistre={() => { setLotDateLimite(null); reload() }}
+      />
     </Card>
+  )
+}
+
+/**
+ * Saisie ou correction de la date limite d'un lot en cave (revue du
+ * 2026-12-19 : aucun écran ne permettait de saisir une DLC). Passe par
+ * `PATCH /api/elevage/affinage`, qui refuse une date antérieure à la
+ * fabrication et un lot emporté au marché. Seul le changement est envoyé.
+ */
+export function DialogueDateLimiteLot(props: {
+  lot: Pick<LotCave, "id" | "numeroLot" | "dateFabrication" | "dlc" | "dluo"> | null
+  onFermer: () => void
+  onEnregistre: () => void
+}) {
+  const { toast } = useToast()
+  const { lot } = props
+  const [type, setType] = React.useState<TypeDateLimite | "">("")
+  const [jour, setJour] = React.useState("")
+  const [envoi, setEnvoi] = React.useState(false)
+  const [erreur, setErreur] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    const actuelle = lot ? dateLimiteDuLot(lot) : null
+    setType(actuelle?.type ?? "")
+    setJour(actuelle?.jour ?? "")
+    setErreur(null)
+  }, [lot])
+
+  const jourFabrication = lot ? jourCivilStocke(lot.dateFabrication) : null
+  const erreurSaisie = erreurSaisieDateLimite(type, jour, jourFabrication)
+  const masquee = lot ? dluoMasquee(lot) : null
+
+  const enregistrer = async () => {
+    if (!lot || erreurSaisie || envoi) return
+    const corps = correctionDateLimite(lot, type, jour)
+    if (!corps) { props.onFermer(); return }
+    setEnvoi(true)
+    setErreur(null)
+    try {
+      const res = await fetch("/api/elevage/affinage", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: lot.id, ...corps }),
+      })
+      if (!res.ok) {
+        const json = await res.json().catch(() => null)
+        setErreur(json?.error || "Date limite non enregistrée.")
+        return
+      }
+      toast({ title: "Date limite enregistrée" })
+      props.onEnregistre()
+    } catch {
+      setErreur("Date limite non enregistrée. Vérifiez votre connexion puis réessayez.")
+    } finally {
+      setEnvoi(false)
+    }
+  }
+
+  return (
+    <Dialog open={lot != null} onOpenChange={(o) => !o && props.onFermer()}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Date limite du lot {lot?.numeroLot}</DialogTitle>
+          <DialogDescription>
+            Fabriqué le {lot ? libelleJourCivil(lot.dateFabrication, { day: "2-digit", month: "2-digit", year: "numeric" }) : ""}. Laissez la date vide pour la retirer.
+          </DialogDescription>
+        </DialogHeader>
+        <form noValidate onSubmit={(e) => { e.preventDefault(); void enregistrer() }} className="space-y-3">
+          <ChampDateLimiteFromage
+            id="cave-date-limite"
+            type={type}
+            jour={jour}
+            jourFabrication={jourFabrication}
+            onType={setType}
+            onJour={setJour}
+          />
+          {masquee && (
+            <p className="text-xs text-amber-700">
+              Ce lot porte aussi une DLUO du {jourFrancais(masquee)} : elle sera retirée à l’enregistrement.
+            </p>
+          )}
+          {erreur && <p role="alert" className="text-sm text-red-600">{erreur}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={props.onFermer} disabled={envoi}>Annuler</Button>
+            <Button type="submit" disabled={envoi || !!erreurSaisie}>{envoi ? "Enregistrement…" : "Enregistrer la date limite"}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }

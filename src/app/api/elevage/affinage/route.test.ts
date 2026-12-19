@@ -8,14 +8,16 @@ import { NextRequest } from "next/server"
 const mocks = vi.hoisted(() => ({
   requireAuthApi: vi.fn(),
   lotFindMany: vi.fn(),
+  lotFindFirst: vi.fn(),
+  lotUpdate: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock("@/lib/prisma", () => ({
-  default: { lotFromage: { findMany: mocks.lotFindMany } },
+  default: { lotFromage: { findMany: mocks.lotFindMany, findFirst: mocks.lotFindFirst, update: mocks.lotUpdate } },
 }))
 
-import { GET } from "./route"
+import { GET, PATCH } from "./route"
 
 const lot = (surcharge: Record<string, unknown> = {}) => ({
   id: "lot-1",
@@ -114,5 +116,57 @@ describe("GET /api/elevage/affinage", () => {
       const body = await (await GET(new NextRequest("http://localhost/api/elevage/affinage"))).json()
       expect(body.data[0].joursRestants).toBe(0)
     })
+  })
+  // Revue du 2026-12-19 : la DLC saisie à la fabrication ou en cave est servie
+  // à l'écran (crayon de la colonne Échéance) et prime sur la DLUO.
+  describe("date limite servie à l'écran", () => {
+    afterEach(() => { vi.useRealTimers() })
+
+    it("la DLC prime, est servie avec la DLUO et compte dans l'alerte à 7 jours", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      vi.setSystemTime(new Date("2026-12-19T09:00:00Z"))
+      mocks.lotFindMany.mockResolvedValue([
+        lot({ id: "frais", dlc: new Date("2026-12-22T00:00:00Z"), dluo: new Date("2027-02-01T00:00:00Z") }),
+        lot({ id: "affine", numeroLot: "L-2026-W01-02", dluo: new Date("2027-02-01T00:00:00Z") }),
+      ])
+      const body = await (await GET(new NextRequest("http://localhost/api/elevage/affinage"))).json()
+      const parId = Object.fromEntries(body.data.map((l: { id: string }) => [l.id, l]))
+      expect([parId.frais.echeanceType, parId.frais.joursRestants, parId.affine.echeanceType, parId.affine.joursRestants]).toEqual(["DLC", 3, "DLUO", 44])
+      expect(parId.frais.dlc).toBe("2026-12-22T00:00:00.000Z")
+      expect(parId.frais.dluo).toBe("2027-02-01T00:00:00.000Z")
+      expect(body.stats.nbAlerteDlc).toBe(1)
+    })
+  })
+})
+
+// Revue du 2026-12-19 : la cave corrige la date limite par ce PATCH ; passer
+// d'une DLC à une DLUO doit écrire la DLUO.
+describe("PATCH /api/elevage/affinage — date limite", () => {
+  const existant = { id: "lot-1", userId: "user-1", etat: "pret", dateFabrication: new Date("2026-12-10T00:00:00Z"), dlc: new Date("2026-12-24T00:00:00Z"), dluo: null }
+  const patch = (corps: object) => PATCH(new NextRequest("http://localhost/api/elevage/affinage", {
+    method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "lot-1", ...corps }),
+  }))
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.lotFindFirst.mockResolvedValue(existant)
+    mocks.lotUpdate.mockImplementation(async ({ data }: { data: object }) => ({ ...existant, ...data }))
+  })
+
+  it("passe d'une DLC à une DLUO", async () => {
+    expect((await patch({ dlc: null, dluo: "2027-03-15" })).status).toBe(200)
+    expect(mocks.lotUpdate.mock.calls[0][0].data).toEqual({ dlc: null, dluo: new Date("2027-03-15T00:00:00.000Z") })
+  })
+
+  it("retire la date limite", async () => {
+    expect((await patch({ dlc: null, dluo: null })).status).toBe(200)
+    expect(mocks.lotUpdate.mock.calls[0][0].data).toEqual({ dlc: null, dluo: null })
+  })
+
+  it("refuse une DLUO antérieure à la fabrication, sans écrire", async () => {
+    const res = await patch({ dlc: null, dluo: "2026-12-09" })
+    expect(res.status).toBe(422)
+    expect((await res.json()).champ).toBe("dluo")
+    expect(mocks.lotUpdate).not.toHaveBeenCalled()
   })
 })
