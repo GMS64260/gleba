@@ -30,6 +30,7 @@ vi.mock('@/lib/prisma', () => {
     aliment: { findUnique: mocks.alimentFindUnique },
     fertilisant: { findUnique: mocks.fertilisantFindUnique },
     campagnePlantation: { findFirst: mocks.campagneFindFirst },
+    regimeTvaPeriode: { findMany: vi.fn().mockResolvedValue([]) },
     exploitation: { findUnique: mocks.exploitationFindUnique },
   }
   return {

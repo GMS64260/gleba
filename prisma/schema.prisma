@@ -78,6 +78,7 @@ enum MediaReferentielStatut {
 
 /// Utilisateurs de l'application
 model User {
+  regimesTva RegimeTvaPeriode[]
   id                   String    @id @default(cuid())
   email                String    @unique
   password             String? // bcrypt hash — null pour un compte créé via Google (OAuth) qui n'a jamais défini de mot de passe local
@@ -4702,6 +4703,9 @@ model ProduitBoutique {
   stockLieConditionnement Float? @map("stock_lie_conditionnement")
   // `stock` : la vitrine ne propose que le stock réel ; `a_produire` : commandable sans limite, sorti à la livraison.
   stockLieMode String @default("stock") @map("stock_lie_mode")
+  // Lait cru de l'exploitation contenu dans une unité vendue, en litres (migration 20261219130000).
+  // Lien explicite : la nature du produit ne se déduit jamais de son libellé.
+  laitCruLitres Float? @map("lait_cru_litres")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
@@ -4790,6 +4794,8 @@ model LigneCommandeBoutique {
   stockLieRef String? @map("stock_lie_ref")
   stockLieConditionnement Float? @map("stock_lie_conditionnement")
   stockLieMode String? @map("stock_lie_mode")
+  // Litres de lait cru par unité vendue, figés à la commande (bilan matière, Économie du lait).
+  laitCruLitres Float? @map("lait_cru_litres")
   mouvementsStock MouvementStockCommercial[]
 
   @@index([commandeId])
@@ -4816,6 +4822,22 @@ model UserPreference {
 // ============================================================
 // PROMPT 14 — IDENTITÉ LÉGALE & NUMÉROTATION FACTURES
 // ============================================================
+
+/// Régime de TVA en vigueur à partir d'un jour civil (Europe/Paris). Les opérations
+/// sans contexte fiscal figé suivent le régime de leur date (FEC, aide CA3,
+/// Économie du lait) ; le régime de la fiche reste celui des émissions du jour.
+model RegimeTvaPeriode {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  regimeTva String    @map("regime_tva")
+  dateEffet DateTime? @map("date_effet") @db.Date // null = depuis l'origine
+  origine   String    @default("profil") @map("origine") // 'reprise' | 'profil' | 'historique'
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@unique([userId, dateEffet])
+  @@map("regimes_tva_periodes")
+}
 
 /// Identité légale de l'exploitation (1 par utilisateur).
 /// Sert d'émetteur sur factures, FEC, déclarations TVA, etc.

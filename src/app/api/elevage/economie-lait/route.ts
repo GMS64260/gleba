@@ -19,8 +19,9 @@
  * et soins existants.
  */
 
+import { chargerHistoriqueRegimeTva, collecteTvaAu, datePaieLait } from '@/lib/comptabilite/regime-tva-historique'
+import { litresLaitCruLigne } from '@/lib/boutique/lait-cru'
 import { chargerMontantsFigesConsommations, coutConsommation } from '@/lib/elevage/cout-consommation'
-import { collecteTvaFrancaise } from '@/lib/territoires'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
@@ -73,7 +74,7 @@ export async function GET(request: NextRequest) {
     // Pièces dont les recettes ne se répartissent pas entre les lots : le
     // bilan s'affiche sans elles et les liste (avant, 422 pour tout l'exercice).
     const piecesEcartees: PieceEcarteeFromage[] = []
-    const [animaux, lots, lotsClos, collectes, fabrications, ventes, consommations, soins, paies, ventesFromage] = await Promise.all([
+    const [animaux, lots, lotsClos, collectes, fabrications, ventes, consommations, soins, paies, ventesFromage, lignesLaitBoutique] = await Promise.all([
       // Animaux présents pendant l'exercice : actifs, ou sortis (vendus,
       // réformés, morts) après son début. Une laitière vendue sans collecte
       // dans l'année garde ses consommations et soins affectés au lait ; seules
@@ -140,9 +141,16 @@ export async function GET(request: NextRequest) {
       // ferme laitière livreuse, jusqu'ici absent de la valorisation.
       prisma.paieLait.findMany({
         where: { userId, annee },
-        select: { montantHT: true, litres: true },
+        select: { annee: true, mois: true, montantHT: true, litres: true },
       }),
       chargerVentesFromage(userId, { debut, fin }, { ecartees: piecesEcartees }),
+      // Lait cru vendu par la boutique en ligne : lignes déclarées en litres
+      // d'une commande payée et non annulée. La recette est celle de la
+      // commande ; rien n'est écrit ici.
+      prisma.ligneCommandeBoutique.findMany({
+        where: { laitCruLitres: { not: null }, commande: { userId, statut: { not: 'annulee' }, venteManuelleId: { not: null }, createdAt: { gte: debut, lte: fin } } },
+        select: { quantite: true, total: true, laitCruLitres: true },
+      }),
     ])
 
     // Ensembles laitiers
@@ -217,9 +225,11 @@ export async function GET(request: NextRequest) {
     )
     const caFromage = ventesFromage.reduce((s, v) => s + Number(v.prixTotal), 0)
     const caLaitCru = ventesLaitCru.reduce((s, v) => s + Number(v.prixTotal), 0)
+      + lignesLaitBoutique.reduce((s, l) => s + Number(l.total), 0)
     const litresVendusCru = ventesLaitCru
       .filter((v) => (v.unite || '').toLowerCase().startsWith('l'))
       .reduce((s, v) => s + Number(v.quantite), 0)
+      + lignesLaitBoutique.reduce((s, l) => s + litresLaitCruLigne(l), 0)
 
     // Lait livré à la laiterie (paie mensuelle). Exprimé en TTC (× 1,055) pour
     // rester homogène avec les recettes de lait cru et de fromage en TTC dans la valorisation — sinon la marge mélangeait HT et TTC.
@@ -227,7 +237,19 @@ export async function GET(request: NextRequest) {
     // l'écriture comptable de la paie : en franchise ou au remboursement
     // forfaitaire, la laiterie verse le hors taxe.
     const exploitation = await prisma.exploitation.findUnique({ where: { userId }, select: { regimeTva: true } })
-    const caLaitLivre = paies.reduce((s, p) => s + Number(p.montantHT), 0) * (collecteTvaFrancaise(exploitation?.regimeTva) ? 1.055 : 1)
+    // Recette ENREGISTRÉE de chaque paie (son miroir comptable), jamais un
+    // recalcul avec le régime du jour : une paie de 500 € saisie en franchise
+    // reste à 500 € après un passage au réel. Sans miroir, le régime en vigueur
+    // à la date de la paie décide de la majoration.
+    const [miroirsPaies, historiqueTva] = await Promise.all([
+      paies.length
+        ? prisma.venteManuelle.findMany({ where: { userId, auto: true, sourceType: 'paie_lait', sourceId: { in: paies.map((p) => p.annee * 100 + p.mois) } }, select: { sourceId: true, montant: true } })
+        : [],
+      chargerHistoriqueRegimeTva(prisma, userId),
+    ])
+    const montantMiroir = new Map(miroirsPaies.map((m) => [m.sourceId, Number(m.montant)]))
+    const caLaitLivre = paies.reduce((s, p) => s + (montantMiroir.get(p.annee * 100 + p.mois)
+      ?? Number(p.montantHT) * (collecteTvaAu(historiqueTva, datePaieLait(p.annee, p.mois), exploitation?.regimeTva) ? 1.055 : 1)), 0)
     const litresLivres = paies.reduce((s, p) => s + Number(p.litres), 0)
 
     // Coût alimentaire affecté

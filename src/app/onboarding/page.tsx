@@ -453,6 +453,8 @@ export default function OnboardingPage() {
           emailContact: s.emailContact,
           regimeFiscal: s.regimeFiscal,
           regimeTva: s.regimeTva,
+          // Premier choix : la fiche créée à l'inscription ne portait qu'une valeur par défaut.
+          regimeTvaDepuisOrigine: true,
         }),
       })
       if (!res.ok) {

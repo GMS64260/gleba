@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   collecteFindMany: vi.fn(),
   lotFromageFindMany: vi.fn(),
   venteFindMany: vi.fn(),
+  ligneBoutiqueFindMany: vi.fn(),
   consommationFindMany: vi.fn(),
   soinFindMany: vi.fn(),
   paieFindMany: vi.fn(),
@@ -28,10 +29,12 @@ vi.mock("@/lib/prisma", () => ({
     collecteLait: { findMany: mocks.collecteFindMany },
     lotFromage: { findMany: mocks.lotFromageFindMany },
     venteProduit: { findMany: mocks.venteFindMany },
+    ligneCommandeBoutique: { findMany: mocks.ligneBoutiqueFindMany },
     consommationAliment: { findMany: mocks.consommationFindMany },
     depenseManuelle: { findMany: vi.fn(async () => []) },
     soinAnimal: { findMany: mocks.soinFindMany },
     paieLait: { findMany: mocks.paieFindMany },
+    regimeTvaPeriode: { findMany: vi.fn().mockResolvedValue([]) },
     exploitation: { findUnique: mocks.exploitationFindUnique },
   },
 }))
@@ -65,6 +68,7 @@ describe("GET /api/elevage/economie-lait", () => {
     mocks.collecteFindMany.mockResolvedValue([])
     mocks.lotFromageFindMany.mockResolvedValue([])
     mocks.venteFindMany.mockResolvedValue([])
+    mocks.ligneBoutiqueFindMany.mockResolvedValue([])
     mocks.consommationFindMany.mockResolvedValue([])
     mocks.soinFindMany.mockResolvedValue([])
     mocks.paieFindMany.mockResolvedValue([])

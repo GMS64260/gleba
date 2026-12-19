@@ -192,4 +192,47 @@ describe('getRecoltesAnneeAggregat', () => {
     expect(agg.projectionParUnite).toEqual({ tige: 400 })
     expect(agg.projectionKg).toBe(0)
   })
+
+  describe('revue du 2026-12-19', () => {
+    const planche = { surface: 10, largeur: 1, longueur: 10 }
+    const espece = { id: 'radis', couleur: null, rendement: 2, uniteRendement: 'kg/m2', vivace: false }
+    const culture = (id: number, o: Record<string, unknown> = {}) => ({
+      id, annee: 2026, especeId: 'radis', plancheId: 'p1', longueur: null, recolteFaite: false, terminee: null,
+      dateSemis: new Date(2026, 3, 1), datePlantation: null, dateRecolte: new Date(2026, 5, 1), finRecolte: new Date(2026, 7, 31), planche, espece, ...o,
+    })
+    const base = (cultures: ReturnType<typeof culture>[], pesees: Array<{ cultureId: number; unite: string | null; _sum: { quantite: number } }> = []) => {
+      mocked.culture.findMany.mockResolvedValue(cultures)
+      ;(prisma as unknown as { recolte: { groupBy: AnyMock } }).recolte.groupBy = vi.fn().mockResolvedValue(pesees)
+    }
+
+    it('garde le reste d’une prévision après la première pesée, dans le mois où il reste à récolter', async () => {
+      base([culture(1, { recolteFaite: true, dateRecolte: new Date(2026, 5, 2) })], [{ cultureId: 1, unite: 'kg', _sum: { quantite: 1 } }])
+      mocked.recolte.findMany.mockResolvedValue([{ quantite: 1, unite: 'kg', date: new Date(2026, 5, 2), especeId: 'radis', espece: { couleur: null } }])
+      const agg = await getRecoltesAnneeAggregat('u1', 2026, new Date(2026, 6, 15))
+      expect(agg.realiseesKg).toBe(1)
+      expect(agg.projectionKg).toBe(19)
+      expect(agg.totalAttenduKg).toBe(20)
+      expect(agg.parMois[6].projectionKg).toBe(19)
+    })
+    it('n’attend plus rien une fois la fenêtre passée, sans fin de fenêtre, ou quand tout est récolté', async () => {
+      base([culture(1, { recolteFaite: true })], [{ cultureId: 1, unite: 'kg', _sum: { quantite: 1 } }])
+      expect((await getRecoltesAnneeAggregat('u1', 2026, new Date(2026, 8, 15))).projectionKg).toBe(0)
+      base([culture(1, { recolteFaite: true, finRecolte: null })], [{ cultureId: 1, unite: 'kg', _sum: { quantite: 1 } }])
+      expect((await getRecoltesAnneeAggregat('u1', 2026, new Date(2026, 5, 10))).projectionKg).toBe(0)
+      base([culture(1, { recolteFaite: true })], [{ cultureId: 1, unite: 'kg', _sum: { quantite: 25 } }])
+      expect((await getRecoltesAnneeAggregat('u1', 2026, new Date(2026, 6, 15))).projectionKg).toBe(0)
+    })
+    it('ne ressuscite pas la prévision d’une culture marquée récoltée sans aucune pesée', async () => {
+      base([culture(1, { recolteFaite: true })])
+      expect((await getRecoltesAnneeAggregat('u1', 2026, new Date(2026, 6, 15))).projectionKg).toBe(0)
+    })
+    it('partage la planche entre deux cultures simultanées : 20 kg et non 40', async () => {
+      base([culture(1), culture(2)])
+      expect((await getRecoltesAnneeAggregat('u1', 2026, new Date(2026, 4, 1))).projectionKg).toBe(20)
+    })
+    it('compte la planche entière pour deux cultures successives', async () => {
+      base([culture(1, { finRecolte: null }), culture(2, { dateSemis: null, datePlantation: new Date(2026, 5, 1), dateRecolte: new Date(2026, 8, 1), finRecolte: null })])
+      expect((await getRecoltesAnneeAggregat('u1', 2026, new Date(2026, 4, 1))).projectionKg).toBe(40)
+    })
+  })
 })

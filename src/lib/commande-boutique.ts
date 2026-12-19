@@ -19,6 +19,7 @@
  * avec /api/boutique/public/[slug]/commande qui gère déjà l'email producteur).
  */
 
+import { etatsStocksLiesDuCatalogue } from '@/lib/boutique/stock-lie-disponible'
 import type { Prisma, PrismaClient } from "@prisma/client"
 import prisma from "@/lib/prisma"
 import { ensureClientForUser } from "@/lib/comptabilite/ensure-client"
@@ -31,7 +32,7 @@ import { verrouillerStockCommercial } from "@/lib/stocks/verrou-commercial"
 import { chargerCatalogueStock } from '@/lib/commercial/catalogue-stock'
 import { retournerStockCommercial, sortirStockCommercial, verrouillerStocksDesLignes } from '@/lib/commercial/stock'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
-import { cleStockLie, lireModeStockLie, lireStockLie, quantiteStockLie, stockLieRetenu } from '@/lib/boutique/stock-lie'
+import { cleStockLie, lireModeStockLie, lireStockLie, quantiteStockLie, stockLieRetenu, repartirFifo } from '@/lib/boutique/stock-lie'
 
 type Tx = Prisma.TransactionClient | PrismaClient
 
@@ -210,10 +211,13 @@ async function sortirStockLieCommande(
   const date = new Date()
   // Verrous des stocks natifs AVANT de lire le disponible : une vente directe
   // concurrente ne peut plus le changer entre le contrôle et la sortie.
-  await verrouillerStocksDesLignes(t, commande.userId, restantes.map(({ ligne, lie }) => ({
-    articleStockType: lie.type, articleStockId: lie.ref, description: ligne.nom, quantite: 0, unite: '',
-  })))
-  const catalogue = new Map((await chargerCatalogueStock(commande.userId, t, date)).map((a) => [`${a.type}:${a.id}`, a]))
+  // Le fromage se relie par type : ce sont ses lots prêts qu'il faut verrouiller.
+  const typesFromage = [...new Set(restantes.filter(({ lie }) => lie.type === 'fromage').map(({ lie }) => lie.ref))]
+  const lotsFromage = typesFromage.length ? await t.lotFromage.findMany({ where: { userId: commande.userId, etat: 'pret' }, select: { id: true, typeFromage: true } }) : []
+  await verrouillerStocksDesLignes(t, commande.userId, restantes.flatMap(({ ligne, lie }) => lie.type === 'fromage'
+    ? lotsFromage.filter((f) => f.typeFromage.trim() === lie.ref).map((f) => ({ articleStockType: 'fromage', articleStockId: f.id, description: ligne.nom, quantite: 0, unite: '' }))
+    : [{ articleStockType: lie.type, articleStockId: lie.ref, description: ligne.nom, quantite: 0, unite: '' }]))
+  const catalogue = await etatsStocksLiesDuCatalogue(t, commande.userId, await chargerCatalogueStock(commande.userId, t, date))
   // Stock retenu que cette commande ne peut pas prendre :
   //  - ligne « stock réel » : la retenue des commandes passées AVANT elle. La
   //    retenue suit l'ordre des commandes ; si une vente directe ou un œuf
@@ -232,6 +236,7 @@ async function sortirStockLieCommande(
     }
   }
   const consomme = new Map<string, number>()
+  const consommeLot = new Map<string, number>()
   const manquantes: SortieStockManquante[] = []
   const aSortir: Parameters<typeof sortirStockCommercial>[2] = []
   for (const { ligne, lie } of restantes) {
@@ -242,6 +247,21 @@ async function sortirStockLieCommande(
     const disponible = Math.max(0, Math.round(((article?.disponible ?? 0) - retenuAutres - (consomme.get(cle) ?? 0)) * 1000) / 1000)
     if (!article || demande > disponible + 1e-6) {
       manquantes.push({ ligneId: ligne.id, nom: ligne.nom, demande, disponible, unite: article?.unite ?? null })
+      continue
+    }
+    if (article.lots) {
+      // Fromage : la ligne sort de ses lots du plus ancien au plus récent,
+      // entière ou pas du tout. Chaque lot servi garde sa trace sur la ligne.
+      const parts = repartirFifo(article.lots.map((lot) => ({ id: lot.id, disponible: lot.disponible - (consommeLot.get(lot.id) ?? 0) })), demande)
+      if (!parts) {
+        manquantes.push({ ligneId: ligne.id, nom: ligne.nom, demande, disponible, unite: article.unite })
+        continue
+      }
+      for (const part of parts) {
+        consommeLot.set(part.id, (consommeLot.get(part.id) ?? 0) + part.quantite)
+        aSortir.push({ articleStockType: 'fromage', articleStockId: part.id, id: ligne.id, description: ligne.nom, quantite: part.quantite, unite: article.unite })
+      }
+      consomme.set(cle, (consomme.get(cle) ?? 0) + demande)
       continue
     }
     consomme.set(cle, (consomme.get(cle) ?? 0) + demande)
@@ -256,7 +276,7 @@ async function sortirStockLieCommande(
   const origine = { commandeBoutiqueId: commande.id, numero: commande.numero, date }
   // Les refus du stock (fraîcheur des œufs jugée en fin de journée, lot de
   // ruche) sont des refus métier, jamais une erreur 500.
-  const refusStock = (e: unknown): e is Error => e instanceof ErreurCommerciale || (e instanceof Error && e.name === 'StockRucheError')
+  const refusStock = (e: unknown): e is Error => e instanceof ErreurCommerciale || (e instanceof Error && (e.name === 'StockRucheError' || e.name === 'StockFromageError'))
   if (mode === 'strict') {
     try {
       if (aSortir.length) await sortirStockCommercial(t, commande.userId, aSortir, origine)
@@ -269,17 +289,22 @@ async function sortirStockLieCommande(
   // Paiement : aucun refus de stock ne remonte. Chaque ligne sort sous son
   // point de reprise ; refusée en cours de FIFO, elle ne laisse aucune écriture
   // et reste à sortir. (Exige une transaction, comme les verrous de la commande.)
-  for (const ligne of aSortir) {
+  // Une ligne servie sur plusieurs lots de fromage sort d'un seul tenant :
+  // sortie à moitié, elle serait tenue pour déjà sortie au rejeu.
+  const parLigne = new Map<number, typeof aSortir>()
+  for (const element of aSortir) parLigne.set(Number(element.id), [...(parLigne.get(Number(element.id)) ?? []), element])
+  for (const [ligneId, elements] of parLigne) {
     await t.$executeRawUnsafe('SAVEPOINT sortie_stock_lie')
     try {
-      await sortirStockCommercial(t, commande.userId, [ligne], origine)
+      await sortirStockCommercial(t, commande.userId, elements, origine)
       await t.$executeRawUnsafe('RELEASE SAVEPOINT sortie_stock_lie')
     } catch (e) {
       if (!refusStock(e)) throw e
       await t.$executeRawUnsafe('ROLLBACK TO SAVEPOINT sortie_stock_lie')
       await t.$executeRawUnsafe('RELEASE SAVEPOINT sortie_stock_lie')
-      const cle = `${ligne.articleStockType}:${ligne.articleStockId}`
-      manquantes.push({ ligneId: Number(ligne.id), nom: ligne.description, demande: ligne.quantite, disponible: Math.max(0, catalogue.get(cle)?.disponible ?? 0), unite: ligne.unite })
+      const origineLigne = restantes.find(({ ligne }) => ligne.id === ligneId)
+      const etat = origineLigne ? catalogue.get(cleStockLie(origineLigne.lie)) : undefined
+      manquantes.push({ ligneId, nom: elements[0].description, demande: Math.round(elements.reduce((n, l) => n + l.quantite, 0) * 1000) / 1000, disponible: Math.max(0, etat?.disponible ?? 0), unite: elements[0].unite })
     }
   }
   return manquantes
