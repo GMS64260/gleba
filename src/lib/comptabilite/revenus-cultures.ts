@@ -1,15 +1,27 @@
 import prisma from '@/lib/prisma'
 import { ajouterQuantite, type QuantiteParUnite } from '@/lib/recolte/quantites'
 import type { UniteQuantite } from '@/lib/recolte/projection'
+import { repartirAvoirSurOrigine } from './repartition-avoir'
+
+const LIGNES_LUES = {
+  select: { articleStockType: true, articleStockId: true, tauxTVA: true, quantite: true, unite: true, montantTTC: true },
+  orderBy: [{ ordre: 'asc' as const }, { id: 'asc' as const }],
+}
 
 export interface RevenuCulture {
   revenus: number
   quantiteVendueParUnite: QuantiteParUnite
 }
 
-/** Vente directe ou facture : un seul revenu, à sa date de vente/émission.
+/** Vente directe ou facture : un seul revenu, à sa date de vente ou d'émission.
  * Les BL non facturés et les retours physiques ne sont pas des revenus.
- * Une ligne libre sans lien technique reste non affectée à une culture. */
+ * Une ligne libre sans lien technique reste non affectée à une culture.
+ * Un avoir se déduit à sa propre date. Saisi par taux sur une facture à ligne
+ * de stock (bon de livraison facturé, facture depuis les stocks), il se
+ * répartit au prorata TTC des lignes d'origine au même taux
+ * (`repartition-avoir.ts`, revue du 2026-12-19) ; la part d'une ligne libre ou
+ * d'un autre stock reste non affectée. Sans ligne de stock à l'origine, il suit
+ * `Recolte.factureId`. Il ne retire de quantité que par une ligne liée. */
 export async function chargerRevenusCultures(userId: string, debut: Date, fin: Date) {
   const [directes, factures] = await Promise.all([
     prisma.recolte.findMany({
@@ -19,12 +31,20 @@ export async function chargerRevenusCultures(userId: string, debut: Date, fin: D
     prisma.facture.findMany({
       where: { userId, date: { gte: debut, lte: fin }, statut: { notIn: ['annulee', 'brouillon'] } },
       select: { id: true, type: true, totalTTC: true, factureOrigineId: true,
-        lignes: { select: { articleStockType: true, articleStockId: true, quantite: true, unite: true, montantTTC: true } },
+        lignes: LIGNES_LUES,
       },
     }),
   ])
+  // Lignes de la facture d'origine de chaque avoir, y compris hors période :
+  // un avoir sans lien de stock suit sa facture d'origine.
+  const lignesOrigine = new Map(factures.filter((f) => f.type !== 'avoir').map((f) => [f.id, f.lignes]))
+  const manquantes = [...new Set(factures.flatMap((f) => (f.type === 'avoir' && f.factureOrigineId != null && !lignesOrigine.has(f.factureOrigineId) ? [f.factureOrigineId] : [])))]
+  if (manquantes.length) {
+    const origines = await prisma.facture.findMany({ where: { userId, id: { in: manquantes } }, select: { id: true, lignes: LIGNES_LUES } })
+    for (const o of origines) lignesOrigine.set(o.id, o.lignes)
+  }
   const idsFactures = [...new Set(factures.flatMap(f => [f.id, ...(f.factureOrigineId ? [f.factureOrigineId] : [])]))]
-  const idsLots = [...new Set(factures.flatMap(f => f.lignes)
+  const idsLots = [...new Set([...factures.flatMap(f => f.lignes), ...[...lignesOrigine.values()].flat()]
     .filter(l => l.articleStockType === 'recolte' && /^[1-9]\d*$/.test(l.articleStockId ?? ''))
     .map(l => Number(l.articleStockId)))]
   const lots = idsFactures.length || idsLots.length ? await prisma.recolte.findMany({
@@ -59,10 +79,22 @@ export async function chargerRevenusCultures(userId: string, debut: Date, fin: D
       }
       continue
     }
+    if (f.lignes.some(l => l.articleStockType)) continue
+    // Avoir sur une facture à ligne de stock : réparti sur les lignes
+    // d'origine, la part d'une ligne de récolte revenant à sa culture. Jamais
+    // de repli sur `Recolte.factureId`, que ces factures ne posent pas.
+    const origine = f.type === 'avoir' && f.factureOrigineId != null ? lignesOrigine.get(f.factureOrigineId) : undefined
+    if (origine?.some(l => l.articleStockType)) {
+      const parts = repartirAvoirSurOrigine(f, origine)
+      origine.forEach((l, i) => {
+        const lot = l.articleStockType === 'recolte' && parts[i] > 0 ? parLot.get(l.articleStockId ?? '') : undefined
+        if (lot) ajouter(lot.cultureId, -parts[i])
+      })
+      continue
+    }
     // Ancienne vente directe facturée : factureId sur la récolte, sans ligne
     // de stock. Un avoir corrige la recette mais n'invente pas de retour.
     const legacy = legacyParFacture.get(f.type === 'avoir' ? f.factureOrigineId ?? -1 : f.id) ?? []
-    if (f.lignes.some(l => l.articleStockType)) continue
     if (legacy.length === 1) {
       const lot = legacy[0]
       ajouter(lot.cultureId, signe * f.totalTTC, f.type === 'avoir' ? 0 : lot.quantite, lot.unite)
