@@ -1,0 +1,59 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const confirmDialog = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/global-dialog', () => ({ confirmDialog }))
+
+import { envoyerAvecConfirmationLait } from '../confirmation-lait'
+
+const reponse = (status: number, corps: object) => new Response(JSON.stringify(corps), { status })
+const refusLait = () => reponse(422, { code: 'LAIT_INDISPONIBLE', error: 'Plus de lait sorti que collecté.' })
+const refusEcarte = () => reponse(422, { code: 'FROMAGE_LAIT_ECARTE', error: 'Lait écarté dans ce lot.' })
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  confirmDialog.mockResolvedValue(true)
+})
+
+describe('envoyerAvecConfirmationLait', () => {
+  it('sans refus, envoie une seule fois et ne pose aucune question', async () => {
+    const envoyer = vi.fn(async () => reponse(201, { data: { id: 1 } }))
+    const envoi = await envoyerAvecConfirmationLait(envoyer)
+    expect(envoi?.res.status).toBe(201)
+    expect(envoyer).toHaveBeenCalledTimes(1)
+    expect(confirmDialog).not.toHaveBeenCalled()
+  })
+
+  it('lait indisponible : une question, puis le même envoi confirmé', async () => {
+    const envoyer = vi.fn(async (confirmer: boolean) => (confirmer ? reponse(201, {}) : refusLait()))
+    const envoi = await envoyerAvecConfirmationLait(envoyer)
+    expect(envoi?.res.status).toBe(201)
+    expect(envoyer.mock.calls.map((a) => a[0])).toEqual([false, true])
+    expect(confirmDialog).toHaveBeenCalledTimes(1)
+  })
+
+  // Revue du 2026-12-19 : vente d'un fromage dont le lot contient du lait écarté.
+  it('fromage au lait écarté : la confirmation part dans le second envoi', async () => {
+    const envoyer = vi.fn(async (_confirmer: boolean, confirmations: { laitEcarte: boolean }) =>
+      confirmations.laitEcarte ? reponse(201, {}) : refusEcarte())
+    const envoi = await envoyerAvecConfirmationLait(envoyer)
+    expect(envoi?.res.status).toBe(201)
+    expect(envoyer).toHaveBeenCalledTimes(2)
+    expect(envoyer.mock.calls[1][1]).toEqual({ laitEcarte: true })
+    expect(confirmDialog.mock.calls[0][1]).toMatchObject({ title: 'Fromage fabriqué avec du lait écarté' })
+  })
+
+  it('renoncer rend null sans second envoi', async () => {
+    confirmDialog.mockResolvedValue(false)
+    const envoyer = vi.fn(async () => refusEcarte())
+    expect(await envoyerAvecConfirmationLait(envoyer)).toBeNull()
+    expect(envoyer).toHaveBeenCalledTimes(1)
+  })
+
+  it('un refus répété après confirmation ne boucle pas : la réponse est rendue telle quelle', async () => {
+    const envoyer = vi.fn(async () => refusEcarte())
+    const envoi = await envoyerAvecConfirmationLait(envoyer)
+    expect(envoi?.res.status).toBe(422)
+    expect(envoyer).toHaveBeenCalledTimes(2)
+    expect(confirmDialog).toHaveBeenCalledTimes(1)
+  })
+})

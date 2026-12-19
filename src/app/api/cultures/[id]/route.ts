@@ -276,6 +276,22 @@ export async function PUT(
         )
       }
       if (data.especeId && data.especeId !== existing.especeId) {
+        // Revue du 2026-12-19 : une récolte porte l'espèce de sa culture (règle
+        // imposée par la route des récoltes, et un lot vendu ne change plus
+        // d'espèce). Changer l'espèce de la culture laissait ses récoltes sur
+        // l'ancienne, et les coûts de production créditaient la nouvelle du
+        // chiffre d'affaires déjà vendu. La culture garde donc son espèce dès
+        // qu'elle porte une récolte.
+        if (existing._count.recoltes > 0) {
+          const recoltes = await compterRecoltesSaisies(tx, cultureId, session!.user.id)
+          return NextResponse.json(
+            {
+              error: `Cette culture porte déjà ${recoltes > 1 ? `${recoltes} récoltes` : 'une récolte'} : son espèce ne peut plus changer. Créez une nouvelle culture pour l'autre espèce.`,
+              champ: 'especeId',
+            },
+            { status: 409 },
+          )
+        }
         const espece = await tx.espece.findFirst({
           where: { AND: [{ id: data.especeId }, visibiliteReferentiel(session!.user.id)] },
           select: { id: true },

@@ -126,3 +126,44 @@ export async function recalerEtatLotFromage(
     await client.lotFromage.update({ where: { id: lot.id }, data: { etat: 'pret' } })
   }
 }
+
+/**
+ * Lait écarté contenu dans un lot de fromage.
+ *
+ * Revue du 2026-12-19 : un soin saisi après coup écarte une traite déjà
+ * transformée (son temps d'attente lait couvre le jour de la traite), mais la
+ * vente du fromage ne relisait jamais ses collectes : elle passait sans rien
+ * signaler. La vente d'élevage demande désormais une confirmation ; elle ne
+ * bloque pas (la règle de blocage reste une décision ouverte).
+ */
+export interface LaitEcarteDuLot {
+  collectes: number
+  litres: number
+}
+
+export async function laitEcarteDuLot(
+  client: { collecteLait: { findMany(args: { where: { userId: string; lotFromageId: string; ecarteAttente: true }; select: { quantiteLitres: true } }): Promise<{ quantiteLitres: unknown }[]> } },
+  userId: string,
+  lotFromageId: string,
+): Promise<LaitEcarteDuLot | null> {
+  const ecartees = await client.collecteLait.findMany({
+    where: { userId, lotFromageId, ecarteAttente: true },
+    select: { quantiteLitres: true },
+  })
+  if (ecartees.length === 0) return null
+  const litres = Math.round(ecartees.reduce((total, c) => total + Number(c.quantiteLitres), 0) * 100) / 100
+  return { collectes: ecartees.length, litres }
+}
+
+export function messageFromageLaitEcarte(a: LaitEcarteDuLot): string {
+  const traites = a.collectes > 1 ? `${a.collectes} traites écartées` : 'une traite écartée'
+  return `Ce fromage a été fabriqué avec ${traites} (${String(a.litres).replace('.', ',')} L), par exemple pour le temps d'attente d'un soin. Vérifiez ce lot avant de le vendre.`
+}
+
+/** Levée dans la transaction de vente ; la route la rend en 422 confirmable. */
+export class FromageLaitEcarteError extends Error {
+  constructor(readonly alerte: LaitEcarteDuLot) {
+    super(messageFromageLaitEcarte(alerte))
+    this.name = 'FromageLaitEcarteError'
+  }
+}

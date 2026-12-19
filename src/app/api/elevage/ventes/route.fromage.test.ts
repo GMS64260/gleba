@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   mouvementCreate: vi.fn(),
   executeRaw: vi.fn(),
   createVente: vi.fn(),
+  collectesEcartees: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -31,6 +32,7 @@ vi.mock("@/lib/prisma", () => {
     lotFromage: { findFirst: mocks.lotFindFirst, update: mocks.lotUpdate },
     venteProduit: { create: mocks.venteCreate },
     mouvementFromage: { create: mocks.mouvementCreate },
+    collecteLait: { findMany: mocks.collectesEcartees },
   }
   return {
     default: {
@@ -71,6 +73,7 @@ describe("POST /api/elevage/ventes — fromage", () => {
     mouvements = []
     lotSurcharge = {}
     mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.collectesEcartees.mockResolvedValue([])
     mocks.lotFindFirst.mockImplementation(async () => ({
       id: "lot-1",
       userId: "user-1",
@@ -182,5 +185,37 @@ describe("POST /api/elevage/ventes — fromage", () => {
     const res = await POST(requete(corpsCave({ quantite: 1 })))
     expect(res.status).toBe(201)
     expect(mocks.lotUpdate).toHaveBeenCalledWith({ where: { id: "lot-1" }, data: { etat: "ecoule" } })
+  })
+
+  // Revue du 2026-12-19 : un soin saisi après coup écarte une traite déjà
+  // transformée ; la vente du fromage passait sans rien signaler.
+  describe("lot fabriqué avec du lait écarté", () => {
+    beforeEach(() => {
+      mocks.collectesEcartees.mockResolvedValue([{ quantiteLitres: "10" }])
+    })
+
+    it("demande une confirmation (422 FROMAGE_LAIT_ECARTE) sans rien écrire", async () => {
+      const res = await POST(requete(corpsCave({ quantite: 1 })))
+
+      expect(res.status).toBe(422)
+      const corps = await res.json()
+      expect(corps.code).toBe("FROMAGE_LAIT_ECARTE")
+      expect(corps.error).toContain("une traite écartée (10 L)")
+      expect(corps.details).toEqual({ collectes: 1, litres: 10 })
+      expect(mocks.collectesEcartees).toHaveBeenCalledWith({
+        where: { userId: "user-1", lotFromageId: "lot-1", ecarteAttente: true },
+        select: { quantiteLitres: true },
+      })
+      expect(mocks.venteCreate).not.toHaveBeenCalled()
+      expect(mocks.mouvementCreate).not.toHaveBeenCalled()
+    })
+
+    it("enregistre la vente une fois confirmée, sans relire les collectes", async () => {
+      const res = await POST(requete(corpsCave({ quantite: 1, confirmerLaitEcarte: true })))
+
+      expect(res.status).toBe(201)
+      expect(mocks.collectesEcartees).not.toHaveBeenCalled()
+      expect(mocks.venteCreate).toHaveBeenCalledTimes(1)
+    })
   })
 })

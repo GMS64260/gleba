@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   itpFindFirst: vi.fn(),
   itpFindUnique: vi.fn(),
   especeFindFirst: vi.fn(),
+  recolteFindMany: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({
@@ -23,6 +24,7 @@ vi.mock("@/lib/prisma", () => {
     $queryRaw: async () => [],
     culture: { findUnique: mocks.cultureFindUnique, update: mocks.cultureUpdate },
     espece: { findFirst: mocks.especeFindFirst },
+    recolte: { findMany: mocks.recolteFindMany },
     variete: { findFirst: mocks.varieteFindFirst },
     iTP: { findFirst: mocks.itpFindFirst, findUnique: mocks.itpFindUnique },
   }
@@ -62,6 +64,7 @@ const roquette = {
   dateSemis: null,
   datePlantation: null,
   dateRecolte: null,
+  _count: { recoltes: 0 },
 }
 
 describe("PUT /api/cultures/[id] — espèce, variété et ITP cohérents", () => {
@@ -179,5 +182,55 @@ describe("PUT /api/cultures/[id] — fiche modifiée ailleurs", () => {
 
     expect(res.status).toBe(200)
     expect(mocks.cultureUpdate).toHaveBeenCalledTimes(1)
+  })
+})
+
+/**
+ * Revue du 2026-12-19 : radis récoltés et vendus, puis espèce de la culture
+ * remplacée par tomate. Les récoltes restaient des radis et les coûts de
+ * production créditaient la tomate du chiffre d'affaires déjà vendu.
+ */
+describe("PUT /api/cultures/[id] — l'espèce d'une culture récoltée ne change plus", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.cultureUpdate.mockImplementation(async ({ data }) => ({ ...roquette, ...data, aIrriguer: false }))
+    mocks.especeFindFirst.mockResolvedValue({ id: "Navet" })
+    mocks.itpFindFirst.mockResolvedValue({ id: "x" })
+    mocks.recolteFindMany.mockResolvedValue([
+      { id: 1, recolteOrigineId: null },
+      { id: 2, recolteOrigineId: null },
+    ])
+  })
+
+  it("scénario de la fiche : 409 expliqué, avec le nombre de récoltes, et rien n'est écrit", async () => {
+    mocks.cultureFindUnique.mockResolvedValue({ ...roquette, _count: { recoltes: 2 } })
+
+    const res = await put({ especeId: "Navet", varieteId: null, itpId: null })
+
+    expect(res.status).toBe(409)
+    const corps = await res.json()
+    expect(corps.error).toContain("2 récoltes")
+    expect(corps.champ).toBe("especeId")
+    expect(corps.code).toBeUndefined()
+    expect(mocks.cultureUpdate).not.toHaveBeenCalled()
+  })
+
+  it("la fiche renvoie toujours son espèce : la même espèce reste enregistrable avec des récoltes", async () => {
+    mocks.cultureFindUnique.mockResolvedValue({ ...roquette, _count: { recoltes: 2 } })
+
+    const res = await put({ especeId: "Roquette", notes: "Note" })
+
+    expect(res.status).toBe(200)
+    expect(mocks.cultureUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it("sans récolte, l'espèce se corrige comme avant", async () => {
+    mocks.cultureFindUnique.mockResolvedValue(roquette)
+
+    const res = await put({ especeId: "Navet", varieteId: null, itpId: null })
+
+    expect(res.status).toBe(200)
+    expect(mocks.cultureUpdate.mock.calls[0][0].data.especeId).toBe("Navet")
   })
 })

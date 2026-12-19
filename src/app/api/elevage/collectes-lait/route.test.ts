@@ -112,15 +112,23 @@ describe('PATCH /api/elevage/collectes-lait — lotFromageId', () => {
     expect(mocks.collecteUpdate).not.toHaveBeenCalled()
   })
 
-  it('rattache à un lot de la cave du compte', async () => {
+  // Revue du 2026-12-19 : ce rattachement après coup contournait les contrôles
+  // de la fabrication (lait écarté, chronologie, volume du lot, lait disponible).
+  it('refuse de rattacher après coup une traite à un fromage existant, même de la cave du compte', async () => {
     mocks.lotFromageFindFirst.mockResolvedValue({ id: 'lot-1' })
 
     const res = await patch({ id: 'c1', lotFromageId: 'lot-1' })
 
+    expect(res.status).toBe(409)
+    expect((await res.json()).code).toBe('AFFECTATION_PAR_FABRICATION')
+    expect(mocks.collecteUpdate).not.toHaveBeenCalled()
+  })
+
+  it('une correction sans lot de fromage reste enregistrée', async () => {
+    const res = await patch({ id: 'c1', notes: 'Relevé corrigé', lotFromageId: null })
+
     expect(res.status).toBe(200)
-    expect(mocks.collecteUpdate).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ lotFromageId: 'lot-1' }),
-    }))
+    expect(mocks.collecteUpdate).toHaveBeenCalledTimes(1)
   })
 })
 

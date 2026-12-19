@@ -82,6 +82,23 @@ export async function POST(request: NextRequest) {
         if (ecartees.length > 0) {
           throw new Error(`${ecartees.length} collecte(s) sont écartées (temps d'attente vétérinaire) — non transformables.`)
         }
+        // Revue du 2026-12-19 : une fabrication n'utilise pas le lait d'une
+        // traite postérieure. L'écran borne déjà sa sélection ; le serveur
+        // acceptait une fabrication du 3 avec le lait du 5. Jours civils
+        // comparés, le jour même est accepté.
+        if (jourFabrication) {
+          const posterieures = collectes
+            .map((c) => jourCivilStocke(c.date))
+            .filter((jour): jour is string => jour != null && jour > jourFabrication)
+            .sort()
+          if (posterieures.length > 0) {
+            const fr = (jour: string) => jour.split('-').reverse().join('/')
+            throw new ErreurElevage(
+              `Traite du ${fr(posterieures[0])} postérieure à la fabrication du ${fr(jourFabrication)} : un fromage ne peut pas contenir du lait trait après sa fabrication. Corrigez la date ou la sélection des collectes.`,
+              422,
+            )
+          }
+        }
         // Revue du 2026-11-01 — une collecte est affectée entière à un seul lot :
         // le volume déclaré doit être celui des collectes choisies. L'API
         // acceptait 1 L déclaré pour une collecte de 10 L, qui disparaissait
