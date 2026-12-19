@@ -7,6 +7,4 @@ import type { VenteDirecteFromage } from '@/lib/elevage/economie-lait-ventes'
  * ticket) pour le bilan Économie du lait (voir docs/private-stubs.md). Sans
  * elle, aucun ticket n'existe.
  */
-export async function chargerVentesCaisseFromage(_db: Prisma.TransactionClient, _userId: string, _lotIds: string[]): Promise<VenteDirecteFromage[]> {
-  return []
-}
+export const chargerVentesCaisseFromage: (db: Prisma.TransactionClient, userId: string, lotIds: string[]) => Promise<VenteDirecteFromage[]> = async () => []
