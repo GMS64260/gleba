@@ -11,13 +11,21 @@ export interface Culture3D {
   espacement: number | null
   /** Fraction de croissance [0..1] à la date affichée (plan vivant). */
   croissance: number
+  /** Bande occupée sur la planche, indexée à partir de zéro. */
+  bande?: number
   dateSemis?: string | null
   datePlantation?: string | null
   dateRecolte?: string | null
   finRecolte?: string | null
-  itp: { espacementRangs: number | null; espacement: number | null } | null
+  itp: {
+    espacementRangs: number | null
+    espacement: number | null
+    dureeCulture?: number | null
+    dureeRecolte?: number | null
+  } | null
   espece: {
     id?: string
+    vivace?: boolean | null
     nom: string | null
     couleur: string | null
     etalement: number | null
@@ -36,6 +44,10 @@ export interface Planche3D {
   type?: string | null
   parcelleGeoId?: string | null
   parcelleGeo?: { id: string; nom: string } | null
+  /** Largeur répartie sur les bandes des cultures associées, même avant la levée. */
+  nbBandes?: number
+  /** Pic des cultures simultanées de la campagne, pour stabiliser le budget de rendu. */
+  maxBandes?: number
   cultures: Culture3D[]
 }
 
@@ -52,6 +64,9 @@ export interface Objet3D {
 }
 
 export interface Arbre3D {
+  especeId?: string | null
+  productif?: boolean
+  periodeRecolteVariete?: { semaineRecolte: number | null; dureeRecolte: number | null } | null
   id: number
   nom: string
   type: string
@@ -66,6 +81,8 @@ export interface Arbre3D {
 }
 
 export interface Garden3DData {
+  jourAnnee?: number
+  semaine?: number
   planches: Planche3D[]
   objets: Objet3D[]
   arbres: Arbre3D[]

@@ -27,15 +27,17 @@ export interface Garden3DViewProps {
   data: Garden3DData
   fond?: Garden3DFond | null
   autoRotate?: boolean
+  heureSolaire?: number
+  voirContacts?: boolean
   showLabels?: boolean
   selectedPlancheId?: string | null
   onSelectPlanche?: (planche: Planche3D) => void
 }
 
-export function Garden3DView({ data, fond, autoRotate, showLabels, selectedPlancheId, onSelectPlanche }: Garden3DViewProps) {
+export function Garden3DView(props: Garden3DViewProps) {
   return (
     <div className="h-full w-full">
-      <Garden3DScene data={data} fond={fond} autoRotate={autoRotate} showLabels={showLabels} selectedPlancheId={selectedPlancheId} onSelectPlanche={onSelectPlanche} />
+      <Garden3DScene {...props} />
     </div>
   )
 }

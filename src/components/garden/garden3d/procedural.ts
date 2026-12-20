@@ -54,7 +54,7 @@ export function placerPlants(
   const rows = Math.min(piedsParRang, Math.floor(budget / cols))
   const stepX = rangs?.itp?.espacementRangs ? Math.min(L / cols, ecartRangs) : L / cols
   const stepZ = rows < piedsParRang ? P / rows : Math.min(P, ecartPieds)
-  const diametre = Math.min(footprint, L, P) * (0.12 + 0.88 * croissance)
+  const diametre = footprint * (0.12 + 0.88 * croissance)
   const out: PlantInstance[] = []
   for (let i = 0; i < cols; i++) {
     for (let j = 0; j < rows; j++) {

@@ -2,6 +2,7 @@ import * as React from "react"
 import { useFrame } from "@react-three/fiber"
 import * as THREE from "three"
 
+import { saisonArbre } from "./saisons"
 import { nervures } from "./Nervures"
 import { arbre } from "./verger"
 import { plante } from "./botanique"
@@ -15,6 +16,7 @@ import { Ressource } from "./Ressource"
 function creerCatalogue() {
   const geometries = new Map<string, THREE.BufferGeometry>()
   const texture = nervures()
+  const actives = new Map<THREE.BufferGeometry, number>()
   return {
     texture,
     obtenir(cle: string, creer: () => THREE.BufferGeometry) {
@@ -24,6 +26,26 @@ function creerCatalogue() {
         geometries.set(cle, g)
       }
       return g
+    },
+    // Ne pas conserver les dizaines de stades parcourus par le curseur.
+    utiliser(g: THREE.BufferGeometry) {
+      actives.set(g, (actives.get(g) ?? 0) + 1)
+      return () => {
+        const restant = (actives.get(g) ?? 1) - 1
+        if (restant) actives.set(g, restant)
+        else actives.delete(g)
+      }
+    },
+    purger() {
+      if (geometries.size > 72) {
+        for (const [cle, geo] of geometries) {
+          if (!actives.has(geo)) {
+            geometries.delete(cle)
+            geo.dispose()
+          }
+          if (geometries.size <= 56) break
+        }
+      }
     },
     liberer() {
       geometries.forEach(g => g.dispose())
@@ -44,7 +66,10 @@ export function Pepiniere({ children }: React.PropsWithChildren) {
 interface LotProps {
   modele: string
   instances: GltfInstance[]
-  adulte?: boolean
+  croissance?: number
+  fructification?: boolean
+  saison?: number
+  espece?: string
   varianteArbre?: number
   baseY?: number
   url?: string
@@ -52,7 +77,7 @@ interface LotProps {
 }
 
 /** Un seul appel de dessin par lot. Les deux niveaux utilisent les mêmes poses. */
-export function Vegetation({ modele, instances, adulte = false, varianteArbre, baseY = 0, url, hauteur = 1 }: LotProps) {
+export function Vegetation({ modele, instances, croissance = 1, fructification = true, saison = 5, espece = "", varianteArbre, baseY = 0, url, hauteur = 1 }: LotProps) {
   const groupe = React.useRef<THREE.Group>(null)
   const [detail, setDetail] = React.useState(false)
   const ligneux = varianteArbre !== undefined
@@ -81,9 +106,11 @@ export function Vegetation({ modele, instances, adulte = false, varianteArbre, b
   })
 
   const catalogue = React.useContext(Catalogue)!
-  const geometrie = catalogue.obtenir([modele, adulte, varianteArbre, detail].join("/"), () =>
-    ligneux ? arbre(modele, varianteArbre, detail) : plante(modele, adulte, detail))
+  const geometrie = catalogue.obtenir([modele, croissance, fructification, varianteArbre, detail, saison, espece].join("/"), () =>
+    ligneux ? arbre(modele, varianteArbre, detail, saison, espece) : plante(modele, croissance, detail, fructification))
 
+  React.useLayoutEffect(() => catalogue.utiliser(geometrie), [catalogue, geometrie])
+  React.useEffect(() => catalogue.purger(), [catalogue, geometrie])
   const mesh = React.useMemo(() => {
     const texture = geometrie.hasAttribute("uv") ? catalogue.texture : null
     const mat = new THREE.MeshStandardMaterial({
@@ -116,19 +143,20 @@ export function Vegetation({ modele, instances, adulte = false, varianteArbre, b
   )
 }
 
-export function Verger({ arbres }: { arbres: Arbre3D[] }) {
+export function Verger({ arbres, semaine }: { arbres: Arbre3D[]; semaine: number }) {
   const lots = React.useMemo(() => {
     const groupes = new Map<string, LotProps>()
     for (const a of arbres) {
       const varianteArbre = a.id % 3
+      const { saison, espece } = a.type === "fruitier" ? saisonArbre(semaine, a) : { saison: 5, espece: "" }
       // Éviter qu’un seul arbre proche ne déclenche le niveau fin sur tout le verger.
-      const cle = [a.type, varianteArbre, Math.floor(a.posX / 18), Math.floor(a.posY / 18)].join("/")
-      const lot = groupes.get(cle) ?? { modele: a.type, varianteArbre, instances: [] as GltfInstance[] }
+      const cle = [a.type, varianteArbre, saison, espece, Math.floor(a.posX / 18), Math.floor(a.posY / 18)].join("/")
+      const lot = groupes.get(cle) ?? { modele: a.type, varianteArbre, saison, espece, instances: [] as GltfInstance[] }
       lot.instances.push({ x: a.posX, z: a.posY, size: Math.max(0.1, a.envergure), rotY: rnd(a.id + 5) * Math.PI * 2 })
       groupes.set(cle, lot)
     }
     return Array.from(groupes)
-  }, [arbres])
+  }, [arbres, semaine])
   return <>{lots.map(([cle, lot]) => <Vegetation key={cle} {...lot} />)}</>
 }
 

@@ -18,7 +18,8 @@ const especes: Record<string, string> = {
   Poireau: "poireau", Oignon: "oignon", Ail: "oignon", Échalote: "oignon",
   Basilic: "basilic", Fraisier: "fraise", Fraise: "fraise", Maïs: "mais", Blé: "ble",
   "Chicorée frisée": "laitue", "Chou frisé": "chou", "Chou de Chine": "chou",
-  "Chou kale": "chou", Panais: "carotte", Blette: "betterave",
+  "Chou kale": "chou", Panais: "carotte", Blette: "blette",
+  "Pomme de terre": "pomme-de-terre", Épinard: "epinard",
   "Radis noir": "feuilles", Radis: "feuilles", Navet: "feuilles", Roquette: "feuilles",
   Melon: "melon", Pastèque: "pasteque", Concombre: "concombre", Cornichon: "concombre",
   Chou: "chou", "Chou pommé": "chou", "Chou brocoli": "chou", "Chou-fleur": "chou",
@@ -39,6 +40,6 @@ export function portCulture(c: Culture3D) {
   const modele = Object.hasOwn(especes, id) ? especes[id] : undefined
   return {
     modele: modele ?? (Object.hasOwn(familles, famille) ? familles[famille] : "feuilles"),
-    adulte: !!modele && c.croissance >= 0.78,
+    fructification: !!modele,
   }
 }

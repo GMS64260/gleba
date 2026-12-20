@@ -7,25 +7,23 @@ import * as THREE from "three"
 
 import type { Garden3DData, Garden3DFond, Objet3D, Planche3D } from "./types"
 import { computeLayout } from "./layout"
-import { OBJET_COLORS, shade, placerPlants } from "./procedural"
-import { portCulture, modelPourCulture } from "./gltf-map"
+import { OBJET_COLORS, shade } from "./procedural"
+import { modelPourCulture } from "./gltf-map"
 import { Vegetation, Verger, Haie, Pepiniere } from "./Vegetation"
 import { SOL, Allee, Lisiere, Prairie, Terre, Surface } from "./Sol"
 import { Bois, Abri } from "./Structures"
 import { Ressource } from "./Ressource"
 import { typeObjet } from "@/lib/jardin/objets-plan"
-import { empreintePlantMetres } from "@/lib/plan/unites-plants"
-
-function hashId(id: string | number): number {
-  const s = String(id)
-  let h = 0
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0
-  return Math.abs(h) % 100000
-}
+import { hashId, implantation, budgetPlants } from "./implantation"
+import { Contacts } from "./Contacts"
+import { Mare } from "./Mare"
+import { Paysage } from "./Paysage"
+import { saisonArbre } from "./saisons"
+import { directionSoleil } from "./soleil"
 
 function Contour({ l, p, selected }: { l: number; p: number; selected: boolean }) {
   const cadre = React.useMemo(() => {
-    const x = l / 2, z = p / 2, ep = selected ? 0.036 : 0.022
+    const x = l / 2, z = p / 2, ep = selected ? 0.018 : 0.013
     const rectangle = (a: number, b: number) => [
       new THREE.Vector2(-a, -b), new THREE.Vector2(a, -b),
       new THREE.Vector2(a, b), new THREE.Vector2(-a, b),
@@ -37,22 +35,29 @@ function Contour({ l, p, selected }: { l: number; p: number; selected: boolean }
   return (
     <mesh position={[0, 0.055, 0]} rotation={[-Math.PI / 2, 0, 0]}>
       <shapeGeometry args={[cadre]} />
-      <meshBasicMaterial color={selected ? "#34d399" : "#ffd78a"} toneMapped={false} />
+      <meshBasicMaterial color={selected ? "#adce99" : "#e4c384"} transparent opacity={0.78} toneMapped={false} />
     </mesh>
   )
 }
 
+interface ApercuGlb {
+  nom: string
+  url: string
+}
+
 interface BedProps {
+  apercu?: ApercuGlb
   p: Planche3D
   showLabels: boolean
   hovered: boolean
   selected: boolean
+  voirContacts: boolean
   budget: number
   onHover: (id: string | null) => void
   onSelect?: (planche: Planche3D) => void
 }
 
-const Bed = React.memo(function Bed({ p, showLabels, hovered, selected, onHover, onSelect, budget }: BedProps) {
+const Bed = React.memo(function Bed({ p, showLabels, hovered, selected, voirContacts, apercu, onHover, onSelect, budget }: BedProps) {
   const L = Math.max(0.01, p.largeur ?? 1)
   const P = Math.max(0.01, p.longueur ?? 1)
   const cx = (p.posX ?? 0) + L / 2
@@ -60,20 +65,10 @@ const Bed = React.memo(function Bed({ p, showLabels, hovered, selected, onHover,
   const rotY = -((p.rotation2D ?? 0) * Math.PI) / 180
   const seed = hashId(p.id)
   const cultures = p.cultures
-  const { fields, plants } = React.useMemo(() => {
-    const bandWidth = L / Math.max(1, cultures.length)
-    const fields = cultures.map((c, k) => {
-      const centre = -L / 2 + bandWidth * (k + 0.5)
-      const pieds = placerPlants(bandWidth, P, empreintePlantMetres(c), c.croissance, seed + c.id * 101, budget, c)
-      return {
-        id: c.id, url: modelPourCulture(c), ...portCulture(c),
-        instances: pieds.map(pl => ({ x: pl.x + centre, z: pl.z, size: pl.r * 2, rotY: pl.rotY })),
-      }
-    })
-    return { fields, plants: fields.flatMap(f => f.instances) }
-  }, [cultures, L, P, seed, budget])
+  const fields = React.useMemo(() => implantation(p, budget), [p, budget])
+  const plants = React.useMemo(() => fields.flatMap(f => f.instances), [fields])
 
-  const noms = [...new Set(cultures.map((c) => c.espece?.nom).filter(Boolean))] as string[]
+  const noms = [...new Set(cultures.filter(c => c.croissance > 0).map((c) => c.espece?.nom).filter(Boolean))] as string[]
   const cible = fields.reduce((h, lot) => {
     const port = lot.modele === "ble" ? 4 : lot.modele === "mais" ? 2.7
       : ["laitue", "chou", "fraise", "courgette", "courge"].includes(lot.modele) ? 0.7 : 1.9
@@ -97,7 +92,8 @@ const Bed = React.memo(function Bed({ p, showLabels, hovered, selected, onHover,
         <boxGeometry args={[L, cible, P]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
-      {fields.map(({ id, ...lot }) => <Vegetation key={id} {...lot} baseY={SOL - 0.008} />)}
+      {fields.map(({ id, culture, ...lot }) => <Vegetation key={id} {...lot} url={apercu && apercu.nom === culture.espece.id ? apercu.url : modelPourCulture(culture)} baseY={SOL - 0.006} />)}
+      {voirContacts && cultures.length > 1 && <Contacts lots={fields} />}
       {isSerre && <Abri l={L} p={P} bas={/ch[aâ]ssis/i.test(p.type ?? "")} />}
       {/* Étiquette */}
       {showLabels && !hovered && noms.length > 0 && (
@@ -119,7 +115,7 @@ const Bed = React.memo(function Bed({ p, showLabels, hovered, selected, onHover,
         </Html>
       )}
       {/* Encart de détails au survol — taille fixe (lisible à tout zoom) */}
-      {hovered && (
+      {hovered && !selected && (
         <Html position={[0, SOL + 1.0, 0]} center zIndexRange={[40, 20]} style={{ pointerEvents: "none" }}>
           <div
             style={{
@@ -176,18 +172,7 @@ function Objet({ o }: { o: Objet3D }) {
   } else if (o.type === "bordure" || o.type === "cloture" || o.type === "poteau") {
     node = <Bois type={o.type} l={l} p={p} h={hBati || 0.14} couleur={o.couleur ?? undefined} />
   } else if (o.type === "eau") {
-    node = (
-      <>
-        <mesh position={[0, 0.06, 0]} receiveShadow>
-          <boxGeometry args={[o.largeur, 0.12, o.longueur]} />
-          <meshStandardMaterial color="#3f2f22" roughness={1} />
-        </mesh>
-        <mesh position={[0, 0.13, 0]}>
-          <boxGeometry args={[Math.max(l * 0.8, l - 0.1), 0.02, Math.max(p * 0.8, p - 0.1)]} />
-          <meshStandardMaterial color="#528888" roughness={0.15} metalness={0.08} transparent opacity={0.86} />
-        </mesh>
-      </>
-    )
+    node = <Mare l={l} p={p} />
   } else if (o.type === "serre" || o.type === "tunnel") {
     node = <Abri l={l} p={p} />
   } else if (o.type === "compost") {
@@ -269,7 +254,21 @@ function Fond({ fond }: { fond: Garden3DFond }) {
 
 // ---- Scène -----------------------------------------------------------------
 
+interface Cadrage {
+  x: number
+  z: number
+  hauteur: number
+  recul: [number, number, number]
+}
+
 export interface Garden3DSceneProps {
+  apercu?: ApercuGlb
+  children?: React.ReactNode
+  paysage?: boolean
+  heureSolaire?: number
+  voirContacts?: boolean
+  cadrage?: Cadrage
+  onReady?: () => void
   data: Garden3DData
   fond?: Garden3DFond | null
   autoRotate?: boolean
@@ -278,54 +277,80 @@ export interface Garden3DSceneProps {
   onSelectPlanche?: (planche: Planche3D) => void
 }
 
-function Navigation({ size, autoRotate }: { size: number; autoRotate: boolean }) {
+function Navigation({ size, cx, cz, autoRotate, cadrage }: {
+  size: number; cx: number; cz: number; autoRotate: boolean; cadrage?: Cadrage
+}) {
   const camera = useThree(state => state.camera)
+  const invalidate = useThree(state => state.invalidate)
   const aspect = useThree(state => state.size.width / state.size.height)
   const distance = Math.max(1.09, 1.17 / aspect)
+  const controles = React.useRef<React.ElementRef<typeof OrbitControls>>(null)
   const navigationManuelle = React.useRef(false)
+  const precedent = React.useRef<Cadrage | undefined>(undefined)
   React.useLayoutEffect(() => {
-    // Une variation d’envergure sur la barre de temps ne doit pas annuler un zoom.
-    if (navigationManuelle.current) return
-    camera.position.set(0.49, 0.79, 0.88).multiplyScalar(size * distance)
-    camera.lookAt(0, 0, 0)
-  }, [camera, distance, size])
+    const vue = controles.current
+    if (!vue || (navigationManuelle.current && cadrage === precedent.current)) return
+    precedent.current = cadrage
+    navigationManuelle.current = false
+    if (cadrage) {
+      vue.target.set(cadrage.x - cx, cadrage.hauteur, cadrage.z - cz)
+      camera.position.set(...cadrage.recul).multiplyScalar(Math.max(1, Math.min(1.72, 0.80 / aspect))).add(vue.target)
+    } else {
+      vue.target.set(0, 0, 0)
+      camera.position.set(0.49, 0.79, 0.88).multiplyScalar(size * distance)
+    }
+    camera.lookAt(vue.target)
+    vue.update()
+    invalidate()
+  }, [camera, distance, size, cx, cz, cadrage, aspect, invalidate])
   return (
-    <OrbitControls
+    <OrbitControls ref={controles}
       onStart={() => { navigationManuelle.current = true }}
       enableDamping dampingFactor={0.12} screenSpacePanning={false} zoomToCursor
-      maxPolarAngle={Math.PI / 2 - 0.07} minDistance={0.72} maxDistance={size * 2.4 * distance}
+      maxPolarAngle={Math.PI / 2 - 0.055} minDistance={0.42} maxDistance={size * 2.4 * distance}
       autoRotate={autoRotate} autoRotateSpeed={0.6}
     />
   )
 }
 
-export default function Garden3DScene({ data, fond, autoRotate = false, showLabels = false, selectedPlancheId = null, onSelectPlanche }: Garden3DSceneProps) {
+export default function Garden3DScene({
+  data, fond, autoRotate = false, showLabels = false, selectedPlancheId = null, onSelectPlanche,
+  children, apercu, paysage = false, heureSolaire = 14, voirContacts = false, cadrage, onReady,
+}: Garden3DSceneProps) {
   const { cx, cz, size } = React.useMemo(() => computeLayout(data, fond), [data, fond])
   const [hoverBed, setHoverBed] = React.useState<string | null>(null)
   React.useEffect(() => () => { document.body.style.cursor = "auto" }, [])
-  const budget = React.useMemo(() => {
-    const total = data.planches.reduce((n, p) => n + p.cultures.length, 0)
-    return Math.max(16, Math.min(160, Math.floor(4800 / Math.max(1, total))))
-  }, [data.planches])
-  const sun: [number, number, number] = [-size * 0.74, size * 0.95, size * 0.38]
+  const budget = budgetPlants(data.planches)
+  const semaine = data.semaine ?? 35
+  const { saison } = saisonArbre(semaine)
+  const [est, haut, sud] = directionSoleil(semaine, heureSolaire, 46.5, data.jourAnnee)
+  const sun: [number, number, number] = [est * size * 1.6, haut * size * 1.6, sud * size * 1.6]
+  const ciel = haut < 0.32 ? "#f3e7d8" : "#cbdfea"
   const half = size * 0.79
 
   return (
     <Canvas
+      onCreated={({ scene }) => {
+        if (onReady) scene.onAfterRender = renderer => {
+          if (renderer.info.render.triangles < 100) return
+          scene.onAfterRender = () => {}
+          requestAnimationFrame(onReady)
+        }
+      }}
       shadows="soft"
       frameloop="demand"
       dpr={[1, 1.6]}
       camera={{ fov: 42, near: 0.035, far: size * 14 }}
       gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
     >
-      <color attach="background" args={["#d6e5ec"]} />
-      <fog attach="fog" args={["#d6e5ec", size * 2.85, size * 5]} />
-      <hemisphereLight args={["#e2eeff", "#ab986f", 1.65]} />
+      <color attach="background" args={[ciel]} />
+      <fog attach="fog" args={[ciel, size * 1.8, size * 4.7]} />
+      <hemisphereLight args={["#eef6ff", "#baa983", 1.75 + 0.45 * (1 - haut)]} />
       <directionalLight
         castShadow
         position={sun}
-        intensity={2.95}
-        color="#fff4e0"
+        intensity={Math.min(3.2, Math.max(0, haut * 14))}
+        color={haut < 0.35 ? "#ffe5c5" : "#fff4df"}
         shadow-mapSize-width={2048}
         shadow-mapSize-height={2048}
         shadow-camera-near={0.5}
@@ -337,13 +362,17 @@ export default function Garden3DScene({ data, fond, autoRotate = false, showLabe
         shadow-bias={-0.00012}
         shadow-normalBias={0.007}
       />
-      <Prairie size={size} />
+      <Prairie size={size} saison={saison} />
+      {paysage && <Paysage size={size} saison={saison} />}
       <Pepiniere>
         <group position={[-cx, 0, -cz]}>
+          {children}
           {fond && <Ressource key={fond.image} fallback={null}><Fond fond={fond} /></Ressource>}
           {data.planches.map((p) => (
             <Bed
               key={`b-${p.id}`} p={p} budget={budget} showLabels={showLabels}
+              apercu={apercu}
+              voirContacts={voirContacts && (!selectedPlancheId || selectedPlancheId === p.id)}
               hovered={hoverBed === p.id} selected={selectedPlancheId === p.id}
               onHover={setHoverBed} onSelect={onSelectPlanche}
             />
@@ -351,10 +380,10 @@ export default function Garden3DScene({ data, fond, autoRotate = false, showLabe
           {data.objets.map((o) => (
             <Objet key={`o-${o.id}`} o={o} />
           ))}
-          <Verger arbres={data.arbres} />
+          <Verger arbres={data.arbres} semaine={semaine} />
         </group>
       </Pepiniere>
-      <Navigation size={size} autoRotate={autoRotate} />
+      <Navigation size={size} cx={cx} cz={cz} cadrage={cadrage} autoRotate={autoRotate} />
     </Canvas>
   )
 }

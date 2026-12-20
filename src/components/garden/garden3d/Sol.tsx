@@ -44,7 +44,7 @@ function metrique(geo: THREE.BufferGeometry, largeur: number, longueur: number, 
   return geo
 }
 
-export function Prairie({ size }: { size: number }) {
+export function Prairie({ size, saison }: { size: number; saison: number }) {
   const geo = React.useMemo(() => {
     const cote = Math.max(100, size * 12)
     const g = metrique(new THREE.PlaneGeometry(cote, cote, 120, 120), cote, cote)
@@ -62,7 +62,7 @@ export function Prairie({ size }: { size: number }) {
   React.useEffect(() => () => geo.dispose(), [geo])
   return (
     <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 0]} receiveShadow>
-      <Surface nom="herbe" nuances relief={0.7} />
+      <Surface nom="herbe" couleur={saison < 2 ? "#e4cbbd" : saison === 6 ? "#ffdbab" : saison < 4 ? "#e6ffec" : "#fff3e1"} nuances relief={0.7} />
     </mesh>
   )
 }
@@ -111,11 +111,29 @@ export function Terre({ l, p, graine, plants }: { l: number; p: number; graine: 
 }
 
 export function Allee({ l, p, couleur }: { l: number; p: number; couleur: string }) {
-  const geo = React.useMemo(() => metrique(new THREE.PlaneGeometry(l, p), l, p), [l, p])
+  const geo = React.useMemo(() => {
+    const cols = Math.min(220, Math.max(6, Math.ceil(l * 12)))
+    const rangs = Math.min(220, Math.max(6, Math.ceil(p * 12)))
+    const g = metrique(new THREE.PlaneGeometry(l, p, cols, rangs), l, p)
+    const pos = g.attributes.position
+    const tons = []
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i)
+      const bord = Math.min(l / 2 - Math.abs(x), p / 2 - Math.abs(y))
+      const rive = Math.max(0, 1 - bord / 0.14)
+      const v = 0.61 + 0.17 * rnd(i) - 0.27 * rive
+      const ondulation = 0.056 * (rnd(i + 75) - 0.5) + 0.024 * Math.sin((x + y) * 1.65)
+      pos.setXYZ(i, x + rive * ondulation, y + rive * ondulation, -0.035 * rive ** 2 + rnd(i + 3) * 0.008)
+      tons.push(v, v * 0.9, v * 0.78)
+    }
+    g.setAttribute("color", new THREE.Float32BufferAttribute(tons, 3))
+    g.computeVertexNormals()
+    return g
+  }, [l, p])
   React.useEffect(() => () => geo.dispose(), [geo])
   return (
     <mesh geometry={geo} position={[0, 0.025, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-      <Surface nom="gravier" couleur={couleur} />
+      <Surface nom="gravier" couleur={couleur} nuances />
     </mesh>
   )
 }

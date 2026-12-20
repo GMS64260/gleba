@@ -67,7 +67,7 @@ function asDate(d: string | Date | null | undefined): Date | null {
 }
 
 /**
- * Fraction de croissance [CROISSANCE_MIN..1] d'une culture à une date donnée,
+ * Fraction de croissance [plancher..1] d'une culture à une date donnée,
  * ou null si la culture n'occupe pas la planche à cette date (avant la mise
  * en place, ou après la fin de récolte). Sans aucune date connue, la culture
  * est considérée en place à taille adulte (imports).
@@ -79,7 +79,7 @@ function asDate(d: string | Date | null | undefined): Date | null {
  * disparaissait du plan six semaines plus tard — la fin implicite de récolte
  * était prise pour la fin de la culture.
  */
-export function croissanceCulture(c: CultureCroissanceInput, date: Date): number | null {
+export function croissanceCulture(c: CultureCroissanceInput, date: Date, plancher = CROISSANCE_MIN): number | null {
   const debut = asDate(c.datePlantation) ?? asDate(c.dateSemis)
   if (!debut) return 1
   if (jourAvant(date, debut)) return null
@@ -107,7 +107,7 @@ export function croissanceCulture(c: CultureCroissanceInput, date: Date): number
   if (date >= maturite) return 1
 
   const f = (date.getTime() - debut.getTime()) / (maturite.getTime() - debut.getTime())
-  return Math.max(CROISSANCE_MIN, Math.min(1, f))
+  return Math.max(plancher, Math.min(1, f))
 }
 
 /**
