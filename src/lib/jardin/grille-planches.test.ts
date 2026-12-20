@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { grilleDansLePlan, positionsEnGrille } from './grille-planches'
+import { grilleDansLePlan, placerPlanches, positionsEnGrille } from './grille-planches'
 
 describe('positionsEnGrille (D236)', () => {
   it('ne superpose pas des planches de tailles différentes', () => {
@@ -37,5 +37,32 @@ describe('grilleDansLePlan (D258)', () => {
 
   it('accepte une grille ordinaire', () => {
     expect(grilleDansLePlan(positionsEnGrille([{ largeur: 4, longueur: 8 }, { largeur: 1, longueur: 2 }]))).toBe(true)
+  })
+})
+
+describe("placement à l'ouverture du plan et de l'accueil", () => {
+  it("conserve l'existant et place les coordonnées incomplètes sous la planche tournée, sans mutation", () => {
+    const posee = { posX: 3, posY: 4, largeur: 6, longueur: 2, rotation2D: 90 }
+    const aPlacer = { posX: null, posY: 8, largeur: 1, longueur: 10 }
+    const { planches, placements } = placerPlanches([aPlacer, posee])
+    expect(planches[0]).toEqual(posee)
+    expect(placements).toEqual([{ ...aPlacer, posX: 0, posY: 8.5 }])
+    expect(aPlacer.posX).toBeNull()
+  })
+
+  it("utilise le côté libre quand une planche est déjà au bord du plan", () => {
+    const posee = { posX: 0, posY: 94, largeur: 1, longueur: 10 }
+    const { placements } = placerPlanches([posee, { ...posee, posY: null }])
+    expect(placements[0].posX).toBe(1.5)
+    expect(grilleDansLePlan(placements)).toBe(true)
+  })
+
+  it("ne superpose pas les rangs de 10 m d'une grande ferme", () => {
+    const { placements } = placerPlanches(Array.from({ length: 120 }, () =>
+      ({ posX: null, posY: null, largeur: 0.8, longueur: 10 })))
+    expect(grilleDansLePlan(placements)).toBe(true)
+    const chevauchement = placements.some((p, i) => placements.slice(i + 1).some(q =>
+      Math.abs(p.posX - q.posX) < 0.8 && Math.abs(p.posY - q.posY) < 10))
+    expect(chevauchement).toBe(false)
   })
 })

@@ -7,6 +7,7 @@ import { cleanup, render, waitFor } from "@testing-library/react"
 const stables = vi.hoisted(() => ({ fond: { fond: null, loading: false } }))
 vi.mock("@/hooks/use-fond-plan", () => ({ useFondPlan: () => stables.fond }))
 
+import type { PlanVignetteDonnees } from "@/lib/accueil/types"
 import { PlanVivant } from "./PlanVivant"
 
 // Deux planches de 0,8 × 10 m aux bords du plan, au nom plus long qu'elles.
@@ -17,15 +18,15 @@ const planches = [
   { id: "planche-sud-fictive", nom: "Planche sud des courges", largeur: 0.8, longueur: 10, posX: 18, posY: 0, rotation2D: null, ilot: null, cultures: [] },
 ]
 
-let arbres: unknown[]
+const plan: PlanVignetteDonnees = {
+  planches: planches.map(p => ({ ...p, rotation2D: 0, etat: "libre" })),
+  arbres: [], objets: [],
+}
 
 beforeEach(() => {
-  arbres = []
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url === "/api/jardin") return Response.json(planches)
-    if (url === "/api/arbres") return Response.json(arbres)
-    if (url === "/api/objets-jardin") return Response.json([])
     throw new Error(`Requête inattendue : ${url}`)
   }))
   // jsdom ne met rien en page : la tuile mesure 400 × 300 px.
@@ -42,28 +43,29 @@ afterEach(() => {
 
 describe("tuile Plan de l'accueil", () => {
   it("garde le plan dans sa boîte quand des noms de planche dépassent du plan", async () => {
-    const { container } = render(createElement(PlanVivant))
-    const svg = await waitFor(() => {
-      const trouve = container.querySelector("svg")
-      expect(trouve).not.toBeNull()
-      return trouve!
-    })
-    const boite = svg.closest("div[style]") as HTMLElement
-    // 1 px de jeu : la boîte est arrondie au pixel inférieur.
-    expect(Number(svg.getAttribute("width"))).toBeLessThanOrEqual(parseFloat(boite.style.width) + 1)
-    expect(svg.getAttribute("viewBox")!.split(" ").slice(0, 1)).toEqual(["-1"])
+    const { container } = render(createElement(PlanVivant, { plan }))
+    await waitFor(() => expect(container.querySelector("svg")?.getAttribute("width")).toBe("400"))
+    const svg = container.querySelector("svg")!
+    expect(svg.getAttribute("height")).toBe("300")
+    expect(svg.getAttribute("viewBox")?.split(" ").map(Number)).toEqual([-1, -1, expect.closeTo(20.8), 12])
+    expect(svg.querySelector("[data-selection-planche]")).toBeNull()
   })
 
-  it("garde le plan dans sa boîte avec un jeune arbre au bord, sa projection adulte étant masquée", async () => {
-    // 1 m d'envergure aujourd'hui, 6 m adulte (étalement du catalogue).
-    arbres = [{ id: 1, nom: "Pommier fictif", type: "fruitier", espece: null, variete: null, posX: 19, posY: 5, envergure: 1, especeEtalement: 6, couleur: null }]
-    const { container } = render(createElement(PlanVivant))
-    const svg = await waitFor(() => {
-      const trouve = container.querySelector("svg")
-      expect(trouve).not.toBeNull()
-      return trouve!
+  it("cadre un verger éloigné sans réserver de place à l'origine ni recharger les fiches", async () => {
+    const arbres = [{ id: 1, posX: 80, posY: 45, envergure: 1, especeEtalement: 6 }]
+    const { container } = render(createElement(PlanVivant, { plan: { planches: [], arbres, objets: [] } }))
+    await waitFor(() => expect(container.querySelector("svg")?.getAttribute("viewBox")).toBe("78.5 43.5 3 3"))
+    expect(container.querySelector("[data-arbre-id]")).not.toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("conserve l'emprise horizontale d'une planche tournée et sa position calculée côté accueil", async () => {
+    const tournee = { ...plan.planches[0], posX: 50, posY: 40, largeur: 1, rotation2D: 90 }
+    const { container } = render(createElement(PlanVivant, { plan: { ...plan, planches: [tournee] } }))
+    await waitFor(() => {
+      const cadre = container.querySelector("svg")?.getAttribute("viewBox")?.split(" ").map(Number)
+      expect(cadre).toEqual([44.5, 43.5, 12, 3])
     })
-    const boite = svg.closest("div[style]") as HTMLElement
-    expect(Number(svg.getAttribute("width"))).toBeLessThanOrEqual(parseFloat(boite.style.width) + 1)
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 })

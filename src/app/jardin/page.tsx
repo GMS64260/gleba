@@ -5,7 +5,7 @@
  */
 
 import { useDernierChargeur } from "@/hooks/use-chargement"
-import { grilleDansLePlan, positionsEnGrille } from "@/lib/jardin/grille-planches"
+import { grilleDansLePlan, placerPlanches, positionsEnGrille } from "@/lib/jardin/grille-planches"
 import { useMenuOuvertAuClic } from "@/hooks/use-menu-ouvert-au-clic"
 import type { AssociationEvaluable } from "@/lib/associations-alertes"
 import { liaisonEntrePlanches } from "@/lib/associations-voisinage"
@@ -580,35 +580,16 @@ function JardinContent() {
     try {
       const response = await fetch(urlPlanJardin(annee, selectedParcelleId))
       if (!response.ok) throw new Error("Erreur chargement")
-      let data: PlancheWithCulture[] = await response.json()
+      const data: PlancheWithCulture[] = await response.json()
       if (!vue.active || tour !== vue.planches) return
 
       // Capturé avant l'auto-positionnement local : les anciennes planches
       // sans coordonnées seront persistées au prochain vrai geste.
       const etatServeur = indexerEtatSauve(data, empreintePlanche)
 
-      // Auto-positionner les planches sans position
-      const positioned = data.filter(p => p.posX !== null && p.posY !== null)
-      const unpositioned = data.filter(p => p.posX === null || p.posY === null)
-
-      if (unpositioned.length > 0) {
-        // Trouver la prochaine position libre
-        let maxY = 0
-        positioned.forEach(p => {
-          const bottom = (p.posY || 0) + (p.longueur || 2)
-          if (bottom > maxY) maxY = bottom
-        })
-
-        unpositioned.forEach((p, i) => {
-          p.posX = (i % 3) * 2
-          // Jamais au-delà du plan : la position serait refusée à l'enregistrement (D258).
-          p.posY = Math.min(maxY + Math.floor(i / 3) * 3 + 0.5, 100 - (p.longueur || 2))
-        })
-        data = [...positioned, ...unpositioned]
-      }
-
+      const { planches: rechargees, placements } = placerPlanches(data)
       const fusion = fusionnerRechargement({
-        rechargees: data,
+        rechargees,
         etatServeur,
         locales: planchesRef.current,
         etatSauve: planchesSauveesRef.current,
@@ -618,7 +599,7 @@ function JardinContent() {
         empreinte: empreintePlanche,
         reporter: PLANCHE_PERSISTEE.reporter,
       })
-      placementsLocauxRef.current = new Map(unpositioned.map(p => [p.id, empreintePlanche(p)]))
+      placementsLocauxRef.current = new Map(placements.map(p => [p.id, empreintePlanche(p)]))
       planchesSauveesRef.current = fusion.etatSauve
       planchesHorsVueRef.current = fusion.horsVue
       setPlanches(fusion.entites)
