@@ -57,7 +57,7 @@ esbuild
       const csp =
         "default-src 'none'; script-src 'wasm-unsafe-eval' " +
         empreintes.join(" ") +
-        "; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src blob: data:; worker-src blob:; base-uri 'none'; form-action 'none'"
+        "; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: data:; worker-src blob:; base-uri 'none'; form-action 'none'"
       fs.writeFileSync(
         enLigne ? path.join(web, "index.html") : path.join(destination, "Gleba-3D.html"),
         html.replace("CSP_POLICY", csp),

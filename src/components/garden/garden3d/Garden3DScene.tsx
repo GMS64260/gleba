@@ -8,7 +8,7 @@ import * as THREE from "three"
 import type { Garden3DData, Garden3DFond, Objet3D, Planche3D } from "./types"
 import { computeLayout } from "./layout"
 import { OBJET_COLORS, shade } from "./procedural"
-import { modelPourCulture } from "./gltf-map"
+import { modeleCulture, useCatalogue3D, type Catalogue3D } from "./modeles"
 import { Vegetation, Verger, Haie, Pepiniere } from "./Vegetation"
 import { SOL, Allee, Lisiere, Prairie, Terre, Surface } from "./Sol"
 import { Bois, Abri } from "./Structures"
@@ -46,6 +46,7 @@ interface ApercuGlb {
 }
 
 interface BedProps {
+  catalogue?: Catalogue3D
   apercu?: ApercuGlb
   p: Planche3D
   showLabels: boolean
@@ -57,7 +58,7 @@ interface BedProps {
   onSelect?: (planche: Planche3D) => void
 }
 
-const Bed = React.memo(function Bed({ p, showLabels, hovered, selected, voirContacts, apercu, onHover, onSelect, budget }: BedProps) {
+const Bed = React.memo(function Bed({ p, showLabels, hovered, selected, voirContacts, apercu, catalogue, onHover, onSelect, budget }: BedProps) {
   const L = Math.max(0.01, p.largeur ?? 1)
   const P = Math.max(0.01, p.longueur ?? 1)
   const cx = (p.posX ?? 0) + L / 2
@@ -92,7 +93,7 @@ const Bed = React.memo(function Bed({ p, showLabels, hovered, selected, voirCont
         <boxGeometry args={[L, cible, P]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
-      {fields.map(({ id, culture, ...lot }) => <Vegetation key={id} {...lot} url={apercu && apercu.nom === culture.espece.id ? apercu.url : modelPourCulture(culture)} baseY={SOL - 0.006} />)}
+      {fields.map(({ id, culture, ...lot }) => <Vegetation key={id} {...lot} url={apercu && apercu.nom === culture.espece.id ? apercu.url : modeleCulture(catalogue, culture, lot.croissance, hashId(id))} baseY={SOL - 0.006} />)}
       {voirContacts && cultures.length > 1 && <Contacts lots={fields} />}
       {isSerre && <Abri l={L} p={P} bas={/ch[aâ]ssis/i.test(p.type ?? "")} />}
       {/* Étiquette */}
@@ -262,6 +263,8 @@ interface Cadrage {
 }
 
 export interface Garden3DSceneProps {
+  catalogue?: Catalogue3D
+  chargeCatalogue?: boolean
   apercu?: ApercuGlb
   children?: React.ReactNode
   paysage?: boolean
@@ -315,9 +318,11 @@ function Navigation({ size, cx, cz, autoRotate, cadrage }: {
 
 export default function Garden3DScene({
   data, fond, autoRotate = false, showLabels = false, selectedPlancheId = null, onSelectPlanche,
-  children, apercu, paysage = false, heureSolaire = 14, voirContacts = false, cadrage, onReady,
+  catalogue: fourni, chargeCatalogue = true, children, apercu, paysage = false, heureSolaire = 14, voirContacts = false, cadrage, onReady,
 }: Garden3DSceneProps) {
   const { cx, cz, size } = React.useMemo(() => computeLayout(data, fond), [data, fond])
+  const distant = useCatalogue3D(chargeCatalogue)
+  const catalogue = fourni ?? distant
   const [hoverBed, setHoverBed] = React.useState<string | null>(null)
   React.useEffect(() => () => { document.body.style.cursor = "auto" }, [])
   const budget = budgetPlants(data.planches)
@@ -371,7 +376,7 @@ export default function Garden3DScene({
           {data.planches.map((p) => (
             <Bed
               key={`b-${p.id}`} p={p} budget={budget} showLabels={showLabels}
-              apercu={apercu}
+              apercu={apercu} catalogue={catalogue}
               voirContacts={voirContacts && (!selectedPlancheId || selectedPlancheId === p.id)}
               hovered={hoverBed === p.id} selected={selectedPlancheId === p.id}
               onHover={setHoverBed} onSelect={onSelectPlanche}
@@ -380,7 +385,7 @@ export default function Garden3DScene({
           {data.objets.map((o) => (
             <Objet key={`o-${o.id}`} o={o} />
           ))}
-          <Verger arbres={data.arbres} semaine={semaine} />
+          <Verger arbres={data.arbres} semaine={semaine} catalogue={catalogue} />
         </group>
       </Pepiniere>
       <Navigation size={size} cx={cx} cz={cz} cadrage={cadrage} autoRotate={autoRotate} />

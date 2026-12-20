@@ -6,6 +6,7 @@
  */
 
 export interface Culture3D {
+  varieteId?: string | null
   id: number
   nbRangs: number | null
   espacement: number | null
@@ -64,9 +65,11 @@ export interface Objet3D {
 }
 
 export interface Arbre3D {
+  variete?: string | null
+  espece?: string | null
   especeId?: string | null
   productif?: boolean
-  periodeRecolteVariete?: { semaineRecolte: number | null; dureeRecolte: number | null } | null
+  periodeRecolteVariete?: { nom?: string | null; semaineRecolte: number | null; dureeRecolte: number | null } | null
   id: number
   nom: string
   type: string

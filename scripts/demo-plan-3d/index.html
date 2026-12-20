@@ -40,6 +40,11 @@ input[type=range]{accent-color:var(--vert);flex:1;min-width:45px;height:24px;cur
 aside.bloc{position:fixed;left:18px;top:80px;z-index:80;width:min(400px,100% - 36px);padding:13px 15px;max-height:calc(100dvh - 260px);overflow:auto}
 .titre{font-size:15px;font-weight:700;margin-bottom:12px;min-height:24px}.fermer{position:absolute;right:8px;top:5px}
 aside button{gap:4px;padding:0 9px;font-size:13px;min-height:34px}.cultures,.analyse .ligne{justify-content:flex-start;gap:4px}
+.varietes{margin-top:8px;font-size:13px;font-weight:600;gap:12px}
+.varietes select{min-width:0;flex:1;background:var(--clair);padding:0 6px;border-radius:8px;text-overflow:ellipsis}
+.varietes select:disabled{cursor:default;color:#536759;opacity:1}
+.outils .comparer{padding:0 9px;font-size:13px;gap:5px;background:var(--clair)}
+.outils .comparer[aria-pressed=true]{background:var(--vert)}
 .cultures button.glb{margin-left:auto;background:transparent;color:var(--vert);font-size:12px}
 .jalons{display:flex;gap:3px;margin-top:9px}.jalons button{display:flex;flex-direction:column;flex:1;font-size:12px;padding:7px 3px;border-radius:8px}.jalons small{font-weight:400;font-size:11px}
 .analyse{margin-top:11px;border-top:1px solid var(--line);padding-top:8px}
@@ -50,8 +55,10 @@ p{margin:6px 0 0;font-size:13px;color:#425d4e;line-height:1.45}button.lien{displ
 #attente{position:fixed;inset:0;z-index:200;background:#b8c2a1}
 #attente img{width:100%;height:100%;object-fit:cover}#attente .bloc{position:absolute;left:50%;bottom:7%;transform:translateX(-50%);padding:20px;text-align:center;width:max-content;max-width:90%}
 #attente strong{font:700 25px Georgia}#attente a{color:var(--vert);font-weight:600;display:inline-block;margin-top:8px}
+@media(min-width:851px) and (max-width:1020px){nav button{padding:0 7px;gap:4px}nav svg{display:none}}
 @media(max-width:850px){
  header,footer{left:8px;right:8px}header{top:8px;flex-wrap:wrap;gap:5px}.brand{padding:4px 10px}.brand strong{font-size:21px}
+ .outils .comparer{font-size:12px;padding:0 7px;gap:4px}.comparer svg{width:15px}
  .outils{padding:2px}nav{width:100%;order:3;justify-content:center;padding:3px;border-radius:13px}nav button{flex:1;gap:4px;padding:0 2px;font-size:12px;min-height:36px}nav svg{width:15px}
  footer{bottom:max(8px,env(safe-area-inset-bottom))}.temps{padding:8px 11px}.resume{gap:6px;flex-wrap:wrap;justify-content:space-between}
  .calendrier{font-size:14px;gap:4px}.calendrier svg{width:15px}.saison{font-size:11px;padding:4px 7px}.heure{margin-left:0}.heure select,.today{font-size:12px}.today{min-height:30px;padding:0 7px}
@@ -60,6 +67,7 @@ p{margin:6px 0 0;font-size:13px;color:#425d4e;line-height:1.45}button.lien{displ
  aside.bloc{top:102px;left:8px;width:min(390px,100% - 16px);padding:9px 12px;max-height:calc(100dvh - 290px)}
 }
 @media(max-width:600px){
+ .varietes{margin-top:6px;gap:8px;font-size:12px}.varietes select{font-size:12px;min-height:30px}
  .resume{position:relative;padding-bottom:38px;gap:3px}.heure{position:absolute;top:36px;left:50%;transform:translateX(-50%)}
  .axe{position:relative;display:block;margin-top:3px}.annees,.controle{position:absolute;top:-37px}.annees{right:0}.controle{left:0}
  .legende{font-size:10px}.legende span{margin:0}.jalons{margin-top:6px}
@@ -67,9 +75,22 @@ p{margin:6px 0 0;font-size:13px;color:#425d4e;line-height:1.45}button.lien{displ
  aside button{font-size:12px;min-height:30px;padding:0 7px}.jalons button{font-size:11px;padding:6px 1px}
  .analyse{padding-top:6px;margin-top:7px}.analyse p,aside p{font-size:12px;margin:4px 0 0}.lien{font-size:12px}
 }
+@media(max-width:475px){
+ header:has(.comparer) .brand{gap:3px;padding:4px 7px}
+ header:has(.comparer) .brand strong{display:none}
+ header:has(.comparer) .brand select{font-size:12px;padding-left:5px}
+}
+@media(max-width:375px){header:has(.comparer) .brand svg{display:none}header:has(.comparer) .brand select{padding:0;border:none}}
+@media(max-width:360px){.brand svg,.comparer svg{display:none}.outils .comparer{padding:0 4px}.brand select{max-width:112px}}
 @media(max-width:375px){.calendrier svg,nav svg,.heure svg{display:none}.resume{gap:1px}.calendrier{font-size:13px}.saison{font-size:10px;padding:4px}.mois button{font-size:10px}.legende{display:none}}
-@media(max-height:550px){.legende{display:none}aside.bloc{top:60px;max-height:calc(100dvh - 185px);width:275px}.temps{padding:4px 12px}.axe{margin-top:0}header{flex-wrap:nowrap}.brand select,nav svg{display:none}.outils{order:4}}
-.titre .lien{margin-left:auto;margin-right:34px;font-size:12px}
+@media(max-height:550px) and (min-width:568px){.legende{display:none}aside.bloc{top:65px;max-height:calc(100dvh - 205px);width:min(330px,100% - 16px)}.temps{padding:4px 12px}.axe{margin-top:0}header{top:7px;flex-wrap:nowrap}.brand select,nav svg{display:none}.outils{order:4}}
+.titre{padding-right:34px}.titre .lien{margin-left:auto;font-size:12px;flex-shrink:0}
+.replier{display:none}
+@media(max-width:850px),(max-height:550px){
+ .titre>svg,aside.reduit>:not(.titre,.fermer){display:none}
+ .titre .replier{display:flex;padding:0;min-width:32px;min-height:32px;margin-left:-4px;background:var(--clair)}
+ aside.reduit .titre{margin-bottom:0}
+}
 #attente [hidden]{display:none}
 @media(max-width:600px){
  .calendrier svg{display:none}.calendrier{font-size:13px}.saison{font-size:10px;padding:4px 6px}
@@ -78,12 +99,13 @@ p{margin:6px 0 0;font-size:13px;color:#425d4e;line-height:1.45}button.lien{displ
 }
 @media(max-width:380px){
  .saison{font-size:9px}.today{font-size:10px}.calendrier{font-size:12px}
- .titre .lien{font-size:11px;margin-right:24px}.jalons{flex-wrap:wrap}
+ .titre .lien{font-size:11px}.jalons{flex-wrap:wrap}
 }
 .mesure{padding:7px 10px;background:#e8f0df;color:#1f4937;border-radius:9px}
 .heure span{font-size:12px}
 @media(max-width:600px){.heure svg{display:none}.heure span{font-size:11px}}
 @media(max-width:365px){.heure span{display:none}}
+@media(max-width:319px){.saison{display:none}.brand select{max-width:96px}}
 </style></head>
 <body><div id="attente"><picture><source media="(orientation:portrait)" srcset="portrait.jpg"><img src="potager.jpg" alt="Aperçu du potager en été"></picture>
 <div class="bloc"><strong>Gleba</strong><p id="statut">Aperçu d’été · Active JavaScript pour explorer le jardin.</p><a href="./" hidden id="reprise">Réessayer</a></div></div>

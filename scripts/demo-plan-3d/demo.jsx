@@ -9,11 +9,14 @@ import {
   Pause,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   CalendarDays,
   Trees,
   Scan,
   Tags,
   RotateCw,
+  ArrowLeftRight,
   Layers,
   X,
   Leaf,
@@ -23,8 +26,10 @@ import {
 } from "lucide-react"
 import App from "../../src/components/garden/garden3d/Garden3DScene"
 import { contacts, implantation } from "../../src/components/garden/garden3d/implantation"
+import { periodeVariete3D, useCatalogue3D, varietes3D } from "../../src/components/garden/garden3d/modeles"
 import { saisonArbre } from "../../src/components/garden/garden3d/saisons"
 import { decalerJoursCivils, ecartJoursCivils, rangJourAnnee } from "../../src/lib/dates/jours-civils"
+import { semaineVersDate } from "../../src/lib/cultures/dates-itp"
 import { jourLocalISO } from "../../src/lib/jour-civil"
 import { arbre } from "../../src/components/garden/garden3d/verger"
 import { partOmbre } from "./ombre"
@@ -34,6 +39,7 @@ import { scenario, jardinAu, premiereRencontre, jalons } from "./jardin"
 THREE.DefaultLoadingManager.setURLModifier((url) => {
   if (Object.hasOwn(window.mats, url)) return window.mats[url]
   if (/^(blob:|data:)/.test(url)) return url
+  if (/^\/dl\/plan-3d\/modeles\/[a-f0-9]{24}\.glb$/.test(url)) return url
   throw Error("Fichier externe")
 })
 
@@ -68,7 +74,43 @@ function dateInitiale(aujourdhui) {
   if (aujourdhui.getMonth() >= 5 && aujourdhui.getMonth() <= 8) return aujourdhui
   return new Date(aujourdhui.getFullYear() + (aujourdhui.getMonth() > 8 ? 1 : 0), 7, 18, 12)
 }
+function jalonsVerger(annee, sujet) {
+  const cerisier = sujet.especeId === "Cerisier"
+  const jour = (mois, j) => new Date(annee, mois, j, 12)
+  const lundi = (semaine) => midi(semaineVersDate(annee, semaine))
+  const debut = sujet.periodeRecolteVariete?.semaineRecolte
+  let verts = jour(cerisier ? 4 : 6, 15)
+  let recolte = jour(cerisier ? 5 : 8, 15)
+  let dernier = ["Automne", jour(9, 25)]
+  if (debut) {
+    recolte = lundi(debut)
+    // Se caler sur les stades dessinés, y compris si une pomme tardive
+    // reste sur l’arbre jusqu’au repos hivernal.
+    const semaines = Array.from({ length: 52 }, (_, i) => i + 1)
+    const vertes = semaines.filter((s) => s < debut && saisonArbre(s, sujet).saison === 4)
+    verts = vertes.length ? lundi(vertes[Math.floor(vertes.length / 2)]) : null
+    const automne = semaines.find((s) => s > debut && saisonArbre(s, sujet).saison === 6)
+    if (automne) {
+      const premiereDate = lundi(automne)
+      if (premiereDate > dernier[1]) dernier = ["Automne", premiereDate]
+    } else {
+      const fin = semaines.find((s) => s > debut && !saisonArbre(s, sujet).espece)
+      dernier = fin ? ["Fin de récolte", lundi(fin)] : null
+    }
+  }
+  return [
+    ["Repos", jour(0, 15)],
+    ["Fleurs", jour(3, cerisier ? 3 : 21)],
+    verts && ["Fruits verts", verts],
+    ["Récolte", recolte],
+    dernier,
+  ].filter(Boolean)
+}
 function Vue() {
+  const catalogue = useCatalogue3D(location.protocol !== "file:")
+  const [blender, activerBlender] = React.useState(true)
+  const [choix, choisirVarietes] = React.useState({})
+  const [reduit, reduire] = React.useState(false)
   const [numero, setNumero] = React.useState(0)
   const [etiquettes, affiche] = React.useState(false)
   const [angle, tourne] = React.useState(false)
@@ -91,7 +133,18 @@ function Vue() {
   const jour = rangJourAnnee(date)
   const delta = ecartJoursCivils(aujourdhui, date)
   const reference = React.useMemo(() => scenario(numero, annee), [numero, annee])
-  const parcelle = React.useMemo(() => jardinAu(reference, date), [reference, date])
+  const projection = React.useMemo(() => jardinAu(reference, date), [reference, date])
+  const parcelle = React.useMemo(() => ({
+    ...projection,
+    planches: projection.planches.map((p) => ({
+      ...p,
+      cultures: p.cultures.map((c) => ({ ...c, varieteId: choix[c.espece.id] ?? null })),
+    })),
+    arbres: projection.arbres.map((a) => {
+      const variete = choix[a.especeId] ?? null
+      return { ...a, variete, periodeRecolteVariete: periodeVariete3D(catalogue, a.especeId, variete) }
+    }),
+  }), [projection, choix, catalogue])
   const cible = parcelle.planches.find((p) => p.id === planche)
   const culture = cible?.cultures[index]
   const nom = culture?.espece.nom
@@ -116,6 +169,7 @@ function Vue() {
   }
   const changerVue = (v, id = null) => {
     tourne(false)
+    reduire(false)
     rapprocher(false)
     cibler(0)
     selection(id)
@@ -215,6 +269,7 @@ function Vue() {
       if (modele) URL.revokeObjectURL(modele.url)
       const essai = { nom, url: URL.createObjectURL(file) }
       charge(essai)
+      activerBlender(true)
       setMessage("")
       setInfo(nom + " · " + Math.round(tris).toLocaleString("fr-FR") + " triangles par pied")
     } catch (error) {
@@ -245,7 +300,39 @@ function Vue() {
   const part = couronne
     ? partOmbre(couronne, arbreTemoin, temoin, parcelle.semaine, heure, parcelle.jourAnnee)
     : null
-  const fruitier = cerisier ? saisonArbre(parcelle.semaine, parcelle.arbres[1]) : pommier
+  const sujet = parcelle.arbres[cerisier ? 1 : 0]
+  const fruitier = cerisier ? saisonArbre(parcelle.semaine, sujet) : pommier
+  const especeId = vue === "verger" ? sujet.especeId : culture?.espece.id
+  const varietes = especeId ? varietes3D(catalogue, especeId) : []
+  const essaiLocal = modele && modele.nom === especeId
+  const selecteur = catalogue && especeId && (
+    <label className="ligne varietes">
+      Variété
+      <select
+        aria-label={"Variété de " + especeId}
+        value={essaiLocal ? "" : choix[especeId] ?? ""}
+        disabled={essaiLocal || !varietes.length}
+        onChange={(e) => {
+          const id = e.target.value || null
+          choisirVarietes((avant) => ({ ...avant, [especeId]: id }))
+          activerBlender(true)
+        }}
+      >
+        <option value="">{essaiLocal ? "GLB local" : "Modèle générique"}</option>
+        {!essaiLocal && varietes.map((id) => <option key={id} value={id}>{id}{catalogue.get(especeId)?.varietes.get(id)?.partage ? " · modèle partagé" : ""}</option>)}
+      </select>
+    </label>
+  )
+  const replier = (
+    <button
+      className="replier"
+      aria-expanded={!reduit}
+      aria-label={reduit ? "Déplier le panneau" : "Replier le panneau"}
+      onClick={() => reduire(!reduit)}
+    >
+      {reduit ? <ChevronDown /> : <ChevronUp />}
+    </button>
+  )
   const fruits = cerisier ? "Cerises" : "Pommes"
   const phases = [
     "Repos hivernal",
@@ -256,28 +343,15 @@ function Vue() {
     fruitier.espece ? fruits + " mûres" : "Après récolte",
     "Feuillage d’automne",
   ]
-  const datesVerger = cerisier
-    ? [
-        ["Repos", 0, 15],
-        ["Fleurs", 3, 3],
-        ["Fruits verts", 4, 15],
-        ["Récolte", 5, 15],
-        ["Automne", 9, 25],
-      ]
-    : [
-        ["Repos", 0, 15],
-        ["Fleurs", 3, 21],
-        ["Fruits verts", 6, 15],
-        ["Récolte", 8, 15],
-        ["Automne", 9, 25],
-      ]
   const changerAnnee = (n) => montrer(new Date(annee + n, date.getMonth(), date.getDate(), 12))
   const changerJour = (j) => montrer(new Date(annee, 0, j + 1, 12))
   return (
     <>
       <div className="garden">
         <App
-          apercu={modele}
+          apercu={blender ? modele : null}
+          catalogue={ombres || !blender ? undefined : catalogue}
+          chargeCatalogue={false}
           data={parcelle}
           autoRotate={angle}
           showLabels={etiquettes}
@@ -327,6 +401,18 @@ function Vue() {
           ))}
         </nav>
         <div className="bloc outils">
+          {(catalogue || modele) && !ombres && (
+            <button
+              className="comparer"
+              aria-pressed={blender}
+              aria-label="Comparer les rendus Blender et procédural"
+              title={blender ? "Voir le rendu procédural" : "Voir les modèles Blender"}
+              onClick={() => activerBlender(!blender)}
+            >
+              <ArrowLeftRight />
+              {blender ? "Blender" : "Procédural"}
+            </button>
+          )}
           <button
             aria-pressed={etiquettes}
             title="Étiquettes"
@@ -341,13 +427,14 @@ function Vue() {
         </div>
       </header>
       {(cible || vue === "verger" || vue === "ombres" || modele || message) && (
-        <aside className="bloc">
+        <aside className={reduit ? "bloc reduit" : "bloc"}>
           <button className="fermer" aria-label="Revenir à l’ensemble" onClick={() => changerVue("ensemble")}>
             <X />
           </button>
           {cible && (
             <>
               <div className="titre">
+                {replier}
                 <Leaf />
                 {cible.nom} · {mixte ? "Association" : cible.type}
                 <button
@@ -378,6 +465,7 @@ function Vue() {
                   Essayer un GLB
                 </button>
               </div>
+              {selecteur}
               <div className="jalons">
                 {jal.map(([etape, d], i) => (
                   <button
@@ -439,6 +527,7 @@ function Vue() {
           {vue === "verger" && (
             <>
               <div className="titre">
+                {replier}
                 <Trees />
                 <select
                   aria-label="Arbre du verger"
@@ -450,11 +539,12 @@ function Vue() {
                 </select>{" "}
                 · {phases[fruitier.saison]}
               </div>
+              {selecteur}
               <div className="jalons">
-                {datesVerger.map(([t, m, j]) => (
-                  <button key={t} onClick={() => montrer(new Date(annee, m, j, 12))}>
+                {jalonsVerger(annee, sujet).map(([t, d]) => (
+                  <button key={t} onClick={() => montrer(d)}>
                     {t}
-                    <small>{format(new Date(annee, m, j, 12))}</small>
+                    <small>{format(d)}</small>
                   </button>
                 ))}
               </div>
@@ -463,6 +553,7 @@ function Vue() {
           {vue === "ombres" && (
             <>
               <div className="titre">
+                {replier}
                 <Sun />
                 Ombre du pommier
               </div>

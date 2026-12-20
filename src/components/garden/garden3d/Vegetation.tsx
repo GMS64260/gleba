@@ -6,7 +6,8 @@ import { saisonArbre } from "./saisons"
 import { nervures } from "./Nervures"
 import { arbre } from "./verger"
 import { plante } from "./botanique"
-import { InstancedGltf, type GltfInstance } from "./GltfModels"
+import { creerCacheGlb, InstancedGltf, type GltfInstance } from "./GltfModels"
+import { modeleArbre, periodeVariete3D, type Catalogue3D } from "./modeles"
 import { rnd } from "./procedural"
 import type { Arbre3D } from "./types"
 import { Ressource } from "./Ressource"
@@ -16,9 +17,11 @@ import { Ressource } from "./Ressource"
 function creerCatalogue() {
   const geometries = new Map<string, THREE.BufferGeometry>()
   const texture = nervures()
+  const glb = creerCacheGlb()
   const actives = new Map<THREE.BufferGeometry, number>()
   return {
     texture,
+    glb,
     obtenir(cle: string, creer: () => THREE.BufferGeometry) {
       let g = geometries.get(cle)
       if (!g) {
@@ -48,6 +51,7 @@ function creerCatalogue() {
       }
     },
     liberer() {
+      glb.liberer()
       geometries.forEach(g => g.dispose())
       texture.map.dispose()
       texture.roughnessMap.dispose()
@@ -73,11 +77,12 @@ interface LotProps {
   varianteArbre?: number
   baseY?: number
   url?: string
+  rapport?: number
   hauteur?: number
 }
 
 /** Un seul appel de dessin par lot. Les deux niveaux utilisent les mêmes poses. */
-export function Vegetation({ modele, instances, croissance = 1, fructification = true, saison = 5, espece = "", varianteArbre, baseY = 0, url, hauteur = 1 }: LotProps) {
+export function Vegetation({ modele, instances, croissance = 1, fructification = true, saison = 5, espece = "", varianteArbre, baseY = 0, url, rapport, hauteur = 1 }: LotProps) {
   const groupe = React.useRef<THREE.Group>(null)
   const [detail, setDetail] = React.useState(false)
   const ligneux = varianteArbre !== undefined
@@ -88,20 +93,24 @@ export function Vegetation({ modele, instances, croissance = 1, fructification =
       boite.expandByPoint(new THREE.Vector3(p.x, baseY, p.z))
       diametre = Math.max(diametre, p.size)
     }
-    return { boite, diametre, oeil: new THREE.Vector3() }
+    const volume = boite.clone().expandByScalar(diametre)
+    volume.max.y += diametre * 3
+    return { boite, volume, diametre, oeil: new THREE.Vector3(), champ: new THREE.Frustum(), vue: new THREE.Matrix4() }
   }, [instances, baseY])
 
   useFrame(({ camera, size }) => {
     if (!groupe.current) return
-    const { boite, diametre, oeil } = limites
+    const { boite, volume, diametre, oeil, champ, vue } = limites
     groupe.current.worldToLocal(oeil.copy(camera.position))
     // Hystérésis autour de la taille apparente pour éviter le va-et-vient.
     const pixels = diametre * size.height / Math.max(0.01, boite.distanceToPoint(oeil))
-    const seuil = ligneux ? 85 : 26
+    const seuil = ligneux ? 65 : 26
     // Les lots très denses (ex. semis, longues haies) passent en détail
     // de plus près pour limiter le coût du zoom.
     const densite = Math.sqrt(Math.max(1, instances.length / (ligneux ? 10 : 55)))
-    const proche = pixels > seuil * densite * (detail ? 0.82 : 1)
+    // Ne pas télécharger les modèles situés derrière la caméra lors du zoom.
+    vue.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(groupe.current.matrixWorld)
+    const proche = pixels > seuil * densite * (detail ? 0.82 : 1) && champ.setFromProjectionMatrix(vue).intersectsBox(volume)
     if (proche !== detail) setDetail(proche)
   })
 
@@ -136,27 +145,30 @@ export function Vegetation({ modele, instances, croissance = 1, fructification =
     <group ref={groupe}>
       {url && detail ? (
         <Ressource key={url} fallback={local}>
-          <InstancedGltf url={url} instances={instances} baseY={baseY} />
+          <InstancedGltf cache={catalogue.glb} url={url} instances={instances} baseY={baseY} rapport={rapport} fallback={local} />
         </Ressource>
       ) : local}
     </group>
   )
 }
 
-export function Verger({ arbres, semaine }: { arbres: Arbre3D[]; semaine: number }) {
+export function Verger({ arbres, semaine, catalogue }: { arbres: Arbre3D[]; semaine: number; catalogue?: Catalogue3D }) {
   const lots = React.useMemo(() => {
     const groupes = new Map<string, LotProps>()
     for (const a of arbres) {
       const varianteArbre = a.id % 3
-      const { saison, espece } = a.type === "fruitier" ? saisonArbre(semaine, a) : { saison: 5, espece: "" }
+      const periode = a.periodeRecolteVariete ?? periodeVariete3D(catalogue, a.especeId || a.espece, a.variete)
+      const { saison, espece } = saisonArbre(semaine, { ...a, periodeRecolteVariete: periode })
+      const profil = modeleArbre(catalogue, a, saison, espece)
+      const rapport = profil ? profil.diametre / profil.diametreAdulte : undefined
       // Éviter qu’un seul arbre proche ne déclenche le niveau fin sur tout le verger.
-      const cle = [a.type, varianteArbre, saison, espece, Math.floor(a.posX / 18), Math.floor(a.posY / 18)].join("/")
-      const lot = groupes.get(cle) ?? { modele: a.type, varianteArbre, saison, espece, instances: [] as GltfInstance[] }
-      lot.instances.push({ x: a.posX, z: a.posY, size: Math.max(0.1, a.envergure), rotY: rnd(a.id + 5) * Math.PI * 2 })
+      const cle = [a.type, varianteArbre, saison, espece, profil?.url, rapport, Math.floor(a.posX / 18), Math.floor(a.posY / 18)].join("/")
+      const lot = groupes.get(cle) ?? { modele: a.type, varianteArbre, saison, espece, url: profil?.url, rapport, instances: [] as GltfInstance[] }
+      lot.instances.push({ x: a.posX, z: a.posY, size: Math.max(0.1, a.envergure), rotY: a.type === "liane" ? 0 : rnd(a.id + 5) * Math.PI * 2 })
       groupes.set(cle, lot)
     }
     return Array.from(groupes)
-  }, [arbres, semaine])
+  }, [arbres, semaine, catalogue])
   return <>{lots.map(([cle, lot]) => <Vegetation key={cle} {...lot} />)}</>
 }
 

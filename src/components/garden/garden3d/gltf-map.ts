@@ -1,16 +1,5 @@
 import type { Culture3D } from "./types"
 
-type Stade = "jeune" | "adulte"
-
-// Les clés sont les identifiants du catalogue, y compris pour les variantes
-// personnelles. Déclarer uniquement des GLB déjà livrés avec le client.
-const modelesBlender: Record<string, Partial<Record<Stade, string>>> = {}
-
-export function modelPourCulture(c: Culture3D) {
-  const id = c.espece.id
-  return id ? modelesBlender[id]?.[c.croissance >= 0.78 ? "adulte" : "jeune"] : undefined
-}
-
 const especes: Record<string, string> = {
   Tomate: "tomate", Courgette: "courgette", Poivron: "poivron", Piment: "poivron",
   Aubergine: "aubergine", "Courge butternut": "courge", Courge: "courge", Potimarron: "courge",

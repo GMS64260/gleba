@@ -8,12 +8,19 @@ const verger = new Map([
 ])
 
 export function saisonArbre(semaine: number, arbre?: Arbre3D) {
-  const id = arbre?.especeId ?? ""
+  const id = arbre?.especeId || arbre?.espece || ""
   const [fleur, maturite] = verger.get(id) ?? [15, 36]
   const periode = arbre?.periodeRecolteVariete
   const debut = periode?.semaineRecolte || maturite
-  const fin = debut + (periode?.dureeRecolte || 5)
-  const espece = verger.has(id) && arbre?.productif !== false && semaine < fin ? id : ""
+  const duree = periode?.dureeRecolte || 5
+  const fin = debut + duree
+  // Une fenêtre de récolte renseignée prime sur le repos hivernal générique,
+  // notamment pour les agrumes dont la récolte traverse le Nouvel An.
+  if (periode?.semaineRecolte && arbre?.productif !== false &&
+      ((semaine >= debut && semaine < fin) || (fin > 53 && semaine < fin - 52))) {
+    return { saison: 5, espece: id }
+  }
+  const espece = id && arbre?.productif !== false && semaine < fin ? id : ""
   let saison = 5
   if (semaine < fleur - 4 || semaine >= 48) saison = 0
   else if (semaine < fleur) saison = 1
