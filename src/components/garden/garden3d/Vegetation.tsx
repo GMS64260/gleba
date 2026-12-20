@@ -5,6 +5,7 @@ import * as THREE from "three"
 import { saisonArbre } from "./saisons"
 import { nervures } from "./Nervures"
 import { arbre } from "./verger"
+import { placerHaie } from "./haie"
 import { plante } from "./botanique"
 import { creerCacheGlb, InstancedGltf, type GltfInstance } from "./GltfModels"
 import { modeleArbre, periodeVariete3D, type Catalogue3D } from "./modeles"
@@ -173,11 +174,12 @@ export function Verger({ arbres, semaine, catalogue }: { arbres: Arbre3D[]; sema
 }
 
 export function Haie({ largeur, longueur, hauteur }: { largeur: number; longueur: number; hauteur: number }) {
-  const instances = React.useMemo(() => {
-    const nb = Math.min(60, Math.ceil(longueur / Math.max(largeur * 0.66, 0.35)))
-    return Array.from({ length: nb }, (_, i) => ({
-      x: 0, z: ((i + 0.5) / nb - 0.5) * longueur, size: largeur, rotY: rnd(i) * Math.PI * 2,
-    }))
-  }, [largeur, longueur])
-  return <Vegetation modele="haie" varianteArbre={1} instances={instances} hauteur={hauteur / (largeur * 1.12)} />
+  const { instances, echelle, hauteurRelative } = React.useMemo(
+    () => placerHaie(largeur, longueur, hauteur), [largeur, longueur, hauteur],
+  )
+  return (
+    <group scale={echelle}>
+      <Vegetation modele="haie" varianteArbre={1} instances={instances} hauteur={hauteurRelative} />
+    </group>
+  )
 }
