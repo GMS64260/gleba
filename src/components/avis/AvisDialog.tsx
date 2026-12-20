@@ -380,11 +380,17 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
               </div>
 
               {/* Niveau 1 — notes optionnelles */}
-              <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="mb-4 grid grid-cols-1 gap-1">
                 {config.criteres.map((c) => (
-                  <div key={c.key} className="flex items-center justify-between">
+                  <div key={c.key} className="flex flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                     <span className="text-sm">{c.label}</span>
-                    <StarRating value={form.notes[c.key] ?? null} onChange={(v) => setNote(c.key, v)} />
+                    <StarRating
+                      className="-ml-2.5 sm:ml-0"
+                      label={c.label}
+                      size={22}
+                      value={form.notes[c.key] ?? null}
+                      onChange={(v) => setNote(c.key, v)}
+                    />
                   </div>
                 ))}
               </div>
