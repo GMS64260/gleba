@@ -3,6 +3,7 @@
 import * as React from "react"
 
 import { formatDistance } from "@/lib/plan-fond-utils"
+import { abriPlanche, estAbri } from "@/lib/jardin/abris-plan"
 import { couleurObjet, typeObjet } from "@/lib/jardin/objets-plan"
 import { corpsNomPlanche, empriseNomPlanche } from "@/lib/jardin/cadre-plan"
 import { COULEURS_TYPES_ARBRE } from "@/lib/verger/types-arbre"
@@ -1532,7 +1533,7 @@ export function GardenView({
                     style={{ pointerEvents: "none" }}
                   />
                 </>
-              ) : objet.type === 'serre' || objet.type === 'tunnel' ? (
+              ) : estAbri(objet) ? (
                 // Serre ou tunnel : forme semi-transparente (voile)
                 <>
                   <rect
@@ -1774,6 +1775,7 @@ export function GardenView({
           const y = planche.posY ?? 0
           const w = planche.largeur ?? 0.8
           const l = planche.longueur ?? 2
+          const abri = abriPlanche(planche, objets)
           const isSelected = selectedPlanches.has(planche.id)
           const isDraggingThis = dragging?.type === 'planche' && dragging.id === planche.id
 
@@ -1995,7 +1997,7 @@ export function GardenView({
               )}
 
               {/* Couvert translucide des planches sous abri (Serre/Tunnel/Châssis) */}
-              {(planche.type === 'Serre' || planche.type === 'Tunnel' || planche.type === 'Châssis') && (
+              {abri && (
                 <g style={{ pointerEvents: "none" }}>
                   <rect
                     x={-0.06}
@@ -2008,7 +2010,7 @@ export function GardenView({
                     strokeWidth={0.035}
                     rx={0.1}
                   />
-                  {planche.type !== 'Châssis' &&
+                  {abri === 'haut' &&
                     Array.from({ length: Math.max(1, Math.floor(l / 0.7)) }).map((_, i) => (
                       <line
                         key={i}

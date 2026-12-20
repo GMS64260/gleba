@@ -6,6 +6,7 @@ import { Html, OrbitControls } from "@react-three/drei"
 import * as THREE from "three"
 
 import type { Garden3DData, Garden3DFond, Objet3D, Planche3D } from "./types"
+import { abriPlanche, estAbri } from "@/lib/jardin/abris-plan"
 import { computeLayout } from "./layout"
 import { OBJET_COLORS, shade } from "./procedural"
 import { modeleCulture, useCatalogue3D, type Catalogue3D } from "./modeles"
@@ -49,6 +50,7 @@ interface BedProps {
   catalogue?: Catalogue3D
   apercu?: ApercuGlb
   p: Planche3D
+  objets: Objet3D[]
   showLabels: boolean
   hovered: boolean
   selected: boolean
@@ -58,7 +60,7 @@ interface BedProps {
   onSelect?: (planche: Planche3D) => void
 }
 
-const Bed = React.memo(function Bed({ p, showLabels, hovered, selected, voirContacts, apercu, catalogue, onHover, onSelect, budget }: BedProps) {
+const Bed = React.memo(function Bed({ p, objets, showLabels, hovered, selected, voirContacts, apercu, catalogue, onHover, onSelect, budget }: BedProps) {
   const L = Math.max(0.01, p.largeur ?? 1)
   const P = Math.max(0.01, p.longueur ?? 1)
   const cx = (p.posX ?? 0) + L / 2
@@ -75,7 +77,7 @@ const Bed = React.memo(function Bed({ p, showLabels, hovered, selected, voirCont
       : ["laitue", "chou", "fraise", "courgette", "courge"].includes(lot.modele) ? 0.7 : 1.9
     return Math.max(h, ...lot.instances.map(pied => SOL + pied.size * port))
   }, 0.18)
-  const isSerre = p.type ? /serre|tunnel|ch[aâ]ssis/i.test(p.type) : false
+  const abri = abriPlanche(p, objets)
 
   return (
     <group position={[cx, 0, cz]} rotation={[0, rotY, 0]}>
@@ -95,7 +97,7 @@ const Bed = React.memo(function Bed({ p, showLabels, hovered, selected, voirCont
       </mesh>
       {fields.map(({ id, culture, ...lot }) => <Vegetation key={id} {...lot} url={apercu && apercu.nom === culture.espece.id ? apercu.url : modeleCulture(catalogue, culture, lot.croissance, hashId(id))} baseY={SOL - 0.006} />)}
       {voirContacts && cultures.length > 1 && <Contacts lots={fields} />}
-      {isSerre && <Abri l={L} p={P} bas={/ch[aâ]ssis/i.test(p.type ?? "")} />}
+      {abri && <Abri l={L} p={P} bas={abri === "bas"} />}
       {/* Étiquette */}
       {showLabels && !hovered && noms.length > 0 && (
         <Html position={[0, SOL + 0.6, 0]} center zIndexRange={[10, 0]} style={{ pointerEvents: "none" }}>
@@ -174,7 +176,7 @@ function Objet({ o }: { o: Objet3D }) {
     node = <Bois type={o.type} l={l} p={p} h={hBati || 0.14} couleur={o.couleur ?? undefined} />
   } else if (o.type === "eau") {
     node = <Mare l={l} p={p} />
-  } else if (o.type === "serre" || o.type === "tunnel") {
+  } else if (estAbri(o)) {
     node = <Abri l={l} p={p} />
   } else if (o.type === "compost") {
     node = (
@@ -375,7 +377,7 @@ export default function Garden3DScene({
           {fond && <Ressource key={fond.image} fallback={null}><Fond fond={fond} /></Ressource>}
           {data.planches.map((p) => (
             <Bed
-              key={`b-${p.id}`} p={p} budget={budget} showLabels={showLabels}
+              key={`b-${p.id}`} p={p} objets={data.objets} budget={budget} showLabels={showLabels}
               apercu={apercu} catalogue={catalogue}
               voirContacts={voirContacts && (!selectedPlancheId || selectedPlancheId === p.id)}
               hovered={hoverBed === p.id} selected={selectedPlancheId === p.id}
