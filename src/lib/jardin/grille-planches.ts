@@ -67,12 +67,17 @@ export function grilleDansLePlan(positions: ReadonlyArray<{ posX: number; posY: 
 }
 
 type PlancheAPlacer = PlancheEnGrille & { posX: number | null; posY: number | null }
+// Remplacer les types des deux coordonnées, même si toutes les positions reçues sont nulles.
+type PlanchePlacee<T> = Omit<T, "posX" | "posY"> & { posX: number; posY: number }
 
 /**
  * Position d'affichage commune à l'éditeur et à l'accueil. Les coordonnées
  * temporaires ne doivent ni muter la réponse serveur ni déclencher une écriture.
  */
-export function placerPlanches<T extends PlancheAPlacer>(planches: readonly T[]) {
+export function placerPlanches<T extends PlancheAPlacer>(planches: readonly T[]): {
+  planches: PlanchePlacee<T>[]
+  placements: PlanchePlacee<T>[]
+} {
   const posees = planches.filter((p): p is T & { posX: number; posY: number } => p.posX !== null && p.posY !== null)
   const aPlacer = planches.filter(p => p.posX === null || p.posY === null)
   if (!aPlacer.length) return { planches: posees, placements: [] }
