@@ -9,30 +9,41 @@ import type { PlanVignetteDonnees } from "@/lib/accueil/types"
 import { cn } from "@/lib/utils"
 
 import { CLASSES_LIEN_DISCRET } from "./boutons"
+import { ParcellesVignette } from "./ParcellesVignette"
 import { PlanVignette } from "./PlanVignette"
 import { Tuile } from "./Tuile"
 
-// Le vrai plan 2D (composant lourd, navigateur seulement) arrive après le
-// premier rendu ; le dessin reconstitué tient lieu d'image d'attente.
 const PlanVivant = dynamic(() => import("./PlanVivant").then((m) => m.PlanVivant), { ssr: false })
 
-/**
- * Tuile « plan » de l'accueil v2 : le vrai plan de la ferme en lecture seule
- * (silhouettes de cultures, fond aérien), nom de la ferme, pastilles d'état
- * (à arroser, à récolter) en texte, et un seul lien vers le plan complet.
- */
 export interface TuilePlanProps {
   plan: PlanVignetteDonnees | null
   nomFerme: string | null
   chargement: boolean
+  erreur?: boolean
   rang?: number
 }
 
-export function TuilePlan({ plan, nomFerme, chargement, rang }: TuilePlanProps) {
-  const style = rang !== undefined ? ({ "--rang": rang } as React.CSSProperties) : undefined
-  const [vivantPret, setVivantPret] = React.useState(false)
-  const marquerPret = React.useCallback(() => setVivantPret(true), [])
+function quantite(n: number, nom: string) {
+  return n > 0 ? `${n.toLocaleString("fr-FR")} ${nom}${n > 1 ? "s" : ""}` : null
+}
 
+function ApercuPlan({ plan }: { plan: PlanVignetteDonnees }) {
+  const [pret, setPret] = React.useState(false)
+  const marquerPret = React.useCallback(() => setPret(true), [])
+  return (
+    <>
+      {!pret && (plan.fondGlobal
+        ? <p className="p-4 text-sm text-[#27452f]">Fond de plan enregistré</p>
+        : <PlanVignette plan={plan} className="absolute inset-0 h-full w-full" />)}
+      <div className={cn("absolute inset-0", !pret && "invisible")}>
+        <PlanVivant plan={plan} onPret={marquerPret} />
+      </div>
+    </>
+  )
+}
+
+export function TuilePlan({ plan, nomFerme, chargement, erreur, rang }: TuilePlanProps) {
+  const style = rang !== undefined ? ({ "--rang": rang } as React.CSSProperties) : undefined
   if (chargement) {
     return (
       <section
@@ -44,65 +55,58 @@ export function TuilePlan({ plan, nomFerme, chargement, rang }: TuilePlanProps) 
     )
   }
 
-  if (!plan || plan.planches.length === 0) {
-    return <TuilePlanVide rang={rang} />
+  if (!plan || (!plan.planches.length && !plan.arbres.length && !plan.objets.length && !plan.fondGlobal && !plan.carte)) {
+    return <TuilePlanVide rang={rang} erreur={erreur || !plan} />
   }
 
+  const { carte, planches, arbres, objets } = plan
+  const inventaire = [
+    quantite(planches.length, "planche"),
+    quantite(arbres.length, "arbre"),
+    quantite(objets.length, "aménagement"),
+    carte && quantite(carte.nbParcelles, "parcelle"),
+  ].filter(Boolean).join(" · ")
   const etats = compterEtats(plan)
-  const pastilles = [
-    etats.arroser > 0 && { libelle: `${etats.arroser} à arroser`, couleur: "bg-argile" },
-    etats.recolter > 0 && { libelle: `${etats.recolter} à récolter`, couleur: "bg-paille" },
-    etats.arroser === 0 && etats.recolter === 0 && { libelle: `${etats.enPlace} en place`, couleur: "bg-prairie" },
-  ].filter((p): p is { libelle: string; couleur: string } => Boolean(p))
+  const actions = [
+    etats.arroser > 0 && `${etats.arroser} à arroser`,
+    etats.recolter > 0 && `${etats.recolter} à récolter`,
+    !etats.arroser && !etats.recolter && etats.enPlace > 0 && `${etats.enPlace} en place`,
+  ].filter(Boolean).join(" · ")
 
   return (
     <section
       data-tuile="plan"
-      className={cn(
-        "relative col-span-1 min-h-[220px] overflow-hidden rounded-2xl border border-lin bg-craie lg:col-span-5",
-        rang !== undefined && "accueil-entree",
-      )}
+      aria-label="Plan de la ferme"
+      className={cn("relative col-span-1 flex min-h-[220px] min-w-0 flex-col overflow-hidden rounded-2xl border border-lin bg-craie lg:col-span-5", rang !== undefined && "accueil-entree")}
       style={style}
     >
-      {/* Image d'attente : le dessin reconstitué, effacé quand le vrai plan est prêt. */}
-      <PlanVignette
-        plan={plan}
-        className={cn("absolute inset-0 h-full w-full transition-opacity duration-slow", vivantPret ? "opacity-0" : "opacity-100")}
-      />
-      <div className={cn("absolute inset-0 p-2 transition-opacity duration-slow", vivantPret ? "opacity-100" : "opacity-0")}>
-        <PlanVivant onPret={marquerPret} />
+      <div className="relative min-h-40 flex-1 bg-[#edf4e5]">
+        {!carte ? <ApercuPlan key={plan.planches.length ? "planches" : "terrain"} plan={plan} /> : carte.vignette.formes.length ? (
+          <ParcellesVignette vignette={carte.vignette} className="absolute inset-0 h-full w-full" />
+        ) : (
+          <p className="p-4 text-sm text-[#27452f]">Les contours des parcelles ne sont pas disponibles.</p>
+        )}
       </div>
-      <p className="sr-only">
-        Plan de la ferme : {plan.planches.length} planches, {pastilles.map((p) => p.libelle).join(", ")}.
-      </p>
-      {nomFerme && (
-        <span className="absolute left-2.5 top-2.5 rounded-md bg-craie/90 px-2 py-0.5 text-[11px] font-semibold text-encre shadow-sm">
-          {nomFerme}
-        </span>
-      )}
-      <div className="absolute bottom-2.5 left-2.5 flex flex-wrap gap-1.5">
-        {pastilles.map((p) => (
-          <span
-            key={p.libelle}
-            className="inline-flex items-center gap-1.5 rounded-full bg-craie/90 px-2 py-0.5 text-[11px] font-medium text-encre shadow-sm"
-          >
-            <i aria-hidden className={cn("h-2 w-2 rounded-full", p.couleur)} />
-            {p.libelle}
-          </span>
-        ))}
+      <div className="flex items-center justify-between gap-3 border-t border-lin px-3 py-2">
+        <div className="min-w-0 text-xs tabular-nums text-ardoise">
+          <p className="truncate font-semibold text-encre">{nomFerme || "Plan de la ferme"}</p>
+          {inventaire && <p>{inventaire}</p>}
+          {actions && <p>{actions}</p>}
+          {!!plan.placementsAutomatiques && <p>Placement automatique de {quantite(plan.placementsAutomatiques, "planche")}</p>}
+          {(erreur || (carte && carte.vignette.formes.length < carte.nbParcelles)) && <p>Aperçu incomplet</p>}
+        </div>
+        <Link
+          href={carte ? "/jardin/carte" : "/jardin"}
+          className="inline-flex min-h-11 shrink-0 items-center rounded-lg bg-encre px-3 text-xs font-semibold text-craie after:absolute after:inset-0 hover:bg-foret focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sauge"
+        >
+          {carte ? "Ouvrir la carte" : "Ouvrir le plan"}
+        </Link>
       </div>
-      <Link
-        href="/jardin"
-        className="absolute bottom-2.5 right-2.5 inline-flex min-h-11 items-center rounded-lg bg-encre px-3 text-xs font-semibold text-craie hover:bg-foret focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-craie"
-      >
-        Ouvrir le plan
-      </Link>
     </section>
   )
 }
 
-/** État vide dédié (la planche n'est pas encore sur le plan). */
-export function TuilePlanVide({ rang }: { rang?: number }) {
+export function TuilePlanVide({ rang, erreur }: { rang?: number; erreur?: boolean }) {
   return (
     <Tuile
       idTuile="plan"
@@ -110,10 +114,10 @@ export function TuilePlanVide({ rang }: { rang?: number }) {
       largeur={5}
       rang={rang}
       vide
-      messageVide="Aucune planche n'est encore posée sur le plan."
+      messageVide={erreur ? "Aperçu indisponible pour le moment." : "Ajoutez une planche, un arbre ou un aménagement pour voir le plan ici."}
       actionVide={
         <Link href="/jardin" className={CLASSES_LIEN_DISCRET}>
-          Dessiner la ferme
+          {erreur ? "Ouvrir le plan" : "Dessiner la ferme"}
         </Link>
       }
     />

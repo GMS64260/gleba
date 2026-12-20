@@ -20,8 +20,8 @@ function emprise(planche: PlancheEnGrille) {
 export function positionsEnGrille<T extends PlancheEnGrille>(
   planches: T[],
   ecart = 0.5,
+  colonnes = Math.max(1, Math.ceil(Math.sqrt(planches.length))),
 ): Array<{ posX: number; posY: number }> {
-  const colonnes = Math.max(1, Math.ceil(Math.sqrt(planches.length)))
   const largeurColonne: number[] = Array(colonnes).fill(0)
   const longueurRangee: number[] = []
   planches.forEach((planche, i) => {
@@ -31,7 +31,14 @@ export function positionsEnGrille<T extends PlancheEnGrille>(
     largeurColonne[colonne] = Math.max(largeurColonne[colonne], e.emprisX)
     longueurRangee[rangee] = Math.max(longueurRangee[rangee] ?? 0, e.emprisY)
   })
-  const debuts = (tailles: number[]) => tailles.map((_, k) => tailles.slice(0, k).reduce((somme, taille) => somme + taille + ecart, 0))
+  const debuts = (tailles: number[]) => {
+    let debut = 0
+    return tailles.map(taille => {
+      const position = debut
+      debut += taille + ecart
+      return position
+    })
+  }
   const x = debuts(largeurColonne)
   const y = debuts(longueurRangee)
   // La position stockée est celle du coin de la planche NON tournée ; la
@@ -57,4 +64,47 @@ export const POSITION_PLAN_MAX = 100
  */
 export function grilleDansLePlan(positions: ReadonlyArray<{ posX: number; posY: number }>): boolean {
   return positions.every((p) => Math.abs(p.posX) <= POSITION_PLAN_MAX && Math.abs(p.posY) <= POSITION_PLAN_MAX)
+}
+
+type PlancheAPlacer = PlancheEnGrille & { posX: number | null; posY: number | null }
+
+/**
+ * Position d'affichage commune à l'éditeur et à l'accueil. Les coordonnées
+ * temporaires ne doivent ni muter la réponse serveur ni déclencher une écriture.
+ */
+export function placerPlanches<T extends PlancheAPlacer>(planches: readonly T[]) {
+  const posees = planches.filter((p): p is T & { posX: number; posY: number } => p.posX !== null && p.posY !== null)
+  const aPlacer = planches.filter(p => p.posX === null || p.posY === null)
+  if (!aPlacer.length) return { planches: posees, placements: [] }
+
+  // Des rangs longs demandent plus de colonnes qu'un carré de petites
+  // planches. Un pas fixe de 3 m superposait toutes les planches de 10 m.
+  let largeur = 0, hauteur = 0
+  for (const p of aPlacer) {
+    const { emprisX, emprisY } = emprise(p)
+    largeur += emprisX + 0.5
+    hauteur += emprisY + 0.5
+  }
+  const colonnes = Math.min(aPlacer.length, Math.ceil(Math.sqrt(aPlacer.length * hauteur / largeur)))
+  const grille = positionsEnGrille(aPlacer, 0.5, colonnes)
+  let bas = 0, droite = 0
+  for (const p of posees) {
+    const e = emprise(p)
+    bas = Math.max(bas, p.posY + (e.longueur + e.emprisY) / 2)
+    droite = Math.max(droite, p.posX + (e.largeur + e.emprisX) / 2)
+  }
+  // Sous les planches en place, ou à droite si la grille dépasserait
+  // la borne des coordonnées. Décaler en bloc avant de borner (D258).
+  const limiteY = grille.reduce((y, p) => Math.min(y, POSITION_PLAN_MAX - p.posY), POSITION_PLAN_MAX)
+  const limiteX = grille.reduce((x, p) => Math.min(x, POSITION_PLAN_MAX - p.posX), POSITION_PLAN_MAX)
+  const aDroite = bas + 0.5 > limiteY && droite + 0.5 <= limiteX
+  const origineY = Math.min(limiteY, aDroite ? 0 : bas + 0.5)
+  const origineX = Math.min(limiteX, aDroite ? droite + 0.5 : 0)
+  const borner = (n: number) => Math.min(POSITION_PLAN_MAX, Math.max(-POSITION_PLAN_MAX, n))
+  const placements = aPlacer.map((p, i) => ({
+    ...p,
+    posX: borner(origineX + grille[i].posX),
+    posY: borner(origineY + grille[i].posY),
+  }))
+  return { planches: [...posees, ...placements], placements }
 }

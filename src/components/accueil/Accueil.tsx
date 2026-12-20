@@ -65,7 +65,7 @@ import { TuileAgent, alerteMeteoPrioritaire } from "./TuileAgent"
 import { TuileAujourdhui } from "./TuileAujourdhui"
 import { TuileElevage } from "./TuileElevage"
 import { RepereRangee, TuileGrille } from "./TuileGrille"
-import { TuilePlan, TuilePlanVide } from "./TuilePlan"
+import { TuilePlan } from "./TuilePlan"
 import { TuileRecoltesSemaine } from "./TuileRecoltesSemaine"
 import { TuileSemaine, type MeteoSemaine } from "./TuileSemaine"
 import { TuileCarte, TuileJournal, TuileRaccourcis, TuileStocks, TuileTresorerie, TuileVentes, TuileVerger } from "./TuilesCatalogue"
@@ -342,10 +342,14 @@ export function Accueil() {
           <TuileAujourdhui key={donnees?.date ?? "chargement"} elements={donnees?.elements ?? []} sourcesEnErreur={donnees?.sourcesEnErreur ?? []} chargement={accueil.chargement} erreur={accueil.erreur} onReessayer={() => setTentative((n) => n + 1)} onElementFait={marquerSoldee} onElementRestaure={restaurer} rang={rang} />
         )
       case "plan":
-        return !accueil.chargement && donnees && donnees.plan.planches.length === 0 ? (
-          <TuilePlanVide rang={rang} />
-        ) : (
-          <TuilePlan plan={plan} nomFerme={donnees?.exploitation.nom ?? null} chargement={accueil.chargement} rang={rang} />
+        return (
+          <TuilePlan
+            plan={plan}
+            nomFerme={donnees?.exploitation.nom ?? null}
+            chargement={accueil.chargement}
+            erreur={!!accueil.erreur || donnees?.sourcesEnErreur.includes("plan")}
+            rang={rang}
+          />
         )
       case "semaine":
         return acces?.meteo ? <TuileSemaine meteo={meteo.donnees} chargement={meteo.chargement} erreur={meteo.erreur} rang={rang} /> : null

@@ -21,6 +21,8 @@ import { besoinsAProduire } from "@/lib/boutique/stock-lie-disponible"
 import prisma from "@/lib/prisma"
 import { chargerAccesService } from "@/lib/abonnement/serveur"
 import type { SessionExploitation } from "@/lib/auth-utils"
+import { moduleOuvert } from "@/lib/exploitation/modules-chemins"
+import { placerPlanches } from "@/lib/jardin/grille-planches"
 import { getActeurId, getUserId } from "@/lib/exploitation/garde-session"
 import { getTachesPotager } from "@/lib/taches-potager"
 import { getKpiCompta, getKpiMaraichage } from "@/lib/kpi"
@@ -209,11 +211,13 @@ export async function composerAujourdhui(
           )
         : [],
       comptaActif ? lire("repères comptabilité", () => getKpiCompta(userId, annee, maintenant, { parDevise: true }), null) : null,
-      lire(
+      // Mêmes droits que /api/jardin et /api/arbres sur une exploitation partagée.
+      moduleOuvert(session.user.modulesExploitation, "maraichage") ? lire(
         "plan",
         () =>
           prisma.planche.findMany({
             where: { userId },
+            orderBy: { nom: "asc" },
             select: {
               id: true,
               nom: true,
@@ -225,24 +229,27 @@ export async function composerAujourdhui(
               // Même définition de « culture en place » que GET /api/jardin :
               // année courante non terminée, ou vivace non terminée.
               cultures: {
-                where: { terminee: null, OR: [{ annee }, { espece: { vivace: true } }] },
+                where: { userId, terminee: null, OR: [{ annee }, { espece: { vivace: true } }] },
                 select: { id: true },
               },
             },
           }),
         [],
-      ),
-      lire(
+      ) : [],
+      moduleOuvert(session.user.modulesExploitation, "verger") ? lire(
         "plan",
-        () => prisma.arbre.findMany({ where: filtreArbresVivants(userId), select: { id: true, posX: true, posY: true, envergure: true } }),
+        () => prisma.arbre.findMany({
+          where: filtreArbresVivants(userId),
+          select: { id: true, posX: true, posY: true, envergure: true, type: true, couleur: true },
+        }),
         [],
-      ),
+      ) : [],
       lire(
         "plan",
         () =>
           prisma.objetJardin.findMany({
             where: { userId },
-            select: { id: true, type: true, posX: true, posY: true, largeur: true, longueur: true, rotation2D: true },
+            select: { id: true, type: true, posX: true, posY: true, largeur: true, longueur: true, rotation2D: true, couleur: true },
           }),
         [],
       ),
@@ -454,35 +461,28 @@ export async function composerAujourdhui(
   }
 
   // ── Vignette du plan : état du jour peint sur les planches ────────────
+  const positionnement = placerPlanches(planches)
   const plan: PlanVignetteDonnees = {
-    planches: planches
-      .filter((p) => p.posX !== null && p.posY !== null)
-      .map((p) => {
-        let etat: EtatPlanche = p.cultures.length > 0 ? "en-place" : "libre"
-        if (planchesAArroser.has(p.id)) etat = "arroser"
-        else if (planchesARecolter.has(p.id)) etat = "recolter"
-        return {
-          id: p.id,
-          nom: p.nom,
-          posX: p.posX as number,
-          posY: p.posY as number,
-          largeur: p.largeur ?? PLANCHE_LARGEUR_DEFAUT,
-          longueur: p.longueur ?? PLANCHE_LONGUEUR_DEFAUT,
-          rotation2D: p.rotation2D ?? 0,
-          etat,
-        }
-      }),
-    arbres: arbres.map((a) => ({ id: a.id, posX: a.posX, posY: a.posY, envergure: a.envergure })),
-    objets: objets.map((o) => ({
-      id: o.id,
-      type: o.type,
-      posX: o.posX,
-      posY: o.posY,
-      largeur: o.largeur,
-      longueur: o.longueur,
-      rotation2D: o.rotation2D,
-    })),
+    placementsAutomatiques: positionnement.placements.length,
+    planches: positionnement.planches.map((p) => {
+      let etat: EtatPlanche = p.cultures.length > 0 ? "en-place" : "libre"
+      if (planchesAArroser.has(p.id)) etat = "arroser"
+      else if (planchesARecolter.has(p.id)) etat = "recolter"
+      return {
+        id: p.id,
+        nom: p.nom,
+        posX: p.posX,
+        posY: p.posY,
+        largeur: p.largeur ?? PLANCHE_LARGEUR_DEFAUT,
+        longueur: p.longueur ?? PLANCHE_LONGUEUR_DEFAUT,
+        rotation2D: p.rotation2D ?? 0,
+        etat,
+      }
+    }),
+    arbres,
+    objets,
   }
+  const sansElements = !planches.length && !arbres.length && !objets.length && !sourcesEnErreur.has("plan")
 
   // ── Repères ───────────────────────────────────────────────────────────
   const tachesSemaine = taches
@@ -537,7 +537,7 @@ export async function composerAujourdhui(
       }))
   }
 
-  const [tresorerie, verger, stocks, ventes, journal, carte] = await Promise.all([
+  const [tresorerie, verger, stocks, ventes, journal, carte, fond] = await Promise.all([
     demandees.has("tresorerie") && comptaActif
       ? lire(
           "trésorerie",
@@ -726,18 +726,25 @@ export async function composerAujourdhui(
           null,
         )
       : undefined,
-    demandees.has("carte")
+    demandees.has("carte") || sansElements
       ? lire(
           "carte",
           async () => {
+            const limite = 60
             const parcelles = await prisma.parcelleGeo.findMany({
               where: { userId },
               select: { id: true, nom: true, geometry: true, couleur: true, surface: true, usage: true },
-              take: 60,
+              orderBy: { id: "asc" },
+              take: limite,
             })
+            // Limiter la complexité du dessin, jamais le total annoncé.
+            const total = parcelles.length === limite
+              ? await prisma.parcelleGeo.aggregate({ where: { userId }, _count: true, _sum: { surface: true } })
+              : null
+            const surface = total ? (total._sum.surface ?? 0) : parcelles.reduce((s, p) => s + (p.surface ?? 0), 0)
             return {
-              nbParcelles: parcelles.length,
-              surfaceHa: Math.round(parcelles.reduce((s, p) => s + (p.surface ?? 0), 0) * 100) / 100,
+              nbParcelles: total?._count ?? parcelles.length,
+              surfaceHa: Math.round(surface * 100) / 100,
               vignette: projeterParcelles(
                 parcelles.map((p) => ({ id: p.id, nom: p.nom, geometry: p.geometry, couleur: p.couleur, surfaceHa: p.surface, usage: p.usage })),
               ),
@@ -746,13 +753,24 @@ export async function composerAujourdhui(
           null,
         )
       : undefined,
+    sansElements
+      ? lire("plan", () => prisma.fondPlan.findUnique({
+          where: { userId_parcelleKey: { userId, parcelleKey: "global" } },
+          select: { id: true },
+        }), null)
+      : null,
   ])
   if (tresorerie !== undefined) optionnelles.tresorerie = tresorerie
   if (verger !== undefined) optionnelles.verger = verger
   if (stocks !== undefined) optionnelles.stocks = stocks
   if (ventes !== undefined) optionnelles.ventes = ventes
   if (journal !== undefined) optionnelles.journal = journal
-  if (carte !== undefined) optionnelles.carte = carte
+  if (demandees.has("carte")) optionnelles.carte = carte
+  if (sansElements) {
+    if (fond) plan.fondGlobal = true
+    else if (carte?.nbParcelles) plan.carte = carte
+    else if (!carte) sourcesEnErreur.add("plan")
+  }
 
   return {
     date: aujourdhui,
