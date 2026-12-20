@@ -93,7 +93,8 @@ export function modeleCulture(catalogue: Catalogue3D | undefined, c: Culture3D, 
   if (t < 0.43) return choisir("vegetatif", "feuilles", "jeune")
   if (t < 0.58) return choisir("floraison", "hampe", "vegetatif", "feuilles", "jeune")
   if (t < 0.84) return choisir("fruit-vert", "nouaison", "grossissement", "formation", "vegetatif", "feuilles")
-  return choisir("adulte", "maturite")
+  // Chez l’ail ou le maïs, le plant adulte précède le modèle de récolte.
+  return t >= 0.96 ? choisir("maturite", "adulte") : choisir("adulte", "maturite")
 }
 
 const cycle = [

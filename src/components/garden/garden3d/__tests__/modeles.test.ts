@@ -37,6 +37,18 @@ describe("catalogue de modèles 3D", () => {
       .toEqual([1, 2, 3, 4, 5, 7].map(url))
   })
 
+  it("distingue le plant adulte du stade de récolte fourni par le cultivar", () => {
+    const ail = { ...tomate, espece: "Ail" }
+    const catalogueAil = indexer({
+      E: { ...ail, stades: { adulte: stade(20), maturite: stade(21) } },
+      V: { ...ail, base: "E", variete: "Clédor", stades: { maturite: stade(22) } },
+    })
+    const plant = { ...culture, espece: { ...culture.espece, id: "Ail" }, varieteId: "Clédor" }
+    expect(modeleCulture(catalogueAil, plant, 0.88)).toBe(url(20))
+    expect(modeleCulture(catalogueAil, plant, 1)).toBe(url(22))
+    expect(modeleCulture(catalogueAil, { ...plant, varieteId: null }, 1)).toBe(url(21))
+  })
+
   it("isole les variétés par espèce et garde un jardin sans catalogue", () => {
     expect(varietes3D(catalogue, "Tomate")).toEqual(["Cocktail"])
     expect(modeleCulture(catalogue, { ...culture, varieteId: "Gala" })).toBe(url(6))
