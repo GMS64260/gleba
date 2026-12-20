@@ -1,0 +1,143 @@
+import * as React from "react"
+import { useFrame } from "@react-three/fiber"
+import * as THREE from "three"
+
+import { nervures } from "./Nervures"
+import { arbre } from "./verger"
+import { plante } from "./botanique"
+import { InstancedGltf, type GltfInstance } from "./GltfModels"
+import { rnd } from "./procedural"
+import type { Arbre3D } from "./types"
+import { Ressource } from "./Ressource"
+
+// Géométries partagées à l'échelle de la scène, indépendantes de la date.
+// La sortie de la vue 3D libère les buffers, même après de nombreux zooms.
+function creerCatalogue() {
+  const geometries = new Map<string, THREE.BufferGeometry>()
+  const texture = nervures()
+  return {
+    texture,
+    obtenir(cle: string, creer: () => THREE.BufferGeometry) {
+      let g = geometries.get(cle)
+      if (!g) {
+        g = creer()
+        geometries.set(cle, g)
+      }
+      return g
+    },
+    liberer() {
+      geometries.forEach(g => g.dispose())
+      texture.map.dispose()
+      texture.roughnessMap.dispose()
+    },
+  }
+}
+
+const Catalogue = React.createContext<ReturnType<typeof creerCatalogue> | null>(null)
+
+export function Pepiniere({ children }: React.PropsWithChildren) {
+  const catalogue = React.useMemo(creerCatalogue, [])
+  React.useEffect(() => () => catalogue.liberer(), [catalogue])
+  return <Catalogue.Provider value={catalogue}>{children}</Catalogue.Provider>
+}
+
+interface LotProps {
+  modele: string
+  instances: GltfInstance[]
+  adulte?: boolean
+  varianteArbre?: number
+  baseY?: number
+  url?: string
+  hauteur?: number
+}
+
+/** Un seul appel de dessin par lot. Les deux niveaux utilisent les mêmes poses. */
+export function Vegetation({ modele, instances, adulte = false, varianteArbre, baseY = 0, url, hauteur = 1 }: LotProps) {
+  const groupe = React.useRef<THREE.Group>(null)
+  const [detail, setDetail] = React.useState(false)
+  const ligneux = varianteArbre !== undefined
+  const limites = React.useMemo(() => {
+    const boite = new THREE.Box3()
+    let diametre = 0
+    for (const p of instances) {
+      boite.expandByPoint(new THREE.Vector3(p.x, baseY, p.z))
+      diametre = Math.max(diametre, p.size)
+    }
+    return { boite, diametre, oeil: new THREE.Vector3() }
+  }, [instances, baseY])
+
+  useFrame(({ camera, size }) => {
+    if (!groupe.current) return
+    const { boite, diametre, oeil } = limites
+    groupe.current.worldToLocal(oeil.copy(camera.position))
+    // Hystérésis autour de la taille apparente pour éviter le va-et-vient.
+    const pixels = diametre * size.height / Math.max(0.01, boite.distanceToPoint(oeil))
+    const seuil = ligneux ? 85 : 26
+    // Les lots très denses (ex. semis, longues haies) passent en détail
+    // de plus près pour limiter le coût du zoom.
+    const densite = Math.sqrt(Math.max(1, instances.length / (ligneux ? 10 : 55)))
+    const proche = pixels > seuil * densite * (detail ? 0.82 : 1)
+    if (proche !== detail) setDetail(proche)
+  })
+
+  const catalogue = React.useContext(Catalogue)!
+  const geometrie = catalogue.obtenir([modele, adulte, varianteArbre, detail].join("/"), () =>
+    ligneux ? arbre(modele, varianteArbre, detail) : plante(modele, adulte, detail))
+
+  const mesh = React.useMemo(() => {
+    const texture = geometrie.hasAttribute("uv") ? catalogue.texture : null
+    const mat = new THREE.MeshStandardMaterial({
+      side: THREE.DoubleSide, vertexColors: true, roughness: 0.76,
+      map: texture?.map ?? null, bumpMap: texture?.map ?? null, bumpScale: 0.003,
+      roughnessMap: texture?.roughnessMap ?? null,
+    })
+    const lot = new THREE.InstancedMesh(geometrie, mat, instances.length)
+    lot.castShadow = lot.receiveShadow = true
+    const m = new THREE.Matrix4(), teinte = new THREE.Color()
+    instances.forEach(({ x, z, size, rotY }, i) => {
+      const v = rnd(rotY * 73)
+      m.makeRotationY(rotY).scale(new THREE.Vector3(size, size * hauteur * (0.9 + v * 0.2), size))
+      m.setPosition(x, baseY, z)
+      lot.setMatrixAt(i, m)
+      lot.setColorAt(i, teinte.setRGB(0.84 + v * 0.32, 0.87 + rnd(rotY) * 0.25, 0.74 + v * 0.42))
+    })
+    return lot
+  }, [instances, geometrie, baseY, hauteur, catalogue])
+  React.useEffect(() => () => { mesh.dispose(); mesh.material.dispose() }, [mesh])
+  const local = <primitive object={mesh} />
+  return (
+    <group ref={groupe}>
+      {url && detail ? (
+        <Ressource key={url} fallback={local}>
+          <InstancedGltf url={url} instances={instances} baseY={baseY} />
+        </Ressource>
+      ) : local}
+    </group>
+  )
+}
+
+export function Verger({ arbres }: { arbres: Arbre3D[] }) {
+  const lots = React.useMemo(() => {
+    const groupes = new Map<string, LotProps>()
+    for (const a of arbres) {
+      const varianteArbre = a.id % 3
+      // Éviter qu’un seul arbre proche ne déclenche le niveau fin sur tout le verger.
+      const cle = [a.type, varianteArbre, Math.floor(a.posX / 18), Math.floor(a.posY / 18)].join("/")
+      const lot = groupes.get(cle) ?? { modele: a.type, varianteArbre, instances: [] as GltfInstance[] }
+      lot.instances.push({ x: a.posX, z: a.posY, size: Math.max(0.1, a.envergure), rotY: rnd(a.id + 5) * Math.PI * 2 })
+      groupes.set(cle, lot)
+    }
+    return Array.from(groupes)
+  }, [arbres])
+  return <>{lots.map(([cle, lot]) => <Vegetation key={cle} {...lot} />)}</>
+}
+
+export function Haie({ largeur, longueur, hauteur }: { largeur: number; longueur: number; hauteur: number }) {
+  const instances = React.useMemo(() => {
+    const nb = Math.min(60, Math.ceil(longueur / Math.max(largeur * 0.66, 0.35)))
+    return Array.from({ length: nb }, (_, i) => ({
+      x: 0, z: ((i + 0.5) / nb - 0.5) * longueur, size: largeur, rotY: rnd(i) * Math.PI * 2,
+    }))
+  }, [largeur, longueur])
+  return <Vegetation modele="haie" varianteArbre={1} instances={instances} hauteur={hauteur / (largeur * 1.12)} />
+}

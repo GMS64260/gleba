@@ -1,7 +1,7 @@
 "use client"
 
 /**
- * Chargement + instanciation des modèles glTF (Kenney Nature Kit, CC0).
+ * Chargement + instanciation des modèles glTF.
  *
  * `InstancedGltf` charge un .glb (mis en cache par useGLTF), en extrait tous
  * les meshes (géométrie + matériau + matrice locale), et les rend en
@@ -13,11 +13,6 @@
 import * as React from "react"
 import { useGLTF } from "@react-three/drei"
 import * as THREE from "three"
-
-import { MODELES } from "./gltf-map"
-
-// Préchargement de tous les modèles (évite le "pop" au premier affichage).
-MODELES.forEach((u) => useGLTF.preload(u))
 
 export interface GltfInstance {
   /** Position (repère du parent : bed-local pour cultures, monde pour arbres). */
@@ -37,7 +32,7 @@ interface Part {
 
 /** Extrait les meshes du glb + sa dimension de base (pour normaliser l'échelle). */
 function useModelParts(u: string): { parts: Part[]; baseDim: number; minY: number } {
-  const { scene } = useGLTF(u)
+  const { scene } = useGLTF(u, false)
   return React.useMemo(() => {
     scene.updateWorldMatrix(true, true)
     const parts: Part[] = []
@@ -50,7 +45,8 @@ function useModelParts(u: string): { parts: Part[]; baseDim: number; minY: numbe
     const box = new THREE.Box3().setFromObject(scene)
     const size = new THREE.Vector3()
     box.getSize(size)
-    const baseDim = Math.max(size.x, size.z) || 1
+    const baseDim = Math.max(size.x, size.z)
+    if (!parts.length || !(baseDim > 0) || !Number.isFinite(baseDim)) throw new Error("Modèle de culture vide")
     return { parts, baseDim, minY: box.min.y }
   }, [scene])
 }
@@ -58,7 +54,7 @@ function useModelParts(u: string): { parts: Part[]; baseDim: number; minY: numbe
 interface InstancedGltfProps {
   url: string
   instances: GltfInstance[]
-  /** Niveau où poser la base du modèle (SOIL_TOP pour cultures, 0 pour arbres). */
+  /** Niveau où poser la base du modèle (terre pour les cultures, 0 pour arbres). */
   baseY?: number
 }
 
@@ -74,10 +70,9 @@ export function InstancedGltf({ url, instances, baseY = 0 }: InstancedGltfProps)
     const pos = new THREE.Vector3()
     const scl = new THREE.Vector3()
     return parts.map((part) => {
-      const im = new THREE.InstancedMesh(part.geometry, part.material as THREE.Material, instances.length)
+      const im = new THREE.InstancedMesh(part.geometry, part.material, instances.length)
       im.castShadow = true
       im.receiveShadow = true
-      im.frustumCulled = false // instances dispersées : la sphère du mesh de base ne les couvre pas
       instances.forEach((it, i) => {
         const s = (it.size || baseDim) / baseDim
         e.set(0, it.rotY, 0)

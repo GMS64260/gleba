@@ -1,0 +1,160 @@
+import * as React from "react"
+import { useLoader } from "@react-three/fiber"
+import * as THREE from "three"
+import { Ressource } from "./Ressource"
+import { rnd } from "./procedural"
+import type { GltfInstance } from "./GltfModels"
+
+const metres = { herbe: 1.4, terre: 1.3, bois: 2, gravier: 1.5 }
+type Matiere = keyof typeof metres
+
+interface SurfaceProps {
+  nom: Matiere
+  couleur?: string
+  relief?: number
+  nuances?: boolean
+}
+
+const teintes = { herbe: "#667a45", terre: "#66432f", bois: "#88633e", gravier: "#beb5a4" }
+
+export function Surface(props: SurfaceProps) {
+  const repli = <meshStandardMaterial color={teintes[props.nom]} roughness={1} vertexColors={props.nuances} />
+  return <Ressource key={props.nom} fallback={repli}><Texture {...props} /></Ressource>
+}
+
+/** Les UV comptent des mètres. Une texture partagée par matière quelle que soit la parcelle. */
+function Texture({ nom, couleur = "white", relief = 1, nuances = false }: SurfaceProps) {
+  const [map, normal] = useLoader(THREE.TextureLoader, [
+    `/models/terrain/${nom}-diff.jpg`, `/models/terrain/${nom}-nor.jpg`,
+  ])
+  React.useLayoutEffect(() => {
+    map.colorSpace = THREE.SRGBColorSpace
+    for (const texture of [map, normal]) {
+      texture.wrapS = texture.wrapT = THREE.RepeatWrapping
+      texture.repeat.setScalar(1 / metres[nom])
+      texture.anisotropy = 4
+    }
+  }, [map, normal, nom])
+  return <meshStandardMaterial map={map} normalMap={normal} normalScale={[relief, relief]} color={couleur} roughness={0.96} vertexColors={nuances} />
+}
+
+function metrique(geo: THREE.BufferGeometry, largeur: number, longueur: number, decalage = 0) {
+  const uv = geo.attributes.uv
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * largeur + decalage, uv.getY(i) * longueur)
+  return geo
+}
+
+export function Prairie({ size }: { size: number }) {
+  const geo = React.useMemo(() => {
+    const cote = Math.max(100, size * 12)
+    const g = metrique(new THREE.PlaneGeometry(cote, cote, 120, 120), cote, cote)
+    const tons = []
+    const pos = g.attributes.position
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i)
+      const ombre = Math.sin(x * 0.64 + y) * 0.05 + Math.sin(y * 0.64 - x * 0.3) * 0.08 + rnd(i) * 0.18
+      const sec = Math.max(0, Math.sin(x * 1.74 + Math.sin(y)) * Math.cos(y * 0.83) + rnd(i + 1) - 0.8)
+      tons.push(0.62 + ombre + sec * 0.29, 0.71 + ombre - sec * 0.14, 0.66 + ombre - sec * 0.16)
+    }
+    g.setAttribute("color", new THREE.Float32BufferAttribute(tons, 3))
+    return g
+  }, [size])
+  React.useEffect(() => () => geo.dispose(), [geo])
+  return (
+    <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 0]} receiveShadow>
+      <Surface nom="herbe" nuances relief={0.7} />
+    </mesh>
+  )
+}
+
+export const SOL = 0.095
+
+/** Terre bombée aux bords irréguliers. Occlusion diffuse au pied de chaque plant. */
+export function Terre({ l, p, graine, plants }: { l: number; p: number; graine: number; plants: GltfInstance[] }) {
+  const geo = React.useMemo(() => {
+    const nx = Math.min(64, Math.max(8, Math.ceil(l * 20)))
+    const nz = Math.min(240, Math.max(8, Math.ceil(p * 18)))
+    const g = metrique(new THREE.PlaneGeometry(l, p, nx, nz), l, p, rnd(graine))
+    g.rotateX(-Math.PI / 2)
+    const pos = g.attributes.position
+    const tons = new Float32Array(pos.count * 3)
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i)
+      const bruit = rnd(graine + i)
+      const bord = Math.min(l / 2 - Math.abs(x), p / 2 - Math.abs(z))
+      const talus = Math.max(0, 1 - bord / Math.min(0.155, l * 0.22, p * 0.22))
+      const y = SOL - 0.115 * talus ** 2 + (bruit - 0.5) * 0.017
+      pos.setXYZ(i, x + (bruit - 0.5) * Math.min(0.045, l / nx), y, z + (rnd(i) - 0.5) * Math.min(0.045, p / nz))
+      const v = (0.84 + 0.27 * bruit) * (1 - 0.47 * talus)
+      tons.fill(v, i * 3, i * 3 + 3)
+    }
+    // Ne visiter que les sommets proches, même sur une planche très longue.
+    for (const { x, z, size } of plants) {
+      const r = Math.max(0.085, size * 0.6)
+      const col = (v: number) => Math.round((v / l + 0.5) * nx)
+      const row = (v: number) => Math.round((v / p + 0.5) * nz)
+      for (let j = Math.max(0, row(z - r)); j <= Math.min(nz, row(z + r)); j++) {
+        for (let k = Math.max(0, col(x - r)); k <= Math.min(nx, col(x + r)); k++) {
+          const i = j * (nx + 1) + k
+          const d = ((pos.getX(i) - x) ** 2 + (pos.getZ(i) - z) ** 2) / (r * r)
+          const v = 1 - 0.62 * Math.max(0, 1 - d) ** 2
+          for (let c = 0; c < 3; c++) tons[i * 3 + c] *= v
+        }
+      }
+    }
+    g.setAttribute("color", new THREE.BufferAttribute(tons, 3))
+    g.computeVertexNormals()
+    return g
+  }, [l, p, graine, plants])
+  React.useEffect(() => () => geo.dispose(), [geo])
+  return <mesh geometry={geo} castShadow receiveShadow><Surface nom="terre" couleur="#c6b0a4" nuances /></mesh>
+}
+
+export function Allee({ l, p, couleur }: { l: number; p: number; couleur: string }) {
+  const geo = React.useMemo(() => metrique(new THREE.PlaneGeometry(l, p), l, p), [l, p])
+  React.useEffect(() => () => geo.dispose(), [geo])
+  return (
+    <mesh geometry={geo} position={[0, 0.025, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+      <Surface nom="gravier" couleur={couleur} />
+    </mesh>
+  )
+}
+
+/** Brins au ras des talus. Un seul maillage par planche et une densité bornée. */
+export function Lisiere({ l, p, graine }: { l: number; p: number; graine: number }) {
+  const geo = React.useMemo(() => {
+    const positions = [], tons = []
+    const nb = Math.min(550, Math.ceil((l + p) * 75))
+    for (let i = 0; i < nb; i++) {
+      const seed = i * 19 + graine
+      const cote = rnd(seed) < p / (l + p)
+      const bord = (i % 2 ? 1 : -1) * ((cote ? l : p) / 2 + rnd(seed + 1) ** 2 * 0.16 - 0.02)
+      const x = cote ? bord : (rnd(seed + 2) - 0.5) * l
+      const z = cote ? (rnd(seed + 2) - 0.5) * p : bord
+      const h = 0.027 + 0.06 * rnd(seed + 3)
+      const v = 0.42 + rnd(seed + 4)
+      for (let j = 0; j < 5; j++) {
+        const a = i * 0.8 + j * 2.4
+        const dx = Math.cos(a), dz = Math.sin(a)
+        const r = 0.009 + 0.024 * rnd(seed + 5 + j)
+        const b = h * (0.56 + rnd(seed + 10 + j) * 0.52)
+        positions.push(
+          x + dx * r - dz * 0.005, -0.006, z + dz * r + dx * 0.005,
+          x + dx * r + dz * 0.005, -0.006, z + dz * r - dx * 0.005,
+          x + dx * (r + 0.55 * b), b, z + dz * (r + 0.55 * b))
+        tons.push(0.048, 0.067, 0.012, 0.055, 0.077, 0.014, 0.27 * v, 0.36 * v, 0.054 * v)
+      }
+    }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3))
+    g.setAttribute("color", new THREE.Float32BufferAttribute(tons, 3))
+    g.computeVertexNormals()
+    return g
+  }, [l, p, graine])
+  React.useEffect(() => () => geo.dispose(), [geo])
+  return (
+    <mesh geometry={geo} receiveShadow>
+      <meshLambertMaterial vertexColors side={THREE.DoubleSide} />
+    </mesh>
+  )
+}

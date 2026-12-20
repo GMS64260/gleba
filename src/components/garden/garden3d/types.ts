@@ -17,6 +17,7 @@ export interface Culture3D {
   finRecolte?: string | null
   itp: { espacementRangs: number | null; espacement: number | null } | null
   espece: {
+    id?: string
     nom: string | null
     couleur: string | null
     etalement: number | null
