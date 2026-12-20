@@ -43,7 +43,9 @@ function contientPlanche(abri: ObjetPlan, p: Planche) {
 /** Un châssis bas reste une protection distincte, même en serre. */
 export function abriPlanche(p: Planche, objets: readonly ObjetPlan[]) {
   const type = p.type ?? ""
-  if (/ch[aâ]ssis/i.test(type)) return "bas"
-  if (!/serre|tunnel/i.test(type)) return null
+  // Le type est libre, par exemple « Plein champ sans tunnel ».
+  if (/\b(?:hors|sans)\s+(?:abris?|serres?|tunnels?|ch[aâ]ssis)\b/i.test(type)) return null
+  if (/\bch[aâ]ssis\b/i.test(type)) return "bas"
+  if (!/\b(?:serre|tunnel)s?\b/i.test(type)) return null
   return objets.some(o => estAbri(o) && contientPlanche(o, p)) ? null : "haut"
 }

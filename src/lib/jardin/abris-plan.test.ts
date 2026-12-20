@@ -48,6 +48,12 @@ describe("couvert individuel des planches en 2D et 3D", () => {
     expect(abriPlanche({ ...a1, type: "chassis" }, [])).toBe("bas")
   })
 
+  it("distingue l'absence de protection d'un tunnel non chauffé", () => {
+    expect(abriPlanche({ ...a1, type: "Plein champ sans tunnel" }, [])).toBeNull()
+    expect(abriPlanche({ ...a1, type: "Hors serre" }, [])).toBeNull()
+    expect(abriPlanche({ ...a1, type: "Tunnel sans chauffage" }, [])).toBe("haut")
+  })
+
   it("ne crée rien pour une planche ordinaire", () => {
     expect(abriPlanche({ ...a1, type: "Plein champ" }, [])).toBeNull()
     expect(abriPlanche({ ...a1, type: null }, [])).toBeNull()
