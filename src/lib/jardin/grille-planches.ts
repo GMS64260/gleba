@@ -70,6 +70,37 @@ type PlancheAPlacer = PlancheEnGrille & { posX: number | null; posY: number | nu
 // Remplacer les types des deux coordonnées, même si toutes les positions reçues sont nulles.
 type PlanchePlacee<T> = Omit<T, "posX" | "posY"> & { posX: number; posY: number }
 
+// Si le bas et la droite sont déjà occupés, chercher une bande libre en
+// remontant depuis la limite. Déplacer toute la grille, jamais un rang seul.
+function bandeLibre(
+  axe: "posX" | "posY",
+  limite: number,
+  posees: (PlancheEnGrille & { posX: number; posY: number })[],
+  aPlacer: PlancheEnGrille[],
+  grille: { posX: number; posY: number }[],
+) {
+  const intervalle = (p: PlancheEnGrille, position: number) => {
+    const e = emprise(p)
+    const taille = axe === "posX" ? e.largeur : e.longueur
+    const tailleTournee = axe === "posX" ? e.emprisX : e.emprisY
+    return { debut: position + (taille - tailleTournee) / 2, fin: position + (taille + tailleTournee) / 2 }
+  }
+  let debut = Infinity, fin = -Infinity, minimum = -Infinity
+  for (const [i, p] of grille.entries()) {
+    const bord = intervalle(aPlacer[i], p[axe])
+    debut = Math.min(debut, bord.debut)
+    fin = Math.max(fin, bord.fin)
+    minimum = Math.max(minimum, -POSITION_PLAN_MAX - p[axe])
+  }
+  const occupees = posees.map(p => intervalle(p, p[axe])).sort((a, b) => b.fin - a.fin)
+  let origine = limite
+  for (const bande of occupees) {
+    if (origine + debut >= bande.fin + 0.5) break
+    origine = Math.min(origine, bande.debut - 0.5 - fin)
+  }
+  return origine >= minimum ? origine : null
+}
+
 /**
  * Position d'affichage commune à l'éditeur et à l'accueil. Les coordonnées
  * temporaires ne doivent ni muter la réponse serveur ni déclencher une écriture.
@@ -103,8 +134,20 @@ export function placerPlanches<T extends PlancheAPlacer>(planches: readonly T[])
   const limiteY = grille.reduce((y, p) => Math.min(y, POSITION_PLAN_MAX - p.posY), POSITION_PLAN_MAX)
   const limiteX = grille.reduce((x, p) => Math.min(x, POSITION_PLAN_MAX - p.posX), POSITION_PLAN_MAX)
   const aDroite = bas + 0.5 > limiteY && droite + 0.5 <= limiteX
-  const origineY = Math.min(limiteY, aDroite ? 0 : bas + 0.5)
-  const origineX = Math.min(limiteX, aDroite ? droite + 0.5 : 0)
+  let origineY = Math.min(limiteY, aDroite ? 0 : bas + 0.5)
+  let origineX = Math.min(limiteX, aDroite ? droite + 0.5 : 0)
+  if (posees.length && bas + 0.5 > limiteY && !aDroite) {
+    const y = bandeLibre("posY", limiteY, posees, aPlacer, grille)
+    if (y !== null) {
+      origineY = y
+    } else {
+      const x = bandeLibre("posX", limiteX, posees, aPlacer, grille)
+      if (x !== null) {
+        origineX = x
+        origineY = Math.min(limiteY, 0)
+      }
+    }
+  }
   const borner = (n: number) => Math.min(POSITION_PLAN_MAX, Math.max(-POSITION_PLAN_MAX, n))
   const placements = aPlacer.map((p, i) => ({
     ...p,

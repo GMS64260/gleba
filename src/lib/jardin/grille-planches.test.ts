@@ -57,6 +57,27 @@ describe("placement à l'ouverture du plan et de l'accueil", () => {
     expect(grilleDansLePlan(placements)).toBe(true)
   })
 
+  it("insère la grille entière avant les rangs du bord quand le bas et la droite sont occupés", () => {
+    const rang = { posX: null, posY: null, largeur: 0.8, longueur: 10 }
+    const bas = { ...rang, posX: 0, posY: 100 }
+    const droite = { ...rang, posX: 100, posY: 0 }
+    const { planches, placements } = placerPlanches([bas, droite, rang, rang])
+    expect(planches.slice(0, 2)).toEqual([bas, droite])
+    expect(placements).toEqual([
+      { ...rang, posX: 0, posY: 89.5 },
+      { ...rang, posX: 1.3, posY: 89.5 },
+    ])
+  })
+
+  it("tient compte des rotations et cherche une bande verticale si aucune rangée ne tient", () => {
+    const posees = [-100, -50, 0, 50, 100].map(posY => ({ posX: 100, posY, largeur: 1, longueur: 50 }))
+    const tournee = { posX: null, posY: null, largeur: 2, longueur: 8, rotation2D: 90 }
+    const { placements } = placerPlanches([...posees, tournee])
+    // Le bord droit après rotation est à posX + 5 m.
+    expect(placements[0].posX + 5).toBeCloseTo(99.5)
+    expect(grilleDansLePlan(placements)).toBe(true)
+  })
+
   it("ne superpose pas les rangs de 10 m d'une grande ferme", () => {
     const { placements } = placerPlanches(Array.from({ length: 120 }, () =>
       ({ posX: null, posY: null, largeur: 0.8, longueur: 10 })))
