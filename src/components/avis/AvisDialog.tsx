@@ -29,6 +29,7 @@ import { type AvisRefType } from "@/lib/avis/types"
 import { avisConfig } from "@/lib/avis/criteres"
 import { ZONE_CLIMAT_LABEL, type ZoneClimat } from "@/lib/terroir"
 import { useIsDemoAccount } from "@/hooks/use-is-demo"
+import { MESSAGE_AVIS_RESERVES, refusCompteDemo } from "@/lib/avis/refus-demo"
 import type { PhotoAvisVue, TemoignageRecolteVue } from "@/lib/avis/photos"
 import { GaleriePhotosAvis, photosPourEnvoi, SelecteurPhotosAvis } from "./PhotosAvis"
 
@@ -114,6 +115,9 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
   const [fichiers, setFichiers] = React.useState<File[]>([])
   const [droitsPhotos, setDroitsPhotos] = React.useState(false)
   const [erreurChargement, setErreurChargement] = React.useState<string | null>(null)
+  // Compte de démonstration : l'API réserve les avis aux comptes personnels.
+  // Ce refus attendu s'explique, il ne s'affiche pas comme une panne.
+  const [reserve, setReserve] = React.useState<string | null>(null)
   // Confirmation affichée DANS cette fenêtre : celle de l'hôte global vit hors
   // de son arbre, et sur téléphone « Annuler » fermait aussi le formulaire, avec
   // son brouillon (équipe debug, D253).
@@ -137,11 +141,17 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
   const charger = React.useCallback(async ({ page = 1, reinitialiserForm = true, adopterVersion = false }: { page?: number; reinitialiserForm?: boolean; adopterVersion?: boolean } = {}) => {
     if (!base) return
     const reqId = ++reqIdRef.current
-    setLoading(true)
     setErreurChargement(null)
+    if (demo) { setReserve(MESSAGE_AVIS_RESERVES); return }
+    setLoading(true)
     try {
       const res = await fetch(`${base}?page=${page}`)
-      if (!res.ok) throw new Error("Chargement impossible")
+      if (!res.ok) {
+        const refus = refusCompteDemo(res.status, await res.json().catch(() => null))
+        if (!refus) throw new Error("Chargement impossible")
+        if (reqId === reqIdRef.current) setReserve(refus)
+        return
+      }
       const json = await res.json()
       if (reqId !== reqIdRef.current) return
       const d: AvisData = json.data
@@ -168,13 +178,14 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
     } finally {
       if (reqId === reqIdRef.current) setLoading(false)
     }
-  }, [base, toast])
+  }, [base, demo, toast])
 
   React.useEffect(() => {
     if (open && refId) charger()
     if (!open) {
       reqIdRef.current++
       setData(null)
+      setReserve(null)
       setForm(EMPTY_FORM)
       setFichiers([])
       repondreConfirmation(false)
@@ -272,7 +283,7 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
           </DialogDescription>
         </DialogHeader>
 
-        {erreurChargement && !loading ? <div className="space-y-3"><p role="alert" className="text-sm text-red-700">{erreurChargement}</p><Button variant="outline" onClick={() => charger({ page: data?.page ?? 1, reinitialiserForm: !data })}>Réessayer</Button></div> : loading || !data ? (
+        {reserve ? <p role="note" className="rounded-lg border p-4 text-sm text-muted-foreground">{reserve}</p> : erreurChargement && !loading ? <div className="space-y-3"><p role="alert" className="text-sm text-red-700">{erreurChargement}</p><Button variant="outline" onClick={() => charger({ page: data?.page ?? 1, reinitialiserForm: !data })}>Réessayer</Button></div> : loading || !data ? (
           <div className="space-y-3">
             <Skeleton className="h-20 w-full" />
             <Skeleton className="h-32 w-full" />
