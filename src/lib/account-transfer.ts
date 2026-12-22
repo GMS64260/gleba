@@ -896,6 +896,7 @@ export async function importAccount(
               // La base vide la plantation d'un semis direct (`itp_dates_consistency`) : la vider
               // ici aussi, sinon la copie d'une restauration précédente n'est pas reconnue.
               if (meta.name === "ITP" && donnees.semainePlantation != null) {
+                // eslint-disable-next-line no-restricted-syntax -- Identifiant technique exact du modèle Prisma.
                 const especeId = idMap.get("Espece")?.get(row.especeId)
                 const espece = especeId ? await tx.espece.findUnique({ where: { id: String(especeId) }, select: { typeCultureSemis: true } }) : null
                 if (espece?.typeCultureSemis === "semis_direct") donnees.semainePlantation = null
