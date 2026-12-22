@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const mocks = vi.hoisted(() => ({
-  ecarterTraitesApresChangementLot: vi.fn(async () => 0),
+  ecarterTraitesApresChangementLot: vi.fn(async (): Promise<{ ecartees: string[]; reintegrees: string[] }> => ({ ecartees: [], reintegrees: [] })),
   requireAuthApi: vi.fn(),
   lotFindFirst: vi.fn(),
   animalFindMany: vi.fn(),

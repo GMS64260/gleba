@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 type CultureTemoin = Omit<ReturnType<typeof culture>, 'itp' | 'itpId'> & { itp: typeof itps[number] | null | undefined; itpId: string | null | undefined }
 const m = vi.hoisted(() => ({ db: {} as Record<string, { findMany: ReturnType<typeof vi.fn> }>, cultures: [] as CultureTemoin[] }))
 vi.mock('@/lib/prisma', () => ({ default: m.db }))
@@ -86,4 +86,65 @@ it('une culture créée sur une planche en rotation garde la dose de SON itinér
   }])
   const [b] = await getBesoinsSemences('moi', 2026)
   expect(b).toMatchObject({ surfaceTotale: 10, doseSemis: 3, doseMoyenne: false, grainesNecessaires: 30 })
+})
+
+// Revue du 2026-12-19 : dix caïeux saisis sur une planche
+// effaçaient les cent calculés à la surface d'une autre planche.
+describe('caïeux d une variété mêlant planches avec et sans quantité', () => {
+  const surfaceSeule = (id: number, surface: number) => ({
+    ...culture(id), itpId: null, itp: null, longueur: null, quantite: null, nbRangs: null, espacement: null,
+    planche: { ...culture(id).planche, largeur: null, longueur: null, surface },
+  }) as unknown as CultureTemoin
+  const avecQuantite = (id: number, surface: number, quantite: number) => ({ ...surfaceSeule(id, surface), quantite }) as CultureTemoin
+  const avant = { ...espece }
+  beforeEach(() => {
+    Object.assign(espece, { modeSemis: 'bulbe_caieu', uniteDose: 'caieux_m2', doseSemis: 10, densite: null })
+    m.db.iTP.findMany.mockResolvedValue([])
+    m.db.userStockVariete.findMany.mockResolvedValue([{ varieteId: 'radis-var', stockGraines: 0, stockPlants: 10, dateStock: null }])
+  })
+  afterEach(() => { Object.assign(espece, avant) })
+
+  it('cumule les caïeux comptés à la surface et ceux saisis, dans les deux ordres', async () => {
+    m.cultures = [surfaceSeule(1, 10)]
+    expect((await getBesoinsSemences('moi', 2026))[0]).toMatchObject({ besoinCaieux: 100, caieuxACommander: 90, statut: 'LOW' })
+    m.cultures = [surfaceSeule(1, 10), avecQuantite(2, 1, 10)]
+    for (const ordre of [0, 1]) {
+      if (ordre) m.cultures.reverse()
+      expect((await getBesoinsSemences('moi', 2026))[0]).toMatchObject({
+        surfaceTotale: 11, besoinCaieux: 110, caieuxACommander: 100, besoinCaieuxSansMarge: 110, statut: 'LOW', besoinPartiel: false,
+      })
+    }
+  })
+
+  it('applique la marge au cumul, une seule fois', async () => {
+    Object.assign(espece, { margeSecuritePct: 10 })
+    m.cultures = [surfaceSeule(1, 10), avecQuantite(2, 1, 10)]
+    expect((await getBesoinsSemences('moi', 2026))[0]).toMatchObject({ besoinCaieux: 121, besoinCaieuxSansMarge: 110, caieuxACommander: 111, caieuxACommanderSansMarge: 100 })
+  })
+
+  it('une planche avec une quantité garde sa quantité : sa surface ne s y ajoute pas', async () => {
+    m.cultures = [avecQuantite(1, 10, 40), avecQuantite(2, 1, 10)]
+    expect((await getBesoinsSemences('moi', 2026))[0]).toMatchObject({ surfaceTotale: 11, besoinCaieux: 50, caieuxACommander: 40 })
+  })
+
+  it('sur une planche partagée, la culture sans quantité compte la moitié de la surface', async () => {
+    const partagee = { ...avecQuantite(2, 10, 10), plancheId: 'p1', planche: surfaceSeule(1, 10).planche } as CultureTemoin
+    m.cultures = [surfaceSeule(1, 10), partagee]
+    // 5 m² à 10 caïeux, plus les 10 saisis.
+    expect((await getBesoinsSemences('moi', 2026))[0]).toMatchObject({ besoinCaieux: 60, caieuxACommander: 50, besoinPartiel: false })
+  })
+
+  it('une dose en g/m² ne compte pas de caïeux : le besoin est partiel', async () => {
+    Object.assign(espece, { uniteDose: 'g_m2' })
+    m.cultures = [surfaceSeule(1, 10), avecQuantite(2, 1, 10)]
+    expect((await getBesoinsSemences('moi', 2026))[0]).toMatchObject({ besoinCaieux: 10, besoinPartiel: true, statut: 'DONNEE_MANQUANTE' })
+  })
+
+  it('sans dose au référentiel, le besoin de l autre planche est dit partiel, jamais OK', async () => {
+    Object.assign(espece, { doseSemis: null })
+    m.cultures = [surfaceSeule(1, 10), avecQuantite(2, 1, 10)]
+    expect((await getBesoinsSemences('moi', 2026))[0]).toMatchObject({ besoinCaieux: 10, besoinPartiel: true, statut: 'DONNEE_MANQUANTE', statutSansMarge: 'DONNEE_MANQUANTE' })
+    m.cultures = [avecQuantite(1, 10, 40), avecQuantite(2, 1, 10)]
+    expect((await getBesoinsSemences('moi', 2026))[0]).toMatchObject({ besoinCaieux: 50, besoinPartiel: false, statut: 'LOW' })
+  })
 })

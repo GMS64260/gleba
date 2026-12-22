@@ -64,6 +64,31 @@ describe('catalogue d’un document daté du jour', () => {
   })
 })
 
+// Revue du 2026-12-19 : une tomme entamée à la coupe se vendait à la pièce.
+describe('fromage sorti en partie au poids', () => {
+  const lot = (mouvements: Array<{ nbPieces: number; poidsKg: number; type: string }>) => ({
+    id: 'A', userId: 'u1', typeFromage: 'Tomme', numeroLot: 'L-1', etat: 'pret', nbPieces: 1, poidsTotalKg: 0.3,
+    dateFabrication: new Date('2026-10-01'), dlc: null, dluo: null, statutBioSnapshot: null, mouvements,
+  })
+  const catalogue = async (mouvements: Parameters<typeof lot>[0]) => {
+    oeufs.lots = []
+    return (await chargerCatalogueStock('u1', { ...base([]), lotFromage: { findMany: async () => [lot(mouvements)] } } as unknown as DbStockCommercial)).find((a) => a.type === 'fromage')
+  }
+
+  it('garde le lot au catalogue, avec ses pièces entières estimées et un seul rappel', async () => {
+    const article = await catalogue([{ nbPieces: 0, poidsKg: 0.29, type: 'sortie_vente' }])
+    expect(article).toMatchObject({ disponible: 1, piecesEntieres: 0 })
+    expect(article?.avertissements).toEqual([expect.stringContaining('Lot sorti en partie au poids')])
+  })
+
+  it('un lot intact n’a ni estimation ni rappel', async () => {
+    const article = await catalogue([])
+    expect(article).toMatchObject({ disponible: 1 })
+    expect(article).not.toHaveProperty('piecesEntieres')
+    expect(article?.avertissements).toBeUndefined()
+  })
+})
+
 describe('produits de la boutique dans un document commercial', () => {
   const produit = (id: number, stockDispo: number | null) => ({ id, nom: `Produit ${id}`, actif: true, stockDispo, unite: 'pièce', prix: 3, categorie: 'oeufs', statutBio: null, recolte: null })
 

@@ -55,6 +55,8 @@ export interface CreerFactureParams {
   mentionsLegales?: string | null
   notes?: string | null
   factureOrigineId?: number | null
+  /** Émise depuis une vente enregistrée : trace gardée si la vente disparaît (FEC). */
+  neeDUneVente?: boolean
   conditionsPaiement?: string | null
   mentionsSpecifiques?: string[]
   // Facturation électronique, lot 1 (2026-10-13) : catégorie de l'opération
@@ -515,6 +517,7 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
       modePaiement: params.modePaiement || null,
       datePaiement: params.datePaiement || null,
       factureOrigineId: params.factureOrigineId || null,
+      neeDUneVente: params.neeDUneVente === true,
       mentionsLegales: params.mentionsLegales || null,
       conditionsPaiement: params.conditionsPaiement ?? null,
       mentionsSpecifiques: mentions,

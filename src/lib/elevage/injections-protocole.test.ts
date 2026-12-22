@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   soinFindFirst: vi.fn(), soinUpdate: vi.fn(), queryRaw: vi.fn(), executeRaw: vi.fn(),
-  resync: vi.fn(), cibles: vi.fn(), annulationCreate: vi.fn(), stockUpdate: vi.fn(),
+  resync: vi.fn(async () => ({ ecartees: [], reintegrees: [] })), cibles: vi.fn(), annulationCreate: vi.fn(), stockUpdate: vi.fn(),
 }))
 
 vi.mock('@/lib/prisma', () => {

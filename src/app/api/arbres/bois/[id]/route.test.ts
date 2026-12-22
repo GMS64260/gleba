@@ -97,6 +97,7 @@ describe("PATCH /api/arbres/bois/[id] — vente avec facture automatique", () =>
     expect(mocks.creerFacture).toHaveBeenCalledTimes(1)
     const facture = mocks.creerFacture.mock.calls[0][1]
     expect(facture.objet).toBe("Vente de bois - Élagage (0,2 m³)")
+    expect(facture.neeDUneVente).toBe(true)
     expect(facture.lignes).toHaveLength(1)
     expect(facture.lignes[0]).toMatchObject({
       description: "Élagage - Noyer 2",

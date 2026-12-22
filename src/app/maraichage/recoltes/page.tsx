@@ -69,6 +69,13 @@ import {
   type QuantiteParUnite,
 } from "@/lib/recolte/quantites"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import {
+  CLIENT_HOMONYME_A_CHOISIR,
+  clientChoisi,
+  nomDePlusieursFiches,
+  optionsClients,
+  type FicheAChoisir,
+} from "@/lib/comptabilite/rattachement-client"
 
 /** Unité d'une ligne de récolte ; null = kg (lignes antérieures au 2026-08-20). */
 const uniteRecolte = (unite: string | null | undefined): UniteQuantite =>
@@ -135,10 +142,7 @@ interface RecolteWithRelations extends PieceAvecDevise {
   } | null
 }
 
-interface Client {
-  id: number
-  nom: string
-}
+type Client = FicheAChoisir
 
 /** Sorties (ventes, pertes, consommations) chargées au plus, les plus récentes d'abord. */
 const PLAFOND_HISTORIQUE = 1000
@@ -172,8 +176,8 @@ export default function RecoltesPage() {
   const [showVenteDialog, setShowVenteDialog] = React.useState(false)
   const [selectedRecolte, setSelectedRecolte] = React.useState<RecolteWithRelations | null>(null)
   const [venteData, setVenteData] = React.useState({
-    clientId: "",
-    clientNom: "",
+    // Texte du champ Client : une fiche de la liste, ou un nom saisi librement.
+    client: "",
     prixKg: "",
     quantiteVendue: "",
     // Jour de la vente (AAAA-MM-JJ), proposé à aujourd'hui.
@@ -274,10 +278,7 @@ export default function RecoltesPage() {
   const ecartRecoltes = data.filter(r => r.statut === "ecart")
   const sortiesRecoltes = [...perteRecoltes, ...consoPersoRecoltes, ...donRecoltes, ...ecartRecoltes]
 
-  const clientOptions = React.useMemo(() =>
-    clients.map(c => ({ value: c.nom, label: c.nom })),
-    [clients]
-  )
+  const clientOptions = React.useMemo(() => optionsClients(clients), [clients])
 
   // Compter les périmés et proches de péremption.
   // Audit fuseaux #77 : la DLC est une date « jour seul » stockée à minuit UTC.
@@ -346,8 +347,7 @@ export default function RecoltesPage() {
   const openVenteDialog = (recolte: RecolteWithRelations) => {
     setSelectedRecolte(recolte)
     setVenteData({
-      clientId: "",
-      clientNom: "",
+      client: "",
       // Prix proposé = prix de valorisation du lot DANS SON UNITÉ, limité aux
       // sources admises pour une vente (`prixProposeDeVente`, la même liste que
       // la boutique) : jamais le barème indicatif ni un prix au kilo pour des tiges.
@@ -402,12 +402,18 @@ export default function RecoltesPage() {
       })
       return
     }
-    if (!venteData.clientNom.trim()) {
+    if (!venteData.client.trim()) {
       toast({
         variant: "destructive",
         title: "Client manquant",
         description: "Sélectionnez un client ou saisissez son nom.",
       })
+      return
+    }
+    // Deux fiches du même nom : la vente ne part pas à la première venue.
+    const client = clientChoisi(clientOptions, venteData.client)
+    if (!client && nomDePlusieursFiches(clients, venteData.client)) {
+      toast({ variant: "destructive", title: "Client à préciser", description: CLIENT_HOMONYME_A_CHOISIR })
       return
     }
     // D394 — au centime, comme l'écriture de recette : le dialogue annonçait
@@ -427,8 +433,8 @@ export default function RecoltesPage() {
           prixKg,
           prixTotal,
           quantiteVendue: quantite,
-          clientId: venteData.clientId ? parseInt(venteData.clientId) : null,
-          clientNom: venteData.clientNom || null,
+          clientId: client?.id ?? null,
+          clientNom: client?.nom ?? venteData.client,
           creerFacture: venteData.creerFacture,
         }),
       })
@@ -1045,18 +1051,14 @@ export default function RecoltesPage() {
                   <Label htmlFor="vente-client">Client</Label>
                   <Combobox
                     id="vente-client"
-                    value={venteData.clientNom}
-                    onValueChange={(v) => {
-                      const client = clients.find(c => c.nom === v)
-                      setVenteData({
-                        ...venteData,
-                        clientId: client ? client.id.toString() : "",
-                        clientNom: v
-                      })
-                    }}
+                    value={venteData.client}
+                    onValueChange={(v) => setVenteData({ ...venteData, client: v })}
                     options={clientOptions}
                     placeholder="Nom du client"
                   />
+                  {!clientChoisi(clientOptions, venteData.client) && nomDePlusieursFiches(clients, venteData.client) && (
+                    <p role="status" className="mt-1 text-sm text-amber-800">{CLIENT_HOMONYME_A_CHOISIR}</p>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>

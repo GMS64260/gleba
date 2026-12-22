@@ -19,7 +19,13 @@ import { concilierRecoltes } from './conciliation-recoltes'
 import { libelleTypeBois } from '@/lib/verger/production-bois'
 import { calculerStockOeufs, chargerIdsRecoltesHorsStock, OEUFS_PAR_UNITE } from '@/lib/stocks-helpers'
 import { arrondiQuantiteStock, computeStocksTotaux, moyennePrix } from '@/lib/stocks/agregation'
-import { surfaceCultureM2 } from '@/lib/culture-surface'
+import {
+  chargerOccupantsPlanches,
+  chargerRealisesParCulture,
+  dateDuReste,
+  resteARecolter,
+  surfacePrevisionCulture,
+} from '@/lib/recolte/prevision-culture'
 import { chargerSurchargesRendement, rendementEffectif } from '@/lib/recolte/rendement-effectif'
 import {
   libelleUniteQuantite,
@@ -67,7 +73,7 @@ export interface StockUnifieItem {
   valeurMethode?: string | null
 }
 
-export async function computeStocksUnifies(userId: string) {
+export async function computeStocksUnifies(userId: string, maintenant: Date = new Date()) {
 
   // Récupérer tous les stocks (per-user via UserStock*)
   const [
@@ -140,19 +146,32 @@ export async function computeStocksUnifies(userId: string) {
     // « culture active » = terminee=null + (semisFait OR plantationFaite)
     // + recolteFaite=false. Avec ce filtre on évite les cultures
     // déjà clôturées et celles qui n'ont pas démarré.
+    // Revue du 2026-12-19 : la première pesée pose `recolteFaite`. Une récolte
+    // commencée reste lue tant que sa fenêtre est ouverte, pour ce qu'il RESTE
+    // à récolter (`dateDuReste` juge au jour ; deux jours de marge ici). Une
+    // pesée suffit à prouver la culture : elle ne coche ni semis ni plantation.
     prisma.culture.findMany({
       where: {
         userId,
         terminee: null,
-        recolteFaite: false,
-        OR: [{ semisFait: true }, { plantationFaite: true }],
+        OR: [
+          { recolteFaite: false, OR: [{ semisFait: true }, { plantationFaite: true }] },
+          { recolteFaite: true, finRecolte: { gte: new Date(maintenant.getTime() - 48 * 3600 * 1000) } },
+        ],
       },
       select: {
         id: true,
         plancheId: true,
         quantite: true,
         longueur: true,
-        espece: { select: { id: true, nom: true, rendement: true, uniteRendement: true, prixKg: true, userId: true } },
+        annee: true,
+        dateSemis: true,
+        datePlantation: true,
+        dateRecolte: true,
+        finRecolte: true,
+        terminee: true,
+        recolteFaite: true,
+        espece: { select: { id: true, nom: true, rendement: true, uniteRendement: true, prixKg: true, userId: true, vivace: true } },
         variete: { select: { id: true } },
         planche: { select: { surface: true, largeur: true, longueur: true, nom: true } },
       },
@@ -437,17 +456,35 @@ export async function computeStocksUnifies(userId: string) {
     userId,
     Array.from(new Set(culturesActives.map((c) => c.espece?.id).filter((id): id is string => !!id))),
   )
+  // Même prévision que Récoltes prévues et le tableau de bord
+  // (`recolte/prevision-culture`) : planche partagée entre cultures
+  // simultanées, et reste à récolter d'une récolte commencée.
+  const [realisesParCulture, occupantsPlanches] = await Promise.all([
+    chargerRealisesParCulture(prisma, userId, culturesActives.filter((c) => c.recolteFaite).map((c) => c.id)),
+    chargerOccupantsPlanches(prisma, userId, culturesActives.flatMap((c) => (c.plancheId ? [c.plancheId] : []))),
+  ])
   const culturesParEspece = new Map<string, CultureAcc>()
+  // Précision affichée : au dixième de kilo, sinon à l'unité.
+  const arrondiEstime = (quantite: number, unite: UniteQuantite) =>
+    unite === 'kg' ? Math.round(quantite * 10) / 10 : Math.round(quantite)
   for (const c of culturesActives) {
     if (!c.espece?.id) continue
     const key = c.espece.id
+    // Récolte commencée : seulement son reste, fenêtre ouverte et au moins une
+    // pesée. Marquée « récoltée » sans pesée, rien ne dit ce qui reste.
+    const realises = c.recolteFaite ? realisesParCulture.get(c.id) ?? [] : null
+    if (realises && (!realises.length || !dateDuReste(c, maintenant))) continue
     // QA cmswu7zfb — surface de la CULTURE (longueur cultivée prioritaire),
     // pas de la planche entière : le stock prévisionnel doublait pour une
-    // culture n'occupant que la moitié de sa planche.
-    const surface = surfaceCultureM2({ longueur: c.longueur, planche: c.planche })
+    // culture n'occupant que la moitié de sa planche. Sans longueur propre,
+    // la planche se partage entre ses cultures simultanées : radis et tomates
+    // sur 10 m² valaient chacun 10 m² (revue du 2026-12-19).
+    const surface = surfacePrevisionCulture(c, c.plancheId ? occupantsPlanches.get(c.plancheId) ?? [] : [])
     const effectif = rendementEffectif(c.espece, surchargesRendement.get(key))
     const projection = projectionRecolte(surface, effectif.rendement, effectif.uniteRendement)
-    const estimeKg = projection.quantite
+    const estimeKg = realises ? resteARecolter(projection, realises) : projection.quantite
+    // Un reste que l'écran arrondit à zéro n'est plus attendu.
+    if (realises && !(arrondiEstime(estimeKg, projection.unite) > 0)) continue
     const uniteEstimee = projection.unite
     // Même règle que les lots en stock (`valoriserLot`, ticket cmvnvaal2),
     // appliquée à la quantité projetée dans SON unité : un dahlia projeté en
@@ -480,9 +517,7 @@ export async function computeStocksUnifies(userId: string) {
     }
   }
   culturesParEspece.forEach((acc, especeId) => {
-    const stockArrondi = acc.unite === 'kg'
-      ? Math.round(acc.stockEstime * 10) / 10
-      : Math.round(acc.stockEstime)
+    const stockArrondi = arrondiEstime(acc.stockEstime, acc.unite)
     stocks.push({
       id: `culture-active-${especeId}`,
       module: 'potager',

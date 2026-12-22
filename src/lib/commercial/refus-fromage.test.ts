@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { controlerSortieFromages, corpsRefusFromage, ErreurFromageDlcDepassee, ErreurLaitEcarteAConfirmer } from './refus-fromage'
+import { controlerSortieFromages, corpsRefusFromage, ErreurFromageDlcDepassee, ErreurLaitEcarteAConfirmer, ErreurPiecesEntieresAConfirmer } from './refus-fromage'
 import { erreurCommerciale } from './http'
 import { ErreurCommerciale } from './regles'
 
@@ -46,6 +46,22 @@ describe('contrôle d’une sortie de fromage', () => {
     expect(await reponse.json()).toMatchObject({ code: 'FROMAGE_LAIT_ECARTE', error: expect.stringContaining('Vérifiez ce lot avant de le livrer') })
     const simple = erreurCommerciale(new ErreurCommerciale('x'))
     expect([simple.status, await simple.json()]).toEqual([409, { error: 'x' }])
+  })
+})
+
+// Livraison d'une commande : les pièces entières d'un lot sorti en partie au
+// poids sont estimées, l'éleveur confirme celles qu'il a en main.
+describe('pièces entières à confirmer', () => {
+  it('nomme le lot, la demande et l’estimation ; le refus est confirmable', () => {
+    const e = new ErreurPiecesEntieresAConfirmer([{ lotFromageId: 'lot-a', nom: 'Tomme · L-2026-W50-01' }], [{ nom: 'Tomme fermière', demande: 1, disponible: 0 }])
+    expect(e).toBeInstanceOf(ErreurCommerciale)
+    expect(e.message).toBe('Le lot Tomme · L-2026-W50-01 est sorti de cave en partie au poids. D’après les poids notés, il n’y a plus assez de pièces entières pour cette commande (Tomme fermière : 1 à livrer, aucune disponible). Vérifiez en cave que vous avez bien ces pièces avant de livrer.')
+    expect(corpsRefusFromage(e)).toEqual({ status: 422, corps: { error: e.message, code: 'FROMAGE_PIECES_ENTIERES', details: { lots: [{ lotFromageId: 'lot-a', nom: 'Tomme · L-2026-W50-01' }] } } })
+  })
+
+  it('accorde le pluriel des lots et des pièces', () => {
+    const lots = [{ lotFromageId: 'a', nom: 'Tomme · 1' }, { lotFromageId: 'b', nom: 'Tomme · 2' }]
+    expect(new ErreurPiecesEntieresAConfirmer(lots, [{ nom: 'Tomme', demande: 3, disponible: 2 }]).message).toMatch(/^Les lots Tomme · 1, Tomme · 2 sont sortis de cave en partie au poids\. .*\(Tomme : 3 à livrer, environ 2 disponibles\)/)
   })
 })
 

@@ -7,6 +7,7 @@
 import type { Prisma } from '@prisma/client'
 import { chargerCatalogueStock } from '@/lib/commercial/catalogue-stock'
 import { motifBlocageRattachement } from '@/lib/commercial/engagements-rattachement'
+import { piecesFromageEnLigne } from '@/lib/boutique/fromages-en-ligne'
 import { uniteEntiereBoutique } from '@/lib/boutique/unites'
 import { stockEstDenombrable, type ArticleStockCommercial } from '@/lib/commercial/stock-types'
 import { uniteVenteFromage } from '@/lib/elevage/cave-fromage'
@@ -22,26 +23,24 @@ export const nomStockFromage = (typeFromage: string) => `Fromage : ${typeFromage
  * Stocks que la boutique sait vendre, lus dans un catalogue du stock
  * commercial déjà chargé, par clé `type:ref` (retenue des commandes à zéro).
  * Le fromage se regroupe par type : la boutique vend « la tomme », pas un lot.
- * Un lot qui contient du lait écarté n'est jamais servi par la boutique : une
- * commande en ligne ne peut pas confirmer ; l'éleveur garde la vente directe.
+ * Les lots servis et leurs pièces suivent `piecesFromageEnLigne` (`auCompte` :
+ * pièces au compte, pour une livraison confirmée par l'éleveur).
  */
-export async function etatsStocksLiesDuCatalogue(db: Prisma.TransactionClient, userId: string, catalogue: ArticleStockCommercial[]): Promise<Map<string, EtatStockLie>> {
+export async function etatsStocksLiesDuCatalogue(db: Prisma.TransactionClient, userId: string, catalogue: ArticleStockCommercial[], auCompte = false): Promise<Map<string, EtatStockLie>> {
   const etats = new Map<string, EtatStockLie>()
-  const fromages = catalogue.filter((a) => a.type === 'fromage' && a.groupe)
-  const ecartes = fromages.length
-    ? new Set((await db.collecteLait.findMany({ where: { userId, ecarteAttente: true, lotFromageId: { in: fromages.map((a) => a.id) } }, distinct: ['lotFromageId'], select: { lotFromageId: true } })).map((c) => c.lotFromageId))
-    : new Set<string | null>()
+  const fromages = await piecesFromageEnLigne(db, userId, catalogue, auCompte)
   for (const a of catalogue) {
     if (!(TYPES_STOCK_LIE as readonly string[]).includes(a.type)) continue
     if (a.type !== 'fromage') {
       etats.set(`${a.type}:${a.id}`, { type: a.type, ref: a.id, nom: a.nom, unite: a.unite, disponible: a.disponible ?? 0, retenu: 0, tauxTVA: a.tauxTVA })
       continue
     }
-    if (!a.groupe || ecartes.has(a.id) || !((a.disponible ?? 0) > 0)) continue
+    const pieces = fromages.get(a.id) ?? 0
+    if (!a.groupe || !(pieces > 0)) continue
     const cle = `fromage:${a.groupe}`
     const etat = etats.get(cle) ?? { type: 'fromage', ref: a.groupe, nom: nomStockFromage(a.groupe), unite: a.unite, disponible: 0, retenu: 0, tauxTVA: a.tauxTVA, lots: [] }
-    etat.disponible += a.disponible ?? 0
-    etat.lots!.push({ id: a.id, disponible: a.disponible ?? 0 })
+    etat.disponible += pieces
+    etat.lots!.push({ id: a.id, disponible: pieces })
     etats.set(cle, etat)
   }
   return etats

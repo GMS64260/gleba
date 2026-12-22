@@ -490,7 +490,7 @@ export async function PATCH(request: NextRequest) {
         const facture = await creerFacture(tx, {
           userId,
           // POSTREVIEW — 'abattage' cassait PDF + FEC ; mettre 'facture'
-          type: 'facture',
+          type: 'facture', neeDUneVente: true,
           clientNom: 'Client vente abattage',
           date: updateData.date ?? existing.date,
           objet: `Vente abattage - ${animalInfo}`,
@@ -498,7 +498,7 @@ export async function PATCH(request: NextRequest) {
           totalTVA,
           totalTTC: prixTotalTTC,
           statut: reglee ? 'payee' : 'emise',
-          datePaiement: reglee ? new Date() : null,
+          datePaiement: reglee ? updateData.date ?? existing.date : null,
           modePaiement: modePaiementDepuisReglement(suivi?.modeReglement),
           lignes: [{
             description: animalInfo,

@@ -1,3 +1,4 @@
+import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 import { NextRequest, NextResponse } from 'next/server'
 import { chargerMontantsFigesConsommations, coutConsommation } from '@/lib/elevage/cout-consommation'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -173,7 +174,7 @@ export async function GET(request: NextRequest) {
     // Montant de l'écriture comptable de chaque paie, pas « HT × 1,055 » : hors
     // régime réel de TVA la paie n'est pas majorée, et les deux écrans doivent
     // dire la même recette.
-    lait.revenus.paiesLait = miroirs.filter((m) => m.sourceType === 'paie_lait').reduce((sum, m) => sum + m.montant, 0)
+    lait.revenus.paiesLait = miroirs.filter((m) => m.sourceType === 'paie_lait').reduce((sum, m) => sum + arrondiEuros(m.montant), 0)
     const cessionsReservees = miroirs.filter((m) => m.sourceType === 'reservation_elevage').reduce((sum, m) => sum + m.montant, 0)
     if (cessionsReservees > 0) getAtelier('reservations', 'Cessions réservées').revenus.ventes += cessionsReservees
 

@@ -16,6 +16,7 @@ import {
   type AnimalCsvRow, type EspeceOption,
 } from "@/lib/elevage/import-animaux"
 import { ORIENTATIONS_PRODUCTION, type OrientationProduction } from "@/lib/validations/elevage-animal"
+import { signalerFromagesEcartes } from "@/lib/elevage/signalement-fromages"
 
 type AnimalExistant = { id: number; identifiant: string | null }
 
@@ -154,18 +155,29 @@ export function ImportAnimauxCsv({ especes, animauxExistants, onImported }: {
     // animaux sans identifiant (que rien ne distingue côté serveur) étaient
     // créés une seconde fois.
     const enregistrees = new Set<AnimalCsvRow>()
+    // Une date d'arrivée corrigée peut écarter une traite déjà transformée :
+    // une seule alerte à la fin, pas une par ligne.
+    const reponses: unknown[] = []
     for (const a of analyses) {
-      const response = a.maj && a.idExistant !== undefined
-        ? await fetch("/api/elevage/animaux", {
+      // Une coupure rejette la ligne sans arrêter l'import : le bilan et
+      // l'alerte des lignes déjà enregistrées ne se perdent pas.
+      const response = await (a.maj && a.idExistant !== undefined
+        ? fetch("/api/elevage/animaux", {
             method: "PATCH", headers: { "Content-Type": "application/json" },
             body: JSON.stringify(csvRowToAnimalUpdate(a.row, a.idExistant, { completerIdentifiant: a.completeMasque })),
           })
-        : await fetch("/api/elevage/animaux", {
+        : fetch("/api/elevage/animaux", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify(csvRowToAnimal(a.row, a.espece!.id, { orientationParDefaut: orientationParDefaut || null })),
-          })
-      if (response.ok) { enregistrees.add(a.row); if (a.maj) misAJour++; else crees++ }
-      else {
+          })).catch(() => null)
+      if (!response) {
+        errors.push(`ligne ${a.index}: connexion interrompue`)
+      } else if (response.ok) {
+        enregistrees.add(a.row)
+        if (a.maj) misAJour++
+        else crees++
+        if (a.maj) reponses.push(await response.json().catch(() => null))
+      } else {
         const payload = await response.json().catch(() => ({}))
         errors.push(`ligne ${a.index}: ${payload.error || "erreur inconnue"}`)
       }
@@ -182,6 +194,7 @@ export function ImportAnimauxCsv({ especes, animauxExistants, onImported }: {
     })
     if (!errors.length) { setOpen(false); setRows([]); setEntetesIgnores([]); setFileName("") }
     else setRows((actuelles) => lignesRestantes(actuelles, enregistrees))
+    signalerFromagesEcartes(...reponses)
   }
 
   return (

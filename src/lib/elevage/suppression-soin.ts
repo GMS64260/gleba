@@ -17,6 +17,7 @@ import prisma from '@/lib/prisma'
 import { estLotMedicamentAuRebut } from '@/lib/elevage/stock-medicament'
 import { deleteAutoEntry } from '@/lib/auto-compta'
 import { ciblesLaitAffectees, resyncEcartementLait } from '@/lib/elevage/attente-lait'
+import { fromagesTouchesParEcartement, type SignalementFromages } from '@/lib/elevage/fromages-lait-ecarte'
 import { invalidateKpi } from '@/lib/kpi'
 import { controlerAnnulation, journaliserAnnulationSoin, RefusSousVerrou, soinAdministre } from '@/lib/elevage/annulation-soin'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
@@ -65,7 +66,7 @@ export async function supprimerSoin(userId: string, soinId: number, options: Opt
   // puis supprimé sans nature, sans motif ni journal. Tout se lit et se décide
   // désormais sous `verrouillerReglements`, le même verrou que ces écritures.
   try {
-    const existing = await prisma.$transaction(async (tx) => {
+    const { existing, fromagesEcartes } = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, userId)
       const existing = await tx.soinAnimal.findFirst({ where: { id: soinId, userId } })
       if (!existing) throw new RefusSousVerrou({ ok: false, status: 404, error: 'Soin non trouvé' })
@@ -96,15 +97,17 @@ export async function supprimerSoin(userId: string, soinId: number, options: Opt
         await restituerPrelevement(tx, userId, existing.stockMedicamentId, existing.quantitePreleveeStock)
       }
       await tx.soinAnimal.delete({ where: { id: existing.id } })
+      let fromagesEcartes: SignalementFromages | null = null
       if (existing.finAttenteLait) {
         const cibles = await ciblesLaitAffectees(tx, userId, existing.animalId, existing.lotId)
         const f = fenetreSoin(existing.date, existing.finAttenteLait)
-        if (f) await resyncEcartementLait(tx, userId, cibles, f.min, f.max)
+        // Le recalcul peut aussi écarter une traite qu'un autre soin couvre.
+        if (f) fromagesEcartes = await fromagesTouchesParEcartement(tx, userId, (await resyncEcartementLait(tx, userId, cibles, f.min, f.max)).ecartees)
       }
-      return existing
+      return { existing, fromagesEcartes }
     })
     invalidateKpi(userId)
-    return { ok: true as const, soin: existing }
+    return { ok: true as const, soin: existing, fromagesEcartes }
   } catch (error) {
     if (error instanceof RefusSousVerrou) return error.resultat
     throw error

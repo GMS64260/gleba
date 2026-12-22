@@ -37,6 +37,10 @@ type LotCave = {
   nbPiecesInitial: number
   stockPieces: number
   stockKg: number
+  /** Lot sorti en partie au poids : pièces encore entières, estimées ; `null` si le compte fait foi. */
+  piecesEntieres?: number | null
+  /** Le lot contient une traite écartée depuis sa fabrication. */
+  avertissementLait?: string | null
   // Prix moyen constaté des ventes du lot, dans leur unité (règle :
   // src/lib/elevage/cave-fromage.ts).
   prixConstate: number | null
@@ -56,6 +60,9 @@ const TYPES_SORTIE = [
   { v: "sortie_don", l: "Don" },
   { v: "ajustement", l: "Ajustement" },
 ]
+
+const piecesEntieresLisibles = (n: number) =>
+  `${n > 1 ? `environ ${n} entières` : n === 1 ? "environ une entière" : "sans doute aucune entière"}, d’après le poids`
 
 export function AffinageSubTab() {
   const { toast } = useToast()
@@ -153,6 +160,7 @@ export function AffinageSubTab() {
       return
     }
 
+    if (!(nbPieces > 0 || poidsKg > 0)) { toast({ variant: "destructive", title: "Quantité requise", description: "Indiquez les pièces ou le poids sortis de la cave." }); return }
     const res = await fetch("/api/elevage/mouvements-fromage", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ lotFromageId: sortie.id, date: form.date, type: form.type, nbPieces, poidsKg, notes: form.notes || null }),
@@ -217,7 +225,12 @@ export function AffinageSubTab() {
               <tbody>
                 {lots.map((l) => (
                   <tr key={l.id} className="border-b hover:bg-slate-50">
-                    <td className="p-2 font-mono text-xs">{l.numeroLot}</td>
+                    <td className="p-2 font-mono text-xs">
+                      {l.numeroLot}
+                      {l.avertissementLait && (
+                        <span className="mt-0.5 block max-w-56 font-sans text-xs text-amber-700" data-testid="lait-ecarte">{l.avertissementLait}</span>
+                      )}
+                    </td>
                     <td className="p-2">{l.typeFromage}</td>
                     <td className="p-2 text-center">
                       <select
@@ -228,7 +241,12 @@ export function AffinageSubTab() {
                         {Object.keys(ETAT_LABEL).map((k) => <option key={k} value={k}>{ETAT_LABEL[k]}</option>)}
                       </select>
                     </td>
-                    <td className="p-2 text-right">{l.stockPieces} pc · {l.stockKg} kg</td>
+                    <td className="p-2 text-right">
+                      {l.stockPieces} pc · {l.stockKg} kg
+                      {l.piecesEntieres != null && l.stockPieces > 0 && (
+                        <span className="block text-xs text-amber-700" data-testid="pieces-entieres">{piecesEntieresLisibles(l.piecesEntieres)}</span>
+                      )}
+                    </td>
                     <td className="p-2 text-right whitespace-nowrap">
                       {l.echeanceType ? (
                         <span className={dlcClass(l.joursRestants)} title={libelleDateLimite(l) ?? undefined}>
@@ -264,7 +282,7 @@ export function AffinageSubTab() {
                 ))}
               </tbody>
             </table>
-            <p className="text-xs text-slate-400 mt-2">Stock = fabrication − sorties ; une sortie à la pièce sans pesée retire le poids moyen d&apos;une pièce. Valorisation au prix de vente moyen constaté du lot, dans son unité (pièce ou kg). DLC pour le frais, DLUO sinon.</p>
+            <p className="text-xs text-slate-400 mt-2">Stock = fabrication − sorties ; une sortie à la pièce sans pesée retire le poids moyen d&apos;une pièce. Après une sortie au poids seul, le nombre de pièces entières est estimé d&apos;après le poids restant : la boutique en ligne ne propose que celles-là. Valorisation au prix de vente moyen constaté du lot, dans son unité (pièce ou kg). DLC pour le frais, DLUO sinon.</p>
           </div>
         )}
       </CardContent>
@@ -277,7 +295,7 @@ export function AffinageSubTab() {
           </DialogHeader>
           <div className="grid gap-3">
             <div className="grid grid-cols-2 gap-3">
-              <div><Label>Date</Label><Input type="date" value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
+              <div><Label>Date</Label><Input type="date" min={sortie ? jourCivilStocke(sortie.dateFabrication) ?? undefined : undefined} value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
               <div><Label>Type</Label><select className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white" value={form.type} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value }))}>{TYPES_SORTIE.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}</select></div>
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -290,9 +308,8 @@ export function AffinageSubTab() {
                   <div><Label>Prix unitaire (€)</Label><ChampDecimal name="prixUnitaire" placeholder="par pièce ou par kg" value={form.prixUnitaire} onValeur={(v) => setForm((f) => ({ ...f, prixUnitaire: v }))} /></div>
                   <div><Label>Client (optionnel)</Label><Input value={form.client} onChange={(e) => setForm((f) => ({ ...f, client: e.target.value }))} /></div>
                 </div>
-                {/* Revue du 2026-12-19 : la boutique en ligne ne sort pas encore le
-                    fromage de la cave ; ressaisir ici une commande déjà encaissée
-                    créait une seconde recette. */}
+                {/* Revue du 2026-12-19 : ressaisir ici une commande en ligne déjà
+                    encaissée créait une seconde recette. */}
                 <p className="text-xs text-muted-foreground">
                   Une vente déjà encaissée par la boutique en ligne est déjà en comptabilité : ne la saisissez pas ici en « Vente », la recette serait comptée deux fois. Un produit de la boutique relié à ce type de fromage sort lui-même ses pièces de la cave.
                 </p>
@@ -367,12 +384,17 @@ export function DialogueDateLimiteLot(props: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: lot.id, ...corps }),
       })
+      const json = await res.json().catch(() => null)
       if (!res.ok) {
-        const json = await res.json().catch(() => null)
         setErreur(json?.error || "Date limite non enregistrée.")
         return
       }
-      toast({ title: "Date limite enregistrée" })
+      // Commandes payées, déjà servies avec ce lot et pas encore remises (revue
+      // du 2026-12-19) : l'éleveur ne l'apprenait qu'au refus de la livraison.
+      const aRevoir: string[] = Array.isArray(json?.commandesARevoir) ? json.commandesARevoir : []
+      toast(aRevoir.length > 0
+        ? { variant: "destructive", duration: 20000, title: `Date limite enregistrée, ${aRevoir.length > 1 ? "commandes" : "commande"} à revoir`, description: `La boutique a déjà servi ce lot : ${aRevoir.join(", ")}. Revoyez ${aRevoir.length > 1 ? "ces commandes" : "cette commande"} dans Boutique > Commandes avant de ${aRevoir.length > 1 ? "les" : "la"} remettre.` }
+        : { title: "Date limite enregistrée" })
       props.onEnregistre()
     } catch {
       setErreur("Date limite non enregistrée. Vérifiez votre connexion puis réessayez.")

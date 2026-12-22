@@ -11,7 +11,10 @@ const mocks = vi.hoisted(() => ({
   lotFindFirst: vi.fn(),
   lotUpdate: vi.fn(),
   venteCreate: vi.fn(),
+  venteFindFirst: vi.fn(),
+  venteUpdate: vi.fn(),
   mouvementCreate: vi.fn(),
+  mouvementDeleteMany: vi.fn(),
   executeRaw: vi.fn(),
   createVente: vi.fn(),
   collectesEcartees: vi.fn(),
@@ -29,20 +32,22 @@ vi.mock("@/lib/prisma", () => {
     caisseLot: { findMany: async () => [] },
     caisseAffectation: { findMany: vi.fn().mockResolvedValue([]) },
     $executeRaw: mocks.executeRaw,
+    $queryRaw: vi.fn(async () => []),
     lotFromage: { findFirst: mocks.lotFindFirst, update: mocks.lotUpdate },
-    venteProduit: { create: mocks.venteCreate },
-    mouvementFromage: { create: mocks.mouvementCreate },
+    venteProduit: { create: mocks.venteCreate, findFirst: mocks.venteFindFirst, update: mocks.venteUpdate },
+    mouvementFromage: { create: mocks.mouvementCreate, deleteMany: mocks.mouvementDeleteMany },
     collecteLait: { findMany: mocks.collectesEcartees },
   }
   return {
     default: {
       lotFromage: { findFirst: mocks.lotFindFirst },
+      venteProduit: { findFirst: mocks.venteFindFirst },
       $transaction: (fn: (t: typeof tx) => unknown) => fn(tx),
     },
   }
 })
 
-import { POST } from "./route"
+import { DELETE, POST } from "./route"
 
 const corpsCave = (surcharge: Record<string, unknown> = {}) => ({
   date: "2026-10-19",
@@ -184,7 +189,7 @@ describe("POST /api/elevage/ventes — fromage", () => {
     mouvements = [{ nbPieces: 3, poidsKg: 0 }]
     const res = await POST(requete(corpsCave({ quantite: 1 })))
     expect(res.status).toBe(201)
-    expect(mocks.lotUpdate).toHaveBeenCalledWith({ where: { id: "lot-1" }, data: { etat: "ecoule" } })
+    expect(mocks.lotUpdate).toHaveBeenCalledWith({ where: { id: "lot-1" }, data: { etat: "ecoule", etatAvantEcoule: "pret" } })
   })
 
   // Revue du 2026-12-19 : un soin saisi après coup écarte une traite déjà
@@ -217,5 +222,30 @@ describe("POST /api/elevage/ventes — fromage", () => {
       expect(mocks.collectesEcartees).not.toHaveBeenCalled()
       expect(mocks.venteCreate).toHaveBeenCalledTimes(1)
     })
+  })
+})
+
+// Revue du 2026-12-19 : annuler la vente complète d'un lot en affinage le
+// rendait « prêt », et la boutique proposait ses pièces sans fin d'affinage.
+describe("DELETE /api/elevage/ventes — vente de fromage annulée", () => {
+  it.each([
+    ["encore en affinage", "affinage", "affinage", true],
+    ["déjà prêt", "pret", "pret", false],
+    ["épuisé avant que l'état quitté soit noté", null, "affinage", true],
+  ])("rend à la cave un lot %s dans l'état qu'il avait", async (_cas, etatAvantEcoule, attendu, signale) => {
+    vi.clearAllMocks()
+    let mouvements = [{ nbPieces: 4, poidsKg: 0 }]
+    const lot = { id: "lot-1", userId: "user-1", nbPieces: 4, poidsTotalKg: 0.3, etat: "ecoule", etatAvantEcoule }
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.venteFindFirst.mockResolvedValue({ id: 7, userId: "user-1", type: "fromage", lotFromageId: "lot-1", factureId: null, animalId: null, annule: false })
+    mocks.lotFindFirst.mockImplementation(async () => ({ ...lot, mouvements }))
+    mocks.mouvementDeleteMany.mockImplementation(async () => { mouvements = [] })
+
+    const reponse = await DELETE(new NextRequest("http://localhost/api/elevage/ventes?id=7", { method: "DELETE" }))
+
+    expect(reponse.status).toBe(200)
+    expect(mocks.mouvementDeleteMany).toHaveBeenCalledWith({ where: { venteProduitId: 7, userId: "user-1" } })
+    expect(mocks.lotUpdate).toHaveBeenCalledWith({ where: { id: "lot-1" }, data: { etat: attendu, etatAvantEcoule: null } })
+    expect("info" in (await reponse.json())).toBe(signale)
   })
 })

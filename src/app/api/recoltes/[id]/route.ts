@@ -441,7 +441,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           select: { paye: true, modeReglement: true },
         })
         const facture = await creerFacture(tx, {
-          userId, type: 'facture', clientId: donnees.clientId, clientNom: donnees.clientNom ?? undefined,
+          userId, type: 'facture', neeDUneVente: true, clientId: donnees.clientId, clientNom: donnees.clientNom ?? undefined,
           objet: `Vente de ${description}`, totalHT, totalTVA: prixTotal! - totalHT, totalTTC: prixTotal!,
           statut: suivi?.paye === false ? 'emise' : 'payee',
           datePaiement: suivi?.paye === false ? null : dateVenteRetenue,

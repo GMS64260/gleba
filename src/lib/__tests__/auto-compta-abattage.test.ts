@@ -1,6 +1,6 @@
 // Générateur comptable réel, stockage simulé. Aucun module Prisma instancié.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-const m = vi.hoisted(() => ({ execute: vi.fn(), query: vi.fn(), find: vi.fn(), create: vi.fn(), remove: vi.fn() }))
+const m = vi.hoisted(() => ({ execute: vi.fn(), query: vi.fn(), find: vi.fn(), create: vi.fn(), remove: vi.fn(), exploitation: vi.fn(), regimes: vi.fn() }))
 vi.mock('@/lib/prisma', () => ({ default: {} }))
 
 import { createVenteFromAbattage } from '@/lib/auto-compta'
@@ -9,6 +9,8 @@ const tx = {
   $executeRaw: m.execute,
   $queryRaw: m.query,
   venteManuelle: { findFirst: m.find, create: m.create, deleteMany: m.remove },
+  exploitation: { findUnique: m.exploitation },
+  regimeTvaPeriode: { findMany: m.regimes },
 }
 const source = { id: 31, destination: 'vente', prixVente: 100, date: new Date('2026-10-28'), quantite: 1 }
 
@@ -17,6 +19,8 @@ beforeEach(() => {
   m.execute.mockResolvedValue(1)
   m.query.mockResolvedValue([]) // Aucun dossier ni versement détaillé.
   m.find.mockResolvedValue(null)
+  m.exploitation.mockResolvedValue({ regimeTva: 'reel-simplifie' })
+  m.regimes.mockResolvedValue([])
   m.create.mockImplementation(async ({ data }) => ({ id: 100, ...data }))
 })
 

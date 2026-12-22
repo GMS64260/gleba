@@ -7,6 +7,7 @@ import { chargerPrixVentesMoyens, prixProposeDeVente, valoriserLot } from '@/lib
 import { computeStockOeufsParLots } from '@/lib/elevage/stock-oeufs-lots'
 import { calculerStocksRuche } from '@/lib/elevage/stock-ruche'
 import { PRODUITS_RUCHE_LABELS, tauxTvaProduitRucheParDefaut } from '@/lib/elevage/produits-ruche'
+import { messageLotEntame } from '@/lib/elevage/cave-fromage'
 import { stockDuLotFromage } from '@/lib/elevage/stock-fromage'
 import { disponibleCommercial, quantiteBois, type ArticleStockCommercial } from './stock-types'
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
@@ -34,7 +35,7 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
     db.produitBoutique.findMany({ where: { userId }, include: { recolte: { select: { id: true, cultureId: true, date: true, datePeremption: true, culture: { select: { plancheId: true, planche: { select: { parcelleGeoId: true } } } } } } }, orderBy: { nom: 'asc' } }),
     computeStockOeufsParLots(userId, maintenant, db),
     db.productionRuche.findMany({ where: { userId, date: { lte: finJour } }, include: { mouvementsStock: { select: { quantite: true } } } }),
-    db.lotFromage.findMany({ where: { userId, etat: 'pret', dateFabrication: { lte: finJour } }, include: { mouvements: { select: { nbPieces: true, poidsKg: true } } }, orderBy: { dateFabrication: 'asc' } }),
+    db.lotFromage.findMany({ where: { userId, etat: 'pret', dateFabrication: { lte: finJour } }, include: { mouvements: { select: { nbPieces: true, poidsKg: true, type: true } } }, orderBy: [{ dateFabrication: 'asc' }, { id: 'asc' }] }),
     db.lotTransforme.findMany({ where: { userId, stockDisponibleCommercial: { gt: 0 }, date: { lte: finJour } }, orderBy: [{ date: 'asc' }, { id: 'asc' }] }),
     chargerPrixVentesMoyens(db, userId),
     db.venteProduit.findMany({ where: { userId, annule: false }, orderBy: { date: 'desc' }, take: 100, select: { type: true, unite: true, prixUnitaire: true, lotFromageId: true } }),
@@ -93,7 +94,8 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
     const stock = stockDuLotFromage(f)
     if (stock.restantPieces <= 0 || !frais(f.dlc) || !frais(f.dluo)) continue
     const prix = ventes.find((v) => v.lotFromageId === f.id && ['piece', 'pièce', 'unite', 'unité'].includes(v.unite))?.prixUnitaire ?? null
-    articles.push({ type: 'fromage', id: f.id, nom: `${f.typeFromage} · ${f.numeroLot}`, categorie: 'Fromages prêts', disponible: stock.restantPieces, unite: 'pièce', prixTTC: prix, tauxTVA: 5.5, statutBio: f.statutBioSnapshot, href: '/elevage?tab=production&sub=cave', groupe: f.typeFromage.trim() })
+    articles.push({ type: 'fromage', id: f.id, nom: `${f.typeFromage} · ${f.numeroLot}`, categorie: 'Fromages prêts', disponible: stock.restantPieces, unite: 'pièce', prixTTC: prix, tauxTVA: 5.5, statutBio: f.statutBioSnapshot, href: '/elevage?tab=production&sub=cave', groupe: f.typeFromage.trim(),
+      ...(stock.entame ? { piecesEntieres: stock.piecesEntieres, avertissements: [messageLotEntame(stock.piecesEntieres)] } : {}) })
   }
   for (const t of transformes) {
     if (!frais(t.datePeremption)) continue

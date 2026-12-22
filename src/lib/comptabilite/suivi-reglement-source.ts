@@ -112,6 +112,17 @@ export async function rattacherReglementsFacture(
     },
   })
   const paye = suivi.regle >= enCentimes(f.totalTTC)
+  // La facture naît « payée » au jour de la vente, faute de mieux. Quand des
+  // versements détaillés existent, ils disent quand elle l'a été : une vente du
+  // 1er réglée le 20 s'imprimait « Payée le 1er » et son Factur-X la déclarait
+  // déjà payée à l'émission (revue du 2026-12-19).
+  const dernier = paye && !deja
+    ? await db.reglement.findFirst({
+        where: { userId, dossierId: suivi.dossierId, annuleLe: null, montantCentimes: { gt: 0 } },
+        orderBy: [{ date: 'desc' }, { id: 'desc' }],
+        select: { date: true },
+      })
+    : null
   await db.dossierReglement.update({
     where: { id: suivi.dossierId, userId },
     data: {
@@ -126,7 +137,7 @@ export async function rattacherReglementsFacture(
     where: { id: f.id, userId },
     data: {
       statut: paye ? 'payee' : 'emise',
-      datePaiement: paye ? (f.datePaiement ?? new Date()) : null,
+      datePaiement: paye ? (dernier?.date ?? f.datePaiement ?? new Date()) : null,
     },
   })
 }

@@ -34,6 +34,7 @@ import { lotMedicamentPerime, refusUnitePrelevement } from '@/lib/elevage/stock-
 // (recompute-from-truth), cross-granularité individu↔lot et symétrique
 // POST/PATCH/DELETE. Cf. src/lib/elevage/attente-lait.ts.
 import { ciblesLaitAffectees, resyncEcartementLait } from '@/lib/elevage/attente-lait'
+import { champFromagesEcartes, fromagesTouchesParEcartement, type SignalementFromages } from '@/lib/elevage/fromages-lait-ecarte'
 import { fenetreSoin, restituerPrelevement, supprimerSoin } from '@/lib/elevage/suppression-soin'
 import { controlerAnnulation, journaliserAnnulationSoin, MESSAGE_ANNULATION_REQUISE } from '@/lib/elevage/annulation-soin'
 import { whereSoinAnimalPresent } from '@/lib/elevage/soins-a-faire'
@@ -425,6 +426,7 @@ export async function PATCH(request: NextRequest) {
     }
 
     let rappelCree: number | null = null
+    let fromagesEcartes: SignalementFromages | null = null
     const soin = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
       await controlerVersionFiche(tx, 'soins_animaux', id, lecture.version, 'Soin')
@@ -582,8 +584,14 @@ export async function PATCH(request: NextRequest) {
           animalIds: [...new Set([...c1.animalIds, ...c2.animalIds])],
           lotIds: [...new Set([...c1.lotIds, ...c2.lotIds])],
         }
-        const f = fenetreSoin(existing.date, existing.finAttenteLait, updated.date, updated.finAttenteLait)
-        if (f) await resyncEcartementLait(tx, session.user.id, cibles, f.min, f.max)
+        // `finalSoin` : la fin d'attente recalculée d'après les injections peut
+        // dépasser celle qui vient d'être écrite ; hors de la fenêtre, ses
+        // derniers jours n'étaient pas relus.
+        const f = fenetreSoin(existing.date, existing.finAttenteLait, updated.date, updated.finAttenteLait, finalSoin.date, finalSoin.finAttenteLait)
+        if (f) {
+          const { ecartees } = await resyncEcartementLait(tx, session.user.id, cibles, f.min, f.max)
+          fromagesEcartes = await fromagesTouchesParEcartement(tx, session.user.id, ecartees)
+        }
       }
 
       await createDepenseFromSoinAnimal(session.user.id, {
@@ -598,7 +606,7 @@ export async function PATCH(request: NextRequest) {
     invalidateKpi(session.user.id)
 
     // `rappel` : même champ que la création, l'écran annonce le rappel planifié.
-    return NextResponse.json({ data: soin, ...(rappelCree != null ? { rappel: { id: rappelCree } } : {}) })
+    return NextResponse.json({ data: soin, ...(rappelCree != null ? { rappel: { id: rappelCree } } : {}), ...champFromagesEcartes(fromagesEcartes) })
   } catch (error) {
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     if (error instanceof RefusDelaisSousVerrou) {
@@ -657,7 +665,7 @@ export async function DELETE(request: NextRequest) {
       )
     }
 
-    return NextResponse.json({ success: true })
+    return NextResponse.json({ success: true, ...champFromagesEcartes(resultat.fromagesEcartes) })
   } catch (error) {
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('DELETE /api/elevage/soins error:', error)

@@ -6,7 +6,10 @@ import {
   type FecInputReglement,
   type FecInputMouvementInterne,
 } from '../fec'
-import { entierCentimes, ErreurReglement } from '../monnaie'
+import { enCentimes, entierCentimes, ErreurReglement } from '../monnaie'
+import { cleFacture } from '../cle-reglement'
+import { monnaieFacture } from '../devise-reglement'
+import { reglementDepuisModePaiement } from '@/lib/validations/reglement'
 import { deviseDuTerritoire } from '@/lib/territoires'
 export function tresorerieCompte(c: Pick<CompteBancaire, 'connexionStripeId' | 'nom'>) {
   return {
@@ -76,7 +79,73 @@ async function comptesStripeRapproches(userId: string, compteIds: string[], fin:
  * de l'export FEC, qui lit dans le même instantané les faits de réception de
  * caisse dont dépend l'absorption de certains règlements.
  */
-export type DbFecReglements = Pick<Prisma.TransactionClient, 'exploitation' | 'reglement' | 'facture' | 'operationBancaire' | 'virementBancaire'>
+export type DbFecReglements = Pick<Prisma.TransactionClient, 'exploitation' | 'reglement' | 'cibleReglement' | 'facture' | 'recolte' | 'operationBancaire' | 'virementBancaire'>
+
+/**
+ * Encaissements déclarés des factures nées d'une vente (récolte, fruits, bois,
+ * vente d'élevage, abattage) et payées sans règlement détaillé.
+ *
+ * Revue du 2026-12-19 : une vente pointée « payée en espèces »
+ * débitait la caisse au FEC ; facturée ensuite, elle ne laissait que la créance
+ * de la facture, et les 12 € encaissés disparaissaient. La facture porte le
+ * même pointage (statut, mode, date) : le FEC le lit comme il lisait celui de la
+ * vente (`contrepartieReglement`), sans écrire de versement en base.
+ *
+ * - Dès qu'un règlement est détaillé, sa cible existe et il prend seul le relais.
+ * - Mode inconnu ou à crédit : la créance reste au 411, comme avant la facture.
+ * - Montant net des avoirs émis à la clôture, comme les créances
+ *   (`chargerEncoursCompta`).
+ * - L'origine reste écrite sur la facture : une vente effacée ou remise en
+ *   stock ne retire pas l'encaissement d'un exercice déjà exporté.
+ * - Une facture saisie directement et déclarée payée n'avait aucun encaissement
+ *   au FEC avant d'exister : elle garde sa créance jusqu'à son règlement.
+ */
+async function encaissementsDeclares(userId: string, debut: Date, fin: Date, deviseComptable: string, db: DbFecReglements): Promise<FecInputReglement[]> {
+  const periode = { gte: debut, lte: fin }
+  const payees = await db.facture.findMany({
+    where: {
+      userId, statut: 'payee', type: { not: 'avoir' }, modePaiement: { not: null },
+      OR: [{ datePaiement: periode }, { datePaiement: null, date: periode }],
+    },
+    select: {
+      id: true, numero: true, objet: true, date: true, datePaiement: true, modePaiement: true, totalTTC: true,
+      clientId: true, clientNom: true, emetteurSnapshot: true, neeDUneVente: true,
+      _count: { select: { ventesProduits: true, abattages: true, recoltesArbres: true, productionsBois: true } },
+    },
+    orderBy: [{ date: 'asc' }, { id: 'asc' }],
+  })
+  const declarees = payees.flatMap((f) => {
+    const mode = reglementDepuisModePaiement(f.modePaiement)
+    return mode ? [{ ...f, mode }] : []
+  })
+  if (!declarees.length) return []
+  const ids = declarees.map((f) => f.id)
+  const [suivies, recoltes, avoirs] = await Promise.all([
+    db.cibleReglement.findMany({ where: { userId, cle: { in: ids.map(cleFacture) } }, select: { cle: true } }),
+    // `Recolte.factureId` n'a pas de relation Prisma vers la facture.
+    db.recolte.findMany({ where: { userId, factureId: { in: ids } }, select: { factureId: true } }),
+    db.facture.findMany({
+      where: { userId, type: 'avoir', statut: { in: ['emise', 'payee'] }, factureOrigineId: { in: ids }, date: { lte: fin } },
+      select: { factureOrigineId: true, totalTTC: true },
+    }),
+  ])
+  const detaillees = new Set(suivies.map((c) => c.cle))
+  const deRecolte = new Set(recoltes.map((r) => r.factureId))
+  return declarees.flatMap((f): FecInputReglement[] => {
+    const neeDUneVente = f.neeDUneVente || deRecolte.has(f.id) || Object.values(f._count).some((n) => n > 0)
+    if (!neeDUneVente || detaillees.has(cleFacture(f.id))) return []
+    const credite = avoirs.filter((a) => a.factureOrigineId === f.id).reduce((n, a) => n + enCentimes(a.totalTTC), 0)
+    const centimes = enCentimes(f.totalTTC) - credite
+    if (centimes <= 0) return []
+    verifierDeviseFec(monnaieFacture(f.emetteurSnapshot, f.date) ?? 'devise historique inconnue', deviseComptable)
+    return [{
+      id: 'facture-declaree:' + f.id, date: f.datePaiement ?? f.date, montant: centimes / 100,
+      sens: 'encaissement', modeReglement: f.mode, piece: f.numero, libelle: f.objet || 'Facture ' + f.numero, annuleLe: null,
+      tiers: { num: auxiliaireClient(f.clientId, f.clientNom), lib: f.clientNom },
+    }]
+  })
+}
+
 export async function chargerFecReglements(userId: string, debut: Date, fin: Date, db: DbFecReglements = prisma) {
   const exploitation = await db.exploitation.findUnique({
     where: { userId },
@@ -245,5 +314,6 @@ export async function chargerFecReglements(userId: string, debut: Date, fin: Dat
     ajouter(v.operationSortie)
     ajouter(v.operationEntree)
   }
-  return { reglements: reglementsIn, mouvementsInternes: [...mouvements.values()] }
+  const declares = await encaissementsDeclares(userId, debut, fin, deviseComptable, db)
+  return { reglements: [...reglementsIn, ...declares], mouvementsInternes: [...mouvements.values()] }
 }

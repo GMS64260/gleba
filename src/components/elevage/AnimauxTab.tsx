@@ -79,6 +79,7 @@ import {
   type TypeIdentifiant,
 } from '@/lib/identification-animal'
 import { ChampNombre } from '@/components/ui/champ-decimal'
+import { signalerFromagesEcartes } from '@/lib/elevage/signalement-fromages'
 
 // ============================================================
 // Types
@@ -668,6 +669,7 @@ function AnimauxSubTab() {
       setIsDialogOpen(false)
       resetAnimalForm()
       fetchData()
+      signalerFromagesEcartes(payload)
     } catch (err) {
       const description = err instanceof Error ? err.message : "Impossible d'enregistrer"
       setAnimalSubmitError(description)

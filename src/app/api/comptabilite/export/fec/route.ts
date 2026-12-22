@@ -223,6 +223,9 @@ async function exporterFec(request: NextRequest) {
       description: piece ? `${description} (${refSource})` : description,
     }
   }
+  /** 0 % quand la vente a été enregistrée pour un client exonéré, comme sur sa facture (revue du 2026-12-19). */
+  const tauxDeLaSource = (sourceType: string, sourceId: number, taux: number) =>
+    suiviSources.parSource.get(cleSource(sourceType, sourceId))?.clientExonere ? 0 : taux
 
   const ventesIn: FecInputVente[] = ventes.map((v) => ({
     id: v.id,
@@ -249,7 +252,7 @@ async function exporterFec(request: NextRequest) {
     const ttc = b.prixVente as number
     // Audit compta 2026-06 : 10 % — aligné sur l'écriture auto et la facture
     // bois (auto-compta.ts, arbres/bois/[id]) ; le FEC sortait 20 %.
-    const tauxTVA = TAUX_TVA_BOIS_PAR_DEFAUT
+    const tauxTVA = tauxDeLaSource('production_bois', b.id, TAUX_TVA_BOIS_PAR_DEFAUT)
     const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
     const desc = `Vente bois — ${b.arbre?.espece || b.arbre?.nom || b.qualiteBois || 'lot'} (${b.numLot ?? `#${b.id}`})`
     ventesIn.push({
@@ -268,7 +271,7 @@ async function exporterFec(request: NextRequest) {
   for (const r of ventesFruits) {
     const ttc = montantVenteFruit(r)
     if (ttc <= 0) continue
-    const tauxTVA = 5.5  // Fruits frais : 5.5% TVA réduite
+    const tauxTVA = tauxDeLaSource('recolte_arbre', r.id, 5.5)  // Fruits frais : 5.5% TVA réduite
     const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
     const desc = `Vente fruits — ${r.arbre?.espece || r.arbre?.nom || 'lot'} (${r.numLot ?? `#${r.id}`})`
     ventesIn.push({
@@ -313,7 +316,7 @@ async function exporterFec(request: NextRequest) {
   }
   for (const r of ventesPotager) {
     const ttc = r.prixTotal || r.quantite * (r.prixKg || 0)
-    const tauxTVA = 5.5
+    const tauxTVA = tauxDeLaSource('recolte', r.id, 5.5)
     const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
     ventesIn.push({
       id: 4_000_000 + r.id,

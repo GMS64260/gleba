@@ -11,6 +11,7 @@ import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { composerLot } from '@/lib/elevage/composition-lot'
+import { champFromagesEcartes } from '@/lib/elevage/fromages-lait-ecarte'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -50,7 +51,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         { status: resultat.status },
       )
     }
-    return NextResponse.json({ data: { ajoutes: resultat.ajoutes, retires: resultat.retires } })
+    return NextResponse.json({
+      data: { ajoutes: resultat.ajoutes, retires: resultat.retires },
+      ...champFromagesEcartes(resultat.fromagesEcartes),
+    })
   } catch (e) {
     if (e instanceof ErreurReglement) return NextResponse.json({ error: e.message }, { status: e.status })
     console.error('POST /api/elevage/lots/[id]/animaux error:', e)
