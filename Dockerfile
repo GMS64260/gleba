@@ -45,10 +45,12 @@ RUN npx prisma generate
 # Le contrôle TypeScript du référentiel dépasse le tas V8 implicite de 2 Go.
 # Ce plafond concerne le compilateur ; le builder garde ses limites Docker.
 ARG GLEBA_BUILD_NODE_HEAP_MB=3072
-# Exécuter le contrôle complet avant Turbopack : leurs mémoires ne se cumulent
-# plus. Un échec de typegen ou tsc interdit la compilation de l'image.
+# Exécuter le contrôle avant Turbopack : leurs mémoires ne se cumulent plus.
+# Un échec de typegen ou tsc interdit la compilation de l'image. Il porte sur
+# tout ce qui est livré, sans les fichiers de test (tsconfig.image.json) : avec
+# eux, le contrôle dépassait 3 Go et l'image ne se construisait plus.
 RUN NODE_OPTIONS="--max-old-space-size=${GLEBA_BUILD_NODE_HEAP_MB}" node node_modules/next/dist/bin/next typegen \
-    && NODE_OPTIONS="--max-old-space-size=${GLEBA_BUILD_NODE_HEAP_MB}" node node_modules/typescript/bin/tsc --noEmit
+    && NODE_OPTIONS="--max-old-space-size=${GLEBA_BUILD_NODE_HEAP_MB}" node node_modules/typescript/bin/tsc --noEmit -p tsconfig.image.json
 RUN GLEBA_TYPECHECK_PREALABLE=1 NODE_OPTIONS="--max-old-space-size=${GLEBA_BUILD_NODE_HEAP_MB}" node node_modules/next/dist/bin/next build
 
 # ==========================================
