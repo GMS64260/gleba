@@ -72,6 +72,41 @@ describe('masquerReferentielsEmbarques', () => {
     expect(JSON.stringify(sortie)).not.toContain(AUTRE)
   })
 
+  it("une fiche retirée du partage par son auteur : de quoi la nommer et travailler, ni notes ni prix", () => {
+    const contenu = { description: 'Notes', prixKg: 4, prixGraine: 9, prixAchat: 30, notes: 'Notes', vigueur: 'forte' }
+    const retiree = { userId: AUTRE, partageCommunaute: false, ...contenu }
+    const espece = { ...retiree, id: 'e', nom: 'Espèce', couleur: '#0a0', famille: { id: 'F' }, uniteRendement: 'tige', rendement: 2, rendementCatalogue: 3, varietes: [{ ...retiree, id: 'v2', nom: 'V2' }] }
+    const culture = {
+      espece,
+      variete: { ...retiree, id: 'v', nom: 'Variété', especeId: 'e', isPlaceholder: false },
+      itp: { ...retiree, id: 'i', nom: 'Itinéraire', especeId: 'e', semainePlantation: 20, espece },
+      especeAnimale: { ...retiree, id: 'a', nom: 'Chèvre', filiere: 'caprin', production: 'lait', dureeGestation: 150 },
+      raceAnimale: { ...retiree, id: 'r', nom: 'Race' },
+      porteGreffeRef: { ...retiree, id: 'p', nom: 'Franc' },
+    }
+    const reduite = { id: 'e', nom: 'Espèce', userId: PROPRIETAIRE_COMMUNAUTE, couleur: '#0a0', famille: { id: 'F' }, uniteRendement: 'tige', rendement: 2 }
+
+    const sortie = masquerReferentielsEmbarques(culture, MOI)
+
+    expect(sortie).toEqual({
+      espece: reduite,
+      variete: { id: 'v', nom: 'Variété', userId: PROPRIETAIRE_COMMUNAUTE, especeId: 'e', isPlaceholder: false },
+      itp: { id: 'i', nom: 'Itinéraire', userId: PROPRIETAIRE_COMMUNAUTE, especeId: 'e', semainePlantation: 20, espece: reduite },
+      especeAnimale: { id: 'a', nom: 'Chèvre', userId: PROPRIETAIRE_COMMUNAUTE, filiere: 'caprin', production: 'lait', dureeGestation: 150 },
+      raceAnimale: { id: 'r', nom: 'Race', userId: PROPRIETAIRE_COMMUNAUTE },
+      porteGreffeRef: { id: 'p', nom: 'Franc', userId: PROPRIETAIRE_COMMUNAUTE },
+    })
+    // Une seconde lecture n'y change rien, et l'auteur garde sa fiche entière.
+    expect(masquerReferentielsEmbarques(sortie, MOI)).toEqual(sortie)
+    expect(masquerReferentielsEmbarques(culture, AUTRE)).toEqual(culture)
+  })
+
+  it('une fiche partagée ou officielle garde tout son contenu', () => {
+    for (const espece of [{ ...especes.partagee, prixKg: 4 }, { ...especes.gleba, prixKg: 4 }]) {
+      expect(masquerReferentielsEmbarques({ espece }, MOI).espece.prixKg).toBe(4)
+    }
+  })
+
   it('un tableau de réponses (liste) est traité ligne par ligne', () => {
     const lignes = [
       { id: 1, espece: especes.partagee },

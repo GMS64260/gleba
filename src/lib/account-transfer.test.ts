@@ -47,7 +47,7 @@ describe("transfert des identifiants BigInt des capteurs", () => {
         { id: BigInt("9007199254740994"), capteurId: "cap-tiers", grandeur: "temperature_air", valeur: 30, unite: "°C" },
       ],
     }
-    mocks.findMany.mockImplementation(async (name: string) => mocks.rows[name] ?? [])
+    mocks.findMany.mockImplementation(async (name: string, args?: { where?: { userId?: string } }) => (args?.where?.userId === "cible" ? [] : mocks.rows[name] ?? []))
     mocks.count.mockImplementation(async (name: string) => (mocks.rows[name] ?? []).length)
     mocks.createMany.mockImplementation(async (_name: string, { data }: { data: unknown[] }) => ({ count: data.length }))
     mocks.create.mockImplementation(async (name: string, { data }: { data: Record<string, unknown> }) => ({
@@ -111,7 +111,7 @@ describe("sauvegarde restaurable des capteurs (revue du 2026-10-30)", () => {
       mesureCapteur: [{ id: BigInt(1), capteurId: "cap-1", grandeur: "temperature_air", valeur: 12, unite: "°C", mesureeA: new Date("2026-10-20T12:00:00Z") }],
       mesureCapteurJour: [{ id: 7, capteurId: "cap-1", grandeur: "temperature_air", jour: new Date("2026-07-01"), min: 1, max: 3, moyenne: 2, nombre: 96, unite: "°C" }],
     }
-    mocks.findMany.mockImplementation(async (name: string) => mocks.rows[name] ?? [])
+    mocks.findMany.mockImplementation(async (name: string, args?: { where?: { userId?: string } }) => (args?.where?.userId === "cible" ? [] : mocks.rows[name] ?? []))
     mocks.count.mockImplementation(async (name: string) => (mocks.rows[name] ?? []).length)
     mocks.create.mockImplementation(async (_name: string, { data }: { data: Record<string, unknown> }) => ({ ...data, id: data.id ?? 1 }))
     mocks.createMany.mockImplementation(async (_name: string, { data }: { data: unknown[] }) => ({ count: data.length }))
@@ -182,7 +182,7 @@ describe("connexion Stripe transférée (revue du 2026-10-30)", () => {
       }],
       compteBancaire: [{ id: "cb-source", userId: "source", nom: "Stripe · EUR", devise: "EUR", connexionStripeId: "cx-source" }],
     }
-    mocks.findMany.mockImplementation(async (name: string) => mocks.rows[name] ?? [])
+    mocks.findMany.mockImplementation(async (name: string, args?: { where?: { userId?: string } }) => (args?.where?.userId === "cible" ? [] : mocks.rows[name] ?? []))
     mocks.count.mockResolvedValue(0)
     mocks.create.mockImplementation(async (name: string, { data }: { data: Record<string, unknown> }) => ({
       ...data, id: data.id ?? (name === "connexionStripe" ? "cx-nouvelle" : 1),
@@ -226,7 +226,7 @@ describe("sauvegarde de compte : rien qui appartienne à l'instance ou aux autre
       fournisseur: [{ id: "Graines SA", email: "contact@graines.example", iban: "FR7630006000011234567890189", bic: "AGRIFRPP", ribCle: "89", banqueNom: "Banque" }],
       aliment: [{ id: "foin", nom: "Foin", ownerUserId: null }],
     }
-    mocks.findMany.mockImplementation(async (name: string) => mocks.rows[name] ?? [])
+    mocks.findMany.mockImplementation(async (name: string, args?: { where?: { userId?: string } }) => (args?.where?.userId === "cible" ? [] : mocks.rows[name] ?? []))
     mocks.count.mockImplementation(async (name: string) => (mocks.rows[name] ?? []).length)
   })
 
@@ -518,7 +518,7 @@ describe("sorties de lots liées à une consommation", () => {
       consommation: [{ id: 9, userId: "source", especeId: "laitue", quantite: 1 }, { id: 12, userId: "source", especeId: "laitue", quantite: 2 }],
       mouvementStockCommercial: [mouvement("m1", "consommation:12:lot:40"), mouvement("m2", "comptage:1700000000000:lot:40"), mouvement("m3", null)],
     }
-    mocks.findMany.mockImplementation(async (name: string) => lignes[name] ?? [])
+    mocks.findMany.mockImplementation(async (name: string, args?: { where?: { userId?: string } }) => (args?.where?.userId === "cible" ? [] : lignes[name] ?? []))
     mocks.count.mockResolvedValue(0)
     mocks.createMany.mockImplementation(async (_name: string, { data }: { data: unknown[] }) => ({ count: data.length }))
     let suivant = 12

@@ -557,7 +557,9 @@ function ParametresContent() {
       'Restaurer une sauvegarde complète ?\n\n' +
         'Recommandé sur un compte VIERGE (instance fraîchement installée). ' +
         "Sur un compte déjà rempli, l'import est annulé pour éviter tout conflit — " +
-        'aucune donnée existante ne sera modifiée.\n\nContinuer ?'
+        'aucune donnée existante ne sera modifiée.\n\n' +
+        'Après « Supprimer mes données de culture », ce qui a été gardé (parcelles, stocks, réglages…) ' +
+        'reprend les valeurs de la sauvegarde.\n\nContinuer ?'
     )
     if (!ok) {
       if (fullFileInputRef.current) fullFileInputRef.current.value = ''
@@ -578,9 +580,10 @@ function ParametresContent() {
       const warn = Array.isArray(result.warnings) && result.warnings.length
         ? ` (${result.warnings.length} avertissement${result.warnings.length > 1 ? 's' : ''})`
         : ''
+      const aVerifier: string[] = warn ? result.warnings.filter((texte: string) => texte.startsWith('À vérifier')) : []
       toast({
         title: 'Restauration réussie',
-        description: (result.message || 'Données restaurées') + warn,
+        description: [(result.message || 'Données restaurées') + warn, ...aVerifier].join('. '),
       })
     } catch (err) {
       toast({
@@ -1064,7 +1067,10 @@ function ParametresContent() {
                 <h4 className="text-sm font-medium text-slate-900">Restaurer / migrer</h4>
                 <p className="text-sm text-slate-500">
                   Importez une sauvegarde complète sur cette instance. À faire sur un
-                  compte <strong>vierge</strong> (ex. votre nouvelle installation).
+                  compte <strong>vierge</strong> (ex. votre nouvelle installation), ou
+                  après avoir supprimé vos données de culture. Un animal, un client, une
+                  facture, une vente ou une dépense, même créée par la vente d&apos;une
+                  récolte, empêche la restauration.
                 </p>
                 <input
                   ref={fullFileInputRef}

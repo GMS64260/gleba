@@ -19,23 +19,43 @@
  * planche ou de l'animal reste celui du compte, il n'est pas touché.
  */
 
-import { masquerEntree } from '@/lib/referentiel-communaute'
+import { estVisibleReferentiel, masquerEntree } from '@/lib/referentiel-communaute'
 
-/** Noms de relation Prisma vers Espece, Variete, ITP, EspeceAnimale, RaceAnimale, PorteGreffe. */
-const CLES_REFERENTIEL = new Set([
-  'espece',
-  'especeRef',
-  'especes',
-  'variete',
-  'varietes',
-  'itp',
-  'itps',
-  'especeAnimale',
-  'raceAnimale',
-  'races',
-  'porteGreffe',
-  'porteGreffeRef',
-])
+const ESPECE = [
+  'id', 'nom', 'userId', 'type', 'couleur', 'familleId', 'famille', 'modeSemis', 'typeCultureSemis', 'vivace', 'etalement',
+  'besoinEau', 'irrigation', 'rendement', 'uniteRendement', 'origineRendement',
+]
+const VARIETE = ['id', 'nom', 'userId', 'especeId', 'espece', 'isPlaceholder']
+const ITP = [
+  'id', 'nom', 'userId', 'especeId', 'espece', 'modeDemarrage', 'typePlanche', 'semainePlantation', 'dureeCulture', 'dureeRecolte',
+  'espacement', 'espacementRangs',
+]
+const ESPECE_ANIMALE = [
+  'id', 'nom', 'userId', 'type', 'filiere', 'couleur', 'production', 'productions', 'dureeGestation', 'dureeCouvaison', 'poidsAdulte',
+]
+const RACE_ANIMALE = ['id', 'nom', 'userId', 'especeAnimaleId', 'especeAnimale']
+const PORTE_GREFFE = ['id', 'nom', 'userId']
+
+/**
+ * Noms de relation Prisma vers un référentiel, et ce qui sort d'une fiche que
+ * son auteur a retirée du partage : de quoi la nommer et travailler avec
+ * (couleur, unité, espacements, durées), pas ses notes, ses prix ni le reste
+ * de son contenu (revue du 2026-12-22). Un champ lu par un écran s'ajoute ici.
+ */
+const CHAMPS_FICHE_RETIREE: Readonly<Record<string, readonly string[]>> = {
+  espece: ESPECE,
+  especeRef: ESPECE,
+  especes: ESPECE,
+  variete: VARIETE,
+  varietes: VARIETE,
+  itp: ITP,
+  itps: ITP,
+  especeAnimale: ESPECE_ANIMALE,
+  raceAnimale: RACE_ANIMALE,
+  races: RACE_ANIMALE,
+  porteGreffe: PORTE_GREFFE,
+  porteGreffeRef: PORTE_GREFFE,
+}
 
 function estObjetSimple(v: unknown): v is Record<string, unknown> {
   if (typeof v !== 'object' || v === null) return false
@@ -43,16 +63,27 @@ function estObjetSimple(v: unknown): v is Record<string, unknown> {
   return proto === Object.prototype || proto === null
 }
 
-function masquerSousCle(valeur: unknown, currentUserId: string): unknown {
+/**
+ * Sans `partageCommunaute` (sélection partielle, fiche déjà réduite), la
+ * visibilité ne se juge pas ici : seul l'auteur est masqué.
+ */
+function masquerFiche(fiche: Record<string, unknown>, champs: readonly string[], currentUserId: string): Record<string, unknown> {
+  const masquee = masquerEntree(fiche, currentUserId)
+  if (!('partageCommunaute' in fiche) || estVisibleReferentiel(fiche, currentUserId)) return masquee
+  return Object.fromEntries(Object.entries(masquee).filter(([champ]) => champs.includes(champ)))
+}
+
+function masquerSousCle(valeur: unknown, champs: readonly string[], currentUserId: string): unknown {
   if (Array.isArray(valeur)) {
-    return valeur.map((e) => (estObjetSimple(e) ? masquerEntree(e, currentUserId) : e))
+    return valeur.map((e) => (estObjetSimple(e) ? masquerFiche(e, champs, currentUserId) : e))
   }
-  return estObjetSimple(valeur) ? masquerEntree(valeur, currentUserId) : valeur
+  return estObjetSimple(valeur) ? masquerFiche(valeur, champs, currentUserId) : valeur
 }
 
 /**
  * Copie de `valeur` dont aucune ligne de référentiel embarquée ne nomme un
- * autre compte. Les sous-arbres sans référentiel sont rendus par référence.
+ * autre compte, ni ne rend le contenu d'une fiche retirée du partage. Les
+ * sous-arbres sans référentiel sont rendus par référence.
  */
 export function masquerReferentielsEmbarques<T>(valeur: T, currentUserId: string): T {
   if (Array.isArray(valeur)) {
@@ -71,7 +102,7 @@ export function masquerReferentielsEmbarques<T>(valeur: T, currentUserId: string
   for (const [cle, element] of Object.entries(valeur)) {
     if (!estObjetSimple(element) && !Array.isArray(element)) continue
     let masque: unknown = masquerReferentielsEmbarques(element, currentUserId)
-    if (CLES_REFERENTIEL.has(cle)) masque = masquerSousCle(masque, currentUserId)
+    if (Object.hasOwn(CHAMPS_FICHE_RETIREE, cle)) masque = masquerSousCle(masque, CHAMPS_FICHE_RETIREE[cle], currentUserId)
     if (masque !== element) {
       if (!copie) copie = { ...valeur }
       copie[cle] = masque

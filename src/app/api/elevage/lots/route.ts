@@ -22,6 +22,7 @@ import { calculerTetesNonPondeuses, effectifPondeuses, estEspecePondeuse } from 
 import { createDepenseFromAchatAnimal } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
 import { especeAnimaleAccessible } from '@/lib/elevage/espece-accessible'
+import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { MOTIF_MISE_EN_PLACE_LOT, MOTIF_MODIFICATION_FICHE_LOT, MOTIFS_MOUVEMENTS_AUTOMATIQUES_LOT, messageRefusSuppressionLot } from '@/lib/elevage/traces-lot'
 
 export async function GET(request: NextRequest) {
@@ -177,7 +178,7 @@ export async function POST(request: NextRequest) {
     })
     invalidateKpi(session.user.id)
 
-    return NextResponse.json({ data: lot }, { status: 201 })
+    return NextResponse.json({ data: masquerReferentielsEmbarques(lot, session!.user.id) }, { status: 201 })
   } catch (error) {
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('POST /api/elevage/lots error:', error)
@@ -385,7 +386,7 @@ export async function PATCH(request: NextRequest) {
     })
     invalidateKpi(session.user.id)
 
-    return NextResponse.json({ data: lot })
+    return NextResponse.json({ data: masquerReferentielsEmbarques(lot, session!.user.id) })
   } catch (error) {
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
