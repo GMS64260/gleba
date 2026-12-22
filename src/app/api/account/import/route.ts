@@ -85,7 +85,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Ce compte contient déjà des données de ferme : la restauration est annulée et rien n'a été modifié. Restaurez la sauvegarde sur un compte vierge, ou videz d'abord ce compte (Paramètres > Zone de danger).",
+            "Ce compte contient déjà des données de ferme : la restauration est annulée et rien n'a été modifié. Restaurez la sauvegarde sur un compte vierge, ou videz d'abord ce compte (Paramètres, rubrique Compte et sécurité).",
           code: "COMPTE_DEJA_REMPLI",
           existants: e.existants,
         },

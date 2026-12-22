@@ -239,8 +239,9 @@ function RotationAncrage({ planche }: { planche: Planche }) {
   const anneeCourante = new Date().getFullYear()
   const etape = nbAnnees ? etapeCycleRotation(anneeCourante, planche.annee, nbAnnees) : null
   // D339 : l'identifiant d'un itinéraire personnel est une clé technique ; on affiche son nom.
+  // Celui que son auteur ne partage plus arrive sans nom.
   const detailEtape = planche.rotation?.details.find((d) => d.annee === etape)
-  const itpEtape = detailEtape?.itp ? nomAffichableItp(detailEtape.itp) : detailEtape?.itpId ?? null
+  const itpEtape = detailEtape?.itp ? nomAffichableItp(detailEtape.itp) : detailEtape?.itpId ? 'itinéraire indisponible' : null
 
   return (
     <div className="rounded-lg border border-slate-200 bg-white p-4">

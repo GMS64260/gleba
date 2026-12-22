@@ -277,13 +277,27 @@ describe('PUT /api/itps/[id] — semaines : conflit de période et règles du tr
     expect((await res.json()).error).toMatch(/plantation/i)
   })
 
-  it('annonce aussi l’incohérence déjà en base : le trigger refuse toute écriture sur cette ligne', async () => {
+  it('annonce aussi l’incohérence déjà en base dès qu’une semaine est écrite', async () => {
     mocks.findUnique.mockResolvedValue({ ...ITP_TOMATE, semaineRecolte: 8 })
 
-    const res = await PUT(requete({ notes: 'Paillage fin' }), params('cmperso1'))
+    const res = await PUT(requete({ semainePlantation: 11 }), params('cmperso1'))
 
     expect(res.status).toBe(400)
     expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  // Revue du 2026-12-22 : l'espèce a changé de mode d'implantation après coup, et
+  // l'itinéraire ne pouvait plus être retiré du partage avant une suppression de compte.
+  it.each([
+    ['le retrait du partage', { partageCommunaute: false }],
+    ['une note', { notes: 'Paillage fin' }],
+  ])('un itinéraire devenu incohérent accepte %s : aucune semaine n’est écrite', async (_, corps) => {
+    mocks.findUnique.mockResolvedValue({ ...ITP_TOMATE, semainePlantation: 7, partageCommunaute: true })
+
+    const res = await PUT(requete(corps), params('cmperso1'))
+
+    expect(res.status).toBe(200)
+    expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining(corps) }))
   })
 
   it('ne lit pas l’espèce et laisse passer une modification sans rapport avec les semaines', async () => {

@@ -18,13 +18,27 @@
  * dans l'assistant IA qui ne voyait plus que 122 ITP sur 673).
  */
 
-import { visibiliteReferentiel } from './referentiel-communaute'
+import { estVisibleReferentiel, masquerEntree, visibiliteReferentiel, type EntreeReferentiel } from './referentiel-communaute'
 import { ZONES_METROPOLE, zoneHorsReferenceMetropole } from './calendrier-climat'
 import type { ZoneClimat } from './terroir'
 
 /** Fragment `where` : ITP visible par cet utilisateur ET encore en service. */
 export function whereItpUtilisable(userId: string) {
   return { AND: [{ actif: true }, visibiliteReferentiel(userId)] }
+}
+
+const CHAMPS_ESPECE_PRIVEE = ['id', 'nom', 'userId', 'type', 'couleur', 'familleId', 'famille', 'modeSemis', 'typeCultureSemis']
+
+/**
+ * Espèce rendue avec un itinéraire. Son auteur peut la retirer du partage et y
+ * laisser l'itinéraire : un autre membre en lit de quoi la nommer et tracer le
+ * calendrier, pas les notes ni les prix (revue du 2026-12-22).
+ */
+export function especeDeLItineraire<T extends EntreeReferentiel>(espece: T | null | undefined, userId: string): Partial<T> | null {
+  if (!espece) return null
+  const entree = masquerEntree(espece, userId)
+  if (estVisibleReferentiel(espece, userId)) return entree
+  return Object.fromEntries(Object.entries(entree).filter(([champ]) => CHAMPS_ESPECE_PRIVEE.includes(champ))) as Partial<T>
 }
 
 /**

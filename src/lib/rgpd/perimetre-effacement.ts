@@ -278,7 +278,7 @@ export const PERIMETRE_EFFACEMENT = {
   BugStatusLog: { ...COMPTE, domaine: 'support', rattachement: 'parent', parent: 'BugReport', bases: ['RGPD_6_1_F'], motif: 'Historique de statut d’un signalement (`changedBy` = administrateur, SET NULL).' },
 
   // Communauté et référentiels contribués (suivent le compte)
-  Espece: { ...COMMUNAUTE, motif: 'Entrées de référentiel créées par le compte (`userId` nul = référentiel officiel).', condition: 'À la suppression du compte : privées effacées, partagées reprises par « Communauté Gleba » (`reprendreReferentielCommunaute`).' },
+  Espece: { ...COMMUNAUTE, motif: 'Entrées de référentiel créées par le compte (`userId` nul = référentiel officiel).', condition: 'À la suppression du compte : partagées reprises par « Communauté Gleba » ; privées effacées, ou détachées et toujours privées si un autre membre, une fiche partagée ou une rotation commune en dépend (`reprendreReferentielCommunaute`), puis effacées quand elles ne servent plus (`purgerFichesDetachees`), sauf signalement non rejeté, association de cultures ou contribution à l’encyclopédie.' },
   PorteGreffe: { ...COMMUNAUTE, motif: 'Entrées de référentiel créées par le compte.', condition: 'Même reprise communautaire que les espèces.' },
   EssenceBocagere: { ...COMMUNAUTE, motif: 'Entrées de référentiel créées par le compte.', condition: 'Même reprise communautaire que les espèces.' },
   EssenceForestiere: { ...COMMUNAUTE, motif: 'Entrées de référentiel créées par le compte.', condition: 'Même reprise communautaire que les espèces.' },
@@ -286,7 +286,7 @@ export const PERIMETRE_EFFACEMENT = {
   ITP: { ...COMMUNAUTE, motif: 'Itinéraires techniques créés par le compte.', condition: 'Même reprise communautaire que les espèces.' },
   EspeceAnimale: { ...COMMUNAUTE, motif: 'Entrées de référentiel animal créées par le compte.', condition: 'Même reprise communautaire que les espèces.' },
   RaceAnimale: { ...COMMUNAUTE, motif: 'Races créées par le compte.', condition: 'Même reprise communautaire que les espèces.' },
-  MediaReferentiel: { ...COMMUNAUTE, motif: 'Médias proposés au référentiel (`contributeur` SET NULL).', fichiers: '`public/uploads/referentiel/…` (dossier partagé, pas par compte).' },
+  MediaReferentiel: { ...COMMUNAUTE, motif: 'Médias proposés au référentiel (`contributeur` SET NULL).', condition: 'À la suppression du compte : effacés, fichiers compris, s’ils ne sont pas publiés, si leur fiche est privée ou si elle part avec le compte (`retirerPhotosReferentiel`) ; les autres conservés sous leur licence CC BY 4.0, avec le nom saisi pour le crédit.', fichiers: '`public/uploads/referentiel/…` (dossier partagé, pas par compte).' },
   Avis: { ...COMMUNAUTE, motif: 'Avis publiés sur des fiches du référentiel.' },
   PhotoAvis: { ...COMMUNAUTE, rattachement: 'parent', parent: 'Avis', motif: 'Photos d’un avis ou d’un témoignage (octets en base).', condition: 'Celles d’un `TemoignageRecolte` partent avec lui (cascade).' },
   Signalement: { ...COMMUNAUTE, motif: 'Signalements de contenus communautaires.' },

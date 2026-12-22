@@ -8,7 +8,8 @@ import prisma from '@/lib/prisma'
 import type { Prisma } from '@prisma/client'
 import { getISOWeek, getISOWeekYear, getISOWeeksInYear } from 'date-fns'
 import { whereItpUtilisable } from './itp-acces'
-import { visibiliteReferentiel } from './referentiel-communaute'
+import { masquerItinerairesPrives } from './rotations/itp-etapes'
+import { estVisibleReferentiel, visibiliteReferentiel } from './referentiel-communaute'
 import {
   chargerContexteEspeces,
   evaluerAssociations,
@@ -170,6 +171,8 @@ export interface EtapeRotationNonSuivie {
   especesPresentes: string[]
   /** Une autre culture de la même étape (succession) est déjà créée. */
   etapeEntamee: boolean
+  /** L'itinéraire de l'étape, ou son espèce, n'est plus partagé : « Créer » le refuserait. */
+  itineraireIndisponible: boolean
 }
 
 export interface RecoltePrevue {
@@ -530,6 +533,7 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
 
   for (const planche of planches) {
     if (!planche.rotation || planche.rotation.details.length === 0) continue
+    const etapes = masquerItinerairesPrives(planche.rotation.details, userId)
 
     const nbAnneesCycle = planche.rotation.nbAnnees || planche.rotation.details.length
 
@@ -557,7 +561,7 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
         .map((d) => d.itp!.especeId as string)
     )
 
-    for (const detail of planche.rotation.details) {
+    for (const [i, detail] of etapes.entries()) {
       if (detail.annee !== etapeCourante) continue
 
       // Filtrer par espece si demande
@@ -575,16 +579,20 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
       // étape à deux itinéraires de l'espèce comptait la culture deux fois.
       // Récoltée ou terminée, elle honore aussi l'étape (pas de suggestion
       // fantôme) ; le mode 2 applique ses filtres d'inventaire.
-      if (planche.cultures.some((c) => c.itpId === detail.itpId || c.especeId === detail.itp?.especeId)) continue
+      // L'espèce se compare avant le masque : une culture déjà créée honore aussi une étape indisponible.
+      const especePrevue = planche.rotation.details[i].itp?.especeId
+      if (planche.cultures.some((c) => c.itpId === detail.itpId || c.especeId === especePrevue)) continue
+
+      const itineraireIndisponible = !!detail.itpId && (!detail.itp || (!!detail.itp.espece && !estVisibleReferentiel(detail.itp.espece, userId)))
 
       // Bug R3/B (testeur) : ne pas injecter de culture « fantôme » à créer
       // quand la planche est DÉJÀ occupée par des cultures réelles cette
       // année (la suggestion de rotation polluait l'inventaire réel).
-      if (planche.cultures.length > 0) {
+      // Même chose pour un itinéraire que son auteur ne partage plus.
+      if (itineraireIndisponible || planche.cultures.length > 0) {
         // QA cmv2r2rl8 — écartée des listes, mais pas en silence.
-        const itpEtape = detail.itp
-          ? appliquerDecalageItp(detail.itp, decalageItpPourLecteur(detail.itp, userZone, userId))
-          : null
+        const itp = itineraireIndisponible ? null : detail.itp
+        const itpEtape = itp ? appliquerDecalageItp(itp, decalageItpPourLecteur(itp, userZone, userId)) : null
         const semainesEtape = coherenceSemaines({
           semaineSemis: itpEtape?.semaineSemis || null,
           semainePlantation: itpEtape?.semainePlantation || null,
@@ -601,9 +609,9 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
           rotationAnnee: detail.annee,
           rotationNbAnnees: nbAnneesCycle,
           annee,
-          itpId: detail.itpId,
-          especeId: detail.itp?.especeId || null,
-          especeCouleur: detail.itp?.espece?.couleur || null,
+          itpId: itineraireIndisponible ? null : detail.itpId,
+          especeId: itp?.especeId || null,
+          especeCouleur: itp?.espece?.couleur || null,
           semaineSemis: semainesEtape.semaineSemis,
           semainePlantation: semainesEtape.semainePlantation,
           semaineRecolte: semainesEtape.semaineRecolte,
@@ -619,6 +627,7 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
             ),
           ],
           etapeEntamee: planche.cultures.some((c) => especesEtape.has(c.especeId)),
+          itineraireIndisponible,
         })
         continue
       }
