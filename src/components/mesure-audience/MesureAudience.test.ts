@@ -56,6 +56,7 @@ function trouverBouton(arbre: unknown, libelle: string): Element | undefined {
 }
 
 const requete = vi.fn<typeof fetch>()
+const envoi = (appel = 0) => JSON.parse(String(requete.mock.calls[appel][1]?.body))
 let stockage: Map<string, string>
 beforeEach(() => {
   simulation.chemin = "/tarifs"
@@ -69,12 +70,12 @@ beforeEach(() => {
   vi.stubGlobal("window", Object.assign(new EventTarget(), {
     location: { origin: "https://gleba.example", search: "?token=secret", hash: "#secret" },
   }))
-  vi.stubGlobal("navigator", { doNotTrack: "0" })
+  vi.stubGlobal("navigator", { doNotTrack: "0", language: "fr-FR" })
   vi.stubGlobal("document", { referrer: "", title: "Titre privé à ne pas transmettre" })
   vi.stubGlobal("fetch", requete)
   requete.mockReset().mockResolvedValue({} as Response)
-  vi.stubEnv("NEXT_PUBLIC_MATOMO_URL", "https://mesure.example/statistiques/")
-  vi.stubEnv("NEXT_PUBLIC_MATOMO_SITE_ID", "7")
+  vi.stubEnv("NEXT_PUBLIC_SYNALYSE_URL", "https://mesure.example/statistiques/")
+  vi.stubEnv("NEXT_PUBLIC_SYNALYSE_CLE", "0123456789abcdef01234567")
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -107,12 +108,14 @@ describe("mesure des seules pages publiques sans session", () => {
     rendre(MesureAudience) // Réexécution d'effet, notamment en StrictMode.
     expect(requete).toHaveBeenCalledTimes(1)
     const [url, options] = requete.mock.calls[0]
-    expect(url).toBe("https://mesure.example/statistiques/matomo.php")
+    expect(url).toBe("https://mesure.example/statistiques/i")
     expect(options).toMatchObject({ method: "POST", credentials: "omit", mode: "no-cors", referrerPolicy: "no-referrer" })
-    const parametres = options?.body as URLSearchParams
-    expect(Object.fromEntries(parametres)).toEqual({
-      idsite: "7", rec: "1", apiv: "1", url: "https://gleba.example/tarifs",
-      action_name: "/tarifs", cookie: "0", send_image: "0",
+    // Une chaîne, sans en-tête : text/plain, donc aucune requête préalable.
+    expect(typeof options?.body).toBe("string")
+    expect(options?.headers).toBeUndefined()
+    expect(envoi()).toEqual({
+      k: "0123456789abcdef01234567", l: "fr-FR",
+      e: [{ t: "pageview", u: "https://gleba.example/tarifs" }],
     })
   })
 
@@ -128,9 +131,8 @@ describe("mesure des seules pages publiques sans session", () => {
   it("ne transmet que l'origine du référent externe", () => {
     vi.stubGlobal("document", { referrer: "https://recherche.example/prive?token=secret#fragment" })
     rendre(MesureAudience)
-    const body = requete.mock.calls[0][1]?.body as URLSearchParams
-    expect(body.get("urlref")).toBe("https://recherche.example")
-    expect(body.toString()).not.toContain("secret")
+    expect(envoi().e[0].r).toBe("https://recherche.example")
+    expect(String(requete.mock.calls[0][1]?.body)).not.toMatch(/secret|prive/)
   })
 
   it("cesse les appels après connexion et pendant la résolution de session", () => {
@@ -162,18 +164,24 @@ describe("mesure des seules pages publiques sans session", () => {
   })
 
   it.each(["", "http://mesure.example/", "invalide", "https://login:secret@mesure.example/", "https://mesure.example/?token=secret"])("aucun appel avec URL absente ou invalide : %s", (adresse) => {
-    vi.stubEnv("NEXT_PUBLIC_MATOMO_URL", adresse)
+    vi.stubEnv("NEXT_PUBLIC_SYNALYSE_URL", adresse)
     rendre(MesureAudience)
     expect(requete).not.toHaveBeenCalled()
   })
 
-  it.each(["", "0", "abc"])("aucun appel avec identifiant de site invalide : %s", (id) => {
-    vi.stubEnv("NEXT_PUBLIC_MATOMO_SITE_ID", id)
+  it.each(["", "7", "clé du site", "0123456789abcdef/../"])("aucun appel avec clé de site absente ou invalide : %s", (cle) => {
+    vi.stubEnv("NEXT_PUBLIC_SYNALYSE_CLE", cle)
     rendre(MesureAudience)
     expect(requete).not.toHaveBeenCalled()
   })
 
-  it("ne bloque pas la navigation si Matomo est indisponible", async () => {
+  it("accepte une installation sans barre finale", () => {
+    vi.stubEnv("NEXT_PUBLIC_SYNALYSE_URL", "https://mesure.example/statistiques")
+    rendre(MesureAudience)
+    expect(requete.mock.calls[0][0]).toBe("https://mesure.example/statistiques/i")
+  })
+
+  it("ne bloque pas la navigation si Synalyse est indisponible", async () => {
     requete.mockRejectedValue(new Error("Réseau indisponible"))
     expect(() => rendre(MesureAudience)).not.toThrow()
     await Promise.resolve()
@@ -209,7 +217,7 @@ describe("opposition depuis les commandes réellement affichées", () => {
     expect(requete).toHaveBeenCalledTimes(1)
   })
 
-  it("le bouton de confidentialité refuse sans requête Matomo et conserve les autres choix", () => {
+  it("le bouton de confidentialité refuse sans requête de mesure et conserve les autres choix", () => {
     stockage.set(CLE_CHOIX_COOKIES, JSON.stringify({ marketing: false, personnalisation: true }))
     rendre(OppositionMesureAudience)
     const arbre = rendre(OppositionMesureAudience)

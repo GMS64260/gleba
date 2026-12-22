@@ -1,24 +1,36 @@
 import { mesureAudienceRefusee } from "@/lib/consentement-cookies"
 import { estPageMesuree } from "./pages"
 
+/** Point de collecte et clé publique du site ; null si la mesure n'est pas réglée. */
 function configuration() {
-  const adresse = process.env.NEXT_PUBLIC_MATOMO_URL
-  const site = process.env.NEXT_PUBLIC_MATOMO_SITE_ID
-  if (!adresse || !site || !/^[1-9]\d*$/.test(site)) return null
+  const adresse = process.env.NEXT_PUBLIC_SYNALYSE_URL
+  const cle = process.env.NEXT_PUBLIC_SYNALYSE_CLE
+  if (!adresse || !cle || !/^[0-9a-z]{8,64}$/i.test(cle)) return null
   try {
     const url = new URL(adresse)
     if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null
     if (!url.pathname.endsWith("/")) url.pathname += "/"
-    return { endpoint: new URL("matomo.php", url).href, site }
+    return { endpoint: new URL("i", url).href, cle }
   } catch {
     return null
   }
 }
 
+/** Site d'où vient le visiteur, réduit à son origine ; rien pour un accès direct ou une page de Gleba. */
+function origineExterne(): string | undefined {
+  try {
+    const { origin, protocol } = new URL(document.referrer)
+    // Le chemin d'un référent, ou un référent interne, peut contenir une donnée privée.
+    return origin !== window.location.origin && ["http:", "https:"].includes(protocol) ? origin : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
- * API HTTP Matomo : aucune bibliothèque différée, aucun cookie ou identifiant
- * visiteur. L'anonymisation IP et la rétention se configurent côté Matomo.
- * https://developer.matomo.org/api-reference/tracking-api
+ * Une page vue pour Synalyse : aucune bibliothèque, aucun cookie, rien d'écrit
+ * dans le navigateur, aucun identifiant de visiteur. Synalyse n'enregistre pas
+ * l'adresse IP. Format des envois : https://github.com/GMS64260/synalyse
  */
 export function envoyerPageVue(chemin: string): boolean {
   if (!estPageMesuree(chemin) || mesureAudienceRefusee()) return false
@@ -27,28 +39,15 @@ export function envoyerPageVue(chemin: string): boolean {
   const config = configuration()
   if (!config) return false
 
-  const donnees = new URLSearchParams({
-    idsite: config.site,
-    rec: "1",
-    apiv: "1",
-    url: `${window.location.origin}${chemin}`,
-    // Un titre dynamique ou un référent interne peut contenir une donnée privée.
-    action_name: chemin,
-    cookie: "0",
-    send_image: "0",
-  })
-  try {
-    const origine = new URL(document.referrer)
-    if (origine.origin !== window.location.origin && ["http:", "https:"].includes(origine.protocol)) {
-      donnees.set("urlref", origine.origin)
-    }
-  } catch {
-    // L'absence de référent est normale lors d'un accès direct.
-  }
-  // credentials:omit interdit aussi l'acceptation des Set-Cookie de Matomo.
+  // Une chaîne part en text/plain : aucune requête préalable, aucune réponse à lire.
   void fetch(config.endpoint, {
     method: "POST",
-    body: donnees,
+    body: JSON.stringify({
+      k: config.cle,
+      l: navigateur.language,
+      // Ni titre, ni paramètres, ni fragment : ils peuvent contenir une donnée privée.
+      e: [{ t: "pageview", u: `${window.location.origin}${chemin}`, r: origineExterne() }],
+    }),
     mode: "no-cors",
     credentials: "omit",
     referrerPolicy: "no-referrer",

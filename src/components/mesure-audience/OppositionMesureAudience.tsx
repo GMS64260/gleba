@@ -9,7 +9,7 @@ import {
   mesureAudienceRefusee,
 } from "@/lib/consentement-cookies"
 
-/** Le même choix local que le bandeau, sans aucun appel à Matomo. */
+/** Le même choix local que le bandeau, sans aucun appel au service de mesure. */
 export function OppositionMesureAudience() {
   const [refus, setRefus] = useState<boolean | null>(null)
   const [erreur, setErreur] = useState("")

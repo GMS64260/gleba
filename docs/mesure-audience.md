@@ -1,29 +1,34 @@
 # Mesure d’audience des pages publiques
 
-Matomo est désactivé tant que les deux variables publiques suivantes ne sont pas
-renseignées dans l’environnement de compilation Next.js :
+La mesure passe par [Synalyse](https://github.com/GMS64260/synalyse), un logiciel
+libre installé par l’éditeur. Elle est désactivée tant que les deux variables
+publiques suivantes ne sont pas renseignées dans l’environnement de compilation
+Next.js :
 
-- `NEXT_PUBLIC_MATOMO_URL` : URL HTTPS de l’installation Matomo, avec son éventuel
-  sous-répertoire, sans identifiants, paramètres ni fragment.
-- `NEXT_PUBLIC_MATOMO_SITE_ID` : identifiant numérique positif du site.
+- `NEXT_PUBLIC_SYNALYSE_URL` : URL HTTPS de l’installation Synalyse, avec son
+  éventuel sous-répertoire, sans identifiants, paramètres ni fragment.
+- `NEXT_PUBLIC_SYNALYSE_CLE` : clé publique du site, donnée par Synalyse dans
+  « Installer » (la valeur de `data-key`).
 
 Ces valeurs sont publiques ; aucune clé d’API ni aucun secret n’est nécessaire.
 Les changements nécessitent une nouvelle compilation pour être servis au client.
 
 Le client attend une session explicitement absente et ne mesure que les chemins
-publics autorisés. Les pages à jeton et le suivi de commande sont exclus. L’API
-HTTP Matomo reçoit une requête POST par page vue, sans cookies (envoi et réception
-interdits par `credentials: "omit"`), sans identifiant visiteur, sans titre
-personnalisé, paramètres d’URL ou fragment. Seule l’origine d’un référent externe
-peut être transmise. Aucun script Matomo, suivi de liens ou battement périodique
-n’est chargé. Le refus dans le bandeau ou dans `/confidentialite`, le réglage
-« Ne pas me pister » et Global Privacy Control empêchent les appels suivants.
-Un refus local n’attend pas la réponse du serveur de consentement.
+publics autorisés (`src/lib/mesure-audience/pages.ts`). Les pages à jeton et le
+suivi de commande sont exclus. Synalyse reçoit une requête `POST …/i` par page
+vue, sans cookies (envoi et réception interdits par `credentials: "omit"`), sans
+identifiant visiteur, sans titre, paramètres d’URL ou fragment. Elle porte la clé
+du site, l’adresse de la page, la langue du navigateur et, pour un référent
+externe, sa seule origine. Le traceur de Synalyse n’est pas chargé : rien n’est
+lu ni écrit dans le stockage du navigateur pour la mesure, hormis le refus
+éventuel. Ce refus, dans le bandeau ou dans `/confidentialite`, le réglage « Ne
+pas me pister » et Global Privacy Control empêchent les appels suivants. Un refus
+local n’attend pas la réponse du serveur de consentement.
 
-L’instance Matomo doit être configurée par son administrateur pour raccourcir les
-IP avant enregistrement et supprimer les données détaillées après 13 mois,
-conformément au texte de confidentialité. Ces réglages serveur ne sont pas
-vérifiables par les tests du dépôt. Le déploiement et leur contrôle restent à
-faire par Guillaume ; ce lot ne configure aucun service réel.
-
-Référence : [API HTTP de suivi Matomo](https://developer.matomo.org/api-reference/tracking-api).
+Synalyse n’enregistre pas l’adresse IP. Il en tire, avec l’agent du navigateur, le
+domaine et un sel renouvelé chaque nuit à minuit UTC, une empreinte qui ne
+reconnaît plus un visiteur ensuite. La conservation des visites détaillées se
+règle dans Synalyse : 395 jours, conformément au texte de confidentialité. Ce
+réglage, le mode « Mesurer sans bandeau de consentement », les domaines acceptés
+et les adresses exclues (postes de l’équipe, sondes) ne sont pas vérifiables par
+les tests de ce dépôt.
