@@ -84,8 +84,9 @@ export function CookieBanner() {
       const parsed: ConsentChoice = JSON.parse(raw)
       // Si > 13 mois, redemander
       const ageMs = Date.now() - new Date(parsed.date).getTime()
-      // Un accord donné à une mesure anonyme ne vaut pas pour la mesure détaillée.
-      if (ageMs > DUREE_CHOIX_MS || (parsed.analytics === true && parsed.mesure !== ACCORD_MESURE)) {
+      // Un accord donné à l'ancienne mesure, anonyme, reste ce qu'il est : ces visites sont comptées
+      // sans numéro, et le bandeau ne revient pas pour en demander plus.
+      if (ageMs > DUREE_CHOIX_MS) {
         setOpen(true)
       }
     } catch {

@@ -255,12 +255,20 @@ describe("mesure détaillée, seulement après accord", () => {
     expect(stockage.size).toBe(0)
   })
 
-  it("un accord donné pour la mesure anonyme ne vaut pas, et le bandeau revient", () => {
+  it("un accord donné pour la mesure anonyme n'ouvre qu'elle, sans faire revenir le bandeau", () => {
     accepter(new Date(), null)
     rendre(MesureAudience)
+    expect(requete).toHaveBeenCalledTimes(1)
+    expect(envoi()).not.toHaveProperty("d")
     expect(details()).toEqual([])
     expect(stockage.has(CLE_VISITEUR_MESURE)).toBe(false)
     simulation.etats = []
+    rendre(CookieBanner)
+    expect(rendre(CookieBanner)).toBeNull()
+  })
+
+  it("passé treize mois, le bandeau redemande un choix", () => {
+    accepter(new Date(Date.now() - DUREE_CHOIX_MS - 60_000), null)
     rendre(CookieBanner)
     expect(rendre(CookieBanner)).not.toBeNull()
   })
