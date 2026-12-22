@@ -25,9 +25,10 @@ lu ni écrit dans le stockage du navigateur pour la mesure, hormis le refus
 pas me pister » et Global Privacy Control empêchent les appels suivants. Un refus
 local n’attend pas la réponse du serveur de consentement.
 
-Synalyse n’enregistre pas l’adresse IP. Il en tire, avec l’agent du navigateur et
-un sel renouvelé chaque jour, une empreinte qui ne reconnaît pas un visiteur le
-lendemain. La conservation des visites détaillées se règle dans Synalyse : 395
-jours, conformément au texte de confidentialité. Ce réglage, les domaines
-acceptés et les adresses exclues (postes de l’équipe, sondes) ne sont pas
-vérifiables par les tests de ce dépôt.
+Synalyse n’enregistre pas l’adresse IP. Il en tire, avec l’agent du navigateur, le
+domaine et un sel renouvelé chaque nuit à minuit UTC, une empreinte qui ne
+reconnaît plus un visiteur ensuite. La conservation des visites détaillées se
+règle dans Synalyse : 395 jours, conformément au texte de confidentialité. Ce
+réglage, le mode « Mesurer sans bandeau de consentement », les domaines acceptés
+et les adresses exclues (postes de l’équipe, sondes) ne sont pas vérifiables par
+les tests de ce dépôt.

@@ -154,9 +154,9 @@ export default function ConfidentialitePage() {
             du consentement.
           </li>
           <li>
-            Mesure d&apos;audience des pages publiques, sans cookie : pages vues, site
-            d&apos;origine, type d&apos;appareil, système, navigateur et langue.
-            L&apos;adresse IP n&apos;est pas enregistrée (voir la section 11).
+            Mesure d&apos;audience des pages publiques, sans cookie : date et heure,
+            pages vues, site d&apos;origine, type d&apos;appareil, système, navigateur
+            et langue. L&apos;adresse IP n&apos;est pas enregistrée (voir la section 11).
           </li>
         </ul>
 
@@ -348,7 +348,10 @@ export default function ConfidentialitePage() {
           <li>Fichiers de relevés bancaires importés : 30 jours, puis effacement automatique.</li>
           <li>Journaux de connexion : 12 mois.</li>
           <li>Consentement aux cookies : 13 mois au maximum (délibération CNIL 2020-091).</li>
-          <li>Mesure d&apos;audience : données détaillées 13 mois, puis statistiques globales uniquement.</li>
+          <li>
+            Mesure d&apos;audience : détail des visites 13 mois, et jusqu&apos;à 6 mois de
+            plus dans nos sauvegardes ; ensuite, seulement des comptes par jour.
+          </li>
         </ul>
         <p>
           En cas de suppression de votre compte, ces durées ne s&apos;appliquent plus
@@ -447,16 +450,17 @@ export default function ConfidentialitePage() {
           une fois connecté à l&apos;application.
         </p>
         <p>
-          La mesure fonctionne sans cookie. Elle porte sur les pages vues, le site ou le
-          moteur de recherche d&apos;origine, le type d&apos;appareil, le système, le
-          navigateur et la langue. L&apos;adresse IP n&apos;est jamais enregistrée : elle sert, avec le
-          type de navigateur, à calculer un code qui change chaque jour, pour ne compter
-          qu&apos;une fois le visiteur d&apos;une même journée. D&apos;un jour à
-          l&apos;autre, vous n&apos;êtes pas reconnu.
-          Les données détaillées sont supprimées au bout de 13 mois ; seules des
-          statistiques globales sont conservées au-delà. Elles ne sont ni transmises à un
-          tiers, ni croisées avec votre compte, ni utilisées pour vous suivre sur
-          d&apos;autres sites.
+          La mesure fonctionne sans cookie. Elle porte sur la date et l&apos;heure, les
+          pages vues, le site ou le moteur de recherche d&apos;origine, le type
+          d&apos;appareil, le système, le navigateur et la langue. L&apos;adresse IP
+          n&apos;est jamais enregistrée : elle sert, avec le type de navigateur, à
+          calculer un code pour ne pas compter deux fois le même visiteur dans la
+          journée. Ce code change chaque nuit, à 1 h ou 2 h du matin selon la saison :
+          ensuite, vous n&apos;êtes plus reconnu.
+          Le détail des visites est supprimé au bout de 13 mois ; il ne reste alors que
+          des comptes par jour, par exemple le nombre de visites d&apos;une page. Ces
+          données ne sont ni transmises à un tiers, ni croisées avec votre compte, ni
+          utilisées pour vous suivre sur d&apos;autres sites.
         </p>
         <p>
           Vous pouvez vous opposer à cette mesure ci-dessous, ou en décochant
