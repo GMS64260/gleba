@@ -454,8 +454,9 @@ export default function ConfidentialitePage() {
           pages vues, le site ou le moteur de recherche d&apos;origine, le type
           d&apos;appareil, le système, le navigateur et la langue. L&apos;adresse IP
           n&apos;est jamais enregistrée : elle sert, avec le type de navigateur, à
-          calculer un code pour ne pas compter deux fois le même visiteur dans la
-          journée. Ce code change chaque nuit, à 1 h ou 2 h du matin selon la saison :
+          calculer un code, gardé avec ces informations, pour ne pas compter deux fois
+          le même visiteur dans la journée. Ce code change chaque nuit, à 1 h ou 2 h du
+          matin selon la saison :
           ensuite, vous n&apos;êtes plus reconnu.
           Le détail des visites est supprimé au bout de 13 mois ; il ne reste alors que
           des comptes par jour, par exemple le nombre de visites d&apos;une page. Ces
