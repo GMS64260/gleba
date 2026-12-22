@@ -1,8 +1,8 @@
 /**
  * Durées de conservation promises par /confidentialite, appliquées chaque nuit.
  *
- * La page annonce « Journaux de connexion : 12 mois » et « Consentement aux
- * cookies : 13 mois au maximum », mais aucune tâche ne purgeait ces tables :
+ * La page annonce une durée pour les journaux de connexion et pour les choix de
+ * cookies, mais aucune tâche ne purgeait ces tables :
  * une connexion manquée (adresse saisie, IP, navigateur) restait en base pour
  * toujours (revue du 2026-11-04). Les fiches privées gardées pour les membres qui
  * s'en servaient au départ de leur auteur partent dès que plus personne ne s'en
@@ -18,8 +18,6 @@ type Db = PrismaClient | Prisma.TransactionClient
 
 /** Journaux de connexion : 12 mois. */
 export const RETENTION_JOURNAL_CONNEXION_MOIS = 12
-/** Consentement aux cookies : 13 mois au maximum (délibération CNIL 2020-091). */
-export const RETENTION_CONSENTEMENT_MOIS = 13
 
 function moisAvant(maintenant: Date, mois: number): Date {
   const limite = new Date(maintenant)
@@ -36,7 +34,8 @@ export async function purgerDonneesExpirees(
       where: { createdAt: { lt: moisAvant(maintenant, RETENTION_JOURNAL_CONNEXION_MOIS) } },
     }),
     db.cookieConsent.deleteMany({
-      where: { createdAt: { lt: moisAvant(maintenant, RETENTION_CONSENTEMENT_MOIS) } },
+      // Chacun à l'échéance écrite le jour du choix : treize mois avant le 2026-12-22, trois ans depuis.
+      where: { expiresAt: { lt: maintenant } },
     }),
   ])
   const fiches = await purgerFichesDetachees(db)

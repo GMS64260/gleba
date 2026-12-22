@@ -109,7 +109,7 @@ export async function initNotifScheduler(): Promise<void> {
     })
 
     // Durées de conservation de /confidentialite (revue du 2026-11-04) :
-    // journaux de connexion (12 mois), consentements aux cookies (13 mois) et
+    // journaux de connexion (12 mois), choix de cookies (à leur échéance) et
     // fiches privées d'anciens membres dont plus personne ne se sert.
     cron.schedule("27 3 * * *", () => {
       purgerDonneesExpirees()

@@ -267,8 +267,12 @@ describe("mesure détaillée, seulement après accord", () => {
     expect(rendre(CookieBanner)).toBeNull()
   })
 
-  it("passé treize mois, le bandeau redemande un choix", () => {
-    accepter(new Date(Date.now() - DUREE_CHOIX_MS - 60_000), null)
+  it("passé trois ans, le bandeau redemande un choix ; pas avant", () => {
+    accepter(new Date(Date.now() - 1094 * 86_400_000), null)
+    rendre(CookieBanner)
+    expect(rendre(CookieBanner)).toBeNull()
+    accepter(new Date(Date.now() - 1096 * 86_400_000), null)
+    simulation.etats = []
     rendre(CookieBanner)
     expect(rendre(CookieBanner)).not.toBeNull()
   })
