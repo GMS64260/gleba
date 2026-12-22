@@ -158,6 +158,11 @@ export default function ConfidentialitePage() {
             pages vues, site d&apos;origine, type d&apos;appareil, système, navigateur
             et langue. L&apos;adresse IP n&apos;est pas enregistrée (voir la section 11).
           </li>
+          <li>
+            Avec votre accord, mesure détaillée des mêmes pages : en plus, un numéro
+            gardé dans votre navigateur et la campagne qui vous amène (voir la
+            section 11).
+          </li>
         </ul>
 
         <h3>2.7 Boutique en ligne</h3>
@@ -245,7 +250,7 @@ export default function ConfidentialitePage() {
         <ul>
           <li><strong>Exécution du contrat et mesures précontractuelles demandées</strong> : compte, fonctionnalités, commandes et demandes de site vitrine.</li>
           <li><strong>Obligation légale</strong> : comptabilité, traçabilité, registres réglementaires.</li>
-          <li><strong>Consentement</strong> : géolocalisation, notifications, cookies de marketing et de personnalisation, assistant IA et préparation facultative du POC de site vitrine.</li>
+          <li><strong>Consentement</strong> : géolocalisation, notifications, cookies de marketing et de personnalisation, mesure d&apos;audience détaillée, assistant IA et préparation facultative du POC de site vitrine.</li>
           <li><strong>Intérêt légitime</strong> : sécurité du service, prévention des abus, assistance et correction des défauts (fichiers de relevés bancaires conservés 30 jours), mesure d&apos;audience des pages publiques sans cookie.</li>
         </ul>
 
@@ -354,6 +359,7 @@ export default function ConfidentialitePage() {
           <li>
             Mesure d&apos;audience : détail des visites 13 mois, et jusqu&apos;à 6 mois de
             plus dans nos sauvegardes ; ensuite, seulement des comptes par jour.
+            Numéro de la mesure détaillée : 13 mois au plus dans votre navigateur.
           </li>
         </ul>
         <p>
@@ -422,7 +428,7 @@ export default function ConfidentialitePage() {
           elle ne collecte rien de plus que ce qui est décrit ci-dessus et ne contient
           aucun kit publicitaire ni outil de mesure tiers. Comme sur le site, les pages
           publiques affichées sans être connecté font l&apos;objet de la mesure
-          d&apos;audience sans cookie décrite en section 11. Elle demande deux
+          d&apos;audience décrite en section 11. Elle demande deux
           autorisations, toutes deux facultatives : la position, pour vous situer sur
           vos parcelles, et les notifications, pour vous alerter sur vos tâches et
           rappels. Vous pouvez les refuser ou les retirer dans les réglages Android.
@@ -432,7 +438,8 @@ export default function ConfidentialitePage() {
         <p>
           Le site utilise des cookies essentiels, toujours actifs, pour la session, le
           panier et la sécurité, et, avec votre consentement, des cookies de marketing
-          et de personnalisation. Vous pouvez modifier ou retirer votre choix à tout
+          et de personnalisation, ainsi que le numéro de la mesure d&apos;audience
+          détaillée. Vous pouvez modifier ou retirer votre choix à tout
           moment :
         </p>
         <p>
@@ -458,7 +465,8 @@ export default function ConfidentialitePage() {
           une fois connecté à l&apos;application.
         </p>
         <p>
-          La mesure fonctionne sans cookie. Elle porte sur la date et l&apos;heure, les
+          <strong>Sans action de votre part, la mesure n&apos;écrit rien dans votre
+          navigateur</strong> et fonctionne sans cookie. Elle porte sur la date et l&apos;heure, les
           pages vues, le site ou le moteur de recherche d&apos;origine, le type
           d&apos;appareil, le système, le navigateur et la langue. L&apos;adresse IP
           n&apos;est jamais enregistrée : elle sert, avec le type de navigateur, à
@@ -472,14 +480,26 @@ export default function ConfidentialitePage() {
           utilisées pour vous suivre sur d&apos;autres sites.
         </p>
         <p>
-          Vous pouvez vous opposer à cette mesure ci-dessous, ou en décochant
-          « Mesure d&apos;audience » dans le bandeau cookies. Le réglage « Ne pas me
-          pister » de votre navigateur est également respecté.
+          <strong>Avec votre accord, la mesure est détaillée</strong> : nous voulons
+          savoir comment les visiteurs découvrent Gleba, ce qu&apos;ils lisent d&apos;une
+          visite à l&apos;autre et quelles annonces sont utiles. Un numéro tiré au hasard
+          est alors écrit dans votre navigateur, pour 13 mois au plus, et relie vos
+          visites de ces mêmes pages. S&apos;y ajoute le nom de la campagne quand vous
+          arrivez par un lien qui en porte un. Ces visites sont gardées à part des
+          premières, sur le même serveur et pour la même durée. Elles ne sont ni
+          transmises à un tiers, ni croisées avec votre compte, ni utilisées pour vous
+          suivre sur d&apos;autres sites. Vous retirez votre accord par « Modifier mes
+          choix de cookies », plus haut : le numéro est effacé aussitôt.
+        </p>
+        <p>
+          Vous pouvez vous opposer à toute mesure ci-dessous, ou en refusant dans le
+          bandeau cookies : vos visites ne sont alors plus comptées. Le réglage « Ne pas
+          me pister » de votre navigateur est également respecté.
         </p>
         <OppositionMesureAudience />
 
         <p className="text-xs text-slate-500 mt-12">
-          Dernière mise à jour : 2026-12-22 — version 2.10.
+          Dernière mise à jour : 2026-12-22 — version 2.11.
         </p>
       </main>
     </div>

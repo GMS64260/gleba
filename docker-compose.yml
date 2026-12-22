@@ -27,6 +27,7 @@ services:
         # Mesure d'audience : sans ces deux valeurs dans .env, rien n'est mesuré.
         NEXT_PUBLIC_SYNALYSE_URL: ${NEXT_PUBLIC_SYNALYSE_URL:-}
         NEXT_PUBLIC_SYNALYSE_CLE: ${NEXT_PUBLIC_SYNALYSE_CLE:-}
+        NEXT_PUBLIC_SYNALYSE_CLE_ACCORD: ${NEXT_PUBLIC_SYNALYSE_CLE_ACCORD:-}
     container_name: gleba_app
     restart: unless-stopped
     environment:
