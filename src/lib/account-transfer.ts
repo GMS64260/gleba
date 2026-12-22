@@ -38,6 +38,7 @@ import {
   ajouterFichesCitees, champProprietaire, PLAFOND_REFERENTIELS_RECREES, recreerReferentielPersonnel, referentielsUtilises, remapperCompositionRation,
   type ModeleRestaure,
 } from "@/lib/portabilite/referentiels-personnels"
+import { avertissementConservees, avertissementLiensPerdus, LignesRestantes, reecrireLigne, resteTelleQuelle, vientDuCompte } from "@/lib/portabilite/lignes-restantes"
 import { sansCoordonneesBancaires } from "@/lib/comptabilite/fournisseur-public"
 import { FUSEAU_PAR_DEFAUT, FUSEAUX_PROPOSES, RETENTION_MESURES_JOURS, SEUIL_MESURES_BRUTES_EXPORT } from "@/lib/capteurs/connecteurs"
 import { marquerAgregatsSansBrut } from "@/lib/capteurs/agregats"
@@ -168,12 +169,18 @@ const REFERENTIELS_HORS_RELATION: Readonly<Record<string, readonly RelMeta[]>> =
  * Client et facture d'une vente de récolte, de fruits ou de bois : ces colonnes
  * n'ont pas de relation Prisma. Laissées telles quelles, elles désignaient la
  * facture ou le client d'un autre rang du compte restauré, et le FEC comptait
- * l'encaissement d'une vente sur une facture qui n'en venait pas.
+ * l'encaissement d'une vente sur une facture qui n'en venait pas. De même la
+ * culture, la planche et l'arbre d'une intervention.
  */
-const VENTES_HORS_RELATION: Readonly<Record<string, readonly RelMeta[]>> = {
+const LIENS_HORS_RELATION: Readonly<Record<string, readonly RelMeta[]>> = {
   Recolte: [
     { fkField: "clientId", targetModel: "Client", nullable: true },
     { fkField: "factureId", targetModel: "Facture", nullable: true },
+  ],
+  Intervention: [
+    { fkField: "cultureId", targetModel: "Culture", nullable: true },
+    { fkField: "plancheId", targetModel: "Planche", nullable: true },
+    { fkField: "arbreId", targetModel: "Arbre", nullable: true },
   ],
   RecolteArbre: [{ fkField: "clientId", targetModel: "Client", nullable: true }],
   ProductionBois: [{ fkField: "clientId", targetModel: "Client", nullable: true }],
@@ -320,6 +327,8 @@ export interface ExportResult {
   appVersion: string
   /** id utilisateur source (sert d'information ; non réutilisé tel quel) */
   sourceUserId: string
+  /** Date de création du compte source : « admin » existe sur toutes les installations. */
+  sourceUserCreatedAt?: string
   /** données : { Modèle: Row[] } */
   data: Record<string, Row[]>
   stats: Record<string, number>
@@ -423,9 +432,11 @@ export async function exportAccount(userId: string, appVersion = "1.0.0"): Promi
             childExportedIds.has(r.targetModel)),
       )
       // Si une FK propriétaire pointe vers un child pas encore traité, on
-      // attend le prochain tour.
+      // attend le prochain tour. Une auto-référence (lieu de détention parent)
+      // ne bloque pas : l'import la rattache en second passage.
       const waitingOnChild = meta.rels.some(
         (r) =>
+          r.targetModel !== meta.name &&
           manifest.get(r.targetModel)?.klass === "child" &&
           !childExportedIds.has(r.targetModel),
       )
@@ -529,6 +540,7 @@ export async function exportAccount(userId: string, appVersion = "1.0.0"): Promi
     exportDate: new Date().toISOString(),
     appVersion,
     sourceUserId: userId,
+    sourceUserCreatedAt: (await prisma.user.findFirst({ where: { id: userId }, select: { createdAt: true } }))?.createdAt.toISOString(),
     data,
     stats,
     avertissements,
@@ -721,12 +733,18 @@ export async function importAccount(
     if (Object.keys(existants).length > 0) throw new ErreurCompteDejaRempli(existants)
 
     const pending: PendingPatch[] = []
+    /** Lignes que le compte portait encore, par modèle. */
+    const restes = new Map<string, LignesRestantes>()
+    /** Lignes de la sauvegarde écartées au profit de celles du compte cible. */
+    const conservees = new Map<string, number>()
     const referencesStock: { delegate: string; pkField: string; newPk: unknown; type: string; oldId: string }[] = []
 
     // Fiches du compte encore là : restaurer sa propre sauvegarde ne les recrée pas.
     // Sans ce tri, sa variété d'une espèce retirée du partage ramenait à chaque
     // passage une copie de plus de cette espèce.
     const encoreLa = new Set<string>()
+    const compte = payload?.sourceUserCreatedAt ? await tx.user.findFirst({ where: { id: userId }, select: { createdAt: true } }) : null
+    const memeCompte = vientDuCompte(payload, userId, compte?.createdAt)
     for (const { name, delegate, klass, pkField, estCommunautaire } of payload?.sourceUserId === userId ? manifest.values() : []) {
       const proprietaire = klass === "referential" ? champProprietaire(name, estCommunautaire) : null
       if (!proprietaire || !pkField || !data[name]?.length) continue
@@ -946,6 +964,11 @@ export async function importAccount(
     )
     const ordered = topoOrder(manifest, dynamicModels)
 
+    // La fiche de l'exploitation est reprise de la sauvegarde : l'historique du
+    // régime de TVA la suit ENTIER. Une période du compte cible, absente du
+    // fichier, contredirait sinon le régime de la fiche restaurée.
+    if ((data.Exploitation ?? []).length) await tx.regimeTvaPeriode.deleteMany({ where: { userId } })
+
     for (const meta of ordered) {
       if (!meta.pkField) continue
       // Sécurité (contre-relecture du 2026-11-26) : même règle qu'à l'export.
@@ -969,6 +992,20 @@ export async function importAccount(
       const rows = [...(data[meta.name] ?? [])]
       if (meta.name === 'MouvementStockCommercial') rows.sort((a, b) => Number(!!a.origineRetourId) - Number(!!b.origineRetourId))
       const map = ensureMap(meta.name)
+      const horsRelation = [...(LIENS_HORS_RELATION[meta.name] ?? []), ...(REFERENTIELS_HORS_RELATION[meta.name] ?? [])]
+      const restantes = await LignesRestantes.lire({
+        modele: meta,
+        delegue: delegue(tx, meta.delegate),
+        userId,
+        parents: liensProprietaires.map((r) => ({ fkField: r.fkField, ids: restes.get(r.targetModel)?.reprises ?? [] })),
+        liens: new Map(meta.rels.map((r) => [r.fkField, restes.get(r.targetModel)])),
+        liensSansCle: new Map(horsRelation.map((r) => [r.fkField, restes.get(r.targetModel)])),
+        nouvelId: (champ, ancien) => idMap.get(horsRelation.find((r) => r.fkField === champ)?.targetModel ?? "")?.get(ancien),
+        fichier: rows,
+        memeCompte,
+        inutile: meta.name === 'MesureCapteur',
+      })
+      restes.set(meta.name, restantes)
       let count = 0
       let skip = 0
       // Brut des capteurs : inséré par lots, pas ligne par ligne (trois
@@ -1035,6 +1072,8 @@ export async function importAccount(
         // Résolution des FK. Les FK différées (référence en avant / cycle /
         // auto-référence) sont mises à null puis reconnectées en 2e passage.
         const deferredForRow: { fkField: string; targetModel: string; oldValue: unknown }[] = []
+        // Colonnes que la sauvegarde ne sait pas remplir : une ligne conservée y garde sa valeur.
+        const liensNonResolus = new Set<string>()
         let unresolvedRequired = false
 
         for (const rel of meta.rels) {
@@ -1046,6 +1085,7 @@ export async function importAccount(
 
           // Cible non migrée (exclue, ou référentiel à PK composite) → null
           if (!targetMeta || targetMeta.klass === "excluded") {
+            liensNonResolus.add(rel.fkField)
             if (rel.nullable) createData[rel.fkField] = null
             else unresolvedRequired = true
             continue
@@ -1057,6 +1097,7 @@ export async function importAccount(
           } else if (rel.nullable) {
             // référence pas encore connue → null maintenant, patch ensuite
             createData[rel.fkField] = null
+            liensNonResolus.add(rel.fkField)
             deferredForRow.push({ fkField: rel.fkField, targetModel: rel.targetModel, oldValue: oldVal })
           } else {
             unresolvedRequired = true
@@ -1070,11 +1111,12 @@ export async function importAccount(
 
         // Même remappage qu'une clé étrangère : rien ne garantit que la facture
         // et le client soient importés avant la vente, d'où le second passage.
-        for (const rel of VENTES_HORS_RELATION[meta.name] ?? []) {
+        for (const rel of LIENS_HORS_RELATION[meta.name] ?? []) {
           const ancien = createData[rel.fkField]
           if (ancien === null || ancien === undefined) continue
           const nouveau = idMap.get(rel.targetModel)?.get(ancien)
           createData[rel.fkField] = nouveau ?? null
+          if (nouveau === undefined) liensNonResolus.add(rel.fkField)
           if (nouveau === undefined) deferredForRow.push({ fkField: rel.fkField, targetModel: rel.targetModel, oldValue: ancien })
         }
 
@@ -1111,11 +1153,27 @@ export async function importAccount(
           // transaction et les créations suivantes échouent en silence tandis
           // que la fonction renvoyait quand même « N importés » (audit #50).
           await tx.$executeRawUnsafe("SAVEPOINT sp_row")
-          const created = await delegue(tx, meta.delegate).create({
-            data: createData,
-          })
+          const existante = restantes.prendre(oldPk, createData)
+          let newPk = existante?.[meta.pkField]
+          if (existante) {
+            // Ligne que le compte porte encore : elle garde son identifiant.
+            const { aEcrire, gardee } = restantes.ecarts(existante, createData)
+            for (const champ of liensNonResolus) delete aEcrire[champ]
+            if (gardee) conservees.set(meta.name, (conservees.get(meta.name) ?? 0) + 1)
+            if (resteTelleQuelle(meta.name)) {
+              await tx.$executeRawUnsafe("RELEASE SAVEPOINT sp_row")
+              if (oldPk !== null && oldPk !== undefined) map.set(oldPk, newPk)
+              skip++
+              continue
+            }
+            if (Object.keys(aEcrire).length > 0) {
+              const version = MODELES_A_VERSION_DE_FICHE.has(meta.name) ? { version: { increment: 1 } } : {}
+              await reecrireLigne(delegue(tx, meta.delegate), meta, existante, { ...aEcrire, ...version })
+            }
+          } else {
+            newPk = (await delegue(tx, meta.delegate).create({ data: createData }))[meta.pkField]
+          }
           await tx.$executeRawUnsafe("RELEASE SAVEPOINT sp_row")
-          const newPk = created[meta.pkField]
           if (oldPk !== null && oldPk !== undefined) map.set(oldPk, newPk)
           count++
 
@@ -1215,7 +1273,20 @@ export async function importAccount(
       }
       await delegue(tx, 'cibleReglement').update({ where: { id: pk }, data: { cle, ...(reference !== undefined ? { reference: String(reference) } : {}) } })
     }
+    // Lignes gardées avec leurs propres valeurs : la culture ou la planche qu'elles
+    // citent est revenue sous un nouveau numéro.
+    for (const [modele, restantes] of restes) {
+      const meta = manifest.get(modele)
+      if (!meta?.pkField) continue
+      const { lignes, perdus } = restantes.liensARenouer()
+      for (const { pk, data: liens } of lignes) await delegue(tx, meta.delegate).update({ where: { [meta.pkField]: pk }, data: liens })
+      if (perdus) warnings.push(avertissementLiensPerdus(perdus))
+    }
+    // Une seule station active, comme à l'écran : celle de la sauvegarde.
+    const stationsActives = (data.StationMeteo ?? []).filter((station) => station.active === true).flatMap((station) => idMap.get("StationMeteo")?.get(station.id) ?? []) as string[]
+    if (stationsActives.length) await tx.stationMeteo.updateMany({ where: { userId, active: true, id: { notIn: stationsActives } }, data: { active: false } })
     if (patched) warnings.push(`${patched} référence(s) différée(s) reconnectée(s).`)
+    for (const [modele, nombre] of conservees) warnings.push(avertissementConservees(modele, nombre))
 
     // Revue Codex du 2026-11-12 (CAP-01) : une journée d'agrégat restaurée
     // sans aucune mesure brute ce jour-là devient une part archivée. Une

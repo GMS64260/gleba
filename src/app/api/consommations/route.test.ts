@@ -299,6 +299,9 @@ describe('GET /api/consommations — unité de chaque sortie', () => {
     const res = await GET(new NextRequest('http://localhost/api/consommations'))
 
     const corps = await res.json()
+    // Aucun écran ne lit le prix de l'espèce : il ne sort pas d'une fiche retirée du partage.
+    const liste = mocks.consommationFindMany.mock.calls.map(([args]) => args).find((args) => args.include)
+    expect(liste.include.espece.select).toEqual({ id: true, nom: true, couleur: true })
     expect(corps.consommations.map((c: { unite: string }) => c.unite)).toEqual(['tige', 'kg', 'kg', 'kg'])
     expect(corps.stocksNet.Dahlia).toMatchObject({ unite: 'tige', stockNet: 18 })
     expect(corps.stocksNet.Tomate).toMatchObject({ unite: 'kg', stockNet: 4.5 })

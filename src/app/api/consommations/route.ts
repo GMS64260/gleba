@@ -51,7 +51,7 @@ export async function GET(request: NextRequest) {
       },
       include: {
         espece: {
-          select: { id: true, nom: true, couleur: true, prixKg: true }
+          select: { id: true, nom: true, couleur: true }
         },
         destination: {
           select: { id: true, description: true }
@@ -121,7 +121,7 @@ export async function POST(request: NextRequest) {
     const consommation = await prisma.consommation.findUniqueOrThrow({
       where: { id: sortie.consommationId },
       include: {
-        espece: { select: { id: true, nom: true, couleur: true, prixKg: true } },
+        espece: { select: { id: true, nom: true, couleur: true } },
         destination: { select: { id: true, description: true } },
       },
     })

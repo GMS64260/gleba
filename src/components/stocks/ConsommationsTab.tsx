@@ -65,7 +65,6 @@ interface Consommation {
     id: string
     nom?: string | null
     couleur: string | null
-    prixKg: number | null
   }
   destination: {
     id: string
