@@ -30,7 +30,7 @@ vi.mock("lucide-react", () => ({ Cookie: "svg", X: "svg" }))
 import { MesureAudience } from "./MesureAudience"
 import { OppositionMesureAudience } from "./OppositionMesureAudience"
 import { CookieBanner } from "@/components/CookieBanner"
-import { CLE_CHOIX_COOKIES } from "@/lib/consentement-cookies"
+import { ACCORD_MESURE, CLE_CHOIX_COOKIES, CLE_VISITEUR_MESURE, DUREE_CHOIX_MS } from "@/lib/consentement-cookies"
 import { estPageMesuree } from "@/lib/mesure-audience/pages"
 
 function rendre<T>(composant: () => T): T {
@@ -66,6 +66,7 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", {
     getItem: (cle: string) => stockage.get(cle) ?? null,
     setItem: (cle: string, valeur: string) => { stockage.set(cle, valeur) },
+    removeItem: (cle: string) => { stockage.delete(cle) },
   })
   vi.stubGlobal("window", Object.assign(new EventTarget(), {
     location: { origin: "https://gleba.example", search: "?token=secret", hash: "#secret" },
@@ -76,6 +77,7 @@ beforeEach(() => {
   requete.mockReset().mockResolvedValue({} as Response)
   vi.stubEnv("NEXT_PUBLIC_SYNALYSE_URL", "https://mesure.example/statistiques/")
   vi.stubEnv("NEXT_PUBLIC_SYNALYSE_CLE", "0123456789abcdef01234567")
+  vi.stubEnv("NEXT_PUBLIC_SYNALYSE_CLE_ACCORD", "76543210fedcba9876543210")
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -232,6 +234,117 @@ describe("opposition depuis les commandes réellement affichées", () => {
     stockage.set(CLE_CHOIX_COOKIES, "illisible")
     rendre(MesureAudience)
     vi.stubGlobal("localStorage", { getItem: () => { throw new Error("Stockage inaccessible") } })
+    rendre(MesureAudience)
+    expect(requete).not.toHaveBeenCalled()
+  })
+})
+
+describe("mesure détaillée, seulement après accord", () => {
+  const DETAIL = "76543210fedcba9876543210"
+  const details = () => requete.mock.calls
+    .filter(([url]) => String(url).endsWith("/i"))
+    .map(([, options]) => JSON.parse(String(options?.body)))
+    .filter((corps) => corps.k === DETAIL)
+  const accepter = (date = new Date(), mesure: string | null = ACCORD_MESURE) =>
+    stockage.set(CLE_CHOIX_COOKIES, JSON.stringify({ analytics: true, mesure, date: date.toISOString() }))
+
+  it("sans choix, rien n'est envoyé en détail ni écrit dans le navigateur", () => {
+    rendre(MesureAudience)
+    expect(requete).toHaveBeenCalledTimes(1)
+    expect(envoi()).not.toHaveProperty("d")
+    expect(stockage.size).toBe(0)
+  })
+
+  it("un accord donné pour la mesure anonyme ne vaut pas, et le bandeau revient", () => {
+    accepter(new Date(), null)
+    rendre(MesureAudience)
+    expect(details()).toEqual([])
+    expect(stockage.has(CLE_VISITEUR_MESURE)).toBe(false)
+    simulation.etats = []
+    rendre(CookieBanner)
+    expect(rendre(CookieBanner)).not.toBeNull()
+  })
+
+  it("un accord en cours ne fait pas revenir le bandeau ; périmé, il ne vaut plus rien", () => {
+    accepter()
+    rendre(CookieBanner)
+    expect(rendre(CookieBanner)).toBeNull()
+    accepter(new Date(Date.now() - DUREE_CHOIX_MS - 60_000))
+    stockage.set(CLE_VISITEUR_MESURE, "ancien-numero")
+    simulation.etats = []
+    rendre(MesureAudience)
+    expect(details()).toEqual([])
+  })
+
+  it("« Tout accepter » envoie aussitôt la page d'arrivée, avec sa campagne et rien d'autre de l'adresse", async () => {
+    window.location.search = "?token=secret&utm_source=lettre&utm_campaign=noel&email=ana%40exemple.test"
+    rendre(MesureAudience)
+    expect(requete).toHaveBeenCalledTimes(1)
+    simulation.etats = []
+    rendre(CookieBanner)
+    await trouverBouton(rendre(CookieBanner), "Tout accepter")!.props.onClick!()
+    const [corps, ...autres] = details()
+    expect(autres).toEqual([])
+    expect(corps).toEqual({
+      k: DETAIL, d: stockage.get(CLE_VISITEUR_MESURE), l: "fr-FR",
+      e: [{ t: "pageview", u: "https://gleba.example/tarifs?utm_source=lettre&utm_campaign=noel" }],
+    })
+    expect(corps.d).toMatch(/^[0-9a-f-]{36}$/)
+    expect(JSON.stringify(requete.mock.calls)).not.toMatch(/secret|ana%40|ana@/)
+  })
+
+  it("garde le même numéro d'une page à l'autre, à côté de la mesure anonyme", () => {
+    accepter()
+    rendre(MesureAudience)
+    rendre(MesureAudience)
+    simulation.chemin = "/"
+    rendre(MesureAudience)
+    expect(requete).toHaveBeenCalledTimes(4)
+    expect(new Set(details().map((corps) => corps.d)).size).toBe(1)
+  })
+
+  it.each(["Tout refuser", "M’opposer à la mesure d’audience"])("%s efface le numéro et arrête les deux mesures", async (libelle) => {
+    accepter()
+    rendre(MesureAudience)
+    expect(stockage.has(CLE_VISITEUR_MESURE)).toBe(true)
+    if (libelle === "Tout refuser") stockage.delete(CLE_CHOIX_COOKIES)
+    const composant = libelle === "Tout refuser" ? CookieBanner : OppositionMesureAudience
+    simulation.etats = []
+    rendre<unknown>(composant)
+    await trouverBouton(rendre<unknown>(composant), libelle)!.props.onClick!()
+    expect(stockage.has(CLE_VISITEUR_MESURE)).toBe(false)
+    requete.mockClear()
+    simulation.etats = []
+    simulation.chemin = "/"
+    rendre(MesureAudience)
+    expect(requete).not.toHaveBeenCalled()
+  })
+
+  it("lever l'opposition ne rend que la mesure anonyme", () => {
+    stockage.set(CLE_CHOIX_COOKIES, JSON.stringify({ analytics: false, marketing: true }))
+    rendre(OppositionMesureAudience)
+    trouverBouton(rendre(OppositionMesureAudience), "Autoriser la mesure sans cookie")!.props.onClick!()
+    expect(JSON.parse(stockage.get(CLE_CHOIX_COOKIES)!)).toEqual({ marketing: true })
+    simulation.etats = []
+    rendre(MesureAudience)
+    expect(requete).toHaveBeenCalledTimes(1)
+    expect(details()).toEqual([])
+  })
+
+  it("sans seconde clé, l'accord n'écrit rien et n'envoie que la mesure anonyme", () => {
+    vi.stubEnv("NEXT_PUBLIC_SYNALYSE_CLE_ACCORD", "")
+    accepter()
+    rendre(MesureAudience)
+    expect(requete).toHaveBeenCalledTimes(1)
+    expect(stockage.has(CLE_VISITEUR_MESURE)).toBe(false)
+  })
+
+  it("aucun détail une fois connecté, ni avec Ne pas me pister", () => {
+    accepter()
+    simulation.status = "authenticated"
+    rendre(MesureAudience)
+    simulation.status = "unauthenticated"
+    vi.stubGlobal("navigator", { doNotTrack: "1" })
     rendre(MesureAudience)
     expect(requete).not.toHaveBeenCalled()
   })
