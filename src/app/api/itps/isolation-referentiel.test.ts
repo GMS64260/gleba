@@ -97,6 +97,30 @@ describe('GET /api/itps/[id]', () => {
     expect(corps.espece.userId).toBe('communaute')
   })
 
+  // Revue du 2026-12-22 : l'espèce répondait 404, mais ses notes et ses prix sortaient ici.
+  it("n'en donne que de quoi la nommer quand son auteur a retiré l'espèce du partage, dans la liste aussi", async () => {
+    // Les calendriers lisent la famille, le mode de semis et le mode d'implantation.
+    const calendrier = { type: 'legume', couleur: '#7a5', familleId: 'Alliacées', famille: { id: 'Alliacées', couleur: '#555' }, modeSemis: 'direct', typeCultureSemis: 'pepiniere' }
+    const retiree = { ...especePartagee, ...calendrier, partageCommunaute: false, description: 'Note secrète', prixKg: 7.5 }
+    const attendue = { id: 'cm-esp', nom: 'Espèce partagée', userId: 'communaute', ...calendrier }
+    mocks.db.iTP = delegueMemoire([{ ...jeu.partagee, espece: retiree }])
+
+    const fiche = await GET(requete('GET', '/api/itps/i-cm-partagee'), params('i-cm-partagee'))
+    expect((await fiche.json()).espece).toEqual(attendue)
+    expect((await (await LISTE(requete('GET', '/api/itps'))).json()).data[0].espece).toEqual(attendue)
+
+    // Même chose dans la réponse quand on modifie son propre itinéraire.
+    mocks.db.iTP = delegueMemoire([{ ...jeu.moi, espece: retiree }])
+    const modifie = await PUT(requete('PUT', '/api/itps/i-cm-moi', { partageCommunaute: true }), params('i-cm-moi'))
+    expect((await modifie.json()).espece).toEqual(attendue)
+
+    // Son auteur, lui, la lit en entier.
+    mocks.db.iTP = delegueMemoire([{ ...jeu.partagee, espece: retiree }])
+    mocks.requireAuthApi.mockResolvedValue(sessionDe(AUTRE))
+    const pourLui = await GET(requete('GET', '/api/itps/i-cm-partagee'), params('i-cm-partagee'))
+    expect((await pourLui.json()).espece).toMatchObject({ userId: AUTRE, description: 'Note secrète', prixKg: 7.5 })
+  })
+
   it("le privé d'un autre compte répond 404, comme un inexistant", async () => {
     const res = await GET(requete('GET', '/api/itps/i-cm-privee'), params('i-cm-privee'))
     expect(res.status).toBe(404)

@@ -24,9 +24,10 @@ vi.mock('@/lib/terroir', async (importOriginal) => {
 })
 
 import prisma from '@/lib/prisma'
-import { getBesoinsPlants, getBesoinsSemences } from '../planification'
+import { getBesoinsPlants, getBesoinsSemences, getCulturesPrevuesEtEtapesNonSuivies } from '../planification'
 
 const mocked = prisma as unknown as {
+  planche: { findMany: ReturnType<typeof vi.fn> }
   culture: { findMany: ReturnType<typeof vi.fn> }
   iTP: { findMany: ReturnType<typeof vi.fn> }
 }
@@ -81,5 +82,48 @@ describe('repli ITP des besoins — isolation entre comptes', () => {
       expect(correspond(itps.partagee, where)).toBe(true)
     }
     expect(JSON.stringify(wheres)).not.toContain(AUTRE)
+  })
+})
+
+// Revue du 2026-12-22 : l'auteur peut repasser en privé un itinéraire qu'une
+// rotation commune cite déjà. L'étape restait proposée, et « Créer » la refusait.
+// Sautée en silence, elle faisait dire « Toutes les cultures sont déjà créées ».
+describe("étape de rotation dont l'itinéraire, ou son espèce, n'est plus partagé", () => {
+  const planche = (itp: { id: unknown }, cultures: object[] = []) => ({
+    id: 'p1', nom: 'B1', longueur: 10, largeur: 1, surface: 10, ilot: null, annee: 2026, rotationId: 'r1', cultures,
+    rotation: { id: 'r1', nbAnnees: 1, details: [{ id: 1, annee: 1, itpId: itp.id, itp }] },
+  })
+  const autreCulture = { especeId: 'ail', espece: { nom: 'Ail' }, itpId: null }
+  const surEspecePrivee = { ...itps.partagee, espece: { id: 'tomate', couleur: '#aa0000', userId: AUTRE, partageCommunaute: false } }
+
+  it.each([
+    ['itinéraire privé, planche sans culture', itps.privee, []],
+    ['itinéraire privé, planche déjà cultivée', itps.privee, [autreCulture]],
+    ['itinéraire partagé sur une espèce privée', surEspecePrivee, []],
+  ])("%s : pas proposée, mais signalée sans rien nommer", async (_nom, itp, cultures) => {
+    mocked.culture.findMany.mockResolvedValue([])
+    mocked.planche.findMany.mockResolvedValueOnce([planche(itp, cultures)])
+    const plan = await getCulturesPrevuesEtEtapesNonSuivies(MOI, 2026)
+    expect(plan.cultures).toEqual([])
+    expect(plan.etapesNonSuivies).toMatchObject([{
+      plancheId: 'B1', rotationAnnee: 1, itineraireIndisponible: true, itpId: null, especeId: null, especeCouleur: null, semaineSemis: null,
+    }])
+    expect(JSON.stringify(plan)).not.toContain(String(itp.id))
+  })
+
+  it.each([
+    ['cet itinéraire', { ...autreCulture, itpId: itps.privee.id }],
+    ['la même espèce, saisie à la main', { ...autreCulture, especeId: 'tomate', espece: { nom: 'Tomate' } }],
+  ])('une culture déjà créée avec %s honore l’étape : rien à signaler', async (_nom, culturePresente) => {
+    mocked.culture.findMany.mockResolvedValue([])
+    mocked.planche.findMany.mockResolvedValueOnce([planche(itps.privee, [culturePresente])])
+    expect((await getCulturesPrevuesEtEtapesNonSuivies(MOI, 2026)).etapesNonSuivies).toEqual([])
+  })
+
+  it('un itinéraire partagé reste proposé', async () => {
+    mocked.culture.findMany.mockResolvedValue([])
+    mocked.planche.findMany.mockResolvedValueOnce([planche(itps.partagee)])
+    const { cultures } = await getCulturesPrevuesEtEtapesNonSuivies(MOI, 2026)
+    expect(cultures).toMatchObject([{ itpId: itps.partagee.id, especeId: 'tomate' }])
   })
 })

@@ -189,6 +189,9 @@ export default function ConfidentialitePage() {
           avec la signature choisie, le texte et la date. Le formulaire le précise
           avant l’envoi. Les avis terrain historiques restent réservés aux membres.
           Les photos suivent leur propre procédure de proposition et de validation.
+          La suppression du compte efface celles qui ne sont pas publiées, ou dont la
+          fiche est privée ; les autres restent, sous la licence CC BY 4.0 acceptée à
+          l&apos;envoi, avec le nom que vous aviez indiqué pour le crédit.
         </p>
         <p>
           Une proposition documentaire comprend votre texte, ses sources, le motif
@@ -361,7 +364,7 @@ export default function ConfidentialitePage() {
         <h2>7. Supprimer votre compte et vos données</h2>
         <p>
           Vous pouvez supprimer votre compte vous-même, à tout moment, depuis{" "}
-          <strong>Paramètres</strong> puis <strong>Zone de danger</strong>. La
+          <strong>Paramètres</strong>, rubrique <strong>Compte et sécurité</strong>. La
           suppression est immédiate et définitive, et un e-mail de confirmation vous
           est envoyé. Vous pouvez aussi effacer vos seules données d&apos;exploitation
           en conservant votre compte.
@@ -377,7 +380,12 @@ export default function ConfidentialitePage() {
           sont pas supprimées : elles restent utiles aux autres membres et sont
           réattribuées au compte « Communauté Gleba », détachées de votre identité.
           Vous pouvez les repasser en privé avant de supprimer votre compte si vous
-          souhaitez qu&apos;elles disparaissent avec lui.
+          souhaitez qu&apos;elles disparaissent avec lui. Une fiche privée reste aussi si
+          elle sert encore à un autre membre, à une fiche partagée ou à une rotation
+          commune. Elle ne porte plus votre nom, n&apos;est pas proposée aux autres et
+          s&apos;efface quand plus aucun membre ne l&apos;a dans ses données, sauf si elle
+          est signalée, si elle figure dans une association de cultures ou si elle porte
+          des contributions à l&apos;encyclopédie.
         </p>
 
         <h2>8. Vos droits</h2>
@@ -471,7 +479,7 @@ export default function ConfidentialitePage() {
         <OppositionMesureAudience />
 
         <p className="text-xs text-slate-500 mt-12">
-          Dernière mise à jour : 2026-12-22 — version 2.9.
+          Dernière mise à jour : 2026-12-22 — version 2.10.
         </p>
       </main>
     </div>

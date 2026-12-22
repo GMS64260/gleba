@@ -26,11 +26,13 @@ vi.mock('@/lib/auth-utils', () => ({
   requireAdminApi: mocks.requireAdminApi,
 }))
 vi.mock('@/lib/prisma', () => ({ default: mocks.db }))
-vi.mock('@/lib/rotations/itp-etapes', () => ({
+vi.mock('@/lib/rotations/itp-etapes', async (original) => ({
+  ...(await original<typeof import('@/lib/rotations/itp-etapes')>()),
   etapesRotationInvalides: vi.fn(async () => []),
   messageEtapesInvalides: vi.fn(() => ''),
 }))
 
+import { GET as liste } from '../route'
 import { GET, PUT } from './route'
 
 const especes = jeuReferentiel((id, nom) => ({ id, nom, type: 'legume', familleId: null, famille: null }))
@@ -94,6 +96,53 @@ describe('GET /api/rotations/[id] — fiche', () => {
       ['Itinéraire Entrée Gleba', null, null],
     ])
     expect(corps.planches.map((p: Ligne) => p.id)).toEqual(['p1'])
+    expect(JSON.stringify(corps)).not.toContain(AUTRE)
+  })
+
+  // Revue du 2026-12-22 : l'auteur peut repasser en privé un itinéraire qu'une
+  // rotation commune cite déjà ; ses notes se lisaient encore ici.
+  it("l'itinéraire repassé en privé par un autre membre ne se lit plus, l'étape garde son identifiant", async () => {
+    const ligne = rotation()
+    ligne.details = [{ id: 3, rotationId: 'Rotation courte', annee: 1, itpId: 'i-cm-privee', itp: itps.privee }]
+    mocks.db.rotation = delegueMemoire([ligne])
+    const res = await GET(requete('GET', '/api/rotations/Rotation%20courte'), params('Rotation courte'))
+    const corps = await res.json()
+    expect(corps.details).toEqual([{ id: 3, rotationId: 'Rotation courte', annee: 1, itpId: 'i-cm-privee', itp: null }])
+    expect(JSON.stringify(corps)).not.toContain(String(itps.privee.nom))
+  })
+
+  it("l'espèce repassée en privé d'un itinéraire resté partagé ne donne que son nom, à la lecture et après une modification", async () => {
+    const retiree = { ...especes.privee, couleur: '#7a5', description: 'Note secrète', prixKg: 7.5 }
+    const ligne = { ...rotation(), details: [{ id: 5, rotationId: 'Rotation courte', annee: 1, itpId: 'i-cm-partagee', itp: { ...itps.partagee, espece: retiree } }] }
+    mocks.db.rotation = delegueMemoire([ligne])
+    mocks.db.$transaction = async (fn: (tx: unknown) => unknown) =>
+      fn({ rotation: { ...delegueMemoire([ligne]), update: vi.fn(async () => ligne) }, rotationDetail: mocks.db.rotationDetail })
+
+    const lue = await GET(requete('GET', '/api/rotations/Rotation%20courte'), params('Rotation courte'))
+    const modifiee = await PUT(requete('PUT', '/api/rotations/Rotation%20courte', { notes: 'cycle court' }), params('Rotation courte'))
+    for (const reponse of [lue, modifiee]) {
+      expect(reponse.status).toBe(200)
+      const { itp } = (await reponse.json()).details[0]
+      expect(itp.nom).toBe(itps.partagee.nom)
+      expect(itp.espece).toEqual({ id: retiree.id, nom: retiree.nom, type: 'legume', userId: 'communaute', couleur: '#7a5', familleId: null, famille: null })
+    }
+  })
+})
+
+// Revue du 2026-12-22 : la liste donnait encore l'espèce de l'itinéraire que la fiche masque.
+describe('GET /api/rotations — liste', () => {
+  it("l'itinéraire repassé en privé n'y donne pas son espèce, et aucun auteur ne sort", async () => {
+    const ligne = rotation()
+    ligne.details = [
+      { id: 3, annee: 1, itpId: 'i-cm-privee', itp: itps.privee },
+      { id: 4, annee: 2, itpId: 'i-cm-partagee', itp: itps.partagee },
+    ]
+    mocks.db.rotation = delegueMemoire([ligne])
+    const corps = await (await liste(requete('GET', '/api/rotations'))).json()
+    expect(corps.data[0].details).toEqual([
+      { id: 3, annee: 1, itpId: 'i-cm-privee', itp: null },
+      { id: 4, annee: 2, itpId: 'i-cm-partagee', itp: { id: 'i-cm-partagee', espece: expect.objectContaining({ id: 'cm-partagee' }) } },
+    ])
     expect(JSON.stringify(corps)).not.toContain(AUTRE)
   })
 })

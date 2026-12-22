@@ -12,12 +12,14 @@
  *
  * Règles :
  * - seules les lignes que le fichier marque personnelles sont recréées, jamais
- *   une entrée officielle absente de l'instance ;
+ *   une entrée officielle absente de l'instance ; la variété ou la race
+ *   officielle d'une espèce recréée la suit, en copie du compte ;
  * - la copie appartient au compte cible, n'est jamais partagée, reçoit un
  *   nouvel identifiant : l'entrée privée d'un autre compte n'est ni lue, ni
  *   réutilisée, ni modifiée ;
  * - une entrée du compte cible portant déjà le même nom est reprise plutôt que
- *   doublée ;
+ *   doublée, sauf si une autre entrée du fichier l'occupe : deux espèces du même
+ *   nom, la sienne et celle d'un autre membre, restent deux espèces ;
  * - ce qui relève de la modération ou du catalogue officiel (provenance,
  *   statut de validation, partage, variété « Non spécifiée » d'une espèce
  *   d'autrui) est remis à sa valeur « personnel » ;
@@ -27,6 +29,7 @@
  */
 
 import { normalizeReferentielKey, normalizeVarieteName } from "@/lib/normalize"
+import { PROPRIETAIRE_COMMUNAUTE } from "@/lib/referentiel-communaute"
 
 type Ligne = Record<string, unknown>
 
@@ -57,9 +60,9 @@ export function champProprietaire(modele: string, estCommunautaire: boolean): Ch
  * privée d'un autre compte (souvent le compte d'origine, sur la même instance)
  * bloque le même nom. La copie est alors renommée.
  */
-const UNICITES_INSTANCE: Record<string, { champs: string[]; nom: string }> = {
-  PorteGreffe: { champs: ["nom"], nom: "nom" },
-  RaceAnimale: { champs: ["especeAnimaleId", "nom"], nom: "nom" },
+const UNICITES_INSTANCE: Record<string, string[]> = {
+  PorteGreffe: ["nom"],
+  RaceAnimale: ["especeAnimaleId", "nom"],
 }
 
 /** Champs qui limitent la recherche d'un homonyme (une variété se nomme dans son espèce). */
@@ -86,7 +89,7 @@ function nouvelIdentifiantReferentiel(): string {
 }
 
 /** Clé de dédoublonnage recalculée depuis le nom, comme le font les routes de création. */
-const CLE_DEPUIS_NOM: Record<string, (nom: string) => string> = {
+const CLE_DEPUIS_NOM: Partial<Record<string, (nom: string) => string>> = {
   Espece: normalizeReferentielKey,
   ITP: normalizeReferentielKey,
   Variete: normalizeVarieteName,
@@ -139,6 +142,8 @@ export interface RecreationReferentiel {
   resoudre: (modeleCible: string, ancienId: unknown) => unknown | undefined
   /** L'entrée (identifiant déjà résolu) est-elle une copie ou une reprise du compte cible ? */
   estDuCompte: (modeleCible: string, id: unknown) => boolean
+  /** Une autre entrée du fichier correspond-elle déjà à celle-ci ? */
+  dejaPrise: (id: unknown) => boolean
 }
 
 /**
@@ -173,18 +178,42 @@ export async function recreerReferentielPersonnel(
     donnees.isPlaceholder = donnees.isPlaceholder === true && args.estDuCompte("Espece", donnees.especeId)
   }
   const cle = CLE_DEPUIS_NOM[modele]
-  if (cle) {
-    if (typeof donnees.nom === "string" && donnees.nom.trim()) donnees.nomNormalise = cle(donnees.nom)
-    else if (modele === "Variete") return null
-    else donnees.nomNormalise = null
+  const poserNom = (nom: string) => {
+    donnees.nom = nom
+    if (cle) donnees.nomNormalise = cle(nom)
   }
+  const origine = typeof donnees.nom === "string" && donnees.nom.trim() ? donnees.nom : null
+  if (origine) poserNom(origine)
+  else if (modele === "Variete") return null
+  else if (cle) donnees.nomNormalise = null
 
-  for (const homonyme of criteresHomonyme(modele, donnees)) {
-    const existante = await delegue.findFirst({
-      where: { ...homonyme, [proprietaire]: utilisateurCible },
-      select: { [pkField]: true },
-    })
-    if (existante) return { id: existante[pkField], reprise: true, renomme: null }
+  // Un nom occupé par une autre entrée du fichier, par un itinéraire d'une autre
+  // espèce ou, pour une unicité d'instance, par un autre compte : la copie est
+  // renommée, ou reprise sous ce nouveau nom si une restauration l'a déjà créée.
+  const unicite = UNICITES_INSTANCE[modele]
+  let renomme: string | null = null
+  for (let essai = 1; ; essai++) {
+    let occupe = false
+    for (const homonyme of criteresHomonyme(modele, donnees)) {
+      const existante = await delegue.findFirst({
+        where: { ...homonyme, [proprietaire]: utilisateurCible },
+        select: { [pkField]: true, ...(modele === "ITP" ? Object.fromEntries(PERIODE_ITP.map((champ) => [champ, true])) : {}) },
+      })
+      if (!existante) continue
+      // Sous un nom « (restauré) », la période aussi doit correspondre : ce peut être la copie d'un autre homonyme.
+      const autreItineraire = modele === "ITP" && (renomme ? PERIODE_ITP : ["especeId"]).some((champ) => (existante[champ] ?? null) !== (donnees[champ] ?? null))
+      // Une essence bocagère n'a pas de champ `nom` à changer : elle est reprise.
+      const libre = !origine || !args.dejaPrise(existante[pkField])
+      if (libre && !autreItineraire) return { id: existante[pkField], reprise: true, renomme }
+      occupe = true
+    }
+    if (!occupe && unicite && origine) {
+      occupe = (await delegue.count({ where: Object.fromEntries(unicite.map((champ) => [champ, donnees[champ]])) })) > 0
+    }
+    if (!occupe) break
+    if (!origine || essai > ESSAIS_RENOMMAGE) return null
+    renomme = `${origine} (${SUFFIXE}${essai > 1 ? ` ${essai}` : ""})`
+    poserNom(renomme)
   }
 
   if (modele === "ITP" && donnees.especeId !== null && donnees.especeId !== undefined) {
@@ -197,23 +226,6 @@ export async function recreerReferentielPersonnel(
       select: { [pkField]: true },
     })
     if (memePeriode) return { id: memePeriode[pkField], reprise: true, renomme: null, reprisePeriode: true }
-  }
-
-  let renomme: string | null = null
-  const unicite = UNICITES_INSTANCE[modele]
-  if (unicite && typeof donnees[unicite.nom] === "string") {
-    const origine = donnees[unicite.nom] as string
-    const pris = (nom: string) =>
-      delegue.count({ where: Object.fromEntries(unicite.champs.map((c) => [c, c === unicite.nom ? nom : donnees[c]])) })
-    let candidat = origine
-    for (let essai = 1; (await pris(candidat)) > 0; essai++) {
-      if (essai > ESSAIS_RENOMMAGE) return null
-      candidat = `${origine} (${SUFFIXE}${essai > 1 ? ` ${essai}` : ""})`
-    }
-    if (candidat !== origine) {
-      donnees[unicite.nom] = candidat
-      renomme = candidat
-    }
   }
 
   const id = nouvelIdentifiantReferentiel()
@@ -232,13 +244,17 @@ export interface ModeleRestaure {
 /**
  * Entrées de référentiel que les données du compte utilisent, directement ou
  * par une autre entrée utile (une variété tire son espèce, une race son espèce
- * animale). Une sauvegarde embarque tout le catalogue partagé visible de son
- * instance : sans ce tri, une restauration ailleurs le recopierait en entier
- * comme entrées privées du compte.
+ * animale). Les entrées dont `auteur` est propriétaire en sont aussi : sa variété
+ * tire l'espèce d'un autre ; `sauf` (« Modèle:identifiant ») écarte celles que le
+ * compte a encore, et une entrée de `gardees` ne tire pas les siennes. Une sauvegarde embarque tout le catalogue partagé
+ * visible de son instance : sans ce tri, une restauration ailleurs le recopierait
+ * en entier comme entrées privées du compte.
  */
 export function referentielsUtilises(
   modeles: readonly ModeleRestaure[],
-  data: Readonly<Record<string, readonly Ligne[] | undefined>>
+  data: Readonly<Record<string, readonly Ligne[] | undefined>>,
+  auteur: string | undefined,
+  { obligatoiresSeuls = false, sauf, gardees }: { obligatoiresSeuls?: boolean; sauf?: ReadonlySet<string>; gardees?: ReadonlySet<string> } = {}
 ): Map<string, Set<unknown>> {
   const referentiels = new Map(modeles.filter((m) => m.referentiel).map((m) => [m.name, m]))
   const utiles = new Map<string, Set<unknown>>()
@@ -249,10 +265,18 @@ export function referentielsUtilises(
     connus.add(id)
     return true
   }
+  const liens = (modele: ModeleRestaure) => (obligatoiresSeuls ? modele.relations.filter((rel) => !rel.nullable) : modele.relations)
   for (const modele of modeles) {
-    if (modele.referentiel) continue
+    if (modele.referentiel) {
+      const proprietaire = PROPRIETAIRE_PARTICULIER[modele.name] ?? "userId"
+      for (const ligne of data[modele.name] ?? []) {
+        if (!auteur || !modele.pkField || ligne[proprietaire] !== auteur) continue
+        if (!sauf?.has(`${modele.name}:${String(ligne[modele.pkField])}`)) noter(modele.name, ligne[modele.pkField])
+      }
+      continue
+    }
     for (const ligne of data[modele.name] ?? []) {
-      for (const rel of modele.relations) noter(rel.targetModel, ligne[rel.fkField])
+      for (const rel of liens(modele)) noter(rel.targetModel, ligne[rel.fkField])
       // Composition d'une ration : liste d'aliments portée par un champ JSON.
       if (modele.name === "PlanRation" && Array.isArray(ligne.composition)) {
         for (const element of ligne.composition) noter("Aliment", (element as Ligne | null)?.alimentId)
@@ -266,12 +290,60 @@ export function referentielsUtilises(
       const retenus = utiles.get(modele.name)
       if (!retenus?.size) continue
       for (const ligne of data[modele.name] ?? []) {
-        if (!retenus.has(ligne[modele.pkField])) continue
-        for (const rel of modele.relations) change = noter(rel.targetModel, ligne[rel.fkField]) || change
+        if (!retenus.has(ligne[modele.pkField]) || gardees?.has(`${modele.name}:${String(ligne[modele.pkField])}`)) continue
+        for (const rel of liens(modele)) change = noter(rel.targetModel, ligne[rel.fkField]) || change
       }
     }
   }
   return utiles
+}
+
+/**
+ * Ce qu'une sauvegarde donne d'une fiche que le compte ne voit plus : de quoi la
+ * nommer et lire les quantités saisies dessus. Le reste (notes, prix, réglages)
+ * appartient à son auteur.
+ */
+const CHAMPS_FICHE_CITEE: Record<string, readonly string[]> = {
+  Espece: ["id", "nom", "type", "uniteRendement"],
+  Variete: ["id", "nom", "nomNormalise", "especeId", "isPlaceholder"],
+  EspeceAnimale: ["id", "nom", "type", "filiere", "production"],
+}
+
+/**
+ * Complète une sauvegarde avec les fiches privées d'un autre membre dont dépendent
+ * les données du compte : leur auteur les a retirées du partage, ou est parti
+ * (`reprendreReferentielCommunaute`). Une culture, un stock ou un animal ne peut
+ * pas s'en passer, et sans elles toute la restauration était refusée (revue du
+ * 2026-12-22). La restauration en fait les copies du compte. Un lien facultatif
+ * (itinéraire, porte-greffe, race) n'en ajoute pas : il revient vide, avec un
+ * avertissement. L'auteur n'est pas nommé, mais le propriétaire reste marqué : la
+ * restauration ne recrée que les entrées qui en ont un. `lire` rend les champs
+ * demandés d'un référentiel, par identifiant.
+ */
+export async function ajouterFichesCitees(
+  modeles: readonly ModeleRestaure[],
+  data: Record<string, Ligne[]>,
+  auteur: string,
+  lire: (modele: ModeleRestaure, ids: unknown[], champs: readonly string[]) => Promise<Ligne[]>
+): Promise<void> {
+  const demandees = new Set<string>()
+  // Un tour de plus tant que des fiches s'ajoutent : une variété appelle son espèce.
+  for (let ajout = true; ajout; ) {
+    ajout = false
+    const citees = referentielsUtilises(modeles, data, auteur, { obligatoiresSeuls: true })
+    for (const modele of modeles) {
+      const { name, pkField } = modele
+      const champs = CHAMPS_FICHE_CITEE[name]
+      if (!pkField || !champs) continue
+      const presentes = new Set((data[name] ?? []).map((ligne) => ligne[pkField]))
+      const absentes = [...(citees.get(name) ?? [])].filter((id) => !presentes.has(id) && !demandees.has(`${name}:${id}`))
+      if (absentes.length === 0) continue
+      absentes.forEach((id) => demandees.add(`${name}:${id}`))
+      const lignes = (await lire(modele, absentes, champs)).map((ligne) => ({ ...ligne, userId: PROPRIETAIRE_COMMUNAUTE, partageCommunaute: false }))
+      data[name] = [...(data[name] ?? []), ...lignes]
+      if (lignes.length > 0) ajout = true
+    }
+  }
 }
 
 /** Réécrit les aliments d'une composition de ration ; rend le nombre d'éléments laissés tels quels. */

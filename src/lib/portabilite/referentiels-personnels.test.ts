@@ -1,7 +1,7 @@
 /* eslint-disable no-restricted-syntax -- Identifiants techniques exacts des modèles Prisma. */
-import { describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
-  champProprietaire, recreerReferentielPersonnel, referentielsUtilises, remapperCompositionRation, type RelationReferentiel,
+  ajouterFichesCitees, champProprietaire, recreerReferentielPersonnel, referentielsUtilises, remapperCompositionRation, type RelationReferentiel,
 } from "./referentiels-personnels"
 
 type Ligne = Record<string, unknown>
@@ -20,7 +20,7 @@ function table(initiales: Ligne[] = []) {
 
 const base = {
   pkField: "id", proprietaire: "userId" as const, utilisateurCible: "compte-cible",
-  relations: [] as RelationReferentiel[], resoudre: () => undefined, estDuCompte: () => false,
+  relations: [] as RelationReferentiel[], resoudre: () => undefined, estDuCompte: () => false, dejaPrise: () => false,
 }
 const especeDuFichier = {
   id: "cmsourceespece", nom: "Tomate de la ferme", nomNormalise: "tomate de la ferme",
@@ -53,6 +53,48 @@ describe("recréation d'un référentiel personnel à la restauration (FB-GJLDGZ
     const copie = await recreerReferentielPersonnel({ ...base, modele: "Espece", delegue: t, donnees: { ...especeDuFichier } })
     expect(copie).toEqual({ id: "cmdejala", reprise: true, renomme: null })
     expect(t.create).not.toHaveBeenCalled()
+  })
+
+  // Revue du 2026-12-22 : sa propre « Oca » et celle qu'un autre membre a retirée du
+  // partage revenaient sur la même espèce ; deux stocks y violaient l'unicité.
+  it("ne ramène pas deux entrées du fichier sur la même : la seconde est renommée, puis reprise sous ce nom", async () => {
+    const t = table([{ id: "cmsienne", nom: "Oca", nomNormalise: "oca", userId: "compte-cible" }])
+    const recreer = () => recreerReferentielPersonnel({
+      ...base, modele: "Espece", delegue: t, donnees: { id: "cmautre", nom: "Oca", userId: "communaute" }, dejaPrise: (id) => id === "cmsienne",
+    })
+    const premiere = await recreer()
+    expect(premiere).toMatchObject({ reprise: false, renomme: "Oca (restauré)" })
+    expect(t.lignes[1]).toMatchObject({ id: premiere!.id, nom: "Oca (restauré)", nomNormalise: "oca (restaure)", userId: "compte-cible" })
+    expect(await recreer()).toEqual({ id: premiere!.id, reprise: true, renomme: "Oca (restauré)" })
+    expect(t.lignes).toHaveLength(2)
+  })
+
+  it("ne reprend pas l'itinéraire du même nom prévu pour une autre espèce", async () => {
+    const t = table([{ id: "cmtomate", nom: "Printemps", nomNormalise: "printemps", especeId: "Tomate", userId: "compte-cible" }])
+    const copie = await recreerReferentielPersonnel({
+      ...base, modele: "ITP", delegue: t, donnees: { id: "cmcarotte", nom: "Printemps", especeId: "Carotte", userId: "tiers" },
+      relations: [{ fkField: "especeId", targetModel: "Espece", nullable: true }], resoudre: () => "Carotte",
+    })
+    expect(copie).toMatchObject({ reprise: false, renomme: "Printemps (restauré)" })
+    expect(t.lignes[1]).toMatchObject({ especeId: "Carotte", nomNormalise: "printemps (restaure)" })
+  })
+
+  it("ne reprend pas la copie d'un autre homonyme : sous un nom « (restauré) », les semaines doivent correspondre", async () => {
+    const printemps = { nomNormalise: "printemps", nom: "Printemps", especeId: "Tomate", userId: "compte-cible" }
+    const t = table([{ ...printemps, id: "cm10", semaineSemis: 10 }, { ...printemps, id: "cm12", nom: "Printemps (restauré)", nomNormalise: "printemps (restaure)", semaineSemis: 12 }])
+    const copie = await recreerReferentielPersonnel({
+      ...base, modele: "ITP", delegue: t, donnees: { id: "cm14", nom: "Printemps", especeId: "Tomate", semaineSemis: 14, userId: "tiers" }, dejaPrise: (id) => id === "cm10",
+      relations: [{ fkField: "especeId", targetModel: "Espece", nullable: true }], resoudre: () => "Tomate",
+    })
+    expect(copie).toMatchObject({ reprise: false, renomme: "Printemps (restauré 2)" })
+  })
+
+  it("reprend une essence bocagère du même nom, sans champ `nom` à changer", async () => {
+    const t = table([{ id: "cmaubepine", nomCommun: "Aubépine", nomLatin: "Crataegus", userId: "compte-cible" }])
+    const copie = await recreerReferentielPersonnel({
+      ...base, modele: "EssenceBocagere", delegue: t, donnees: { id: "cmautre", nomCommun: "Aubépine", nomLatin: "Crataegus", userId: "tiers" }, dejaPrise: () => true,
+    })
+    expect(copie).toEqual({ id: "cmaubepine", reprise: true, renomme: null })
   })
 
   it("réécrit les références internes et cherche l'homonyme d'une variété dans son espèce", async () => {
@@ -165,10 +207,72 @@ describe("tri des référentiels utiles au compte", () => {
       Variete: [{ id: "v1", especeId: "e1" }, { id: "v-catalogue", especeId: "e-catalogue" }],
       Culture: [{ id: 1, varieteId: "v1", plancheId: "p1" }, { id: 2, varieteId: null }],
       PlanRation: [{ id: "r1", composition: [{ alimentId: "a1", quantiteKg: 2 }, null] }],
-    })
+    }, undefined)
     expect(Object.fromEntries([...utiles].map(([modele, ids]) => [modele, [...ids]]))).toEqual({
       Variete: ["v1"], Aliment: ["a1"], Espece: ["e1"], Famille: ["f1"],
     })
+  })
+
+  it("une entrée gardée telle quelle ne tire pas ce dont elle dépend", () => {
+    const data = { Espece: [{ id: "e1", familleId: null }], Variete: [{ id: "v1", especeId: "e1" }], Culture: [{ id: 1, varieteId: "v1" }] }
+    expect([...referentielsUtilises(modeles, data, undefined).keys()]).toEqual(["Variete", "Espece"])
+    expect([...referentielsUtilises(modeles, data, undefined, { gardees: new Set(["Variete:v1"]) }).keys()]).toEqual(["Variete"])
+  })
+})
+
+// Une fiche qu'un autre membre a retirée du partage, ou laissée en partant, n'est
+// pas dans le fichier : une référence obligatoire y faisait refuser toute la restauration.
+describe("fiches d'un autre membre dont les données ne peuvent pas se passer (revue du 2026-12-22)", () => {
+  const facultative = (fkField: string, targetModel: string) => ({ fkField, targetModel, nullable: true })
+  const obligatoire = (fkField: string, targetModel: string) => ({ fkField, targetModel, nullable: false })
+  const modeles = [
+    { name: "Espece", referentiel: true, pkField: "id", relations: [] },
+    { name: "Variete", referentiel: true, pkField: "id", relations: [obligatoire("especeId", "Espece")] },
+    { name: "PorteGreffe", referentiel: true, pkField: "id", relations: [] },
+    { name: "UserStockVariete", referentiel: false, pkField: "id", relations: [obligatoire("varieteId", "Variete")] },
+    { name: "Culture", referentiel: false, pkField: "id", relations: [obligatoire("especeId", "Espece"), facultative("varieteId", "Variete")] },
+    { name: "Arbre", referentiel: false, pkField: "id", relations: [facultative("especeId", "Espece"), facultative("porteGreffeId", "PorteGreffe")] },
+  ]
+  /** Rend une ligne par identifiant, sauf « disparue » ; toutes les fiches ont l'espèce `e-parente`. */
+  const lire = vi.fn(async (_modele: { name: string }, ids: unknown[], champs: readonly string[]) =>
+    ids.filter((id) => id !== "disparue").map((id) => ({ id, nom: `Fiche ${String(id)}`, ...(champs.includes("especeId") ? { especeId: "e-parente" } : {}) })))
+  const demandes = () => lire.mock.calls.map(([modele, ids]) => [modele.name, ids])
+  beforeEach(() => { lire.mockClear() })
+
+  it("suit les liens obligatoires, de proche en proche, et ne lit que de quoi nommer la fiche", async () => {
+    const data: Record<string, Ligne[]> = {
+      Espece: [{ id: "e-visible" }], Variete: [],
+      UserStockVariete: [{ id: 1, varieteId: "v-retiree" }],
+      Culture: [{ id: 1, especeId: "e-visible" }, { id: 2, especeId: "e-retiree" }, { id: 3, especeId: "disparue" }],
+    }
+    await ajouterFichesCitees(modeles, data, "compte-source", lire)
+    expect(demandes()).toEqual([["Espece", ["e-retiree", "disparue"]], ["Variete", ["v-retiree"]], ["Espece", ["e-parente"]]])
+    expect(lire.mock.calls[0][2]).toEqual(["id", "nom", "type", "uniteRendement"])
+    // L'auteur n'est pas nommé ; la marque d'un propriétaire suffit à la restauration.
+    const autre = { userId: "communaute", partageCommunaute: false }
+    expect(data.Variete).toEqual([{ id: "v-retiree", nom: "Fiche v-retiree", especeId: "e-parente", ...autre }])
+    expect(data.Espece).toEqual([
+      { id: "e-visible" }, { id: "e-retiree", nom: "Fiche e-retiree", ...autre }, { id: "e-parente", nom: "Fiche e-parente", ...autre },
+    ])
+  })
+
+  it("part aussi des fiches du compte : sa variété, sans usage, garde l'espèce d'un autre", async () => {
+    const data: Record<string, Ligne[]> = { Espece: [], Variete: [
+      { id: "v-sienne", especeId: "e-retiree", userId: "compte-source" }, { id: "v-partagee", especeId: "e-inutile", userId: "tiers" },
+    ] }
+    await ajouterFichesCitees(modeles, data, "compte-source", lire)
+    expect(demandes()).toEqual([["Espece", ["e-retiree"]]])
+    // À la restauration, l'espèce ajoutée compte parmi les fiches utiles.
+    expect(referentielsUtilises(modeles, data, "compte-source").get("Espece")).toEqual(new Set(["e-retiree"]))
+    // Sauf si le compte qui restaure a encore cette variété : rien n'est à recréer.
+    expect(referentielsUtilises(modeles, data, "compte-source", { sauf: new Set(["Variete:v-sienne"]) }).size).toBe(0)
+  })
+
+  it("n'ajoute rien pour un lien facultatif, que l'application masque et que la restauration laisse vide", async () => {
+    await ajouterFichesCitees(modeles, {
+      Espece: [{ id: "e1" }], Culture: [{ id: 1, especeId: "e1", varieteId: "v-retiree" }], Arbre: [{ id: 1, especeId: "e-retiree", porteGreffeId: "p-retire" }],
+    }, "compte-source", lire)
+    expect(lire).not.toHaveBeenCalled()
   })
 })
 

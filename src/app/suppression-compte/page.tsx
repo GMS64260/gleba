@@ -44,8 +44,9 @@ export default function SuppressionComptePage() {
             <ol className="list-decimal space-y-2 pl-5">
               <li>Connectez-vous à votre compte sur gleba.fr ou dans l&apos;application Android.</li>
               <li>
-                Ouvrez <strong>Paramètres</strong>, puis faites défiler jusqu&apos;à la{" "}
-                <strong>Zone de danger</strong>.
+                Ouvrez <strong>Paramètres</strong>, rubrique{" "}
+                <strong>Compte et sécurité</strong>&nbsp;: la{" "}
+                <strong>Zone de danger</strong> est en bas.
               </li>
               <li>
                 Choisissez <strong>Supprimer mon compte</strong>, tapez{" "}
@@ -54,8 +55,9 @@ export default function SuppressionComptePage() {
             </ol>
             <p>
               La suppression est <strong>immédiate et définitive</strong>. Un e-mail de
-              confirmation vous est envoyé. Pensez à exporter vos données auparavant si
-              vous souhaitez les conserver : Paramètres puis « Exporter mes données ».
+              confirmation vous est envoyé. Si vous souhaitez garder vos données,
+              téléchargez-les auparavant&nbsp;: Paramètres, rubrique Sauvegardes et
+              données, « Télécharger ma sauvegarde ».
             </p>
           </section>
 
@@ -89,9 +91,15 @@ export default function SuppressionComptePage() {
               <li>verger, arbres et campagnes associées&nbsp;;</li>
               <li>animaux, lots, suivi sanitaire et registres d&apos;élevage&nbsp;;</li>
               <li>comptabilité, ventes, factures, justificatifs et boutique&nbsp;;</li>
-              <li>photos et documents que vous avez téléversés&nbsp;;</li>
+              <li>
+                photos et documents que vous avez téléversés, sauf les photos publiées
+                dans l&apos;encyclopédie (voir ci-dessous)&nbsp;;
+              </li>
               <li>sujets et réponses du forum et des fiches, ainsi que vos propositions documentaires&nbsp;;</li>
-              <li>fiches de référentiel que vous aviez gardées privées.</li>
+              <li>
+                fiches de référentiel que vous aviez gardées privées, sauf celles qui
+                servent encore à d&apos;autres (voir ci-dessous).
+              </li>
             </ul>
           </section>
 
@@ -107,10 +115,23 @@ export default function SuppressionComptePage() {
                 compte « Communauté Gleba » et ne portent plus votre nom.
               </li>
               <li>
+                Une fiche privée reste aussi si elle sert encore : à un autre membre, parce
+                que vous l&apos;aviez partagée un temps, à une fiche partagée ou à une
+                rotation commune. Elle ne porte plus votre nom, n&apos;est pas proposée aux
+                autres et s&apos;efface quand plus aucun membre ne l&apos;a dans ses données,
+                sauf si elle est signalée, si elle figure dans une association de cultures ou
+                si elle porte des contributions à l&apos;encyclopédie.
+              </li>
+              <li>
                 Les versions documentaires déjà publiées dans l’encyclopédie
                 restent dans leur historique, avec la signature « Ancien membre »
                 et sans lien vers votre compte. Les propositions non publiées
                 sont supprimées.
+              </li>
+              <li>
+                Les photos publiées dans l&apos;encyclopédie restent sur les fiches visibles
+                de tous, avec le nom que vous aviez indiqué pour le crédit, selon la licence
+                CC BY 4.0 acceptée à l&apos;envoi. Vos autres photos sont supprimées.
               </li>
               <li>
                 Les journaux techniques de connexion et de sécurité sont conservés jusqu&apos;à{" "}
@@ -131,13 +152,14 @@ export default function SuppressionComptePage() {
             <p>
               Vous pouvez aussi effacer vos données de culture (cultures, jardin, verger et capteurs){" "}
               <strong>en gardant votre compte</strong>, pour repartir d&apos;une base
-              vierge : Paramètres, Zone de danger, « Supprimer mes données de culture ».
+              vierge : Paramètres, rubrique Compte et sécurité, « Supprimer mes données de
+              culture ».
             </p>
           </section>
 
           <div className="flex flex-wrap gap-3 pt-2">
             <Button asChild>
-              <Link href="/parametres">
+              <Link href="/parametres?rubrique=securite">
                 <Trash2 className="mr-2 h-4 w-4" />
                 Aller dans mes paramètres
               </Link>

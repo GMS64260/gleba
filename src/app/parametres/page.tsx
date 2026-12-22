@@ -25,6 +25,7 @@ import { MODULES, MODULE_IDS, type ModuleId } from '@/lib/modules'
 import { useElevageModes } from '@/hooks/use-elevage-modes'
 import { ELEVAGE_MODES, ELEVAGE_MODE_IDS, type ElevageModeId } from '@/lib/elevage-modes'
 import { seDeconnecter } from '@/lib/deconnexion'
+import { messageErreurReponse } from '@/lib/api-erreur'
 import { confirmDialog } from '@/lib/global-dialog'
 import { todayLocalISO } from '@/lib/format-utils'
 import { useIsDemoAccount } from '@/hooks/use-is-demo'
@@ -653,25 +654,29 @@ function ParametresContent() {
         body: JSON.stringify(passwordRequis ? { password: deleteAccountPassword } : {}),
       })
 
-      const result = await response.json()
-      if (!response.ok) {
-        throw new Error(result.error || 'Erreur lors de la suppression du compte')
-      }
+      // 404 : une demande partie en même temps, d'un autre onglet ou de l'administration, a abouti.
+      if (!response.ok && response.status !== 404) throw new Error(await messageErreurReponse(response))
 
       setDeleteAccountDialogOpen(false)
       toast({
         title: 'Compte supprimé',
-        description: 'Vos données ont été effacées. Un email de confirmation vous a été envoyé.',
+        description: `Vos données ont été effacées.${response.ok ? ' Un email de confirmation vous a été envoyé.' : ''}`,
+        duration: 20000,
       })
 
       // Le compte n'existe plus : on ferme la session côté client pour éviter
-      // de naviguer avec un JWT qui ne référence plus aucun utilisateur.
-      await seDeconnecter({ callbackUrl: '/' })
+      // de naviguer avec un JWT qui ne référence plus aucun utilisateur. Si le
+      // réseau tombe ici, l'annonce reste : le compte, lui, est bien supprimé.
+      await seDeconnecter({ callbackUrl: '/' }).catch(() => setDeletingAccount(false))
     } catch (err) {
       toast({
         variant: 'destructive',
         title: 'Erreur',
-        description: err instanceof Error ? err.message : 'Impossible de supprimer le compte',
+        // `fetch` n'échoue ainsi que sans réponse : la suppression a pu aboutir.
+        description: err instanceof TypeError
+          ? 'La réponse n’est pas arrivée. Si vous recevez l’email de confirmation, votre compte est supprimé ; sinon, recommencez.'
+          : err instanceof Error ? err.message : 'Impossible de supprimer le compte',
+        duration: 20000,
       })
       setDeletingAccount(false)
     } finally {
@@ -1360,7 +1365,8 @@ function ParametresContent() {
                   <p className="text-sm text-slate-600">
                     Supprime définitivement votre compte, vos données et vos fichiers.
                     Les fiches de référentiel que vous avez partagées avec la communauté
-                    sont conservées sous le nom « Communauté Gleba ».{' '}
+                    sont conservées sous le nom « Communauté Gleba ». Une fiche privée qui sert
+                    encore à d&apos;autres reste aussi, sans votre nom.{' '}
                     <Link href="/suppression-compte" className="underline underline-offset-2">
                       En savoir plus
                     </Link>
@@ -1489,7 +1495,10 @@ function ParametresContent() {
             </ul>
             <p className="mt-3 text-xs">
               Vos fiches de référentiel partagées avec la communauté sont conservées,
-              réattribuées à « Communauté Gleba » et détachées de votre identité.
+              réattribuées à « Communauté Gleba » et détachées de votre identité. Une fiche
+              privée qui sert encore à d&apos;autres reste aussi, sans votre nom. Vos photos
+              publiées dans l&apos;encyclopédie restent sur les fiches visibles de tous, avec
+              le nom indiqué pour le crédit.
             </p>
           </div>
           <div className="space-y-2">
