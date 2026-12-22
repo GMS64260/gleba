@@ -29,8 +29,14 @@ export function GlobalDialogHost() {
     return () => registerDialogHost(null)
   }, [showNext])
 
+  // ConfirmDialog confirme (`onConfirm`) puis se ferme (`onOpenChange`) : deux
+  // appels pour une seule réponse. Le second ne doit ni répondre à la requête
+  // suivante ni la faire disparaître (revue du 2026-12-21).
+  const regleeRef = React.useRef<number | null>(null)
   const settle = (value: boolean) => {
-    if (current) current.resolve(value)
+    if (!current || regleeRef.current === current.id) return
+    regleeRef.current = current.id
+    current.resolve(value)
     // Affiche la requête suivante de la file (s'il y en a une).
     setCurrent(queueRef.current.shift() ?? null)
   }

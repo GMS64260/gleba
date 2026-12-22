@@ -38,6 +38,7 @@ import {
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
+import { signalerFromagesEcartes } from "@/lib/elevage/signalement-fromages"
 import { champsDateLimite, erreurSaisieDateLimite, libelleDateLimite, type TypeDateLimite } from "@/lib/elevage/date-limite-fromage"
 import { libelleJourCivil } from "@/lib/jour-civil"
 import { ChampDateLimiteFromage } from "./ChampDateLimiteFromage"
@@ -88,6 +89,8 @@ type Collecte = {
   cellulesParMl: number | null
   temperatureC: string | number | null
   ecarteAttente: boolean
+  /** Écartement demandé par l'éleveur : seul un choix explicite le lève. */
+  ecarteManuel?: boolean
   lotFromageId: string | null
   lotFromage: { id: string; numeroLot: string; typeFromage: string } | null
   animal: { id: number; nom: string | null; identifiant: string | null } | null
@@ -116,9 +119,13 @@ type LotFromage = {
   statutBioSnapshot: string | null
   traitementThermique: string
   ingredients?: string | null
-  collectes: { id: string }[]
+  collectes: { id: string; quantiteLitres: string; ecarteAttente: boolean }[]
   ventesProduit: { id: number }[]
 }
+
+/** Litres écartés parmi les traites d'une fabrication ; 0 si aucune ne l'est. */
+const litresEcartes = (lot: LotFromage) =>
+  lot.collectes.reduce((total, c) => (c.ecarteAttente ? total + Number(c.quantiteLitres) : total), 0)
 
 function todayIso(): string {
   return todayLocalISO()
@@ -884,12 +891,40 @@ function CollecteView() {
           toast({ title: "Lait écarté (délai d'attente)", description: json.info })
         }
         reload()
+        signalerFromagesEcartes(json)
       }
     } catch {
       toast({ variant: "destructive", title: "Traite non enregistrée", description: "Connexion interrompue : la valeur saisie n'a pas été enregistrée." })
       reload()
     } finally {
       setSavingKey(null)
+    }
+  }
+
+  // Seul chemin qui remet dans le lait utilisable une traite écartée à la main :
+  // corriger un soin ou redater la traite ne lève plus ce choix.
+  const [leveeEnCours, setLeveeEnCours] = React.useState<string | null>(null)
+  const leverEcartement = async (c: Collecte) => {
+    const question = c.lotFromage
+      ? `Cette traite a servi au lot ${c.lotFromage.numeroLot}. Sans écartement, Gleba ne demandera plus de confirmation pour elle avant de vendre ce fromage.`
+      : "Remettre cette traite dans le lait utilisable ? Elle pourra de nouveau être transformée ou vendue."
+    if (!(await confirmDialog(question, { title: "Lever l’écartement", confirmLabel: "Lever l’écartement", variant: "warning" }))) return
+    setLeveeEnCours(c.id)
+    try {
+      const res = await fetch("/api/elevage/collectes-lait", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: c.id, ecarteAttente: false }),
+      }).catch(() => null)
+      const json = await res?.json().catch(() => null)
+      if (!res?.ok) {
+        toast({ variant: "destructive", title: "Écartement non levé", description: json?.error ?? "Vérifiez votre connexion puis réessayez." })
+        return
+      }
+      toast({ title: json?.info ? "Traite toujours écartée" : "Écartement levé", description: json?.info ?? undefined })
+      reload()
+    } finally {
+      setLeveeEnCours(null)
     }
   }
 
@@ -1149,7 +1184,7 @@ function CollecteView() {
         <div className="flex flex-wrap gap-3 text-xs text-slate-600">
           <span className="inline-flex items-center gap-1">
             <span className="inline-block w-3 h-3 bg-amber-100 border border-amber-300 rounded-sm" />
-            Lait écarté (temps d’attente vétérinaire)
+            Lait écarté (temps d’attente vétérinaire ou à la main)
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="inline-block w-3 h-3 bg-emerald-100 border border-emerald-300 rounded-sm" />
@@ -1182,9 +1217,28 @@ function CollecteView() {
                       {collecte.causeAttente.motif ? ` · Motif : ${collecte.causeAttente.motif}` : ""}
                       {" · "}délai lait jusqu&apos;au{" "}
                       <strong>{new Date(collecte.causeAttente.finAttenteLait).toLocaleDateString("fr-FR")} inclus</strong>
+                      {collecte.ecarteManuel ? ". Écartée aussi à la main." : ""}
                     </p>
                   ) : (
                     <p className="mt-1 text-xs text-slate-600">Motif : écartement manuel.</p>
+                  )}
+                  {collecte.lotFromage && (
+                    <p className="mt-1 text-xs text-amber-800">
+                      Déjà transformé : {collecte.lotFromage.typeFromage} · {collecte.lotFromage.numeroLot}. Vérifiez ce lot dans la cave.
+                    </p>
+                  )}
+                  {(!collecte.causeAttente || collecte.ecarteManuel) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mt-2"
+                      disabled={leveeEnCours !== null}
+                      onClick={() => void leverEcartement(collecte)}
+                    >
+                      {leveeEnCours === collecte.id && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
+                      Lever l’écartement
+                    </Button>
                   )}
                 </li>
               ))}
@@ -1252,6 +1306,7 @@ export function DialogueAnalysesCollecte(props: {
       if (!res.ok) return setErreur((typeof json?.error === "string" && json.error) || "Analyses non enregistrées.")
       toast({ title: "Analyses enregistrées" })
       props.onEnregistre()
+      signalerFromagesEcartes(json)
     } catch {
       setErreur("Analyses non enregistrées. Vérifiez votre connexion puis réessayez.")
     } finally {
@@ -1318,9 +1373,10 @@ function CellSaisie(props: {
       className={`relative inline-flex flex-col items-center gap-0.5 p-1 rounded ${bg}`}
       title={
         props.ecarte
-          ? props.causeAttente
-            ? `Lait exclu — ${props.causeAttente.traitement}, délai jusqu'au ${new Date(props.causeAttente.finAttenteLait).toLocaleDateString("fr-FR")} inclus`
-            : "Lait exclu manuellement"
+          ? (props.causeAttente
+              ? `Lait exclu : ${props.causeAttente.traitement}, délai jusqu'au ${new Date(props.causeAttente.finAttenteLait).toLocaleDateString("fr-FR")} inclus`
+              : "Lait exclu manuellement")
+            + (props.affecte ? ". Ce lait est déjà dans un fromage." : "")
           : props.affecte
             ? 'Lait déjà affecté à une fabrication. Annulez cette fabrication avant de corriger le volume.'
             : undefined
@@ -1477,7 +1533,14 @@ function FabricationsView() {
               <tbody>
                 {lots.map((l) => (
                   <tr key={l.id} className="border-b hover:bg-slate-50">
-                    <td className="p-2 font-mono">{l.numeroLot}</td>
+                    <td className="p-2 font-mono">
+                      {l.numeroLot}
+                      {litresEcartes(l) > 0 && (
+                        <span className="mt-0.5 block font-sans text-xs text-amber-700">
+                          Contient du lait écarté ({litresEcartes(l).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L)
+                        </span>
+                      )}
+                    </td>
                     <td className="p-2">{libelleJourCivil(l.dateFabrication, { day: "2-digit", month: "2-digit", year: "numeric" }) ?? "—"}</td>
                     <td className="p-2">{l.typeFromage}</td>
                     <td className="p-2 text-right">{Number(l.volumeLaitUtiliseL).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L</td>

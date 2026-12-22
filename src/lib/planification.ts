@@ -1263,6 +1263,10 @@ export async function getBesoinsSemences(
     doses: Set<number>
     doseManquante: boolean
     aDoseItp: boolean
+    /** Bulbes : caïeux des cultures sans nombre de plants, comptés à leur surface. */
+    caieuxALaSurface: number
+    /** Bulbes : une culture sans nombre de plants n'a pas non plus de dose en caïeux/m². */
+    caieuxInconnus: boolean
   }
   const densiteFallbackSemences = new Map<string, number>()
   for (const e of especes) {
@@ -1293,6 +1297,8 @@ export async function getBesoinsSemences(
       doses: new Set<number>(),
       doseManquante: false,
       aDoseItp: false,
+      caieuxALaSurface: 0,
+      caieuxInconnus: false,
     }
     cur.surfaceTotale += mesure.surfaceM2
     cur.nbPlants += mesure.nbPlants
@@ -1314,6 +1320,13 @@ export async function getBesoinsSemences(
     if (poids > 0) {
       if (dose == null || dose <= 0) cur.doseManquante = true
       else cur.sommeDosePonderee += dose * poids
+    }
+    // Bulbe sans nombre de plants (planche connue par sa seule surface) : ses
+    // caïeux se comptent à SA surface et s'ajoutent aux plants des autres
+    // planches, au lieu de disparaître dès que l'une d'elles porte une quantité.
+    if (espece?.modeSemis === 'bulbe_caieu' && mesure.nbPlants <= 0 && mesure.surfaceM2 > 0) {
+      if (unite === 'caieux_m2' && dose != null && dose > 0) cur.caieuxALaSurface += mesure.surfaceM2 * dose
+      else cur.caieuxInconnus = true
     }
     accMap.set(key, cur)
   }
@@ -1350,6 +1363,7 @@ export async function getBesoinsSemences(
       mode: (espece?.modeSemis ?? 'graine_directe') as 'graine_directe' | 'plant_repique' | 'bulbe_caieu' | 'bouture',
       surfaceM2: acc.surfaceTotale,
       nbPlants: acc.nbPlants,
+      caieuxALaSurface: acc.caieuxALaSurface,
       uniteDose: uniteEffective,
       tauxGerminationPct: espece?.tauxGermination ?? null,
       // Fallback PMG par espèce si la variété n'a pas de graines/g saisi
@@ -1364,8 +1378,11 @@ export async function getBesoinsSemences(
     // Besoin partiel : sans les cultures dosées, la dose manquante l'annulait.
     // Il garde le statut « Dose manquante » (bandeau qui renvoie au référentiel,
     // jamais de « OK » sur un besoin sous-estimé) et n'affiche pas de dose.
-    const besoinPartiel = acc.doseManquante && calc.statut !== 'DONNEE_MANQUANTE' &&
-      calculerBesoin({ ...entree, doseGParM2: null }).statut === 'DONNEE_MANQUANTE'
+    // Même règle pour un bulbe : des caïeux comptés sur certaines planches
+    // seulement ne font pas un besoin complet.
+    const besoinPartiel = (acc.doseManquante && calc.statut !== 'DONNEE_MANQUANTE' &&
+      calculerBesoin({ ...entree, doseGParM2: null }).statut === 'DONNEE_MANQUANTE') ||
+      (acc.caieuxInconnus && calc.besoinCaieux > 0)
 
     results.push({
       especeId: acc.especeId,

@@ -485,6 +485,8 @@ describe("PATCH /api/recoltes/[id] — sortie hors vente, partielle et datée", 
       const facture = mocks.creerFacture.mock.calls[0][1]
       expect(facture.date).toBeUndefined()
       expect(facture.dateLivraison).toEqual(new Date("2027-02-28T00:00:00.000Z"))
+      // Origine gardée sur la facture : le FEC la lit après l'effacement de la récolte.
+      expect(facture.neeDUneVente).toBe(true)
     })
   })
 

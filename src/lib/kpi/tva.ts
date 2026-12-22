@@ -27,6 +27,8 @@ import { montantVenteFruit, periodeVenteVerger } from '@/lib/verger/montant-vent
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
 import { collecteTvaFrancaise } from '@/lib/territoires'
 import { chargerHistoriqueRegimeTva, collecteTvaAu, periodesEntre, regimeTvaAu } from '@/lib/comptabilite/regime-tva-historique'
+import { chargerVentesExonerees } from '@/lib/comptabilite/tva-vente'
+import { cleSource } from '@/lib/comptabilite/suivi-ecriture'
 import { ventilationEcritureFec, ventilationSourceBruteFec } from '@/lib/comptabilite/fec'
 
 export interface TvaParTaux {
@@ -150,21 +152,23 @@ export async function computeTvaPeriode(
     }),
     prisma.recolte.findMany({
       where: { userId, statut: 'vendu', dateVente: { gte: startDate, lte: endDate }, OR: [{ prixTotal: { not: null } }, { prixKg: { not: null } }], factureId: null },
-      select: { prixTotal: true, prixKg: true, quantite: true, date: true, dateVente: true },
+      select: { id: true, prixTotal: true, prixKg: true, quantite: true, date: true, dateVente: true },
     }),
     prisma.recolteArbre.findMany({
       where: { userId, statut: 'vendu', ...periodeVenteVerger(startDate, endDate), factureId: null },
-      select: { quantite: true, prixKg: true, prixTotal: true, date: true, dateVente: true },
+      select: { id: true, quantite: true, prixKg: true, prixTotal: true, date: true, dateVente: true },
     }),
     prisma.productionBois.findMany({
       where: { userId, statut: 'vendu', ...periodeVenteVerger(startDate, endDate), prixVente: { not: null }, factureId: null },
-      select: { prixVente: true, date: true, dateVente: true },
+      select: { id: true, prixVente: true, date: true, dateVente: true },
     }),
     prisma.abattage.findMany({
       where: { userId, date: { gte: startDate, lte: endDate }, prixVente: { not: null }, factureId: null, annule: false, destination: 'vente' },
       select: { prixVente: true, date: true },
     }),
   ])
+  // Vente enregistrée pour un client exonéré : 0 %, comme au FEC et sur sa facture.
+  const exonerees = await chargerVentesExonerees(prisma, userId, { recolte: recoltesPotager, recolte_arbre: recoltesArbres, production_bois: venteBois })
 
   // ─── Sources déductibles ───────────────────────────────────────────
   // Audit compta 2026-06 (lot 5) : SSOT dépenses = Σ DepenseManuelle, AUTO
@@ -253,7 +257,7 @@ export async function computeTvaPeriode(
   for (const r of recoltesPotager) {
     const ttc = r.prixTotal || r.quantite * (r.prixKg || 0)
     if (ttc > 0) {
-      addBrute(5.5, ttc, r.dateVente ?? r.date)
+      addBrute(exonerees.has(cleSource('recolte', r.id)) ? 0 : 5.5, ttc, r.dateVente ?? r.date)
       nbInfereesCollectees++
       inferencesBreakdown.recoltesPotager++
     }
@@ -261,7 +265,7 @@ export async function computeTvaPeriode(
   for (const r of recoltesArbres) {
     const ttc = montantVenteFruit(r)
     if (ttc > 0) {
-      addBrute(5.5, ttc, r.dateVente ?? r.date)
+      addBrute(exonerees.has(cleSource('recolte_arbre', r.id)) ? 0 : 5.5, ttc, r.dateVente ?? r.date)
       nbInfereesCollectees++
       inferencesBreakdown.recoltesArbres++
     }
@@ -269,7 +273,7 @@ export async function computeTvaPeriode(
   for (const b of venteBois) {
     const ttc = b.prixVente || 0
     if (ttc > 0) {
-      addBrute(TAUX_TVA_BOIS_PAR_DEFAUT, ttc, b.dateVente ?? b.date)
+      addBrute(exonerees.has(cleSource('production_bois', b.id)) ? 0 : TAUX_TVA_BOIS_PAR_DEFAUT, ttc, b.dateVente ?? b.date)
       nbInfereesCollectees++
       inferencesBreakdown.venteBois++
     }

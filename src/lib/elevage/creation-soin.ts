@@ -11,6 +11,7 @@ import { calendrierInjections } from '@/lib/elevage/injections'
 import { lotMedicamentPerime, refusUnitePrelevement } from '@/lib/elevage/stock-medicament'
 import { randomUUID } from 'node:crypto'
 import { ciblesLaitAffectees, resyncEcartementLait } from '@/lib/elevage/attente-lait'
+import { champFromagesEcartes, fromagesTouchesParEcartement, type SignalementFromages } from '@/lib/elevage/fromages-lait-ecarte'
 import { estEspeceSansDelaiLait } from '@/lib/elevage/cibles-collecte-lait'
 import { TYPES_SOIN_MEDICAMENTEUX as TYPES_MEDICAMENTEUX } from '@/lib/elevage/types-soin'
 import { refusDelaisSaisieLibre, type CibleDelaisSaisieLibre } from '@/lib/elevage/delais-saisie-libre'
@@ -362,9 +363,12 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
 
       // Écartement des collectes (cross-granularité individu↔lot, recompute).
       let nbEcartees = 0
+      let fromagesEcartes: SignalementFromages | null = null
       if (finLait) {
         const cibles = await ciblesLaitAffectees(tx, userId, d.animalId ?? null, d.lotId ?? null)
-        nbEcartees = await resyncEcartementLait(tx, userId, cibles, dateSoin, finLait)
+        const { ecartees } = await resyncEcartementLait(tx, userId, cibles, dateSoin, finLait)
+        nbEcartees = ecartees.length
+        fromagesEcartes = await fromagesTouchesParEcartement(tx, userId, ecartees)
       }
       await createDepenseFromSoinAnimal(userId, {
         id: soin.id,
@@ -373,7 +377,7 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
         date: soin.date,
         fait: soin.fait,
       }, tx)
-      return { soin, nbEcartees, rappel }
+      return { soin, nbEcartees, fromagesEcartes, rappel }
     })
     invalidateKpi(userId)
 
@@ -390,6 +394,7 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
         data: result.soin,
         rappel: result.rappel,
         info: infos.length > 0 ? infos.join(' ') : null,
+        ...champFromagesEcartes(result.fromagesEcartes),
       },
       { status: 201 }
     )

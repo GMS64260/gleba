@@ -11,11 +11,12 @@ import { Textarea } from '@/components/ui/textarea'
 import { SelectNatif } from '@/components/ui/select-natif'
 import { calculerDocument, contenuDocumentSchema, factureSansTaxe, type ContenuDocument } from '@/lib/commercial/regles'
 import { aujourdhuiPiece } from '@/lib/facture-regles'
+import { optionsClients, type FicheAChoisir } from '@/lib/comptabilite/rattachement-client'
 import { ChoisirStock, prixHTDuStock } from './ChoisirStock'
 import type { ArticleStockCommercial, TypeStockCommercial } from '@/lib/commercial/stock-types'
 import type { DocumentVue } from './DocumentsCommerciaux'
 
-interface ClientVue { id: number; nom: string; exonererTVA: boolean }
+interface ClientVue extends FicheAChoisir { exonererTVA: boolean }
 const nouvelleLigne = () => ({ cle: crypto.randomUUID(), description: '', quantite: '1', unite: 'kg', prixUnitaire: '', tauxTVA: '5.5', articleStockType: null as TypeStockCommercial | null, articleStockId: null as string | null })
 
 export function FormulaireDocument({ type, initial, copie, preselection, onSauver, onFermer }: {
@@ -86,7 +87,7 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
     <h3 className="text-lg font-semibold">{initial && !copie ? 'Modifier le brouillon' : type === 'devis' ? 'Nouveau devis' : 'Nouveau bon de livraison'}</h3>
     <p className="text-sm text-muted-foreground">Enregistrez un brouillon, vérifiez son PDF puis émettez-le pour lui attribuer un numéro. Les prix sont saisis hors taxes.</p>
     <div className="grid gap-4 sm:grid-cols-2">
-      <div><Label htmlFor="doc-client">Fiche client *</Label><SelectNatif id="doc-client" name="clientId" required value={clientId} onChange={(e) => setClientId(e.target.value)}><option value="">Choisir un client</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.nom}</option>)}</SelectNatif><Link href="/comptabilite/clients" className="text-sm text-primary underline">Gérer les fiches clients</Link></div>
+      <div><Label htmlFor="doc-client">Fiche client *</Label><SelectNatif id="doc-client" name="clientId" required value={clientId} onChange={(e) => setClientId(e.target.value)}><option value="">Choisir un client</option>{optionsClients(clients).map(({ client: c, label }) => <option key={c.id} value={c.id}>{label}</option>)}</SelectNatif><Link href="/comptabilite/clients" className="text-sm text-primary underline">Gérer les fiches clients</Link></div>
       <div><Label htmlFor="doc-objet">Objet *</Label><Input id="doc-objet" name="objet" required maxLength={500} defaultValue={initial?.objet || ''} placeholder="Légumes pour le restaurant" /></div>
       <div><Label htmlFor="doc-date">Date du brouillon *</Label><Input id="doc-date" name="date" type="date" required value={dateBrouillon} onChange={e => setDateBrouillon(e.target.value)} /></div>
       {type === 'devis' && <div><Label htmlFor="doc-validite">Valable jusqu’au *</Label><Input id="doc-validite" name="dateValidite" type="date" required defaultValue={copie ? dans30jours : initial?.dateValidite?.slice(0, 10) || dans30jours} /></div>}

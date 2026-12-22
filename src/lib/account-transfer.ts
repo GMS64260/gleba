@@ -40,6 +40,8 @@ import {
 import { sansCoordonneesBancaires } from "@/lib/comptabilite/fournisseur-public"
 import { FUSEAU_PAR_DEFAUT, FUSEAUX_PROPOSES, RETENTION_MESURES_JOURS, SEUIL_MESURES_BRUTES_EXPORT } from "@/lib/capteurs/connecteurs"
 import { marquerAgregatsSansBrut } from "@/lib/capteurs/agregats"
+import { marquerEcartementsManuels } from "@/lib/elevage/attente-lait"
+import { facturesNeesDUneVente } from "@/lib/comptabilite/facture-nee-d-une-vente"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Configuration
@@ -159,6 +161,21 @@ interface DelegueDynamique {
  */
 const REFERENTIELS_HORS_RELATION: Readonly<Record<string, readonly RelMeta[]>> = {
   ProphylaxieElevage: [{ fkField: "especeAnimaleId", targetModel: "EspeceAnimale", nullable: true }],
+}
+
+/**
+ * Client et facture d'une vente de récolte, de fruits ou de bois : ces colonnes
+ * n'ont pas de relation Prisma. Laissées telles quelles, elles désignaient la
+ * facture ou le client d'un autre rang du compte restauré, et le FEC comptait
+ * l'encaissement d'une vente sur une facture qui n'en venait pas.
+ */
+const VENTES_HORS_RELATION: Readonly<Record<string, readonly RelMeta[]>> = {
+  Recolte: [
+    { fkField: "clientId", targetModel: "Client", nullable: true },
+    { fkField: "factureId", targetModel: "Facture", nullable: true },
+  ],
+  RecolteArbre: [{ fkField: "clientId", targetModel: "Client", nullable: true }],
+  ProductionBois: [{ fkField: "clientId", targetModel: "Client", nullable: true }],
 }
 
 /** Écriture d'un référentiel personnel recréé : un refus de la base remonte tel quel. */
@@ -964,6 +981,16 @@ export async function importAccount(
           continue
         }
 
+        // Même remappage qu'une clé étrangère : rien ne garantit que la facture
+        // et le client soient importés avant la vente, d'où le second passage.
+        for (const rel of VENTES_HORS_RELATION[meta.name] ?? []) {
+          const ancien = createData[rel.fkField]
+          if (ancien === null || ancien === undefined) continue
+          const nouveau = idMap.get(rel.targetModel)?.get(ancien)
+          createData[rel.fkField] = nouveau ?? null
+          if (nouveau === undefined) deferredForRow.push({ fkField: rel.fkField, targetModel: rel.targetModel, oldValue: ancien })
+        }
+
         // Colonnes d'identifiant sans relation Prisma qui visent un référentiel.
         for (const rel of REFERENTIELS_HORS_RELATION[meta.name] ?? []) {
           const ancien = createData[rel.fkField]
@@ -974,6 +1001,16 @@ export async function importAccount(
           const { composition, nonResolus } = remapperCompositionRation(createData.composition, (ancien) => idMap.get("Aliment")?.get(ancien))
           createData.composition = composition
           if (nonResolus) warnings.push(`Ration « ${String(row.nom ?? "").slice(0, 80)} » : ${nonResolus} aliment(s) indisponible(s) sur ce compte, à choisir de nouveau.`)
+        }
+
+        // La sortie d'un lot par une consommation porte l'identifiant de cette
+        // consommation dans sa clé (`sortie-lots.ts`). Renumérotée ici, l'ancienne
+        // clé désignerait une autre sortie : annuler l'une rendrait le stock de l'autre.
+        if (meta.name === 'MouvementStockCommercial' && typeof createData.cleIdempotence === 'string') {
+          createData.cleIdempotence = createData.cleIdempotence.replace(/^consommation:(\d+):/, (cle, ancien) => {
+            const sortie = idMap.get('Consommation')?.get(Number(ancien))
+            return sortie === undefined ? cle : `consommation:${String(sortie)}:`
+          })
         }
 
         if (meta.name === 'MesureCapteur') {
@@ -1102,6 +1139,30 @@ export async function importAccount(
       const pl = journeesArchivees > 1
       warnings.push(`${journeesArchivees} journée${pl ? "s" : ""} d'agrégats restaurée${pl ? "s" : ""} sans ${pl ? "leurs" : "ses"} mesures brutes : minimum, maximum, moyenne et nombre sont conservés tels quels ; une mesure arrivée en retard pour ${pl ? "ces jours" : "ce jour"} s'y ajoute sans les remplacer.`)
     }
+
+    // Ancien export : l'origine d'un écartement de traite (`ecarteManuel`) n'y
+    // figure pas. Une traite écartée qu'aucun soin importé ne couvre l'a été à
+    // la main ; sans cette reprise, le premier soin voisin la remettait dans le
+    // lait utilisable.
+    const traitesSansOrigine = (data.CollecteLait ?? [])
+      .filter((row) => row.ecarteAttente === true && row.ecarteManuel === undefined)
+      .flatMap((row) => {
+        const id = idMap.get('CollecteLait')?.get(row.id)
+        return typeof id === 'string' ? [id] : []
+      })
+    const traitesManuelles = await marquerEcartementsManuels(tx, userId, traitesSansOrigine)
+    if (traitesManuelles) {
+      const pl = traitesManuelles > 1
+      warnings.push(`${traitesManuelles} traite${pl ? "s" : ""} écartée${pl ? "s" : ""} sans soin correspondant : reprise${pl ? "s" : ""} comme écartée${pl ? "s" : ""} à la main.`)
+    }
+
+    // Même reprise pour l'origine d'une facture : le FEC s'y fie quand la vente
+    // qui la portait est effacée.
+    const facturesDeVente = facturesNeesDUneVente(data).flatMap((ancien) => {
+      const id = idMap.get('Facture')?.get(ancien as number)
+      return typeof id === 'number' ? [id] : []
+    })
+    if (facturesDeVente.length) await tx.facture.updateMany({ where: { userId, id: { in: facturesDeVente } }, data: { neeDUneVente: true } })
 
     if (opts.dryRun) {
       throw new RollbackSignal("dry-run")

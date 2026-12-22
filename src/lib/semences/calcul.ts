@@ -4,7 +4,8 @@
  * Une seule fonction pure `calculerBesoin` couvre les 3 modes :
  *   - graine_directe : besoin_g  = surface_m2 × dose_g_par_m2 × (1 + marge)
  *   - plant_repique  : besoin_g  = (nb_plants / graines_par_gramme) × (1 + marge)
- *   - bulbe_caieu    : besoin_caieux = nb_plants  (PAS de calcul en grammes)
+ *   - bulbe_caieu    : besoin_caieux = nb_plants, plus surface × caïeux/m² des
+ *     cultures sans nombre de plants  (PAS de calcul en grammes)
  *
  * Le code de planification appelle ce helper en passant les valeurs déjà
  * agrégées par espèce/variété, ce qui rend la logique testable sans toucher
@@ -47,6 +48,13 @@ export interface BesoinSemenceInput {
   surfaceM2: number
   /** Nombre de plants cumulés pour ce besoin. */
   nbPlants: number
+  /**
+   * Mode `bulbe_caieu` : caïeux des cultures SANS nombre de plants, calculés à
+   * la surface (surface × dose) culture par culture ; ils s'ajoutent à
+   * `nbPlants`. Absent : besoin d'une seule culture, qui se compte à ses plants
+   * ou, à défaut, à sa surface.
+   */
+  caieuxALaSurface?: number | null
   /** Dose recommandée (g/m²) — utilisée pour `graine_directe`. */
   doseGParM2?: number | null
   /** Densité de graines (graines/g) — utilisée pour `plant_repique`. */
@@ -285,10 +293,16 @@ export function calculerBesoin(input: BesoinSemenceInput): BesoinSemenceResult {
       // la même chose). On privilégie désormais `nbPlants × marge`
       // quand `nbPlants > 0`, et on retombe sur `surface × dose` seulement
       // si la culture n'a pas de nbRangs/espacement saisis.
-      if (nbPlants > 0) {
-        besoinCaieux = quantiteEntiereAvecMarge(nbPlants, marge)
-      } else if (uniteDose === 'caieux_m2' && surfaceM2 > 0 && (input.doseGParM2 ?? 0) > 0) {
-        besoinCaieux = quantiteEntiereAvecMarge(surfaceM2 * (input.doseGParM2 as number), marge)
+      //
+      // Revue du 2026-12-19 : ce choix se fait par CULTURE. Fait sur le cumul
+      // d'une variété, dix caïeux saisis sur une planche effaçaient les cent
+      // calculés à la surface d'une autre (`caieuxALaSurface`).
+      const aLaSurface = input.caieuxALaSurface
+        ?? (nbPlants > 0 || uniteDose !== 'caieux_m2' ? 0 : surfaceM2 * Math.max(0, input.doseGParM2 ?? 0))
+      // Au millionième : un cumul de surfaces flottantes n'ajoute pas un caïeu.
+      const caieux = Math.round((nbPlants + Math.max(0, aLaSurface)) * 1e6) / 1e6
+      if (caieux > 0) {
+        besoinCaieux = quantiteEntiereAvecMarge(caieux, marge)
       } else {
         besoinCaieux = 0
         raisonBesoinNul = surfaceM2 > 0 ? 'referentiel' : 'dimension'

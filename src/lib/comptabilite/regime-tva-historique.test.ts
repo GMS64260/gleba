@@ -82,17 +82,38 @@ describe('changement de régime sur la fiche', () => {
 })
 
 describe('premier choix du régime à l’inscription', () => {
+  const ecritures = (o: { vente?: boolean; depense?: boolean; facture?: boolean } = {}) => {
+    const lire = (existe?: boolean) => ({ findFirst: vi.fn(async () => (existe ? { id: 1 } : null)) })
+    return { $executeRaw: vi.fn(async () => 0), venteManuelle: lire(o.vente), depenseManuelle: lire(o.depense), facture: lire(o.facture) }
+  }
   it('remplace la valeur par défaut de la fiche : le régime choisi vaut depuis l’origine', async () => {
     const table = { findMany: vi.fn(async () => []), count: vi.fn(async () => 0), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() }
-    await enregistrerChangementRegimeTva({ regimeTvaPeriode: table } as never, 'u1', { ancien: 'franchise-293b', nouveau: 'reel-simplifie', depuisOrigine: true })
+    await enregistrerChangementRegimeTva({ regimeTvaPeriode: table, ...ecritures() } as never, 'u1', { ancien: 'franchise-293b', nouveau: 'reel-simplifie', depuisOrigine: true })
     expect(table.deleteMany).toHaveBeenCalledWith({ where: { userId: 'u1' } })
     expect(table.create).toHaveBeenCalledTimes(1)
     expect(table.create).toHaveBeenCalledWith({ data: { userId: 'u1', regimeTva: 'reel-simplifie', dateEffet: null, origine: 'profil' } })
   })
   it('garde la règle commune quand un changement daté existe déjà', async () => {
     const table = { findMany: vi.fn(async () => [{ regimeTva: 'franchise-293b', dateEffet: null }, { regimeTva: 'reel-simplifie', dateEffet: new Date('2026-07-01T00:00:00Z') }]), count: vi.fn(async () => 1), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() }
-    await enregistrerChangementRegimeTva({ regimeTvaPeriode: table } as never, 'u1', { ancien: 'reel-simplifie', nouveau: 'franchise-293b', depuisOrigine: true, maintenant: new Date('2026-12-19T10:00:00Z') })
+    await enregistrerChangementRegimeTva({ regimeTvaPeriode: table, ...ecritures() } as never, 'u1', { ancien: 'reel-simplifie', nouveau: 'franchise-293b', depuisOrigine: true, maintenant: new Date('2026-12-19T10:00:00Z') })
     expect(table.deleteMany).not.toHaveBeenCalled()
     expect(table.create).toHaveBeenCalledWith({ data: { userId: 'u1', regimeTva: 'franchise-293b', dateEffet: new Date('2026-12-19T00:00:00Z'), origine: 'profil' } })
+  })
+
+  // Revue du 2026-12-19 : refaire l'accueil en franchise ramenait à
+  // 500 € une paie de janvier déjà comptabilisée 527,50 €.
+  it.each([['une vente', { vente: true }], ['une dépense', { depense: true }], ['une facture', { facture: true }]])('avec %s enregistrée, demande une date et n’écrit rien', async (_cas, o) => {
+    const table = { findMany: vi.fn(async () => []), count: vi.fn(async () => 0), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() }
+    const tx = { regimeTvaPeriode: table, ...ecritures(o) }
+    await expect(enregistrerChangementRegimeTva(tx as never, 'u1', { ancien: 'reel-normal', nouveau: 'franchise-293b', depuisOrigine: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('à partir de quelle date') })
+    expect(table.create).not.toHaveBeenCalled()
+    expect(table.deleteMany).not.toHaveBeenCalled()
+    expect(tx.depenseManuelle.findFirst).toHaveBeenCalledWith({ where: { userId: 'u1', comptable: true }, select: { id: true } })
+    expect(tx.facture.findFirst).toHaveBeenCalledWith({ where: { userId: 'u1', statut: { not: 'brouillon' } }, select: { id: true } })
+  })
+  it('la date fournie gagne : le passé garde l’ancien régime', async () => {
+    const table = { findMany: vi.fn(async () => []), count: vi.fn(async () => 0), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() }
+    await enregistrerChangementRegimeTva({ regimeTvaPeriode: table, ...ecritures({ vente: true }) } as never, 'u1', { ancien: 'reel-normal', nouveau: 'franchise-293b', depuisOrigine: true, dateEffet: '2026-06-01', maintenant: new Date('2026-12-19T10:00:00Z') })
+    expect(table.create.mock.calls.map(([a]) => [a.data.regimeTva, a.data.dateEffet])).toEqual([['reel-normal', null], ['franchise-293b', new Date('2026-06-01T00:00:00Z')]])
   })
 })

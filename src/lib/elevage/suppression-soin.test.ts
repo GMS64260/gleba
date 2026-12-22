@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   stockUpdate: vi.fn(),
   deleteAutoEntry: vi.fn(),
   cibles: vi.fn(),
-  resync: vi.fn(),
+  resync: vi.fn(async () => ({ ecartees: [], reintegrees: [] })),
   ordre: [] as string[],
 }))
 

@@ -38,8 +38,26 @@ describe('envoyerAvecConfirmationLait', () => {
     const envoi = await envoyerAvecConfirmationLait(envoyer)
     expect(envoi?.res.status).toBe(201)
     expect(envoyer).toHaveBeenCalledTimes(2)
-    expect(envoyer.mock.calls[1][1]).toEqual({ laitEcarte: true })
+    expect(envoyer.mock.calls[1][1]).toEqual({ laitEcarte: true, piecesEntieres: false })
     expect(confirmDialog.mock.calls[0][1]).toMatchObject({ title: 'Fromage fabriqué avec du lait écarté' })
+  })
+
+  // Livraison d'une commande : lait écarté, puis lot sorti en partie au poids.
+  it('pose une question par refus, et garde les confirmations déjà données', async () => {
+    const refusPieces = () => reponse(422, { code: 'FROMAGE_PIECES_ENTIERES', error: 'Vérifiez en cave que vous avez bien ces pièces.' })
+    const envois: Array<{ laitEcarte: boolean; piecesEntieres: boolean }> = []
+    const envoyer = vi.fn(async (_confirmer: boolean, confirmations: { laitEcarte: boolean; piecesEntieres: boolean }) => {
+      envois.push({ ...confirmations })
+      return !confirmations.laitEcarte ? refusEcarte() : !confirmations.piecesEntieres ? refusPieces() : reponse(200, {})
+    })
+    const envoi = await envoyerAvecConfirmationLait(envoyer, { libelleConfirmerLaitEcarte: 'Livrer quand même' })
+    expect(envoi?.res.status).toBe(200)
+    expect(envois).toEqual([
+      { laitEcarte: false, piecesEntieres: false },
+      { laitEcarte: true, piecesEntieres: false },
+      { laitEcarte: true, piecesEntieres: true },
+    ])
+    expect(confirmDialog.mock.calls.map((a) => (a[1] as { title: string }).title)).toEqual(['Fromage fabriqué avec du lait écarté', 'Pièces entières à vérifier'])
   })
 
   it('renoncer rend null sans second envoi', async () => {
@@ -66,7 +84,7 @@ describe('envoyerAvecConfirmationLait, libellé et refus définitif', () => {
     const envoi = await envoyerAvecConfirmationLait(envoyer, { libelleConfirmerLaitEcarte: 'Livrer quand même' })
     expect(envoi?.res.status).toBe(200)
     expect(confirmDialog.mock.calls[0][1]).toMatchObject({ confirmLabel: 'Livrer quand même' })
-    expect(envoyer.mock.calls[1][1]).toEqual({ laitEcarte: true })
+    expect(envoyer.mock.calls[1][1]).toEqual({ laitEcarte: true, piecesEntieres: false })
   })
 
   it('une DLC dépassée (409) ne pose aucune question et n’est envoyée qu’une fois', async () => {

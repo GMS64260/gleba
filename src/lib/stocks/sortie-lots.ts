@@ -57,6 +57,31 @@ export function cleSortieLot(consommationId: number | null, date: Date, lotId: n
   return consommationId != null ? `consommation:${consommationId}:lot:${lotId}` : `comptage:${date.getTime()}:lot:${lotId}`
 }
 
+/**
+ * Lots liés à un document qu'ont pris des sorties de Consommations, par sortie
+ * (revue du 2026-12-19). Ils sortent par le journal des mouvements et ne
+ * portent pas `consommationId` : comptée sur ce seul lien, une perte sur le
+ * reste d'un bon de livraison affichait 0 lot.
+ */
+export async function compterLotsDuJournal(
+  db: Pick<Tx, 'mouvementStockCommercial'>,
+  userId: string,
+  consommationIds: number[],
+): Promise<Map<number, number>> {
+  const nombre = new Map<number, number>()
+  if (!consommationIds.length) return nombre
+  const demandees = new Set(consommationIds)
+  const mouvements = await db.mouvementStockCommercial.findMany({
+    where: { userId, recolteId: { not: null }, cleIdempotence: { startsWith: 'consommation:' } },
+    select: { cleIdempotence: true },
+  })
+  for (const m of mouvements) {
+    const id = Number(/^consommation:(\d+):lot:/.exec(m.cleIdempotence ?? '')?.[1])
+    if (demandees.has(id)) nombre.set(id, (nombre.get(id) ?? 0) + 1)
+  }
+  return nombre
+}
+
 export interface SortieParLots {
   couvert: number
   horsLots: number

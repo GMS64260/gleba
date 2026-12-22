@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const mocks = vi.hoisted(() => ({
-  ecarterTraitesApresChangementLot: vi.fn(async () => 0),
+  ecarterTraitesApresChangementLot: vi.fn(async (): Promise<{ ecartees: string[]; reintegrees: string[] }> => ({ ecartees: [], reintegrees: [] })),
   requireAuthApi: vi.fn(),
   isAssignableAnimalLot: vi.fn(),
   especeFindUnique: vi.fn(),
@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   animalCreate: vi.fn(),
   animalUpdate: vi.fn(),
   enregistrerChangementLot: vi.fn(),
-  redaterAffectationInitiale: vi.fn(),
+  redaterAffectationInitiale: vi.fn(async (): Promise<{ ecartees: string[]; reintegrees: string[] }> => ({ ecartees: [], reintegrees: [] })),
   exploitationFindUnique: vi.fn(),
   lotAnimauxFindFirst: vi.fn(),
 }))

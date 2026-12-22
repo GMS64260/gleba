@@ -1,5 +1,7 @@
 import { chargerHistoriqueRegimeTva, collecteTvaAu, datePaieLait } from '@/lib/comptabilite/regime-tva-historique'
+import { clientExonereDeLaVente, tauxTvaVente } from '@/lib/comptabilite/tva-vente'
 import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { montantsPaieTtc } from '@/lib/elevage/paie-lait'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 /**
@@ -180,7 +182,7 @@ export async function createVenteFromRecolte(
   if (montantTTC <= 0) { await deleteAutoEntry('recolte', recolte.id, 'vente', userId, tx); return null }
 
   const uniteVente = (recolte.unite ?? 'kg') as UniteQuantite
-  const { montantHT, montantTVA } = calculTVA(montantTTC, 5.5)
+  const date = recolte.dateVente ? new Date(recolte.dateVente) : new Date()
 
   // Transaction atomique : supprimer l'ancien + creer le nouveau
   return inAutoComptaTransaction(tx, async (tx) => {
@@ -190,21 +192,25 @@ export async function createVenteFromRecolte(
     // régénération garde le pointage (une vente dépointée restait sinon
     // repassée payée), comme les ventes du verger (2026-10-30).
     const suivi = await suiviDuMiroirVente(tx, miroir, montantTTC, true)
+    const clientExonere = await clientExonereDeLaVente(tx, userId, 'recolte', recolte.id, recolte.clientId)
+    const tauxTVA = await tauxTvaVente(tx, userId, { date, taux: 5.5, clientExonere })
+    const { montantHT, montantTVA } = calculTVA(montantTTC, tauxTVA)
     await tx.venteManuelle.deleteMany({ where: miroir })
 
     return tx.venteManuelle.create({
       data: {
         userId,
-        date: recolte.dateVente ? new Date(recolte.dateVente) : new Date(),
+        date,
         categorie: 'legumes',
         description: `Vente ${recolte.especeId} - ${formatQuantite(recolte.quantite, uniteVente)}`,
         quantite: recolte.quantite,
         unite: libelleUniteQuantite(uniteVente, 1),
         prixUnitaire: recolte.prixKg || null,
-        tauxTVA: 5.5,
+        tauxTVA,
         montantHT,
         montantTVA,
         montant: montantTTC,
+        clientExonere,
         clientId: recolte.clientId || null,
         clientNom: recolte.clientNom || null,
         module: 'potager',
@@ -297,8 +303,7 @@ export async function createVenteFromRecolteArbre(
   const montantTTC = montantVenteFruit(recolteArbre)
   if (montantTTC <= 0) { await deleteAutoEntry('recolte_arbre', recolteArbre.id, 'vente', userId, tx); return null }
 
-  const { montantHT, montantTVA } = calculTVA(montantTTC, 5.5)
-
+  const date = recolteArbre.dateVente ? new Date(recolteArbre.dateVente) : new Date()
   const arbreNom = recolteArbre.arbre?.nom || 'Fruits'
   const especeNom = recolteArbre.arbre?.espece || ''
 
@@ -307,21 +312,25 @@ export async function createVenteFromRecolteArbre(
     const miroir = { userId, sourceType: 'recolte_arbre', sourceId: recolteArbre.id, auto: true }
     const ancien = await tx.venteManuelle.findFirst({ where: miroir, select: { paye: true } })
     const suivi = await suiviDuMiroirVente(tx, miroir, montantTTC)
+    const clientExonere = await clientExonereDeLaVente(tx, userId, 'recolte_arbre', recolteArbre.id, recolteArbre.clientId)
+    const tauxTVA = await tauxTvaVente(tx, userId, { date, taux: 5.5, clientExonere })
+    const { montantHT, montantTVA } = calculTVA(montantTTC, tauxTVA)
     await tx.venteManuelle.deleteMany({ where: miroir })
 
     return tx.venteManuelle.create({
       data: {
         userId,
-        date: recolteArbre.dateVente ? new Date(recolteArbre.dateVente) : new Date(),
+        date,
         categorie: 'fruits',
         description: `Vente ${arbreNom}${especeNom ? ` (${especeNom})` : ''} - ${recolteArbre.quantite} kg`,
         quantite: recolteArbre.quantite,
         unite: 'kg',
         prixUnitaire: recolteArbre.prixKg || null,
-        tauxTVA: 5.5,
+        tauxTVA,
         montantHT,
         montantTVA,
         montant: montantTTC,
+        clientExonere,
         clientId: recolteArbre.clientId || null,
         clientNom: recolteArbre.clientNom || null,
         module: 'verger',
@@ -375,8 +384,7 @@ export async function createVenteFromVenteProduit(
     return null
   }
 
-  const taux = venteProduit.tauxTVA ?? 5.5
-  const { montantHT, montantTVA } = calculTVA(montantTTC, taux)
+  const date = venteProduit.date ? new Date(venteProduit.date) : new Date()
 
   // Determiner la categorie selon le type de produit
   let categorie = 'autre'
@@ -393,6 +401,8 @@ export async function createVenteFromVenteProduit(
 
   return inAutoComptaTransaction(tx, async (db) => {
     const suivi = await suiviDuMiroirVente(db, { userId, sourceType: 'vente_produit', sourceId: venteProduit.id, auto: true }, montantTTC)
+    const tauxTVA = await tauxTvaVente(db, userId, { date, taux: venteProduit.tauxTVA ?? 5.5 })
+    const { montantHT, montantTVA } = calculTVA(montantTTC, tauxTVA)
     await db.venteManuelle.deleteMany({
       where: { userId, sourceType: 'vente_produit', sourceId: venteProduit.id, auto: true },
     })
@@ -400,13 +410,13 @@ export async function createVenteFromVenteProduit(
     return db.venteManuelle.create({
       data: {
         userId,
-        date: venteProduit.date ? new Date(venteProduit.date) : new Date(),
+        date,
         categorie,
         description: venteProduit.description || `Vente ${venteProduit.type}`,
         quantite: venteProduit.quantite || null,
         unite: venteProduit.unite || null,
         prixUnitaire: venteProduit.prixUnitaire || null,
-        tauxTVA: taux,
+        tauxTVA,
         montantHT,
         montantTVA,
         montant: montantTTC,
@@ -432,6 +442,9 @@ export async function createVenteFromVenteProduit(
  * taux enregistré ne correspond plus sont régénérées ; leur pointage est gardé.
  */
 export async function realignerMiroirsPaiesLait(tx: Prisma.TransactionClient, userId: string): Promise<number> {
+  // Verrou de la saisie d'une paie, pris AVANT de la relire : une paie corrigée
+  // en parallèle gardait sinon son ancien montant en recette et au FEC (revue du 2026-12-19).
+  await verrouillerReglements(tx, userId)
   const [paies, miroirs, historique, exploitation] = await Promise.all([
     tx.paieLait.findMany({ where: { userId }, select: { annee: true, mois: true, montantHT: true, litres: true, laiterie: true } }),
     tx.venteManuelle.findMany({ where: { userId, auto: true, sourceType: 'paie_lait' }, select: { sourceId: true, date: true, tauxTVA: true } }),
@@ -445,7 +458,13 @@ export async function realignerMiroirsPaiesLait(tx: Prisma.TransactionClient, us
     if (!m) continue
     const attendu = collecteTvaAu(historique, m.date, exploitation?.regimeTva) ? 5.5 : 0
     if ((m.tauxTVA ?? 0) === attendu) continue
-    await upsertVenteFromPaieLait(tx, userId, { annee: p.annee, mois: p.mois, montantHT: Number(p.montantHT), litres: p.litres == null ? null : Number(p.litres), laiterie: p.laiterie, date: m.date })
+    try {
+      await upsertVenteFromPaieLait(tx, userId, { annee: p.annee, mois: p.mois, montantHT: Number(p.montantHT), litres: p.litres == null ? null : Number(p.litres), laiterie: p.laiterie, date: m.date })
+    } catch (e) {
+      // Le refus s'affiche sur l'écran du régime de TVA : dire quelle paie bloque.
+      if (e instanceof ErreurReglement) throw new ErreurReglement(`Paie du lait ${String(p.mois).padStart(2, '0')}/${p.annee} : ${e.message}`, e.status)
+      throw e
+    }
     regenerees++
   }
   return regenerees
@@ -485,10 +504,12 @@ export async function upsertVenteFromPaieLait(
 ) {
   const sourceId = paie.annee * 100 + paie.mois
   const montantHT = Number(paie.montantHT)
-  if (!(montantHT > 0)) {
-    // Paie à 0 (ou négative après pénalités) : pas de revenu, on purge une
-    // éventuelle écriture précédente (mois ré-enregistré à 0). Scopé userId :
-    // le sourceId synthétique est partagé entre tenants.
+  if (!Number.isFinite(montantHT) || montantHT === 0) {
+    // Paie à 0 : pas de revenu, on purge une éventuelle écriture précédente
+    // (mois ré-enregistré à 0). Scopé userId : le sourceId synthétique est
+    // partagé entre tenants. Une paie NÉGATIVE (pénalités au-delà du prix du
+    // lait) garde son écriture : elle baisse les ventes de lait, comme dans
+    // Économie du lait ; sans elle, les deux écrans différaient (revue du 2026-12-19).
     await deleteAutoEntry('paie_lait', sourceId, 'vente', userId, tx)
     return null
   }
@@ -503,8 +524,7 @@ export async function upsertVenteFromPaieLait(
   const dateVente = paie.date ? new Date(paie.date) : datePaieLait(paie.annee, paie.mois)
   const exploitation = await tx.exploitation.findUnique({ where: { userId }, select: { regimeTva: true } })
   const taux = collecteTvaAu(await chargerHistoriqueRegimeTva(tx, userId), dateVente, exploitation?.regimeTva) ? 5.5 : 0
-  const montantTVA = (montantHT * taux) / 100
-  const montantTTC = montantHT + montantTVA
+  const { montantTVA, montantTTC } = montantsPaieTtc(montantHT, taux)
   const litres = paie.litres != null ? Number(paie.litres) : null
   const moisLabel = `${String(paie.mois).padStart(2, '0')}/${paie.annee}`
 
@@ -587,13 +607,14 @@ export async function createVenteFromAbattage(
   }
 
   const montantTTC = abattage.prixVente
-  const tauxAbattage = abattage.tauxTVA ?? 5.5
-  const { montantHT, montantTVA } = calculTVA(montantTTC, tauxAbattage)
+  const date = abattage.date ? new Date(abattage.date) : new Date()
 
   const animalInfo = abattage.animal?.nom || abattage.lot?.nom || 'Abattage'
 
   return inAutoComptaTransaction(tx, async (db) => {
     const suivi = await suiviDuMiroirVente(db, { userId, sourceType: 'abattage', sourceId: abattage.id, auto: true }, montantTTC, true)
+    const tauxTVA = await tauxTvaVente(db, userId, { date, taux: abattage.tauxTVA ?? 5.5 })
+    const { montantHT, montantTVA } = calculTVA(montantTTC, tauxTVA)
     await db.venteManuelle.deleteMany({
       where: { userId, sourceType: 'abattage', sourceId: abattage.id, auto: true },
     })
@@ -601,12 +622,12 @@ export async function createVenteFromAbattage(
     return db.venteManuelle.create({
       data: {
         userId,
-        date: abattage.date ? new Date(abattage.date) : new Date(),
+        date,
         categorie: 'viande',
         description: `Vente abattage - ${animalInfo}${abattage.poidsCarcasse ? ` (${abattage.poidsCarcasse} kg carcasse)` : ''}`,
         quantite: abattage.poidsCarcasse || abattage.quantite || null,
         unite: abattage.poidsCarcasse ? 'kg' : 'animal',
-        tauxTVA: tauxAbattage,
+        tauxTVA,
         montantHT,
         montantTVA,
         montant: montantTTC,
@@ -652,7 +673,7 @@ export async function createVenteFromProductionBois(
   const montantTTC = productionBois.prixVente || 0
   if (montantTTC <= 0) { await deleteAutoEntry('production_bois', productionBois.id, 'vente', userId, tx); return null }
 
-  const { montantHT, montantTVA } = calculTVA(montantTTC, TAUX_TVA_BOIS_PAR_DEFAUT)
+  const date = productionBois.dateVente ? new Date(productionBois.dateVente) : new Date()
 
   // QA cmvnp0dm9 — même libellé que l'écran et la facture (« Élagage »).
   const { description } = libellesVenteBois({
@@ -667,20 +688,24 @@ export async function createVenteFromProductionBois(
     const miroir = { userId, sourceType: 'production_bois', sourceId: productionBois.id, auto: true }
     const ancien = await tx.venteManuelle.findFirst({ where: miroir, select: { paye: true } })
     const suivi = await suiviDuMiroirVente(tx, miroir, montantTTC)
+    const clientExonere = await clientExonereDeLaVente(tx, userId, 'production_bois', productionBois.id, productionBois.clientId)
+    const tauxTVA = await tauxTvaVente(tx, userId, { date, taux: TAUX_TVA_BOIS_PAR_DEFAUT, clientExonere })
+    const { montantHT, montantTVA } = calculTVA(montantTTC, tauxTVA)
     await tx.venteManuelle.deleteMany({ where: miroir })
 
     return tx.venteManuelle.create({
       data: {
         userId,
-        date: productionBois.dateVente ? new Date(productionBois.dateVente) : new Date(),
+        date,
         categorie: 'bois',
         description,
         quantite: productionBois.volumeM3 || productionBois.poidsKg || null,
         unite: productionBois.volumeM3 ? 'm³' : (productionBois.poidsKg ? 'kg' : null),
-        tauxTVA: TAUX_TVA_BOIS_PAR_DEFAUT,
+        tauxTVA,
         montantHT,
         montantTVA,
         montant: montantTTC,
+        clientExonere,
         clientId: productionBois.clientId || null,
         clientNom: productionBois.clientNom || null,
         module: 'verger',

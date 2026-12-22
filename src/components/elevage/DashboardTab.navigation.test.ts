@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   states: [] as unknown[],
   effects: [] as (() => void)[],
   navigation: vi.fn(),
+  signaler: vi.fn(),
 }))
 // Même pilote de hooks que le formulaire Animaux : vrais rendus et gestionnaires,
 // sans serveur Next. Les statistiques sont chargées par l'effet du composant.
@@ -24,6 +25,7 @@ vi.mock("react", async (original) => ({
 }))
 vi.mock("@/lib/dashboard-navigation", () => ({ updateDashboardSearchParams: mocks.navigation }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }))
+vi.mock("@/lib/elevage/signalement-fromages", () => ({ signalerFromagesEcartes: mocks.signaler }))
 vi.mock("@/lib/elevage/filiere-context", async (original) => ({
   ...await original<typeof import("@/lib/elevage/filiere-context")>(),
   useFiliereSelection: () => "toutes",
@@ -47,6 +49,12 @@ function carteAnimaux() {
     && elements(element).some((child) => child.props.children === "Animaux actifs"))
 }
 
+const statistiques = {
+  stats: { animauxActifs: 3, animauxTotal: 3, lotsActifs: 0, ventesAnnee: 0, ventesAnneePrecedente: 0, tauxPonte: null, fcr: null },
+  productions: [], animauxParType: [], productionOeufsMois: [],
+  ventesParCategorie: { categories: [], mois: [] },
+}
+
 afterEach(() => vi.unstubAllGlobals())
 
 describe("navigation du tableau de bord Élevage (FRONT-09)", () => {
@@ -55,11 +63,7 @@ describe("navigation du tableau de bord Élevage (FRONT-09)", () => {
     mocks.states = []
     const location = { pathname: "/elevage", search: "" }
     vi.stubGlobal("window", { location, localStorage: { getItem: () => null }, addEventListener: () => {}, removeEventListener: () => {} })
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.startsWith("/api/elevage/stats") ? {
-      stats: { animauxActifs: 3, animauxTotal: 3, lotsActifs: 0, ventesAnnee: 0, ventesAnneePrecedente: 0, tauxPonte: null, fcr: null },
-      productions: [], animauxParType: [], productionOeufsMois: [],
-      ventesParCategorie: { categories: [], mois: [] },
-    } : {})))
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.startsWith("/api/elevage/stats") ? statistiques : {})))
     rendre()
     for (const effect of mocks.effects) effect()
     await vi.waitFor(() => expect(carteAnimaux()).toBeDefined())
@@ -85,5 +89,27 @@ describe("navigation du tableau de bord Élevage (FRONT-09)", () => {
       expect(preventDefault).not.toHaveBeenCalled()
     }
     expect(mocks.navigation).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe("« Tout fait » interrompu par une coupure (revue du 2026-12-19)", () => {
+  it("transmet aussi la réponse arrivée après la coupure, qui nomme un fromage au lait écarté", async () => {
+    vi.clearAllMocks()
+    mocks.states = []
+    vi.stubGlobal("window", { location: { pathname: "/elevage", search: "" }, localStorage: { getItem: () => null }, addEventListener: () => {}, removeEventListener: () => {} })
+    const soins = [61, 62].map((id) => ({ id, type: "Traitement", produit: "Produit fictif", date: "2026-01-05T00:00:00.000Z", datePrevue: "2026-01-05T00:00:00.000Z", fait: false }))
+    const tardive = { data: { id: 62 }, fromagesEcartes: { message: "Fromage à vérifier.", lots: [{ lotFromageId: "l1" }] } }
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method !== "PATCH") return Response.json(url.startsWith("/api/elevage/taches") ? { soins } : url.startsWith("/api/elevage/stats") ? statistiques : {})
+      if (JSON.parse(String(init.body)).id === 61) throw new TypeError("Failed to fetch")
+      await new Promise((fini) => setTimeout(fini, 20))
+      return Response.json(tardive)
+    }))
+    const enMasse = () => elements(rendre()).find((element) => typeof element.props.onMarkAllDone === "function")
+    rendre()
+    for (const effect of mocks.effects) effect()
+    await vi.waitFor(() => expect(enMasse()).toBeDefined())
+    await (enMasse()!.props.onMarkAllDone as () => Promise<void>)()
+    expect(mocks.signaler).toHaveBeenCalledWith(tardive)
   })
 })

@@ -11,6 +11,7 @@
  */
 import type { Prisma } from '@prisma/client'
 import { collecteTvaFrancaise } from '@/lib/territoires'
+import { verrouillerReglements } from './verrou-reglements'
 
 /** `dateEffet` : jour civil `AAAA-MM-JJ` (Europe/Paris), `null` = depuis l'origine. */
 export type PeriodeRegimeTva = { regimeTva: string; dateEffet: string | null }
@@ -75,6 +76,17 @@ export class ErreurRegimeTva extends Error {
 const dateSql = (jour: string) => new Date(`${jour}T00:00:00Z`)
 const jourFr = (jour: string) => `${jour.slice(8, 10)}/${jour.slice(5, 7)}/${jour.slice(0, 4)}`
 
+/** Une vente (écritures automatiques comprises), une dépense ou une facture émise existe déjà. */
+async function aDesEcritures(tx: Prisma.TransactionClient, userId: string): Promise<boolean> {
+  await verrouillerReglements(tx, userId)
+  const trouvees = await Promise.all([
+    tx.venteManuelle.findFirst({ where: { userId }, select: { id: true } }),
+    tx.depenseManuelle.findFirst({ where: { userId, comptable: true }, select: { id: true } }),
+    tx.facture.findFirst({ where: { userId, statut: { not: 'brouillon' } }, select: { id: true } }),
+  ])
+  return trouvees.some((ecriture) => ecriture !== null)
+}
+
 /**
  * Enregistre un changement de régime fait sur la fiche. `dateEffet` par
  * défaut : aujourd'hui. À appeler dans la transaction qui écrit la fiche, la
@@ -82,10 +94,15 @@ const jourFr = (jour: string) => `${jour.slice(8, 10)}/${jour.slice(5, 7)}/${jou
  */
 export async function enregistrerChangementRegimeTva(tx: Prisma.TransactionClient, userId: string, o: { ancien: string; nouveau: string; dateEffet?: string; depuisOrigine?: boolean; maintenant?: Date }): Promise<void> {
   if (o.ancien === o.nouveau) return
-  if (o.depuisOrigine) {
+  if (o.depuisOrigine && o.dateEffet === undefined) {
     // Premier choix du régime (inscription) : la fiche portait une valeur par
     // défaut que personne n'a déclarée. Le régime choisi vaut depuis l'origine,
     // sauf si un changement daté existe déjà : on retombe alors sur la règle commune.
+    // Une fois des ventes ou des dépenses enregistrées, il réécrirait leur TVA
+    // (paie de 527,50 € ramenée à 500 € au FEC, revue du 2026-12-19) : une date est demandée.
+    if (await aDesEcritures(tx, userId)) {
+      throw new ErreurRegimeTva('Vous avez déjà des ventes ou des dépenses enregistrées. Indiquez à partir de quelle date ce régime de TVA s’applique : ce qui est daté d’avant garde l’ancien régime.', 409)
+    }
     const dates = await tx.regimeTvaPeriode.count({ where: { userId, dateEffet: { not: null } } })
     if (dates === 0) {
       await tx.regimeTvaPeriode.deleteMany({ where: { userId } })

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 import { requireAuthApi } from "@/lib/auth-utils"
+import { champFromagesEcartes } from "@/lib/elevage/fromages-lait-ecarte"
 import { daterInjection } from "@/lib/elevage/injections-protocole"
 import { createDepenseFromSoinAnimal } from "@/lib/auto-compta"
 import { ErreurReglement } from "@/lib/comptabilite/monnaie"
@@ -74,7 +75,7 @@ export async function PATCH(
         { status: resultat.status },
       )
     }
-    return NextResponse.json({ data: resultat.soin })
+    return NextResponse.json({ data: resultat.soin, ...champFromagesEcartes(resultat.fromagesEcartes) })
   } catch (transactionError) {
     if (transactionError instanceof ErreurReglement) {
       return NextResponse.json({ error: transactionError.message }, { status: transactionError.status })

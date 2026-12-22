@@ -63,6 +63,13 @@ import {
   resumeLotBois,
   TYPES_PRODUCTION_BOIS,
 } from '@/lib/verger/production-bois'
+import {
+  CLIENT_HOMONYME_A_CHOISIR,
+  clientChoisi,
+  nomDePlusieursFiches,
+  optionsClients,
+  type FicheAChoisir,
+} from '@/lib/comptabilite/rattachement-client'
 
 // ============================================================
 // Types
@@ -84,10 +91,7 @@ interface ParcelleOption {
   nom: string
 }
 
-interface Client {
-  id: number
-  nom: string
-}
+type Client = FicheAChoisir
 
 interface SortieVerger { id: string; nature: string; quantite: number; unite: string; date: string; notes: string | null }
 
@@ -244,8 +248,8 @@ function RecoltesFruitsSubTab() {
   const [showVenteDialog, setShowVenteDialog] = React.useState(false)
   const [selectedRecolte, setSelectedRecolte] = React.useState<RecolteArbre | null>(null)
   const [venteData, setVenteData] = React.useState({
-    clientId: "",
-    clientNom: "",
+    // Texte du champ Client : une fiche de la liste, ou un nom saisi librement.
+    client: "",
     prixKg: "",
     creerFacture: false, ...paiementVenteInitial(),
   })
@@ -311,10 +315,7 @@ function RecoltesFruitsSubTab() {
   // produit binaire (14,499…) arrondissait à 14 €.
   const stockValeur = stockRecoltes.reduce((sum, r) => sum + arrondiCentimes(r.quantite * (r.prixKg || 0)), 0) / 100
 
-  const clientOptions = React.useMemo(() =>
-    clients.map(c => ({ value: c.nom, label: c.nom })),
-    [clients]
-  )
+  const clientOptions = React.useMemo(() => optionsClients(clients), [clients])
 
   const arbresFruitiers = arbres.filter((a) => estTypeArbreFruitier(a.type))
 
@@ -546,8 +547,7 @@ function RecoltesFruitsSubTab() {
   const openVenteDialog = (recolte: RecolteArbre) => {
     setSelectedRecolte(recolte)
     setVenteData({
-      clientId: "",
-      clientNom: "",
+      client: "",
       prixKg: recolte.prixKg?.toString() || "",
       creerFacture: false, ...paiementVenteInitial(),
     })
@@ -561,6 +561,9 @@ function RecoltesFruitsSubTab() {
     const prixKg = parseFloat(venteData.prixKg) || 0
     const prixTotal = prixKg * selectedRecolte.quantite
     if (!Number.isFinite(prixKg) || prixKg <= 0) { toast({ title: "Saisissez un prix supérieur à zéro", variant: "destructive" }); return }
+    // Deux fiches du même nom : la vente ne part pas à la première venue.
+    const client = clientChoisi(clientOptions, venteData.client)
+    if (!client && nomDePlusieursFiches(clients, venteData.client)) { toast({ title: "Client à préciser", description: CLIENT_HOMONYME_A_CHOISIR, variant: "destructive" }); return }
     setVenteEnCours(true)
     try {
       const res = await fetch(`/api/arbres/recoltes/${selectedRecolte.id}`, {
@@ -570,8 +573,8 @@ function RecoltesFruitsSubTab() {
           statut: "vendu",
           prixKg,
           prixTotal,
-          clientId: venteData.clientId ? parseInt(venteData.clientId) : null,
-          clientNom: venteData.clientNom || null,
+          clientId: client?.id ?? null,
+          clientNom: client?.nom ?? (venteData.client || null),
           creerFacture: venteData.creerFacture,
           paye: venteData.paye,
           modeReglement: venteData.modeReglement || null,
@@ -1193,18 +1196,14 @@ function RecoltesFruitsSubTab() {
               <div>
                 <Label>Client</Label>
                 <Combobox
-                  value={venteData.clientNom}
-                  onValueChange={(v) => {
-                    const client = clients.find(c => c.nom === v)
-                    setVenteData({
-                      ...venteData,
-                      clientId: client ? client.id.toString() : "",
-                      clientNom: v
-                    })
-                  }}
+                  value={venteData.client}
+                  onValueChange={(v) => setVenteData({ ...venteData, client: v })}
                   options={clientOptions}
                   placeholder="Nom du client"
                 />
+                {!clientChoisi(clientOptions, venteData.client) && nomDePlusieursFiches(clients, venteData.client) && (
+                  <p role="status" className="mt-1 text-sm text-amber-800">{CLIENT_HOMONYME_A_CHOISIR}</p>
+                )}
               </div>
               <div>
                 <Label>Prix/kg</Label>
@@ -1946,10 +1945,10 @@ function ProductionBoisSubTab() {
                   <SelectTrigger>
                     <SelectValue placeholder="Sélectionner un client" />
                   </SelectTrigger>
-                  <SelectContent>
-                    {clients.map((c) => (
-                      <SelectItem key={c.id} value={c.id.toString()}>
-                        {c.nom}
+                  <SelectContent className="max-w-[--radix-select-content-available-width]">
+                    {optionsClients(clients).map(({ client: c, label }) => (
+                      <SelectItem key={c.id} value={c.id.toString()} className="[overflow-wrap:anywhere]">
+                        {label}
                       </SelectItem>
                     ))}
                   </SelectContent>

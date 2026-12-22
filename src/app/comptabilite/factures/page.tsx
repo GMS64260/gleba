@@ -34,7 +34,7 @@ import { construireImpayees, type FactureImpayee, type Impayee } from '@/lib/com
 import { ancienneteImpayee } from '@/lib/comptabilite/anciennete-impayees'
 import { projeterDevisesImpayees, ventilerImpayeesParDevise, type ImpayeeEnDevise } from '@/lib/comptabilite/ventilation-impayees'
 import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
-import { adresseDeFiche, clientDesigneParNom } from '@/lib/comptabilite/rattachement-client'
+import { adresseDeFiche, clientDesigneParNom, optionsClients } from '@/lib/comptabilite/rattachement-client'
 import { formatSiren, formatSiret } from '@/lib/siret'
 import { ChoisirStock, prixHTDuStock } from '@/components/commercial/ChoisirStock'
 import type { ArticleStockCommercial } from '@/lib/commercial/stock-types'
@@ -1131,9 +1131,9 @@ export default function FacturesPage() {
                       onChange={(e) => choisirFiche(e.target.value)}
                     >
                       <option value="">Sans fiche (saisie libre)</option>
-                      {clientsFiches.map((c) => (
+                      {optionsClients(clientsFiches).map(({ client: c, label }) => (
                         <option key={c.id} value={String(c.id)}>
-                          {c.nom}{c.siret ? ` · SIRET ${formatSiret(c.siret)}` : ""}
+                          {label}{c.siret ? ` · SIRET ${formatSiret(c.siret)}` : ""}
                         </option>
                       ))}
                     </SelectNatif>

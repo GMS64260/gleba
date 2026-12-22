@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
 import { especeBaseId } from "@/lib/elevage/espece-base"
+import { signalerFromagesEcartes } from "@/lib/elevage/signalement-fromages"
 
 interface AnimalChoix {
   id: number
@@ -145,6 +146,7 @@ export function ComposerLotDialog({
       })
       onOpenChange(false)
       onComposed()
+      signalerFromagesEcartes(payload)
     } finally {
       setIsSaving(false)
     }

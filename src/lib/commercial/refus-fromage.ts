@@ -1,6 +1,7 @@
 import { ErreurCommerciale } from './regles'
-import { CODE_FROMAGE_DLC_DEPASSEE, CODE_FROMAGE_LAIT_ECARTE } from '@/lib/elevage/lait-indisponible'
-import type { LaitEcarteDuLot, VerdictLotFromage } from '@/lib/elevage/stock-fromage'
+import { CODE_FROMAGE_DLC_DEPASSEE, CODE_FROMAGE_LAIT_ECARTE, CODE_FROMAGE_PIECES_ENTIERES } from '@/lib/elevage/lait-indisponible'
+import { formatLaitEcarte } from '@/lib/elevage/message-fromages-ecartes'
+import type { VerdictLotFromage } from '@/lib/elevage/stock-fromage'
 
 /**
  * Sortie d'un lot de fromage par un bon de livraison, une facture, la
@@ -9,16 +10,17 @@ import type { LaitEcarteDuLot, VerdictLotFromage } from '@/lib/elevage/stock-fro
  * - DLC dépassée : refus (409), sans confirmation possible ; c'est une limite
  *   sanitaire.
  * - Lait écarté (temps d'attente d'un soin saisi après la fabrication) :
- *   #decision du 2026-12-19 (Guillaume), « confirmation partout » comme la
+ *   décision du 2026-12-19, « confirmation partout » comme la
  *   vente d'élevage. Le refus 422 se lève par `confirmerLaitEcarte`.
+ * - Pièces entières (livraison d'une commande de la boutique, lot sorti en
+ *   partie au poids) : leur nombre est une estimation. Elle borne la vente en
+ *   ligne, mais refuser la livraison bloquerait une tomme bien réelle : 422,
+ *   levé par `confirmerPiecesEntieres`.
  */
 
 const jourFrancais = (jour: string) => jour.split('-').reverse().join('/')
-const litres = (l: number) => String(l).replace('.', ',')
 
-export function formatLaitEcarte(a: LaitEcarteDuLot): string {
-  return `${a.collectes > 1 ? `${a.collectes} traites écartées` : 'une traite écartée'} (${litres(a.litres)} L)`
-}
+export { formatLaitEcarte }
 
 export type LotFromageEnCause = { lotFromageId: string; nom: string; dlc?: string; collectes?: number; litres?: number }
 
@@ -30,6 +32,16 @@ export class ErreurFromageDlcDepassee extends ErreurCommerciale {
 export class ErreurLaitEcarteAConfirmer extends ErreurCommerciale {
   readonly code = CODE_FROMAGE_LAIT_ECARTE
   constructor(readonly lots: LotFromageEnCause[], message: string) { super(message, 422) }
+}
+
+/** `lots` : ceux dont les pièces entières sont estimées. `lignes` : ce que la commande demande et ce que l'estimation lui laisse. */
+export class ErreurPiecesEntieresAConfirmer extends ErreurCommerciale {
+  readonly code = CODE_FROMAGE_PIECES_ENTIERES
+  constructor(readonly lots: LotFromageEnCause[], lignes: Array<{ nom: string; demande: number; disponible: number }>) {
+    const detail = lignes.map((l) => `${l.nom} : ${l.demande} à livrer, ${l.disponible > 0 ? `environ ${l.disponible} disponible${l.disponible > 1 ? 's' : ''}` : 'aucune disponible'}`).join(' ; ')
+    const sujet = lots.length > 1 ? `Les lots ${lots.map((l) => l.nom).join(', ')} sont sortis` : `Le lot ${lots[0]?.nom ?? 'de cette commande'} est sorti`
+    super(`${sujet} de cave en partie au poids. D’après les poids notés, il n’y a plus assez de pièces entières pour cette commande (${detail}). Vérifiez en cave que vous avez bien ces pièces avant de livrer.`, 422)
+  }
 }
 
 // « le livrer », « l'emporter au marché », « les livrer ».
@@ -66,7 +78,7 @@ export function controlerSortieFromages(
 
 /** Corps HTTP d'un refus de sortie de fromage, `null` pour toute autre erreur. */
 export function corpsRefusFromage(e: unknown): { status: number; corps: { error: string; code: string; details: { lots: LotFromageEnCause[] } } } | null {
-  if (e instanceof ErreurFromageDlcDepassee || e instanceof ErreurLaitEcarteAConfirmer) {
+  if (e instanceof ErreurFromageDlcDepassee || e instanceof ErreurLaitEcarteAConfirmer || e instanceof ErreurPiecesEntieresAConfirmer) {
     return { status: e.status, corps: { error: e.message, code: e.code, details: { lots: e.lots } } }
   }
   return null

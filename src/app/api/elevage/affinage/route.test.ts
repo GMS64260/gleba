@@ -10,9 +10,11 @@ const mocks = vi.hoisted(() => ({
   lotFindMany: vi.fn(),
   lotFindFirst: vi.fn(),
   lotUpdate: vi.fn(),
+  commandesARevoir: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
+vi.mock("@/lib/boutique/fromages-a-revoir", () => ({ commandesARevoirDesLots: mocks.commandesARevoir }))
 vi.mock("@/lib/prisma", () => ({
   default: { lotFromage: { findMany: mocks.lotFindMany, findFirst: mocks.lotFindFirst, update: mocks.lotUpdate } },
 }))
@@ -32,6 +34,7 @@ const lot = (surcharge: Record<string, unknown> = {}) => ({
   traitementThermique: "cru",
   mouvements: [],
   ventesProduit: [],
+  collectes: [],
   ...surcharge,
 })
 
@@ -89,6 +92,18 @@ describe("GET /api/elevage/affinage", () => {
     expect(tous.data).toHaveLength(2)
     expect(tous.stats.nbLotsMasques).toBe(0)
   })
+  // Revue du 2026-12-19 : la cave ne disait ni qu'un lot contenait du lait
+  // écarté, ni qu'une tomme vendue à la coupe n'était plus entière.
+  it("signale le lait écarté et les pièces encore entières d'un lot vendu au poids", async () => {
+    mocks.lotFindMany.mockResolvedValue([
+      lot({ id: "coupe", typeFromage: "Tomme", nbPieces: 3, poidsTotalKg: 0.9, mouvements: [{ nbPieces: 0, poidsKg: 0.2 }], collectes: [{ quantiteLitres: "10" }, { quantiteLitres: "2.5" }] }),
+      lot({ id: "sain" }),
+    ])
+    const { data } = await (await GET(new NextRequest("http://localhost/api/elevage/affinage"))).json()
+    expect(data[0]).toMatchObject({ id: "coupe", stockPieces: 3, piecesEntieres: 2, avertissementLait: "Fabriqué avec 2 traites écartées (12,5 L) : vérifiez ce lot avant de le vendre." })
+    expect(data[1]).toMatchObject({ id: "sain", piecesEntieres: null, avertissementLait: null })
+  })
+
   // D37 (2026-11-24) : « DLUO dépassée » s'affichait dès le matin du jour de
   // la DLUO (écart d'instants arrondi vers le bas, sans le fuseau de Paris).
   describe("jours avant l'échéance", () => {
@@ -168,5 +183,36 @@ describe("PATCH /api/elevage/affinage — date limite", () => {
     expect(res.status).toBe(422)
     expect((await res.json()).champ).toBe("dluo")
     expect(mocks.lotUpdate).not.toHaveBeenCalled()
+  })
+
+  // Revue du 2026-12-19 : une DLC corrigée après le paiement rendait la
+  // commande impossible à livrer, sans que rien le dise.
+  it("une DLC corrigée et déjà dépassée cite les commandes qui ne peuvent plus partir", async () => {
+    mocks.commandesARevoir.mockResolvedValue(["CMD-12", "CMD-14"])
+    const res = await patch({ dlc: "2026-12-12", dluo: null })
+    expect(res.status).toBe(200)
+    expect((await res.json()).commandesARevoir).toEqual(["CMD-12", "CMD-14"])
+    expect(mocks.commandesARevoir).toHaveBeenCalledWith(expect.anything(), "user-1", ["lot-1"])
+  })
+
+  it("sans DLC dépassée, aucune commande n'est relue", async () => {
+    expect((await (await patch({ dlc: null, dluo: null })).json()).commandesARevoir).toEqual([])
+    expect(mocks.commandesARevoir).not.toHaveBeenCalled()
+  })
+
+  it("la date reste enregistrée quand la lecture des commandes échoue", async () => {
+    const journal = vi.spyOn(console, "error").mockImplementation(() => {})
+    mocks.commandesARevoir.mockRejectedValue(new Error("base indisponible"))
+    const res = await patch({ dlc: "2026-12-12", dluo: null })
+    expect(res.status).toBe(200)
+    expect((await res.json()).commandesARevoir).toEqual([])
+    journal.mockRestore()
+  })
+
+  it("un lot écoulé à la main note l'état quitté, un autre choix l'efface", async () => {
+    expect((await patch({ etat: "ecoule" })).status).toBe(200)
+    expect(mocks.lotUpdate.mock.calls[0][0].data).toEqual({ etat: "ecoule", etatAvantEcoule: "pret" })
+    expect((await patch({ etat: "affinage" })).status).toBe(200)
+    expect(mocks.lotUpdate.mock.calls[1][0].data).toEqual({ etat: "affinage", etatAvantEcoule: null })
   })
 })

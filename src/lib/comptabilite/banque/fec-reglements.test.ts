@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-const mocks = vi.hoisted(() => ({ operations: vi.fn(), virements: vi.fn() }))
+const mocks = vi.hoisted(() => {
+  const vide = () => vi.fn().mockResolvedValue([])
+  return { operations: vide(), virements: vide(), factures: vide(), cibles: vide(), recoltes: vide() }
+})
 vi.mock('@/lib/prisma', () => ({
   default: {
     exploitation: { findUnique: async () => ({ devise: 'EUR', territoire: null }) },
     reglement: { findMany: async () => [], count: async () => 0 },
-    facture: { findMany: async () => [] },
+    facture: { findMany: mocks.factures },
+    cibleReglement: { findMany: mocks.cibles },
+    recolte: { findMany: mocks.recoltes },
     operationBancaire: { findMany: mocks.operations },
     virementBancaire: { findMany: mocks.virements },
   },
@@ -194,5 +199,84 @@ describe('versements Stripe au FEC', () => {
         operationSortieId: 'sortie', operationEntreeId: 'entree' },
     ])
     expect((await chargerFecReglements('u1', debut, fin)).mouvementsInternes.map((m) => m.id)).toEqual(['po-rapproche'])
+  })
+})
+
+/**
+ * Revue du 2026-12-19 : une récolte vendue 12 € en espèces puis
+ * facturée ne laissait au FEC que la créance de la facture.
+ */
+describe('factures de vente déclarées payées sans règlement détaillé', () => {
+  const debut = new Date('2026-01-01T00:00:00+01:00'), fin = new Date('2026-12-31T23:59:59+01:00')
+  const jourVente = new Date('2026-06-02T10:00:00Z')
+  const facture = {
+    id: 42, numero: 'F-2026-0001', objet: 'Vente de radis', date: new Date('2026-06-05T10:00:00Z'), datePaiement: jourVente as Date | null,
+    modePaiement: 'especes', totalTTC: 12, clientId: null, clientNom: 'Marché', emetteurSnapshot: { devise: 'EUR', territoire: 'METROPOLE' },
+    neeDUneVente: false, _count: { ventesProduits: 0, abattages: 0, recoltesArbres: 0, productionsBois: 0 },
+  }
+  let avoirs: unknown[] = []
+  const preparer = (f: Partial<typeof facture> = {}, o: { recolte?: boolean; cible?: boolean } = {}) => {
+    mocks.factures.mockImplementation(async ({ where }: { where: { type?: unknown } }) => (where.type === 'avoir' ? avoirs : [{ ...facture, ...f }]))
+    mocks.recoltes.mockResolvedValue(o.recolte === false ? [] : [{ factureId: 42 }])
+    mocks.cibles.mockResolvedValue(o.cible ? [{ cle: 'facture:42' }] : [])
+  }
+  const lire = async () => (await chargerFecReglements('u1', debut, fin)).reglements
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.operations.mockResolvedValue([])
+    mocks.virements.mockResolvedValue([])
+    avoirs = []
+  })
+
+  it('l’argent reçu solde le client dans la caisse, à la date de la vente', async () => {
+    preparer()
+    const reglements = await lire()
+    expect(reglements).toEqual([expect.objectContaining({ id: 'facture-declaree:42', date: jourVente, montant: 12, sens: 'encaissement', modeReglement: 'Espèces', piece: 'F-2026-0001', annuleLe: null })])
+    const lignes = genererFec({
+      ventes: [], depenses: [], reglements, exercice: 2026,
+      factures: [{ id: 42, numero: 'F-2026-0001', type: 'facture', date: facture.date, statut: 'payee', clientId: null, clientNom: 'Marché', totalHT: 11.37, totalTVA: 0.63, totalTTC: 12, totauxParTauxTva: null, modePaiement: 'especes' }],
+    })
+    expect(validerEquilibre(lignes).equilibre).toBe(true)
+    expect(solde(lignes, '411000')).toBe(0)
+    expect(solde(lignes, '530100')).toBe(12)
+  })
+
+  it.each([
+    ['fruits', { recoltesArbres: 1 }], ['bois', { productionsBois: 1 }], ['vente d’élevage', { ventesProduits: 1 }], ['abattage', { abattages: 1 }],
+  ])('vaut aussi pour une facture de %s', async (_source, n) => {
+    preparer({ _count: { ...facture._count, ...n } }, { recolte: false })
+    expect(await lire()).toHaveLength(1)
+  })
+
+  it('garde l’encaissement quand la récolte vendue est effacée ensuite', async () => {
+    preparer({ neeDUneVente: true }, { recolte: false })
+    expect(await lire()).toHaveLength(1)
+  })
+
+  it('laisse la créance d’une facture saisie directement, d’un mode inconnu ou à crédit', async () => {
+    preparer({}, { recolte: false })
+    expect(await lire()).toEqual([])
+    preparer({ modePaiement: 'troc' })
+    expect(await lire()).toEqual([])
+  })
+
+  it('s’efface dès qu’un règlement est détaillé', async () => {
+    preparer({}, { cible: true })
+    expect(await lire()).toEqual([])
+    expect(mocks.cibles).toHaveBeenCalledWith({ where: { userId: 'u1', cle: { in: ['facture:42'] } }, select: { cle: true } })
+  })
+
+  it('retire les avoirs émis, et disparaît quand la facture est entièrement créditée', async () => {
+    avoirs = [{ factureOrigineId: 42, totalTTC: 4.5 }]
+    preparer()
+    expect((await lire())[0].montant).toBe(7.5)
+    avoirs = [{ factureOrigineId: 42, totalTTC: 4.5 }, { factureOrigineId: 42, totalTTC: 7.5 }]
+    preparer()
+    expect(await lire()).toEqual([])
+  })
+
+  it('sans date de paiement, prend celle de la facture', async () => {
+    preparer({ datePaiement: null })
+    expect((await lire())[0].date).toEqual(facture.date)
   })
 })

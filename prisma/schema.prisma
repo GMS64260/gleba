@@ -3423,6 +3423,8 @@ model CollecteLait {
   temperatureC   Decimal?    @map("temperature_c") @db.Decimal(4, 1)
   // PROMPT 19 LOT B — lait écarté car animal en temps d'attente vétérinaire
   ecarteAttente  Boolean     @default(false) @map("ecarte_attente")
+  // Écartement demandé par l'éleveur : seul un choix explicite le lève.
+  ecarteManuel   Boolean     @default(false) @map("ecarte_manuel")
   notes          String?     @map("notes")
   // Affectation à un lot fromage (NULL = lait cru vendu ou non encore affecté)
   lotFromageId   String?     @map("lot_fromage_id")
@@ -3464,6 +3466,9 @@ model LotFromage {
   // PROMPT 27 — cave / affinage : DLC (frais) distincte de la DLUO, cycle de vie
   dlc                 DateTime? @map("dlc")
   etat                String    @default("affinage") @map("etat") // 'affinage' | 'pret' | 'ecoule'
+  // État quitté quand une sortie a épuisé le lot : le retour en stock le restitue.
+  // NULL = lot non épuisé, ou épuisé avant le 2026-12-21 (état d'avant inconnu).
+  etatAvantEcoule     String?   @map("etat_avant_ecoule")
   notes               String?   @map("notes")
   createdAt           DateTime  @default(now()) @map("created_at")
   updatedAt           DateTime  @updatedAt @map("updated_at")
@@ -3768,6 +3773,10 @@ model Facture {
   statut              String    @default("emise") @map("statut") // "brouillon", "emise", "payee", "annulee"
   datePaiement        DateTime? @map("date_paiement")
   modePaiement        String?   @map("mode_paiement") // "especes", "cheque", "cb", "virement"
+  // Facture née d'une vente enregistrée (récolte, fruits, bois, élevage,
+  // abattage) : le FEC reprend son encaissement déclaré, même si la vente est
+  // effacée ensuite (revue du 2026-12-19).
+  neeDUneVente        Boolean   @default(false) @map("nee_d_une_vente")
   // Référence avoir
   factureOrigineId    Int?      @map("facture_origine_id") // Pour les avoirs
   // PROMPT 14C — Conditions, mentions spécifiques (cases cochables)
@@ -3956,6 +3965,8 @@ model VenteManuelle {
   numeroPiece   String?  @map("numero_piece")
   pjUrl         String?  @map("pj_url") // pièce justificative scannée
   tvaInferee    Boolean  @default(false) @map("tva_inferee") // true si taux dérivé en migration
+  // Client exonéré de TVA au moment de la vente (récolte, fruits, bois) ; null : vente antérieure au 2026-12-21
+  clientExonere Boolean? @map("client_exonere")
   // Client
   clientId      Int?     @map("client_id")
   client        Client?  @relation(fields: [clientId], references: [id], onDelete: SetNull)
@@ -5323,6 +5334,8 @@ model MouvementStockCommercial {
   unite String
   quantite Float // positive = sortie ; négative = retour
   poidsKg Float? @map("poids_kg")
+  // Litres de lait cru par unité sortie, figés à la livraison ou à la facture (bilan matière, Économie du lait).
+  laitCruLitres Float? @map("lait_cru_litres")
   stockSuivi Boolean @default(true) @map("stock_suivi")
   date DateTime @default(now())
   createdAt DateTime @default(now()) @map("created_at")

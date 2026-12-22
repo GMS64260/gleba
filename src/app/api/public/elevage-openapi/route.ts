@@ -10,7 +10,7 @@ export async function GET() {
     openapi: "3.1.0",
     info: {
       title: "API Élevage Gleba",
-      version: "2026-07-26",
+      version: "2026-12-22",
       description:
         "Contrat des principales données d'élevage. Les routes applicatives utilisent la session Gleba ; le point d'entrée MCP utilise un jeton Bearer Gleba révocable.",
     },
@@ -159,6 +159,10 @@ export async function GET() {
             date: { type: "string", format: "date" },
             traite: { type: "string", enum: ["Matin", "Soir", "Unique"] },
             quantiteLitres: { type: "number", minimum: 0 },
+            ecarteAttente: {
+              type: "boolean",
+              description: "Lait écarté par décision de l'éleveur. À omettre sinon : le temps d'attente d'un soin écarte la traite de lui-même.",
+            },
             confirmerVolumeInhabituel: { type: "boolean" },
           },
         },

@@ -177,6 +177,10 @@ export function LivraisonLaitSubTab() {
     if (dejaSaisie && !(await confirmDialog(
       `Une paie est déjà enregistrée pour ${MOIS[paieForm.mois - 1]}${dejaSaisie.laiterie ? ` (${dejaSaisie.laiterie})` : ""}. L'enregistrer de nouveau la remplace, avec sa recette en comptabilité. Continuer ?`,
     ))) return
+    if (montantEstime < 0 && !(await confirmDialog(
+      `Cette paie est négative (${formatMontant(montantEstime)} hors taxe) : les pénalités dépassent le prix du lait. Elle sera enregistrée comme une baisse de vos ventes de lait, dans vos comptes et dans l’export comptable. Continuer ?`,
+      { title: "Paie négative", confirmLabel: "Enregistrer la paie", variant: "warning" },
+    ))) return
     const res = await fetch("/api/elevage/paies-lait", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ annee, mois: paieForm.mois, ...paieLue, laiterie: paieForm.laiterie || null }),
@@ -228,6 +232,7 @@ export function LivraisonLaitSubTab() {
               <Button size="sm" onClick={submitPaie} disabled={envoi !== null}>{formatMontant(montantEstime)}</Button>
             </div>
           </div>
+          {montantEstime < 0 && <p role="status" className="text-sm text-amber-800">Paie négative : les pénalités dépassent le prix du lait. Elle sera enregistrée comme une baisse de vos ventes de lait.</p>}
           {paies.length > 0 && (
             <div className="overflow-x-auto">
               <table className="min-w-full text-sm">

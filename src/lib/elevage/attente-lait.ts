@@ -10,6 +10,8 @@
  * (fait=true, avec `finAttenteLait`) la couvre — POST/PATCH/DELETE d'un soin, et
  * la saisie d'une collecte, appellent tous `resyncEcartementLait` sur le périmètre
  * concerné. La symétrie est garantie par construction (une seule source de vérité).
+ * Seule exception : une traite écartée à la main (`ecarteManuel`) le reste tant
+ * que l'éleveur ne lève pas lui-même cet écartement (revue du 2026-12-19).
  *
  * Couverture d'une collecte C par un soin S (cross-granularité) :
  *   - même animal, ou même lot ;
@@ -20,7 +22,7 @@
  */
 
 import { Prisma } from '@prisma/client'
-import { jourCivilStocke } from '@/lib/jour-civil'
+import { estMinuitUtc, jourCivilStocke } from '@/lib/jour-civil'
 
 type Db = Prisma.TransactionClient
 
@@ -118,6 +120,11 @@ export function lotALaDate(
 /**
  * Lots où l'animal s'est trouvé à un moment du jour civil `jour` (minuit UTC) :
  * un changement de lot en cours de journée compte pour les deux lots.
+ *
+ * Revue du 2026-12-19 : les bornes se lisent en jour civil de Paris, comme
+ * celles d'un soin. Un changement fait le 10 à 00:30 à Paris est stocké le 9 à
+ * 23:30 UTC : lu en UTC, il écartait à tort la traite du 9 du lot d'arrivée et
+ * laissait passer celle du 10 du lot de départ.
  */
 export function lotsDurantJour(
   animalId: number,
@@ -130,9 +137,14 @@ export function lotsDurantJour(
     const lot = lotCourant.get(animalId)
     return lot != null ? [lot] : []
   }
-  const fin = jour.getTime() + MS_JOUR
   return lignes
-    .filter((h) => h.dateDebut.getTime() < fin && (h.dateFin == null || h.dateFin.getTime() > jour.getTime()))
+    .filter((h) => {
+      if (jourCivilAttente(h.dateDebut).getTime() > jour.getTime()) return false
+      if (h.dateFin == null) return true
+      const fin = jourCivilAttente(h.dateFin).getTime()
+      // Sortie à un jour seul (minuit UTC) : l'animal n'était plus là ce jour-là.
+      return estMinuitUtc(h.dateFin) ? fin > jour.getTime() : fin >= jour.getTime()
+    })
     .map((h) => h.lotId)
 }
 
@@ -216,7 +228,7 @@ export async function chargerAppartenances(
   return historiques
 }
 
-export type CouvertureCollecte = { id: string; ecarteAttente: boolean; couverte: boolean }
+export type CouvertureCollecte = { id: string; ecarteAttente: boolean; ecarteManuel: boolean; couverte: boolean }
 
 /**
  * Pour chaque collecte des cibles données sur la fenêtre [dateMin, dateMax]
@@ -251,7 +263,7 @@ export async function couvertureCollectes(
   const finExclue = new Date(jourCivilAttente(dateMax).getTime() + MS_JOUR)
   const collectes = await db.collecteLait.findMany({
     where: { userId, date: { gte: debut, lt: finExclue }, OR: orCible },
-    select: { id: true, date: true, animalId: true, lotId: true, ecarteAttente: true },
+    select: { id: true, date: true, animalId: true, lotId: true, ecarteAttente: true, ecarteManuel: true },
   })
   if (collectes.length === 0) return []
 
@@ -295,9 +307,15 @@ export async function couvertureCollectes(
   return collectes.map((c) => ({
     id: c.id,
     ecarteAttente: c.ecarteAttente,
+    ecarteManuel: c.ecarteManuel,
     couverte: soins.some((s) => couvre(s, { ...c, date: floorDayUTC(c.date) }, historiques, lotDe)),
   }))
 }
+
+/** Traites dont l'écartement vient de changer, par identifiant. */
+export interface ResultatEcartement { ecartees: string[]; reintegrees: string[] }
+
+export const aucunEcartement = (): ResultatEcartement => ({ ecartees: [], reintegrees: [] })
 
 /**
  * Après un changement de lot (revue du 2026-12-19) : une femelle encore en
@@ -306,25 +324,26 @@ export async function couvertureCollectes(
  * saisies ; la traite du lot d'arrivée restait transformable en fromage.
  *
  * Écarte les traites des animaux déplacés et de leurs lots de départ et
- * d'arrivée que couvre un soin en cours, depuis la veille du changement (le
- * jour se découpe en UTC dans `lotsDurantJour`) jusqu'à la fin d'attente la
- * plus tardive. Ne réintègre jamais une traite (sens prudent : un écartement
- * posé à la main reste). À appeler après l'écriture de l'historique.
+ * d'arrivée que couvre un soin en cours, depuis la veille du changement (marge
+ * de lecture : `couvre` juge chaque traite à son jour) jusqu'à la fin d'attente
+ * la plus tardive. Ne réintègre jamais une traite. À appeler après l'écriture
+ * de l'historique ; l'appelant signale les fromages déjà faits avec ces traites
+ * (`fromagesTouchesParEcartement`).
  */
 export async function ecarterTraitesApresChangementLot(
   db: Db,
   userId: string,
   changements: ReadonlyArray<{ animalId: number; ancienLotId: number | null; nouveauLotId: number | null }>,
   dateEffet: Date,
-): Promise<number> {
+): Promise<ResultatEcartement> {
   const utiles = changements.filter((c) => c.ancienLotId !== c.nouveauLotId)
-  if (utiles.length === 0) return 0
+  if (utiles.length === 0) return aucunEcartement()
   const debut = new Date(jourCivilAttente(dateEffet).getTime() - MS_JOUR)
   const { _max } = await db.soinAnimal.aggregate({
     where: { userId, fait: true, finAttenteLait: { gte: debut } },
     _max: { finAttenteLait: true },
   })
-  if (!_max.finAttenteLait) return 0
+  if (!_max.finAttenteLait) return aucunEcartement()
   const animalIds = [...new Set(utiles.map((c) => c.animalId))]
   const lotIds = [...new Set(utiles.flatMap((c) => [c.ancienLotId, c.nouveauLotId]).filter((id): id is number => id != null))]
   const couverture = await couvertureCollectes(db, userId, { animalIds, lotIds }, debut, _max.finAttenteLait)
@@ -334,7 +353,9 @@ export async function ecarterTraitesApresChangementLot(
 /**
  * Recalcule `ecarteAttente` pour les collectes des cibles données sur la fenêtre
  * [dateMin, dateMax] (bornée au jour). Idempotent : n'écrit que les collectes
- * dont l'état change. Retourne le nombre de collectes modifiées.
+ * dont l'état change, et les rend. Une traite écartée à la main n'est jamais
+ * réintégrée : ajouter puis corriger un soin voisin la remettait dans le lait
+ * utilisable (revue du 2026-12-19).
  */
 export async function resyncEcartementLait(
   db: Db,
@@ -342,18 +363,41 @@ export async function resyncEcartementLait(
   cibles: { animalIds: number[]; lotIds: number[] },
   dateMin: Date,
   dateMax: Date
-): Promise<number> {
+): Promise<ResultatEcartement> {
   const couverture = await couvertureCollectes(db, userId, cibles, dateMin, dateMax)
   const aEcarter = couverture.filter((c) => c.couverte && !c.ecarteAttente).map((c) => c.id)
-  const aReintegrer = couverture.filter((c) => !c.couverte && c.ecarteAttente).map((c) => c.id)
+  const aReintegrer = couverture.filter((c) => !c.couverte && c.ecarteAttente && !c.ecarteManuel).map((c) => c.id)
   return ecrireEcartement(db, userId, aEcarter, aReintegrer)
 }
 
-/** Écrit l'écartement décidé par l'appelant, toujours scopé à l'exploitation. */
-export async function ecrireEcartement(db: Db, userId: string, aEcarter: string[], aReintegrer: string[]): Promise<number> {
-  if (aEcarter.length) await db.collecteLait.updateMany({ where: { userId, id: { in: aEcarter } }, data: { ecarteAttente: true } })
+/**
+ * Écrit l'écartement décidé par l'appelant, toujours scopé à l'exploitation. Une
+ * traite qui n'était pas écartée le devient ici par un soin : son origine
+ * « manuelle » éventuelle est périmée (écartement levé par l'image précédente,
+ * qui ignore cette colonne) et empêcherait de la réintégrer.
+ */
+export async function ecrireEcartement(db: Db, userId: string, aEcarter: string[], aReintegrer: string[]): Promise<ResultatEcartement> {
+  if (aEcarter.length) await db.collecteLait.updateMany({ where: { userId, id: { in: aEcarter } }, data: { ecarteAttente: true, ecarteManuel: false } })
   if (aReintegrer.length) await db.collecteLait.updateMany({ where: { userId, id: { in: aReintegrer } }, data: { ecarteAttente: false } })
-  return aEcarter.length + aReintegrer.length
+  return { ecartees: aEcarter, reintegrees: aReintegrer }
+}
+
+/**
+ * Traites d'un ancien export (sans `ecarteManuel`) : celles qui sont écartées
+ * sans qu'aucun soin les couvre l'ont été à la main. Même règle que la reprise
+ * SQL de la migration `20261221200000_collectes_lait_ecarte_manuel`. Rend le
+ * nombre de traites marquées.
+ */
+export async function marquerEcartementsManuels(db: Db, userId: string, collecteIds: string[]): Promise<number> {
+  if (collecteIds.length === 0) return 0
+  const collectes = await db.collecteLait.findMany({
+    where: { userId, id: { in: collecteIds }, ecarteAttente: true, ecarteManuel: false },
+    select: { id: true, date: true, animalId: true, lotId: true, ecarteAttente: true },
+  })
+  const couvertes = await causesAttenteCollectes(db, userId, collectes)
+  const manuelles = collectes.filter((c) => !couvertes.has(c.id)).map((c) => c.id)
+  if (manuelles.length) await db.collecteLait.updateMany({ where: { userId, id: { in: manuelles } }, data: { ecarteManuel: true } })
+  return manuelles.length
 }
 
 type SoinCouvrant2 = { finAttenteLait: Date | null; produit: string | null; type: string }

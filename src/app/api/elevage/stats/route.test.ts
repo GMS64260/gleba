@@ -45,6 +45,7 @@ vi.mock("@/lib/prisma", () => ({
     venteProduit: { aggregate: mocks.aggregatVide(), findMany: vi.fn().mockResolvedValue([]) },
     livraisonLait: { findMany: vi.fn().mockResolvedValue([]) },
     ligneCommandeBoutique: { findMany: vi.fn().mockResolvedValue([]) },
+    mouvementStockCommercial: { findMany: vi.fn().mockResolvedValue([]) },
     abattage: { aggregate: mocks.aggregatVide() },
     userStockAliment: { count: vi.fn().mockResolvedValue(0), findMany: vi.fn().mockResolvedValue([]) },
     consommationAliment: { aggregate: mocks.aggregatVide() },

@@ -17,6 +17,7 @@ import prisma from '@/lib/prisma'
 import { Prisma } from '@prisma/client'
 import { collecteLaitSchema, updateCollecteLaitSchema } from '@/lib/validations/lait'
 import { causesAttenteCollectes, soinCouvrantCollecte } from '@/lib/elevage/attente-lait'
+import { champFromagesEcartes, fromagesTouchesParEcartement, type SignalementFromages } from '@/lib/elevage/fromages-lait-ecarte'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
@@ -136,6 +137,17 @@ function refusVolumeInhabituel(cible: CibleCollecte, quantite: number, confirme:
   )
 }
 
+/** Fromages déjà faits avec une traite que cette écriture vient d'écarter. */
+async function fromagesDeLaTraite(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  avant: { ecarteAttente: boolean; lotFromageId: string | null } | null,
+  apres: { id: string; ecarteAttente: boolean },
+): Promise<SignalementFromages | null> {
+  if (!avant?.lotFromageId || avant.ecarteAttente || !apres.ecarteAttente) return null
+  return fromagesTouchesParEcartement(tx, userId, [apres.id])
+}
+
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
@@ -240,7 +252,7 @@ export async function POST(request: NextRequest) {
       if (refusLot) return refusLot
     }
 
-    const { collecte, soinCouvrant, existant } = await prisma.$transaction(async (tx) => {
+    const { collecte, soinCouvrant, existant, fromagesEcartes } = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session.user.id)
       // Même verrou que la fabrication : son affectation ne peut pas apparaître
       // entre le contrôle d'une correction et son écriture.
@@ -270,6 +282,10 @@ export async function POST(request: NextRequest) {
         cellulesParMl: data.cellulesParMl,
         temperatureC: data.temperatureC,
         ecarteAttente: ecarte,
+        // Origine de l'écartement : un choix explicite de l'éleveur la pose ou
+        // la lève, un soin couvrant n'y touche pas. Elle ne vaut que pour une
+        // traite écartée.
+        ecarteManuel: body.ecarteAttente !== undefined ? data.ecarteAttente : Boolean(existing?.ecarteAttente && existing.ecarteManuel),
         notes: data.notes,
         lotFromageId: data.lotFromageId,
       }
@@ -277,7 +293,7 @@ export async function POST(request: NextRequest) {
       const collecte = existing
         ? await tx.collecteLait.update({ where: { id: existing.id }, data: payload })
         : await tx.collecteLait.create({ data: payload })
-      return { collecte, soinCouvrant, existant: Boolean(existing) }
+      return { collecte, soinCouvrant, existant: Boolean(existing), fromagesEcartes: await fromagesDeLaTraite(tx, session.user.id, existing, collecte) }
     })
 
     return NextResponse.json(
@@ -286,6 +302,7 @@ export async function POST(request: NextRequest) {
         info: soinCouvrant && !data.ecarteAttente
           ? `Collecte écartée automatiquement : traitement « ${soinCouvrant.produit || soinCouvrant.type} » en temps d'attente lait jusqu'au ${soinCouvrant.finAttenteLait?.toLocaleDateString('fr-FR')}.`
           : null,
+        ...champFromagesEcartes(fromagesEcartes),
       },
       { status: existant ? 200 : 201 }
     )
@@ -332,8 +349,10 @@ export async function PATCH(request: NextRequest) {
     // à la date effective (nouvelle ou existante), pas seulement quand la date
     // change. La ré-intégration (flag → false), elle, ne se fait que sur
     // changement de date (audit 2026-06-11 : déplacer une collecte hors fenêtre
-    // gardait l'ancien flag) pour ne pas effacer un écartement manuel.
-    const collecte = await prisma.$transaction(async (tx) => {
+    // gardait l'ancien flag), et jamais pour un écartement demandé par
+    // l'éleveur (`ecarteManuel`, revue du 2026-12-19).
+    let info: string | null = null
+    const { collecte, fromagesEcartes } = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session.user.id)
       const existing = await tx.collecteLait.findFirst({ where: { id, userId: session.user.id } })
       if (!existing) throw new ErreurElevage('Collecte non trouvée', 404)
@@ -359,20 +378,29 @@ export async function PATCH(request: NextRequest) {
         })
         if (autre) throw new ErreurElevage('Une collecte existe déjà ce jour-là pour cette traite : modifiez-la plutôt que d’en créer une seconde.', 409, 'COLLECTE_DEJA_SAISIE')
       }
-      const data: typeof updates & { ecarteAttente?: boolean } = { ...updates, ...(jour ? { date: jour } : {}) }
+      const data: typeof updates & { ecarteAttente?: boolean; ecarteManuel?: boolean } = { ...updates, ...(jour ? { date: jour } : {}) }
+      // Un choix explicite de l'éleveur pose ou lève l'écartement manuel.
+      if (updates.ecarteAttente !== undefined) data.ecarteManuel = updates.ecarteAttente
       if (existing.animalId || existing.lotId) {
         const day = jour ?? jourTraite(existing.date)
         // Cross-granularité + comparaison au jour (cf. lib attente-lait).
         const soinCouvrant = await soinCouvrantCollecte(tx, session.user.id, existing.animalId, existing.lotId, day)
-        if (soinCouvrant) data.ecarteAttente = true
+        if (soinCouvrant) {
+          data.ecarteAttente = true
+          if (updates.ecarteAttente === false) {
+            info = `Cette traite reste écartée : traitement « ${soinCouvrant.produit || soinCouvrant.type} » en temps d'attente lait jusqu'au ${soinCouvrant.finAttenteLait?.toLocaleDateString('fr-FR')}.`
+          }
+        }
         // Revue du 2026-12-19 : renvoyer la date inchangée d'une traite effaçait
-        // son écartement manuel ; seul un vrai changement de jour réintègre.
-        else if (jourChange && updates.ecarteAttente === undefined) data.ecarteAttente = false
+        // son écartement ; seul un vrai changement de jour réintègre, et il
+        // laisse en place un écartement demandé par l'éleveur.
+        else if (jourChange && updates.ecarteAttente === undefined) data.ecarteAttente = existing.ecarteAttente && existing.ecarteManuel
       }
 
-      return tx.collecteLait.update({ where: { id }, data })
+      const collecte = await tx.collecteLait.update({ where: { id }, data })
+      return { collecte, fromagesEcartes: await fromagesDeLaTraite(tx, session.user.id, existing, collecte) }
     })
-    return NextResponse.json({ data: collecte })
+    return NextResponse.json({ data: collecte, info, ...champFromagesEcartes(fromagesEcartes) })
   } catch (err) {
     if (err instanceof ErreurElevage) return NextResponse.json({ error: err.message, code: err.code }, { status: err.status })
     console.error('PATCH /api/elevage/collectes-lait error:', err)

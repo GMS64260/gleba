@@ -34,6 +34,8 @@ export interface EcritureDeLigne {
   id: number
   /** Pointage des ventes dont le suivi vit sur le miroir comptable. */
   paye?: boolean
+  /** Vente enregistrée pour un client exonéré de TVA (`tva-vente.ts`). */
+  clientExonere?: true
   suivi: Record<ChampSuiviSaisiVente, string | null>
 }
 
@@ -83,10 +85,10 @@ export async function chargerSuiviDesSources(
 
   const miroirs = await db.venteManuelle.findMany({
     where: { userId, auto: true, OR: cles },
-    select: { id: true, sourceType: true, sourceId: true, paye: true, ...SELECT_SUIVI },
+    select: { id: true, sourceType: true, sourceId: true, paye: true, clientExonere: true, ...SELECT_SUIVI },
   })
   for (const m of miroirs) {
-    const ecriture = { id: m.id, paye: m.paye, suivi: suiviDe(m) }
+    const ecriture: EcritureDeLigne = { id: m.id, paye: m.paye, suivi: suiviDe(m), ...(m.clientExonere ? { clientExonere: true } : {}) }
     resultat.parId.set(m.id, ecriture)
     if (m.sourceType && m.sourceId != null) resultat.parSource.set(cleSource(m.sourceType, m.sourceId), ecriture)
   }

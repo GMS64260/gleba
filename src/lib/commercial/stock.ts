@@ -8,6 +8,7 @@ import { livraisonFuture, finJourLivraison, dateEffetStockCommercial } from './d
 import { computeStockOeufsParLots } from '@/lib/elevage/stock-oeufs-lots'
 import { sortirStockRuche, verrouillerStockRuche } from '@/lib/elevage/stock-ruche'
 import type { ProduitRuche, UniteProduitRuche } from '@/lib/elevage/produits-ruche'
+import { poidsPiecesSansPeseeKg } from '@/lib/elevage/cave-fromage'
 import { recalerEtatLotFromage, verdictsLotsFromage, verrouillerEtVerifierStockFromage } from '@/lib/elevage/stock-fromage'
 import { controlerSortieFromages } from './refus-fromage'
 import { calculerStocksNet } from '@/lib/stocks-helpers'
@@ -143,9 +144,11 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
       if (!modifie) throw new ErreurCommerciale(`Le lot « ${a.nom} » a changé ou n'existait pas à la date de livraison. Actualisez le document.`)
       trace.lotTransformeId = Number(a.id)
     } else if (a.type === 'boutique') {
-      const lignes = await tx.$queryRaw<Array<{ stock_dispo: number | null }>>`UPDATE produits_boutique SET stock_dispo = CASE WHEN stock_dispo IS NULL THEN NULL ELSE stock_dispo - ${l.quantite} END WHERE id = ${Number(a.id)} AND user_id = ${userId} AND (stock_dispo IS NULL OR stock_dispo >= ${l.quantite}) RETURNING stock_dispo`
+      const lignes = await tx.$queryRaw<Array<{ stock_dispo: number | null; lait_cru_litres?: number | null }>>`UPDATE produits_boutique SET stock_dispo = CASE WHEN stock_dispo IS NULL THEN NULL ELSE stock_dispo - ${l.quantite} END WHERE id = ${Number(a.id)} AND user_id = ${userId} AND (stock_dispo IS NULL OR stock_dispo >= ${l.quantite}) RETURNING stock_dispo, lait_cru_litres`
       if (!lignes.length) throw new ErreurCommerciale(`Le stock boutique de « ${a.nom} » a changé. Actualisez le document.`)
       trace.produitBoutiqueId = Number(a.id); trace.stockSuivi = lignes[0].stock_dispo != null
+      // Lait cru : volume du jour figé sur la sortie, comme sur la ligne d'une commande.
+      if (lignes[0].lait_cru_litres != null) trace.laitCruLitres = lignes[0].lait_cru_litres
     } else if (a.type === 'oeufs') {
       let restant = l.quantite
       // Fraîcheur jugée à la date de la livraison, comme la vente directe
@@ -167,7 +170,7 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
       for (const m of mouvements) await tx.mouvementStockCommercial.create({ data: { ...trace, rucheId: m.productionId, mouvementRucheId: m.id, quantite: m.quantite, unite: m.production.unite } })
     } else if (a.type === 'fromage') {
       const { stock } = await verrouillerEtVerifierStockFromage(tx, userId, a.id, l.quantite, 0)
-      const poidsKg = stock.restantPieces > 0 ? stock.restantKg * l.quantite / stock.restantPieces : 0
+      const poidsKg = poidsPiecesSansPeseeKg(stock, l.quantite)
       const m = await tx.mouvementFromage.create({ data: { userId, lotFromageId: a.id, date: origine.date, type: 'sortie_vente', nbPieces: l.quantite, poidsKg, notes } })
       trace.fromageId = a.id; trace.mouvementFromageId = m.id; trace.poidsKg = poidsKg
       await recalerEtatLotFromage(tx, userId, a.id, 'sortie')

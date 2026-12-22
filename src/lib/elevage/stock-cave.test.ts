@@ -36,6 +36,16 @@ describe('chargerCaveEnStock', () => {
     expect(cave[0]).toMatchObject({ id: 'lot-1', stockPieces: 6, valorisation: 48 })
   })
 
+  it('un séchage ajusté au poids ne change pas la valeur des pièces', async () => {
+    // Sans le type du mouvement, 1 kg perdu au séchage passait pour une vente au kilo.
+    findMany.mockResolvedValue([lot({
+      mouvements: [{ nbPieces: 0, poidsKg: 1, type: 'ajustement' }, { nbPieces: 4, poidsKg: 0, type: 'sortie_vente' }],
+      ventesProduit: [{ quantite: 4, unite: 'pièce', prixTotal: 32 }],
+    })])
+    expect((await chargerCaveEnStock('u1'))[0]).toMatchObject({ stockPieces: 6, valorisation: 48 })
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ include: { mouvements: { where: { userId: 'u1' }, select: { nbPieces: true, poidsKg: true, type: true } } } }))
+  })
+
   it('ne chiffre pas un lot sans vente payante', async () => {
     findMany.mockResolvedValue([lot({})])
     expect((await chargerCaveEnStock('u1'))[0]).toMatchObject({ stockPieces: 10, valorisation: null })

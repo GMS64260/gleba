@@ -18,10 +18,12 @@ import { lireAnnee } from '@/lib/api/annee'
 import {
   StockFromageError,
   refusVenteFromage,
+  INFO_FROMAGE_REVENU_EN_AFFINAGE,
   recalerEtatLotFromage,
   refusStockFromage,
   stockDuLotFromage,
   verrouillerEtVerifierStockFromage,
+  verrouillerLotFromage,
   laitEcarteDuLot,
   FromageLaitEcarteError,
 } from '@/lib/elevage/stock-fromage'
@@ -54,6 +56,7 @@ import {
   tauxTvaVenteProduitParDefaut,
 } from '@/lib/elevage/produits-ruche'
 import { libelleTypeVente } from '@/lib/elevage/types-vente'
+import { avertissementAttenteLaitVente } from '@/lib/elevage/avertissement-lait-vente'
 
 // Plafond d'une vente unitaire, à la saisie comme à la correction.
 const SEUIL_VENTE_PRODUIT = 100_000
@@ -316,13 +319,16 @@ export async function POST(request: NextRequest) {
       // Contrôle autoritatif sous verrou : le pré-contrôle ci-dessus améliore le
       // message, celui-ci empêche deux requêtes concurrentes de sur-vendre.
       if (fromageSortie) {
-        const { lot: lotVerrouille } = await verrouillerEtVerifierStockFromage(
+        const { lot: lotVerrouille, poidsKg } = await verrouillerEtVerifierStockFromage(
           tx,
           session.user.id,
           fromageSortie.lotFromageId,
           fromageSortie.nbPieces,
           fromageSortie.poidsKg
         )
+        // Pièces d'un lot déjà sorti en partie au poids : même poids que par un
+        // bon ou une commande, sinon le lot se viderait avant sa dernière pièce.
+        fromageSortie.poidsKg = poidsKg
         // Même garde de date que le pré-contrôle, sur le lot relu sous verrou.
         const refusDate = refusVenteFromage(lotVerrouille, date || new Date())
         if (refusDate) throw new StockFromageError(refusDate)
@@ -437,38 +443,8 @@ export async function POST(request: NextRequest) {
     invalidateKpi(session.user.id)
 
     // Review caprin 2026-07-22 — alerte (non bloquante) à la vente de LAIT CRU
-    // s'il existe un délai d'attente lait actif. La vente de lait cru n'étant pas
-    // liée à des animaux précis, on ne peut pas bloquer avec certitude : on
-    // avertit l'éleveur de vérifier l'origine du lait.
-    let warning: string | null = null
-    if (type === 'lait') {
-      const saleDate = date || new Date()
-      // Fenêtre bornée des DEUX côtés, en jours civils : un soin fait le
-      // lendemain de la vente ne la concerne pas (équipe debug, D304).
-      const jourVente = jourParis(saleDate)
-      const lendemainVente = new Date(new Date(saleDate).getTime() + 2 * 86_400_000)
-      const attentes = (await prisma.soinAnimal.findMany({
-        where: { userId: session.user.id, fait: true, date: { lt: lendemainVente }, finAttenteLait: { gte: new Date(new Date(saleDate).getTime() - 2 * 86_400_000) } },
-        select: {
-          date: true,
-          finAttenteLait: true,
-          animal: { select: { id: true, nom: true, identifiant: true } },
-          lot: { select: { id: true, nom: true } },
-        },
-        orderBy: { finAttenteLait: 'desc' },
-        take: 500,
-      })).filter((s) => jourParis(s.date) <= jourVente && s.finAttenteLait != null && jourParis(s.finAttenteLait) >= jourVente).slice(0, 20)
-      if (attentes.length > 0) {
-        const cibles = attentes.map((a) =>
-          a.animal ? a.animal.nom || a.animal.identifiant || `#${a.animal.id}` : a.lot?.nom || `lot #${a.lot?.id}`
-        )
-        const apercu = [...new Set(cibles)].slice(0, 3).join(', ')
-        const finMax = attentes[0].finAttenteLait
-        warning =
-          `⚠ Délai d'attente lait actif sur ${attentes.length} traitement(s) (${apercu}${cibles.length > 3 ? '…' : ''}` +
-          `${finMax ? `, jusqu'au ${finMax.toLocaleDateString('fr-FR')}` : ''}). Vérifiez que ce lait n'en provient pas.`
-      }
-    }
+    // s'il existe un délai d'attente lait actif.
+    const warning = type === 'lait' ? await avertissementAttenteLaitVente(prisma, session.user.id, new Date(date || new Date())) : null
 
     return NextResponse.json({ data: result, warning }, { status: 201 })
   } catch (error) {
@@ -569,22 +545,27 @@ export async function DELETE(request: NextRequest) {
       }
 
       // Vente de fromage annulée : supprimer la (les) sortie(s) de cave liée(s)
-      // pour restaurer le stock, puis recalculer l'état du lot (un lot passé à
-      // 'ecoule' par cette vente redevient 'pret' s'il reste du stock).
+      // pour restaurer le stock, puis recalculer l'état du lot : épuisé par
+      // cette vente, il retrouve l'état qu'il avait avant elle.
+      let etatFromage: string | null = null
       if (courante.type === 'fromage' && courante.lotFromageId) {
+        await verrouillerLotFromage(tx, session.user.id, courante.lotFromageId)
         await tx.mouvementFromage.deleteMany({
           where: { venteProduitId: existing.id, userId: session.user.id },
         })
-        await recalerEtatLotFromage(tx, session.user.id, courante.lotFromageId, 'retour')
+        etatFromage = await recalerEtatLotFromage(tx, session.user.id, courante.lotFromageId, 'retour', 'affinage')
       }
-      return { ok: true as const }
+      return { ok: true as const, etatFromage }
     })
     if (!annulation.ok) {
       return NextResponse.json({ error: annulation.raison }, { status: 409 })
     }
     invalidateKpi(session.user.id)
 
-    return NextResponse.json({ success: true })
+    return NextResponse.json({
+      success: true,
+      ...(annulation.etatFromage === 'affinage' ? { info: INFO_FROMAGE_REVENU_EN_AFFINAGE } : {}),
+    })
   } catch (error) {
     const conflitCaisse = messageConflitStockCaisse(error)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
@@ -862,7 +843,7 @@ export async function PATCH(request: NextRequest) {
         const facture = await creerFacture(tx, {
           userId,
           // POSTREVIEW — Toujours 'facture' (la sémantique métier est dans objet/sourceType)
-          type: 'facture',
+          type: 'facture', neeDUneVente: true,
           clientId: body.clientId || null,
           clientNom: (updateData.client !== undefined ? updateData.client : existing.client) || undefined,
           date: dateF,
@@ -873,7 +854,9 @@ export async function PATCH(request: NextRequest) {
           totalTVA,
           totalTTC: totalFinal,
           statut: payeFinal ? 'payee' : 'emise',
-          datePaiement: payeFinal ? new Date() : null,
+          // Déjà payée : l'argent est entré le jour de la vente, comme au FEC
+          // avant la facture. Pointée payée dans la même demande : aujourd'hui.
+          datePaiement: payeFinal ? (existing.paye ? dateF : new Date()) : null,
           modePaiement: body.modePaiement || modePaiementDepuisReglement(mode.data !== undefined ? mode.data : (await tx.venteManuelle.findFirst({ where: { userId, auto: true, sourceType: 'vente_produit', sourceId: existing.id }, select: { modeReglement: true } }))?.modeReglement),
           lignes: [{
             description: descF ? `${libelleTypeVente(typeF)} — ${descF}` : libelleTypeVente(typeF),
@@ -971,7 +954,14 @@ export async function PATCH(request: NextRequest) {
     })
     invalidateKpi(userId)
 
-    return NextResponse.json({ data: vente })
+    // Même avertissement qu'à l'enregistrement, quand le jour ou le volume a
+    // changé. Il sort aussi après `confirmerLaitIndisponible` : cette
+    // confirmation porte sur la quantité traite, pas sur un traitement.
+    const laitRevu = vente.type === 'lait'
+      && (jourParis(vente.date) !== jourParis(existing.date) || vente.quantite !== existing.quantite || vente.unite !== existing.unite)
+    const warning = laitRevu ? await avertissementAttenteLaitVente(prisma, userId, vente.date) : null
+
+    return NextResponse.json({ data: vente, warning })
   } catch (error) {
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     const conflitCaisse = messageConflitStockCaisse(error)
