@@ -326,7 +326,7 @@ describe('GET /api/comptabilite/export/fec — compte de produit des lignes de f
       id: 90, numero: 'A-2026-0001', type: 'avoir', factureOrigineId: 81, date: new Date('2026-06-20'),
       totalHT: 4, totalTVA: 0.22, totalTTC: 4.22, lignes: [ligneFacture('Radis abîmés (TVA 5.5 %)', 4, 0.22, 5.5)],
     })
-    await factures([origine, avoir], [origine])
+    await factures([origine, avoir], [], [origine])
     const lignes = await exporter()
     expect(produits(lignes, 'A-2026-0001')).toEqual([['701100', '4,00']])
     expect(lignes.find((l) => l.PieceRef === 'A-2026-0001' && l.CompteNum === '701100')?.Debit).toBe('4,00')
@@ -344,9 +344,62 @@ describe('GET /api/comptabilite/export/fec — compte de produit des lignes de f
       id: 91, numero: 'A-2026-0002', type: 'avoir', factureOrigineId: 82, date: new Date('2026-06-20'),
       totalHT: 7, totalTVA: 0.39, totalTTC: 7.39, lignes: [ligneFacture('Geste commercial (TVA 5.5 %)', 7, 0.39, 5.5)],
     })
-    await factures([origine, avoir], [origine])
+    await factures([origine, avoir], [], [origine])
     const lignes = await exporter()
     expect(produits(lignes, 'A-2026-0002')).toEqual([['701100', '2,40'], ['701500', '4,60']])
     expect(lignes.some((l) => l.PieceRef === 'A-2026-0002' && l.CompteNum === '708000')).toBe(false)
   })
+})
+
+// Revue du 2026-12-19 : 105,50 € de récolte vendus à un client
+// exonéré portaient 5,50 € de TVA jusqu'à l'émission de la facture.
+describe('client exonéré de TVA', () => {
+  const jour = new Date('2026-06-02')
+  const comptes = (lignes: Array<Record<string, string>>, piece: string) => lignes
+    .filter((l) => l.PieceRef === piece && l.Credit !== '0,00').map((l) => [l.CompteNum, l.Credit]).sort()
+  beforeEach(() => {
+    etat.ventesElevage = []
+    etat.recoltes = [{ id: 7, userId: 'u1', statut: 'vendu', factureId: null, quantite: 10, prixKg: 10.55, prixTotal: 105.5,
+      date: jour, dateVente: jour, especeId: 'Radis', espece: { id: 'Radis' }, clientNom: 'Cantine' }]
+  })
+  it.each([
+    ['exonéré : tout en produit, aucune TVA', true, [['701100', '105,50']]],
+    ['ordinaire : 5,5 %', false, [['445700', '5,50'], ['701100', '100,00']]],
+    ['vente d’avant ce suivi : 5,5 %, comme avant', null, [['445700', '5,50'], ['701100', '100,00']]],
+  ])('%s', async (_cas, clientExonere, attendu) => {
+    etat.miroirs = [miroir({ id: 912, sourceType: 'recolte', sourceId: 7, montant: 105.5, numeroPiece: null, modeReglement: 'Virement', clientExonere })]
+    expect(comptes(await exporter(), 'RECOLTE-7')).toEqual(attendu)
+  })
+  it('vaut aussi pour le bois', async () => {
+    etat.miroirs = [miroir({ id: 910, sourceType: 'production_bois', sourceId: 34, montant: 450, numeroPiece: 'VIR-12', modeReglement: 'Virement', clientExonere: true })]
+    expect(comptes(await exporter(), 'VIR-12')).toEqual([['701820', '450,00']])
+  })
+})
+
+// Revue du 2026-12-19 : une récolte payée 12 € en espèces quittait
+// la caisse du FEC dès qu'elle était facturée.
+it('facturer une récolte déjà payée laisse son encaissement en caisse', async () => {
+  const db = (await import('@/lib/prisma')).default as unknown as { facture: { findMany: ReturnType<typeof vi.fn> } }
+  const solde = (lignes: Array<Record<string, string>>, compte: string) => Math.round(lignes.filter((l) => l.CompteNum === compte)
+    .reduce((n, l) => n + Number(l.Debit.replace(',', '.')) - Number(l.Credit.replace(',', '.')), 0) * 100) / 100
+  const jour = new Date('2026-06-02')
+  const recolte = { id: 7, userId: 'u1', statut: 'vendu', factureId: null as number | null, quantite: 10, prixKg: 1.2, prixTotal: 12,
+    date: jour, dateVente: jour, especeId: 'Radis', espece: { id: 'Radis' }, clientNom: 'Marché' }
+  etat.ventesElevage = []
+  etat.recoltes = [recolte]
+  etat.miroirs = [miroir({ id: 912, sourceType: 'recolte', sourceId: 7, montant: 12, numeroPiece: null, modeReglement: 'Espèces' })]
+  expect(solde(await exporter(), '530100')).toBe(12)
+
+  etat.recoltes = [{ ...recolte, factureId: 42 }]
+  etat.miroirs = []
+  const facture = { id: 42, userId: 'u1', numero: 'F-2026-0001', type: 'facture', objet: 'Vente de radis', date: new Date('2026-06-05'), datePaiement: jour, statut: 'payee',
+    clientId: null, clientNom: 'Marché', totalHT: 11.37, totalTVA: 0.63, totalTTC: 12, totauxParTauxTva: null, modePaiement: 'especes', factureOrigineId: null,
+    emetteurSnapshot: { devise: 'EUR', territoire: 'METROPOLE' }, lignes: [{ description: 'Radis', montantHT: 11.37, montantTVA: 0.63, tauxTVA: 5.5 }],
+    ventesProduits: [], abattages: [], recoltesArbres: [], productionsBois: [], _count: { ventesProduits: 0, abattages: 0, recoltesArbres: 0, productionsBois: 0 } }
+  db.facture.findMany.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => [facture].filter((f) => correspond(f, where)))
+  try {
+    const lignes = await exporter()
+    expect(solde(lignes, '530100')).toBe(12)
+    expect(lignes.filter((l) => l.CompteNum === '411000' && l.PieceRef === 'F-2026-0001').reduce((n, l) => n + Number(l.Debit.replace(',', '.')) - Number(l.Credit.replace(',', '.')), 0)).toBe(0)
+  } finally { db.facture.findMany.mockResolvedValue([]) }
 })

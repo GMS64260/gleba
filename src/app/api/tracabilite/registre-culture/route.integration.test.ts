@@ -19,7 +19,8 @@ vi.mock('@/lib/auth-utils', () => ({
 
 import prisma from '@/lib/prisma'
 import { GET as cahier } from './route'
-import { POST as sortir } from '@/app/api/consommations/route'
+import { GET as listerSorties, POST as sortir } from '@/app/api/consommations/route'
+import { DELETE as annulerSortie } from '@/app/api/consommations/[id]/route'
 import { agirSurDocument, creerDocument } from '@/lib/commercial/service'
 import { contenuDocumentSchema } from '@/lib/commercial/regles'
 import { estBaseTestJetable } from '@/lib/__tests__/helpers/base-test-jetable'
@@ -113,5 +114,16 @@ describe.skipIf(!active)('cahier de culture sur PostgreSQL', () => {
 
     const r = (await lireCahier(U)).registre.find((c) => c.id === radis)
     expect(r!.chronologie.map((e) => [e.date, e.type, e.description])).toContainEqual(['2026-09-10', 'sortie', 'Perte : 2 kg'])
+
+    // Revue du 2026-12-19 : la même perte se retrouve dans Consommations avec son lot,
+    // et son annulation rend les 2 kg au lot du bon.
+    const lister = async () => (await (await listerSorties(new NextRequest('http://localhost/api/consommations'))).json()) as
+      { consommations: Array<{ id: number; quantite: number; _count: { lots: number } }>; stocksNet: Record<string, { stockNet: number }> }
+    const liste = await lister()
+    expect(liste.consommations.map((c) => [c.quantite, c._count.lots])).toEqual([[2, 1]])
+    expect(liste.stocksNet[especeRadis].stockNet).toBe(4)
+    const id = String(liste.consommations[0].id)
+    expect((await annulerSortie(new NextRequest(`http://localhost/api/consommations/${id}`), { params: Promise.resolve({ id }) })).status).toBe(200)
+    expect((await lister()).stocksNet[especeRadis].stockNet).toBe(6)
   })
 })

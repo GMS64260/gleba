@@ -148,6 +148,6 @@ describe('Fiabilité des abattages', () => {
     m.facture.mockResolvedValue({ id: 77 })
     const res = await PATCH(request('PATCH', { id: 31, creerFacture: true }))
     expect(res.status).toBe(200)
-    expect(m.facture).toHaveBeenCalledWith(tx, expect.objectContaining({ statut: 'payee', datePaiement: expect.any(Date), modePaiement: mode }))
+    expect(m.facture).toHaveBeenCalledWith(tx, expect.objectContaining({ neeDUneVente: true, statut: 'payee', datePaiement: courante.date, modePaiement: mode }))
   })
 })

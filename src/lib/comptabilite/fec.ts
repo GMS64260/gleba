@@ -381,6 +381,11 @@ export function genererFec(input: {
     // Crédit TVA collectée
     if (tva !== 0) lignes.push({ compteNum: COMPTES_BILAN.tvaCollectee, compteLib: 'TVA collectée', debit: 0, credit: tva })
 
+    // Montant négatif (paie du lait) : le FEC change de colonne, jamais de signe.
+    for (const l of lignes) {
+      if (l.debit < 0) { l.credit -= l.debit; l.debit = 0 }
+      if (l.credit < 0) { l.debit -= l.credit; l.credit = 0 }
+    }
     ecritures.push({ journal, date: v.date, pieceRef, libelle, lignes })
   }
 

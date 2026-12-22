@@ -182,9 +182,11 @@ const possede = (objet: object, cle: string) => Object.prototype.hasOwnProperty.
  * FEC classait ces lignes par les mots de leur libellé : des radis, un
  * pélardon ou un bleu partaient au 708000 (activité annexe).
  *
- * Produit de la boutique : sa catégorie d'abord, la même clé que la vente en
- * ligne (une catégorie hors du plan, « fleurs » par exemple, va au 708000
- * comme `compteVente`), puis sa récolte, son lait cru, son stock relié.
+ * Produit de la boutique : sa catégorie d'abord (une catégorie hors du plan,
+ * « fleurs » par exemple, va au 708000 comme `compteVente`), puis sa récolte,
+ * son lait cru, son stock relié. Une commande en ligne range d'abord le lait
+ * cru déclaré en litres (`categorieMajoritaire`, commande-boutique.ts) : le
+ * même produit classé « Autre » reste ici au 708000.
  */
 export function categorieFecLienStock(
   ligne: ReferenceArticleStock,

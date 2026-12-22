@@ -22,6 +22,8 @@ export interface ArticleStockCommercial {
   dateLot?: string
   /** Regroupement des lots d'un même produit (type de fromage) : la boutique le vend sans désigner le lot. */
   groupe?: string
+  /** Pièces encore entières d'un lot de fromage sorti en partie au poids ; absent quand le compte fait foi. La boutique en ligne ne vend que celles-là. */
+  piecesEntieres?: number
   avertissements?: string[]
   /**
    * Délai avant récolte légal en cours (verdict bloquant de

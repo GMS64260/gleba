@@ -462,11 +462,12 @@ export async function seedElevage(ctx: Contexte): Promise<void> {
       }
     }
   }
-  // État de cave des lots non écoulés : prêt après affinage.
-  for (const l of lotsF) {
-    if (l.restePieces <= 0) continue
-    if (plusJours(l.date, FROMAGES[l.type].affinage).getTime() <= AUJ.getTime()) await prisma.lotFromage.update({ where: { id: l.id }, data: { etat: "pret" } })
-  }
+  // État de cave après affinage : prêt. Un lot épuisé garde « écoulé » et note
+  // l'état quitté, rendu si l'une de ses ventes est annulée.
+  const affines = lotsF.filter((l) => plusJours(l.date, FROMAGES[l.type].affinage).getTime() <= AUJ.getTime())
+  const idsAffines = (enCave: boolean) => affines.filter((l) => l.restePieces > 0 === enCave).map((l) => l.id)
+  await prisma.lotFromage.updateMany({ where: { id: { in: idsAffines(true) } }, data: { etat: "pret" } })
+  await prisma.lotFromage.updateMany({ where: { id: { in: idsAffines(false) } }, data: { etatAvantEcoule: "pret" } })
   // Lait cru : vente du vendredi à la boutique, couverte par la traite gardée.
   let nbLaitCru = 0
   for (let d = plusJours(W0, 7); d.getTime() <= AUJ.getTime(); d = plusJours(d, 1)) {

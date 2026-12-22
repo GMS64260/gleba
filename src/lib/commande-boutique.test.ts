@@ -113,3 +113,25 @@ describe("commande boutique : paiement confirmé", () => {
     expect(verrou.verrouillerStockCommercial).toHaveBeenCalledWith(tx, "ferme")
   })
 })
+
+// Revue du 2026-12-19 : le lait cru déclaré en ligne partait au 708000 (catégorie
+// « autre »), le même lait vendu en direct au 701500.
+describe("commande boutique : classement du lait cru déclaré", () => {
+  const ligne = (id: number, categorie: string | null, total: number, laitCruLitres: number | null = null) => ({
+    id, produitId: id, nom: `P${id}`, unite: "pièce", quantite: 1, prixUnitaire: total, total, laitCruLitres,
+    produit: { id, nom: `P${id}`, unite: "pièce", stockDispo: 10, categorie, statutBio: null, recolteId: null },
+  })
+  const lait = (total: number) => ligne(1, "autre", total, 0.5)
+  it.each([
+    ["lait seul", [lait(12)], "transformations"],
+    ["même produit sans déclaration", [ligne(1, "autre", 12)], "autre"],
+    ["surtout du lait", [lait(12), ligne(2, "legumes", 10)], "transformations"],
+    ["lait et fromage réunis", [lait(4), ligne(2, "transformations", 6), ligne(3, "legumes", 8)], "transformations"],
+    ["surtout des légumes", [lait(5), ligne(2, "legumes", 15)], "legumes"],
+    ["aucune part à la moitié", [ligne(2, null, 6), lait(6), ligne(3, "legumes", 6)], "autre"],
+  ])("%s", async (_cas, lignes, attendu) => {
+    const { tx, brut } = transaction({ total: lignes.reduce((n, l) => n + l.total, 0), lignes })
+    await confirmCommandeBoutique(12, {}, tx)
+    expect(brut.venteManuelle.create.mock.calls[0][0].data.categorie).toBe(attendu)
+  })
+})

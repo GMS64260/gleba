@@ -303,4 +303,25 @@ describe('GET /api/consommations — unité de chaque sortie', () => {
     expect(corps.stocksNet.Dahlia).toMatchObject({ unite: 'tige', stockNet: 18 })
     expect(corps.stocksNet.Tomate).toMatchObject({ unite: 'kg', stockNet: 4.5 })
   })
+
+  // Revue du 2026-12-19 : une perte prise sur le reste d'un bon de
+  // livraison sort par le journal ; la liste affichait 0 lot.
+  it("compte les lots pris par le journal avec ceux que la sortie porte", async () => {
+    mocks.consommationFindMany.mockImplementation(async (args: { include?: unknown }) => args.include
+      ? [
+          { id: 1, especeId: 'Tomate', quantite: 2, unite: 'kg', _count: { lots: 0 } },
+          { id: 12, especeId: 'Tomate', quantite: 3, unite: 'kg', _count: { lots: 2 } },
+          { id: 3, especeId: 'Tomate', quantite: 1, unite: 'kg', _count: { lots: 1 } },
+        ]
+      : [])
+    mocks.mouvementStockCommercialFindMany.mockImplementation(async (args: { where: { userId: string; cleIdempotence?: { startsWith: string } } }) =>
+      args.where.cleIdempotence?.startsWith === 'consommation:' && args.where.userId === 'u1'
+        // La sortie 99 n'est pas dans la période lue ; un comptage n'est pas une sortie.
+        ? ['consommation:1:lot:40', 'consommation:12:lot:40', 'consommation:12:lot:41', 'consommation:99:lot:40', 'comptage:3:lot:40'].map((cleIdempotence) => ({ cleIdempotence }))
+        : [])
+
+    const corps = await (await GET(new NextRequest('http://localhost/api/consommations'))).json()
+
+    expect(corps.consommations.map((c: { id: number; _count: { lots: number } }) => [c.id, c._count.lots])).toEqual([[1, 1], [12, 4], [3, 1]])
+  })
 })

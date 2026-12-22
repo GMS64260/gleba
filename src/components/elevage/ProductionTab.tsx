@@ -1515,7 +1515,9 @@ function VentesSubTab({ year }: { year?: number } = {}) {
     try {
       const res = await fetch(`/api/elevage/ventes?id=${id}`, { method: 'DELETE' })
       if (res.ok) {
-        toast({ title: "Vente supprimée" })
+        // `info` : le fromage rendu est encore en affinage, il reste à le marquer prêt.
+        const p = await res.json().catch(() => null)
+        toast({ title: "Vente supprimée", description: p?.info })
         fetchData()
       } else {
         const p = await res.json().catch(() => null)

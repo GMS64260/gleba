@@ -32,6 +32,7 @@ import { verrouillerStockCommercial } from "@/lib/stocks/verrou-commercial"
 import { chargerCatalogueStock } from '@/lib/commercial/catalogue-stock'
 import { retournerStockCommercial, sortirStockCommercial, verrouillerStocksDesLignes } from '@/lib/commercial/stock'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
+import { ErreurPiecesEntieresAConfirmer } from '@/lib/commercial/refus-fromage'
 import { cleStockLie, lireModeStockLie, lireStockLie, quantiteStockLie, stockLieRetenu, repartirFifo } from '@/lib/boutique/stock-lie'
 
 type Tx = Prisma.TransactionClient | PrismaClient
@@ -105,13 +106,15 @@ export type ConfirmationResult = {
  * Si une catégorie représente > 50% du panier, on l'utilise ; sinon "autre".
  */
 function categorieMajoritaire(
-  lignes: Array<{ total: number; produit: { categorie: string | null } | null }>
+  lignes: Array<{ total: number; laitCruLitres?: number | null; produit: { categorie: string | null } | null }>
 ): string {
   if (lignes.length === 0) return "autre"
   const counts: Record<string, number> = {}
   let totalGlobal = 0
   for (const l of lignes) {
-    const cat = l.produit?.categorie ?? "autre"
+    // Lait cru déclaré sur la ligne : compte 701500, comme le lait vendu en
+    // direct ; sa catégorie « autre » l'envoyait au 708000 (revue du 2026-12-19).
+    const cat = (l.laitCruLitres ?? 0) > 0 ? "transformations" : l.produit?.categorie ?? "autre"
     counts[cat] = (counts[cat] ?? 0) + l.total
     totalGlobal += l.total
   }
@@ -176,7 +179,8 @@ type CommandeMaterialisable = Prisma.CommandeBoutiqueGetPayload<{
  * Rejouable : une ligne déjà sortie ne sort pas deux fois.
  *
  * - `strict` (livraison) : la marchandise part ; sans le stock, la livraison
- *   est refusée.
+ *   est refusée. Lot de fromage sorti en partie au poids : ses pièces entières
+ *   ne sont qu'estimées, la livraison les fait confirmer au lieu de refuser.
  * - `tolerant` (paiement confirmé) : l'encaissement n'est jamais refusé pour
  *   une question de stock ; la ligne reste à sortir et retient sa quantité.
  */
@@ -184,6 +188,7 @@ async function sortirStockLieCommande(
   commande: CommandeMaterialisable,
   mode: 'strict' | 'tolerant',
   tx: Tx,
+  confirmerPiecesEntieres = false,
 ): Promise<SortieStockManquante[]> {
   const t = tx as Prisma.TransactionClient
   const liees = commande.lignes.flatMap((l) => {
@@ -217,7 +222,8 @@ async function sortirStockLieCommande(
   await verrouillerStocksDesLignes(t, commande.userId, restantes.flatMap(({ ligne, lie }) => lie.type === 'fromage'
     ? lotsFromage.filter((f) => f.typeFromage.trim() === lie.ref).map((f) => ({ articleStockType: 'fromage', articleStockId: f.id, description: ligne.nom, quantite: 0, unite: '' }))
     : [{ articleStockType: lie.type, articleStockId: lie.ref, description: ligne.nom, quantite: 0, unite: '' }]))
-  const catalogue = await etatsStocksLiesDuCatalogue(t, commande.userId, await chargerCatalogueStock(commande.userId, t, date))
+  const articles = await chargerCatalogueStock(commande.userId, t, date)
+  const catalogue = await etatsStocksLiesDuCatalogue(t, commande.userId, articles)
   // Stock retenu que cette commande ne peut pas prendre :
   //  - ligne « stock réel » : la retenue des commandes passées AVANT elle. La
   //    retenue suit l'ordre des commandes ; si une vente directe ou un œuf
@@ -235,37 +241,70 @@ async function sortirStockLieCommande(
       propre.set(cleStockLie(lie), (propre.get(cleStockLie(lie)) ?? 0) + quantiteStockLie(ligne.quantite, lie.conditionnement))
     }
   }
-  const consomme = new Map<string, number>()
-  const consommeLot = new Map<string, number>()
-  const manquantes: SortieStockManquante[] = []
-  const aSortir: Parameters<typeof sortirStockCommercial>[2] = []
-  for (const { ligne, lie } of restantes) {
-    const cle = cleStockLie(lie)
-    const article = catalogue.get(cle)
-    const demande = quantiteStockLie(ligne.quantite, lie.conditionnement)
-    const retenuAutres = lireModeStockLie(ligne.stockLieMode) === 'stock' ? retenuAvant.get(cle) ?? 0 : Math.max(0, (retenuTotal.get(cle) ?? 0) - (propre.get(cle) ?? 0))
-    const disponible = Math.max(0, Math.round(((article?.disponible ?? 0) - retenuAutres - (consomme.get(cle) ?? 0)) * 1000) / 1000)
-    if (!article || demande > disponible + 1e-6) {
-      manquantes.push({ ligneId: ligne.id, nom: ligne.nom, demande, disponible, unite: article?.unite ?? null })
-      continue
-    }
-    if (article.lots) {
-      // Fromage : la ligne sort de ses lots du plus ancien au plus récent,
-      // entière ou pas du tout. Chaque lot servi garde sa trace sur la ligne.
-      const parts = repartirFifo(article.lots.map((lot) => ({ id: lot.id, disponible: lot.disponible - (consommeLot.get(lot.id) ?? 0) })), demande)
-      if (!parts) {
-        manquantes.push({ ligneId: ligne.id, nom: ligne.nom, demande, disponible, unite: article.unite })
+  // Répartit les lignes sur un état du stock ; rien n'est écrit ici.
+  const planifier = (etats: typeof catalogue) => {
+    const consomme = new Map<string, number>()
+    const consommeLot = new Map<string, number>()
+    const manquantes: SortieStockManquante[] = []
+    const aSortir: Parameters<typeof sortirStockCommercial>[2] = []
+    for (const { ligne, lie } of restantes) {
+      const cle = cleStockLie(lie)
+      const article = etats.get(cle)
+      const demande = quantiteStockLie(ligne.quantite, lie.conditionnement)
+      const retenuAutres = lireModeStockLie(ligne.stockLieMode) === 'stock' ? retenuAvant.get(cle) ?? 0 : Math.max(0, (retenuTotal.get(cle) ?? 0) - (propre.get(cle) ?? 0))
+      const disponible = Math.max(0, Math.round(((article?.disponible ?? 0) - retenuAutres - (consomme.get(cle) ?? 0)) * 1000) / 1000)
+      if (!article || demande > disponible + 1e-6) {
+        manquantes.push({ ligneId: ligne.id, nom: ligne.nom, demande, disponible, unite: article?.unite ?? null })
         continue
       }
-      for (const part of parts) {
-        consommeLot.set(part.id, (consommeLot.get(part.id) ?? 0) + part.quantite)
-        aSortir.push({ articleStockType: 'fromage', articleStockId: part.id, id: ligne.id, description: ligne.nom, quantite: part.quantite, unite: article.unite })
+      if (article.lots) {
+        // Fromage : la ligne sort de ses lots du plus ancien au plus récent,
+        // entière ou pas du tout. Chaque lot servi garde sa trace sur la ligne.
+        // Pièces entières estimées de chaque lot d'abord, reste du compte ensuite :
+        // vider au compte un lot entamé laisserait dans le lot suivant une pièce
+        // déjà partie.
+        const entieres = new Map(catalogue.get(cle)?.lots?.map((lot) => [lot.id, lot.disponible]))
+        const libres = article.lots.map((lot) => {
+          const pris = consommeLot.get(lot.id) ?? 0
+          const libre = Math.max(0, lot.disponible - pris)
+          return { id: lot.id, libre, entieres: Math.min(libre, Math.max(0, (entieres.get(lot.id) ?? 0) - pris)) }
+        })
+        const parts = repartirFifo([
+          ...libres.map((lot) => ({ id: lot.id, disponible: lot.entieres })),
+          ...libres.map((lot) => ({ id: lot.id, disponible: lot.libre - lot.entieres })),
+        ], demande)
+        if (!parts) {
+          manquantes.push({ ligneId: ligne.id, nom: ligne.nom, demande, disponible, unite: article.unite })
+          continue
+        }
+        const parLot = new Map<string, number>()
+        for (const part of parts) parLot.set(part.id, (parLot.get(part.id) ?? 0) + part.quantite)
+        for (const [id, quantite] of parLot) {
+          consommeLot.set(id, (consommeLot.get(id) ?? 0) + quantite)
+          aSortir.push({ articleStockType: 'fromage', articleStockId: id, id: ligne.id, description: ligne.nom, quantite, unite: article.unite })
+        }
+        consomme.set(cle, (consomme.get(cle) ?? 0) + demande)
+        continue
       }
       consomme.set(cle, (consomme.get(cle) ?? 0) + demande)
-      continue
+      aSortir.push({ articleStockType: lie.type, articleStockId: lie.ref, id: ligne.id, description: ligne.nom, quantite: demande, unite: article.unite })
     }
-    consomme.set(cle, (consomme.get(cle) ?? 0) + demande)
-    aSortir.push({ articleStockType: lie.type, articleStockId: lie.ref, id: ligne.id, description: ligne.nom, quantite: demande, unite: article.unite })
+    return { manquantes, aSortir }
+  }
+  let { manquantes, aSortir } = planifier(catalogue)
+  if (mode === 'strict' && manquantes.length && articles.some((a) => a.piecesEntieres != null)) {
+    const etatsAuCompte = await etatsStocksLiesDuCatalogue(t, commande.userId, articles, true)
+    const auCompte = planifier(etatsAuCompte)
+    // Ce qui manque même au compte se dit d'abord : l'éleveur peut y remédier.
+    if (auCompte.manquantes.length) manquantes = auCompte.manquantes
+    else if (!confirmerPiecesEntieres) {
+      const enCause = new Set(manquantes.map((m) => m.ligneId))
+      const lots = new Set(restantes.flatMap(({ ligne, lie }) => (enCause.has(ligne.id) ? etatsAuCompte.get(cleStockLie(lie))?.lots ?? [] : [])).map((l) => l.id))
+      throw new ErreurPiecesEntieresAConfirmer(
+        articles.filter((a) => a.type === 'fromage' && a.piecesEntieres != null && lots.has(a.id)).map((a) => ({ lotFromageId: a.id, nom: a.nom })),
+        manquantes,
+      )
+    } else ({ manquantes, aSortir } = auCompte)
   }
   if (mode === 'strict' && manquantes.length) {
     const detail = manquantes.map((m) => `${m.nom} : ${m.demande} ${m.unite ?? ''} à sortir, ${m.disponible} disponible(s) une fois servi ce que d'autres commandes ont retenu`.replace('  ', ' ')).join(' ; ')
@@ -560,7 +599,9 @@ export async function confirmCommandeBoutique(
  */
 export async function livrerCommandeBoutique(
   commandeId: number,
-  tx: Tx = prisma
+  tx: Tx = prisma,
+  // Livraison confirmée d'un lot sorti en partie au poids (422 FROMAGE_PIECES_ENTIERES).
+  options: { confirmerPiecesEntieres?: boolean } = {},
 ): Promise<ConfirmationResult> {
   // Même verrou que confirmCommandeBoutique : sérialise une livraison et une
   // confirmation de paiement concurrentes sur la même commande.
@@ -577,7 +618,7 @@ export async function livrerCommandeBoutique(
   // La marchandise part : les lignes reliées à un stock du verger ou de
   // l'élevage sortent maintenant, y compris celles qu'un paiement confirmé
   // sans stock avait laissées en attente. Sans le stock, pas de livraison.
-  await sortirStockLieCommande(commande, 'strict', tx)
+  await sortirStockLieCommande(commande, 'strict', tx, options.confirmerPiecesEntieres === true)
 
   if (commande.venteManuelleId) {
     return {

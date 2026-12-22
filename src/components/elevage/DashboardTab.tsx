@@ -7,6 +7,7 @@
 
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
 import { dateRealisationPourFait } from '@/lib/elevage/date-realisation'
+import { signalerFromagesEcartes } from '@/lib/elevage/signalement-fromages'
 import * as React from "react"
 import { urlApercu } from "@/lib/apercu-document"
 import Link from "next/link"
@@ -386,17 +387,24 @@ export function DashboardTab({ year }: DashboardTabProps) {
     if (soinsDus.length === 0) return
     const valides = new Set(soinsDus)
     setSoins((liste) => liste.filter((soin) => !valides.has(soin))) // optimistic
+    // Une seule alerte à la fin, pas une par soin (fromages d'un lait écarté).
+    const reponses: unknown[] = []
+    const garder = (reponse: unknown) => { reponses.push(reponse) }
     try {
       // Audit #83 : on vérifie chaque res.ok — fetch ne rejette pas sur 4xx/5xx,
       // donc un échec passait pour un succès. Si une PATCH échoue, on recharge.
-      const res = await Promise.all(
+      // Toutes les réponses sont attendues : après une coupure, celles qui
+      // suivent peuvent encore signaler un fromage au lait écarté.
+      const resultats = await Promise.allSettled(
         soinsDus.map((soin) =>
           soin.injectionId
             ? validerSoin(`/api/elevage/soins/${soin.id}/injections`,
-                { injectionId: soin.injectionId, statut: 'realisee', dateRealisee: new Date().toISOString() }, libelleSoin(soin))
-            : validerSoin('/api/elevage/soins', { id: soin.id, fait: true, date: new Date().toISOString() }, libelleSoin(soin))
+                { injectionId: soin.injectionId, statut: 'realisee', dateRealisee: new Date().toISOString() }, libelleSoin(soin), garder)
+            : validerSoin('/api/elevage/soins', { id: soin.id, fait: true, date: new Date().toISOString() }, libelleSoin(soin), garder)
         )
       )
+      const res = resultats.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
+      if (res.length < resultats.length) throw new Error('connexion interrompue')
       const refuses = res.filter((r) => !r.ok)
       const echecs = refuses.length
       if (echecs > 0) {
@@ -416,6 +424,8 @@ export function DashboardTab({ year }: DashboardTabProps) {
     } catch {
       toast({ variant: 'destructive', title: 'Erreur, recharge en cours' })
       fetchSoins()
+    } finally {
+      signalerFromagesEcartes(...reponses)
     }
   }
   // « Reporter » ne déplace que la date prévue d'un soin planifié. Une ligne

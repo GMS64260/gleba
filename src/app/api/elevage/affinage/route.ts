@@ -10,7 +10,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
-import { stockDuLotFromage } from '@/lib/elevage/stock-fromage'
+import { commandesARevoirDesLots } from '@/lib/boutique/fromages-a-revoir'
+import { dlcDepassee, etatChoisiLotFromage, resumerLaitEcarte, stockDuLotFromage } from '@/lib/elevage/stock-fromage'
+import { formatLaitEcarte } from '@/lib/commercial/refus-fromage'
 import { joursAvantEcheanceCave, valoriserStockFromage } from '@/lib/elevage/cave-fromage'
 import { refusDateLimiteFromage } from '@/lib/elevage/date-limite-fromage'
 
@@ -25,8 +27,9 @@ export async function GET(request: NextRequest) {
     where: { userId },
     orderBy: { dateFabrication: 'desc' },
     include: {
-      mouvements: { select: { nbPieces: true, poidsKg: true } },
+      mouvements: { select: { nbPieces: true, poidsKg: true, type: true } },
       ventesProduit: { where: { annule: false }, select: { quantite: true, unite: true, prixTotal: true } },
+      collectes: { where: { userId, ecarteAttente: true }, select: { quantiteLitres: true } },
     },
   })
 
@@ -44,6 +47,7 @@ export async function GET(request: NextRequest) {
     )
     const echeance = l.dlc ?? l.dluo
     const joursRestants = echeance ? joursAvantEcheanceCave(echeance, maintenant) : null
+    const laitEcarte = resumerLaitEcarte(l.collectes)
 
     return {
       id: l.id,
@@ -59,6 +63,11 @@ export async function GET(request: NextRequest) {
       poidsTotalKg: Number(l.poidsTotalKg),
       stockPieces: stock.restantPieces,
       stockKg: stock.restantKg,
+      // Lot sorti en partie au poids : pièces encore entières, estimées d'après le poids.
+      piecesEntieres: stock.entame ? stock.piecesEntieres : null,
+      // Traite écartée après la fabrication (soin saisi ensuite, écartement à la
+      // main) : dit dans la cave, pas seulement au moment de vendre.
+      avertissementLait: laitEcarte ? `Fabriqué avec ${formatLaitEcarte(laitEcarte)}${stock.restantPieces > 0 ? ' : vérifiez ce lot avant de le vendre' : ''}.` : null,
       // Prix moyen constaté des ventes du lot, dans leur unité (€/pièce ou €/kg).
       prixConstate: prix?.montant ?? null,
       unitePrixConstate: prix?.unite ?? null,
@@ -109,8 +118,14 @@ export async function PATCH(request: NextRequest) {
     if (!existing) return NextResponse.json({ error: 'Lot introuvable' }, { status: 404 })
     const refusDate = refusDateLimiteFromage(existing, updates)
     if (refusDate) return NextResponse.json(refusDate, { status: 422 })
-    const lot = await prisma.lotFromage.update({ where: { id }, data: updates })
-    return NextResponse.json({ data: lot })
+    const lot = await prisma.lotFromage.update({ where: { id }, data: { ...updates, ...etatChoisiLotFromage(existing.etat, updates.etat) } })
+    // Commandes déjà servies avec ce lot et pas encore remises : une DLC
+    // corrigée et déjà passée les rend impossibles à livrer. La date est déjà
+    // enregistrée : une lecture en échec ne doit pas faire croire le contraire.
+    const commandesARevoir = updates.dlc && dlcDepassee(updates.dlc, new Date())
+      ? await commandesARevoirDesLots(prisma, session.user.id, [id]).catch((err) => { console.error('PATCH /api/elevage/affinage commandes à revoir:', err); return [] })
+      : []
+    return NextResponse.json({ data: lot, commandesARevoir })
   } catch (err) {
     console.error('PATCH /api/elevage/affinage error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })

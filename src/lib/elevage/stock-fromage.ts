@@ -1,7 +1,7 @@
 import { lotsReservesCaisse, resteLot } from '@/lib/caisse/reservations'
 import {verrouillerStockCommercial} from '@/lib/stocks/verrou-commercial'
 import type { Prisma } from '@prisma/client'
-import { EPSILON_KG, arrondirKg, poidsSortieKg, stockLotFromage, type StockLotFromage } from './cave-fromage'
+import { EPSILON_KG, arrondirKg, poidsPiecesSansPeseeKg, stockLotFromage, type StockLotFromage } from './cave-fromage'
 
 export class StockFromageError extends Error {
   constructor(message: string, public readonly status = 409) {
@@ -14,21 +14,29 @@ export class StockFromageError extends Error {
 type LotAvecSorties = {
   nbPieces: number
   poidsTotalKg: Prisma.Decimal | number | string
-  mouvements: ReadonlyArray<{ nbPieces: number; poidsKg: Prisma.Decimal | number | string | null }>
+  mouvements: ReadonlyArray<{ nbPieces: number; poidsKg: Prisma.Decimal | number | string | null; type?: string | null }>
 }
 
 /** Stock restant d'un lot lu en base : règle unique de `cave-fromage.ts`. */
 export function stockDuLotFromage(lot: LotAvecSorties): StockLotFromage {
   return stockLotFromage(
     { nbPieces: lot.nbPieces, poidsTotalKg: Number(lot.poidsTotalKg) || 0 },
-    lot.mouvements.map((m) => ({ nbPieces: m.nbPieces, poidsKg: Number(m.poidsKg) || 0 })),
+    lot.mouvements.map((m) => ({ nbPieces: m.nbPieces, poidsKg: Number(m.poidsKg) || 0, type: m.type })),
   )
+}
+
+/** Verrou d'un lot de cave pour la transaction, dans l'ordre commun à toutes les sorties et à tous les retours. */
+export async function verrouillerLotFromage(tx: Prisma.TransactionClient, userId: string, lotFromageId: string) {
+  await verrouillerStockCommercial(tx, userId)
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:fromage:${lotFromageId}`}))`
 }
 
 /**
  * Verrouille un lot de fromage pour la durée de la transaction puis contrôle
  * son reliquat. Le verrou transactionnel PostgreSQL sérialise ventes et sorties
- * manuelles concurrentes visant le même lot.
+ * manuelles concurrentes visant le même lot. Rend le poids à écrire sur la
+ * sortie : 0 pour des pièces sans pesée d'un lot jamais sorti au poids, que
+ * chaque lecture compte au poids moyen de fabrication.
  */
 export async function verrouillerEtVerifierStockFromage(
   tx: Prisma.TransactionClient,
@@ -39,12 +47,11 @@ export async function verrouillerEtVerifierStockFromage(
   sessionCaisseId?:string,
   poidsExplicite = false,
 ) {
-  await verrouillerStockCommercial(tx,userId)
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:fromage:${lotFromageId}`}))`
+  await verrouillerLotFromage(tx, userId, lotFromageId)
 
   const lot = await tx.lotFromage.findFirst({
     where: { id: lotFromageId, userId },
-    include: { mouvements: { select: { nbPieces: true, poidsKg: true } } },
+    include: { mouvements: { select: { nbPieces: true, poidsKg: true, type: true } } },
   })
   if (!lot) throw new StockFromageError('Lot de fromage introuvable dans votre cave.', 404)
 
@@ -52,20 +59,33 @@ export async function verrouillerEtVerifierStockFromage(
   const reserves = (await lotsReservesCaisse(tx, userId, sessionCaisseId)).filter(l => l.fromageId === lotFromageId)
   const reserve = reserves.reduce((q, l) => q + resteLot(l), 0)
   const poidsReserve = reserves.reduce((q, l) => q + Number((l.poidsMg ?? BigInt(0)) - (l.poidsConsommeMg ?? BigInt(0))) / 1_000_000, 0)
-  const stock={...physique,restantPieces:Math.max(0,physique.restantPieces-reserve),restantKg:Math.max(0,arrondirKg(physique.restantKg-poidsReserve))}
-  const moyenne = physique.suiviPoids ? Number(lot.poidsTotalKg) / lot.nbPieces : null
-  const sortiBrut = lot.mouvements.reduce((q, m) => q + poidsSortieKg({ nbPieces: m.nbPieces, poidsKg: Number(m.poidsKg) || 0 }, moyenne), 0)
-  const poidsImplicite = moyenne === null ? 0 : arrondirKg(arrondirKg(sortiBrut + nbPieces * moyenne) - arrondirKg(sortiBrut))
-  const poidsDemande = poidsKg > 0 || poidsExplicite ? poidsKg
-    : poidsReserve > 0 && nbPieces > 0 ? poidsImplicite : 0
+  const stock={...physique,restantPieces:Math.max(0,physique.restantPieces-reserve),restantKg:Math.max(0,arrondirKg(physique.restantKg-poidsReserve)),piecesEntieres:Math.max(0,physique.piecesEntieres-reserve)}
+  // Pièces sans pesée d'un lot sorti en partie au poids, ou dont une part est au
+  // marché : contrôlées et écrites au poids qu'elles prennent vraiment, comme par
+  // un bon ou une commande. Au poids moyen de fabrication, la tomme restée à la
+  // ferme dépassait d'un rien le poids libre, et sa vente était refusée.
+  const sansPesee = !poidsExplicite && poidsKg === 0 && nbPieces > 0 && physique.suiviPoids && (physique.entame || poidsReserve > 0)
+  const poidsASortirKg = sansPesee ? arrondirKg(poidsPiecesSansPeseeKg(stock, nbPieces)) : poidsKg
+  // Plus aucun poids libre : le refus dit ce que ces pièces devraient peser.
+  const poidsDemande = sansPesee && poidsASortirKg <= 0 ? arrondirKg((nbPieces * Number(lot.poidsTotalKg)) / lot.nbPieces) : poidsASortirKg
   const refus = refusStockFromage(stock, nbPieces, poidsDemande)
   if (refus) throw new StockFromageError(refus)
 
-  return { lot, stock }
+  return { lot, stock, poidsKg: poidsASortirKg }
 }
 
 const jourParis = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' })
 const jourLisible = (d: Date) => d.toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })
+
+/**
+ * Refus d'une sortie de cave datée avant la fabrication du lot (jours civils à
+ * Paris), `null` si elle passe. Vaut pour toutes les sorties : une perte ou un
+ * don ne porte pas davantage qu'une vente sur un fromage qui n'existe pas.
+ */
+export function refusSortieAvantFabrication(lot: { dateFabrication: Date }, date: Date, sujet = 'la sortie'): string | null {
+  if (jourParis(date) >= jourParis(lot.dateFabrication)) return null
+  return `Ce lot a été fabriqué le ${jourLisible(lot.dateFabrication)} : ${sujet} ne peut pas être datée avant sa fabrication.`
+}
 
 /**
  * Refus d'une VENTE de fromage que sa date interdit, null si elle passe : une
@@ -81,10 +101,8 @@ export function refusVenteFromage(
   lot: { dateFabrication: Date; dlc: Date | null },
   dateVente: Date,
 ): string | null {
-  const jour = jourParis(dateVente)
-  if (jour < jourParis(lot.dateFabrication)) {
-    return `Ce lot a été fabriqué le ${jourLisible(lot.dateFabrication)} : la vente ne peut pas être datée avant sa fabrication.`
-  }
+  const avantFabrication = refusSortieAvantFabrication(lot, dateVente, 'la vente')
+  if (avantFabrication) return avantFabrication
   if (lot.dlc && dlcDepassee(lot.dlc, dateVente)) {
     return `La date limite de consommation de ce lot (${jourLisible(lot.dlc)}) est dépassée à la date de la vente : il ne peut plus être vendu. Sortez-le de la cave en perte.`
   }
@@ -114,28 +132,57 @@ export function refusStockFromage(stock: StockLotFromage, nbPieces: number, poid
 }
 
 /**
+ * Champs à écrire quand l'éleveur choisit lui-même l'état d'un lot : « écoulé »
+ * garde l'état quitté pour un retour en stock, tout autre état efface cette
+ * mémoire. Rien si l'état ne change pas.
+ */
+export function etatChoisiLotFromage(actuel: string, choisi: string | undefined): { etatAvantEcoule?: string | null } {
+  if (choisi === undefined || choisi === actuel) return {}
+  return { etatAvantEcoule: choisi === 'ecoule' ? actuel : null }
+}
+
+/** Dit à l'éleveur qu'un lot rendu en affinage attend sa décision avant d'être proposé en ligne. */
+export const INFO_FROMAGE_REVENU_EN_AFFINAGE = 'Le lot est de retour en cave, en affinage. Marquez-le « Prêt » dans la cave quand il peut être vendu dans la boutique.'
+
+/**
  * Recale l'état d'un lot après une écriture de sortie, sur la règle de stock
- * unique : une sortie qui épuise le lot le passe « écoulé » ; le retrait d'une
- * sortie (vente annulée, mouvement supprimé) rend « prêt » un lot écoulé qui a
- * de nouveau des pièces en cave.
+ * unique : une sortie qui épuise le lot le passe « écoulé » en notant l'état
+ * quitté ; le retrait d'une sortie (vente annulée, mouvement supprimé, retour)
+ * rend cet état au lot écoulé qui a de nouveau des pièces en cave.
+ *
+ * Revue du 2026-12-19 : annuler la vente complète d'un lot en affinage le
+ * rendait « prêt », et la boutique proposait ses pièces sans que personne ait
+ * décidé la fin de l'affinage. Lot épuisé avant que cet état soit noté : une
+ * sortie du stock commercial (bon, facture, boutique, caisse) ne part que d'un
+ * lot prêt, il le redevient (`etatParDefaut`). Une vente directe ou une perte
+ * partent aussi d'un lot en affinage : il revient en affinage, et l'éleveur le
+ * marque prêt lui-même.
+ *
+ * Renvoie l'état rendu au lot, `null` si son état n'a pas changé.
  */
 export async function recalerEtatLotFromage(
   client: Pick<Prisma.TransactionClient, 'lotFromage'>,
   userId: string,
   lotFromageId: string,
   sens: 'sortie' | 'retour',
-) {
+  etatParDefaut: 'pret' | 'affinage' = 'pret',
+): Promise<string | null> {
   const lot = await client.lotFromage.findFirst({
     where: { id: lotFromageId, userId },
     include: { mouvements: { select: { nbPieces: true, poidsKg: true } } },
   })
-  if (!lot) return
+  if (!lot) return null
   const { epuise } = stockDuLotFromage(lot)
   if (sens === 'sortie' && epuise && lot.etat !== 'ecoule') {
-    await client.lotFromage.update({ where: { id: lot.id }, data: { etat: 'ecoule' } })
-  } else if (sens === 'retour' && !epuise && lot.etat === 'ecoule') {
-    await client.lotFromage.update({ where: { id: lot.id }, data: { etat: 'pret' } })
+    await client.lotFromage.update({ where: { id: lot.id }, data: { etat: 'ecoule', etatAvantEcoule: lot.etat } })
+    return 'ecoule'
   }
+  if (sens === 'retour' && !epuise && lot.etat === 'ecoule') {
+    const etat = lot.etatAvantEcoule ?? etatParDefaut
+    await client.lotFromage.update({ where: { id: lot.id }, data: { etat, etatAvantEcoule: null } })
+    return etat
+  }
+  return null
 }
 
 /**

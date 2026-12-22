@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
   collecteFindMany: vi.fn(),
   collecteUpdateMany: vi.fn(),
   lotCreate: vi.fn(),
+  lotFindFirst: vi.fn(),
+  lotDelete: vi.fn(),
+  mouvementDeleteMany: vi.fn(),
   verifier: vi.fn(),
 }))
 
@@ -23,12 +26,13 @@ vi.mock('@/lib/elevage/bilan-lait', async (original) => ({
 vi.mock('@/lib/prisma', () => {
   const tx = {
     collecteLait: { findMany: mocks.collecteFindMany, updateMany: mocks.collecteUpdateMany },
-    lotFromage: { create: mocks.lotCreate },
+    lotFromage: { create: mocks.lotCreate, findFirst: mocks.lotFindFirst, delete: mocks.lotDelete },
+    mouvementFromage: { deleteMany: mocks.mouvementDeleteMany },
   }
   return { default: { $transaction: (fn: (t: unknown) => unknown) => fn(tx) } }
 })
 
-import { POST } from './route'
+import { DELETE, POST } from './route'
 
 const fabrication = (body: object) => POST(new NextRequest('http://localhost/api/elevage/lots-fromage', {
   method: 'POST',
@@ -183,5 +187,37 @@ describe('POST /api/elevage/lots-fromage — chronologie traite / fabrication', 
     const res = await fabrication({ volumeLaitUtiliseL: 10, collecteIds: ['c1', 'c2'] })
 
     expect(res.status).toBe(201)
+  })
+})
+
+// Revue du 2026-12-19 : une sortie de cave vide, acceptée jusque-là, empêchait
+// ensuite de supprimer un lot saisi par erreur.
+describe('DELETE /api/elevage/lots-fromage', () => {
+  const supprimer = () => DELETE(new NextRequest('http://localhost/api/elevage/lots-fromage?id=lot-1', { method: 'DELETE' }))
+
+  it('supprime un lot dont les seules sorties sont vides, et libère ses traites', async () => {
+    mocks.lotFindFirst.mockResolvedValue({ id: 'lot-1', _count: { ventesProduit: 0, mouvements: 0 } })
+    expect((await supprimer()).status).toBe(200)
+    expect(mocks.lotFindFirst.mock.calls[0][0].include._count.select.mouvements).toEqual({ where: { NOT: { nbPieces: 0, poidsKg: 0 } } })
+    expect(mocks.collecteUpdateMany).toHaveBeenCalledWith({ where: { lotFromageId: 'lot-1', userId: 'u1' }, data: { lotFromageId: null } })
+    expect(mocks.mouvementDeleteMany).toHaveBeenCalledWith({ where: { lotFromageId: 'lot-1', userId: 'u1', nbPieces: 0, poidsKg: 0 } })
+    expect(mocks.lotDelete).toHaveBeenCalledWith({ where: { id: 'lot-1' } })
+  })
+
+  it.each([
+    ['vendu', { ventesProduit: 1, mouvements: 0 }],
+    ['sorti de la cave', { ventesProduit: 0, mouvements: 2 }],
+  ])('refuse un lot %s, sans rien effacer', async (_cas, _count) => {
+    mocks.lotFindFirst.mockResolvedValue({ id: 'lot-1', _count })
+    const reponse = await supprimer()
+    expect(reponse.status).toBe(409)
+    expect((await reponse.json()).error).toContain('traçabilité')
+    expect(mocks.lotDelete).not.toHaveBeenCalled()
+    expect(mocks.mouvementDeleteMany).not.toHaveBeenCalled()
+  })
+
+  it('ne trouve pas le lot d’un autre compte', async () => {
+    mocks.lotFindFirst.mockResolvedValue(null)
+    expect((await supprimer()).status).toBe(404)
   })
 })

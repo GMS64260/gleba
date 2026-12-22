@@ -2,7 +2,7 @@ import prisma from '@/lib/prisma'
 import { Prisma } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
 import { especeBaseId } from '@/lib/elevage/espece-base'
-import { ciblesLaitAffectees, couvertureCollectes, ecrireEcartement } from '@/lib/elevage/attente-lait'
+import { aucunEcartement, ciblesLaitAffectees, couvertureCollectes, ecrireEcartement, type ResultatEcartement } from '@/lib/elevage/attente-lait'
 
 type Db = typeof prisma | Prisma.TransactionClient
 
@@ -105,12 +105,12 @@ export const MOTIFS_AFFECTATION_INITIALE = [
  * le redatage (`couvertureCollectes`, même règle que `resyncEcartementLait`).
  * Tous les appelants (PUT/PATCH des fiches, outil `update_animal`) en héritent.
  *
- * Un écartement peut aussi être manuel (saisie de collecte, sans soin) et la
- * base n'en garde pas la provenance. Le redatage ne touche donc qu'à ce qu'il
- * change (revue ADV-39) : il écarte une collecte que la nouvelle date fait
- * couvrir, et ne réintègre QUE celle qu'un soin couvrait avant et ne couvre
- * plus. Une collecte écartée sans soin couvrant, de l'animal, de son lot ou
- * d'un voisin du périmètre, reste écartée.
+ * Un écartement peut aussi être manuel (`ecarteManuel`, demandé par l'éleveur) :
+ * il n'est jamais levé ici, même quand un soin couvrait aussi la traite. Le
+ * redatage ne touche qu'à ce qu'il change : il écarte une collecte que la
+ * nouvelle date fait couvrir, et ne réintègre QUE celle qu'un soin couvrait
+ * avant et ne couvre plus. Rend les traites changées, pour que l'appelant
+ * signale les fromages déjà faits avec elles.
  *
  * Fenêtre recalculée : du plus tôt des deux débuts jusqu'à la fin d'attente lait
  * la plus tardive des soins datés avant le plus tard des deux (seuls ces soins
@@ -122,7 +122,7 @@ export async function redaterAffectationInitiale(
   userId: string,
   animalId: number,
   dateArrivee: Date,
-) {
+): Promise<ResultatEcartement> {
   const premiere = await db.$queryRaw<{ id: string; dateDebut: Date; dateFin: Date | null; motif: string | null }[]>(Prisma.sql`
     SELECT "id", "date_debut" AS "dateDebut", "date_fin" AS "dateFin", "motif"
     FROM "historique_lots_animaux"
@@ -132,11 +132,11 @@ export async function redaterAffectationInitiale(
     FOR UPDATE
   `)
   const ligne = premiere?.[0]
-  if (!ligne || ligne.dateDebut.getTime() === dateArrivee.getTime()) return
+  if (!ligne || ligne.dateDebut.getTime() === dateArrivee.getTime()) return aucunEcartement()
   // Mêmes conditions que l'UPDATE ci-dessous (qui les garde par sécurité) :
   // évite de lire la couverture pour une ligne qui ne sera pas redatée.
-  if (!(MOTIFS_AFFECTATION_INITIALE as readonly string[]).includes(ligne.motif ?? '')) return
-  if (ligne.dateFin && ligne.dateFin < dateArrivee) return
+  if (!(MOTIFS_AFFECTATION_INITIALE as readonly string[]).includes(ligne.motif ?? '')) return aucunEcartement()
+  if (ligne.dateFin && ligne.dateFin < dateArrivee) return aucunEcartement()
 
   const debut = new Date(Math.min(ligne.dateDebut.getTime(), dateArrivee.getTime()))
   const finRedatage = new Date(Math.max(ligne.dateDebut.getTime(), dateArrivee.getTime()))
@@ -167,17 +167,17 @@ export async function redaterAffectationInitiale(
     AND "motif" IN (${Prisma.join([...MOTIFS_AFFECTATION_INITIALE])})
     AND ("date_fin" IS NULL OR "date_fin" >= ${dateArrivee})
   `)
-  if (!modifiees) return
+  if (!modifiees) return aucunEcartement()
 
   const apres = await couvertureCollectes(db, userId, cibles, fenetreMin, fenetreMax)
   const couverteAvant = new Set(avant.filter((c) => c.couverte).map((c) => c.id))
   const aEcarter = apres.filter((c) => c.couverte && !c.ecarteAttente).map((c) => c.id)
   // Réintégrer seulement ce que le redatage découvre : jamais un écartement
-  // manuel (aucun soin ne le couvrait avant), ni une collecte encore couverte.
+  // manuel (`ecarteManuel`), ni une collecte encore couverte.
   const aReintegrer = apres
-    .filter((c) => c.ecarteAttente && !c.couverte && couverteAvant.has(c.id))
+    .filter((c) => c.ecarteAttente && !c.ecarteManuel && !c.couverte && couverteAvant.has(c.id))
     .map((c) => c.id)
-  await ecrireEcartement(db, userId, aEcarter, aReintegrer)
+  return ecrireEcartement(db, userId, aEcarter, aReintegrer)
 }
 
 /**

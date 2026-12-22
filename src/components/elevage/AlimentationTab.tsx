@@ -66,6 +66,7 @@ import { useFiliereSelection, capacitesSelection, filiereMatch } from "@/lib/ele
 import { SelecteurPeriodeExercice, parametreAnnee, type PeriodeListe } from "./SelecteurPeriodeExercice"
 import { stockMedicamentEstDisponible } from "@/lib/elevage/stock-medicament"
 import { TYPES_SOIN, libelleTypeSoin } from "@/lib/elevage/types-soin"
+import { signalerFromagesEcartes } from "@/lib/elevage/signalement-fromages"
 
 // ============================================================
 // Composant principal
@@ -1223,6 +1224,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
       setIsDialogOpen(false)
       resetSoinForm()
       fetchData()
+      signalerFromagesEcartes(payload)
     } finally {
       setIsDeletingSoin(false)
     }
@@ -1785,6 +1787,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
       setIsDialogOpen(false)
       resetSoinForm()
       fetchData()
+      signalerFromagesEcartes(json)
     } catch {
       toast({ variant: "destructive", title: "Erreur", description: "Impossible d'enregistrer le soin" })
     } finally {

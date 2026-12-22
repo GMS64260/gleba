@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
     where: { userId: session.user.id, dateFabrication: { gte: start, lte: end } },
     orderBy: { dateFabrication: 'desc' },
     include: {
-      collectes: { select: { id: true, date: true, quantiteLitres: true, animalId: true, lotId: true } },
+      collectes: { select: { id: true, date: true, quantiteLitres: true, animalId: true, lotId: true, ecarteAttente: true } },
       ventesProduit: { select: { id: true, date: true, quantite: true, prixTotal: true } },
     },
   })
@@ -177,13 +177,16 @@ export async function DELETE(request: NextRequest) {
       await verrouillerReglements(tx, session.user.id)
       const existing = await tx.lotFromage.findFirst({
         where: { id, userId: session.user.id },
-        include: { _count: { select: { ventesProduit: true, mouvements: true } } },
+        // Une sortie vide, acceptée avant le 2026-12-21, ne dit rien du stock.
+        include: { _count: { select: { ventesProduit: true, mouvements: { where: { NOT: { nbPieces: 0, poidsKg: 0 } } } } } },
       })
       if (!existing) throw new ErreurElevage('Lot non trouvé', 404)
       if (existing._count.ventesProduit || existing._count.mouvements) {
         throw new ErreurElevage('Ce lot possède des ventes ou des sorties de cave. Suppression refusée pour préserver la traçabilité.')
       }
       await tx.collecteLait.updateMany({ where: { lotFromageId: id, userId: session.user.id }, data: { lotFromageId: null } })
+      // Avant le lot : effacées en cascade, un contrôle du stock chercherait un lot déjà parti.
+      await tx.mouvementFromage.deleteMany({ where: { lotFromageId: id, userId: session.user.id, nbPieces: 0, poidsKg: 0 } })
       await tx.lotFromage.delete({ where: { id } })
     })
     return NextResponse.json({ success: true })

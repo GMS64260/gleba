@@ -40,6 +40,17 @@ export const GRILLE_DEFAUT: GrilleQualite = {
 export const auCentime = (n: number) => arrondiCentimes(n) / 100
 
 /**
+ * TVA et TTC d'une paie, au centime : mêmes montants dans l'écriture, le FEC et
+ * Économie du lait. Gardée brute, une paie de 501 € valait 528,555 € : deux
+ * paies affichaient 1 057,11 € contre 1 057,12 € au FEC (revue du 2026-12-19).
+ */
+export function montantsPaieTtc(montantHT: number, tauxTVA: number) {
+  const ht = auCentime(montantHT)
+  const montantTVA = auCentime((ht * tauxTVA) / 100)
+  return { montantHT: ht, montantTVA, montantTTC: auCentime(ht + montantTVA) }
+}
+
+/**
  * Montant HT d'une paie : (litres/1000) × prix base + prime − pénalité.
  * Chaque terme est arrondi au centime AVANT le calcul, comme il est stocké :
  * calculé sur les saisies brutes, le total différait de la somme de ses

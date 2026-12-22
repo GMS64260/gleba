@@ -17,6 +17,7 @@ import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { createDepenseFromAchatAnimal } from '@/lib/auto-compta'
 import { enregistrerChangementLot, regleAchatInclusLot } from '@/lib/elevage/animal-lot'
 import { ecarterTraitesApresChangementLot } from '@/lib/elevage/attente-lait'
+import { fromagesTouchesParEcartement } from '@/lib/elevage/fromages-lait-ecarte'
 import { especeBaseId } from '@/lib/elevage/espece-base'
 import { invalidateKpi } from '@/lib/kpi'
 
@@ -130,13 +131,18 @@ export async function composerLot(
       }
     }
     // Revue du 2026-12-19 : une femelle encore en temps d'attente lait écarte
-    // les traites déjà saisies de son lot d'arrivée (jamais de réintégration).
-    await ecarterTraitesApresChangementLot(tx, userId, changements.map(({ animal, lotCible }) => ({ animalId: animal.id, ancienLotId: animal.lotId, nouveauLotId: lotCible })), dateEffet)
+    // les traites déjà saisies de son lot d'arrivée (jamais de réintégration),
+    // et les fromages déjà faits avec ce lait sont signalés.
+    const { ecartees } = await ecarterTraitesApresChangementLot(tx, userId, changements.map(({ animal, lotCible }) => ({ animalId: animal.id, ancienLotId: animal.lotId, nouveauLotId: lotCible })), dateEffet)
     return {
       ok: true as const,
       lot: { id: lot.id, nom: lot.nom },
       ajoutes: changements.filter((c) => c.lotCible !== null).length,
       retires: changements.filter((c) => c.lotCible === null).length,
+      // Traites écartées par ce changement : un appelant qui redate aussi la fiche
+      // les réunit à celles de son redatage avant de signaler les fromages.
+      ecartees,
+      fromagesEcartes: await fromagesTouchesParEcartement(tx, userId, ecartees),
     }
   }
   const resultat = txExistant

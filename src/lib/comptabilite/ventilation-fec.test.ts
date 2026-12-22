@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { genererFec, ventilationEcritureFec, ventilationSourceBruteFec } from './fec'
+import { categorieFecMiroirVente } from './categorie-fec'
 
 describe('ventilation d’une écriture simple, comme le FEC l’écrit', () => {
   it('ventile une source réinjectée au centime', () => {
@@ -35,5 +36,19 @@ describe('FEC : régime de TVA à la date de l’écriture', () => {
     const lignes = genererFec({ ventes: [vente(1, '2026-01-15T10:00:00Z')] as never, depenses: [], factures: [], sansTva: true, exercice: 2026 })
     expect(total(lignes, '4457', 'Credit')).toBe(0)
     expect(total(lignes, '70', 'Credit')).toBe(527.5)
+  })
+})
+
+// Revue du 2026-12-19 : 100 L à 500 €/1 000 L et 60 € de pénalité, soit −10 € hors taxe.
+describe('FEC : paie du lait négative', () => {
+  const paie = (montant: number, montantHT: number, montantTVA: number, modeReglement: string | null) => ({
+    id: 1, date: new Date('2026-01-01T10:00:00Z'), categorie: categorieFecMiroirVente('paie_lait', 'lait'), description: 'Paie du lait 01/2026', clientNom: null, montant, montantHT, montantTVA,
+    tauxTVA: montantTVA ? 5.5 : 0, paye: true, modeReglement, numeroPiece: null,
+  })
+  const ecrire = (...v: Parameters<typeof paie>) => genererFec({ ventes: [paie(...v)], depenses: [], factures: [], exercice: 2026 })
+    .map((l) => [l.CompteNum, l.Debit, l.Credit])
+  it('débite les ventes de lait et la TVA collectée, sans aucun montant négatif', () => {
+    expect(ecrire(-10.55, -10, -0.55, 'Virement')).toEqual([['512100', '0,00', '10,55'], ['701500', '10,00', '0,00'], ['445700', '0,55', '0,00']])
+    expect(ecrire(-10, -10, 0, null)).toEqual([['411000', '0,00', '10,00'], ['701500', '10,00', '0,00']])
   })
 })

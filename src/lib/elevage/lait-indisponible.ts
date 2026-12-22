@@ -18,3 +18,10 @@ export const CODE_FROMAGE_LAIT_ECARTE = 'FROMAGE_LAIT_ECARTE'
  * consommation est dépassée : la vente est refusée, sans confirmation.
  */
 export const CODE_FROMAGE_DLC_DEPASSEE = 'FROMAGE_DLC_DEPASSEE'
+
+/**
+ * Code de la réponse 422 d'une livraison de commande quand l'estimation des
+ * pièces ENTIÈRES d'un lot sorti en partie au poids ne suffit plus, alors que
+ * le compte de pièces suffit. Confirmable : l'éleveur a la pièce en main.
+ */
+export const CODE_FROMAGE_PIECES_ENTIERES = 'FROMAGE_PIECES_ENTIERES'

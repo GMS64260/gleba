@@ -5,7 +5,7 @@
  * Décision du 2026-11-03 : alerte confirmable, jamais de blocage.
  */
 import { confirmDialog } from "@/lib/global-dialog"
-import { CODE_FROMAGE_LAIT_ECARTE, CODE_LAIT_INDISPONIBLE } from "./lait-indisponible"
+import { CODE_FROMAGE_LAIT_ECARTE, CODE_FROMAGE_PIECES_ENTIERES, CODE_LAIT_INDISPONIBLE } from "./lait-indisponible"
 
 /** Corps JSON de la dernière réponse, `{}` s'il n'est pas lisible. */
 export interface CorpsReponse {
@@ -26,14 +26,16 @@ export interface ReponseConfirmee {
 export interface ConfirmationsLait {
   /** Vente d'un fromage dont le lot contient du lait écarté (`confirmerLaitEcarte`). */
   laitEcarte: boolean
+  /** Livraison d'une commande dont un lot est sorti en partie au poids (`confirmerPiecesEntieres`). */
+  piecesEntieres: boolean
 }
 
 /**
  * `envoyer(confirmer, confirmations)` émet la requête, avec
  * `confirmerLaitIndisponible` quand `confirmer` est vrai et
- * `confirmerLaitEcarte` quand `confirmations.laitEcarte` l'est. Chaque refus
- * confirmable (422) ouvre sa question une fois ; la requête repart avec les
- * confirmations données. Rend `null` si l'utilisateur renonce.
+ * `confirmerLaitEcarte` ou `confirmerPiecesEntieres` quand la confirmation du
+ * même nom l'est. Chaque refus confirmable (422) ouvre sa question une fois ;
+ * la requête repart avec les confirmations données. Rend `null` si l'utilisateur renonce.
  * `libelleConfirmerLaitEcarte` nomme le geste confirmé (« Livrer quand même ») ;
  * un refus 409 (DLC dépassée) ne pose aucune question.
  */
@@ -42,11 +44,11 @@ export async function envoyerAvecConfirmationLait(
   options: { libelleConfirmerLaitEcarte?: string } = {},
 ): Promise<ReponseConfirmee | null> {
   let confirmer = false
-  const confirmations: ConfirmationsLait = { laitEcarte: false }
+  const confirmations: ConfirmationsLait = { laitEcarte: false, piecesEntieres: false }
   let res = await envoyer(confirmer, confirmations)
   let json: CorpsReponse = await res.json().catch(() => ({}))
-  // Deux questions au plus : une par refus confirmable.
-  for (let tour = 0; tour < 2 && res.status === 422; tour++) {
+  // Trois questions au plus : une par refus confirmable.
+  for (let tour = 0; tour < 3 && res.status === 422; tour++) {
     if (json?.code === CODE_LAIT_INDISPONIBLE && !confirmer) {
       const confirme = await confirmDialog(String(json.error), {
         title: "Plus de lait sorti que collecté",
@@ -65,6 +67,15 @@ export async function envoyerAvecConfirmationLait(
       })
       if (!confirme) return null
       confirmations.laitEcarte = true
+    } else if (json?.code === CODE_FROMAGE_PIECES_ENTIERES && !confirmations.piecesEntieres) {
+      const confirme = await confirmDialog(String(json.error), {
+        title: "Pièces entières à vérifier",
+        confirmLabel: "J’ai les pièces, livrer",
+        cancelLabel: "Revenir à la commande",
+        variant: "warning",
+      })
+      if (!confirme) return null
+      confirmations.piecesEntieres = true
     } else break
     res = await envoyer(confirmer, confirmations)
     json = await res.json().catch(() => ({}))

@@ -119,9 +119,10 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
       const totalHT = total / (1 + tauxTVA / 100)
       const textes = bois ? libellesVenteBois({ ...bois, arbreNom: bois.arbre?.nom }) : null
       const description = fruit ? `${fruit.arbre.nom}${fruit.arbre.espece ? ` - ${fruit.arbre.espece}` : ''}` : textes!.ligneFacture
-      const f = await creerFacture(tx, { userId, type: 'facture', clientId, clientNom: clientNom ?? undefined, date: dateVente!,
+      const f = await creerFacture(tx, { userId, type: 'facture', neeDUneVente: true, clientId, clientNom: clientNom ?? undefined, date: dateVente!,
         objet: fruit ? `Vente de ${description}` : textes!.objetFacture,
         totalHT, totalTVA: total - totalHT, totalTTC: total, statut: historique?.paye ? 'payee' : 'emise',
+        datePaiement: historique?.paye ? dateVente! : null,
         modePaiement: historique ? modePaiementDepuisReglement(historique.modeReglement) : null,
         lignes: [{ description, quantite: q.quantite, unite: q.unite, prixUnitaire: totalHT / q.quantite, tauxTVA,
           montantHT: totalHT, montantTVA: total - totalHT, montantTTC: total }],

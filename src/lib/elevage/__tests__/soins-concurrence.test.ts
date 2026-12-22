@@ -44,7 +44,7 @@ vi.mock('@/lib/prisma', () => {
   }
 })
 vi.mock('@/lib/auto-compta', () => ({ deleteAutoEntry: vi.fn() }))
-vi.mock('@/lib/elevage/attente-lait', () => ({ ciblesLaitAffectees: vi.fn(async () => []), resyncEcartementLait: vi.fn() }))
+vi.mock('@/lib/elevage/attente-lait', () => ({ ciblesLaitAffectees: vi.fn(async () => []), resyncEcartementLait: vi.fn(async () => ({ ecartees: [], reintegrees: [] })) }))
 vi.mock('@/lib/kpi', () => ({ invalidateKpi: vi.fn() }))
 
 import { supprimerSoin } from '../suppression-soin'

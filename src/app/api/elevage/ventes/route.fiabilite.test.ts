@@ -40,6 +40,7 @@ const tx = {
   venteProduit: { findFirst: m.venteTx, create: m.venteCreate, update: m.venteUpdate },
   mouvementFromage: { create: m.mouvementFromage, deleteMany: vi.fn(), updateMany: m.mouvementFromageUpdate },
   lotFromage: { findFirst: m.lotFromage },
+  venteManuelle: { findFirst: vi.fn() },
 }
 const request = (method: string, body?: object, query = '') => new NextRequest(
   `http://local.test/api/elevage/ventes${query}`, {
@@ -226,6 +227,18 @@ describe('Fiabilité des ventes élevage', () => {
     expect(creees.reduce((s, v) => s + Number(v.prixTotal), 0)).toBe(100)
     expect(m.miroir).toHaveBeenCalledTimes(1)
     expect(animal.statut).toBe('vendu')
+  })
+
+  // Revue du 2026-12-19 : le FEC lit l'encaissement sur la facture, à cette date.
+  it('facturer une vente déjà payée garde le jour de la vente comme date de paiement', async () => {
+    m.creerFacture.mockResolvedValue({ id: 77 })
+    courante.paye = true
+    expect((await PATCH(request('PATCH', { id: 11, creerFacture: true, modePaiement: 'especes' }))).status).toBe(200)
+    expect(m.creerFacture).toHaveBeenLastCalledWith(tx, expect.objectContaining({ neeDUneVente: true, statut: 'payee', datePaiement: venteInitiale().date, modePaiement: 'especes' }))
+
+    courante = venteInitiale()
+    expect((await PATCH(request('PATCH', { id: 11, creerFacture: true }))).status).toBe(200)
+    expect(m.creerFacture).toHaveBeenLastCalledWith(tx, expect.objectContaining({ statut: 'emise', datePaiement: null }))
   })
 
   it('P1 : annulation attendant le mutex relit une facture créée entretemps', async () => {

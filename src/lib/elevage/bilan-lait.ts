@@ -23,6 +23,7 @@
  * comptée à part, hors bilan (même règle que l'économie du lait).
  */
 import { litresLaitCruLigne } from '@/lib/boutique/lait-cru'
+import { sortiesLaitCruPieces } from './lait-cru-pieces'
 import type { Prisma } from '@prisma/client'
 import { dateIsoFacture } from '@/lib/facture-regles'
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
@@ -80,7 +81,7 @@ export interface AlerteLaitIndisponible extends BilanLait {
   manque: number
 }
 
-export type DbLait = Pick<Prisma.TransactionClient, 'collecteLait' | 'livraisonLait' | 'venteProduit' | 'lotFromage' | 'ligneCommandeBoutique'>
+export type DbLait = Pick<Prisma.TransactionClient, 'collecteLait' | 'livraisonLait' | 'venteProduit' | 'lotFromage' | 'ligneCommandeBoutique' | 'mouvementStockCommercial'>
 
 const arrondi = (n: number) => Math.round(n * 100) / 100
 const EPSILON = 1e-9
@@ -219,7 +220,7 @@ export async function chargerMouvementsLait(
   finJour: string,
 ): Promise<{ mouvements: MouvementLait[]; ventesHorsLitres: number }> {
   const plage = { gte: debutJourParis(debutJour), lte: finJourParis(finJour) }
-  const [collectes, fabrications, livraisons, ventes, lignesBoutique] = await Promise.all([
+  const [collectes, fabrications, livraisons, ventes, lignesBoutique, sortiesPieces] = await Promise.all([
     db.collecteLait.findMany({
       where: { userId, date: plage },
       select: { date: true, quantiteLitres: true, ecarteAttente: true, lotFromageId: true },
@@ -240,6 +241,8 @@ export async function chargerMouvementsLait(
       where: { laitCruLitres: { not: null }, commande: { userId, statut: { not: 'annulee' }, venteManuelleId: { not: null }, createdAt: plage } },
       select: { id: true, quantite: true, laitCruLitres: true, commande: { select: { createdAt: true } } },
     }),
+    // Le même produit livré par bon ou facturé, au jour de la sortie.
+    sortiesLaitCruPieces(db, userId, plage),
   ])
   const mouvements: MouvementLait[] = []
   for (const c of collectes) {
@@ -267,6 +270,7 @@ export async function chargerMouvementsLait(
     const litres = litresLaitCruLigne(l)
     if (litres > 0) mouvements.push({ jour: jourParis(l.commande.createdAt), poste: 'venduCru', litres, source: `boutique:${l.id}` })
   }
+  for (const s of sortiesPieces) mouvements.push({ jour: jourParis(s.date), poste: 'venduCru', litres: s.litres, source: `piece:${s.id}` })
   return { mouvements, ventesHorsLitres }
 }
 
