@@ -43,6 +43,7 @@ import { champsDateLimite, erreurSaisieDateLimite, libelleDateLimite, type TypeD
 import { libelleJourCivil } from "@/lib/jour-civil"
 import { ChampDateLimiteFromage } from "./ChampDateLimiteFromage"
 import type { BilanLait } from "@/lib/elevage/bilan-lait"
+import { derniereAttenteLait } from "@/lib/elevage/attentes"
 import type { OrigineLactation } from "@/lib/elevage/lactation-origine"
 import { BilanLaitResume } from "./BilanLaitResume"
 import { todayLocalISO } from '@/lib/format-utils'
@@ -967,14 +968,12 @@ function CollecteView() {
   const today = todayIso()
   const selectedAnimal =
     target === "animal" ? animaux.find((animal) => animal.id === selectedId) : null
-  const attenteLaitSelectionnee = attentesLait.find((attente) =>
-    Boolean(attente.lait) && (
-      (target === "lot" && attente.cible.type === "lot" && attente.cible.id === selectedId) ||
-      (target === "animal" && (
-        (attente.cible.type === "animal" && attente.cible.id === selectedId) ||
-        (attente.cible.type === "lot" && attente.cible.id === selectedAnimal?.lot?.id)
-      ))
-    )
+  const attenteLaitSelectionnee = derniereAttenteLait(attentesLait, (attente) =>
+    (target === "lot" && attente.cible.type === "lot" && attente.cible.id === selectedId) ||
+    (target === "animal" && (
+      (attente.cible.type === "animal" && attente.cible.id === selectedId) ||
+      (attente.cible.type === "lot" && attente.cible.id === selectedAnimal?.lot?.id)
+    ))
   )
 
   return (

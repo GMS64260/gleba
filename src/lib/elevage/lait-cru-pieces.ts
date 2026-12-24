@@ -42,7 +42,9 @@ export async function sortiesLaitCruPieces(
 
 type PieceLait = { id: number; numero: string | null; statut: string; date: Date; totalTTC: number }
 /** `laitTTC` : part de lait cru de la facture, lue sur les lignes sorties du stock. */
-export type FactureLaitCru = PieceLait & { type: string; emetteurSnapshot: unknown; laitTTC: number; avoirs: PieceLait[] }
+export type FactureLaitCru = PieceLait & { type: string; emetteurSnapshot: unknown; laitTTC: number; avoirs: PieceLait[]
+  /** Facture d'une vente d'élevage : la vente porte déjà la recette, seuls ses avoirs restent à déduire (FB-XC9SF2). */
+  venteDirecte?: boolean }
 
 const active = (f: { statut: string }) => !['brouillon', 'annulee'].includes(f.statut)
 const centimes = (montant: number) => Math.round(montant * 100)
@@ -67,8 +69,8 @@ export function recettesLaitCruPieces(
     const lait = centimes(f.laitTTC)
     const entier = centimes(f.totalTTC)
     if (lait === 0) continue
-    const lisible = monnaieFacture(f.emetteurSnapshot, f.date) === devise
-    if (dans(f.date)) {
+    const lisible = f.venteDirecte === true || monnaieFacture(f.emetteurSnapshot, f.date) === devise
+    if (!f.venteDirecte && dans(f.date)) {
       if (lisible) total += lait
       else ecarter(f, f.type, MOTIF_DEVISE)
     }
@@ -93,12 +95,17 @@ export async function chargerRecettesLaitCruPieces(
   devise: Devise,
 ) {
   const date = { gte: periode.debut, lte: periode.fin }
+  const venteLait = { userId, lotFromageId: null, annule: false, type: { contains: 'lait', mode: 'insensitive' } } satisfies Prisma.VenteProduitWhereInput
+  const avoirPeriode = { avoirsLies: { some: { userId, type: 'avoir', date } } } satisfies Prisma.FactureWhereInput
   const factures = await db.facture.findMany({
     where: {
       userId,
       type: { not: 'avoir' },
-      mouvementsStock: { some: { ...SORTIE_LAIT, userId } },
-      OR: [{ date }, { avoirsLies: { some: { userId, type: 'avoir', date } } }],
+      OR: [
+        { mouvementsStock: { some: { ...SORTIE_LAIT, userId } }, OR: [{ date }, avoirPeriode] },
+        // Vente directe facturée : sans mouvement commercial, lue pour ses avoirs.
+        { mouvementsStock: { none: { ...SORTIE_LAIT, userId } }, ventesProduits: { some: venteLait }, ...avoirPeriode },
+      ],
     },
     select: {
       id: true, numero: true, type: true, statut: true, date: true, totalTTC: true, emetteurSnapshot: true,
@@ -107,12 +114,16 @@ export async function chargerRecettesLaitCruPieces(
         where: { ...SORTIE_LAIT, userId },
         select: { ligneDocument: { select: { montantTTC: true } }, ligneFacture: { select: { montantTTC: true } } },
       },
+      ventesProduits: { where: venteLait, select: { prixTotal: true } },
       avoirsLies: { where: { userId, type: 'avoir' }, select: { id: true, numero: true, statut: true, date: true, totalTTC: true } },
     },
   })
-  return recettesLaitCruPieces(factures.map(({ mouvementsStock, avoirsLies, ...f }) => ({
+  return recettesLaitCruPieces(factures.map(({ mouvementsStock, ventesProduits, avoirsLies, ...f }) => ({
     ...f,
-    laitTTC: mouvementsStock.reduce((s, m) => s + ((m.ligneDocument ?? m.ligneFacture)?.montantTTC ?? 0), 0),
+    venteDirecte: mouvementsStock.length === 0,
+    laitTTC: mouvementsStock.length > 0
+      ? mouvementsStock.reduce((s, m) => s + ((m.ligneDocument ?? m.ligneFacture)?.montantTTC ?? 0), 0)
+      : ventesProduits.reduce((s, v) => s + v.prixTotal, 0),
     avoirs: avoirsLies,
   })), devise, periode)
 }

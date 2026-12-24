@@ -2,6 +2,7 @@
 
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
+import { arrondiEuros } from "@/lib/comptabilite/arrondi"
 import { formatMontantPiece, totalDansDeviseCourante, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
 import { useDevise } from "@/hooks/use-devise"
 
@@ -1464,19 +1465,21 @@ function VentesSubTab({ year }: { year?: number } = {}) {
       }
       // Bilan matière du lait (2026-11-03) : une vente de lait cru au-delà de
       // la traite des 7 derniers jours demande confirmation.
-      // Même mécanisme pour un fromage dont le lot contient du lait écarté.
+      // Même mécanisme pour un fromage dont le lot contient du lait écarté, et
+      // pour un stock promis à des commandes de la boutique.
       const envoi = await envoyerAvecConfirmationLait((confirmer, confirmations) => {
         const corps = {
           ...body,
           ...(confirmer ? { confirmerLaitIndisponible: true } : {}),
           ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}),
+          ...(confirmations.stockPromis ? { confirmerStockPromis: true } : {}),
         }
         return fetch('/api/elevage/ventes', {
           method: isEdit ? 'PATCH' : 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(isEdit ? versionLigne.joindre(corps) : corps),
         })
-      })
+      }, { libelleConfirmerStockPromis: "Vendre quand même" })
       if (!envoi) return
       const { res: response, json } = envoi
       // Vente modifiée ailleurs : la saisie reste ouverte, un second envoi l'impose.
@@ -1491,7 +1494,8 @@ function VentesSubTab({ year }: { year?: number } = {}) {
         toast({ variant: "destructive", title: "Erreur", description: json?.error || "Impossible d'enregistrer" })
         return
       }
-      const total = quantiteLue * prixLu
+      // Montant enregistré par le serveur, pas un second calcul (FB-5WCAQ8).
+      const total = typeof json?.data?.prixTotal === "number" ? json.data.prixTotal : arrondiEuros(quantiteLue * prixLu)
       toast({
         title: "Vente enregistrée",
         description: formData.cessionGratuite ? "Cession à titre gratuit" : formatMontant(total),

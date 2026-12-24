@@ -1,6 +1,8 @@
 import { z } from 'zod'
 
 export const MODES_REGLEMENT = ['Espèces', 'Chèque', 'Virement', 'CB', 'Prélèvement', 'À crédit'] as const
+/** Modes par lesquels de l'argent entre ou sort (« À crédit » n'en est pas un). */
+export const MODES_ENCAISSEMENT = MODES_REGLEMENT.filter((m) => m !== 'À crédit')
 export const modeReglementSchema = z.enum(MODES_REGLEMENT).nullable().optional()
 
 export function modePaiementDepuisReglement(mode: string | null | undefined): string | null {

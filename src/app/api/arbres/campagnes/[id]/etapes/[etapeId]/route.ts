@@ -13,7 +13,8 @@ import { createDepenseFromCampagnePlantation } from "@/lib/auto-compta"
 import { invalidateKpi } from "@/lib/kpi/cache"
 import { verrouillerReglements } from "@/lib/comptabilite/verrou-reglements"
 import { ErreurReglement } from "@/lib/comptabilite/monnaie"
-import { resoudrePlantationEtape } from "@/lib/verger/plantation-etape"
+import { controlerDatePlantation, exigerAutreEtapePlantation, resoudrePlantationEtape } from "@/lib/verger/plantation-etape"
+import { ErreurVerger } from "@/lib/verger/erreur"
 
 interface Params {
   params: Promise<{ id: string; etapeId: string }>
@@ -52,10 +53,13 @@ export async function PUT(request: NextRequest, { params }: Params) {
         select: { statut: true, datePlantationReelle: true },
       })
       if (!courante || !campagne) return { etape: null, miroirRegenere: false }
+      if (body.type !== undefined && body.type !== "plantation") await exigerAutreEtapePlantation(tx, courante)
+      const dateRealisation = body.dateRealisation !== undefined ? (body.dateRealisation ? new Date(body.dateRealisation) : null) : undefined
+      if (body.fait && (body.type ?? courante.type) === "plantation") controlerDatePlantation(dateRealisation)
       const plantation = resoudrePlantationEtape(courante, campagne, {
         type: body.type,
         fait: body.fait,
-        dateRealisation: body.dateRealisation !== undefined ? (body.dateRealisation ? new Date(body.dateRealisation) : null) : undefined,
+        dateRealisation,
       })
       const etape = await tx.etapeCampagne.update({
         where: { id: eId, campagneId, userId },
@@ -116,6 +120,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
     if (miroirRegenere) invalidateKpi(userId)
     return NextResponse.json(etape)
   } catch (err) {
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     throw err
   }
@@ -139,6 +144,18 @@ export async function DELETE(_request: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Étape non trouvée" }, { status: 404 })
   }
 
-  await prisma.etapeCampagne.delete({ where: { id: eId } })
-  return NextResponse.json({ success: true })
+  const userId = session!.user.id
+  try {
+    await prisma.$transaction(async (tx) => {
+      // Même verrou que le PUT : deux suppressions simultanées ne retirent pas
+      // les deux dernières étapes de plantation.
+      await tx.$queryRaw`SELECT id FROM campagnes_plantation WHERE id = ${campagneId} AND user_id = ${userId} FOR UPDATE`
+      await exigerAutreEtapePlantation(tx, existing)
+      await tx.etapeCampagne.deleteMany({ where: { id: eId, campagneId, userId } })
+    })
+    return NextResponse.json({ success: true })
+  } catch (err) {
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message }, { status: err.status })
+    throw err
+  }
 }

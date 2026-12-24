@@ -25,7 +25,16 @@ describe('alerte des fromages au lait écarté', () => {
     expect(alertDialog).not.toHaveBeenCalled()
   })
 
-  it('une réponse : le message du serveur, au singulier', () => {
+  it('cite toutes les sorties, une par ligne quand elles sont nombreuses (FB-2IIGEK)', () => {
+    const sorties = Array.from({ length: 7 }, (_, i) => ({ origine: `boutique:${i}`, libelle: `commande CMD-${i + 1} de la boutique`, pieces: 1, kg: 0 }))
+    signalerFromagesEcartes(reponse(lot('A', 1, { sorties, piecesRestantes: 0 })))
+    const [message] = alertDialog.mock.calls[0] as unknown as [string]
+    expect(message.split('\n').filter((l) => l.startsWith('• '))).toEqual(sorties.map((s) => `• 1 pièce (${s.libelle})`))
+    expect(message).not.toContain('autre sortie')
+    expect(message).toContain('La liste reste consultable dans Élevage > Production > Lait > Cave')
+  })
+
+  it('une réponse : une alerte au singulier', () => {
     signalerFromagesEcartes(reponse(lot('A', 1)))
     expect(alertDialog).toHaveBeenCalledWith(messageFromagesTouches([lot('A', 1)]), { title: 'Fromage à vérifier' })
   })

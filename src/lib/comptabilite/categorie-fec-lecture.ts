@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import type { ReferenceArticleStock } from '@/lib/commercial/stock-types'
-import type { ContexteCategorieFec, ProduitBoutiqueFec } from './categorie-fec'
+import { categorieFecLienStock, type ContexteCategorieFec, type ProduitBoutiqueFec } from './categorie-fec'
 
 type Lecteur = Prisma.TransactionClient | PrismaClient
 
@@ -11,6 +11,46 @@ function idEntier(id: string | null | undefined): number | null {
   if (id == null || !/^[1-9]\d*$/.test(id)) return null
   const n = Number(id)
   return Number.isSafeInteger(n) && n <= INT4_MAX ? n : null
+}
+
+/** Articles dont la fiche classe la ligne, et peut changer après la vente. */
+async function lireArticlesLies(db: Lecteur, userId: string, lignes: ReadonlyArray<ReferenceArticleStock>): Promise<Pick<ContexteCategorieFec, 'qualitesBois' | 'produitsBoutique'>> {
+  const idsLies = (type: string) => [...new Set(lignes
+    .filter((l) => l.articleStockType === type)
+    .map((l) => idEntier(l.articleStockId))
+    .filter((id): id is number => id != null))]
+  const idsBois = idsLies('bois')
+  const idsBoutique = idsLies('boutique')
+  const [lotsBois, produits] = await Promise.all([
+    idsBois.length
+      ? db.productionBois.findMany({ where: { userId, id: { in: idsBois } }, select: { id: true, qualiteBois: true } })
+      : Promise.resolve([] as Array<{ id: number; qualiteBois: string | null }>),
+    idsBoutique.length
+      ? db.produitBoutique.findMany({
+          where: { userId, id: { in: idsBoutique } },
+          select: { id: true, categorie: true, recolteId: true, stockLieType: true, laitCruLitres: true },
+        })
+      : Promise.resolve([] as Array<{ id: number } & ProduitBoutiqueFec>),
+  ])
+  return {
+    qualitesBois: new Map(lotsBois.map((b) => [String(b.id), b.qualiteBois])),
+    produitsBoutique: new Map(produits.map((p) => [String(p.id), {
+      categorie: p.categorie, recolteId: p.recolteId, stockLieType: p.stockLieType, laitCruLitres: p.laitCruLitres,
+    }])),
+  }
+}
+
+/**
+ * Catégorie comptable à garder sur chaque ligne d'une facture qui s'émet, dans
+ * l'ordre reçu. Seuls un produit de la boutique et un lot de bois en ont besoin :
+ * leur compte dépend d'une fiche modifiable. Changer la catégorie du produit
+ * faisait passer une facture déjà émise d'un compte à l'autre (FB-BLXR5Y).
+ */
+export async function categoriesAGarder(db: Lecteur, userId: string, lignes: ReadonlyArray<ReferenceArticleStock>): Promise<Array<string | null>> {
+  const concernee = (l: ReferenceArticleStock) => l.articleStockType === 'boutique' || l.articleStockType === 'bois'
+  if (!lignes.some(concernee)) return lignes.map(() => null)
+  const articles = await lireArticlesLies(db, userId, lignes)
+  return lignes.map((l) => concernee(l) ? categorieFecLienStock(l, articles) : null)
 }
 
 /**
@@ -26,37 +66,16 @@ export async function chargerContexteCategorieFec(
   factures: ReadonlyArray<{ id: number; lignes: ReadonlyArray<ReferenceArticleStock> }>,
 ): Promise<ContexteCategorieFec> {
   const idsFactures = [...new Set(factures.map((f) => f.id))]
-  const idsLies = (type: string) => [...new Set(factures.flatMap((f) => f.lignes
-    .filter((l) => l.articleStockType === type)
-    .map((l) => idEntier(l.articleStockId))
-    .filter((id): id is number => id != null)))]
-  const idsBois = idsLies('bois')
-  const idsBoutique = idsLies('boutique')
-
-  const [recoltes, lotsBois, produits] = await Promise.all([
+  const [recoltes, articles] = await Promise.all([
     idsFactures.length
       ? db.recolte.findMany({ where: { userId, factureId: { in: idsFactures } }, select: { factureId: true } })
       : Promise.resolve([] as Array<{ factureId: number | null }>),
-    idsBois.length
-      ? db.productionBois.findMany({ where: { userId, id: { in: idsBois } }, select: { id: true, qualiteBois: true } })
-      : Promise.resolve([] as Array<{ id: number; qualiteBois: string | null }>),
-    idsBoutique.length
-      ? db.produitBoutique.findMany({
-          where: { userId, id: { in: idsBoutique } },
-          select: { id: true, categorie: true, recolteId: true, stockLieType: true, laitCruLitres: true },
-        })
-      : Promise.resolve([] as Array<{ id: number } & ProduitBoutiqueFec>),
+    lireArticlesLies(db, userId, factures.flatMap((f) => f.lignes)),
   ])
 
   const recoltesParFacture = new Map<number, number>()
   for (const r of recoltes) {
     if (r.factureId != null) recoltesParFacture.set(r.factureId, (recoltesParFacture.get(r.factureId) ?? 0) + 1)
   }
-  return {
-    recoltesParFacture,
-    qualitesBois: new Map(lotsBois.map((b) => [String(b.id), b.qualiteBois])),
-    produitsBoutique: new Map(produits.map((p) => [String(p.id), {
-      categorie: p.categorie, recolteId: p.recolteId, stockLieType: p.stockLieType, laitCruLitres: p.laitCruLitres,
-    }])),
-  }
+  return { recoltesParFacture, ...articles }
 }

@@ -37,6 +37,8 @@ vi.mock("@/lib/prisma", () => {
     venteProduit: { create: mocks.venteCreate, findFirst: mocks.venteFindFirst, update: mocks.venteUpdate },
     mouvementFromage: { create: mocks.mouvementCreate, deleteMany: mocks.mouvementDeleteMany },
     collecteLait: { findMany: mocks.collectesEcartees },
+    // Aucune commande de la boutique en cours : rien n'est promis.
+    ligneCommandeBoutique: { findMany: vi.fn().mockResolvedValue([]) },
   }
   return {
     default: {
@@ -123,6 +125,13 @@ describe("POST /api/elevage/ventes — fromage", () => {
     expect(mocks.mouvementCreate.mock.calls[0][0].data).toMatchObject({ nbPieces: 2, poidsKg: 0, type: "sortie_vente" })
     // 2 pièces sur 4 : le lot n'est pas écoulé.
     expect(mocks.lotUpdate).not.toHaveBeenCalled()
+  })
+
+  it("FB-5WCAQ8 : 0,25 kg à 19,90 € vaut 4,98 € dans la vente et dans son écriture", async () => {
+    lotSurcharge = { nbPieces: 1, poidsTotalKg: 1.2 }
+    expect((await POST(requete(corpsCave({ quantite: 0.25, unite: "kg", prixUnitaire: 19.9 })))).status).toBe(201)
+    expect(mocks.venteCreate.mock.calls[0][0].data).toMatchObject({ prixTotal: 4.98 })
+    expect(mocks.createVente).toHaveBeenCalledWith("user-1", expect.objectContaining({ prixTotal: 4.98 }), expect.anything())
   })
 
   // Décision du 2026-10-30 : une vente démarre payée, sauf vente à crédit.

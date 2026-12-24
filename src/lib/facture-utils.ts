@@ -16,6 +16,7 @@ import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { acheteurPiece } from '@/lib/comptabilite/acheteur-piece'
 import { factureSansTaxe, REGIMES_TVA_TOUS } from '@/lib/territoires'
 import { mentionDeRegime } from '@/lib/comptabilite/fiscalite-emission'
+import { categoriesAGarder } from '@/lib/comptabilite/categorie-fec-lecture'
 import { suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
 import { cleFacture } from '@/lib/comptabilite/cle-reglement'
 import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
@@ -496,6 +497,8 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
 
   const totaux = totauxParTaux(lignes)
   const mentions = params.mentionsSpecifiques ?? mentionsParDefaut(emetteur, lignes)
+  // Un brouillon prend la sienne à son émission (PATCH /factures).
+  const categories = statut === 'brouillon' ? [] : await categoriesAGarder(tx, params.userId, lignes)
 
   return tx.facture.create({
     data: {
@@ -545,6 +548,7 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
           statutBio: l.statutBio ?? null,
           articleStockType: l.articleStockType ?? null,
           articleStockId: l.articleStockId ?? null,
+          categorieComptable: categories[index] ?? null,
         })),
       },
     },

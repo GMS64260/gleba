@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   parcelleFindMany: vi.fn(),
   lotArbresFindFirst: vi.fn(),
   recolteFindMany: vi.fn(),
+  recolteFindFirst: vi.fn(async () => null as unknown),
   boisFindMany: vi.fn(),
   interventionFindMany: vi.fn(),
   txVenteDeleteMany: vi.fn(),
@@ -46,7 +47,7 @@ vi.mock("@/lib/prisma", () => ({
         $queryRaw: mocks.txQueryRaw,
         depenseManuelle: { deleteMany: mocks.txDepenseDeleteMany, findFirst: mocks.txDepenseFindFirst },
         mouvementStockCommercial: { count: mocks.stockCommercialCount },
-        recolteArbre: { findMany: mocks.recolteFindMany },
+        recolteArbre: { findMany: mocks.recolteFindMany, findFirst: mocks.recolteFindFirst },
         venteManuelle: { deleteMany: mocks.txVenteDeleteMany },
         productionBois: { findMany: mocks.boisFindMany, update: mocks.txBoisUpdate },
         intervention: {
@@ -621,5 +622,28 @@ describe("PUT /api/arbres/[id] — type d'arbre (QA 2026-10-19)", () => {
     })
     const response = await PUT(request({ type: "vivace", nom: "Kiwi" }) as never, params)
     expect(response.status).toBe(200)
+  })
+})
+
+describe("PUT /api/arbres/[id] — plantation repoussée après une récolte (FB-LSBHGO)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.arbreFindUnique.mockResolvedValue({ id: 42, userId: "user-1", nom: "Pommier", datePlantation: new Date("2026-01-15T00:00:00Z") })
+    mocks.arbreUpdate.mockResolvedValue({ id: 42, nom: "Pommier" })
+    mocks.recolteFindFirst.mockResolvedValue({ date: new Date("2026-09-10T00:00:00Z"), arbre: { nom: "Pommier" } })
+  })
+
+  it("refuse la date qui rendrait la récolte impossible, sans rien écrire", async () => {
+    const res = await PUT(request({ datePlantation: "2027-01-15" }) as never, params)
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ champ: "datePlantation", error: expect.stringContaining("10/09/2026") })
+    expect(mocks.arbreUpdate).not.toHaveBeenCalled()
+  })
+
+  it("laisse avancer la plantation ou la repousser avant la première récolte", async () => {
+    for (const datePlantation of ["2025-11-20", "2026-09-10", "2026-01-15"]) {
+      expect((await PUT(request({ datePlantation }) as never, params)).status).toBe(200)
+    }
   })
 })

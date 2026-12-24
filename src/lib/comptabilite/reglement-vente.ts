@@ -2,7 +2,8 @@ import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import type { Prisma, VenteManuelle } from '@prisma/client'
 import prisma from '@/lib/prisma'
-import { cleMiroirReglement } from './cle-reglement'
+import { cleMiroirReglement, commandeAnnuleePar } from './cle-reglement'
+import { chargerNetsCommandesAnnulees } from './commandes-annulees'
 import { verifierPointageDetaille } from './suivi-reglement-source'
 
 export class ReglementVenteError extends Error {}
@@ -64,6 +65,18 @@ export async function enregistrerReglementVente(
     const courante = await tx.venteManuelle.findFirst({ where: { id: existing.id, userId } })
     if (!courante) throw new ReglementVenteError('Écriture introuvable. Actualisez les transactions.')
     const data = preparer(courante)
+    // Le montant et le paiement d'une commande de boutique ne se corrigent pas
+    // ici. Resynchroniser son dossier sur le montant brut pour une simple note
+    // rouvrirait la créance d'une commande annulée.
+    if (courante.auto && courante.sourceType === 'commande_boutique') {
+      // La vente et son annulation se compensent : un mode posé sur l'une des
+      // deux ferait bouger la banque ou la caisse sans contrepartie au FEC.
+      const changeMode = data.modeReglement !== undefined && (data.modeReglement || null) !== (courante.modeReglement || null)
+      if (changeMode && (commandeAnnuleePar(courante) != null || (await chargerNetsCommandesAnnulees(tx, userId, [courante])).size > 0)) {
+        throw new ReglementVenteError('Cette commande est annulée : son mode de règlement ne se modifie plus. Un remboursement s’enregistre sur la commande, dans la boutique.')
+      }
+      return tx.venteManuelle.update({ where: { id: courante.id, userId }, data })
+    }
     const projection = await verifierPointageDetaille(tx, userId, cleMiroirReglement('vente', courante), typeof data.montant === 'number' ? data.montant : courante.montant, typeof data.paye === 'boolean' ? data.paye : undefined)
     return tx.venteManuelle.update({ where: { id: existing.id, userId }, data: { ...data, ...projection } })
   })

@@ -17,6 +17,8 @@ import { Ressource } from "./Ressource"
 import { typeObjet } from "@/lib/jardin/objets-plan"
 import { hashId, implantation, budgetPlants } from "./implantation"
 import { Contacts } from "./Contacts"
+import { Etiquettes } from "./Etiquettes"
+import { reculVueBasse } from "./cadrage"
 import { Mare } from "./Mare"
 import { Paysage } from "./Paysage"
 import { saisonArbre } from "./saisons"
@@ -51,7 +53,6 @@ interface BedProps {
   apercu?: ApercuGlb
   p: Planche3D
   objets: Objet3D[]
-  showLabels: boolean
   hovered: boolean
   selected: boolean
   voirContacts: boolean
@@ -60,7 +61,7 @@ interface BedProps {
   onSelect?: (planche: Planche3D) => void
 }
 
-const Bed = React.memo(function Bed({ p, objets, showLabels, hovered, selected, voirContacts, apercu, catalogue, onHover, onSelect, budget }: BedProps) {
+const Bed = React.memo(function Bed({ p, objets, hovered, selected, voirContacts, apercu, catalogue, onHover, onSelect, budget }: BedProps) {
   const L = Math.max(0.01, p.largeur ?? 1)
   const P = Math.max(0.01, p.longueur ?? 1)
   const cx = (p.posX ?? 0) + L / 2
@@ -71,7 +72,6 @@ const Bed = React.memo(function Bed({ p, objets, showLabels, hovered, selected, 
   const fields = React.useMemo(() => implantation(p, budget), [p, budget])
   const plants = React.useMemo(() => fields.flatMap(f => f.instances), [fields])
 
-  const noms = [...new Set(cultures.filter(c => c.croissance > 0).map((c) => c.espece?.nom).filter(Boolean))] as string[]
   const cible = fields.reduce((h, lot) => {
     const port = lot.modele === "ble" ? 4 : lot.modele === "mais" ? 2.7
       : ["laitue", "chou", "fraise", "courgette", "courge"].includes(lot.modele) ? 0.7 : 1.9
@@ -98,25 +98,6 @@ const Bed = React.memo(function Bed({ p, objets, showLabels, hovered, selected, 
       {fields.map(({ id, culture, ...lot }) => <Vegetation key={id} {...lot} url={apercu && apercu.nom === culture.espece.id ? apercu.url : modeleCulture(catalogue, culture, lot.croissance, hashId(id))} baseY={SOL - 0.006} />)}
       {voirContacts && cultures.length > 1 && <Contacts lots={fields} />}
       {abri && <Abri l={L} p={P} bas={abri === "bas"} />}
-      {/* Étiquette */}
-      {showLabels && !hovered && noms.length > 0 && (
-        <Html position={[0, SOL + 0.6, 0]} center zIndexRange={[10, 0]} style={{ pointerEvents: "none" }}>
-          <div
-            style={{
-              whiteSpace: "nowrap",
-              background: "rgba(255,255,255,0.92)",
-              color: "#1f2a24",
-              font: "600 13px system-ui, sans-serif",
-              padding: "3px 9px",
-              borderRadius: 999,
-              boxShadow: "0 1px 4px rgba(0,0,0,0.25)",
-            }}
-          >
-            {noms.slice(0, 2).join(" · ")}
-            {noms.length > 2 ? ` +${noms.length - 2}` : ""}
-          </div>
-        </Html>
-      )}
       {/* Encart de détails au survol — taille fixe (lisible à tout zoom) */}
       {hovered && !selected && (
         <Html position={[0, SOL + 1.0, 0]} center zIndexRange={[40, 20]} style={{ pointerEvents: "none" }}>
@@ -280,15 +261,18 @@ export interface Garden3DSceneProps {
   showLabels?: boolean
   selectedPlancheId?: string | null
   onSelectPlanche?: (planche: Planche3D) => void
+  /** Hauteur (px) des bandeaux posés en haut et en bas de la scène. */
+  bandeaux?: number
 }
 
-function Navigation({ size, cx, cz, autoRotate, cadrage }: {
-  size: number; cx: number; cz: number; autoRotate: boolean; cadrage?: Cadrage
+function Navigation({ size, cx, cz, autoRotate, cadrage, bandeaux }: {
+  size: number; cx: number; cz: number; autoRotate: boolean; cadrage?: Cadrage; bandeaux: number
 }) {
   const camera = useThree(state => state.camera)
   const invalidate = useThree(state => state.invalidate)
   const aspect = useThree(state => state.size.width / state.size.height)
-  const distance = Math.max(1.09, 1.17 / aspect)
+  const recul = useThree(state => reculVueBasse(state.size.height, bandeaux))
+  const distance = Math.max(1.09, 1.17 / aspect) * recul
   const controles = React.useRef<React.ElementRef<typeof OrbitControls>>(null)
   const navigationManuelle = React.useRef(false)
   const precedent = React.useRef<Cadrage | undefined>(undefined)
@@ -320,7 +304,7 @@ function Navigation({ size, cx, cz, autoRotate, cadrage }: {
 
 export default function Garden3DScene({
   data, fond, autoRotate = false, showLabels = false, selectedPlancheId = null, onSelectPlanche,
-  catalogue: fourni, chargeCatalogue = true, children, apercu, paysage = false, heureSolaire = 14, voirContacts = false, cadrage, onReady,
+  catalogue: fourni, chargeCatalogue = true, children, apercu, paysage = false, heureSolaire = 14, voirContacts = false, cadrage, onReady, bandeaux = 0,
 }: Garden3DSceneProps) {
   const { cx, cz, size } = React.useMemo(() => computeLayout(data, fond), [data, fond])
   const distant = useCatalogue3D(chargeCatalogue)
@@ -377,20 +361,21 @@ export default function Garden3DScene({
           {fond && <Ressource key={fond.image} fallback={null}><Fond fond={fond} /></Ressource>}
           {data.planches.map((p) => (
             <Bed
-              key={`b-${p.id}`} p={p} objets={data.objets} budget={budget} showLabels={showLabels}
+              key={`b-${p.id}`} p={p} objets={data.objets} budget={budget}
               apercu={apercu} catalogue={catalogue}
               voirContacts={voirContacts && (!selectedPlancheId || selectedPlancheId === p.id)}
               hovered={hoverBed === p.id} selected={selectedPlancheId === p.id}
               onHover={setHoverBed} onSelect={onSelectPlanche}
             />
           ))}
+          {showLabels && <Etiquettes planches={data.planches} cx={cx} cz={cz} survolId={hoverBed} selectionId={selectedPlancheId} />}
           {data.objets.map((o) => (
             <Objet key={`o-${o.id}`} o={o} />
           ))}
           <Verger arbres={data.arbres} semaine={semaine} catalogue={catalogue} />
         </group>
       </Pepiniere>
-      <Navigation size={size} cx={cx} cz={cz} cadrage={cadrage} autoRotate={autoRotate} />
+      <Navigation size={size} cx={cx} cz={cz} cadrage={cadrage} autoRotate={autoRotate} bandeaux={bandeaux} />
     </Canvas>
   )
 }

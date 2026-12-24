@@ -15,6 +15,7 @@ import { dlcDepassee, etatChoisiLotFromage, resumerLaitEcarte, stockDuLotFromage
 import { formatLaitEcarte } from '@/lib/commercial/refus-fromage'
 import { joursAvantEcheanceCave, valoriserStockFromage } from '@/lib/elevage/cave-fromage'
 import { refusDateLimiteFromage } from '@/lib/elevage/date-limite-fromage'
+import { sortiesDesLotsFromage } from '@/lib/elevage/fromages-lait-ecarte'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -33,6 +34,7 @@ export async function GET(request: NextRequest) {
     },
   })
 
+  const sortiesLaitEcarte = await sortiesDesLotsFromage(prisma, userId, lots.filter((l) => l.collectes.length).map((l) => l.id))
   const maintenant = new Date()
   const data = lots.map((l) => {
     // Stock et valorisation : règle unique de `cave-fromage.ts`. Une vente à la
@@ -68,6 +70,8 @@ export async function GET(request: NextRequest) {
       // Traite écartée après la fabrication (soin saisi ensuite, écartement à la
       // main) : dit dans la cave, pas seulement au moment de vendre.
       avertissementLait: laitEcarte ? `Fabriqué avec ${formatLaitEcarte(laitEcarte)}${stock.restantPieces > 0 ? ' : vérifiez ce lot avant de le vendre' : ''}.` : null,
+      // Où est parti ce fromage, pour retrouver les acheteurs (FB-2IIGEK).
+      sortiesLaitEcarte: sortiesLaitEcarte.get(l.id) ?? [],
       // Prix moyen constaté des ventes du lot, dans leur unité (€/pièce ou €/kg).
       prixConstate: prix?.montant ?? null,
       unitePrixConstate: prix?.unite ?? null,
@@ -87,6 +91,7 @@ export async function GET(request: NextRequest) {
     // Lots écartés par la vue par défaut (écoulés, ou épuisés par le calcul
     // alors qu'ils sont encore « prêts » en base) : l'écran les nomme.
     nbLotsMasques: data.length - visibles.length,
+    nbLotsMasquesLaitEcarte: data.filter((l) => l.avertissementLait && !visibles.includes(l)).length,
     stockPiecesTotal: enStock.reduce((s, l) => s + l.stockPieces, 0),
     stockKgTotal: Math.round(enStock.reduce((s, l) => s + l.stockKg, 0) * 100) / 100,
     valorisationTotale: Math.round(

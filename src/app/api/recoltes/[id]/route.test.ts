@@ -445,6 +445,19 @@ describe("PATCH /api/recoltes/[id] — sortie hors vente, partielle et datée", 
     expect(mocks.recolteUpdate.mock.calls[0][0].data).toMatchObject({ prixKg: 4.27, prixTotal: 10.68 })
   })
 
+  it("vend une part au gramme près, laisse un reste exact et refuse plus fin", async () => {
+    mocks.recolteFindUnique.mockResolvedValue({ ...LOT, quantite: 10.1 })
+    const fine = await sortir({ statut: "vendu", dateVente: "2027-02-20", prixKg: 2, quantiteVendue: 3.3335, clientNom: "Marché" })
+    expect(fine.status).toBe(400)
+    expect(await fine.json()).toMatchObject({ champ: "quantiteVendue" })
+    expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+    const res = await sortir({ statut: "vendu", dateVente: "2027-02-20", prixKg: 2, quantiteVendue: 3.3, clientNom: "Marché" })
+    expect(res.status).toBe(200)
+    // 10,1 − 3,3 valait 6,799999999999999 : le reste ne se vendait plus.
+    expect(JSON.stringify([mocks.recolteUpdate.mock.calls, mocks.recolteCreate.mock.calls])).not.toContain("6.79999")
+    expect(JSON.stringify([mocks.recolteUpdate.mock.calls, mocks.recolteCreate.mock.calls])).toContain("6.8")
+  })
+
   // Revue du 2026-12-19 : le dialogue envoyait l'instant du clic ; une vente de
   // la veille saisie le 1er tombait dans le mois suivant. Le jour se saisit et
   // se borne comme une sortie (horloge du test : 2027-03-01, lot du 2027-01-20).
@@ -569,6 +582,16 @@ describe("lot d'inventaire et écart d'inventaire", () => {
     expect(res.status).toBe(409)
     expect((await res.json()).error).toMatch(/comptage/)
     expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+  })
+
+  it("corrige une quantité au gramme près ; un ancien lot plus fin reste corrigeable ailleurs", async () => {
+    const lot = { ...RECOLTE, quantite: 2.00049, unite: "kg", statut: "en_stock", consommationId: null }
+    mocks.recolteFindUnique.mockResolvedValue(lot)
+    mocks.recolteUpdate.mockResolvedValue({ id: 1150 })
+    for (const quantite of [2.00012, 0, -1]) expect((await PUT(corps({ quantite }, "PUT"), params)).status, String(quantite)).toBe(400)
+    expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+    expect((await PUT(corps({ quantite: 2.00049, notes: "Cave nord" }, "PUT"), params)).status).toBe(200)
+    expect((await PUT(corps({ quantite: 2.001 }, "PUT"), params)).status).toBe(200)
   })
 
   it("refuse de changer la quantité d'un lot d'inventaire depuis la fiche", async () => {

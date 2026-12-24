@@ -10,6 +10,7 @@ const m = vi.hoisted(() => ({
   miroir: vi.fn(), deleteMiroir: vi.fn(), creerFacture: vi.fn(), annulerFacture: vi.fn(),
   oeufsSync: vi.fn(), oeufsDelete: vi.fn(), rucheSync: vi.fn(), rucheDelete: vi.fn(),
   mouvementFromage: vi.fn(), mouvementFromageUpdate: vi.fn(), lotFromage: vi.fn(), pointage: vi.fn(),
+  promesses: vi.fn(),
 }))
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: m.auth }))
 vi.mock('@/lib/kpi', () => ({ invalidateKpi: vi.fn() }))
@@ -18,6 +19,10 @@ vi.mock('@/lib/facture-utils', () => ({ creerFacture: m.creerFacture, annulerFac
 vi.mock('@/lib/comptabilite/projection-reglements', () => ({ enrichirVentesElevageReglements: vi.fn() }))
 vi.mock('@/lib/comptabilite/suivi-ecriture', () => ({ chargerSuiviDesSources: vi.fn(), cleSource: vi.fn() }))
 vi.mock('@/lib/comptabilite/suivi-reglement-source', () => ({ verifierPointageDetaille: m.pointage }))
+// Stock promis en ligne : rejoué sur base réelle par `boutique-stock-promis.integration.test.ts`.
+vi.mock('@/lib/boutique/stock-promis', () => ({
+  lirePromessesBoutique: m.promesses, controlerPromessesBoutique: vi.fn(), corpsRefusStockPromis: () => null,
+}))
 vi.mock('@/lib/elevage/stock-oeufs-vente', () => ({
   StockOeufsVenteError: class extends Error {}, synchroniserStockOeufsVente: m.oeufsSync,
   supprimerStockOeufsVente: m.oeufsDelete,
@@ -149,8 +154,10 @@ describe('Fiabilité des ventes élevage', () => {
     expect((await PATCH(request('PATCH', { id: 11, client: 'Autre client', paye: true, modeReglement: 'Espèces' }))).status).toBe(200)
     expect((await PATCH(request('PATCH', { id: 11, prixUnitaire: 1.5 }))).status).toBe(200)
     expect(m.oeufsSync).not.toHaveBeenCalled()
+    expect(m.promesses).not.toHaveBeenCalled()
     expect((await PATCH(request('PATCH', { id: 11, quantite: 18 }))).status).toBe(200)
     expect(m.oeufsSync).toHaveBeenCalledTimes(1)
+    expect(m.promesses).toHaveBeenCalledWith(expect.anything(), 'review', ['oeufs'])
     expect((await PATCH(request('PATCH', { id: 11, date: '2026-10-29' }))).status).toBe(200)
     expect(m.oeufsSync).toHaveBeenCalledTimes(2)
   })
@@ -198,6 +205,18 @@ describe('Fiabilité des ventes élevage', () => {
     const res = await POST(request('POST', { type: 'viande', quantite: 0.347, unite: 'kg', prixUnitaire: 24.9, paye: false }))
     expect(res.status).toBe(201)
     expect(creees[0].prixTotal).toBe(8.64)
+  })
+
+  it('FB-5WCAQ8 : facture au même centime, et garde le total enregistré si quantité et prix reviennent inchangés', async () => {
+    m.creerFacture.mockResolvedValue({ id: 77 })
+    Object.assign(courante, { type: 'viande', unite: 'kg' })
+    expect((await PATCH(request('PATCH', { id: 11, quantite: 0.25, prixUnitaire: 19.9, creerFacture: true }))).status).toBe(200)
+    expect(m.creerFacture).toHaveBeenLastCalledWith(tx, expect.objectContaining({ totalTTC: 4.98 }))
+
+    // Ancienne vente facturée 4,97 € : ses notes restent modifiables.
+    Object.assign(courante, { prixTotal: 4.97, factureId: 77 })
+    expect((await PATCH(request('PATCH', { id: 11, quantite: 0.25, prixUnitaire: 19.9, notes: 'Marché' }))).status).toBe(200)
+    expect(courante.prixTotal).toBe(4.97)
   })
 
   it('annuler une vente ne réactive pas l’animal qu’une autre vente active vise encore', async () => {

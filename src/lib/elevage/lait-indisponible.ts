@@ -25,3 +25,10 @@ export const CODE_FROMAGE_DLC_DEPASSEE = 'FROMAGE_DLC_DEPASSEE'
  * le compte de pièces suffit. Confirmable : l'éleveur a la pièce en main.
  */
 export const CODE_FROMAGE_PIECES_ENTIERES = 'FROMAGE_PIECES_ENTIERES'
+
+/**
+ * Code de la réponse 422 d'un bon de livraison ou d'une facture qui prendrait
+ * un stock promis à des commandes en cours de la boutique (`stock-promis.ts`).
+ * Confirmable : l'éleveur décide qui servir.
+ */
+export const CODE_STOCK_PROMIS_BOUTIQUE = 'STOCK_PROMIS_BOUTIQUE'

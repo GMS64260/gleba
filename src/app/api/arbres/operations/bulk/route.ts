@@ -24,6 +24,7 @@ import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { createDepenseFromOperationArbre } from "@/lib/auto-compta"
 import { contexteOperationTraitement } from "@/lib/tracabilite/contexte-registre"
+import { ErreurVerger } from "@/lib/verger/erreur"
 
 const ACTIONS = ["fait", "solder"] as const
 type Action = (typeof ACTIONS)[number]
@@ -78,6 +79,11 @@ export async function POST(request: NextRequest) {
         select: { id: true, type: true, description: true, cout: true, arbreId: true },
       })
       if (!cibles.length) return { count: 0, action, ignored: ids.length }
+      // FB-0U5AW9 : un ancien coût négatif se corrige avant de devenir un coût réalisé.
+      const negatives = action === 'fait' ? cibles.filter((o) => (o.cout ?? 0) < 0).length : 0
+      if (negatives) {
+        throw new ErreurVerger(`${negatives > 1 ? `${negatives} opérations sélectionnées portent` : 'Une opération sélectionnée porte'} un coût négatif. Corrigez ce coût dans Verger > Opérations, puis recommencez.`, 400, 'cout')
+      }
       const cibleIds = cibles.map((operation) => operation.id)
       const maintenant = new Date()
       await tx.operationArbre.updateMany({
@@ -95,6 +101,7 @@ export async function POST(request: NextRequest) {
     invalidateKpi(userId)
     return NextResponse.json(resultat)
   } catch (err) {
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("POST /api/arbres/operations/bulk error:", err)
     return NextResponse.json(

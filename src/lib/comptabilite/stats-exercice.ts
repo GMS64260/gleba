@@ -26,6 +26,7 @@ import { estPresent, soustraireParDevise, sommerParDevise, totalSiUneDevise, typ
 import { collecteTvaFrancaise, getTerritoire, type Devise } from '@/lib/territoires'
 import { chargerAvoirsBois } from '@/lib/comptabilite/avoirs-bois.server'
 import { chargerEncoursCompta } from '@/lib/comptabilite/encours'
+import { montantVenteFruit } from '@/lib/verger/montant-vente'
 import { STATUTS_COMMANDES_EN_ATTENTE } from '@/lib/comptabilite/alertes'
 
 const MOIS_LABELS = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Jun', 'Jul', 'Aoû', 'Sep', 'Oct', 'Nov', 'Déc']
@@ -194,7 +195,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     // Récoltes arbres avec prix (vendues uniquement)
     prisma.recolteArbre.findMany({
       where: { userId, date: { gte: startOfYear, lte: endOfYear }, prixKg: { not: null }, statut: 'vendu' },
-      select: { id: true, quantite: true, prixKg: true, date: true, factureId: true },
+      select: { id: true, quantite: true, prixKg: true, prixTotal: true, date: true, factureId: true },
     }),
 
     // DEV3 #5 - Audit Marc : statut='vendu' (canonique) ; toute ligne avec
@@ -481,7 +482,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
       monnaie: monnaieVenteBrute(monnaiesVentes, { sourceType: 'vente_produit', id: v.id }, devise),
     })),
     ...recoltesArbresPrix.map((r) => ({
-      categorie: 'Fruits', montant: r.quantite * (r.prixKg || 0), couleur: COLORS.fruits,
+      categorie: 'Fruits', montant: montantVenteFruit(r), couleur: COLORS.fruits,
       monnaie: monnaieVenteBrute(monnaiesVentes, { sourceType: 'recolte_arbre', id: r.id }, devise),
     })),
     ...recoltesPotagerVendues.map((r) => ({

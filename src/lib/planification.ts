@@ -3,7 +3,7 @@
  * Logique métier historique.
  */
 
-import { chargerOccupantsPlanches, chargerRealisesParCulture, dateDuReste, resteARecolter, surfacePrevisionCulture } from '@/lib/recolte/prevision-culture'
+import { chargerOccupantsPlanches, chargerRealisesParCulture, dateDuReste, resteARecolter, surfacePrevisionCulture, type OccupantPlanche } from '@/lib/recolte/prevision-culture'
 import prisma from '@/lib/prisma'
 import type { Prisma } from '@prisma/client'
 import { getISOWeek, getISOWeekYear, getISOWeeksInYear } from 'date-fns'
@@ -34,7 +34,7 @@ import { zoneEffectiveUser } from './terroir'
 import { etapeCycleRotation } from './rotation/etape-cycle'
 import { evaluerOccupationPlanche } from './planche-validation'
 import { lireVivaceEspeces, selectCulturesOccupation, vivaceACreer } from './planches/occupation'
-import { debutOccupation, finDeCycle, finRecolteDepuisItp } from './cultures/fenetre-recolte'
+import { debutOccupation, finDeCycle, finRecolteDepuisItp, type CycleCulture } from './cultures/fenetre-recolte'
 import { nbPlantsCulture } from './cultures/quantite-plants'
 import { dateJourSeul, jourCivilStocke } from './jour-civil'
 import { surfaceCultureM2 } from './culture-surface'
@@ -486,7 +486,12 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
   userId: string,
   annee: number,
   options?: OptionsCulturesPrevues
-): Promise<{ cultures: CulturePrevue[]; etapesNonSuivies: EtapeRotationNonSuivie[] }> {
+): Promise<{
+  cultures: CulturePrevue[]
+  etapesNonSuivies: EtapeRotationNonSuivie[]
+  /** Cycle daté de chaque suggestion : celui qu'aura la culture une fois créée. */
+  cyclesSuggeres: Map<CulturePrevue, CycleCulture>
+}> {
   const userZone = await zoneEffectiveUser(prisma, userId)
 
   // Mode 1: Cultures basées sur rotations
@@ -525,6 +530,7 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
 
   const culturesPrevues: CulturePrevue[] = []
   const etapesNonSuivies: EtapeRotationNonSuivie[] = []
+  const cyclesSuggeres = new Map<CulturePrevue, CycleCulture>()
   /** Position dans le cycle de rotation, par planche (cf. QA cmswy9fyr). */
   const phaseParPlanche = new Map<
     string,
@@ -649,7 +655,7 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
         recolteReelle: false,
       })
 
-      culturesPrevues.push({
+      const suggestion: CulturePrevue = {
         plancheId: planche.nom,
         plancheRef: planche.id,
         plancheLongueur: planche.longueur,
@@ -681,7 +687,16 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
         surface: surfaceCultureM2({ planche }),
         existante: false,
         cultureId: null,
-      })
+      }
+      culturesPrevues.push(suggestion)
+      if (itpCalibreM1) {
+        const dates = datesDepuisItp(annee, itpCalibreM1)
+        cyclesSuggeres.set(suggestion, {
+          ...dates,
+          finRecolte: finRecolteDepuisItp(dates.dateRecolte, itpCalibreM1),
+          espece: { vivace: detail.itp?.espece?.vivace },
+        })
+      }
     }
   }
 
@@ -836,7 +851,55 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
     }
   }
 
-  return { cultures: culturesPrevues, etapesNonSuivies }
+  return { cultures: culturesPrevues, etapesNonSuivies, cyclesSuggeres }
+}
+
+/**
+ * Surface de planche revenant à chaque ligne prévue : une seule règle pour les
+ * récoltes, les semences et les plants. Des cycles qui se recouvrent se
+ * partagent la planche, des cycles successifs la gardent chacun entière. Le
+ * partage par nombre de lignes de l'année ne faisait commander que 20 g de
+ * radis pour deux cycles de 20 g, en mars puis en juin (revue du 2026-12-24).
+ */
+async function chargerSurfacesRetenues(
+  userId: string,
+  prevues: CulturePrevue[],
+  cyclesSuggeres: Map<CulturePrevue, CycleCulture>,
+) {
+  const ids = prevues.flatMap((c) => (c.existante && c.cultureId ? [c.cultureId] : []))
+  const creees = ids.length
+    ? await prisma.culture.findMany({
+      where: { userId, id: { in: ids } },
+      select: { id: true, annee: true, recolteFaite: true, plancheId: true, longueur: true, dateSemis: true, datePlantation: true, dateRecolte: true, finRecolte: true, terminee: true,
+        espece: { select: { vivace: true } }, planche: { select: { surface: true, largeur: true, longueur: true } } },
+    })
+    : []
+  const occupants = await chargerOccupantsPlanches(prisma, userId, creees.flatMap((c) => (c.plancheId ? [c.plancheId] : [])))
+  const creeeParId = new Map(creees.map((c) => [c.id, c]))
+
+  // Une suggestion n'existe que sur une planche sans culture de l'année : elle
+  // ne se compare qu'aux autres suggestions de la même planche.
+  const suggestions = new Map<CulturePrevue, OccupantPlanche>()
+  const suggereesParPlanche = new Map<string, OccupantPlanche[]>()
+  for (const [i, c] of prevues.entries()) {
+    const cycle = cyclesSuggeres.get(c)
+    if (!cycle || !c.plancheRef) continue
+    const occupant: OccupantPlanche = { ...cycle, id: -1 - i, plancheId: c.plancheRef, longueur: null, annee: c.annee }
+    suggestions.set(c, occupant)
+    suggereesParPlanche.set(c.plancheRef, [...(suggereesParPlanche.get(c.plancheRef) ?? []), occupant])
+  }
+
+  const surface = (c: CulturePrevue): number => {
+    const creee = c.cultureId ? creeeParId.get(c.cultureId) : undefined
+    if (creee) return surfacePrevisionCulture(creee, creee.plancheId ? occupants.get(creee.plancheId) ?? [] : [])
+    const suggestion = suggestions.get(c)
+    if (!suggestion) return c.surface
+    return surfacePrevisionCulture(
+      { ...suggestion, planche: { surface: c.plancheSurface, largeur: c.plancheLargeur, longueur: c.plancheLongueur } },
+      suggereesParPlanche.get(c.plancheRef!) ?? [],
+    )
+  }
+  return { creeeParId, surface }
 }
 
 /**
@@ -882,20 +945,9 @@ export async function getRecoltesPrevuesDetail(
 ): Promise<RecoltesPrevuesDetail> {
   // Les récoltes commencées restent dans la liste pour leur RESTE à récolter
   // (revue du 2026-12-19), comme dans l'agrégat annuel.
-  const culturesPrevues = await getCulturesPrevues(userId, annee, { inclureReportees: true, inclureEnRecolte: true })
-  const idsCreees = culturesPrevues.flatMap((c) => (c.existante && c.cultureId ? [c.cultureId] : []))
-  const culturesCreees = idsCreees.length
-    ? await prisma.culture.findMany({
-      where: { userId, id: { in: idsCreees } },
-      select: { id: true, annee: true, recolteFaite: true, plancheId: true, longueur: true, dateSemis: true, datePlantation: true, dateRecolte: true, finRecolte: true, terminee: true,
-        espece: { select: { vivace: true } }, planche: { select: { surface: true, largeur: true, longueur: true } } },
-    })
-    : []
-  const creeeParId = new Map(culturesCreees.map((c) => [c.id, c]))
-  const [realisesParCulture, occupants] = await Promise.all([
-    chargerRealisesParCulture(prisma, userId, culturesCreees.filter((c) => c.recolteFaite).map((c) => c.id)),
-    chargerOccupantsPlanches(prisma, userId, culturesCreees.flatMap((c) => (c.plancheId ? [c.plancheId] : []))),
-  ])
+  const { cultures: culturesPrevues, cyclesSuggeres } = await getCulturesPrevuesEtEtapesNonSuivies(userId, annee, { inclureReportees: true, inclureEnRecolte: true })
+  const { creeeParId, surface: surfaceDe } = await chargerSurfacesRetenues(userId, culturesPrevues, cyclesSuggeres)
+  const realisesParCulture = await chargerRealisesParCulture(prisma, userId, [...creeeParId.values()].filter((c) => c.recolteFaite).map((c) => c.id))
   const projectionCreees: QuantiteParUnite = {}
   const projectionSuggestions: QuantiteParUnite = {}
 
@@ -941,15 +993,15 @@ export async function getRecoltesPrevuesDetail(
     //    janvier 2026, et une du 29 décembre 2025 (S01 de 2026) en décembre 2026.
     // La semaine ne sert au mois que pour les lignes sans date (suggestions de
     // rotation), bornée à l'année affichée.
-    // Culture créée : surface partagée avec ses voisines simultanées, et, une
-    // fois la récolte commencée, seulement ce qu'il reste, là où il reste.
+    // Surface partagée avec les voisines simultanées, et, une fois la récolte
+    // d'une culture créée commencée, seulement ce qu'il reste, là où il reste.
     const creee = culture.cultureId ? creeeParId.get(culture.cultureId) : undefined
     const realises = creee?.recolteFaite ? realisesParCulture.get(creee.id) ?? [] : null
     // Marquée « récoltée » sans aucune pesée : rien ne dit ce qui reste.
     if (realises && !realises.length) continue
     const dateReste = creee && realises ? dateDuReste(creee, maintenant) : null
     if (realises && !dateReste) continue
-    const surfaceRetenue = creee ? surfacePrevisionCulture(creee, creee.plancheId ? occupants.get(creee.plancheId) ?? [] : []) : culture.surface
+    const surfaceRetenue = surfaceDe(culture)
 
     let periodeNum: number
     if (dateReste) {
@@ -1060,8 +1112,8 @@ export async function getRecoltesPrevuesDetail(
  *  1. `Culture.quantite` — le nombre de plants que l'utilisateur a validé sur
  *     la fiche — faisait foi côté Plants et était purement ignoré côté
  *     Semences, qui repartait d'un calcul géométrique.
- *  2. Le prorata 1/N des planches partagées, conçu pour ne pas compter N fois
- *     la SURFACE d'une planche, était appliqué côté Semences au nombre de
+ *  2. Le prorata des planches partagées, conçu pour ne pas compter plusieurs
+ *     fois la SURFACE d'une planche, était appliqué côté Semences au nombre de
  *     plants et à la surface propre de la culture : l'oignon annonçait
  *     « 37 bulbilles » pour 100 plants, la carotte 1,5 g pour 5 m² de rang.
  *     L'utilisateur commandait le tiers de ses semences.
@@ -1083,20 +1135,17 @@ export type MesureCulture = {
 export function mesurerCulture(
   culture: CulturePrevue,
   refs: {
-    culturesParPlanche: Map<string, number>
+    /** Part de la planche qui lui revient (m²), cf. `chargerSurfacesRetenues`. */
+    surfaceRetenue: number
     itpFallback: Map<string, { nbRangs: number; espacement: number }>
     densiteFallback: Map<string, number>
   },
 ): MesureCulture {
-  const partageFactor = culture.plancheId
-    ? 1 / (refs.culturesParPlanche.get(culture.plancheId) ?? 1)
-    : 1
-
   // La culture porte sa propre longueur : sa surface est déjà la sienne, et
   // tout ce qui en dérive aussi. Sinon la mesure vient de la planche entière,
-  // partagée entre ses N occupantes.
+  // partagée avec les cultures présentes au même moment.
   const longueurPropre = culture.cultureLongueur ?? null
-  const facteurPlanche = longueurPropre ? 1 : partageFactor
+  const facteurPlanche = longueurPropre || !(culture.surface > 0) ? 1 : refs.surfaceRetenue / culture.surface
 
   const surfaceM2 = culture.surface * facteurPlanche
 
@@ -1150,10 +1199,11 @@ export async function getBesoinsSemences(
   // besoins, comme le fait déjà getBesoinsPlants : l'écran Plants incluait
   // les tomates suggérées, Semences ignorait les haricots suggérés. Le
   // Bug #8 historique (testeur Marc : suggestions gonflant les surfaces)
-  // est couvert depuis par deux garde-fous dans getCulturesPrevues : pas de
-  // suggestion sur une planche déjà occupée par des cultures réelles, et
-  // prorata 1/N multi-cultures (BUG-21) — identiques à ceux de Plants.
-  const culturesPrevues = await getCulturesPrevues(userId, annee)
+  // est couvert depuis par deux garde-fous : pas de suggestion sur une planche
+  // déjà occupée par des cultures réelles, et planche partagée entre cultures
+  // simultanées (BUG-21), identiques à ceux de Plants.
+  const { cultures: culturesPrevues, cyclesSuggeres } = await getCulturesPrevuesEtEtapesNonSuivies(userId, annee)
+  const { surface: surfaceDe } = await chargerSurfacesRetenues(userId, culturesPrevues, cyclesSuggeres)
 
   // Référentiel : modes/dose par espèce, graines/g par variété, stocks user.
   // Feedback Marc 2026-05-16 — Bug 12 : on ajoute `densite` au select
@@ -1249,18 +1299,6 @@ export async function getBesoinsSemences(
   }
   const itpDoseMap = new Map(itpsRattaches.map(i => [i.id, i]))
 
-  // BUG-21 (audit Marc 2026-05-14) : double comptage de surface quand
-  // plusieurs cultures partagent une même planche dans l'année (rotation
-  // courte, ITPs multiples). Avant : Carotte 30 m² (B1) + Actinidia 30 m²
-  // (B1) ⇒ besoins calculés sur 60 m² alors que la planche fait 30 m².
-  // Fix prorata simple : la surface de chaque culture sur la planche est
-  // pondérée par 1/N où N = nombre d'entrées sur la même planche.
-  const culturesParPlanche = new Map<string, number>()
-  for (const c of culturesPrevues) {
-    if (!c.plancheId) continue
-    culturesParPlanche.set(c.plancheId, (culturesParPlanche.get(c.plancheId) ?? 0) + 1)
-  }
-
   // Accumulation par couple espèce + variété.
   type Acc = {
     especeId: string
@@ -1291,7 +1329,7 @@ export async function getBesoinsSemences(
     // `Culture.quantite` fait foi, et le prorata de planche partagée ne
     // touche que ce qui dérive de la planche entière.
     const mesure = mesurerCulture(culture, {
-      culturesParPlanche,
+      surfaceRetenue: surfaceDe(culture),
       itpFallback: itpFallbackSemences,
       densiteFallback: densiteFallbackSemences,
     })
@@ -1446,7 +1484,7 @@ export async function getBesoinsPlants(
   userId: string,
   annee: number
 ): Promise<BesoinPlant[]> {
-  const culturesPrevues = await getCulturesPrevues(userId, annee, { inclureReportees: true })
+  const { cultures: culturesPrevues, cyclesSuggeres } = await getCulturesPrevuesEtEtapesNonSuivies(userId, annee, { inclureReportees: true })
 
   // Bug R5 : « Plants à produire » ne concerne que les espèces semées en pépinière
   // puis repiquées (ou bouturées). Les bulbes/caïeux/tubercules (oignon, ail, PdT)
@@ -1470,25 +1508,11 @@ export async function getBesoinsPlants(
     return mode !== 'bulbe_caieu' && mode !== 'graine_directe'
   })
 
-  // BUG #3 (audit Marc 2026-05-15) — Prorata identique à
-  // `getBesoinsSemences` pour que les surfaces affichées dans
-  // « Graines » et « Plants à produire » soient cohérentes
-  // (sinon Plants montrait 4,8/9,6/12/30 m² brut, Graines montrait
-  // 15 m² uniforme à cause du 1/N appliqué sur les planches partagées).
-  //
-  // Revue du 2026-11-11 — « identique » suppose la même population. Cet écran
-  // lit aussi les cultures reportées de l'année précédente, que Semences ne
-  // voit pas : comptées dans le même N, elles divisaient les plants de la
-  // culture de l'année (40 plants sur Semences, 20 ici). Le partage se compte
-  // donc par millésime : les cultures de l'année entre elles, comme sur
-  // Semences, et les reportées entre elles.
-  const culturesParPlanche = new Map<string, number>()
-  const reporteesParPlanche = new Map<string, number>()
-  for (const c of culturesPrevues) {
-    if (!c.plancheId) continue
-    const compte = c.annee === annee ? culturesParPlanche : reporteesParPlanche
-    compte.set(c.plancheId, (compte.get(c.plancheId) ?? 0) + 1)
-  }
+  // Même surface que `getBesoinsSemences`, pour que « Graines » et « Plants à
+  // produire » s'accordent (audit Marc 2026-05-15). Elle vient des périodes
+  // d'occupation, pas de la liste lue : les cultures reportées que cet écran
+  // ajoute ne changent plus la part des cultures de l'année.
+  const { surface: surfaceDe } = await chargerSurfacesRetenues(userId, culturesPrevues, cyclesSuggeres)
 
   // BUG #4 — fallback nbRangs/espacement sur ITP référentiel par espèce
   // pour les cultures où les valeurs ne sont pas saisies (l'Aubergine
@@ -1546,11 +1570,11 @@ export async function getBesoinsPlants(
     const key = `${culture.especeId}|${culture.varieteId || ''}|${culture.semainePlantation}`
 
     // QA cmsqm5f3f — mesure commune aux deux écrans de besoins : la quantité
-    // enregistrée sur la fiche fait foi, et le prorata 1/N des planches
+    // enregistrée sur la fiche fait foi, et le prorata des planches
     // partagées ne touche que ce qui dérive de la planche entière (cf.
     // `mesurerCulture`).
     const { nbPlants, surfaceM2: surfaceEffective } = mesurerCulture(culture, {
-      culturesParPlanche: culture.annee === annee ? culturesParPlanche : reporteesParPlanche,
+      surfaceRetenue: surfaceDe(culture),
       itpFallback,
       densiteFallback,
     })
