@@ -1,6 +1,8 @@
 import { MetadataRoute } from "next";
 import { filmMatin } from "@/lib/seo/video-matin";
 import prisma from "@/lib/prisma";
+import { cheminFicheVegetal } from "@/lib/referentiel/url-fiche";
+import { boutiquesIndexables } from "@/lib/boutique/indexable";
 
 // Le sitemap dépend de la base (boutiques publiques) : on le génère au runtime
 // et non au build (où la DB est inaccessible), avec un cache d'une heure.
@@ -118,17 +120,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // Boutiques publiques actives + leurs produits (vitrines indexables).
   let boutiquePages: MetadataRoute.Sitemap = [];
   try {
-    const boutiques = await prisma.boutique.findMany({
-      where: { active: true },
-      select: {
-        slug: true,
-        updatedAt: true,
-        produits: {
-          where: { actif: true },
-          select: { id: true, updatedAt: true },
-        },
-      },
-    });
+    // Sans la démonstration, les essais d'administrateur, les vitrines sans
+    // droit à la vente en ligne ni les produits retirés par un délai avant récolte.
+    const boutiques = await boutiquesIndexables();
 
     boutiquePages = boutiques.flatMap((b) => [
       {
@@ -162,8 +156,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       },
       select: { id: true },
     });
-    referentielPages = especes.map((espece) => ({
-      url: `${baseUrl}/referentiel/vegetaux/${encodeURIComponent(espece.id)}`,
+    // Une adresse par slug : deux identifiants de même slug ne donnent qu'une fiche.
+    const chemins = [...new Set(especes.map((espece) => cheminFicheVegetal(espece.id)))];
+    referentielPages = chemins.map((chemin) => ({
+      url: `${baseUrl}${chemin}`,
       lastModified: marketingUpdatedAt,
       changeFrequency: "monthly" as const,
       priority: 0.6,
