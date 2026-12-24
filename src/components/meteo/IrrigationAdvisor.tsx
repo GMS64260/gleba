@@ -24,7 +24,7 @@ import { PastilleEtat, type EtatRegistre } from "@/components/accueil/PastilleEt
 import { formatNombre } from "@/lib/format-utils"
 import { libelleIrrigation } from "@/lib/planches/libelle-irrigation"
 import { annulerArrosage, noterArrosage } from "@/lib/irrigation/noter-arrosage"
-import { aideQuantite, detailArrosageNote, lireLitres, litresConseilles } from "@/lib/irrigation/quantite-versee"
+import { aideQuantite, detailArrosageNote, lireLitres, litresConseilles, litresEnregistrables } from "@/lib/irrigation/quantite-versee"
 import {
   afficheMesuresMeteo,
   bandeauMeteoIndisponible,
@@ -349,14 +349,25 @@ function IrrigationAdvisorInterne({ parcelleId, lat, lng, scopeLabel }: Irrigati
             disabled={refreshing}
             className="p-1 rounded hover:bg-slate-100 transition-colors text-slate-400 hover:text-slate-600 disabled:opacity-40"
             title="Recalculer maintenant"
+            aria-label="Recalculer maintenant"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
           </button>
-          {collapsed ? (
-            <ChevronDown className="h-4 w-4 text-slate-400" />
-          ) : (
-            <ChevronUp className="h-4 w-4 text-slate-400" />
-          )}
+          {/* Repli au clavier : un vrai bouton, à côté de « Recalculer », pas
+              un rôle posé sur l'en-tête qui contient déjà un bouton (D323). */}
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); setCollapsed(!collapsed) }}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? "Afficher le conseil d'irrigation" : "Replier le conseil d'irrigation"}
+            className="p-1 rounded hover:bg-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+          >
+            {collapsed ? (
+              <ChevronDown className="h-4 w-4 text-slate-400" aria-hidden="true" />
+            ) : (
+              <ChevronUp className="h-4 w-4 text-slate-400" aria-hidden="true" />
+            )}
+          </button>
         </div>
       </div>
 
@@ -579,7 +590,7 @@ function RecoRow({
           className="space-y-2 border-b border-lin-doux bg-slate-50/60 px-4 py-3 pl-7"
           onSubmit={(e) => {
             e.preventDefault()
-            if (litresSaisis > 0) void enregistrer(litresSaisis)
+            if (litresEnregistrables(litresSaisis)) void enregistrer(litresSaisis)
           }}
         >
           <label htmlFor={`litres-${reco.plancheId}`} className="block text-xs font-medium text-encre">
@@ -599,7 +610,7 @@ function RecoRow({
               />
               <span className="text-sm text-slate-600">L</span>
             </span>
-            <Button type="submit" size="sm" className="h-9" disabled={saving || !(litresSaisis > 0)}>
+            <Button type="submit" size="sm" className="h-9" disabled={saving || !litresEnregistrables(litresSaisis)}>
               Enregistrer
             </Button>
             <Button type="button" size="sm" variant="outline" className="h-9" disabled={saving} onClick={() => void enregistrer(null)}>

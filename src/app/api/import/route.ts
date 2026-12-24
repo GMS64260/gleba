@@ -4,6 +4,10 @@
  * Importe les données pour l'utilisateur connecté
  */
 
+// Un import qui met à jour une fiche fait avancer sa version (formulaire ouvert prévenu).
+import { refusNombresImportes } from '@/lib/import/nombres-importes'
+import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
+import { surfaceRetenue } from '@/lib/planches/surface'
 import { typeAssociationImporte, desactivationAssociationImportee } from "@/lib/validations/association"
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
@@ -23,6 +27,7 @@ interface ImportData {
   exportDate?: string
   familles?: Array<{
     id: string
+    nomFr?: string | null
     intervalle?: number | null
     couleur?: string | null
     description?: string | null
@@ -179,6 +184,8 @@ interface ImportData {
     /** kg | tige | piece | botte, tel que l'export l'emporte depuis 2026-08-20. */
     unite?: string | null
     notes?: string | null
+    /** Récolte saisie dont cette ligne est une part (scission), identifiant de l'export. */
+    recolteOrigineId?: number | null
   }>
   fertilisations?: Array<{
     id: number
@@ -187,6 +194,16 @@ interface ImportData {
     date: string
     quantite: number
     notes?: string | null
+  }>
+  /** Analyses de sol, telles que l'export les écrit (équipe debug, D428). */
+  analyses?: Array<{
+    id?: string
+    nom: string
+    plancheId?: string | null
+    dateAnalyse?: string | null
+    laboratoire?: string | null
+    notes?: string | null
+    [mesure: string]: unknown
   }>
   objetsJardin?: Array<{
     id: number
@@ -289,6 +306,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Format JSON invalide' }, { status: 400 })
     }
 
+    // Avant toute écriture : une dimension négative n'entre pas par l'import (D264).
+    const refusNombres = refusNombresImportes(data)
+    if (refusNombres) return NextResponse.json({ error: refusNombres }, { status: 400 })
+
     const userId = session!.user.id
     // Sécurité (audit 2026-07 #29) : les référentiels (familles, fournisseurs,
     // espèces, variétés, ITP, rotations, fertilisants, associations) sont
@@ -328,6 +349,7 @@ export async function POST(request: NextRequest) {
       culturesVarieteIgnore: 0,
       recoltes: 0,
       fertilisations: 0,
+      analyses: 0,
       objetsJardin: 0,
       arbres: 0,
       associations: 0,
@@ -348,12 +370,14 @@ export async function POST(request: NextRequest) {
         await tx.famille.upsert({
           where: { id: item.id },
           update: {
+            nomFr: item.nomFr,
             intervalle: item.intervalle ?? 4,
             couleur: item.couleur,
             description: item.description,
           },
           create: {
             id: item.id,
+            nomFr: item.nomFr,
             intervalle: item.intervalle ?? 4,
             couleur: item.couleur,
             description: item.description,
@@ -375,6 +399,7 @@ export async function POST(request: NextRequest) {
             telephone: item.telephone,
             siteWeb: item.siteWeb,
             notes: item.notes,
+            ...INCREMENT_VERSION,
           },
           create: {
             id: item.id,
@@ -396,6 +421,7 @@ export async function POST(request: NextRequest) {
         await tx.espece.upsert({
           where: { id: item.id },
           update: {
+            ...INCREMENT_VERSION,
             type: item.type ?? 'legume',
             familleId: item.familleId,
             nomLatin: item.nomLatin,
@@ -466,6 +492,7 @@ export async function POST(request: NextRequest) {
         await tx.variete.upsert({
           where: { id: item.id },
           update: {
+            ...INCREMENT_VERSION,
             especeId: item.especeId,
             fournisseurId: item.fournisseurId,
             semaineRecolte: item.semaineRecolte,
@@ -531,6 +558,7 @@ export async function POST(request: NextRequest) {
         await tx.iTP.upsert({
           where: { id: item.id },
           update: {
+            ...INCREMENT_VERSION,
             ...(typeof item.nom === 'string' && item.nom.trim()
               ? { nom: nomItp.nom, nomNormalise: nomItp.nomNormalise }
               : {}),
@@ -581,6 +609,7 @@ export async function POST(request: NextRequest) {
         await tx.rotation.upsert({
           where: { id: item.id },
           update: {
+            ...INCREMENT_VERSION,
             active: item.active ?? true,
             nbAnnees: item.nbAnnees,
             notes: item.notes,
@@ -687,6 +716,7 @@ export async function POST(request: NextRequest) {
           await tx.association.update({
             where: { id: existingByNom.id },
             data: {
+              ...INCREMENT_VERSION,
               nom: item.nom,
               description: item.description,
               notes: item.notes,
@@ -780,7 +810,15 @@ export async function POST(request: NextRequest) {
 
     // 11. Planches (per-user unique by nom)
     // Incoming item.id is the planche name (from old exports or nom field)
-    const plancheNameToIdMap = new Map<string, string>() // name → cuid
+    //
+    // La table porte deux clés par planche : son nom ET l'identifiant qu'elle
+    // avait dans le fichier. Les lignes enfants (cultures, fertilisations)
+    // désignent leur planche par cet ancien identifiant ; indexée par le nom
+    // seul, la table ne le retrouvait pas dès que la planche d'origine n'existait
+    // plus (réimport après « Tout supprimer », autre compte, autre instance) :
+    // la fertilisation était sautée et la culture revenait sans planche (équipe
+    // debug, D171).
+    const plancheNameToIdMap = new Map<string, string>() // nom ou ancien id → cuid
     if (data.planches?.length) {
       for (const item of data.planches) {
         const plancheName = (item as { nom?: string | null }).nom || item.id // support both old (id) and new (nom) export formats
@@ -800,7 +838,9 @@ export async function POST(request: NextRequest) {
             data: {
               rotationId: item.rotationId,
               ilot: item.ilot,
-              surface: item.surface,
+              // Recalculée depuis les dimensions, comme à la création à l'écran :
+              // la surface du fichier était recopiée telle quelle, 400 m² pour 1 × 4 m (D204).
+              surface: surfaceRetenue(item.largeur, item.longueur, item.surface),
               largeur: item.largeur,
               longueur: item.longueur,
               posX: item.posX,
@@ -816,6 +856,7 @@ export async function POST(request: NextRequest) {
             },
           })
           plancheNameToIdMap.set(plancheName, existing.id)
+          if (item.id) plancheNameToIdMap.set(item.id, existing.id)
         } else {
           // Créer nouvelle planche (id auto-generated)
           const created = await tx.planche.create({
@@ -824,7 +865,9 @@ export async function POST(request: NextRequest) {
               userId,
               rotationId: item.rotationId,
               ilot: item.ilot,
-              surface: item.surface,
+              // Recalculée depuis les dimensions, comme à la création à l'écran :
+              // la surface du fichier était recopiée telle quelle, 400 m² pour 1 × 4 m (D204).
+              surface: surfaceRetenue(item.largeur, item.longueur, item.surface),
               largeur: item.largeur,
               longueur: item.longueur,
               posX: item.posX,
@@ -840,6 +883,7 @@ export async function POST(request: NextRequest) {
             },
           })
           plancheNameToIdMap.set(plancheName, created.id)
+          if (item.id) plancheNameToIdMap.set(item.id, created.id)
         }
         stats.planches++
       }
@@ -953,6 +997,8 @@ export async function POST(request: NextRequest) {
       // dérive alors comme POST /api/recoltes : rendement effectif de l'espèce
       // chez cet utilisateur (surcharge « Chez moi », sinon catalogue).
       const UNITES_QUANTITE: ReadonlySet<string> = new Set(['kg', 'tige', 'piece', 'botte'])
+      const recolteIdMap = new Map<number, number>()
+      const partsARelier: Array<{ id: number; origine: number }> = []
       const surchargesRendement = await tx.userStockEspece.findMany({
         where: { userId, OR: [{ rendement: { not: null } }, { uniteRendement: { not: null } }] },
         select: { especeId: true, rendement: true, uniteRendement: true },
@@ -979,7 +1025,7 @@ export async function POST(request: NextRequest) {
                 rendementEffectif(especeExists, surchargeParEspece.get(item.especeId)).uniteRendement,
               )
 
-        await tx.recolte.create({
+        const cree = await tx.recolte.create({
           data: {
             userId,
             especeId: item.especeId,
@@ -991,8 +1037,18 @@ export async function POST(request: NextRequest) {
             unite,
             notes: item.notes,
           },
+          select: { id: true },
         })
+        if (typeof item.id === 'number') recolteIdMap.set(item.id, cree.id)
+        if (item.recolteOrigineId != null) partsARelier.push({ id: cree.id, origine: item.recolteOrigineId })
         stats.recoltes++
+      }
+      // Lignée, en seconde passe : dans le fichier, une part peut précéder la
+      // récolte saisie (identifiants renumérotés par une restauration). Une
+      // origine absente du fichier laisse la part sans lignée.
+      for (const part of partsARelier) {
+        const racine = recolteIdMap.get(part.origine)
+        if (racine != null && racine !== part.id) await tx.recolte.update({ where: { id: part.id }, data: { recolteOrigineId: racine } })
       }
     }
 
@@ -1039,6 +1095,49 @@ export async function POST(request: NextRequest) {
           },
         })
         stats.fertilisations++
+      }
+    }
+
+    // 14 bis. Analyses de sol. L'export les écrit depuis toujours, l'import les
+    // ignorait : le fichier rendu par « Exporter » ne restaurait aucune analyse
+    // alors que l'écran annonçait un import réussi (équipe debug, D428).
+    // Unicité par (nom, compte) : une analyse déjà présente est mise à jour.
+    if (data.analyses?.length) {
+      const MESURES = ['argile', 'limon', 'sable', 'ph', 'matiereOrg', 'cec', 'n', 'p', 'k', 'ca', 'mg', 'na', 'fe', 'mn', 'cu', 'zn', 'b'] as const
+      for (const item of data.analyses) {
+        const nom = typeof item.nom === 'string' ? item.nom.trim() : ''
+        if (!nom) continue
+        // Planche : ancien identifiant ou nom du fichier, sinon planche du compte,
+        // sinon analyse conservée sans planche plutôt que perdue.
+        let plancheId: string | null = null
+        if (typeof item.plancheId === 'string' && item.plancheId) {
+          plancheId = plancheNameToIdMap.get(item.plancheId) ?? null
+          if (!plancheId) {
+            const planche =
+              (await tx.planche.findFirst({ where: { id: item.plancheId, userId }, select: { id: true } })) ??
+              (await tx.planche.findUnique({ where: { nom_userId: { nom: item.plancheId, userId } }, select: { id: true } }))
+            plancheId = planche?.id ?? null
+          }
+        }
+        const date = item.dateAnalyse ? new Date(item.dateAnalyse) : null
+        const mesures: Partial<Record<(typeof MESURES)[number], number | null>> = {}
+        for (const cle of MESURES) {
+          const v = item[cle]
+          mesures[cle] = typeof v === 'number' && Number.isFinite(v) ? v : null
+        }
+        const champs = {
+          plancheId,
+          dateAnalyse: date && !Number.isNaN(date.getTime()) ? date : null,
+          laboratoire: typeof item.laboratoire === 'string' ? item.laboratoire : null,
+          notes: typeof item.notes === 'string' ? item.notes : null,
+          ...mesures,
+        }
+        await tx.analyseSol.upsert({
+          where: { nom_userId: { nom, userId } },
+          create: { nom, userId, ...champs },
+          update: champs,
+        })
+        stats.analyses++
       }
     }
 
@@ -1102,9 +1201,18 @@ export async function POST(request: NextRequest) {
     // compteurs dans stats pour les clients existants, mais les sortir du bilan.
     const { culturesItpIgnore, culturesVarieteIgnore, ...enregistrements } = stats
     const totalImported = Object.values(enregistrements).reduce((a, b) => a + b, 0)
+    // Les référentiels d'un fichier ne sont relus que pour un administrateur.
+    // Pour tout autre compte ce ne sont pas des lignes « ignorées » : comptées,
+    // elles noyaient les vraies pertes (« 1 importé, 2271 ignorés » pour une
+    // seule fertilisation perdue, D171).
+    const clesReferentiel = new Set<string>([
+      'familles', 'fournisseurs', 'especes', 'varietes', 'itps', 'rotations',
+      'rotationDetails', 'fertilisants', 'associations', 'associationDetails',
+    ])
     const totalPropose = (Object.keys(enregistrements) as Array<keyof typeof enregistrements>)
+      .filter((cle) => isAdmin || !clesReferentiel.has(cle))
       .reduce((total, cle) => total + (data[cle]?.length ?? 0), 0)
-      + (data.associations ?? []).reduce((total, association) => total + (association.details?.length ?? 0), 0)
+      + (isAdmin ? (data.associations ?? []).reduce((total, association) => total + (association.details?.length ?? 0), 0) : 0)
     const ignores = totalPropose - totalImported
     const referencesRetirees = culturesItpIgnore + culturesVarieteIgnore
 

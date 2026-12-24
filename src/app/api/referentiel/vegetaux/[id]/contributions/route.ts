@@ -10,6 +10,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!body.success) return corpsInvalide()
   try { const { id } = await params
     const contribution = await proposerContribution(id, getActeurId(session), body.data)
-    return NextResponse.json({ contribution }, { status: 201 })
+    return NextResponse.json({ contribution }, { status: "deja" in contribution ? 200 : 201 })
   } catch (e) { return reponseErreurEncyclopedie(e) }
 }

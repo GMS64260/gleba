@@ -32,6 +32,7 @@ import {
   lireModulesActifs,
   parseBucket,
   sqlSaisies,
+  debutPeriode,
   startOfBucket,
   type GroupeUsageId,
   type Segment,
@@ -54,8 +55,9 @@ export async function GET(request: NextRequest) {
     const bucket = parseBucket(searchParams.get("bucket"))
 
     const now = new Date()
-    const start = new Date(now.getTime() - days * 24 * 60 * 60 * 1000)
-    const windowStart = startOfBucket(start, bucket)
+    // La période ne dépend pas de la granularité : seul le premier intervalle
+    // du graphique peut être partiel (`buildBuckets` l'aligne lui-même).
+    const windowStart = debutPeriode(now, days)
     const buckets = buildBuckets(windowStart, now, bucket)
     const bucketSql = Prisma.raw(`'${bucket}'`) // validé par liste blanche
     const range = { days, bucket, start: windowStart.toISOString() }
@@ -298,6 +300,9 @@ export async function GET(request: NextRequest) {
     }
     const inscriptions = buckets.map(() => 0)
     for (const u of users) {
+      // Le premier intervalle (mois, semaine) commence avant la période : n'y
+      // compter que les inscriptions de la période, comme la tuile (D117).
+      if (u.createdAt < windowStart) continue
       const i = idx.get(startOfBucket(u.createdAt, bucket).toISOString().slice(0, 10))
       if (i !== undefined) inscriptions[i]++
     }

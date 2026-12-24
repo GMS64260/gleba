@@ -5,6 +5,7 @@ import {
   ETAPES,
   dateExecutionARecaler,
   ecrituresDatePlanRedefinie,
+  ecrituresApresRetraitRecolte,
   ecrituresPassageAFait,
   ecrituresRetourANonFait,
   erreurDatesEtapesFaites,
@@ -151,5 +152,27 @@ describe('erreurDatesEtapesFaites', () => {
       error: 'La date de récolte ne peut pas être postérieure à la première récolte enregistrée (13/11/2026).',
       champ: 'dateRecolte',
     })
+  })
+})
+
+describe('suppression de la pesée qui datait la récolte', () => {
+  const jour = (iso: string) => new Date(`${iso}T12:00:00`)
+  // Récolte prévue le 8 décembre, première pesée le 5 : la culture est datée du 5, le plan gardé.
+  const culture = { recolteFaite: true, dateRecolte: jour('2026-12-05'), dateRecoltePlan: jour('2026-12-08') }
+
+  it('reprend le jour de la première pesée restante', () => {
+    expect(ecrituresApresRetraitRecolte(culture, jour('2026-12-05'), jour('2026-12-06'))).toEqual({ dateRecolte: jour('2026-12-06') })
+  })
+
+  it('rend le plan quand la pesée restante lui est postérieure ou égale', () => {
+    expect(ecrituresApresRetraitRecolte(culture, jour('2026-12-05'), jour('2026-12-09')))
+      .toEqual({ dateRecolte: jour('2026-12-08'), dateRecoltePlan: null })
+  })
+
+  it('n’écrit rien quand la pesée supprimée ne datait pas la récolte, ou sans pesée restante', () => {
+    expect(ecrituresApresRetraitRecolte(culture, jour('2026-12-06'), jour('2026-12-05'))).toEqual({})
+    expect(ecrituresApresRetraitRecolte(culture, jour('2026-12-05'), null)).toEqual({})
+    expect(ecrituresApresRetraitRecolte({ ...culture, dateRecoltePlan: null }, jour('2026-12-05'), jour('2026-12-06'))).toEqual({})
+    expect(ecrituresApresRetraitRecolte({ ...culture, recolteFaite: false }, jour('2026-12-05'), jour('2026-12-06'))).toEqual({})
   })
 })

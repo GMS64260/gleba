@@ -3,6 +3,8 @@
  * POST /api/admin/referentiels/import
  */
 
+// Un import qui met à jour une fiche fait avancer sa version (formulaire ouvert prévenu).
+import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { typeAssociationImporte, desactivationAssociationImportee } from "@/lib/validations/association"
 import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
@@ -82,7 +84,10 @@ export async function POST(request: NextRequest) {
         for (const item of data.familles || []) {
           await db.famille.upsert({
             where: { id: item.id },
-            update: { intervalle: item.intervalle, couleur: item.couleur, description: item.description },
+            // `nomFr` manquait : un nom corrigé dans le fichier n'était jamais
+            // repris pour une famille existante (D65). Clé absente du fichier
+            // = valeur gardée ; `null` = nom effacé, comme à l'export.
+            update: { nomFr: item.nomFr, intervalle: item.intervalle, couleur: item.couleur, description: item.description },
             create: item,
           })
           stats.familles++
@@ -92,7 +97,7 @@ export async function POST(request: NextRequest) {
         for (const item of data.fournisseurs || []) {
           await db.fournisseur.upsert({
             where: { id: item.id },
-            update: { ...item },
+            update: { ...item, ...INCREMENT_VERSION },
             create: item,
           })
           stats.fournisseurs++
@@ -102,7 +107,7 @@ export async function POST(request: NextRequest) {
         for (const item of data.especes || []) {
           await db.espece.upsert({
             where: { id: item.id },
-            update: { ...item },
+            update: { ...item, ...INCREMENT_VERSION },
             create: item,
           })
           stats.especes++
@@ -112,7 +117,7 @@ export async function POST(request: NextRequest) {
         for (const item of data.varietes || []) {
           await db.variete.upsert({
             where: { id: item.id },
-            update: { ...item },
+            update: { ...item, ...INCREMENT_VERSION },
             create: item,
           })
           stats.varietes++
@@ -146,7 +151,7 @@ export async function POST(request: NextRequest) {
           void _partage
           await db.iTP.upsert({
             where: { id: item.id },
-            update: champs,
+            update: { ...champs, ...INCREMENT_VERSION },
             create: champs as typeof item,
           })
           stats.itps++
@@ -168,7 +173,7 @@ export async function POST(request: NextRequest) {
             where: { id: item.id },
             // `type` (favorable | incompatible | neutre) suit le fichier quand il le porte.
             // Désactivation (règle conservée, exclue des calculs) : idem.
-            update: { nom: item.nom, description: item.description, notes: item.notes, type: typeAssociationImporte(item.type), ...desactivationAssociationImportee(item) },
+            update: { nom: item.nom, description: item.description, notes: item.notes, type: typeAssociationImporte(item.type), ...desactivationAssociationImportee(item), ...INCREMENT_VERSION },
             create: { id: item.id, nom: item.nom, description: item.description, notes: item.notes, type: typeAssociationImporte(item.type), ...desactivationAssociationImportee(item) },
           })
           stats.associations++
@@ -216,7 +221,7 @@ export async function POST(request: NextRequest) {
         for (const item of data.rotations || []) {
           await db.rotation.upsert({
             where: { id: item.id },
-            update: { active: item.active, nbAnnees: item.nbAnnees, notes: item.notes },
+            update: { active: item.active, nbAnnees: item.nbAnnees, notes: item.notes, ...INCREMENT_VERSION },
             create: { id: item.id, active: item.active, nbAnnees: item.nbAnnees, notes: item.notes },
           })
           stats.rotations++
@@ -253,11 +258,17 @@ export async function POST(request: NextRequest) {
       { timeout: 120_000 }
     )
 
-    const total = Object.values(stats).reduce((sum, count) => sum + count, 0)
+    // Les itinéraires sourcés laissés intacts ne sont pas importés : ils ne
+    // comptent pas dans le total annoncé.
+    const { itpsProteges, ...importes } = stats
+    const total = Object.values(importes).reduce((sum, count) => sum + count, 0)
+    const proteges = itpsProteges > 0
+      ? `, ${itpsProteges} itinéraire${itpsProteges > 1 ? 's' : ''} sourcé${itpsProteges > 1 ? 's' : ''} laissé${itpsProteges > 1 ? 's' : ''} intact${itpsProteges > 1 ? 's' : ''}`
+      : ''
 
     return NextResponse.json({
       success: true,
-      message: `${total} enregistrements importés`,
+      message: `${total} enregistrement${total > 1 ? 's' : ''} importé${total > 1 ? 's' : ''}${proteges}`,
       stats,
     })
   } catch (error) {

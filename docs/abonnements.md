@@ -75,9 +75,10 @@ la grâce d'un renouvellement impayé dure sept jours après cette période.
 Il n'existe qu'une formule payante : aucun changement de formule à programmer.
 Les commandes et webhooks sont sérialisés par verrou PostgreSQL. La résiliation arrête le
 renouvellement, en gardant la période payée. Les justificatifs restent dans le
-portail après expiration. Une suppression de compte ferme les sessions de
-paiement ouvertes et confirme l'arrêt des contrats avant le cascade ; si
-Stripe n'a pas confirmé, le compte n'est pas supprimé.
+portail après expiration. Une suppression de compte est d'abord jouée à blanc :
+si la base la refuse, l'abonnement n'est pas touché. Elle ferme ensuite les
+sessions de paiement ouvertes et confirme l'arrêt des contrats avant le cascade ;
+si Stripe n'a pas confirmé, le compte n'est pas supprimé.
 
 Les événements signés sont persistés sans corps ni carte. Ils sont rejouables,
 indépendamment de leur ordre d'arrivée. Le cron réessaie dix événements et

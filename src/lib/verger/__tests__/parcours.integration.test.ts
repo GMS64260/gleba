@@ -27,6 +27,7 @@ import { DELETE as SUPPRIMER_ARBRE } from '@/app/api/arbres/[id]/route'
 import { createDepenseFromCampagnePlantation, createDepenseFromOperationArbre } from '@/lib/auto-compta'
 import { GET as REVENUS } from '@/app/api/comptabilite/revenus/route'
 import { chargerCatalogueStock } from '@/lib/commercial/catalogue-stock'
+import { chargerFecReglements } from '@/lib/comptabilite/banque/fec-reglements'
 const now = new Date('2026-10-28T06:00:00Z')
 const hier = new Date('2026-10-27T12:00:00Z')
 const jour = '2026-10-28'
@@ -295,7 +296,25 @@ it('facturer une ancienne vente déclarée payée conserve son mode sans verseme
   expect(res.status).toBe(200)
   const f = await db.facture.findFirstOrThrow({ where: { userId: auth.id } })
   expect(f.statut).toBe('payee'); expect(f.modePaiement).toBe('cheque')
+  // Le FEC lit cet encaissement sur la facture, au jour de la vente (revue du 2026-12-19).
+  expect(f.datePaiement).toEqual((await db.recolteArbre.findUniqueOrThrow({ where: { id: r.id } })).dateVente)
   expect(await db.reglement.count({ where: { userId: auth.id } })).toBe(0)
+  const fec = await chargerFecReglements(auth.id, new Date('2020-01-01'), new Date('2100-01-01'))
+  expect(fec.reglements.map(x => [x.id, x.montant, x.modeReglement])).toEqual([['facture-declaree:' + f.id, 20, 'Chèque']])
+  // L'arbre effacé emporte sa récolte, pas la facture : l'exercice exporté de
+  // nouveau garde son encaissement.
+  await db.arbre.delete({ where: { id: r.arbreId } })
+  expect(await db.recolteArbre.count({ where: { factureId: f.id } })).toBe(0)
+  expect((await chargerFecReglements(auth.id, new Date('2020-01-01'), new Date('2100-01-01'))).reglements).toEqual(fec.reglements)
+})
+it('facturer une vente réglée un autre jour date la facture du versement, sans second encaissement au FEC', async () => {
+  const r = await lot({ date: new Date('2026-10-10T12:00:00Z') })
+  expect((await vente(r.id, { dateVente: '2026-10-12T12:00:00Z', paye: true, modeReglement: 'CB', datePaiement: '2026-10-20' })).status).toBe(200)
+  expect((await VENDRE(req('/api/arbres/recoltes/' + r.id, 'PATCH', { creerFacture: true }), params(r.id))).status).toBe(200)
+  const f = await db.facture.findFirstOrThrow({ where: { userId: auth.id } })
+  expect([f.statut, f.datePaiement?.toISOString().slice(0, 10)]).toEqual(['payee', '2026-10-20'])
+  const { reglements } = await chargerFecReglements(auth.id, new Date('2020-01-01'), new Date('2100-01-01'))
+  expect(reglements.map((x) => [x.montant, x.date.toISOString().slice(0, 10)])).toEqual([[20, '2026-10-20']])
 })
 it('un retour après avoir ne peut pas réutiliser les versements de l’ancienne facture', async () => {
   const r = await lot()

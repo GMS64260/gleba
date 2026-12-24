@@ -60,3 +60,31 @@ describe('conseilRotationPlanche — espèce à vérifier', () => {
     expect(conseil?.advice.planRotation).toBeUndefined()
   })
 })
+
+// D339 — l'identifiant d'une espèce personnelle est une clé technique : les
+// conseils de rotation l'affichaient à la place de son nom.
+describe('conseilRotationPlanche — libellé des espèces', () => {
+  const especePerso = {
+    id: 'cmx0especeperso0000000001', nom: 'Légume témoin fictif', familleId: 'Brassicaceae',
+    famille: { id: 'Brassicaceae', intervalle: 4, couleur: null }, besoinN: 5, besoinP: 3, besoinK: 3,
+  }
+
+  it('donne le nom des cultures récentes et du dernier gros consommateur, la clé restant l’identifiant', async () => {
+    mocks.cultureFindMany.mockResolvedValue([{ annee: 2026, especeId: especePerso.id, espece: especePerso }])
+    const conseil = await conseilRotationPlanche('planche-1', 'exploitation-1', 2027)
+    expect(conseil?.advice.recentCultures).toEqual([
+      expect.objectContaining({ annee: 2026, especeId: especePerso.id, especeNom: 'Légume témoin fictif' }),
+    ])
+    expect(conseil?.advice.soilStatus.lastHeavyFeeder).toEqual(
+      { year: 2026, especeId: especePerso.id, especeNom: 'Légume témoin fictif' })
+  })
+
+  it("nomme l'espèce vérifiée dans l'avertissement sur l'azote", async () => {
+    mocks.cultureFindMany.mockResolvedValue([{ annee: 2026, especeId: especePerso.id, espece: especePerso }])
+    mocks.especeFindFirst.mockResolvedValue({ id: 'cmx0especeperso0000000002', nom: 'Courge témoin fictive', familleId: 'Cucurbitaceae', besoinN: 5 })
+    const conseil = await conseilRotationPlanche('planche-1', 'exploitation-1', 2027, 'cmx0especeperso0000000002')
+    expect(mocks.especeFindFirst.mock.calls[0][0].select).toMatchObject({ nom: true })
+    expect(conseil?.advice.especeAdvice?.status).toBe('warning')
+    expect(conseil?.advice.especeAdvice?.details[0]).toBe('Courge témoin fictive a un besoin élevé en azote (5/5)')
+  })
+})

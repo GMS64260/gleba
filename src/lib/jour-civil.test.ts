@@ -59,3 +59,29 @@ describe("dateJourSeul", () => {
     expect(jourCivilStocke(ecrite)).toBe("2027-04-12")
   })
 })
+
+describe("libelleJourCivil (D331)", () => {
+  const options = { weekday: "long", day: "2-digit", month: "long" } as const
+
+  it("rend le jour saisi pour un minuit UTC, quel que soit le fuseau du lecteur", async () => {
+    const { libelleJourCivil } = await import("./jour-civil")
+    const tzAvant = process.env.TZ
+    try {
+      for (const tz of ["Europe/Paris", "America/Toronto", "America/Guadeloupe", "Pacific/Tahiti"]) {
+        process.env.TZ = tz
+        expect(libelleJourCivil("2026-12-31T00:00:00.000Z", options)).toBe("jeudi 31 décembre")
+        expect(libelleJourCivil(new Date("2027-01-01T00:00:00.000Z"), options)).toBe("vendredi 01 janvier")
+        expect(libelleJourCivil("2026-12-31", options)).toBe("jeudi 31 décembre")
+      }
+    } finally {
+      if (tzAvant === undefined) delete process.env.TZ
+      else process.env.TZ = tzAvant
+    }
+  })
+
+  it("rend null sans date", async () => {
+    const { libelleJourCivil } = await import("./jour-civil")
+    expect(libelleJourCivil(null, options)).toBeNull()
+    expect(libelleJourCivil("", options)).toBeNull()
+  })
+})

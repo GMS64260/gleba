@@ -1,10 +1,13 @@
+import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import prisma from '@/lib/prisma'
 import { apresDemain, MESSAGE_RECOLTE_FUTURE } from '@/lib/interventions/date-realisee'
 import { createRecolteSchema } from '@/lib/validations/recolte'
 import { snapshotStatutBio } from '@/lib/statut-bio'
 import { ecrituresPassageAFait, verrouillerCultures } from '@/lib/cultures/execution'
 import { invalidateKpi } from '@/lib/kpi'
-import { refusRecolteAvantDebut } from './date-coherente'
+import { refusPeremptionAvantRecolte, refusRecolteAvantDebut } from './date-coherente'
+import { MESSAGE_PRECISION_LOT } from './sortie-lot'
+import { estAuMillieme } from '@/lib/stocks/milliemes'
 import { chargerSurchargesRendement, rendementEffectif } from './rendement-effectif'
 import { uniteQuantiteRecolte } from './projection'
 import { chargerAvertissementsDarLegumes } from './dar'
@@ -17,6 +20,9 @@ const schema = createRecolteSchema.extend({
 })
 
 export const MAX_RECOLTES_PAR_SAISIE = 20
+
+/** La culture a changé entre la préparation et l'écriture : rien n'est enregistré. */
+export class RecolteRefusee extends Error {}
 
 /** Prépare tout le lot avant la première écriture. Les unités appartiennent
  * à la ferme ; seul le passage g → kg est une conversion certaine. */
@@ -31,7 +37,7 @@ export async function preparerRecoltes(userId: string, entrees: unknown[], unite
     if (uniteRequise && !validation.data.unite) {
       return { ok: false as const, error: `Quelle unité pour la récolte ${i + 1} : kilos, pièces, bottes ou tiges ?` }
     }
-    if (uniteRequise && validation.data.quantite <= 0) return { ok: false as const, error: `Récolte ${i + 1} : indiquez une quantité strictement positive.` }
+    if (validation.data.quantite <= 0) return { ok: false as const, error: `Récolte ${i + 1} : indiquez une quantité strictement positive.` }
     if (validation.data.date.getFullYear() < 1000 || validation.data.date.getFullYear() > 9999) {
       return { ok: false as const, error: `Récolte ${i + 1} : date invalide.` }
     }
@@ -58,10 +64,13 @@ export async function preparerRecoltes(userId: string, entrees: unknown[], unite
       return { ok: false as const, error: `Cette culture se récolte en ${unite}. Quelle quantité dans cette unité ? Je ne peux pas convertir des pièces, bottes ou tiges en poids.` }
     }
     const quantite = uniteSaisie === 'g' ? donnee.quantite / 1000 : donnee.quantite
-    if (uniteRequise && quantite <= 0) return { ok: false as const, error: `Récolte ${i + 1} : la quantité est trop petite pour être enregistrée.` }
+    if (quantite <= 0) return { ok: false as const, error: `Récolte ${i + 1} : la quantité est trop petite pour être enregistrée.` }
     if (unite !== 'kg' && !Number.isInteger(quantite)) return { ok: false as const, error: `Récolte ${i + 1} : indiquez un nombre entier de ${unite}.` }
+    if (!estAuMillieme(quantite)) return { ok: false as const, error: uniteSaisie === 'g' ? `Récolte ${i + 1} : indiquez un nombre entier de grammes.` : `Récolte ${i + 1} : ${MESSAGE_PRECISION_LOT}`, champ: 'quantite' }
     const refus = refusRecolteAvantDebut(culture, donnee.date)
     if (refus) return { ok: false as const, error: refus, champ: 'date' }
+    const refusPeremption = refusPeremptionAvantRecolte(donnee.date, donnee.datePeremption)
+    if (refusPeremption) return { ok: false as const, error: refusPeremption, champ: 'datePeremption' }
     preparees.push({
       culture,
       data: { ...donnee, quantite, unite, userId, statutBioSnapshot: culture.planche ? snapshotStatutBio(culture.planche.statutBio, culture.planche.dateDebutConversion, donnee.date) : null },
@@ -80,12 +89,20 @@ export async function ecrireRecoltesPreparees(tx: Prisma.TransactionClient, prep
     // puis relecture de l'état des étapes SOUS le verrou. La culture lue par
     // `preparerRecoltes` peut avoir été redatée entre-temps : recaler depuis
     // cette copie laissait une récolte faite datée après la récolte saisie.
+    // Même raison pour le semis et la plantation : le contrôle de `preparerRecoltes`
+    // est refait ici, sinon une plantation repoussée au même moment laissait
+    // entrer une récolte antérieure à elle (revue du 2026-12-24).
     const cultureIds = [...new Set(preparees.map(r => r.culture.id))]
     await verrouillerCultures(tx, preparees[0].data.userId, cultureIds)
     const fraiches = await tx.culture.findMany({
       where: { id: { in: cultureIds }, userId: preparees[0].data.userId },
-      select: { id: true, recolteFaite: true, dateRecolte: true, dateRecoltePlan: true },
+      select: { id: true, recolteFaite: true, dateRecolte: true, dateRecoltePlan: true, dateSemis: true, datePlantation: true, semisFait: true, plantationFaite: true },
     })
+    for (const { data } of preparees) {
+      const culture = fraiches.find(c => c.id === data.cultureId)
+      const refus = culture && refusRecolteAvantDebut(culture, data.date)
+      if (refus) throw new RecolteRefusee(refus)
+    }
     // Une même culture peut être citée plusieurs fois : sa date initiale est
     // recalée sur la première récolte chronologique, puis conservée.
     const etats = new Map(preparees.map(r => [r.culture.id, { ...r.culture, ...fraiches.find(c => c.id === r.culture.id) }]))
@@ -94,7 +111,7 @@ export async function ecrireRecoltesPreparees(tx: Prisma.TransactionClient, prep
       const etat = etats.get(culture.id)!
       const dates = ecrituresPassageAFait(etat, 'recolteFaite', data.date)
       if (!etat.recolteFaite || Object.keys(dates).length > 0) {
-        await tx.culture.update({ where: { id: culture.id }, data: { recolteFaite: true, ...dates } })
+        await tx.culture.update({ where: { id: culture.id }, data: { recolteFaite: true, ...dates, ...INCREMENT_VERSION } })
         etats.set(culture.id, { ...etat, recolteFaite: true, ...dates })
       }
       resultats.push(recolte)
@@ -114,7 +131,13 @@ export async function ecrireRecoltesPreparees(tx: Prisma.TransactionClient, prep
 export async function creerRecoltes(userId: string, entrees: unknown[], uniteRequise = false) {
   const preparation = await preparerRecoltes(userId, entrees, uniteRequise)
   if (!preparation.ok) return preparation
-  const ecrites = await prisma.$transaction(tx => ecrireRecoltesPreparees(tx, preparation.recoltes))
+  let ecrites: Awaited<ReturnType<typeof ecrireRecoltesPreparees>>
+  try {
+    ecrites = await prisma.$transaction(tx => ecrireRecoltesPreparees(tx, preparation.recoltes))
+  } catch (e) {
+    if (e instanceof RecolteRefusee) return { ok: false as const, error: e.message, champ: 'date' }
+    throw e
+  }
   invalidateKpi(userId)
   // Récolte datée du jour du dernier comptage de l'espèce ou d'avant : le
   // comptage l'a peut-être déjà comptée (décision B du 2026-11-25). Signalé,

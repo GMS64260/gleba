@@ -7,7 +7,7 @@
  */
 import type { BilanLait } from "@/lib/elevage/bilan-lait"
 
-const litres = (n: number) => `${n.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} L`
+const litres = (n: number) => `${n.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L`
 const jourCourt = (jour: string) => `${jour.slice(8, 10)}/${jour.slice(5, 7)}`
 
 const LIGNES: { cle: keyof BilanLait; libelle: string; retrait?: boolean }[] = [

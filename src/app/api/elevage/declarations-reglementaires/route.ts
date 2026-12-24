@@ -9,6 +9,7 @@ import {
 } from "@/lib/elevage/declarations-reglementaires"
 import { chargerDeclarationsReglementaires } from "@/lib/elevage/declarations-reglementaires.server"
 import { enregistrerSuiviDeclaration } from "@/lib/elevage/suivi-declarations.server"
+import { estApresAujourdhui } from "@/lib/elevage/chronologie"
 
 const currentYear = () => new Date().getUTCFullYear()
 
@@ -96,6 +97,25 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json(
       { error: "Une déclaration doit être transmise avant d’être acceptée ou rejetée" },
       { status: 409 },
+    )
+  }
+
+  // « Sans objet » ne s'applique pas à une déclaration déjà transmise ou
+  // acceptée : l'écran ne le propose plus dans cet état, mais une confirmation
+  // restée ouverte ailleurs annulait une déclaration attestée.
+  if (data.statut === "ANNULEE" && ["TRANSMISE", "ACCEPTEE"].includes(suiviAvant?.statut ?? "")) {
+    return NextResponse.json(
+      { error: "Cette déclaration est déjà transmise : elle ne peut plus être marquée sans objet. Actualisez la page." },
+      { status: 409 },
+    )
+  }
+
+  // Une déclaration ne peut pas avoir été envoyée demain : le registre la
+  // comptait comme transmise avec une date future (équipe debug, D255).
+  if (data.transmisAt && estApresAujourdhui(data.transmisAt)) {
+    return NextResponse.json(
+      { error: "La date d’envoi ne peut pas être postérieure à aujourd’hui." },
+      { status: 400 },
     )
   }
 

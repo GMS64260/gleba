@@ -81,6 +81,7 @@ interface MeteoData {
   alertes: AlerteMeteo[]
   ensoleillement: EnsoleillementResume
   source: string
+  previsionsReleveesLe?: string | null
 }
 
 // Graphique de pluviométrie : historique 7j + prévisions 7j
@@ -280,8 +281,17 @@ function MeteoWidgetInterne({ parcelleId, lat, lng, compact = false, defaultExpa
     <div className="border rounded-lg bg-white overflow-hidden">
       {/* En-tete compact */}
       <div
-        className="p-3 flex items-center justify-between cursor-pointer hover:bg-slate-50 transition-colors"
+        className="p-3 flex items-center justify-between cursor-pointer hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-600"
         onClick={() => setExpanded(!expanded)}
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        onKeyDown={(e) => {
+          // Repliable au clavier comme à la souris (équipe debug, D323).
+          if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return
+          e.preventDefault()
+          setExpanded(!expanded)
+        }}
       >
         <div className="flex items-center gap-3">
           <WeatherIcon code={actuelle.weatherCode} className="h-8 w-8" />
@@ -439,6 +449,12 @@ function MeteoWidgetInterne({ parcelleId, lat, lng, compact = false, defaultExpa
               {data.source !== "open-meteo" && <>Relevé du jour : {data.source} · </>}
               {data.parcelle.nom} ({data.parcelle.lat.toFixed(2)}, {data.parcelle.lng.toFixed(2)})
             </p>
+            {data.previsionsReleveesLe && (
+              <p role="status" className="mt-1 text-[11px] leading-4 text-amber-800">
+                Prévisions relevées le {new Date(data.previsionsReleveesLe).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} :
+                l&apos;actualisation n&apos;a pas abouti, elles peuvent avoir changé depuis.
+              </p>
+            )}
           </div>
         </div>
       )}

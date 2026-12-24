@@ -216,7 +216,7 @@ function LotCard({
               type="button"
               disabled={occupe}
               className={CLASSES_SOLDER}
-              onClick={() => onTraiterLot(lot, "solder")}
+              onClick={(e) => { if (e.detail > 1) return; onTraiterLot(lot, "solder") }}
             >
               <Archive className="h-4 w-4" aria-hidden />
               {enCours === `${lot.cle}:solder` ? "…" : "Solder"}
@@ -247,7 +247,7 @@ function LotCard({
                   disabled={occupe}
                   aria-label={`Fait pour ${operation.arbre.nom}`}
                   title="Fait pour cet arbre"
-                  onClick={() => onMarquerFait(operation)}
+                  onClick={(e) => { if (e.detail > 1) return; onMarquerFait(operation) }}
                 >
                   <Check className="h-4 w-4" aria-hidden />
                 </button>
@@ -318,6 +318,9 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   const [lotsDeplies, setLotsDeplies] = React.useState<Record<string, boolean>>({})
   const [fenetresDepasseesDepliees, setFenetresDepasseesDepliees] = React.useState(false)
   const [enCours, setEnCours] = React.useState<string | null>(null)
+  // D365 — le calendrier mensuel charge ses propres opérations : il est relu
+  // après chaque validation faite depuis les listes, sinon il gardait « À faire ».
+  const [versionCalendrier, setVersionCalendrier] = React.useState(0)
 
   React.useEffect(() => {
     async function fetchData() {
@@ -400,8 +403,13 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
    * Un seul geste pour un lot entier. `fait` enregistre la réalisation,
    * `solder` acte qu'une fenêtre refermée ne sera pas rattrapée cette saison.
    */
+  // Verrou synchrone : l'état `enCours` n'est lu qu'au rendu suivant, deux clics
+  // rapprochés partaient tous les deux.
+  const traitementEnCours = React.useRef(false)
   const traiterLot = React.useCallback(
     async (lot: LotOperations, action: "fait" | "solder") => {
+      if (traitementEnCours.current) return
+      traitementEnCours.current = true
       const ids = lot.operations.map((operation) => operation.id)
       setEnCours(`${lot.cle}:${action}`)
       try {
@@ -417,6 +425,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         const { count } = await res.json()
         const traites = new Set(ids)
         setOperations((prev) => prev.filter((operation) => !traites.has(operation.id)))
+        setVersionCalendrier((v) => v + 1)
         toast({
           title:
             action === "fait"
@@ -435,6 +444,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         })
       } finally {
         setEnCours(null)
+        traitementEnCours.current = false
       }
     },
     [toast]
@@ -457,6 +467,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       const { count } = await res.json()
       const traites = new Set(ids)
       setOperations((prev) => prev.filter((operation) => !traites.has(operation.id)))
+      setVersionCalendrier((v) => v + 1)
       toast({
         title: `${count} ${count > 1 ? "opérations soldées" : "opération soldée"}`,
         description: "Les fenêtres de cette saison sont closes ; le calendrier repart propre.",
@@ -501,12 +512,14 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       })
       if (res.ok) {
         setOperations((prev) => prev.filter((o) => o.id !== op.id))
+        setVersionCalendrier((v) => v + 1)
         toast({ title: "Fait !" })
         // Traitement coché « fait » sans délai : on le demande sur place.
         const maj = (await res.json().catch(() => null)) as OperationDelai | null
         if (maj && delaiTraitementASaisir(maj)) setDelaiOp(maj)
       } else {
-        toast({ variant: "destructive", title: "Validation impossible" })
+        const refus = await res.json().catch(() => null)
+        toast({ variant: "destructive", title: "Validation impossible", description: refus?.error })
       }
     } catch {
       toast({ variant: "destructive", title: "Erreur" })
@@ -757,7 +770,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       )}
 
       {/* Calendrier des operations */}
-      <VergerCalendarView year={year} />
+      <VergerCalendarView year={year} rafraichir={versionCalendrier} />
 
       {/* Calendrier d'entretien par espece */}
       {especesUtilisateur.length > 0 && (

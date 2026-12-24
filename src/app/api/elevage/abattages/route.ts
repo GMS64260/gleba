@@ -12,6 +12,7 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
+import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { lireAnnee } from '@/lib/api/annee'
 import { createVenteFromAbattage, deleteAutoEntry } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
@@ -20,6 +21,7 @@ import { abattageSchema } from '@/lib/validations/elevage-abattage'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { Prisma } from '@prisma/client'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
 import { verifierAttenteViande } from '@/lib/elevage/attente-viande'
 import { JOUR_SEUL } from '@/lib/elevage/date-soin'
 import { jourCivilStocke } from '@/lib/jour-civil'
@@ -31,7 +33,20 @@ const LOT_ABATTAGE_SELECT = {
   quantiteInitiale: true,
   statut: true,
   nom: true,
+  dateArrivee: true,
 } satisfies Prisma.LotAnimauxSelect
+
+/**
+ * Poids ou prix d'une correction : absent (`null`, chaîne vide), ou un nombre
+ * fini positif ou nul. Le PATCH lisait le corps brut : « -2 » s'enregistrait,
+ * « abc » finissait en erreur 500 et 0 devenait « non renseigné » (D98).
+ */
+function mesureCorrigee(valeur: unknown): { ok: true; valeur: number | null } | { ok: false } {
+  if (valeur === null || valeur === '') return { ok: true, valeur: null }
+  const n = typeof valeur === 'number' ? valeur : typeof valeur === 'string' ? Number(valeur.trim().replace(',', '.')) : NaN
+  return Number.isFinite(n) && n >= 0 ? { ok: true, valeur: n } : { ok: false }
+}
+const DESTINATIONS_ABATTAGE = ['auto_consommation', 'vente', 'don']
 type LotAbattage = Prisma.LotAnimauxGetPayload<{ select: typeof LOT_ABATTAGE_SELECT }>
 
 /** Champs scalaires d'un abattage modifiables par le PATCH. */
@@ -214,11 +229,14 @@ export async function POST(request: NextRequest) {
         if (!animal) throw new ErreurElevage('Animal introuvable', 404)
         if (animal.statut !== 'actif') throw new ErreurElevage("Cet animal n'est plus actif. Rechargez le cheptel.")
         if (lotId && animal.lotId !== lotId) throw new ErreurElevage("Cet animal n'appartient pas au lot indiqué.", 400)
+        refuserSortieAvantEntree(dateAbattage, animal, { evenement: 'Abattage', sujet: "de l'animal" })
       }
       if (lotId) {
         await tx.$queryRaw`SELECT id FROM lots_animaux WHERE id = ${lotId} AND user_id = ${session.user.id} FOR UPDATE`
         const lot = await tx.lotAnimaux.findFirst({ where: { id: lotId, userId: session.user.id }, select: LOT_ABATTAGE_SELECT })
         if (!lot) throw new ErreurElevage('Lot introuvable', 404)
+        // Jamais contournable : le registre d'élevage imprime ces deux dates.
+        refuserSortieAvantEntree(dateAbattage, lot, { evenement: 'Abattage', sujet: 'du lot' })
         if (!overrideCoherence && !animalId) {
           const { collectif, fiches } = await partCollectiveLot(session.user.id, lot, tx)
           if (quantite > collectif) throw refusAbattageHorsEffectif(lot, quantite, collectif, fiches)
@@ -317,6 +335,9 @@ export async function PATCH(request: NextRequest) {
 
   try {
     const body = await request.json()
+    // Version de fiche : le formulaire resté ouvert ne réécrit pas ce qui a changé ailleurs.
+    const lecture = lireVersionLue(body)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
     const { id, date, quantite, poidsVif, poidsCarcasse, destination, prixVente, lieu, nEtablissementDestination, notes } = body
     const overrideCoherence = (body as { overrideCoherence?: boolean })?.overrideCoherence === true
     const userId = session.user.id
@@ -361,10 +382,28 @@ export async function PATCH(request: NextRequest) {
       if (Number.isNaN(q) || q <= 0) return NextResponse.json({ error: 'Quantité invalide' }, { status: 400 })
       updateData.quantite = q
     }
-    if (poidsVif !== undefined) updateData.poidsVif = poidsVif ? parseFloat(poidsVif) : null
-    if (poidsCarcasse !== undefined) updateData.poidsCarcasse = poidsCarcasse ? parseFloat(poidsCarcasse) : null
-    if (destination !== undefined) updateData.destination = destination
-    if (prixVente !== undefined) updateData.prixVente = prixVente ? parseFloat(prixVente) : null
+    for (const [champ, brut, libelle] of [
+      ['poidsVif', poidsVif, 'Poids vif'],
+      ['poidsCarcasse', poidsCarcasse, 'Poids carcasse'],
+      ['prixVente', prixVente, 'Prix de vente'],
+    ] as const) {
+      if (brut === undefined) continue
+      const lu = mesureCorrigee(brut)
+      if (!lu.ok) {
+        return NextResponse.json(
+          { error: `${libelle} : saisissez un nombre positif ou laissez le champ vide.`, champ },
+          { status: 400 },
+        )
+      }
+      updateData[champ] = lu.valeur
+    }
+    if (destination !== undefined) {
+      const lue = typeof destination === 'string' ? destination.trim().toLowerCase() : ''
+      if (!DESTINATIONS_ABATTAGE.includes(lue)) {
+        return NextResponse.json({ error: 'Destination invalide', champ: 'destination' }, { status: 400 })
+      }
+      updateData.destination = lue
+    }
     // Hors vente, pas de prix : un abattage passé de « vente » à « don » gardait
     // son prix, retiré de la comptabilité mais toujours compté en revenu par
     // l'économie de l'élevage et la carte « Revenus vente » des abattages.
@@ -393,6 +432,7 @@ export async function PATCH(request: NextRequest) {
       await verrouillerReglements(tx, session!.user.id)
       await tx.$queryRaw`SELECT id FROM abattages WHERE id = ${existing.id} AND user_id = ${userId} FOR UPDATE`
       const courante = await tx.abattage.findFirst({ where: { id: existing.id, userId } })
+      if (courante && versionFichePerimee(lecture.version, courante)) throw new FicheModifieeAilleurs('Abattage', courante.version)
       if (!courante || Object.entries(courante).some(([champ, valeur]) => {
         const avant = existing[champ as keyof typeof existing]
         return valeur instanceof Date && avant instanceof Date ? valeur.getTime() !== avant.getTime() : valeur !== avant
@@ -416,6 +456,19 @@ export async function PATCH(request: NextRequest) {
       // ne se modifient pas ici) : un soin saisi après coup ne bloque pas la
       // correction d'un poids, d'un prix ou d'une note.
       if (updateData.date && updateData.date.getTime() !== courante.date.getTime()) {
+        if (courante.animalId) {
+          const animal = await tx.animal.findFirst({
+            where: { id: courante.animalId, userId },
+            select: { dateArrivee: true, dateNaissance: true },
+          })
+          if (animal) refuserSortieAvantEntree(updateData.date, animal, { evenement: 'Abattage', sujet: "de l'animal" })
+        } else if (courante.lotId) {
+          const lot = await tx.lotAnimaux.findFirst({
+            where: { id: courante.lotId, userId },
+            select: { dateArrivee: true },
+          })
+          if (lot) refuserSortieAvantEntree(updateData.date, lot, { evenement: 'Abattage', sujet: 'du lot' })
+        }
         await verifierAttenteViande(tx, userId, { animalId: courante.animalId, lotId: courante.lotId, date: updateData.date })
       }
       // Créer une facture si demandé et si prixVente existe
@@ -437,7 +490,7 @@ export async function PATCH(request: NextRequest) {
         const facture = await creerFacture(tx, {
           userId,
           // POSTREVIEW — 'abattage' cassait PDF + FEC ; mettre 'facture'
-          type: 'facture',
+          type: 'facture', neeDUneVente: true,
           clientNom: 'Client vente abattage',
           date: updateData.date ?? existing.date,
           objet: `Vente abattage - ${animalInfo}`,
@@ -445,7 +498,7 @@ export async function PATCH(request: NextRequest) {
           totalTVA,
           totalTTC: prixTotalTTC,
           statut: reglee ? 'payee' : 'emise',
-          datePaiement: reglee ? new Date() : null,
+          datePaiement: reglee ? updateData.date ?? existing.date : null,
           modePaiement: modePaiementDepuisReglement(suivi?.modeReglement),
           lignes: [{
             description: animalInfo,
@@ -489,12 +542,29 @@ export async function PATCH(request: NextRequest) {
 
       const updated = await tx.abattage.update({
         where: { id: parseInt(id) },
-        data: updateData,
+        data: { ...updateData, ...INCREMENT_VERSION },
         include: {
           animal: { select: { id: true, nom: true, identifiant: true, race: true } },
           lot: { select: { id: true, nom: true } },
         },
       })
+      // D385 — le registre d'élevage, la déclaration de sortie et l'inventaire
+      // lisent la sortie d'un abattage individuel sur la fiche de l'animal :
+      // une date ou un abattoir corrigés ici y sont reportés, comme à la création.
+      if (updated.animal) {
+        await tx.animal.updateMany({
+          where: { id: updated.animal.id, userId, statut: 'abattu', causeSortie: 'Abattage' },
+          data: {
+            dateSortie: updated.date,
+            // Le numéro n'est reporté que s'il change ici : le formulaire le
+            // renvoie toujours, vide compris, et effacerait celui saisi sur la
+            // fiche de l'animal à la moindre correction de poids.
+            ...((updated.nEtablissementDestination || null) !== (existing.nEtablissementDestination || null)
+              ? { nExploitationDestination: updated.nEtablissementDestination || null }
+              : {}),
+          },
+        })
+      }
       await createVenteFromAbattage(userId, {
         id: updated.id,
         prixVente: updated.prixVente,
@@ -512,6 +582,7 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json({ data: abattage })
   } catch (error) {
+    if (error instanceof FicheModifieeAilleurs) return error.reponse()
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, details: error.details }, { status: error.status })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })

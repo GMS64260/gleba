@@ -5,9 +5,13 @@
  * moins qu'aucune tuile ne lève et que l'information est portée en texte.
  */
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+
+// Le bouton « Noter » de l'en-tête lit les univers actifs de la ferme.
+vi.mock("@/hooks/use-modules", () => ({ useModules: () => ({ modules: ["maraichage", "verger", "elevage"], loading: false }) }))
+vi.mock("@/hooks/use-acces-service", () => ({ useAccesService: () => ({ acces: {} }) }))
 
 import { AccueilEnTete, libelleDate } from "./AccueilEnTete"
 import { PlanVignette } from "./PlanVignette"
@@ -120,6 +124,39 @@ describe("TuilePlan et PlanVignette", () => {
     expect(html).toContain("Ouvrir le plan")
     expect(html).toContain("var(--argile)")
     expect(html).toContain("rotate(15")
+  })
+
+  const vide = { planches: [], arbres: [], objets: [] }
+  const rendu = (plan: PlanVignetteDonnees | null, erreur = false) =>
+    renderToStaticMarkup(createElement(TuilePlan, { plan, nomFerme: null, chargement: false, erreur }))
+
+  it("montre aussi la ferme sans planches, sans compteur nul", () => {
+    for (const [contenu, texte] of [[{ arbres: plan.arbres }, "1 arbre"], [{ objets: plan.objets }, "1 aménagement"]] as const) {
+      const html = rendu({ ...vide, ...contenu })
+      expect(html).toContain(texte)
+      expect(html).toContain("Ouvrir le plan")
+      expect(html).not.toMatch(/0 en place|Dessiner la ferme/)
+    }
+    expect(rendu({ ...vide, fondGlobal: true })).toContain("Ouvrir le plan")
+    expect(rendu({ ...plan, placementsAutomatiques: 2 })).toContain("Placement automatique de 2 planches")
+  })
+
+  it("ouvre la carte si seules des parcelles sont dessinées", () => {
+    const carte = { nbParcelles: 1, surfaceHa: 1, vignette: { largeur: 80, hauteur: 80, formes: [
+      { nom: "Pré", id: "p", anneaux: ["0,0 30,30 0,30"], couleur: null },
+    ] } }
+    const html = rendu({ ...vide, carte })
+    expect(html).toContain("1 parcelle")
+    expect(html).toContain("<polygon")
+    expect(html).toContain('href="/jardin/carte"')
+    expect(html).not.toContain("Dessiner la ferme")
+  })
+
+  it("distingue un plan vide, indisponible et incomplet", () => {
+    expect(rendu(vide)).toContain("Dessiner la ferme")
+    expect(rendu(null)).toContain("Aperçu indisponible")
+    expect(rendu(vide, true)).not.toContain("Dessiner la ferme")
+    expect(rendu(plan, true)).toContain("Aperçu incomplet")
   })
 
   it("état vide et chargement sans lever", () => {

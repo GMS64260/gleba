@@ -8,6 +8,7 @@
  * Conçu pour les replantations forestières, haies, agroforesterie, vergers.
  */
 
+import { budgetAutomatique, CHAMPS_NOMBRE_CAMPAGNE, motifRefusCampagne, type ChampNombreCampagne } from "@/lib/verger/saisie-campagne"
 import * as React from "react"
 import type { EspeceTypeVerger } from "@/lib/validations/espece"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
@@ -42,9 +43,11 @@ import {
   DENSITES_DEFAUT,
   ETAPES_TYPES,
   type TypeFormation,
+  datePrevueEtapeType,
 } from "@/data/essences-forestieres"
 import { getAidesByType, NIVEAU_LIBELLE } from "@/data/aides-plantation"
 import { libelleForesterie } from "@/lib/verger/libelles-foresterie"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 const TYPES_PROJET: Array<{ value: TypeFormation; label: string; icon: React.ComponentType<{ className?: string }>; description: string }> = [
   { value: "forestier_futaie", label: "Futaie forestière", icon: Trees, description: "Bois d'œuvre, cycle long (50-150 ans). Ex : chêne, hêtre, douglas." },
@@ -182,9 +185,11 @@ interface Props {
   onSuccess?: () => void
   /** État initial pour pré-remplir le wizard (ex: depuis une coupe) */
   prefill?: Partial<WizardState>
+  /** Ouvre la liste des campagnes quand l'assistant est lancé d'un autre onglet. */
+  onVoirCampagnes?: () => void
 }
 
-export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefill }: Props) {
+export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefill, onVoirCampagnes }: Props) {
   const { toast } = useToast()
   const [state, setState] = React.useState<WizardState>(() => ({ ...INITIAL, ...(prefill || {}) }))
   // Ticket cmsog29er — tant que l'utilisateur n'a pas édité lui-même le
@@ -194,6 +199,16 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
   // une densité de 2250/ha après le clic « Châtaignier ».
   const [plantsEditesManuellement, setPlantsEditesManuellement] = React.useState<boolean>(
     () => Boolean(prefill?.nombrePlants)
+  )
+  const [budgetEditeManuellement, setBudgetEditeManuellement] = React.useState<boolean>(
+    () => Boolean(prefill?.budgetPrevu)
+  )
+  // Densité saisie par l'utilisateur : tant qu'elle ne l'est pas, elle suit
+  // le type de plantation. Remplie une fois puis figée, elle gardait la
+  // densité du verger après un passage à « Haie », et le nombre de plants
+  // enregistré en découlait (équipe debug, D84).
+  const [densiteEditeeManuellement, setDensiteEditeeManuellement] = React.useState<boolean>(
+    () => Boolean(prefill?.densitePlantsParHa)
   )
   const [parcelles, setParcelles] = React.useState<Array<{ id: string; nom: string; surface: number | null }>>([])
   const [zonesVerger, setZonesVerger] = React.useState<Array<{ id: number; nom: string }>>([])
@@ -222,11 +237,26 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
       .catch(() => setCoupes([]))
   }, [open])
 
-  // Appliquer prefill si fourni à l'ouverture
+  // À chaque OUVERTURE, repartir d'un brouillon neuf : la remise à zéro
+  // différée de la fermeture (animation) a pu être annulée par une réouverture
+  // immédiate, qui reprenait la surface du brouillon abandonné (D186).
+  const etaitOuvert = React.useRef(false)
   React.useEffect(() => {
-    if (open && prefill) {
+    const ouverture = open && !etaitOuvert.current
+    etaitOuvert.current = open
+    if (!open) return
+    if (ouverture) {
+      setState({ ...INITIAL, ...(prefill || {}) })
+      setPlantsEditesManuellement(Boolean(prefill?.nombrePlants))
+      setBudgetEditeManuellement(Boolean(prefill?.budgetPrevu))
+      setDensiteEditeeManuellement(Boolean(prefill?.densitePlantsParHa))
+      return
+    }
+    if (prefill) {
       setState((s) => ({ ...s, ...prefill }))
       if (prefill.nombrePlants) setPlantsEditesManuellement(true)
+      if (prefill.budgetPrevu) setBudgetEditeManuellement(true)
+      if (prefill.densitePlantsParHa) setDensiteEditeeManuellement(true)
     }
   }, [open, prefill])
 
@@ -235,6 +265,8 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
       const timer = setTimeout(() => {
         setState({ ...INITIAL, ...(prefill || {}) })
         setPlantsEditesManuellement(Boolean(prefill?.nombrePlants))
+        setBudgetEditeManuellement(Boolean(prefill?.budgetPrevu))
+        setDensiteEditeeManuellement(Boolean(prefill?.densitePlantsParHa))
       }, 300)
       return () => clearTimeout(timer)
     }
@@ -257,8 +289,21 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
     }
   }
 
-  const next = () => setState((s) => ({ ...s, step: Math.min(s.step + 1, 6) }))
+  // FB-3MFE88 — chaque champ porte son refus (négatif, décimales, illisible) :
+  // l'étape ne se passe pas tant qu'il en reste un.
+  const etapeRef = React.useRef<HTMLDivElement>(null)
+  const next = () => {
+    const refuse = etapeRef.current?.querySelector<HTMLInputElement>("input:invalid")
+    if (refuse) {
+      refuse.reportValidity()
+      refuse.focus()
+      return
+    }
+    setState((s) => ({ ...s, step: Math.min(s.step + 1, 6) }))
+  }
   const prev = () => setState((s) => ({ ...s, step: Math.max(s.step - 1, 1) }))
+
+  const estReplantation = state.nature === "replantation_apres_coupe" || state.nature === "replantation_apres_mortalite"
 
   const handleSubmit = async () => {
     setSubmitting(true)
@@ -306,8 +351,9 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
         cause: state.cause || null,
         peuplementPrecedent: state.peuplementPrecedent || null,
         essencePrecedente: state.essencePrecedente || null,
-        ageAvantCoupe: state.ageAvantCoupe || null,
-        surfacePrecedenteHa: state.surfacePrecedenteHa || null,
+        // Champs masqués hors replantation : une saisie abandonnée ne part pas.
+        ageAvantCoupe: (estReplantation && state.ageAvantCoupe) || null,
+        surfacePrecedenteHa: (estReplantation && state.surfacePrecedenteHa) || null,
         productionBoisId: state.productionBoisId || null,
         parcelleGeoId: state.parcelleGeoId || null,
         zoneVergerId: state.zoneVergerId || null,
@@ -358,13 +404,18 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
       setEssencesDispo([])
       return
     }
+    // Le dernier type choisi gagne : les essences d'un type précédent ne s'affichent plus.
+    let actif = true
+    // Les essences du type précédent ne restent pas proposées pendant la lecture.
+    setEssencesDispo([])
     fetch(`/api/verger/essences-disponibles?type=${state.typeFormation}`)
       .then((r) => (r.ok ? r.json() : { data: [] }))
-      .then((d) => setEssencesDispo(d.data || []))
-      .catch(() => setEssencesDispo([]))
+      .then((d) => { if (actif) setEssencesDispo(d.data || []) })
+      .catch(() => { if (actif) setEssencesDispo([]) })
     // reset des sélections dépendantes du type
     setPortesGreffe([])
     if (state.essenceId) update({ essenceId: "", porteGreffeId: "" })
+    return () => { actif = false }
   }, [state.typeFormation]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // PROMPT 09 — Quand essence fruitière sélectionnée, charger ses porte-greffes.
@@ -376,10 +427,14 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
       return
     }
     const especeId = essenceItemSelectionnee.id.replace(/^fruitier::/, "")
+    // La dernière essence choisie gagne.
+    let actif = true
+    setPortesGreffe([])
     fetch(`/api/verger/porte-greffes?especeId=${encodeURIComponent(especeId)}`)
       .then((r) => (r.ok ? r.json() : { data: [] }))
-      .then((d) => setPortesGreffe(d.data || []))
-      .catch(() => setPortesGreffe([]))
+      .then((d) => { if (actif) setPortesGreffe(d.data || []) })
+      .catch(() => { if (actif) setPortesGreffe([]) })
+    return () => { actif = false }
   }, [state.essenceId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-calcul densité par défaut quand on choisit le type
@@ -388,7 +443,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
   // conversion ×100 à l'injection, sans toucher au fichier data partagé.
   const facteurDensite = state.typeFormation === "haie" ? 100 : 1
   React.useEffect(() => {
-    if (!state.typeFormation || state.densitePlantsParHa) return
+    if (!state.typeFormation || densiteEditeeManuellement) return
     const def = DENSITES_DEFAUT[state.typeFormation as TypeFormation]
     if (def) {
       const facteur = state.typeFormation === "haie" ? 100 : 1
@@ -402,12 +457,34 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
   // lui-même le nombre de plants (ticket cmsog29er).
   React.useEffect(() => {
     if (plantsEditesManuellement) return
-    if (state.surfaceHa && state.densitePlantsParHa) {
-      const s = parseFloat(state.surfaceHa)
-      const d = parseFloat(state.densitePlantsParHa)
-      if (s > 0 && d > 0) update({ nombrePlants: Math.round(s * d).toString() })
-    }
+    // Une valeur dérivée qui n'est plus calculable est vidée, pas conservée :
+    // surface remise à zéro, les 20 plants d'avant partaient encore (D184).
+    const s = parseFloat(state.surfaceHa)
+    const d = parseFloat(state.densitePlantsParHa)
+    const suivant = Number.isFinite(s) && Number.isFinite(d) && s >= 0 && d >= 0 ? Math.round(s * d).toString() : ""
+    if (suivant !== state.nombrePlants) update({ nombrePlants: suivant })
   }, [state.surfaceHa, state.densitePlantsParHa, plantsEditesManuellement]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // D381 — le budget prérempli (plants × prix unitaire) suit AUSSI le nombre
+  // de plants : corrigé de 12 à 16 plants, il restait à 12 × 3,35 €. Il n'est
+  // figé que s'il a été saisi à la main.
+  React.useEffect(() => {
+    if (budgetEditeManuellement) return
+    const suivant = budgetAutomatique(state.nombrePlants, state.prixUnitaire)
+    if (suivant !== state.budgetPrevu) update({ budgetPrevu: suivant })
+  }, [state.nombrePlants, state.prixUnitaire, budgetEditeManuellement]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Symétrique : le nombre de plants saisi à la main refait la densité tant
+  // qu'elle n'a pas été saisie elle aussi. Sinon le dossier gardait la densité
+  // par défaut du type (500 plants/ha) pour 10 plants sur 0,1 ha (équipe debug, D288).
+  React.useEffect(() => {
+    if (!plantsEditesManuellement || densiteEditeeManuellement) return
+    const s = parseFloat(state.surfaceHa)
+    const n = parseFloat(state.nombrePlants)
+    if (!Number.isFinite(s) || !Number.isFinite(n) || s <= 0 || n < 0) return
+    const suivante = Math.round(n / s).toString()
+    if (suivante !== state.densitePlantsParHa) update({ densitePlantsParHa: suivante })
+  }, [state.surfaceHa, state.nombrePlants, plantsEditesManuellement, densiteEditeeManuellement]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const progress = ((state.step - 1) / STEPS.length) * 100
 
@@ -418,7 +495,8 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[700px] max-h-[90dvh] flex flex-col overflow-hidden">
+      {/* FB-H46NTT — la bulle de l'assistant recouvrait les actions sur téléphone (globals.css). */}
+      <DialogContent data-masque-bulle className="sm:max-w-[700px] max-h-[90dvh] flex flex-col overflow-hidden">
         <DialogHeader className="flex-shrink-0">
           <div className="flex items-center gap-2">
             <Wand2 className="h-5 w-5 text-green-600" />
@@ -458,7 +536,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
           )}
         </DialogHeader>
 
-        <div className="flex-1 min-h-0 overflow-y-auto py-4">
+        <div ref={etapeRef} className="flex-1 min-h-0 overflow-y-auto py-4">
           {/* Step 1: Type de projet + Nature (replantation ou non) */}
           {state.step === 1 && (
             <div className="space-y-4">
@@ -515,7 +593,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
           {state.step === 2 && (
             <div className="space-y-4">
               {/* Bloc Contexte de replantation - affiché uniquement pour les natures de replantation */}
-              {(state.nature === "replantation_apres_coupe" || state.nature === "replantation_apres_mortalite") && (
+              {estReplantation && (
                 <Card className="border-amber-300 bg-amber-50/50">
                   <CardContent className="p-4 space-y-3">
                     <p className="text-sm font-medium flex items-center gap-2 text-amber-900">
@@ -544,7 +622,14 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                     {coupes.length > 0 && (
                       <div>
                         <Label>Lier à une coupe / abattage déjà enregistré (optionnel)</Label>
-                        <Select value={state.productionBoisId || "_none"} onValueChange={(v) => update({ productionBoisId: v === "_none" ? "" : v })}>
+                        <Select value={state.productionBoisId || "_none"} onValueChange={(v) => {
+                          const coupe = coupes.find((c) => String(c.id) === v)
+                          // Lier une coupe renseigne l'essence précédente quand elle est connue et encore vide.
+                          update({
+                            productionBoisId: v === "_none" ? "" : v,
+                            ...(!state.essencePrecedente.trim() && coupe?.arbre?.espece ? { essencePrecedente: coupe.arbre.espece } : {}),
+                          })
+                        }}>
                           <SelectTrigger><SelectValue placeholder="Aucune coupe liée" /></SelectTrigger>
                           <SelectContent>
                             <SelectItem value="_none">Aucune coupe</SelectItem>
@@ -570,23 +655,22 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                         />
                       </div>
                       <div>
-                        <Label>Âge au moment de la coupe (années)</Label>
-                        <Input
-                          type="number"
+                        <ChampCampagne
+                          champ="ageAvantCoupe"
+                          label="Âge au moment de la coupe (années)"
                           value={state.ageAvantCoupe}
-                          onChange={(e) => update({ ageAvantCoupe: e.target.value })}
+                          onValeur={(v) => update({ ageAvantCoupe: v })}
                           placeholder="ex: 50"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <Label>Surface initiale (ha) avant la coupe</Label>
-                      <Input
-                        type="number"
-                        step="0.01"
+                      <ChampCampagne
+                        champ="surfacePrecedenteHa"
+                        label="Surface initiale (ha) avant la coupe"
                         value={state.surfacePrecedenteHa}
-                        onChange={(e) => update({ surfacePrecedenteHa: e.target.value })}
+                        onValeur={(v) => update({ surfacePrecedenteHa: v })}
                         placeholder="ex: 2.5"
                       />
                     </div>
@@ -641,12 +725,11 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
               )}
 
               <div>
-                <Label>Surface à replanter (hectares)</Label>
-                <Input
-                  type="number"
-                  step="0.01"
+                <ChampCampagne
+                  champ="surfaceHa"
+                  label="Surface à replanter (hectares)"
                   value={state.surfaceHa}
-                  onChange={(e) => update({ surfaceHa: e.target.value })}
+                  onValeur={(v) => update({ surfaceHa: v })}
                   placeholder="ex: 1.5"
                 />
                 <p className="text-xs text-muted-foreground mt-1">
@@ -674,7 +757,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                         key={e.id}
                         type="button"
                         onClick={() => {
-                          update({ essenceId: e.id, essenceLibre: "" })
+                          update({ essenceId: e.id, essenceLibre: "", porteGreffeId: "" }) // le porte-greffe d'une autre essence ne suit pas
                           // Auto-remplir densité depuis le référentiel forestier
                           // (seules les essences forestières exposent densitesParHa).
                           if (e.source === "forestiere") {
@@ -812,11 +895,15 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <Label>Densité (plants/ha)</Label>
-                  <Input
-                    type="number"
+                  <ChampCampagne
+                    champ="densitePlantsParHa"
+                    label="Densité (plants/ha)"
                     value={state.densitePlantsParHa}
-                    onChange={(e) => update({ densitePlantsParHa: e.target.value })}
+                    onValeur={(v) => {
+                      // Champ vidé : la densité redevient celle du type choisi.
+                      setDensiteEditeeManuellement(v.trim() !== "")
+                      update({ densitePlantsParHa: v })
+                    }}
                   />
                   {state.typeFormation && DENSITES_DEFAUT[state.typeFormation as TypeFormation] && (
                     <p className="text-xs text-muted-foreground mt-1">
@@ -828,35 +915,33 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                   )}
                 </div>
                 <div>
-                  <Label>Nombre total de plants</Label>
-                  <Input
-                    type="number"
+                  <ChampCampagne
+                    champ="nombrePlants"
+                    label="Nombre total de plants"
                     value={state.nombrePlants}
-                    onChange={(e) => {
+                    onValeur={(v) => {
                       // cmsog29er — une saisie manuelle fige la valeur : plus
                       // de recalcul automatique surface × densité.
                       setPlantsEditesManuellement(true)
-                      update({ nombrePlants: e.target.value })
+                      update({ nombrePlants: v })
                     }}
                   />
                 </div>
                 <div>
-                  <Label>Espacement rang (m)</Label>
-                  <Input
-                    type="number"
-                    step="0.1"
+                  <ChampCampagne
+                    champ="ecartementRang"
+                    label="Espacement rang (m)"
                     value={state.ecartementRang}
-                    onChange={(e) => update({ ecartementRang: e.target.value })}
+                    onValeur={(v) => update({ ecartementRang: v })}
                     placeholder="ex: 3"
                   />
                 </div>
                 <div>
-                  <Label>Espacement plant (m)</Label>
-                  <Input
-                    type="number"
-                    step="0.1"
+                  <ChampCampagne
+                    champ="ecartementPlant"
+                    label="Espacement plant (m)"
                     value={state.ecartementPlant}
-                    onChange={(e) => update({ ecartementPlant: e.target.value })}
+                    onValeur={(v) => update({ ecartementPlant: v })}
                     placeholder="ex: 2"
                   />
                 </div>
@@ -900,8 +985,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                     </p>
                     <div className="space-y-1.5">
                       {etapesTypes.map((etape, idx) => {
-                        const baseDate = new Date(state.datePlantationPrevue)
-                        const etapeDate = new Date(baseDate.getTime() + etape.offsetJours * 24 * 60 * 60 * 1000)
+                        const etapeDate = datePrevueEtapeType(new Date(state.datePlantationPrevue), etape)
                         return (
                           <div key={idx} className="flex items-center gap-2 text-xs">
                             <Check className="h-3 w-3 text-green-600 flex-shrink-0" />
@@ -932,31 +1016,26 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
               </div>
 
               <div>
-                <Label>Prix unitaire (€/plant)</Label>
-                <Input
-                  type="number"
-                  step="0.01"
+                <ChampCampagne
+                  champ="prixUnitaire"
+                  label="Prix unitaire (€/plant)"
                   value={state.prixUnitaire}
-                  onChange={(e) => {
-                    update({ prixUnitaire: e.target.value })
-                    // Auto-calcul budget si nombre de plants connu
-                    if (state.nombrePlants && e.target.value) {
-                      const n = parseInt(state.nombrePlants)
-                      const p = parseFloat(e.target.value)
-                      if (n > 0 && p > 0) update({ budgetPrevu: (n * p).toFixed(2) })
-                    }
-                  }}
+                  onValeur={(v) => update({ prixUnitaire: v })}
                   placeholder="ex: 1.20"
                 />
               </div>
 
               <div>
-                <Label>Budget total prévu (€)</Label>
-                <Input
-                  type="number"
-                  step="0.01"
+                <ChampCampagne
+                  champ="budgetPrevu"
+                  label="Budget total prévu (€)"
                   value={state.budgetPrevu}
-                  onChange={(e) => update({ budgetPrevu: e.target.value })}
+                  onValeur={(v) => {
+                    // Saisi à la main, le budget ne suit plus plants × prix, même
+                    // vidé : sinon l'effacer pour retaper le remplissait aussitôt.
+                    setBudgetEditeManuellement(true)
+                    update({ budgetPrevu: v })
+                  }}
                 />
               </div>
             </div>
@@ -974,7 +1053,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                   <Recap label="Nom" value={state.nom} />
                   <Recap label="Type" value={TYPES_PROJET.find((t) => t.value === state.typeFormation)?.label || "—"} />
                   <Recap label="Nature" value={NATURES.find((n) => n.value === state.nature)?.label || "—"} />
-                  {(state.nature === "replantation_apres_coupe" || state.nature === "replantation_apres_mortalite") && (
+                  {estReplantation && (
                     <>
                       <Recap label="Cause" value={CAUSES.find((c) => c.value === state.cause)?.label || "—"} />
                       <Recap label="Essence précédente" value={state.essencePrecedente || "—"} />
@@ -1050,17 +1129,18 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                 Votre campagne de plantation est enregistrée. Le calendrier des étapes a été généré automatiquement.
                 Vous pouvez maintenant suivre la progression et enregistrer vos observations de reprise.
               </p>
-              <div className="flex items-center justify-center gap-2 pt-2">
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                 <Button
                   variant="outline"
                   onClick={() => {
                     setState({ ...INITIAL, ...(prefill || {}) })
                     setPlantsEditesManuellement(Boolean(prefill?.nombrePlants))
+                    setBudgetEditeManuellement(Boolean(prefill?.budgetPrevu))
                   }}
                 >
                   Nouvelle campagne
                 </Button>
-                <Button onClick={() => onOpenChange(false)} className="bg-gradient-to-r from-green-500 to-emerald-600 text-white">
+                <Button onClick={() => { onVoirCampagnes?.(); onOpenChange(false) }} className="bg-gradient-to-r from-green-500 to-emerald-600 text-white">
                   Voir mes campagnes
                 </Button>
               </div>
@@ -1070,32 +1150,65 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
 
         {/* Footer navigation */}
         {state.step < 6 && (
-          <div className="flex-shrink-0 flex items-center justify-between border-t pt-4">
-            <div>
-              {state.step > 1 && (
-                <Button variant="ghost" onClick={prev}>
-                  <ChevronLeft className="h-4 w-4 mr-1" />Retour
-                </Button>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-                <X className="h-4 w-4 mr-1" />Annuler
+          <div className="flex-shrink-0 flex flex-wrap items-center gap-2 border-t pt-4">
+            {state.step > 1 && (
+              <Button variant="ghost" className="h-11" onClick={prev}>
+                <ChevronLeft className="h-4 w-4 mr-1" />Retour
               </Button>
-              {state.step < 5 ? (
-                <Button onClick={next} disabled={!canContinue()}>
-                  Suivant<ChevronRight className="h-4 w-4 ml-1" />
-                </Button>
-              ) : (
-                <Button onClick={handleSubmit} disabled={submitting} className="bg-gradient-to-r from-green-500 to-emerald-600 text-white">
-                  {submitting ? "Création..." : "Créer la campagne"}
-                </Button>
-              )}
-            </div>
+            )}
+            <Button variant="outline" className="ml-auto h-11" onClick={() => onOpenChange(false)}>
+              <X className="h-4 w-4 mr-1" />Annuler
+            </Button>
+            {/* Sur téléphone, l'action principale occupe sa propre ligne. */}
+            {state.step < 5 ? (
+              <Button className="h-11 w-full sm:w-auto" onClick={next} disabled={!canContinue()}>
+                Suivant<ChevronRight className="h-4 w-4 ml-1" />
+              </Button>
+            ) : (
+              <Button onClick={handleSubmit} disabled={submitting} className="h-11 w-full bg-gradient-to-r from-green-700 to-emerald-700 text-white sm:w-auto">
+                {submitting ? "Création..." : "Créer la campagne"}
+              </Button>
+            )}
           </div>
         )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** Nombre de la campagne, avec la règle du serveur et le motif du refus sous le champ. */
+function ChampCampagne({ champ, label, value, onValeur, placeholder }: {
+  champ: ChampNombreCampagne
+  label: string
+  value: string
+  onValeur: (valeur: string) => void
+  placeholder?: string
+}) {
+  const id = `campagne-${champ}`
+  // Une saisie illisible arrive vide dans l'état : son motif vient du champ lui-même.
+  const [illisible, setIllisible] = React.useState("")
+  const motif = motifRefusCampagne(champ, value) || illisible
+  return (
+    <>
+      <Label htmlFor={id}>{label}</Label>
+      <ChampNombre
+        id={id}
+        entier={CHAMPS_NOMBRE_CAMPAGNE[champ].entier}
+        min={0}
+        value={value}
+        onChange={(e) => {
+          setIllisible("")
+          onValeur(e.target.value)
+        }}
+        onInvalid={(e) => {
+          e.preventDefault()
+          setIllisible(e.currentTarget.validationMessage)
+        }}
+        placeholder={placeholder}
+        aria-describedby={motif ? `${id}-erreur` : undefined}
+      />
+      {motif && <p id={`${id}-erreur`} role="alert" className="mt-1 text-xs text-red-700">{motif}</p>}
+    </>
   )
 }
 

@@ -6,7 +6,10 @@ vi.mock('@/lib/prisma', () => ({ default: {
   parcelleGeo: { findFirst: m.parcelle }, stationMeteo: { findFirst: m.station },
   meteoCache: { findUnique: m.cache, upsert: m.upsert },
 } }))
-vi.mock('@/lib/cache-helper', () => ({ getOrFetch: m.fetchCache }))
+vi.mock('@/lib/cache-helper', () => ({
+  getOrFetch: m.fetchCache,
+  getOrFetchAvecFraicheur: async (...args: unknown[]) => ({ valeur: await m.fetchCache(...args), perimeeDepuis: null }),
+}))
 import { getMeteoForParcelle } from '@/lib/meteo'
 
 function jour(date: string, precipitation: number): MeteoPrevision {

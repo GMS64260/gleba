@@ -90,6 +90,8 @@ export interface PlancheVignette {
 }
 
 export interface ArbreVignette {
+  type?: string
+  couleur?: string | null
   id: number
   posX: number
   posY: number
@@ -97,6 +99,7 @@ export interface ArbreVignette {
 }
 
 export interface ObjetVignette {
+  couleur?: string | null
   id: number
   type: string
   posX: number
@@ -107,6 +110,10 @@ export interface ObjetVignette {
 }
 
 export interface PlanVignetteDonnees {
+  /** Fond ou parcelles seuls, quand aucun élément du plan 2D n'est disponible. */
+  fondGlobal?: boolean
+  carte?: CarteAccueil
+  placementsAutomatiques?: number
   planches: PlancheVignette[]
   arbres: ArbreVignette[]
   objets: ObjetVignette[]

@@ -27,6 +27,7 @@
  *
  * À appeler dans une transaction qui tient déjà `verrouillerStockCommercial`.
  */
+import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import type { Prisma } from '@prisma/client'
 import { quantitesCaisse } from '@/lib/caisse/reservations'
 import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
@@ -54,6 +55,31 @@ export interface LotSorti {
 /** Clé du mouvement d'une sortie de lot lié : celle de sa consommation, ou de son comptage. */
 export function cleSortieLot(consommationId: number | null, date: Date, lotId: number): string {
   return consommationId != null ? `consommation:${consommationId}:lot:${lotId}` : `comptage:${date.getTime()}:lot:${lotId}`
+}
+
+/**
+ * Lots liés à un document qu'ont pris des sorties de Consommations, par sortie
+ * (revue du 2026-12-19). Ils sortent par le journal des mouvements et ne
+ * portent pas `consommationId` : comptée sur ce seul lien, une perte sur le
+ * reste d'un bon de livraison affichait 0 lot.
+ */
+export async function compterLotsDuJournal(
+  db: Pick<Tx, 'mouvementStockCommercial'>,
+  userId: string,
+  consommationIds: number[],
+): Promise<Map<number, number>> {
+  const nombre = new Map<number, number>()
+  if (!consommationIds.length) return nombre
+  const demandees = new Set(consommationIds)
+  const mouvements = await db.mouvementStockCommercial.findMany({
+    where: { userId, recolteId: { not: null }, cleIdempotence: { startsWith: 'consommation:' } },
+    select: { cleIdempotence: true },
+  })
+  for (const m of mouvements) {
+    const id = Number(/^consommation:(\d+):lot:/.exec(m.cleIdempotence ?? '')?.[1])
+    if (demandees.has(id)) nombre.set(id, (nombre.get(id) ?? 0) + 1)
+  }
+  return nombre
 }
 
 export interface SortieParLots {
@@ -94,6 +120,7 @@ export async function sortirParLots(
     select: {
       id: true, quantite: true, unite: true, date: true, cultureId: true, especeId: true,
       datePeremption: true, statutBioSnapshot: true, notes: true, createdAt: true, stockDisponibleCommercial: true,
+      recolteOrigineId: true,
     },
   })
   const reserves = candidats.length ? await quantitesCaisse(tx, userId) : new Map<string, number>()
@@ -144,10 +171,15 @@ export async function sortirParLots(
           quantite: prise, unite: lot.unite, ...marque,
           datePeremption: lot.datePeremption, statutBioSnapshot: lot.statutBioSnapshot,
           notes: lot.notes ?? `Part sortie de la récolte #${lot.id}`,
+          // Lignée : une part de la récolte saisie, pas une récolte de plus.
+          recolteOrigineId: lot.recolteOrigineId ?? lot.id,
         },
         select: { id: true },
       })
-      await tx.recolte.update({ where: { id: lot.id }, data: { quantite: auMillieme(lot.quantite - prise) } })
+      // La quantité est un champ de la fiche de récolte : sa version avance, pour
+      // qu'un formulaire ouvert avant la sortie soit prévenu au lieu de réécrire
+      // l'ancienne quantité (stock fantôme).
+      await tx.recolte.update({ where: { id: lot.id }, data: { quantite: auMillieme(lot.quantite - prise), ...INCREMENT_VERSION } })
       sortis.push({ id: part.id, quantite: prise, reliquatId: lot.id })
     }
     restant = auMillieme(restant - prise)

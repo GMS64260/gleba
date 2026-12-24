@@ -3,7 +3,10 @@
 import * as React from "react"
 
 import { formatDistance } from "@/lib/plan-fond-utils"
+import { abriPlanche, estAbri } from "@/lib/jardin/abris-plan"
 import { couleurObjet, typeObjet } from "@/lib/jardin/objets-plan"
+import { etiquettePlanche, largeurTexte } from "@/lib/jardin/etiquette-planche"
+import { empriseNomPlanche } from "@/lib/jardin/cadre-plan"
 import { COULEURS_TYPES_ARBRE } from "@/lib/verger/types-arbre"
 
 export interface SelectionItem {
@@ -382,6 +385,16 @@ interface GardenViewProps {
   ) => void
   scale?: number // pixels per meter
   onScaleChange?: (scale: number) => void
+  /** Chaque nouvelle valeur ramène le défilement au cadrage d'ouverture (Recentrer). */
+  recadrage?: number
+  /**
+   * Cadre limité à ce qui est affiché. Par défaut, le cadre compte les noms
+   * des planches et la projection adulte des arbres même masqués : masquer
+   * un calque ne fait pas sauter le plan. La tuile Plan de l'accueil, qui les
+   * masque toujours, cadre sur ce qu'elle montre, comme la boîte qu'elle
+   * donne au plan (D357).
+   */
+  cadreAffichageSeul?: boolean
   // Couleurs personnalisables
   plancheColor?: string
   selectedColor?: string
@@ -416,7 +429,10 @@ export function GardenView({
   onArbreMoveEnd,
   scale = 50,
   onScaleChange,
+  recadrage,
+  cadreAffichageSeul = false,
   plancheColor = "#8B5A2B",
+  selectedColor = "#3f6b4f",
   gridColor = "#e5e7eb",
   backgroundImage,
   tool = 'select',
@@ -426,6 +442,9 @@ export function GardenView({
   liaisons,
 }: GardenViewProps) {
   const calques: GardenLayers = { ...DEFAULT_LAYERS, ...layers }
+  // Valeurs simples pour le cadrage : `calques` est un objet neuf à chaque rendu.
+  const nomsDansLeCadre = !cadreAffichageSeul || calques.etiquettes
+  const projectionDansLeCadre = !cadreAffichageSeul || calques.projectionAdulte
   const svgRef = React.useRef<SVGSVGElement>(null)
   const containerRef = React.useRef<HTMLDivElement>(null)
   const [dragging, setDragging] = React.useState<{ type: 'planche' | 'objet' | 'arbre'; id: string | number } | null>(null)
@@ -453,6 +472,16 @@ export function GardenView({
   const scrollRef = React.useRef<HTMLDivElement>(null)
   const panStart = React.useRef<{ clientX: number; clientY: number; scrollLeft: number; scrollTop: number } | null>(null)
   const [panning, setPanning] = React.useState(false)
+
+  // D384 : le glissement fait défiler ce conteneur ; « Recentrer » le ramène
+  // donc au cadrage d'ouverture en plus de l'échelle, sinon le haut du plan
+  // restait hors champ.
+  React.useEffect(() => {
+    const scroller = scrollRef.current
+    if (!scroller) return
+    scroller.scrollLeft = 0
+    scroller.scrollTop = 0
+  }, [recadrage])
 
   // Outils mesure/calibration : points cliqués (monde, mètres) + survol live.
   // Le point n'est posé qu'au pointerup si le doigt/curseur n'a pas bougé,
@@ -531,7 +560,9 @@ export function GardenView({
     // chaque mousemove décalait la conversion, faisant « fuir » l'élément
     // déplacé vers des coordonnées de plus en plus négatives. Le viewBox est
     // figé le temps du drag puis réajusté à la fin (dragging → null).
-    if (dragging || fondDragging) return
+    // Même règle pour un déplacement groupé : le cadre bougeait pendant le
+    // geste et deux planches déplacées ensemble étaient enregistrées trop loin.
+    if (dragging || groupDrag || fondDragging) return
 
     // Inclure l'image de fond meme s'il n'y a pas d'elements
     const hasElements = planches.length > 0 || objets.length > 0 || arbres.length > 0
@@ -541,41 +572,27 @@ export function GardenView({
 
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
 
-    // Inclure l'image de fond dans les bounds
-    if (hasBackground && bgImageSize) {
-      const imgX = backgroundImage.offsetX
-      const imgY = backgroundImage.offsetY
-      const imgW = bgImageSize.width * backgroundImage.scale
-      const imgH = bgImageSize.height * backgroundImage.scale
-
-      minX = Math.min(minX, imgX)
-      minY = Math.min(minY, imgY)
-      maxX = Math.max(maxX, imgX + imgW)
-      maxY = Math.max(maxY, imgY + imgH)
+    // Les éléments tournent autour de leur centre. Compter leur emprise
+    // réelle évite de rogner les rangs horizontaux au bord du plan.
+    const inclure = (x: number, y: number, w: number, h: number, rotation: number) => {
+      const angle = rotation * Math.PI / 180
+      const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle))
+      const dx = (w * cos + h * sin) / 2, dy = (w * sin + h * cos) / 2
+      minX = Math.min(minX, x + w / 2 - dx)
+      minY = Math.min(minY, y + h / 2 - dy)
+      maxX = Math.max(maxX, x + w / 2 + dx)
+      maxY = Math.max(maxY, y + h / 2 + dy)
     }
-
-    planches.forEach(p => {
-      const x = p.posX ?? 0
-      const y = p.posY ?? 0
-      const w = p.largeur ?? 1
-      const l = p.longueur ?? 1
-
-      minX = Math.min(minX, x)
-      minY = Math.min(minY, y)
-      maxX = Math.max(maxX, x + w)
-      maxY = Math.max(maxY, y + l)
-    })
-
-    objets.forEach(o => {
-      minX = Math.min(minX, o.posX)
-      minY = Math.min(minY, o.posY)
-      maxX = Math.max(maxX, o.posX + o.largeur)
-      maxY = Math.max(maxY, o.posY + o.longueur)
-    })
+    if (hasBackground && bgImageSize) {
+      inclure(backgroundImage.offsetX, backgroundImage.offsetY,
+        bgImageSize.width * backgroundImage.scale, bgImageSize.height * backgroundImage.scale, backgroundImage.rotation)
+    }
+    for (const p of planches) inclure(p.posX ?? 0, p.posY ?? 0, p.largeur ?? 0.8, p.longueur ?? 2, p.rotation2D ?? 0)
+    for (const o of objets) inclure(o.posX, o.posY, o.largeur, o.longueur, o.rotation2D)
 
     arbres.forEach(a => {
       // Inclure la projection adulte (cercle pointillé) dans le cadrage
-      const r = Math.max(a.envergure, envergureProjetee(a) ?? 0) / 2
+      const r = Math.max(a.envergure, projectionDansLeCadre ? envergureProjetee(a) ?? 0 : 0) / 2
       minX = Math.min(minX, a.posX - r)
       minY = Math.min(minY, a.posY - r)
       maxX = Math.max(maxX, a.posX + r)
@@ -588,20 +605,37 @@ export function GardenView({
     if (maxX === -Infinity) maxX = 10
     if (maxY === -Infinity) maxY = 8
 
-    // Ajouter une marge. L'origine reste toujours dans le cadre (x, y ≤ -1) :
+    // Dans l’éditeur, l’origine reste toujours dans le cadre (x, y ≤ -1) :
     // la largeur se mesure donc depuis ce bord gauche, pas depuis minX, sinon
     // une parcelle filtrée loin de l'origine (planches à x = 45 m) tombait
     // en partie ou entièrement hors du cadre.
     const margin = 1
-    const x = Math.min(minX - margin, -1)
-    const y = Math.min(minY - margin, -1)
+    // Le nom d'une planche, centré sur elle, peut déborder cette marge : le
+    // cadre le contient aussi, sinon l'écran et l'export PNG le rognaient
+    // (D357). Masqué, il compte encore, sauf pour un cadre limité à ce qui
+    // est affiché (`cadreAffichageSeul`).
+    const margeNom = 0.2
+    let gauche = minX - margin, haut = minY - margin
+    let droite = maxX + margin, bas = maxY + margin
+    if (nomsDansLeCadre) {
+      planches.forEach(p => {
+        const nom = empriseNomPlanche(p)
+        gauche = Math.min(gauche, nom.minX - margeNom)
+        haut = Math.min(haut, nom.minY - margeNom)
+        droite = Math.max(droite, nom.maxX + margeNom)
+        bas = Math.max(bas, nom.maxY + margeNom)
+      })
+    }
+    // Dans la vignette, une ferme loin de l'origine doit remplir la tuile.
+    const x = cadreAffichageSeul ? gauche : Math.min(gauche, -1)
+    const y = cadreAffichageSeul ? haut : Math.min(haut, -1)
     setViewBox({
       x,
       y,
-      w: Math.max(maxX + margin - x, 10),
-      h: Math.max(maxY + margin - y, 8)
+      w: cadreAffichageSeul ? droite - x : Math.max(droite - x, 10),
+      h: cadreAffichageSeul ? bas - y : Math.max(bas - y, 8)
     })
-  }, [planches, objets, arbres, backgroundImage, bgImageSize, dragging, fondDragging])
+  }, [planches, objets, arbres, backgroundImage, bgImageSize, dragging, groupDrag, fondDragging, nomsDansLeCadre, projectionDansLeCadre, cadreAffichageSeul])
 
   // Check if an item is in the current selection
   const isItemSelected = React.useCallback((type: SelectionItem['type'], id: string | number) => {
@@ -655,27 +689,28 @@ export function GardenView({
     }
   }
 
+  const selectionEtiquette = (id: string, multiple: boolean): SelectionItem[] => {
+    const planche = { type: 'planche' as const, id }
+    if (!multiple) return [planche]
+    return selectedPlanches.has(id)
+      ? selection.filter(item => !(item.type === 'planche' && item.id === id))
+      : [...selection, planche]
+  }
+
   // Une étiquette sélectionne son élément sans amorcer son déplacement.
   const handleEtiquettePointerDown = (event: React.PointerEvent, id: string) => {
     if (toolActive || !onSelectionChange) return
     event.stopPropagation()
     registerPointer(event)
     if (activePointers.current.size > 1) return
-    const nouvelle = event.shiftKey
-      ? isItemSelected('planche', id) ? selection.filter(item => !(item.type === 'planche' && item.id === id)) : [...selection, { type: 'planche' as const, id }]
-      : [{ type: 'planche' as const, id }]
+    const nouvelle = selectionEtiquette(id, event.shiftKey)
     tapSelection.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, seuil: event.pointerType === 'touch' || event.pointerType === 'pen' ? 6 : 0, selection: nouvelle }
     setDragging(null)
     setGroupDrag(null)
     setMarquee(null)
     panStart.current = null
     setPanning(false)
-    if (event.shiftKey) {
-      const presente = isItemSelected('planche', id)
-      onSelectionChange?.(presente ? selection.filter(item => !(item.type === 'planche' && item.id === id)) : [...selection, { type: 'planche', id }])
-      return
-    }
-    onSelectionChange?.([{ type: 'planche', id }])
+    onSelectionChange(nouvelle)
   }
 
   const handleItemPointerDown = (e: React.PointerEvent, type: SelectionItem['type'], id: string | number) => {
@@ -1009,23 +1044,29 @@ export function GardenView({
   }
 
   // Dimensions en pixels : au minimum la taille du conteneur
-  const svgWidth = Math.max(viewBox.w * scale, containerSize.width)
-  const svgHeight = Math.max(viewBox.h * scale, containerSize.height)
+  const svgWidth = cadreAffichageSeul ? containerSize.width : Math.max(viewBox.w * scale, containerSize.width)
+  const svgHeight = cadreAffichageSeul ? containerSize.height : Math.max(viewBox.h * scale, containerSize.height)
 
   // ViewBox effectif : couvre le contenu ET remplit le conteneur
   const effectiveViewBox = React.useMemo(() => {
+    // L'aperçu utilise le centrage natif du SVG (xMidYMid meet).
+    if (cadreAffichageSeul) return viewBox
     return {
       x: viewBox.x,
       y: viewBox.y,
       w: svgWidth / scale,
       h: svgHeight / scale,
     }
-  }, [viewBox, svgWidth, svgHeight, scale])
+  }, [viewBox, svgWidth, svgHeight, scale, cadreAffichageSeul])
+
+  const echelleRendu = cadreAffichageSeul ? Math.min(svgWidth / viewBox.w, svgHeight / viewBox.h) : scale
+  const metres = scale >= 40 ? 1 : scale >= 20 ? 2 : scale >= 8 ? 5 : 10
 
   // Générer les lignes de grille basées sur le viewBox effectif
   const gridLines = React.useMemo(() => {
     const lines: { x1: number; y1: number; x2: number; y2: number; type: 'small' | 'medium' | 'large' }[] = []
 
+    if (!calques.grille) return lines
     // Arrondir aux mètres pour aligner la grille
     const startX = Math.floor(effectiveViewBox.x)
     const endX = Math.ceil(effectiveViewBox.x + effectiveViewBox.w)
@@ -1045,7 +1086,7 @@ export function GardenView({
     }
 
     return lines
-  }, [effectiveViewBox])
+  }, [effectiveViewBox, calques.grille])
 
   return (
     <div ref={containerRef} className="h-full w-full relative">
@@ -1070,6 +1111,21 @@ export function GardenView({
         onPointerCancel={handlePointerUp}
         onClick={handleSvgClick}
       >
+        <style>{`
+          [data-selection-planche]:focus { outline: none; }
+          [data-selection-planche][role="button"]:hover rect {
+            stroke: #27452f;
+            stroke-width: 1.5;
+            stroke-opacity: 1;
+            fill-opacity: 1;
+          }
+          [data-selection-planche][role="button"]:focus-visible rect {
+            stroke: #075569;
+            stroke-width: 2;
+            stroke-opacity: 1;
+            stroke-dasharray: 4 2;
+          }
+        `}</style>
         <defs>
           <linearGradient id="garden-background" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#f4f8ee" />
@@ -1245,7 +1301,7 @@ export function GardenView({
         )}
 
         {/* Grille de fond - lignes réelles */}
-        {calques.grille && <g className="grid-lines">
+        {calques.grille && <g className="grid-lines" pointerEvents="none">
           {gridLines.map((line, i) => (
             <line
               key={i}
@@ -1488,7 +1544,7 @@ export function GardenView({
                     style={{ pointerEvents: "none" }}
                   />
                 </>
-              ) : objet.type === 'serre' || objet.type === 'tunnel' ? (
+              ) : estAbri(objet) ? (
                 // Serre ou tunnel : forme semi-transparente (voile)
                 <>
                   <rect
@@ -1625,6 +1681,8 @@ export function GardenView({
           const r = arbre.envergure / 2
           const projetee = calques.projectionAdulte ? envergureProjetee(arbre) : null
           const rAdulte = projetee ? projetee / 2 : null
+          // Le nom tient sous la couronne, même quand les arbres se touchent.
+          const corpsNom = Math.min(11 / scale, 2 * r / Math.max(3, largeurTexte(arbre.nom)))
           // Couronne organique déterministe (stable d'un render à l'autre)
           const couronne = blobPath(r, arbre.id + 1)
           const feuillageInterne = blobPath(r * 0.55, arbre.id + 40)
@@ -1706,13 +1764,13 @@ export function GardenView({
               {calques.etiquettes && (
                 <text
                   x={0}
-                  y={Math.max(r, rAdulte ?? 0) + 0.25}
+                  y={Math.max(r, rAdulte ?? 0) + corpsNom}
                   textAnchor="middle"
-                  fontSize={Math.min(r * 0.5, 0.25)}
+                  fontSize={corpsNom}
                   fill="#1f2937"
                   fontWeight="600"
                   stroke="#ffffff"
-                  strokeWidth={0.04}
+                  strokeWidth={corpsNom * 0.22}
                   strokeLinejoin="round"
                   paintOrder="stroke"
                   style={{ pointerEvents: "none" }}
@@ -1730,7 +1788,7 @@ export function GardenView({
           const y = planche.posY ?? 0
           const w = planche.largeur ?? 0.8
           const l = planche.longueur ?? 2
-          const isSelected = selectedPlanches.has(planche.id)
+          const abri = abriPlanche(planche, objets)
           const isDraggingThis = dragging?.type === 'planche' && dragging.id === planche.id
 
           return (
@@ -1757,8 +1815,8 @@ export function GardenView({
                 width={w}
                 height={l}
                 fill={plancheColor}
-                stroke={isSelected ? "#3b82f6" : isDraggingThis ? "#60a5fa" : shade(plancheColor, -0.35)}
-                strokeWidth={isSelected ? 0.1 : isDraggingThis ? 0.08 : 0.035}
+                stroke={isDraggingThis ? selectedColor : shade(plancheColor, -0.35)}
+                strokeWidth={isDraggingThis ? 0.08 : 0.035}
                 rx={0.05}
               />
               <rect
@@ -1770,22 +1828,6 @@ export function GardenView({
                 rx={0.05}
                 style={{ pointerEvents: "none" }}
               />
-              {/* Halo de selection */}
-              {isSelected && (
-                <rect
-                  x={-0.05}
-                  y={-0.05}
-                  width={w + 0.1}
-                  height={l + 0.1}
-                  fill="none"
-                  stroke="#3b82f6"
-                  strokeWidth={0.05}
-                  strokeDasharray="0.2 0.1"
-                  rx={0.08}
-                />
-              )}
-              {/* Nom */}
-
               {/* Cultures en cours - sillons en pointillés */}
               {planche.cultures.length > 0 && (
                 <>
@@ -1864,7 +1906,7 @@ export function GardenView({
                     }
                     // Zoom sémantique : sous 10 px/m une plante fait < 3 px,
                     // on retombe sur la zone teintée (plus lisible et léger).
-                    const dessinePlants = plantsParRang > 0 && scale >= 10
+                    const dessinePlants = plantsParRang > 0 && echelleRendu >= 10
                     // Silhouette selon la famille botanique ; fruits/gousses
                     // superposés quand la culture approche la maturité.
                     const silhouette = silhouettePour(culture.espece.famille?.id)
@@ -1875,7 +1917,7 @@ export function GardenView({
                       <g key={`culture-${culture.id}`}>
                         {/* Silhouette unitaire (rayon 1) de la famille botanique,
                             instanciée par plante via <use>. */}
-                        <defs>{defsCulture(culture.id, silhouette, couleur, culture.id * 7)}</defs>
+                        {dessinePlants && <defs>{defsCulture(culture.id, silhouette, couleur, culture.id * 7)}</defs>}
                         {/* Fond coloré de la zone culture (plus soutenu quand
                             les plantes ne sont pas dessinées) */}
                         <rect
@@ -1939,19 +1981,15 @@ export function GardenView({
                             )
                           })}
 
-                        {/* Label de la culture */}
-
                       </g>
                     )
                   })}
-
-                  {/* Texte : nom de la première culture ou compteur */}
 
                 </>
               )}
 
               {/* Couvert translucide des planches sous abri (Serre/Tunnel/Châssis) */}
-              {(planche.type === 'Serre' || planche.type === 'Tunnel' || planche.type === 'Châssis') && (
+              {abri && (
                 <g style={{ pointerEvents: "none" }}>
                   <rect
                     x={-0.06}
@@ -1964,7 +2002,7 @@ export function GardenView({
                     strokeWidth={0.035}
                     rx={0.1}
                   />
-                  {planche.type !== 'Châssis' &&
+                  {abri === 'haut' &&
                     Array.from({ length: Math.max(1, Math.floor(l / 0.7)) }).map((_, i) => (
                       <line
                         key={i}
@@ -1984,78 +2022,69 @@ export function GardenView({
           )
         })}
 
-        {/* Les libellés sont au-dessus des géométries : leur texte peut dépasser
-            une planche étroite sans faire sélectionner sa voisine au toucher. */}
+        {/* Liseré au-dessus du feuillage et des abris, fixe en pixels même au dézoom. */}
+        {planches.filter(p => selectedPlanches.has(p.id)).map(p => {
+          const w = p.largeur ?? 0.8
+          const l = p.longueur ?? 2
+          return (
+            <g
+              key={p.id} pointerEvents="none" fill="none"
+              transform={`translate(${p.posX ?? 0} ${p.posY ?? 0}) rotate(${p.rotation2D ?? 0} ${w / 2} ${l / 2})`}
+            >
+              <rect width={w} height={l} rx={0.08} stroke="#fffdf6" strokeWidth={4} vectorEffect="non-scaling-stroke" />
+              <rect width={w} height={l} rx={0.08} stroke={selectedColor} strokeWidth={2} vectorEffect="non-scaling-stroke" />
+            </g>
+          )
+        })}
+
+        {/* Une seule cible par planche, au-dessus des végétaux. Le contour natif
+            du focus SVG serait agrandi par le zoom (5 px deviennent 5 mètres). */}
         {calques.etiquettes && planches.map(planche => {
-          const x = planche.posX ?? 0
-          const y = planche.posY ?? 0
           const w = planche.largeur ?? 0.8
           const l = planche.longueur ?? 2
-          return <g key={'etiquettes-' + planche.id} transform={`translate(${x}, ${y}) rotate(${planche.rotation2D ?? 0}, ${w / 2}, ${l / 2})`}>
-            {calques.etiquettes && (
-                <text
-                  x={w / 2}
-                  y={l / 2}
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                  fontSize={Math.min(w * 0.4, l * 0.15, 0.4)}
-                  fill="#1f2937"
-                  fontWeight="600"
-                  stroke="#ffffff"
-                  strokeWidth={0.045}
-                  strokeLinejoin="round"
-                  paintOrder="stroke"
-                  style={{ pointerEvents: toolActive || !onSelectionChange ? "none" : "all", cursor: onSelectionChange ? "pointer" : undefined }}
-                  onPointerDown={event => handleEtiquettePointerDown(event, planche.id)}
-                  onKeyDown={event => { if (toolActive) return; if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelectionChange?.([{ type: 'planche', id: planche.id }]); onSelectionActivate?.([{ type: 'planche', id: planche.id }]) } }}
-                  role={onSelectionChange ? "button" : undefined} tabIndex={toolActive || !onSelectionChange ? -1 : 0} aria-label={`Détails de la planche ${planche.nom || planche.id}`} data-selection-planche={planche.id}
-                >
-                  {planche.nom || planche.id}
-                </text>
-              )}
-            {planche.cultures.slice(0, 3).map((culture, cultureIdx) => {
-              const zoneWidth = (planche.largeur || 0.8) / Math.min(planche.cultures.length, 3)
-              const zoneStartX = cultureIdx * zoneWidth
-              return <g key={'etiquette-culture-' + culture.id}>{calques.etiquettes && (
-                          <text
-                            x={zoneStartX + zoneWidth / 2}
-                            y={l - 0.2}
-                            textAnchor="middle"
-                            fontSize={0.14}
-                            fill="#1f2937"
-                            fontWeight="700"
-                            stroke="#ffffff"
-                            strokeWidth={0.035}
-                            strokeLinejoin="round"
-                            paintOrder="stroke"
-                            opacity={0.95}
-                            style={{ pointerEvents: toolActive || !onSelectionChange ? "none" : "all", cursor: onSelectionChange ? "pointer" : undefined }}
-                  onPointerDown={event => handleEtiquettePointerDown(event, planche.id)}
-                  onKeyDown={event => { if (toolActive) return; if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelectionChange?.([{ type: 'planche', id: planche.id }]); onSelectionActivate?.([{ type: 'planche', id: planche.id }]) } }}
-                  role={onSelectionChange ? "button" : undefined} tabIndex={toolActive || !onSelectionChange ? -1 : 0} aria-label={`Détails de ${culture.espece.nom ?? culture.espece.id}, planche ${planche.nom || planche.id}`} data-selection-planche={planche.id}
-                          >
-                            {culture.espece.nom ?? culture.espece.id}
-                          </text>
-                        )}</g>
-            })}
-            {calques.etiquettes && planche.cultures.length > 3 && (
-                    <text
-                      x={w / 2}
-                      y={l - 0.15}
-                      textAnchor="middle"
-                      dominantBaseline="middle"
-                      fontSize={0.12}
-                      fill="#4b5563"
-                      fontWeight="500"
-                      style={{ pointerEvents: toolActive || !onSelectionChange ? "none" : "all", cursor: onSelectionChange ? "pointer" : undefined }}
-                  onPointerDown={event => handleEtiquettePointerDown(event, planche.id)}
-                  onKeyDown={event => { if (toolActive) return; if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelectionChange?.([{ type: 'planche', id: planche.id }]); onSelectionActivate?.([{ type: 'planche', id: planche.id }]) } }}
-                  role={onSelectionChange ? "button" : undefined} tabIndex={toolActive || !onSelectionChange ? -1 : 0} aria-label={`Autres cultures de la planche ${planche.nom || planche.id}`} data-selection-planche={planche.id}
-                    >
-                      +{planche.cultures.length - 3} autres
-                    </text>
-                  )}
-          </g>
+          const nom = planche.nom || planche.id
+          const cultures = planche.cultures.map(c => c.espece.nom || c.espece.id)
+          const titre = [nom, ...cultures].join(" · ")
+          const etiquette = etiquettePlanche(nom, cultures, w, l, planche.rotation2D ?? 0, scale)
+          const { corps, largeur, hauteur, angle, detail } = etiquette
+          const selectionnee = selectedPlanches.has(planche.id)
+          const active = !toolActive && !!onSelectionChange
+          const cx = (planche.posX ?? 0) + w / 2
+          const cy = (planche.posY ?? 0) + l / 2
+          return (
+            <g
+              key={planche.id}
+              transform={`translate(${cx} ${cy}) rotate(${angle})`}
+              data-selection-planche={planche.id}
+              role={active ? "button" : undefined}
+              tabIndex={active ? 0 : undefined}
+              aria-pressed={active ? selectionnee : undefined}
+              aria-label={`Détails de la planche ${titre}`}
+              style={{ pointerEvents: active ? "all" : "none", cursor: active ? "pointer" : undefined, WebkitTapHighlightColor: "transparent" }}
+              onPointerDown={event => handleEtiquettePointerDown(event, planche.id)}
+              onKeyDown={event => {
+                if (!active || (event.key !== "Enter" && event.key !== " ")) return
+                event.preventDefault()
+                const nouvelle = selectionEtiquette(planche.id, event.shiftKey)
+                onSelectionChange(nouvelle)
+                if (nouvelle.length) onSelectionActivate?.(nouvelle)
+              }}
+            >
+              <title>{titre}</title>
+              <rect
+                x={-largeur / 2} y={-hauteur / 2} width={largeur} height={hauteur} rx={corps * 0.35}
+                fill={selectionnee ? "#27452f" : "#fffdf6"} fillOpacity={selectionnee ? 1 : 0.94}
+                stroke={selectionnee ? "#fffdf6" : "#425e45"} strokeOpacity={selectionnee ? 1 : 0.45}
+                strokeWidth={selectionnee ? 1.5 : 0.8} vectorEffect="non-scaling-stroke"
+              />
+              <text
+                y={corps * 0.34} textAnchor="middle" fontSize={corps} fontWeight="700"
+                fill={selectionnee ? "#ffffff" : "#1f2a24"} pointerEvents="none"
+              >
+                {nom}<tspan fontWeight="500" fill={selectionnee ? "#edf5de" : "#405747"}>{detail}</tspan>
+              </text>
+            </g>
+          )
         })}
 
         {/* Calque associations : liaisons favorables/défavorables entre planches */}
@@ -2167,14 +2196,17 @@ export function GardenView({
           )
         })()}
 
-        {/* Échelle */}
-        <g transform={`translate(${effectiveViewBox.x + 0.3}, ${effectiveViewBox.y + effectiveViewBox.h - 0.3})`}>
-          <rect x={-0.1} y={-0.25} width={1.4} height={0.4} fill="white" fillOpacity={0.8} rx={0.05} />
-          <line x1={0} y1={0} x2={1} y2={0} stroke="#374151" strokeWidth={0.04} />
-          <line x1={0} y1={-0.08} x2={0} y2={0.08} stroke="#374151" strokeWidth={0.04} />
-          <line x1={1} y1={-0.08} x2={1} y2={0.08} stroke="#374151" strokeWidth={0.04} />
-          <text x={0.5} y={-0.12} textAnchor="middle" fontSize={0.15} fill="#374151" fontWeight="500">1m</text>
-        </g>
+        {/* Échelle lisible de 6 à 120 px/m, absente des miniatures. */}
+        {!cadreAffichageSeul && (
+          <g
+            pointerEvents="none"
+            transform={`translate(${effectiveViewBox.x + 8 / scale} ${effectiveViewBox.y + effectiveViewBox.h - 8 / scale}) scale(${1 / scale})`}
+          >
+            <rect y={-28} width={metres * scale + 16} height={28} fill="#fffdf6" fillOpacity={0.92} rx={5} />
+            <path d={`M8 -10 v4 h${metres * scale} v-4`} stroke="#27452f" strokeWidth={1.5} fill="none" />
+            <text x={8 + metres * scale / 2} y={-13} textAnchor="middle" fontSize={11} fill="#27452f" fontWeight="600">{metres} m</text>
+          </g>
+        )}
       </svg>
       </div>
     </div>

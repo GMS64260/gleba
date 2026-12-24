@@ -128,7 +128,7 @@ export default function InvitationPage() {
                       : 'membre, avec droit de saisie'}
                   </strong>
                 </p>
-                <p className="mt-1 text-muted-foreground">
+                <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">
                   Adresse invitée : {invitation.emailInvite}
                 </p>
               </div>
@@ -148,7 +148,7 @@ export default function InvitationPage() {
                     </div>
                   )}
                   <div className="flex flex-wrap gap-2">
-                    <Button onClick={accepter} disabled={acceptation}>
+                    <Button onClick={accepter} disabled={acceptation} className="h-auto min-h-9 max-w-full whitespace-normal text-left">
                       {acceptation ? (
                         <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                       ) : (

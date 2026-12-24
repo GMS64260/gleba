@@ -121,3 +121,85 @@ describe('PATCH /api/elevage/ventes — correction d’une vente de lait cru', (
     expect(m.verifier).not.toHaveBeenCalled()
   })
 })
+
+// Revue du 2026-12-19 : redater une vente de lait dans un délai d'attente ne
+// disait rien, alors que l'enregistrer ce jour-là avertit.
+describe('PATCH /api/elevage/ventes — délai d’attente lait', () => {
+  const soin = {
+    date: new Date('2026-01-03T00:00:00Z'), finAttenteLait: new Date('2026-01-08T00:00:00Z'),
+    animal: { id: 7, nom: 'Biquette', identifiant: null }, lot: null,
+  }
+  const vente = { ...existante, date: new Date('2026-01-02T00:00:00Z'), quantite: 1, prixTotal: 1.2 }
+  beforeEach(() => {
+    m.soins.mockResolvedValue([soin])
+    m.venteAvant.mockResolvedValue(structuredClone(vente))
+    m.venteTx.mockResolvedValue(structuredClone(vente))
+    m.venteUpdate.mockImplementation(async ({ data }: { data: object }) => ({ ...vente, ...data }))
+  })
+  const corriger = async (corps: object) => {
+    const res = await appel('PATCH', { id: 12, ...corps })
+    return { status: res.status, warning: (await res.json()).warning }
+  }
+
+  it('redatée dans le délai : enregistrée, avec l’avertissement', async () => {
+    const r = await corriger({ date: '2026-01-05' })
+    expect(r.status).toBe(200)
+    expect(r.warning).toContain('Délai d\'attente lait actif sur 1 traitement(s) (Biquette, jusqu\'au 08/01/2026)')
+  })
+
+  it('redatée après le délai : aucun avertissement', async () => {
+    expect(await corriger({ date: '2026-01-09' })).toEqual({ status: 200, warning: null })
+  })
+
+  it('une correction sans rapport avec le lait ne relit pas les soins', async () => {
+    expect(await corriger({ notes: 'Marché de Pau' })).toEqual({ status: 200, warning: null })
+    expect(m.soins).not.toHaveBeenCalled()
+  })
+
+  it('confirmer la quantité ne tait pas le délai', async () => {
+    expect((await corriger({ date: '2026-01-05', confirmerLaitIndisponible: true })).warning).toContain('Biquette')
+  })
+
+  it('un volume corrigé le jour d’un traitement avertit aussi', async () => {
+    m.venteAvant.mockResolvedValue({ ...vente, date: new Date('2026-01-05T00:00:00Z') })
+    m.venteTx.mockResolvedValue({ ...vente, date: new Date('2026-01-05T00:00:00Z') })
+    m.venteUpdate.mockImplementation(async ({ data }: { data: object }) => ({ ...vente, date: new Date('2026-01-05T00:00:00Z'), ...data }))
+    expect((await corriger({ quantite: 2 })).warning).toContain('Biquette')
+  })
+})
+
+// Revue du 2026-12-19 : le contrôle se faisait avant la transaction et son
+// verrou ; deux ventes simultanées de 8 L sur 10 L collectés passaient.
+describe('ventes de lait cru — contrôle sous le verrou du compte', () => {
+  it('prend le verrou avant de lire le lait disponible, à la création', async () => {
+    const { verrouillerReglements } = await import('@/lib/comptabilite/verrou-reglements')
+    const verrou = vi.mocked(verrouillerReglements)
+
+    await appel('POST', venteLait)
+
+    expect(verrou).toHaveBeenCalled()
+    expect(verrou.mock.invocationCallOrder[0]).toBeLessThan(m.verifier.mock.invocationCallOrder[0])
+  })
+
+  it('une alerte levée dans la transaction rend le 422 confirmable, sans créer la vente', async () => {
+    m.verifier.mockResolvedValue(alerte)
+
+    const res = await appel('POST', venteLait)
+
+    expect(res.status).toBe(422)
+    expect((await res.json()).code).toBe('LAIT_INDISPONIBLE')
+    expect(m.venteCreate).not.toHaveBeenCalled()
+  })
+
+  it('même ordre pour une correction : verrou, puis contrôle, et 422 sans écriture', async () => {
+    const { verrouillerReglements } = await import('@/lib/comptabilite/verrou-reglements')
+    const verrou = vi.mocked(verrouillerReglements)
+    m.verifier.mockResolvedValue(alerte)
+
+    const res = await appel('PATCH', { id: 12, quantite: 30 })
+
+    expect(res.status).toBe(422)
+    expect(verrou.mock.invocationCallOrder[0]).toBeLessThan(m.verifier.mock.invocationCallOrder[0])
+    expect(m.venteUpdate).not.toHaveBeenCalled()
+  })
+})

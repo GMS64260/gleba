@@ -19,9 +19,9 @@
 
 import * as React from "react"
 import { Cloud, Droplets, Thermometer, Wind } from "lucide-react"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { CONDITIONS_APPLICATION_PHYTO } from "@/lib/phyto/mentions-legales"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 export interface WeatherData {
   temperatureC: number | null
@@ -75,8 +75,7 @@ export function WeatherFieldset({
             <Thermometer className="h-3 w-3 text-orange-500" />
             Température (°C)
           </Label>
-          <Input
-            type="number"
+          <ChampNombre negatif
             step="0.5"
             value={value.temperatureC ?? ""}
             onChange={(e) =>
@@ -91,8 +90,7 @@ export function WeatherFieldset({
             <Wind className="h-3 w-3 text-sky-500" />
             Vent (km/h)
           </Label>
-          <Input
-            type="number"
+          <ChampNombre
             step="0.5"
             value={value.ventKmh ?? ""}
             onChange={(e) =>
@@ -107,8 +105,7 @@ export function WeatherFieldset({
             <Droplets className="h-3 w-3 text-blue-500" />
             Hygrométrie (%)
           </Label>
-          <Input
-            type="number"
+          <ChampNombre entier
             min={0}
             max={100}
             step={1}
@@ -162,8 +159,7 @@ export function WeatherFieldset({
               })}
             </div>
             {value.pluie24h === true && (
-              <Input
-                type="number"
+              <ChampNombre
                 step="0.5"
                 value={value.pluie24hMm ?? ""}
                 onChange={(e) =>

@@ -10,12 +10,13 @@
 import * as React from "react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import type { DelaiAttente } from "@/lib/elevage/delais-saisie-libre"
+import { signalerFromagesEcartes } from "@/lib/elevage/signalement-fromages"
 import {
   DELAI_ATTENTE_MAX_J, corpsDelaisSaisis, delaisManquantsDuRefus, libelleDelaiAttente,
 } from "@/lib/elevage/delais-saisie-ecran"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 type Demande = {
   manquants: DelaiAttente[]
@@ -43,16 +44,24 @@ export function useSaisieDelaisAttente() {
   /**
    * PATCH d'une validation de soin ou d'injection. Sur le refus « délais
    * d'attente requis », demande les délais et rejoue ; rend la dernière
-   * réponse (le refus d'origine si la saisie est abandonnée).
+   * réponse (le refus d'origine si la saisie est abandonnée). `signaler` reçoit
+   * la réponse d'une validation réussie : par défaut, une alerte tout de suite ;
+   * une validation groupée les garde pour n'en ouvrir qu'une.
    */
   const validerSoin = React.useCallback(
-    async (url: string, corps: Record<string, unknown>, libelle?: string): Promise<Response> => {
-      const envoyer = (delais: Record<string, number> = {}) =>
-        fetch(url, {
+    async (url: string, corps: Record<string, unknown>, libelle?: string, signaler: (reponse: unknown) => void = signalerFromagesEcartes): Promise<Response> => {
+      const envoyer = async (delais: Record<string, number> = {}) => {
+        const reponse = await fetch(url, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...corps, ...delais }),
         })
+        // Un soin validé après coup peut écarter une traite déjà transformée :
+        // le tableau de bord, le calendrier, la tournée et l'onglet Soins le
+        // disent tous d'ici.
+        if (reponse.ok) signaler(await reponse.clone().json().catch(() => null))
+        return reponse
+      }
       const reponse = await envoyer()
       if (reponse.status !== 422) return reponse
       const manquants = delaisManquantsDuRefus(reponse.status, await reponse.clone().json().catch(() => null))
@@ -89,9 +98,8 @@ export function useSaisieDelaisAttente() {
           {demande?.manquants.map((delai) => (
             <div key={delai}>
               <Label htmlFor={`delai-attente-${delai}`}>{libelleDelaiAttente(delai)}</Label>
-              <Input
+              <ChampNombre entier
                 id={`delai-attente-${delai}`}
-                type="number"
                 inputMode="numeric"
                 min="0"
                 max={DELAI_ATTENTE_MAX_J}

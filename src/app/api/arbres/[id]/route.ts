@@ -1,5 +1,6 @@
 import { verifierSuiviIndividuel } from '@/lib/verger/suivi-individuel'
 import { ErreurVerger } from '@/lib/verger/erreur'
+import { exigerPlantationAvantRecoltes } from '@/lib/verger/date-recolte-arbre'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { suiviReglementActif, verifierSuppressionSourceReglee } from '@/lib/comptabilite/suivi-reglement-source'
 import { cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
@@ -117,6 +118,14 @@ export async function PUT(request: NextRequest, { params }: Params) {
     }
 
     const body = await request.json()
+    // Le nom est obligatoire, comme à la création : la fiche permettait de le
+    // retirer (équipe debug, D242). Absent du corps, il reste inchangé. Seul
+    // un RETRAIT est refusé : un arbre déjà sans nom (import, ancienne fiche)
+    // doit rester déplaçable sur le plan, qui renvoie le nom tel quel.
+    const nomSaisi: string | undefined = body.nom === undefined ? undefined : typeof body.nom === "string" ? body.nom.trim() : ""
+    if (nomSaisi !== undefined && nomSaisi === "" && (existing.nom ?? "").trim() !== "") {
+      return NextResponse.json({ error: "Le nom de l'arbre est obligatoire.", champ: "nom" }, { status: 400 })
+    }
 
     // Revue du 2026-10-23 : seul un CHANGEMENT de porte-greffe est contrôlé
     // (l'écran renvoie l'id en place) ; il doit être visible du compte.
@@ -180,6 +189,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // sous le verrou partagé avec les lots agrégés et bulk-parcelle.
       const avant = await tx.arbre.findUnique({ where: { id: arbreId, userId: session!.user.id } })
       if (!avant) throw new ErreurVerger("Arbre non trouvé", 404)
+      await exigerPlantationAvantRecoltes(tx, session!.user.id, [avant], datePlantation.value)
       const gpsLat =
         body.gpsLat !== undefined
           ? body.gpsLat == null || body.gpsLat === ""
@@ -236,7 +246,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       const arbre = await tx.arbre.update({
       where: { id: arbreId },
       data: {
-        nom: body.nom,
+        nom: nomSaisi,
         type: body.type,
         // Libellés libres normalisés à l'écriture (cf. `normaliserLibelle`) :
         // une espace de bordure créait une espèce en double dans les
@@ -314,7 +324,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
     invalidateKpi(session!.user.id)
     return NextResponse.json(arbre)
   } catch (err) {
-    if (err instanceof ErreurVerger || err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+    if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("PUT /api/arbres/[id] error:", err)
     return NextResponse.json(
       { error: "Erreur lors de la mise à jour" },
@@ -433,6 +444,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
         await tx.intervention.update({
           where: { id: intervention.id },
           data: {
+            version: { increment: 1 },
             arbreId: null,
             notes: intervention.notes ? `${snapshotArbre}\n${intervention.notes}` : snapshotArbre,
             ...(contexte ?? {}),

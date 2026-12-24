@@ -13,7 +13,7 @@
  * Deux conventions de stockage coexistent :
  *  - date SANS HEURE : saisie au jour seul lue minuit UTC (POST soins) ;
  *  - date AVEC HEURE : heure réelle de la 1re injection, posée par « Faite » ou
- *    « Dater » (`daterInjection` déplace la date du soin dessus).
+ *    « Corriger la date » (`daterInjection` déplace la date du soin dessus).
  */
 
 import { jourLocalISO } from "@/lib/accueil/classement"

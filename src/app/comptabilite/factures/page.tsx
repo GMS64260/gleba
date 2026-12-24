@@ -23,7 +23,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SelectNatif } from "@/components/ui/select-natif"
-import { CATEGORIES_OPERATION, LABELS_CATEGORIE_OPERATION } from "@/lib/facture-regles"
+import { CATEGORIES_OPERATION, LABELS_CATEGORIE_OPERATION, formatJourPiece } from "@/lib/facture-regles"
 import { getAvailableYears } from "@/components/year-selector"
 import { useExploitation } from '@/hooks/use-exploitation'
 import { useToast } from "@/hooks/use-toast"
@@ -34,14 +34,17 @@ import { construireImpayees, type FactureImpayee, type Impayee } from '@/lib/com
 import { ancienneteImpayee } from '@/lib/comptabilite/anciennete-impayees'
 import { projeterDevisesImpayees, ventilerImpayeesParDevise, type ImpayeeEnDevise } from '@/lib/comptabilite/ventilation-impayees'
 import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
-import { adresseDeFiche, clientDesigneParNom } from '@/lib/comptabilite/rattachement-client'
+import { adresseDeFiche, clientDesigneParNom, optionsClients } from '@/lib/comptabilite/rattachement-client'
 import { formatSiren, formatSiret } from '@/lib/siret'
 import { ChoisirStock, prixHTDuStock } from '@/components/commercial/ChoisirStock'
 import type { ArticleStockCommercial } from '@/lib/commercial/stock-types'
 import { DocumentsCommerciaux } from '@/components/commercial/DocumentsCommerciaux'
+import { envoyerAvecConfirmationLait } from '@/lib/elevage/confirmation-lait'
 import { EnvoyerDocument } from '@/components/commercial/EnvoyerDocument'
 import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
 import { lignesAvoirVentile, ventilationOrigine } from '@/lib/comptabilite/ventilation-avoir'
+import { arrondir, montantsLigne } from '@/lib/commercial/regles'
+import { ChampDecimal, ChampDecimalNombre, ChampNombre } from '@/components/ui/champ-decimal'
 
 interface LigneFacture {
   articleStockType?: string | null
@@ -289,8 +292,16 @@ export default function FacturesPage() {
   const avoirMultiTaux = tauxOrigineAvoir.length > 1
   const avoirVentileSaisi = Object.values(avoirData.ventilation).some((v) => (parseFloat(v) || 0) > 0)
 
-  const fetchImpayees = React.useCallback(async () => {
-    setIsLoading(true)
+  // `squelette` à faux : relecture après un règlement (D374, onglet Impayées).
+  // La liste reste montée derrière la fenêtre des règlements : l'utilisateur
+  // relit le versement et le reste à payer.
+  // Numéro de la dernière demande : la fenêtre restant ouverte, un règlement
+  // puis son annulation lancent deux relectures, et la plus ancienne, si elle
+  // répond la dernière, ne remplace pas la liste à jour.
+  const demandeImpayees = React.useRef(0)
+  const fetchImpayees = React.useCallback(async (squelette = true) => {
+    const numero = ++demandeImpayees.current
+    if (squelette) setIsLoading(true)
     try {
       const [ventesRes, manuellesRes, facturesRes] = await Promise.all([
         // Une vente d'élevage à crédit est un impayé quel que soit son exercice,
@@ -321,13 +332,14 @@ export default function FacturesPage() {
       // QA cmsqlqcuq / cmsqmbfxs — l'agrégation vit dans une fonction partagée :
       // elle impute les avoirs sur leur facture d'origine (comme le Bilan) et
       // écarte les ventes déjà portées par une facture (double comptage).
+      if (numero !== demandeImpayees.current) return
       const { items } = construireImpayees({ factures, ventes, ventesManuelles })
       // Devise figée de chaque créance, lue dans ses pièces sources.
       setImpayees(projeterDevisesImpayees(items, { factures, ventesManuelles }))
     } catch {
-      toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
+      if (numero === demandeImpayees.current) toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
     } finally {
-      setIsLoading(false)
+      if (numero === demandeImpayees.current) setIsLoading(false)
     }
   }, [toast])
 
@@ -336,11 +348,22 @@ export default function FacturesPage() {
   // avoirs, encaissements) sortaient du seul écran qui les gère.
   const [selectedYear, setSelectedYear] = React.useState(new Date().getFullYear())
   const years = React.useMemo(() => getAvailableYears(), [])
+  // D419 — un lien de la recherche globale porte l'exercice de la facture
+  // (`?annee=`) : sans lui, une facture de l'an passé restait hors de la liste.
+  React.useEffect(() => {
+    const annee = Number(new URLSearchParams(window.location.search).get('annee'))
+    if (Number.isInteger(annee) && years.includes(annee)) setSelectedYear(annee)
+  }, [years])
+  // Numéro de la dernière demande : la réponse d'un exercice quitté entre-temps
+  // ne remplace pas la liste de l'exercice affiché (équipe debug, D165).
+  const demandeEmises = React.useRef(0)
   const fetchFacturesEmises = React.useCallback(async () => {
+    const numero = ++demandeEmises.current
     try {
       const res = await fetch(`/api/comptabilite/factures?year=${selectedYear}`)
       if (res.ok) {
         const data = await res.json()
+        if (numero !== demandeEmises.current) return
         setFacturesEmises(Array.isArray(data) ? data : (data.data || data.factures || []))
       }
     } catch {
@@ -353,6 +376,29 @@ export default function FacturesPage() {
   const rafraichirFactures = React.useCallback(async () => {
     await Promise.all([fetchFacturesEmises(), fetchImpayees()])
   }, [fetchFacturesEmises, fetchImpayees])
+  const relireApresReglement = React.useCallback(async () => {
+    await Promise.all([fetchFacturesEmises(), fetchImpayees(false)])
+  }, [fetchFacturesEmises, fetchImpayees])
+  // Règlements d'une créance de l'onglet Impayées. La fenêtre vit hors de la
+  // ligne : un versement qui solde la créance retire la ligne, et la fenêtre
+  // doit rester ouverte sur le versement confirmé (D374).
+  const [reglementsImpayee, setReglementsImpayee] = React.useState<Pick<Impayee, 'source' | 'id'> | null>(null)
+  const [reglementsImpayeeOuverts, setReglementsImpayeeOuverts] = React.useState(false)
+  // Sans DialogTrigger, Radix ne rend pas le focus à la fermeture : la page le
+  // rend au bouton qui a ouvert la fenêtre ou, si le versement a soldé la
+  // créance et retiré sa ligne, au contenu de l'onglet.
+  const boutonReglementsImpayee = React.useRef<HTMLButtonElement | null>(null)
+  const ongletImpayees = React.useRef<HTMLDivElement | null>(null)
+  const rendreFocusApresReglements = React.useCallback((event: Event) => {
+    event.preventDefault()
+    const bouton = boutonReglementsImpayee.current
+    ;(bouton?.isConnected ? bouton : ongletImpayees.current)?.focus()
+  }, [])
+  // La fenêtre vit dans l'onglet : le quitter, y compris par l'historique du
+  // navigateur, la démonte. Elle ne doit pas se rouvrir seule au retour.
+  React.useEffect(() => {
+    if (activeTab !== 'impayees') setReglementsImpayeeOuverts(false)
+  }, [activeTab])
 
   React.useEffect(() => {
     void rafraichirFactures()
@@ -439,11 +485,9 @@ export default function FacturesPage() {
 
   /** Montants d'une ligne ; en franchise ou pour un client exonéré, la TVA est nulle quelle que soit la catégorie. */
   const calculerLigne = (l: LigneFacture, exonere: boolean): LigneFacture => {
-    const ht = Math.round(l.quantite * l.prixUnitaire * 100) / 100
     const tauxEffectif = exonere ? 0 : l.tauxChoisi
-    const tva = Math.round(ht * (tauxEffectif / 100) * 100) / 100
-    const ttc = Math.round((ht + tva) * 100) / 100
-    return { ...l, tauxTVA: tauxEffectif, montantHT: ht, montantTVA: tva, montantTTC: ttc }
+    // D341 — même arrondi décimal que les devis et les bons (23 × 5,5 % = 1,27).
+    return { ...l, tauxTVA: tauxEffectif, ...montantsLigne(l.quantite, l.prixUnitaire, tauxEffectif) }
   }
   const recalcLigne = (l: LigneFacture): LigneFacture => calculerLigne(l, sansTaxe)
 
@@ -479,9 +523,9 @@ export default function FacturesPage() {
     }
   }
 
-  const totalHT = lignes.reduce((s, l) => s + l.montantHT, 0)
-  const totalTVA = lignes.reduce((s, l) => s + l.montantTVA, 0)
-  const totalFacture = lignes.reduce((s, l) => s + l.montantTTC, 0)
+  const totalHT = arrondir(lignes.reduce((s, l) => s + l.montantHT, 0))
+  const totalTVA = arrondir(lignes.reduce((s, l) => s + l.montantTVA, 0))
+  const totalFacture = arrondir(lignes.reduce((s, l) => s + l.montantTTC, 0))
   // Ventilation par taux pour affichage
   const totauxParTaux: Record<number, { ht: number; tva: number }> = {}
   for (const l of lignes) {
@@ -502,10 +546,16 @@ export default function FacturesPage() {
     }
     setSavingFacture(true)
     try {
-      const res = await fetch('/api/comptabilite/factures', {
+      // Un fromage au lait écarté ou un stock promis à la boutique demande une
+      // confirmation (422 FROMAGE_LAIT_ECARTE, revue du 2026-12-19, ou
+      // STOCK_PROMIS_BOUTIQUE) ; la facture repart confirmée,
+      // avec la même clé de création (la première tentative n'a rien créé).
+      const envoi = await envoyerAvecConfirmationLait((_confirmer, confirmations) => fetch('/api/comptabilite/factures', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}),
+          ...(confirmations.stockPromis ? { confirmerStockPromis: true } : {}),
           type: 'facture',
           cleCreationStock: cleStockFacture.current ||= crypto.randomUUID(),
           // Ticket cmvfljaru — fiche choisie : son id ; refus explicite : null ;
@@ -545,8 +595,10 @@ export default function FacturesPage() {
             montantTTC: l.montantTTC,
           })),
         }),
-      })
-      const json = await res.json()
+      }), { libelleConfirmerLaitEcarte: 'Facturer quand même', libelleConfirmerStockPromis: 'Facturer quand même' })
+      if (!envoi) return
+      const { res } = envoi
+      const json = envoi.json as { error?: string; data: { id: number; numero?: string | null; client?: { nom?: string | null } | null } }
       if (!res.ok) {
         toast({ variant: 'destructive', title: 'Erreur', description: json.error || 'Échec de la création' })
         return
@@ -754,7 +806,7 @@ export default function FacturesPage() {
           <TabsContent value="livraisons"><DocumentsCommerciaux type="livraison" onFacture={() => { void rafraichirFactures(); changerOnglet('emises') }} /></TabsContent>
 
           {/* Onglet Impayées */}
-          <TabsContent value="impayees">
+          <TabsContent value="impayees" ref={ongletImpayees}>
             <div className="grid gap-4 md:grid-cols-2 mb-6">
               <Card className={impayees.length > 0 ? "border-amber-200 bg-amber-50" : ""}>
                 <CardHeader className="pb-2">
@@ -825,7 +877,7 @@ export default function FacturesPage() {
                             {/* QA cmswu9r5x — le numéro était calculé par le
                                 helper mais jamais affiché. */}
                             <TableCell className="text-muted-foreground">{item.numero || '—'}</TableCell>
-                            <TableCell>{new Date(item.date).toLocaleDateString('fr-FR')}</TableCell>
+                            <TableCell>{formatJourPiece(item.date)}</TableCell>
                             <TableCell>
                               <Badge className={
                                 days > 30 ? "bg-red-100 text-red-800" :
@@ -841,7 +893,20 @@ export default function FacturesPage() {
                               {item.monnaie !== undefined ? (item.monnaie === null ? "—" : formatMontantDevise(item.montant, item.monnaie)) : item.source === 'Facture' ? formatPiece(item.montant, item.emetteurSnapshot, item.date) : formatMontant(item.montant)}
                             </TableCell>
                             <TableCell>
-                              <ReglementsDialog type={item.source} id={item.id} onChange={rafraichirFactures} />
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                aria-haspopup="dialog"
+                                aria-expanded={reglementsImpayeeOuverts && reglementsImpayee?.source === item.source && reglementsImpayee.id === item.id}
+                                onClick={(event) => {
+                                  boutonReglementsImpayee.current = event.currentTarget
+                                  setReglementsImpayee({ source: item.source, id: item.id })
+                                  setReglementsImpayeeOuverts(true)
+                                }}
+                              >
+                                Règlements
+                              </Button>
                             </TableCell>
                           </TableRow>
                         )
@@ -851,6 +916,18 @@ export default function FacturesPage() {
                 )}
               </CardContent>
             </Card>
+            {reglementsImpayee && (
+              <ReglementsDialog
+                key={`${reglementsImpayee.source}-${reglementsImpayee.id}`}
+                type={reglementsImpayee.source}
+                id={reglementsImpayee.id}
+                declencheur={false}
+                ouvert={reglementsImpayeeOuverts}
+                onOuvertChange={setReglementsImpayeeOuverts}
+                onCloseAutoFocus={rendreFocusApresReglements}
+                onChange={relireApresReglement}
+              />
+            )}
           </TabsContent>
 
           {/* Onglet Factures émises */}
@@ -867,7 +944,11 @@ export default function FacturesPage() {
                     title="Exercice"
                     className="w-[110px]"
                     value={String(selectedYear)}
-                    onChange={(e) => setSelectedYear(parseInt(e.target.value, 10))}
+                    onChange={(e) => {
+                      // Aucune ligne de l'exercice quitté ne reste cliquable pendant le chargement.
+                      setFacturesEmises([])
+                      setSelectedYear(parseInt(e.target.value, 10))
+                    }}
                   >
                     {years.map((y) => (
                       <option key={y} value={y}>{y}</option>
@@ -901,7 +982,7 @@ export default function FacturesPage() {
                       {facturesEmises.map((f) => (
                         <TableRow key={f.id}>
                           <TableCell className="font-medium">{f.numero}</TableCell>
-                          <TableCell>{new Date(f.date).toLocaleDateString("fr-FR")}</TableCell>
+                          <TableCell>{formatJourPiece(f.date)}</TableCell>
                           <TableCell className="capitalize">{f.type}</TableCell>
                           <TableCell className="max-w-[180px] truncate">{f.clientNom}</TableCell>
                           <TableCell className="max-w-[200px] truncate text-muted-foreground">
@@ -948,7 +1029,7 @@ export default function FacturesPage() {
                             }}>Retour en stock</Button>)}
                             <div className="flex flex-wrap items-center justify-end gap-1">
                               {['emise', 'payee'].includes(f.statut) && <EnvoyerDocument type="facture" id={f.id} numero={f.numero} />}
-                              {f.type !== 'avoir' && ['emise', 'payee'].includes(f.statut) && <ReglementsDialog type="Facture" id={f.id} onChange={rafraichirFactures} />}
+                              {f.type !== 'avoir' && ['emise', 'payee'].includes(f.statut) && <ReglementsDialog type="Facture" id={f.id} onChange={relireApresReglement} />}
                               {f.statut === "emise" && (
                                 <>
 
@@ -1052,9 +1133,9 @@ export default function FacturesPage() {
                       onChange={(e) => choisirFiche(e.target.value)}
                     >
                       <option value="">Sans fiche (saisie libre)</option>
-                      {clientsFiches.map((c) => (
+                      {optionsClients(clientsFiches).map(({ client: c, label }) => (
                         <option key={c.id} value={String(c.id)}>
-                          {c.nom}{c.siret ? ` · SIRET ${formatSiret(c.siret)}` : ""}
+                          {label}{c.siret ? ` · SIRET ${formatSiret(c.siret)}` : ""}
                         </option>
                       ))}
                     </SelectNatif>
@@ -1250,11 +1331,11 @@ export default function FacturesPage() {
                             {ligne.articleStockId && <div className="mt-1 text-xs text-green-800">Liée au stock <button type="button" className="underline" onClick={() => setLignes((ls) => ls.map((l) => l.id === ligne.id ? { ...l, articleStockType: null, articleStockId: null } : l))}>Détacher</button></div>}
                           </TableCell>
                           <TableCell>
-                            <Input
-                              type="number"
-                              step="0.001"
+                            {/* D416 — comme le prix : « 2,5 » kg ne devient pas 25. */}
+                            <ChampDecimalNombre
+                              aria-label="Quantité"
                               value={ligne.quantite}
-                              onChange={(e) => updateLigne(ligne.id, 'quantite', parseFloat(e.target.value) || 0)}
+                              onNombre={(n) => updateLigne(ligne.id, 'quantite', n ?? 0)}
                               className="w-20"
                             />
                           </TableCell>
@@ -1276,11 +1357,11 @@ export default function FacturesPage() {
                             </select>
                           </TableCell>
                           <TableCell>
-                            <Input
-                              type="number"
-                              step="0.01"
+                            {/* D416 — « 4,80 » accepté quelle que soit la langue du navigateur. */}
+                            <ChampDecimalNombre
+                              aria-label="Prix unitaire HT"
                               value={ligne.prixUnitaire}
-                              onChange={(e) => updateLigne(ligne.id, 'prixUnitaire', parseFloat(e.target.value) || 0)}
+                              onNombre={(n) => updateLigne(ligne.id, 'prixUnitaire', n ?? 0)}
                               className="w-24"
                             />
                           </TableCell>
@@ -1424,11 +1505,11 @@ export default function FacturesPage() {
                     <>
                       <div>
                         <Label>Montant TTC ({deviseAvoir ?? "…"}) *</Label>
-                        <Input
-                          type="number"
-                          step={deviseAvoir === "XPF" ? "1" : "0.01"}
+                        {/* D416 — la saisie est gardée avec un point, lue telle quelle à
+                            l'envoi ; en francs Pacifique, sans décimales. */}
+                        <ChampDecimal
                           value={avoirData.montant}
-                          onChange={(e) => setAvoirData({ ...avoirData, montant: e.target.value })}
+                          onValeur={(v) => setAvoirData({ ...avoirData, montant: deviseAvoir === "XPF" ? v.replace(/[.,].*$/, '') : v.replace(',', '.') })}
                           placeholder={deviseAvoir === "XPF" ? "0" : "0.00"}
                           required
                         />
@@ -1471,9 +1552,8 @@ export default function FacturesPage() {
                           <Label htmlFor={`avoir-taux-${t.taux}`}>
                             TVA {t.taux} % <span className="font-normal text-muted-foreground">(origine {t.ttc.toFixed(2).replace(".", ",")}{deviseAvoir ? ` ${deviseAvoir}` : ""} TTC)</span>
                           </Label>
-                          <Input
+                          <ChampNombre
                             id={`avoir-taux-${t.taux}`}
-                            type="number"
                             inputMode="decimal"
                             step="0.01"
                             min="0"

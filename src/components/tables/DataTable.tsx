@@ -78,6 +78,12 @@ interface DataTableProps<TData, TValue> {
   onRowClick?: (row: TData) => void
   onRowEdit?: (row: TData) => void
   onRowDelete?: (row: TData) => void
+  /**
+   * Liste paginée par le serveur : le tri lui est demandé (l'écran relit la
+   * page 1 dans l'ordre voulu) au lieu de trier les seules lignes chargées.
+   * Les colonnes que le serveur ne sait pas trier portent `enableSorting: false`.
+   */
+  onTriServeur?: (tri: SortingState) => void
   rowEditLabel?: string
   // Personnalisation
   title?: string
@@ -95,6 +101,11 @@ interface DataTableProps<TData, TValue> {
   // sélectionnée. `bulkActions` reçoit les lignes sélectionnées (sur l'ensemble
   // des pages du jeu filtré) et un rappel pour vider la sélection.
   enableRowSelection?: boolean
+  /**
+   * Identité d'une ligne. Sans elle, la sélection suit la POSITION : après un
+   * filtre ou un rechargement, la case cochée désigne une autre ligne (D162).
+   */
+  getRowId?: (row: TData, index: number) => string
   bulkActions?: (selectedRows: TData[], clearSelection: () => void) => React.ReactNode
   // Lignes réellement affichables après la recherche et les filtres du tableau
   // (toutes pages confondues). Sert aux actions calculées hors du tableau, qui
@@ -118,6 +129,7 @@ export function DataTable<TData, TValue>({
   onRowClick,
   onRowEdit,
   onRowDelete,
+  onTriServeur,
   rowEditLabel = "Modifier",
   title,
   searchPlaceholder = "Rechercher...",
@@ -127,6 +139,7 @@ export function DataTable<TData, TValue>({
   showPagination = true,
   tableClassName,
   enableRowSelection = false,
+  getRowId,
   bulkActions,
   onFilteredRowsChange,
 }: DataTableProps<TData, TValue>) {
@@ -183,7 +196,11 @@ export function DataTable<TData, TValue>({
       header: "",
       cell: ({ row }) => {
         return (
-          <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+          // pr-16 : la bulle de l'assistant est fixe dans le coin bas droit de
+          // l'écran (3 rem + 1 rem de retrait). Sans ce retrait, la corbeille
+          // de la ligne qui passe à sa hauteur est dessous, à toute position
+          // de défilement (la marge basse de la page ne dégage que la fin).
+          <div className="flex items-center gap-1 pr-16" onClick={(e) => e.stopPropagation()}>
             {onRowEdit && (
               <Button
                 variant="ghost"
@@ -203,6 +220,7 @@ export function DataTable<TData, TValue>({
                 className="h-8 w-8 p-0 hover:bg-red-100 hover:text-red-600"
                 onClick={() => onRowDelete(row.original)}
                 title="Supprimer"
+                aria-label="Supprimer"
               >
                 <Trash2 className="h-4 w-4" />
               </Button>
@@ -219,6 +237,7 @@ export function DataTable<TData, TValue>({
 
   const table = useReactTable({
     data,
+    getRowId,
     columns: columnsWithActions,
     pageCount,
     state: {
@@ -229,14 +248,21 @@ export function DataTable<TData, TValue>({
       globalFilter,
       pagination: onPaginationChange ? { pageIndex, pageSize } : paginationState,
     },
-    onSortingChange: setSorting,
+    onSortingChange: onTriServeur ? (updater) => {
+      const suivant = typeof updater === 'function' ? updater(sorting) : updater
+      setSorting(suivant)
+      onTriServeur(suivant)
+    } : setSorting,
     onColumnFiltersChange: setColumnFilters,
     onColumnVisibilityChange: setColumnVisibility,
     onRowSelectionChange: setRowSelection,
     onGlobalFilterChange: setGlobalFilter,
     onPaginationChange: onPaginationChange ? (updater) => {
+      // Page suivante calculée depuis la page AFFICHÉE (celle du parent), pas
+      // depuis l'état interne : quand un filtre remet le parent en page 1,
+      // l'état interne gardait l'ancienne page et « Suivant » en sautait une.
       const newState = typeof updater === 'function'
-        ? updater(paginationState)
+        ? updater({ pageIndex, pageSize })
         : updater
       setPaginationState(newState)
       onPaginationChange?.(newState.pageIndex, newState.pageSize)
@@ -246,6 +272,9 @@ export function DataTable<TData, TValue>({
     getFilteredRowModel: getFilteredRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
     manualPagination: !!onPaginationChange,
+    // Tri demandé au serveur : trier la seule page chargée laissait les plus
+    // petits numéros sur la dernière page (équipe debug, D308).
+    manualSorting: !!onTriServeur,
   })
 
   const lignesFiltrees = table.getFilteredRowModel().rows
@@ -287,7 +316,8 @@ export function DataTable<TData, TValue>({
             </Button>
           )}
           {onExport && (
-            <Button variant="outline" size="sm" onClick={onExport}>
+            // Pas d'export pendant le chargement : le fichier sortait vide (D141).
+            <Button variant="outline" size="sm" onClick={onExport} disabled={isLoading}>
               <Download className="h-4 w-4 mr-2" />
               Export
             </Button>

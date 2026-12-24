@@ -83,6 +83,8 @@ export async function POST(request: NextRequest) {
         geometry: carre.geometry,
         centroidLat: carre.centroidLat,
         centroidLng: carre.centroidLng,
+        // La surface suit le nouveau contour (elle gardait celle de l'ancien).
+        surface: carre.surfaceHa,
         commune: commune.nom,
         notes: `Position approximative : centre de ${commune.nom}. Affinez le contour depuis la carte.`,
       },

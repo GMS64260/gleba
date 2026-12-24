@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   upsert: vi.fn(),
   auditCreate: vi.fn(),
   transaction: vi.fn(),
+  dejaTransmises: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -42,9 +43,11 @@ describe("POST déclarations déjà faites hors Gleba", () => {
       ],
     })
     mocks.upsert.mockResolvedValue({})
+    mocks.dejaTransmises.mockResolvedValue([])
     mocks.auditCreate.mockResolvedValue({})
     mocks.transaction.mockImplementation(async (callback) => callback({
-      declarationReglementaireSuivi: { upsert: mocks.upsert },
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      declarationReglementaireSuivi: { upsert: mocks.upsert, findMany: mocks.dejaTransmises },
       declarationReglementaireEvenement: { create: mocks.auditCreate },
     }))
   })
@@ -76,5 +79,14 @@ describe("POST déclarations déjà faites hors Gleba", () => {
 
     expect(response.status).toBe(409)
     expect(mocks.transaction).not.toHaveBeenCalled()
+  })
+
+  it("ne réinscrit pas une déclaration transmise entre-temps par une validation concurrente", async () => {
+    mocks.dejaTransmises.mockResolvedValue([{ declarationKey: "animal:1:SORTIE" }])
+    const response = await post({ year: 2024, keys: ["animal:1:SORTIE", "animal:2:SORTIE"] })
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).data.marquees).toBe(1)
+    expect(mocks.upsert).toHaveBeenCalledTimes(1)
   })
 })

@@ -6,6 +6,8 @@ import { prochainNumeroLotVerger } from './numero-lot'
 import { alerteSaisonRecolteArbre, chargerPeriodesRecolteVarietes } from './saison-recolte-arbre'
 import { avertissementsDarFruit } from './dar'
 import { ErreurVerger } from './erreur'
+import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
+import { exigerDateRecolteArbre } from './date-recolte-arbre'
 
 export function dateRecolteApi(valeur: unknown, champ: string, defaut?: Date): Date | null {
   const r = normaliserDateApi(valeur)
@@ -19,6 +21,18 @@ export function prixFruitApi(valeur: unknown, champ: string): number | null | un
   return valeur
 }
 
+/**
+ * Volume ou poids d'un lot : absent (`null`, chaîne vide, 0), ou un nombre fini
+ * positif. Un zéro vaut « non renseigné » : c'est ce que l'écran envoie pour un
+ * champ laissé vide, et un lot ne se mesure pas à zéro.
+ */
+export function quantiteLotApi(valeur: unknown, champ: string): number | null {
+  if (valeur === undefined || valeur === null || valeur === '') return null
+  const n = typeof valeur === 'number' ? valeur : typeof valeur === 'string' ? Number(valeur.trim().replace(',', '.')) : NaN
+  if (!Number.isFinite(n) || n < 0) throw new ErreurVerger('Saisissez un nombre positif.', 400, champ)
+  return n === 0 ? null : n
+}
+
 /** Point d'entrée commun au formulaire et aux outils de l'assistant. */
 export async function creerRecolteFruit(userId: string, saisie: Record<string, unknown>) {
   if (!saisie || typeof saisie !== 'object' || Array.isArray(saisie)) throw new ErreurVerger('Données invalides.')
@@ -29,6 +43,8 @@ export async function creerRecolteFruit(userId: string, saisie: Record<string, u
   const prixKg = prixFruitApi(saisie.prixKg, 'prixKg')
   const date = dateRecolteApi(saisie.date, 'date', new Date())!
   const datePeremption = dateRecolteApi(saisie.datePeremption, 'datePeremption')
+  const refusPeremption = refusPeremptionAvantRecolte(date, datePeremption)
+  if (refusPeremption) throw new ErreurVerger(refusPeremption, 400, 'datePeremption')
   const texte = (champ: string) => {
     const v = saisie[champ]
     if (v == null || v === '') return null
@@ -43,6 +59,7 @@ export async function creerRecolteFruit(userId: string, saisie: Record<string, u
       parcelleGeo: { select: { id: true, nom: true, statutBio: true, dateDebutConversion: true } },
     } })
     if (!arbre) throw new ErreurVerger('Arbre non trouvé.', 404, 'arbreId')
+    exigerDateRecolteArbre(date, arbre.datePlantation)
     const parcelleId = texte('parcelleId') ?? arbre.parcelleGeo?.id ?? null
     const parcelle = parcelleId ? await tx.parcelleGeo.findFirst({ where: { id: parcelleId, userId },
       select: { id: true, nom: true, statutBio: true, dateDebutConversion: true } }) : null

@@ -5,6 +5,8 @@
  */
 
 import * as React from "react"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { useExploitation } from "@/hooks/use-exploitation"
 import Link from "next/link"
 import { useRouter, useParams } from "next/navigation"
@@ -56,6 +58,7 @@ import { libellePeriodeSemainesCourt } from "@/lib/semaines-lisibles"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
+import { MESSAGE_FICHE_NON_ENREGISTREE, envoyerFiche, useVersionFiche } from "@/hooks/use-version-fiche"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import {
   ANCRE_CHEZ_MOI,
@@ -115,6 +118,8 @@ interface MonStock {
 
 interface Variete {
   id: string
+  /** Version de fiche, renvoyée à la modification. */
+  version?: number
   nom: string | null
   especeId: string
   fournisseurId: string | null
@@ -164,6 +169,7 @@ export default function EditEspecePage() {
   const [familles, setFamilles] = React.useState<{ id: string }[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
+  const versionFiche = useVersionFiche()
 
   // L'URL porte l'onglet (`?tab=`, lu au montage, réécrit par
   // history.replaceState pour ne pas remonter la page par le routeur) ; la
@@ -375,9 +381,9 @@ export default function EditEspecePage() {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                rendement: rendementFermeSaisi === "" ? null : parseFloat(rendementFermeSaisi),
+                rendement: lireNombreSaisi(rendementFermeSaisi),
                 uniteRendement: uniteFermeSaisie === "" ? null : uniteFermeSaisie,
-                objectifAnnuel: objectifFermeSaisi === "" ? null : parseFloat(objectifFermeSaisi),
+                objectifAnnuel: lireNombreSaisi(objectifFermeSaisi),
               }),
             }
       )
@@ -421,6 +427,7 @@ export default function EditEspecePage() {
     ])
       .then(([famillesData, especeData, fournisseursData]) => {
         setFamilles(Array.isArray(famillesData) ? famillesData : [])
+        versionFiche.retenir(especeData)
         setEspeceNom(especeData.nom ?? especeId)
         setEspeceType(especeData.type ?? null)
         setUniteRendementEspece(
@@ -448,14 +455,17 @@ export default function EditEspecePage() {
         form.reset({
           familleId: especeData.familleId || null,
           nomLatin: especeData.nomLatin || null,
-          rendement: especeData.rendement || null,
+          // `??` et non `||` sur les nombres : 0 est une valeur (rendement à 0 kg,
+          // besoin en azote nul). Relu « vide », il était effacé à l'enregistrement
+          // suivant, quel que soit le champ modifié (équipe debug, D294).
+          rendement: especeData.rendement ?? null,
           uniteRendement:
             especeData.uniteRendement ?? uniteRendementParType(especeData.type),
           vivace: especeData.vivace || false,
-          besoinN: especeData.besoinN || null,
-          besoinP: especeData.besoinP || null,
-          besoinK: especeData.besoinK || null,
-          besoinEau: especeData.besoinEau || null,
+          besoinN: especeData.besoinN ?? null,
+          besoinP: especeData.besoinP ?? null,
+          besoinK: especeData.besoinK ?? null,
+          besoinEau: especeData.besoinEau ?? null,
           aPlanifier: especeData.aPlanifier ?? true,
           couleur: especeData.couleur || null,
           // Ticket QA cmvnu7ad8 — une sentinelle d'import (« NON_TROUVE ») ne
@@ -463,19 +473,19 @@ export default function EditEspecePage() {
           description: valeurRenseignee(especeData.description),
           categorie: especeData.categorie || null,
           niveau: especeData.niveau || null,
-          densite: especeData.densite || null,
-          etalement: especeData.etalement || null,
-          doseSemis: especeData.doseSemis || null,
-          tauxGermination: especeData.tauxGermination || null,
+          densite: especeData.densite ?? null,
+          etalement: especeData.etalement ?? null,
+          doseSemis: especeData.doseSemis ?? null,
+          tauxGermination: especeData.tauxGermination ?? null,
           temperatureGerm: valeurRenseignee(especeData.temperatureGerm),
-          joursLevee: especeData.joursLevee || null,
+          joursLevee: especeData.joursLevee ?? null,
           irrigation: valeurRenseignee(especeData.irrigation),
           conservation: especeData.conservation || null,
           effet: valeurRenseignee(especeData.effet),
           usages: valeurRenseignee(especeData.usages),
-          objectifAnnuel: especeData.objectifAnnuel || null,
-          prixKg: especeData.prixKg || null,
-          semaineTaille: especeData.semaineTaille || null,
+          objectifAnnuel: especeData.objectifAnnuel ?? null,
+          prixKg: especeData.prixKg ?? null,
+          semaineTaille: especeData.semaineTaille ?? null,
         })
         setIsLoading(false)
       })
@@ -487,16 +497,17 @@ export default function EditEspecePage() {
         })
         router.push("/maraichage/especes")
       })
-  }, [especeId, form, router, toast, reloadVarietes])
+  }, [especeId, form, router, toast, reloadVarietes, versionFiche])
 
   const onSubmit = async (data: UpdateEspeceInput) => {
     setIsSubmitting(true)
     try {
-      const response = await fetch(`/api/especes/${encodeURIComponent(especeId)}`, {
+      const response = await envoyerFiche(versionFiche, data, (corps) => fetch(`/api/especes/${encodeURIComponent(especeId)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
-      })
+        body: JSON.stringify(corps),
+      }), confirmDialog)
+      if (!response) throw new Error(MESSAGE_FICHE_NON_ENREGISTREE)
 
       if (!response.ok) {
         const error = await response.json()
@@ -625,10 +636,19 @@ export default function EditEspecePage() {
             stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
             stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
             description: varieteForm.description || null,
+            // Version de la variété ouverte : le serveur refuse si elle a été modifiée ailleurs.
+            ...(typeof editingVariete.version === "number" ? { versionLue: editingVariete.version } : {}),
           }),
         })
         if (!res.ok) {
-          const err = await res.json()
+          const err = await res.json().catch(() => ({}))
+          if (res.status === 409 && err.code === "MODIFIE_AILLEURS" && typeof err.versionActuelle === "number") {
+            // La saisie reste ouverte ; un second « Enregistrer » l'impose en connaissance de cause.
+            setEditingVariete({ ...editingVariete, version: err.versionActuelle })
+            // La liste est relue : fermer ce dialogue montre bien la variété à jour.
+            void reloadVarietes()
+            throw new Error(`${err.error} Enregistrez de nouveau pour imposer votre saisie, ou fermez pour voir la variété à jour.`)
+          }
           throw new Error(err.error || "Erreur")
         }
         await reloadVarietes() // recharge avec avisStats à jour
@@ -739,7 +759,7 @@ export default function EditEspecePage() {
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
             <Tabs value={onglet} onValueChange={changerOnglet} className="w-full">
-              <TabsList className="grid w-full grid-cols-7">
+              <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 sm:grid sm:grid-cols-7">
                 <TabsTrigger value="general">Général</TabsTrigger>
                 <TabsTrigger value="culture">Culture</TabsTrigger>
                 <TabsTrigger value="recolte">Récolte</TabsTrigger>
@@ -965,8 +985,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Densité (plants/m²)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre
                                 step="0.1"
                                 placeholder="Ex: 4"
                                 {...field}
@@ -988,8 +1007,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Étalement à maturité (m)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre
                                 step="0.05"
                                 placeholder="Ex: 0.6"
                                 {...field}
@@ -1011,8 +1029,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Dose semis (g/m²)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre
                                 step="0.1"
                                 placeholder="Ex: 2.5"
                                 {...field}
@@ -1064,8 +1081,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Taux germination (%)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre
                                 min="0"
                                 max="100"
                                 placeholder="Ex: 85"
@@ -1106,8 +1122,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Jours de levée</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre entier
                                 min="0"
                                 placeholder="Ex: 7"
                                 {...field}
@@ -1131,8 +1146,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Besoin N (1-5)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre entier
                                 min="1"
                                 max="5"
                                 {...field}
@@ -1154,8 +1168,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Besoin P (1-5)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre entier
                                 min="1"
                                 max="5"
                                 {...field}
@@ -1177,8 +1190,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Besoin K (1-5)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre entier
                                 min="1"
                                 max="5"
                                 {...field}
@@ -1200,8 +1212,7 @@ export default function EditEspecePage() {
                           <FormItem>
                             <FormLabel>Besoin eau (1-5)</FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre entier
                                 min="1"
                                 max="5"
                                 {...field}
@@ -1224,8 +1235,7 @@ export default function EditEspecePage() {
                         <FormItem>
                           <FormLabel>Semaine de taille (1-52)</FormLabel>
                           <FormControl>
-                            <Input
-                              type="number"
+                            <ChampNombre entier
                               min="1"
                               max="52"
                               placeholder="Ex: 10"
@@ -1270,8 +1280,7 @@ export default function EditEspecePage() {
                               Rendement ({libelleUniteRendement(uniteEffective)})
                             </FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre
                                 step="0.1"
                                 placeholder="Ex: 5"
                                 {...field}
@@ -1333,8 +1342,7 @@ export default function EditEspecePage() {
                               Objectif annuel ({libelleUniteObjectif(uniteEffective)})
                             </FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre
                                 step="0.1"
                                 placeholder="Ex: 50"
                                 {...field}
@@ -1363,8 +1371,7 @@ export default function EditEspecePage() {
                               Prix de vente (€/{libelleUniteQuantite(uniteQuantiteRecolte(uniteEffective), 1)})
                             </FormLabel>
                             <FormControl>
-                              <Input
-                                type="number"
+                              <ChampNombre
                                 step="0.1"
                                 placeholder="Ex: 3.50"
                                 {...field}
@@ -1406,13 +1413,11 @@ export default function EditEspecePage() {
                         <Label htmlFor="rendement-ferme">
                           Mon rendement ({libelleUniteRendement(uniteFermeEffective)})
                         </Label>
-                        <Input
+                        <ChampDecimal
                           id="rendement-ferme"
-                          type="number"
-                          step="0.1"
                           placeholder="Ex: 40"
                           value={rendementFermeSaisi}
-                          onChange={(e) => setRendementFermeSaisi(e.target.value)}
+                          onValeur={setRendementFermeSaisi}
                         />
                       </div>
 
@@ -1439,13 +1444,11 @@ export default function EditEspecePage() {
                         <Label htmlFor="objectif-ferme">
                           Mon objectif annuel ({libelleUniteObjectif(uniteFermeEffective)})
                         </Label>
-                        <Input
+                        <ChampDecimal
                           id="objectif-ferme"
-                          type="number"
-                          step="0.1"
                           placeholder="Ex: 1300"
                           value={objectifFermeSaisi}
-                          onChange={(e) => setObjectifFermeSaisi(e.target.value)}
+                          onValeur={setObjectifFermeSaisi}
                         />
                       </div>
                     </div>
@@ -1527,9 +1530,8 @@ export default function EditEspecePage() {
                           <Label htmlFor="stock-ferme">
                             Mon stock actuel ({libelleUniteQuantite(uniteStock, 2)})
                           </Label>
-                          <Input
+                          <ChampNombre
                             id="stock-ferme"
-                            type="number"
                             min={0}
                             step={uniteStock === "kg" ? "0.1" : "1"}
                             placeholder="Ex: 10"
@@ -1897,8 +1899,7 @@ export default function EditEspecePage() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <Label>Graines/gramme</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre
                     step="0.1"
                     min="0"
                     value={varieteForm.nbGrainesG}
@@ -1907,8 +1908,7 @@ export default function EditEspecePage() {
                 </div>
                 <div>
                   <Label>Prix graines (euro)</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre
                     step="0.01"
                     min="0"
                     value={varieteForm.prixGraine}
@@ -1926,8 +1926,7 @@ export default function EditEspecePage() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <Label>Mon stock de graines (g)</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre
                     step="0.1"
                     min="0"
                     value={varieteForm.stockGraines}
@@ -1936,8 +1935,7 @@ export default function EditEspecePage() {
                 </div>
                 <div>
                   <Label>Mes plants</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre entier
                     min="0"
                     value={varieteForm.stockPlants}
                     onChange={(e) => setVarieteForm({ ...varieteForm, stockPlants: e.target.value })}

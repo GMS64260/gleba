@@ -28,6 +28,18 @@ export function calendrierInjections(
   })
 }
 
+/**
+ * FB-2B8I2P : « Remettre le soin à faire » ne rouvre que la première injection
+ * mais rend tout le médicament prélevé. Dès qu'une autre est réalisée, la
+ * reprise se fait injection par injection ; la dernière rouverte rend le stock.
+ */
+export const MESSAGE_REOUVERTURE_PAR_INJECTION =
+  "Une injection de ce soin après la première est déjà faite : le soin ne peut pas être remis à faire en une fois. Dans la liste des soins, touchez « Rouvrir » sur chaque injection faite par erreur ; le médicament revient en stock quand plus aucune n’est faite."
+
+export function reouvertureParInjection(injections: readonly { numero: number; statut: string }[] | null | undefined): boolean {
+  return (injections ?? []).some((i) => i.numero > 1 && i.statut === "realisee")
+}
+
 /** Dernière administration prévue ou réalisée, en excluant les annulations. */
 export function derniereInjectionActive(injections: InjectionEtat[]): Date | null {
   const actives = injections.filter((i) => i.statut !== "annulee")

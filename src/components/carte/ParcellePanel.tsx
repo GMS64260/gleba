@@ -1,5 +1,6 @@
 "use client"
 
+import { formatSurface as formatSurfaceParcelle } from '@/components/parcelles/parcelle-constants'
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { X, Save, Trash2, Camera, Loader2, ExternalLink, MoveRight, Copy } from 'lucide-react'
@@ -120,7 +121,8 @@ export default function ParcellePanel({
   // Formater la surface en hectares
   const formatSurface = (surface: number | null | undefined): string => {
     if (surface == null) return '--'
-    return `${surface.toFixed(2)} ha`
+    // D405 — sous un hectare, en m² comme la liste : 400 m² s'affichaient « 0.04 ha ».
+    return formatSurfaceParcelle(surface)
   }
 
   const handleSave = () => {
@@ -188,7 +190,7 @@ export default function ParcellePanel({
       {/* En-tete */}
       <div className="flex items-center justify-between p-4 border-b">
         <h2 className="text-lg font-semibold text-slate-900">{titre}</h2>
-        <Button variant="ghost" size="icon" onClick={onClose}>
+        <Button variant="ghost" size="icon" onClick={onClose} aria-label="Fermer la fiche" title="Fermer la fiche">
           <X className="h-4 w-4" />
         </Button>
       </div>

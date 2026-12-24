@@ -23,12 +23,13 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
-import { confirmDialog } from "@/lib/global-dialog"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { StarRating } from "@/components/avis/StarRating"
 import { type AvisRefType } from "@/lib/avis/types"
 import { avisConfig } from "@/lib/avis/criteres"
 import { ZONE_CLIMAT_LABEL, type ZoneClimat } from "@/lib/terroir"
 import { useIsDemoAccount } from "@/hooks/use-is-demo"
+import { MESSAGE_AVIS_RESERVES, refusCompteDemo } from "@/lib/avis/refus-demo"
 import type { PhotoAvisVue, TemoignageRecolteVue } from "@/lib/avis/photos"
 import { GaleriePhotosAvis, photosPourEnvoi, SelecteurPhotosAvis } from "./PhotosAvis"
 
@@ -52,6 +53,7 @@ interface AvisPublic {
   photos: PhotoAvisVue[]
   temoignages: TemoignageRecolteVue[]
   nbTemoignages: number
+  updatedAt?: string
 }
 
 interface AvisData {
@@ -113,23 +115,56 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
   const [fichiers, setFichiers] = React.useState<File[]>([])
   const [droitsPhotos, setDroitsPhotos] = React.useState(false)
   const [erreurChargement, setErreurChargement] = React.useState<string | null>(null)
+  // Compte de démonstration : l'API réserve les avis aux comptes personnels.
+  // Ce refus attendu s'explique, il ne s'affiche pas comme une panne.
+  const [reserve, setReserve] = React.useState<string | null>(null)
+  // Confirmation affichée DANS cette fenêtre : celle de l'hôte global vit hors
+  // de son arbre, et sur téléphone « Annuler » fermait aussi le formulaire, avec
+  // son brouillon (équipe debug, D253).
+  const [confirmation, setConfirmation] = React.useState<null | { message: string; confirmLabel: string }>(null)
+  const reponseConfirmation = React.useRef<((accord: boolean) => void) | null>(null)
+  const repondreConfirmation = React.useCallback((accord: boolean) => {
+    reponseConfirmation.current?.(accord)
+    reponseConfirmation.current = null
+    setConfirmation(null)
+  }, [])
+  const confirmDialog = React.useCallback((message: string, confirmLabel: string) => new Promise<boolean>((resolve) => {
+    reponseConfirmation.current?.(false)
+    reponseConfirmation.current = resolve
+    setConfirmation({ message, confirmLabel })
+  }), [])
   // Garde anti-race : seule la réponse de la requête la plus récente est appliquée.
   const reqIdRef = React.useRef(0)
 
   const base = refId ? `/api/avis/${refType}/${encodeURIComponent(refId)}` : null
 
-  const charger = React.useCallback(async ({ page = 1, reinitialiserForm = true }: { page?: number; reinitialiserForm?: boolean } = {}) => {
+  const charger = React.useCallback(async ({ page = 1, reinitialiserForm = true, adopterVersion = false }: { page?: number; reinitialiserForm?: boolean; adopterVersion?: boolean } = {}) => {
     if (!base) return
     const reqId = ++reqIdRef.current
-    setLoading(true)
     setErreurChargement(null)
+    if (demo) { setReserve(MESSAGE_AVIS_RESERVES); return }
+    setLoading(true)
     try {
       const res = await fetch(`${base}?page=${page}`)
-      if (!res.ok) throw new Error("Chargement impossible")
+      if (!res.ok) {
+        const refus = refusCompteDemo(res.status, await res.json().catch(() => null))
+        if (!refus) throw new Error("Chargement impossible")
+        if (reqId === reqIdRef.current) setReserve(refus)
+        return
+      }
       const json = await res.json()
       if (reqId !== reqIdRef.current) return
       const d: AvisData = json.data
       setData(d)
+      // La version suit le formulaire : tourner les pages ou retirer un partage
+      // ne recharge pas la saisie, donc pas non plus la version qu'elle a lue.
+      if (reinitialiserForm || adopterVersion) versionLueRef.current = d.monAvis?.updatedAt ?? "aucun"
+      if (adopterVersion && !reinitialiserForm) {
+        // Après un refus : garder la saisie, mais reprendre les photos publiées
+        // ailleurs, sinon la publication suivante les retirerait.
+        const publiees = d.monAvis?.photos ?? []
+        setPhotosConservees((gardees) => [...gardees, ...publiees.filter((p) => !gardees.some((g) => g.id === p.id))])
+      }
       if (reinitialiserForm) {
         setPhotosConservees(d.monAvis?.photos ?? [])
         setFichiers([])
@@ -143,17 +178,19 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
     } finally {
       if (reqId === reqIdRef.current) setLoading(false)
     }
-  }, [base, toast])
+  }, [base, demo, toast])
 
   React.useEffect(() => {
     if (open && refId) charger()
     if (!open) {
       reqIdRef.current++
       setData(null)
+      setReserve(null)
       setForm(EMPTY_FORM)
       setFichiers([])
+      repondreConfirmation(false)
     }
-  }, [open, refId, charger])
+  }, [open, refId, charger, repondreConfirmation])
 
   const aQuelqueChose =
     form.reprend != null ||
@@ -162,6 +199,10 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
 
   const setNote = (key: string, v: number | null) =>
     setForm((f) => ({ ...f, notes: { ...f.notes, [key]: v } }))
+
+  // Avis tel que l'écran l'a chargé en dernier : « aucun », ou sa date de
+  // modification. Le serveur refuse si un autre onglet a publié entre-temps.
+  const versionLueRef = React.useRef<string>("aucun")
 
   const enregistrer = async () => {
     if (!base || !aQuelqueChose || !personnel || (fichiers.length > 0 && !droitsPhotos)) return
@@ -177,10 +218,17 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
           commentaire: form.commentaire.trim() || null,
           photos: [...photosConservees.map(photo => ({ id: photo.id })), ...nouvellesPhotos],
           confirmationDroitsPhotos: fichiers.length > 0 ? droitsPhotos : undefined,
+          versionLue: versionLueRef.current,
         }),
       })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
+        if (res.status === 409) {
+          // Montrer l'avis déjà publié, sans toucher à la saisie en cours.
+          toast({ variant: "destructive", title: "Avis déjà publié ailleurs", description: err.error || "Relisez votre avis avant de le modifier." })
+          await charger({ page: data?.page ?? 1, reinitialiserForm: false, adopterVersion: true })
+          return
+        }
         throw new Error(err.error || "Erreur")
       }
       toast({ title: "Merci !", description: "Votre avis a été enregistré." })
@@ -195,10 +243,15 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
 
   const supprimer = async () => {
     if (!base) return
-    if (!(await confirmDialog(data?.monAvis?.nbTemoignages ? "Supprimer votre avis, ses photos et tous ses témoignages de récolte ? Les récoltes restent dans votre registre." : "Supprimer votre avis et ses photos ?"))) return
+    if (!(await confirmDialog(data?.monAvis?.nbTemoignages ? "Supprimer votre avis, ses photos et tous ses témoignages de récolte ? Les récoltes restent dans votre registre." : "Supprimer votre avis et ses photos ?", "Supprimer"))) return
     try {
-      const res = await fetch(base, { method: "DELETE" })
-      if (!res.ok) throw new Error("Erreur")
+      const res = await fetch(`${base}?versionLue=${encodeURIComponent(versionLueRef.current)}`, { method: "DELETE" })
+      if (!res.ok) {
+        const corps = await res.json().catch(() => null)
+        // Avis modifié ailleurs : on montre sa version actuelle, rien n'est supprimé.
+        if (res.status === 409) await charger({ adopterVersion: true })
+        throw new Error(corps?.error || "Erreur")
+      }
       toast({ title: "Avis supprimé" })
       await charger()
       onSaved?.()
@@ -209,7 +262,7 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
 
   const stats = data?.stats
   const retirerTemoignage = async (id: string) => {
-    if (!personnel || !(await confirmDialog("Retirer ce témoignage ? La récolte reste dans votre registre."))) return
+    if (!personnel || !(await confirmDialog("Retirer ce témoignage ? La récolte reste dans votre registre.", "Retirer"))) return
     try {
       const res = await fetch(`/api/avis/temoignages/${encodeURIComponent(id)}`, { method: "DELETE" })
       const body = await res.json().catch(() => ({}))
@@ -230,7 +283,7 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
           </DialogDescription>
         </DialogHeader>
 
-        {erreurChargement && !loading ? <div className="space-y-3"><p role="alert" className="text-sm text-red-700">{erreurChargement}</p><Button variant="outline" onClick={() => charger({ page: data?.page ?? 1, reinitialiserForm: !data })}>Réessayer</Button></div> : loading || !data ? (
+        {reserve ? <p role="note" className="rounded-lg border p-4 text-sm text-muted-foreground">{reserve}</p> : erreurChargement && !loading ? <div className="space-y-3"><p role="alert" className="text-sm text-red-700">{erreurChargement}</p><Button variant="outline" onClick={() => charger({ page: data?.page ?? 1, reinitialiserForm: !data })}>Réessayer</Button></div> : loading || !data ? (
           <div className="space-y-3">
             <Skeleton className="h-20 w-full" />
             <Skeleton className="h-32 w-full" />
@@ -338,11 +391,17 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
               </div>
 
               {/* Niveau 1 — notes optionnelles */}
-              <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="mb-4 grid grid-cols-1 gap-1">
                 {config.criteres.map((c) => (
-                  <div key={c.key} className="flex items-center justify-between">
+                  <div key={c.key} className="flex flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                     <span className="text-sm">{c.label}</span>
-                    <StarRating value={form.notes[c.key] ?? null} onChange={(v) => setNote(c.key, v)} />
+                    <StarRating
+                      className="-ml-2.5 sm:ml-0"
+                      label={c.label}
+                      size={22}
+                      value={form.notes[c.key] ?? null}
+                      onChange={(v) => setNote(c.key, v)}
+                    />
                   </div>
                 ))}
               </div>
@@ -412,6 +471,15 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
             )}
           </div>
         )}
+        <ConfirmDialog
+          open={confirmation !== null}
+          onOpenChange={(ouvert) => { if (!ouvert && reponseConfirmation.current) repondreConfirmation(false) }}
+          title="Confirmer l'action"
+          description={confirmation?.message}
+          confirmLabel={confirmation?.confirmLabel ?? "Confirmer"}
+          variant="destructive"
+          onConfirm={() => repondreConfirmation(true)}
+        />
       </DialogContent>
     </Dialog>
   )

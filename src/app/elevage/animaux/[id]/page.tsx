@@ -1,5 +1,6 @@
 "use client"
 
+import { compterDescendance } from "@/lib/elevage/descendance"
 import { useDevise } from "@/hooks/use-devise"
 
 /**
@@ -35,6 +36,7 @@ import { capacites } from "@/lib/elevage/filiere-ui"
 import { coerceFiliere } from "@/lib/elevage/filiere"
 import { libelleTypeSoin } from "@/lib/elevage/types-soin"
 import { formatMontantDevise, todayLocalISO } from "@/lib/format-utils"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 const STATUT_COLORS: Record<string, string> = {
   actif: "bg-green-100 text-green-800",
@@ -100,6 +102,7 @@ interface AnimalDetail {
     sexe: string | null
     dateNaissance: string | null
     statut: string
+    ficheNaissance?: { naissanceId: number } | null
   }[]
   naissancesMere: {
     id: number
@@ -471,7 +474,9 @@ export default function AnimalDetailPage() {
                 // l'ambiguïté avec la mère.
                 const enfantsRef = animal.enfants.length
                 const totalNes = animal.naissancesMere.reduce((s, n) => s + n.nombreVivants, 0)
-                const totalDescendants = enfantsRef + Math.max(0, totalNes - enfantsRef)
+                // Une fiche née d'une autre naissance s'ajoute aux petits des
+                // portées déclarées (règle : `compterDescendance`).
+                const totalDescendants = compterDescendance(animal.enfants, animal.naissancesMere)
                 return (
                   <Card>
                     <CardHeader className="pb-1 pt-3 px-4">
@@ -700,8 +705,8 @@ function PeseesCard({ animalId }: { animalId: number }) {
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="flex flex-wrap items-end gap-2">
-          <div><Label className="text-xs">Date</Label><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-9 w-40" /></div>
-          <div><Label className="text-xs">Poids (kg)</Label><Input type="number" step="0.1" min="0" value={poids} onChange={(e) => setPoids(e.target.value)} className="h-9 w-28" placeholder="0" /></div>
+          <div><Label className="text-xs">Date</Label><Input type="date" max={todayLocalISO()} value={date} onChange={(e) => setDate(e.target.value)} className="h-9 w-40" /></div>
+          <div><Label className="text-xs">Poids (kg)</Label><ChampNombre step="0.1" min="0" value={poids} onChange={(e) => setPoids(e.target.value)} className="h-9 w-28" placeholder="0" /></div>
           <Button size="sm" onClick={ajouter} disabled={saving}>Ajouter</Button>
         </div>
         {loading ? (

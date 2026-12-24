@@ -21,7 +21,7 @@ import type { Prisma } from "@prisma/client"
 
 import { nomsCopiesEnLot } from "@/lib/jardin/noms-copie"
 import { poseCopieObjet } from "@/lib/jardin/objets-plan"
-import { surfacePlanche } from "./surface"
+import { surfaceRetenue } from "./surface"
 
 /** Garde-fou sur la duplication en lot. */
 export const MAX_COPIES_PLANCHE = 20
@@ -130,7 +130,7 @@ export function attributsCopiePlanche(source: PlancheSourceCopie): AttributsCopi
     largeur: source.largeur,
     longueur: source.longueur,
     // Même calcul qu'à la création ; la surface saisie seule reste celle de la source.
-    surface: surfacePlanche(source.largeur, source.longueur) ?? source.surface,
+    surface: surfaceRetenue(source.largeur, source.longueur, source.surface),
     rotation2D: source.rotation2D,
     ilot: source.ilot,
     parcelleGeoId: source.parcelleGeoId,

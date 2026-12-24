@@ -25,6 +25,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { useToast } from "@/hooks/use-toast"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 type Provenance = "db" | "env" | "defaut"
 type SettingValue = boolean | number | string
@@ -191,7 +192,14 @@ export function ReglagesNotifications() {
   const [emailTestInput, setEmailTestInput] = React.useState("")
   const [sendingTest, setSendingTest] = React.useState(false)
 
-  const chargerReglages = React.useCallback(async (afficherChargement = true): Promise<boolean> => {
+  // Valeurs du serveur à la dernière lecture : sert à reconnaître un brouillon
+  // d'une autre carte, à garder quand une carte vient d'être enregistrée (D276).
+  const initiauxRef = React.useRef<Reglages | null>(null)
+
+  const chargerReglages = React.useCallback(async (
+    afficherChargement = true,
+    enregistre?: { cles: readonly SettingKey[]; secret?: "smtp" | "vapid" },
+  ): Promise<boolean> => {
     if (afficherChargement) setLoading(true)
 
     try {
@@ -202,10 +210,30 @@ export function ReglagesNotifications() {
       }
 
       const valeurs = data as Reglages
-      setReglages(valeurs)
+      const anciens = initiauxRef.current
+      if (enregistre && anciens) {
+        // Relecture après l'enregistrement d'UNE carte : les saisies en cours
+        // des autres cartes restent à l'écran.
+        setReglages((precedent) => {
+          if (!precedent) return valeurs
+          const suivant = { ...valeurs }
+          for (const cle of Object.keys(valeurs) as SettingKey[]) {
+            if (enregistre.cles.includes(cle) || !precedent[cle] || !anciens[cle]) continue
+            if (!valeursEgales(precedent[cle].valeur, anciens[cle].valeur)) {
+              suivant[cle] = { ...valeurs[cle], valeur: precedent[cle].valeur }
+            }
+          }
+          return suivant
+        })
+        if (enregistre.secret === "smtp") setMotDePasseSaisi("")
+        if (enregistre.secret === "vapid") setClePriveeVapidSaisie("")
+      } else {
+        setReglages(valeurs)
+        setMotDePasseSaisi("")
+        setClePriveeVapidSaisie("")
+      }
+      initiauxRef.current = valeurs
       setReglagesInitiaux(valeurs)
-      setMotDePasseSaisi("")
-      setClePriveeVapidSaisie("")
       setErreur(null)
       return true
     } catch (error) {
@@ -276,7 +304,7 @@ export function ReglagesNotifications() {
         }
       }
 
-      const actualises = await chargerReglages(false)
+      const actualises = await chargerReglages(false, { cles: clesModifiees })
       if (actualises) {
         toast({ title: "Réglages enregistrés" })
       }
@@ -329,6 +357,17 @@ export function ReglagesNotifications() {
       (cle) => !valeursEgales(reglages[cle].valeur, reglagesInitiaux[cle].valeur)
     )
     const passModifie = motDePasseSaisi !== ""
+    // Le masque affiché n'est pas un mot de passe : refusé AVANT toute écriture.
+    // Les réglages partent un par un, et l'expéditeur était déjà enregistré
+    // quand le serveur refusait le masque (équipe debug, D169).
+    if (/^•+$/.test(motDePasseSaisi)) {
+      toast({
+        variant: "destructive",
+        title: "Réglages invalides",
+        description: "Le mot de passe masqué ne peut pas être enregistré : saisissez le mot de passe réel ou laissez le champ vide. Rien n'a été modifié.",
+      })
+      return
+    }
 
     if (modifiees.length === 0 && !passModifie) {
       toast({ title: "Aucune modification à enregistrer" })
@@ -361,7 +400,7 @@ export function ReglagesNotifications() {
         }
       }
 
-      const actualises = await chargerReglages(false)
+      const actualises = await chargerReglages(false, { cles: modifiees, secret: "smtp" })
       if (actualises) {
         toast({ title: "Réglages enregistrés" })
       }
@@ -422,6 +461,14 @@ export function ReglagesNotifications() {
       (cle) => !valeursEgales(reglages[cle].valeur, reglagesInitiaux[cle].valeur)
     )
     const clePriveeModifiee = clePriveeVapidSaisie !== ""
+    if (/^•+$/.test(clePriveeVapidSaisie)) {
+      toast({
+        variant: "destructive",
+        title: "Réglages invalides",
+        description: "La clé privée masquée ne peut pas être enregistrée : saisissez la clé réelle ou laissez le champ vide. Rien n'a été modifié.",
+      })
+      return
+    }
 
     if (modifiees.length === 0 && !clePriveeModifiee) {
       toast({ title: "Aucune modification à enregistrer" })
@@ -454,7 +501,7 @@ export function ReglagesNotifications() {
         }
       }
 
-      const actualises = await chargerReglages(false)
+      const actualises = await chargerReglages(false, { cles: modifiees, secret: "vapid" })
       if (actualises) {
         toast({ title: "Réglages VAPID enregistrés" })
       }
@@ -583,9 +630,8 @@ export function ReglagesNotifications() {
               <ProvenanceBadge provenance={reglages["notif.meteoIntervalMin"].provenance} />
             </div>
             <div className="flex items-center gap-2">
-              <Input
+              <ChampNombre entier
                 id="notif-meteo-interval"
-                type="number"
                 min={5}
                 max={1440}
                 value={String(reglages["notif.meteoIntervalMin"].valeur)}
@@ -656,9 +702,9 @@ export function ReglagesNotifications() {
                   <ProvenanceBadge provenance={reglages[champ.cle].provenance} />
                 </div>
                 <div className="flex items-center gap-2">
-                  <Input
+                  <ChampNombre
+                    negatif={champ.cle === "seuil.gel"}
                     id={champ.cle}
-                    type="number"
                     value={String(reglages[champ.cle].valeur)}
                     onChange={(event) => modifierValeur(champ.cle, event.target.value)}
                     disabled={saving !== null}
@@ -714,9 +760,8 @@ export function ReglagesNotifications() {
                 <Label htmlFor="smtp-port">Port</Label>
                 <ProvenanceBadge provenance={reglages["smtp.port"].provenance} />
               </div>
-              <Input
+              <ChampNombre entier
                 id="smtp-port"
-                type="number"
                 min={1}
                 max={65535}
                 value={String(reglages["smtp.port"].valeur)}

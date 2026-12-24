@@ -4,6 +4,7 @@
  * POST /api/cultures - Créer une culture
  */
 
+import { contientLitteral } from '@/lib/recherche/like'
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { createCultureSchema, normaliserDatesCreationCulture, validateCultureDates } from '@/lib/validations'
@@ -35,6 +36,7 @@ import { ordonnerPourSaisieRecolte } from '@/lib/cultures/tri-recolte'
 import { jourCivilStocke, jourLocalISO } from '@/lib/jour-civil'
 import { aIrriguerALaCreation } from '@/lib/cultures/a-irriguer'
 import { verrouillerOccupationExploitation } from '@/lib/cultures/occupation-modification'
+import { compterLignees } from '@/lib/recolte/lignee'
 
 /** Colonnes de `Culture` sur lesquelles la liste peut être triée. */
 const TRIS_CULTURE = Object.values(Prisma.CultureScalarFieldEnum)
@@ -76,14 +78,16 @@ export async function GET(request: NextRequest) {
     }
 
     if (search) {
+      // Texte littéral : « % » et « _ » saisis ne sont pas des jokers (D229).
+      const motif = contientLitteral(search)
       where.OR = [
-        { espece: { id: { contains: search, mode: 'insensitive' } } },
-        { variete: { id: { contains: search, mode: 'insensitive' } } },
+        { espece: { id: motif } },
+        { variete: { id: motif } },
         // Espèce ou variété personnelle : identifiant opaque, le nom vit dans `nom`.
-        { espece: { nom: { contains: search, mode: 'insensitive' } } },
-        { variete: { nom: { contains: search, mode: 'insensitive' } } },
-        { planche: { nom: { contains: search, mode: 'insensitive' } } },
-        { notes: { contains: search, mode: 'insensitive' } },
+        { espece: { nom: motif } },
+        { variete: { nom: motif } },
+        { planche: { nom: motif } },
+        { notes: motif },
       ]
     }
 
@@ -140,13 +144,12 @@ export async function GET(request: NextRequest) {
             // `unite` : une récolte peut être comptée en tiges, pièces ou
             // bottes depuis le 2026-08-20. Sommer `quantite` sans elle
             // mélangerait les unités dans `totalRecolte`.
-            select: { quantite: true, unite: true },
-          },
-          _count: {
-            select: { recoltes: true },
+            select: { id: true, recolteOrigineId: true, quantite: true, unite: true },
           },
         },
-        ...(idsPage ? {} : { orderBy: { [sortBy]: sortOrder }, skip, take: pageSize }),
+        // Départage par identifiant : sans lui, les ex-aequo d'un tri (même
+        // année, même date) changent de page d'une lecture à l'autre.
+        ...(idsPage ? {} : { orderBy: sortBy === 'id' ? { id: sortOrder } : [{ [sortBy]: sortOrder }, { id: sortOrder }], skip, take: pageSize }),
       }),
       prisma.culture.count({ where }),
     ])
@@ -170,6 +173,8 @@ export async function GET(request: NextRequest) {
       const effectif = rendementEffectif(culture.espece, surcharges.get(culture.especeId))
       return {
       ...culture,
+      // Récoltes saisies, pas lignes : une sortie partielle scinde un lot.
+      _count: { recoltes: compterLignees(culture.recoltes) },
       espece: culture.espece
         ? {
             ...culture.espece,

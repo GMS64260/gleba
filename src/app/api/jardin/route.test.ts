@@ -43,6 +43,36 @@ describe("GET /api/jardin — cultures en place", () => {
     expect(cultures.select.espece.select.vivace).toBe(true)
   })
 
+  it("expose uniquement la clé de la variété officielle de la bonne espèce", async () => {
+    const espece = { id: "Tomate" }
+    const officielle = { id: "Tomate Roma", especeId: espece.id, userId: null, isPlaceholder: false }
+    const varietes = [
+      officielle,
+      { ...officielle, id: "perso", userId: "u1" },
+      { ...officielle, id: "autre", userId: "u2" },
+      { ...officielle, id: "inconnue", isPlaceholder: true },
+      { ...officielle, id: "Batavia", especeId: "Laitue" },
+      null,
+    ]
+    mocks.plancheFindMany.mockResolvedValue([{
+      id: "p1",
+      cultures: varietes.map((variete, id) => ({ id, espece, variete })),
+    }])
+
+    const res = await GET(new NextRequest("http://localhost/api/jardin"))
+    expect(res.status).toBe(200)
+    const { where, select } = mocks.plancheFindMany.mock.calls[0][0]
+    expect(where.userId).toBe("u1")
+    expect(select.cultures.where.userId).toBe("u1")
+    expect(select.cultures.select.variete.select).toEqual({
+      id: true, especeId: true, userId: true, isPlaceholder: true,
+    })
+    expect(await res.json()).toEqual([{
+      id: "p1",
+      cultures: varietes.map((_, id) => ({ id, espece, varieteId: id === 0 ? officielle.id : null })),
+    }])
+  })
+
   it("filtre par parcelle sans toucher au filtre des cultures", async () => {
     await GET(new NextRequest("http://localhost/api/jardin?parcelle=none"))
     const args = mocks.plancheFindMany.mock.calls[0][0]
@@ -54,6 +84,7 @@ describe("GET /api/jardin — cultures en place", () => {
     const res = await GET(new NextRequest(`http://localhost/api/jardin?annee=${annee}`))
     expect(res.status).toBe(200)
     expect(mocks.plancheFindMany.mock.calls[0][0].select.cultures.where).toEqual({
+      userId: "u1",
       terminee: null,
       OR: [{ annee }, { espece: { vivace: true } }],
     })

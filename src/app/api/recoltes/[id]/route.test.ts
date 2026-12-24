@@ -12,6 +12,9 @@ const mocks = vi.hoisted(() => ({
   recolteUpdate: vi.fn(),
   cultureFindUnique: vi.fn(),
   recolteCreate: vi.fn(),
+  recolteFindMany: vi.fn<(requete: unknown) => Promise<Array<{ id: number }>>>(async () => []),
+  recolteUpdateMany: vi.fn<(requete: unknown) => Promise<{ count: number }>>(async () => ({ count: 0 })),
+  recolteDelete: vi.fn<(requete: unknown) => Promise<object>>(async () => ({})),
   creerFacture: vi.fn(),
 }))
 
@@ -26,7 +29,10 @@ vi.mock("@/lib/prisma", () => {
     // Recalage de la récolte faite après redatation (contre-revue adverse 2) :
     // ces cultures ne sont pas en « récolte faite », rien n'est recalé.
     culture: { findUnique: mocks.cultureFindUnique, findFirst: vi.fn().mockResolvedValue(null), update: vi.fn() },
-    recolte: { findFirst: mocks.recolteFindUnique, update: mocks.recolteUpdate, create: mocks.recolteCreate },
+    recolte: {
+      findFirst: mocks.recolteFindUnique, update: mocks.recolteUpdate, create: mocks.recolteCreate,
+      findMany: mocks.recolteFindMany, updateMany: mocks.recolteUpdateMany, delete: mocks.recolteDelete,
+    },
     venteManuelle: { findFirst: vi.fn().mockResolvedValue(null) },
     produitBoutique: { count: vi.fn().mockResolvedValue(0) },
     // Verdict DAR de la mise en vente : aucun traitement sur ce lot.
@@ -98,6 +104,39 @@ describe("PUT /api/recoltes/[id] — date de récolte et cycle de la culture", (
     expect(mocks.recolteUpdate).not.toHaveBeenCalled()
   })
 
+  // Version de fiche : un formulaire resté ouvert ne réécrit pas ce qui a changé ailleurs.
+  it("refuse en 409 une version lue qui n'est plus celle de la base, sans rien écrire", async () => {
+    mocks.recolteFindUnique.mockResolvedValue({ ...RECOLTE, version: 4 })
+    const res = await modifier({ quantite: 30, notes: null, versionLue: 3 })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ code: "MODIFIE_AILLEURS", versionActuelle: 4 })
+    expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+  })
+
+  it("écrit et fait avancer la version quand la version lue est la bonne", async () => {
+    mocks.recolteFindUnique.mockResolvedValue({ ...RECOLTE, version: 4 })
+    const res = await modifier({ quantite: 30, notes: null, versionLue: 4 })
+    expect(res.status).toBe(200)
+    expect(mocks.recolteUpdate.mock.calls[0][0].data).toMatchObject({ quantite: 30, version: { increment: 1 } })
+    expect(mocks.recolteUpdate.mock.calls[0][0].data).not.toHaveProperty("versionLue")
+  })
+
+  // Revue du 2026-12-19 : la vente efface le jour de sortie, et la garde des
+  // dates ne regardait que lui. Une récolte du 20 vendue le 22 se redatait au 24.
+  it("refuse de redater une récolte vendue après le jour de sa vente", async () => {
+    mocks.recolteFindUnique.mockResolvedValue({ ...RECOLTE, statut: "vendu", dateSortie: null, dateVente: new Date("2027-01-22T09:00:00.000Z") })
+    const res = await modifier({ date: new Date("2027-01-24T00:00:00.000Z").toISOString(), quantite: 25, notes: null })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toContain("vendu le 22/01/2027")
+    expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+  })
+
+  it("une récolte vendue se redate encore au jour de sa vente ou avant", async () => {
+    mocks.recolteFindUnique.mockResolvedValue({ ...RECOLTE, statut: "vendu", dateSortie: null, dateVente: new Date("2027-01-22T09:00:00.000Z") })
+    const res = await modifier({ date: new Date("2027-01-22T00:00:00.000Z").toISOString(), quantite: 25, notes: null })
+    expect(res.status).toBe(200)
+  })
+
   it("accepte une nouvelle date postérieure à la plantation", async () => {
     const res = await modifier({ date: new Date("2027-01-24T00:00:00.000Z").toISOString(), quantite: 25, notes: null })
     expect(res.status).toBe(200)
@@ -153,6 +192,42 @@ describe("PUT /api/recoltes/[id] — date de récolte et cycle de la culture", (
 // MAR-04 (revue Codex du 2026-11-12) : redater une récolte, ou la rattacher à
 // une autre culture, recalcule son statut bio comme à la création (planche de
 // la culture, à la nouvelle date). Le PUT gardait le statut d'origine.
+// Défaut D52 de l'équipe debug : la fiche n'envoie que la date, la péremption
+// du lot n'était jamais relue.
+describe("PUT /api/recoltes/[id] — la péremption ne précède pas la récolte", () => {
+  const PERISSABLE = { ...RECOLTE, datePeremption: new Date("2027-01-21T00:00:00.000Z") }
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "u1" } } })
+    mocks.recolteFindUnique.mockResolvedValue(PERISSABLE)
+    mocks.cultureFindUnique.mockResolvedValue(ZINNIA)
+    mocks.recolteUpdate.mockImplementation(async ({ data }) => ({ ...PERISSABLE, ...data }))
+  })
+
+  it("refuse de redater la récolte après la péremption du lot", async () => {
+    const res = await modifier({ date: "2027-01-22T00:00:00.000Z", quantite: 25, notes: null })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({ champ: "date", error: expect.stringContaining("La péremption (21/01/2027) précède la récolte (22/01/2027)") })
+    expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+  })
+
+  it("accepte une récolte redatée au jour de la péremption", async () => {
+    expect((await modifier({ date: "2027-01-21T00:00:00.000Z", quantite: 25, notes: null })).status).toBe(200)
+  })
+
+  it("refuse une péremption ramenée avant la récolte", async () => {
+    const res = await modifier({ datePeremption: "2027-01-19T00:00:00.000Z" })
+    expect(res.status).toBe(400)
+    expect((await res.json()).champ).toBe("datePeremption")
+    expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+  })
+
+  it("laisse corriger la quantité d'un ancien lot déjà incohérent", async () => {
+    mocks.recolteFindUnique.mockResolvedValue({ ...RECOLTE, datePeremption: new Date("2027-01-10T00:00:00.000Z") })
+    expect((await modifier({ date: "2027-01-20T00:00:00.000Z", quantite: 30, notes: null })).status).toBe(200)
+  })
+})
+
 describe("PUT /api/recoltes/[id] — statut bio recalculé quand l'origine change", () => {
   const RECOLTE_AB = { ...RECOLTE, date: new Date(2026, 10, 12, 0, 30), statutBioSnapshot: "AB" }
   // Planche en conversion depuis le 2023-11-12 (minuit local).
@@ -232,7 +307,7 @@ describe("PATCH /api/recoltes/[id] — vente d'une récolte comptée en tiges (Q
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           statut: "vendu",
-          dateVente: "2026-10-11T08:00:00.000Z",
+          dateVente: "2027-02-11T08:00:00.000Z",
           prixKg: 1.2,
           prixTotal: 6,
           quantiteVendue: 5,
@@ -255,7 +330,7 @@ describe("PATCH /api/recoltes/[id] — vente d'une récolte comptée en tiges (Q
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           statut: "vendu",
-          dateVente: "2026-10-11T08:00:00.000Z",
+          dateVente: "2027-02-11T08:00:00.000Z",
           prixKg: 1.2,
           prixTotal: 3,
           quantiteVendue: 2.5,
@@ -311,7 +386,15 @@ describe("PATCH /api/recoltes/[id] — sortie hors vente, partielle et datée", 
     expect(mocks.recolteCreate.mock.calls[0][0].data).toMatchObject({
       userId: "u1", especeId: "Zinnia", cultureId: 1174, date: LOT.date, quantite: 7, unite: "kg",
       statut: "en_stock", statutBioSnapshot: "AB",
+      // Lignée : le reliquat est une part de la récolte saisie.
+      recolteOrigineId: 1150,
     })
+  })
+
+  it("le reliquat d'une part pointe la récolte saisie, pas la part", async () => {
+    mocks.recolteFindUnique.mockResolvedValue({ ...LOT, recolteOrigineId: 900 })
+    expect((await sortir({ statut: "perte", quantiteSortie: 2, dateSortie: "2027-02-10" })).status).toBe(200)
+    expect(mocks.recolteCreate.mock.calls[0][0].data.recolteOrigineId).toBe(900)
   })
 
   it("sans quantité : le lot entier sort, sans reliquat, daté du jour", async () => {
@@ -355,6 +438,71 @@ describe("PATCH /api/recoltes/[id] — sortie hors vente, partielle et datée", 
     expect(mocks.recolteUpdate).not.toHaveBeenCalled()
   })
 
+  it("enregistre le total d'une vente au centime : 2,5 kg à 4,27 € font 10,68 € (D394)", async () => {
+    mocks.recolteFindUnique.mockResolvedValue({ ...LOT, quantite: 2.5 })
+    const res = await sortir({ statut: "vendu", dateVente: "2027-02-20", prixKg: 4.27, quantiteVendue: 2.5, clientNom: "Marché" })
+    expect(res.status).toBe(200)
+    expect(mocks.recolteUpdate.mock.calls[0][0].data).toMatchObject({ prixKg: 4.27, prixTotal: 10.68 })
+  })
+
+  it("vend une part au gramme près, laisse un reste exact et refuse plus fin", async () => {
+    mocks.recolteFindUnique.mockResolvedValue({ ...LOT, quantite: 10.1 })
+    const fine = await sortir({ statut: "vendu", dateVente: "2027-02-20", prixKg: 2, quantiteVendue: 3.3335, clientNom: "Marché" })
+    expect(fine.status).toBe(400)
+    expect(await fine.json()).toMatchObject({ champ: "quantiteVendue" })
+    expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+    const res = await sortir({ statut: "vendu", dateVente: "2027-02-20", prixKg: 2, quantiteVendue: 3.3, clientNom: "Marché" })
+    expect(res.status).toBe(200)
+    // 10,1 − 3,3 valait 6,799999999999999 : le reste ne se vendait plus.
+    expect(JSON.stringify([mocks.recolteUpdate.mock.calls, mocks.recolteCreate.mock.calls])).not.toContain("6.79999")
+    expect(JSON.stringify([mocks.recolteUpdate.mock.calls, mocks.recolteCreate.mock.calls])).toContain("6.8")
+  })
+
+  // Revue du 2026-12-19 : le dialogue envoyait l'instant du clic ; une vente de
+  // la veille saisie le 1er tombait dans le mois suivant. Le jour se saisit et
+  // se borne comme une sortie (horloge du test : 2027-03-01, lot du 2027-01-20).
+  describe("jour de la vente", () => {
+    const vendre = (dateVente: string, plus: Record<string, unknown> = {}) =>
+      sortir({ statut: "vendu", dateVente, prixKg: 2, quantiteVendue: 10, clientNom: "Marché", ...plus })
+
+    it("un jour passé est enregistré tel quel, à minuit UTC", async () => {
+      const res = await vendre("2027-02-28")
+      expect(res.status).toBe(200)
+      expect(mocks.recolteUpdate.mock.calls[0][0].data.dateVente).toEqual(new Date("2027-02-28T00:00:00.000Z"))
+    })
+
+    it("le jour même garde l'instant de la saisie", async () => {
+      const res = await vendre("2027-03-01")
+      expect(res.status).toBe(200)
+      expect(mocks.recolteUpdate.mock.calls[0][0].data.dateVente).toEqual(new Date("2027-03-01T10:00:00.000Z"))
+    })
+
+    it("refuse une vente antérieure à la récolte du lot, en nommant le champ", async () => {
+      const res = await vendre("2027-01-19")
+      expect(res.status).toBe(400)
+      expect(await res.json()).toMatchObject({ champ: "dateVente" })
+      expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+    })
+
+    it("refuse une vente datée dans le futur", async () => {
+      const res = await vendre("2027-03-03")
+      expect(res.status).toBe(400)
+      expect((await res.json()).error).toContain("dans le futur")
+      expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+    })
+
+    it("la facture garde sa date d'émission et porte le jour de la vente en date de livraison", async () => {
+      mocks.creerFacture.mockResolvedValue({ id: 77 })
+      const res = await vendre("2027-02-28", { creerFacture: true })
+      expect(res.status).toBe(200)
+      const facture = mocks.creerFacture.mock.calls[0][1]
+      expect(facture.date).toBeUndefined()
+      expect(facture.dateLivraison).toEqual(new Date("2027-02-28T00:00:00.000Z"))
+      // Origine gardée sur la facture : le FEC la lit après l'effacement de la récolte.
+      expect(facture.neeDUneVente).toBe(true)
+    })
+  })
+
   it("refuse de vendre un lot sorti sans le remettre en stock", async () => {
     mocks.recolteFindUnique.mockResolvedValue({ ...LOT, statut: "don", dateSortie: new Date("2027-02-10T00:00:00.000Z") })
     const res = await sortir({ statut: "vendu", dateVente: "2027-02-20", prixKg: 2, clientNom: "Marché" })
@@ -383,6 +531,13 @@ describe("PATCH /api/recoltes/[id] — sortie hors vente, partielle et datée", 
     expect(res.status).toBe(200)
     expect(mocks.recolteUpdate.mock.calls[0][0].data).toMatchObject({ statut: "en_stock", dateSortie: null })
     expect(mocks.recolteCreate).not.toHaveBeenCalled()
+  })
+
+  it("refuse une péremption antérieure à la récolte", async () => {
+    const res = await sortir({ datePeremption: "2027-01-19T00:00:00.000Z" })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({ champ: "datePeremption" })
+    expect(mocks.recolteUpdate).not.toHaveBeenCalled()
   })
 })
 
@@ -429,6 +584,16 @@ describe("lot d'inventaire et écart d'inventaire", () => {
     expect(mocks.recolteUpdate).not.toHaveBeenCalled()
   })
 
+  it("corrige une quantité au gramme près ; un ancien lot plus fin reste corrigeable ailleurs", async () => {
+    const lot = { ...RECOLTE, quantite: 2.00049, unite: "kg", statut: "en_stock", consommationId: null }
+    mocks.recolteFindUnique.mockResolvedValue(lot)
+    mocks.recolteUpdate.mockResolvedValue({ id: 1150 })
+    for (const quantite of [2.00012, 0, -1]) expect((await PUT(corps({ quantite }, "PUT"), params)).status, String(quantite)).toBe(400)
+    expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+    expect((await PUT(corps({ quantite: 2.00049, notes: "Cave nord" }, "PUT"), params)).status).toBe(200)
+    expect((await PUT(corps({ quantite: 2.001 }, "PUT"), params)).status).toBe(200)
+  })
+
   it("refuse de changer la quantité d'un lot d'inventaire depuis la fiche", async () => {
     mocks.recolteFindUnique.mockResolvedValue({ ...RECOLTE, cultureId: null, culture: null, quantite: 24, unite: "kg", statut: "en_stock", consommationId: null })
     const res = await PUT(corps({ quantite: 20 }, "PUT"), params)
@@ -464,5 +629,66 @@ describe("lot d'inventaire et écart d'inventaire", () => {
     const res = await PATCH(corps({ statut: "vendu", dateVente: "2027-02-20", prixKg: 2, prixTotal: 48, quantiteVendue: 24, clientNom: "Marché", creerFacture: true }), params)
     expect(res.status).toBe(200)
     expect(mocks.creerFacture.mock.calls[0][1].lignes[0].description).toBe("Zinnia")
+  })
+})
+
+// Lignée des lots (défaut D51) : la part créée par une scission pointe la
+// récolte saisie. Supprimée ou rattachée ailleurs, celle-ci laisse sa lignée à
+// sa part la plus ancienne ; une part rattachée ailleurs redevient une récolte.
+describe("lignée d'une récolte scindée", () => {
+  const params = { params: Promise.resolve({ id: "1150" }) }
+  const SAISIE = { ...RECOLTE, quantite: 7, unite: "kg", statut: "en_stock", consommationId: null, factureId: null, recolteOrigineId: null, espece: { id: "Zinnia", nom: "Zinnia" }, culture: { variete: null } }
+  const AUTRE_CULTURE = { ...ZINNIA, id: 1180 }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "u1" } } })
+    mocks.recolteFindUnique.mockResolvedValue(SAISIE)
+    mocks.recolteFindMany.mockResolvedValue([])
+    mocks.cultureFindUnique.mockResolvedValue(AUTRE_CULTURE)
+    mocks.recolteUpdate.mockImplementation(async ({ data }) => ({ ...SAISIE, ...data }))
+  })
+
+  it("supprimée avec trois parts : la plus ancienne hérite, avant la suppression", async () => {
+    mocks.recolteFindMany.mockResolvedValue([{ id: 1151 }, { id: 1152 }, { id: 1153 }])
+    const res = await DELETE(new Request("http://localhost/api/recoltes/1150", { method: "DELETE" }) as never, params)
+    expect(res.status).toBe(200)
+    expect(mocks.recolteFindMany).toHaveBeenCalledWith({ where: { userId: "u1", recolteOrigineId: 1150 }, orderBy: { id: "asc" }, select: { id: true } })
+    expect(mocks.recolteUpdateMany.mock.calls.map(([appel]) => appel)).toEqual([
+      { where: { userId: "u1", recolteOrigineId: 1150, id: { not: 1151 } }, data: { recolteOrigineId: 1151 } },
+      { where: { userId: "u1", id: 1151 }, data: { recolteOrigineId: null } },
+    ])
+    expect(mocks.recolteUpdateMany.mock.invocationCallOrder.at(-1)!).toBeLessThan(mocks.recolteDelete.mock.invocationCallOrder[0])
+  })
+
+  it("supprimée sans part : aucune écriture de lignée", async () => {
+    const res = await DELETE(new Request("http://localhost/api/recoltes/1150", { method: "DELETE" }) as never, params)
+    expect(res.status).toBe(200)
+    expect(mocks.recolteUpdateMany).not.toHaveBeenCalled()
+    expect(mocks.recolteDelete).toHaveBeenCalledWith({ where: { id: 1150 } })
+  })
+
+  it("une part rattachée à une autre culture redevient une récolte", async () => {
+    mocks.recolteFindUnique.mockResolvedValue({ ...SAISIE, recolteOrigineId: 900 })
+    const res = await modifier({ cultureId: 1180, especeId: "Zinnia", date: "2027-01-20T00:00:00.000Z", quantite: 7 })
+    expect(res.status).toBe(200)
+    expect(mocks.recolteUpdate.mock.calls[0][0].data.recolteOrigineId).toBeNull()
+    expect(mocks.recolteUpdateMany).not.toHaveBeenCalled()
+  })
+
+  it("une récolte saisie rattachée ailleurs laisse sa lignée à sa part la plus ancienne", async () => {
+    mocks.recolteFindMany.mockResolvedValue([{ id: 1151 }, { id: 1152 }])
+    const res = await modifier({ cultureId: 1180, especeId: "Zinnia", date: "2027-01-20T00:00:00.000Z", quantite: 7 })
+    expect(res.status).toBe(200)
+    expect(mocks.recolteUpdateMany).toHaveBeenCalledWith({ where: { userId: "u1", recolteOrigineId: 1150, id: { not: 1151 } }, data: { recolteOrigineId: 1151 } })
+    expect(mocks.recolteUpdate.mock.calls[0][0].data).not.toHaveProperty("recolteOrigineId")
+  })
+
+  it("corrigée sans changer de culture : la lignée ne bouge pas", async () => {
+    mocks.recolteFindUnique.mockResolvedValue({ ...SAISIE, recolteOrigineId: 900 })
+    const res = await modifier({ date: "2027-01-20T00:00:00.000Z", quantite: 6, notes: null })
+    expect(res.status).toBe(200)
+    expect(mocks.recolteUpdate.mock.calls[0][0].data).not.toHaveProperty("recolteOrigineId")
+    expect(mocks.recolteFindMany).not.toHaveBeenCalled()
   })
 })

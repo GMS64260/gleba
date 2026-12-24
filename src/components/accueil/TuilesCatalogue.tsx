@@ -17,6 +17,7 @@ import { CLASSES_LIEN_DISCRET } from "./boutons"
 import { LigneRegistre } from "./LigneRegistre"
 import { PastilleEtat, type EtatRegistre } from "./PastilleEtat"
 import { Tuile } from "./Tuile"
+import { ParcellesVignette } from "./ParcellesVignette"
 
 /**
  * Tuiles du catalogue (2026-10-10, « chacun construit sa page en fonction de
@@ -82,7 +83,9 @@ export function TuileTresorerie({ tresorerie, chargement, rang }: PropsCommunes 
           Comptabilité
         </Link>
       }
-      vide={!chargement && (!t || t.creances.length === 0)}
+      // Des ventes à crédit sans facture comptent dans le total à encaisser :
+      // la tuile ne se déclare vide que si ce total est nul lui aussi.
+      vide={!chargement && (!t || (t.creances.length === 0 && t.totalCreancesParDevise.every((x) => x.total === 0)))}
       messageVide={t ? "Aucune facture en attente d'encaissement." : "Comptabilité indisponible pour le moment."}
       actionVide={
         t && t.nbDepensesNonPayees > 0 ? (
@@ -96,6 +99,14 @@ export function TuileTresorerie({ tresorerie, chargement, rang }: PropsCommunes 
         <Squelette libelle="Chargement du résultat et des créances" />
       ) : (
         <>
+          {t.creances.length === 0 && (
+            <p className="px-4 py-3 text-sm text-ardoise">
+              Aucune facture en attente : ce montant vient de ventes à encaisser sans facture.{" "}
+              <Link href="/comptabilite/transactions" className={CLASSES_LIEN_DISCRET}>
+                Voir les transactions
+              </Link>
+            </p>
+          )}
           <div role="list">
             {t.creances.map((c) => (
               <LigneRegistre
@@ -408,23 +419,7 @@ export function TuileCarte({ carte, chargement, rang }: PropsCommunes & { carte:
         <div className="m-3 h-40 rounded-xl bg-lin-doux motion-safe:animate-pulse" aria-label="Chargement de la carte" />
       ) : (
         <Link href="/parcelles" className="block p-3" title="Ouvrir la carte">
-          <svg viewBox={`0 0 ${v.largeur} ${v.hauteur}`} className="h-auto w-full rounded-xl bg-[#e6ecdf] dark:bg-[#1f2a22]" role="img" aria-label={`Carte des parcelles : ${v.formes.map((f) => f.nom).join(", ")}`}>
-            {v.formes.map((f) =>
-              f.anneaux.map((points, i) => (
-                <polygon
-                  key={`${f.id}:${i}`}
-                  points={points}
-                  fill={f.couleur ?? "var(--sauge)"}
-                  fillOpacity={0.35}
-                  stroke={f.couleur ?? "var(--foret)"}
-                  strokeWidth={1.2}
-                  strokeLinejoin="round"
-                >
-                  <title>{f.nom}</title>
-                </polygon>
-              )),
-            )}
-          </svg>
+          <ParcellesVignette vignette={v} className="h-auto w-full rounded-xl bg-[#e6ecdf] dark:bg-[#1f2a22]" />
         </Link>
       )}
     </Tuile>

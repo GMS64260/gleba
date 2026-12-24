@@ -5,6 +5,7 @@
  * Liste les races par espèce, avis communautaires (note + modale), ajout/suppression.
  */
 
+import { origineReferentiel } from "@/lib/referentiel-communaute"
 import * as React from "react"
 import { useExploitation } from "@/hooks/use-exploitation"
 import { useSession } from "next-auth/react"
@@ -226,9 +227,15 @@ export function RacesTab() {
                     {/* Même règle que les profils d'élevage : dire pourquoi
                         l'action n'est pas là plutôt que laisser une case vide. */}
                     {!(isAdmin || r.userId === currentUserId) && (
+                      origineReferentiel(r, proprietaireId) === "gleba" ? (
                       <span className="text-xs text-muted-foreground" title="Entrée du catalogue Gleba, partagée par tous les comptes : elle ne peut être ni modifiée ni supprimée depuis un compte. Créez votre propre entrée pour l'adapter.">
-                      Catalogue Gleba
-                    </span>
+                        Catalogue Gleba
+                      </span>
+                      ) : (
+                      <span className="text-xs text-muted-foreground" title="Entrée partagée par un autre éleveur : seul son auteur peut la modifier ou la supprimer. Créez votre propre entrée pour l'adapter.">
+                        Communauté
+                      </span>
+                      )
                     )}
                   </TableCell>
                 </TableRow>

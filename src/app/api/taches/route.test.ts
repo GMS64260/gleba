@@ -59,6 +59,21 @@ describe("GET /api/taches", () => {
     }
   })
 
+  // D333 — semaine du Nouvel An : le semis du 1er janvier appartient à une
+  // culture de la saison suivante, que le filtre d'année écartait.
+  it("lit la semaine sur ses seules dates, sans filtre d'année de saison", async () => {
+    const response = await GET(new NextRequest(
+      "http://localhost/api/taches?start=2026-12-27T23:00:00.000Z&end=2027-01-03T22:59:59.999Z",
+    ))
+
+    expect(response.status).toBe(200)
+    const semaine = [0, 2, 4].map((index) => mocks.cultureFindMany.mock.calls[index][0].where)
+    expect(Object.keys(semaine[0])).toEqual(expect.arrayContaining(["userId", "dateSemis"]))
+    expect(Object.keys(semaine[1])).toEqual(expect.arrayContaining(["userId", "datePlantation"]))
+    expect(Object.keys(semaine[2])).toEqual(expect.arrayContaining(["userId", "dateRecolte"]))
+    for (const where of semaine) expect(where).not.toHaveProperty("annee")
+  })
+
   it("rejette une année invalide avant toute lecture métier", async () => {
     const response = await GET(new NextRequest(
       "http://localhost/api/taches?year=abc&start=2027-07-26T00:00:00.000Z&end=2027-08-01T23:59:59.999Z",

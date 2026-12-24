@@ -17,6 +17,8 @@ import { getAvailableYears } from "@/components/year-selector"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -74,6 +76,8 @@ import {
 
 interface Intervention {
   id: number
+  /** Version de fiche, renvoyée à la modification. */
+  version?: number
   date: string
   type: string
   cultureId: number | null
@@ -165,6 +169,15 @@ interface Planche {
  * chargée pour produire exactement la valeur attendue par le `<select>` ; sans
  * cela l'option ne correspond à rien et le champ retombe sur « Aucune ».
  */
+/**
+ * Décimal saisi (« 2,50 ») tel que l'API le lit (« 2.5 »). Une saisie illisible
+ * part telle quelle : le serveur la refuse en nommant le champ.
+ */
+function decimalPourEnvoi(saisie: string): string {
+  const n = lireNombreSaisi(saisie)
+  return n === null ? "" : Number.isNaN(n) ? saisie : String(n)
+}
+
 function valeurOptionPlanche(culture: Culture, planches: Planche[]): string {
   const id = culture.plancheId ?? culture.planche?.id ?? null
   const nom = culture.planche?.nom ?? null
@@ -272,6 +285,9 @@ export default function InterventionsPage() {
   const [isLoading, setIsLoading] = React.useState(true)
   const [cultures, setCultures] = React.useState<Culture[]>([])
   const [planches, setPlanches] = React.useState<Planche[]>([])
+  // D366 : arbres du verger, chargés seulement quand une fiche porte un arbre
+  // (traitement déclenché depuis une observation de santé). `null` : pas encore lus.
+  const [arbres, setArbres] = React.useState<{ id: number; nom: string | null }[] | null>(null)
 
   // Filter state
   const [filterType, setFilterType] = React.useState("")
@@ -351,6 +367,17 @@ export default function InterventionsPage() {
   const [erreurSaisie, setErreurSaisie] = React.useState<ErreurSaisieIntervention>(null)
   const erreurChamp = (champ: string) => <ErreurChampIntervention champ={champ} erreur={erreurSaisie} />
   React.useEffect(() => { setErreurSaisie(null) }, [form, dialogOpen])
+
+  const ficheAvecArbre = dialogOpen && Boolean(form.arbreId || form.observationLieeId)
+  React.useEffect(() => {
+    if (!ficheAvecArbre || arbres !== null) return
+    let actif = true
+    fetch("/api/arbres")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((data) => { if (actif) setArbres(Array.isArray(data) ? data : data?.data ?? []) })
+      .catch(() => { if (actif) setArbres([]) })
+    return () => { actif = false }
+  }, [ficheAvecArbre, arbres])
   React.useEffect(() => {
     if (erreurSaisie) document.getElementsByName(erreurSaisie.champ)[0]?.focus()
   }, [erreurSaisie])
@@ -404,15 +431,22 @@ export default function InterventionsPage() {
   // couvre aussi la sélection manuelle d'une culture dans le formulaire.
   // Le ref évite de réécraser un choix « Aucune » fait volontairement après.
   const plancheAutoRef = React.useRef<string | null>(null)
+  // D351 — planche que la culture précédente avait posée d'office : changer de
+  // culture la remplace, alors qu'une planche choisie à la main reste.
+  const plancheDeduiteRef = React.useRef<string | null>(null)
   React.useEffect(() => {
-    if (!form.cultureId) return
+    // Formulaire remis à zéro : la même culture choisie de nouveau doit
+    // retrouver sa planche (équipe debug, D139).
+    if (!form.cultureId) { plancheAutoRef.current = null; plancheDeduiteRef.current = null; return }
     if (plancheAutoRef.current === form.cultureId) return
     const culture = cultures.find((c) => String(c.id) === form.cultureId)
     if (!culture) return // référentiel pas encore chargé : on retentera
     plancheAutoRef.current = form.cultureId
     const valeur = valeurOptionPlanche(culture, planches)
     if (!valeur) return
-    setForm((f) => (f.plancheId ? f : { ...f, plancheId: valeur }))
+    const deduiteAvant = plancheDeduiteRef.current
+    plancheDeduiteRef.current = valeur
+    setForm((f) => (f.plancheId && f.plancheId !== deduiteAvant ? f : { ...f, plancheId: valeur }))
   }, [form.cultureId, cultures, planches])
 
   // QA cmswubyce — deux cultures homonymes (même espèce/variété/planche)
@@ -531,8 +565,10 @@ export default function InterventionsPage() {
       (form.dureeHeures ? parseInt(form.dureeHeures) * 60 : 0) +
       (form.dureeMinutesForm ? parseInt(form.dureeMinutesForm) : 0)
 
-    const intrantCout = form.intrantCout ? parseFloat(form.intrantCout) : 0
-    const coutMainOeuvre = form.coutMainOeuvre ? parseFloat(form.coutMainOeuvre) : 0
+    // D362 — « 2,50 » se lit comme « 2.50 » : le champ numérique du navigateur
+    // avalait la virgule et la dose partait à 250.
+    const intrantCout = lireNombreSaisi(form.intrantCout) || 0
+    const coutMainOeuvre = lireNombreSaisi(form.coutMainOeuvre) || 0
     const coutTotal = coutMainOeuvre + intrantCout
 
     const body = {
@@ -567,9 +603,9 @@ export default function InterventionsPage() {
       natureProduit: form.type === "traitement_phyto" || form.utilisationPhyto ? form.natureProduit : "",
       numAMM: form.numAMM,
       cibleTraitement: form.cibleTraitement,
-      doseAppliquee: form.doseAppliquee,
+      doseAppliquee: decimalPourEnvoi(form.doseAppliquee),
       uniteDose: form.uniteDose,
-      surfaceTraitee: form.surfaceTraitee,
+      surfaceTraitee: decimalPourEnvoi(form.surfaceTraitee),
       dar: form.dar.trim() === "" ? null : Number(form.dar),
       // Contre-revue ADV221 : le même délai renvoyé reste une indication du
       // catalogue, sauf confirmation expresse de l'exploitant.
@@ -585,9 +621,9 @@ export default function InterventionsPage() {
       siretBeneficiaire: form.siretBeneficiaire,
       // Intrant
       intrantNom: form.intrantNom,
-      intrantQuantite: form.intrantQuantite,
+      intrantQuantite: decimalPourEnvoi(form.intrantQuantite),
       intrantUnite: form.intrantUnite,
-      intrantCout: form.intrantCout,
+      intrantCout: decimalPourEnvoi(form.intrantCout),
       intrantNumLot: form.intrantNumLot,
       notes: form.notes,
       // PROMPT 11 LOT D — Traçabilité origine observation santé (verger)
@@ -603,7 +639,9 @@ export default function InterventionsPage() {
         : "/api/interventions"
       const method = editingIntervention ? "PATCH" : "POST"
       const payload = editingIntervention
-        ? { id: editingIntervention.id, ...body }
+        // La version de la ligne ouverte part avec la modification : le serveur
+        // refuse si l'intervention a été modifiée ailleurs depuis.
+        ? { id: editingIntervention.id, ...body, ...(typeof editingIntervention.version === "number" ? { versionLue: editingIntervention.version } : {}) }
         : arrosageAComplete
           ? { ...body, remplaceArrosageNoteId: arrosageAComplete }
           : body
@@ -623,11 +661,24 @@ export default function InterventionsPage() {
         setEditingIntervention(null)
         setArrosageAComplete(null)
         setForm(emptyForm)
-        fetchInterventions()
+        // Attendue : rouvrir la ligne avant la relecture renverrait son
+        // ancienne version, refusée par sa propre écriture.
+        await fetchInterventions()
       } else {
         // QA cmsno1hct — le corps d'erreur du serveur (validation zod…) était
         // jeté : toute 400 était indiscernable d'une panne réseau.
         const d = await res.json().catch(() => ({}))
+        if (res.status === 409 && d.code === "MODIFIE_AILLEURS") {
+          // La saisie reste ouverte. La ligne ouverte adopte la version
+          // actuelle : un second « Enregistrer » impose la saisie en
+          // connaissance de cause, fermer le formulaire montre la ligne à jour.
+          if (editingIntervention && typeof d.versionActuelle === "number") {
+            setEditingIntervention({ ...editingIntervention, version: d.versionActuelle })
+          }
+          toast({ variant: "destructive", title: "Intervention modifiée ailleurs", description: `${d.error} Enregistrez de nouveau pour imposer votre saisie, ou fermez ce formulaire pour voir l'intervention à jour.` })
+          fetchInterventions()
+          return
+        }
         if (res.status === 400 && typeof d.champ === "string") {
           setErreurSaisie({ champ: d.champ, message: d.error || "Vérifiez ce champ." })
           toast({ variant: "destructive", title: "Erreur", description: d.error || "Vérifiez le champ indiqué." })
@@ -1047,6 +1098,36 @@ export default function InterventionsPage() {
                     </div>
                   </div>
 
+                  {/* D366 : l'arbre de l'observation liée est montré et modifiable,
+                      comme l'annonce le bandeau. */}
+                  {(form.arbreId || form.observationLieeId) && (
+                    <div>
+                      <Label htmlFor="intervention-arbre">Arbre</Label>
+                      <select
+                        id="intervention-arbre"
+                        name="arbreId"
+                        aria-invalid={erreurSaisie?.champ === "arbreId" || undefined}
+                        aria-describedby={erreurSaisie?.champ === "arbreId" ? "erreur-intervention-arbreId" : undefined}
+                        value={form.arbreId}
+                        onChange={(e) => setForm({ ...form, arbreId: e.target.value })}
+                        className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                      >
+                        <option value="">-- Aucun --</option>
+                        {(arbres ?? []).map((a) => (
+                          <option key={a.id} value={String(a.id)}>
+                            {a.nom || `Arbre n° ${a.id}`}
+                          </option>
+                        ))}
+                        {form.arbreId && !(arbres ?? []).some((a) => String(a.id) === form.arbreId) && (
+                          <option value={form.arbreId}>
+                            {arbres === null ? "Chargement de l'arbre…" : `Arbre n° ${form.arbreId}`}
+                          </option>
+                        )}
+                      </select>
+                      {erreurChamp("arbreId")}
+                    </div>
+                  )}
+
                   {/* Description */}
                   <div>
                     <Label>Description</Label>
@@ -1066,8 +1147,7 @@ export default function InterventionsPage() {
                   <div className="grid gap-4 sm:grid-cols-4">
                     <div>
                       <Label>Heures</Label>
-                      <Input
-                        type="number"
+                      <ChampNombre entier
                         min="0"
                         name="dureeHeures"
                         aria-invalid={erreurSaisie?.champ === "dureeHeures" || undefined}
@@ -1080,8 +1160,7 @@ export default function InterventionsPage() {
                     </div>
                     <div>
                       <Label>Minutes</Label>
-                      <Input
-                        type="number"
+                      <ChampNombre entier
                         min="0"
                         max="59"
                         name="dureeMinutes"
@@ -1095,8 +1174,7 @@ export default function InterventionsPage() {
                     </div>
                     <div>
                       <Label>Nb personnes</Label>
-                      <Input
-                        type="number"
+                      <ChampNombre entier
                         min="1"
                         name="nbPersonnes"
                         aria-invalid={erreurSaisie?.champ === "nbPersonnes" || undefined}
@@ -1108,15 +1186,12 @@ export default function InterventionsPage() {
                     </div>
                     <div>
                       <Label>Coût main d&apos;œuvre ({devise ?? "…"})</Label>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min="0"
+                      <ChampDecimal
                         name="coutMainOeuvre"
                         aria-invalid={erreurSaisie?.champ === "coutMainOeuvre" || undefined}
                         aria-describedby={erreurSaisie?.champ === "coutMainOeuvre" ? "erreur-intervention-coutMainOeuvre" : undefined}
                         value={form.coutMainOeuvre}
-                        onChange={(e) => setForm({ ...form, coutMainOeuvre: e.target.value })}
+                        onValeur={(v) => setForm({ ...form, coutMainOeuvre: v })}
                         placeholder="0.00"
                       />
                       {erreurChamp("coutMainOeuvre")}
@@ -1222,14 +1297,12 @@ export default function InterventionsPage() {
                         <div className="grid grid-cols-2 gap-2">
                           <div>
                             <Label>Dose</Label>
-                            <Input
-                              type="number"
-                              step="0.01"
+                            <ChampDecimal
                               name="doseAppliquee"
                               aria-invalid={erreurSaisie?.champ === "doseAppliquee" || undefined}
                               aria-describedby={erreurSaisie?.champ === "doseAppliquee" ? "erreur-intervention-doseAppliquee" : undefined}
                               value={form.doseAppliquee}
-                              onChange={(e) => setForm({ ...form, doseAppliquee: e.target.value })}
+                              onValeur={(v) => setForm({ ...form, doseAppliquee: v })}
                               placeholder="0"
                             />
                             {erreurChamp("doseAppliquee")}
@@ -1256,14 +1329,12 @@ export default function InterventionsPage() {
                       <div className="grid gap-4 sm:grid-cols-3">
                         <div>
                           <Label>Surface traitée (m²)</Label>
-                          <Input
-                            type="number"
-                            step="0.01"
+                          <ChampDecimal
                             name="surfaceTraitee"
                             aria-invalid={erreurSaisie?.champ === "surfaceTraitee" || undefined}
                             aria-describedby={erreurSaisie?.champ === "surfaceTraitee" ? "erreur-intervention-surfaceTraitee" : undefined}
                             value={form.surfaceTraitee}
-                            onChange={(e) => setForm({ ...form, surfaceTraitee: e.target.value })}
+                            onValeur={(v) => setForm({ ...form, surfaceTraitee: v })}
                             placeholder="0"
                           />
                           {erreurChamp("surfaceTraitee")}
@@ -1432,14 +1503,12 @@ export default function InterventionsPage() {
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <Label>Quantité</Label>
-                          <Input
-                            type="number"
-                            step="0.01"
+                          <ChampDecimal
                             name="intrantQuantite"
                             aria-invalid={erreurSaisie?.champ === "intrantQuantite" || undefined}
                             aria-describedby={erreurSaisie?.champ === "intrantQuantite" ? "erreur-intervention-intrantQuantite" : undefined}
                             value={form.intrantQuantite}
-                            onChange={(e) => setForm({ ...form, intrantQuantite: e.target.value })}
+                            onValeur={(v) => setForm({ ...form, intrantQuantite: v })}
                             placeholder="0"
                           />
                           {erreurChamp("intrantQuantite")}
@@ -1467,14 +1536,12 @@ export default function InterventionsPage() {
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <Label>Coût ({devise ?? "…"})</Label>
-                          <Input
-                            type="number"
-                            step="0.01"
+                          <ChampDecimal
                             name="intrantCout"
                             aria-invalid={erreurSaisie?.champ === "intrantCout" || undefined}
                             aria-describedby={erreurSaisie?.champ === "intrantCout" ? "erreur-intervention-intrantCout" : undefined}
                             value={form.intrantCout}
-                            onChange={(e) => setForm({ ...form, intrantCout: e.target.value })}
+                            onValeur={(v) => setForm({ ...form, intrantCout: v })}
                             placeholder="0.00"
                           />
                           {erreurChamp("intrantCout")}

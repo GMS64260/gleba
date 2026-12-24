@@ -16,3 +16,20 @@ export function surfacePlanche(
   if (!largeur || !longueur) return null
   return Math.round(largeur * longueur * 100) / 100
 }
+
+/**
+ * Surface à enregistrer : celle des dimensions quand elles existent, sinon la
+ * surface saisie seule. Une dimension à ZÉRO n'est pas une dimension absente :
+ * la planche n'a plus de surface, et celle d'avant (ou celle du fichier) ne
+ * doit pas rester (D337 : largeur passée à 0, 14,4 m² gardés dans le total).
+ */
+export function surfaceRetenue<T extends number | null | undefined>(
+  largeur: number | null | undefined,
+  longueur: number | null | undefined,
+  saisie: T,
+): number | null | T {
+  const calculee = surfacePlanche(largeur, longueur)
+  if (calculee !== null) return calculee
+  if (largeur === 0 || longueur === 0) return null
+  return saisie
+}

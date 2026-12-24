@@ -71,6 +71,14 @@ describe("POST /api/arbres/operations", () => {
     expect(mocks.operationCreate.mock.calls[0][0].data.cultureRegistre).toBeUndefined()
   })
 
+  it("refuse un coût négatif et accepte 0 (FB-0U5AW9)", async () => {
+    const refus = await POST(request({ arbreId: 42, type: "greffe", fait: true, cout: -11 }) as never)
+    expect(refus.status).toBe(400)
+    expect(await refus.json()).toMatchObject({ champ: "cout", error: expect.stringContaining("négatif") })
+    expect(mocks.operationCreate).not.toHaveBeenCalled()
+    expect((await POST(request({ arbreId: 42, type: "greffe", fait: true, cout: 0 }) as never)).status).toBe(201)
+  })
+
   it("refuse une opération à faire sans date prévue", async () => {
     const response = await POST(request({
       arbreId: 42,

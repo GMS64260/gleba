@@ -159,31 +159,81 @@ export async function GET(request: NextRequest) {
       Array.from(new Set(culturesAvecRecolte.map((c) => c.especeId))),
     )
 
+    // D391 — un arrosage mesuré (« Noter l'arrosage » avec une quantité) est une
+    // intervention réalisée, pas une trace d'irrigation : le calendrier ne lisait
+    // que les traces et ne montrait pas ce passage. Mêmes sources que le moteur
+    // d'arrosage (`arrosages-saisis`).
+    const arrosagesMesures = await prisma.intervention.findMany({
+      where: { userId, type: { equals: 'arrosage', mode: 'insensitive' }, fait: true, date: { gte: start, lte: end } },
+      select: { id: true, date: true, cultureId: true, plancheId: true },
+    })
+    const idsCulturesArrosees = Array.from(new Set(arrosagesMesures.map((a) => a.cultureId).filter((id): id is number => id != null)))
+    const refsPlanchesArrosees = Array.from(new Set(arrosagesMesures.filter((a) => a.cultureId == null).map((a) => a.plancheId).filter((p): p is string => Boolean(p))))
+    const [culturesArrosees, planchesArrosees] = await Promise.all([
+      idsCulturesArrosees.length
+        ? prisma.culture.findMany({
+            where: { userId, id: { in: idsCulturesArrosees } },
+            select: { id: true, especeId: true, espece: { select: { couleur: true, nom: true } }, planche: { select: { nom: true, ilot: true } } },
+          })
+        : [],
+      refsPlanchesArrosees.length
+        ? prisma.planche.findMany({
+            // La référence stockée est l'identifiant, ou le nom pour une saisie ancienne.
+            where: { userId, OR: [{ id: { in: refsPlanchesArrosees } }, { nom: { in: refsPlanchesArrosees } }] },
+            select: { id: true, nom: true, ilot: true },
+          })
+        : [],
+    ])
+
+    type PassageArrosage = {
+      id: number
+      date: Date
+      culture: { id: number; especeId: string; espece: { couleur: string | null; nom: string | null } | null } | null
+      planche: { nom: string; ilot: string | null } | null
+    }
+    const passages: PassageArrosage[] = [
+      ...irrigationsPlanifiees.map((irr) => ({
+        id: irr.id,
+        date: irr.dateEffective ?? irr.datePrevue,
+        culture: { id: irr.culture.id, especeId: irr.culture.especeId, espece: irr.culture.espece },
+        planche: irr.culture.planche,
+      })),
+      ...arrosagesMesures.flatMap((a): PassageArrosage[] => {
+        const culture = a.cultureId != null ? culturesArrosees.find((c) => c.id === a.cultureId) ?? null : null
+        const planche = culture?.planche ?? planchesArrosees.find((p) => p.id === a.plancheId || p.nom === a.plancheId) ?? null
+        if (!culture && !planche) return []
+        // Identifiant négatif : il ne se confond pas avec celui d'une trace.
+        return [{ id: -a.id, date: a.date, culture: culture ? { id: culture.id, especeId: culture.especeId, espece: culture.espece } : null, planche }]
+      }),
+    ]
+
     // Un passage arrose toute la planche : un événement par planche et par jour.
-    const parPlancheJour = new Map<string, typeof irrigationsPlanifiees>()
-    for (const irr of irrigationsPlanifiees) {
-      const jour = jourCivilLocalISO(irr.dateEffective ?? irr.datePrevue)
-      const cle = `${irr.culture.planche?.nom ?? `culture:${irr.culture.id}`}:${jour}`
-      parPlancheJour.set(cle, [...(parPlancheJour.get(cle) ?? []), irr])
+    const parPlancheJour = new Map<string, PassageArrosage[]>()
+    for (const passage of passages) {
+      const jour = jourCivilLocalISO(passage.date)
+      const cle = `${passage.planche?.nom ?? `culture:${passage.culture?.id}`}:${jour}`
+      parPlancheJour.set(cle, [...(parPlancheJour.get(cle) ?? []), passage])
     }
     const irrigationEvents = Array.from(parPlancheJour.values()).map((groupe) => {
-      const i = groupe[0]
-      const date = (i.dateEffective ?? i.datePrevue).toISOString()
-      const especes = Array.from(new Set(groupe.map((g) => g.culture.espece?.nom ?? g.culture.especeId)))
+      // Une trace d'abord : son identifiant et sa culture servent de référence.
+      const i = groupe.find((g) => g.id > 0) ?? groupe[0]
+      const cultures = groupe.flatMap((g) => (g.culture ? [g.culture] : []))
+      const reference = i.culture ?? cultures[0] ?? null
+      const especes = Array.from(new Set(cultures.map((c) => c.espece?.nom ?? c.especeId)))
       return {
         id: i.id,
         type: 'irrigation' as const,
-        especeId: i.culture.especeId,
+        especeId: reference?.especeId ?? '',
         varieteId: null,
-        plancheName: i.culture.planche?.nom || null,
-        ilot: i.culture.planche?.ilot || null,
-        date,
+        plancheName: i.planche?.nom || null,
+        ilot: i.planche?.ilot || null,
+        date: i.date.toISOString(),
         fait: true,
-        couleur: i.culture.espece?.couleur || null,
-        especeNom: especes.join(' + '),
+        couleur: reference?.espece?.couleur || null,
+        especeNom: especes.join(' + ') || 'Arrosage',
         varieteNom: null,
-        cultureId: i.culture.id,
-        cultureIds: Array.from(new Set(groupe.map((g) => g.culture.id))),
+        cultureId: reference?.id ?? null,
+        cultureIds: Array.from(new Set(cultures.map((c) => c.id))),
       }
     })
 

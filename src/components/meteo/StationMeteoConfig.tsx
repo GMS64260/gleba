@@ -14,6 +14,7 @@ import {
   ToggleLeft,
   ToggleRight,
 } from "lucide-react"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 // ============================================================
 // TYPES
@@ -223,8 +224,10 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
                   size="sm"
                   onClick={() => handleDelete(station.id)}
                   className="text-red-400 hover:text-red-600"
+                  aria-label="Supprimer la station"
+                  title="Supprimer la station"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
                 </Button>
               </div>
             </div>
@@ -311,8 +314,7 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-medium text-slate-600">Latitude (optionnel)</label>
-              <input
-                type="number"
+              <ChampNombre negatif brut
                 step="any"
                 value={lat}
                 onChange={(e) => setLat(e.target.value)}
@@ -322,8 +324,7 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
             </div>
             <div>
               <label className="text-xs font-medium text-slate-600">Longitude (optionnel)</label>
-              <input
-                type="number"
+              <ChampNombre negatif brut
                 step="any"
                 value={lng}
                 onChange={(e) => setLng(e.target.value)}

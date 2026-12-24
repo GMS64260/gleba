@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
+import { FicheModifieeAilleurs, INCREMENT_VERSION, versionFichePerimee, type VersionLue } from '@/lib/api/version-fiche'
 import { adresseDeFiche, identiteAcheteur } from '@/lib/comptabilite/rattachement-client'
 import { creerFacture, snapshotEmetteurForEmission, type EmetteurSnapshot } from '@/lib/facture-utils'
 import { dateIsoFacture } from '@/lib/facture-regles'
@@ -93,18 +94,24 @@ export async function creerDocument(userId: string, cle: string, contenu: Conten
   }, { timeout: 15_000 })
 }
 
-export async function modifierDocument(userId: string, id: string, contenu: ContenuDocument) {
+export async function modifierDocument(userId: string, id: string, contenu: ContenuDocument, versionLue?: VersionLue) {
   return prisma.$transaction(async (tx) => {
     await verrouiller(tx, userId, [id])
     const d = await lire(tx, userId, id)
+    // Version de fiche, relue sous le verrou de ligne : le PUT remplace tout le document, lignes comprises.
+    if (versionFichePerimee(versionLue, d)) throw new FicheModifieeAilleurs('Document', d.version)
     if (d.statut !== 'brouillon' || d.devisOrigineId) throw new ErreurCommerciale('Seul un brouillon créé directement est modifiable. Dupliquez ce document pour le réviser.')
     if (contenu.type !== d.type) throw new ErreurCommerciale('Le type du document ne se modifie pas', 400)
     const { lignes, ...data } = await preparer(tx, userId, contenu)
-    return tx.documentCommercial.update({ where: { id: d.id }, data: { ...data, lignes: { deleteMany: {}, create: lignes } }, include: relationsDocument })
+    return tx.documentCommercial.update({ where: { id: d.id }, data: { ...data, ...INCREMENT_VERSION, lignes: { deleteMany: {}, create: lignes } }, include: relationsDocument })
   })
 }
 
-export async function agirSurDocument(userId: string, id: string, action: string, livraison?: string) {
+/**
+ * `confirmations.laitEcarte` : livraison confirmée d'un fromage au lait écarté
+ * (revue du 2026-12-19) ; `stockPromis` : d'un stock promis à la boutique.
+ */
+export async function agirSurDocument(userId: string, id: string, action: string, livraison?: string, confirmations: { laitEcarte?: boolean; stockPromis?: boolean } = {}) {
   return prisma.$transaction(async (tx) => {
     await verrouiller(tx, userId, [id])
     const d = await lire(tx, userId, id)
@@ -118,9 +125,9 @@ export async function agirSurDocument(userId: string, id: string, action: string
     if (action === 'livrer') {
       if (!livraison || livraison > dateIsoFacture(new Date())) throw new ErreurCommerciale('Indiquez la date réelle de livraison, aujourd’hui ou avant', 400)
       data.dateLivraison = dateCivile(livraison)
-      await sortirStockCommercial(tx, userId, d.lignes, { documentId: d.id, numero: d.numero, date: dateCivile(livraison) })
+      await sortirStockCommercial(tx, userId, d.lignes, { documentId: d.id, numero: d.numero, date: dateCivile(livraison), confirmerLaitEcarte: confirmations.laitEcarte === true, confirmerStockPromis: confirmations.stockPromis === true })
     }
-    if (action === 'retourner' || (action === 'annuler' && d.statut === 'livre')) await retournerStockCommercial(tx, userId, { documentId: d.id })
+    if (action === 'retourner') await retournerStockCommercial(tx, userId, { documentId: d.id })
     return tx.documentCommercial.update({ where: { id }, data, include: relationsDocument })
   })
 }
@@ -156,7 +163,7 @@ export async function convertirEnLivraison(userId: string, id: string) {
 
 function fiscalite(e: EmetteurSnapshot) { return JSON.stringify([e.territoire, e.devise, e.regimeTva]) }
 
-export async function facturerDocuments(userId: string, ids: string[], echeance: string) {
+export async function facturerDocuments(userId: string, ids: string[], echeance: string, confirmations: { laitEcarte?: boolean; stockPromis?: boolean } = {}) {
   return prisma.$transaction(async (tx) => {
     await verrouiller(tx, userId, ids)
     const docs = await tx.documentCommercial.findMany({ where: { userId, id: { in: ids } }, orderBy: [{ dateLivraison: 'asc' }, { id: 'asc' }], include: relationsDocument })
@@ -191,7 +198,7 @@ export async function facturerDocuments(userId: string, ids: string[], echeance:
       totalTTC: arrondir(docs.reduce((s, d) => s + d.totalTTC, 0)), lignes,
     })
     if (premier.type === 'devis') {
-      await sortirStockCommercial(tx, userId, facture.lignes, { factureId: facture.id, numero: facture.numero, date: new Date() })
+      await sortirStockCommercial(tx, userId, facture.lignes, { factureId: facture.id, numero: facture.numero, date: new Date(), confirmerLaitEcarte: confirmations.laitEcarte === true, confirmerStockPromis: confirmations.stockPromis === true })
     } else {
       await tx.mouvementStockCommercial.updateMany({ where: { userId, documentId: { in: ids } }, data: { factureId: facture.id } })
     }

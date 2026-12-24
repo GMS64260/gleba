@@ -46,6 +46,11 @@ export function Combobox({
 }: ComboboxProps) {
   const [open, setOpen] = React.useState(false)
   const [inputValue, setInputValue] = React.useState(value)
+  const champRef = React.useRef<HTMLInputElement>(null)
+  // Liste fermée au clavier (Entrée, Échap) : le focus revient au champ.
+  const fermetureAuClavier = React.useRef(false)
+  // Focus rendu au champ par la fermeture : il ne doit pas rouvrir la liste.
+  const focusRendu = React.useRef(false)
 
   React.useEffect(() => {
     setInputValue(value)
@@ -55,6 +60,7 @@ export function Combobox({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <input
+          ref={champRef}
           id={id}
           type="text"
           value={inputValue}
@@ -63,7 +69,10 @@ export function Combobox({
             onValueChange(e.target.value)
             if (!open) setOpen(true)
           }}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            if (focusRendu.current) { focusRendu.current = false; return }
+            setOpen(true)
+          }}
           placeholder={placeholder}
           disabled={disabled}
           className={cn(
@@ -77,6 +86,21 @@ export function Combobox({
         style={{ width: "var(--radix-popover-trigger-width)" }}
         align="start"
         onOpenAutoFocus={(e) => e.preventDefault()}
+        // Le déclencheur est le champ lui-même et il ouvre la liste au focus :
+        // lui rendre le focus à la fermeture la rouvrait aussitôt après le
+        // choix d'une suggestion au toucher, par-dessus le champ suivant.
+        // Au clavier (Entrée, Échap), le focus revient au champ sans rouvrir
+        // la liste, pour ne pas le laisser sur la page.
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === "Escape") fermetureAuClavier.current = true }}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault()
+          const auClavier = fermetureAuClavier.current
+          fermetureAuClavier.current = false
+          const champ = champRef.current
+          if (!auClavier || !champ || document.activeElement === champ) return
+          focusRendu.current = true
+          champ.focus({ preventScroll: true })
+        }}
       >
         <Command shouldFilter={true}>
           <CommandInput

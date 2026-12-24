@@ -37,6 +37,7 @@ import {
   PLANCHE_DEFAUT_LONGUEUR,
 } from "@/lib/assistant-helpers"
 import type { PlancheData } from "./AssistantDialog"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 // ---------- Types ----------
 
@@ -424,9 +425,8 @@ function NewPlancheForm({
               </TooltipContent>
             </Tooltip>
           </div>
-          <Input
+          <ChampNombre
             id="planche-largeur"
-            type="number"
             step="0.1"
             min="0.1"
             value={planche.largeur || ""}
@@ -458,9 +458,8 @@ function NewPlancheForm({
               </TooltipContent>
             </Tooltip>
           </div>
-          <Input
+          <ChampNombre
             id="planche-longueur"
-            type="number"
             step="0.5"
             min="0.5"
             value={planche.longueur || ""}

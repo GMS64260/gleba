@@ -4,6 +4,7 @@
  * Onglet Plantations - Gestion des campagnes de plantation forestière, haie, agroforesterie
  */
 
+import { useDernierChargeur } from "@/hooks/use-chargement"
 import * as React from "react"
 import Link from "next/link"
 import {
@@ -92,7 +93,9 @@ export function PlantationsTab() {
   const [selectedId, setSelectedId] = React.useState<number | null>(null)
   const [campagneToDelete, setCampagneToDelete] = React.useState<Campagne | null>(null)
 
-  const load = React.useCallback(async () => {
+  // Seule la dernière demande range sa réponse : après un changement rapide
+  // de filtre, la réponse en retard du choix précédent remplaçait la liste.
+  const charger = React.useCallback(async (estActuelle: () => boolean) => {
     setLoading(true)
     try {
       const params = new URLSearchParams()
@@ -101,18 +104,19 @@ export function PlantationsTab() {
       const res = await fetch(`/api/arbres/campagnes?${params.toString()}`)
       if (res.ok) {
         const data = await res.json()
-        setCampagnes(data)
+        if (estActuelle()) setCampagnes(data)
       }
     } catch {
       // silent
     } finally {
-      setLoading(false)
+      if (estActuelle()) setLoading(false)
     }
   }, [filterStatut, filterType])
+  const load = useDernierChargeur(charger)
 
   React.useEffect(() => {
-    load()
-  }, [load])
+    void load()
+  }, [load, charger])
 
   const confirmDelete = async () => {
     if (!campagneToDelete) return
@@ -129,7 +133,9 @@ export function PlantationsTab() {
   const kpi = React.useMemo(() => {
     const total = campagnes.length
     const enCours = campagnes.filter((c) => ["planifiee", "prep_sol", "plantation", "suivi"].includes(c.statut)).length
-    const surfaceTotale = campagnes.reduce((s, c) => s + (c.surfaceHa || 0), 0)
+    // « Surface plantée » : seulement les plantations RÉALISÉES. Une campagne
+    // encore planifiée (ou rouverte) n'a rien planté (équipe debug, D274).
+    const surfaceTotale = campagnes.filter((c) => c.datePlantationReelle != null).reduce((s, c) => s + (c.surfaceHa || 0), 0)
     const plantsTotal = campagnes.reduce((s, c) => s + (c.nombrePlants || 0), 0)
     const reprises = campagnes.filter((c) => c.tauxReprise !== null).map((c) => c.tauxReprise as number)
     const tauxMoyen = reprises.length > 0 ? reprises.reduce((a, b) => a + b, 0) / reprises.length : null
@@ -185,7 +191,8 @@ export function PlantationsTab() {
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-xs text-muted-foreground">Surface plantée</p>
-                <p className="text-2xl font-bold text-emerald-700">{kpi.surfaceTotale.toFixed(1)}</p>
+                <p className="text-2xl font-bold text-emerald-700">{/* D380 — 0,04 ha s'affichait « 0.0 » : jusqu'à deux décimales, à la française. */}
+                  {kpi.surfaceTotale.toLocaleString("fr-FR", { maximumFractionDigits: 2 })}</p>
                 <p className="text-xs text-muted-foreground">hectares</p>
               </div>
               <Sprout className="h-8 w-8 text-emerald-300" />
@@ -298,7 +305,7 @@ export function PlantationsTab() {
                   <div className="grid grid-cols-3 gap-2 text-xs pt-1">
                     <div>
                       <p className="text-muted-foreground">Surface</p>
-                      <p className="font-medium">{c.surfaceHa ? `${c.surfaceHa} ha` : "—"}</p>
+                      <p className="font-medium">{c.surfaceHa != null ? `${c.surfaceHa} ha` : "—"}</p>
                     </div>
                     <div>
                       <p className="text-muted-foreground">Plants</p>

@@ -4,7 +4,10 @@
  * Onglet Especes - Referentiel des especes animales
  */
 
+import { origineReferentiel } from "@/lib/referentiel-communaute"
 import * as React from "react"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { useExploitation } from "@/hooks/use-exploitation"
 import { useSession } from "next-auth/react"
 import {
@@ -14,7 +17,6 @@ import {
   Trash2,
   Bird,
   ArrowRight,
-  BarChart3,
 } from "lucide-react"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -35,6 +37,7 @@ import {
 } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import { useToast } from "@/hooks/use-toast"
+import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import {
   OrigineControls,
   useReferentielActions,
@@ -138,6 +141,7 @@ export function EspecesTab() {
   const [especeSubmitError, setEspeceSubmitError] = React.useState<string | null>(null)
   const [isSavingEspece, setIsSavingEspece] = React.useState(false)
   const [editingId, setEditingId] = React.useState<string | null>(null)
+  const versionEspece = useVersionFiche()
   const [formData, setFormData] = React.useState(emptyForm)
   const [selectedType, setSelectedType] = React.useState("all")
   const [filtreOrigine, setFiltreOrigine] = React.useState<FiltreOrigineValue>("tout")
@@ -199,6 +203,7 @@ export function EspecesTab() {
 
   const openEdit = (e: EspeceAnimale) => {
     setEditingId(e.id)
+    versionEspece.retenir(e)
     setEspeceSubmitError(null)
     setFormData({
       id: e.id, nom: e.nom, type: e.type, filiere: e.filiere || "rente", production: e.production,
@@ -231,7 +236,8 @@ export function EspecesTab() {
     for (const [champ, message, mini, maxi] of nombresAControler) {
       const brut = (formData as unknown as Record<string, string>)[champ]
       if (!brut) continue
-      const valeur = Number(brut)
+      // D432 — « 3,5 » se lit comme « 3.5 ».
+      const valeur = lireNombreSaisi(brut) ?? NaN
       const strictementPositif = champ === "poidsAdulte"
       if (
         !Number.isFinite(valeur) ||
@@ -260,11 +266,11 @@ export function EspecesTab() {
           : (formData.dureeGestation ? parseInt(formData.dureeGestation) : null),
         dureeCouvaison: formData.dureeCouvaison ? parseInt(formData.dureeCouvaison) : null,
         dureeElevage: formData.dureeElevage ? parseInt(formData.dureeElevage) : null,
-        poidsAdulte: formData.poidsAdulte ? parseFloat(formData.poidsAdulte) : null,
+        poidsAdulte: lireNombreSaisi(formData.poidsAdulte),
         rendementCarcasse: rendementSaisi.ratio,
         ponteAnnuelle: formData.ponteAnnuelle ? parseInt(formData.ponteAnnuelle) : null,
-        consommationJour: formData.consommationJour ? parseFloat(formData.consommationJour) : null,
-        prixAchat: formData.prixAchat ? parseFloat(formData.prixAchat) : null,
+        consommationJour: lireNombreSaisi(formData.consommationJour),
+        prixAchat: lireNombreSaisi(formData.prixAchat),
         partageCommunaute: formData.partageCommunaute,
       }
 
@@ -274,7 +280,10 @@ export function EspecesTab() {
         : '/api/elevage/especes-animales'
       const method = isEdit ? 'PUT' : 'POST'
 
-      const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+      const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(isEdit ? versionEspece.joindre(payload) : payload) })
+      // Profil modifié ailleurs : la saisie reste ouverte, un second envoi l'impose.
+      const refusVersion = isEdit ? await refusDansDialogue(response, versionEspece) : null
+      if (refusVersion) throw new Error(refusVersion)
       if (!response.ok) {
         const err = await response.json().catch(() => null)
         throw new Error(err?.error || 'Erreur')
@@ -296,6 +305,9 @@ export function EspecesTab() {
     }
   }
 
+  // D375 : chaque carte agit sur l'écran. Les paramètres zootechniques
+  // (poids, ponte, gestation, consommation) se modifient par le crayon d'un
+  // profil ; la carte qui les annonçait ne faisait rien et a été retirée.
   const NAV_CARDS = [
     {
       title: "Animaux par espèce",
@@ -304,14 +316,6 @@ export function EspecesTab() {
       color: "text-amber-600",
       bgColor: "bg-amber-100",
       onClick: () => setSelectedType("all"),
-    },
-    {
-      title: "Paramètres zootechniques",
-      description: "Poids, ponte, gestation, conso/jour",
-      icon: BarChart3,
-      color: "text-blue-600",
-      bgColor: "bg-blue-100",
-      onClick: () => {},
     },
     {
       title: "Ajouter une espèce",
@@ -326,7 +330,7 @@ export function EspecesTab() {
   return (
     <div className="space-y-4">
       {/* Cartes de navigation */}
-      <div className="grid gap-3 grid-cols-1 md:grid-cols-3">
+      <div className="grid gap-3 grid-cols-1 md:grid-cols-2">
         {NAV_CARDS.map((item) => (
           <button
             key={item.title}
@@ -451,9 +455,15 @@ export function EspecesTab() {
                           catalogue. Une action absente doit être motivée, sinon
                           l'utilisateur conclut que l'application est cassée. */}
                       {!(isAdmin || esp.userId === currentUserId) && (
+                        origineReferentiel(esp, proprietaireId) === "gleba" ? (
                         <span className="text-xs text-muted-foreground" title="Entrée du catalogue Gleba, partagée par tous les comptes : elle ne peut être ni modifiée ni supprimée depuis un compte. Créez votre propre entrée pour l'adapter.">
-                        Catalogue Gleba
-                      </span>
+                          Catalogue Gleba
+                        </span>
+                        ) : (
+                        <span className="text-xs text-muted-foreground" title="Entrée partagée par un autre éleveur : seul son auteur peut la modifier ou la supprimer. Créez votre propre entrée pour l'adapter.">
+                          Communauté
+                        </span>
+                        )
                       )}
                     </TableCell>
                   </TableRow>
@@ -564,23 +574,23 @@ export function EspecesTab() {
                 pour Poule Marans) qui faussent les calculs de mise-bas. */}
             <div className="grid grid-cols-3 gap-4">
               {formData.type === 'volaille' ? (
-                <div className="space-y-2"><Label>Couvaison (j)</Label><Input type="number" min="0" value={formData.dureeCouvaison} onChange={(e) => setFormData(f => ({ ...f, dureeCouvaison: e.target.value }))} placeholder="21" /></div>
+                <div className="space-y-2"><Label>Couvaison (j)</Label><ChampNombre entier min="0" value={formData.dureeCouvaison} onChange={(e) => setFormData(f => ({ ...f, dureeCouvaison: e.target.value }))} placeholder="21" /></div>
               ) : (
-                <div className="space-y-2"><Label>Gestation (j)</Label><Input type="number" min="0" value={formData.dureeGestation} onChange={(e) => setFormData(f => ({ ...f, dureeGestation: e.target.value }))} placeholder="31" /></div>
+                <div className="space-y-2"><Label>Gestation (j)</Label><ChampNombre entier min="0" value={formData.dureeGestation} onChange={(e) => setFormData(f => ({ ...f, dureeGestation: e.target.value }))} placeholder="31" /></div>
               )}
               {/* QA cmv5jfsol — pour une espèce pondeuse ou mixte, ce champ sert
                   d'âge d'entrée en ponte (src/lib/elevage/pondeuses.ts). */}
-              <div className="space-y-2"><Label>Élevage (j)</Label><Input type="number" min="0" value={formData.dureeElevage} onChange={(e) => setFormData(f => ({ ...f, dureeElevage: e.target.value }))} placeholder="90" title="Jours jusqu'à maturité ou abattage ; pour une espèce pondeuse ou mixte, âge d'entrée en ponte (150 j si vide)" /></div>
+              <div className="space-y-2"><Label>Élevage (j)</Label><ChampNombre entier min="0" value={formData.dureeElevage} onChange={(e) => setFormData(f => ({ ...f, dureeElevage: e.target.value }))} placeholder="90" title="Jours jusqu'à maturité ou abattage ; pour une espèce pondeuse ou mixte, âge d'entrée en ponte (150 j si vide)" /></div>
               <div /> {/* placeholder pour conserver la grille à 3 cols */}
             </div>
             <div className="grid grid-cols-3 gap-4">
-              <div className="space-y-2"><Label>Poids adulte (kg)</Label><Input type="number" min="0" step="any" value={formData.poidsAdulte} onChange={(e) => setFormData(f => ({ ...f, poidsAdulte: e.target.value }))} placeholder="3.5" /></div>
-              {prodRente && <div className="space-y-2"><Label>Rendement carc. (%)</Label><Input type="number" min="1" max="100" step="any" value={formData.rendementCarcasse} onChange={(e) => setFormData(f => ({ ...f, rendementCarcasse: e.target.value }))} placeholder="72" title="Poids de carcasse en pourcentage du poids vif (ex. 72 pour 72 %)" /></div>}
-              {prodRente && <div className="space-y-2"><Label>Ponte/an</Label><Input type="number" min="0" value={formData.ponteAnnuelle} onChange={(e) => setFormData(f => ({ ...f, ponteAnnuelle: e.target.value }))} placeholder="280" /></div>}
+              <div className="space-y-2"><Label>Poids adulte (kg)</Label><ChampDecimal name="poidsAdulte" value={formData.poidsAdulte} onValeur={(v) => setFormData(f => ({ ...f, poidsAdulte: v }))} placeholder="3.5" /></div>
+              {prodRente && <div className="space-y-2"><Label>Rendement carc. (%)</Label><ChampDecimal name="rendementCarcasse" value={formData.rendementCarcasse} onValeur={(v) => setFormData(f => ({ ...f, rendementCarcasse: v }))} placeholder="72" title="Poids de carcasse en pourcentage du poids vif (ex. 72 pour 72 %)" /></div>}
+              {prodRente && <div className="space-y-2"><Label>Ponte/an</Label><ChampNombre entier min="0" value={formData.ponteAnnuelle} onChange={(e) => setFormData(f => ({ ...f, ponteAnnuelle: e.target.value }))} placeholder="280" /></div>}
             </div>
             <div className="grid grid-cols-2 gap-4">
-              {prodRente && <div className="space-y-2"><Label>Conso/jour (kg)</Label><Input type="number" min="0" step="any" value={formData.consommationJour} onChange={(e) => setFormData(f => ({ ...f, consommationJour: e.target.value }))} placeholder="0.12" /></div>}
-              <div className="space-y-2"><Label>Prix d&apos;achat (&euro;)</Label><Input type="number" min="0" step="any" value={formData.prixAchat} onChange={(e) => setFormData(f => ({ ...f, prixAchat: e.target.value }))} placeholder="15" /></div>
+              {prodRente && <div className="space-y-2"><Label>Conso/jour (kg)</Label><ChampDecimal name="consommationJour" value={formData.consommationJour} onValeur={(v) => setFormData(f => ({ ...f, consommationJour: v }))} placeholder="0.12" /></div>}
+              <div className="space-y-2"><Label>Prix d&apos;achat (&euro;)</Label><ChampDecimal name="prixAchat" value={formData.prixAchat} onValeur={(v) => setFormData(f => ({ ...f, prixAchat: v }))} placeholder="15" /></div>
             </div>
             {!isAdmin ? (
               <label className="flex items-center gap-2 text-sm text-slate-600">

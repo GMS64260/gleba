@@ -6,6 +6,8 @@ export default defineConfig({
     environment: 'node',
     globals: false,
     include: ['src/**/*.test.ts'],
+    // Mêmes messages de validation qu'en production (français).
+    setupFiles: ['./src/lib/validations/zod-fr.ts'],
     server: {
       deps: {
         // Laisser Vite traiter next-auth pour que l'alias `next/server`

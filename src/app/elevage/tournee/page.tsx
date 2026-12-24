@@ -16,7 +16,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
 import { useSession } from "next-auth/react"
-import { ajouterOperation, lireFile, lireTachesCachees, oublierAutreActeur, sauverTaches, synchroniserOperations, type PorteeTournee, type TacheTournee } from "@/lib/elevage/offline-tournee"
+import { ajouterOperation, lireFile, lireTachesCachees, oublierAutreActeur, sansTachesEnFile, sauverTaches, synchroniserOperations, type PorteeTournee, type TacheTournee } from "@/lib/elevage/offline-tournee"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 const CATEGORIES: Record<string, string> = {
   alimentation: 'Alimentation',
@@ -79,7 +80,9 @@ export default function TourneePage() {
       const res = await fetch('/api/elevage/tournee?jours=7')
       if (!res.ok) throw new Error()
       const { data, portee } = await res.json() as { data: TacheTournee[]; portee: PorteeTournee }
-      setTasks(data); await sauverTaches(portee, data)
+      await sauverTaches(portee, data)
+      // Une tâche déjà acquittée mais pas encore envoyée ne se repropose pas.
+      setTasks(sansTachesEnFile(data, await lireFile(acteurRef.current)))
     } catch { setTasks(await lireTachesCachees(acteurRef.current)) }
     // Échéances élevage (soins, injections, délais, mises-bas) — mêmes sources
     // que le Dashboard. Best-effort : hors connexion, seules les tâches
@@ -94,6 +97,18 @@ export default function TourneePage() {
     setQueued((await lireFile(acteurRef.current)).length)
   }, [])
 
+  // `toast` lu par une ref : l'annonce reste stable d'un rendu à l'autre et
+  // ne relance pas le chargement de la tournée.
+  const toastRef = React.useRef(toast)
+  toastRef.current = toast
+  const annoncerRejets = React.useCallback((n: number) => {
+    toastRef.current({
+      variant: 'destructive',
+      title: n > 1 ? `${n} acquittements refusés` : 'Un acquittement refusé',
+      description: 'La tâche a été supprimée ou modifiée entre-temps. Vérifiez la tournée.',
+    })
+  }, [])
+
   // Lecture puis envoi de la file restée en attente : sans cela, une tâche validée
   // hors réseau ne partait qu'à un retour du réseau vécu page ouverte, ou à la
   // validation suivante. Rouvrir la tournée en ligne suffit maintenant.
@@ -101,10 +116,11 @@ export default function TourneePage() {
     await refresh()
     if (!navigator.onLine) return
     try {
-      const { envoyees } = await synchroniserOperations()
-      if (envoyees > 0) await refresh()
+      const { envoyees, rejetees } = await synchroniserOperations()
+      if (rejetees > 0) annoncerRejets(rejetees)
+      if (envoyees > 0 || rejetees > 0) await refresh()
     } catch { /* base locale illisible : la file reste pour la prochaine fois */ }
-  }, [refresh])
+  }, [refresh, annoncerRejets])
 
   React.useEffect(() => {
     if (!acteurSession || acteurRef.current === acteurSession) return
@@ -149,14 +165,28 @@ export default function TourneePage() {
     }
   }
 
+  // Appuis successifs sur « Fait » : un seul acquittement à la fois par tâche.
+  const enCours = React.useRef(new Set<string>())
   async function terminer(task: TacheTournee) {
+    if (enCours.current.has(task.id)) return
+    enCours.current.add(task.id)
+    try {
+      await acquitter(task)
+    } finally {
+      enCours.current.delete(task.id)
+    }
+  }
+  async function acquitter(task: TacheTournee) {
     const op = { tacheId: task.id, dateEcheance: task.prochaineEcheance, dateRealisation: new Date().toISOString(), notes: null, clientOperationId: crypto.randomUUID() }
     if (!await ajouterOperation(op)) {
       toast({ variant: 'destructive', title: 'Tâche non enregistrée', description: 'Rechargez la tournée en ligne avant de la reprendre hors connexion.' })
       return
     }
     setTasks(current => current.filter(t => t.id !== task.id))
-    if (online) await synchroniserOperations()
+    if (online) {
+      const { rejetees } = await synchroniserOperations()
+      if (rejetees > 0) annoncerRejets(rejetees)
+    }
     setQueued((await lireFile(acteurRef.current)).length)
     toast({ title: online ? 'Tâche acquittée' : 'Tâche conservée hors connexion', description: online ? undefined : 'Elle sera synchronisée au retour du réseau.' })
     if (online) await refresh()
@@ -198,7 +228,7 @@ export default function TourneePage() {
     } catch { toast({ variant: 'destructive', title: 'Lecture NFC refusée' }) }
   }
 
-  return <div className="min-h-screen bg-slate-50"><AppHeader current="elevage" /><main className="mx-auto max-w-3xl p-3 sm:p-6 space-y-4">
+  return <div className="min-h-screen bg-slate-50"><AppHeader current="elevage" /><main className="mx-auto max-w-3xl space-y-4 p-3 pb-24 sm:p-6 sm:pb-24 lg:pb-6">{/* pb-24 : la bulle de l'assistant ne couvre pas le dernier « Fait » */}
     {dialogueDelais}
     <div className="flex flex-wrap items-center justify-between gap-2"><div><Button asChild variant="ghost" size="sm"><Link href="/elevage"><ArrowLeft className="h-4 w-4 mr-1" />Élevage</Link></Button><h1 className="text-2xl font-bold">Tournée du jour</h1><p className="text-sm text-muted-foreground">Actions terrain, acquittables même sans réseau.</p></div><div className="flex gap-2"><Badge variant={online ? 'default' : 'secondary'}>{online ? <Wifi className="h-3 w-3 mr-1" /> : <CloudOff className="h-3 w-3 mr-1" />}{online ? 'En ligne' : 'Hors ligne'}</Badge>{queued > 0 && <Badge variant="outline">{queued} à synchroniser</Badge>}</div></div>
     <div className="flex gap-2">
@@ -258,7 +288,7 @@ export default function TourneePage() {
             </div>
             <div>
               <Label htmlFor={`${id}-recurrence`}>Récurrence en jours</Label>
-              <Input id={`${id}-recurrence`} aria-describedby={`${id}-recurrence-aide`} type="number" min="1" max="366" value={form.recurrenceJours} onChange={e => setForm(f => ({ ...f, recurrenceJours: e.target.value }))} />
+              <ChampNombre entier id={`${id}-recurrence`} aria-describedby={`${id}-recurrence-aide`} min="1" max="366" value={form.recurrenceJours} onChange={e => setForm(f => ({ ...f, recurrenceJours: e.target.value }))} />
               <p id={`${id}-recurrence-aide`} className="text-sm text-muted-foreground">Vide = une seule fois</p>
             </div>
             <Button type="submit" disabled={(form.cible !== 'aucune' && !form.cibleId) || isSubmitting}>{isSubmitting ? "Enregistrement..." : "Créer"}</Button>

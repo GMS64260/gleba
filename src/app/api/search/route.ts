@@ -14,6 +14,7 @@
  * n'est pas exposée — l'utilisateur affine sa requête s'il veut plus.
  */
 
+import { contientLitteral } from '@/lib/recherche/like'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
@@ -23,14 +24,11 @@ import { cheminOuvert } from '@/lib/exploitation/modules-chemins'
 import { estVisibleReferentiel, visibiliteReferentiel, type EntreeReferentiel } from '@/lib/referentiel-communaute'
 import { normalizeReferentielKey } from '@/lib/normalize'
 import { formatSurface } from '@/components/parcelles/parcelle-constants'
+import { formatQuantite } from '@/lib/recolte/quantites'
+import { UNITES_QUANTITE, type UniteQuantite } from '@/lib/recolte/projection'
 
 const TAKE = 8
 const SELECT_NOM_VISIBLE = { nom: true, userId: true, partageCommunaute: true } as const
-
-// Prisma `contains` utilise LIKE : ces caractères sont du texte saisi, pas des jokers.
-function contientLitteral(texte: string) {
-  return { contains: texte.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' as const }
-}
 
 function nomVisible(entree: (EntreeReferentiel & { nom: string | null; espece?: EntreeReferentiel }) | null, userId: string) {
   if (!entree || !estVisibleReferentiel(entree, userId)) return null
@@ -46,6 +44,10 @@ export interface SearchItem {
   type: string
   href: string
 }
+
+/** Année civile de Paris d'une facture : l'exercice que la page des factures doit ouvrir. */
+const ANNEE_PARIS = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', year: 'numeric' })
+const anneeExerciceFacture = (date: Date) => ANNEE_PARIS.format(new Date(date))
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -77,7 +79,7 @@ export async function GET(request: NextRequest) {
       ] },
       take: TAKE,
       orderBy: { id: 'desc' },
-      select: { id: true, especeId: true, varieteId: true, plancheId: true, annee: true, espece: { select: SELECT_NOM_VISIBLE }, variete: { select: { ...SELECT_NOM_VISIBLE, espece: { select: SELECT_NOM_VISIBLE } } } },
+      select: { id: true, especeId: true, varieteId: true, plancheId: true, annee: true, planche: { select: { nom: true } }, espece: { select: SELECT_NOM_VISIBLE }, variete: { select: { ...SELECT_NOM_VISIBLE, espece: { select: SELECT_NOM_VISIBLE } } } },
     }),
     // Variétés que le compte voit, comme GET /api/varietes (règle cascadée sur
     // l'espèce) : la recherche listait les variétés privées des autres comptes.
@@ -120,7 +122,7 @@ export async function GET(request: NextRequest) {
       where: { userId, OR: [{ numero: like }, { clientNom: like }, { objet: like }] },
       take: TAKE,
       orderBy: { date: 'desc' },
-      select: { id: true, numero: true, clientNom: true, totalTTC: true, statut: true },
+      select: { id: true, numero: true, clientNom: true, totalTTC: true, statut: true, date: true },
     }),
     prisma.documentCommercial.findMany({
       where: { userId, OR: [{ numero: like }, { clientNom: like }, { objet: like }] },
@@ -147,7 +149,7 @@ export async function GET(request: NextRequest) {
       ] },
       take: TAKE,
       orderBy: { date: 'desc' },
-      select: { id: true, especeId: true, notes: true, quantite: true, date: true, espece: { select: SELECT_NOM_VISIBLE } },
+      select: { id: true, especeId: true, notes: true, quantite: true, unite: true, date: true, espece: { select: SELECT_NOM_VISIBLE } },
     }),
     prisma.produitBoutique.findMany({
       where: { userId, nom: like },
@@ -161,7 +163,8 @@ export async function GET(request: NextRequest) {
     ...cultures.map((c): SearchItem => ({
       id: `culture-${c.id}`,
       label: `${nomVisible(c.espece, userId) ?? c.especeId ?? '?'}${c.varieteId ? ` — ${nomVisible(c.variete, userId) ?? c.varieteId}` : ''}`,
-      sub: `Culture ${c.annee} · planche ${c.plancheId || '—'}`,
+      // Le nom de la planche, jamais son identifiant technique (D300).
+      sub: `Culture ${c.annee} · planche ${c.planche?.nom ?? '—'}`,
       type: 'Culture',
       href: `/maraichage/cultures/${c.id}`,
     })),
@@ -191,7 +194,7 @@ export async function GET(request: NextRequest) {
       label: l.nom || `Lot #${l.id}`,
       sub: l.especeAnimale?.nom || null,
       type: 'Lot',
-      href: `/elevage?tab=animaux`,
+      href: `/elevage?tab=animaux&sub=lots`,
     })),
     ...clients.map((c): SearchItem => ({
       id: `client-${c.id}`,
@@ -205,7 +208,9 @@ export async function GET(request: NextRequest) {
       label: f.numero,
       sub: `${f.clientNom || ''} · ${f.totalTTC.toFixed(2)} €${f.statut ? ` · ${f.statut}` : ''}`,
       type: 'Facture',
-      href: `/comptabilite/factures`,
+      // D419 — sans onglet, la page s'ouvre sur les impayés, où une facture
+      // soldée n'est pas ; l'exercice est celui de la facture.
+      href: `/comptabilite/factures?tab=emises&annee=${anneeExerciceFacture(f.date)}`,
     })),
     ...documents.map((d): SearchItem => ({
       id: `document-${d.id}`,
@@ -229,11 +234,12 @@ export async function GET(request: NextRequest) {
       label: `${s.type}${s.produit ? ` — ${s.produit}` : ''}`,
       sub: `${s.animal?.nom || s.lot?.nom || ''} · ${new Date(s.date).toLocaleDateString('fr-FR')}`,
       type: 'Soin',
-      href: `/elevage?tab=alimentation`,
+      // D420 — sans `sub`, l'onglet s'ouvre sur les stocks d'aliments.
+      href: `/elevage?tab=alimentation&sub=soins`,
     })),
     ...recoltes.map((r): SearchItem => ({
       id: `recolte-${r.id}`,
-      label: `${nomVisible(r.espece, userId) ?? r.especeId ?? ''} · ${r.quantite} kg`,
+      label: `${nomVisible(r.espece, userId) ?? r.especeId ?? ''} · ${formatQuantite(r.quantite, (UNITES_QUANTITE as readonly string[]).includes(r.unite ?? '') ? (r.unite as UniteQuantite) : 'kg')}`,
       sub: `${r.notes || ''} · ${new Date(r.date).toLocaleDateString('fr-FR')}`.trim(),
       type: 'Récolte',
       href: `/maraichage/recoltes`,
@@ -243,7 +249,7 @@ export async function GET(request: NextRequest) {
       label: p.nom,
       sub: `Boutique · ${p.prix.toFixed(2)} €`,
       type: 'Produit boutique',
-      href: `/boutique`,
+      href: `/boutique?tab=produits`,
     })),
   ]
 

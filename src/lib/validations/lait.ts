@@ -60,10 +60,14 @@ export const lotFromageSchema = z.object({
   volumeLaitUtiliseL: z.coerce.number().min(0),
   nbPieces: z.coerce.number().int().min(1),
   poidsTotalKg: z.coerce.number().min(0),
+  // Date limite : DLC (fromage frais) ou DLUO (fromage affiné), déclarée par l'éleveur.
+  dlc: z.coerce.date().nullable().optional(),
   dluo: z.coerce.date().nullable().optional(),
   statutBioSnapshot: z.string().nullable().optional(),
   traitementThermique: z.enum(TRAITEMENTS_THERMIQUES).optional().default('cru'),
   allergenes: z.string().max(500).nullable().optional(),
+  // Absent : mention par défaut de la base ; vide : aucun ingrédient après le lait.
+  ingredients: z.string().trim().max(300).nullable().optional(),
   numeroAgrement: z.string().max(50).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
   // IDs de collectes à affecter au lot
@@ -71,4 +75,9 @@ export const lotFromageSchema = z.object({
   // Bilan matière du lait (2026-11-03) : confirme une fabrication dont le lait
   // est déjà sorti (vendu, livré) sur 7 jours (réponse 422 `LAIT_INDISPONIBLE`).
   confirmerLaitIndisponible: z.boolean().optional(),
+})
+
+/** Correction des ingrédients d'un lot existant (étiquette). */
+export const lotFromageIngredientsSchema = z.object({
+  ingredients: z.string().trim().max(300).nullable(),
 })

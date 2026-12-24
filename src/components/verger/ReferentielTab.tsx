@@ -10,7 +10,7 @@ import { useExploitation } from "@/hooks/use-exploitation"
 import Link from "next/link"
 import { useSession } from "next-auth/react"
 import { ColumnDef } from "@tanstack/react-table"
-import { Leaf, TreeDeciduous, Cherry, Grape, Loader2, ExternalLink, GitBranch, Bug, TreePine, Trees, Download } from "lucide-react"
+import { Leaf, TreeDeciduous, Cherry, Grape, Loader2, ExternalLink, GitBranch, Bug, TreePine, Trees, Download, Plus } from "lucide-react"
 
 import { DataTable } from "@/components/tables/DataTable"
 import { Badge } from "@/components/ui/badge"
@@ -24,6 +24,7 @@ import {
   type FiltreOrigineValue,
 } from "@/components/referentiel/catalogue-communaute"
 import { AjoutReferentielDialog } from "@/components/referentiel/AjoutReferentielDialog"
+import { PorteGreffeDialog } from "@/components/verger/PorteGreffeDialog"
 import {
   Sheet,
   SheetContent,
@@ -38,7 +39,7 @@ import type { AvisStatsListe } from "@/lib/avis/types"
 import { libelleForesterie } from "@/lib/verger/libelles-foresterie"
 // Bug #cmp8e4qut puis ticket cmsx5wjsb : les libellés de catégorie vivent
 // désormais dans la SSOT du référentiel espèces, jamais recopiés par écran.
-import { estTypeVerger, libelleCategorieEspece, libelleTypeEspece } from "@/lib/validations/espece"
+import { estTypeVerger, formatRendement, libelleCategorieEspece, libelleTypeEspece, libelleUniteRendement } from "@/lib/validations/espece"
 
 const ESPECE_TYPES = [
   { value: "all", label: "Tous", icon: Leaf },
@@ -85,6 +86,12 @@ const SLUG_LABELS: Record<string, string> = {
   cuivre: "Cuivre",
   soufre: "Soufre",
 }
+
+/** Sensibilités proposées dans la fiche d'un porte-greffe (mots-clés du seed). */
+const SENSIBILITES_PORTE_GREFFE = [
+  "asphyxie", "secheresse", "calcaire", "carence_fer", "phytophthora",
+  "feu_bacterien", "pucerons", "gel", "excess_eau",
+]
 
 function humaniseSlug(s: string): string {
   if (SLUG_LABELS[s]) return SLUG_LABELS[s]
@@ -168,7 +175,10 @@ function BesoinsEau({ val }: { val: number | null }) {
 
 const columns: ColumnDef<EspeceWithRelations>[] = [
   {
-    accessorKey: "id",
+    // La recherche et le tri portent sur le nom affiché, pas sur la clé : une
+    // espèce personnelle restait introuvable par son nom (D146).
+    id: "espece",
+    accessorFn: (espece) => espece.nom ?? espece.id,
     header: "Espèce",
     cell: ({ row }) => {
       const espece = row.original
@@ -228,13 +238,7 @@ const columns: ColumnDef<EspeceWithRelations>[] = [
     cell: ({ row }) => {
       const val = row.original.rendement
       const unite = (row.original as { uniteRendement?: string }).uniteRendement ?? "kg_m2"
-      if (val == null) return "-"
-      const label = unite === "kg_arbre"
-        ? "kg/arbre"
-        : unite === "biomasse_t_ha"
-          ? "t/ha"
-          : "kg/m²"
-      return `${val.toFixed(1)} ${label}`
+      return formatRendement(val, unite)
     },
   },
   {
@@ -274,12 +278,15 @@ export function ReferentielTab() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="inline-flex rounded-md border bg-white">
+        {/* Défile dans sa largeur au lieu d'élargir la page : à 360 px, la page
+            débordait et les dialogues, centrés sur elle, perdaient leur bouton
+            « Ajouter » hors de l'écran (équipe debug, D295). */}
+        <div className="flex max-w-full overflow-x-auto rounded-md border bg-white">
           {SOUS_REFS.map(({ key, label, icon: Icon }) => (
             <button
               key={key}
               onClick={() => setSousRef(key)}
-              className={`inline-flex items-center gap-1 px-3 py-1.5 text-sm border-l first:border-l-0 ${
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap px-3 py-1.5 text-sm border-l first:border-l-0 ${
                 sousRef === key ? "bg-lime-600 text-white" : "text-slate-700 hover:bg-slate-100"
               }`}
             >
@@ -530,15 +537,10 @@ function EspecesReferentiel() {
                     {/* Même logique d'unité que la colonne du tableau (V2 Bug 5) :
                         les arbres sont en kg/arbre, pas en kg/m². */}
                     <p className="font-medium">
-                      {detail.rendement
-                        ? `${detail.rendement} ${
-                            ((detail as { uniteRendement?: string }).uniteRendement ?? "kg_m2") === "kg_arbre"
-                              ? "kg/arbre"
-                              : ((detail as { uniteRendement?: string }).uniteRendement ?? "kg_m2") === "biomasse_t_ha"
-                                ? "t/ha"
-                                : "kg/m²"
-                          }`
-                        : "-"}
+                      {/* D358 — un rendement de 0 est une valeur, pas une absence. */}
+                      {detail.rendement == null
+                        ? "-"
+                        : `${detail.rendement.toLocaleString("fr-FR")} ${libelleUniteRendement((detail as { uniteRendement?: string }).uniteRendement)}`}
                     </p>
                   </div>
                   <div>
@@ -634,6 +636,8 @@ type PorteGreffeRow = {
   sensibilites: string[]
   drageonnement: boolean
   especesCompatibles: string[]
+  /** Noms affichés, alignés sur `especesCompatibles` (clés du référentiel). */
+  especesCompatiblesLibelles?: string[]
   notes: string | null
   userId: string | null
   partageCommunaute: boolean
@@ -650,6 +654,8 @@ function PorteGreffesReferentiel() {
   const [isLoading, setIsLoading] = React.useState(true)
   const [filtreOrigine, setFiltreOrigine] = React.useState<FiltreOrigineValue>("tout")
   const [avisRef, setAvisRef] = React.useState<PorteGreffeRow | null>(null)
+  // Fiche ouverte : l'entrée à modifier, "nouveau" pour une création.
+  const [fiche, setFiche] = React.useState<PorteGreffeRow | "nouveau" | null>(null)
 
   const fetchData = React.useCallback(() => {
     setIsLoading(true)
@@ -664,7 +670,11 @@ function PorteGreffesReferentiel() {
     fetchData()
   }, [fetchData])
 
-  const actions = useReferentielActions("/api/verger/porte-greffes", fetchData, toast)
+  const actionsListe = useReferentielActions("/api/verger/porte-greffes", fetchData, toast)
+  const actions = {
+    ...actionsListe,
+    edit: (id: string) => setFiche(data.find((pg) => pg.id === id) ?? null),
+  }
 
   const columns: ColumnDef<PorteGreffeRow>[] = [
     { accessorKey: "nom", header: "Nom", cell: ({ getValue }) => <span className="font-medium">{getValue() as string}</span> },
@@ -673,8 +683,8 @@ function PorteGreffesReferentiel() {
     {
       accessorKey: "especesCompatibles",
       header: "Espèces compatibles",
-      cell: ({ getValue }) => {
-        const arr = (getValue() as string[]) ?? []
+      cell: ({ row }) => {
+        const arr = row.original.especesCompatiblesLibelles ?? row.original.especesCompatibles ?? []
         if (arr.length === 0) return <span className="text-muted-foreground">—</span>
         return <span className="text-xs">{arr.slice(0, 3).join(", ")}{arr.length > 3 ? ` +${arr.length - 3}` : ""}</span>
       },
@@ -710,13 +720,10 @@ function PorteGreffesReferentiel() {
     <>
       <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
         <FiltreOrigine value={filtreOrigine} onChange={setFiltreOrigine} labelPerso="Mes entrées" />
-        <AjoutReferentielDialog
-          titre="Ajouter un porte-greffe"
-          apiBase="/api/verger/porte-greffes"
-          champs={[{ key: "nom", label: "Nom", required: true }]}
-          onCreated={fetchData}
-          triggerLabel="Ajouter un porte-greffe"
-        />
+        <Button size="sm" variant="outline" onClick={() => setFiche("nouveau")}>
+          <Plus className="h-4 w-4 mr-1" />
+          Ajouter un porte-greffe
+        </Button>
       </div>
       <DataTable
         columns={columns}
@@ -725,6 +732,14 @@ function PorteGreffesReferentiel() {
         showPagination={false}
         searchPlaceholder="Rechercher un porte-greffe..."
         emptyMessage="Aucun porte-greffe en référentiel."
+      />
+      <PorteGreffeDialog
+        open={fiche !== null}
+        onOpenChange={(o) => !o && setFiche(null)}
+        porteGreffe={fiche === "nouveau" ? null : fiche}
+        sensibilitesProposees={SENSIBILITES_PORTE_GREFFE}
+        libelleSensibilite={humaniseSlug}
+        onSaved={fetchData}
       />
       <AvisDialog
         refType="PORTE_GREFFE"

@@ -15,8 +15,12 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
+const versionFiche = vi.hoisted(() => ({ enBase: vi.fn(async () => [{ version: 0 }]) }))
 vi.mock('@/lib/prisma', () => ({
   default: {
+    // Version de fiche : verrou de ligne et relecture de la version, dans une transaction.
+    $queryRawUnsafe: versionFiche.enBase,
+    $transaction: async (action: (tx: unknown) => unknown) => action((await import('@/lib/prisma')).default),
     iTP: {
       findUnique: mocks.findUnique,
       // Revue 2026-10-20 — la cible du PUT est lue par un `findFirst` scopé
@@ -83,6 +87,30 @@ describe('PUT /api/itps/[id] — renommage', () => {
     const data = mocks.update.mock.calls[0][0].data
     expect(data.nom).toBe('TEST-Marc-Phacélie-v7')
     expect(data.nomNormalise).toBe('test marc phacelie v7')
+  })
+
+  // Version de fiche : un formulaire resté ouvert ne réécrit pas ce qui a changé ailleurs.
+  it('refuse en 409 une version lue périmée, sans rien écrire', async () => {
+    versionFiche.enBase.mockResolvedValueOnce([{ version: 4 }])
+
+    const res = await PUT(requete({ nom: 'Phacélie fin de saison', versionLue: 3 }), params('cmperso1'))
+
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ code: 'MODIFIE_AILLEURS', versionActuelle: 4 })
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  it('écrit et fait avancer la version, avec ou sans version lue', async () => {
+    versionFiche.enBase.mockResolvedValueOnce([{ version: 4 }])
+    expect((await PUT(requete({ nom: 'Phacélie fin de saison', versionLue: 4 }), params('cmperso1'))).status).toBe(200)
+    expect((await PUT(requete({ nom: 'Phacélie fin de saison' }), params('cmperso1'))).status).toBe(200)
+
+    for (const [appel] of mocks.update.mock.calls) {
+      expect(appel.data).toMatchObject({ version: { increment: 1 } })
+      expect(appel.data).not.toHaveProperty('versionLue')
+    }
+    // Sans version lue, aucun verrou n'est pris : comportement d'avant.
+    expect(versionFiche.enBase).toHaveBeenCalledTimes(1)
   })
 
   it("ne touche jamais à l'identifiant technique", async () => {
@@ -226,6 +254,13 @@ describe('PUT /api/itps/[id] — semaines : conflit de période et règles du tr
     expect(mocks.findFirst.mock.calls[0][0].where.semainePlantation).toBeNull()
   })
 
+  it.each([53, 0, 5.5, '53'])('refuse en 400 la semaine de semis %s sans rien écrire (D142)', async (semaineSemis) => {
+    const res = await PUT(requete({ semaineSemis }), params('cmperso1'))
+
+    expect(res.status).toBe(400)
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+
   it('refuse en 400 une récolte ramenée à moins de 4 semaines du semis existant', async () => {
     const res = await PUT(requete({ semaineRecolte: 9 }), params('cmperso1'))
 
@@ -242,13 +277,27 @@ describe('PUT /api/itps/[id] — semaines : conflit de période et règles du tr
     expect((await res.json()).error).toMatch(/plantation/i)
   })
 
-  it('annonce aussi l’incohérence déjà en base : le trigger refuse toute écriture sur cette ligne', async () => {
+  it('annonce aussi l’incohérence déjà en base dès qu’une semaine est écrite', async () => {
     mocks.findUnique.mockResolvedValue({ ...ITP_TOMATE, semaineRecolte: 8 })
 
-    const res = await PUT(requete({ notes: 'Paillage fin' }), params('cmperso1'))
+    const res = await PUT(requete({ semainePlantation: 11 }), params('cmperso1'))
 
     expect(res.status).toBe(400)
     expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  // Revue du 2026-12-22 : l'espèce a changé de mode d'implantation après coup, et
+  // l'itinéraire ne pouvait plus être retiré du partage avant une suppression de compte.
+  it.each([
+    ['le retrait du partage', { partageCommunaute: false }],
+    ['une note', { notes: 'Paillage fin' }],
+  ])('un itinéraire devenu incohérent accepte %s : aucune semaine n’est écrite', async (_, corps) => {
+    mocks.findUnique.mockResolvedValue({ ...ITP_TOMATE, semainePlantation: 7, partageCommunaute: true })
+
+    const res = await PUT(requete(corps), params('cmperso1'))
+
+    expect(res.status).toBe(200)
+    expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining(corps) }))
   })
 
   it('ne lit pas l’espèce et laisse passer une modification sans rapport avec les semaines', async () => {

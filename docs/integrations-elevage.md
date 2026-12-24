@@ -32,6 +32,25 @@ contrôler les réponses `400`, `401`, `404` et `422`. Une réponse `422` indiqu
 une incohérence métier à corriger ou à confirmer explicitement, jamais une
 erreur à ignorer.
 
+## Lait écarté
+
+Une traite couverte par le temps d’attente d’un soin est écartée
+automatiquement, et réintégrée si le soin est corrigé ou supprimé. Une traite
+écartée par l’éleveur (`ecarteAttente: true`) le reste jusqu’à ce qu’il lève
+lui-même l’écartement.
+
+- N’envoyez `ecarteAttente` que pour transmettre une décision de l’éleveur. Une
+  intégration qui relit une traite puis la renvoie avec `ecarteAttente: true`
+  transforme un écartement dû à un soin en décision manuelle.
+- `ecarteAttente: false` lève l’écartement, sauf pendant le temps d’attente d’un
+  soin : la traite reste alors écartée et la réponse l’explique dans `info`.
+- Quand une écriture écarte une traite déjà transformée (collecte, soin,
+  injection, changement de lot), la réponse contient `fromagesEcartes` :
+  `message`, le texte à montrer, et `lots`, avec pour chaque lot de fromage les
+  pièces encore en stock et les sorties déjà faites. Ce champ est absent quand
+  aucun fromage n’est concerné. Rien n’est bloqué ni modifié : c’est à l’éleveur
+  de vérifier ces fromages.
+
 ## Exports
 
 - inventaire du cheptel : `/api/elevage/inventaire-cheptel` ;

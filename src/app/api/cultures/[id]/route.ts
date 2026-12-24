@@ -6,6 +6,8 @@
  *   (sinon 409, cf. `src/lib/cultures/suppression.ts`)
  */
 
+import { reponseModifieAilleurs, versionPerimee } from '@/lib/api/version-lue'
+import { CHAMPS_HORS_FICHE, INCREMENT_VERSION, avecVersionSiFiche, lireVersionLue, reponseFicheModifiee, versionFichePerimee } from '@/lib/api/version-fiche'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import prisma from '@/lib/prisma'
@@ -36,6 +38,7 @@ import {
 } from '@/lib/cultures/execution'
 import type { ChampDateEtape, ChampEtape, EtatDatesEtapes } from '@/lib/cultures/execution'
 import { refusAnnulationEtapes, refusCycleIncoherent } from '@/lib/cultures/annulation-etape'
+import { compterRecoltesSaisies } from '@/lib/recolte/lignee'
 import { whereItpUtilisable } from '@/lib/itp-acces'
 import { visibiliteReferentiel } from '@/lib/referentiel-communaute'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
@@ -243,6 +246,18 @@ export async function PUT(
           { status: 404 }
         )
       }
+      // Fiche ouverte dans deux onglets : le second enregistrement, qui renvoie
+      // tous les champs, ne réécrit pas ce que le premier vient de changer
+      // (D74). Contrôlé sous le verrou, avant toute écriture.
+      // Version de fiche : l'écran renvoie le numéro qu'il a lu. Un onglet
+      // ouvert avant la mise en service envoie encore la date de modification
+      // (ancien protocole), contrôlée comme avant le temps d'une livraison.
+      const lecture = lireVersionLue(body)
+      if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
+      if (versionFichePerimee(lecture.version, existing)) return reponseFicheModifiee('Culture', existing.version)
+      if (lecture.ancienneDate && versionPerimee(lecture.ancienneDate, existing.updatedAt)) {
+        return reponseModifieAilleurs('Cette culture', existing.updatedAt)
+      }
 
       const data = validationResult.data
       // Ticket QA cmvnulry1 (2026-10-25) — une date de culture est un JOUR : même
@@ -261,6 +276,22 @@ export async function PUT(
         )
       }
       if (data.especeId && data.especeId !== existing.especeId) {
+        // Revue du 2026-12-19 : une récolte porte l'espèce de sa culture (règle
+        // imposée par la route des récoltes, et un lot vendu ne change plus
+        // d'espèce). Changer l'espèce de la culture laissait ses récoltes sur
+        // l'ancienne, et les coûts de production créditaient la nouvelle du
+        // chiffre d'affaires déjà vendu. La culture garde donc son espèce dès
+        // qu'elle porte une récolte.
+        if (existing._count.recoltes > 0) {
+          const recoltes = await compterRecoltesSaisies(tx, cultureId, session!.user.id)
+          return NextResponse.json(
+            {
+              error: `Cette culture porte déjà ${recoltes > 1 ? `${recoltes} récoltes` : 'une récolte'} : son espèce ne peut plus changer. Créez une nouvelle culture pour l'autre espèce.`,
+              champ: 'especeId',
+            },
+            { status: 409 },
+          )
+        }
         const espece = await tx.espece.findFirst({
           where: { AND: [{ id: data.especeId }, visibiliteReferentiel(session!.user.id)] },
           select: { id: true },
@@ -362,7 +393,8 @@ export async function PUT(
       // une case déjà décochée renvoyée telle quelle ne bloque rien.
       const etapesDecochees = ETAPES.filter((etape) => faitSoumis[etape] === false && existing[etape])
       const refusAnnulation = etapesDecochees.length > 0
-        ? refusAnnulationEtapes(etapesDecochees, existing._count.recoltes)
+        // La garde porte sur les lignes ; le nombre annoncé, sur les récoltes saisies.
+        ? refusAnnulationEtapes(etapesDecochees, existing._count.recoltes > 0 ? await compterRecoltesSaisies(tx, cultureId, session!.user.id) : 0)
         : null
       if (refusAnnulation) return NextResponse.json(refusAnnulation, { status: 409 })
       // FB-EYRRO5 : même garde de cycle que les actions rapides. Seule une
@@ -503,7 +535,7 @@ export async function PUT(
       // Mise à jour
       const culture = await tx.culture.update({
         where: { id: cultureId },
-        data: { ...validationResult.data, ...ecritureQuantite, ...ecrituresEtapes },
+        data: { ...validationResult.data, ...ecritureQuantite, ...ecrituresEtapes, ...INCREMENT_VERSION },
         include: {
           espece: true,
           variete: true,
@@ -704,7 +736,7 @@ export async function PATCH(
       }
 
       const refusAnnulation = etapesAnnulees.length > 0
-        ? refusAnnulationEtapes(etapesAnnulees, existing._count.recoltes)
+        ? refusAnnulationEtapes(etapesAnnulees, existing._count.recoltes > 0 ? await compterRecoltesSaisies(tx, cultureId, session!.user.id) : 0)
         : null
       if (refusAnnulation) return NextResponse.json(refusAnnulation, { status: 409 })
 
@@ -803,7 +835,10 @@ export async function PATCH(
 
       const culture = await tx.culture.update({
         where: { id: cultureId },
-        data: updateData,
+        // Un geste qui change un champ de la fiche fait avancer sa version ;
+        // un arrosage noté ou l'interrupteur « à irriguer » ne la touchent
+        // pas : ils provoquaient un faux refus sur le formulaire ouvert à côté.
+        data: avecVersionSiFiche(updateData, CHAMPS_HORS_FICHE.culture),
       })
       irrigationModifiee = 'derniereIrrigation' in updateData
 

@@ -1,5 +1,9 @@
 "use client"
 
+import { formatJourPiece } from "@/lib/facture-regles"
+import { bornesDateEcriture } from "@/lib/exercices"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
+import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { useAffichageProgressif } from "@/hooks/use-affichage-progressif"
 import { AfficherPlus } from "@/components/ui/afficher-plus"
 import { cibleReglementLigne } from "@/lib/comptabilite/cle-reglement"
@@ -10,6 +14,7 @@ import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
  * Onglets: Revenus, Dépenses, Saisie
  */
 
+import { lienSource } from "@/lib/comptabilite/lien-source"
 import * as React from "react"
 import { useDevise } from "@/hooks/use-devise"
 import Link from "next/link"
@@ -36,6 +41,7 @@ import {
   compteVente,
   compteAchat,
   JOURNAUX,
+  categorieDeLAutreSens,
 } from "@/lib/comptabilite/plan-comptable-agricole"
 import { formatMontantDevise, todayLocalISO } from '@/lib/format-utils'
 import { getAvailableYears } from "@/components/year-selector"
@@ -71,7 +77,7 @@ interface RevenusDevise {
   count: number
   total: number
   parModule: Record<string, number>
-  /** Ventes passées par la boutique, déjà comptées dans les ateliers (revenus seulement). */
+  /** Ventes passées par la boutique, déjà comptées dans `parModule` (revenus seulement). */
   boutique?: number
 }
 
@@ -94,6 +100,8 @@ interface Transaction {
   reglementsDisponibles?: boolean
   montantRegle?: number | null
   resteAPayer?: number | null
+  /** Vente d'une commande en ligne annulée, ou l'écriture qui l'annule. */
+  annulee?: boolean
   id: string
   source: string
   sourceId: number
@@ -104,12 +112,18 @@ interface Transaction {
   unite: string | null
   prixUnitaire: number | null
   montant: number
+  /** Panier en ligne venu de plusieurs ateliers : la part de chacun. */
+  ateliers?: Array<{ module: string; montant: number }>
+  /** Sous un filtre d'atelier : la seule part de cette vente qui lui revient. */
+  montantAtelier?: number
   client?: string | null
   fournisseur?: string | null
   paye: boolean | null
   modeReglement?: string | null
   numeroPiece?: string | null
   tauxTVA?: number | null
+  /** Pièce justificative enregistrée avec l'écriture (D260). */
+  pjUrl?: string | null
   categorie: string
   // false = coût interne de production : visible ici mais non ajouté au FEC,
   // à la TVA déductible ni au total comptable.
@@ -120,6 +134,8 @@ interface Transaction {
    * réservation) et porter malgré tout le nom de source `VenteManuelle`.
    */
   corrigeable?: boolean
+  /** Écriture générée qu'aucune ligne de l'exercice ne représente (source supprimée ou datée d'un autre exercice). */
+  sourceAbsente?: boolean
   /**
    * Écriture comptable d'une ligne dérivée (ticket cmvgdzsf7, 2026-10-20) :
    * son suivi (règlement, pièce, notes) se modifie ici, montant et date non.
@@ -170,19 +186,6 @@ const ECRAN_SOURCE: Record<string, string> = {
   Animal: "le prix d'achat de l'animal, sur sa fiche",
   Arbre: "l'arbre, sur sa fiche",
   CampagnePlantation: "la campagne, dans Verger > Plantations",
-}
-
-/** Écran de la source d'une ligne dérivée, quand il a une adresse fixe. */
-const LIEN_SOURCE: Record<string, string> = {
-  CampagnePlantation: "/verger?tab=plantations",
-  Recolte: "/maraichage/recoltes",
-  RecolteArbre: "/verger?tab=productions",
-  ProductionBois: "/verger?tab=productions",
-  // Sous-onglet de la source : sans `sub`, la vente ouvrait le dernier onglet
-  // de Production mémorisé, et l'abattage la liste des animaux, où il n'est pas.
-  VenteProduit: "/elevage?tab=production&sub=ventes",
-  PaieLait: "/elevage?tab=production&sub=livraisons",
-  Abattage: "/elevage?tab=production&sub=abattages",
 }
 
 const CATEGORIES_VENTE = [
@@ -305,6 +308,8 @@ function TransactionsPageInner() {
       .map((l, i) => <span key={i} className="block">{l}</span>)
   }
   const { toast } = useToast()
+  // Dates d'écriture bornées aux exercices que le sélecteur sait ouvrir (D73).
+  const bornesDates = React.useMemo(() => bornesDateEcriture(), [])
   const router = useRouter()
   const searchParams = useSearchParams()
   const requestedTab = searchParams.get("tab")
@@ -411,6 +416,10 @@ function TransactionsPageInner() {
     paye: "true",
   }
   const [editForm, setEditForm] = React.useState(editFormVide)
+  // Valeurs du formulaire à son ouverture : seuls les champs changés depuis
+  // partent au serveur. Tout renvoyer faisait réécrire à un onglet resté ouvert
+  // le montant qu'un autre venait de corriger (équipe debug, D208).
+  const editInitial = React.useRef(editFormVide)
   const [isSavingEdit, setIsSavingEdit] = React.useState(false)
   const [deleting, setDeleting] = React.useState<Transaction | null>(null)
 
@@ -434,7 +443,7 @@ function TransactionsPageInner() {
       : "/api/comptabilite/depenses-manuelles"
 
   const openEdit = (t: Transaction) => {
-    setEditForm({
+    const initial = {
       ...editFormVide,
       date: new Date(t.date).toISOString().slice(0, 10),
       description: t.description ?? "",
@@ -451,31 +460,36 @@ function TransactionsPageInner() {
       modeReglement: t.modeReglement ?? "",
       numeroPiece: t.numeroPiece ?? "",
       tauxTVA: t.tauxTVA == null ? "" : String(t.tauxTVA),
-    })
+    }
+    setEditForm(initial)
+    editInitial.current = initial
     setEditing(t)
   }
 
   const saveEdit = async () => {
     if (!editing || isSavingEdit) return
+    const change = (champ: keyof typeof editFormVide) => editForm[champ].trim() !== editInitial.current[champ].trim()
     const montant = parseFloat(editForm.montant.replace(",", "."))
-    if (!Number.isFinite(montant) || montant < 0) {
+    if (change("montant") && (!Number.isFinite(montant) || montant < 0)) {
       toast({ variant: "destructive", title: "Montant invalide", description: "Saisissez un montant valide." })
+      return
+    }
+    if (change("date") && Number.isNaN(new Date(editForm.date).getTime())) {
+      toast({ variant: "destructive", title: "Date invalide", description: "Saisissez une date valide." })
       return
     }
     setIsSavingEdit(true)
     try {
-      const body: Record<string, unknown> = {
-        id: editing.sourceId,
-        date: new Date(editForm.date).toISOString(),
-        description: editForm.description.trim(),
-        montant,
-        paye: editForm.paye === "true",
-      }
+      const body: Record<string, unknown> = { id: editing.sourceId }
+      if (change("date")) body.date = new Date(editForm.date).toISOString()
+      if (change("description")) body.description = editForm.description.trim()
+      if (change("montant")) body.montant = montant
+      if (change("paye")) body.paye = editForm.paye === "true"
       if (editForm.categorie) body.categorie = editForm.categorie
-      if (editForm.module) body.module = editForm.module
+      if (editForm.module && change("module")) body.module = editForm.module
       if (editForm.modeReglement !== (editing.modeReglement ?? "")) body.modeReglement = editForm.modeReglement || null
       if (editForm.numeroPiece.trim() !== (editing.numeroPiece ?? "")) body.numeroPiece = editForm.numeroPiece.trim() || null
-      if (editForm.tauxTVA) {
+      if (editForm.tauxTVA && change("tauxTVA")) {
         const taux = parseFloat(editForm.tauxTVA.replace(",", "."))
         if (!Number.isFinite(taux) || taux < 0 || taux > 100) {
           toast({ variant: "destructive", title: "Taux de TVA invalide", description: "Saisissez un taux entre 0 et 100." })
@@ -485,9 +499,14 @@ function TransactionsPageInner() {
         body.tauxTVA = taux
       }
       const tiers = editForm.tiers.trim()
-      if (tiers) {
+      if (tiers && change("tiers")) {
         if (editing.source === "VenteManuelle") body.clientNom = tiers
         else body.fournisseurNom = tiers
+      }
+      if (Object.keys(body).length === 1) {
+        // Rien n'a changé : pas d'appel, donc rien à réécrire.
+        setEditing(null)
+        return
       }
       const res = await fetch(endpointFor(editing), {
         method: "PATCH",
@@ -498,7 +517,7 @@ function TransactionsPageInner() {
         const data = await res.json().catch(() => ({}))
         throw new Error(data.error || "Correction refusée")
       }
-      toast({ title: "Écriture corrigée", description: formatTransaction(montant, editing) })
+      toast({ title: "Écriture corrigée", description: formatTransaction(change("montant") ? montant : editing.montant, editing) })
       setEditing(null)
       fetchData()
     } catch (err) {
@@ -622,6 +641,10 @@ function TransactionsPageInner() {
         </a>
         {" "}: règlement dans <Link href="/comptabilite/factures" className="underline">Factures</Link>
       </span>
+    ) : t.sourceAbsente ? (
+      <span className="text-xs text-muted-foreground" title="Écriture générée par Gleba dont l'élément d'origine a été supprimé ou est daté d'un autre exercice. Elle reste comptée dans cet exercice.">
+        Générée · sans source sur cet exercice
+      </span>
     ) : (
       <span className="text-xs text-muted-foreground" title={`Écriture générée par Gleba : corrigez ${ECRAN_SOURCE[t.source] ?? "sa source"}.`}>
         Générée · corriger {ECRAN_SOURCE[t.source] ?? "sa source"}
@@ -633,14 +656,28 @@ function TransactionsPageInner() {
   // saisie voulue. L'URL reste synchronisée aussi lors des clics dans la page.
   React.useEffect(() => {
     setActiveTab(isTransactionTab(requestedTab) ? requestedTab : "revenus")
-    if (isManualTransactionType(requestedType)) setFormType(requestedType)
+    if (isManualTransactionType(requestedType)) {
+      setFormType(requestedType)
+      setFormData((prev) => categorieDeLAutreSens(prev.categorie, requestedType) ? { ...prev, categorie: "" } : prev)
+    }
     setSelectedModule(isTransactionModule(requestedModule) ? requestedModule : "all")
   }, [requestedTab, requestedType, requestedModule])
 
   const cellulActions = (t: Transaction, nature: 'vente' | 'depense') => {
     const cible = cibleReglementLigne(t, nature)
     return <div className="flex flex-wrap items-center justify-end gap-2">
-      {cible && t.montant > 0 && <ReglementsDialog type={cible.type} id={cible.id} onChange={fetchData} />}
+      {t.pjUrl && (
+        <a
+          href={t.pjUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-sm text-blue-700 underline underline-offset-2 hover:text-blue-900"
+          aria-label={`Ouvrir le justificatif de « ${t.description} »`}
+        >
+          Justificatif
+        </a>
+      )}
+      {cible && t.montant > 0 && <ReglementsDialog type={cible.type} id={cible.id} onChange={relireApresReglement} />}
       {anciennesActions(t)}
     </div>
   }
@@ -670,6 +707,9 @@ function TransactionsPageInner() {
 
   const handleFormTypeChange = React.useCallback((value: ManualTransactionType) => {
     setFormType(value)
+    // La catégorie de l'autre sens ne figure plus dans la liste : la garder en
+    // mémoire enregistrait une dépense sous une catégorie de vente masquée (D290).
+    setFormData((prev) => categorieDeLAutreSens(prev.categorie, value) ? { ...prev, categorie: "" } : prev)
     const params = new URLSearchParams(searchQuery)
     params.set("tab", "saisie")
     params.set("type", value)
@@ -693,8 +733,13 @@ function TransactionsPageInner() {
   // rapports, avec lesquels cet écran partage la clé `gleba_compta_year`.
   const years = getAvailableYears()
 
-  const fetchData = React.useCallback(async () => {
-    setIsLoading(true)
+  const demandeDonnees = React.useRef(0)
+  // `squelette` à faux : relecture après un règlement (D374). Le tableau reste
+  // monté, donc la fenêtre des règlements ouverte dans sa ligne aussi, et
+  // l'utilisateur relit le versement et le reste à payer qu'elle vient de recharger.
+  const lireDonnees = React.useCallback(async (squelette: boolean) => {
+    const numero = ++demandeDonnees.current
+    if (squelette) setIsLoading(true)
     try {
       const params = new URLSearchParams({ year: selectedYear.toString() })
       if (selectedModule && selectedModule !== 'all') params.set('module', selectedModule)
@@ -705,29 +750,35 @@ function TransactionsPageInner() {
         // les comptent (FB-7C4K9D). L'affichage reste progressif.
         fetch(`/api/comptabilite/revenus?${params}&limit=5000`),
         fetch(`/api/comptabilite/depenses?${params}&limit=5000`),
-        fetch(`/api/comptabilite/sources?year=${selectedYear}`),
+        // Même exercice et même atelier que les deux listes (D231).
+        fetch(`/api/comptabilite/sources?${params}`),
       ])
 
-      if (revRes.ok) {
-        const result = await revRes.json()
-        setRevenus(result.data)
-        setStatsRevenus(result.stats)
+      // Les trois corps sont lus avant toute écriture d'état, puis écartés si
+      // un autre exercice ou un autre module a été demandé entre-temps (D207).
+      const [revenusLus, depensesLues, sourcesLues] = await Promise.all([
+        revRes.ok ? revRes.json() : null,
+        depRes.ok ? depRes.json() : null,
+        srcRes.ok ? srcRes.json() : null,
+      ])
+      if (numero !== demandeDonnees.current) return
+      if (revenusLus) {
+        setRevenus(revenusLus.data)
+        setStatsRevenus(revenusLus.stats)
       }
-      if (depRes.ok) {
-        const result = await depRes.json()
-        setDepenses(result.data)
-        setStatsDepenses(result.stats)
+      if (depensesLues) {
+        setDepenses(depensesLues.data)
+        setStatsDepenses(depensesLues.stats)
       }
-      if (srcRes.ok) {
-        const result = await srcRes.json()
-        setSourcesBreakdown(result.sources || [])
-      }
+      if (sourcesLues) setSourcesBreakdown(sourcesLues.sources || [])
     } catch {
-      toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
+      if (numero === demandeDonnees.current) toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
     } finally {
-      setIsLoading(false)
+      if (numero === demandeDonnees.current) setIsLoading(false)
     }
   }, [selectedYear, selectedModule, toast])
+  const fetchData = React.useCallback(() => lireDonnees(true), [lireDonnees])
+  const relireApresReglement = React.useCallback(() => { void lireDonnees(false) }, [lireDonnees])
 
   // QA cmsoamukd — pas de fetch avant l'hydratation de l'année persistée.
   React.useEffect(() => {
@@ -779,6 +830,26 @@ function TransactionsPageInner() {
       return
     }
 
+    // Montant et quantité lus par le parseur commun : « 2,50 » vaut 2,5 (D72).
+    const montantLu = lireNombreSaisi(formData.montant)
+    const quantiteLue = lireNombreSaisi(formData.quantite)
+    if (montantLu !== null && montantLu < 0) {
+      toast({ variant: "destructive", title: "Montant négatif", description: "Un montant se saisit en positif. Pour annuler une vente, émettez un avoir ou supprimez l'écriture." })
+      return
+    }
+    if (quantiteLue !== null && quantiteLue < 0) {
+      toast({ variant: "destructive", title: "Quantité négative", description: "Saisissez une quantité positive." })
+      return
+    }
+    if (montantLu === null || !Number.isFinite(montantLu)) {
+      toast({ variant: "destructive", title: "Montant invalide", description: "Saisissez un montant, par exemple 2,50." })
+      return
+    }
+    if (quantiteLue !== null && !Number.isFinite(quantiteLue)) {
+      toast({ variant: "destructive", title: "Quantité invalide", description: "Saisissez un nombre, par exemple 2,5." })
+      return
+    }
+
     const endpoint = formType === "vente"
       ? "/api/comptabilite/ventes-manuelles"
       : "/api/comptabilite/depenses-manuelles"
@@ -797,10 +868,10 @@ function TransactionsPageInner() {
       date: formData.date,
       categorie: formData.categorie,
       description: formData.description,
-      quantite: formData.quantite ? parseFloat(formData.quantite) : null,
+      quantite: quantiteLue,
       unite: formData.unite || null,
       prixUnitaire: formData.prixUnitaire ? parseFloat(formData.prixUnitaire) : null,
-      montant: parseFloat(formData.montant),
+      montant: montantLu,
       clientNom: formData.client || null,
       module: formData.module,
       paye: formData.paye,
@@ -809,7 +880,7 @@ function TransactionsPageInner() {
       date: formData.date,
       categorie: formData.categorie,
       description: formData.description,
-      montant: parseFloat(formData.montant),
+      montant: montantLu,
       fournisseurNom: formData.fournisseur || null,
       module: formData.module,
       paye: formData.paye,
@@ -861,6 +932,9 @@ function TransactionsPageInner() {
       setIsSubmitting(false)
     }
   }
+
+  // Part des revenus qu'aucun atelier ne porte, quelle que soit la devise.
+  const revenusSansAtelier = (statsRevenus?.parDevise ?? [{ parModule: statsRevenus?.parModule }]).some(g => g.parModule?.autre)
 
   return (
     <div className="min-h-screen bg-slate-50 aurora-bg-subtle">
@@ -927,24 +1001,28 @@ function TransactionsPageInner() {
           <TabsContent value="revenus">
             {/* Card "Source de vérité" - explique d'où viennent les chiffres */}
             <Card className="mb-6 border-blue-200 bg-blue-50/40">
-              <CardHeader
-                className="cursor-pointer select-none py-4"
-                onClick={() => setSourcesOpen(o => !o)}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Info className="h-5 w-5 text-blue-600" />
+              <CardHeader className="py-4">
+                {/* Un vrai bouton : le détail était inaccessible au clavier (D232). */}
+                <button
+                  type="button"
+                  onClick={() => setSourcesOpen(o => !o)}
+                  aria-expanded={sourcesOpen}
+                  aria-controls="sources-revenus-detail"
+                  className="flex w-full items-center justify-between gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                >
+                  <span className="flex items-center gap-2">
+                    <Info aria-hidden="true" className="h-5 w-5 text-blue-600" />
                     <CardTitle className="text-base">D&apos;où viennent ces chiffres ?</CardTitle>
-                  </div>
+                  </span>
                   {sourcesOpen ? (
-                    <ChevronUp className="h-4 w-4 text-muted-foreground" />
+                    <ChevronUp aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
                   ) : (
-                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                    <ChevronDown aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
                   )}
-                </div>
+                </button>
               </CardHeader>
               {sourcesOpen && (
-                <CardContent className="space-y-4 text-sm">
+                <CardContent id="sources-revenus-detail" className="space-y-4 text-sm">
                   <p className="text-muted-foreground">
                     Ce total agrège toutes vos ventes, qu&apos;elles proviennent du potager,
                     du verger, de l&apos;elevage, de la boutique en ligne ou de saisies manuelles.
@@ -973,7 +1051,7 @@ function TransactionsPageInner() {
                     </div>
                     <div className="flex items-start gap-2">
                       <Store className="h-4 w-4 text-teal-600 mt-0.5 flex-shrink-0" />
-                      <span><strong>Boutique en ligne</strong> — commandes au statut « livrée ».</span>
+                      <span><strong>Boutique en ligne</strong> — commandes payées ou livrées.</span>
                     </div>
                     <div className="flex items-start gap-2 md:col-span-2">
                       <Receipt className="h-4 w-4 text-blue-600 mt-0.5 flex-shrink-0" />
@@ -982,8 +1060,8 @@ function TransactionsPageInner() {
                   </div>
 
                   <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-900 text-xs">
-                    Une commande boutique apparaît ici <strong>uniquement quand son statut
-                    est « livrée »</strong>. Avant ce statut, elle est visible dans{' '}
+                    Une commande boutique apparaît ici <strong>dès que son paiement est confirmé,
+                    ou à défaut quand elle est « livrée »</strong>. Avant cela, elle est visible dans{' '}
                     <Link href="/boutique" className="underline font-medium">
                       /boutique → Commandes
                     </Link>
@@ -1046,7 +1124,7 @@ function TransactionsPageInner() {
             </Card>
 
             {statsRevenus && (
-              <div className="grid grid-cols-2 gap-3 md:gap-4 max-md:[&>*>*]:px-3 max-md:[&>*>*:first-child]:pt-3 max-md:[&>*>*:last-child]:pb-3 max-md:[&_.text-2xl]:text-xl max-md:[&>*:first-child]:col-span-2 md:grid-cols-5 mb-6">
+              <div className={`grid grid-cols-2 gap-3 md:gap-4 max-md:[&>*>*]:px-3 max-md:[&>*>*:first-child]:pt-3 max-md:[&>*>*:last-child]:pb-3 max-md:[&_.text-2xl]:text-xl ${revenusSansAtelier ? 'md:grid-cols-6' : 'max-md:[&>*:first-child]:col-span-2 md:grid-cols-5'} mb-6`}>
                 <Card className="bg-gradient-to-br from-blue-500 to-blue-600 text-white">
                   <CardHeader className="pb-2"><CardTitle className="text-sm text-blue-100">Total</CardTitle></CardHeader>
                   <CardContent><p className="text-2xl font-bold">{totauxRevenus(g => g.total)}</p></CardContent>
@@ -1063,12 +1141,20 @@ function TransactionsPageInner() {
                   <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Élevage</CardTitle></CardHeader>
                   <CardContent><p className="text-xl font-bold text-amber-600">{totauxRevenus(g => g.parModule?.elevage || 0)}</p></CardContent>
                 </Card>
+                {/* FB-K0MBA3 : ce qui ne revient à aucun atelier se voit, au lieu
+                    de manquer entre le total et les cartes d'atelier. */}
+                {revenusSansAtelier && (
+                  <Card>
+                    <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Autre</CardTitle></CardHeader>
+                    <CardContent><p className="text-xl font-bold text-blue-600">{totauxRevenus(g => g.parModule?.autre || 0)}</p><p className="text-xs text-muted-foreground">sans atelier</p></CardContent>
+                  </Card>
+                )}
                 {/* Bug feedback cmpkyeynq — Card Boutique manquait : Total ≠ somme
                     des modules visibles. Pour la démo Marie Dubois/Jean Bertin…,
                     389 € de revenus boutique n'apparaissaient nulle part. */}
                 <Card>
                   <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Boutique</CardTitle></CardHeader>
-                  <CardContent><p className="text-xl font-bold text-teal-600">{totauxRevenus(g => g.boutique || 0)}</p><p className="text-xs text-muted-foreground">déjà comptée dans les ateliers</p></CardContent>
+                  <CardContent><p className="text-xl font-bold text-teal-600">{totauxRevenus(g => g.boutique || 0)}</p><p className="text-xs text-muted-foreground">déjà comptée dans les autres cartes</p></CardContent>
                 </Card>
               </div>
             )}
@@ -1095,16 +1181,20 @@ function TransactionsPageInner() {
                       <TableBody>
                         {revenusAffiches.visibles.map((r) => (
                           <TableRow key={r.id}>
-                            <TableCell className="whitespace-nowrap">{new Date(r.date).toLocaleDateString('fr-FR')}</TableCell>
+                            <TableCell className="whitespace-nowrap">{formatJourPiece(r.date)}</TableCell>
                             <TableCell>
-                              <div className="flex items-center gap-1">
-                                {MODULE_ICONS[r.module]}
-                                <span className="capitalize text-sm">{moduleLabel(r.module)}</span>
-                              </div>
+                              {(r.ateliers ?? [{ module: r.module, montant: r.montant }]).map((a) => (
+                                <div key={a.module} className="flex items-center gap-1">
+                                  {MODULE_ICONS[a.module]}
+                                  <span className="capitalize text-sm">{moduleLabel(a.module)}</span>
+                                  {r.ateliers && <span className="whitespace-nowrap text-xs text-muted-foreground">{formatTransaction(a.montant, r)}</span>}
+                                </div>
+                              ))}
                             </TableCell>
                             <TableCell className="max-w-[250px] truncate">{r.description}</TableCell>
                             <TableCell className="text-right font-bold text-green-600">
-                              {formatTransaction(r.montant, r)}
+                              {formatTransaction(r.montantAtelier ?? r.montant, r)}
+                              {r.montantAtelier != null && <p className="whitespace-nowrap text-xs font-normal text-muted-foreground">sur {formatTransaction(r.montant, r)}</p>}
                               {/* Bug cmp8skoaa (Marc 2026-05-16) — badge sur les
                                   transactions à 0 € marquées Payé : héritées de
                                   l'ancienne saisie permissive (bug 13). */}
@@ -1120,10 +1210,10 @@ function TransactionsPageInner() {
                             <TableCell>{r.client || '-'}</TableCell>
                             <TableCell className="whitespace-nowrap">{r.modeReglement || r.ecriture?.suivi.modeReglement || 'Non renseigné'}</TableCell>
                             <TableCell>
-                              {r.facture ? <Badge variant="outline">Facturée</Badge> : r.montantRegle != null && r.montantRegle > 0 && (r.resteAPayer ?? 0) > 0 ? <Badge className="bg-amber-100 text-amber-800">Partiel · reste {formatTransaction(r.resteAPayer!, r)}</Badge> : r.paye === null ? (
+                              {r.facture ? <Badge variant="outline">Facturée</Badge> : r.annulee ? <Badge variant="outline">{r.montant < 0 ? 'Annulation' : (r.montantRegle ?? 0) > 0 ? 'Annulée · à rembourser' : 'Annulée'}</Badge> : r.montantRegle != null && r.montantRegle > 0 && (r.resteAPayer ?? 0) > 0 ? <Badge className="bg-amber-100 text-amber-800">Partiel · reste {formatTransaction(r.resteAPayer!, r)}</Badge> : r.paye === null ? (
                                 <Badge variant="outline">Non suivi</Badge>
                               ) : r.paye ? (
-                                <><Badge className="bg-green-100 text-green-800">{r.montantRegle == null ? 'Déclaré encaissé' : 'Encaissé'}</Badge>{r.montantRegle == null && <p className="mt-1 text-xs text-muted-foreground">Pointage sans détail. À vérifier dans Règlements.</p>}</>
+                                <><Badge className="bg-green-100 text-green-800">{r.montantRegle == null ? 'Déclaré encaissé' : 'Encaissé'}</Badge>{r.montantRegle == null && r.montant > 0 && <p className="mt-1 text-xs text-muted-foreground">Pointage sans détail. À vérifier dans Règlements.</p>}</>
                               ) : (
                                 <Badge className="bg-orange-100 text-orange-800">À encaisser</Badge>
                               )}
@@ -1195,7 +1285,7 @@ function TransactionsPageInner() {
                       <TableBody>
                         {depensesAffichees.visibles.map((d) => (
                           <TableRow key={d.id}>
-                            <TableCell className="whitespace-nowrap">{new Date(d.date).toLocaleDateString('fr-FR')}</TableCell>
+                            <TableCell className="whitespace-nowrap">{formatJourPiece(d.date)}</TableCell>
                             <TableCell>
                               <div className="flex items-center gap-1">
                                 {MODULE_ICONS[d.module]}
@@ -1269,6 +1359,8 @@ function TransactionsPageInner() {
                       <Label>Date</Label>
                       <Input
                         type="date"
+                        min={bornesDates.min}
+                        max={bornesDates.max}
                         value={formData.date}
                         onChange={(e) => setFormData({ ...formData, date: e.target.value })}
                         required
@@ -1439,12 +1531,10 @@ function TransactionsPageInner() {
                   <div className="grid gap-4 md:grid-cols-4">
                     <div>
                       <Label>Montant ({devise ?? "…"})</Label>
-                      <Input
-                        type="number"
-                        step="0.01"
+                      <ChampDecimal
                         value={formData.montant}
-                        onChange={(e) => setFormData({ ...formData, montant: e.target.value })}
-                        placeholder="0.00"
+                        onValeur={(montant) => setFormData({ ...formData, montant })}
+                        placeholder="0,00"
                         required
                       />
                     </div>
@@ -1452,11 +1542,9 @@ function TransactionsPageInner() {
                       <>
                         <div>
                           <Label>Quantité</Label>
-                          <Input
-                            type="number"
-                            step="0.01"
+                          <ChampDecimal
                             value={formData.quantite}
-                            onChange={(e) => setFormData({ ...formData, quantite: e.target.value })}
+                            onValeur={(quantite) => setFormData({ ...formData, quantite })}
                             placeholder="Optionnel"
                           />
                         </div>
@@ -1529,7 +1617,7 @@ function TransactionsPageInner() {
           <div className="space-y-3">
             <div>
               <Label htmlFor="edit-date">Date</Label>
-              <Input id="edit-date" type="date" value={editForm.date} onChange={(e) => setEditForm({ ...editForm, date: e.target.value })} />
+              <Input id="edit-date" type="date" min={bornesDates.min} max={bornesDates.max} value={editForm.date} onChange={(e) => setEditForm({ ...editForm, date: e.target.value })} />
             </div>
             <div>
               <Label htmlFor="edit-description">Description</Label>
@@ -1648,7 +1736,7 @@ function TransactionsPageInner() {
             <div className="space-y-3">
               <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 rounded-md border bg-slate-50 p-3 text-sm">
                 <dt className="text-muted-foreground">Date</dt>
-                <dd>{new Date(suivant.date).toLocaleDateString("fr-FR")}</dd>
+                <dd>{formatJourPiece(suivant.date)}</dd>
                 <dt className="text-muted-foreground">Libellé</dt>
                 <dd className="break-words">{suivant.description}</dd>
                 <dt className="text-muted-foreground">Montant</dt>
@@ -1656,8 +1744,8 @@ function TransactionsPageInner() {
                 <dt className="text-muted-foreground">Client</dt>
                 <dd className="break-words">{suivant.client || "—"}</dd>
               </dl>
-              {LIEN_SOURCE[suivant.source] && (
-                <Link href={LIEN_SOURCE[suivant.source]} className="inline-block text-sm text-teal-700 underline">
+              {lienSource(suivant.source, suivant.date) && (
+                <Link href={lienSource(suivant.source, suivant.date)!} className="inline-block text-sm text-teal-700 underline">
                   Ouvrir la source
                 </Link>
               )}
@@ -1729,7 +1817,7 @@ function TransactionsPageInner() {
         onOpenChange={(open) => !open && setDeleting(null)}
         entityLabel={
           deleting
-            ? `${deleting.source === "VenteManuelle" ? "la vente" : "la dépense"} « ${deleting.description} » du ${new Date(deleting.date).toLocaleDateString("fr-FR")}`
+            ? `${deleting.source === "VenteManuelle" ? "la vente" : "la dépense"} « ${deleting.description} » du ${formatJourPiece(deleting.date)}`
             : ""
         }
         warning="Le montant sera retiré de vos totaux, de la TVA et de l'export FEC de l'année."

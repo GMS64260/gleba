@@ -3,10 +3,12 @@
  * GET/POST/PATCH/DELETE /api/comptabilite/fournisseurs
  */
 
+import { typeFournisseurCanonique } from '@/lib/comptabilite/type-fournisseur'
 import { champsReellementEnvoyes } from '@/lib/validations/champs-envoyes'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi, requireAdminApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
+import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVersionLue } from '@/lib/api/version-fiche'
 import { Prisma } from '@prisma/client'
 import { createFournisseurSchema, updateFournisseurSchema } from '@/lib/validations'
 import { sansChamps } from '@/lib/sans-champs'
@@ -62,7 +64,13 @@ export async function GET(request: NextRequest) {
       stats: {
         total: fournisseurs.length,
         actifs: fournisseurs.filter(f => f.actif).length,
-        parType: stats.reduce((acc, s) => ({ ...acc, [s.type || 'autre']: s._count }), {}),
+        // Une seule nomenclature : les anciens codes encore en base comptent
+        // avec leur type canonique.
+        parType: stats.reduce<Record<string, number>>((acc, s) => {
+          const type = typeFournisseurCanonique(s.type)
+          acc[type] = (acc[type] ?? 0) + s._count
+          return acc
+        }, {}),
       },
     })
   } catch (error) {
@@ -115,7 +123,7 @@ export async function POST(request: NextRequest) {
         siret: data.siret || null,
         siren: sirenDerived || null,
         tvaIntra: data.tvaIntra || null,
-        type: data.type || 'Mixte',
+        type: typeFournisseurCanonique(data.type),
         // Bloc bancaire (DEV2 #5)
         iban: data.iban || null,
         bic: data.bic || null,
@@ -143,6 +151,9 @@ export async function PATCH(request: NextRequest) {
 
   try {
     const body = await request.json()
+    // Version de fiche : le formulaire resté ouvert ne réécrit pas ce qui a changé ailleurs.
+    const lecture = lireVersionLue(body)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
     const parsed = updateFournisseurSchema.safeParse(body)
     if (!parsed.success) {
       return NextResponse.json(
@@ -161,9 +172,10 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'Fournisseur non trouvé' }, { status: 404 })
     }
 
-    const fournisseur = await prisma.fournisseur.update({
+    const fournisseur = await ecrireFicheVersionnee(prisma, 'fournisseurs', id, lecture.version, 'Fournisseur', (db) => db.fournisseur.update({
       where: { id },
       data: {
+        ...INCREMENT_VERSION,
         ...(updateData.contact !== undefined && { contact: updateData.contact }),
         ...(updateData.adresse !== undefined && { adresse: updateData.adresse }),
         ...(updateData.ville !== undefined && { ville: updateData.ville }),
@@ -181,7 +193,7 @@ export async function PATCH(request: NextRequest) {
         }),
         ...(updateData.siren !== undefined && { siren: updateData.siren || null }),
         ...(updateData.tvaIntra !== undefined && { tvaIntra: updateData.tvaIntra || null }),
-        ...(updateData.type !== undefined && { type: updateData.type }),
+        ...(updateData.type !== undefined && { type: typeFournisseurCanonique(updateData.type) }),
         ...(updateData.iban !== undefined && { iban: updateData.iban || null }),
         ...(updateData.bic !== undefined && { bic: updateData.bic || null }),
         ...(updateData.ribCle !== undefined && { ribCle: updateData.ribCle || null }),
@@ -190,10 +202,11 @@ export async function PATCH(request: NextRequest) {
         ...(updateData.notes !== undefined && { notes: updateData.notes }),
         ...(updateData.actif !== undefined && { actif: updateData.actif }),
       },
-    })
+    }))
 
     return NextResponse.json({ data: fournisseur })
   } catch (error) {
+    if (error instanceof FicheModifieeAilleurs) return error.reponse()
     console.error('PATCH /api/comptabilite/fournisseurs error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la modification', details: "Erreur interne du serveur" },

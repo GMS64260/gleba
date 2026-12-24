@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { commandableStockLie, ErreurStockLie, lireModeStockLie, lireStockLie, quantiteStockLie, validerModeStockLie, validerStockLie } from './stock-lie'
+import { commandableStockLie, ErreurStockLie, lireModeStockLie, lireStockLie, quantiteStockLie, repartirFifo, validerModeStockLie, validerStockLie } from './stock-lie'
 import { regleDeRattachement } from './reprise-stock-lie'
 import { commandableProduitLie, lignesEnRuptureStockLie, type EtatStockLie } from './stock-lie-disponible'
 
@@ -13,12 +13,25 @@ describe('stock lié : validation du lien', () => {
     for (const brut of [{ type: 'oeufs', conditionnement: 0.5 }, { type: 'oeufs', conditionnement: 0 }, { type: 'oeufs', conditionnement: -1 }, { type: 'ruche', ref: 'miel', conditionnement: 0.0005 }, { type: 'ruche', ref: 'confiture', conditionnement: 1 }, { type: 'viande', ref: 'x', conditionnement: 1 }, 'oeufs'])
       expect(() => validerStockLie(brut)).toThrow(ErreurStockLie)
   })
+  it('relie un type de fromage de la cave, à la pièce entière', () => {
+    expect(validerStockLie({ type: 'fromage', ref: ' Tomme ', conditionnement: 1 })).toEqual({ type: 'fromage', ref: 'Tomme', conditionnement: 1 })
+    expect(lireStockLie({ stockLieType: 'fromage', stockLieRef: 'Tomme', stockLieConditionnement: 2 })).toEqual({ type: 'fromage', ref: 'Tomme', conditionnement: 2 })
+    for (const brut of [{ type: 'fromage', ref: 'Tomme', conditionnement: 0.5 }, { type: 'fromage', ref: '  ', conditionnement: 1 }, { type: 'fromage', ref: 'x'.repeat(101), conditionnement: 1 }])
+      expect(() => validerStockLie(brut)).toThrow(ErreurStockLie)
+  })
+  it('sert les lots du plus ancien au plus récent, la ligne entière ou rien', () => {
+    expect(repartirFifo([{ id: 'A', disponible: 1 }, { id: 'B', disponible: 4 }], 2)).toEqual([{ id: 'A', quantite: 1 }, { id: 'B', quantite: 1 }])
+    expect(repartirFifo([{ id: 'A', disponible: 0 }, { id: 'B', disponible: 4 }], 3)).toEqual([{ id: 'B', quantite: 3 }])
+    expect(repartirFifo([{ id: 'A', disponible: 1 }, { id: 'B', disponible: 4 }], 6)).toBeNull()
+    expect(repartirFifo([], 1)).toBeNull()
+    expect(repartirFifo([{ id: 'A', disponible: 5 }], 0)).toBeNull()
+  })
   it('accepte la virgule française et le millième pour un stock pesé', () => {
     expect(validerStockLie({ type: 'ruche', ref: 'miel', conditionnement: '0,25' }, 'kg')).toEqual({ type: 'ruche', ref: 'miel', conditionnement: 0.25 })
   })
   it('ne lit pas un lien incomplet ou d’un type que la boutique ne sait pas sortir', () => {
     expect(lireStockLie({ stockLieType: 'oeufs', stockLieRef: 'stock', stockLieConditionnement: null })).toBeNull()
-    expect(lireStockLie({ stockLieType: 'fromage', stockLieRef: 'x', stockLieConditionnement: 1 })).toBeNull()
+    expect(lireStockLie({ stockLieType: 'lait', stockLieRef: 'x', stockLieConditionnement: 1 })).toBeNull()
     expect(lireStockLie({ stockLieType: null, stockLieRef: null, stockLieConditionnement: null })).toBeNull()
   })
 })

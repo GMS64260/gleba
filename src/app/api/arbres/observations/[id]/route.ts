@@ -5,6 +5,7 @@
  */
 import { NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
+import { FicheModifieeAilleurs, avecVersionSiFiche, controlerVersionFiche, lireVersionLue } from "@/lib/api/version-fiche"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { MESSAGE_AMM_INVALIDE, numAMMValide } from "@/lib/tracabilite/amm"
 import { resoudreOperateurExploitation } from "@/lib/tracabilite/operateur-exploitation"
@@ -31,6 +32,9 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       return NextResponse.json({ error: "ID invalide" }, { status: 400 })
     }
     const body = await request.json()
+    // Version de fiche : le formulaire resté ouvert ne réécrit pas ce qui a changé ailleurs.
+    const lecture = lireVersionLue(body)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
 
     const existing = await prisma.observationSante.findFirst({
       where: { id: obsId, userId: session!.user.id },
@@ -57,17 +61,22 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       data.arbreId = newArbreId
     }
     if (body.type !== undefined) data.type = body.type
-    if (body.symptome !== undefined) data.symptome = body.symptome
-    if (body.diagnostic !== undefined) data.diagnostic = body.diagnostic
+    // D328 — un champ de texte vidé s'enregistre NULL, comme à la création. Le
+    // formulaire renvoie « "" » pour tout champ laissé vide : corriger la seule
+    // gravité posait produit, AMM, méthode et traitement à « "" », et le
+    // registre phyto (filtre « non nul ») prenait le diagnostic pour un traitement.
+    const texteOuNull = (v: unknown) => (typeof v === "string" ? v.trim() || null : v ?? null)
+    if (body.symptome !== undefined) data.symptome = texteOuNull(body.symptome)
+    if (body.diagnostic !== undefined) data.diagnostic = texteOuNull(body.diagnostic)
     if (body.gravite !== undefined) data.gravite = body.gravite
-    if (body.organe !== undefined) data.organe = body.organe
-    if (body.traitement !== undefined) data.traitement = body.traitement
-    if (body.methodeTraitement !== undefined) data.methodeTraitement = body.methodeTraitement
-    if (body.produit !== undefined) data.produit = body.produit
+    if (body.organe !== undefined) data.organe = texteOuNull(body.organe)
+    if (body.traitement !== undefined) data.traitement = texteOuNull(body.traitement)
+    if (body.methodeTraitement !== undefined) data.methodeTraitement = texteOuNull(body.methodeTraitement)
+    if (body.produit !== undefined) data.produit = texteOuNull(body.produit)
     if (body.doseAppliquee !== undefined) data.doseAppliquee = body.doseAppliquee === "" || body.doseAppliquee == null ? null : parseFloat(body.doseAppliquee)
-    if (body.uniteDose !== undefined) data.uniteDose = body.uniteDose
+    if (body.uniteDose !== undefined) data.uniteDose = texteOuNull(body.uniteDose)
     if (body.dar !== undefined) data.dar = body.dar === "" || body.dar == null ? null : parseInt(body.dar)
-    if (body.numAMM !== undefined) data.numAMM = body.numAMM
+    if (body.numAMM !== undefined) data.numAMM = texteOuNull(body.numAMM)
     if (body.notes !== undefined) data.notes = body.notes
     // PROMPT 11 LOT D — PBI
     if (body.stadeBBCH !== undefined) data.stadeBBCH = body.stadeBBCH || null
@@ -143,6 +152,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     }
 
     const observation = await prisma.$transaction(async (tx) => {
+      await controlerVersionFiche(tx, 'observations_sante', obsId, lecture.version, 'Observation')
       // Contexte du registre figé à nouveau si l'arbre, la parcelle ou la date
       // change, ou s'il ne l'a jamais été (revue de conformité du 2026-11-12, C4).
       const apresFusion = { ...existing, ...data } as typeof existing
@@ -161,7 +171,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       }
       const observation = await tx.observationSante.update({
         where: { id: obsId },
-        data,
+        // « Résolu » est un geste de la liste, hors formulaire : il ne fait pas avancer la version.
+        data: avecVersionSiFiche(data, ['resolu', 'dateResolution']),
         include: {
           arbre: { select: { id: true, nom: true, type: true } },
         },
@@ -185,6 +196,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     return NextResponse.json(observation)
   } catch (err) {
+    if (err instanceof FicheModifieeAilleurs) return err.reponse()
     console.error("PUT /api/arbres/observations error:", err)
     return NextResponse.json({ error: "Erreur lors de la modification de l'observation" }, { status: 500 })
   }

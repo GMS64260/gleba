@@ -5,6 +5,7 @@
  * Combine le calendrier des cultures et la liste des tâches de la semaine
  */
 
+import { useDernierChargeur } from "@/hooks/use-chargement"
 import { TITRE_AVERTISSEMENT_CULTURE, avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
 import * as React from "react"
@@ -25,7 +26,6 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
   Tooltip,
@@ -51,6 +51,7 @@ import { fr } from "date-fns/locale"
 import { kpiCardClass, kpiSubtleClass } from "@/lib/kpi-theme"
 import { formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface DashboardStats {
   culturesActives: number
@@ -171,7 +172,9 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   // QA Camille 2026-05-15 — Bug #2 : on inclut `year` pour que l'API
   // filtre les cultures concernées sur l'année sélectionnée
   // (sinon les tâches restent figées sur l'année courante).
-  const fetchTaches = React.useCallback(async () => {
+  // La dernière demande gagne, et un rechargement après une action relit avec
+  // les filtres affichés (jamais ceux de la fermeture qui l'a lancé).
+  const chargerTaches = React.useCallback(async (estActuelle: () => boolean) => {
     setLoadingTaches(true)
     try {
       const res = await fetch(
@@ -179,18 +182,23 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       )
       if (res.ok) {
         const result = await res.json()
+        if (!estActuelle()) return
         setTaches(result)
+      } else if (estActuelle()) {
+        // Lecture refusée : les tâches d'une autre semaine ne restent pas actionnables.
+        setTaches(null)
       }
     } catch {
-      // silent
+      if (estActuelle()) setTaches(null)
     } finally {
-      setLoadingTaches(false)
+      if (estActuelle()) setLoadingTaches(false)
     }
   }, [year, weekStart, weekEnd])
+  const fetchTaches = useDernierChargeur(chargerTaches)
 
   React.useEffect(() => {
-    fetchTaches()
-  }, [fetchTaches])
+    void fetchTaches()
+  }, [fetchTaches, chargerTaches])
 
   React.useEffect(() => {
     const handleIrrigationUpdated = () => {
@@ -821,9 +829,8 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           <div className="space-y-2 rounded-xl border border-purple-200 bg-purple-50/60 p-4">
             <Label htmlFor="calendar-harvest-quantity">Quantité récoltée</Label>
             <div className="relative">
-              <Input
+              <ChampNombre
                 id="calendar-harvest-quantity"
-                type="number"
                 inputMode="decimal"
                 min="0.01"
                 step="0.01"

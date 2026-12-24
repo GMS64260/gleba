@@ -41,6 +41,9 @@ import { getAidesByType, NIVEAU_LIBELLE } from "@/data/aides-plantation"
 import { nomEssenceCampagne } from "@/lib/verger/essence-campagne"
 import { libelleVolumeBois } from "@/lib/verger/production-bois"
 import { formatMontantDevise } from "@/lib/format-utils"
+import { ChampNombre } from "@/components/ui/champ-decimal"
+import { jourLocalISO } from "@/lib/jour-civil"
+import { NATURE_LIBELLES, labelStatut, labelTypeFormation } from "@/lib/verger/libelles-campagne"
 
 const ETAPE_LIBELLES: Record<string, string> = {
   preparation_sol: "Préparation du sol",
@@ -103,50 +106,6 @@ const CAUSE_LIBELLES: Record<string, string> = {
   echec_plantation: "Échec plantation précédente",
   renouvellement_normal: "Renouvellement de cycle",
   autre: "Autre",
-}
-
-const NATURE_LIBELLES: Record<string, string> = {
-  boisement: "Boisement (terrain nu)",
-  replantation_apres_coupe: "Replantation après coupe",
-  replantation_apres_mortalite: "Replantation après mortalité",
-  regarnissage: "Regarnissage",
-  renouvellement: "Renouvellement progressif",
-  // Legacy
-  reboisement: "Reboisement",
-  remplacement: "Remplacement",
-}
-
-// Feedback Marc 2026-05-16 — Bug 09 : l'aperçu campagne affichait
-// `forestier_futaie` / `planifiee` (valeurs brutes DB) alors que la
-// liste utilise les libellés humains. On centralise les labels ici.
-// Clés alignées sur les valeurs réellement persistées en base
-// (cf. TYPES_LIBELLE de PlantationsTab.tsx).
-const TYPE_FORMATION_LIBELLES: Record<string, string> = {
-  verger: "Verger",
-  haie: "Haie",
-  agroforesterie: "Agroforesterie",
-  forestier_futaie: "Futaie forestière",
-  forestier_taillis: "Taillis forestier",
-  bosquet: "Bosquet",
-  miscanthus: "Miscanthus",
-  autre: "Autre",
-}
-
-const STATUT_LIBELLES: Record<string, string> = {
-  planifiee: "Planifiée",
-  prep_sol: "Préparation du sol",
-  plantation: "Plantation",
-  suivi: "Suivi",
-  terminee: "Terminée",
-  echec: "Échec",
-}
-
-function labelTypeFormation(v: string): string {
-  return TYPE_FORMATION_LIBELLES[v] ?? v.replace(/_/g, " ")
-}
-
-function labelStatut(v: string): string {
-  return STATUT_LIBELLES[v] ?? v.replace(/_/g, " ")
 }
 
 interface Etape {
@@ -270,15 +229,63 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
   }
 
   const deleteEtape = async (etape: Etape) => {
-    if (!(await confirmDialog(`Supprimer l'etape "${etape.description || ETAPE_LIBELLES[etape.type]}" ?`))) return
+    if (!(await confirmDialog(`Supprimer l'étape "${etape.description || ETAPE_LIBELLES[etape.type]}" ?`))) return
     const res = await fetch(`/api/arbres/campagnes/${campagneId}/etapes/${etape.id}`, {
       method: "DELETE",
     })
     if (res.ok) {
       load()
+      onUpdate?.()
     } else {
       const data = await res.json().catch(() => null)
       toast({ title: "Erreur", description: data?.error || "Suppression de l'étape impossible", variant: "destructive" })
+    }
+  }
+
+  // FB-BA8KU8 — reconnue par son type, jamais par son libellé.
+  const etapesPlantation = campagne?.etapes.filter((e) => e.type === "plantation") ?? []
+  const [datePlantation, setDatePlantation] = React.useState("")
+  const [plantationEnCours, setPlantationEnCours] = React.useState(false)
+  React.useEffect(() => {
+    if (open) setDatePlantation(jourLocalISO(new Date()))
+  }, [open])
+
+  const retablirPlantation = async (): Promise<Etape> => {
+    const res = await fetch(`/api/arbres/campagnes/${campagneId}/etapes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "plantation" }),
+    })
+    const data = await res.json().catch(() => null)
+    if (!res.ok) throw new Error(data?.error || "L'étape de plantation n'a pas pu être rétablie")
+    return data
+  }
+
+  /** Rétablit l'étape de plantation si elle manque, puis l'enregistre comme faite si une date est donnée. */
+  const enregistrerPlantation = async (date?: string) => {
+    if (plantationEnCours) return
+    setPlantationEnCours(true)
+    try {
+      const etape = etapesPlantation[0] ?? (await retablirPlantation())
+      if (date) {
+        const res = await fetch(`/api/arbres/campagnes/${campagneId}/etapes/${etape.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fait: true, dateRealisation: date }),
+        })
+        if (!res.ok) {
+          const data = await res.json().catch(() => null)
+          throw new Error(data?.error || "La date de plantation n'a pas pu être enregistrée")
+        }
+      }
+      toast({ title: date ? "Plantation enregistrée" : "Étape de plantation rétablie" })
+    } catch (err) {
+      toast({ title: "Erreur", description: err instanceof Error ? err.message : "Enregistrement impossible", variant: "destructive" })
+    } finally {
+      // Même après un échec : l'étape a pu être rétablie sans la date.
+      setPlantationEnCours(false)
+      load()
+      onUpdate?.()
     }
   }
 
@@ -397,9 +404,9 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                       </div>
                     )}
                   </div>
-                  <Info label="Surface" value={campagne.surfaceHa ? `${campagne.surfaceHa} ha` : "—"} />
-                  <Info label="Plants prévus" value={campagne.nombrePlants?.toLocaleString("fr-FR") || "—"} />
-                  <Info label="Densité" value={campagne.densitePlantsParHa ? `${Math.round(campagne.densitePlantsParHa)}/ha` : "—"} />
+                  <Info label="Surface" value={campagne.surfaceHa != null ? `${campagne.surfaceHa} ha` : "—"} />
+                  <Info label="Plants prévus" value={campagne.nombrePlants != null ? campagne.nombrePlants.toLocaleString("fr-FR") : "—"} />
+                  <Info label="Densité" value={campagne.densitePlantsParHa != null ? `${Math.round(campagne.densitePlantsParHa)}/ha` : "—"} />
                   <Info label="Essence" value={nomEssenceCampagne(campagne) || "—"} />
                   <Info label="Variété/Provenance" value={campagne.varieteOuProvenance || "—"} />
                   {/* QA cmsqn6gds — porte-greffe, type de plant et conduite,
@@ -421,9 +428,9 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                   <Info label="Localisation" value={campagne.parcelleGeo?.nom || campagne.zoneVerger?.nom || "—"} />
                   <Info label="Protection" value={campagne.protectionType || "—"} />
                   <Info label="Objectifs" value={campagne.objectifs || "—"} />
-                  <Info label="Budget prévu" value={campagne.budgetPrevu ? formatMontant(campagne.budgetPrevu) : "—"} />
-                  <Info label="Coût réel" value={campagne.coutReel ? formatMontant(campagne.coutReel) : "—"} />
-                  <Info label="Aides perçues" value={campagne.montantAides ? formatMontant(campagne.montantAides) : "—"} />
+                  <Info label="Budget prévu" value={campagne.budgetPrevu != null ? formatMontant(campagne.budgetPrevu) : "—"} />
+                  <Info label="Coût réel" value={campagne.coutReel != null ? formatMontant(campagne.coutReel) : "—"} />
+                  <Info label="Aides perçues" value={campagne.montantAides != null ? formatMontant(campagne.montantAides) : "—"} />
                 </CardContent>
               </Card>
               {/* Contexte de la replantation (si applicable) */}
@@ -435,7 +442,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                       <Info label="Cause" value={campagne.cause ? (CAUSE_LIBELLES[campagne.cause] || campagne.cause) : "—"} />
                       <Info label="Essence précédente" value={campagne.essencePrecedente || "—"} />
                       <Info label="Âge à la coupe" value={campagne.ageAvantCoupe ? `${campagne.ageAvantCoupe} ans` : "—"} />
-                      <Info label="Surface initiale" value={campagne.surfacePrecedenteHa ? `${campagne.surfacePrecedenteHa} ha` : "—"} />
+                      <Info label="Surface initiale" value={campagne.surfacePrecedenteHa != null ? `${campagne.surfacePrecedenteHa} ha` : "—"} />
                       {campagne.productionBois && (
                         <div className="col-span-2 md:col-span-3">
                           <p className="text-xs text-muted-foreground">Coupe d&apos;origine</p>
@@ -469,6 +476,19 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
 
             {/* Etapes */}
             <TabsContent value="etapes" className="space-y-3">
+              {etapesPlantation.length === 0 && (
+                <Card className="border-amber-300 bg-amber-50/50">
+                  <CardContent className="p-3 text-sm text-amber-900 space-y-2">
+                    <p>
+                      Cette campagne n&apos;a pas d&apos;étape de plantation. Elle est nécessaire pour
+                      enregistrer la date réelle et suivre la reprise.
+                    </p>
+                    <Button type="button" variant="outline" className="h-11" disabled={plantationEnCours} onClick={() => enregistrerPlantation()}>
+                      <Plus className="h-4 w-4" />Rétablir l&apos;étape de plantation
+                    </Button>
+                  </CardContent>
+                </Card>
+              )}
               {campagne.etapes.length === 0 ? (
                 <Card><CardContent className="py-8 text-center text-muted-foreground">Aucune étape planifiée</CardContent></Card>
               ) : (
@@ -504,6 +524,11 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                             )}
                             {etape.cout != null && <span>{formatMontant(etape.cout)}</span>}
                           </div>
+                          {etape.type === "plantation" && etapesPlantation.length === 1 && (
+                            <p className="text-xs text-muted-foreground mt-1">
+                              Nécessaire au suivi de reprise : cette étape ne peut pas être supprimée.
+                            </p>
+                          )}
                           {/* Bug feedback testeur 2026-05-25 (cmplk4f5x) —
                               alerte quand dateRealisation < datePrevue, signe
                               probable d'erreur de saisie (ex. préparation
@@ -523,9 +548,16 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                               )
                             })()}
                         </div>
-                        <Button variant="ghost" size="sm" onClick={() => deleteEtape(etape)}>
-                          <Trash2 className="h-3.5 w-3.5 text-red-500" />
-                        </Button>
+                        {!(etape.type === "plantation" && etapesPlantation.length === 1) && (
+                          <Button
+                            variant="ghost"
+                            className="h-11 w-11 flex-shrink-0 p-0"
+                            aria-label={`Supprimer l'étape ${etape.description || ETAPE_LIBELLES[etape.type] || etape.type}`}
+                            onClick={() => deleteEtape(etape)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                          </Button>
+                        )}
                       </CardContent>
                     </Card>
                   ))}
@@ -540,12 +572,38 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                   le formulaire tant que datePlantationReelle est vide. */}
               {!campagne.datePlantationReelle && (
                 <Card className="border-amber-300 bg-amber-50/50">
-                  <CardContent className="p-3 text-sm text-amber-900 flex items-start gap-2">
-                    <HelpCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
-                    <span>
-                      La plantation n&apos;a pas encore été réalisée : enregistrez d&apos;abord
-                      l&apos;étape « Plantation » (onglet Étapes) pour pouvoir suivre la reprise.
-                    </span>
+                  <CardContent className="p-3 text-sm text-amber-900 space-y-3">
+                    <div className="flex items-start gap-2">
+                      <HelpCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+                      <span>
+                        La plantation n&apos;est pas encore enregistrée : indiquez sa date réelle
+                        pour pouvoir suivre la reprise.
+                        {etapesPlantation.length === 0 && " L'étape de plantation, absente de cette campagne, sera rétablie."}
+                      </span>
+                    </div>
+                    <form
+                      className="flex flex-wrap items-end gap-2"
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        void enregistrerPlantation(datePlantation)
+                      }}
+                    >
+                      <div>
+                        <Label htmlFor="campagne-date-plantation" className="text-xs">Date réelle de plantation</Label>
+                        <Input
+                          id="campagne-date-plantation"
+                          type="date"
+                          required
+                          max={jourLocalISO(new Date())}
+                          value={datePlantation}
+                          onChange={(e) => setDatePlantation(e.target.value)}
+                          className="h-11 bg-background text-foreground"
+                        />
+                      </div>
+                      <Button type="submit" className="h-11" disabled={plantationEnCours}>
+                        <Save className="h-4 w-4" />{plantationEnCours ? "Enregistrement..." : "Enregistrer la plantation"}
+                      </Button>
+                    </form>
                   </CardContent>
                 </Card>
               )}
@@ -561,19 +619,19 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                       <div>
                         <Label className="text-xs">Plants vivants</Label>
-                        <Input type="number" min={0} step={1} max={campagne.nombrePlants ?? undefined} value={obsForm.nbVivants} onChange={(e) => setObsForm({ ...obsForm, nbVivants: e.target.value })} className="h-8" />
+                        <ChampNombre entier min={0} step={1} max={campagne.nombrePlants ?? undefined} value={obsForm.nbVivants} onChange={(e) => setObsForm({ ...obsForm, nbVivants: e.target.value })} className="h-8" />
                       </div>
                       <div>
                         <Label className="text-xs">Morts</Label>
-                        <Input type="number" value={obsForm.nbMorts} onChange={(e) => setObsForm({ ...obsForm, nbMorts: e.target.value })} className="h-8" />
+                        <ChampNombre entier value={obsForm.nbMorts} onChange={(e) => setObsForm({ ...obsForm, nbMorts: e.target.value })} className="h-8" />
                       </div>
                       <div>
                         <Label className="text-xs">Manquants</Label>
-                        <Input type="number" value={obsForm.nbManquants} onChange={(e) => setObsForm({ ...obsForm, nbManquants: e.target.value })} className="h-8" />
+                        <ChampNombre entier value={obsForm.nbManquants} onChange={(e) => setObsForm({ ...obsForm, nbManquants: e.target.value })} className="h-8" />
                       </div>
                       <div>
                         <Label className="text-xs">Hauteur moy. (cm)</Label>
-                        <Input type="number" step="0.1" value={obsForm.hauteurMoyenneCm} onChange={(e) => setObsForm({ ...obsForm, hauteurMoyenneCm: e.target.value })} className="h-8" />
+                        <ChampNombre step="0.1" value={obsForm.hauteurMoyenneCm} onChange={(e) => setObsForm({ ...obsForm, hauteurMoyenneCm: e.target.value })} className="h-8" />
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-2">

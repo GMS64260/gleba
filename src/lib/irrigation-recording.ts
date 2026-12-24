@@ -1,4 +1,6 @@
 import prisma from "@/lib/prisma"
+import type { Prisma } from "@prisma/client"
+import { arrondirLitres, litresEnregistrables } from '@/lib/irrigation/quantite-versee'
 import { irrigationCache } from "@/lib/irrigation-cache"
 import { cultureIrrigationDemarreeWhere } from "@/lib/irrigation-eligibility"
 import { idsAExpirer } from "@/lib/irrigation-peremption"
@@ -29,7 +31,15 @@ export interface EnregistrerArrosageResult {
    * null) : ce qu'il faut pour l'annuler exactement (`annulerArrosageCultures`).
    */
   derniereIrrigationAvant: Record<number, string | null>
+  /**
+   * Traces d'un geste précédent dont ce geste a complété l'observation (double
+   * geste dans la fenêtre de dédoublonnage) : leur note avant et après, pour
+   * que l'annulation retire aussi ce complément.
+   */
+  tracesCompletees: TraceCompletee[]
 }
+
+export interface TraceCompletee { id: number; avant: string | null; apres: string }
 
 /**
  * Enregistre un arrosage physique et réconcilie toutes les vues :
@@ -60,6 +70,7 @@ export async function enregistrerArrosageCultures({
       irrigationsTraceesCreees: 0,
       dateEffective,
       derniereIrrigationAvant: {},
+      tracesCompletees: [],
     }
   }
 
@@ -91,6 +102,7 @@ export async function enregistrerArrosageCultures({
       irrigationsTraceesCreees: 0,
       dateEffective,
       derniereIrrigationAvant: {},
+      tracesCompletees: [],
     }
   }
 
@@ -180,6 +192,13 @@ export async function enregistrerArrosageCultures({
   const tracesACompleter = observation
     ? closesAujourdhui.filter((t) => !(t.notes ?? '').includes(observation))
     : []
+  const tracesCompletees: TraceCompletee[] = observation
+    ? tracesACompleter.map((t) => ({
+        id: t.id,
+        avant: t.notes,
+        apres: !t.notes || t.notes === 'Arrosage noté' ? observation : `${t.notes} · ${observation}`.slice(0, 1000),
+      }))
+    : []
   const cultureIdsTracees = new Set<number>([
     ...aClore.map((irr) => irr.cultureId),
     ...closesAujourdhui.map((irr) => irr.cultureId),
@@ -218,15 +237,8 @@ export async function enregistrerArrosageCultures({
           notes: observation || 'Arrosage noté',
         })),
       }),
-      ...tracesACompleter.map((t) =>
-        prisma.irrigationPlanifiee.update({
-          where: { id: t.id },
-          data: {
-            notes: !t.notes || t.notes === 'Arrosage noté'
-              ? observation
-              : `${t.notes} · ${observation}`.slice(0, 1000),
-          },
-        }),
+      ...tracesCompletees.map((t) =>
+        prisma.irrigationPlanifiee.update({ where: { id: t.id }, data: { notes: t.apres } }),
       ),
     ])
 
@@ -241,6 +253,7 @@ export async function enregistrerArrosageCultures({
     irrigationsTraceesCreees: tracesCreees.count,
     dateEffective,
     derniereIrrigationAvant,
+    tracesCompletees,
   }
 }
 
@@ -250,6 +263,8 @@ export interface AnnulerArrosageParams {
   dateEffective: Date
   /** `derniereIrrigation` d'avant le geste, par culture (renvoyé par le même appel). */
   avant: Record<number, string | null>
+  /** Observations que le geste a ajoutées à une trace antérieure (renvoyées par le même appel). */
+  tracesCompletees?: TraceCompletee[]
 }
 
 /**
@@ -261,7 +276,7 @@ export interface AnnulerArrosageParams {
  * compte, cultures concernées) et ne restaure `derniereIrrigation` que si
  * aucun arrosage plus récent ne l'a remplacé depuis.
  */
-export async function annulerArrosageCultures({ userId, dateEffective, avant }: AnnulerArrosageParams) {
+export async function annulerArrosageCultures({ userId, dateEffective, avant, tracesCompletees = [] }: AnnulerArrosageParams) {
   const ids = Object.keys(avant)
     .map(Number)
     .filter((id) => Number.isInteger(id) && id > 0)
@@ -278,6 +293,16 @@ export async function annulerArrosageCultures({ userId, dateEffective, avant }: 
     const traces = await tx.irrigationPlanifiee.deleteMany({
       where: { userId, cultureId: { in: idsAutorises }, fait: true, dateEffective },
     })
+    // Double geste : le second n'a pas créé de trace, il a complété celle du
+    // premier. L'annuler retire ce complément, sinon son observation restait au
+    // registre (équipe debug, D205). Seulement si la note est encore celle que
+    // CE geste a écrite : un geste plus récent l'emporte.
+    for (const t of tracesCompletees) {
+      await tx.irrigationPlanifiee.updateMany({
+        where: { id: t.id, userId, cultureId: { in: idsAutorises }, fait: true, notes: t.apres },
+        data: { notes: t.avant },
+      })
+    }
     let culturesRestaurees = 0
     for (const c of cultures) {
       // Un arrosage noté depuis l'emporte : on ne le défait pas.
@@ -314,18 +339,26 @@ export async function annulerArrosageCultures({ userId, dateEffective, avant }: 
 export async function supprimerArrosageNote({
   userId,
   traceId,
+  db,
 }: {
   userId: string
   traceId: number
+  /**
+   * Transaction de l'appelant : la suppression y est faite, et annulée avec
+   * elle. Le cache d'irrigation reste alors à vider par l'appelant, après
+   * validation.
+   */
+  db?: Prisma.TransactionClient
 }): Promise<{ supprime: boolean; cultureIds: number[] }> {
-  const trace = await prisma.irrigationPlanifiee.findFirst({
+  const lecture = db ?? prisma
+  const trace = await lecture.irrigationPlanifiee.findFirst({
     where: { id: traceId, userId, AND: [whereArrosageNote()] },
     select: { id: true, cultureId: true, dateEffective: true, culture: { select: { plancheId: true } } },
   })
   if (!trace || !trace.dateEffective) return { supprime: false, cultureIds: [] }
   const geste = trace.dateEffective
 
-  const traces = await prisma.irrigationPlanifiee.findMany({
+  const traces = await lecture.irrigationPlanifiee.findMany({
     where: {
       userId,
       dateEffective: geste,
@@ -338,11 +371,11 @@ export async function supprimerArrosageNote({
   const cultureIds = Array.from(new Set(traces.map((t) => t.cultureId)))
 
   const [cultures, precedentes] = await Promise.all([
-    prisma.culture.findMany({
+    lecture.culture.findMany({
       where: { userId, id: { in: cultureIds } },
       select: { id: true, derniereIrrigation: true },
     }),
-    prisma.irrigationPlanifiee.findMany({
+    lecture.irrigationPlanifiee.findMany({
       where: {
         userId,
         cultureId: { in: cultureIds },
@@ -361,6 +394,13 @@ export async function supprimerArrosageNote({
     (c) => c.derniereIrrigation && c.derniereIrrigation.getTime() >= geste.getTime() && c.derniereIrrigation.getTime() <= finGeste,
   )
 
+  if (db) {
+    await db.irrigationPlanifiee.deleteMany({ where: { id: { in: ids }, userId } })
+    for (const c of aRetablir) {
+      await db.culture.update({ where: { id: c.id }, data: { derniereIrrigation: precedente.get(c.id) ?? null } })
+    }
+    return { supprime: true, cultureIds }
+  }
   await prisma.$transaction([
     prisma.irrigationPlanifiee.deleteMany({ where: { id: { in: ids }, userId } }),
     ...aRetablir.map((c) =>
@@ -409,6 +449,9 @@ export async function enregistrerArrosageMesure({
   { ok: true; interventionId: number; cultureIds: number[]; plancheId: string | null } | { ok: false; erreur: string }
 > {
   if (!(Number.isFinite(litres) && litres > 0)) return { ok: false, erreur: 'Quantité versée invalide' }
+  // Jamais de 0 L enregistré : il se relirait comme un volume inconnu, donc
+  // comme un arrosage complet (D60).
+  if (!litresEnregistrables(litres)) return { ok: false, erreur: 'Quantité versée trop faible (moins de 1 mL)' }
   if (litres > LITRES_MAX_PAR_GESTE) return { ok: false, erreur: 'Quantité versée invalide (plus de 100 000 L)' }
   const ids = Array.from(new Set(cultureIds.filter((id) => Number.isInteger(id) && id > 0)))
   const cultures = ids.length
@@ -428,7 +471,7 @@ export async function enregistrerArrosageMesure({
       plancheId: pilote.plancheId,
       fait: true,
       intrantNom: 'Eau',
-      intrantQuantite: Math.round(litres * 10) / 10,
+      intrantQuantite: arrondirLitres(litres),
       intrantUnite: 'L',
       notes: notes?.trim().slice(0, 1000) || null,
     },

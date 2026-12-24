@@ -61,12 +61,11 @@ import { CLASSES_BOUTON, CLASSES_BOUTON_PRINCIPAL } from "./boutons"
 import { NombreAnime } from "./NombreAnime"
 import { BandeMasques, CatalogueTuiles, Personnalisable } from "./Personnalisable"
 import { Repere } from "./Repere"
-import { RetourAncienAccueil } from "./RetourAncienAccueil"
 import { TuileAgent, alerteMeteoPrioritaire } from "./TuileAgent"
 import { TuileAujourdhui } from "./TuileAujourdhui"
 import { TuileElevage } from "./TuileElevage"
 import { RepereRangee, TuileGrille } from "./TuileGrille"
-import { TuilePlan, TuilePlanVide } from "./TuilePlan"
+import { TuilePlan } from "./TuilePlan"
 import { TuileRecoltesSemaine } from "./TuileRecoltesSemaine"
 import { TuileSemaine, type MeteoSemaine } from "./TuileSemaine"
 import { TuileCarte, TuileJournal, TuileRaccourcis, TuileStocks, TuileTresorerie, TuileVentes, TuileVerger } from "./TuilesCatalogue"
@@ -343,10 +342,14 @@ export function Accueil() {
           <TuileAujourdhui key={donnees?.date ?? "chargement"} elements={donnees?.elements ?? []} sourcesEnErreur={donnees?.sourcesEnErreur ?? []} chargement={accueil.chargement} erreur={accueil.erreur} onReessayer={() => setTentative((n) => n + 1)} onElementFait={marquerSoldee} onElementRestaure={restaurer} rang={rang} />
         )
       case "plan":
-        return !accueil.chargement && donnees && donnees.plan.planches.length === 0 ? (
-          <TuilePlanVide rang={rang} />
-        ) : (
-          <TuilePlan plan={plan} nomFerme={donnees?.exploitation.nom ?? null} chargement={accueil.chargement} rang={rang} />
+        return (
+          <TuilePlan
+            plan={plan}
+            nomFerme={donnees?.exploitation.nom ?? null}
+            chargement={accueil.chargement}
+            erreur={!!accueil.erreur || donnees?.sourcesEnErreur.includes("plan")}
+            rang={rang}
+          />
         )
       case "semaine":
         return acces?.meteo ? <TuileSemaine meteo={meteo.donnees} chargement={meteo.chargement} erreur={meteo.erreur} rang={rang} /> : null
@@ -395,7 +398,7 @@ export function Accueil() {
           {edition && (
             <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-lin bg-sauge-doux px-4 py-2.5 text-[13.5px] accueil-entree" role="region" aria-label="Personnaliser l'accueil">
               <b className="font-semibold text-foret">Personnaliser l&rsquo;accueil</b>
-              <span className="text-ardoise">Glissez par la poignée ou utilisez les flèches ; l&rsquo;œil masque, la taille se change d&rsquo;un clic. Enregistré pour votre compte.</span>
+              <span className="text-ardoise">Glissez par la poignée ou utilisez les flèches ; l&rsquo;œil masque<span className="hidden lg:inline">, la taille se change d&rsquo;un clic</span>. Enregistré pour votre compte.</span>
               <div className="ml-auto flex gap-2">
                 <button type="button" onClick={reinitialiser} className={`${CLASSES_BOUTON} min-h-9 px-3 text-xs`}>
                   Réinitialiser
@@ -489,10 +492,6 @@ export function Accueil() {
             </DndContext>
           </TuileGrille>
 
-          <p className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-ardoise">
-            <span>Nouvel accueil, en essai : vos retours comptent, surtout « je ne retrouve plus… ».</span>
-            <RetourAncienAccueil />
-          </p>
         </ConteneurPage>
 
       </div>

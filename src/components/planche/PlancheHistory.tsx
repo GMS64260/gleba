@@ -140,7 +140,7 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
       {filteredFertilisations.length > 0 && (
         <div>
           <h3 className="mb-3 text-lg font-semibold text-slate-900">Fertilisations</h3>
-          <div className="rounded-lg border border-slate-200 bg-white">
+          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
             <table className="min-w-full divide-y divide-slate-200">
               <thead className="bg-slate-50">
                 <tr>
@@ -192,8 +192,8 @@ function CultureCard({ culture }: { culture: CultureHistory }) {
   }
 
   return (
-    <div className="flex items-start justify-between rounded-md bg-slate-50 p-3">
-      <div className="space-y-1">
+    <div className="flex items-start justify-between gap-3 rounded-md bg-slate-50 p-3">
+      <div className="min-w-0 space-y-1">
         <div className="flex items-center gap-2">
           <span className="font-medium text-slate-900">{culture.especeNom}</span>
           {culture.familleId && (
@@ -204,20 +204,20 @@ function CultureCard({ culture }: { culture: CultureHistory }) {
             />
           )}
         </div>
-        <div className="flex items-center gap-4 text-sm text-slate-500">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-500">
           <span className={stateColors[culture.etat] || 'text-slate-500'}>{culture.etat}</span>
-          {culture.dateSemis && <span>Semis: {formatDate(culture.dateSemis)}</span>}
-          {culture.datePlantation && <span>Plantation: {formatDate(culture.datePlantation)}</span>}
-          {culture.dateRecolte && <span>Récolte: {formatDate(culture.dateRecolte)}</span>}
+          {culture.dateSemis && <span>Semis : {formatDate(culture.dateSemis)}</span>}
+          {culture.datePlantation && <span>Plantation : {formatDate(culture.datePlantation)}</span>}
+          {culture.dateRecolte && <span>Récolte : {formatDate(culture.dateRecolte)}</span>}
         </div>
       </div>
       {culture.recoltes.length > 0 && (
-        <div className="text-right">
+        <div className="shrink-0 text-right">
           <div className="text-lg font-semibold text-green-600">
             {culture.totalRecolteTexte ?? `${culture.totalRecolte} kg`}
           </div>
           <div className="text-xs text-slate-500">
-            {culture.recoltes.length} récolte{culture.recoltes.length > 1 ? 's' : ''}
+            {culture.nombreRecoltes ?? culture.recoltes.length} récolte{(culture.nombreRecoltes ?? culture.recoltes.length) > 1 ? 's' : ''}
           </div>
         </div>
       )}

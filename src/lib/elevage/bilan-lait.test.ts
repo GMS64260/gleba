@@ -29,16 +29,23 @@ function base(donnees: {
   fabrications?: { dateFabrication: string; volumeLaitUtiliseL: number | string }[]
   livraisons?: { date: string; litres: number | string }[]
   ventes?: { id: number; date: string; quantite: number; unite: string }[]
+  boutique?: { id: number; quantite: number; laitCruLitres: number; date: string }[]
+  /** Sorties par bon ou facture d'un produit de la boutique déclaré en lait cru. */
+  pieces?: { id: string; quantite: number; laitCruLitres: number; date: string; rendu?: number }[]
 }): DbLait {
   const c = (donnees.collectes ?? []).map((x) => ({ ecarteAttente: false, lotFromageId: null, ...x, date: new Date(x.date) }))
   const f = (donnees.fabrications ?? []).map((x) => ({ ...x, dateFabrication: new Date(x.dateFabrication) }))
   const l = (donnees.livraisons ?? []).map((x) => ({ ...x, date: new Date(x.date) }))
   const v = (donnees.ventes ?? []).map((x) => ({ ...x, date: new Date(x.date) }))
+  const boutique = (donnees.boutique ?? []).map((x) => ({ id: x.id, quantite: x.quantite, laitCruLitres: x.laitCruLitres, commande: { createdAt: new Date(x.date) } }))
+  const pieces = (donnees.pieces ?? []).map(({ rendu, ...x }) => ({ ...x, date: new Date(x.date), retour: rendu ? { quantite: -rendu } : null }))
   return {
     collecteLait: { findMany: async ({ where }: { where: { date: Plage } }) => c.filter((x) => dans(x.date, where.date)) },
     lotFromage: { findMany: async ({ where }: { where: { dateFabrication: Plage } }) => f.filter((x) => dans(x.dateFabrication, where.dateFabrication)) },
     livraisonLait: { findMany: async ({ where }: { where: { date: Plage } }) => l.filter((x) => dans(x.date, where.date)) },
     venteProduit: { findMany: async ({ where }: { where: { date: Plage } }) => v.filter((x) => dans(x.date, where.date)) },
+    ligneCommandeBoutique: { findMany: async ({ where }: { where: { commande: { createdAt: Plage } } }) => boutique.filter((x) => dans(x.commande.createdAt, where.commande.createdAt)) },
+    mouvementStockCommercial: { findMany: async ({ where }: { where: { date: Plage } }) => pieces.filter((x) => dans(x.date, where.date)) },
   } as unknown as DbLait
 }
 
@@ -161,6 +168,27 @@ describe('chargement et contrôle sur la base', () => {
     const b = await chargerBilanLait(base(donnees), 'u1', '2026-10-28', '2026-11-03')
 
     expect(b).toMatchObject({ collecte: 34, ecarte: 4, disponible: 30, transforme: 16, livre: 3, venduCru: 2, sorties: 21, nonAffecte: 9, nbCollectes: 3, ventesHorsLitres: 1 })
+  })
+
+  it('compte en lait vendu cru les lignes de la boutique déclarées en litres', async () => {
+    const b = await chargerBilanLait(base({
+      collectes: [{ date: '2026-11-03T06:00:00Z', quantiteLitres: '10' }],
+      boutique: [{ id: 1, quantite: 3, laitCruLitres: 1, date: '2026-11-03T10:00:00Z' }, { id: 2, quantite: 4, laitCruLitres: 0.75, date: '2026-11-03T11:00:00Z' }, { id: 3, quantite: 2, laitCruLitres: 1, date: '2026-12-01T10:00:00Z' }],
+    }), 'u1', '2026-10-28', '2026-11-03')
+
+    expect(b).toMatchObject({ collecte: 10, venduCru: 6, nonAffecte: 4 })
+  })
+
+  // Revue du 2026-12-19 : 3 bouteilles d'un litre livrées par bon restaient
+  // « non affectées », et le lait déjà parti pouvait être revendu sans alerte.
+  it('compte aussi le lait cru livré par bon ou facturé, retours déduits', async () => {
+    const collectes = [{ date: '2026-11-03T06:00:00Z', quantiteLitres: '10' }]
+    const livre = { id: 'm1', quantite: 3, laitCruLitres: 1, date: '2026-11-03T10:00:00Z' }
+    const lire = (pieces: Parameters<typeof base>[0]['pieces']) => chargerBilanLait(base({ collectes, pieces }), 'u1', '2026-10-28', '2026-11-03')
+
+    expect(await lire([livre])).toMatchObject({ collecte: 10, venduCru: 3, nonAffecte: 7 })
+    expect(await lire([{ ...livre, rendu: 3 }])).toMatchObject({ venduCru: 0, nonAffecte: 10 })
+    expect(await verifierDisponibiliteLait(base({ collectes, pieces: [livre] }), 'u1', { ajout: [vente('2026-11-03', 10)] })).toMatchObject({ depassement: 3 })
   })
 
   it('ne retire qu’une fois une collecte transformée puis écartée par un soin saisi après coup', async () => {

@@ -12,6 +12,8 @@ import { InlineEditField } from "./InlineEditField"
 import { libelleIrrigation } from "@/lib/planches/libelle-irrigation"
 import { Droplets, Ruler, MapPin, Loader2, Satellite, Pencil, RotateCw } from "lucide-react"
 import { alertDialog } from "@/lib/global-dialog"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
+import { useExploitation } from "@/hooks/use-exploitation"
 
 interface Planche {
   id: string
@@ -60,6 +62,7 @@ const PLANCHE_TYPES = ['Serre', 'Plein champ', 'Tunnel', 'Chassis']
 const PLANCHE_IRRIGATION = ['Goutte-a-goutte', 'Aspersion', 'Manuel', 'Aucun']
 
 export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTableProps) {
+  const lectureSeule = !useExploitation().peutEcrire
   const [ilotOptions, setIlotOptions] = React.useState<{value: string, label: string}[]>([])
   const [parcelles, setParcelles] = React.useState<{id: string, nom: string}[]>([])
   const [rotations, setRotations] = React.useState<{ id: string; nbAnnees?: number | null }[]>([])
@@ -92,8 +95,16 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
 
   const hasGPS = !!(planche.parcelleGeo?.centroidLat && planche.parcelleGeo?.centroidLng)
 
+  // Coordonnées affichées, relues à la réponse : une estimation demandée pour
+  // une autre parcelle (ou une autre planche) n'est plus proposée à celle-ci.
+  const coordonneesAffichees = React.useRef("")
+  coordonneesAffichees.current = `${planche.id}:${planche.parcelleGeo?.centroidLat}:${planche.parcelleGeo?.centroidLng}`
+  // Une estimation reçue ne survit pas au changement de planche ou de parcelle : « Appliquer » écrirait le sol de l'ancienne.
+  const coordonnees = coordonneesAffichees.current
+  React.useEffect(() => { setSoilEstimate(null) }, [coordonnees])
   const fetchSoilEstimate = async () => {
     if (!hasGPS) return
+    const demandePour = coordonneesAffichees.current
     setSoilLoading(true)
     setSoilEstimate(null)
     try {
@@ -102,6 +113,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
       const res = await fetch(`/api/sol/soilgrids?lat=${lat}&lng=${lng}`)
       if (!res.ok) throw new Error("Données indisponibles")
       const json = await res.json()
+      if (coordonneesAffichees.current !== demandePour) return
       setSoilEstimate({
         argile: json.donnees.argile,
         limon: json.donnees.limon,
@@ -167,10 +179,18 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
-        <Pencil className="h-4 w-4 shrink-0" />
-        Cette fiche est modifiable : cliquez sur une valeur, puis validez avec Entrée ou la coche.
-      </div>
+      {/* Un membre en consultation ne peut rien enregistrer : la fiche ne
+          l'invite pas à modifier (le serveur refuserait de toute façon). */}
+      {lectureSeule ? (
+        <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+          Fiche en lecture seule : votre accès à cette exploitation est en consultation.
+        </div>
+      ) : (
+        <div className="flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
+          <Pencil className="h-4 w-4 shrink-0" />
+          Cette fiche est modifiable : cliquez sur une valeur, puis validez avec Entrée ou la coche.
+        </div>
+      )}
       {/* Dimensions */}
       <Card>
         <CardHeader>
@@ -186,6 +206,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                 <td className="py-2 text-muted-foreground w-1/3">Nom</td>
                 <td className="py-2 font-medium">
                   <InlineEditField
+                  lectureSeule={lectureSeule}
                     value={planche.nom ?? null}
                     onSave={async (v) => {
                       const nouveau = (v ?? '').trim()
@@ -204,6 +225,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                 <td className="py-2 text-muted-foreground w-1/3">Largeur</td>
                 <td className="py-2 font-medium">
                   <InlineEditField
+                  lectureSeule={lectureSeule}
                     value={planche.largeur}
                     onSave={(v) => handleUpdate('largeur', v ? parseFloat(v) : null)}
                     type="number"
@@ -216,6 +238,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                 <td className="py-2 text-muted-foreground">Longueur</td>
                 <td className="py-2 font-medium">
                   <InlineEditField
+                  lectureSeule={lectureSeule}
                     value={planche.longueur}
                     onSave={(v) => handleUpdate('longueur', v ? parseFloat(v) : null)}
                     type="number"
@@ -238,6 +261,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                 <td className="py-2 text-muted-foreground">Îlot</td>
                 <td className="py-2 font-medium">
                   <InlineEditField
+                  lectureSeule={lectureSeule}
                     value={planche.ilot}
                     onSave={(v) => handleUpdate('ilot', v)}
                     type="combobox"
@@ -266,6 +290,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                 <td className="py-2 text-muted-foreground w-1/3">Type</td>
                 <td className="py-2 font-medium">
                   <InlineEditField
+                  lectureSeule={lectureSeule}
                     value={planche.type}
                     onSave={(v) => handleUpdate('type', v)}
                     type="select"
@@ -278,6 +303,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                 <td className="py-2 text-muted-foreground">Irrigation</td>
                 <td className="py-2 font-medium">
                   <InlineEditField
+                  lectureSeule={lectureSeule}
                     value={planche.irrigation}
                     onSave={(v) => handleUpdate('irrigation', v)}
                     type="select"
@@ -291,6 +317,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                 <td className="py-2 text-muted-foreground">Parcelle</td>
                 <td className="py-2 font-medium">
                   <select
+                    disabled={lectureSeule}
                     value={planche.parcelleGeoId || ""}
                     onChange={async (e) => {
                       await handleUpdate('parcelleGeoId', e.target.value || null)
@@ -325,6 +352,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                 <td className="py-2 text-muted-foreground w-1/3">Rotation affectée</td>
                 <td className="py-2 font-medium">
                   <select
+                    disabled={lectureSeule}
                     aria-label="Rotation affectée"
                     value={planche.rotationId || ""}
                     onChange={async (e) => {
@@ -348,11 +376,14 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                 <td className="py-2 text-muted-foreground">Année de départ du cycle de rotation</td>
                 <td className="py-2 font-medium">
                   <InlineEditField
+                  lectureSeule={lectureSeule}
                     value={planche.annee ?? null}
                     onSave={async (v) => {
-                      const annee = v ? parseInt(v, 10) : null
-                      if (v && (!Number.isInteger(annee) || (annee as number) < 2000 || (annee as number) > 2100)) {
-                        await alertDialog("Année invalide : indiquez une année entre 2000 et 2100.")
+                      // `parseInt` tronquait « 2027.5 » en 2027 : l'ancrage de la
+                      // rotation reculait d'un an sans rien dire (D338).
+                      const annee = v ? lireNombreSaisi(v) : null
+                      if (annee !== null && (!Number.isInteger(annee) || annee < 2000 || annee > 2100)) {
+                        await alertDialog("Année invalide : indiquez une année entière entre 2000 et 2100.")
                         return
                       }
                       await handleUpdate('annee', annee)
@@ -380,7 +411,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
               Qualité du sol
               <Badge variant="outline" className="ml-2 text-xs">Influence irrigation</Badge>
             </CardTitle>
-            {hasGPS && (
+            {hasGPS && !lectureSeule && (
               <button
                 onClick={fetchSoilEstimate}
                 disabled={soilLoading}
@@ -436,6 +467,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                 <td className="py-2 text-muted-foreground w-1/3">Type de sol</td>
                 <td className="py-2 font-medium">
                   <InlineEditField
+                  lectureSeule={lectureSeule}
                     value={planche.typeSol}
                     onSave={(v) => handleUpdate('typeSol', v)}
                     type="select"
@@ -448,6 +480,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                 <td className="py-2 text-muted-foreground">Rétention eau</td>
                 <td className="py-2 font-medium">
                   <InlineEditField
+                  lectureSeule={lectureSeule}
                     value={planche.retentionEau}
                     onSave={(v) => handleUpdate('retentionEau', v)}
                     type="select"

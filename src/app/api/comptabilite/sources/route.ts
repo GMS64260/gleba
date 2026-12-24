@@ -10,6 +10,10 @@
  * de /api/comptabilite/revenus (mêmes filtres, mêmes exclusions).
  */
 
+import { chargerFacturesRevenus, whereVentesRevenus } from '@/lib/kpi/compta'
+import { ateliersDeVente } from '@/lib/comptabilite/ventilation-revenus'
+import { repartirVentesEnLigne, SELECT_VENTE_EN_LIGNE } from '@/lib/comptabilite/ventes-en-ligne'
+import { bucketModuleCompta } from '@/lib/comptabilite/modules'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
@@ -39,34 +43,24 @@ export async function GET(request: NextRequest) {
 
     const userId = session.user.id
     const startOfYear = new Date(year, 0, 1)
-    const endOfYear = new Date(year, 11, 31, 23, 59, 59)
+    const endOfYear = new Date(year, 11, 31, 23, 59, 59, 999)
+
+    // Même périmètre et même filtre d'atelier que la liste des revenus
+    // (`revenus/route.ts`) : le détail gardait le total de tous les ateliers
+    // sous un filtre, et rangeait ventes et factures autrement qu'elle (D231).
+    const moduleDemande = searchParams.get('module')
+    const filtreBoutique = moduleDemande?.trim().toLowerCase() === 'boutique'
+    const moduleFiltre = moduleDemande && moduleDemande !== 'all' && !filtreBoutique ? bucketModuleCompta(moduleDemande) : null
 
     // Cette vue part directement de la SSOT comptable : chaque VenteManuelle
     // et chaque facture valide apparaît une seule fois. Elle ne réagrège plus
     // les sources brutes, ce qui élimine les doubles comptes des ventes facturées.
     const [ventes, factures, exploitation] = await Promise.all([
       prisma.venteManuelle.findMany({
-        where: { userId, date: { gte: startOfYear, lte: endOfYear } },
-        select: { montant: true, module: true, sourceType: true, auto: true, ...SELECT_CONTEXTE_FISCAL_VENTE },
+        where: whereVentesRevenus(userId, startOfYear, endOfYear),
+        select: { ...SELECT_VENTE_EN_LIGNE, module: true, ...SELECT_CONTEXTE_FISCAL_VENTE },
       }),
-      prisma.facture.findMany({
-        where: {
-          userId,
-          date: { gte: startOfYear, lte: endOfYear },
-          statut: { notIn: ['annulee', 'brouillon'] },
-        },
-        select: {
-          type: true,
-          totalTTC: true,
-          emetteurSnapshot: true,
-          date: true,
-          ventesProduits: { select: { id: true }, take: 1 },
-          abattages: { select: { id: true }, take: 1 },
-          recoltesArbres: { select: { id: true }, take: 1 },
-          productionsBois: { select: { id: true }, take: 1 },
-          commandesBoutique: { select: { id: true }, take: 1 },
-        },
-      }),
+      chargerFacturesRevenus(userId, startOfYear, endOfYear),
       prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
     ])
     const deviseCourante = exploitation?.devise === 'EUR' || exploitation?.devise === 'XPF'
@@ -101,17 +95,19 @@ export async function GET(request: NextRequest) {
       current.montant += montant
       grouped.set(key, current)
     }
-    for (const vente of ventes) {
-      add(vente.module || 'autre', vente.auto ? (vente.sourceType || 'auto') : 'manuel', monnaieVente(vente, deviseCourante), vente.montant)
+    // Boutique désigne le canal de vente, indépendamment de l'atelier d'imputation.
+    const estVenteBoutique = (v: (typeof ventes)[number]) =>
+      v.auto ? v.sourceType === 'commande_boutique' : v.module?.trim().toLowerCase() === 'boutique'
+    for (const vente of await repartirVentesEnLigne(prisma, userId, ventes)) {
+      if (filtreBoutique && !estVenteBoutique(vente)) continue
+      for (const part of ateliersDeVente(vente)) {
+        if (moduleFiltre && part.module !== moduleFiltre) continue
+        add(part.module, vente.auto ? (vente.sourceType || 'auto') : 'manuel', monnaieVente(vente, deviseCourante), part.montant)
+      }
     }
-    for (const facture of factures) {
-      const moduleFacture = facture.ventesProduits.length || facture.abattages.length
-        ? 'elevage'
-        : facture.recoltesArbres.length || facture.productionsBois.length
-          ? 'verger'
-          : facture.commandesBoutique.length
-            ? 'boutique'
-            : 'autre'
+    if (!filtreBoutique) for (const facture of factures) {
+      const moduleFacture = facture.moduleSource ?? 'autre'
+      if (moduleFiltre && moduleFacture !== moduleFiltre) continue
       add(moduleFacture, 'facture', monnaieFacture(facture.emetteurSnapshot, facture.date), facture.type === 'avoir' ? -facture.totalTTC : facture.totalTTC)
     }
     const sources = [...grouped.values()].sort((a, b) => b.montant - a.montant)

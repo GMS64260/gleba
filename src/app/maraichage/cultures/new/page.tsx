@@ -4,6 +4,7 @@
  * Page de création d'une nouvelle culture
  */
 
+import { ChampDecimalNombre, ChampNombre } from "@/components/ui/champ-decimal"
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -296,6 +297,9 @@ export default function NewCulturePage() {
   // la culture partait avec itpId null. On ré-affirme l'auto-sélection tant
   // que l'utilisateur n'a pas fait de choix lui-même.
   const autoItpRef = React.useRef<string | null>(null)
+  // Vrai pendant la lecture des variétés et itinéraires de l'espèce choisie :
+  // l'envoi attend la proposition d'itinéraire de CETTE espèce (D286).
+  const lectureEspeceRef = React.useRef(false)
   // Pourquoi aucun ITP n'est proposé d'office (ticket cmv4z6yhg), pour l'avis.
   const [motifProposition, setMotifProposition] = React.useState<MotifProposition | null>(null)
   // Choix explicite d'un item, même égal à la proposition : Radix n'émet pas
@@ -369,12 +373,28 @@ export default function NewCulturePage() {
 
   // Charger les varietes et ITPs quand l'espece change
   React.useEffect(() => {
+    // La dernière espèce choisie gagne : la réponse lente d'une espèce
+    // précédente ne remplit plus les variétés, les itinéraires ni les champs
+    // du formulaire de l'espèce affichée.
+    let actif = true
     if (selectedEspece) {
+      // Les listes de l'espèce précédente ne restent pas proposées pendant la lecture.
+      setVarietes([])
+      setItps([])
+      // Leurs valeurs non plus : un envoi pendant la lecture partait avec la
+      // variété et l'itinéraire de l'espèce précédente, refusés par le serveur
+      // (équipe debug, D286).
+      form.setValue("varieteId", null)
+      form.setValue("itpId", null)
+      autoItpRef.current = null
+      lectureEspeceRef.current = true
       Promise.all([
         fetch(`/api/especes/${encodeURIComponent(selectedEspece)}`).then((r) => r.json()),
         fetch(`/api/itps?especeId=${encodeURIComponent(selectedEspece)}&pageSize=1000&applicable=1&calibre=1&sortBy=confiance`).then((r) => r.json()),
       ])
         .then(([especeData, itpsData]) => {
+          if (!actif) return
+          lectureEspeceRef.current = false
           setVarietes(especeData.varietes || [])
           // La variété de l'espèce PRÉCÉDENTE restait sélectionnée au changement
           // d'espèce : la culture partait « Carotte / Tomate Marmande ». Le
@@ -395,6 +415,8 @@ export default function NewCulturePage() {
           }
         })
         .catch(() => {
+          if (!actif) return
+          lectureEspeceRef.current = false
           setVarietes([])
           setItps([])
           autoItpRef.current = null
@@ -403,10 +425,12 @@ export default function NewCulturePage() {
           retirerValeursItp()
         })
     } else {
+      lectureEspeceRef.current = false
       setVarietes([])
       setItps([])
       setMotifProposition(null)
     }
+    return () => { actif = false }
   }, [selectedEspece, form, retirerValeursItp])
 
   const [datesSaisies, setDatesSaisies] = React.useState(false)
@@ -681,6 +705,10 @@ export default function NewCulturePage() {
    * côté serveur. Sinon, on ouvre la modale et on attend l'arbitrage user.
    */
   const submitCulture = async (data: CreateCultureInput, confirmRotation = false) => {
+    if (lectureEspeceRef.current) {
+      setSubmitError("Les variétés et itinéraires de cette espèce sont encore en cours de chargement. Patientez un instant, puis enregistrez.")
+      return
+    }
     setIsSubmitting(true)
     setSubmitError(null)
     setAjustementsRefus([])
@@ -995,8 +1023,7 @@ export default function NewCulturePage() {
                     <FormItem>
                       <FormLabel>Année</FormLabel>
                       <FormControl>
-                        <Input
-                          type="number"
+                        <ChampNombre entier
                           min="2000"
                           max="2100"
                           {...field}
@@ -1214,16 +1241,12 @@ export default function NewCulturePage() {
                       <FormItem>
                         <FormLabel>Longueur (m)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
-                            step="0.1"
-                            {...field}
-                            value={field.value ?? ""}
-                            onChange={(e) =>
-                              field.onChange(
-                                e.target.value ? parseFloat(e.target.value) : null
-                              )
-                            }
+                          <ChampDecimalNombre
+                            name={field.name}
+                            ref={field.ref}
+                            onBlur={field.onBlur}
+                            value={field.value ?? null}
+                            onNombre={field.onChange}
                           />
                         </FormControl>
                         <FormMessage />
@@ -1238,8 +1261,7 @@ export default function NewCulturePage() {
                       <FormItem>
                         <FormLabel>Nb rangs</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min="1"
                             {...field}
                             value={field.value ?? ""}
@@ -1265,8 +1287,7 @@ export default function NewCulturePage() {
                       <FormItem>
                         <FormLabel>Espacement (cm)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min="1"
                             {...field}
                             value={field.value ?? ""}
@@ -1292,8 +1313,7 @@ export default function NewCulturePage() {
                           {libelleQuantitePlants(quantiteManuelle)} ⓘ
                         </FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             step="0.1"
                             {...field}
                             value={field.value ?? ""}

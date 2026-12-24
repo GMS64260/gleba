@@ -292,6 +292,7 @@ const TYPE_COLORS: Record<string, { bg: string; border: string; text: string; do
   semis: { bg: "bg-amber-50", border: "border-amber-300", text: "text-amber-700", dot: "bg-amber-500" },
   plantation: { bg: "bg-green-50", border: "border-green-300", text: "text-green-700", dot: "bg-green-500" },
   recolte: { bg: "bg-emerald-50", border: "border-emerald-300", text: "text-emerald-700", dot: "bg-emerald-500" },
+  sortie: { bg: "bg-orange-50", border: "border-orange-300", text: "text-orange-700", dot: "bg-orange-500" },
   fertilisation: { bg: "bg-cyan-50", border: "border-cyan-300", text: "text-cyan-700", dot: "bg-cyan-500" },
   traitement_phyto: { bg: "bg-red-50", border: "border-red-300", text: "text-red-700", dot: "bg-red-500" },
   desherbage: { bg: "bg-lime-50", border: "border-lime-300", text: "text-lime-700", dot: "bg-lime-500" },
@@ -397,38 +398,51 @@ function TraçabilitéContent() {
 
     // Registre d'un module fermé au membre connecté (élevage, culture) : la
     // route répond 403 ; son message s'affiche à la place du registre.
+    // Le dernier registre demandé gagne : la réponse lente d'un autre onglet
+    // ou d'une autre année ne remplace plus le registre affiché.
+    let actif = true
     const refusDe = async (res: Response) => {
-      if (res.status === 403) setRefusRegistre(await messageErreurReponse(res))
+      if (res.status !== 403) return
+      const message = await messageErreurReponse(res)
+      if (actif) setRefusRegistre(message)
+    }
+    const ranger = async <T,>(res: Response, appliquer: (donnees: T) => void) => {
+      if (!res.ok) return refusDe(res)
+      const donnees = (await res.json()) as T
+      if (actif) appliquer(donnees)
     }
     const fetchData = async () => {
       setLoading(true)
       setRefusRegistre(null)
+      // Le registre de l'onglet demandé est vidé avant la lecture : s'il échoue,
+      // celui d'une autre année ne reste pas affiché ni imprimable sous la nouvelle.
+      if (activeTab === "phyto") setPhytoData(null)
+      else if (activeTab === "culture") setCultureData(null)
+      else if (activeTab === "sanitaire") setSanitaireData(null)
+      else if (activeTab === "elevage") setElevageData(null)
       try {
         if (activeTab === "phyto") {
           const res = await fetch(`/api/tracabilite/registre-phyto?annee=${selectedYear}`)
-          if (res.ok) setPhytoData(await res.json())
-          else await refusDe(res)
+          await ranger(res, setPhytoData)
         } else if (activeTab === "culture") {
           const res = await fetch(`/api/tracabilite/registre-culture?annee=${selectedYear}`)
-          if (res.ok) setCultureData(await res.json())
-          else await refusDe(res)
+          await ranger(res, setCultureData)
         } else if (activeTab === "sanitaire") {
           const res = await fetch(`/api/tracabilite/carnet-sanitaire?annee=${selectedYear}`)
-          if (res.ok) setSanitaireData(await res.json())
-          else await refusDe(res)
+          await ranger(res, setSanitaireData)
         } else if (activeTab === "elevage") {
           const res = await fetch(`/api/tracabilite/registre-elevage?annee=${selectedYear}`)
-          if (res.ok) setElevageData(await res.json())
-          else await refusDe(res)
+          await ranger(res, setElevageData)
         }
       } catch (err) {
         console.error("Erreur chargement tracabilite:", err)
       } finally {
-        setLoading(false)
+        if (actif) setLoading(false)
       }
     }
 
     fetchData()
+    return () => { actif = false }
   }, [activeTab, selectedYear, session?.user, etatRestaure])
 
   const toggleCulture = (id: number) => {
@@ -470,8 +484,10 @@ function TraçabilitéContent() {
       {/* ============================================================ */}
       <nav className="border-b bg-white sticky top-[var(--app-header-h,61px)] z-40 no-print">
         <div className="container mx-auto px-4 max-w-[1600px]">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center -mb-px overflow-x-auto">
+          {/* D408 — au téléphone, onglets puis commandes sur deux lignes : côte à
+              côte, les boutons d'export sortaient de l'écran. */}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center -mb-px overflow-x-auto min-w-0 w-full sm:w-auto">
               {TABS.map((tab) => {
                 const isActive = activeTab === tab.id
                 return (
@@ -492,14 +508,16 @@ function TraçabilitéContent() {
               })}
             </div>
 
-            <div className="flex items-center gap-2 py-2">
+            <div className="flex flex-wrap items-center gap-2 py-2">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={handlePrint}
+                aria-label="Imprimer / PDF"
+                title="Imprimer / PDF"
                 className="text-indigo-700 border-indigo-300 hover:bg-indigo-50"
               >
-                <Printer className="h-4 w-4 mr-1" />
+                <Printer className="h-4 w-4 mr-1" aria-hidden="true" />
                 <span className="hidden sm:inline">Imprimer / PDF</span>
               </Button>
               {/* PROMPT 11 LOT C — Export PDF / CSV du registre phyto (arrêté du 4 mai 2017 modifié). */}

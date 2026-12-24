@@ -21,7 +21,7 @@ import {
   SelecteurAnneePlanification,
 } from "@/components/maraichage/SelecteurAnneePlanification"
 import { telechargerCsv } from "../export-csv"
-import { besoinEnUnites, formatUnites } from "./besoin-unites"
+import { besoinEnUnites, formatUnites, grammesCsv } from "./besoin-unites"
 import { ColumnDef } from "@tanstack/react-table"
 import { ArrowLeft, Sprout, AlertTriangle, Package, Clock } from "lucide-react"
 
@@ -37,8 +37,10 @@ import { Switch } from "@/components/ui/switch"
 import { Label } from "@/components/ui/label"
 import {
   besoinGrainesSansMarge,
+  statutSelonMarge,
   totalGrainesACommander,
 } from "@/lib/semences/calcul"
+import { computeManquantsBreakdown } from "@/lib/semences/manquants"
 
 interface BesoinSemence {
   especeId: string
@@ -64,6 +66,10 @@ interface BesoinSemence {
   tauxGerminationPct: number | null
   aCommander: number
   caieuxACommander: number
+  /** Sans la marge de sécurité (réglage désactivé). */
+  besoinCaieuxSansMarge?: number
+  caieuxACommanderSansMarge?: number
+  statutSansMarge?: "OK" | "LOW" | "MISSING" | "IGNORE" | "DONNEE_MANQUANTE" | "SURFACE_MANQUANTE"
   statut: "OK" | "LOW" | "MISSING" | "IGNORE" | "DONNEE_MANQUANTE" | "SURFACE_MANQUANTE"
   stockDateMaj: string | null
 }
@@ -199,6 +205,12 @@ function uniteLabel(u: BesoinSemence["uniteDose"]): string {
   }
 }
 
+// Statut cohérent avec le réglage « Marge sécurité » (D91) : même règle pour
+// le tableau, le fichier CSV et la carte « À commander ».
+function statutAffiche(b: BesoinSemence, appliquerMarge: boolean): BesoinSemence["statut"] {
+  return statutSelonMarge(b, appliquerMarge, Boolean(besoinEnUnites(b)))
+}
+
 // Besoin brut sans marge (réversion du calcul stocké côté API).
 function brutGraines(b: BesoinSemence): number {
   return besoinGrainesSansMarge(b)
@@ -244,15 +256,15 @@ function GrainesTooltip({ b, appliquerMarge }: { b: BesoinSemence; appliquerMarg
         <TooltipContent className="max-w-xs text-xs">
           <div className="font-semibold mb-1">Formule de besoin semences</div>
           <div>
-            Dose × surface : <strong>{brut.toFixed(1)} g</strong>
+            Dose × surface : <strong>{formatGrammes(brut)}</strong>
             {b.doseSemis !== null && (
               <span className="text-slate-300"> ({b.doseMoyenne ? 'dose moyenne : ' : ''}{b.doseSemis} {uniteLabel(b.uniteDose)} × {b.surfaceTotale.toFixed(1)} m²)</span>
             )}
           </div>
           {b.margeSecuritePct > 0 && (
             <>
-              <div>+ marge sécurité <strong>{b.margeSecuritePct}%</strong> ({margeG.toFixed(1)} g)</div>
-              <div>= total avec marge : <strong>{b.grainesNecessaires.toFixed(1)} g</strong></div>
+              <div>+ marge sécurité <strong>{b.margeSecuritePct}%</strong> ({formatGrammes(margeG)})</div>
+              <div>= total avec marge : <strong>{formatGrammes(b.grainesNecessaires)}</strong></div>
             </>
           )}
           {!appliquerMarge && b.margeSecuritePct > 0 && (
@@ -298,7 +310,7 @@ function makeGrainesColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[]
       cell: ({ row }) =>
         besoinEnUnites(row.original)
           ? formatStockPlants(row.original.stockUnites)
-          : `${row.original.stockActuel.toFixed(1)} g`,
+          : formatGrammes(row.original.stockActuel),
     },
     {
       accessorKey: "aCommander",
@@ -308,13 +320,13 @@ function makeGrainesColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[]
         if (unites) return unites.aCommander > 0 ? formatUnites(unites.aCommander, unites) : "—"
         const cible = appliquerMarge ? row.original.grainesNecessaires : brutGraines(row.original)
         const v = Math.max(0, cible - row.original.stockActuel)
-        return v > 0 ? `${v.toFixed(1)} g` : "—"
+        return v > 0 ? formatGrammes(v) : "—"
       },
     },
     {
       accessorKey: "statut",
       header: "Statut",
-      cell: ({ row }) => <StatutBadge statut={row.original.statut} partiel={row.original.besoinPartiel} />,
+      cell: ({ row }) => <StatutBadge statut={statutAffiche(row.original, appliquerMarge)} partiel={row.original.besoinPartiel} />,
     },
   ]
 }
@@ -366,7 +378,7 @@ function makePlantsColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
     {
       accessorKey: "statut",
       header: "Statut",
-      cell: ({ row }) => <StatutBadge statut={row.original.statut} partiel={row.original.besoinPartiel} />,
+      cell: ({ row }) => <StatutBadge statut={statutAffiche(row.original, appliquerMarge)} partiel={row.original.besoinPartiel} />,
     },
   ]
 }
@@ -403,13 +415,22 @@ const uniteSemence = (nom: string): string => {
   return "unités"
 }
 
-const caieuxColumns: ColumnDef<BesoinSemence>[] = [
+// Caïeux, bulbilles, tubercules : mêmes colonnes selon le réglage « Marge
+// sécurité ». Elles restaient majorées quand la marge était désactivée (D107).
+const besoinCaieuxAffiche = (b: BesoinSemence, appliquerMarge: boolean) =>
+  appliquerMarge ? b.besoinCaieux : b.besoinCaieuxSansMarge ?? b.besoinCaieux
+const caieuxACommanderAffiches = (b: BesoinSemence, appliquerMarge: boolean) =>
+  appliquerMarge ? b.caieuxACommander : b.caieuxACommanderSansMarge ?? b.caieuxACommander
+const statutCaieuxAffiche = (b: BesoinSemence, appliquerMarge: boolean) =>
+  appliquerMarge ? b.statut : b.statutSansMarge ?? b.statut
+
+const makeCaieuxColumns = (appliquerMarge: boolean): ColumnDef<BesoinSemence>[] => [
   ...baseColumns,
   {
     accessorKey: "besoinCaieux",
-    header: "Bulbilles / tubercules nécessaires",
+    header: appliquerMarge ? "Bulbilles / tubercules nécessaires, marge comprise" : "Bulbilles / tubercules nécessaires, sans marge",
     cell: ({ row }) => {
-      const v = row.original.besoinCaieux
+      const v = besoinCaieuxAffiche(row.original, appliquerMarge)
       return `${v.toLocaleString()} ${uniteSemence(row.original.especeNom ?? row.original.especeId)}`
     },
   },
@@ -422,14 +443,14 @@ const caieuxColumns: ColumnDef<BesoinSemence>[] = [
     accessorKey: "caieuxACommander",
     header: "À commander",
     cell: ({ row }) => {
-      const v = row.original.caieuxACommander
+      const v = caieuxACommanderAffiches(row.original, appliquerMarge)
       return v > 0 ? `${v.toLocaleString()} ${uniteSemence(row.original.especeNom ?? row.original.especeId)}` : "—"
     },
   },
   {
     accessorKey: "statut",
     header: "Statut",
-    cell: ({ row }) => <StatutBadge statut={row.original.statut} partiel={row.original.besoinPartiel} />,
+    cell: ({ row }) => <StatutBadge statut={statutCaieuxAffiche(row.original, appliquerMarge)} partiel={row.original.besoinPartiel} />,
   },
 ]
 
@@ -449,7 +470,7 @@ function SemencesContent() {
     "Impossible de charger les besoins en semences",
   )
   const data = resultat?.data ?? AUCUN_BESOIN
-  const stats = resultat?.stats ?? null
+  const statsServeur = resultat?.stats ?? null
   // BUG-01 audit Marc : toggle pour basculer entre besoin brut et besoin
   // majoré (marge sécurité). Persistence via localStorage afin que la
   // préférence du maraîcher tienne d'une session à l'autre.
@@ -467,6 +488,7 @@ function SemencesContent() {
 
   const grainesColumns = React.useMemo(() => makeGrainesColumns(appliquerMarge), [appliquerMarge])
   const plantsColumns = React.useMemo(() => makePlantsColumns(appliquerMarge), [appliquerMarge])
+  const caieuxColumns = React.useMemo(() => makeCaieuxColumns(appliquerMarge), [appliquerMarge])
 
 
   const handleExport = () => {
@@ -493,13 +515,13 @@ function SemencesContent() {
         b.mode,
         b.surfaceTotale.toFixed(1),
         b.nbPlants,
-        graines.toFixed(1),
-        b.besoinCaieux,
-        b.stockActuel.toFixed(1),
+        grammesCsv(graines),
+        b.mode === "bulbe_caieu" ? besoinCaieuxAffiche(b, appliquerMarge) : b.besoinCaieux,
+        grammesCsv(b.stockActuel),
         b.stockUnites,
-        (appliquerMarge || besoinEnUnites(b) ? b.aCommander : Math.max(0, graines - b.stockActuel)).toFixed(1),
-        b.caieuxACommander,
-        b.statut,
+        grammesCsv(appliquerMarge || besoinEnUnites(b) ? b.aCommander : Math.max(0, graines - b.stockActuel)),
+        b.mode === "bulbe_caieu" ? caieuxACommanderAffiches(b, appliquerMarge) : b.caieuxACommander,
+        b.mode === "bulbe_caieu" ? statutCaieuxAffiche(b, appliquerMarge) : statutAffiche(b, appliquerMarge),
       ]),
     ])
   }
@@ -541,6 +563,24 @@ function SemencesContent() {
     ? totalGrainesPlantsMarge
     : totalGrainesPlantsBrut
   const margeCumulee = Math.max(0, totalGrainesMarge - totalGrainesBrut)
+  // Compteurs de la carte « À commander » : ceux du serveur comptent la
+  // marge ; marge désactivée, ils sont recomptés sur les statuts affichés.
+  const stats = React.useMemo(() => {
+    if (!statsServeur || appliquerMarge) return statsServeur
+    // Mêmes lignes que le serveur : celles des trois onglets.
+    const listees = data.filter((b) => b.statut !== "IGNORE" && (b.mode === "graine_directe" || b.mode === "plant_repique" || b.mode === "bulbe_caieu"))
+    const lignes = listees.map((b) => ({ mode: b.mode, statut: b.mode === "bulbe_caieu" ? statutCaieuxAffiche(b, false) : statutAffiche(b, false) }))
+    const detail = computeManquantsBreakdown(lignes)
+    const caieux = listees.filter((b) => b.mode === "bulbe_caieu")
+    return {
+      ...statsServeur,
+      ...detail,
+      totalCaieux: caieux.reduce((somme, b) => somme + besoinCaieuxAffiche(b, false), 0),
+      totalCaieuxACommander: caieux.reduce((somme, b) => somme + caieuxACommanderAffiches(b, false), 0),
+      nbMissing: lignes.filter((l) => l.statut === "MISSING").length,
+      nbLow: lignes.filter((l) => l.statut === "LOW").length,
+    }
+  }, [statsServeur, appliquerMarge, data])
   const totalACommanderAffiche = totalGrainesACommander(
     [...graineDirecte, ...plantRepique],
     appliquerMarge,

@@ -21,11 +21,13 @@ import { GpsMapPickerDialog } from "@/components/gps/GpsMapPickerDialog"
 import { roundCoord } from "@/lib/geolocation"
 import { parcelleCompatibleVerger } from "@/lib/verger/lot-arbres"
 import { avertissementSuppressionArbre, CONDUITES_ARBRE, ETATS_ARBRE as ETATS } from "@/lib/verger/arbre-constants"
-import { labelStatutRecolteArbre } from "@/lib/verger/statut-recolte-arbre"
+import { etatLotRecolteArbre, recolteArbreAVenir, resteLotRecolteArbre, type LotRecolteArbre } from "@/lib/verger/statut-recolte-arbre"
+import { formatNombre } from "@/lib/format-utils"
 import { TYPES_ARBRE, categoriesEspecePourTypeArbre, estTypeArbre, libelleTypeArbre } from "@/lib/verger/types-arbre"
 import { libelleVarieteOption } from "@/lib/verger/variete-arbre"
 import { lienOperationsArbre } from "@/lib/verger/lien-operations-arbre"
 import { ChampPorteGreffe } from "@/components/verger/ChampPorteGreffe"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface Arbre {
   id: number
@@ -101,6 +103,9 @@ function optionsTypesArbre(typeCourant: string | null | undefined) {
   return options
 }
 
+
+/** Champs rendus par le serveur que la fiche ne modifie pas. */
+const CHAMPS_LECTURE_ARBRE = new Set(["id", "userId", "createdAt", "updatedAt", "_count", "porteGreffeRef", "zone", "parcelleGeo"])
 
 export default function DetailArbrePage() {
   const { id } = useParams()
@@ -225,7 +230,9 @@ export default function DetailArbrePage() {
       try {
         const res = await fetch(`/api/arbres/${id}`)
         if (res.ok) {
-          setArbre(await res.json())
+          const lu = await res.json()
+          arbreLu.current = lu
+          setArbre(lu)
         } else {
           router.push("/verger?tab=arbres")
         }
@@ -243,7 +250,7 @@ export default function DetailArbrePage() {
   // renvoyait vers la liste globale non filtrée. On charge ici les
   // récoltes de CET arbre (route déjà filtrable par arbreId).
   const [recoltesArbre, setRecoltesArbre] = React.useState<
-    Array<{ id: number; date: string; quantite: number; qualite: string | null; statut: string }>
+    Array<LotRecolteArbre & { id: number; date: string; qualite: string | null }>
   >([])
   const [recoltesLoading, setRecoltesLoading] = React.useState(true)
   React.useEffect(() => {
@@ -256,19 +263,35 @@ export default function DetailArbrePage() {
       .finally(() => setRecoltesLoading(false))
   }, [session?.user, id])
 
+  // Fiche telle que le serveur l'a rendue en dernier, pour n'envoyer que les champs changés.
+  const arbreLu = React.useRef<unknown>(null)
+
   const handleSave = async () => {
     if (!arbre) return
+    // Seuls les champs changés depuis le chargement partent (la route garde un
+    // champ absent). Envoyée entière, la fiche d'un onglet resté ouvert
+    // réécrivait la date de plantation enregistrée ailleurs (équipe debug, D241).
+    const lu = arbreLu.current as Record<string, unknown> | null
+    const modifies = Object.fromEntries(
+      Object.entries(arbre).filter(([cle, valeur]) =>
+        !CHAMPS_LECTURE_ARBRE.has(cle) && JSON.stringify(valeur) !== JSON.stringify(lu?.[cle])),
+    )
+    if (Object.keys(modifies).length === 0) {
+      toast({ title: "Aucune modification à enregistrer" })
+      return
+    }
     setSaving(true)
 
     try {
       const res = await fetch(`/api/arbres/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(arbre),
+        body: JSON.stringify(modifies),
       })
 
       if (res.ok) {
         const updated = await res.json()
+        arbreLu.current = { ...arbre, ...updated }
         setArbre((current) => current ? { ...current, ...updated } : current)
         toast({ title: "Arbre mis à jour" })
       } else {
@@ -505,8 +528,7 @@ export default function DetailArbrePage() {
                   </div>
                   <div>
                     <Label>Circonférence tronc (cm)</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       step="0.1"
                       min="0"
                       value={arbre.circonferenceCm ?? ""}
@@ -525,8 +547,7 @@ export default function DetailArbrePage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <Label>GPS Latitude</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre negatif
                       step="0.000001"
                       value={arbre.gpsLat ?? ""}
                       onChange={(e) => {
@@ -541,8 +562,7 @@ export default function DetailArbrePage() {
                   </div>
                   <div>
                     <Label>GPS Longitude</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre negatif
                       step="0.000001"
                       value={arbre.gpsLng ?? ""}
                       onChange={(e) => {
@@ -596,10 +616,9 @@ export default function DetailArbrePage() {
                   </div>
                   <div>
                     <Label>Âge à la plantation (ans)</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre entier
                       min="0"
-                      value={arbre.age || ""}
+                      value={arbre.age ?? ""}
                       onChange={(e) =>
                         setArbre({ ...arbre, age: e.target.value ? parseInt(e.target.value) : null })
                       }
@@ -626,11 +645,10 @@ export default function DetailArbrePage() {
                   </div>
                   <div>
                     <Label>Prix d’achat (€)</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       step="0.01"
                       min="0"
-                      value={arbre.prixAchat || ""}
+                      value={arbre.prixAchat ?? ""}
                       onChange={(e) =>
                         setArbre({
                           ...arbre,
@@ -645,8 +663,7 @@ export default function DetailArbrePage() {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
                     <Label>Envergure (m)</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       step="0.1"
                       min="0"
                       value={arbre.envergure}
@@ -657,11 +674,10 @@ export default function DetailArbrePage() {
                   </div>
                   <div>
                     <Label>Hauteur (m)</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       step="0.1"
                       min="0"
-                      value={arbre.hauteur || ""}
+                      value={arbre.hauteur ?? ""}
                       onChange={(e) =>
                         setArbre({
                           ...arbre,
@@ -720,11 +736,10 @@ export default function DetailArbrePage() {
                   </div>
                   <div>
                     <Label>Première année de production</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre entier
                       min="1900"
                       max="2100"
-                      value={arbre.anneeProduction || ""}
+                      value={arbre.anneeProduction ?? ""}
                       onChange={(e) =>
                         setArbre({
                           ...arbre,
@@ -735,11 +750,10 @@ export default function DetailArbrePage() {
                   </div>
                   <div>
                     <Label>Rendement moyen (kg/an)</Label>
-                    <Input
-                      type="number"
+                    <ChampNombre
                       step="0.1"
                       min="0"
-                      value={arbre.rendementMoyen || ""}
+                      value={arbre.rendementMoyen ?? ""}
                       onChange={(e) =>
                         setArbre({
                           ...arbre,
@@ -784,6 +798,8 @@ export default function DetailArbrePage() {
                       Total {Math.round(recoltesArbre.reduce((s, r) => s + (r.quantite || 0), 0) * 100) / 100} kg
                       {" · "}
                       {recoltesArbre.length} récolte{recoltesArbre.length > 1 ? "s" : ""}
+                      {" · "}
+                      {formatNombre(recoltesArbre.reduce((s, r) => s + (recolteArbreAVenir(r) ? 0 : resteLotRecolteArbre(r)), 0), 2)} kg en stock
                     </span>
                   )}
                 </CardTitle>
@@ -801,22 +817,32 @@ export default function DetailArbrePage() {
                       <thead>
                         <tr className="border-b text-left text-muted-foreground">
                           <th className="p-2 font-medium">Date</th>
-                          <th className="p-2 font-medium text-right">Quantité</th>
+                          <th className="p-2 font-medium text-right">Récolté</th>
+                          <th className="p-2 font-medium text-right">Reste</th>
                           <th className="p-2 font-medium">Qualité</th>
                           <th className="p-2 font-medium">Statut</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {recoltesArbre.map((r) => (
+                        {recoltesArbre.map((r) => {
+                          const etat = etatLotRecolteArbre(r)
+                          return (
                           <tr key={r.id} className="border-b hover:bg-slate-50">
                             <td className="p-2 whitespace-nowrap">
                               {new Date(r.date).toLocaleDateString("fr-FR")}
                             </td>
-                            <td className="p-2 text-right font-medium">{r.quantite} kg</td>
+                            <td className="p-2 text-right whitespace-nowrap">{formatNombre(r.quantite, 3)} kg</td>
+                            <td className="p-2 text-right font-medium whitespace-nowrap">{formatNombre(etat.reste, 3)} kg</td>
                             <td className="p-2 capitalize">{r.qualite || "—"}</td>
-                            <td className="p-2">{labelStatutRecolteArbre(r.statut)}</td>
+                            <td className="p-2">
+                              {etat.libelle}
+                              {etat.sorties.map((sortie) => (
+                                <span key={sortie} className="block text-xs text-muted-foreground">{sortie}</span>
+                              ))}
+                            </td>
                           </tr>
-                        ))}
+                          )
+                        })}
                       </tbody>
                     </table>
                   </div>

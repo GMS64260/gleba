@@ -72,7 +72,7 @@ describe("Campagnes : abandon du brouillon et nouvelle ouverture", () => {
     remplir()
     if (sortie === "Annuler") fireEvent.click(screen.getByRole("button", { name: "Annuler" }))
     else if (sortie === "Échap") fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape", code: "Escape", keyCode: 27 })
-    else fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }))
+    else fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Fermer" }))
     expect(screen.queryByRole("dialog")).toBeNull()
     expect(mutations()).toEqual([])
 

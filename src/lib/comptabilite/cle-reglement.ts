@@ -13,7 +13,28 @@ export const cleSourceReglement = (
   id: number | string,
   parRef = false,
 ) => JSON.stringify([nature, type, parRef ? 'ref' : 'id', String(id)])
+/**
+ * Annulation d'une commande de boutique déjà vendue : écriture de la même
+ * source, sans `sourceId`, dont `sourceRef` désigne la commande
+ * (« <commandeId>:annulation »). Une seule par commande : l'unicité est en base.
+ */
+const SUFFIXE_ANNULATION = ':annulation'
+export const refAnnulationCommande = (commandeId: number) => commandeId + SUFFIXE_ANNULATION
+/** Commande dont cette écriture annule la vente ; `null` pour toute autre écriture. */
+export function commandeAnnuleePar(m: { sourceType: string | null; sourceRef?: string | null }): number | null {
+  if (m.sourceType !== 'commande_boutique' || !m.sourceRef?.endsWith(SUFFIXE_ANNULATION)) return null
+  const id = Number(m.sourceRef.slice(0, -SUFFIXE_ANNULATION.length))
+  return Number.isInteger(id) && id > 0 ? id : null
+}
+
+/** Commande de boutique que porte cette écriture : sa vente, ou l'annulation de sa vente. */
+export const commandeDeLEcriture = (m: { sourceType: string | null; sourceId: number | null; sourceRef?: string | null }) =>
+  m.sourceType === 'commande_boutique' ? m.sourceId ?? commandeAnnuleePar(m) : null
+
 export function cleMiroirReglement(nature: 'vente' | 'depense', m: IdentiteMiroir): string {
+  // Une annulation se règle sur la vente qu'elle annule, jamais à part.
+  const annulee = m.auto ? commandeAnnuleePar(m) : null
+  if (annulee != null) return cleSourceReglement(nature, 'commande_boutique', annulee)
   if (m.auto && m.sourceType && (m.sourceId != null || m.sourceRef != null))
     return cleSourceReglement(nature, m.sourceType, m.sourceId ?? m.sourceRef!, m.sourceId == null)
   return nature + ':manuel:' + m.id

@@ -21,7 +21,6 @@ import {
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Sprout, Leaf, Package, Droplets, ExternalLink, Loader2, MapPin } from "lucide-react"
@@ -31,6 +30,7 @@ import {
   UNITES_QUANTITE,
   type UniteQuantite,
 } from "@/lib/recolte/projection"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 /** Unité servie par la route ; une valeur absente ou inconnue compte des kilos. */
 function uniteConnue(valeur: unknown): UniteQuantite | null {
@@ -51,7 +51,7 @@ interface CalendarEvent {
   date: string
   fait: boolean
   couleur: string | null
-  cultureId?: number // Pour les irrigations, ID de la culture liée
+  cultureId?: number | null // Pour les irrigations, ID de la culture liée (nul : arrosage noté sur la planche seule)
   cultureCount?: number
   /** Récolte : unité de saisie de l'espèce sur la ferme (`/api/calendrier`). */
   unite?: UniteQuantite | null
@@ -283,12 +283,14 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
                 )}
               </div>
             </div>
-            <Link href={`/maraichage/cultures/${event.type === 'irrigation' ? event.cultureId : event.id}`}>
-              <Button variant="ghost" size="sm">
-                <ExternalLink className="h-4 w-4 mr-1" />
-                Ouvrir
-              </Button>
-            </Link>
+            {!(event.type === 'irrigation' && event.cultureId == null) && (
+              <Link href={`/maraichage/cultures/${event.type === 'irrigation' ? event.cultureId : event.id}`}>
+                <Button variant="ghost" size="sm">
+                  <ExternalLink className="h-4 w-4 mr-1" />
+                  Ouvrir
+                </Button>
+              </Link>
+            )}
           </div>
 
           {/* Destination */}
@@ -324,9 +326,8 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
               <div className="space-y-1.5">
                 <Label htmlFor="event-recolte-quantite">Quantité récoltée</Label>
                 <div className="relative">
-                  <Input
+                  <ChampNombre
                     id="event-recolte-quantite"
-                    type="number"
                     inputMode="decimal"
                     min="0.01"
                     step="0.01"
@@ -370,9 +371,12 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
               <div className="text-xs text-muted-foreground p-3 bg-muted/50 rounded-lg">
                 Arrosage noté. Les planches à arroser aujourd&apos;hui sont dans les tâches du jour.
               </div>
-              <Link href={`/maraichage/cultures/${event.cultureId}`} className="block">
-                <Button variant="outline" className="w-full">Voir la culture</Button>
-              </Link>
+              {/* Un arrosage noté sur la planche seule n'a pas de culture à ouvrir (D391). */}
+              {event.cultureId != null && (
+                <Link href={`/maraichage/cultures/${event.cultureId}`} className="block">
+                  <Button variant="outline" className="w-full">Voir la culture</Button>
+                </Link>
+              )}
             </div>
           ) : (
           <div className="flex flex-col-reverse gap-2 sm:flex-row">

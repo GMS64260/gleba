@@ -87,6 +87,30 @@ describe("PUT /api/user/preferences — compte réel", () => {
     await expect(res.json()).resolves.toEqual({ modulesActifs: ["maraichage"] })
   })
 
+  it("refuse des réglages du plan hors bornes sans rien écrire (D344)", async () => {
+    mocks.userFindUnique.mockResolvedValue({ email: "maraicher@example.com" })
+
+    const res = await PUT(requete({ gardenSettings: { planWidth: 0, defaultPlancheLargeur: -2 } }) as never)
+
+    expect(res.status).toBe(400)
+    await expect(res.json()).resolves.toEqual({
+      error: "La largeur du plan doit être comprise entre 10 et 200 m.",
+    })
+    expect(mocks.transaction).not.toHaveBeenCalled()
+  })
+
+  it("accepte des réglages du plan dans les bornes", async () => {
+    mocks.userFindUnique.mockResolvedValue({ email: "maraicher@example.com" })
+    mocks.prefFindMany.mockResolvedValue([])
+
+    const res = await PUT(
+      requete({ gardenSettings: { planWidth: 50, planHeight: 30, gridSize: 1, defaultPlancheLargeur: 0.8, defaultPlancheLongueur: 10, plancheColor: "#8B5A2B" } }) as never,
+    )
+
+    expect(res.status).toBe(200)
+    expect(mocks.transaction).toHaveBeenCalledTimes(1)
+  })
+
   it("écrit encore quand le compte n'est pas retrouvé (ne bloque pas sur un cas limite)", async () => {
     mocks.userFindUnique.mockResolvedValue(null)
 

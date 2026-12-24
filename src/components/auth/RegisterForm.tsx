@@ -22,6 +22,7 @@ export function RegisterForm({ googleEnabled = false }: { googleEnabled?: boolea
   const [password, setPassword] = React.useState("")
   const [confirmPassword, setConfirmPassword] = React.useState("")
   const [error, setError] = React.useState("")
+  const [champEnErreur, setChampEnErreur] = React.useState<"password" | "confirmPassword" | null>(null)
   const [loading, setLoading] = React.useState(false)
   const [emailSent, setEmailSent] = React.useState(false)
   const [resending, setResending] = React.useState(false)
@@ -32,13 +33,20 @@ export function RegisterForm({ googleEnabled = false }: { googleEnabled?: boolea
     e.preventDefault()
     setError("")
 
+    setChampEnErreur(null)
+    // D423 — le refus est annoncé (role="alert"), relié au champ fautif et le
+    // focus y revient : il restait sur le bouton, sans rien dire au lecteur d'écran.
     if (password !== confirmPassword) {
       setError("Les mots de passe ne correspondent pas")
+      setChampEnErreur("confirmPassword")
+      document.getElementById("confirmPassword")?.focus()
       return
     }
 
     if (password.length < 12) {
-      setError("Le mot de passe doit contenir au moins 12 caracteres")
+      setError("Le mot de passe doit contenir au moins 12 caractères")
+      setChampEnErreur("password")
+      document.getElementById("password")?.focus()
       return
     }
 
@@ -171,7 +179,7 @@ export function RegisterForm({ googleEnabled = false }: { googleEnabled?: boolea
     <form onSubmit={handleSubmit} className="space-y-5">
       <p className="text-sm leading-6 text-slate-600">{TEXTE_OFFRE} Sans carte bancaire. L’essai commence à votre première connexion. <Link href="/tarifs" className="underline underline-offset-4">Voir les offres</Link>.</p>
       {error && (
-        <div className="p-3 text-sm text-red-700 bg-red-50/80 rounded-xl border border-red-200/50 backdrop-blur-sm">
+        <div id="register-erreur" role="alert" className="p-3 text-sm text-red-700 bg-red-50/80 rounded-xl border border-red-200/50 backdrop-blur-sm">
           {error}
         </div>
       )}
@@ -220,6 +228,8 @@ export function RegisterForm({ googleEnabled = false }: { googleEnabled?: boolea
           type="password"
           placeholder="Choisissez un mot de passe"
           value={password}
+          aria-invalid={champEnErreur === "password" || undefined}
+          aria-describedby={champEnErreur === "password" ? "register-erreur" : undefined}
           onChange={(e) => setPassword(e.target.value)}
           required
           minLength={12}
@@ -239,6 +249,8 @@ export function RegisterForm({ googleEnabled = false }: { googleEnabled?: boolea
           type="password"
           placeholder="Confirmez votre mot de passe"
           value={confirmPassword}
+          aria-invalid={champEnErreur === "confirmPassword" || undefined}
+          aria-describedby={champEnErreur === "confirmPassword" ? "register-erreur" : undefined}
           onChange={(e) => setConfirmPassword(e.target.value)}
           required
           minLength={12}

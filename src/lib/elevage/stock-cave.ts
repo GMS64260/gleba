@@ -25,7 +25,7 @@ export async function chargerCaveEnStock(userId: string): Promise<LotCaveEnStock
     where: { userId, etat: { not: 'ecoule' } },
     orderBy: { dateFabrication: 'asc' },
     include: {
-      mouvements: { where: { userId }, select: { nbPieces: true, poidsKg: true } },
+      mouvements: { where: { userId }, select: { nbPieces: true, poidsKg: true, type: true } },
     },
   })
   if (lots.length === 0) return []

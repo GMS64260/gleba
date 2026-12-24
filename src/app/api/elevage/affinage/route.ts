@@ -3,15 +3,19 @@
  * GET  → inventaire : par lot fromage, stock restant (fabrication − sorties),
  *        état, DLC/DLUO et jours restants, valorisation (règles :
  *        `src/lib/elevage/cave-fromage.ts`).
- * PATCH → met à jour l'état et/ou la DLC d'un lot.
+ * PATCH → met à jour l'état, la DLC et/ou la DLUO d'un lot.
  */
 
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
-import { stockDuLotFromage } from '@/lib/elevage/stock-fromage'
+import { commandesARevoirDesLots } from '@/lib/boutique/fromages-a-revoir'
+import { dlcDepassee, etatChoisiLotFromage, resumerLaitEcarte, stockDuLotFromage } from '@/lib/elevage/stock-fromage'
+import { formatLaitEcarte } from '@/lib/commercial/refus-fromage'
 import { joursAvantEcheanceCave, valoriserStockFromage } from '@/lib/elevage/cave-fromage'
+import { refusDateLimiteFromage } from '@/lib/elevage/date-limite-fromage'
+import { sortiesDesLotsFromage } from '@/lib/elevage/fromages-lait-ecarte'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -24,11 +28,13 @@ export async function GET(request: NextRequest) {
     where: { userId },
     orderBy: { dateFabrication: 'desc' },
     include: {
-      mouvements: { select: { nbPieces: true, poidsKg: true } },
+      mouvements: { select: { nbPieces: true, poidsKg: true, type: true } },
       ventesProduit: { where: { annule: false }, select: { quantite: true, unite: true, prixTotal: true } },
+      collectes: { where: { userId, ecarteAttente: true }, select: { quantiteLitres: true } },
     },
   })
 
+  const sortiesLaitEcarte = await sortiesDesLotsFromage(prisma, userId, lots.filter((l) => l.collectes.length).map((l) => l.id))
   const maintenant = new Date()
   const data = lots.map((l) => {
     // Stock et valorisation : règle unique de `cave-fromage.ts`. Une vente à la
@@ -43,6 +49,7 @@ export async function GET(request: NextRequest) {
     )
     const echeance = l.dlc ?? l.dluo
     const joursRestants = echeance ? joursAvantEcheanceCave(echeance, maintenant) : null
+    const laitEcarte = resumerLaitEcarte(l.collectes)
 
     return {
       id: l.id,
@@ -58,6 +65,13 @@ export async function GET(request: NextRequest) {
       poidsTotalKg: Number(l.poidsTotalKg),
       stockPieces: stock.restantPieces,
       stockKg: stock.restantKg,
+      // Lot sorti en partie au poids : pièces encore entières, estimées d'après le poids.
+      piecesEntieres: stock.entame ? stock.piecesEntieres : null,
+      // Traite écartée après la fabrication (soin saisi ensuite, écartement à la
+      // main) : dit dans la cave, pas seulement au moment de vendre.
+      avertissementLait: laitEcarte ? `Fabriqué avec ${formatLaitEcarte(laitEcarte)}${stock.restantPieces > 0 ? ' : vérifiez ce lot avant de le vendre' : ''}.` : null,
+      // Où est parti ce fromage, pour retrouver les acheteurs (FB-2IIGEK).
+      sortiesLaitEcarte: sortiesLaitEcarte.get(l.id) ?? [],
       // Prix moyen constaté des ventes du lot, dans leur unité (€/pièce ou €/kg).
       prixConstate: prix?.montant ?? null,
       unitePrixConstate: prix?.unite ?? null,
@@ -68,17 +82,22 @@ export async function GET(request: NextRequest) {
 
   const visibles = inclureEcoules ? data : data.filter((l) => l.etat !== 'ecoule' && l.stockPieces > 0)
 
+  // Les tuiles décrivent le stock : un lot écoulé ou épuisé, montré par le filtre
+  // « Inclure les lots écoulés », n'y compte pas (équipe debug, D177).
+  const enStock = data.filter((l) => l.etat !== 'ecoule' && l.stockPieces > 0)
+
   const stats = {
-    nbLots: visibles.length,
+    nbLots: enStock.length,
     // Lots écartés par la vue par défaut (écoulés, ou épuisés par le calcul
     // alors qu'ils sont encore « prêts » en base) : l'écran les nomme.
     nbLotsMasques: data.length - visibles.length,
-    stockPiecesTotal: visibles.reduce((s, l) => s + l.stockPieces, 0),
-    stockKgTotal: Math.round(visibles.reduce((s, l) => s + l.stockKg, 0) * 100) / 100,
+    nbLotsMasquesLaitEcarte: data.filter((l) => l.avertissementLait && !visibles.includes(l)).length,
+    stockPiecesTotal: enStock.reduce((s, l) => s + l.stockPieces, 0),
+    stockKgTotal: Math.round(enStock.reduce((s, l) => s + l.stockKg, 0) * 100) / 100,
     valorisationTotale: Math.round(
-      visibles.reduce((s, l) => s + (l.valorisation ?? 0), 0) * 100
+      enStock.reduce((s, l) => s + (l.valorisation ?? 0), 0) * 100
     ) / 100,
-    nbAlerteDlc: visibles.filter((l) => l.joursRestants != null && l.joursRestants <= 7).length,
+    nbAlerteDlc: enStock.filter((l) => l.joursRestants != null && l.joursRestants <= 7).length,
   }
 
   return NextResponse.json({ data: visibles, stats })
@@ -88,6 +107,7 @@ const patchSchema = z.object({
   id: z.string().min(1),
   etat: z.enum(['affinage', 'pret', 'ecoule']).optional(),
   dlc: z.coerce.date().nullable().optional(),
+  dluo: z.coerce.date().nullable().optional(),
 })
 
 export async function PATCH(request: NextRequest) {
@@ -101,8 +121,16 @@ export async function PATCH(request: NextRequest) {
     const { id, ...updates } = parsed.data
     const existing = await prisma.lotFromage.findFirst({ where: { id, userId: session.user.id } })
     if (!existing) return NextResponse.json({ error: 'Lot introuvable' }, { status: 404 })
-    const lot = await prisma.lotFromage.update({ where: { id }, data: updates })
-    return NextResponse.json({ data: lot })
+    const refusDate = refusDateLimiteFromage(existing, updates)
+    if (refusDate) return NextResponse.json(refusDate, { status: 422 })
+    const lot = await prisma.lotFromage.update({ where: { id }, data: { ...updates, ...etatChoisiLotFromage(existing.etat, updates.etat) } })
+    // Commandes déjà servies avec ce lot et pas encore remises : une DLC
+    // corrigée et déjà passée les rend impossibles à livrer. La date est déjà
+    // enregistrée : une lecture en échec ne doit pas faire croire le contraire.
+    const commandesARevoir = updates.dlc && dlcDepassee(updates.dlc, new Date())
+      ? await commandesARevoirDesLots(prisma, session.user.id, [id]).catch((err) => { console.error('PATCH /api/elevage/affinage commandes à revoir:', err); return [] })
+      : []
+    return NextResponse.json({ data: lot, commandesARevoir })
   } catch (err) {
     console.error('PATCH /api/elevage/affinage error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })

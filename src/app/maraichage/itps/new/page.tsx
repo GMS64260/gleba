@@ -36,6 +36,7 @@ import { SelectNatif } from "@/components/ui/select-natif"
 import { useToast } from "@/hooks/use-toast"
 import { createITPSchema, type CreateITPInput } from "@/lib/validations"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface Espece {
   id: string
@@ -253,8 +254,7 @@ export default function NewITPPage() {
                     <FormItem>
                       <FormLabel>Semaine semis</FormLabel>
                       <FormControl>
-                        <Input
-                          type="number"
+                        <ChampNombre entier
                           min={1}
                           max={52}
                           placeholder="1-52"
@@ -275,8 +275,7 @@ export default function NewITPPage() {
                     <FormItem>
                       <FormLabel>Semaine plantation</FormLabel>
                       <FormControl>
-                        <Input
-                          type="number"
+                        <ChampNombre entier
                           min={1}
                           max={52}
                           placeholder="1-52"
@@ -297,8 +296,7 @@ export default function NewITPPage() {
                     <FormItem>
                       <FormLabel>Semaine récolte</FormLabel>
                       <FormControl>
-                        <Input
-                          type="number"
+                        <ChampNombre entier
                           min={1}
                           max={52}
                           placeholder="1-52"
@@ -321,8 +319,7 @@ export default function NewITPPage() {
                       <FormItem>
                         <FormLabel>Début fenêtre implantation</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={52}
                             placeholder="1-52"
@@ -344,8 +341,7 @@ export default function NewITPPage() {
                       <FormItem>
                         <FormLabel>Fin fenêtre implantation</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={52}
                             placeholder="1-52"
@@ -367,8 +363,7 @@ export default function NewITPPage() {
                       <FormItem>
                         <FormLabel>Fin fenêtre récolte</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={52}
                             placeholder="1-52"
@@ -474,8 +469,7 @@ export default function NewITPPage() {
                     <FormItem>
                       <FormLabel>Durée pépinière (jours)</FormLabel>
                       <FormControl>
-                        <Input
-                          type="number"
+                        <ChampNombre entier
                           min={0}
                           max={365}
                           placeholder="Jours en pépinière"
@@ -497,8 +491,7 @@ export default function NewITPPage() {
                     <FormItem>
                       <FormLabel>Durée culture (jours)</FormLabel>
                       <FormControl>
-                        <Input
-                          type="number"
+                        <ChampNombre entier
                           min={0}
                           max={365}
                           placeholder="Jours en planche"
@@ -576,8 +569,7 @@ export default function NewITPPage() {
                     <FormItem>
                       <FormLabel>Nombre de rangs</FormLabel>
                       <FormControl>
-                        <Input
-                          type="number"
+                        <ChampNombre entier
                           min={1}
                           max={20}
                           placeholder="Rangs par planche"
@@ -598,8 +590,7 @@ export default function NewITPPage() {
                     <FormItem>
                       <FormLabel>Espacement (cm)</FormLabel>
                       <FormControl>
-                        <Input
-                          type="number"
+                        <ChampNombre
                           min={1}
                           max={200}
                           step={0.5}

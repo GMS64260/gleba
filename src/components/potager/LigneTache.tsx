@@ -76,7 +76,8 @@ export function LigneTache({
   const datePrevue = date ? new Date(date) : null
   const dateLisible =
     datePrevue && !Number.isNaN(datePrevue.getTime())
-      ? `Prévu le ${datePrevue.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })}`
+      // Étape faite : sa date est celle de la réalisation, plus une échéance.
+      ? `${fait ? "Fait le" : "Prévu le"} ${datePrevue.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })}`
       : ""
   return (
     <LigneRegistre

@@ -9,14 +9,22 @@
 import * as React from "react"
 import { ChampsEncaissement } from "@/components/comptabilite/ChampsEncaissement"
 import { encaissementVenteInitial } from "@/lib/comptabilite/encaissement-vente"
-import { Warehouse, ArrowDownToLine, AlertTriangle } from "lucide-react"
+import { arrondiEuros } from "@/lib/comptabilite/arrondi"
+import { Warehouse, ArrowDownToLine, AlertTriangle, Pencil } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
 import { todayLocalISO } from "@/lib/format-utils"
+import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
+import { jourCivilStocke, libelleJourCivil } from "@/lib/jour-civil"
+import { correctionDateLimite, dateLimiteDuLot, dluoMasquee, erreurSaisieDateLimite, jourFrancais, libelleDateLimite, type TypeDateLimite } from "@/lib/elevage/date-limite-fromage"
+import { formatSortieFromage, type SortieFromageFaite } from "@/lib/elevage/message-fromages-ecartes"
+import { ChampDateLimiteFromage } from "./ChampDateLimiteFromage"
 
 type LotCave = {
   id: string
@@ -26,9 +34,17 @@ type LotCave = {
   etat: string
   echeanceType: "DLC" | "DLUO" | null
   joursRestants: number | null
+  dlc: string | null
+  dluo: string | null
   nbPiecesInitial: number
   stockPieces: number
   stockKg: number
+  /** Lot sorti en partie au poids : pièces encore entières, estimées ; `null` si le compte fait foi. */
+  piecesEntieres?: number | null
+  /** Le lot contient une traite écartée depuis sa fabrication. */
+  avertissementLait?: string | null
+  /** Où sont parties les pièces d'un lot au lait écarté. */
+  sortiesLaitEcarte?: SortieFromageFaite[]
   // Prix moyen constaté des ventes du lot, dans leur unité (règle :
   // src/lib/elevage/cave-fromage.ts).
   prixConstate: number | null
@@ -49,13 +65,17 @@ const TYPES_SORTIE = [
   { v: "ajustement", l: "Ajustement" },
 ]
 
+const piecesEntieresLisibles = (n: number) =>
+  `${n > 1 ? `environ ${n} entières` : n === 1 ? "environ une entière" : "sans doute aucune entière"}, d’après le poids`
+
 export function AffinageSubTab() {
   const { toast } = useToast()
   const [lots, setLots] = React.useState<LotCave[]>([])
-  const [stats, setStats] = React.useState<{ nbLots: number; nbLotsMasques?: number; stockPiecesTotal: number; stockKgTotal: number; valorisationTotale: number; nbAlerteDlc: number } | null>(null)
+  const [stats, setStats] = React.useState<{ nbLots: number; nbLotsMasques?: number; nbLotsMasquesLaitEcarte?: number; stockPiecesTotal: number; stockKgTotal: number; valorisationTotale: number; nbAlerteDlc: number } | null>(null)
   const [inclureEcoules, setInclureEcoules] = React.useState(false)
   const [loading, setLoading] = React.useState(true)
   const [sortie, setSortie] = React.useState<LotCave | null>(null)
+  const [lotDateLimite, setLotDateLimite] = React.useState<LotCave | null>(null)
   const [form, setForm] = React.useState({ date: todayLocalISO(), type: "sortie_vente", nbPieces: "", poidsKg: "", prixUnitaire: "", client: "", notes: "", ...encaissementVenteInitial() })
   const resetForm = () => setForm({ date: todayLocalISO(), type: "sortie_vente", nbPieces: "", poidsKg: "", prixUnitaire: "", client: "", notes: "", ...encaissementVenteInitial() })
 
@@ -103,21 +123,25 @@ export function AffinageSubTab() {
 
   const envoyerSortie = async () => {
     if (!sortie) return
+    // D386 — « 2,50 » se lit comme « 2.50 » (le champ numérique avalait la virgule).
     const nbPieces = Number(form.nbPieces) || 0
-    const poidsKg = Number(form.poidsKg) || 0
+    const poidsKg = lireNombreSaisi(form.poidsKg) || 0
 
     // Une VENTE passe par l'endpoint ventes (type 'fromage') : il décrémente la
     // cave, enregistre la recette en compta ET trace le lot — une seule action.
     // Les autres sorties (perte/don/ajustement) restent de simples mouvements.
     if (form.type === "sortie_vente") {
-      const prixUnitaire = Number(form.prixUnitaire)
+      const prixUnitaire = lireNombreSaisi(form.prixUnitaire) ?? NaN
       if (!(prixUnitaire > 0)) { toast({ variant: "destructive", title: "Prix requis", description: "Saisissez un prix unitaire pour une vente." }); return }
       // La vente porte sur UNE dimension : au poids (kg) OU à la pièce.
       if (poidsKg > 0 && nbPieces > 0) { toast({ variant: "destructive", title: "Une seule unité", description: "Vendez soit au poids (kg), soit à la pièce — pas les deux." }); return }
       const enKg = poidsKg > 0
       const quantite = enKg ? poidsKg : nbPieces
       if (!(quantite > 0)) { toast({ variant: "destructive", title: "Quantité requise", description: "Indiquez les pièces ou le poids vendus." }); return }
-      const res = await fetch("/api/elevage/ventes", {
+      // Un lot qui contient du lait écarté, ou promis à la boutique, demande une
+      // confirmation (422 `FROMAGE_LAIT_ECARTE`, `STOCK_PROMIS_BOUTIQUE`) : la
+      // vente repart confirmée, ou la saisie reste ouverte.
+      const envoi = await envoyerAvecConfirmationLait((_confirmer, confirmations) => fetch("/api/elevage/ventes", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           date: form.date,
@@ -130,15 +154,19 @@ export function AffinageSubTab() {
           lotFromageId: sortie.id,
           paye: form.paye,
           modeReglement: form.modeReglement || null,
+          ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}),
+          ...(confirmations.stockPromis ? { confirmerStockPromis: true } : {}),
         }),
-      })
-      const j = await res.json()
+      }), { libelleConfirmerStockPromis: "Vendre quand même" })
+      if (!envoi) return
+      const { res, json: j } = envoi
       if (!res.ok) { toast({ variant: "destructive", title: "Erreur", description: j.error }); return }
-      toast({ title: "Vente enregistrée", description: `${quantite} ${enKg ? "kg" : "pièce(s)"} · ${(quantite * prixUnitaire).toLocaleString("fr-FR")} €` })
+      toast({ title: "Vente enregistrée", description: `${quantite} ${enKg ? "kg" : "pièce(s)"} · ${arrondiEuros(quantite * prixUnitaire).toLocaleString("fr-FR")} €` })
       setSortie(null); resetForm(); reload()
       return
     }
 
+    if (!(nbPieces > 0 || poidsKg > 0)) { toast({ variant: "destructive", title: "Quantité requise", description: "Indiquez les pièces ou le poids sortis de la cave." }); return }
     const res = await fetch("/api/elevage/mouvements-fromage", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ lotFromageId: sortie.id, date: form.date, type: form.type, nbPieces, poidsKg, notes: form.notes || null }),
@@ -163,6 +191,7 @@ export function AffinageSubTab() {
             {!inclureEcoules && (stats?.nbLotsMasques ?? 0) > 0 && (
               <span className="text-xs text-slate-500" data-testid="lots-masques">
                 {stats?.nbLotsMasques} lot(s) écoulé(s) ou épuisé(s) masqué(s)
+                {!!stats?.nbLotsMasquesLaitEcarte && <span className="text-amber-700">, dont {stats.nbLotsMasquesLaitEcarte} au lait écarté</span>}
               </span>
             )}
             <label className="flex items-center gap-2 text-xs text-slate-600">
@@ -203,7 +232,18 @@ export function AffinageSubTab() {
               <tbody>
                 {lots.map((l) => (
                   <tr key={l.id} className="border-b hover:bg-slate-50">
-                    <td className="p-2 font-mono text-xs">{l.numeroLot}</td>
+                    <td className="p-2 font-mono text-xs">
+                      {l.numeroLot}
+                      {l.avertissementLait && (
+                        <span className="mt-0.5 block max-w-56 font-sans text-xs text-amber-700" data-testid="lait-ecarte">{l.avertissementLait}</span>
+                      )}
+                      {!!l.sortiesLaitEcarte?.length && (
+                        <details className="mt-1 max-w-64 font-sans text-xs text-slate-700">
+                          <summary className="cursor-pointer rounded py-1 font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Déjà sorti de la cave ({l.sortiesLaitEcarte.length})</summary>
+                          <ul className="list-disc space-y-0.5 pl-4">{l.sortiesLaitEcarte.map((s) => <li key={s.origine}>{formatSortieFromage(s)}</li>)}</ul>
+                        </details>
+                      )}
+                    </td>
                     <td className="p-2">{l.typeFromage}</td>
                     <td className="p-2 text-center">
                       <select
@@ -214,13 +254,28 @@ export function AffinageSubTab() {
                         {Object.keys(ETAT_LABEL).map((k) => <option key={k} value={k}>{ETAT_LABEL[k]}</option>)}
                       </select>
                     </td>
-                    <td className="p-2 text-right">{l.stockPieces} pc · {l.stockKg} kg</td>
                     <td className="p-2 text-right">
+                      {l.stockPieces} pc · {l.stockKg} kg
+                      {l.piecesEntieres != null && l.stockPieces > 0 && (
+                        <span className="block text-xs text-amber-700" data-testid="pieces-entieres">{piecesEntieresLisibles(l.piecesEntieres)}</span>
+                      )}
+                    </td>
+                    <td className="p-2 text-right whitespace-nowrap">
                       {l.echeanceType ? (
-                        <span className={dlcClass(l.joursRestants)}>
+                        <span className={dlcClass(l.joursRestants)} title={libelleDateLimite(l) ?? undefined}>
                           {l.echeanceType} {l.joursRestants != null ? (l.joursRestants < 0 ? `dépassée` : `${l.joursRestants} j`) : ""}
                         </span>
                       ) : "—"}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="ml-1 h-7 w-7 p-0"
+                        title="Saisir ou corriger la date limite"
+                        aria-label={`Date limite du lot ${l.numeroLot}`}
+                        onClick={() => setLotDateLimite(l)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
                     </td>
                     <td className="p-2 text-right">
                       {l.valorisation != null ? `${l.valorisation.toLocaleString("fr-FR")} €` : "—"}
@@ -240,7 +295,7 @@ export function AffinageSubTab() {
                 ))}
               </tbody>
             </table>
-            <p className="text-xs text-slate-400 mt-2">Stock = fabrication − sorties ; une sortie à la pièce sans pesée retire le poids moyen d&apos;une pièce. Valorisation au prix de vente moyen constaté du lot, dans son unité (pièce ou kg). DLC pour le frais, DLUO sinon.</p>
+            <p className="text-xs text-slate-400 mt-2">Stock = fabrication − sorties ; une sortie à la pièce sans pesée retire le poids moyen d&apos;une pièce. Après une sortie au poids seul, le nombre de pièces entières est estimé d&apos;après le poids restant : la boutique en ligne ne propose que celles-là. Valorisation au prix de vente moyen constaté du lot, dans son unité (pièce ou kg). DLC pour le frais, DLUO sinon.</p>
           </div>
         )}
       </CardContent>
@@ -253,27 +308,32 @@ export function AffinageSubTab() {
           </DialogHeader>
           <div className="grid gap-3">
             <div className="grid grid-cols-2 gap-3">
-              <div><Label>Date</Label><Input type="date" value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
+              <div><Label>Date</Label><Input type="date" min={sortie ? jourCivilStocke(sortie.dateFabrication) ?? undefined : undefined} value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
               <div><Label>Type</Label><select className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white" value={form.type} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value }))}>{TYPES_SORTIE.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}</select></div>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div><Label>Pièces</Label><Input type="number" min="0" value={form.nbPieces} onChange={(e) => setForm((f) => ({ ...f, nbPieces: e.target.value }))} /></div>
-              <div><Label>Poids (kg)</Label><Input type="number" step="0.01" min="0" value={form.poidsKg} onChange={(e) => setForm((f) => ({ ...f, poidsKg: e.target.value }))} /></div>
+              <div><Label>Pièces</Label><ChampNombre entier min="0" value={form.nbPieces} onChange={(e) => setForm((f) => ({ ...f, nbPieces: e.target.value }))} /></div>
+              <div><Label>Poids (kg)</Label><ChampDecimal name="poidsKg" value={form.poidsKg} onValeur={(v) => setForm((f) => ({ ...f, poidsKg: v }))} /></div>
             </div>
             {form.type === "sortie_vente" ? (
               <>
                 <div className="grid grid-cols-2 gap-3">
-                  <div><Label>Prix unitaire (€)</Label><Input type="number" step="0.01" min="0" placeholder="par pièce ou par kg" value={form.prixUnitaire} onChange={(e) => setForm((f) => ({ ...f, prixUnitaire: e.target.value }))} /></div>
+                  <div><Label>Prix unitaire (€)</Label><ChampDecimal name="prixUnitaire" placeholder="par pièce ou par kg" value={form.prixUnitaire} onValeur={(v) => setForm((f) => ({ ...f, prixUnitaire: v }))} /></div>
                   <div><Label>Client (optionnel)</Label><Input value={form.client} onChange={(e) => setForm((f) => ({ ...f, client: e.target.value }))} /></div>
                 </div>
+                {/* Revue du 2026-12-19 : ressaisir ici une commande en ligne déjà
+                    encaissée créait une seconde recette. */}
+                <p className="text-xs text-muted-foreground">
+                  Une vente déjà encaissée par la boutique en ligne est déjà en comptabilité : ne la saisissez pas ici en « Vente », la recette serait comptée deux fois. Un produit de la boutique relié à ce type de fromage sort lui-même ses pièces de la cave.
+                </p>
                 <ChampsEncaissement
                   idPrefix="cave-vente"
                   value={form}
                   onChange={(changement) => setForm(f => ({ ...f, ...changement }))}
                 />
-                {Number(form.prixUnitaire) > 0 && (Number(form.nbPieces) > 0 || Number(form.poidsKg) > 0) && (
+                {(lireNombreSaisi(form.prixUnitaire) || 0) > 0 && (Number(form.nbPieces) > 0 || (lireNombreSaisi(form.poidsKg) || 0) > 0) && (
                   <p className="text-xs text-emerald-700">
-                    Recette : {((Number(form.poidsKg) > 0 ? Number(form.poidsKg) : Number(form.nbPieces)) * Number(form.prixUnitaire)).toLocaleString("fr-FR")} € — enregistrée en comptabilité et déduite du stock de cave.
+                    Recette : {arrondiEuros(((lireNombreSaisi(form.poidsKg) || 0) > 0 ? lireNombreSaisi(form.poidsKg)! : Number(form.nbPieces)) * (lireNombreSaisi(form.prixUnitaire) || 0)).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} € — enregistrée en comptabilité et déduite du stock de cave.
                   </p>
                 )}
               </>
@@ -287,6 +347,105 @@ export function AffinageSubTab() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <DialogueDateLimiteLot
+        lot={lotDateLimite}
+        onFermer={() => setLotDateLimite(null)}
+        onEnregistre={() => { setLotDateLimite(null); reload() }}
+      />
     </Card>
+  )
+}
+
+/**
+ * Saisie ou correction de la date limite d'un lot en cave (revue du
+ * 2026-12-19 : aucun écran ne permettait de saisir une DLC). Passe par
+ * `PATCH /api/elevage/affinage`, qui refuse une date antérieure à la
+ * fabrication et un lot emporté au marché. Seul le changement est envoyé.
+ */
+export function DialogueDateLimiteLot(props: {
+  lot: Pick<LotCave, "id" | "numeroLot" | "dateFabrication" | "dlc" | "dluo"> | null
+  onFermer: () => void
+  onEnregistre: () => void
+}) {
+  const { toast } = useToast()
+  const { lot } = props
+  const [type, setType] = React.useState<TypeDateLimite | "">("")
+  const [jour, setJour] = React.useState("")
+  const [envoi, setEnvoi] = React.useState(false)
+  const [erreur, setErreur] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    const actuelle = lot ? dateLimiteDuLot(lot) : null
+    setType(actuelle?.type ?? "")
+    setJour(actuelle?.jour ?? "")
+    setErreur(null)
+  }, [lot])
+
+  const jourFabrication = lot ? jourCivilStocke(lot.dateFabrication) : null
+  const erreurSaisie = erreurSaisieDateLimite(type, jour, jourFabrication)
+  const masquee = lot ? dluoMasquee(lot) : null
+
+  const enregistrer = async () => {
+    if (!lot || erreurSaisie || envoi) return
+    const corps = correctionDateLimite(lot, type, jour)
+    if (!corps) { props.onFermer(); return }
+    setEnvoi(true)
+    setErreur(null)
+    try {
+      const res = await fetch("/api/elevage/affinage", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: lot.id, ...corps }),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) {
+        setErreur(json?.error || "Date limite non enregistrée.")
+        return
+      }
+      // Commandes payées, déjà servies avec ce lot et pas encore remises (revue
+      // du 2026-12-19) : l'éleveur ne l'apprenait qu'au refus de la livraison.
+      const aRevoir: string[] = Array.isArray(json?.commandesARevoir) ? json.commandesARevoir : []
+      toast(aRevoir.length > 0
+        ? { variant: "destructive", duration: 20000, title: `Date limite enregistrée, ${aRevoir.length > 1 ? "commandes" : "commande"} à revoir`, description: `La boutique a déjà servi ce lot : ${aRevoir.join(", ")}. Revoyez ${aRevoir.length > 1 ? "ces commandes" : "cette commande"} dans Boutique > Commandes avant de ${aRevoir.length > 1 ? "les" : "la"} remettre.` }
+        : { title: "Date limite enregistrée" })
+      props.onEnregistre()
+    } catch {
+      setErreur("Date limite non enregistrée. Vérifiez votre connexion puis réessayez.")
+    } finally {
+      setEnvoi(false)
+    }
+  }
+
+  return (
+    <Dialog open={lot != null} onOpenChange={(o) => !o && props.onFermer()}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Date limite du lot {lot?.numeroLot}</DialogTitle>
+          <DialogDescription>
+            Fabriqué le {lot ? libelleJourCivil(lot.dateFabrication, { day: "2-digit", month: "2-digit", year: "numeric" }) : ""}. Laissez la date vide pour la retirer.
+          </DialogDescription>
+        </DialogHeader>
+        <form noValidate onSubmit={(e) => { e.preventDefault(); void enregistrer() }} className="space-y-3">
+          <ChampDateLimiteFromage
+            id="cave-date-limite"
+            type={type}
+            jour={jour}
+            jourFabrication={jourFabrication}
+            onType={setType}
+            onJour={setJour}
+          />
+          {masquee && type === "dlc" && (
+            <p className="text-xs text-amber-700">
+              Ce lot porte aussi une DLUO du {jourFrancais(masquee)} : elle sera retirée à l’enregistrement.
+            </p>
+          )}
+          {erreur && <p role="alert" className="text-sm text-red-600">{erreur}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={props.onFermer} disabled={envoi}>Annuler</Button>
+            <Button type="submit" disabled={envoi || !!erreurSaisie}>{envoi ? "Enregistrement…" : "Enregistrer la date limite"}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }

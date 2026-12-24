@@ -10,6 +10,7 @@
 import Link from "next/link"
 import { ArrowLeft } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { DATE_CGV, VERSION_CGV } from "@/lib/boutique/version-cgv"
 
 export const metadata = {
   title: "Conditions Générales de Vente",
@@ -97,7 +98,7 @@ export default function CgvPage() {
         </p>
 
         <p className="text-xs text-slate-500 mt-12">
-          Dernière mise à jour : 2026-05-14 — version 1.0.
+          Dernière mise à jour : {DATE_CGV} — version {VERSION_CGV}.
         </p>
       </main>
     </div>

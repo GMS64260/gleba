@@ -19,7 +19,9 @@
  * src/lib/referentiel-communaute.ts).
  *
  * POST /api/verger/porte-greffes — création (admin → Gleba officiel ;
- * utilisateur → perso proposé/privé).
+ * utilisateur → perso proposé/privé). `especesCompatibles` (liste d'espèces
+ * d'arbres) écrit la liaison `porte_greffe_especes` : sans elle, le
+ * porte-greffe n'est proposé pour aucun arbre (signalement du 2026-12-18).
  */
 
 import { NextRequest, NextResponse } from "next/server"
@@ -33,6 +35,13 @@ import {
   masquerProprietaire,
 } from "@/lib/referentiel-communaute"
 import { resoudreEspeceArbre } from "@/lib/verger/espece-arbre"
+import {
+  MESSAGE_ESPECE_DISPARUE,
+  estEspeceDisparue,
+  noteSurCinqValide,
+  resoudreEspecesCompatibles,
+  sensibilitesValides,
+} from "@/lib/verger/porte-greffe-referentiel"
 
 export async function GET(request: NextRequest) {
   const { error, session } = await requireAuthApi()
@@ -80,7 +89,12 @@ export async function GET(request: NextRequest) {
       notes: true,
       userId: true,
       partageCommunaute: true,
-      especes: { select: { especeId: true } },
+      especes: {
+        select: {
+          especeId: true,
+          espece: { select: { nom: true, userId: true, partageCommunaute: true } },
+        },
+      },
     },
     orderBy: [{ nom: "asc" }],
   })
@@ -92,12 +106,25 @@ export async function GET(request: NextRequest) {
   // pour faire sortir un nom tiers au registre phyto). L'écran n'a besoin que
   // de l'origine : null = Gleba, l'id du compte courant = perso, sinon un
   // marqueur non identifiant (« Communauté »).
-  const flat = all.map(({ userId, ...pg }) => ({
-    ...pg,
-    userId: masquerProprietaire(userId, session!.user.id),
-    especesCompatibles: pg.especes.map((e) => e.especeId),
-    ...(statsMap ? { avisStats: statsMap.get(pg.id) } : {}),
-  }))
+  // Un porte-greffe partagé peut être lié à une espèce restée privée chez son
+  // auteur : ni sa clé ni son nom ne sortent pour un autre compte. Le libellé
+  // est le nom affiché (la clé d'une espèce personnelle est un identifiant
+  // technique, illisible à l'écran).
+  const moi = session!.user.id
+  const flat = all.map(({ userId, especes, ...pg }) => {
+    const visibles = especes.filter(
+      (e) => e.espece.userId == null || e.espece.partageCommunaute || e.espece.userId === moi,
+    )
+    return {
+      ...pg,
+      userId: masquerProprietaire(userId, moi),
+      // Forme historique de la réponse, gardée pour ses lecteurs existants.
+      especes: visibles.map((e) => ({ especeId: e.especeId })),
+      especesCompatibles: visibles.map((e) => e.especeId),
+      especesCompatiblesLibelles: visibles.map((e) => e.espece.nom?.trim() || e.especeId),
+      ...(statsMap ? { avisStats: statsMap.get(pg.id) } : {}),
+    }
+  })
   return NextResponse.json({ data: flat, count: flat.length })
 }
 
@@ -127,6 +154,30 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    for (const [champ, libelle] of [["vigueur", "La vigueur"], ["precocite", "La précocité"]] as const) {
+      if (body[champ] != null && !noteSurCinqValide(body[champ])) {
+        return NextResponse.json(
+          { error: `${libelle} est une note entière de 1 à 5.` },
+          { status: 400 }
+        )
+      }
+    }
+    if (body.sensibilites != null && !sensibilitesValides(body.sensibilites)) {
+      return NextResponse.json(
+        { error: "Les sensibilités doivent être une liste de mots-clés." },
+        { status: 400 }
+      )
+    }
+
+    let especeIds: string[] = []
+    if (body.especesCompatibles != null) {
+      const resolues = await resoudreEspecesCompatibles(prisma, session!.user.id, body.especesCompatibles)
+      if (!resolues.ok) {
+        return NextResponse.json({ error: resolues.erreur }, { status: 400 })
+      }
+      especeIds = resolues.especeIds
+    }
+
     const { userId, partageCommunaute } = attributionCreation(
       isAdmin,
       session!.user.id,
@@ -136,18 +187,24 @@ export async function POST(request: NextRequest) {
     const porteGreffe = await prisma.porteGreffe.create({
       data: {
         nom,
-        vigueur: typeof body.vigueur === "number" ? body.vigueur : 3,
-        precocite: typeof body.precocite === "number" ? body.precocite : 3,
-        sensibilites: Array.isArray(body.sensibilites) ? body.sensibilites : [],
+        vigueur: noteSurCinqValide(body.vigueur) ? body.vigueur : 3,
+        precocite: noteSurCinqValide(body.precocite) ? body.precocite : 3,
+        sensibilites: sensibilitesValides(body.sensibilites) ? body.sensibilites : [],
         drageonnement: body.drageonnement === true,
-        notes: typeof body.notes === "string" ? body.notes : null,
+        notes: typeof body.notes === "string" && body.notes.trim() ? body.notes.trim() : null,
         userId,
         partageCommunaute,
+        ...(especeIds.length > 0
+          ? { especes: { create: especeIds.map((especeId) => ({ especeId })) } }
+          : {}),
       },
     })
 
-    return NextResponse.json(porteGreffe, { status: 201 })
+    return NextResponse.json({ ...porteGreffe, especesCompatibles: especeIds }, { status: 201 })
   } catch (err) {
+    if (estEspeceDisparue(err)) {
+      return NextResponse.json({ error: MESSAGE_ESPECE_DISPARUE }, { status: 409 })
+    }
     console.error("POST /api/verger/porte-greffes error:", err)
     return NextResponse.json(
       { error: "Erreur lors de la création du porte-greffe" },

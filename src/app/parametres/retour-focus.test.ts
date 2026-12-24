@@ -41,7 +41,7 @@ afterEach(() => {
 })
 
 const dialogues = [
-  { bouton: 'Tout supprimer', titre: 'Supprimer toutes vos données ?', annuler: 'Conserver mes données', confirmer: 'Supprimer définitivement', compte: false },
+  { bouton: 'Supprimer ces données', titre: 'Supprimer vos données de culture ?', annuler: 'Conserver mes données', confirmer: 'Supprimer définitivement', compte: false },
   { bouton: 'Supprimer mon compte', titre: 'Supprimer définitivement votre compte ?', annuler: 'Conserver mon compte', confirmer: 'Supprimer mon compte', compte: true },
 ] as const
 type Dialogue = typeof dialogues[number]
@@ -68,7 +68,7 @@ async function ouvrir(configuration: Dialogue) {
 async function fermer(configuration: Dialogue, ouverture: Awaited<ReturnType<typeof ouvrir>>, voie: Fermeture) {
   const { bouton, dialogue, champs } = ouverture
   if (voie === 'Échap') fireEvent.keyDown(document.activeElement ?? dialogue, { key: 'Escape', code: 'Escape' })
-  else fireEvent.click(champs.getByRole('button', { name: voie === 'annuler' ? configuration.annuler : 'Close' }))
+  else fireEvent.click(champs.getByRole('button', { name: voie === 'annuler' ? configuration.annuler : 'Fermer' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   await waitFor(() => expect(document.activeElement).toBe(bouton))
 }

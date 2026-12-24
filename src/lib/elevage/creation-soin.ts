@@ -1,4 +1,6 @@
+import { apresDemain, MESSAGE_SOIN_FAIT_FUTUR } from '@/lib/interventions/date-realisee'
 import prisma from '@/lib/prisma'
+import type { Prisma, SoinAnimal } from '@prisma/client'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { createDepenseFromSoinAnimal } from '@/lib/auto-compta'
@@ -9,6 +11,7 @@ import { calendrierInjections } from '@/lib/elevage/injections'
 import { lotMedicamentPerime, refusUnitePrelevement } from '@/lib/elevage/stock-medicament'
 import { randomUUID } from 'node:crypto'
 import { ciblesLaitAffectees, resyncEcartementLait } from '@/lib/elevage/attente-lait'
+import { champFromagesEcartes, fromagesTouchesParEcartement, type SignalementFromages } from '@/lib/elevage/fromages-lait-ecarte'
 import { estEspeceSansDelaiLait } from '@/lib/elevage/cibles-collecte-lait'
 import { TYPES_SOIN_MEDICAMENTEUX as TYPES_MEDICAMENTEUX } from '@/lib/elevage/types-soin'
 import { refusDelaisSaisieLibre, type CibleDelaisSaisieLibre } from '@/lib/elevage/delais-saisie-libre'
@@ -38,6 +41,11 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
 
     const d = parsed.data
     const dateSoin = d.date || new Date()
+    // Un soin fait ne se date pas dans le futur : il s'enregistrait dix ans à
+    // l'avance, dépense comprise (équipe debug, D115).
+    if (d.fait && apresDemain(dateSoin)) {
+      return reponse({ error: MESSAGE_SOIN_FAIT_FUTUR, champ: 'date' }, { status: 422 })
+    }
 
     // Audit élevage 2026-06-11 — validation tenant : l'animal/le lot soigné
     // doit appartenir au user (sinon le soin référence — et la réponse
@@ -355,9 +363,12 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
 
       // Écartement des collectes (cross-granularité individu↔lot, recompute).
       let nbEcartees = 0
+      let fromagesEcartes: SignalementFromages | null = null
       if (finLait) {
         const cibles = await ciblesLaitAffectees(tx, userId, d.animalId ?? null, d.lotId ?? null)
-        nbEcartees = await resyncEcartementLait(tx, userId, cibles, dateSoin, finLait)
+        const { ecartees } = await resyncEcartementLait(tx, userId, cibles, dateSoin, finLait)
+        nbEcartees = ecartees.length
+        fromagesEcartes = await fromagesTouchesParEcartement(tx, userId, ecartees)
       }
       await createDepenseFromSoinAnimal(userId, {
         id: soin.id,
@@ -366,7 +377,7 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
         date: soin.date,
         fait: soin.fait,
       }, tx)
-      return { soin, nbEcartees, rappel }
+      return { soin, nbEcartees, fromagesEcartes, rappel }
     })
     invalidateKpi(userId)
 
@@ -383,6 +394,7 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
         data: result.soin,
         rappel: result.rappel,
         info: infos.length > 0 ? infos.join(' ') : null,
+        ...champFromagesEcartes(result.fromagesEcartes),
       },
       { status: 201 }
     )
@@ -398,4 +410,83 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
     }
     return reponse({ error: 'Erreur interne du serveur' }, { status: 500 })
   }
+}
+
+/**
+ * Rappel ajouté à un soin DÉJÀ enregistré comme fait (équipe debug, D303).
+ *
+ * À la création, un rappel postérieur au soin devient un second soin planifié
+ * (voir plus haut, ticket cmsof7ccx) : les soins à faire et le calendrier ne
+ * lisent que des soins non faits. En modification, la date n'était qu'écrite
+ * sur le soin fait, et aucun rappel n'apparaissait. Même matérialisation ici,
+ * à partir du soin tel qu'il vient d'être enregistré. Idempotent : un soin à
+ * faire de même cible, même type et même jour n'est pas créé une seconde fois.
+ * Renvoie l'identifiant du rappel, créé ou déjà présent à l'identique.
+ */
+export async function materialiserRappelSoinFait(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  soin: Pick<SoinAnimal,
+    'animalId' | 'lotId' | 'date' | 'type' | 'description' | 'produit' | 'produitId' | 'stockMedicamentId'
+    | 'numeroLotMedicament' | 'peremptionMedicament' | 'dose' | 'voie' | 'motif' | 'ordonnanceUrl' | 'quantite'
+    | 'unite' | 'veterinaire' | 'nbInjections' | 'intervalleInjectionsHeures' | 'tempsAttenteLaitJ'
+    | 'tempsAttenteViandeJ' | 'tempsAttenteOeufsJ' | 'delaiAttenteSource'>,
+  datePrevue: Date,
+): Promise<number> {
+  const debutJour = new Date(Date.UTC(datePrevue.getUTCFullYear(), datePrevue.getUTCMonth(), datePrevue.getUTCDate()))
+  const dejaPlanifie = await tx.soinAnimal.findFirst({
+    where: {
+      userId, fait: false, animalId: soin.animalId, lotId: soin.lotId, type: soin.type,
+      // Même produit : deux vaccins du même jour ont chacun leur rappel.
+      produitId: soin.produitId, produit: soin.produit,
+      datePrevue: { gte: debutJour, lt: new Date(debutJour.getTime() + 86_400_000) },
+    },
+    select: { id: true },
+  })
+  if (dejaPlanifie) return dejaPlanifie.id
+  const rappel = await tx.soinAnimal.create({
+    data: {
+      userId,
+      animalId: soin.animalId,
+      lotId: soin.lotId,
+      date: datePrevue,
+      type: soin.type,
+      description: soin.description,
+      produit: soin.produit,
+      produitId: soin.produitId,
+      stockMedicamentId: soin.stockMedicamentId,
+      numeroLotMedicament: soin.numeroLotMedicament,
+      peremptionMedicament: soin.peremptionMedicament,
+      dose: soin.dose,
+      voie: soin.voie,
+      motif: soin.motif,
+      ordonnanceUrl: soin.ordonnanceUrl,
+      quantite: soin.quantite,
+      unite: soin.unite,
+      // Un soin non administré n'a pas coûté (QA cmsqmqwn9).
+      cout: null,
+      veterinaire: soin.veterinaire,
+      datePrevue,
+      fait: false,
+      notes: `Rappel du soin du ${soin.date.toLocaleDateString('fr-FR', { timeZone: 'UTC' })}`,
+      nbInjections: soin.nbInjections,
+      intervalleInjectionsHeures: soin.intervalleInjectionsHeures,
+      tempsAttenteLaitJ: soin.tempsAttenteLaitJ,
+      tempsAttenteViandeJ: soin.tempsAttenteViandeJ,
+      tempsAttenteOeufsJ: soin.tempsAttenteOeufsJ,
+      delaiAttenteSource: soin.delaiAttenteSource,
+    },
+    select: { id: true },
+  })
+  for (const injection of calendrierInjections(datePrevue, soin.nbInjections, soin.intervalleInjectionsHeures, false)) {
+    await tx.$executeRaw`
+      INSERT INTO injections_soins
+        (id, user_id, soin_id, numero, date_prevue, date_realisee, statut, created_at, updated_at)
+      VALUES
+        (${randomUUID()}, ${userId}, ${rappel.id}, ${injection.numero},
+         ${injection.datePrevue}, ${injection.dateRealisee ?? null}, ${injection.statut},
+         NOW(), NOW())
+    `
+  }
+  return rappel.id
 }

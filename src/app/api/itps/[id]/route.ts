@@ -7,6 +7,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
+import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVersionLue } from '@/lib/api/version-fiche'
 import { updateITPSchema } from '@/lib/validations'
 import { messageIncoherenceSemainesItp, messageRefusTriggerDatesItp } from '@/lib/validations/itp'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -26,6 +27,7 @@ import {
   messageConflitPeriodeItp,
   nomItpDepuisSaisie,
 } from '@/lib/itp-nom'
+import { especeDeLItineraire } from '@/lib/itp-acces'
 import { messageRefusSuppressionItp } from '@/lib/itp-suppression'
 
 type RouteParams = { params: Promise<{ id: string }> }
@@ -108,7 +110,7 @@ export async function GET(
     // Aucun id d'un autre compte ne sort (ITP communautaire, espèce parente).
     return NextResponse.json({
       ...masquerEntree(itp, userId),
-      espece: itp.espece ? masquerEntree(itp.espece, userId) : itp.espece,
+      espece: especeDeLItineraire(itp.espece, userId),
     })
   } catch (error) {
     console.error('GET /api/itps/[id] error:', error)
@@ -134,6 +136,10 @@ export async function PUT(
 
   try {
     const body = await request.json()
+
+    // Version de fiche : l'écran renvoie celle qu'il a lue.
+    const lecture = lireVersionLue(body)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
 
     // Validation
     const validationResult = updateITPSchema.safeParse(body)
@@ -230,10 +236,12 @@ export async function PUT(
     }
 
     // Règles du trigger `enforce_itp_dates`, annoncées avant l'écriture sur les
-    // semaines telles qu'elles seront en base. Le trigger rejoue à CHAQUE
-    // écriture : un ITP déjà incohérent est refusé quel que soit le champ
-    // modifié, autant le dire.
-    if (periode.especeId) {
+    // semaines telles qu'elles seront en base. Comme lui, seulement si l'espèce
+    // ou une semaine est écrite : un ITP devenu incohérent (l'espèce a changé de
+    // mode d'implantation) doit pouvoir être annoté, ou retiré du partage.
+    const ecritLaPeriode = [data.especeId, data.semaineSemis, data.semainePlantation, data.semaineRecolte]
+      .some((valeur) => valeur !== undefined)
+    if (periode.especeId && ecritLaPeriode) {
       const incoherence = messageIncoherenceSemainesItp({
         typeCultureSemis,
         semaineSemis: periode.semaineSemis,
@@ -280,7 +288,7 @@ export async function PUT(
     }
 
     // Mise à jour (l'auteur d'un perso peut basculer « proposer à la communauté »).
-    const itp = await prisma.iTP.update({
+    const itp = await ecrireFicheVersionnee(prisma, 'itps', id, lecture.version, 'Itinéraire', (db) => db.iTP.update({
       where: { id },
       data: {
         ...data,
@@ -288,11 +296,13 @@ export async function PUT(
         ...(existing.userId && body.partageCommunaute !== undefined
           ? { partageCommunaute: body.partageCommunaute === true }
           : {}),
+        // Le partage à la communauté n'est pas un champ du formulaire : seul, il n'avance pas la version.
+        ...(Object.keys({ ...data, ...(renommage ?? {}) }).length > 0 ? INCREMENT_VERSION : {}),
       },
       include: {
         espece: true,
       },
-    })
+    }))
 
     // Renommage vers un nom déjà porté ailleurs dans le catalogue visible :
     // signalé, jamais bloqué (le périmètre d'unicité, lui, est déjà garanti).
@@ -308,12 +318,13 @@ export async function PUT(
 
     return NextResponse.json({
       ...masquerEntree(itp, session!.user.id),
-      espece: itp.espece ? masquerEntree(itp.espece, session!.user.id) : itp.espece,
+      espece: especeDeLItineraire(itp.espece, session!.user.id),
       ...(doublon
         ? { doublonPotentiel: { id: doublon.id, nom: doublon.nom ?? doublon.id } }
         : {}),
     })
   } catch (error) {
+    if (error instanceof FicheModifieeAilleurs) return error.reponse()
     // Même traduction qu'à la création : conflit de période → 409 nommé.
     // Les semaines absentes de la requête gardent leur valeur en base : la
     // recherche du jumeau porte sur la ligne telle qu'elle aurait été écrite.

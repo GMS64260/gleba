@@ -5,6 +5,8 @@
  * Filtrable par type : Légumes, Arbres fruitiers, Petits fruits, Aromatiques, Fleurs, Engrais verts
  */
 
+import { useDernierChargeur } from "@/hooks/use-chargement"
+import { telechargerCsv } from "@/app/maraichage/planification/export-csv"
 import * as React from "react"
 import { useExploitation } from "@/hooks/use-exploitation"
 import { Suspense } from "react"
@@ -333,7 +335,9 @@ function EspecesPageContent() {
   }, [typeFromUrl])
 
   // Charger les données
-  const fetchData = React.useCallback(async () => {
+  // La dernière demande gagne, et un rechargement après une action relit avec
+  // les filtres affichés (jamais ceux de la fermeture qui l'a lancé).
+  const chargerEspeces = React.useCallback(async (estActuelle: () => boolean) => {
     setIsLoading(true)
     try {
       let url = `/api/especes?page=${pageIndex + 1}&pageSize=${pageSize}&cultureCount=${cultureCount}&avis=1`
@@ -356,25 +360,31 @@ function EspecesPageContent() {
       const response = await fetch(url)
       if (!response.ok) throw new Error("Erreur lors du chargement")
       const result = await response.json()
+      if (!estActuelle()) return
       setData(result.data)
       setPageCount(result.totalPages)
     } catch {
+      if (!estActuelle()) return
+      // Les lignes d'un autre filtre ne restent pas affichées ni exportables sous le nouveau.
+      setData([])
+      setPageCount(0)
       toast({
         variant: "destructive",
         title: "Erreur",
         description: "Impossible de charger les espèces",
       })
     } finally {
-      setIsLoading(false)
+      if (estActuelle()) setIsLoading(false)
     }
   }, [pageIndex, selectedType, debouncedSearch, cultureCount, filtreOrigine, filtreZone, filtreAvis, toast])
+  const fetchData = useDernierChargeur(chargerEspeces)
 
   // Ne charger les données qu'après initialisation
   React.useEffect(() => {
     if (isInitialized) {
-      fetchData()
+      void fetchData()
     }
-  }, [isInitialized, fetchData])
+  }, [isInitialized, fetchData, chargerEspeces])
 
   // Reset page when type changes
   const handleTypeChange = (type: string) => {
@@ -403,9 +413,16 @@ function EspecesPageContent() {
 
   // Export CSV
   const handleExport = () => {
+    // Pendant le délai de la recherche ou son chargement, le tableau montre
+    // encore la recherche précédente : l'export aurait porté ses lignes.
+    if (searchInput !== debouncedSearch || isLoading) {
+      toast({ title: "Recherche en cours", description: "Relancez l'export quand la liste est à jour." })
+      return
+    }
     const headers = ["Espèce", "Type", "Famille", "Nom latin", "Rendement", "Vivace", "Besoin N", "Besoin P", "Besoin K", "Besoin Eau"]
     const rows = data.map(e => [
-      e.id,
+      // Le nom, pas la clé : une espèce personnelle a un identifiant technique (D137).
+      e.nom ?? e.id,
       libelleTypeEspece(e.type),
       e.famille?.id || "",
       e.nomLatin || "",
@@ -417,14 +434,7 @@ function EspecesPageContent() {
       e.besoinEau?.toString() || "",
     ])
 
-    const csv = [headers, ...rows].map(r => r.join(";")).join("\n")
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement("a")
-    link.href = url
-    link.download = `especes${selectedType && selectedType !== 'all' ? `-${selectedType}` : ''}.csv`
-    link.click()
-    URL.revokeObjectURL(url)
+    telechargerCsv(`especes${selectedType && selectedType !== 'all' ? `-${selectedType}` : ''}.csv`, [headers, ...rows])
   }
 
   // Colonne « Origine » partagée : badge Gleba/Perso/Communauté + actions
@@ -536,8 +546,8 @@ function EspecesPageContent() {
           <Tabs value={selectedType} onValueChange={handleTypeChange}>
             <TabsList className="flex-wrap h-auto gap-1">
               {displayTypes.map(({ value, label, icon: Icon }) => (
-                <TabsTrigger key={value} value={value} className="flex items-center gap-1">
-                  <Icon className="h-4 w-4" />
+                <TabsTrigger key={value} value={value} aria-label={label} title={label} className="flex items-center gap-1">
+                  <Icon className="h-4 w-4" aria-hidden="true" />
                   <span className="hidden sm:inline">{label}</span>
                 </TabsTrigger>
               ))}

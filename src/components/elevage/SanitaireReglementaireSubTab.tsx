@@ -1,5 +1,6 @@
 "use client"
 
+import { useLecture } from "@/hooks/use-chargement"
 import * as React from "react"
 import { urlApercu } from "@/lib/apercu-document"
 import { AlertTriangle, Archive, Check, Download, ExternalLink, FileSpreadsheet, FileText, History, Loader2, Pencil, Plus, RotateCcw, Send, Trash2, Upload } from "lucide-react"
@@ -23,11 +24,13 @@ import {
 import {
   LABELS_TYPE_JUSTIFICATIF_EQUARRISSAGE,
   TYPES_JUSTIFICATIF_EQUARRISSAGE,
+  optionsMortalitesBon,
   type TypeJustificatifEquarrissage,
 } from "@/lib/elevage/justificatifs-equarrissage"
 import { confirmDialog } from "@/lib/global-dialog"
 import { CANAL_HORS_GLEBA, declarationATraiter } from "@/lib/elevage/declarations-constantes"
 import { SyntheseSanitaireCheptel } from "@/components/elevage/SyntheseSanitaireCheptel"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 type Produit = { id: string; nom: string; amm: string | null; especesCibles?: string[] }
 
@@ -281,6 +284,9 @@ export function SanitaireReglementaireSubTab() {
   // reprise d'historique (signalement 2026-09-25 : un éleveur ressaisissant
   // 2021-2025 ne pouvait ni voir ni solder les déclarations de ces années).
   const [annee, setAnnee] = React.useState(anneeCourante)
+  // Exercice affiché en ce moment, lu par les traitements longs lancés sur un autre.
+  const anneeAffichee = React.useRef(annee)
+  anneeAffichee.current = annee
   const [declarations, setDeclarations] = React.useState<Declaration[]>([])
   const [declarationResume, setDeclarationResume] = React.useState<DeclarationResume | null>(null)
   const [declarationsLoading, setDeclarationsLoading] = React.useState(true)
@@ -346,61 +352,59 @@ export function SanitaireReglementaireSubTab() {
     }
   }
 
-  const reload = React.useCallback(async () => {
-    setDeclarationsLoading(true)
-    try {
-      const [
-        s,
-        p,
-        produitsRes,
-        declarationsRes,
-        alimentsRes,
-        justificatifsRes,
-        mortalitesRes,
-        equarrissageRes,
-        archivesRes,
-      ] = await Promise.all([
-        fetch('/api/elevage/stock-medicaments'),
-        fetch('/api/elevage/prophylaxies'),
-        fetch('/api/elevage/produits-veterinaires'),
-        fetch(`/api/elevage/declarations-reglementaires?year=${annee}`),
-        fetch('/api/elevage/aliments'),
-        fetch(`/api/elevage/justificatifs-aliments?year=${annee}`),
-        fetch(`/api/elevage/mortalites?annee=${annee}`),
-        fetch(`/api/elevage/justificatifs-equarrissage?year=${annee}`),
-        fetch(`/api/elevage/registres-archives?year=${annee}`),
+  // Lectures du registre pour l'exercice et la filière affichés : la dernière
+  // demande gagne, et les listes d'un autre exercice ne restent pas affichées
+  // pendant le chargement (archive téléchargée ou bon d'enlèvement rattaché à
+  // l'exercice précédent).
+  const { recharger: reload } = useLecture(
+    `sanitaire:${annee}:${filiereSel}`,
+    async (signal) => {
+      const lire = (url: string) => fetch(url, { signal }).then((r) => (r.ok ? r.json() : null))
+      const [s, p, produitsLus, declarationsLues, alimentsLus, justificatifsLus, mortalitesLues, equarrissageLu, archivesLues] = await Promise.all([
+        lire('/api/elevage/stock-medicaments'),
+        lire('/api/elevage/prophylaxies'),
+        lire('/api/elevage/produits-veterinaires'),
+        lire(`/api/elevage/declarations-reglementaires?year=${annee}`),
+        lire('/api/elevage/aliments'),
+        lire(`/api/elevage/justificatifs-aliments?year=${annee}`),
+        // Équarrissage : animaux de rente seulement, comme le registre.
+        lire(`/api/elevage/mortalites?annee=${annee}&filiere=${filiereSel === "toutes" ? "rente" : filiereSel}`),
+        lire(`/api/elevage/justificatifs-equarrissage?year=${annee}`),
+        lire(`/api/elevage/registres-archives?year=${annee}`),
       ])
-      if (s.ok) setStocks((await s.json()).data)
-      if (p.ok) setProphylaxies((await p.json()).data)
-      if (produitsRes.ok) setProduits((await produitsRes.json()).data)
-      if (alimentsRes.ok) {
-        setAliments((await alimentsRes.json()).data.map((aliment: AlimentJustificatifOption) => ({
-          id: aliment.id,
-          nom: aliment.nom,
-        })))
+      return { s, p, produitsLus, declarationsLues, alimentsLus, justificatifsLus, mortalitesLues, equarrissageLu, archivesLues }
+    },
+    (reponse) => {
+      if (reponse.etat === "chargement") {
+        setDeclarationsLoading(true)
+        if (!reponse.rafraichissement) {
+          setJustificatifsAliments([])
+          setMortalites([])
+          setJustificatifsEquarrissage([])
+          setArchivesRegistre([])
+          setDeclarations([])
+        }
+        return
       }
-      if (justificatifsRes.ok) {
-        setJustificatifsAliments((await justificatifsRes.json()).data)
-      }
-      if (mortalitesRes.ok) {
-        setMortalites((await mortalitesRes.json()).data)
-      }
-      if (equarrissageRes.ok) {
-        setJustificatifsEquarrissage((await equarrissageRes.json()).data)
-      }
-      if (archivesRes.ok) {
-        setArchivesRegistre((await archivesRes.json()).data)
-      }
-      if (declarationsRes.ok) {
-        const payload = await declarationsRes.json()
-        setDeclarations(payload.declarations)
-        setDeclarationResume(payload.resume)
-      }
-    } finally {
       setDeclarationsLoading(false)
-    }
-  }, [annee])
-  React.useEffect(() => { void reload() }, [reload])
+      if (reponse.etat === "erreur") return
+      const lu = reponse.donnees
+      if (lu.s) setStocks(lu.s.data)
+      if (lu.p) setProphylaxies(lu.p.data)
+      if (lu.produitsLus) setProduits(lu.produitsLus.data)
+      if (lu.alimentsLus) {
+        setAliments(lu.alimentsLus.data.map((aliment: AlimentJustificatifOption) => ({ id: aliment.id, nom: aliment.nom })))
+      }
+      if (lu.justificatifsLus) setJustificatifsAliments(lu.justificatifsLus.data)
+      if (lu.mortalitesLues) setMortalites(lu.mortalitesLues.data)
+      if (lu.equarrissageLu) setJustificatifsEquarrissage(lu.equarrissageLu.data)
+      if (lu.archivesLues) setArchivesRegistre(lu.archivesLues.data)
+      if (lu.declarationsLues) {
+        setDeclarations(lu.declarationsLues.declarations)
+        setDeclarationResume(lu.declarationsLues.resume)
+      }
+    },
+  )
 
   async function archiverRegistreComplet() {
     setArchivageLoading(true)
@@ -429,11 +433,13 @@ export function SanitaireReglementaireSubTab() {
       const archivesResponse = await fetch(
         `/api/elevage/registres-archives?year=${annee}`,
       )
-      if (archivesResponse.ok) {
+      // L'exercice a pu changer pendant l'archivage : la liste de l'exercice
+      // archivé ne remplace pas celle de l'exercice affiché (équipe debug, D200).
+      if (archivesResponse.ok && anneeAffichee.current === annee) {
         setArchivesRegistre((await archivesResponse.json()).data)
       }
       toast({
-        title: "Dossier réglementaire archivé",
+        title: `Dossier réglementaire ${annee} archivé`,
         description:
           "Le ZIP contient le registre, son manifeste d’intégrité et les pièces privées disponibles.",
       })
@@ -470,10 +476,10 @@ export function SanitaireReglementaireSubTab() {
       if (!res.ok) return toast({ variant: 'destructive', title: 'Stock non enregistré', description: (await res.json()).error })
       // Lot déjà en pharmacie : la quantité saisie s'est ajoutée au reste.
       const reponse = await res.json().catch(() => null)
-      const ajout = reponse?.ajout as { avant: number; ajoute: number; apres: number } | undefined
+      const ajout = reponse?.ajout as { avant: number; ajoute: number; apres: number; unite?: string } | undefined
       setStockOpen(false); await reload()
       toast(ajout
-        ? { title: 'Lot complété', description: `Ce lot était déjà en pharmacie : ${ajout.ajoute} ${stockForm.unite} ajouté(s) aux ${ajout.avant} restants, soit ${ajout.apres}. Pour corriger une quantité, modifiez le lot.` }
+        ? { title: 'Lot complété', description: `Ce lot était déjà en pharmacie : ${ajout.ajoute} ${ajout.unite ?? stockForm.unite} ajouté(s) aux ${ajout.avant} restants, soit ${ajout.apres} ${ajout.unite ?? stockForm.unite}. Pour corriger une quantité, modifiez le lot.` }
         : { title: 'Stock de médicament enregistré' })
     } finally {
       setIsSavingStock(false)
@@ -600,7 +606,12 @@ export function SanitaireReglementaireSubTab() {
     toast({ title: archived ? "Justificatif archivé" : "Justificatif réactivé" })
   }
 
+  // D392 — animaux déjà rattachés au bon ouvert : proposés même hors exercice.
+  const [animauxDuBon, setAnimauxDuBon] = React.useState<JustificatifEquarrissage["animaux"][number]["animal"][]>([])
+  const optionsMortalites = optionsMortalitesBon(mortalites, animauxDuBon)
+
   function ouvrirEquarrissage(justificatif?: JustificatifEquarrissage) {
+    setAnimauxDuBon(justificatif ? justificatif.animaux.map((lien) => lien.animal) : [])
     setEquarrissageForm(justificatif ? {
       id: justificatif.id,
       typeDocument: justificatif.typeDocument,
@@ -722,9 +733,12 @@ export function SanitaireReglementaireSubTab() {
   async function realisee(p: Prophylaxie) {
     const res = await fetch('/api/elevage/prophylaxies', {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...p, datePrevue: p.datePrevue, dateRealisee: new Date(), statut: 'realisee' }),
+      // Le geste renvoie toute la ligne affichée : sa version part avec, pour qu'une
+      // ligne périmée ne réécrive pas l'échéance corrigée ailleurs.
+      body: JSON.stringify({ ...p, ...(typeof (p as { version?: unknown }).version === 'number' ? { versionLue: (p as { version?: number }).version } : {}), datePrevue: p.datePrevue, dateRealisee: new Date(), statut: 'realisee' }),
     })
-    if (res.ok) await reload()
+    if (res.status === 409) toast({ variant: "destructive", title: "Échéance modifiée ailleurs", description: "La liste vient d'être relue : vérifiez la ligne, puis recommencez." })
+    if (res.ok || res.status === 409) await reload()
   }
 
   // Signalement 2026-09-25 (éleveur caprin) — le refus de suppression d'un lot
@@ -1292,7 +1306,7 @@ export function SanitaireReglementaireSubTab() {
                     </div>
                     <div className="mt-1 text-sm text-muted-foreground">
                       Événement le {new Date(declaration.dateEvenement).toLocaleDateString('fr-FR')}
-                      {' · '}échéance le {new Date(declaration.dateEcheance).toLocaleDateString('fr-FR')}
+                      {' · '}échéance le {new Date(declaration.dateEcheance).toLocaleDateString('fr-FR', { timeZone: 'UTC' })}
                       {' · '}{declaration.organisme}
                     </div>
                   </div>
@@ -1386,7 +1400,7 @@ export function SanitaireReglementaireSubTab() {
         <form onSubmit={enregistrerTransmission} className="space-y-3">
           <div><Label>Déclaration</Label><Input value={declarationSelectionnee?.libelle || ''} disabled /></div>
           <div className="grid grid-cols-2 gap-3">
-            <div><Label>Date d’envoi</Label><Input required type="date" value={transmissionForm.transmisAt} onChange={e => setTransmissionForm(f => ({ ...f, transmisAt: e.target.value }))} /></div>
+            <div><Label>Date d’envoi</Label><Input required type="date" max={dateISO()} value={transmissionForm.transmisAt} onChange={e => setTransmissionForm(f => ({ ...f, transmisAt: e.target.value }))} /></div>
             <div><Label>Canal</Label><Select value={transmissionForm.canalTransmission} onValueChange={v => setTransmissionForm(f => ({ ...f, canalTransmission: v }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Portail EDE">Portail EDE</SelectItem><SelectItem value="Courriel">Courriel</SelectItem><SelectItem value="Courrier">Courrier</SelectItem><SelectItem value="Autre">Autre</SelectItem></SelectContent></Select></div>
           </div>
           <div><Label>Référence ou preuve</Label><Input required value={transmissionForm.referenceTransmission} onChange={e => setTransmissionForm(f => ({ ...f, referenceTransmission: e.target.value }))} placeholder="Accusé, bordereau, nom du fichier…" /></div>
@@ -1809,12 +1823,12 @@ export function SanitaireReglementaireSubTab() {
           <div className="space-y-2">
             <Label>Mortalités individuelles de {annee}</Label>
             <div className="max-h-52 space-y-2 overflow-y-auto rounded-lg border p-3">
-              {mortalites.length === 0 && (
+              {optionsMortalites.length === 0 && (
                 <p className="text-sm text-muted-foreground">
                   Aucune mortalité individuelle enregistrée cette année.
                 </p>
               )}
-              {mortalites.map((mortalite) => {
+              {optionsMortalites.map((mortalite) => {
                 const id = `equarrissage-animal-${mortalite.id}`
                 return (
                   <label key={mortalite.id} htmlFor={id} className="flex items-start gap-3 text-sm">
@@ -1829,9 +1843,10 @@ export function SanitaireReglementaireSubTab() {
                       <span className="font-medium">
                         {mortalite.identifiant || mortalite.nom || `Animal #${mortalite.id}`}
                       </span>
-                      {" · "}{mortalite.especeAnimale.nom}
-                      {" · "}{new Date(mortalite.dateSortie).toLocaleDateString("fr-FR")}
+                      {" · "}{mortalite.especeNom}
+                      {mortalite.dateSortie ? ` · ${new Date(mortalite.dateSortie).toLocaleDateString("fr-FR")}` : ""}
                       {mortalite.causeSortie ? ` · ${mortalite.causeSortie}` : ""}
+                      {mortalite.horsExercice ? " · déjà rattaché à ce bon" : ""}
                     </span>
                   </label>
                 )
@@ -1842,9 +1857,8 @@ export function SanitaireReglementaireSubTab() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="equarrissage-nombre">Animaux non identifiés</Label>
-              <Input
+              <ChampNombre entier
                 id="equarrissage-nombre"
-                type="number"
                 min="0"
                 step="1"
                 value={equarrissageForm.nombreAnimauxNonIdentifies}
@@ -2186,14 +2200,14 @@ export function SanitaireReglementaireSubTab() {
           <form onSubmit={saveStock} className="space-y-3">
             <div><Label>Produit</Label><Select value={stockForm.produitId} onValueChange={(v) => setStockForm(f => ({ ...f, produitId: v }))}><SelectTrigger><SelectValue placeholder="Choisir" /></SelectTrigger><SelectContent>{produitsFiltres.map(p => <SelectItem key={p.id} value={p.id}>{p.nom}{p.amm ? ` · ${p.amm}` : ''}</SelectItem>)}</SelectContent></Select></div>
             <div className="grid grid-cols-2 gap-3"><div><Label>N° lot</Label><Input required value={stockForm.numeroLot} onChange={e => setStockForm(f => ({ ...f, numeroLot: e.target.value }))} /></div><div><Label>Péremption</Label><Input type="date" name="datePeremption" value={stockForm.datePeremption} onChange={e => setStockForm(f => ({ ...f, datePeremption: e.target.value }))} onBlur={e => { const v = e.currentTarget.value; if (v) setStockForm(f => (f.datePeremption === v ? f : { ...f, datePeremption: v })) }} /></div></div>
-            <div className="grid grid-cols-2 gap-3"><div><Label>Quantité</Label><Input required type="number" min="0" step="any" value={stockForm.quantite} onChange={e => setStockForm(f => ({ ...f, quantite: e.target.value }))} /></div><div><Label>Unité</Label><Input required value={stockForm.unite} onChange={e => setStockForm(f => ({ ...f, unite: e.target.value }))} /></div></div>
+            <div className="grid grid-cols-2 gap-3"><div><Label>Quantité</Label><ChampNombre required min="0" step="any" value={stockForm.quantite} onChange={e => setStockForm(f => ({ ...f, quantite: e.target.value }))} /></div><div><Label>Unité</Label><Input required value={stockForm.unite} onChange={e => setStockForm(f => ({ ...f, unite: e.target.value }))} /></div></div>
             <div><Label>URL ordonnance</Label><Input type="url" value={stockForm.ordonnanceUrl} onChange={e => setStockForm(f => ({ ...f, ordonnanceUrl: e.target.value }))} /></div>
             <Button type="submit" disabled={isSavingStock || !stockForm.produitId}>{isSavingStock ? "Enregistrement..." : "Enregistrer"}</Button>
           </form>
         </DialogContent></Dialog>
       </CardHeader>
       <CardContent><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Produit</TableHead><TableHead>Lot</TableHead><TableHead>Stock</TableHead><TableHead>Péremption</TableHead><TableHead>Ordonnance</TableHead><TableHead /></TableRow></TableHeader><TableBody>
-        {stocks.map(s => { const expire = s.datePeremption && new Date(s.datePeremption) < new Date(); return <TableRow key={s.id}><TableCell>{s.produit?.nom || s.produitId}</TableCell><TableCell>{s.numeroLot}</TableCell><TableCell>{s.quantite} {s.unite}</TableCell><TableCell className={expire ? 'text-red-700 font-medium' : ''}>{s.datePeremption ? new Date(s.datePeremption).toLocaleDateString('fr-FR') : '—'} {expire && <AlertTriangle className="inline h-4 w-4" />}</TableCell><TableCell>{s.ordonnanceUrl ? <a className="underline" href={s.ordonnanceUrl} target="_blank" rel="noreferrer">Ouvrir</a> : '—'}</TableCell><TableCell className="whitespace-nowrap">{s.datePeremption && <Button size="icon" variant="ghost" onClick={() => corrigerPeremption(s)} aria-label="Corriger la date de péremption" title="Corriger la date de péremption"><Pencil className="h-4 w-4" /></Button>}{s.quantite > 0 && <Button size="icon" variant="ghost" onClick={() => mettreAuRebut(s)} aria-label="Mettre au rebut (stock à zéro)" title="Mettre au rebut (stock à zéro)"><Archive className="h-4 w-4" /></Button>}<Button size="icon" variant="ghost" onClick={() => supprimerStock(s)} aria-label="Supprimer" title="Supprimer"><Trash2 className="h-4 w-4" /></Button></TableCell></TableRow> })}
+        {stocks.map(s => { const expire = s.quantite > 0 && !!s.datePeremption && new Date(s.datePeremption) < new Date(); /* lot au rebut (stock à zéro) : plus d'alerte de péremption */ return <TableRow key={s.id}><TableCell>{s.produit?.nom || s.produitId}</TableCell><TableCell>{s.numeroLot}</TableCell><TableCell>{s.quantite} {s.unite}</TableCell><TableCell className={expire ? 'text-red-700 font-medium' : ''}>{s.datePeremption ? new Date(s.datePeremption).toLocaleDateString('fr-FR') : '—'} {expire && <AlertTriangle className="inline h-4 w-4" />}</TableCell><TableCell>{s.ordonnanceUrl ? <a className="underline" href={s.ordonnanceUrl} target="_blank" rel="noreferrer">Ouvrir</a> : '—'}</TableCell><TableCell className="whitespace-nowrap">{s.datePeremption && <Button size="icon" variant="ghost" onClick={() => corrigerPeremption(s)} aria-label="Corriger la date de péremption" title="Corriger la date de péremption"><Pencil className="h-4 w-4" /></Button>}{s.quantite > 0 && <Button size="icon" variant="ghost" onClick={() => mettreAuRebut(s)} aria-label="Mettre au rebut (stock à zéro)" title="Mettre au rebut (stock à zéro)"><Archive className="h-4 w-4" /></Button>}<Button size="icon" variant="ghost" onClick={() => supprimerStock(s)} aria-label="Supprimer" title="Supprimer"><Trash2 className="h-4 w-4" /></Button></TableCell></TableRow> })}
         {!stocks.length && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">Pharmacie non inventoriée</TableCell></TableRow>}
       </TableBody></Table></div></CardContent>
     </Card>

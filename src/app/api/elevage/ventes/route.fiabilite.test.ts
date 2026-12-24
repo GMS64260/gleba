@@ -10,6 +10,7 @@ const m = vi.hoisted(() => ({
   miroir: vi.fn(), deleteMiroir: vi.fn(), creerFacture: vi.fn(), annulerFacture: vi.fn(),
   oeufsSync: vi.fn(), oeufsDelete: vi.fn(), rucheSync: vi.fn(), rucheDelete: vi.fn(),
   mouvementFromage: vi.fn(), mouvementFromageUpdate: vi.fn(), lotFromage: vi.fn(), pointage: vi.fn(),
+  promesses: vi.fn(),
 }))
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: m.auth }))
 vi.mock('@/lib/kpi', () => ({ invalidateKpi: vi.fn() }))
@@ -18,6 +19,10 @@ vi.mock('@/lib/facture-utils', () => ({ creerFacture: m.creerFacture, annulerFac
 vi.mock('@/lib/comptabilite/projection-reglements', () => ({ enrichirVentesElevageReglements: vi.fn() }))
 vi.mock('@/lib/comptabilite/suivi-ecriture', () => ({ chargerSuiviDesSources: vi.fn(), cleSource: vi.fn() }))
 vi.mock('@/lib/comptabilite/suivi-reglement-source', () => ({ verifierPointageDetaille: m.pointage }))
+// Stock promis en ligne : rejoué sur base réelle par `boutique-stock-promis.integration.test.ts`.
+vi.mock('@/lib/boutique/stock-promis', () => ({
+  lirePromessesBoutique: m.promesses, controlerPromessesBoutique: vi.fn(), corpsRefusStockPromis: () => null,
+}))
 vi.mock('@/lib/elevage/stock-oeufs-vente', () => ({
   StockOeufsVenteError: class extends Error {}, synchroniserStockOeufsVente: m.oeufsSync,
   supprimerStockOeufsVente: m.oeufsDelete,
@@ -40,6 +45,7 @@ const tx = {
   venteProduit: { findFirst: m.venteTx, create: m.venteCreate, update: m.venteUpdate },
   mouvementFromage: { create: m.mouvementFromage, deleteMany: vi.fn(), updateMany: m.mouvementFromageUpdate },
   lotFromage: { findFirst: m.lotFromage },
+  venteManuelle: { findFirst: vi.fn() },
 }
 const request = (method: string, body?: object, query = '') => new NextRequest(
   `http://local.test/api/elevage/ventes${query}`, {
@@ -48,7 +54,7 @@ const request = (method: string, body?: object, query = '') => new NextRequest(
   },
 )
 const venteInitiale = () => ({
-  id: 11, userId: 'review', date: new Date('2026-10-28T10:00:00Z'), type: 'oeufs',
+  id: 11, version: 0, userId: 'review', date: new Date('2026-10-28T10:00:00Z'), type: 'oeufs',
   quantite: 12, unite: 'unite', prixUnitaire: 1, prixTotal: 12, client: 'Client test',
   paye: false, annule: false, factureId: null, animalId: null, lotFromageId: null,
   tauxTVA: 5.5, notes: null, description: null, destinationId: null,
@@ -76,7 +82,9 @@ beforeEach(() => {
   m.venteTx.mockImplementation(async (args?: { where?: { id?: unknown } }) =>
     typeof args?.where?.id === 'object' && args.where.id !== null ? autreVenteActive : structuredClone(courante))
   m.venteUpdate.mockImplementation(async ({ data }) => {
-    Object.assign(courante, data)
+    // Comme la base : l'incrément de version s'applique, il ne se stocke pas tel quel.
+    const { version, ...champs } = data as { version?: { increment: number } } & Record<string, unknown>
+    Object.assign(courante, champs, version ? { version: (courante as { version: number }).version + version.increment } : {})
     return structuredClone(courante)
   })
   m.venteCreate.mockImplementation(async ({ data }) => {
@@ -146,8 +154,10 @@ describe('Fiabilité des ventes élevage', () => {
     expect((await PATCH(request('PATCH', { id: 11, client: 'Autre client', paye: true, modeReglement: 'Espèces' }))).status).toBe(200)
     expect((await PATCH(request('PATCH', { id: 11, prixUnitaire: 1.5 }))).status).toBe(200)
     expect(m.oeufsSync).not.toHaveBeenCalled()
+    expect(m.promesses).not.toHaveBeenCalled()
     expect((await PATCH(request('PATCH', { id: 11, quantite: 18 }))).status).toBe(200)
     expect(m.oeufsSync).toHaveBeenCalledTimes(1)
+    expect(m.promesses).toHaveBeenCalledWith(expect.anything(), 'review', ['oeufs'])
     expect((await PATCH(request('PATCH', { id: 11, date: '2026-10-29' }))).status).toBe(200)
     expect(m.oeufsSync).toHaveBeenCalledTimes(2)
   })
@@ -197,6 +207,18 @@ describe('Fiabilité des ventes élevage', () => {
     expect(creees[0].prixTotal).toBe(8.64)
   })
 
+  it('FB-5WCAQ8 : facture au même centime, et garde le total enregistré si quantité et prix reviennent inchangés', async () => {
+    m.creerFacture.mockResolvedValue({ id: 77 })
+    Object.assign(courante, { type: 'viande', unite: 'kg' })
+    expect((await PATCH(request('PATCH', { id: 11, quantite: 0.25, prixUnitaire: 19.9, creerFacture: true }))).status).toBe(200)
+    expect(m.creerFacture).toHaveBeenLastCalledWith(tx, expect.objectContaining({ totalTTC: 4.98 }))
+
+    // Ancienne vente facturée 4,97 € : ses notes restent modifiables.
+    Object.assign(courante, { prixTotal: 4.97, factureId: 77 })
+    expect((await PATCH(request('PATCH', { id: 11, quantite: 0.25, prixUnitaire: 19.9, notes: 'Marché' }))).status).toBe(200)
+    expect(courante.prixTotal).toBe(4.97)
+  })
+
   it('annuler une vente ne réactive pas l’animal qu’une autre vente active vise encore', async () => {
     Object.assign(courante, { type: 'animal_vivant', quantite: 1, animalId: 501 })
     animal.statut = 'vendu'
@@ -224,6 +246,18 @@ describe('Fiabilité des ventes élevage', () => {
     expect(creees.reduce((s, v) => s + Number(v.prixTotal), 0)).toBe(100)
     expect(m.miroir).toHaveBeenCalledTimes(1)
     expect(animal.statut).toBe('vendu')
+  })
+
+  // Revue du 2026-12-19 : le FEC lit l'encaissement sur la facture, à cette date.
+  it('facturer une vente déjà payée garde le jour de la vente comme date de paiement', async () => {
+    m.creerFacture.mockResolvedValue({ id: 77 })
+    courante.paye = true
+    expect((await PATCH(request('PATCH', { id: 11, creerFacture: true, modePaiement: 'especes' }))).status).toBe(200)
+    expect(m.creerFacture).toHaveBeenLastCalledWith(tx, expect.objectContaining({ neeDUneVente: true, statut: 'payee', datePaiement: venteInitiale().date, modePaiement: 'especes' }))
+
+    courante = venteInitiale()
+    expect((await PATCH(request('PATCH', { id: 11, creerFacture: true }))).status).toBe(200)
+    expect(m.creerFacture).toHaveBeenLastCalledWith(tx, expect.objectContaining({ statut: 'emise', datePaiement: null }))
   })
 
   it('P1 : annulation attendant le mutex relit une facture créée entretemps', async () => {

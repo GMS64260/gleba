@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { chargerFacturesRevenus, whereVentesRevenus } from '@/lib/kpi/compta'
-import { moduleDeVente, ventilerRevenusParDevise } from '@/lib/comptabilite/ventilation-revenus'
+import { ateliersDeVente, ventilerRevenusParDevise, type PartAtelier } from '@/lib/comptabilite/ventilation-revenus'
+import { repartirVentesEnLigne } from '@/lib/comptabilite/ventes-en-ligne'
 import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
 import { monnaieVente } from '@/lib/comptabilite/devise-vente'
 import type { Devise } from '@/lib/territoires'
@@ -35,6 +36,10 @@ interface Revenu {
   factureId?: number | null; reglementsDisponibles?: boolean;
   /** Devise figée de la pièce ; `null` : devise historique inconnue. */
   monnaie: Devise | null;
+  /** Panier en ligne venu de plusieurs ateliers : la part de chacun (`module` : le plus fort). */
+  ateliers?: readonly PartAtelier[];
+  /** Sous un filtre d'atelier : la part de cette vente qui lui revient, si ce n'est pas tout son montant. */
+  montantAtelier?: number;
 }
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -49,11 +54,12 @@ export async function GET(request: NextRequest) {
     // Exercice entier, comme Transactions > Dépenses : borner l'année en cours à
     // « maintenant » faisait disparaître une vente datée de demain (revue du 2026-10-29).
     const fin = new Date(year, 11, 31, 23, 59, 59, 999)
-    const [ventes, factures, exploitation] = await Promise.all([
+    const [lues, factures, exploitation] = await Promise.all([
       prisma.venteManuelle.findMany({ where: whereVentesRevenus(userId, debut, fin), orderBy: { date: 'desc' } }),
       chargerFacturesRevenus(userId, debut, fin),
       prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
     ])
+    const ventes = await repartirVentesEnLigne(prisma, userId, lues)
     const moduleDemande = params.get('module')
     const filtreBoutique = moduleDemande?.trim().toLowerCase() === 'boutique'
     const moduleFiltre = moduleDemande && !filtreBoutique ? bucketModuleCompta(moduleDemande) : null
@@ -75,14 +81,19 @@ export async function GET(request: NextRequest) {
     const deviseVente = (v: (typeof ventes)[number]) => monnaieVente(v, deviseCourante)
     const lignes: Revenu[] = ventesRetenues.map(v => {
       const origine = v.auto && v.sourceId != null && v.sourceType ? SOURCES[v.sourceType] : null
+      const ateliers = ateliersDeVente(v)
+      const partFiltree = moduleFiltre ? ateliers.find(a => a.module === moduleFiltre) : undefined
       return {
         id: origine ? `${origine.prefixe}-${v.sourceId}` : `manuel-${v.id}`,
         source: origine?.source ?? 'VenteManuelle', sourceId: origine ? v.sourceId! : v.id,
-        corrigeable: !v.auto, module: moduleDeVente(v), date: v.date.toISOString(),
+        corrigeable: !v.auto, date: v.date.toISOString(),
+        module: (partFiltree ?? [...ateliers].sort((a, b) => Math.abs(b.montant) - Math.abs(a.montant))[0]).module,
+        ...(ateliers.length > 1 ? { ateliers, ...(partFiltree ? { montantAtelier: partFiltree.montant } : {}) } : {}),
         description: v.description, quantite: v.quantite, unite: v.unite, prixUnitaire: v.prixUnitaire,
         montant: v.montant, client: v.clientNom || (v.sourceType === 'commande_boutique' && v.sourceId != null ? clientsCommandes.get(v.sourceId) ?? null : null), paye: v.paye,
         categorie: CATEGORIES[v.categorie] ?? origine?.categorie ?? v.categorie, modeReglement: v.modeReglement,
         numeroPiece: v.numeroPiece, tauxTVA: v.tauxTVA, monnaie: deviseVente(v),
+        pjUrl: v.pjUrl ?? null,
       }
     })
     for (const f of facturesRetenues) lignes.push({
@@ -104,7 +115,10 @@ export async function GET(request: NextRequest) {
     const data = await enrichirLignesReglements(userId, 'vente', page.map(l => ({ ...l, ...suivi.get(l.id) })), ventes)
     // Totaux par devise sur tout le périmètre (avant pagination) : une pièce
     // garde sa devise figée, jamais celle, courante, de la ferme.
-    const ventesDuPerimetre = moduleFiltre ? ventesRetenues.filter(v => moduleDeVente(v) === moduleFiltre) : ventesRetenues
+    // Sous un filtre d'atelier, un panier mixte n'y compte que pour sa part.
+    const ventesDuPerimetre = moduleFiltre
+      ? ventesRetenues.flatMap(v => ateliersDeVente(v).filter(a => a.module === moduleFiltre).map(a => ({ ...v, montant: a.montant, ateliers: [a] })))
+      : ventesRetenues
     const parDevise = ventilerRevenusParDevise(
       ventesDuPerimetre,
       moduleFiltre ? facturesRetenues.filter(f => (f.moduleSource ?? 'autre') === moduleFiltre) : facturesRetenues,
@@ -114,7 +128,7 @@ export async function GET(request: NextRequest) {
     ).map(({ monnaie, count, total, parModule }) => ({
       monnaie, count, total, parModule,
       // Boutique est un canal de vente, pas un atelier : ses ventes sont déjà
-      // rangées dans `parModule` (légumes au potager, le reste en « autre »).
+      // rangées dans `parModule`, ligne par ligne (`ventes-en-ligne.ts`).
       // Ce sous-total, le même que celui du filtre Boutique, alimente la tuile
       // qui lisait une clé `parModule.boutique` inexistante (FB-ZWKWJM).
       boutique: Math.round(ventesDuPerimetre
@@ -128,7 +142,7 @@ export async function GET(request: NextRequest) {
       Object.fromEntries(Object.entries(pm).map(([m, montant]) => [m, !moduleFiltre || m === moduleFiltre ? montant : 0]))
     const categories = [...new Set(filtrees.map(l => l.categorie))].map(categorie => ({
       categorie,
-      parDevise: sommerParDevise(filtrees.filter(l => l.categorie === categorie), l => l.monnaie, l => l.montant, deviseCourante),
+      parDevise: sommerParDevise(filtrees.filter(l => l.categorie === categorie), l => l.monnaie, l => l.montantAtelier ?? l.montant, deviseCourante),
     }))
     const categoriesMultiDevise = new Set(categories.flatMap(c => c.parDevise.map(t => t.monnaie))).size > 1
     return NextResponse.json({ data, stats: {

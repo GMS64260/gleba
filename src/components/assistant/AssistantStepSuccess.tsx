@@ -17,6 +17,8 @@ import { CheckCircle, ExternalLink, Home, Plus, Sprout } from "lucide-react"
 interface AssistantStepSuccessProps {
   cultureId?: number
   plancheId?: string
+  /** Nom à afficher : l'identifiant de la planche est une clé technique. */
+  plancheNom?: string
   onAddAnother: () => void
   onClose: () => void
 }
@@ -24,6 +26,7 @@ interface AssistantStepSuccessProps {
 export function AssistantStepSuccess({
   cultureId,
   plancheId,
+  plancheNom,
   onAddAnother,
   onClose,
 }: AssistantStepSuccessProps) {
@@ -57,14 +60,14 @@ export function AssistantStepSuccess({
           <div className="grid grid-cols-2 gap-4 text-sm">
             {cultureId && (
               <div>
-                <span className="text-muted-foreground">Culture:</span>{' '}
+                <span className="text-muted-foreground">Culture :</span>{' '}
                 <span className="font-medium">#{cultureId}</span>
               </div>
             )}
-            {plancheId && (
+            {plancheId && plancheNom && (
               <div>
-                <span className="text-muted-foreground">Planche:</span>{' '}
-                <span className="font-medium">{plancheId}</span>
+                <span className="text-muted-foreground">Planche :</span>{' '}
+                <span className="font-medium">{plancheNom}</span>
               </div>
             )}
           </div>

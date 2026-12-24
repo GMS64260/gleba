@@ -38,12 +38,14 @@ import {
 import { SelectNatif } from "@/components/ui/select-natif"
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
+import { MESSAGE_FICHE_NON_ENREGISTREE, envoyerFiche, useVersionFiche } from "@/hooks/use-version-fiche"
 import { updateITPSchema, type UpdateITPInput, ITP_TYPE_PLANCHE } from "@/lib/validations/itp"
 import { decalageItpPourLecteur, decalerSemaine, labelZone } from "@/lib/calendrier-climat"
 import { nomAffichableItp } from "@/lib/itp-label"
 import { badgeOrigine, origineReferentiel } from "@/lib/referentiel-communaute"
 import type { ZoneClimat } from "@/lib/terroir"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface Espece {
   id: string
@@ -108,6 +110,7 @@ export default function EditITPPage() {
   // que la planification appliquera réellement (une seule vérité, énoncée).
   const [zoneUser, setZoneUser] = React.useState<ZoneClimat | null>(null)
   const [itpData, setItpData] = React.useState<ITPData | null>(null)
+  const versionFiche = useVersionFiche()
   // Identifiant RÉEL de l'itinéraire affiché. L'URL peut porter une espèce
   // (`/maraichage/itps/Tomate`) que le GET résout vers un ITP : écrire ou
   // supprimer sur l'identifiant de l'URL répondait alors 404.
@@ -143,6 +146,7 @@ export default function EditITPPage() {
 
         const itp: ITPData = await itpRes.json()
         setItpData(itp)
+        versionFiche.retenir(itp)
 
         // Remplir le formulaire
         form.reset({
@@ -182,7 +186,7 @@ export default function EditITPPage() {
       }
     }
     loadData()
-  }, [id, form, toast, router])
+  }, [id, form, toast, router, versionFiche])
 
   const onSubmit = async (data: UpdateITPInput, event?: React.BaseSyntheticEvent) => {
     setIsSubmitting(true)
@@ -199,11 +203,12 @@ export default function EditITPPage() {
         especeId:
           data.especeId ?? (especeSoumise && especeSoumise !== "_none" ? especeSoumise : null),
       }
-      const response = await fetch(`/api/itps/${encodeURIComponent(idItp)}`, {
+      const response = await envoyerFiche(versionFiche, payload, (corps) => fetch(`/api/itps/${encodeURIComponent(idItp)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      })
+        body: JSON.stringify(corps),
+      }), confirmDialog)
+      if (!response) throw new Error(MESSAGE_FICHE_NON_ENREGISTREE)
 
       if (!response.ok) {
         // Une erreur de proxy n'est pas du JSON : pas de « Unexpected token < ».
@@ -438,7 +443,7 @@ export default function EditITPPage() {
               <CardContent className="space-y-4">
                 <div className="p-3 bg-slate-100 rounded-md">
                   <span className="text-sm text-slate-500">Identifiant technique : </span>
-                  <span className="font-medium">{idItp}</span>
+                  <span className="break-words font-medium [overflow-wrap:anywhere]">{idItp}</span>
                 </div>
 
                 {/* Le nom est un affichage, pas une clé : il reste corrigeable
@@ -535,8 +540,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Semaine semis</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={52}
                             placeholder="1-52"
@@ -557,8 +561,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Semaine plantation</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={52}
                             placeholder="1-52"
@@ -579,8 +582,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Semaine récolte</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={52}
                             placeholder="1-52"
@@ -603,8 +605,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Début fenêtre d&apos;implantation</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={52}
                             placeholder="1-52"
@@ -627,8 +628,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Fin fenêtre d&apos;implantation</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={52}
                             placeholder="1-52"
@@ -651,8 +651,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Fin fenêtre de récolte</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={52}
                             placeholder="1-52"
@@ -678,8 +677,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Durée récolte (semaines)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={0}
                             max={52}
                             placeholder="Ex: 4"
@@ -700,8 +698,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Décalage max (semaines)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={0}
                             max={52}
                             placeholder="Flexibilité"
@@ -733,8 +730,7 @@ export default function EditITPPage() {
                     <FormItem>
                       <FormLabel>Durée pépinière (jours)</FormLabel>
                       <FormControl>
-                        <Input
-                          type="number"
+                        <ChampNombre entier
                           min={0}
                           max={365}
                           placeholder="Jours en pépinière"
@@ -774,8 +770,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Durée culture (jours)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={0}
                             max={365}
                             placeholder="Jours en planche"
@@ -846,8 +841,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Nombre de rangs</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={20}
                             placeholder="Rangs par planche"
@@ -868,8 +862,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Espacement plants (cm)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             min={1}
                             max={200}
                             step={0.5}
@@ -891,8 +884,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Espacement rangs (cm)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min={1}
                             max={200}
                             placeholder="Entre rangs"
@@ -915,8 +907,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Graines par plant</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             min={0}
                             step={0.1}
                             placeholder="Ex: 2"
@@ -938,8 +929,7 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Dose semis (g/m2)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             min={0}
                             step={0.1}
                             placeholder="Ex: 3"
@@ -984,8 +974,9 @@ export default function EditITPPage() {
             </Card>
             </fieldset>
 
-            {/* Actions */}
-            <div className="flex justify-between">
+            {/* Actions. D378 : à 360 px, les boutons passent sur deux lignes
+                au lieu de pousser « Enregistrer » hors de l'écran. */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
               {canEdit ? (
                 <Button
                   type="button"
@@ -998,7 +989,7 @@ export default function EditITPPage() {
                   Supprimer
                 </Button>
               ) : <span />}
-              <div className="flex gap-4">
+              <div className="ml-auto flex gap-4">
                 <Link href="/maraichage/itps">
                   <Button variant="outline" type="button">
                     {canEdit ? "Annuler" : "Retour"}

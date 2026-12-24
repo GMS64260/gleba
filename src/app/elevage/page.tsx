@@ -101,6 +101,12 @@ function ElevageDashboardInner() {
   const [yearReady, setYearReady] = React.useState(false)
   React.useEffect(() => {
     try {
+      // D342 — un lien qui porte l'année (« Ouvrir la source » d'une écriture)
+      // fait foi et devient l'année mémorisée du module.
+      const demandee = new URLSearchParams(window.location.search).get("annee")
+      if (demandee && /^\d{4}$/.test(demandee) && availableYears.includes(parseInt(demandee, 10))) {
+        localStorage.setItem("gleba_elevage_year", demandee)
+      }
       const stored = localStorage.getItem("gleba_elevage_year")
       if (stored && /^\d{4}$/.test(stored)) {
         const y = parseInt(stored, 10)

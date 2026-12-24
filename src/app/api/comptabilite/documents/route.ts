@@ -1,3 +1,4 @@
+import { contientLitteral } from '@/lib/recherche/like'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
@@ -20,7 +21,7 @@ export async function GET(request: NextRequest) {
     const id = q.get('id')?.slice(0, 80)
     const where = {
       userId: session.user.id, ...(type ? { type } : {}), ...(id ? { id } : bornes ? { date: bornes } : {}),
-      ...(recherche ? { OR: ['numero', 'clientNom', 'objet'].map((champ) => ({ [champ]: { contains: recherche, mode: 'insensitive' as const } })) } : {}),
+      ...(recherche ? { OR: ['numero', 'clientNom', 'objet'].map((champ) => ({ [champ]: contientLitteral(recherche) })) } : {}),
       ...(statut === 'a_facturer' ? { statut: 'livre', factureId: null } : statut ? { statut } : {}),
     }
     const [data, total] = await Promise.all([

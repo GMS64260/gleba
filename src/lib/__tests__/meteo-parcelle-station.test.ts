@@ -26,6 +26,10 @@ vi.mock('@/lib/cache-helper', () => ({
     if (!m.memo.has(cle)) m.memo.set(cle, await charger())
     return m.memo.get(cle)
   },
+  getOrFetchAvecFraicheur: async (cle: string, charger: () => Promise<unknown>) => {
+    if (!m.memo.has(cle)) m.memo.set(cle, await charger())
+    return { valeur: m.memo.get(cle), perimeeDepuis: null }
+  },
 }))
 
 import { fetchEcowittData, fetchOpenMeteoForecast, fetchWundergroundData, getMeteoForParcelle } from '@/lib/meteo'

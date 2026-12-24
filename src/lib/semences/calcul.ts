@@ -4,7 +4,8 @@
  * Une seule fonction pure `calculerBesoin` couvre les 3 modes :
  *   - graine_directe : besoin_g  = surface_m2 × dose_g_par_m2 × (1 + marge)
  *   - plant_repique  : besoin_g  = (nb_plants / graines_par_gramme) × (1 + marge)
- *   - bulbe_caieu    : besoin_caieux = nb_plants  (PAS de calcul en grammes)
+ *   - bulbe_caieu    : besoin_caieux = nb_plants, plus surface × caïeux/m² des
+ *     cultures sans nombre de plants  (PAS de calcul en grammes)
  *
  * Le code de planification appelle ce helper en passant les valeurs déjà
  * agrégées par espèce/variété, ce qui rend la logique testable sans toucher
@@ -47,6 +48,13 @@ export interface BesoinSemenceInput {
   surfaceM2: number
   /** Nombre de plants cumulés pour ce besoin. */
   nbPlants: number
+  /**
+   * Mode `bulbe_caieu` : caïeux des cultures SANS nombre de plants, calculés à
+   * la surface (surface × dose) culture par culture ; ils s'ajoutent à
+   * `nbPlants`. Absent : besoin d'une seule culture, qui se compte à ses plants
+   * ou, à défaut, à sa surface.
+   */
+  caieuxALaSurface?: number | null
   /** Dose recommandée (g/m²) — utilisée pour `graine_directe`. */
   doseGParM2?: number | null
   /** Densité de graines (graines/g) — utilisée pour `plant_repique`. */
@@ -110,6 +118,33 @@ export function besoinGrainesSansMarge(besoin: BesoinGrainesAffichable): number 
   return besoin.grainesNecessaires / (1 + besoin.margeSecuritePct / 100)
 }
 
+/**
+ * Statut d'un besoin en graines tel que l'écran doit l'afficher, selon que la
+ * marge de sécurité est comptée ou non.
+ *
+ * Le serveur calcule le statut marge comprise. Marge désactivée, l'écran
+ * affichait les quantités sans marge à côté de ce statut : « Insuffisant »
+ * pour 9,68 g en stock et 9 g nécessaires (équipe debug, D91). Le statut suit
+ * la même règle que la colonne « À commander ».
+ *
+ * Inchangé pour un besoin compté en unités (`enUnites` : la marge y est aussi
+ * appliquée, mais le serveur fournit lui-même le besoin et le statut sans
+ * marge, voir `besoinCaieuxSansMarge`), pour un besoin nul et pour les statuts qui ne
+ * comparent pas un stock (donnée ou surface manquante, ligne ignorée).
+ */
+export function statutSelonMarge<S extends string>(
+  besoin: BesoinGrainesAffichable & { statut: S },
+  appliquerMarge: boolean,
+  enUnites = false,
+): S | 'OK' | 'LOW' | 'MISSING' {
+  if (appliquerMarge || enUnites) return besoin.statut
+  if (besoin.statut !== 'OK' && besoin.statut !== 'LOW' && besoin.statut !== 'MISSING') return besoin.statut
+  if (!(besoin.grainesNecessaires > 0)) return besoin.statut
+  if (!(besoin.stockActuel > 0)) return 'MISSING'
+  // Tolérance : le besoin brut est une division flottante du besoin majoré.
+  return besoin.stockActuel + 1e-9 < besoinGrainesSansMarge(besoin) ? 'LOW' : 'OK'
+}
+
 export function totalGrainesACommander(
   besoins: BesoinGrainesAffichable[],
   appliquerMarge: boolean,
@@ -158,6 +193,33 @@ export function defaultGrainesParGramme(especeNom: string | null | undefined): n
     if (n.includes(kn) || kn.includes(n)) return v
   }
   return null
+}
+
+/**
+ * Grammes de semences d'un SEMIS DIRECT dosé à la surface : surface × dose
+ * (g/m²) de l'itinéraire, à défaut celle de l'espèce. Sans marge de sécurité.
+ *
+ * C'est la règle de « Semences nécessaires » (`planification.ts`). Le
+ * récapitulatif de Semer, lui, ne comptait que des graines par plant : pour un
+ * radis semé en ligne, il concluait « stock suffisant » avec 1 g là où 12 g
+ * sont nécessaires (équipe debug, D101).
+ *
+ * `null` quand la règle ne s'applique pas : plant repiqué, bulbe, bouture,
+ * dose exprimée autrement qu'en g/m², dose ou surface inconnue.
+ */
+export function besoinSemisDirectGrammes(args: {
+  modeSemis?: string | null
+  uniteDose?: string | null
+  doseItp?: number | null
+  doseEspece?: number | null
+  surfaceM2?: number | null
+}): number | null {
+  if (args.modeSemis && args.modeSemis !== 'graine_directe') return null
+  if (args.uniteDose && args.uniteDose !== 'g_m2') return null
+  const dose = args.doseItp ?? args.doseEspece ?? null
+  const surface = args.surfaceM2 ?? 0
+  if (dose == null || !(dose > 0) || !(surface > 0)) return null
+  return surface * dose
 }
 
 export function calculerBesoin(input: BesoinSemenceInput): BesoinSemenceResult {
@@ -231,10 +293,16 @@ export function calculerBesoin(input: BesoinSemenceInput): BesoinSemenceResult {
       // la même chose). On privilégie désormais `nbPlants × marge`
       // quand `nbPlants > 0`, et on retombe sur `surface × dose` seulement
       // si la culture n'a pas de nbRangs/espacement saisis.
-      if (nbPlants > 0) {
-        besoinCaieux = quantiteEntiereAvecMarge(nbPlants, marge)
-      } else if (uniteDose === 'caieux_m2' && surfaceM2 > 0 && (input.doseGParM2 ?? 0) > 0) {
-        besoinCaieux = quantiteEntiereAvecMarge(surfaceM2 * (input.doseGParM2 as number), marge)
+      //
+      // Revue du 2026-12-19 : ce choix se fait par CULTURE. Fait sur le cumul
+      // d'une variété, dix caïeux saisis sur une planche effaçaient les cent
+      // calculés à la surface d'une autre (`caieuxALaSurface`).
+      const aLaSurface = input.caieuxALaSurface
+        ?? (nbPlants > 0 || uniteDose !== 'caieux_m2' ? 0 : surfaceM2 * Math.max(0, input.doseGParM2 ?? 0))
+      // Au millionième : un cumul de surfaces flottantes n'ajoute pas un caïeu.
+      const caieux = Math.round((nbPlants + Math.max(0, aLaSurface)) * 1e6) / 1e6
+      if (caieux > 0) {
+        besoinCaieux = quantiteEntiereAvecMarge(caieux, marge)
       } else {
         besoinCaieux = 0
         raisonBesoinNul = surfaceM2 > 0 ? 'referentiel' : 'dimension'

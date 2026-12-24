@@ -6,7 +6,9 @@
 import prisma from '@/lib/prisma'
 import { bucketModuleCompta } from '@/lib/comptabilite/modules'
 import { getKpiCompta } from '@/lib/kpi'
-import { bornesExerciceKpi, chargerLignesDepensesDevise, chargerMensuelComptaParDevise } from '@/lib/kpi/compta'
+import { bornesExerciceKpi, chargerFacturesRevenus, chargerLignesDepensesDevise, chargerMensuelComptaParDevise } from '@/lib/kpi/compta'
+import { partsFacturesSansVente } from './parts-factures-sans-vente'
+import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
 import { monnaieImpayee, ventilerImpayeesParDevise } from '@/lib/comptabilite/ventilation-impayees'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import { monnaieVente, monnaieCommande, SELECT_CONTEXTE_FISCAL_VENTE } from '@/lib/comptabilite/devise-vente'
@@ -21,9 +23,10 @@ import {
   SELECT_IDENTITE_DEPENSE,
 } from '@/lib/comptabilite/devise-ecritures'
 import { estPresent, soustraireParDevise, sommerParDevise, totalSiUneDevise, type TotalDevise } from '@/lib/comptabilite/totaux-devise'
-import type { Devise } from '@/lib/territoires'
+import { collecteTvaFrancaise, getTerritoire, type Devise } from '@/lib/territoires'
 import { chargerAvoirsBois } from '@/lib/comptabilite/avoirs-bois.server'
 import { chargerEncoursCompta } from '@/lib/comptabilite/encours'
+import { montantVenteFruit } from '@/lib/verger/montant-vente'
 import { STATUTS_COMMANDES_EN_ATTENTE } from '@/lib/comptabilite/alertes'
 
 const MOIS_LABELS = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Jun', 'Jul', 'Aoû', 'Sep', 'Oct', 'Nov', 'Déc']
@@ -150,7 +153,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   // module Rapports et le module Coûts de production.
   const kpiCompta = await getKpiCompta(userId, year, asOf, { parDevise: true })
   const bornesComptables = bornesExerciceKpi(year, asOf)
-  const exploitation = await prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } })
+  const exploitation = await prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true, regimeTva: true } })
   const devise = deviseCouranteExploitation(exploitation)
 
   // ========================================
@@ -192,7 +195,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     // Récoltes arbres avec prix (vendues uniquement)
     prisma.recolteArbre.findMany({
       where: { userId, date: { gte: startOfYear, lte: endOfYear }, prixKg: { not: null }, statut: 'vendu' },
-      select: { id: true, quantite: true, prixKg: true, date: true, factureId: true },
+      select: { id: true, quantite: true, prixKg: true, prixTotal: true, date: true, factureId: true },
     }),
 
     // DEV3 #5 - Audit Marc : statut='vendu' (canonique) ; toute ligne avec
@@ -464,6 +467,13 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   // suit le total et le module Verger, qui les déduisent déjà (FB-8Y5FFX).
   const partsAvoirsBois = (await chargerAvoirsBois(userId, { date: { gte: startOfYear, lte: endOfYear } }))
     .map((a) => ({ categorie: 'Bois', couleur: COLORS.bois, montant: -a.montant, monnaie: a.monnaie }))
+  // D395 — factures saisies sans vente d'atelier : absentes des sources ci-dessous.
+  const facturesExercice = await chargerFacturesRevenus(userId, startOfYear, endOfYear)
+  const partsFactures = partsFacturesSansVente(
+    facturesExercice,
+    (f) => monnaieFacture(f.emetteurSnapshot, f.date),
+    (cle) => COLORS[cle as keyof typeof COLORS] ?? COLORS.autre,
+  )
   const partsCategorie: Array<{ categorie: string; montant: number; couleur: string; monnaie: Devise | null }> = [
     ...ventesElevage.map((v) => ({
       categorie: libelleTypeElevage(v.type),
@@ -472,7 +482,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
       monnaie: monnaieVenteBrute(monnaiesVentes, { sourceType: 'vente_produit', id: v.id }, devise),
     })),
     ...recoltesArbresPrix.map((r) => ({
-      categorie: 'Fruits', montant: r.quantite * (r.prixKg || 0), couleur: COLORS.fruits,
+      categorie: 'Fruits', montant: montantVenteFruit(r), couleur: COLORS.fruits,
       monnaie: monnaieVenteBrute(monnaiesVentes, { sourceType: 'recolte_arbre', id: r.id }, devise),
     })),
     ...recoltesPotagerVendues.map((r) => ({
@@ -484,6 +494,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
       monnaie: monnaieVenteBrute(monnaiesVentes, { sourceType: 'production_bois', id: b.id }, devise),
     })),
     ...partsAvoirsBois,
+    ...partsFactures,
     ...ventesManuellesParCategorie.map((v) => ({
       categorie: libelleCategorieVente(v.categorie),
       montant: v.montant || 0,
@@ -669,6 +680,11 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   const commandesEnAttenteTotalParDevise = sommerParDevise(commandesEnAttente, c => monnaieCommande(c, devise), c => c.total, devise)
   return {
     stats: {
+      // Revenus, dépenses et bénéfice sont des montants TTC. Pour un compte
+      // qui collecte la TVA, ils diffèrent du résultat hors taxes du FEC :
+      // les écrans le disent.
+      // Seulement là où un FEC existe (France au réel) : ailleurs, rien ne change.
+      collecteTva: collecteTvaFrancaise(exploitation?.regimeTva) && getTerritoire(exploitation?.territoire).fecApplicable,
       // Totaux issus de la SSOT (cf. src/lib/kpi/compta.ts).
       revenus: totalSiUneDevise(revenusParDevise),
       revenusParDevise,
@@ -711,6 +727,8 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
       stocksBas: Number(stocksBasAliments[0]?.count || 0) + stocksBasGraines,
       // QA 2026-05-15 — Bug #5 : commandes boutique en attente de livraison.
       commandesEnAttente: commandesEnAttente.length,
+      // Payées mais pas encore remises : leur recette est déjà en comptabilité (D217).
+      commandesEnAttentePayees: commandesEnAttente.filter((c) => c.venteManuelleId != null).length,
       commandesEnAttenteTotal: totalSiUneDevise(commandesEnAttenteTotalParDevise),
       // Contexte de commande figé quand il existe ; sinon devise courante.
       commandesEnAttenteTotalParDevise,

@@ -1,5 +1,6 @@
 "use client"
 
+import { lireJson, useLecture } from "@/hooks/use-chargement"
 import { useDevise } from "@/hooks/use-devise"
 
 /**
@@ -12,12 +13,15 @@ import { Truck, Plus, Trash2, Euro, Calculator } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { symboleDevise, formatMontantDevise, todayLocalISO } from "@/lib/format-utils"
-import { estimePrimeQualite, montantPaie } from "@/lib/elevage/paie-lait"
+import { estimePrimeQualite, montantPaie, qualiteLivraisonsPonderee } from "@/lib/elevage/paie-lait"
+import { jourCivilStocke } from "@/lib/jour-civil"
 
 const MOIS = ["Jan", "Fév", "Mar", "Avr", "Mai", "Juin", "Juil", "Août", "Sep", "Oct", "Nov", "Déc"]
 
@@ -60,11 +64,31 @@ export function LivraisonLaitSubTab() {
   const [livForm, setLivForm] = React.useState({ date: todayLocalISO(), litres: "", laiterie: "", tb: "", tp: "", cellules: "", germes: "" })
   const [paieForm, setPaieForm] = React.useState({ mois: new Date().getMonth() + 1, litres: "", prixBaseMille: "700", primeQualite: "0", penalite: "0", laiterie: "" })
 
-  const reload = React.useCallback(() => {
-    fetch(`/api/elevage/livraisons-lait?annee=${annee}`).then((r) => r.json()).then((j) => { setLivraisons(j.data || []); setLivStats(j.stats || null) })
-    fetch(`/api/elevage/paies-lait?annee=${annee}`).then((r) => r.json()).then((j) => { setPaies(j.data || []); setPaieStats(j.stats || null) })
-  }, [annee])
-  React.useEffect(() => { reload() }, [reload])
+  // Livraisons et paies de l'année affichée. Au changement d'année, les lignes
+  // de l'ancienne ne restent ni visibles ni actionnables, et sa réponse en
+  // retard est ignorée : « Estimer » remplissait la paie depuis une autre
+  // année, et le contrôle de doublon se faisait sur elle.
+  type Lu<L, S> = { data?: L[]; stats?: S | null }
+  const { recharger: reload } = useLecture(
+    `livraisons-paies:${annee}`,
+    async (signal) => {
+      const [livraisonsLues, paiesLues] = await Promise.all([
+        lireJson<Lu<Livraison, NonNullable<typeof livStats>>>(`/api/elevage/livraisons-lait?annee=${annee}`, signal),
+        lireJson<Lu<Paie, NonNullable<typeof paieStats>>>(`/api/elevage/paies-lait?annee=${annee}`, signal),
+      ])
+      return { livraisonsLues, paiesLues }
+    },
+    (reponse) => {
+      if (reponse.etat === "pret") {
+        setLivraisons(reponse.donnees.livraisonsLues.data || [])
+        setLivStats(reponse.donnees.livraisonsLues.stats || null)
+        setPaies(reponse.donnees.paiesLues.data || [])
+        setPaieStats(reponse.donnees.paiesLues.stats || null)
+      } else if (reponse.etat === "erreur" || !reponse.rafraichissement) {
+        setLivraisons([]); setLivStats(null); setPaies([]); setPaieStats(null)
+      }
+    },
+  )
 
   // Un seul envoi à la fois : deux appuis créaient deux livraisons.
   const [envoi, setEnvoi] = React.useState<null | "livraison" | "paie">(null)
@@ -96,10 +120,11 @@ export function LivraisonLaitSubTab() {
   const submitLiv = () => unSeulEnvoi("livraison", envoyerLivraison)
   const envoyerLivraison = async () => {
     if (!livForm.litres) { toast({ variant: "destructive", title: "Litres requis" }); return }
-    const corps = {
-      date: livForm.date, litres: livForm.litres, laiterie: livForm.laiterie || null,
-      tb: livForm.tb || null, tp: livForm.tp || null, cellules: livForm.cellules || null, germes: livForm.germes || null,
-    }
+    // D360 — la saisie est relue ici (« 2,50 » comme « 2.50 ») : le serveur
+    // refusait la virgule, que le champ numérique du navigateur avalait.
+    const nombres = { litres: lireNombreSaisi(livForm.litres), tb: lireNombreSaisi(livForm.tb), tp: lireNombreSaisi(livForm.tp), cellules: lireNombreSaisi(livForm.cellules), germes: lireNombreSaisi(livForm.germes) }
+    if (Object.values(nombres).some((v) => Number.isNaN(v))) { toast({ variant: "destructive", title: "Nombre invalide", description: "Vérifiez les valeurs saisies (exemple : 2,5)." }); return }
+    const corps = { date: livForm.date, laiterie: livForm.laiterie || null, ...nombres }
     // Bilan matière du lait (2026-11-03) : une livraison au-delà de la traite
     // des 7 derniers jours demande confirmation.
     const envoi = await envoyerAvecConfirmationLait((confirmer) => fetch("/api/elevage/livraisons-lait", {
@@ -117,31 +142,48 @@ export function LivraisonLaitSubTab() {
 
   // Estimation prime/pénalité à partir des livraisons du mois sélectionné
   const estimerPaie = () => {
-    const moisLiv = livraisons.filter((l) => new Date(l.date).getMonth() + 1 === paieForm.mois)
+    // Mois du jour civil stocké : `new Date(l.date).getMonth()` lisait le mois
+    // dans le fuseau du navigateur.
+    const moisLiv = livraisons.filter((l) => Number(jourCivilStocke(l.date)?.slice(5, 7)) === paieForm.mois)
     const litres = moisLiv.reduce((s, l) => s + Number(l.litres), 0)
-    // Moyenne pondérée simple des taux (sur les livraisons renseignées)
-    const avg = (getter: (l: Livraison) => number | null): number | null => {
-      const vals = moisLiv.map(getter).filter((v): v is number => v != null)
-      return vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null
-    }
-    const q = { tb: avg((l) => (l.tb != null ? Number(l.tb) : null)), tp: avg((l) => (l.tp != null ? Number(l.tp) : null)), cellules: avg((l) => l.cellules), germes: avg((l) => l.germes) }
-    const { prime, penalite } = estimePrimeQualite(q, litres || 0)
-    setPaieForm((f) => ({ ...f, litres: litres ? String(Math.round(litres * 100) / 100) : f.litres, primeQualite: String(prime), penalite: String(penalite) }))
-    toast({ title: "Estimation calculée", description: `${moisLiv.length} livraison(s) du mois — grille indicative` })
+    // Taux pondérés par le volume de chaque livraison (D99).
+    const { prime, penalite } = estimePrimeQualite(qualiteLivraisonsPonderee(moisLiv), litres || 0)
+    // Un mois sans livraison vide les litres : garder ceux du mois estimé
+    // précédemment les publiait sous le mauvais mois (équipe debug, D112).
+    setPaieForm((f) => ({ ...f, litres: litres > 0 ? String(Math.round(litres * 100) / 100) : "", primeQualite: String(prime), penalite: String(penalite) }))
+    toast(moisLiv.length
+      ? { title: "Estimation calculée", description: `${moisLiv.length} livraison(s) du mois — grille indicative` }
+      : { title: "Aucune livraison ce mois", description: "Les litres ont été vidés : saisissez le relevé du collecteur." })
   }
 
   const submitPaie = () => unSeulEnvoi("paie", envoyerPaie)
   const envoyerPaie = async () => {
     if (!paieForm.litres || !paieForm.prixBaseMille) { toast({ variant: "destructive", title: "Litres et prix de base requis" }); return }
+    const paieLue = { litres: lireNombreSaisi(paieForm.litres), prixBaseMille: lireNombreSaisi(paieForm.prixBaseMille), primeQualite: lireNombreSaisi(paieForm.primeQualite) ?? 0, penalite: lireNombreSaisi(paieForm.penalite) ?? 0 }
+    if (Object.values(paieLue).some((v) => Number.isNaN(v))) { toast({ variant: "destructive", title: "Nombre invalide", description: "Vérifiez les valeurs saisies (exemple : 2,5)." }); return }
     // Une seule paie par mois : en enregistrer une seconde REMPLACE la première
     // (litres, montant, laiterie, notes), donc sa recette. On le dit avant.
-    const dejaSaisie = paies.find((p) => p.mois === paieForm.mois)
+    // Le contrôle relit les paies de l'année au moment de l'envoi : la liste à
+    // l'écran est vide pendant un chargement ou après une lecture en échec, et
+    // la paie du mois (donc sa recette) était alors remplacée sans prévenir.
+    let paiesAnnee = paies
+    try {
+      paiesAnnee = (await lireJson<Lu<Paie, NonNullable<typeof paieStats>>>(`/api/elevage/paies-lait?annee=${annee}`)).data || []
+    } catch {
+      toast({ variant: "destructive", title: "Paies illisibles", description: "Impossible de vérifier si ce mois est déjà saisi. Réessayez." })
+      return
+    }
+    const dejaSaisie = paiesAnnee.find((p) => p.mois === paieForm.mois)
     if (dejaSaisie && !(await confirmDialog(
       `Une paie est déjà enregistrée pour ${MOIS[paieForm.mois - 1]}${dejaSaisie.laiterie ? ` (${dejaSaisie.laiterie})` : ""}. L'enregistrer de nouveau la remplace, avec sa recette en comptabilité. Continuer ?`,
     ))) return
+    if (montantEstime < 0 && !(await confirmDialog(
+      `Cette paie est négative (${formatMontant(montantEstime)} hors taxe) : les pénalités dépassent le prix du lait. Elle sera enregistrée comme une baisse de vos ventes de lait, dans vos comptes et dans l’export comptable. Continuer ?`,
+      { title: "Paie négative", confirmLabel: "Enregistrer la paie", variant: "warning" },
+    ))) return
     const res = await fetch("/api/elevage/paies-lait", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ annee, mois: paieForm.mois, litres: paieForm.litres, prixBaseMille: paieForm.prixBaseMille, primeQualite: paieForm.primeQualite || 0, penalite: paieForm.penalite || 0, laiterie: paieForm.laiterie || null }),
+      body: JSON.stringify({ annee, mois: paieForm.mois, ...paieLue, laiterie: paieForm.laiterie || null }),
     })
     if (res.ok) { toast({ title: "Paie enregistrée" }); reload() }
     else {
@@ -154,7 +196,7 @@ export function LivraisonLaitSubTab() {
     await supprimer(`/api/elevage/paies-lait?id=${p.id}`)
   }
 
-  const montantEstime = montantPaie(Number(paieForm.litres) || 0, Number(paieForm.prixBaseMille) || 0, Number(paieForm.primeQualite) || 0, Number(paieForm.penalite) || 0)
+  const montantEstime = montantPaie(lireNombreSaisi(paieForm.litres) || 0, lireNombreSaisi(paieForm.prixBaseMille) || 0, lireNombreSaisi(paieForm.primeQualite) || 0, lireNombreSaisi(paieForm.penalite) || 0)
 
   return (
     <div className="space-y-4">
@@ -181,15 +223,16 @@ export function LivraisonLaitSubTab() {
           {/* Formulaire paie */}
           <div className="grid grid-cols-2 md:grid-cols-6 gap-2 items-end border rounded-lg p-3 bg-slate-50">
             <div><Label className="text-xs">Mois</Label><select className="block h-9 w-full rounded-md border border-slate-300 px-1 bg-white text-sm" value={paieForm.mois} onChange={(e) => setPaieForm((f) => ({ ...f, mois: parseInt(e.target.value, 10) }))}>{MOIS.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}</select></div>
-            <div><Label className="text-xs">Litres</Label><Input type="number" value={paieForm.litres} onChange={(e) => setPaieForm((f) => ({ ...f, litres: e.target.value }))} /></div>
-            <div><Label className="text-xs">Prix /1000L</Label><Input type="number" value={paieForm.prixBaseMille} onChange={(e) => setPaieForm((f) => ({ ...f, prixBaseMille: e.target.value }))} /></div>
-            <div><Label className="text-xs">Prime {symbole}</Label><Input type="number" value={paieForm.primeQualite} onChange={(e) => setPaieForm((f) => ({ ...f, primeQualite: e.target.value }))} /></div>
-            <div><Label className="text-xs">Pénalité {symbole}</Label><Input type="number" value={paieForm.penalite} onChange={(e) => setPaieForm((f) => ({ ...f, penalite: e.target.value }))} /></div>
+            <div><Label className="text-xs">Litres</Label><ChampDecimal value={paieForm.litres} onValeur={(v) => setPaieForm((f) => ({ ...f, litres: v }))} /></div>
+            <div><Label className="text-xs">Prix /1000L</Label><ChampDecimal value={paieForm.prixBaseMille} onValeur={(v) => setPaieForm((f) => ({ ...f, prixBaseMille: v }))} /></div>
+            <div><Label className="text-xs">Prime {symbole}</Label><ChampDecimal value={paieForm.primeQualite} onValeur={(v) => setPaieForm((f) => ({ ...f, primeQualite: v }))} /></div>
+            <div><Label className="text-xs">Pénalité {symbole}</Label><ChampDecimal value={paieForm.penalite} onValeur={(v) => setPaieForm((f) => ({ ...f, penalite: v }))} /></div>
             <div className="flex gap-1">
               <Button size="sm" variant="outline" onClick={estimerPaie} title="Estimer d'après les livraisons du mois"><Calculator className="h-4 w-4" /></Button>
               <Button size="sm" onClick={submitPaie} disabled={envoi !== null}>{formatMontant(montantEstime)}</Button>
             </div>
           </div>
+          {montantEstime < 0 && <p role="status" className="text-sm text-amber-800">Paie négative : les pénalités dépassent le prix du lait. Elle sera enregistrée comme une baisse de vos ventes de lait.</p>}
           {paies.length > 0 && (
             <div className="overflow-x-auto">
               <table className="min-w-full text-sm">
@@ -222,11 +265,11 @@ export function LivraisonLaitSubTab() {
         <CardContent className="space-y-4">
           <div className="grid grid-cols-2 md:grid-cols-7 gap-2 items-end border rounded-lg p-3 bg-slate-50">
             <div><Label className="text-xs">Date</Label><Input type="date" value={livForm.date} onChange={(e) => setLivForm((f) => ({ ...f, date: e.target.value }))} /></div>
-            <div><Label className="text-xs">Litres</Label><Input type="number" value={livForm.litres} onChange={(e) => setLivForm((f) => ({ ...f, litres: e.target.value }))} /></div>
-            <div><Label className="text-xs">TB g/L</Label><Input type="number" step="0.1" value={livForm.tb} onChange={(e) => setLivForm((f) => ({ ...f, tb: e.target.value }))} /></div>
-            <div><Label className="text-xs">TP g/L</Label><Input type="number" step="0.1" value={livForm.tp} onChange={(e) => setLivForm((f) => ({ ...f, tp: e.target.value }))} /></div>
-            <div><Label className="text-xs">Cellules (×1000/mL)</Label><Input type="number" placeholder="ex. 650" value={livForm.cellules} onChange={(e) => setLivForm((f) => ({ ...f, cellules: e.target.value }))} /></div>
-            <div><Label className="text-xs">Germes (×1000/mL)</Label><Input type="number" placeholder="ex. 25" value={livForm.germes} onChange={(e) => setLivForm((f) => ({ ...f, germes: e.target.value }))} /></div>
+            <div><Label className="text-xs">Litres</Label><ChampDecimal value={livForm.litres} onValeur={(v) => setLivForm((f) => ({ ...f, litres: v }))} /></div>
+            <div><Label className="text-xs">TB g/L</Label><ChampDecimal value={livForm.tb} onValeur={(v) => setLivForm((f) => ({ ...f, tb: v }))} /></div>
+            <div><Label className="text-xs">TP g/L</Label><ChampDecimal value={livForm.tp} onValeur={(v) => setLivForm((f) => ({ ...f, tp: v }))} /></div>
+            <div><Label className="text-xs">Cellules (×1000/mL)</Label><ChampDecimal placeholder="ex. 650" value={livForm.cellules} onValeur={(v) => setLivForm((f) => ({ ...f, cellules: v }))} /></div>
+            <div><Label className="text-xs">Germes (×1000/mL)</Label><ChampDecimal placeholder="ex. 25" value={livForm.germes} onValeur={(v) => setLivForm((f) => ({ ...f, germes: v }))} /></div>
             <div><Button size="sm" onClick={submitLiv} disabled={envoi !== null}><Plus className="h-4 w-4 mr-1" />Ajouter</Button></div>
           </div>
           {livStats && <p className="text-xs text-slate-500">{livStats.nb} livraison(s) · {livStats.litresTotal.toLocaleString("fr-FR")} L livrés en {annee}</p>}

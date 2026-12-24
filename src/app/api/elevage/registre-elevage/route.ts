@@ -43,18 +43,6 @@ interface Ligne {
   motif: string
 }
 
-const texteNormalise = (value: string | null | undefined) =>
-  (value ?? "").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()
-
-const memeJourUTC = (a: Date | null, b: Date | null) =>
-  Boolean(
-    a
-      && b
-      && a.getUTCFullYear() === b.getUTCFullYear()
-      && a.getUTCMonth() === b.getUTCMonth()
-      && a.getUTCDate() === b.getUTCDate(),
-  )
-
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
@@ -123,13 +111,12 @@ export async function GET(request: NextRequest) {
 
   const lignes: Ligne[] = []
   for (const a of entrees) {
-    const naissanceSurExploitation =
-      Boolean(a.ficheNaissance)
-      || (
-        memeJourUTC(a.dateArrivee, a.dateNaissance)
-        && texteNormalise(a.provenance).includes("naissance")
-      )
-    if (naissanceSurExploitation) continue
+    // D407 — seule une fiche rattachée à une mise bas (`ficheNaissance`) est
+    // déjà comptée par la ligne de cette mise bas. Un animal importé avec la
+    // provenance « Naissance sur l'exploitation », sans mise bas, n'a que sa
+    // fiche : il reste une entrée du registre (même règle que le registre
+    // complet et le registre de traçabilité).
+    if (a.ficheNaissance) continue
     // Signalement 2026-09-25 — un animal saisi à la main, arrivé le jour de sa
     // naissance sans origine externe, est né ici : il reste une ligne du
     // registre (aucune mise bas ne le compte), mais son origine n'est plus vide.

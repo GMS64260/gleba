@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   reconstituerEffectifsLots: vi.fn(),
   sortiesFindMany: vi.fn().mockResolvedValue([]),
   sortiesAggregate: vi.fn().mockResolvedValue({ _count: 0, _sum: { quantite: null } }),
+  sortiesCount: vi.fn().mockResolvedValue(1),
   productionDelete: vi.fn(),
   productionFindFirstSousVerrou: vi.fn().mockResolvedValue(null),
 }))
@@ -36,7 +37,7 @@ vi.mock("@/lib/prisma", () => ({
     // La correction et la suppression passent par une transaction sous verrou.
     $transaction: (fn: (tx: unknown) => unknown) => fn({
       $executeRaw: vi.fn(),
-      mouvementStockOeuf: { findMany: mocks.sortiesFindMany, aggregate: mocks.sortiesAggregate },
+      mouvementStockOeuf: { findMany: mocks.sortiesFindMany, aggregate: mocks.sortiesAggregate, count: mocks.sortiesCount },
       productionOeuf: { update: mocks.productionUpdate, delete: mocks.productionDelete, create: mocks.productionCreate, findFirst: mocks.productionFindFirstSousVerrou },
     }),
   },
@@ -271,8 +272,18 @@ describe("collecte d'œufs entamée — correction et suppression", () => {
   })
 
   it("refuse la suppression en 409, plus en 500", async () => {
+    mocks.sortiesCount.mockResolvedValue(1)
     const res = await DELETE(requete("DELETE", undefined, "?id=910"))
     expect(res.status).toBe(409)
+    expect((await res.clone().json()).error).toContain("Annulez d'abord les ventes")
+
+    // Après un don seul : aucune vente à annuler, le message ne l'invente pas.
+    mocks.sortiesCount.mockResolvedValue(0)
+    const don = await DELETE(requete("DELETE", undefined, "?id=910"))
+    expect(don.status).toBe(409)
+    const messageDon = (await don.json()).error
+    expect(messageDon).not.toContain("Annulez")
+    expect(messageDon).toContain("pas par une vente")
     expect(mocks.productionDelete).not.toHaveBeenCalled()
 
     mocks.sortiesAggregate.mockResolvedValue({ _count: 0, _sum: { quantite: null } })

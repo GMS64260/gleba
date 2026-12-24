@@ -5,12 +5,15 @@
  * DELETE /api/elevage/naissances?id=X - Supprimer une naissance
  */
 
+import { Prisma } from '@prisma/client'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
+import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { naissanceSchema } from '@/lib/validations/elevage-naissance'
 import { erreurMereSortieAvantNaissance } from '@/lib/elevage/sortie-animal'
 import { jourCivilStocke } from '@/lib/jour-civil'
+import { jourChange, motifMiseBasAvantNaissanceMere, motifMiseBasAvantSaillie } from '@/lib/elevage/chronologie'
 
 class NaissanceLieeError extends Error {}
 
@@ -145,13 +148,16 @@ export async function POST(request: NextRequest) {
     if (parsed.data.mereId) {
       const mere = await prisma.animal.findFirst({
         where: { id: parsed.data.mereId, userId },
-        select: { id: true, statut: true, dateSortie: true },
+        select: { id: true, statut: true, dateSortie: true, dateNaissance: true },
       })
       if (!mere) return NextResponse.json({ error: 'Mère introuvable' }, { status: 404 })
       // Ticket cmud1e386 — mise bas oubliée d'une mère sortie : acceptée si
       // antérieure à sa sortie, refusée sinon.
       const erreurSortie = erreurMereSortieAvantNaissance(mere, parsed.data.date ?? new Date())
       if (erreurSortie) return NextResponse.json({ error: erreurSortie }, { status: 400 })
+      // Une mise-bas ne précède pas la naissance de la mère (équipe debug, D190).
+      const refusNaissance = motifMiseBasAvantNaissanceMere(parsed.data.date ?? new Date(), mere)
+      if (refusNaissance) return NextResponse.json({ error: refusNaissance, champ: 'date' }, { status: 422 })
     }
     if (parsed.data.lotId) {
       const lot = await prisma.lotAnimaux.findFirst({
@@ -163,9 +169,12 @@ export async function POST(request: NextRequest) {
     if (parsed.data.saillieId) {
       const saillie = await prisma.saillie.findFirst({
         where: { id: parsed.data.saillieId, userId },
-        select: { id: true },
+        select: { id: true, date: true },
       })
       if (!saillie) return NextResponse.json({ error: 'Saillie introuvable' }, { status: 404 })
+      // Une mise-bas ne clôt pas une saillie survenue après elle (équipe debug, D106).
+      const refusSaillie = motifMiseBasAvantSaillie(parsed.data.date ?? new Date(), saillie.date)
+      if (refusSaillie) return NextResponse.json({ error: refusSaillie, champ: 'saillieId' }, { status: 422 })
     }
 
     // PROMPT 18 — si saillieId fourni, on lie la mise-bas à la saillie et on
@@ -240,6 +249,14 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ data: naissance }, { status: 201 })
   } catch (error) {
+    // Une saillie n'a qu'une mise-bas (contrainte d'unicité) : un second onglet
+    // qui l'enregistre à nouveau recevait une « erreur serveur » (équipe debug, D322).
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return NextResponse.json(
+        { error: 'Une mise-bas est déjà enregistrée pour cette saillie (autre onglet ?). Rechargez la liste des naissances.' },
+        { status: 409 },
+      )
+    }
     console.error('POST /api/elevage/naissances error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la création', details: "Erreur interne du serveur" },
@@ -259,6 +276,9 @@ export async function PATCH(request: NextRequest) {
     if (Number.isNaN(id)) {
       return NextResponse.json({ error: 'ID invalide' }, { status: 400 })
     }
+    // Version de fiche : le formulaire resté ouvert ne réécrit pas ce qui a changé ailleurs.
+    const lecture = lireVersionLue(body)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
     const userId = session.user.id
     const existing = await prisma.naissanceAnimale.findFirst({
       where: { id, userId },
@@ -279,12 +299,17 @@ export async function PATCH(request: NextRequest) {
     if (parsed.data.mereId) {
       const mere = await prisma.animal.findFirst({
         where: { id: parsed.data.mereId, userId },
-        select: { id: true, statut: true, dateSortie: true },
+        select: { id: true, statut: true, dateSortie: true, dateNaissance: true },
       })
       if (!mere) return NextResponse.json({ error: 'Mère introuvable' }, { status: 404 })
       // Ticket cmud1e386 — une mère sortie avant la mise bas est impossible.
       const erreurSortie = erreurMereSortieAvantNaissance(mere, parsed.data.date ?? existing.date)
       if (erreurSortie) return NextResponse.json({ error: erreurSortie }, { status: 400 })
+      // Même règle qu'à la création, si la mère ou la date change.
+      if (parsed.data.mereId !== existing.mereId || (parsed.data.date && jourChange(parsed.data.date, existing.date))) {
+        const refusNaissance = motifMiseBasAvantNaissanceMere(parsed.data.date ?? existing.date, mere)
+        if (refusNaissance) return NextResponse.json({ error: refusNaissance, champ: 'date' }, { status: 422 })
+      }
     }
     if (parsed.data.lotId) {
       const lot = await prisma.lotAnimaux.findFirst({
@@ -305,9 +330,17 @@ export async function PATCH(request: NextRequest) {
       ? parsed.data.date
       : existing.date
 
+    // Une mise-bas rattachée à une saillie ne se redate pas avant elle (D106).
+    if (existing.saillieId && dateRetenue !== existing.date) {
+      const saillie = await prisma.saillie.findFirst({ where: { id: existing.saillieId, userId }, select: { date: true } })
+      const refusSaillie = saillie ? motifMiseBasAvantSaillie(dateRetenue, saillie.date) : null
+      if (refusSaillie) return NextResponse.json({ error: refusSaillie, champ: 'date' }, { status: 422 })
+    }
+
     const updated = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM naissances_animales WHERE id = ${id} AND user_id = ${userId} FOR UPDATE`
       const courante = await tx.naissanceAnimale.findFirst({ where: { id, userId }, include: { petits: { orderBy: { numero: 'asc' } } } })
+      if (versionFichePerimee(lecture.version, courante)) throw new FicheModifieeAilleurs('Naissance', courante?.version ?? null)
       // L'ancien lot et l'ancien effectif se lisent sur la ligne VERROUILLÉE :
       // pris sur `existing` (lu avant la transaction), deux corrections envoyées
       // ensemble retiraient chacune les 8 vivants d'origine et le compteur du
@@ -346,6 +379,7 @@ export async function PATCH(request: NextRequest) {
       await tx.naissanceAnimale.update({
         where: { id },
         data: {
+          ...INCREMENT_VERSION,
           mereId: parsed.data.mereId ?? null,
           lotId: parsed.data.lotId ?? null,
           pereIdentifiant: parsed.data.pereIdentifiant ?? null,
@@ -396,6 +430,7 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ data: updated })
   } catch (error) {
     if (error instanceof NaissanceLieeError) return NextResponse.json({ error: error.message }, { status: 409 })
+    if (error instanceof FicheModifieeAilleurs) return error.reponse()
     console.error('PATCH /api/elevage/naissances error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la mise à jour', details: "Erreur interne du serveur" },

@@ -1,5 +1,8 @@
 "use client"
 
+import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
+import { arrondiEuros } from "@/lib/comptabilite/arrondi"
 import { formatMontantPiece, totalDansDeviseCourante, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
 import { useDevise } from "@/hooks/use-devise"
 
@@ -58,6 +61,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { AnimalCombobox, type AnimalOption } from "@/components/elevage/AnimalCombobox"
 import { useToast } from "@/hooks/use-toast"
+import { messageConflitDialogue, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { oeufsAttendusJour } from "@/lib/elevage/taux-ponte"
 import { labelStatutLot, labelUnite } from "@/lib/elevage/labels"
 import { confirmDialog } from "@/lib/global-dialog"
@@ -199,6 +203,8 @@ export function ProductionTab({ year }: { year?: number } = {}) {
 // ============================================================
 
 interface Production {
+  /** Version de fiche, renvoyée à la modification. */
+  version?: number
   id: number
   date: string
   quantite: number
@@ -305,6 +311,8 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
   // QA 2026-05-15 — édition par bouton ✏️ : id de la production en
   // cours d'édition (null = mode création).
   const [editingId, setEditingId] = React.useState<number | null>(null)
+  // Version de la ligne ouverte en modification (refus si elle a changé ailleurs).
+  const versionLigne = useVersionFiche()
   // BUG #2 : payload en attente quand le backend a renvoyé 422
   // COLLECTE_OVER_SEUIL — l'éleveur doit confirmer pour forcer la saisie.
   const [overrideState, setOverrideState] = React.useState<{
@@ -454,9 +462,12 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
     const response = await fetch('/api/elevage/production-oeufs', {
       method: isEdit ? 'PATCH' : 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(isEdit ? { id: options.editingId, ...finalPayload } : finalPayload),
+      body: JSON.stringify(isEdit ? versionLigne.joindre({ id: options.editingId, ...finalPayload }) : finalPayload),
     })
     if (response.ok) return { ok: true }
+    // Collecte modifiée ailleurs : la saisie reste ouverte, un second envoi l'impose.
+    const refusVersion = isEdit ? await refusDansDialogue(response, versionLigne) : null
+    if (refusVersion) return { ok: false, status: 409, body: { error: refusVersion } }
     const body = await response.json().catch(() => ({}))
     return { ok: false, status: response.status, body }
   }
@@ -464,6 +475,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
   // QA 2026-05-15 — pré-remplit la modale + ouvre en mode édition.
   const handleEdit = (prod: Production) => {
     setEditingId(prod.id)
+    versionLigne.retenir(prod)
     setFormData({
       lotId: prod.lot?.id ? prod.lot.id.toString() : "",
       date: prod.date.split('T')[0],
@@ -851,7 +863,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                 </div>
                 <div className="space-y-2">
                   <Label>Nombre d&apos;œufs *</Label>
-                  <Input name="quantite" type="number" min="0" value={formData.quantite} onChange={(e) => setFormData(f => ({ ...f, quantite: e.target.value }))} placeholder="0" className="text-2xl font-bold text-center" />
+                  <ChampNombre entier name="quantite" min="0" value={formData.quantite} onChange={(e) => setFormData(f => ({ ...f, quantite: e.target.value }))} placeholder="0" className="text-2xl font-bold text-center" />
                 </div>
               </div>
               {/* Bug feedback testeur 2026-05-26 (cmpm7bxyu) — prévision
@@ -886,11 +898,11 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div className="space-y-2">
                   <Label>Casses</Label>
-                  <Input name="casses" type="number" min="0" value={formData.casses} onChange={(e) => setFormData(f => ({ ...f, casses: e.target.value }))} />
+                  <ChampNombre entier name="casses" min="0" value={formData.casses} onChange={(e) => setFormData(f => ({ ...f, casses: e.target.value }))} />
                 </div>
                 <div className="space-y-2">
                   <Label>Œufs souillés</Label>
-                  <Input name="sales" type="number" min="0" value={formData.sales} onChange={(e) => setFormData(f => ({ ...f, sales: e.target.value }))} />
+                  <ChampNombre entier name="sales" min="0" value={formData.sales} onChange={(e) => setFormData(f => ({ ...f, sales: e.target.value }))} />
                 </div>
                 <div className="space-y-2">
                   <Label>Calibre</Label>
@@ -905,9 +917,11 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                   </Select>
                 </div>
               </div>
-              <div className="flex justify-end gap-2 pt-4">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-4">
                 {productionSubmitError && (
-                  <p role="alert" className="mr-auto text-sm text-red-600">{productionSubmitError}</p>
+                  // Pleine largeur sur téléphone : à côté des boutons, un refus
+                  // long débordait à gauche du dialogue.
+                  <p role="alert" className="min-w-0 basis-full break-words text-sm text-red-600 sm:mr-auto sm:basis-auto">{productionSubmitError}</p>
                 )}
                 <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)} disabled={isSubmittingProd}>Annuler</Button>
                 {/* Bug feedback testeur 2026-05-26 (cmploo6ye) — désactiver
@@ -972,8 +986,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                 </div>
                 <div className="space-y-2">
                   <Label>Quantité *</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre entier
                     min="1"
                     value={sortieForm.quantite}
                     onChange={(event) => setSortieForm((form) => ({ ...form, quantite: event.target.value }))}
@@ -1216,6 +1229,8 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
 // ============================================================
 
 interface Vente extends PieceAvecDevise {
+  /** Version de fiche, renvoyée à la modification. */
+  version?: number
   id: number
   date: string
   type: string
@@ -1274,6 +1289,8 @@ function VentesSubTab({ year }: { year?: number } = {}) {
   const [isDialogOpen, setIsDialogOpen] = React.useState(false)
   // QA 2026-05-15 — édition par ligne
   const [editingId, setEditingId] = React.useState<number | null>(null)
+  // Version de la ligne ouverte en modification (refus si elle a changé ailleurs).
+  const versionLigne = useVersionFiche()
   const [isSubmittingVente, setIsSubmittingVente] = React.useState(false)
 
   const [formData, setFormData] = React.useState({
@@ -1308,6 +1325,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
 
   const handleEdit = (v: Vente) => {
     setEditingId(v.id)
+    versionLigne.retenir(v)
     setFormData({
       date: v.date.split('T')[0],
       type: v.type,
@@ -1328,21 +1346,32 @@ function VentesSubTab({ year }: { year?: number } = {}) {
     setIsDialogOpen(true)
   }
 
-  const fetchData = React.useCallback(async () => {
-    setIsLoading(true)
+  // `squelette` à faux : relecture après un règlement (D374). Le tableau reste
+  // monté, et avec lui la fenêtre des règlements ouverte dans sa ligne :
+  // l'utilisateur relit le versement et le reste à payer.
+  // Numéro de la dernière demande : une relecture dépassée (deux règlements
+  // de suite, ou période changée entre-temps) ne remplace pas la liste à jour
+  // et ne retire pas le squelette d'une lecture encore en cours.
+  const demandeVentes = React.useRef(0)
+  const lireVentes = React.useCallback(async (squelette: boolean) => {
+    const numero = ++demandeVentes.current
+    if (squelette) setIsLoading(true)
     try {
       const response = await fetch(`/api/elevage/ventes?limit=500&${parametreAnnee(periode, anneeExercice)}`)
       if (response.ok) {
         const result = await response.json()
+        if (numero !== demandeVentes.current) return
         setVentes(result.data)
         setStats(result.stats)
       }
     } catch {
-      toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les ventes" })
+      if (numero === demandeVentes.current) toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les ventes" })
     } finally {
-      setIsLoading(false)
+      if (numero === demandeVentes.current) setIsLoading(false)
     }
   }, [toast, periode, anneeExercice])
+  const fetchData = React.useCallback(() => lireVentes(true), [lireVentes])
+  const relireApresReglement = React.useCallback(() => { void lireVentes(false) }, [lireVentes])
 
   React.useEffect(() => { fetchData() }, [fetchData])
 
@@ -1357,10 +1386,18 @@ function VentesSubTab({ year }: { year?: number } = {}) {
       toast({ title: "Renseignez le prix unitaire", variant: "destructive" })
       return
     }
+    // D368 — « 4,80 » se lit comme « 4.80 » : le champ numérique du navigateur
+    // avalait la virgule selon sa langue, et la vente partait à 480.
+    const quantiteLue = lireNombreSaisi(formData.quantite)
+    const prixLu = lireNombreSaisi(formData.prixUnitaire)
+    if (quantiteLue === null || prixLu === null || Number.isNaN(quantiteLue) || Number.isNaN(prixLu)) {
+      toast({ title: "Quantité ou prix illisible", description: "Exemple de saisie : 2,5", variant: "destructive" })
+      return
+    }
     // Ticket cms1vqsqu — garde-fous animal vivant : un prix à 0 € n'est admis
     // qu'en cession gratuite explicite, et l'acquéreur est requis (traçabilité).
     if (formData.type === 'animal_vivant') {
-      if (!formData.cessionGratuite && parseFloat(formData.prixUnitaire) <= 0) {
+      if (!formData.cessionGratuite && prixLu <= 0) {
         toast({
           variant: "destructive",
           title: "Prix de vente manquant",
@@ -1406,9 +1443,9 @@ function VentesSubTab({ year }: { year?: number } = {}) {
         date: formData.date,
         type: formData.type,
         description: formData.description || null,
-        quantite: formData.quantite ? parseFloat(formData.quantite) : 0,
+        quantite: quantiteLue,
         unite: formData.unite,
-        prixUnitaire: formData.prixUnitaire ? parseFloat(formData.prixUnitaire) : 0,
+        prixUnitaire: prixLu,
         client: formData.client || null,
         paye: formData.paye,
         modeReglement: formData.modeReglement || null,
@@ -1428,19 +1465,37 @@ function VentesSubTab({ year }: { year?: number } = {}) {
       }
       // Bilan matière du lait (2026-11-03) : une vente de lait cru au-delà de
       // la traite des 7 derniers jours demande confirmation.
-      const envoi = await envoyerAvecConfirmationLait((confirmer) => fetch('/api/elevage/ventes', {
-        method: isEdit ? 'PATCH' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(confirmer ? { ...body, confirmerLaitIndisponible: true } : body),
-      }))
+      // Même mécanisme pour un fromage dont le lot contient du lait écarté, et
+      // pour un stock promis à des commandes de la boutique.
+      const envoi = await envoyerAvecConfirmationLait((confirmer, confirmations) => {
+        const corps = {
+          ...body,
+          ...(confirmer ? { confirmerLaitIndisponible: true } : {}),
+          ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}),
+          ...(confirmations.stockPromis ? { confirmerStockPromis: true } : {}),
+        }
+        return fetch('/api/elevage/ventes', {
+          method: isEdit ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(isEdit ? versionLigne.joindre(corps) : corps),
+        })
+      }, { libelleConfirmerStockPromis: "Vendre quand même" })
       if (!envoi) return
       const { res: response, json } = envoi
+      // Vente modifiée ailleurs : la saisie reste ouverte, un second envoi l'impose.
+      if (isEdit && response.status === 409 && json?.code === "MODIFIE_AILLEURS") {
+        const conflit = { message: String(json.error ?? "Cette fiche a été modifiée depuis son ouverture."), versionActuelle: typeof json.versionActuelle === "number" ? json.versionActuelle : null }
+        versionLigne.adopter(conflit.versionActuelle)
+        toast({ variant: "destructive", title: "Modifiée ailleurs", description: messageConflitDialogue(conflit) })
+        return
+      }
       if (!response.ok) {
         // Ticket cms1vqsqu — afficher le message précis de l'API (garde-fous).
         toast({ variant: "destructive", title: "Erreur", description: json?.error || "Impossible d'enregistrer" })
         return
       }
-      const total = parseFloat(formData.quantite) * parseFloat(formData.prixUnitaire)
+      // Montant enregistré par le serveur, pas un second calcul (FB-5WCAQ8).
+      const total = typeof json?.data?.prixTotal === "number" ? json.data.prixTotal : arrondiEuros(quantiteLue * prixLu)
       toast({
         title: "Vente enregistrée",
         description: formData.cessionGratuite ? "Cession à titre gratuit" : formatMontant(total),
@@ -1464,7 +1519,9 @@ function VentesSubTab({ year }: { year?: number } = {}) {
     try {
       const res = await fetch(`/api/elevage/ventes?id=${id}`, { method: 'DELETE' })
       if (res.ok) {
-        toast({ title: "Vente supprimée" })
+        // `info` : le fromage rendu est encore en affinage, il reste à le marquer prêt.
+        const p = await res.json().catch(() => null)
+        toast({ title: "Vente supprimée", description: p?.info })
         fetchData()
       } else {
         const p = await res.json().catch(() => null)
@@ -1559,7 +1616,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                 <div className="space-y-2">
                   <Label>Quantité *</Label>
-                  <Input type="number" step="0.01" value={formData.quantite} onChange={(e) => setFormData(f => ({ ...f, quantite: e.target.value }))} />
+                  <ChampDecimal name="quantite" value={formData.quantite} onValeur={(v) => setFormData(f => ({ ...f, quantite: v }))} />
                 </div>
                 <div className="space-y-2">
                   <Label>Unité *</Label>
@@ -1577,13 +1634,12 @@ function VentesSubTab({ year }: { year?: number } = {}) {
                 <div className="space-y-2">
                   <Label>Prix unit. *</Label>
                   {/* Ticket cms1vqsqu — prix verrouillé à 0 quand cession gratuite. */}
-                  <Input type="number" step="any" value={formData.prixUnitaire} onChange={(e) => setFormData(f => ({ ...f, prixUnitaire: e.target.value }))} placeholder={symbole} disabled={formData.cessionGratuite} />
+                  <ChampDecimal name="prixUnitaire" value={formData.prixUnitaire} onValeur={(v) => setFormData(f => ({ ...f, prixUnitaire: v }))} placeholder={symbole} disabled={formData.cessionGratuite} />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="vente-taux-tva">TVA *</Label>
-                  <Input
+                  <ChampNombre
                     id="vente-taux-tva"
-                    type="number"
                     min="0"
                     max="100"
                     step="0.1"
@@ -1637,7 +1693,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
                 <div className="text-center py-2 bg-green-50 rounded-lg">
                   <span className="text-sm text-muted-foreground">Total: </span>
                   <span className="text-xl font-bold text-green-700">
-                    {formatMontant(parseFloat(formData.quantite) * parseFloat(formData.prixUnitaire))}
+                    {formatMontant((lireNombreSaisi(formData.quantite) || 0) * (lireNombreSaisi(formData.prixUnitaire) || 0))}
                   </span>
                 </div>
               )}
@@ -1707,7 +1763,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1 justify-end">
-                        {vente.prixTotal > 0 && <ReglementsDialog type={vente.factureId ? "Facture" : "VenteProduit"} id={vente.factureId ?? vente.id} onChange={fetchData} />}
+                        {vente.prixTotal > 0 && <ReglementsDialog type={vente.factureId ? "Facture" : "VenteProduit"} id={vente.factureId ?? vente.id} onChange={relireApresReglement} />}
                         {vente.factureId ? <Link href="/comptabilite/factures" className="text-xs underline">Suivre la facture</Link> : <Button variant="ghost" size="sm" onClick={() => handleEdit(vente)} title="Modifier" className="text-slate-600 hover:text-slate-900">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>}
@@ -1733,6 +1789,8 @@ function VentesSubTab({ year }: { year?: number } = {}) {
 // ============================================================
 
 interface Abattage {
+  /** Version de fiche, renvoyée à la modification. */
+  version?: number
   id: number
   date: string
   quantite: number
@@ -1778,6 +1836,8 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
   const [especeFilter, setEspeceFilter] = React.useState<Set<string>>(new Set())
   // QA 2026-05-15 — édition par ligne
   const [editingId, setEditingId] = React.useState<number | null>(null)
+  // Version de la ligne ouverte en modification (refus si elle a changé ailleurs).
+  const versionLigne = useVersionFiche()
   const [isSubmittingAbattage, setIsSubmittingAbattage] = React.useState(false)
 
   const [formData, setFormData] = React.useState({
@@ -1793,16 +1853,17 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
 
   const handleEdit = (a: Abattage) => {
     setEditingId(a.id)
+    versionLigne.retenir(a)
     setFormData({
       lotId: a.lot?.id ? a.lot.id.toString() : "",
       // Jour civil, celui que le PATCH compare : `split('T')` lisait la veille
       // d'un abattage horodaté entre minuit et 2 h (heure de Paris).
       date: jourCivilStocke(a.date) ?? "",
       quantite: a.quantite.toString(),
-      poidsVif: a.poidsVif ? a.poidsVif.toString() : "",
-      poidsCarcasse: a.poidsCarcasse ? a.poidsCarcasse.toString() : "",
+      poidsVif: versChampNombre(a.poidsVif),
+      poidsCarcasse: versChampNombre(a.poidsCarcasse),
       destination: a.destination ?? "auto_consommation",
-      prixVente: a.prixVente ? a.prixVente.toString() : "",
+      prixVente: versChampNombre(a.prixVente),
       lieu: a.lieu ?? "",
       notes: a.notes ?? "",
       nEtablissementDestination: a.nEtablissementDestination ?? "",
@@ -1897,10 +1958,10 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
         lotId: submittedLotId ? parseInt(submittedLotId) : null,
         date: formData.date,
         quantite: formData.quantite ? parseInt(formData.quantite) : 1,
-        poidsVif: formData.poidsVif ? parseFloat(formData.poidsVif) : null,
-        poidsCarcasse: formData.poidsCarcasse ? parseFloat(formData.poidsCarcasse) : null,
+        poidsVif: lireNombreSaisi(formData.poidsVif),
+        poidsCarcasse: lireNombreSaisi(formData.poidsCarcasse),
         destination: formData.destination,
-        prixVente: formData.destination === 'vente' && formData.prixVente ? parseFloat(formData.prixVente) : null,
+        prixVente: formData.destination === 'vente' ? lireNombreSaisi(formData.prixVente) : null,
         lieu: formData.lieu || null,
         nEtablissementDestination: formData.nEtablissementDestination.trim() || null,
         notes: formData.notes || null,
@@ -1908,8 +1969,14 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
       const response = await fetch('/api/elevage/abattages', {
         method: isEdit ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(isEdit ? versionLigne.joindre(body) : body),
       })
+      // Abattage modifié ailleurs : la saisie reste ouverte, un second envoi l'impose.
+      const refusVersion = isEdit ? await refusDansDialogue(response, versionLigne) : null
+      if (refusVersion) {
+        toast({ variant: "destructive", title: "Modifié ailleurs", description: refusVersion })
+        return
+      }
       if (!response.ok) {
         // Revue 2026-10-20 — le refus de la route (plafond des têtes
         // collectives, temps d'attente…) se lit tel quel, comme dans AnimauxTab.
@@ -2029,7 +2096,7 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2"><Label>Date</Label><Input type="date" value={formData.date} onChange={(e) => setFormData(f => ({ ...f, date: e.target.value }))} /></div>
-                <div className="space-y-2"><Label>Quantité</Label><Input type="number" min="1" max={(() => {
+                <div className="space-y-2"><Label>Quantité</Label><ChampNombre entier min="1" max={(() => {
                   // Plafond de la route (POST) : part collective du lot choisi. Une
                   // modification (PATCH) n'est pas plafonnée par la route.
                   const lot = editingId === null ? lots.find((l) => l.id.toString() === formData.lotId) : undefined
@@ -2037,8 +2104,8 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
                 })()} value={formData.quantite} onChange={(e) => setFormData(f => ({ ...f, quantite: e.target.value }))} /></div>
               </div>
               <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2"><Label>Poids vif (kg)</Label><Input type="number" step="0.1" value={formData.poidsVif} onChange={(e) => setFormData(f => ({ ...f, poidsVif: e.target.value }))} /></div>
-                <div className="space-y-2"><Label>Poids carcasse (kg)</Label><Input type="number" step="0.1" value={formData.poidsCarcasse} onChange={(e) => setFormData(f => ({ ...f, poidsCarcasse: e.target.value }))} /></div>
+                <div className="space-y-2"><Label>Poids vif (kg)</Label><ChampDecimal name="poidsVif" value={formData.poidsVif} onValeur={(v) => setFormData(f => ({ ...f, poidsVif: v }))} /></div>
+                <div className="space-y-2"><Label>Poids carcasse (kg)</Label><ChampDecimal name="poidsCarcasse" value={formData.poidsCarcasse} onValeur={(v) => setFormData(f => ({ ...f, poidsCarcasse: v }))} /></div>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
@@ -2052,7 +2119,7 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-2"><Label>Prix vente</Label><Input type="number" step="0.01" value={formData.prixVente} onChange={(e) => setFormData(f => ({ ...f, prixVente: e.target.value }))} disabled={formData.destination !== 'vente'} /></div>
+                <div className="space-y-2"><Label>Prix vente</Label><ChampDecimal name="prixVente" value={formData.prixVente} onValeur={(v) => setFormData(f => ({ ...f, prixVente: v }))} disabled={formData.destination !== 'vente'} /></div>
               </div>
               {formData.destination === 'vente' && <p className="text-sm text-muted-foreground">La vente est enregistrée payée. Pour une vente à crédit, décochez « Encaissement confirmé » depuis Comptabilité &gt; Transactions, bouton « Règlement et pièce ».</p>}
               {/* Ticket cmsog52qx — lieu et notes étaient persistés (formData/API) mais absents du dialog. */}

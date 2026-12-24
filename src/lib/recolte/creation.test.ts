@@ -35,7 +35,7 @@ describe('saisie de récoltes du formulaire et de l’assistant', () => {
     const resultat = await creerRecoltes('ferme', [entree], true)
     expect(resultat.ok).toBe(true)
     expect(mocks.recolte).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ quantite: 0.75, unite: 'kg', userId: 'ferme', statutBioSnapshot: 'AB' }) }))
-    expect(mocks.culture).toHaveBeenCalledWith({ where: { id: 1 }, data: { recolteFaite: true, dateRecolte: new Date('2026-10-26'), dateRecoltePlan: tomate.dateRecolte } })
+    expect(mocks.culture).toHaveBeenCalledWith({ where: { id: 1 }, data: { recolteFaite: true, dateRecolte: new Date('2026-10-26'), dateRecoltePlan: tomate.dateRecolte, version: { increment: 1 } } })
     expect(mocks.invalider).toHaveBeenCalledWith('ferme')
   })
 
@@ -60,6 +60,22 @@ describe('saisie de récoltes du formulaire et de l’assistant', () => {
     expect(mocks.transaction).not.toHaveBeenCalled()
   })
 
+  it.each([[2.5678, undefined], [1.2345, 'kg'], [250.5, 'g'], [0, undefined]])('refuse %s (%s) : ni plus fin que le gramme, ni zéro', async (quantite, unite) => {
+    expect((await creerRecoltes('ferme', [{ ...entree, quantite, unite }])).ok).toBe(false)
+    expect(mocks.transaction).not.toHaveBeenCalled()
+    expect((await preparerRecoltes('ferme', [{ ...entree, quantite: 2.567, unite: undefined }])).ok).toBe(true)
+  })
+
+  it('refuse la récolte si la plantation a été repoussée entre la préparation et l’écriture', async () => {
+    mocks.transaction.mockImplementation(async fn => fn({
+      $queryRaw: vi.fn(async () => []), recolte: { create: mocks.recolte }, intervention: { findMany: vi.fn(async () => []) },
+      culture: { update: mocks.culture, findMany: vi.fn(async () => [{ ...tomate, datePlantation: new Date('2026-11-05'), plantationFaite: false }]) },
+    }))
+    expect(await creerRecoltes('ferme', [entree], true)).toMatchObject({ ok: false, champ: 'date', error: expect.stringContaining('ne peut pas précéder la plantation') })
+    expect(mocks.recolte).not.toHaveBeenCalled()
+    expect(mocks.culture).not.toHaveBeenCalled()
+  })
+
   it('refuse les pièces au lieu d’inventer leur poids', async () => {
     expect(await preparerRecoltes('ferme', [{ ...entree, quantite: 12, unite: 'piece' }], true)).toMatchObject({ ok: false, error: expect.stringContaining('Quelle quantité') })
     expect(mocks.transaction).not.toHaveBeenCalled()
@@ -77,6 +93,13 @@ describe('saisie de récoltes du formulaire et de l’assistant', () => {
       expect((await creerRecoltes('ferme', [{ ...entree, ...changement }], true)).ok).toBe(false)
     }
     expect(mocks.transaction).not.toHaveBeenCalled()
+  })
+
+  it('refuse une péremption antérieure à la récolte et accepte le jour même', async () => {
+    const refus = await creerRecoltes('ferme', [{ ...entree, datePeremption: '2026-10-25' }], true)
+    expect(refus).toMatchObject({ ok: false, champ: 'datePeremption', error: expect.stringContaining('La péremption (25/10/2026) précède la récolte (26/10/2026)') })
+    expect(mocks.transaction).not.toHaveBeenCalled()
+    expect((await preparerRecoltes('ferme', [{ ...entree, datePeremption: '2026-10-26' }])).ok).toBe(true)
   })
 
   it('refuse une récolte datée au-delà de demain, sans rien écrire', async () => {

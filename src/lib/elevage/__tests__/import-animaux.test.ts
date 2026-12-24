@@ -25,6 +25,16 @@ describe('import CSV animaux', () => {
     })
   })
 
+  it('garde une note sur deux lignes entre guillemets, sans refuser le fichier', () => {
+    const fichier = 'espece;nom;notes\nchevre_alpine;Neige;"Parage prévu mardi.\nSurveiller le pied gauche."\r\nchevre_alpine;Brume;"Dit ""la douce"""\n'
+    const { rows } = parseAnimauxCsv(fichier)
+    expect(rows).toHaveLength(2)
+    expect(rows[0].notes).toBe('Parage prévu mardi.\nSurveiller le pied gauche.')
+    expect(rows[1]).toMatchObject({ nom: 'Brume', notes: 'Dit "la douce"' })
+    // Un guillemet vraiment jamais refermé reste une erreur de fichier.
+    expect(() => parseAnimauxCsv('espece;notes\nchevre_alpine;"jamais fermé\nchevre_alpine;autre')).toThrow(/Guillemet/)
+  })
+
   it('refuse un fichier sans colonne espece', () => {
     expect(() => parseAnimauxCsv('nom;race\nNeige;Alpine')).toThrow(/espece/)
   })
@@ -90,6 +100,11 @@ describe('import CSV animaux', () => {
     expect(problemes.join(' ')).toContain('« carte grise »')
     expect(problemes.join(' ')).toContain('« 0204 »')
     expect(problemes.join(' ')).toContain('« plumes »')
+  })
+
+  it('signale une arrivée antérieure à la naissance, quel que soit le format des dates (D220)', () => {
+    expect(problemesLigne(ligne({ date_naissance: '20/11/2026', date_arrivee: '2026-11-19' })).join(' ')).toContain('antérieure à la date de naissance')
+    expect(problemesLigne(ligne({ date_naissance: '20/11/2026', date_arrivee: '20/11/2026' }))).toEqual([])
   })
 
   it("contrôle l'identifiant contre son type avant l'envoi", () => {

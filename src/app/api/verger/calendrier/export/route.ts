@@ -57,13 +57,15 @@ export async function GET(request: NextRequest) {
   } else {
     const arbres = await prisma.arbre.findMany({
       where: filtreArbresVivants(userId),
-      select: { espece: true },
+      select: { espece: true, type: true },
     })
-    const especesUniques = [...new Set(arbres.map((a) => a.espece).filter(Boolean))] as string[]
+    // Le type de l'arbre compte, comme à l'écran : un châtaignier conduit en
+    // forestier n'a pas le calendrier de récolte du fruitier (D143).
     const seen = new Set<string>()
     profiles = []
-    for (const esp of especesUniques) {
-      const p = findTreeCareProfile(esp)
+    for (const { espece: esp, type } of arbres) {
+      if (!esp) continue
+      const p = findTreeCareProfile(esp, type)
       if (p && !seen.has(p.espece)) {
         seen.add(p.espece)
         profiles.push(p)
@@ -106,26 +108,26 @@ export async function GET(request: NextRequest) {
     const monthW = (pageWidth - especeColW) / 12
     const rowH = 20
 
-    // En-tête tableau
-    doc.fontSize(9).font("Helvetica-Bold").fillColor("#0f172a")
-    doc.rect(30, startY, pageWidth, rowH).fill("#f1f5f9")
-    doc.fillColor("#0f172a").text("Espèce", 35, startY + 6, { width: especeColW - 10 })
-    for (let m = 0; m < 12; m++) {
-      doc.text(
-        MOIS[m],
-        30 + especeColW + m * monthW,
-        startY + 6,
-        { width: monthW, align: "center" }
-      )
+    // En-tête du tableau, redessiné en haut de chaque page : les mois
+    // manquaient sur la seconde (équipe debug, D144).
+    const dessinerEntete = (yEntete: number) => {
+      doc.fontSize(9).font("Helvetica-Bold").fillColor("#0f172a")
+      doc.rect(30, yEntete, pageWidth, rowH).fill("#f1f5f9")
+      doc.fillColor("#0f172a").text("Espèce", 35, yEntete + 6, { width: especeColW - 10 })
+      for (let m = 0; m < 12; m++) {
+        doc.text(MOIS[m], 30 + especeColW + m * monthW, yEntete + 6, { width: monthW, align: "center" })
+      }
+      doc.fontSize(8).font("Helvetica")
     }
+    dessinerEntete(startY)
 
     // Lignes
     let y = startY + rowH
-    doc.fontSize(8).font("Helvetica")
     for (const profile of profiles) {
       if (y + rowH > doc.page.height - 60) {
         doc.addPage()
-        y = 40
+        dessinerEntete(40)
+        y = 40 + rowH
       }
       // Espece
       doc.fillColor("#0f172a").font("Helvetica-Bold")

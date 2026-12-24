@@ -42,6 +42,14 @@ describe("LigneTache", () => {
     expect(html).not.toContain("de retard")
     expect(html).not.toContain("Reporter")
   })
+
+  it("date une étape faite de sa réalisation, pas d'une échéance", () => {
+    const html = renderToStaticMarkup(
+      createElement(LigneTache, { type: "semis", especeNom: "Carotte", fait: true, date: "2026-12-08T00:00:00.000Z", retardJours: 0, onAction: () => {} }),
+    )
+    expect(html).toContain("Fait le 08/12")
+    expect(html).not.toContain("Prévu le")
+  })
 })
 
 describe("varieteAffichable", () => {

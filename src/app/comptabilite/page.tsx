@@ -155,6 +155,8 @@ type TotalDeviseApi = { monnaie: Devise | null; total: number; count?: number }
 
 interface ComptaStats {
   stats: {
+    /** Vrai quand le compte collecte la TVA : les montants affichés sont TTC. */
+    collecteTva?: boolean
     // Totaux historiques : `null` dès que deux devises coexistent ; le voisin
     // `…ParDevise` porte alors un total par devise, jamais additionnés.
     revenus: number | null
@@ -195,6 +197,7 @@ interface ComptaStats {
     stocksBas: number
     // QA 2026-05-15 — Bug #5
     commandesEnAttente?: number
+    commandesEnAttentePayees?: number
     commandesEnAttenteTotal?: number | null
     commandesEnAttenteTotalParDevise?: TotalDeviseApi[]
   }
@@ -401,7 +404,7 @@ export default function DashboardComptabilite() {
                 <CardHeader className="pb-2">
                   <CardTitle className={`text-sm font-medium ${kpiSubtleClass("revenu")} flex items-center gap-2`}>
                     <TrendingUp className="h-4 w-4" />
-                    Revenus {selectedYear}
+                    Revenus {selectedYear}{data.stats.collecteTva ? ' TTC' : ''}
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
@@ -437,7 +440,7 @@ export default function DashboardComptabilite() {
                 <CardHeader className="pb-2">
                   <CardTitle className={`text-sm font-medium ${kpiSubtleClass("depense")} flex items-center gap-2`}>
                     <TrendingDown className="h-4 w-4" />
-                    Dépenses {selectedYear}
+                    Dépenses {selectedYear}{data.stats.collecteTva ? ' TTC' : ''}
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
@@ -459,7 +462,7 @@ export default function DashboardComptabilite() {
                   {/* Ancien texte blanc sur carte saturée : invisible depuis les cartes à plat (kpi-theme). */}
                   <CardTitle className={`text-sm font-medium ${kpiSubtleClass((data.stats.benefice ?? 0) >= 0 ? "revenu" : "depense")} flex items-center gap-2`}>
                     <Wallet className="h-4 w-4" />
-                    {data.stats.benefice === null ? 'Résultat par devise' : data.stats.benefice >= 0 ? 'Bénéfice' : 'Perte'}
+                    {data.stats.benefice === null ? 'Résultat par devise' : data.stats.benefice >= 0 ? 'Bénéfice' : 'Perte'}{data.stats.collecteTva ? ' TTC' : ''}
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
@@ -468,6 +471,9 @@ export default function DashboardComptabilite() {
                       ? totauxParDevise(data.stats.beneficeParDevise, null)
                       : formatUnique(data.stats.beneficeParDevise, Math.abs(data.stats.benefice))}
                   </p>
+                  {data.stats.collecteTva && (
+                    <p className="mt-1 text-xs opacity-80">Montants toutes taxes comprises. Le résultat hors taxes est celui du FEC.</p>
+                  )}
                 </CardContent>
               </Card>
 
@@ -540,7 +546,9 @@ export default function DashboardComptabilite() {
                     {data.stats.commandesEnAttente} commande(s) ({totauxParDevise(data.stats.commandesEnAttenteTotalParDevise, data.stats.commandesEnAttenteTotal)})
                   </p>
                   <p className="text-xs text-blue-700 mt-1">
-                    Statut Nouveau / Confirmée / Prête — sera comptabilisé à la livraison.
+                    {(data.stats.commandesEnAttentePayees ?? 0) > 0
+                      ? `Statut Nouveau / Confirmée / Prête. ${data.stats.commandesEnAttentePayees} déjà payée(s) : leur recette est déjà comptabilisée. Les autres le seront au paiement ou à la livraison.`
+                      : 'Statut Nouveau / Confirmée / Prête — sera comptabilisé au paiement ou, à défaut, à la livraison.'}
                   </p>
                 <p className="mt-2 flex items-center gap-1 text-sm font-medium text-blue-800 group-hover:underline">Voir les commandes<ArrowRight className="h-4 w-4" /></p>
                 </CardContent>

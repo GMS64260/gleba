@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/elevage/attente-lait', () => ({
   ciblesLaitAffectees: vi.fn().mockResolvedValue([]),
-  resyncEcartementLait: vi.fn().mockResolvedValue(undefined),
+  resyncEcartementLait: vi.fn().mockResolvedValue({ ecartees: [], reintegrees: [] }),
 }))
 vi.mock('@/lib/auto-compta', () => ({
   createDepenseFromSoinAnimal: mocks.syncDepense,

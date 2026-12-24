@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { acheteurDeFacture, adresseDeFiche, clientDesigneParNom, identiteAcheteur, instantaneAcheteur, normaliserNomClient } from '../rattachement-client'
+import { acheteurDeFacture, adresseDeFiche, clientChoisi, clientDesigneParNom, identiteAcheteur, instantaneAcheteur, nomDePlusieursFiches, normaliserNomClient, optionsClients } from '../rattachement-client'
 
 describe('normaliserNomClient', () => {
   it('ignore casse, accents et espaces superflus', () => {
@@ -33,6 +33,51 @@ describe('clientDesigneParNom', () => {
 
   it('ne choisit pas entre deux homonymes', () => {
     expect(clientDesigneParNom([...fiches, { id: 11, nom: 'RESTAURANT DU PORT' }], 'Restaurant du Port')).toBeNull()
+  })
+})
+
+// Revue du 2026-12-19 : deux clients du même nom (Pau, Lyon) étaient
+// indiscernables dans « Vendre cette récolte », et choisir le second facturait
+// le premier.
+describe('optionsClients', () => {
+  const pau = { id: 901, nom: 'Camille Martin', ville: 'Pau', email: 'camille@pau.test' }
+  const lyon = { id: 902, nom: 'Camille Martin', ville: 'Lyon', email: 'camille@lyon.test' }
+  const seule = { id: 903, nom: 'Épicerie du Marché', ville: 'Pau', email: null }
+
+  it('distingue deux homonymes et rend la fiche choisie, pas la première du nom', () => {
+    const options = optionsClients([pau, seule, lyon])
+    expect(options.map((o) => o.label)).toEqual(['Camille Martin · Pau · camille@pau.test', 'Épicerie du Marché', 'Camille Martin · Lyon · camille@lyon.test'])
+    expect(clientChoisi(options, options[2].value)).toBe(lyon)
+    expect(clientChoisi(options, options[0].value)).toBe(pau)
+  })
+
+  it('laisse un nom unique tel quel, choisi ou saisi en entier', () => {
+    const options = optionsClients([pau, seule, lyon])
+    expect(clientChoisi(options, 'Épicerie du Marché')).toBe(seule)
+    expect(clientChoisi(options, 'Client de passage')).toBeNull()
+    expect(nomDePlusieursFiches([pau, seule, lyon], 'Épicerie du Marché')).toBe(false)
+  })
+
+  it('ne devine pas entre deux homonymes quand le nom est saisi à la main', () => {
+    const fiches = [pau, seule, lyon]
+    expect(clientChoisi(optionsClients(fiches), 'Camille Martin')).toBeNull()
+    expect(nomDePlusieursFiches(fiches, ' camille  MARTIN ')).toBe(true)
+    expect(nomDePlusieursFiches(fiches, '')).toBe(false)
+  })
+
+  it('un repère de la liste retouché n’est pas pris pour un nom : il faut choisir', () => {
+    const fiches = [pau, seule, lyon]
+    const retouche = 'Camille Martin · Lyon · camille@lyon.tes'
+    expect(clientChoisi(optionsClients(fiches), retouche)).toBeNull()
+    expect(nomDePlusieursFiches(fiches, retouche)).toBe(true)
+  })
+
+  it('termine par le numéro de fiche quand rien d’autre ne les distingue', () => {
+    const labels = (fiches: Parameters<typeof optionsClients>[0]) => optionsClients(fiches).map((o) => o.label)
+    expect(labels([{ id: 1, nom: 'Dupont' }, { id: 2, nom: 'DUPONT ' }])).toEqual(['Dupont · fiche n° 1', 'DUPONT · fiche n° 2'])
+    expect(labels([{ id: 1, nom: 'Dupont', ville: 'Pau' }, { id: 2, nom: 'Dupont', ville: 'pau' }])).toEqual(['Dupont · Pau · fiche n° 1', 'Dupont · pau · fiche n° 2'])
+    // Le seul des deux sans repère ne garde pas le nom nu.
+    expect(labels([{ id: 1, nom: 'Dupont' }, { id: 2, nom: 'Dupont', telephone: '05 00 00 00 00' }])).toEqual(['Dupont · fiche n° 1', 'Dupont · 05 00 00 00 00'])
   })
 })
 

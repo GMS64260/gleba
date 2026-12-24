@@ -1,3 +1,4 @@
+import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { darIndicatifApresCorrection, MESSAGE_NATURE_AVEC_AMM, natureContreditAmm } from '@/lib/phyto/delai-avant-recolte'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
@@ -541,6 +542,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
+/** L'arrosage noté à remplacer n'existe plus : un autre envoi l'a déjà complété. */
+class ArrosageDejaComplete extends Error {}
+
 export async function POST(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
@@ -579,6 +583,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: MESSAGE_NATURE_AVEC_AMM, champ: 'natureProduit' }, { status: 400 })
     }
 
+    const remplace = Number(body.remplaceArrosageNoteId)
     const intervention = await prisma.$transaction(async tx => {
       await verrouillerReglements(tx, session!.user.id)
       // Contexte du registre (culture, localisation, conduite biologique)
@@ -693,29 +698,32 @@ export async function POST(request: NextRequest) {
       if (intervention.coutTotal && intervention.coutTotal > 0) {
         await createDepenseFromIntervention(userId, intervention, tx)
       }
+      // « Modifier » un arrosage noté : l'intervention complète (volume, durée)
+      // remplace la trace « Noter », sans double compte (ticket QA cmv2rfmzl).
+      // Seulement pour un arrosage réalisé : une intervention « planifiée » ne
+      // remplace pas un arrosage qui a eu lieu. La trace est retirée DANS la
+      // transaction, sous le verrou par compte pris plus haut : un second
+      // onglet qui complète le même arrosage ne trouve plus la trace, et rien
+      // n'est créé (double volume au registre, équipe debug, D265).
+      if (intervention.type === 'arrosage' && intervention.fait && Number.isInteger(remplace) && remplace > 0) {
+        const retrait = await supprimerArrosageNote({ userId, traceId: remplace, db: tx })
+        if (!retrait.supprime) throw new ArrosageDejaComplete()
+      }
       return intervention
     })
 
-    // « Modifier » un arrosage noté : l'intervention complète (volume, durée)
-    // remplace la trace « Noter », sans double compte (ticket QA cmv2rfmzl).
-    // Seulement pour un arrosage réalisé : une intervention « planifiée » ne
-    // remplace pas un arrosage qui a eu lieu. Un échec de suppression laisse la
-    // trace (le plein l'emporte dans le bilan) plutôt que de renvoyer une 500
-    // qui ferait recréer l'intervention.
-    const remplace = Number(body.remplaceArrosageNoteId)
-    if (intervention.type === 'arrosage' && intervention.fait && Number.isInteger(remplace) && remplace > 0) {
-      try {
-        await supprimerArrosageNote({ userId, traceId: remplace })
-      } catch (e) {
-        console.error('POST /api/interventions : trace d\'arrosage non remplacée', e)
-      }
-    }
     // Un arrosage saisi ici nourrit le bilan hydrique (ticket QA cmv2rdmdn).
     invalidateKpi(userId)
     irrigationCache.invalidateUser(userId)
 
     return NextResponse.json(intervention, { status: 201 })
   } catch (err) {
+    if (err instanceof ArrosageDejaComplete) {
+      return NextResponse.json(
+        { error: "Cet arrosage noté a déjà été complété ou supprimé (autre onglet ?). Rien n'a été enregistré : rechargez la page." },
+        { status: 409 },
+      )
+    }
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error('Erreur POST /api/interventions:', err)
     return NextResponse.json({ error: 'Erreur serveur' }, { status: 500 })
@@ -729,11 +737,15 @@ export async function PATCH(request: NextRequest) {
   try {
     const body = await request.json()
     const userId = session.user.id
-    const { id, ...updates } = body
+    const { id, versionLue: _versionEnvoyee, ...updates } = body
+    void _versionEnvoyee
 
     if (!id) {
       return NextResponse.json({ error: 'ID requis' }, { status: 400 })
     }
+    const lectureVersion = lireVersionLue(body)
+    if (!lectureVersion.ok) return NextResponse.json({ error: lectureVersion.erreur }, { status: 400 })
+    const versionLue = lectureVersion.version
 
     // QA cmsjk2k5n — le PATCH ne validait rien (contrairement au POST) : une
     // dose ou une surface négative (−1 L/ha, −10 m²) était persistée telle
@@ -782,8 +794,12 @@ export async function PATCH(request: NextRequest) {
       // Les écritures d'une même exploitation sont sérialisées par ce verrou :
       // la ligne relue ici est l'état courant sur lequel tout se décide
       // (provenance du délai, contrôles, contexte du registre, journal).
+      // Le verrou ci-dessus n'arrête que les écritures qui le prennent : la
+      // ligne est verrouillée pour que la version lue soit celle qu'on écrit.
+      await tx.$queryRaw`SELECT id FROM interventions WHERE id = ${parseInt(id)} AND user_id = ${userId} FOR UPDATE`
       const existing = await tx.intervention.findFirst({ where: { id: parseInt(id), userId } })
       if (!existing) throw new RefusModification('Intervention non trouvée', 404)
+      if (versionFichePerimee(versionLue, existing)) throw new FicheModifieeAilleurs('Intervention', existing.version)
 
       // Seules les références modifiées sont revalidées : sans clé étrangère, une
       // culture supprimée ou une planche renommée depuis la saisie reste stockée,
@@ -955,7 +971,7 @@ export async function PATCH(request: NextRequest) {
           data.substancesActives = phyto.produit.substanceActive
         }
       }
-      const updated = await tx.intervention.update({ where: { id: parseInt(id), userId }, data })
+      const updated = await tx.intervention.update({ where: { id: parseInt(id), userId }, data: { ...data, ...INCREMENT_VERSION } })
       // Arrêté du 24 décembre 2025, art. 3 : l'état d'avant d'un traitement
       // réalisé reste retrouvable (revue de conformité du 2026-11-12, C3).
       if (interventionAuRegistre(existing)) {
@@ -979,6 +995,7 @@ export async function PATCH(request: NextRequest) {
     irrigationCache.invalidateUser(userId)
     return NextResponse.json(updated)
   } catch (err) {
+    if (err instanceof FicheModifieeAilleurs) return err.reponse()
     if (err instanceof RefusModification) {
       return NextResponse.json({ error: err.message, ...(err.champ ? { champ: err.champ } : {}) }, { status: err.status })
     }

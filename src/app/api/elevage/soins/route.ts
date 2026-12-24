@@ -1,4 +1,7 @@
-import { creerSoinAnimal } from '@/lib/elevage/creation-soin'
+import { apresDemain, MESSAGE_SOIN_FAIT_FUTUR } from '@/lib/interventions/date-realisee'
+import { jourCivilStocke } from '@/lib/jour-civil'
+import { jourChange } from '@/lib/elevage/chronologie'
+import { creerSoinAnimal, materialiserRappelSoinFait } from '@/lib/elevage/creation-soin'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -20,16 +23,19 @@ import { NextRequest, NextResponse } from 'next/server'
 import { Prisma, type SoinAnimal } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
+import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVersionLue } from '@/lib/api/version-fiche'
 import { createDepenseFromSoinAnimal } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
 import { soinPatchSchema } from '@/lib/validations/elevage-soin'
 import { lireInjections, synchroniserInjections, fenetresAttenteDepuisInjections } from '@/lib/elevage/injections-protocole'
+import { MESSAGE_REOUVERTURE_PAR_INJECTION, reouvertureParInjection } from '@/lib/elevage/injections'
 import { dateSoinRetenue } from '@/lib/elevage/date-soin'
 import { lotMedicamentPerime, refusUnitePrelevement } from '@/lib/elevage/stock-medicament'
 // Review caprin 2026-07-22 — écartement du lait recalculé depuis la vérité
 // (recompute-from-truth), cross-granularité individu↔lot et symétrique
 // POST/PATCH/DELETE. Cf. src/lib/elevage/attente-lait.ts.
 import { ciblesLaitAffectees, resyncEcartementLait } from '@/lib/elevage/attente-lait'
+import { champFromagesEcartes, fromagesTouchesParEcartement, type SignalementFromages } from '@/lib/elevage/fromages-lait-ecarte'
 import { fenetreSoin, restituerPrelevement, supprimerSoin } from '@/lib/elevage/suppression-soin'
 import { controlerAnnulation, journaliserAnnulationSoin, MESSAGE_ANNULATION_REQUISE } from '@/lib/elevage/annulation-soin'
 import { whereSoinAnimalPresent } from '@/lib/elevage/soins-a-faire'
@@ -178,6 +184,9 @@ export async function PATCH(request: NextRequest) {
 
   try {
     const corps = await request.json()
+    // Version de fiche : le formulaire resté ouvert ne réécrit pas ce qui a changé ailleurs.
+    const lecture = lireVersionLue(corps)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
     const parsed = soinPatchSchema.safeParse(corps)
     if (!parsed.success) {
       return NextResponse.json({ error: 'Données invalides', details: parsed.error.flatten() }, { status: 400 })
@@ -223,6 +232,12 @@ export async function PATCH(request: NextRequest) {
         updateData.datePrevue = existing.date
       }
       updateData.date = newDate
+    }
+    // Même règle qu'à la création, si la date change ou si le soin devient fait.
+    const seraFait = fait !== undefined ? fait : existing.fait
+    if (seraFait && (updateData.date !== undefined || (fait === true && !existing.fait))
+      && apresDemain((updateData.date as Date | undefined) ?? existing.date)) {
+      return NextResponse.json({ error: MESSAGE_SOIN_FAIT_FUTUR, champ: 'date' }, { status: 422 })
     }
     if (notes !== undefined) updateData.notes = notes
     if (type !== undefined) updateData.type = type
@@ -411,8 +426,11 @@ export async function PATCH(request: NextRequest) {
       }
     }
 
+    let rappelCree: number | null = null
+    let fromagesEcartes: SignalementFromages | null = null
     const soin = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
+      await controlerVersionFiche(tx, 'soins_animaux', id, lecture.version, 'Soin')
       // L'état du prélèvement se relit SOUS le mutex : sur `existing` (lu avant
       // la transaction), deux « Fait » envoyés ensemble voyaient chacun un soin
       // non fait et décomptaient chacun la pharmacie, alors qu'une annulation
@@ -455,10 +473,12 @@ export async function PATCH(request: NextRequest) {
       }
       const devientRealise = fait === true && !courant.fait && courant.quantitePreleveeStock <= 0
       const devientPlanifie = fait === false && courant.fait && courant.quantitePreleveeStock > 0
+      const injectionsExistantes = await lireInjections(tx, session.user.id, id)
       if (fait === false && courant.fait) {
         // Relu sous le mutex : la garde ci-dessus a pu voir un soin encore à faire.
         const controle = demandeReouverture ?? controlerAnnulation(annulation)
         if (!controle.ok) throw new Error('ANNULATION_MOTIVEE_REQUISE')
+        if (reouvertureParInjection(injectionsExistantes)) throw new Error('REOUVERTURE_PAR_INJECTION')
         await journaliserAnnulationSoin(tx, {
           userId: session.user.id,
           acteurId: session.user.acteurId ?? session.user.id,
@@ -504,14 +524,26 @@ export async function PATCH(request: NextRequest) {
           ? await effectifTraiteAuJour(tx, session.user.id, lotFinal, updateData.date ?? existing.date)
           : null
       }
+      // Rappel ajouté à un soin fait : il devient un vrai soin à faire, comme à
+      // la création, et le soin fait ne garde pas cette date (équipe debug, D303).
+      const dateSoinFinale = (updateData.date as Date | undefined) ?? existing.date
+      // Seulement une date ENVOYÉE par l'écran : la « date prévue d'origine »
+      // posée plus haut quand un soin planifié passe à fait n'est pas un rappel.
+      const rappelDemande = datePrevue && updateData.datePrevue instanceof Date ? updateData.datePrevue : null
+      const rappelAMaterialiser = Boolean(
+        (updateData.fait ?? existing.fait) && rappelDemande &&
+        jourChange(rappelDemande, existing.datePrevue) &&
+        (jourCivilStocke(rappelDemande) ?? '') > (jourCivilStocke(dateSoinFinale) ?? ''),
+      )
+      if (rappelAMaterialiser) updateData.datePrevue = null
       const updated = await tx.soinAnimal.update({
         where: { id },
-        data: updateData,
+        data: { ...updateData, ...INCREMENT_VERSION },
         include: { animal: true, lot: true, produitVeterinaire: true },
       })
+      if (rappelAMaterialiser && rappelDemande) rappelCree = await materialiserRappelSoinFait(tx, session.user.id, updated, rappelDemande)
       let finalSoin = updated
 
-      const injectionsExistantes = await lireInjections(tx, session.user.id, id)
       if (injectionsChangees || dateChangee || faitChange || taChange || injectionsExistantes.length === 0) {
         const nombre = updateData.nbInjections ?? existing.nbInjections
         const intervalle = updateData.intervalleInjectionsHeures !== undefined
@@ -554,8 +586,14 @@ export async function PATCH(request: NextRequest) {
           animalIds: [...new Set([...c1.animalIds, ...c2.animalIds])],
           lotIds: [...new Set([...c1.lotIds, ...c2.lotIds])],
         }
-        const f = fenetreSoin(existing.date, existing.finAttenteLait, updated.date, updated.finAttenteLait)
-        if (f) await resyncEcartementLait(tx, session.user.id, cibles, f.min, f.max)
+        // `finalSoin` : la fin d'attente recalculée d'après les injections peut
+        // dépasser celle qui vient d'être écrite ; hors de la fenêtre, ses
+        // derniers jours n'étaient pas relus.
+        const f = fenetreSoin(existing.date, existing.finAttenteLait, updated.date, updated.finAttenteLait, finalSoin.date, finalSoin.finAttenteLait)
+        if (f) {
+          const { ecartees } = await resyncEcartementLait(tx, session.user.id, cibles, f.min, f.max)
+          fromagesEcartes = await fromagesTouchesParEcartement(tx, session.user.id, ecartees)
+        }
       }
 
       await createDepenseFromSoinAnimal(session.user.id, {
@@ -569,8 +607,10 @@ export async function PATCH(request: NextRequest) {
     })
     invalidateKpi(session.user.id)
 
-    return NextResponse.json({ data: soin })
+    // `rappel` : même champ que la création, l'écran annonce le rappel planifié.
+    return NextResponse.json({ data: soin, ...(rappelCree != null ? { rappel: { id: rappelCree } } : {}), ...champFromagesEcartes(fromagesEcartes) })
   } catch (error) {
+    if (error instanceof FicheModifieeAilleurs) return error.reponse()
     if (error instanceof RefusDelaisSousVerrou) {
       const { status, ...corps } = error.refus
       return NextResponse.json(corps, { status })
@@ -591,6 +631,9 @@ export async function PATCH(request: NextRequest) {
     }
     if (error instanceof Error && error.message === 'ANNULATION_MOTIVEE_REQUISE') {
       return NextResponse.json({ error: MESSAGE_ANNULATION_REQUISE, code: 'ANNULATION_MOTIVEE_REQUISE' }, { status: 409 })
+    }
+    if (error instanceof Error && error.message === 'REOUVERTURE_PAR_INJECTION') {
+      return NextResponse.json({ error: MESSAGE_REOUVERTURE_PAR_INJECTION, code: 'REOUVERTURE_PAR_INJECTION' }, { status: 409 })
     }
     if (error instanceof Error && error.message.startsWith('LOT_MEDICAMENT_PERIME:')) {
       return NextResponse.json(
@@ -627,7 +670,7 @@ export async function DELETE(request: NextRequest) {
       )
     }
 
-    return NextResponse.json({ success: true })
+    return NextResponse.json({ success: true, ...champFromagesEcartes(resultat.fromagesEcartes) })
   } catch (error) {
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('DELETE /api/elevage/soins error:', error)

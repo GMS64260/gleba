@@ -244,7 +244,7 @@ export async function enregistrerSoin(ctx: Contexte, d: Soin) {
     let ecartees = 0
     if (finLait) {
       const cibles = await ciblesAffectees(tx, userId, d.animalId ?? null, d.lotId ?? null)
-      ecartees = await resyncEcartementLait(tx, userId, cibles, d.date, finLait)
+      ecartees = (await resyncEcartementLait(tx, userId, cibles, d.date, finLait)).ecartees.length
     }
     await createDepenseFromSoinAnimal(userId, { id: soin.id, type: soin.type, cout: soin.cout, date: soin.date, fait: true }, tx)
     return { soin, ecartees }

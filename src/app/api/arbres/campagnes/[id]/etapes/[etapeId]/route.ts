@@ -4,6 +4,8 @@
  * DELETE - Supprimer
  */
 
+import { jourCivilStocke } from "@/lib/jour-civil"
+import { calculerResumeReprise } from "@/lib/verger/chronologie-reprise"
 import { NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
@@ -11,7 +13,8 @@ import { createDepenseFromCampagnePlantation } from "@/lib/auto-compta"
 import { invalidateKpi } from "@/lib/kpi/cache"
 import { verrouillerReglements } from "@/lib/comptabilite/verrou-reglements"
 import { ErreurReglement } from "@/lib/comptabilite/monnaie"
-import { resoudrePlantationEtape } from "@/lib/verger/plantation-etape"
+import { controlerDatePlantation, exigerAutreEtapePlantation, resoudrePlantationEtape } from "@/lib/verger/plantation-etape"
+import { ErreurVerger } from "@/lib/verger/erreur"
 
 interface Params {
   params: Promise<{ id: string; etapeId: string }>
@@ -50,10 +53,13 @@ export async function PUT(request: NextRequest, { params }: Params) {
         select: { statut: true, datePlantationReelle: true },
       })
       if (!courante || !campagne) return { etape: null, miroirRegenere: false }
+      if (body.type !== undefined && body.type !== "plantation") await exigerAutreEtapePlantation(tx, courante)
+      const dateRealisation = body.dateRealisation !== undefined ? (body.dateRealisation ? new Date(body.dateRealisation) : null) : undefined
+      if (body.fait && (body.type ?? courante.type) === "plantation") controlerDatePlantation(dateRealisation)
       const plantation = resoudrePlantationEtape(courante, campagne, {
         type: body.type,
         fait: body.fait,
-        dateRealisation: body.dateRealisation !== undefined ? (body.dateRealisation ? new Date(body.dateRealisation) : null) : undefined,
+        dateRealisation,
       })
       const etape = await tx.etapeCampagne.update({
         where: { id: eId, campagneId, userId },
@@ -75,9 +81,26 @@ export async function PUT(request: NextRequest, { params }: Params) {
       })
 
       if (!plantation.campagne) return { etape, miroirRegenere: false }
+      // La reprise suit la plantation : rouverte, la campagne n'affiche plus
+      // un taux de reprise (elle gardait « 100 % » alors que la fiche la disait
+      // non réalisée, équipe debug, D289) ; recochée, elle retrouve le résumé
+      // de ses observations, qui restent à l'historique.
+      // Depuis cette plantation seulement : une observation antérieure à une
+      // plantation refaite ne dit rien de sa reprise. La comparaison se fait au
+      // JOUR civil : la plantation recochée porte l'heure du clic, et
+      // l'observation saisie plus tôt le même jour était écartée, laissant le
+      // taux de reprise vide (D359). La requête prend un jour de marge, le
+      // filtre tranche au jour.
+      const jourPlantation = jourCivilStocke(plantation.campagne.datePlantationReelle)
+      const reprise = plantation.campagne.datePlantationReelle === null || jourPlantation === null
+        ? { tauxReprise: null, dateDernObservation: null }
+        : calculerResumeReprise((await tx.observationCampagne.findMany({
+            where: { campagneId, userId, date: { gte: new Date(Date.parse(`${jourPlantation}T00:00:00.000Z`) - 86_400_000) } },
+            select: { id: true, date: true, tauxReprise: true },
+          })).filter((o) => (jourCivilStocke(o.date) ?? "") >= jourPlantation))
       const source = await tx.campagnePlantation.update({
         where: { id: campagneId, userId },
-        data: plantation.campagne,
+        data: { ...plantation.campagne, ...reprise },
       })
       // COM-05 : la dépense miroir du coût de la campagne est datée par la
       // plantation réelle, sinon prévue, sinon la création. Sans cette
@@ -97,6 +120,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
     if (miroirRegenere) invalidateKpi(userId)
     return NextResponse.json(etape)
   } catch (err) {
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     throw err
   }
@@ -120,6 +144,18 @@ export async function DELETE(_request: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Étape non trouvée" }, { status: 404 })
   }
 
-  await prisma.etapeCampagne.delete({ where: { id: eId } })
-  return NextResponse.json({ success: true })
+  const userId = session!.user.id
+  try {
+    await prisma.$transaction(async (tx) => {
+      // Même verrou que le PUT : deux suppressions simultanées ne retirent pas
+      // les deux dernières étapes de plantation.
+      await tx.$queryRaw`SELECT id FROM campagnes_plantation WHERE id = ${campagneId} AND user_id = ${userId} FOR UPDATE`
+      await exigerAutreEtapePlantation(tx, existing)
+      await tx.etapeCampagne.deleteMany({ where: { id: eId, campagneId, userId } })
+    })
+    return NextResponse.json({ success: true })
+  } catch (err) {
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message }, { status: err.status })
+    throw err
+  }
 }

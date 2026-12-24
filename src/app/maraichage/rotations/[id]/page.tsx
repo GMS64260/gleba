@@ -38,6 +38,7 @@ import {
 import { useToast } from "@/hooks/use-toast"
 import { nomAffichableItpAvecFenetre } from "@/lib/itp-label"
 import { confirmDialog } from "@/lib/global-dialog"
+import { MESSAGE_FICHE_NON_ENREGISTREE, envoyerFiche, useVersionFiche } from "@/hooks/use-version-fiche"
 import { updateRotationSchema, type UpdateRotationInput } from "@/lib/validations"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 
@@ -93,6 +94,7 @@ export default function EditRotationPage() {
 
   const [isLoading, setIsLoading] = React.useState(true)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
+  const versionFiche = useVersionFiche()
   const [itps, setItps] = React.useState<ITP[]>([])
   const [rotationData, setRotationData] = React.useState<RotationData | null>(null)
   // PROMPT 12 — gestion du rattachement multi-planches
@@ -135,9 +137,11 @@ export default function EditRotationPage() {
         }
 
         const rotation: RotationData = await rotationRes.json()
+        versionFiche.retenir(rotation)
         setRotationData(rotation)
         // PROMPT 12 — pré-cocher les planches déjà rattachées.
         setSelectedPlancheIds(new Set(rotation.planches.map((p) => p.id)))
+        planchesLuesRef.current = new Set(rotation.planches.map((p) => p.id))
 
         // Remplir le formulaire
         form.reset({
@@ -160,18 +164,29 @@ export default function EditRotationPage() {
       }
     }
     loadData()
-  }, [id, form, toast, router])
+  }, [id, form, toast, router, versionFiche])
+
+  // Planches rattachées telles que le serveur les a rendues en dernier. Seules
+  // les cases changées depuis partent : deux onglets qui cochent chacun une
+  // planche ne se défont plus l'un l'autre (D158).
+  const planchesLuesRef = React.useRef<Set<string>>(new Set())
 
   const handleSavePlanches = async () => {
     setIsSavingPlanches(true)
     try {
+      const lues = planchesLuesRef.current
+      const ajouts = [...selectedPlancheIds].filter((plancheId) => !lues.has(plancheId))
+      const retraits = [...lues].filter((plancheId) => !selectedPlancheIds.has(plancheId))
       const res = await fetch(`/api/rotations/${encodeURIComponent(id)}/planches`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plancheIds: [...selectedPlancheIds] }),
+        body: JSON.stringify({ ajouts, retraits }),
       })
       if (!res.ok) throw new Error()
-      const data = await res.json()
+      const data: { count: number; planches: Planche[] } = await res.json()
+      // L'écran repart de l'état du serveur, rattachements d'un autre onglet compris.
+      planchesLuesRef.current = new Set(data.planches.map((p) => p.id))
+      setSelectedPlancheIds(new Set(data.planches.map((p) => p.id)))
       toast({ title: `${data.count} planche(s) rattachée(s) à la rotation` })
       // Refresh rotationData planches
       if (rotationData) setRotationData({ ...rotationData, planches: data.planches, _count: { planches: data.count } })
@@ -209,11 +224,12 @@ export default function EditRotationPage() {
         active: Boolean(data.active) && planComplet,
       }
 
-      const response = await fetch(`/api/rotations/${encodeURIComponent(id)}`, {
+      const response = await envoyerFiche(versionFiche, payload, (envoi) => fetch(`/api/rotations/${encodeURIComponent(id)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      })
+        body: JSON.stringify(envoi),
+      }), confirmDialog)
+      if (!response) throw new Error(MESSAGE_FICHE_NON_ENREGISTREE)
 
       if (!response.ok) {
         const error = await response.json()
@@ -405,7 +421,7 @@ export default function EditRotationPage() {
               </CardHeader>
               <CardContent className="space-y-4">
                 {fields.map((field, index) => (
-                  <div key={field.id} className="flex items-center gap-4 p-3 bg-slate-50 rounded-lg">
+                  <div key={field.id} className="flex items-center gap-2 p-3 bg-slate-50 rounded-lg sm:gap-4">
                     <Badge variant="outline" className="shrink-0">
                       Année {index + 1}
                     </Badge>
@@ -413,13 +429,15 @@ export default function EditRotationPage() {
                       control={form.control}
                       name={`details.${index}.itpId`}
                       render={({ field }) => (
-                        <FormItem className="flex-1">
+                        <FormItem className="min-w-0 flex-1">
                           <Select
                             onValueChange={(value) => field.onChange(value === "_none" ? null : value)}
                             value={field.value || "_none"}
                           >
                             <FormControl>
-                              <SelectTrigger>
+                              {/* Libellé long (itinéraire, fenêtre, espèce) : il passe à la ligne
+                                  au lieu d'élargir la page sur téléphone. */}
+                              <SelectTrigger className="h-auto min-h-9 whitespace-normal text-left [&>span]:line-clamp-none">
                                 <SelectValue placeholder="Sélectionner un ITP" />
                               </SelectTrigger>
                             </FormControl>
@@ -518,6 +536,7 @@ export default function EditRotationPage() {
                             type="checkbox"
                             checked={checked}
                             onChange={() => togglePlanche(p.id)}
+                            disabled={isSavingPlanches}
                             className="h-4 w-4"
                           />
                           <span className="font-medium">{p.nom}</span>

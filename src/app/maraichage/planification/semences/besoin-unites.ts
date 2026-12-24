@@ -36,3 +36,14 @@ export function besoinEnUnites(b: {
 export function formatUnites(nombre: number, besoin: BesoinEnUnites): string {
   return `${nombre.toLocaleString("fr-FR")} ${besoin.unite(nombre)}`
 }
+
+/**
+ * Grammes d'une colonne du CSV (D352). Une petite série (0,02 g de poireau)
+ * s'écrivait « 0.0 » à une décimale : le fichier annonçait un besoin nul
+ * pour une ligne pourtant « à commander ». Sous 0,1 g, la valeur garde ses
+ * milligrammes, arrondie au-dessus pour ne jamais retomber à zéro.
+ */
+export function grammesCsv(v: number): string {
+  if (v > 0 && v < 0.1) return String(Math.ceil(v * 1000) / 1000)
+  return v.toFixed(1)
+}

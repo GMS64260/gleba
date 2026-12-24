@@ -119,7 +119,7 @@ it.each([["XPF", "1 235 F"], ["EUR", "1 234,56 €"], [null, "—"]])("formate l
   const colonnes = table?.props.columns as ColumnDef<unknown>[]
   const cout = colonnes.find(c => "accessorKey" in c && c.accessorKey === "cout")
   const cellule = cout?.cell as (context: CellContext<unknown, unknown>) => ReactNode
-  expect(normaliser(texte(cellule({ getValue: () => operation.cout } as CellContext<unknown, unknown>)))).toBe(attendu)
+  expect(normaliser(texte(cellule({ row: { original: operation } } as CellContext<unknown, unknown>)))).toBe(attendu)
 })
 
 

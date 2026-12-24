@@ -65,6 +65,13 @@ export type NiveauCompatibilite = "excellente" | "bonne" | "partielle" | "incomp
 /** Niveaux qu'une association enregistrée peut porter. */
 export const NIVEAUX_ASSOCIATION = ["excellente", "bonne", "partielle"] as const
 
+/** Libellé d'un niveau, le même dans le formulaire et dans le tableau. */
+export const LIBELLES_COMPATIBILITE: Record<string, string> = {
+  excellente: "Excellente",
+  bonne: "Bonne",
+  partielle: "Partielle",
+}
+
 /** Texte d'aide du champ « Compatibilité » : il décrit exactement la règle ci-dessous. */
 export const AIDE_COMPATIBILITE_FLORAISON =
   "Pré-remplie depuis les floraisons des variétés. Périodes saisies sur la variété, " +

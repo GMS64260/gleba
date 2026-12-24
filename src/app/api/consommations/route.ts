@@ -11,6 +11,7 @@ import { z } from 'zod'
 import { calculerStocksNet } from '@/lib/stocks-helpers'
 import { uniteConsommation } from '@/lib/stocks/consommation-unite'
 import { enregistrerSortieConsommation } from '@/lib/stocks/sortie-consommation'
+import { compterLotsDuJournal } from '@/lib/stocks/sortie-lots'
 import { UNITES_QUANTITE, type UniteQuantite } from '@/lib/recolte/projection'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { periodeConsommations } from '@/lib/stocks/periode-consommations'
@@ -50,7 +51,7 @@ export async function GET(request: NextRequest) {
       },
       include: {
         espece: {
-          select: { id: true, nom: true, couleur: true, prixKg: true }
+          select: { id: true, nom: true, couleur: true }
         },
         destination: {
           select: { id: true, description: true }
@@ -60,6 +61,8 @@ export async function GET(request: NextRequest) {
       },
       orderBy: { date: 'desc' },
     })
+    // Un lot lié à un bon ou une facture sort par le journal, sans ce lien.
+    const lotsJournal = await compterLotsDuJournal(prisma, session!.user.id, consommations.map((c) => c.id))
 
     // Calculer stocks nets
     const stocksNet = await calculerStocksNet(session!.user.id, especeId || undefined)
@@ -69,6 +72,7 @@ export async function GET(request: NextRequest) {
       consommations: consommations.map((c) => ({
         ...c,
         unite: uniteConsommation(c),
+        _count: { lots: (c._count?.lots ?? 0) + (lotsJournal.get(c.id) ?? 0) },
       })),
       stocksNet,
     })
@@ -117,7 +121,7 @@ export async function POST(request: NextRequest) {
     const consommation = await prisma.consommation.findUniqueOrThrow({
       where: { id: sortie.consommationId },
       include: {
-        espece: { select: { id: true, nom: true, couleur: true, prixKg: true } },
+        espece: { select: { id: true, nom: true, couleur: true } },
         destination: { select: { id: true, description: true } },
       },
     })

@@ -60,6 +60,7 @@ export async function conseilRotationPlanche(
     especeId: c.especeId,
     espece: {
       id: c.especeId,
+      nom: c.espece.nom,
       familleId: c.espece.familleId,
       famille: c.espece.famille
         ? {
@@ -88,11 +89,12 @@ export async function conseilRotationPlanche(
     // sa famille ni son besoin en azote.
     const espece = await prisma.espece.findFirst({
       where: { AND: [{ id: especeId }, visibiliteReferentiel(userId)] },
-      select: { id: true, familleId: true, besoinN: true },
+      select: { id: true, nom: true, familleId: true, besoinN: true },
     })
     if (espece) {
       especeToCheck = {
         id: espece.id,
+        nom: espece.nom,
         familleId: espece.familleId,
         besoinN: espece.besoinN,
       }

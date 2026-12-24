@@ -18,7 +18,7 @@ import {
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { chargerFenetresMiseBas } from '@/lib/elevage/fenetre-mise-bas'
 import { remiseVente } from '@/lib/elevage/attentes'
-import { sqlSoinAnimalPresent, whereSoinAnimalPresent } from '@/lib/elevage/soins-a-faire'
+import { sqlSoinAnimalPresent, whereSoinAnimalPresent, injectionsHorsSoinsListes } from '@/lib/elevage/soins-a-faire'
 import {
   compterEcheancesSoins,
   echeanceSoinAFaire,
@@ -59,9 +59,18 @@ export async function GET(request: NextRequest) {
         where: {
           userId,
           OR: [
-            { datePrevue: { gte: start, lte: end } },
-            { date: { gte: start, lte: end } },
-            ...(retards ? [{ fait: false, datePrevue: { lt: start } }] : []),
+            // Un soin à faire appartient à la semaine de son rappel, un soin fait
+            // à celle de sa réalisation : jamais aux deux (D118).
+            { fait: false, datePrevue: { gte: start, lte: end } },
+            { datePrevue: null, date: { gte: start, lte: end } },
+            { fait: true, date: { gte: start, lte: end } },
+            ...(retards
+              ? [
+                  { fait: false, datePrevue: { lt: start } },
+                  // Soin à faire sans rappel : en retard depuis sa propre date.
+                  { fait: false, datePrevue: null, date: { lt: start } },
+                ]
+              : []),
           ],
           AND: [
             ...animLotFiliere,
@@ -203,11 +212,13 @@ export async function GET(request: NextRequest) {
           libelle: `Fin estimée — ${f.nom}${f.especeNom ? ` · ${f.especeNom}` : ''}`,
         })),
     ]
-    const injections = await prisma.$queryRaw<Array<{
+    const injectionsLues = await prisma.$queryRaw<Array<{
       injectionId: string
       soinId: number
       numero: number
       nombreInjections: number
+      soinFait: boolean
+      soinDatePrevue: Date | null
       datePrevue: Date
       dateRealisee: Date | null
       statut: string
@@ -232,6 +243,7 @@ export async function GET(request: NextRequest) {
                WHERE protocole.soin_id = i.soin_id AND protocole.statut <> 'annulee'
              )::int AS "nombreInjections",
              i.date_prevue AS "datePrevue", i.date_realisee AS "dateRealisee", i.statut,
+             s.fait AS "soinFait", s.date_prevue AS "soinDatePrevue",
              s.type, s.description, s.produit, s.dose, s.voie, s.cout,
              s.fin_attente_lait AS "finAttenteLait", s.fin_attente_viande AS "finAttenteViande",
              s.fin_attente_oeufs AS "finAttenteOeufs",
@@ -254,6 +266,10 @@ export async function GET(request: NextRequest) {
         )
       ORDER BY i.date_prevue
     `
+
+    // L'unique injection d'un soin simple déjà listé n'est pas une ligne de
+    // plus : c'est le soin lui-même (D94).
+    const injections = injectionsHorsSoinsListes(injectionsLues, soins.map((s) => s.id))
 
     // Stats de la periode — QA caprin cms1v9e3a : compter les MÊMES objets
     // que ceux affichés (injections incluses, soins parents dédoublonnés),
@@ -359,6 +375,9 @@ export async function GET(request: NextRequest) {
         kind: r.kind,
         date: r.date,
         femelle: r.femelle,
+        // Début ou fin de quelle campagne de mises bas : le libellé construit
+        // plus haut se perdait dans cette projection (équipe debug, D299).
+        ...('libelle' in r && r.libelle ? { libelle: r.libelle } : {}),
       })),
       // Revue 2026-10-19 : un seul ordre, par échéance (plus en retard d'abord),
       // soins et injections mêlés, avant toute troncature côté écran.
@@ -366,7 +385,8 @@ export async function GET(request: NextRequest) {
         ...soinsSansInjections
           .map(s => ({
         id: s.id,
-        date: s.datePrevue || s.date,
+        // Un soin fait se range au jour de sa réalisation.
+        date: s.fait ? s.date : (s.datePrevue || s.date),
         dateReelle: s.date,
         datePrevue: s.datePrevue,
         type: s.type,

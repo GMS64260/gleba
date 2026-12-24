@@ -45,6 +45,9 @@ import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { ConsommationsTab } from "@/components/stocks/ConsommationsTab"
 import { AlertTriangle } from "lucide-react"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
+import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
+import { formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
 
 interface VarieteStock {
   id: string
@@ -76,6 +79,8 @@ interface EspeceStock {
   unite?: string | null
   dateInventaire: string | null
   couleur: string | null
+  /** Lots tenus dans une autre unité que l'unité courante de l'espèce. */
+  autresUnites?: QuantiteParUnite
 }
 
 interface StockData {
@@ -138,31 +143,50 @@ function StockInput({
   onSave,
   unit = "",
   isInteger = false,
+  comptage = false,
 }: {
+  /** Cellule de comptage : une saisie égale à la valeur affichée s'enregistre aussi, elle date l'inventaire (D259). */
+  comptage?: boolean
   value: number | null
   onChange: (val: number | null) => void
   onSave: (value: number | null) => void
   unit?: string
   isInteger?: boolean
 }) {
+  const { toast } = useToast()
   const [editing, setEditing] = React.useState(false)
-  const [localValue, setLocalValue] = React.useState(value?.toString() || "")
+  const [localValue, setLocalValue] = React.useState(versChampNombre(value))
   const inputRef = React.useRef<HTMLInputElement>(null)
+  // Vrai dès qu'une frappe a eu lieu dans le champ ouvert : un simple clic ne date rien.
+  const saisi = React.useRef(false)
 
   React.useEffect(() => {
-    setLocalValue(value?.toString() || "")
+    setLocalValue(versChampNombre(value))
   }, [value])
 
   const handleBlur = () => {
     setEditing(false)
-    // Audit 2026-07 (#53) : `parseFloat(x) || null` transformait 0 en null
-    // (« non renseigné ») — saisir un stock à 0 ne l'enregistrait jamais.
-    // On ne convertit en null que si le champ est vide ou non numérique.
-    const parsed = isInteger ? parseInt(localValue) : parseFloat(localValue)
-    const numVal = localValue.trim() === "" || Number.isNaN(parsed) ? null : parsed
-    if (numVal !== value) {
-      onChange(numVal)
-      onSave(numVal)
+    // « 12,5 » se lit 12,5 quelle que soit la langue du navigateur : le champ
+    // numérique avalait la virgule et enregistrait 125 (équipe debug, D228).
+    // Un champ vidé efface le stock ; une saisie illisible, négative ou non
+    // entière là où il faut un entier est refusée au lieu de l'effacer.
+    const lu = lireNombreSaisi(localValue)
+    const aSaisi = saisi.current
+    saisi.current = false
+    if (lu !== null && (Number.isNaN(lu) || lu < 0 || (isInteger && !Number.isInteger(lu)))) {
+      setLocalValue(versChampNombre(value))
+      toast({
+        variant: "destructive",
+        title: "Stock non enregistré",
+        description: isInteger ? "Saisissez un nombre entier positif." : "Saisissez un nombre positif, par exemple 12,5.",
+      })
+      return
+    }
+    // Un comptage sans écart (0,25 compté, 0,25 affiché) est quand même un
+    // comptage : sans envoi, l'inventaire restait sans date (D259).
+    if (lu !== value || (comptage && aSaisi && lu !== null)) {
+      onChange(lu)
+      onSave(lu)
     }
   }
 
@@ -171,22 +195,21 @@ function StockInput({
       inputRef.current?.blur()
     }
     if (e.key === "Escape") {
-      setLocalValue(value?.toString() || "")
+      saisi.current = false
+      setLocalValue(versChampNombre(value))
       setEditing(false)
     }
   }
 
   if (editing) {
     return (
-      <Input
+      <ChampDecimal
         ref={inputRef}
-        type="number"
         value={localValue}
-        onChange={(e) => setLocalValue(e.target.value)}
+        onValeur={(v) => { saisi.current = true; setLocalValue(v) }}
         onBlur={handleBlur}
         onKeyDown={handleKeyDown}
         className="w-24 h-8"
-        step={isInteger ? 1 : 0.1}
         autoFocus
       />
     )
@@ -267,8 +290,12 @@ function StocksPageContent() {
     recoltes: "",
   })
 
-  const fetchData = React.useCallback(async () => {
-    setIsLoading(true)
+  // `silencieux` : rechargement après un comptage, sans repasser la page en
+  // chargement. La dernière demande gagne.
+  const demandeStocks = React.useRef(0)
+  const fetchData = React.useCallback(async (silencieux = false) => {
+    const numero = ++demandeStocks.current
+    if (!silencieux) setIsLoading(true)
     try {
       // Construire l'URL avec le filtre especeType si present
       let url = "/api/stocks"
@@ -278,15 +305,17 @@ function StocksPageContent() {
       const response = await fetch(url)
       if (!response.ok) throw new Error("Erreur chargement")
       const result = await response.json()
+      if (numero !== demandeStocks.current) return
       setData(result)
     } catch {
+      if (numero !== demandeStocks.current) return
       toast({
         variant: "destructive",
         title: "Erreur",
         description: "Impossible de charger les stocks",
       })
     } finally {
-      setIsLoading(false)
+      if (numero === demandeStocks.current) setIsLoading(false)
     }
   }, [toast, especeType])
 
@@ -315,6 +344,10 @@ function StocksPageContent() {
         title: "Stock mis à jour",
         description: typeof corps?.data?.message === "string" ? corps.data.message : "Le stock a été enregistré",
       })
+      // Un comptage change la date d'inventaire et le stock des lots, tout
+      // enregistrement change la « Date MAJ » : l'écran reprend ce que le
+      // serveur a enregistré, pour tous les onglets (équipe debug, D138, D272).
+      void fetchData(true)
     } catch (e) {
       toast({
         variant: "destructive",
@@ -471,7 +504,7 @@ function StocksPageContent() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <Button variant="outline" size="sm" onClick={fetchData}>
+          <Button variant="outline" size="sm" onClick={() => fetchData()}>
             <RefreshCw className="h-4 w-4 mr-2" />
             Actualiser
           </Button>
@@ -845,10 +878,19 @@ function StocksPageContent() {
                               en pièces ou en bottes. */}
                           <StockInput
                             value={e.inventaire}
-                            onChange={(val) => updateLocalStock("recoltes", e.id, "inventaire", val)}
+                            // Vider le champ efface le comptage, pas le stock des lots affiché.
+                            onChange={(val) => { if (val !== null) updateLocalStock("recoltes", e.id, "inventaire", val) }}
                             onSave={(val) => saveStock("recolte", e.id, val)}
+                            comptage
                             unit={libelleUniteQuantite((e.unite ?? "kg") as UniteQuantite)}
                           />
+                          {/* Les lots d'une ancienne unité restent en stock : ils
+                              disparaissaient de l'écran au changement d'unité (D123). */}
+                          {e.autresUnites && Object.keys(e.autresUnites).length > 0 && (
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              + {formatQuantiteParUnite(e.autresUnites)} (lots d’une ancienne unité, hors comptage)
+                            </p>
+                          )}
                         </TableCell>
                         <TableCell>
                           {e.dateInventaire

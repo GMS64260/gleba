@@ -3,12 +3,14 @@ import {
   cleFacture,
   cleMiroirReglement,
   cleSourceReglement,
+  commandeAnnuleePar,
   type IdentiteMiroir,
 } from './cle-reglement'
 import { enCentimes } from './monnaie'
 import prisma from '@/lib/prisma'
 import { chargerMontantsNetsCaisse } from '@/lib/caisse/creances'
 import type { DbReglement } from './cibles-reglement'
+import { chargerNetsCommandesAnnulees, netCommandeAnnulee } from './commandes-annulees'
 
 async function chargerProjectionMiroirs(
   userId: string,
@@ -24,7 +26,12 @@ async function chargerProjectionMiroirs(
         ? chargerMontantsNetsCaisse(db, userId, lignes, borne)
         : Promise.resolve(new Map<string, number>()),
     ])
-    return { suivis, nets }
+    // Lues APRÈS le journal : une annulation validée entre les deux lectures
+    // laisse un reste à payer nul, jamais une créance qui n'existe plus.
+    const netsCommandes = nature === 'vente'
+      ? await chargerNetsCommandesAnnulees(db, userId, lignes, borne)
+      : new Map<number, number>()
+    return { suivis, nets, netsCommandes }
   }
   // Les avoirs et le journal de règlements doivent voir le même remboursement validé.
   if (nature === 'vente' && lignes.some((l) => l.sourceType === 'caisse' && l.sourceRef)) {
@@ -32,6 +39,21 @@ async function chargerProjectionMiroirs(
   }
   return lire(prisma)
 }
+/** Écriture qui en corrige une autre : elle ne se règle pas à part (remboursement de caisse, commande annulée). */
+const estCorrection = (m: { sourceType: string | null; sourceRef?: string | null }) =>
+  m.sourceType === 'caisse_avoir' || commandeAnnuleePar(m) != null
+
+/** Montant net d'une vente corrigée, en centimes ; `undefined` si rien ne la corrige à cette date. */
+function netCorrige(
+  m: IdentiteMiroir,
+  montant: number,
+  nets: ReadonlyMap<string, number>,
+  netsCommandes: ReadonlyMap<number, number>,
+): number | undefined {
+  if (m.sourceType === 'caisse' && m.sourceRef) return nets.get(m.sourceRef) ?? enCentimes(montant)
+  return netCommandeAnnulee(netsCommandes, m)
+}
+
 export async function enrichirFacturesReglements<T extends { id: number; totalTTC: number }>(
   userId: string,
   lignes: T[],
@@ -56,12 +78,13 @@ export async function enrichirMiroirsReglements<T extends IdentiteMiroir & { mon
   lignes: T[],
   borne?: Date,
 ) {
-  const {suivis,nets}=await chargerProjectionMiroirs(userId,nature,lignes,lignes.map(l=>cleMiroirReglement(nature,l)),borne)
+  const {suivis,nets,netsCommandes}=await chargerProjectionMiroirs(userId,nature,lignes,lignes.map(l=>cleMiroirReglement(nature,l)),borne)
   return lignes.map((l) => {
     const s = suivis.get(cleMiroirReglement(nature, l))
-    const correction=nature==='vente'&&l.sourceType==='caisse_avoir'
-    const original=nature==='vente'&&l.sourceType==='caisse'&&!!l.sourceRef
-    const reference=original?nets.get(l.sourceRef!)??enCentimes(l.montant):enCentimes(l.montant)
+    const correction=nature==='vente'&&estCorrection(l)
+    const net=nature==='vente'?netCorrige(l,l.montant,nets,netsCommandes):undefined
+    const original=net!==undefined
+    const reference=net??enCentimes(l.montant)
     return {
       ...l,
       ...(correction?{reglementsDisponibles:false}:{}),
@@ -116,18 +139,21 @@ export async function enrichirLignesReglements<
     const m=(l.source==='VenteManuelle'||l.source==='DepenseManuelle')?parId.get(l.sourceId):null
     return m?[{...m,montant:l.montant}]:[]
   })
-  const {suivis,nets}=await chargerProjectionMiroirs(userId,nature,presents,lignes
+  const {suivis,nets,netsCommandes}=await chargerProjectionMiroirs(userId,nature,presents,lignes
       .filter((l) => l.comptable !== false)
       .map(cle)
       .filter(Boolean))
   return lignes.map((l) => {
     const s = suivis.get(cle(l))
     const m=l.source==='VenteManuelle'?parId.get(l.sourceId):null
-    const correction=nature==='vente'&&m?.sourceType==='caisse_avoir'
-    const original=nature==='vente'&&m?.sourceType==='caisse'&&!!m.sourceRef
-    const reference=original?nets.get(m!.sourceRef!)??enCentimes(l.montant):enCentimes(l.montant)
+    const correction=nature==='vente'&&!!m&&estCorrection(m)
+    const net=nature==='vente'&&m?netCorrige(m,l.montant,nets,netsCommandes):undefined
+    const original=net!==undefined
+    const reference=net??enCentimes(l.montant)
     return {
       ...l,
+      // Vente d'une commande annulée, ou l'écriture qui l'annule : ni « encaissée » ni « à encaisser ».
+      ...(m&&(commandeAnnuleePar(m)!=null||netCommandeAnnulee(netsCommandes,m)!==undefined)?{annulee:true as const}:{}),
       reglementsDisponibles: correction?false:l.reglementsDisponibles ?? !(l.source === 'VenteManuelle' && parId.get(l.sourceId)?.sourceType === 'reservation_elevage'),
       montantRegle: !correction&&s ? s.regleCentimes / 100 : null,
       resteAPayer:

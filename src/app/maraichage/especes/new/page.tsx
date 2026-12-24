@@ -49,6 +49,7 @@ import {
   libelleTypeEspece,
   uniteRendementParType,
 } from "@/lib/validations/espece"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 export default function NewEspecePage() {
   const router = useRouter()
@@ -336,8 +337,7 @@ export default function NewEspecePage() {
                           Rendement ({UNITE_RENDEMENT_LABELS[uniteEffective]})
                         </FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             step="any"
                             placeholder="Ex: 5"
                             {...field}
@@ -399,8 +399,7 @@ export default function NewEspecePage() {
                       <FormItem>
                         <FormLabel>Étalement à maturité (m)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             step="0.05"
                             placeholder="Ex: 0.6"
                             {...field}
@@ -427,8 +426,7 @@ export default function NewEspecePage() {
                       <FormItem>
                         <FormLabel>Densité (plants/m²)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             step="0.1"
                             placeholder="Ex: 4"
                             {...field}
@@ -454,8 +452,7 @@ export default function NewEspecePage() {
                       <FormItem>
                         <FormLabel>Besoin N (1-5)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min="1"
                             max="5"
                             {...field}
@@ -479,8 +476,7 @@ export default function NewEspecePage() {
                       <FormItem>
                         <FormLabel>Besoin P (1-5)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min="1"
                             max="5"
                             {...field}
@@ -504,8 +500,7 @@ export default function NewEspecePage() {
                       <FormItem>
                         <FormLabel>Besoin K (1-5)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min="1"
                             max="5"
                             {...field}
@@ -529,8 +524,7 @@ export default function NewEspecePage() {
                       <FormItem>
                         <FormLabel>Besoin eau (1-5)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre entier
                             min="1"
                             max="5"
                             {...field}

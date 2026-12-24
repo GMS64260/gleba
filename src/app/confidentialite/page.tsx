@@ -14,6 +14,7 @@
 import Link from "next/link"
 import { ArrowLeft } from "lucide-react"
 import { OppositionMesureAudience } from "@/components/mesure-audience/OppositionMesureAudience"
+import { GererCookies } from "@/components/GererCookies"
 import { Button } from "@/components/ui/button"
 
 export const metadata = {
@@ -153,9 +154,14 @@ export default function ConfidentialitePage() {
             du consentement.
           </li>
           <li>
-            Mesure d&apos;audience des pages publiques, sans cookie : pages vues, site
-            d&apos;origine, type d&apos;appareil, navigateur et langue, avec une
-            adresse IP raccourcie (voir la section 11).
+            Mesure d&apos;audience des pages publiques, sans cookie : date et heure,
+            pages vues, site d&apos;origine, type d&apos;appareil, système, navigateur
+            et langue. L&apos;adresse IP n&apos;est pas enregistrée (voir la section 11).
+          </li>
+          <li>
+            Avec votre accord, mesure détaillée des mêmes pages : en plus, un numéro
+            gardé dans votre navigateur et la campagne qui vous amène (voir la
+            section 11).
           </li>
         </ul>
 
@@ -188,6 +194,9 @@ export default function ConfidentialitePage() {
           avec la signature choisie, le texte et la date. Le formulaire le précise
           avant l’envoi. Les avis terrain historiques restent réservés aux membres.
           Les photos suivent leur propre procédure de proposition et de validation.
+          La suppression du compte efface celles qui ne sont pas publiées, ou dont la
+          fiche est privée ; les autres restent, sous la licence CC BY 4.0 acceptée à
+          l&apos;envoi, avec le nom que vous aviez indiqué pour le crédit.
         </p>
         <p>
           Une proposition documentaire comprend votre texte, ses sources, le motif
@@ -241,7 +250,7 @@ export default function ConfidentialitePage() {
         <ul>
           <li><strong>Exécution du contrat et mesures précontractuelles demandées</strong> : compte, fonctionnalités, commandes et demandes de site vitrine.</li>
           <li><strong>Obligation légale</strong> : comptabilité, traçabilité, registres réglementaires.</li>
-          <li><strong>Consentement</strong> : géolocalisation, notifications, cookies de marketing et de personnalisation, assistant IA et préparation facultative du POC de site vitrine.</li>
+          <li><strong>Consentement</strong> : géolocalisation, notifications, cookies de marketing et de personnalisation, mesure d&apos;audience détaillée, assistant IA et préparation facultative du POC de site vitrine.</li>
           <li><strong>Intérêt légitime</strong> : sécurité du service, prévention des abus, assistance et correction des défauts (fichiers de relevés bancaires conservés 30 jours), mesure d&apos;audience des pages publiques sans cookie.</li>
         </ul>
 
@@ -313,7 +322,7 @@ export default function ConfidentialitePage() {
             e-mail et mot de passe reste toujours disponible.
           </li>
           <li>
-            <strong>Mesure d&apos;audience</strong> : Matomo, logiciel libre installé
+            <strong>Mesure d&apos;audience</strong> : Synalyse, logiciel libre installé
             sur un serveur de l&apos;éditeur (hébergé chez IONOS) ;
             aucune donnée de mesure n&apos;est transmise à un tiers.
           </li>
@@ -346,8 +355,12 @@ export default function ConfidentialitePage() {
           <li>Données comptables : 10 ans (Code de commerce, art. L123-22).</li>
           <li>Fichiers de relevés bancaires importés : 30 jours, puis effacement automatique.</li>
           <li>Journaux de connexion : 12 mois.</li>
-          <li>Consentement aux cookies : 13 mois au maximum (délibération CNIL 2020-091).</li>
-          <li>Mesure d&apos;audience : données détaillées 13 mois, puis statistiques globales uniquement.</li>
+          <li>Choix de cookies : 3 ans, puis le bandeau vous les redemande.</li>
+          <li>
+            Mesure d&apos;audience : détail des visites 13 mois, et jusqu&apos;à 6 mois de
+            plus dans nos sauvegardes ; ensuite, seulement des comptes par jour.
+            Numéro de la mesure détaillée : 3 ans au plus dans votre navigateur.
+          </li>
         </ul>
         <p>
           En cas de suppression de votre compte, ces durées ne s&apos;appliquent plus
@@ -357,7 +370,7 @@ export default function ConfidentialitePage() {
         <h2>7. Supprimer votre compte et vos données</h2>
         <p>
           Vous pouvez supprimer votre compte vous-même, à tout moment, depuis{" "}
-          <strong>Paramètres</strong> puis <strong>Zone de danger</strong>. La
+          <strong>Paramètres</strong>, rubrique <strong>Compte et sécurité</strong>. La
           suppression est immédiate et définitive, et un e-mail de confirmation vous
           est envoyé. Vous pouvez aussi effacer vos seules données d&apos;exploitation
           en conservant votre compte.
@@ -373,7 +386,12 @@ export default function ConfidentialitePage() {
           sont pas supprimées : elles restent utiles aux autres membres et sont
           réattribuées au compte « Communauté Gleba », détachées de votre identité.
           Vous pouvez les repasser en privé avant de supprimer votre compte si vous
-          souhaitez qu&apos;elles disparaissent avec lui.
+          souhaitez qu&apos;elles disparaissent avec lui. Une fiche privée reste aussi si
+          elle sert encore à un autre membre, à une fiche partagée ou à une rotation
+          commune. Elle ne porte plus votre nom, n&apos;est pas proposée aux autres et
+          s&apos;efface quand plus aucun membre ne l&apos;a dans ses données, sauf si elle
+          est signalée, si elle figure dans une association de cultures ou si elle porte
+          des contributions à l&apos;encyclopédie.
         </p>
 
         <h2>8. Vos droits</h2>
@@ -410,7 +428,7 @@ export default function ConfidentialitePage() {
           elle ne collecte rien de plus que ce qui est décrit ci-dessus et ne contient
           aucun kit publicitaire ni outil de mesure tiers. Comme sur le site, les pages
           publiques affichées sans être connecté font l&apos;objet de la mesure
-          d&apos;audience sans cookie décrite en section 11. Elle demande deux
+          d&apos;audience décrite en section 11. Elle demande deux
           autorisations, toutes deux facultatives : la position, pour vous situer sur
           vos parcelles, et les notifications, pour vous alerter sur vos tâches et
           rappels. Vous pouvez les refuser ou les retirer dans les réglages Android.
@@ -420,8 +438,12 @@ export default function ConfidentialitePage() {
         <p>
           Le site utilise des cookies essentiels, toujours actifs, pour la session, le
           panier et la sécurité, et, avec votre consentement, des cookies de marketing
-          et de personnalisation. Vous pouvez modifier votre choix à tout moment via le
-          bandeau cookies.
+          et de personnalisation, ainsi que le numéro de la mesure d&apos;audience
+          détaillée. Vous pouvez modifier ou retirer votre choix à tout
+          moment :
+        </p>
+        <p>
+          <GererCookies />
         </p>
 
         <h3>Vidéo YouTube</h3>
@@ -436,28 +458,48 @@ export default function ConfidentialitePage() {
 
         <h3>Mesure d&apos;audience</h3>
         <p>
-          Pour savoir comment Gleba est découvert, la fréquentation des pages publiques
-          (accueil, pages de présentation, pages légales, connexion et boutiques
-          publiques) est mesurée avec Matomo, un logiciel libre installé sur un serveur
-          de l&apos;éditeur. Rien n&apos;est mesuré une fois connecté à l&apos;application.
+          Pour savoir quelles pages sont lues et si le site fonctionne bien, la
+          fréquentation des pages publiques (accueil, pages de présentation, pages
+          légales, connexion et boutiques publiques) est mesurée avec Synalyse, un
+          logiciel libre installé sur un serveur de l&apos;éditeur. Rien n&apos;est mesuré
+          une fois connecté à l&apos;application.
         </p>
         <p>
-          La mesure fonctionne sans cookie. Elle porte sur les pages vues, le site ou le
-          moteur de recherche d&apos;origine, le type d&apos;appareil, le navigateur et
-          la langue. L&apos;adresse IP est raccourcie avant tout enregistrement.
-          Les données détaillées sont supprimées au bout de 13 mois ; seules des statistiques globales sont conservées au-delà. Elles ne
-          sont ni transmises à un tiers, ni croisées avec votre compte, ni utilisées
-          pour vous suivre sur d&apos;autres sites.
+          <strong>Sans action de votre part, la mesure n&apos;écrit rien dans votre
+          navigateur</strong> et fonctionne sans cookie. Elle porte sur la date et l&apos;heure, les
+          pages vues, le site ou le moteur de recherche d&apos;origine, le type
+          d&apos;appareil, le système, le navigateur et la langue. L&apos;adresse IP
+          n&apos;est jamais enregistrée : elle sert, avec le type de navigateur, à
+          calculer un code, gardé avec ces informations, pour ne pas compter deux fois
+          le même visiteur dans la journée. Ce code change chaque nuit, à 1 h ou 2 h du
+          matin selon la saison :
+          ensuite, vous n&apos;êtes plus reconnu.
+          Le détail des visites est supprimé au bout de 13 mois ; il ne reste alors que
+          des comptes par jour, par exemple le nombre de visites d&apos;une page. Ces
+          données ne sont ni transmises à un tiers, ni croisées avec votre compte, ni
+          utilisées pour vous suivre sur d&apos;autres sites.
         </p>
         <p>
-          Vous pouvez vous opposer à cette mesure ci-dessous, ou en décochant
-          « Mesure d&apos;audience » dans le bandeau cookies. Le réglage « Ne pas me
-          pister » de votre navigateur est également respecté.
+          <strong>Avec votre accord, la mesure est détaillée</strong> : nous voulons
+          savoir comment les visiteurs découvrent Gleba, ce qu&apos;ils lisent d&apos;une
+          visite à l&apos;autre et quelles annonces sont utiles. Un numéro tiré au hasard
+          est alors écrit dans votre navigateur, pour 3 ans au plus, et relie vos
+          visites de ces mêmes pages. S&apos;y ajoute le nom de la campagne quand vous
+          arrivez par un lien qui en porte un. Ces visites sont gardées à part des
+          premières, sur le même serveur et pour la même durée. Elles ne sont ni
+          transmises à un tiers, ni croisées avec votre compte, ni utilisées pour vous
+          suivre sur d&apos;autres sites. Vous retirez votre accord par « Modifier mes
+          choix de cookies », plus haut : le numéro est effacé aussitôt.
+        </p>
+        <p>
+          Vous pouvez vous opposer à toute mesure ci-dessous, ou en refusant dans le
+          bandeau cookies : vos visites ne sont alors plus comptées. Le réglage « Ne pas
+          me pister » de votre navigateur est également respecté.
         </p>
         <OppositionMesureAudience />
 
         <p className="text-xs text-slate-500 mt-12">
-          Dernière mise à jour : 2026-11-22 — version 2.8.
+          Dernière mise à jour : 2026-12-22 — version 2.11.
         </p>
       </main>
     </div>

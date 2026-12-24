@@ -76,9 +76,16 @@ export function CompleterTerrainDialog({
   const [rows, setRows] = React.useState<Row[]>([])
   const [isSaving, setIsSaving] = React.useState(false)
 
-  // Re-synchroniser quand on ouvre la modale.
+  // Re-synchroniser À L'OUVERTURE seulement. Le parent passe un tableau
+  // recalculé à chaque rendu : en dépendre remettait les lignes à leur valeur
+  // d'origine dès que la page se redessinait, et le toast de « Appliquer les
+  // défauts » la redessine (équipe debug, D68 : sol et rétention restaient
+  // vides, « Rien à enregistrer »).
+  const etaitOuverte = React.useRef(false)
   React.useEffect(() => {
-    if (!open) return
+    const ouverture = open && !etaitOuverte.current
+    etaitOuverte.current = open
+    if (!ouverture) return
     setRows(
       planches.map((p) => ({
         id: p.id,
@@ -191,7 +198,7 @@ export function CompleterTerrainDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex items-center gap-2 py-2">
+        <div className="flex flex-wrap items-center gap-2 py-2">
           <Button type="button" variant="outline" size="sm" onClick={applyDefaultsToAll}>
             <Wand2 className="h-4 w-4 mr-2" />
             Appliquer les défauts aux cellules vides

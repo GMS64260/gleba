@@ -7,6 +7,12 @@ export const TYPES_DOCUMENT = ['devis', 'livraison'] as const
 export const LABELS_STATUT: Record<string, string> = {
   brouillon: 'Brouillon', emis: 'Émis', accepte: 'Accepté', refuse: 'Refusé', livre: 'Livré', retourne: 'Retourné', annule: 'Annulé',
 }
+/**
+ * Statuts d'un bon dont `dateLivraison` est la date réelle posée par « Marquer
+ * livré » : le retour en stock garde cette date, la livraison a bien eu lieu.
+ * Un bon annulé ne l'a jamais été (voir `transitionDocument`).
+ */
+export const STATUTS_LIVRAISON_EFFECTUEE: readonly string[] = ['livre', 'retourne']
 export const dateCivileSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date attendue : AAAA-MM-JJ').refine((s) => {
   const d = new Date(`${s}T12:00:00Z`)
   return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === s && s >= '2000-01-01' && s <= '2200-12-31'
@@ -80,24 +86,40 @@ export const contenuDocumentSchema = z.object({
   }
 })
 export const creationDocumentSchema = z.object({ cle: z.string().uuid(), contenu: contenuDocumentSchema }).strict()
+// `confirmerLaitEcarte` : sortie confirmée d'un fromage au lait écarté (422
+// FROMAGE_LAIT_ECARTE, revue du 2026-12-19). `confirmerStockPromis` : sortie
+// confirmée d'un stock promis à la boutique (422 STOCK_PROMIS_BOUTIQUE).
 export const actionDocumentSchema = z.object({
   action: z.enum(['emettre', 'accepter', 'refuser', 'livrer', 'annuler', 'retourner']),
   dateLivraison: dateCivileSchema.optional(),
+  confirmerLaitEcarte: z.literal(true).optional(),
+  confirmerStockPromis: z.literal(true).optional(),
 }).strict()
 export const facturationDocumentsSchema = z.object({
   ids: z.array(z.string().min(1).max(80)).min(1).max(20).refine((ids) => new Set(ids).size === ids.length, 'Sélection répétée'),
   dateEcheance: dateCivileSchema,
+  confirmerLaitEcarte: z.literal(true).optional(),
+  confirmerStockPromis: z.literal(true).optional(),
 }).strict()
 
 export type ContenuDocument = z.infer<typeof contenuDocumentSchema>
 
 /** Les montants reçus du navigateur ne sont jamais une source de vérité. PU saisi HT. */
+/**
+ * Montants d'une ligne de pièce commerciale, au centime décimal exact.
+ * Seule règle d'arrondi des devis, bons et factures (D341 : l'écran des
+ * factures arrondissait en binaire, 23 × 5,5 % donnait 1,26 au lieu de 1,27).
+ */
+export function montantsLigne(quantite: number, prixUnitaire: number, tauxTVA: number) {
+  const montantHT = arrondirProduit(quantite, prixUnitaire)
+  const montantTVA = arrondirProduit(montantHT, tauxTVA, 100)
+  return { montantHT, montantTVA, montantTTC: arrondir(montantHT + montantTVA) }
+}
+
 export function calculerDocument(lignes: ContenuDocument['lignes'], sansTaxe = false) {
   const calculees = lignes.map((l, ordre) => {
     const tauxTVA = sansTaxe ? 0 : l.tauxTVA
-    const montantHT = arrondirProduit(l.quantite, l.prixUnitaire)
-    const montantTVA = arrondirProduit(montantHT, tauxTVA, 100)
-    return { ...l, ordre, tauxTVA, montantHT, montantTVA, montantTTC: arrondir(montantHT + montantTVA) }
+    return { ...l, ordre, tauxTVA, ...montantsLigne(l.quantite, l.prixUnitaire, tauxTVA) }
   })
   return {
     lignes: calculees,
@@ -118,7 +140,10 @@ export function transitionDocument(d: { type: string; statut: string; dateValidi
     brouillon: { emettre: 'emis' },
     emis: { accepter: 'accepte', refuser: 'refuse', annuler: 'annule' },
     accepte: { annuler: 'annule' },
-  } : { brouillon: { emettre: 'emis' }, emis: { livrer: 'livre', annuler: 'annule' }, livre: { annuler: 'annule' } }
+    // Un bon livré ne s'annule pas : « retourner » remet le stock et garde la
+  // trace de la livraison (statut, date réelle). Annulé, il se confondait avec
+  // un bon jamais livré, dont la date de livraison n'est que prévue.
+  } : { brouillon: { emettre: 'emis' }, emis: { livrer: 'livre', annuler: 'annule' } }
   const cible = suivantes[d.statut]?.[action]
   if (!cible) throw new ErreurCommerciale('Cette action ne correspond plus à l’état du document. Actualisez la liste.')
   if (d.type === 'devis' && ['emettre', 'accepter'].includes(action) && (!d.dateValidite || dateIsoFacture(d.dateValidite) < dateIsoFacture(maintenant))) {

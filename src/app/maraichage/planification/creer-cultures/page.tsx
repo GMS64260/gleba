@@ -30,6 +30,7 @@ import { useToast } from "@/hooks/use-toast"
 
 interface CulturePrevue {
   plancheId: string
+  plancheRef?: string | null
   ilot: string | null
   especeId: string | null
   especeNom?: string | null
@@ -47,6 +48,7 @@ interface CulturePrevue {
 /** QA cmv2r2rl8 — étape de rotation prévue que la planche ne suit pas. */
 interface EtapeNonSuivie {
   plancheId: string
+  plancheRef?: string | null
   ilot: string | null
   especeId: string | null
   especeNom?: string | null
@@ -61,6 +63,7 @@ interface EtapeNonSuivie {
   semaineRecolte: number | null
   especesPresentes: string[]
   etapeEntamee?: boolean
+  itineraireIndisponible?: boolean
 }
 
 const AUCUNE_CULTURE: CulturePrevue[] = []
@@ -144,6 +147,7 @@ function CreerCulturesContent() {
         ...etapesCreables.filter(e => selectedIds.has(getEtapeKey(e))),
       ].map(c => ({
         plancheId: c.plancheId,
+        plancheRef: c.plancheRef ?? undefined,
         itpId: c.itpId!,
         annee: c.annee,
       }))
@@ -264,11 +268,13 @@ function CreerCulturesContent() {
               <CardTitle className="text-base text-amber-900">
                 {etapesNonSuivies.length} culture{etapesNonSuivies.length > 1 ? "s" : ""} de la rotation non créée{etapesNonSuivies.length > 1 ? "s" : ""} en {annee}
               </CardTitle>
-              <CardDescription className="text-amber-900/80">
-                La rotation prévoit ces cultures, mais la planche porte déjà d&apos;autres cultures cette saison.
-                Elles ne sont pas comptées comme créées. Cochez-en une pour la créer quand même (la largeur de la
-                planche est vérifiée), ou adaptez la rotation.
-              </CardDescription>
+              {etapesNonSuivies.some((e) => !e.itineraireIndisponible) && (
+                <CardDescription className="text-amber-900/80">
+                  La rotation prévoit ces cultures, mais la planche porte déjà d&apos;autres cultures cette saison.
+                  Elles ne sont pas comptées comme créées. Cochez-en une pour la créer quand même (la largeur de la
+                  planche est vérifiée), ou adaptez la rotation.
+                </CardDescription>
+              )}
             </CardHeader>
             <CardContent>
               <ul className="space-y-2">
@@ -289,17 +295,24 @@ function CreerCulturesContent() {
                           <Link href={`/maraichage/planches/${encodeURIComponent(e.plancheId)}`} className="underline-offset-2 hover:underline">
                             {e.plancheId}
                           </Link>
-                          {" · "}étape {e.rotationAnnee}/{e.rotationNbAnnees} : {e.especeNom ?? e.especeId ?? "espèce inconnue"}
+                          {" · "}étape {e.rotationAnnee}/{e.rotationNbAnnees} : {e.itineraireIndisponible ? "itinéraire indisponible" : e.especeNom ?? e.especeId ?? "espèce inconnue"}
                           {e.itpNom ? <span className="text-muted-foreground"> ({e.itpNom})</span> : null}
                         </p>
-                        <p className="text-muted-foreground">
-                          {e.especesPresentes.length > 0
-                            ? `Déjà sur la planche en ${e.annee} : ${e.especesPresentes.join(", ")}.`
-                            : e.etapeEntamee
-                              ? "Une autre culture de cette étape est déjà créée sur la planche."
-                              : `Planche déjà occupée en ${e.annee}.`}
-                          {" "}Semis {formatSemaine(e.semaineSemis)}, plantation {formatSemaine(e.semainePlantation)}, récolte {formatSemaine(e.semaineRecolte)}.
-                        </p>
+                        {e.itineraireIndisponible ? (
+                          <p className="text-muted-foreground">
+                            Cet itinéraire, ou son espèce, n&apos;est plus partagé avec les autres membres. Créez la culture à la
+                            main, ou affectez une autre rotation à la planche.
+                          </p>
+                        ) : (
+                          <p className="text-muted-foreground">
+                            {e.especesPresentes.length > 0
+                              ? `Déjà sur la planche en ${e.annee} : ${e.especesPresentes.join(", ")}.`
+                              : e.etapeEntamee
+                                ? "Une autre culture de cette étape est déjà créée sur la planche."
+                                : `Planche déjà occupée en ${e.annee}.`}
+                            {" "}Semis {formatSemaine(e.semaineSemis)}, plantation {formatSemaine(e.semainePlantation)}, récolte {formatSemaine(e.semaineRecolte)}.
+                          </p>
+                        )}
                       </div>
                     </li>
                   )
@@ -367,7 +380,7 @@ function CreerCulturesContent() {
                 </p>
                 <p className="mt-2">
                   {etapesNonSuivies.length > 0
-                    ? "La planche de ces cultures est déjà occupée cette saison."
+                    ? "La raison est indiquée pour chacune."
                     : "Ou aucune planche n'a de rotation assignée."}
                 </p>
                 <Link href="/maraichage/planches" className="mt-4 inline-block">

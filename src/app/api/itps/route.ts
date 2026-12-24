@@ -29,7 +29,7 @@ import {
 } from '@/lib/itp-nom'
 import { zoneEffectiveUser } from '@/lib/terroir'
 import { appliquerDecalageItp, decalageItpPourLecteur } from '@/lib/calendrier-climat'
-import { whereItpApplicable, whereItpUtilisable } from '@/lib/itp-acces'
+import { especeDeLItineraire, whereItpApplicable, whereItpUtilisable } from '@/lib/itp-acces'
 
 const SORT_FIELDS = new Set([
   'id',
@@ -258,7 +258,7 @@ export async function GET(request: NextRequest) {
       data: data.map((itp) => ({
         ...masquerEntree(itp, userId),
         origine: originePourBadge(itp, userId),
-        espece: itp.espece ? masquerEntree(itp.espece, userId) : itp.espece,
+        espece: especeDeLItineraire(itp.espece, userId),
       })),
       total,
       page,
@@ -416,7 +416,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         ...itp,
-        espece: itp.espece ? masquerEntree(itp.espece, session!.user.id) : itp.espece,
+        espece: especeDeLItineraire(itp.espece, session!.user.id),
         ...(doublon
           ? { doublonPotentiel: { id: doublon.id, nom: doublon.nom ?? doublon.id } }
           : {}),

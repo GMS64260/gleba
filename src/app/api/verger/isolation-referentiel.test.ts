@@ -135,11 +135,31 @@ describe('GET /api/verger/referentiel/export', () => {
       expect(csv).not.toContain('secrète')
       expect(csv).not.toContain('cm-privee')
       // Le catalogue, l'entrée du compte et la partagée sortent toujours.
-      for (const marque of onglet === 'especes' ? ['e-gleba-1', 'e-cm-moi', 'e-cm-partagee'] : ['Entrée Gleba', 'Entrée du compte', 'Entrée partagée']) {
+      for (const marque of ['Entrée Gleba', 'Entrée du compte', 'Entrée partagée']) {
         expect(csv).toContain(marque)
       }
+      // Une espèce sort sous son nom, jamais sous sa clé technique (D145).
+      if (onglet === 'especes') expect(csv).not.toContain('e-cm-moi')
     },
   )
+})
+
+// Équipe debug, D83 — l'export des bioagresseurs sortait tout le catalogue,
+// organismes et cibles hors verger compris.
+describe('GET /api/verger/referentiel/export?onglet=bioagresseurs', () => {
+  it("ne demande que les organismes et les cibles du verger, comme l'onglet", async () => {
+    const findMany = vi.fn(async () => [
+      { nomCommun: 'Carpocapse', nomLatin: 'Cydia pomonella', type: 'ravageur', organeCible: 'fruit', periodePression: [], methodesPbi: [], seuilNuisibilite: null, especes: [{ especeId: 'pommier' }], notes: null },
+    ])
+    mocks.db.bioagresseur = { findMany }
+    const res = await EXPORT(requete('GET', '/api/verger/referentiel/export?onglet=bioagresseurs'))
+    expect(res.status).toBe(200)
+    expect(await res.text()).toContain('Carpocapse')
+    const requeteBase = (findMany.mock.calls as unknown as Array<[{ where: unknown; select: { especes: { where: unknown } } }]>)[0][0]
+    const cibleVerger = { espece: { type: { in: ['arbre_fruitier', 'petit_fruit', 'liane'] } } }
+    expect(requeteBase.where).toEqual({ especes: { some: cibleVerger } })
+    expect(requeteBase.select.especes.where).toEqual(cibleVerger)
+  })
 })
 
 describe('DELETE /api/verger/porte-greffes/[id] — porte-greffe utilisé (revue du 2026-11-04)', () => {

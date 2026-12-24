@@ -6,6 +6,7 @@
 
 import { jourCivilStocke } from "@/lib/jour-civil"
 import * as React from "react"
+import { ChampDecimalNombre } from "@/components/ui/champ-decimal"
 import Link from "next/link"
 import { useRouter, useParams } from "next/navigation"
 import { ArrowLeft, BarChart3, Save, Trash2 } from "lucide-react"
@@ -27,6 +28,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
+import { lireConflitVersion, useVersionFiche } from "@/hooks/use-version-fiche"
 import { BoutonPartagerRecolte } from "@/components/avis/PartagerRecolte"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import {
@@ -38,6 +40,8 @@ import {
 interface RecolteFormData {
   date: string
   quantite: number
+  /** Jour « AAAA-MM-JJ », vide sans péremption. */
+  datePeremption: string
   notes: string | null
 }
 
@@ -65,10 +69,12 @@ export default function EditRecoltePage() {
     unite: UniteQuantite
   } | null>(null)
 
+  const versionFiche = useVersionFiche()
   const form = useForm<RecolteFormData>({
     defaultValues: {
       date: format(new Date(), "yyyy-MM-dd"),
       quantite: 0,
+      datePeremption: "",
       notes: null,
     },
   })
@@ -81,6 +87,7 @@ export default function EditRecoltePage() {
         return res.json()
       })
       .then((data) => {
+        versionFiche.retenir(data)
         setRecolteInfo({
           especeId: data.especeId,
           especeNom: data.espece?.nom ?? data.especeId,
@@ -96,6 +103,7 @@ export default function EditRecoltePage() {
           // Guyane) : enregistrer la fiche sans y toucher redatait la récolte.
           date: jourCivilStocke(data.date) ?? format(new Date(), "yyyy-MM-dd"),
           quantite: data.quantite || 0,
+          datePeremption: jourCivilStocke(data.datePeremption) ?? "",
           notes: data.notes || null,
         })
         setIsLoading(false)
@@ -108,7 +116,7 @@ export default function EditRecoltePage() {
         })
         router.push("/maraichage/recoltes")
       })
-  }, [recolteId, form, router, toast])
+  }, [recolteId, form, router, toast, versionFiche])
 
   const onSubmit = async (data: RecolteFormData, event?: React.BaseSyntheticEvent) => {
     // QA cmv2r0qua — filet FormData, comme la saisie : la date visible dans le
@@ -135,11 +143,28 @@ export default function EditRecoltePage() {
       const response = await fetch(`/api/recoltes/${recolteId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body: JSON.stringify(versionFiche.joindre({
           ...data,
           date: new Date(dateSoumise).toISOString(),
-        }),
+          // La péremption se corrige avec la date : le serveur refuse une
+          // récolte datée après elle, et aucun autre écran ne la modifie.
+          datePeremption: data.datePeremption ? new Date(data.datePeremption).toISOString() : null,
+        })),
       })
+
+      // Fiche modifiée ailleurs depuis son ouverture : rien n'est enregistré, la
+      // saisie reste à l'écran, et l'on choisit d'insister ou de recharger.
+      const conflit = await lireConflitVersion(response)
+      if (conflit) {
+        if (await confirmDialog(`${conflit.message} Enregistrer quand même vos valeurs à la place de celles enregistrées entre-temps ? Sinon, annulez puis rechargez la page pour voir la fiche à jour.`)) {
+          versionFiche.adopter(conflit.versionActuelle)
+          // La date contrôlée plus haut repart telle quelle : le renvoi n'a plus
+          // l'événement du formulaire pour la relire.
+          return await onSubmit({ ...data, date: dateSoumise })
+        }
+        setSubmitError("Récolte modifiée ailleurs : rien n'a été enregistré. Rechargez la page pour voir la fiche à jour.")
+        return
+      }
 
       if (!response.ok) {
         const error = await response.json().catch(() => null)
@@ -278,21 +303,32 @@ export default function EditRecoltePage() {
 
                 <FormField
                   control={form.control}
+                  name="datePeremption"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Péremption (facultative)</FormLabel>
+                      <FormControl>
+                        <Input type="date" min={form.watch("date") || undefined} {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
                   name="quantite"
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>Quantité ({libelleUniteQuantite(recolteInfo?.unite ?? "kg")})</FormLabel>
                       <FormControl>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          {...field}
-                          onChange={(e) =>
-                            field.onChange(
-                              e.target.value ? parseFloat(e.target.value) : 0
-                            )
-                          }
+                        {/* D393 — « 2,50 » accepté quelle que soit la langue du navigateur. */}
+                        <ChampDecimalNombre
+                          name={field.name}
+                          ref={field.ref}
+                          onBlur={field.onBlur}
+                          value={field.value}
+                          onNombre={(n) => field.onChange(n ?? 0)}
                         />
                       </FormControl>
                       {recolteInfo && (

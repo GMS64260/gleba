@@ -40,6 +40,7 @@ function base(document: Row | null, facture: Row | null) {
     ligneCommandeBoutique: { findMany: async () => [] },
     productionRuche: { findMany: async () => [] },
     productionOeuf: { count: async () => 1 },
+    lotFromage: { findMany: async () => [] },
     mouvementStockOeuf: { findMany: async () => [] },
     mouvementStockRuche: { findMany: async () => [] },
     commandeBoutique: { findMany: async () => [] },

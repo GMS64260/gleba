@@ -1,5 +1,7 @@
+import { CHAMPS_HORS_FICHE, FicheModifieeAilleurs, INCREMENT_VERSION, avecVersionSiFiche, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
+import { arrondiCentimes, arrondiEuros } from '@/lib/comptabilite/arrondi'
 import { apresDemain, MESSAGE_RECOLTE_FUTURE } from '@/lib/interventions/date-realisee'
 import { verrouillerRecolteLibre } from '@/lib/commercial/verrou-lot'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
@@ -17,7 +19,9 @@ import prisma from '@/lib/prisma'
 import { modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { updateRecolteSchema, recoltePatchSchema } from '@/lib/validations'
 import { estSortieRecolte, STATUT_ECART_INVENTAIRE } from '@/lib/validations/recolte'
-import { jourSortie, preparerSortieLot } from '@/lib/recolte/sortie-lot'
+import { MESSAGE_PRECISION_LOT, instantSortie, jourSortie, lendemain, preparerSortieLot } from '@/lib/recolte/sortie-lot'
+import { estAuMillieme, retirerDuStock } from '@/lib/stocks/milliemes'
+import { dateIsoFacture } from '@/lib/facture-regles'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { createVenteFromRecolte, deleteAutoEntry } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
@@ -25,11 +29,15 @@ import { creerFacture, annulerFactureLiee } from '@/lib/facture-utils'
 import {
   OPTIONS_TRANSACTION_CULTURE,
   SELECT_ETAPES,
+  ecrituresApresRetraitRecolte,
   ecrituresPassageAFait,
   jourCivilLocal,
   verrouillerCultures,
 } from '@/lib/cultures/execution'
-import { refusRecolteAvantDebut } from '@/lib/recolte/date-coherente'
+import { refusPeremptionAvantRecolte, refusRecolteAvantDebut } from '@/lib/recolte/date-coherente'
+import { CODE_RECOLTE_PERIMEE, refusVentePeremption } from '@/lib/recolte/peremption'
+import { jourCivilStocke } from '@/lib/jour-civil'
+import { cederLaLignee } from '@/lib/recolte/lignee'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { snapshotStatutBio } from '@/lib/statut-bio'
@@ -123,8 +131,11 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
   try {
     const recolteId = Number((await params).id)
     if (!Number.isInteger(recolteId) || recolteId <= 0) return NextResponse.json({ error: 'ID de récolte invalide' }, { status: 400 })
-    const validation = updateRecolteSchema.safeParse(await request.json())
+    const corps = await request.json()
+    const validation = updateRecolteSchema.safeParse(corps)
     if (!validation.success) return NextResponse.json({ error: 'Données invalides', details: validation.error.flatten() }, { status: 400 })
+    const lecture = lireVersionLue(corps)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
     const userId = session!.user.id
     const data = validation.data
     const resultat = await prisma.$transaction(async tx => {
@@ -138,6 +149,8 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       if (!apercu) throw new ErreurCommerciale('Récolte introuvable', 404)
       await verrouillerCultures(tx, userId, [apercu.cultureId, data.cultureId ?? apercu.cultureId].filter((id): id is number => id != null), 'sansCle')
       const lot = await verrouillerRecolteLibre(tx, userId, recolteId)
+      // Version de fiche, contrôlée sous le verrou de ligne, avant toute écriture.
+      if (versionFichePerimee(lecture.version, lot)) throw new FicheModifieeAilleurs('Récolte', lot.version)
       if (lot.cultureId !== apercu.cultureId) {
         throw new ErreurCommerciale('Cette récolte vient d’être rattachée à une autre culture. Actualisez la page puis recommencez.', 409)
       }
@@ -148,6 +161,10 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       }
       if (data.quantite != null && (lot.unite ?? 'kg') !== 'kg' && !Number.isInteger(data.quantite)) {
         throw new ErreurCommerciale('Indiquez une quantité entière dans l’unité de ce lot.', 400)
+      }
+      // Un ancien lot plus fin que le gramme reste corrigeable sur ses autres champs.
+      if (data.quantite != null && data.quantite !== lot.quantite && !(data.quantite > 0 && estAuMillieme(data.quantite))) {
+        throw new ErreurCommerciale(data.quantite > 0 ? MESSAGE_PRECISION_LOT : 'Indiquez une quantité supérieure à zéro.', 400)
       }
       // Lot d'inventaire (né d'un comptage, sans culture) : il se corrige par un
       // nouveau comptage, jamais en le rattachant ou en le redatant ici. La fiche
@@ -176,6 +193,18 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       if (data.date && lot.dateSortie && jourSortie(data.date) > jourSortie(lot.dateSortie)) {
         throw new ErreurCommerciale('Ce lot est sorti du stock avant cette date. Remettez-le en stock ou choisissez une date antérieure à sa sortie.', 400)
       }
+      // Revue du 2026-12-19 : même règle pour un lot vendu. La vente efface le
+      // jour de sortie, si bien que la garde ci-dessus ne voyait jamais une
+      // récolte redatée APRÈS sa vente. Jugé seulement si le jour change : une
+      // fiche ancienne déjà incohérente reste modifiable sur ses autres champs.
+      if (
+        data.date && lot.statut === 'vendu' && lot.dateVente &&
+        jourSortie(data.date) !== jourSortie(lot.date) &&
+        jourSortie(data.date) > jourSortie(lot.dateVente)
+      ) {
+        const jourVente = jourSortie(lot.dateVente).split('-').reverse().join('/')
+        throw new ErreurCommerciale(`Ce lot a été vendu le ${jourVente} : la récolte ne peut pas être datée après ce jour. Corrigez la date, ou annulez d’abord sa vente.`, 400)
+      }
       if (lot.statut === 'vendu' && (
         (data.quantite !== undefined && data.quantite !== lot.quantite) ||
         (data.especeId !== undefined && data.especeId !== lot.especeId) ||
@@ -185,6 +214,18 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       const especeCible = data.especeId ?? lot.especeId
       const dateCible = data.date ?? lot.date
       const dateChange = data.date !== undefined && jourCivilLocal(data.date) !== jourCivilLocal(lot.date)
+      // La péremption ne précède jamais la récolte. La règle confronte la valeur
+      // reçue à celle du lot (le formulaire n'envoie que la date), et seulement
+      // si l'une des deux change : un lot ancien déjà incohérent reste
+      // corrigeable sur ses autres champs.
+      const peremptionCible = data.datePeremption !== undefined ? data.datePeremption : lot.datePeremption
+      const peremptionChange = data.datePeremption !== undefined && jourCivilStocke(data.datePeremption) !== jourCivilStocke(lot.datePeremption)
+      if (dateChange || peremptionChange) {
+        const refusPeremption = refusPeremptionAvantRecolte(dateCible, peremptionCible)
+        if (refusPeremption) return { ok: false as const, response: NextResponse.json(
+          { error: refusPeremption, champ: dateChange ? 'date' : 'datePeremption' }, { status: 400 },
+        ) }
+      }
       // Statut bio : le corps n'en porte jamais (schéma), il suit l'origine. Redatée
       // ou rattachée à une autre culture, la récolte reprend le calcul de la
       // création (planche de la culture, à la date de récolte) ; sinon le statut
@@ -211,9 +252,20 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
             : null
         }
       }
+      // Lignée : rattachée à une autre culture ou à une autre espèce, une
+      // récolte saisie laisse ses parts à la plus ancienne d'entre elles.
+      const origineChange = cultureCible !== lot.cultureId || especeCible !== lot.especeId
+      if (origineChange && lot.recolteOrigineId == null) await cederLaLignee(tx, userId, recolteId)
       const recolte = await tx.recolte.update({
         where: { id: recolteId },
-        data: { ...data, ...(statutBioSnapshot !== undefined ? { statutBioSnapshot } : {}) },
+        data: {
+          ...data,
+          ...INCREMENT_VERSION,
+          ...(statutBioSnapshot !== undefined ? { statutBioSnapshot } : {}),
+          // Rattachée à une autre culture ou à une autre espèce, une part n'est
+          // plus une part de la récolte d'origine : elle redevient une récolte.
+          ...(lot.recolteOrigineId != null && origineChange ? { recolteOrigineId: null } : {}),
+        },
         include: { espece: true, culture: true },
       })
       // Redatée ou rattachée, la récolte peut devenir la première de sa
@@ -226,7 +278,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         })
         const recalage = etat?.recolteFaite ? ecrituresPassageAFait(etat, 'recolteFaite', dateCible) : {}
         if (Object.keys(recalage).length > 0) {
-          const culture = await tx.culture.update({ where: { id: cultureCible }, data: recalage })
+          const culture = await tx.culture.update({ where: { id: cultureCible }, data: { ...recalage, ...INCREMENT_VERSION } })
           return { ok: true as const, recolte: { ...recolte, culture } }
         }
       }
@@ -239,6 +291,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     const conflitStock = messageConflitStockCaisse(error)
     if (conflitStock) return NextResponse.json({ error: conflitStock }, { status: 409 })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof FicheModifieeAilleurs) return error.reponse()
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('PUT /api/recoltes/[id] error:', error)
     return NextResponse.json({ error: 'Erreur lors de la mise à jour de la récolte' }, { status: 500 })
@@ -308,8 +361,13 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       if (statut === 'vendu' && (existing.unite ?? 'kg') !== 'kg' && !Number.isInteger(quantiteVendue)) {
         return refuser(`Un nombre entier de ${libelleUniteQuantite(existing.unite as UniteQuantite, 2)} est attendu.`, 400, { champ: 'quantiteVendue' })
       }
+      // Une part de lot se vend au gramme près, comme une sortie ; le lot entier
+      // part tel qu'il est, quelle que soit sa précision d'origine.
+      if (statut === 'vendu' && quantiteVendue !== existing.quantite && !estAuMillieme(quantiteVendue)) {
+        return refuser(MESSAGE_PRECISION_LOT, 400, { champ: 'quantiteVendue' })
+      }
       const reliquat = sortie?.ok ? sortie.reliquat
-        : statut === 'vendu' && existing.statut === 'en_stock' ? existing.quantite - quantiteVendue : 0
+        : statut === 'vendu' && existing.statut === 'en_stock' ? retirerDuStock(existing.quantite, quantiteVendue) : 0
       if (donnees.clientId != null && !await tx.client.findFirst({ where: { id: donnees.clientId, userId }, select: { id: true } })) {
         return refuser('Client introuvable', 400, { champ: 'clientId' })
       }
@@ -325,30 +383,66 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         dar = await verdictDarLegume(tx, userId, { id: recolteId, cultureId: existing.cultureId, plancheId, parcelleId: planche?.parcelleGeoId ?? null, date: existing.date })
         if (dar.niveau === 'bloquant') return { ok: false as const, response: NextResponse.json(corpsRefusDar(new ErreurDarEnCours(dar)), { status: 409 }) }
       }
+      if (body.datePeremption !== undefined && jourCivilStocke(donnees.datePeremption) !== jourCivilStocke(existing.datePeremption)) {
+        const refusPeremption = refusPeremptionAvantRecolte(existing.date, donnees.datePeremption)
+        if (refusPeremption) return refuser(refusPeremption, 400, { champ: 'datePeremption' })
+      }
+      // Revue du 2026-12-19 : le jour de la vente se saisit (une vente de la
+      // veille saisie le 1er tombait dans le mois suivant) et se borne comme
+      // une sortie : pas avant la récolte du lot, pas dans le futur. Le jour
+      // même garde l'instant présent, un autre jour est stocké à minuit UTC.
+      // Jugé pour une vente nouvelle ou un jour changé seulement.
+      let dateVenteRetenue = donnees.dateVente ?? null
+      if (statut === 'vendu' && body.dateVente != null && donnees.dateVente) {
+        const jourVente = jourSortie(donnees.dateVente)
+        if (existing.statut === 'vendu' && existing.dateVente && jourSortie(existing.dateVente) === jourVente) {
+          dateVenteRetenue = existing.dateVente
+        } else {
+          if (jourVente < jourSortie(existing.date)) {
+            return refuser('La vente ne peut pas être antérieure à la récolte du lot.', 400, { champ: 'dateVente' })
+          }
+          if (jourVente > lendemain(dateIsoFacture(new Date()))) {
+            return refuser('Une vente réelle ne peut pas être datée dans le futur.', 400, { champ: 'dateVente' })
+          }
+          dateVenteRetenue = instantSortie(jourVente)
+        }
+      }
+      // Revue du 2026-12-24 : la publication refusait un lot périmé, la vente
+      // directe l'acceptait. Comparé au jour de la vente, pas à celui de la
+      // saisie. Comme le délai avant récolte, une vente déjà faite n'est pas
+      // rejugée quand on la corrige.
+      if (statut === 'vendu' && existing.statut !== 'vendu') {
+        const peremption = body.datePeremption !== undefined ? donnees.datePeremption : existing.datePeremption
+        const refusPerime = refusVentePeremption(peremption, dateVenteRetenue ?? new Date())
+        if (refusPerime) return refuser(refusPerime, 409, { champ: 'dateVente', code: CODE_RECOLTE_PERIMEE })
+      }
       const updateData: Record<string, unknown> = {}
       for (const champ of ['statut','dateVente','prixKg','prixTotal','clientId','clientNom','datePeremption','notes'] as const) {
         if (body[champ] !== undefined) updateData[champ] = donnees[champ]
       }
+      if (updateData.dateVente !== undefined && statut === 'vendu') updateData.dateVente = dateVenteRetenue
       let prixTotal: number | null = null
       let prixKg: number | null = null
       if (statut === 'vendu') {
         // Un prix unitaire seul est une vente complète aussi pour TVA/FEC.
         // Une correction du PU recalcule le total ; un total seul déduit le PU.
-        prixTotal = body.prixTotal != null ? donnees.prixTotal! :
+        // D394 — le total s'enregistre au centime (2,5 × 4,27 = 10,68, pas
+        // 10,675) : l'écran, la recette et le FEC lisent le même montant.
+        prixTotal = arrondiEuros(body.prixTotal != null ? donnees.prixTotal! :
           body.prixKg != null || existing.prixTotal == null || reliquat > 0
-            ? quantiteVendue * (donnees.prixKg ?? 0) : existing.prixTotal
+            ? quantiteVendue * (donnees.prixKg ?? 0) : existing.prixTotal)
         prixKg = body.prixKg != null ? donnees.prixKg! : body.prixTotal != null
           ? prixTotal / quantiteVendue : existing.prixKg ?? prixTotal / quantiteVendue
         if (!(Number.isFinite(prixTotal) && prixTotal > 0 && Number.isFinite(prixKg) && prixKg > 0)) {
           return refuser('Indiquez un montant de vente strictement positif.', 400, { champ: 'prixTotal' })
         }
-        if (Math.abs(quantiteVendue * prixKg - prixTotal) > 0.005) {
+        if (arrondiCentimes(quantiteVendue * prixKg) !== arrondiCentimes(prixTotal)) {
           return refuser('Le prix total doit correspondre à la quantité vendue multipliée par le prix unitaire.', 400, { champ: 'prixTotal' })
         }
         Object.assign(updateData, { prixTotal, prixKg })
         if (existing.factureId && (
           prixTotal !== existing.prixTotal || prixKg !== existing.prixKg ||
-          donnees.dateVente?.getTime() !== existing.dateVente?.getTime() ||
+          dateVenteRetenue?.getTime() !== existing.dateVente?.getTime() ||
           donnees.clientId !== existing.clientId || donnees.clientNom !== existing.clientNom
         )) return refuser('Cette vente est facturée : régularisez sa facture par un avoir avant de corriger les montants ou le client.', 409)
       }
@@ -367,10 +461,13 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           select: { paye: true, modeReglement: true },
         })
         const facture = await creerFacture(tx, {
-          userId, type: 'facture', clientId: donnees.clientId, clientNom: donnees.clientNom ?? undefined,
+          userId, type: 'facture', neeDUneVente: true, clientId: donnees.clientId, clientNom: donnees.clientNom ?? undefined,
           objet: `Vente de ${description}`, totalHT, totalTVA: prixTotal! - totalHT, totalTTC: prixTotal!,
           statut: suivi?.paye === false ? 'emise' : 'payee',
-          datePaiement: suivi?.paye === false ? null : donnees.dateVente,
+          datePaiement: suivi?.paye === false ? null : dateVenteRetenue,
+          // La facture garde sa date d'émission (aujourd'hui) ; le jour réel
+          // de la vente, s'il diffère, est sa date de livraison.
+          ...(dateVenteRetenue && jourSortie(dateVenteRetenue) !== dateIsoFacture(new Date()) ? { dateLivraison: dateVenteRetenue } : {}),
           modePaiement: modePaiementDepuisReglement(suivi?.modeReglement),
           lignes: [{ description, quantite: quantiteVendue,
             unite: libelleUniteQuantite((existing.unite ?? 'kg') as UniteQuantite, 1),
@@ -396,12 +493,16 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           userId, especeId: existing.especeId, cultureId: existing.cultureId,
           // Même instant de saisie que le lot : le reste d'un lot compté reste compté.
           date: existing.date, createdAt: existing.createdAt, quantite: reliquat, unite: existing.unite, statut: 'en_stock',
+          // Lignée : le reliquat est une part de la récolte saisie, pas une récolte de plus.
+          recolteOrigineId: existing.recolteOrigineId ?? existing.id,
           datePeremption: existing.datePeremption, statutBioSnapshot: existing.statutBioSnapshot,
           // Le reste d'une sortie garde la note du lot : c'est le même produit.
           notes: sortie?.ok ? existing.notes ?? `Reliquat de la récolte #${recolteId}` : `Reliquat non vendu de la récolte #${recolteId}`,
         } })
       }
-      const recolte = await tx.recolte.update({ where: { id: recolteId }, data: updateData,
+      // Une vente ou une sortie partielle change la quantité de la fiche : sa
+      // version avance. Le statut, le prix et le client seuls ne la touchent pas.
+      const recolte = await tx.recolte.update({ where: { id: recolteId }, data: avecVersionSiFiche(updateData, CHAMPS_HORS_FICHE.recolte),
         include: { espece: { include: { famille: true } }, culture: { include: { variete: true, planche: true } } },
       })
       if (statut === 'vendu') await createVenteFromRecolte(userId, recolte, tx)
@@ -431,6 +532,9 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     if (!Number.isInteger(recolteId) || recolteId <= 0) return NextResponse.json({ error: 'ID de récolte invalide' }, { status: 400 })
     const userId = session!.user.id
     const resultat = await prisma.$transaction(async tx => {
+      // Même ordre de verrous que la modification : la culture, puis le lot.
+      const apercu = await tx.recolte.findFirst({ where: { id: recolteId, userId }, select: { cultureId: true } })
+      if (apercu?.cultureId != null) await verrouillerCultures(tx, userId, [apercu.cultureId], 'sansCle')
       const recolte = await verrouillerRecolteLibre(tx, userId, recolteId)
       if (recolte.consommationId != null) throw new ErreurCommerciale(MESSAGE_SORTIE_CONSOMMATION, 409)
       if (recolte.cultureId == null) throw new ErreurCommerciale(MESSAGE_LOT_INVENTAIRE, 409)
@@ -440,9 +544,32 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
         if (!liee.ok) return liee
       }
       await deleteAutoEntry('recolte', recolteId, 'vente', userId, tx)
+      // Lignée : la part la plus ancienne devient la récolte saisie des autres.
+      await cederLaLignee(tx, userId, recolteId)
       await tx.recolte.delete({ where: { id: recolteId } })
+      // La pesée supprimée datait peut-être le début de récolte de sa culture
+      // (saisie par erreur) : la culture reprend le jour de la première pesée
+      // restante, ou son plan s'il est antérieur.
+      if (recolte.cultureId === apercu?.cultureId) {
+        const etat = await tx.culture.findFirst({
+          where: { id: recolte.cultureId, userId },
+          select: { recolteFaite: true, ...SELECT_ETAPES },
+        })
+        if (etat?.recolteFaite && etat.dateRecolte && etat.dateRecoltePlan
+          && jourCivilLocal(etat.dateRecolte) === jourCivilLocal(recolte.date)) {
+          const premiere = await tx.recolte.findFirst({
+            where: { userId, cultureId: recolte.cultureId },
+            orderBy: { date: 'asc' },
+            select: { date: true },
+          })
+          const recalage = ecrituresApresRetraitRecolte(etat, recolte.date, premiere?.date ?? null)
+          if (Object.keys(recalage).length > 0) {
+            await tx.culture.update({ where: { id: recolte.cultureId }, data: { ...recalage, ...INCREMENT_VERSION } })
+          }
+        }
+      }
       return { ok: true as const }
-    })
+    }, OPTIONS_TRANSACTION_CULTURE)
     if (!resultat.ok) return NextResponse.json({ error: resultat.raison }, { status: 409 })
     invalidateKpi(userId)
     return NextResponse.json({ success: true, deleted: recolteId })

@@ -9,6 +9,7 @@ import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
+import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { productionOeufsSchema } from '@/lib/validations/elevage-production-oeufs'
 import { seuilCollecteMaxJour } from '@/lib/elevage/taux-ponte'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
@@ -17,6 +18,8 @@ import { finJourLivraison } from '@/lib/commercial/dates-stock'
 import { refusModificationCollecteEntamee } from '@/lib/elevage/stock-oeufs'
 
 class CollecteEntameeError extends Error {}
+/** Casses et œufs souillés supérieurs à la collecte : saisie invalide, pas un conflit de stock. */
+class DeclassesSuperieursError extends Error {}
 class CollecteIntrouvableError extends Error {}
 
 /** Bornes [jour ; lendemain[ d'une collecte, pour chercher une collecte du même jour. */
@@ -318,6 +321,9 @@ export async function PATCH(request: NextRequest) {
 
   try {
     const body = await request.json()
+    // Version de fiche : le formulaire resté ouvert ne réécrit pas ce qui a changé ailleurs.
+    const lecture = lireVersionLue(body)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
     const { id, date, quantite, casses, sales, calibre, notes, lotId, animalId } = body
     const overrideCoherence = (body as { overrideCoherence?: boolean })?.overrideCoherence === true
 
@@ -408,6 +414,16 @@ export async function PATCH(request: NextRequest) {
         where: { id: existing.id, userId: session!.user.id },
       })
       if (!courante) throw new CollecteIntrouvableError()
+      if (courante && versionFichePerimee(lecture.version, courante)) throw new FicheModifieeAilleurs('Collecte', courante.version)
+      // Seulement si l'un des trois nombres change : une collecte ancienne déjà
+      // incohérente reste corrigeable sur ses autres champs.
+      if (updateData.quantite !== undefined || updateData.casses !== undefined || updateData.sales !== undefined) {
+        const quantiteFinale = (updateData.quantite as number | undefined) ?? courante.quantite
+        const declasses = ((updateData.casses as number | undefined) ?? courante.casses ?? 0) + ((updateData.sales as number | undefined) ?? courante.sales ?? 0)
+        if (declasses > quantiteFinale) {
+          throw new DeclassesSuperieursError(`Casses et œufs souillés (${declasses}) sont compris dans les ${quantiteFinale} œufs collectés : leur total ne peut pas dépasser ${quantiteFinale}.`)
+        }
+      }
       const sorties = await tx.mouvementStockOeuf.findMany({
         where: { productionId: courante.id, userId: session!.user.id },
         select: { quantite: true, date: true },
@@ -428,7 +444,7 @@ export async function PATCH(request: NextRequest) {
       if (refus) throw new CollecteEntameeError(refus)
       return tx.productionOeuf.update({
         where: { id: courante.id },
-        data: updateData,
+        data: { ...updateData, ...INCREMENT_VERSION },
         include: {
           lot: { select: { id: true, nom: true } },
           animal: { select: { id: true, nom: true, identifiant: true } },
@@ -438,10 +454,14 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json({ data: production })
   } catch (error) {
+    if (error instanceof FicheModifieeAilleurs) return error.reponse()
     const conflitCaisse = messageConflitStockCaisse(error)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
     if (error instanceof CollecteIntrouvableError) {
       return NextResponse.json({ error: 'Production non trouvée' }, { status: 404 })
+    }
+    if (error instanceof DeclassesSuperieursError) {
+      return NextResponse.json({ error: error.message, champ: 'casses' }, { status: 400 })
     }
     if (error instanceof CollecteEntameeError) {
       return NextResponse.json({ error: error.message, code: 'STOCK_OEUFS_MOUVEMENTS_EXISTANTS' }, { status: 409 })
@@ -485,8 +505,16 @@ export async function DELETE(request: NextRequest) {
       })
       if (sorties._count > 0) {
         const n = sorties._sum.quantite ?? 0
+        // Le conseil suit la nature des sorties : après un don, il n'y a
+        // aucune vente à annuler (équipe debug).
+        const ventes = await tx.mouvementStockOeuf.count({
+          where: { productionId: existing.id, userId: session!.user.id, type: 'vente' },
+        })
+        const conseil = ventes > 0
+          ? "Annulez d'abord les ventes concernées dans Élevage > Ventes."
+          : "Ces œufs sont sortis par don, autoconsommation ou perte, pas par une vente : il n'y a pas de vente à annuler et la collecte reste enregistrée."
         throw new CollecteEntameeError(
-          `${n} œuf${n > 1 ? 's' : ''} de cette collecte ${n > 1 ? 'sont déjà sortis' : 'est déjà sorti'} du stock : elle ne peut pas être supprimée. Annulez d'abord les ventes concernées dans Élevage > Ventes, ou corrigez sa quantité.`,
+          `${n} œuf${n > 1 ? 's' : ''} de cette collecte ${n > 1 ? 'sont déjà sortis' : 'est déjà sorti'} du stock : elle ne peut pas être supprimée. ${conseil}`,
         )
       }
       await tx.productionOeuf.delete({ where: { id: existing.id } })

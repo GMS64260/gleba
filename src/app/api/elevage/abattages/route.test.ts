@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   lotUpdate: vi.fn(),
   reconstituerEffectifsLots: vi.fn(),
   fichesActivesCount: vi.fn().mockResolvedValue(0),
+  animalUpdateMany: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -33,7 +34,7 @@ vi.mock("@/lib/facture-utils", () => ({ creerFacture: vi.fn(), annulerFactureLie
 vi.mock("@/lib/prisma", () => {
   const tx = { $executeRaw: vi.fn(), $queryRaw: vi.fn().mockResolvedValue([]), soinAnimal: { findMany: mocks.soinFindMany },
     abattage: { create: mocks.abattageCreate, update: mocks.abattageUpdate, findFirst: async () => Object.fromEntries(Object.entries(await mocks.abattageFindFirst()).filter(([k]) => k !== 'animal' && k !== 'lot')) },
-    animal: { findFirst: vi.fn().mockResolvedValue({ id: 500, statut: 'actif', lotId: 71 }), update: vi.fn(), count: mocks.fichesActivesCount },
+    animal: { findFirst: vi.fn().mockResolvedValue({ id: 500, statut: 'actif', lotId: 71 }), update: vi.fn(), updateMany: mocks.animalUpdateMany, count: mocks.fichesActivesCount },
     lotAnimaux: { findFirst: mocks.lotFindFirst, update: mocks.lotUpdate },
   }
   return {
@@ -255,6 +256,53 @@ describe("PATCH /api/elevage/abattages — même plafond que le POST sur la quan
     expect(res.status).toBe(200)
     expect(mocks.reconstituerEffectifsLots).not.toHaveBeenCalled()
     expect(mocks.abattageUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  // D385 — le registre PDF lit la sortie sur la fiche de l'animal : elle gardait
+  // l'ancienne date et l'ancien abattoir après la correction de l'abattage.
+  it("reporte la date et l'abattoir corrigés sur la fiche de l'animal abattu", async () => {
+    mocks.abattageFindFirst.mockResolvedValue({
+      ...ABATTAGE_EXISTANT,
+      lotId: null,
+      animalId: 500,
+      quantite: 1,
+      animal: { id: 500, nom: "Gertrude", identifiant: null, race: null },
+    })
+    mocks.abattageUpdate.mockImplementation(async ({ data }: { data: object }) => ({
+      ...ABATTAGE_EXISTANT, lotId: null, animalId: 500, quantite: 1,
+      animal: { id: 500, nom: "Gertrude", identifiant: null, race: null }, lot: null, ...data,
+    }))
+
+    const res = await patch({ id: 31, date: "2026-11-30", nEtablissementDestination: "QA-DEST-031" })
+
+    expect(res.status).toBe(200)
+    expect(mocks.animalUpdateMany).toHaveBeenCalledWith({
+      where: { id: 500, userId: "user-1", statut: "abattu", causeSortie: "Abattage" },
+      data: { dateSortie: new Date("2026-11-30"), nExploitationDestination: "QA-DEST-031" },
+    })
+  })
+
+  // Le formulaire renvoie toujours le numéro, vide compris : corriger le poids
+  // ne doit pas effacer celui saisi entre-temps sur la fiche de l'animal.
+  it("laisse le numéro de destination de l'animal quand il ne change pas sur l'abattage", async () => {
+    const individuel = {
+      ...ABATTAGE_EXISTANT, lotId: null, animalId: 500, quantite: 1,
+      animal: { id: 500, nom: "Gertrude", identifiant: null, race: null },
+    }
+    mocks.abattageFindFirst.mockResolvedValue(individuel)
+    mocks.abattageUpdate.mockImplementation(async ({ data }: { data: object }) => ({ ...individuel, lot: null, ...data }))
+
+    const res = await patch({ id: 31, poidsCarcasse: 18, nEtablissementDestination: null })
+
+    expect(res.status).toBe(200)
+    expect(mocks.animalUpdateMany).toHaveBeenCalledTimes(1)
+    expect(mocks.animalUpdateMany.mock.calls[0][0].data).not.toHaveProperty("nExploitationDestination")
+  })
+
+  it("ne touche aucune fiche d'animal pour un abattage de lot", async () => {
+    const res = await patch(corpsEcranModif(4))
+    expect(res.status).toBe(200)
+    expect(mocks.animalUpdateMany).not.toHaveBeenCalled()
   })
 
   it("refuse plusieurs têtes sur une seule fiche nominative", async () => {

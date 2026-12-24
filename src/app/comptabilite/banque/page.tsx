@@ -1,4 +1,5 @@
 'use client'
+import { formatJourPiece } from "@/lib/facture-regles"
 import * as React from 'react'
 import Link from 'next/link'
 import { FAMILLES_VIREMENT as VIREMENTS } from '@/lib/comptabilite/banque/familles-virement'
@@ -145,6 +146,13 @@ export default function BanquePage() {
   const choisirCompte = (id: string) => {
     compteVoulu.current = id
     setCompteId(id)
+    // Les lignes affichées appartiennent au compte précédent : elles ne restent
+    // ni visibles ni actionnables pendant le chargement, et aucun dialogue
+    // ouvert sur l'une d'elles ne survit au changement (équipe debug, D111).
+    setDonnees((d) => (d ? { ...d, operations: [], curseurSuivant: null } : d))
+    setExclusion(null)
+    setOperation(null)
+    setVirement(null)
   }
   const charger = React.useCallback(
     async (curseur?: string) => {
@@ -632,7 +640,7 @@ export default function BanquePage() {
                       <tr key={o.id} className="border-b align-top">
                         <td className="max-w-xs p-2">
                           <p>
-                            {new Date(o.date).toLocaleDateString('fr-FR')} ·{' '}
+                            {formatJourPiece(o.date)} ·{' '}
                             {compte(o.compteId)?.nom}
                           </p>
                           <p className="font-medium">{o.libelle}</p>
@@ -657,7 +665,7 @@ export default function BanquePage() {
                               <Button
                                 size="sm"
                                 variant="outline"
-                                disabled={enCours}
+                                disabled={enCours || charge}
                                 onClick={() =>
                                   executer(async () => {
                                     await action({
@@ -682,7 +690,7 @@ export default function BanquePage() {
                                   <Button
                                     size="sm"
                                     variant="outline"
-                                    disabled={enCours}
+                                    disabled={enCours || charge}
                                     onClick={() =>
                                       executer(async () => {
                                         await action({
@@ -706,7 +714,7 @@ export default function BanquePage() {
                                   <Button
                                     size="sm"
                                     variant="ghost"
-                                    disabled={enCours}
+                                    disabled={enCours || charge}
                                     onClick={() =>
                                       executer(async () => {
                                         await action({ action: 'retablir', operationId: o.id })
@@ -730,7 +738,7 @@ export default function BanquePage() {
                                       !VIREMENTS.includes(o.famille) && (
                                         <Button
                                           size="sm"
-                                          disabled={enCours}
+                                          disabled={enCours || charge}
                                           onClick={() => ouvrirRapprochement(o, 'principal')}
                                         >
                                           Rapprocher{' '}
@@ -744,7 +752,7 @@ export default function BanquePage() {
                                       <Button
                                         size="sm"
                                         variant="outline"
-                                        disabled={enCours}
+                                        disabled={enCours || charge}
                                         onClick={() => ouvrirRapprochement(o, 'frais')}
                                       >
                                         Rapprocher les frais
@@ -757,7 +765,7 @@ export default function BanquePage() {
                                         <Button
                                           size="sm"
                                           variant="outline"
-                                          disabled={enCours}
+                                          disabled={enCours || charge}
                                           onClick={() => {
                                             setVirement(o)
                                             setRechercheVirement('')
@@ -776,7 +784,7 @@ export default function BanquePage() {
                                         <Button
                                           size="sm"
                                           variant="ghost"
-                                          disabled={enCours}
+                                          disabled={enCours || charge}
                                           onClick={() => {
                                             setExclusion(o)
                                             setMotif(
@@ -933,7 +941,7 @@ export default function BanquePage() {
               <optgroup label="Règlements déjà saisis">
                 {existants.map((r) => (
                   <option key={r.id} value={'reg:' + r.id}>
-                    {r.piece || r.libelle} · {new Date(r.date).toLocaleDateString('fr-FR')} ·{' '}
+                    {r.piece || r.libelle} · {formatJourPiece(r.date)} ·{' '}
                     {r.reference || r.libelle} · {argent(r.montant, r.devise)}
                   </option>
                 ))}
@@ -1072,7 +1080,7 @@ export default function BanquePage() {
               )
               .map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.compteNom} · {new Date(c.date).toLocaleDateString('fr-FR')} · {c.libelle}{' '}
+                  {c.compteNom} · {formatJourPiece(c.date)} · {c.libelle}{' '}
                   · {argent(c.montant, c.devise)}
                 </option>
               ))}
@@ -1136,7 +1144,7 @@ export default function BanquePage() {
             maxLength={500}
           />
           <Button
-            disabled={enCours || motif.trim().length < 3}
+            disabled={enCours || charge || motif.trim().length < 3}
             onClick={() =>
               executer(async () => {
                 if (exclusion)

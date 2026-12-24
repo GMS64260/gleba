@@ -245,4 +245,13 @@ describe("API déclarations réglementaires", () => {
       create: expect.objectContaining({ statut: "ANNULEE", transmisAt: null, notes: "Sans objet" }),
     }))
   })
+
+  it("refuse « sans objet » sur une déclaration déjà transmise", async () => {
+    mocks.findUnique.mockResolvedValue({ statut: "TRANSMISE", transmisAt: new Date("2026-07-25T00:00:00.000Z") })
+    const response = await PATCH(requestPatch({ key: declaration.key, year: 2026, statut: "ANNULEE", notes: "Sans objet" }))
+
+    expect(response.status).toBe(409)
+    expect((await response.json()).error).toMatch(/déjà transmise/)
+    expect(mocks.upsert).not.toHaveBeenCalled()
+  })
 })

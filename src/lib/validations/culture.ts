@@ -41,10 +41,10 @@ export const cultureSchema = z.object({
   plantationFaite: z.boolean(),
   recolteFaite: z.boolean(),
   terminee: z.string().nullable().optional(), // 'x', 'v', 'NS' ou null
-  quantite: z.number().min(0).nullable().optional(),
-  nbRangs: z.number().int().min(1).nullable().optional(),
-  longueur: z.number().min(0).nullable().optional(),
-  espacement: z.number().int().min(1).nullable().optional(),
+  quantite: z.number().min(0, "La quantité ne peut pas être négative").nullable().optional(),
+  nbRangs: z.number().int("Le nombre de rangs doit être un nombre entier").min(1, "Le nombre de rangs doit être d'au moins 1").nullable().optional(),
+  longueur: z.number().min(0, "La longueur ne peut pas être négative").nullable().optional(),
+  espacement: z.number().int("L'espacement doit être un nombre entier de centimètres").min(1, "L'espacement doit être d'au moins 1 cm").nullable().optional(),
   aIrriguer: z.boolean().nullable().optional(),
   notes: z.string().max(5000).nullable().optional(),
 })

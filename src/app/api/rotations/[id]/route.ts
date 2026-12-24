@@ -7,9 +7,10 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
+import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVersionLue } from '@/lib/api/version-fiche'
 import { updateRotationSchema } from '@/lib/validations'
 import { requireAuthApi, requireAdminApi } from '@/lib/auth-utils'
-import { etapesRotationInvalides, messageEtapesInvalides } from '@/lib/rotations/itp-etapes'
+import { etapesRotationInvalides, masquerItinerairesPrives, messageEtapesInvalides } from '@/lib/rotations/itp-etapes'
 import { anneesEnDouble, messageAnneesEnDouble } from '@/lib/rotations/numerotation'
 import { messageRefusSuppressionRotation } from '@/lib/rotations/suppression'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
@@ -73,8 +74,9 @@ export async function GET(
     }
 
     // ITP et espèce de chaque étape : jamais l'id de l'auteur d'une entrée
-    // partagée par un autre compte (revue 2026-10-20).
-    return NextResponse.json(masquerReferentielsEmbarques(rotation, userId))
+    // partagée par un autre compte (revue 2026-10-20), ni un ITP ou une espèce privés.
+    const details = masquerItinerairesPrives(rotation.details, userId)
+    return NextResponse.json(masquerReferentielsEmbarques({ ...rotation, details }, userId))
   } catch (error) {
     console.error('GET /api/rotations/[id] error:', error)
     return NextResponse.json(
@@ -97,6 +99,9 @@ export async function PUT(
     const body = await request.json()
 
     // Validation
+    // Version de fiche : l'écran renvoie celle qu'il a lue.
+    const lecture = lireVersionLue(body)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
     const validationResult = updateRotationSchema.safeParse(body)
     if (!validationResult.success) {
       return NextResponse.json(
@@ -176,6 +181,7 @@ export async function PUT(
 
     // Mise a jour avec transaction pour gerer les details
     const rotation = await prisma.$transaction(async (tx) => {
+      await controlerVersionFiche(tx, 'rotations', id, lecture.version, 'Rotation')
       // Si des details sont fournis, supprimer les anciens et creer les nouveaux
       if (details) {
         await tx.rotationDetail.deleteMany({
@@ -199,6 +205,7 @@ export async function PUT(
         data: {
           ...rotationData,
           nbAnnees,
+          ...INCREMENT_VERSION,
         },
         include: {
           details: {
@@ -215,8 +222,11 @@ export async function PUT(
       })
     })
 
-    return NextResponse.json(masquerReferentielsEmbarques(rotation, session!.user.id))
+    const userId = session!.user.id
+    const etapes = masquerItinerairesPrives(rotation.details, userId)
+    return NextResponse.json(masquerReferentielsEmbarques({ ...rotation, details: etapes }, userId))
   } catch (error) {
+    if (error instanceof FicheModifieeAilleurs) return error.reponse()
     console.error('PUT /api/rotations/[id] error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la mise à jour de la rotation' },

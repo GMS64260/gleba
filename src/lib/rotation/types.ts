@@ -21,6 +21,8 @@ export interface CultureHistory {
     /** kg | tige | piece | botte ; absent sur une ligne héritée (= kg). */
     unite?: string | null
   }[]
+  /** Récoltes saisies (lignées distinctes) : `recoltes` liste des lots, qu'une sortie partielle scinde. */
+  nombreRecoltes?: number
   /** Part en KILOS seulement ; le total affichable est `totalRecolteTexte`. */
   totalRecolte: number
   /** « 12 kg + 360 tiges » : total ventilé par unité, à afficher tel quel. */
@@ -69,7 +71,7 @@ export interface SoilAnalysis {
   estimatedN: SoilStatus
   estimatedP: SoilStatus
   estimatedK: SoilStatus
-  lastHeavyFeeder: { year: number; especeId: string } | null
+  lastHeavyFeeder: { year: number; especeId: string; especeNom: string } | null
   suggestion: string
 }
 
@@ -88,6 +90,8 @@ export interface RotationAdvice {
     annee: number
     familleId: string | null
     especeId: string
+    /** Libellé à afficher ; `especeId` reste la clé. */
+    especeNom: string
     besoinN: number | null
   }[]
   blockedFamilies: BlockedFamily[]

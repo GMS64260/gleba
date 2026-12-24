@@ -4,6 +4,7 @@
  * Onglet Arbres - Liste des arbres avec filtres par type et dialog d'ajout
  */
 
+import { useDernierChargeur } from "@/hooks/use-chargement"
 import * as React from "react"
 import { urlApercu } from "@/lib/apercu-document"
 import { useRouter } from "next/navigation"
@@ -47,6 +48,7 @@ import { libelleVarieteOption } from "@/lib/verger/variete-arbre"
 import { choisirEspeceArbre } from "@/lib/verger/espece-arbre"
 import type { ZoneClimat } from "@/lib/terroir"
 import { Snowflake } from "lucide-react"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 // Ticket cmvnopnsu (2026-10-25) : le calendrier d'entretien est généré à la
 // création (`genererCalendrierEntretien`), ce que le formulaire ne disait pas.
@@ -130,6 +132,7 @@ interface LotArbres {
   effectif: number
   parcelleGeoId: string
   parcelleGeo: { id: string; nom: string }
+  notes?: string | null
 }
 
 interface EspeceRef {
@@ -449,7 +452,9 @@ export function ArbresTab() {
   }, [toast])
 
 
-  const fetchData = React.useCallback(async () => {
+  // La dernière demande gagne, et un rechargement après une action relit avec
+  // les filtres affichés (jamais ceux de la fermeture qui l'a lancé).
+  const chargerArbres = React.useCallback(async (estActuelle: () => boolean) => {
     setIsLoading(true)
     try {
       // La liste individuelle est la donnée principale. Une erreur du module
@@ -468,6 +473,7 @@ export function ArbresTab() {
       if (arbresResult.status !== "fulfilled" || !Array.isArray(arbresResult.value)) {
         throw new Error("Impossible de charger les arbres")
       }
+      if (!estActuelle()) return
       setData(arbresResult.value)
 
       if (lotsResult.status === "fulfilled" && Array.isArray(lotsResult.value)) {
@@ -482,12 +488,14 @@ export function ArbresTab() {
         setLotDrafts({})
       }
     } catch {
+      if (!estActuelle()) return
       setData([])
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les arbres" })
     } finally {
-      setIsLoading(false)
+      if (estActuelle()) setIsLoading(false)
     }
   }, [toast, selectedEtat])
+  const fetchData = useDernierChargeur(chargerArbres)
 
   // Retour utilisateur 2026-07-27 — rattacher N arbres sélectionnés à une
   // parcelle en un appel, au lieu de N passages par la fiche arbre.
@@ -532,8 +540,8 @@ export function ArbresTab() {
   )
 
   React.useEffect(() => {
-    fetchData()
-  }, [fetchData])
+    void fetchData()
+  }, [fetchData, chargerArbres])
 
   const handleDupliquer = React.useCallback(async (arbre: Arbre, nombre: number, recopierAchat: boolean) => {
     try {
@@ -626,7 +634,8 @@ export function ArbresTab() {
   // les arbres de l'onglet, quelle que soit la recherche.
   const [arbresAffiches, setArbresAffiches] = React.useState<Arbre[] | null>(null)
   const arbresEtiquettes = arbresAffiches ?? filteredData
-  const etiquettesImprimables = arbresEtiquettes.length > 0 && arbresEtiquettes.length <= 60
+  // Pendant le chargement d'un autre filtre d'état, la liste affichée est encore l'ancienne : pas de planche sur elle.
+  const etiquettesImprimables = !isLoading && (arbresEtiquettes.length > 0 && arbresEtiquettes.length <= 60)
 
   // QA cmvgddn3l (2026-10-20) — « prunier » en minuscules n'ouvrait que
   // « Aucun » porte-greffe : la liste, les variétés et l'avertissement de zone
@@ -646,10 +655,15 @@ export function ArbresTab() {
       setPortesGreffeOptions([])
       return
     }
+    // La dernière espèce saisie gagne : les porte-greffes d'une espèce précédente ne s'affichent plus.
+    let actif = true
+    // Les porte-greffes de l'espèce précédente ne restent pas proposés pendant la lecture.
+    setPortesGreffeOptions([])
     fetch(`/api/verger/porte-greffes?especeId=${encodeURIComponent(especeCle)}`)
       .then((r) => (r.ok ? r.json() : { data: [] }))
-      .then((d) => setPortesGreffeOptions(d.data || []))
-      .catch(() => setPortesGreffeOptions([]))
+      .then((d) => { if (actif) setPortesGreffeOptions(d.data || []) })
+      .catch(() => { if (actif) setPortesGreffeOptions([]) })
+    return () => { actif = false }
   }, [especeCle])
 
   const especeOptions = React.useMemo(() => {
@@ -762,6 +776,20 @@ export function ArbresTab() {
     setNewArbreGpsAccuracy(null)
   }
 
+  // Un lot n'a pas de colonnes pour le porte-greffe ni l'achat : ce qui a été
+  // saisi est gardé dans sa note, au lieu d'être perdu sans message.
+  const notesDuLot = (): string | null => {
+    const porteGreffe = portesGreffeOptions.find((pg) => pg.id === newArbre.porteGreffeId)
+    const lignes = [
+      porteGreffe ? `Porte-greffe : ${porteGreffe.nom}` : null,
+      newArbre.conduite ? `Conduite : ${newArbre.conduite}` : null,
+      newArbre.fournisseur ? `Fournisseur : ${newArbre.fournisseur}` : null,
+      newArbre.dateAchat ? `Acheté le ${new Date(`${newArbre.dateAchat}T12:00:00`).toLocaleDateString("fr-FR")}` : null,
+      newArbre.prixAchat ? `Prix d'achat : ${newArbre.prixAchat}` : null,
+    ].filter(Boolean)
+    return lignes.length > 0 ? lignes.join(" · ") : null
+  }
+
   const buildArbrePayload = (overrideNom?: string, overrideDatePlantation?: string, overrideDateAchat?: string) => ({
     nom: overrideNom ?? newArbre.nom,
     type: newArbre.type,
@@ -850,7 +878,7 @@ export function ArbresTab() {
         const res = await fetch("/api/arbres/lots", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ nom: batchPrefix.trim(), espece: newArbre.espece, variete: newArbre.variete, effectif: n, parcelleGeoId: newArbre.parcelleGeoId, datePlantation }),
+          body: JSON.stringify({ nom: batchPrefix.trim(), espece: newArbre.espece, variete: newArbre.variete, effectif: n, parcelleGeoId: newArbre.parcelleGeoId, datePlantation, notes: notesDuLot() }),
         })
         const payload = await res.json().catch(() => ({}))
         if (!res.ok) {
@@ -1037,6 +1065,7 @@ export function ArbresTab() {
       <DataTable
         columns={columns}
         data={filteredData}
+        getRowId={(arbre) => String(arbre.id)}
         isLoading={isLoading}
         onFilteredRowsChange={setArbresAffiches}
         showPagination={true}
@@ -1093,8 +1122,9 @@ export function ArbresTab() {
               const draft = lotDrafts[lot.id] ?? { effectif: String(lot.effectif), parcelleGeoId: lot.parcelleGeoId }
               return <div key={lot.id} className="space-y-2 rounded-lg border bg-white p-3">
                 <p className="font-medium">{lot.nom} · {lot.espece}{lot.variete ? ` ${lot.variete}` : ""}</p>
+                {lot.notes && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{lot.notes}</p>}
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <Input aria-label={`Effectif ${lot.nom}`} type="number" min="1" step="1" value={draft.effectif} onChange={(e) => setLotDrafts((all) => ({ ...all, [lot.id]: { ...draft, effectif: e.target.value } }))} />
+                  <ChampNombre entier aria-label={`Effectif ${lot.nom}`} min="1" step="1" value={draft.effectif} onChange={(e) => setLotDrafts((all) => ({ ...all, [lot.id]: { ...draft, effectif: e.target.value } }))} />
                   <Select value={draft.parcelleGeoId} onValueChange={(value) => setLotDrafts((all) => ({ ...all, [lot.id]: { ...draft, parcelleGeoId: value } }))}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>{parcelles.filter(estParcelleVerger).map((p) => <SelectItem key={p.id} value={p.id}>{p.nom}</SelectItem>)}</SelectContent>
@@ -1293,8 +1323,7 @@ export function ArbresTab() {
               </div>
               <div>
                 <Label>Prix d&apos;achat (EUR)</Label>
-                <Input
-                  type="number"
+                <ChampNombre
                   step="0.01"
                   min="0"
                   value={newArbre.prixAchat}
@@ -1389,8 +1418,8 @@ export function ArbresTab() {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label>Envergure (m)</Label>
-                <Input
-                  type="number" step="0.1" min="0"
+                <ChampNombre
+                  step="0.1" min="0"
                   value={newArbre.envergure}
                   onChange={(e) => setNewArbre((current) => ({ ...current, envergure: e.target.value }))}
                   placeholder="2.5"
@@ -1398,8 +1427,8 @@ export function ArbresTab() {
               </div>
               <div>
                 <Label>Hauteur (m)</Label>
-                <Input
-                  type="number" step="0.1" min="0"
+                <ChampNombre
+                  step="0.1" min="0"
                   value={newArbre.hauteur}
                   onChange={(e) => setNewArbre((current) => ({ ...current, hauteur: e.target.value }))}
                   placeholder="3"
@@ -1407,8 +1436,8 @@ export function ArbresTab() {
               </div>
               <div>
                 <Label>Circonférence tronc (cm)</Label>
-                <Input
-                  type="number" step="0.1" min="0"
+                <ChampNombre
+                  step="0.1" min="0"
                   value={newArbre.circonferenceCm}
                   onChange={(e) => setNewArbre((current) => ({ ...current, circonferenceCm: e.target.value }))}
                   placeholder="ex: 15 (utile PCAE/HVE)"
@@ -1416,8 +1445,8 @@ export function ArbresTab() {
               </div>
               <div>
                 <Label>1ère année de production</Label>
-                <Input
-                  type="number" min="1900" max="2100"
+                <ChampNombre entier
+                  min="1900" max="2100"
                   value={newArbre.anneeProduction}
                   onChange={(e) => setNewArbre((current) => ({ ...current, anneeProduction: e.target.value }))}
                   placeholder="2028"
@@ -1425,8 +1454,8 @@ export function ArbresTab() {
               </div>
               <div className="col-span-2">
                 <Label>Rendement moyen attendu (kg/an)</Label>
-                <Input
-                  type="number" step="0.5" min="0"
+                <ChampNombre
+                  step="0.5" min="0"
                   value={newArbre.rendementMoyen}
                   onChange={(e) => setNewArbre((current) => ({ ...current, rendementMoyen: e.target.value }))}
                   placeholder="ex: 50"
@@ -1434,8 +1463,8 @@ export function ArbresTab() {
               </div>
               <div>
                 <Label>Latitude GPS</Label>
-                <Input
-                  type="number" step="0.000001"
+                <ChampNombre negatif
+                  step="0.000001"
                   value={newArbre.gpsLat}
                   onChange={(e) => {
                     setNewArbre((current) => ({ ...current, gpsLat: e.target.value }))
@@ -1446,8 +1475,8 @@ export function ArbresTab() {
               </div>
               <div>
                 <Label>Longitude GPS</Label>
-                <Input
-                  type="number" step="0.000001"
+                <ChampNombre negatif
+                  step="0.000001"
                   value={newArbre.gpsLng}
                   onChange={(e) => {
                     setNewArbre((current) => ({ ...current, gpsLng: e.target.value }))
@@ -1511,17 +1540,19 @@ export function ArbresTab() {
                   onChange={(e) => setBatchMode(e.target.checked)}
                   className="h-4 w-4"
                 />
-                Créer plusieurs arbres identiques (lot)
+                Créer un lot d&apos;arbres identiques
               </label>
               {batchMode && (
                 <>
                   <p className="text-xs text-muted-foreground">
-                    Le champ « Nom » sera ignoré au profit d&apos;un nommage automatique
-                    {' '}<code className="text-[10px]">prefix-01</code>, <code className="text-[10px]">prefix-02</code>…
+                    Un seul lot est créé, sous le nom ci-dessous, avec l&apos;effectif indiqué. Aucune fiche
+                    d&apos;arbre individuelle n&apos;est générée et le champ « Nom » est ignoré. Le porte-greffe,
+                    la conduite, le fournisseur, la date et le prix d&apos;achat saisis sont gardés dans la
+                    note du lot ; les autres champs de la fiche (dimensions, position) ne s&apos;appliquent pas à un lot.
                   </p>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <Label className="text-xs">Préfixe (ex: P-RR-2026)</Label>
+                      <Label className="text-xs">Nom du lot (ex : P-RR-2026)</Label>
                       <Input
                         value={batchPrefix}
                         onChange={(e) => setBatchPrefix(e.target.value)}
@@ -1530,8 +1561,8 @@ export function ArbresTab() {
                     </div>
                     <div>
                       <Label className="text-xs">Quantité (1-200)</Label>
-                      <Input
-                        type="number" min="1" max="200"
+                      <ChampNombre entier
+                        min="1" max="200"
                         value={batchCount}
                         onChange={(e) => setBatchCount(e.target.value)}
                       />
@@ -1546,7 +1577,7 @@ export function ArbresTab() {
             )}
 
             <Button type="submit" className="w-full" disabled={isSubmitting}>
-              {isSubmitting ? "Enregistrement..." : batchMode ? `Créer ${batchCount} arbres` : "Ajouter l'arbre"}
+              {isSubmitting ? "Enregistrement..." : batchMode ? `Créer un lot de ${batchCount} arbres` : "Ajouter l'arbre"}
             </Button>
           </form>
         </DialogContent>

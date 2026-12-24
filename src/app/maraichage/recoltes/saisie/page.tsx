@@ -4,6 +4,8 @@
  * Page de saisie rapide des recoltes
  */
 
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
+import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
 import * as React from "react"
 import Link from "next/link"
@@ -28,6 +30,7 @@ import { lienChezMoiEspece } from "@/lib/especes/fiche-url"
 import { midiLocalDuJour } from "@/lib/cultures/champ-date"
 import { estPreteARecolter as estPreteLeJour } from "@/lib/cultures/tri-recolte"
 import { jourLocalISO } from "@/lib/jour-civil"
+import { MESSAGE_RECOLTE_FUTURE } from "@/lib/interventions/date-realisee"
 import {
   ajouterQuantite,
   formatQuantiteParUnite,
@@ -61,8 +64,13 @@ const TAILLE_PAGE_CULTURES = 50
 const NB_SAISIES_AFFICHEES = 5
 
 /** Vérifie si une culture est prête à récolter (dateRecolte dans ±14 jours). */
-function estPreteARecolter(culture: Culture, reference = new Date()): boolean {
-  return estPreteLeJour(culture.dateRecolte, jourLocalISO(reference))
+/**
+ * Le jour de référence est toujours fourni : la date saisie dans le formulaire.
+ * Avec « aujourd'hui » par défaut, le badge « Prête » contredisait le
+ * classement du sélecteur pour une récolte saisie à une autre date (D307).
+ */
+function estPreteARecolter(culture: Culture, jourReference: string): boolean {
+  return estPreteLeJour(culture.dateRecolte, jourReference)
 }
 
 /** Formate une date de recolte pour l'affichage dans le sélecteur */
@@ -106,6 +114,10 @@ export default function SaisieRecoltePage() {
   const jourNavigateur = useJourNavigateur()
   const [dateChoisie, setDate] = React.useState<string | null>(null)
   const date = dateChoisie ?? jourNavigateur ?? ""
+  // Jour civil de référence des classements « prête à récolter » : la date du formulaire.
+  const jourReference = date || jourLocalISO(new Date())
+  // Dernier jour pour lequel la liste a été demandée.
+  const jourLu = React.useRef(jourReference)
   const champDate = React.useRef<HTMLInputElement>(null)
   React.useEffect(() => {
     // Une date tapée avant l'hydratation (champ alors vide côté React) reste
@@ -124,6 +136,15 @@ export default function SaisieRecoltePage() {
   // Recherche et pagination côté serveur. La temporisation regroupe la frappe ;
   // une nouvelle demande annule la précédente, y compris au démontage.
   React.useEffect(() => {
+    // Date changée : l'ordre « prêtes d'abord » aussi, la lecture repart de la
+    // page 1, après un court délai (la frappe d'une année émet une date
+    // complète à chaque chiffre).
+    const dateChangee = jourReference !== jourLu.current
+    jourLu.current = jourReference
+    if (dateChangee && pageCultures !== 1) {
+      setPageCultures(1)
+      return
+    }
     const controller = new AbortController()
     setEtatCultures("chargement")
     setCultures([])
@@ -131,7 +152,8 @@ export default function SaisieRecoltePage() {
     const params = new URLSearchParams({
       enCours: "1",
       tri: "recolte",
-      jour: jourLocalISO(new Date()),
+      // Tri du serveur sur la date saisie, comme le classement à l'écran (D307).
+      jour: jourReference,
       page: String(pageCultures),
       pageSize: String(TAILLE_PAGE_CULTURES),
       search: rechercheCultures.trim(),
@@ -161,12 +183,12 @@ export default function SaisieRecoltePage() {
         setCultures([])
         setEtatCultures("erreur")
       })
-    }, rechercheCultures.trim() ? 300 : 0)
+    }, rechercheCultures.trim() || dateChangee ? 300 : 0)
     return () => {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [pageCultures, rechercheCultures, essaiCultures])
+  }, [pageCultures, rechercheCultures, essaiCultures, jourReference])
 
   /**
    * Unité de la culture sélectionnée — celle du rendement effectif de l'espèce
@@ -205,13 +227,12 @@ export default function SaisieRecoltePage() {
     // Soustraire les recoltes déjà effectuées (de la session en cours + de la
     // DB). Côté DB on prend la part de l'unité courante : `totalRecolteParUnite`
     // est ventilé, additionner les autres unités serait faux.
-    const dejaRecolteSessions = recentRecoltes
-      .filter((r) => r.cultureId === selectedCultureData.id)
-      .reduce((sum, r) => sum + r.quantite, 0)
+    // Les pesées de la session sont reportées dans ce total à l'enregistrement :
+    // les compter aussi à part les doublait dès que la liste était rechargée (D122).
     const dejaRecolteDB =
       selectedCultureData.totalRecolteParUnite?.[uniteCulture] ??
       (uniteCulture === 'kg' ? selectedCultureData.totalRecolte || 0 : 0)
-    const restant = Math.max(0, rendementTotal - dejaRecolteDB - dejaRecolteSessions)
+    const restant = Math.max(0, rendementTotal - dejaRecolteDB)
 
     const decimales = uniteCulture === 'kg' ? 2 : 0
     const arrondi = (valeur: number) =>
@@ -219,12 +240,12 @@ export default function SaisieRecoltePage() {
 
     return {
       rendementTotal: arrondi(rendementTotal),
-      dejaRecolte: arrondi(dejaRecolteDB + dejaRecolteSessions),
+      dejaRecolte: arrondi(dejaRecolteDB),
       restant: arrondi(restant),
       surface: Math.round(surface * 100) / 100,
       rendementM2: Math.round(parM2 * 1000) / 1000,
     }
-  }, [selectedCultureData, recentRecoltes, uniteCulture])
+  }, [selectedCultureData, uniteCulture])
 
   // Pré-remplir la quantité quand on change de culture (si estimation disponible)
   const prevSelectedCulture = React.useRef(selectedCulture)
@@ -272,6 +293,12 @@ export default function SaisieRecoltePage() {
       setSubmitError("Indiquez la date de la récolte.")
       return
     }
+    // Le serveur garde un jour de marge pour les fuseaux en avance : c'est
+    // l'écran qui connaît le jour de l'utilisateur (D282).
+    if (dateSoumise > jourLocalISO(new Date())) {
+      setSubmitError(MESSAGE_RECOLTE_FUTURE)
+      return
+    }
 
     if (!selectedCulture || !quantite) {
       toast({
@@ -279,6 +306,11 @@ export default function SaisieRecoltePage() {
         title: "Erreur",
         description: "Veuillez sélectionner une culture et indiquer une quantité",
       })
+      return
+    }
+    const quantiteLue = lireNombreSaisi(quantite)
+    if (quantiteLue === null || !Number.isFinite(quantiteLue) || quantiteLue <= 0) {
+      setSubmitError("Indiquez une quantité supérieure à zéro (ex. 2,5).")
       return
     }
 
@@ -293,7 +325,8 @@ export default function SaisieRecoltePage() {
         body: JSON.stringify({
           especeId: cultureData.especeId,
           cultureId: cultureData.id,
-          quantite: parseFloat(quantite),
+          quantite: quantiteLue,
+          uniteAttendue: uniteQuantiteRecolte(cultureData.espece.uniteRendement),
           date: new Date(dateSoumise),
           datePeremption: peremptionSoumise ? new Date(peremptionSoumise) : null,
           notes: notes || null,
@@ -315,13 +348,20 @@ export default function SaisieRecoltePage() {
         creee && typeof creee.unite === "string" && (UNITES_QUANTITE as readonly string[]).includes(creee.unite)
           ? (creee.unite as UniteQuantite)
           : uniteQuantiteRecolte(cultureData.espece.uniteRendement)
+      const avecLaPesee = (c: Culture): Culture => c.id !== cultureData.id ? c : {
+        ...c,
+        totalRecolteParUnite: ajouterQuantite({ ...(c.totalRecolteParUnite ?? {}) }, uniteEnregistree, quantiteLue),
+        totalRecolte: uniteEnregistree === 'kg' ? (c.totalRecolte || 0) + quantiteLue : c.totalRecolte,
+      }
+      setSelectedCultureData((actuelle) => actuelle && avecLaPesee(actuelle))
+      setCultures((liste) => liste.map(avecLaPesee))
       setRecentRecoltes((prev) => [
         {
           id: typeof creee?.id === "number" ? creee.id : null,
           especeId: cultureData.especeId,
           especeNom,
           cultureId: cultureData.id,
-          quantite: parseFloat(quantite),
+          quantite: quantiteLue,
           // L'unité voyage avec la ligne : la session peut enchaîner une carotte
           // au kilo et un dahlia à la tige.
           unite: uniteEnregistree,
@@ -333,7 +373,7 @@ export default function SaisieRecoltePage() {
 
       toast({
         title: "Récolte enregistrée",
-        description: `${quantite} ${libelleUniteQuantite(uniteEnregistree, parseFloat(quantite))} de ${especeNom}`,
+        description: `${quantite} ${libelleUniteQuantite(uniteEnregistree, quantiteLue)} de ${especeNom}`,
       })
 
       // Délai avant récolte d'un traitement encore en cours : la récolte est
@@ -403,6 +443,7 @@ export default function SaisieRecoltePage() {
                     type="date"
                     name="date"
                     value={date}
+                    max={jourNavigateur ?? undefined}
                     onChange={(e) => setDate(e.target.value)}
                     onBlur={(e) => {
                       const valeur = e.currentTarget.value
@@ -417,6 +458,7 @@ export default function SaisieRecoltePage() {
                     id="saisie-recolte-peremption"
                     type="date"
                     name="datePeremption"
+                    min={date || undefined}
                     value={datePeremption}
                     onChange={(e) => setDatePeremption(e.target.value)}
                     onBlur={(e) => {
@@ -455,11 +497,8 @@ export default function SaisieRecoltePage() {
                   // avec une longue liste et les navigateurs mobiles. Le
                   // regroupement se base sur la date saisie dans le formulaire
                   // plutôt que sur la date du jour.
-                  const reference = date
-                    ? new Date(`${date}T12:00:00`)
-                    : new Date()
-                  const pretes = cultures.filter((c) => estPreteARecolter(c, reference))
-                  const autres = cultures.filter((c) => !estPreteARecolter(c, reference))
+                  const pretes = cultures.filter((c) => estPreteARecolter(c, jourReference))
+                  const autres = cultures.filter((c) => !estPreteARecolter(c, jourReference))
                   return (
                     <select
                       id="saisie-recolte-culture"
@@ -542,7 +581,7 @@ export default function SaisieRecoltePage() {
                         <span>
                           {" — Récolte prévue : "}
                           {format(midiLocalDuJour(selectedCultureData.dateRecolte) ?? new Date(selectedCultureData.dateRecolte), "d MMMM yyyy", { locale: fr })}
-                          {estPreteARecolter(selectedCultureData) && (
+                          {estPreteARecolter(selectedCultureData, jourReference) && (
                             <Badge variant="outline" className="ml-2 text-green-700 border-green-300 bg-green-50">
                               Prête
                             </Badge>
@@ -588,14 +627,13 @@ export default function SaisieRecoltePage() {
                 <label className="text-sm font-medium" htmlFor="saisie-recolte-quantite">
                   Quantité ({libelleUnite}) *
                 </label>
-                <Input
+                {/* Champ décimal commun : « 2,50 » se lit 2,5 quel que soit le
+                    navigateur (un champ `number` en faisait 250, D72). */}
+                <ChampDecimal
                   id="saisie-recolte-quantite"
-                  type="number"
-                  step="0.01"
-                  min="0"
                   value={quantite}
-                  onChange={(e) => setQuantite(e.target.value)}
-                  placeholder="0.00"
+                  onValeur={setQuantite}
+                  placeholder="0,00"
                   className="mt-1 text-2xl h-14 text-center"
                 />
                 {selectedCultureData && (
@@ -611,7 +649,7 @@ export default function SaisieRecoltePage() {
                   </p>
                 )}
                 {/* Raccourcis */}
-                <div className="flex gap-2 mt-2">
+                <div className="flex flex-wrap gap-2 mt-2">
                   {quickQuantities.map((q) => (
                     <Button
                       key={q}

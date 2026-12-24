@@ -8,6 +8,8 @@
  * Feature différenciante : aucun concurrent open-source ne propose ça
  */
 
+import { useDernierChargeur } from "@/hooks/use-chargement"
+import { useRouter } from "next/navigation"
 import * as React from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -35,6 +37,7 @@ import {
   Pencil,
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/hooks/use-version-fiche"
 import { ImageUploader } from "@/components/ui/image-uploader"
 import { METHODES_TRAITEMENT, labelMethode, methodeExigeCertiphyto } from "@/lib/phyto/methodes"
 import { estMethodeProduitPhytopharmaceutique } from "@/lib/tracabilite/conformite-observation-phyto"
@@ -50,6 +53,8 @@ import {
   compatibiliteFloraison,
   refusPollinisateurFloraison,
   type FloraisonVariete,
+  LIBELLES_COMPATIBILITE,
+  NIVEAUX_ASSOCIATION,
 } from "@/lib/verger/compatibilite-floraison"
 import { libellePeriodeSemaines, libellePeriodeSemainesCourt } from "@/lib/semaines-lisibles"
 import { arbreSupprimeDansNotes } from "@/lib/verger/preserver-traces-phyto"
@@ -57,6 +62,7 @@ import { champObligatoireObservation } from "@/lib/tracabilite/conformite-observ
 import { observationAuRegistre } from "@/lib/tracabilite/historique-phyto"
 import { DarField } from "@/components/phyto/DarField"
 import { MotifRectificationField } from "@/components/phyto/MotifRectificationField"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface Arbre {
   id: number
@@ -66,6 +72,8 @@ interface Arbre {
 }
 
 interface Observation {
+  /** Version de fiche, renvoyée à la modification. */
+  version?: number
   id: number
   arbreId: number
   date: string
@@ -115,6 +123,9 @@ interface PollinisationData {
     pollinisateursCompat: {
       id: number
       arbrePollinisateur: { id: number; nom: string; espece: string | null; variete: string | null }
+      /** Niveau et note enregistrés avec l'association. */
+      compatibilite?: string | null
+      notes?: string | null
       // QA cmvgee5s9 — motif quand les floraisons démentent l'association, sinon null.
       floraisonIncompatible?: string | null
     }[]
@@ -201,6 +212,7 @@ export function SanteTab() {
 // ============================================================
 
 function ObservationsSubTab() {
+  const router = useRouter()
   const { toast } = useToast()
   const [observations, setObservations] = React.useState<Observation[]>([])
   const [arbres, setArbres] = React.useState<Arbre[]>([])
@@ -244,7 +256,9 @@ function ObservationsSubTab() {
   const [formData, setFormData] = React.useState(defaultFormData)
   const rectificationPhyto = editingObs !== null && observationAuRegistre(editingObs)
 
-  const fetchData = React.useCallback(async () => {
+  // Seule la dernière demande range sa réponse : la réponse en retard d'un
+  // filtre précédent (« Critique ») remplaçait la liste du filtre affiché.
+  const charger = React.useCallback(async (estActuelle: () => boolean) => {
     setLoading(true)
     try {
       const params = new URLSearchParams()
@@ -256,18 +270,22 @@ function ObservationsSubTab() {
         fetch(`/api/arbres/observations?${params}`),
         fetch("/api/arbres"),
       ])
-      if (obsRes.ok) setObservations(await obsRes.json())
-      if (arbresRes.ok) setArbres(await arbresRes.json())
+      const observationsLues = obsRes.ok ? await obsRes.json() : null
+      const arbresLus = arbresRes.ok ? await arbresRes.json() : null
+      if (!estActuelle()) return
+      if (observationsLues) setObservations(observationsLues)
+      if (arbresLus) setArbres(arbresLus)
     } catch {
-      toast({ variant: "destructive", title: "Erreur" })
+      if (estActuelle()) toast({ variant: "destructive", title: "Erreur" })
     } finally {
-      setLoading(false)
+      if (estActuelle()) setLoading(false)
     }
   }, [filterType, filterGravite, filterResolu, toast])
+  const fetchData = useDernierChargeur(charger)
 
   React.useEffect(() => {
-    fetchData()
-  }, [fetchData])
+    void fetchData()
+  }, [fetchData, charger])
 
   const openEdit = (obs: Observation) => {
     setEditingObs(obs)
@@ -306,7 +324,10 @@ function ObservationsSubTab() {
       justification: `Observation #${obs.id} — ${obs.diagnostic || obs.symptome || obs.type}`,
       observationLieeId: String(obs.id),
     })
-    window.location.href = `/interventions?prefill=${encodeURIComponent(params.toString())}`
+    // Navigation dans l'application, pas un chargement complet : après un
+    // rechargement, la vérification d'accès remonte la page, qui a déjà retiré
+    // `prefill` de l'adresse, et le formulaire ne s'ouvrait pas (équipe debug, D296).
+    router.push(`/interventions?prefill=${encodeURIComponent(params.toString())}`)
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -335,7 +356,7 @@ function ObservationsSubTab() {
       const res = await fetch(url, {
         method: editingObs ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body: JSON.stringify(avecVersionLigne({
           ...formData,
           doseAppliquee: formData.doseAppliquee || null,
           dar: formData.dar.trim() === "" ? null : Number(formData.dar),
@@ -343,7 +364,7 @@ function ObservationsSubTab() {
           stadeBBCH: formData.stadeBBCH || null,
           pctOrganesTouches: formData.pctOrganesTouches ? parseInt(formData.pctOrganesTouches) : null,
           photoUrl: formData.photoUrl || null,
-        }),
+        }, editingObs)),
       })
       if (res.ok) {
         setShowDialog(false)
@@ -352,6 +373,12 @@ function ObservationsSubTab() {
         toast({ title: editingObs ? "Observation modifiée" : "Observation enregistrée" })
         fetchData()
       } else {
+        const conflit = await conflitDansDialogue(res, editingObs)
+        if (conflit) {
+          setEditingObs(conflit.ligne)
+          toast({ title: TITRE_FICHE_MODIFIEE, description: conflit.message, variant: "destructive" })
+          return
+        }
         const data = await res.json().catch(() => ({}))
         toast({ title: "Échec de l'enregistrement", description: data.error || `Erreur ${res.status}`, variant: "destructive" })
       }
@@ -765,7 +792,7 @@ function ObservationsSubTab() {
                       <div className="grid grid-cols-3 gap-4">
                         <div>
                           <Label>Dose</Label>
-                          <Input type="number" step="0.01" value={formData.doseAppliquee} onChange={(e) => setFormData({ ...formData, doseAppliquee: e.target.value })} />
+                          <ChampNombre step="0.01" value={formData.doseAppliquee} onChange={(e) => setFormData({ ...formData, doseAppliquee: e.target.value })} />
                         </div>
                         <div>
                           <Label>Unité</Label>
@@ -1093,7 +1120,7 @@ function RegistrePhytoSubTab() {
       const res = await fetch(`/api/arbres/observations/${editingObs.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body: JSON.stringify(avecVersionLigne({
           produit: editForm.produit || null,
           numAMM: editForm.numAMM || null,
           doseAppliquee: editForm.doseAppliquee || null,
@@ -1103,7 +1130,7 @@ function RegistrePhytoSubTab() {
           surfaceTraiteeHa: editForm.surfaceTraiteeHa || null,
           traitement: editForm.traitement || null,
           methodeTraitement: editForm.methodeTraitement || null,
-        }),
+        }, editingObs)),
       })
       if (res.ok) {
         setShowEditDialog(false)
@@ -1111,6 +1138,12 @@ function RegistrePhytoSubTab() {
         toast({ title: "Traitement mis à jour" })
         fetchData()
       } else {
+        const conflit = await conflitDansDialogue(res, editingObs)
+        if (conflit) {
+          setEditingObs(conflit.ligne)
+          toast({ title: TITRE_FICHE_MODIFIEE, description: conflit.message, variant: "destructive" })
+          return
+        }
         const data = await res.json().catch(() => ({}))
         toast({
           title: "Échec de la mise à jour",
@@ -1244,7 +1277,8 @@ function RegistrePhytoSubTab() {
   const chimiques = observations.filter((o) => isChimique(getMethode(o)))
   const biologiques = observations.filter((o) => isBiologique(getMethode(o)))
   const mecaniques = observations.filter((o) => isMecanique(getMethode(o)))
-  const complets = chimiques.filter((o) => o.numAMM && o.doseAppliquee && o.dar).length
+  // Un délai avant récolte de 0 jour est renseigné : seul l'absent manque.
+  const complets = chimiques.filter((o) => o.numAMM && o.doseAppliquee && o.dar != null).length
   const incomplets = chimiques.length - complets
 
   return (
@@ -1360,7 +1394,7 @@ function RegistrePhytoSubTab() {
                   const needsDose = isChimique(methode) || isBiologique(methode)
                   // Biocontrôle sous AMM : AMM, dose et surface au registre (arrêté du 24 décembre 2025, annexe I).
                   const isComplete = needsAmm
-                    ? (obs.numAMM && obs.doseAppliquee && obs.dar)
+                    ? (obs.numAMM && obs.doseAppliquee && obs.dar != null)
                     : methode === "biocontrole"
                       ? (obs.numAMM && obs.doseAppliquee && obs.surfaceTraiteeHa)
                       : methode === "macro_organismes"
@@ -1396,7 +1430,7 @@ function RegistrePhytoSubTab() {
                         )}
                       </TableCell>
                       <TableCell>
-                        {obs.dar ? (
+                        {obs.dar != null ? (
                           <Badge variant="outline">{obs.dar}j</Badge>
                         ) : needsAmm ? (
                           <Badge variant="destructive" className="text-xs">Manquant</Badge>
@@ -1491,7 +1525,7 @@ function RegistrePhytoSubTab() {
                 <div className="grid grid-cols-3 gap-4">
                   <div>
                     <Label>Dose{champObligatoireObservation(editForm.methodeTraitement, "doseAppliquee") && <span className="text-red-600"> *</span>}</Label>
-                    <Input type="number" step="0.01" value={editForm.doseAppliquee} onChange={(e) => setEditForm({ ...editForm, doseAppliquee: e.target.value })} />
+                    <ChampNombre step="0.01" value={editForm.doseAppliquee} onChange={(e) => setEditForm({ ...editForm, doseAppliquee: e.target.value })} />
                   </div>
                   <div>
                     <Label>Unité</Label>
@@ -1514,9 +1548,8 @@ function RegistrePhytoSubTab() {
                       Surface traitée (ha)
                       {champObligatoireObservation(editForm.methodeTraitement, "surfaceTraitee") && <span className="text-red-600"> *</span>}
                     </Label>
-                    <Input
+                    <ChampNombre
                       id="edition-surface-ha"
-                      type="number"
                       step="0.01"
                       min="0"
                       value={editForm.surfaceTraiteeHa}
@@ -1631,7 +1664,7 @@ function RegistrePhytoSubTab() {
                     <div className="grid grid-cols-3 gap-4">
                       <div>
                         <Label>Dose{champObligatoireObservation(addForm.methodeTraitement, "doseAppliquee") && <span className="text-red-600"> *</span>}</Label>
-                        <Input type="number" step="0.01" value={addForm.doseAppliquee} onChange={(e) => setAddForm({ ...addForm, doseAppliquee: e.target.value })} />
+                        <ChampNombre step="0.01" value={addForm.doseAppliquee} onChange={(e) => setAddForm({ ...addForm, doseAppliquee: e.target.value })} />
                       </div>
                       <div>
                         <Label>Unité</Label>
@@ -1653,6 +1686,20 @@ function RegistrePhytoSubTab() {
               </CardContent>
             </Card>
 
+            {/* Surface traitée d'un produit de biocontrôle : mention obligatoire
+                du registre pour tout produit phytopharmaceutique, que le bloc
+                Conformité (réservé aux méthodes à Certiphyto) ne proposait pas
+                (équipe debug, D297). */}
+            {estMethodeProduitPhytopharmaceutique(addForm.methodeTraitement) && !methodeExigeCertiphyto(addForm.methodeTraitement) && (
+              <Card>
+                <CardContent className="pt-4">
+                  <Label htmlFor="ajout-surface-traitee">Surface traitée (ha) <span className="text-red-600">*</span></Label>
+                  <ChampNombre id="ajout-surface-traitee" step="0.01" min="0" value={addForm.surfaceTraiteeHa}
+                    onChange={(e) => setAddForm((f) => majBouillie({ ...f, surfaceTraiteeHa: e.target.value }))} placeholder="0.5" />
+                </CardContent>
+              </Card>
+            )}
+
             {/* DEV3 audit Marc — Bloc Conformité réglementaire (Bloquant #1)
                 Visible uniquement pour les méthodes chimiques (Certiphyto obligatoire). */}
             {methodeExigeCertiphyto(addForm.methodeTraitement) && (
@@ -1667,7 +1714,7 @@ function RegistrePhytoSubTab() {
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <Label>Surface traitée (ha) <span className="text-red-600">*</span></Label>
-                      <Input type="number" step="0.01" value={addForm.surfaceTraiteeHa}
+                      <ChampNombre step="0.01" value={addForm.surfaceTraiteeHa}
                         onChange={(e) => setAddForm((f) => majBouillie({ ...f, surfaceTraiteeHa: e.target.value }))} placeholder="0.5" />
                     </div>
                     <div>
@@ -1685,12 +1732,12 @@ function RegistrePhytoSubTab() {
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <Label>Volume bouillie (L/ha) <span className="text-red-600">*</span></Label>
-                      <Input type="number" step="0.5" value={addForm.volumeBouillieLHa}
+                      <ChampNombre step="0.5" value={addForm.volumeBouillieLHa}
                         onChange={(e) => setAddForm((f) => majBouillie({ ...f, volumeBouillieLHa: e.target.value }))} placeholder="500" />
                     </div>
                     <div>
                       <Label>Volume bouillie (L total)</Label>
-                      <Input type="number" step="0.5" value={addForm.volumeBouillieLTotal}
+                      <ChampNombre step="0.5" value={addForm.volumeBouillieLTotal}
                         onChange={(e) => { bouillieSaisieManuellement.current = e.target.value !== ""; setAddForm({ ...addForm, volumeBouillieLTotal: e.target.value }) }} placeholder="(auto si surface × L/ha)" />
                     </div>
                   </div>
@@ -2101,6 +2148,7 @@ function PollinisationSubTab() {
                             >
                               {p.floraisonIncompatible ? "⚠ " : ""}
                               {p.arbrePollinisateur.nom}
+                              {p.compatibilite && LIBELLES_COMPATIBILITE[p.compatibilite] ? ` · ${LIBELLES_COMPATIBILITE[p.compatibilite]}` : ""}
                               {p.floraisonIncompatible ? " (floraison incompatible)" : ""}
                               <button
                                 type="button"
@@ -2115,6 +2163,13 @@ function PollinisationSubTab() {
                                 ×
                               </button>
                             </Badge>
+                          ))}
+                          {/* La note se lit sous les associations : une infobulle
+                              ne s'ouvre pas au toucher. */}
+                          {arbre.pollinisateursCompat.filter((p) => p.notes?.trim()).map((p) => (
+                            <p key={`note-${p.id}`} className="w-full text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                              {p.arbrePollinisateur.nom} : {p.notes}
+                            </p>
                           ))}
                         </div>
                       ) : isAutofertile ? (
@@ -2241,9 +2296,9 @@ function PollinisationSubTab() {
               <Select value={formData.compatibilite} onValueChange={(v) => setFormData({ ...formData, compatibilite: v })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="excellente">Excellente</SelectItem>
-                  <SelectItem value="bonne">Bonne</SelectItem>
-                  <SelectItem value="partielle">Partielle</SelectItem>
+                  {NIVEAUX_ASSOCIATION.map((niveau) => (
+                    <SelectItem key={niveau} value={niveau}>{LIBELLES_COMPATIBILITE[niveau]}</SelectItem>
+                  ))}
                   {/* QA cmsoeyth0, cmvgee5s9 — valeur suggérée pour un pollinisateur
                       exclu (pollen stérile, floraisons disjointes) : visible mais
                       non sélectionnable à la main, l'association est refusée. */}

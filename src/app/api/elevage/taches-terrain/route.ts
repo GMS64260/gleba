@@ -5,7 +5,7 @@ import prisma from '@/lib/prisma'
 
 const schema = z.object({
   id: z.string().optional(),
-  titre: z.string().trim().min(1).max(160),
+  titre: z.string().trim().min(1, 'Titre : champ obligatoire.').max(160),
   description: z.string().max(2000).nullable().optional(),
   categorie: z.enum(['alimentation', 'traite', 'soin', 'reproduction', 'paturage', 'controle', 'autre']).default('autre'),
   priorite: z.enum(['basse', 'normale', 'haute', 'urgente']).default('normale'),

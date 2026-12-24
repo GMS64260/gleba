@@ -1,3 +1,5 @@
+import { jourChange, motifArriveeAvantNaissance, refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
+import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -13,6 +15,8 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { createDepenseFromAchatAnimal, deleteAutoEntry } from '@/lib/auto-compta'
 import { isPlausibleAnimalDate } from '@/lib/validations/elevage-animal'
+import { ecarterTraitesApresChangementLot } from '@/lib/elevage/attente-lait'
+import { champFromagesEcartes, fromagesTouchesParEcartement, type SignalementFromages } from '@/lib/elevage/fromages-lait-ecarte'
 import { enregistrerChangementLot, isAssignableAnimalLot, isOwnedParcelle, redaterAffectationInitiale } from '@/lib/elevage/animal-lot'
 import { verifierLienParenteSansCycle } from '@/lib/elevage/genealogie-validation'
 import { effacementSortieSiActif, erreurMereSortieAvantNaissance } from '@/lib/elevage/sortie-animal'
@@ -61,7 +65,8 @@ export async function GET(
           },
         },
         enfants: {
-          select: { id: true, nom: true, identifiant: true, sexe: true, dateNaissance: true, statut: true },
+          // `ficheNaissance` : la portée dont la fiche est issue (compte de la descendance).
+          select: { id: true, nom: true, identifiant: true, sexe: true, dateNaissance: true, statut: true, ficheNaissance: { select: { naissanceId: true } } },
         },
         naissancesMere: {
           orderBy: { date: 'desc' },
@@ -199,9 +204,28 @@ export async function PATCH(
       // transaction, peut dater d'avant une requête concurrente.
       const avant = await lireFicheSousVerrou(tx, session.user.id, existing.id)
       await garantirRemiseActifPossible(tx, session.user.id, avant, body.statut)
+      // Un décès (ou toute sortie) ne se date pas avant l'arrivée de l'animal :
+      // le registre l'inscrivait mort avant son entrée (équipe debug, D278).
+      // Seulement quand le jour change, pour qu'une fiche ancienne reste modifiable.
+      if (data.dateSortie instanceof Date && jourChange(data.dateSortie, avant.dateSortie)) {
+        refuserSortieAvantEntree(data.dateSortie, avant, {
+          evenement: body.statut === 'mort' ? 'Décès' : 'Sortie',
+          sujet: "de l'animal",
+        })
+      }
+      // Note de la sortie : ajoutée ICI à la note relue sous verrou. L'écran
+      // envoyait un champ `notes` que cette route n'a jamais lu : la note saisie
+      // en déclarant un décès était perdue (équipe debug, D279).
+      const noteSortie = typeof body.noteSortie === 'string' ? body.noteSortie.trim().slice(0, 2000) : ''
+      // Une déclaration renvoyée (liste restée ouverte) n'ajoute pas la note deux fois.
+      if (noteSortie && !(avant.notes ?? '').includes(noteSortie)) data.notes = [avant.notes, noteSortie].filter(Boolean).join('\n')
+      // Ces champs figurent dans le formulaire de la fiche : la version avance,
+      // pour qu'un formulaire ouvert avant le décès soit refusé au lieu de
+      // réécrire la note et le statut qu'il avait lus.
+      const toucheLaFiche = ['notes', 'statut', 'dateSortie', 'causeSortie'].some((champ) => champ in data)
       const animal = await tx.animal.update({
         where: { id: parseInt(id) },
-        data,
+        data: toucheLaFiche ? { ...data, ...INCREMENT_VERSION } : data,
         include: { especeAnimale: true, lot: true },
       })
       // « Abattu » posé à la main, ou jour de sortie corrigé : garde du délai
@@ -432,6 +456,17 @@ export async function PUT(
       }
     }
 
+    if ((dateNaissance && jourChange(dateNaissance, existing.dateNaissance)) || (dateArrivee && jourChange(dateArrivee, existing.dateArrivee))) {
+      const refusChronologie = motifArriveeAvantNaissance({
+        dateNaissance: dateNaissance ? new Date(dateNaissance) : existing.dateNaissance,
+        dateArrivee: dateArrivee ? new Date(dateArrivee) : existing.dateArrivee,
+      })
+      if (refusChronologie) {
+        return NextResponse.json({ error: refusChronologie, champ: 'dateArrivee' }, { status: 400 })
+      }
+    }
+
+    let fromagesEcartes: SignalementFromages | null = null
     const animal = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
       // État de référence relu sous verrou : `existing`, lu avant la
@@ -483,12 +518,19 @@ export async function PUT(
       // et la garde d'abattage ignore un soin de lot antérieur (délai d'attente
       // viande contourné, revue du 2026-11-11). Avant le changement de lot de
       // cette même requête, qui clôt cette ligne.
+      const traitesEcartees: string[] = []
       if (updated.dateArrivee && dateArrivee && updated.dateArrivee.getTime() !== avant.dateArrivee?.getTime()) {
-        await redaterAffectationInitiale(tx, session.user.id, avant.id, updated.dateArrivee)
+        traitesEcartees.push(...(await redaterAffectationInitiale(tx, session.user.id, avant.id, updated.dateArrivee)).ecartees)
       }
       if (lotId !== undefined) {
-        await enregistrerChangementLot(tx, session.user.id, avant.id, avant.lotId, updated.lotId)
+        const dateChangement = new Date()
+        await enregistrerChangementLot(tx, session.user.id, avant.id, avant.lotId, updated.lotId, dateChangement)
+        // Revue du 2026-12-19 : traites déjà saisies du lot d'arrivée d'une
+        // femelle en temps d'attente lait, écartées (jamais réintégrées).
+        traitesEcartees.push(...(await ecarterTraitesApresChangementLot(tx, session.user.id, [{ animalId: avant.id, ancienLotId: avant.lotId, nouveauLotId: updated.lotId }], dateChangement)).ecartees)
       }
+      // Fromages déjà faits avec le lait que ces deux corrections écartent.
+      fromagesEcartes = await fromagesTouchesParEcartement(tx, session.user.id, traitesEcartees)
       // Garde du délai d'attente viande sur l'état FINAL : après le redatage
       // de l'historique, que la garde lit (elle passait avant, et une arrivée
       // reculée avec « abattu » dans la même requête la contournait).
@@ -518,7 +560,7 @@ export async function PUT(
     })
     invalidateKpi(session.user.id)
 
-    return NextResponse.json({ data: masquerReferentielsEmbarques(animal, session.user.id) })
+    return NextResponse.json({ data: masquerReferentielsEmbarques(animal, session.user.id), ...champFromagesEcartes(fromagesEcartes) })
   } catch (error) {
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurElevage) return NextResponse.json(corpsRefusElevage(error), { status: error.status })

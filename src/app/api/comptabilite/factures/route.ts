@@ -1,8 +1,10 @@
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { tauxEtrangerALaFacture } from '@/lib/comptabilite/taux-avoir'
 import { refusPlafondsAvoir } from '@/lib/comptabilite/plafonds-avoir'
-import { ErreurCommerciale } from '@/lib/commercial/regles'
+import { ErreurCommerciale, arrondir, montantsLigne } from '@/lib/commercial/regles'
 import { verifierLignesStock, verrouillerStocksDesLignes, sortirStockCommercial } from '@/lib/commercial/stock'
+import { corpsRefusFromage } from '@/lib/commercial/refus-fromage'
+import { corpsRefusStockPromis } from '@/lib/boutique/stock-promis'
 /**
  * API Factures
  * GET/POST/PATCH/DELETE /api/comptabilite/factures
@@ -22,6 +24,7 @@ import { cleFacture } from '@/lib/comptabilite/cle-reglement'
 import { suiviReglementActif, suiviReglementParCle } from '@/lib/comptabilite/suivi-reglement-source'
 import { enCentimes } from '@/lib/comptabilite/monnaie'
 import { refusFiscaliteChangee } from '@/lib/comptabilite/fiscalite-emission'
+import { categoriesAGarder } from '@/lib/comptabilite/categorie-fec-lecture'
 
 async function nombreVentesLiees(db: Pick<Prisma.TransactionClient, 'facture' | 'recolte'>, userId: string, id: number) {
   const lien = await db.facture.findUnique({
@@ -260,7 +263,21 @@ export async function POST(request: NextRequest) {
       // Sérialise aussi le brouillon avec un rattachement de produit : sa
       // référence ne doit pas disparaître entre validation et enregistrement.
       await verrouillerStocksDesLignes(tx, userId, d.lignes)
-      const lignesValidees = await verifierLignesStock(tx, userId, d.lignes, d.dateLivraison ?? d.date ?? new Date())
+      const lignesRecues = await verifierLignesStock(tx, userId, d.lignes, d.dateLivraison ?? d.date ?? new Date())
+      // D341 — les montants reçus de l'écran ne font pas foi : la pièce est
+      // recalculée ici, avec l'arrondi des devis et des bons. Un avoir garde
+      // ses montants, saisis en TTC puis ventilés par taux.
+      const recalcule = d.type !== 'avoir'
+      const lignesValidees = recalcule
+        ? lignesRecues.map((l) => ({ ...l, ...montantsLigne(l.quantite, l.prixUnitaire, l.tauxTVA) }))
+        : lignesRecues
+      const totaux = recalcule
+        ? {
+            totalHT: arrondir(lignesValidees.reduce((s, l) => s + l.montantHT, 0)),
+            totalTVA: arrondir(lignesValidees.reduce((s, l) => s + l.montantTVA, 0)),
+            totalTTC: arrondir(lignesValidees.reduce((s, l) => s + l.montantTTC, 0)),
+          }
+        : { totalHT: d.totalHT, totalTVA: d.totalTVA, totalTTC: d.totalTTC }
 
       if (d.type === 'avoir' && d.factureOrigineId) {
         const origine = await verrouillerOrigineAvoir(tx, userId, d.factureOrigineId)
@@ -295,9 +312,7 @@ export async function POST(request: NextRequest) {
         date: d.date ?? new Date(),
         dateEcheance: d.dateEcheance ?? null,
         objet: d.objet,
-        totalHT: d.totalHT,
-        totalTVA: d.totalTVA,
-        totalTTC: d.totalTTC,
+        ...totaux,
         statut: d.statut,
         modePaiement: d.modePaiement ?? null,
         factureOrigineId: d.factureOrigineId ?? null,
@@ -322,13 +337,16 @@ export async function POST(request: NextRequest) {
           articleStockType: l.articleStockType, articleStockId: l.articleStockId,
         })),
       })
-      if (d.type === 'facture' && ['emise', 'payee'].includes(d.statut)) await sortirStockCommercial(tx, userId, creee.lignes, { factureId: creee.id, numero: creee.numero, date: d.dateLivraison ?? creee.date })
+      if (d.type === 'facture' && ['emise', 'payee'].includes(d.statut)) await sortirStockCommercial(tx, userId, creee.lignes, { factureId: creee.id, numero: creee.numero, date: d.dateLivraison ?? creee.date, confirmerLaitEcarte: d.confirmerLaitEcarte === true, confirmerStockPromis: d.confirmerStockPromis === true })
       return creee
     }, { timeout: 30_000 })
 
     invalidateKpi(session.user.id)
     return NextResponse.json({ data: facture }, { status: 201 })
   } catch (error) {
+    // Fromage au lait écarté (422 confirmable) ou à DLC dépassée (409).
+    const refusFromage = corpsRefusFromage(error) ?? corpsRefusStockPromis(error)
+    if (refusFromage) return NextResponse.json(refusFromage.corps, { status: refusFromage.status })
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof Error && error.message.startsWith('AVOIR_INVALIDE:')) {
       return NextResponse.json({ error: error.message.slice('AVOIR_INVALIDE:'.length) }, { status: 409 })
@@ -506,8 +524,13 @@ export async function PATCH(request: NextRequest) {
         const typeSeq = existing.type === 'avoir' ? 'AVOIR' : 'FACTURE'
         const { numero } = await reserverProchainNumeroForEmission(tx, session.user.id, exercice, typeSeq)
         data.numero = numero
-        if (courante.type === 'facture') await sortirStockCommercial(tx, session.user.id, courante.lignes, { factureId: courante.id, numero, date: courante.dateLivraison ?? dateEmission })
+        if (courante.type === 'facture') await sortirStockCommercial(tx, session.user.id, courante.lignes, { factureId: courante.id, numero, date: courante.dateLivraison ?? dateEmission, confirmerLaitEcarte: updateData.confirmerLaitEcarte === true, confirmerStockPromis: updateData.confirmerStockPromis === true })
         data.date = dateEmission
+        // Le compte de chaque ligne se fige à l'émission, comme à la création directe.
+        const categories = await categoriesAGarder(tx, session.user.id, courante.lignes)
+        for (const [i, ligne] of courante.lignes.entries()) {
+          if (categories[i]) await tx.ligneFacture.update({ where: { id: ligne.id }, data: { categorieComptable: categories[i] } })
+        }
         // La garde partagée a validé l'émission (ou repris l'origine de l'avoir).
         data.emetteurSnapshot = emetteur as unknown as Prisma.InputJsonValue
         Object.assign(data, acheteur.instantane, { clientId: acheteur.clientId, acheteurFigeLe: acheteur.fige ? dateEmission : null })
@@ -537,6 +560,8 @@ export async function PATCH(request: NextRequest) {
     invalidateKpi(session.user.id)
     return NextResponse.json({ data: facture })
   } catch (error) {
+    const refusFromage = corpsRefusFromage(error) ?? corpsRefusStockPromis(error)
+    if (refusFromage) return NextResponse.json(refusFromage.corps, { status: refusFromage.status })
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('PATCH /api/comptabilite/factures error:', error)
     return NextResponse.json(

@@ -18,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Badge } from "@/components/ui/badge"
 import { useToast } from "@/hooks/use-toast"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
+import { computeStocksTotaux } from "@/lib/stocks/agregation"
 
 interface StockItem {
   id: string
@@ -38,6 +39,14 @@ const MODULE_ICONS: Record<string, React.ReactNode> = {
   verger: <TreeDeciduous className="h-4 w-4 text-lime-600" />,
   elevage: <Bird className="h-4 w-4 text-amber-600" />,
 }
+
+// Pastilles de la tuile « Répartition », dans l'ordre et avec les libellés du filtre.
+const REPARTITION = [
+  { cle: "potager", lettre: "M", libelle: "Maraîchage", couleur: "text-green-600" },
+  { cle: "verger", lettre: "V", libelle: "Verger", couleur: "text-lime-600" },
+  { cle: "elevage", lettre: "E", libelle: "Élevage", couleur: "text-amber-600" },
+  { cle: "autre", lettre: "A", libelle: "Autres stocks", couleur: "text-slate-600" },
+] as const
 
 interface StocksStats {
   totalItems: number
@@ -117,13 +126,18 @@ export default function StocksPage() {
   // catégories listées quand un filtre `selectedModule` est actif. Les
   // stats serveur sont globales — on recalcule à partir des stocks filtrés
   // pour garder le compteur cohérent avec ce que l'utilisateur voit.
+  // D389 : la répartition et le détail de la valeur suivent les mêmes lignes,
+  // « Autres stocks » compris (leur somme égale « Total articles »).
   const filteredStats = React.useMemo(() => {
     const valeurTotale = filteredStocks.reduce((s, item) => s + (item.valeur || 0), 0)
     const alertesFiltered = filteredStocks.filter((s) => s.alerteBas)
+    const totaux = computeStocksTotaux(filteredStocks)
     return {
       totalItems: filteredStocks.length,
       alertes: alertesFiltered.length,
       valeurTotale,
+      valeurParModule: totaux.valeurParModule,
+      parModule: totaux.itemsParModule,
     }
   }, [filteredStocks])
 
@@ -196,22 +210,26 @@ export default function StocksPage() {
                 <p className="text-2xl font-bold text-violet-600">{formatMontant(filteredStats.valeurTotale)}</p>
                 {/* BUG #7 : breakdown par module en sous-titre (toujours visible
                     plutôt qu'un tooltip qui demande un hover). */}
-                {stats.valeurParModule && (
-                  <p className="text-[10px] text-muted-foreground mt-1">
-                    M {formatMontant(stats.valeurParModule.potager || 0)} ·
-                    V {formatMontant(stats.valeurParModule.verger || 0)} ·
-                    E {formatMontant(stats.valeurParModule.elevage || 0)}{stats.valeurParModule.autre != null && <> · Autres {formatMontant(stats.valeurParModule.autre)}</>}
-                  </p>
-                )}
+                <p className="text-[10px] text-muted-foreground mt-1">
+                  M {formatMontant(filteredStats.valeurParModule.potager)} ·
+                  V {formatMontant(filteredStats.valeurParModule.verger)} ·
+                  E {formatMontant(filteredStats.valeurParModule.elevage)}{filteredStats.valeurParModule.autre != null && <> · Autres {formatMontant(filteredStats.valeurParModule.autre)}</>}
+                </p>
               </CardContent>
             </Card>
             <Card>
               <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Répartition</CardTitle></CardHeader>
               <CardContent>
-                <div className="flex gap-2 text-sm">
-                  <span className="text-green-600">{stats.parModule.potager} M</span>
-                  <span className="text-lime-600">{stats.parModule.verger} V</span>
-                  <span className="text-amber-600">{stats.parModule.elevage} E</span>
+                <div className="flex flex-wrap gap-x-2 text-sm">
+                  {REPARTITION.map(({ cle, lettre, libelle, couleur }) => {
+                    const nombre = filteredStats.parModule[cle]
+                    if (cle === "autre" && !nombre) return null
+                    return (
+                      <span key={cle} className={`${couleur} whitespace-nowrap`} title={libelle}>
+                        {nombre ?? 0} {lettre}
+                      </span>
+                    )
+                  })}
                 </div>
               </CardContent>
             </Card>

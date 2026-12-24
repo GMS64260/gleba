@@ -220,7 +220,9 @@ export async function rapprocherVirement(
     })
     await db.operationBancaire.updateMany({
       where: { userId, id: { in: [sortie.id, entree.id] } },
-      data: { statut: 'comptabilisee', motifExclusion: null },
+      // Le motif d'une opération exclue est gardé : défaire le virement la
+      // rend à son exclusion (il n'est affiché que sous le statut « ignoree »).
+      data: { statut: 'comptabilisee' },
     })
     return { id: v.id }
   })
@@ -237,6 +239,15 @@ export async function defaireVirement(userId: string, virementId: string) {
         404,
       )
     await db.virementBancaire.delete({ where: { id: virement.id, userId } })
+    // Un mouvement exclu avant le virement retrouve son exclusion et son motif.
+    await db.operationBancaire.updateMany({
+      where: {
+        userId,
+        id: { in: [virement.operationSortieId, virement.operationEntreeId] },
+        motifExclusion: { not: null },
+      },
+      data: { statut: 'ignoree' },
+    })
     return {
       operationSortieId: virement.operationSortieId,
       operationEntreeId: virement.operationEntreeId,

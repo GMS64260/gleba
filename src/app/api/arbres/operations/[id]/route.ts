@@ -13,6 +13,7 @@ import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { contexteEstFige, contexteOperationTraitement } from "@/lib/tracabilite/contexte-registre"
 import { lireDelaiEtNatureDeclares } from "@/lib/phyto/delai-avant-recolte"
+import { MESSAGE_COUT_NEGATIF, lireCoutOperation } from "@/lib/verger/cout-operation"
 import {
   journaliserRectificationPhyto,
   motifRectification,
@@ -88,7 +89,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
         id: operationId,
         userId: session!.user.id,
       },
-      select: { id: true },
+      select: { id: true, fait: true, cout: true },
     })
 
     if (!apercu) {
@@ -103,6 +104,18 @@ export async function PUT(request: NextRequest, { params }: Params) {
     const delai = lireDelaiEtNatureDeclares(body)
     if ("refus" in delai) {
       return NextResponse.json({ error: delai.refus, champ: delai.champ }, { status: 400 })
+    }
+
+    // FB-0U5AW9 : un ancien coût négatif renvoyé tel quel reste corrigeable sur
+    // le reste, mais une tâche ne devient pas « réalisée » avec un tel coût.
+    const coutInchange = body.cout !== undefined && body.cout !== null && Number(body.cout) === apercu.cout
+    const lectureCout = coutInchange ? { cout: undefined } : lireCoutOperation(body.cout)
+    if ("refus" in lectureCout) {
+      return NextResponse.json({ error: lectureCout.refus, champ: lectureCout.champ }, { status: 400 })
+    }
+    const coutFinal = lectureCout.cout === undefined ? apercu.cout : lectureCout.cout
+    if (body.fait === true && !apercu.fait && (coutFinal ?? 0) < 0) {
+      return NextResponse.json({ error: MESSAGE_COUT_NEGATIF, champ: "cout" }, { status: 400 })
     }
 
     const operation = await prisma.$transaction(async (tx) => {
@@ -143,7 +156,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
         natureProduit: delai.natureProduit,
         quantite: body.quantite,
         unite: body.unite,
-        cout: body.cout !== undefined ? (body.cout != null ? parseFloat(body.cout) : null) : undefined,
+        cout: lectureCout.cout,
         datePrevue: body.datePrevue !== undefined ? (body.datePrevue ? new Date(body.datePrevue) : null) : undefined,
         // Solde d'une fenêtre fermée sans réalisation, ou réouverture (null).
         // Valider une opération la déssolde : « fait » l'emporte sur « pas fait ».

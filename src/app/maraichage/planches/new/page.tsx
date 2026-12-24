@@ -9,6 +9,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ArrowLeft, LayoutGrid, Save } from "lucide-react"
 import { useForm } from "react-hook-form"
+import { useSettings } from "@/hooks/use-settings"
 import { zodResolver } from "@hookform/resolvers/zod"
 
 import { Button } from "@/components/ui/button"
@@ -35,6 +36,7 @@ import { useToast } from "@/hooks/use-toast"
 import { createPlancheSchema, type CreatePlancheInput } from "@/lib/validations"
 import { TYPES_PLANCHE, TYPES_IRRIGATION, PRESETS_DIMENSIONS_PLANCHE } from "@/lib/assistant-helpers"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 export default function NewPlanchePage() {
   const router = useRouter()
@@ -70,6 +72,15 @@ export default function NewPlanchePage() {
       parcelleGeoId: null,
     },
   })
+
+  // Dimensions par défaut de Paramètres > Plan du jardin, comme l'ajout depuis
+  // le plan : la liste partait toujours de 0,8 × 10 m. Les réglages se lisent
+  // après le montage ; une dimension déjà saisie n'est pas remplacée.
+  const reglagesPlan = useSettings()
+  React.useEffect(() => {
+    if (!form.getFieldState('largeur').isDirty) form.setValue('largeur', reglagesPlan.defaultPlancheLargeur)
+    if (!form.getFieldState('longueur').isDirty) form.setValue('longueur', reglagesPlan.defaultPlancheLongueur)
+  }, [form, reglagesPlan.defaultPlancheLargeur, reglagesPlan.defaultPlancheLongueur])
 
   // Suggérer un nom automatique basé sur le nombre de planches existantes
   React.useEffect(() => {
@@ -262,8 +273,7 @@ export default function NewPlanchePage() {
                       <FormItem>
                         <FormLabel>Largeur (m)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             step="0.1"
                             min="0"
                             {...field}
@@ -287,8 +297,7 @@ export default function NewPlanchePage() {
                       <FormItem>
                         <FormLabel>Longueur (m)</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
+                          <ChampNombre
                             step="0.1"
                             min="0"
                             {...field}

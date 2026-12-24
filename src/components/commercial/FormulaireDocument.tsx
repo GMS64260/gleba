@@ -4,16 +4,19 @@ import * as React from 'react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { ChampDecimal } from '@/components/ui/champ-decimal'
+import { lireNombreSaisi } from '@/lib/saisie/nombre'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { SelectNatif } from '@/components/ui/select-natif'
 import { calculerDocument, contenuDocumentSchema, factureSansTaxe, type ContenuDocument } from '@/lib/commercial/regles'
-import { todayLocalISO } from '@/lib/format-utils'
+import { aujourdhuiPiece } from '@/lib/facture-regles'
+import { optionsClients, type FicheAChoisir } from '@/lib/comptabilite/rattachement-client'
 import { ChoisirStock, prixHTDuStock } from './ChoisirStock'
 import type { ArticleStockCommercial, TypeStockCommercial } from '@/lib/commercial/stock-types'
 import type { DocumentVue } from './DocumentsCommerciaux'
 
-interface ClientVue { id: number; nom: string; exonererTVA: boolean }
+interface ClientVue extends FicheAChoisir { exonererTVA: boolean }
 const nouvelleLigne = () => ({ cle: crypto.randomUUID(), description: '', quantite: '1', unite: 'kg', prixUnitaire: '', tauxTVA: '5.5', articleStockType: null as TypeStockCommercial | null, articleStockId: null as string | null })
 
 export function FormulaireDocument({ type, initial, copie, preselection, onSauver, onFermer }: {
@@ -29,12 +32,15 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
   const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, prixUnitaire: String(l.prixUnitaire), tauxTVA: String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId })) || [nouvelleLigne()])
   const verrou = React.useRef(false)
   const [sauve, setSauve] = React.useState(false)
-  const today = todayLocalISO()
+  // Jour de Paris, celui que le serveur compare aux pièces (D312).
+  const today = aujourdhuiPiece()
   const [dateBrouillon, setDateBrouillon] = React.useState(copie ? today : initial?.date.slice(0, 10) || today)
   const [dateLivraison, setDateLivraison] = React.useState(copie ? '' : initial?.dateLivraison?.slice(0, 10) || '')
-  const dans30jours = (() => { const d = new Date(); d.setDate(d.getDate() + 30); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
+  // Trente jours après « aujourd'hui à Paris », en jours civils.
+  const dans30jours = new Date(Date.parse(`${today}T00:00:00Z`) + 30 * 86_400_000).toISOString().slice(0, 10)
   const sansTaxe = factureSansTaxe(regime) || !!clients.find((c) => c.id === Number(clientId))?.exonererTVA
-  const nombre = (s: string) => Number(s.replace(',', '.'))
+  // D402 — même lecture que les autres formulaires (« 2,50 », « 1 200,5 »).
+  const nombre = (s: string) => lireNombreSaisi(s) ?? NaN
   const totaux = calculerDocument(lignes.map((l) => ({ ...l, quantite: nombre(l.quantite), prixUnitaire: nombre(l.prixUnitaire), tauxTVA: nombre(l.tauxTVA) as 5.5 })), sansTaxe)
   const argent = (n: number) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: devise }).format(Number.isFinite(n) ? n : 0)
 
@@ -81,7 +87,7 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
     <h3 className="text-lg font-semibold">{initial && !copie ? 'Modifier le brouillon' : type === 'devis' ? 'Nouveau devis' : 'Nouveau bon de livraison'}</h3>
     <p className="text-sm text-muted-foreground">Enregistrez un brouillon, vérifiez son PDF puis émettez-le pour lui attribuer un numéro. Les prix sont saisis hors taxes.</p>
     <div className="grid gap-4 sm:grid-cols-2">
-      <div><Label htmlFor="doc-client">Fiche client *</Label><SelectNatif id="doc-client" name="clientId" required value={clientId} onChange={(e) => setClientId(e.target.value)}><option value="">Choisir un client</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.nom}</option>)}</SelectNatif><Link href="/comptabilite/clients" className="text-sm text-primary underline">Gérer les fiches clients</Link></div>
+      <div><Label htmlFor="doc-client">Fiche client *</Label><SelectNatif id="doc-client" name="clientId" required value={clientId} onChange={(e) => setClientId(e.target.value)}><option value="">Choisir un client</option>{optionsClients(clients).map(({ client: c, label }) => <option key={c.id} value={c.id}>{label}</option>)}</SelectNatif><Link href="/comptabilite/clients" className="text-sm text-primary underline">Gérer les fiches clients</Link></div>
       <div><Label htmlFor="doc-objet">Objet *</Label><Input id="doc-objet" name="objet" required maxLength={500} defaultValue={initial?.objet || ''} placeholder="Légumes pour le restaurant" /></div>
       <div><Label htmlFor="doc-date">Date du brouillon *</Label><Input id="doc-date" name="date" type="date" required value={dateBrouillon} onChange={e => setDateBrouillon(e.target.value)} /></div>
       {type === 'devis' && <div><Label htmlFor="doc-validite">Valable jusqu’au *</Label><Input id="doc-validite" name="dateValidite" type="date" required defaultValue={copie ? dans30jours : initial?.dateValidite?.slice(0, 10) || dans30jours} /></div>}
@@ -95,9 +101,9 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
     <div className="space-y-3">{lignes.map((l, index) => <fieldset key={l.cle} className="grid gap-3 rounded-lg border bg-slate-50 p-3 sm:grid-cols-6">
       <legend className="px-1 text-sm font-medium">Ligne {index + 1}{l.articleStockId ? ' · Liée au stock' : ' · Ligne libre'}</legend>
       <div className="sm:col-span-6"><Label htmlFor={`${l.cle}-description`}>Désignation *</Label><Input id={`${l.cle}-description`} name={`${l.cle}-description`} required maxLength={500} value={l.description} onChange={(e) => changerLigne(l.cle, 'description', e.target.value)} /></div>
-      <div><Label htmlFor={`${l.cle}-quantite`}>Quantité *</Label><Input id={`${l.cle}-quantite`} name={`${l.cle}-quantite`} type="number" step="any" min="0.000001" max="1000000" required value={l.quantite} onChange={(e) => changerLigne(l.cle, 'quantite', e.target.value)} /></div>
+      <div><Label htmlFor={`${l.cle}-quantite`}>Quantité *</Label><ChampDecimal id={`${l.cle}-quantite`} name={`${l.cle}-quantite`} required value={l.quantite} onValeur={(v) => changerLigne(l.cle, 'quantite', v)} /></div>
       <div><Label htmlFor={`${l.cle}-unite`}>Unité *</Label><Input id={`${l.cle}-unite`} name={`${l.cle}-unite`} required readOnly={!!l.articleStockId} maxLength={20} value={l.unite} onChange={(e) => changerLigne(l.cle, 'unite', e.target.value)} /></div>
-      <div className="sm:col-span-2"><Label htmlFor={`${l.cle}-prixUnitaire`}>Prix unitaire HT *</Label><Input id={`${l.cle}-prixUnitaire`} name={`${l.cle}-prixUnitaire`} type="number" step="any" min="0" max="1000000" required value={l.prixUnitaire} onChange={(e) => changerLigne(l.cle, 'prixUnitaire', e.target.value)} /></div>
+      <div className="sm:col-span-2"><Label htmlFor={`${l.cle}-prixUnitaire`}>Prix unitaire HT *</Label><ChampDecimal id={`${l.cle}-prixUnitaire`} name={`${l.cle}-prixUnitaire`} required value={l.prixUnitaire} onValeur={(v) => changerLigne(l.cle, 'prixUnitaire', v)} /></div>
       <div><Label htmlFor={`${l.cle}-tauxTVA`}>TVA</Label><SelectNatif id={`${l.cle}-tauxTVA`} name={`${l.cle}-tauxTVA`} value={sansTaxe ? '0' : l.tauxTVA} onChange={(e) => changerLigne(l.cle, 'tauxTVA', e.target.value)}>{[0, 2.1, 5.5, 10, 20].map((t) => <option key={t} value={t}>{t.toLocaleString('fr-FR')} %</option>)}</SelectNatif></div>
       <div className="flex items-end"><Button type="button" variant="ghost" disabled={lignes.length === 1} onClick={() => setLignes((ls) => ls.filter((v) => v.cle !== l.cle))} aria-label={`Retirer la ligne ${index + 1}`}>Retirer</Button></div>
       {l.articleStockId && <div className="sm:col-span-6"><Button type="button" variant="ghost" size="sm" onClick={() => setLignes((ls) => ls.map((v) => v.cle === l.cle ? { ...v, articleStockType: null, articleStockId: null } : v))}>Passer en ligne libre (sans sortie de stock)</Button></div>}

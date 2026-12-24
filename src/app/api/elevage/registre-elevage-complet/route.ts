@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { dateRegistreSoin, filtrePeriodeRegistreSoins, trierSoinsRegistre } from "@/lib/elevage/date-registre-soin"
 import { dispositionDocument } from "@/lib/http/disposition-fichier"
 import PDFDocument from "pdfkit"
 import { z } from "zod"
@@ -110,7 +111,7 @@ export async function GET(request: NextRequest) {
     lots,
     naissances,
     abattages,
-    soins,
+    soinsLus,
     prophylaxies,
     pharmacie,
     consommationsAliments,
@@ -192,7 +193,8 @@ export async function GET(request: NextRequest) {
       },
     }),
     prisma.soinAnimal.findMany({
-      where: { userId, date: { gte: debut, lt: fin } },
+      // Un soin à faire reporté appartient à l'année de sa nouvelle échéance.
+      where: { userId, ...filtrePeriodeRegistreSoins({ gte: debut, lt: fin }) },
       orderBy: { date: "asc" },
       include: {
         animal: { select: { id: true, identifiant: true, nom: true } },
@@ -283,6 +285,8 @@ export async function GET(request: NextRequest) {
       },
     }),
   ])
+  // Ordre du registre : réalisation d'un soin fait, échéance d'un soin à faire.
+  const soins = trierSoinsRegistre(soinsLus)
 
   const inventaireAnimaux = animaux.filter((animal) => animal.statut === "actif")
   // Revue 2026-10-20 — effectif reconstitué de chaque lot lu (écran Lots), pas
@@ -758,7 +762,7 @@ export async function GET(request: NextRequest) {
         ? ` · injections ${soin.injections.filter((injection) => injection.dateRealisee).length}/${soin.injections.length}`
         : ""
       ligne(
-        `${formatDate(soin.date)} · ${soin.fait ? soin.type : `${soin.type} (prévu)`} · ${cible} · ${produit}${soin.produitVeterinaire?.amm ? ` (AMM ${soin.produitVeterinaire.amm})` : ""} · dose ${soin.dose || "—"} · voie ${soin.voie || "—"}${injections} · attente lait ${formatDate(soin.finAttenteLait)} · viande ${formatDate(soin.finAttenteViande)} · vétérinaire ${soin.veterinaire || "—"} · ordonnance ${soin.ordonnanceUrl ? "référencée" : "non référencée"}`,
+        `${formatDate(dateRegistreSoin(soin))} · ${soin.fait ? soin.type : `${soin.type} (prévu)`} · ${cible} · ${produit}${soin.produitVeterinaire?.amm ? ` (AMM ${soin.produitVeterinaire.amm})` : ""} · dose ${soin.dose || "—"} · voie ${soin.voie || "—"}${injections} · attente lait ${formatDate(soin.finAttenteLait)} · viande ${formatDate(soin.finAttenteViande)} · vétérinaire ${soin.veterinaire || "—"} · ordonnance ${soin.ordonnanceUrl ? "référencée" : "non référencée"}`,
       )
     }
     if (!soins.length) vide("Aucun soin enregistré sur la période.")
@@ -813,7 +817,7 @@ export async function GET(request: NextRequest) {
     titreSection("8. Déclarations réglementaires préparées")
     for (const declaration of declarations.declarations) {
       ligne(
-        `${formatDate(declaration.dateEvenement)} · ${declaration.type} · ${declaration.libelle} · ${declaration.organisme} · échéance ${formatDate(declaration.dateEcheance)} · statut ${declaration.statut}${declaration.referenceTransmission ? ` · preuve ${declaration.referenceTransmission}` : ""}${declaration.anomalies.length ? ` · anomalies : ${declaration.anomalies.join(", ")}` : ""}`,
+        `${formatDate(declaration.dateEvenement)} · ${declaration.type} · ${declaration.libelle} · ${declaration.organisme} · échéance ${String(declaration.dateEcheance).slice(0, 10).split('-').reverse().join('/')} · statut ${declaration.statut}${declaration.referenceTransmission ? ` · preuve ${declaration.referenceTransmission}` : ""}${declaration.anomalies.length ? ` · anomalies : ${declaration.anomalies.join(", ")}` : ""}`,
       )
     }
     if (!declarations.declarations.length) vide("Aucune déclaration couverte sur la période.")

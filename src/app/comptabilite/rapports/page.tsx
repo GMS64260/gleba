@@ -5,6 +5,7 @@
  * Bilan, Analyse, Export
  */
 
+import { formatJourPiece } from "@/lib/facture-regles"
 import { celluleCsv } from "@/lib/csv-cellule"
 import * as React from "react"
 import { useDevise } from "@/hooks/use-devise"
@@ -50,6 +51,8 @@ import { TvaAPreciser } from "@/components/comptabilite/TvaAPreciser"
  * `…ParDevise` porte alors un total par devise, jamais additionnés.
  */
 interface Stats extends StatsRapport {
+  /** Vrai quand le compte collecte la TVA : les montants affichés sont TTC. */
+  collecteTva?: boolean
   margePercent: number | null
   // BUG #2 — sous-totaux non payés (info, charges engagées non décaissées)
   depensesNonPayees?: number | null
@@ -374,13 +377,13 @@ export default function RapportsPage() {
     if (type === 'revenus') {
       csv = 'Date;Module;Catégorie;Description;Montant;Devise;Client;Payé\n'
       revenus.forEach(r => {
-        csv += `${new Date(r.date).toLocaleDateString('fr-FR')};${celluleCsv(r.module)};${celluleCsv(r.categorie)};${celluleCsv(r.description)};${r.montant};${libelleDevise(r.monnaie === undefined ? devise : r.monnaie)};${celluleCsv(r.client || '')};${r.paye ? 'Oui' : 'Non'}\n`
+        csv += `${formatJourPiece(r.date)};${celluleCsv(r.module)};${celluleCsv(r.categorie)};${celluleCsv(r.description)};${r.montant};${libelleDevise(r.monnaie === undefined ? devise : r.monnaie)};${celluleCsv(r.client || '')};${r.paye ? 'Oui' : 'Non'}\n`
       })
       filename = `revenus_${selectedYear}.csv`
     } else if (type === 'depenses') {
       csv = 'Date;Module;Catégorie;Description;Montant;Devise;Fournisseur;Payé\n'
       depenses.forEach(d => {
-        csv += `${new Date(d.date).toLocaleDateString('fr-FR')};${celluleCsv(d.module)};${celluleCsv(d.categorie)};${celluleCsv(d.description)};${d.montant};${libelleDevise(d.monnaie === undefined ? devise : d.monnaie)};${celluleCsv(d.fournisseur || '')};${d.paye === null ? 'N/A' : d.paye ? 'Oui' : 'Non'}\n`
+        csv += `${formatJourPiece(d.date)};${celluleCsv(d.module)};${celluleCsv(d.categorie)};${celluleCsv(d.description)};${d.montant};${libelleDevise(d.monnaie === undefined ? devise : d.monnaie)};${celluleCsv(d.fournisseur || '')};${d.paye === null ? 'N/A' : d.paye ? 'Oui' : 'Non'}\n`
       })
       filename = `depenses_${selectedYear}.csv`
     } else {
@@ -389,12 +392,15 @@ export default function RapportsPage() {
       if (stats) {
         const groupes = groupesRapport(stats, devise)
         const libelles: Record<(typeof MODULES_RAPPORT)[number], string> = { potager: 'Maraîchage', verger: 'Verger', elevage: 'Élevage', autre: 'Autre' }
+        // Compte qui collecte la TVA : les montants sont TTC, le fichier le dit.
+        const ttc = stats.collecteTva ? ' TTC' : ''
         for (const g of groupes) {
           const d = libelleDevise(g.monnaie)
-          csv += `Revenus totaux;${d};${g.revenus}\n`
-          csv += `Dépenses totales;${d};${g.depenses}\n`
-          csv += `Bénéfice;${d};${g.benefice}\n`
+          csv += `Revenus totaux${ttc};${d};${g.revenus}\n`
+          csv += `Dépenses totales${ttc};${d};${g.depenses}\n`
+          csv += `Bénéfice${ttc};${d};${g.benefice}\n`
         }
+        if (stats.collecteTva) csv += `Note;;Montants toutes taxes comprises. Le résultat hors taxes est celui du FEC.\n`
         if (stats.margePercent !== null && groupes.length === 1) csv += `Marge;;${stats.margePercent}%\n`
         for (const g of groupes) {
           csv += `\nRevenus par module;${libelleDevise(g.monnaie)};\n`
@@ -590,7 +596,7 @@ export default function RapportsPage() {
                     <CardHeader className="pb-2">
                       <CardTitle className="text-sm flex items-center gap-2">
                         <TrendingUp className="h-4 w-4" />
-                        Revenus {selectedYear}
+                        Revenus {selectedYear}{stats.collecteTva ? ' TTC' : ''}
                       </CardTitle>
                     </CardHeader>
                     <CardContent>
@@ -601,7 +607,7 @@ export default function RapportsPage() {
                     <CardHeader className="pb-2">
                       <CardTitle className="text-sm flex items-center gap-2">
                         <TrendingDown className="h-4 w-4" />
-                        Dépenses {selectedYear}
+                        Dépenses {selectedYear}{stats.collecteTva ? ' TTC' : ''}
                       </CardTitle>
                     </CardHeader>
                     <CardContent>
@@ -612,7 +618,7 @@ export default function RapportsPage() {
                     <CardHeader className="pb-2">
                       <CardTitle className="text-sm flex items-center gap-2">
                         <Wallet className="h-4 w-4" />
-                        {unique ? (unique.benefice >= 0 ? 'Bénéfice' : 'Perte') : 'Résultat par devise'}
+                        {unique ? (unique.benefice >= 0 ? 'Bénéfice' : 'Perte') : 'Résultat par devise'}{stats.collecteTva ? ' TTC' : ''}
                       </CardTitle>
                     </CardHeader>
                     <CardContent>
@@ -637,6 +643,9 @@ export default function RapportsPage() {
                     </CardContent>
                   </Card>
                 </div>
+                {stats.collecteTva && (
+                  <p className="text-xs text-muted-foreground">Montants toutes taxes comprises. Le résultat hors taxes est celui du FEC.</p>
+                )}
 
                 {/* Détail par module — TICKET cmsoevq3v/cmsoevq3q : « ventilation
                     analytique » (valorisations internes incluses). Un tableau par
@@ -903,8 +912,8 @@ export default function RapportsPage() {
                           </TableRow>
                           <TableRow>
                             <TableCell>
-                              <div className="font-medium">Résultat de l&apos;exercice</div>
-                              <div className="text-xs text-muted-foreground">12 · pivot Actif/Passif</div>
+                              <div className="font-medium">Résultat de l&apos;exercice{stats?.collecteTva ? ' (TTC)' : ''}</div>
+                              <div className="text-xs text-muted-foreground">12 · pivot Actif/Passif{stats?.collecteTva ? ' · le résultat hors taxes est celui du FEC' : ''}</div>
                             </TableCell>
                             <TableCell className={`text-right font-mono font-bold ${bilanData.passif.resultatExercice >= 0 ? 'text-emerald-600' : 'text-orange-600'}`}>
                               {formatMontant(bilanData.passif.resultatExercice)}
@@ -997,7 +1006,7 @@ export default function RapportsPage() {
                   </div>
                   {tvaData?.periode && (
                     <CardDescription>
-                      Période : {new Date(tvaData.periode.debut).toLocaleDateString('fr-FR')} au {new Date(tvaData.periode.fin).toLocaleDateString('fr-FR')}
+                      Période : {formatJourPiece(tvaData.periode.debut)} au {formatJourPiece(tvaData.periode.fin)}
                     </CardDescription>
                   )}
                 </CardHeader>
@@ -1309,9 +1318,11 @@ export default function RapportsPage() {
                             dataKey="montant"
                             nameKey="categorie"
                             cx="50%"
-                            cy="50%"
-                            outerRadius={100}
-                            label={({ name, percent }) => `${name} (${((percent || 0) * 100).toFixed(0)}%)`}
+                            cy="45%"
+                            outerRadius={90}
+                            // Pourcentage seul dans le camembert, noms en légende : à 360 px les
+                            // étiquettes « nom (x %) » sortaient du graphique.
+                            label={({ percent }) => ((percent || 0) >= 0.05 ? `${((percent || 0) * 100).toFixed(0)}%` : '')}
                             labelLine={false}
                           >
                             {charts.revenusParCategorie.map((entry, index) => (
@@ -1319,6 +1330,7 @@ export default function RapportsPage() {
                             ))}
                           </Pie>
                           <Tooltip formatter={(value) => [formatCamembert(charts.revenusParCategorie)(Number(value || 0)), '']} />
+                          <Legend verticalAlign="bottom" height={36} wrapperStyle={{ fontSize: 12 }} />
                         </RechartsPie>
                       </ResponsiveContainer>
                     ) : (
@@ -1350,9 +1362,11 @@ export default function RapportsPage() {
                             dataKey="montant"
                             nameKey="categorie"
                             cx="50%"
-                            cy="50%"
-                            outerRadius={100}
-                            label={({ name, percent }) => `${name} (${((percent || 0) * 100).toFixed(0)}%)`}
+                            cy="45%"
+                            outerRadius={90}
+                            // Pourcentage seul dans le camembert, noms en légende : à 360 px les
+                            // étiquettes « nom (x %) » sortaient du graphique.
+                            label={({ percent }) => ((percent || 0) >= 0.05 ? `${((percent || 0) * 100).toFixed(0)}%` : '')}
                             labelLine={false}
                           >
                             {charts.depensesParCategorie.map((entry, index) => (
@@ -1360,6 +1374,7 @@ export default function RapportsPage() {
                             ))}
                           </Pie>
                           <Tooltip formatter={(value) => [formatCamembert(charts.depensesParCategorie)(Number(value || 0)), '']} />
+                          <Legend verticalAlign="bottom" height={36} wrapperStyle={{ fontSize: 12 }} />
                         </RechartsPie>
                       </ResponsiveContainer>
                     ) : (
@@ -1421,7 +1436,7 @@ export default function RapportsPage() {
                   <div className="w-12 h-12 rounded-lg bg-blue-100 flex items-center justify-center mb-2">
                     <Wallet className="h-6 w-6 text-blue-600" />
                   </div>
-                  <CardTitle>Bilan {selectedYear}</CardTitle>
+                  <CardTitle>Compte de résultat {selectedYear}</CardTitle>
                   <CardDescription>Synthèse revenus, dépenses, résultat par module</CardDescription>
                 </CardHeader>
                 <CardContent>

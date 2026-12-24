@@ -9,11 +9,15 @@ const mocks = vi.hoisted(() => ({
   collecteFindMany: vi.fn(),
   lotFromageFindMany: vi.fn(),
   venteFindMany: vi.fn(),
+  ligneBoutiqueFindMany: vi.fn(),
+  sortiesPiecesFindMany: vi.fn(),
+  factureFindMany: vi.fn(),
   consommationFindMany: vi.fn(),
   soinFindMany: vi.fn(),
   paieFindMany: vi.fn(),
   reconstituerEffectifsLots: vi.fn(),
   exploitationFindUnique: vi.fn().mockResolvedValue({ regimeTva: 'reel-simplifie' }),
+  miroirFindMany: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -28,10 +32,15 @@ vi.mock("@/lib/prisma", () => ({
     collecteLait: { findMany: mocks.collecteFindMany },
     lotFromage: { findMany: mocks.lotFromageFindMany },
     venteProduit: { findMany: mocks.venteFindMany },
+    ligneCommandeBoutique: { findMany: mocks.ligneBoutiqueFindMany },
+    mouvementStockCommercial: { findMany: mocks.sortiesPiecesFindMany },
+    facture: { findMany: mocks.factureFindMany },
     consommationAliment: { findMany: mocks.consommationFindMany },
     depenseManuelle: { findMany: vi.fn(async () => []) },
     soinAnimal: { findMany: mocks.soinFindMany },
     paieLait: { findMany: mocks.paieFindMany },
+    venteManuelle: { findMany: mocks.miroirFindMany },
+    regimeTvaPeriode: { findMany: vi.fn().mockResolvedValue([]) },
     exploitation: { findUnique: mocks.exploitationFindUnique },
   },
 }))
@@ -65,10 +74,60 @@ describe("GET /api/elevage/economie-lait", () => {
     mocks.collecteFindMany.mockResolvedValue([])
     mocks.lotFromageFindMany.mockResolvedValue([])
     mocks.venteFindMany.mockResolvedValue([])
+    mocks.ligneBoutiqueFindMany.mockResolvedValue([])
+    mocks.sortiesPiecesFindMany.mockResolvedValue([])
+    mocks.factureFindMany.mockResolvedValue([])
     mocks.consommationFindMany.mockResolvedValue([])
     mocks.soinFindMany.mockResolvedValue([])
     mocks.paieFindMany.mockResolvedValue([])
+    mocks.miroirFindMany.mockResolvedValue([])
     effectifs()
+  })
+
+  // Revue du 2026-12-19 : deux paies de 501 € HT affichaient
+  // 1 057,11 € contre 1 057,12 € au FEC, qui arrondit chaque écriture.
+  it.each([
+    ["écritures d'avant l'arrondi", [{ sourceId: 202601, montant: 528.555 }, { sourceId: 202602, montant: 528.555 }], "reel-simplifie", 1057.12],
+    ["sans écriture, au réel", [], "reel-simplifie", 1057.12],
+    ["sans écriture, en franchise", [], "franchise-293b", 1002],
+  ])("arrondit chaque paie au centime : %s", async (_cas, miroirs, regimeTva, attendu) => {
+    mocks.exploitationFindUnique.mockResolvedValueOnce({ regimeTva })
+    mocks.paieFindMany.mockResolvedValue([1, 2].map((mois) => ({ annee: 2026, mois, litres: 1000, montantHT: 501 })))
+    mocks.miroirFindMany.mockResolvedValue(miroirs)
+    const json = await (await GET(new NextRequest("http://localhost/api/elevage/economie-lait?annee=2026"))).json()
+    expect(json.valorisation.laitLivre).toBe(attendu)
+  })
+
+  // Revue du 2026-12-19 : le lait cru livré par bon puis facturé ne figurait
+  // ni dans les litres vendus, ni dans les recettes.
+  it("compte le lait cru livré par bon et facturé, et nomme une pièce écartée", async () => {
+    mocks.collecteFindMany.mockResolvedValue([{ animalId: 1, lotId: null, date: new Date("2026-12-04T06:00:00Z"), quantiteLitres: 10, ecarteAttente: false, lotFromageId: null }])
+    mocks.sortiesPiecesFindMany.mockResolvedValue([{ id: "m1", date: new Date("2026-12-04T09:00:00Z"), quantite: 3, laitCruLitres: 1, retour: null }])
+    const facture = {
+      id: 5, numero: "FA-2026-005", type: "facture", statut: "emise", date: new Date("2026-12-05T10:00:00Z"), totalTTC: 16, emetteurSnapshot: { devise: "EUR" },
+      mouvementsStock: [{ ligneDocument: { montantTTC: 6 }, ligneFacture: null }],
+      avoirsLies: [{ id: 6, numero: "AV-2026-001", statut: "emise", date: new Date("2026-12-10T10:00:00Z"), totalTTC: 2 }],
+    }
+    mocks.factureFindMany.mockResolvedValue([facture])
+    const json = await (await GET(new NextRequest("http://localhost/api/elevage/economie-lait?annee=2026"))).json()
+
+    expect(json.production.litresVendusCru).toBe(3)
+    expect(json.valorisation.laitCru).toBe(6)
+    expect(json.piecesEcartees).toEqual([expect.objectContaining({ factureId: 6, type: "avoir", typesFromage: [] })])
+  })
+
+  it("FB-XC9SF2 : un avoir sur une vente directe facturée baisse la recette, pas les litres", async () => {
+    mocks.venteFindMany.mockResolvedValue([{ type: "lait", quantite: 10, unite: "L", prixTotal: 20, lotFromageId: null }])
+    mocks.factureFindMany.mockResolvedValue([{
+      id: 5, numero: "FA-2026-005", type: "facture", statut: "emise", date: new Date("2026-12-05T10:00:00Z"), totalTTC: 20, emetteurSnapshot: { devise: "EUR" },
+      mouvementsStock: [], ventesProduits: [{ prixTotal: 20 }],
+      avoirsLies: [{ id: 6, numero: "AV-2026-001", statut: "emise", date: new Date("2026-12-10T10:00:00Z"), totalTTC: 5 }],
+    }])
+    const json = await (await GET(new NextRequest("http://localhost/api/elevage/economie-lait?annee=2026"))).json()
+    expect(json.valorisation.laitCru).toBe(15)
+    expect(json.indicateurs.valorisation).toBe(15)
+    expect(json.production.litresVendusCru).toBe(10)
+    expect(json.piecesEcartees).toEqual([])
   })
 
   // Revue 2026-10-20 — le prorata des têtes laitières lit l'effectif

@@ -53,6 +53,12 @@ export const COMPTES_VENTES: Record<string, { num: string; lib: string }> = {
   // Autres produits (708 / 758)
   autre: { num: '708000', lib: 'Autres produits d\'activité annexe' },
   transformation: { num: '701500', lib: 'Ventes de produits transformés' },
+  // Revue du 2026-12-19 : clés de catégorie de la boutique en ligne. Sans ces
+  // alias, une tomme ou un pot de miel vendus en ligne sortaient au 708000
+  // (activité annexe) alors que la même vente depuis l'atelier sort au 701500
+  // ou au 701600. Correspondance à la lecture : aucune donnée n'est réécrite.
+  transformations: { num: '701500', lib: 'Ventes de produits transformés' },
+  miel: { num: '701600', lib: 'Ventes de produits de la ruche' },
 }
 
 /** Comptes de charges (classe 6) — achats. */
@@ -120,6 +126,19 @@ export function compteTresorerie(modeReglement: string | null | undefined): stri
 export function compteVente(categorie: string | null | undefined): { num: string; lib: string } {
   if (!categorie) return COMPTES_VENTES.autre
   return COMPTES_VENTES[categorie] || COMPTES_VENTES.autre
+}
+
+/**
+ * Catégorie qui n'existe que dans l'autre sens : une dépense rangée « œufs »
+ * (catégorie de vente restée en mémoire du formulaire) tombait sans le dire sur
+ * le compte « autres charges » (D290). Une catégorie inconnue des deux tables
+ * (historique, miroir automatique) n'est pas concernée.
+ */
+export function categorieDeLAutreSens(categorie: string | null | undefined, sens: 'vente' | 'depense'): boolean {
+  if (!categorie) return false
+  const dansVentes = Object.prototype.hasOwnProperty.call(COMPTES_VENTES, categorie)
+  const dansAchats = Object.prototype.hasOwnProperty.call(COMPTES_ACHATS, categorie)
+  return sens === 'depense' ? dansVentes && !dansAchats : dansAchats && !dansVentes
 }
 
 export function compteAchat(categorie: string | null | undefined): { num: string; lib: string } {

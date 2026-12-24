@@ -22,6 +22,7 @@ vi.mock("react", async (original) => ({
 }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: "ferme-fictive" } } }) }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: hooks.toast }) }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => null }))
 // useDevise() appelle useState : sans ce mock, il décale les index du banc de hooks ci-dessus (B1, PR #85).
 vi.mock("@/hooks/use-devise", () => ({ useDevise: () => "EUR" }))
@@ -29,6 +30,7 @@ vi.mock("@/hooks/use-devise", () => ({ useDevise: () => "EUR" }))
 import InterventionsPage from "@/app/interventions/page"
 import { SanteTab } from "@/components/verger/SanteTab"
 import { DarField } from "./DarField"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 import { MotifRectificationField } from "./MotifRectificationField"
 
 type Props = Record<string, unknown> & { children?: ReactNode; actions?: ReactNode }
@@ -85,7 +87,7 @@ function changeDar(root: ReactNode, value: string) {
   const props = champ.props as unknown as Parameters<typeof DarField>[0]
   const rendered = DarField(props)
   expect(renderToStaticMarkup(rendered)).toContain("0 = aucun délai")
-  change(find(rendered, (e) => e.props.type === "number"), value)
+  change(find(rendered, (e) => e.type === ChampNombre), value)
 }
 function changeMotif(root: ReactNode, value: string) {
   const champ = find(root, (e) => e.type === MotifRectificationField)
@@ -140,7 +142,8 @@ describe("Intervention maraîchère (traitement_phyto, purin sans sélecteur de 
     ;(find(root, (e) => e.props.title === "Modifier").props.onClick as () => void)()
     root = rerender(InterventionsPage)
     expect(find(root, (e) => e.type === DarField).props.value).toBe("0")
-    change(find(root, (e) => e.props.value === "2" && e.props.step === "0.01"), "3")
+    // La dose est un champ décimal en texte depuis D362 : plus de `step`.
+    ;(find(root, (e) => e.props.name === "doseAppliquee" && e.props.value === "2").props.onValeur as (v: string) => void)("3")
     root = rerender(InterventionsPage)
     changeMotif(root, "   ")
     await submit(rerender(InterventionsPage))

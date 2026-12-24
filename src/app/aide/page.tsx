@@ -75,7 +75,7 @@ const FAQ = [
       },
       {
         q: "Qu'est-ce que l'export FEC ?",
-        a: "Fichier des Écritures Comptables au format normalisé (arrêté du 29/07/2013). Document exigible en contrôle fiscal pour les exploitations au réel. Téléchargeable depuis Comptabilité > Export FEC.",
+        a: "Fichier des Écritures Comptables au format normalisé (arrêté du 29/07/2013). Document exigible en contrôle fiscal pour les exploitations au réel. Téléchargeable depuis Comptabilité > Export FEC. Il contient les écritures de l'exercice, sans les à-nouveaux de l'exercice précédent : votre comptable doit les ajouter avant tout dépôt.",
       },
     ],
   },

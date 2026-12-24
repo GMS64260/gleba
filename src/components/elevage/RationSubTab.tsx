@@ -17,8 +17,10 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { useToast } from "@/hooks/use-toast"
+import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { besoinsMonogastrique, besoinsRuminant, bilanRation, bilanRationMonogastrique, type ProfilEspeceRation, type StadeGestation, type LigneRation } from "@/lib/elevage/ration"
 import { symboleDevise, formatMontantDevise } from "@/lib/format-utils"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 type Aliment = {
   id: string
@@ -75,6 +77,7 @@ export function RationSubTab() {
   const [stade, setStade] = React.useState("lactation")
   const [profilEspece, setProfilEspece] = React.useState<ProfilEspeceRation>('caprin')
   const [editingId, setEditingId] = React.useState<string | null>(null)
+  const versionLigne = useVersionFiche()
   const [saving, setSaving] = React.useState(false)
 
   const reloadRations = React.useCallback(() => {
@@ -96,6 +99,7 @@ export function RationSubTab() {
 
   const chargerRation = (r: RationEnregistree) => {
     setEditingId(r.id)
+    versionLigne.retenir(r)
     setNom(r.nom)
     setLotId(r.lotId ? String(r.lotId) : "")
     setStade(r.stade || "lactation")
@@ -112,6 +116,14 @@ export function RationSubTab() {
 
   const enregistrerRation = async () => {
     if (!nom.trim()) { toast({ variant: "destructive", title: "Nom requis", description: "Donnez un nom au plan (ex. « Laitières en production »)." }); return }
+    // Une quantité négative ou illisible est refusée ici : filtrée comme une
+    // quantité nulle, elle retirait l'aliment du plan et l'écran annonçait
+    // « Ration mise à jour » (équipe debug, D191).
+    const invalide = aliments.find((a) => quantites[a.id] != null && !(quantites[a.id] >= 0))
+    if (invalide) {
+      toast({ variant: "destructive", title: "Quantité invalide", description: `${invalide.nom} : saisissez une quantité positive ou nulle, en kg. Le plan n’a pas été modifié.` })
+      return
+    }
     setSaving(true)
     const composition: CompositionLigne[] = aliments
       .filter((a) => (quantites[a.id] || 0) > 0)
@@ -132,10 +144,15 @@ export function RationSubTab() {
       const res = await fetch("/api/elevage/rations", {
         method: editingId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(editingId ? versionLigne.joindre(payload) : payload),
       })
+      // Ration modifiée ailleurs : la saisie reste à l'écran, un second envoi l'impose.
+      const refusVersion = editingId ? await refusDansDialogue(res, versionLigne) : null
+      if (refusVersion) { toast({ variant: "destructive", title: "Modifiée ailleurs", description: refusVersion }); return }
       const j = await res.json()
       if (!res.ok) { toast({ variant: "destructive", title: "Erreur", description: j.error || "Échec" }); return }
+      // L'écran reste ouvert sur la ration : la version enregistrée devient celle retenue.
+      versionLigne.retenir(j.data)
       setEditingId(j.data?.id ?? editingId)
       toast({ title: editingId ? "Ration mise à jour" : "Ration enregistrée", description: nom.trim() })
       reloadRations()
@@ -159,7 +176,7 @@ export function RationSubTab() {
   }
 
   const nouvelleRation = () => {
-    setEditingId(null); setNom(""); setLotId(""); setStade("lactation"); setQuantites({})
+    setEditingId(null); versionLigne.oublier(); setNom(""); setLotId(""); setStade("lactation"); setQuantites({})
   }
 
   const estRuminant = profilEspece === 'caprin' || profilEspece === 'ovin' || profilEspece === 'bovin'
@@ -233,15 +250,15 @@ export function RationSubTab() {
           <div><Label className="text-xs">Catégorie nutritionnelle</Label><select className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white text-sm" value={profilEspece} onChange={e => setProfilEspece(e.target.value as ProfilEspeceRation)}>{['caprin','ovin','bovin','porcin','volaille','lapin'].map(p => <option value={p} key={p}>{p}</option>)}</select></div>
           {estRuminant && <div>
             <Label className="text-xs">Poids vif (kg)</Label>
-            <Input type="number" min="10" value={poids} onChange={(e) => setPoids(parseFloat(e.target.value) || 0)} />
+            <ChampNombre min="10" value={poids} onChange={(e) => setPoids(parseFloat(e.target.value) || 0)} />
           </div>}
           {estRuminant && <div>
             <Label className="text-xs">Lait (L/j)</Label>
-            <Input type="number" min="0" step="0.1" value={lait} onChange={(e) => setLait(parseFloat(e.target.value) || 0)} />
+            <ChampNombre min="0" step="0.1" value={lait} onChange={(e) => setLait(parseFloat(e.target.value) || 0)} />
           </div>}
           <div>
             <Label className="text-xs">TB (g/L)</Label>
-            <Input type="number" min="20" step="0.5" value={tb} onChange={(e) => setTb(parseFloat(e.target.value) || 0)} />
+            <ChampNombre min="20" step="0.5" value={tb} onChange={(e) => setTb(parseFloat(e.target.value) || 0)} />
           </div>
           <div>
             <Label className="text-xs">Gestation</Label>
@@ -300,15 +317,17 @@ export function RationSubTab() {
                     <td className="p-2 text-right text-slate-600">{a.pdin ?? "—"} / {a.pdie ?? "—"}</td>
                     <td className="p-2 text-right text-slate-600">{a.prix != null ? a.prix.toFixed(2) : "—"}</td>
                     <td className="p-2 text-right">
-                      <Input
-                        type="number"
+                      <ChampNombre
                         min="0"
                         step="0.1"
                         value={quantites[a.id] ?? ""}
-                        onChange={(e) =>
-                          setQuantites((q) => ({ ...q, [a.id]: parseFloat(e.target.value) || 0 }))
-                        }
-                        className="w-24 h-8 text-right ml-auto"
+                        onChange={(e) => {
+                          const saisie = e.target.value === "" ? 0 : Number(e.target.value)
+                          setQuantites((q) => ({ ...q, [a.id]: saisie }))
+                        }}
+                        aria-label={`Quantité de ${a.nom} en kg`}
+                        aria-invalid={(quantites[a.id] ?? 0) < 0 ? true : undefined}
+                        className={`w-24 h-8 text-right ml-auto${(quantites[a.id] ?? 0) < 0 ? " border-destructive" : ""}`}
                         placeholder="0"
                       />
                     </td>

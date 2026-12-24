@@ -35,7 +35,7 @@ vi.mock('@/lib/terroir', async (importOriginal) => {
 })
 vi.mock('@/lib/prisma', () => ({ default: mocks.db }))
 
-import { GET, POST } from './route'
+import { DELETE, GET, POST } from './route'
 import { DELETE as retirerTemoignage } from '../../temoignages/[id]/route'
 import { statsAvisPourRefs } from '@/lib/avis/stats-liste'
 
@@ -183,5 +183,69 @@ describe('POST /api/avis/VARIETE/[refId] — corps du panneau d’avis', () => {
       const res = await POST(requete('POST', id, corps), params(id))
       expect(res.status).toBe(201)
     }
+  })
+})
+
+describe('POST /api/avis/VARIETE/[refId], avis publié ailleurs entre-temps (D140)', () => {
+  const dejaPublie = { id: 'a-moi', updatedAt: new Date('2026-11-26T21:00:00.000Z') }
+  const publier = (versionLue?: string) =>
+    POST(requete('POST', 'v-gleba-1', { reprend: true, notes: {}, commentaire: null, ...(versionLue === undefined ? {} : { versionLue }) }), params('v-gleba-1'))
+  const avis = () => mocks.db.avis as { findUnique: ReturnType<typeof vi.fn>; upsert: ReturnType<typeof vi.fn> }
+
+  it('refuse en 409, sans rien écrire, l’onglet qui n’avait vu aucun avis', async () => {
+    avis().findUnique.mockResolvedValue(dejaPublie)
+
+    const res = await publier('aucun')
+
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatch(/autre onglet/)
+    expect(avis().upsert).not.toHaveBeenCalled()
+  })
+
+  it('refuse en 409 l’onglet qui avait une version plus ancienne de l’avis', async () => {
+    avis().findUnique.mockResolvedValue(dejaPublie)
+
+    expect((await publier('2026-11-26T20:00:00.000Z')).status).toBe(409)
+    expect(avis().upsert).not.toHaveBeenCalled()
+  })
+
+  it('enregistre quand la version lue est celle de la base, ou quand aucun avis n’existe', async () => {
+    avis().findUnique.mockResolvedValue(dejaPublie)
+    expect((await publier('2026-11-26T21:00:00.000Z')).status).toBe(201)
+
+    avis().findUnique.mockResolvedValue(null)
+    expect((await publier('aucun')).status).toBe(201)
+  })
+
+  it('garde le comportement d’avant pour un appelant qui n’envoie pas de version', async () => {
+    avis().findUnique.mockResolvedValue(dejaPublie)
+
+    expect((await publier()).status).toBe(201)
+  })
+})
+
+describe('DELETE /api/avis/VARIETE/[refId], avis republié ailleurs entre-temps', () => {
+  const republie = { updatedAt: new Date('2026-11-30T21:00:00.000Z') }
+  const retirer = (versionLue?: string) =>
+    DELETE(new NextRequest(`http://localhost/api/avis/VARIETE/v-gleba-1${versionLue ? `?versionLue=${encodeURIComponent(versionLue)}` : ''}`, { method: 'DELETE' }), params('v-gleba-1'))
+  const avis = () => mocks.db.avis as { findUnique: ReturnType<typeof vi.fn>; deleteMany?: ReturnType<typeof vi.fn> }
+
+  beforeEach(() => { avis().deleteMany = vi.fn(async () => ({ count: 1 })) })
+
+  it('refuse en 409, sans rien supprimer, la confirmation d’un avis remplacé depuis', async () => {
+    avis().findUnique.mockResolvedValue(republie)
+
+    const res = await retirer('2026-11-30T20:00:00.000Z')
+
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatch(/rien n’a été supprimé/)
+    expect(avis().deleteMany).not.toHaveBeenCalled()
+  })
+
+  it('supprime l’avis que l’écran avait sous les yeux, et garde le comportement d’avant sans version', async () => {
+    avis().findUnique.mockResolvedValue(republie)
+    expect((await retirer('2026-11-30T21:00:00.000Z')).status).toBe(200)
+    expect((await retirer()).status).toBe(200)
+    expect(avis().deleteMany).toHaveBeenCalledTimes(2)
   })
 })

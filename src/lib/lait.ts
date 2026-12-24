@@ -253,7 +253,11 @@ export function synthetiseLactations(
 
     const joursCouverts = parJour.size
     const moyenneJour = joursCouverts > 0 ? laitTotal / joursCouverts : 0
-    const jours = Math.max(0, Math.round((Math.min(finObs, refMs + 86_400_000) - debut) / 86_400_000))
+    // Jour de mise-bas = 0, comme `dim()` et `courbeLactation` : le palmarès
+    // comptait un jour de plus que l'écran Lactation pour une lactation en
+    // cours (équipe debug, D156). Une lactation close garde sa durée.
+    const finJours = enCours ? refMs : Math.min(finObs, refMs + 86_400_000)
+    const jours = Math.max(0, Math.round((finJours - debut) / 86_400_000))
 
     const moyChamp = (getter: (c: CollecteLite) => number | null | undefined): number | null => {
       const vals = dansFenetre.map(getter).filter((v): v is number => v != null && !Number.isNaN(Number(v))).map(Number)
@@ -332,6 +336,10 @@ export type AnalyseQualite = {
   moyenneMg: number | null
   moyenneMp: number | null
   nbMesures: number
+  /** Analyses saisies, avec ou sans numération (taux butyreux ou protéique seuls). */
+  nbAnalyses: number
+  /** La plus récente de ces analyses : un animal sans numération n'est pas « sans analyse ». */
+  derniereAnalyse: { date: string; mg: number | null; mp: number | null } | null
   tendance: 'hausse' | 'baisse' | 'stable' | null
   statut: StatutCellules
 }
@@ -362,8 +370,23 @@ export function analyseQualiteLait(mesures: MesureQualite[], cat: CategorieCellu
     return v.length ? Math.round((v.reduce((s, x) => s + x, 0) / v.length) * 10) / 10 : null
   })()
 
+  // Toute analyse compte, même sans numération : `nbMesures`, `derniere`, la
+  // tendance et le statut restent ceux de la numération (seuils de mammite).
+  const analyses = mesures
+    .filter((m) => [m.cellules, m.mg, m.mp].some((v) => v != null && !Number.isNaN(Number(v))))
+    .map((m) => ({ m, t: new Date(m.date).getTime() }))
+    .sort((a, b) => b.t - a.t)
+  const nbAnalyses = analyses.length
+  const derniereAnalyse = analyses.length
+    ? {
+        date: new Date(analyses[0].m.date).toISOString().split('T')[0],
+        mg: analyses[0].m.mg != null ? Number(analyses[0].m.mg) : null,
+        mp: analyses[0].m.mp != null ? Number(analyses[0].m.mp) : null,
+      }
+    : null
+
   if (parCellules.length === 0) {
-    return { derniere: null, moyenneCellules, moyenneMg, moyenneMp, nbMesures: 0, tendance: null, statut: 'ok' }
+    return { derniere: null, moyenneCellules, moyenneMg, moyenneMp, nbMesures: 0, nbAnalyses, derniereAnalyse, tendance: null, statut: 'ok' }
   }
 
   const d = parCellules[0]
@@ -391,6 +414,8 @@ export function analyseQualiteLait(mesures: MesureQualite[], cat: CategorieCellu
     moyenneMg,
     moyenneMp,
     nbMesures: parCellules.length,
+    nbAnalyses,
+    derniereAnalyse,
     tendance,
     statut: statutCellules(d.cellules, cat),
   }

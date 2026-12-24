@@ -3,11 +3,24 @@ import { requireAdminApi } from "@/lib/auth-utils"
 import { getActeurId } from "@/lib/exploitation/garde-session"
 import prisma from "@/lib/prisma"
 import { z } from "zod"
-import type { BugStatus, BugPriority, Prisma } from "@prisma/client"
+import { Prisma, type BugStatus, type BugPriority } from "@prisma/client"
 import { feedbackResolvedEmail, sendMail } from "@/lib/mail"
 import { shouldSendResolutionEmail } from "@/lib/feedback-public"
 
 export const dynamic = "force-dynamic"
+
+const INCLUDE_RETOUR = {
+  user: { select: { id: true, email: true, name: true } },
+  statusLogs: {
+    include: { changedBy: { select: { email: true, name: true } } },
+    orderBy: { changedAt: "desc" },
+  },
+} satisfies Prisma.BugReportInclude
+
+const REFUS_MODIFIE_AILLEURS = () => NextResponse.json(
+  { error: "Ce retour vient d'être modifié dans une autre fenêtre. Rechargez la page avant de recommencer." },
+  { status: 409 },
+)
 
 const patchSchema = z.object({
   status: z
@@ -66,29 +79,33 @@ export async function PATCH(
   }
   if (priority) data.priority = priority as BugPriority
   if (adminNote !== undefined) data.adminNote = adminNote
-
-  const updated = await prisma.bugReport.update({
-    where: { id },
-    data,
-    include: {
-      user: { select: { id: true, email: true, name: true } },
-      statusLogs: {
-        include: { changedBy: { select: { email: true, name: true } } },
-        orderBy: { changedAt: "desc" },
-      },
-    },
-  })
-
+  // Le journal s'écrit AVEC le statut, dans la même écriture : créé après
+  // coup, il manquait à la réponse, et l'historique n'affichait la transition
+  // qu'après rechargement (équipe debug, D86).
   if (status && status !== existing.status) {
-    await prisma.bugStatusLog.create({
-      data: {
-        bugReportId: id,
+    data.statusLogs = {
+      create: {
         fromStatus: existing.status,
         toStatus: status as BugStatus,
         changedById: getActeurId(session),
         note: statusNote ?? (!notifier && status === "RESOLVED" ? "Résolu sans mail à l'auteur." : null),
       },
+    }
+  }
+
+  // L'écriture ne passe que si le statut est encore celui qui vient d'être lu :
+  // deux fenêtres qui résolvent le même retour n'écrivent qu'une transition et
+  // n'envoient qu'un courriel (D314).
+  let updated: Prisma.BugReportGetPayload<{ include: typeof INCLUDE_RETOUR }>
+  try {
+    updated = await prisma.bugReport.update({
+      where: { id, status: existing.status },
+      data,
+      include: INCLUDE_RETOUR,
     })
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025") return REFUS_MODIFIE_AILLEURS()
+    throw err
   }
 
   if (shouldSendResolutionEmail(existing.status, status, existing.statusLogs.length > 0, notifier)) {

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   itpFindFirst: vi.fn(),
   itpFindUnique: vi.fn(),
   especeFindFirst: vi.fn(),
+  recolteFindMany: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({
@@ -23,6 +24,7 @@ vi.mock("@/lib/prisma", () => {
     $queryRaw: async () => [],
     culture: { findUnique: mocks.cultureFindUnique, update: mocks.cultureUpdate },
     espece: { findFirst: mocks.especeFindFirst },
+    recolte: { findMany: mocks.recolteFindMany },
     variete: { findFirst: mocks.varieteFindFirst },
     iTP: { findFirst: mocks.itpFindFirst, findUnique: mocks.itpFindUnique },
   }
@@ -62,6 +64,7 @@ const roquette = {
   dateSemis: null,
   datePlantation: null,
   dateRecolte: null,
+  _count: { recoltes: 0 },
 }
 
 describe("PUT /api/cultures/[id] — espèce, variété et ITP cohérents", () => {
@@ -114,5 +117,120 @@ describe("PUT /api/cultures/[id] — espèce, variété et ITP cohérents", () =
     expect(res.status).toBe(200)
     expect(mocks.varieteFindFirst).not.toHaveBeenCalled()
     expect(mocks.itpFindUnique).not.toHaveBeenCalled()
+  })
+})
+
+// Équipe debug, D74 — la fiche ouverte dans deux onglets : le second
+// enregistrement renvoie tous les champs avec leurs valeurs d'origine et
+// effaçait la note modifiée dans le premier, les deux en 200.
+describe("PUT /api/cultures/[id] — fiche modifiée ailleurs", () => {
+  const enBase = new Date("2026-11-26T08:00:05.000Z")
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.cultureFindUnique.mockResolvedValue({ ...roquette, notes: "Note du premier onglet", updatedAt: enBase })
+    mocks.cultureUpdate.mockImplementation(async ({ data }) => ({ ...roquette, ...data, aIrriguer: false }))
+  })
+
+  it("refuse en 409 l'enregistrement d'une version périmée, sans rien écrire", async () => {
+    const res = await put({ notes: "", versionLue: "2026-11-26T08:00:00.000Z" })
+
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ code: "MODIFIE_AILLEURS", versionActuelle: enBase.toISOString() })
+    expect(mocks.cultureUpdate).not.toHaveBeenCalled()
+  })
+
+  it("enregistre quand la version lue est celle de la base, sans écrire `versionLue`", async () => {
+    const res = await put({ notes: "Note corrigée", versionLue: enBase.toISOString() })
+
+    expect(res.status).toBe(200)
+    expect(mocks.cultureUpdate).toHaveBeenCalledTimes(1)
+    expect(mocks.cultureUpdate.mock.calls[0][0].data).not.toHaveProperty("versionLue")
+  })
+
+  // Version de fiche (chantier du 2026-11-27) : un numéro, qui n'avance que
+  // sur une écriture d'un champ de la fiche.
+  it("refuse en 409 un numéro de version périmé, et rend la version actuelle", async () => {
+    mocks.cultureFindUnique.mockResolvedValue({ ...roquette, updatedAt: enBase, version: 5 })
+
+    const res = await put({ notes: "", versionLue: 4 })
+
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ code: "MODIFIE_AILLEURS", versionActuelle: 5 })
+    expect(mocks.cultureUpdate).not.toHaveBeenCalled()
+  })
+
+  it("enregistre et fait avancer la version dans la même écriture quand le numéro est le bon", async () => {
+    mocks.cultureFindUnique.mockResolvedValue({ ...roquette, updatedAt: enBase, version: 5 })
+
+    const res = await put({ notes: "Note corrigée", versionLue: 5 })
+
+    expect(res.status).toBe(200)
+    expect(mocks.cultureUpdate).toHaveBeenCalledTimes(1)
+    const { data } = mocks.cultureUpdate.mock.calls[0][0]
+    expect(data).toMatchObject({ version: { increment: 1 } })
+    expect(data).not.toHaveProperty("versionLue")
+  })
+
+  it("refuse en 400 une version illisible au lieu de l'ignorer", async () => {
+    expect((await put({ notes: "", versionLue: "cinq" })).status).toBe(400)
+    expect(mocks.cultureUpdate).not.toHaveBeenCalled()
+  })
+
+  it("garde le comportement d'avant pour un appelant qui n'envoie pas de version", async () => {
+    const res = await put({ notes: "Depuis l'assistant" })
+
+    expect(res.status).toBe(200)
+    expect(mocks.cultureUpdate).toHaveBeenCalledTimes(1)
+  })
+})
+
+/**
+ * Revue du 2026-12-19 : radis récoltés et vendus, puis espèce de la culture
+ * remplacée par tomate. Les récoltes restaient des radis et les coûts de
+ * production créditaient la tomate du chiffre d'affaires déjà vendu.
+ */
+describe("PUT /api/cultures/[id] — l'espèce d'une culture récoltée ne change plus", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.cultureUpdate.mockImplementation(async ({ data }) => ({ ...roquette, ...data, aIrriguer: false }))
+    mocks.especeFindFirst.mockResolvedValue({ id: "Navet" })
+    mocks.itpFindFirst.mockResolvedValue({ id: "x" })
+    mocks.recolteFindMany.mockResolvedValue([
+      { id: 1, recolteOrigineId: null },
+      { id: 2, recolteOrigineId: null },
+    ])
+  })
+
+  it("scénario de la fiche : 409 expliqué, avec le nombre de récoltes, et rien n'est écrit", async () => {
+    mocks.cultureFindUnique.mockResolvedValue({ ...roquette, _count: { recoltes: 2 } })
+
+    const res = await put({ especeId: "Navet", varieteId: null, itpId: null })
+
+    expect(res.status).toBe(409)
+    const corps = await res.json()
+    expect(corps.error).toContain("2 récoltes")
+    expect(corps.champ).toBe("especeId")
+    expect(corps.code).toBeUndefined()
+    expect(mocks.cultureUpdate).not.toHaveBeenCalled()
+  })
+
+  it("la fiche renvoie toujours son espèce : la même espèce reste enregistrable avec des récoltes", async () => {
+    mocks.cultureFindUnique.mockResolvedValue({ ...roquette, _count: { recoltes: 2 } })
+
+    const res = await put({ especeId: "Roquette", notes: "Note" })
+
+    expect(res.status).toBe(200)
+    expect(mocks.cultureUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it("sans récolte, l'espèce se corrige comme avant", async () => {
+    mocks.cultureFindUnique.mockResolvedValue(roquette)
+
+    const res = await put({ especeId: "Navet", varieteId: null, itpId: null })
+
+    expect(res.status).toBe(200)
+    expect(mocks.cultureUpdate.mock.calls[0][0].data.especeId).toBe("Navet")
   })
 })

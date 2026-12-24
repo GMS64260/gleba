@@ -14,8 +14,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
+import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVersionLue } from '@/lib/api/version-fiche'
 import { Prisma } from '@prisma/client'
 import { saillieSchema, updateSaillieSchema } from '@/lib/validations/saillie'
+import { jourChange, motifSaillieAvantNaissance } from '@/lib/elevage/chronologie'
 import {
   dateMiseBasAttendue,
   dateTarissementPrevue,
@@ -29,13 +31,17 @@ import {
  * Partagé par POST et PATCH : le PATCH rattachait la saillie à la campagne
  * d'un autre compte sans rien vérifier (audit 2026-10-19).
  */
-async function refusCampagneHorsCompte(campagneId: string, userId: string): Promise<NextResponse | null> {
+async function refusCampagneHorsCompte(campagneId: string, userId: string, especeFemelleId?: string | null): Promise<NextResponse | null> {
   const campagne = await prisma.campagneReproduction.findFirst({
     where: { id: campagneId, userId },
-    select: { id: true },
+    select: { id: true, especeAnimaleId: true },
   })
-  if (campagne) return null
-  return NextResponse.json({ error: 'Campagne introuvable', champ: 'campagneId' }, { status: 404 })
+  if (!campagne) return NextResponse.json({ error: 'Campagne introuvable', champ: 'campagneId' }, { status: 404 })
+  // Une campagne de lutte d'une espèce ne compte pas les saillies d'une autre.
+  if (campagne.especeAnimaleId && especeFemelleId && campagne.especeAnimaleId !== especeFemelleId) {
+    return NextResponse.json({ error: "Cette campagne de lutte concerne une autre espèce que la femelle.", champ: 'campagneId' }, { status: 422 })
+  }
+  return null
 }
 
 export async function GET(request: NextRequest) {
@@ -99,10 +105,15 @@ export async function POST(request: NextRequest) {
     if (data.maleId) {
       const male = await prisma.animal.findFirst({
         where: { id: data.maleId, userId: session.user.id },
-        select: { id: true },
+        select: { id: true, dateNaissance: true },
       })
       if (!male) return NextResponse.json({ error: 'Mâle introuvable' }, { status: 404 })
+      const refusMale = motifSaillieAvantNaissance(data.date, male, 'mâle')
+      if (refusMale) return NextResponse.json({ error: refusMale, champ: 'date' }, { status: 422 })
     }
+    // Une saillie ne précède pas la naissance de la femelle (D347).
+    const refusFemelle = motifSaillieAvantNaissance(data.date, femelle, 'femelle')
+    if (refusFemelle) return NextResponse.json({ error: refusFemelle, champ: 'date' }, { status: 422 })
 
     const duree = dureeGestationEspece(femelle.especeAnimale)
     if (!duree) {
@@ -125,7 +136,7 @@ export async function POST(request: NextRequest) {
 
     // PROMPT 24 — validation tenant de la campagne rattachée
     if (data.campagneId) {
-      const refusCampagne = await refusCampagneHorsCompte(data.campagneId, session.user.id)
+      const refusCampagne = await refusCampagneHorsCompte(data.campagneId, session.user.id, femelle.especeAnimaleId)
       if (refusCampagne) return refusCampagne
     }
 
@@ -176,6 +187,9 @@ export async function PATCH(request: NextRequest) {
 
   try {
     const body = await request.json()
+    // Version de fiche : le formulaire resté ouvert ne réécrit pas ce qui a changé ailleurs.
+    const lecture = lireVersionLue(body)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
     const parsed = updateSaillieSchema.safeParse(body)
     if (!parsed.success) {
       return NextResponse.json({ error: 'Données invalides', details: parsed.error.flatten() }, { status: 400 })
@@ -184,13 +198,17 @@ export async function PATCH(request: NextRequest) {
 
     const existing = await prisma.saillie.findFirst({
       where: { id, userId: session.user.id },
-      include: { femelle: { include: { especeAnimale: true } }, miseBas: { select: { id: true } } },
+      include: {
+        femelle: { include: { especeAnimale: true } },
+        male: { select: { dateNaissance: true } },
+        miseBas: { select: { id: true } },
+      },
     })
     if (!existing) return NextResponse.json({ error: 'Saillie non trouvée' }, { status: 404 })
 
     // Même validation tenant qu'à la création.
     if (updates.campagneId) {
-      const refusCampagne = await refusCampagneHorsCompte(updates.campagneId, session.user.id)
+      const refusCampagne = await refusCampagneHorsCompte(updates.campagneId, session.user.id, existing.femelle.especeAnimaleId)
       if (refusCampagne) return refusCampagne
     }
 
@@ -212,6 +230,15 @@ export async function PATCH(request: NextRequest) {
       }
     }
 
+    // Même garde qu'à la création, seulement quand le jour change : une saillie
+    // ancienne déjà incohérente reste modifiable sur ses autres champs (D347).
+    if (updates.date && jourChange(updates.date, existing.date)) {
+      const refus =
+        motifSaillieAvantNaissance(updates.date, existing.femelle, 'femelle') ??
+        motifSaillieAvantNaissance(updates.date, existing.male, 'mâle')
+      if (refus) return NextResponse.json({ error: refus, champ: 'date' }, { status: 422 })
+    }
+
     const data: Prisma.SaillieUncheckedUpdateInput = { ...updates }
     if (updates.confirmationGestation && existing.statut === 'En attente') {
       data.statut = 'Gestante'
@@ -228,9 +255,15 @@ export async function PATCH(request: NextRequest) {
         data.dateTarissementPrevue = estVolaille(espece) ? null : dateTarissementPrevue(dateMb, espece.production)
       }
     }
-    const saillie = await prisma.saillie.update({ where: { id }, data })
+    // Le statut et la confirmation de gestation sont des gestes de la liste, hors formulaire :
+    // seuls les champs du formulaire font avancer la version.
+    const toucheFiche = (['date', 'femelleId', 'maleId', 'type', 'agentInseminateur', 'semenceLot', 'pereExterneRef', 'notes'] as const)
+      .some((champ) => (updates as Record<string, unknown>)[champ] !== undefined)
+    const saillie = await ecrireFicheVersionnee(prisma, 'saillies', id, lecture.version, 'Saillie',
+      (db) => db.saillie.update({ where: { id }, data: toucheFiche ? { ...data, ...INCREMENT_VERSION } : data }))
     return NextResponse.json({ data: saillie })
   } catch (err) {
+    if (err instanceof FicheModifieeAilleurs) return err.reponse()
     console.error('PATCH /api/elevage/saillies error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
   }

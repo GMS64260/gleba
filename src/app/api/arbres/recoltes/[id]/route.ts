@@ -5,6 +5,9 @@ import { avertissementsDarFruit } from "@/lib/verger/dar"
 import { modifierVenteVerger } from "@/lib/verger/vente"
 import { corpsRefusDar } from '@/lib/phyto/refus-dar'
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
+import { refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
+import { jourCivilStocke } from '@/lib/jour-civil'
 import { etatSortiesLotVerger, NATURE_TRANSFORMATION, reliquatApresCorrection } from "@/lib/verger/sortie-stock"
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
@@ -18,10 +21,11 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 
 import { NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
+import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVersionLue } from "@/lib/api/version-fiche"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { deleteAutoEntry } from "@/lib/auto-compta"
 import { annulerFactureLiee } from "@/lib/facture-utils"
-import { estNumeroLotAuto } from "@/lib/recolte/lot"
+import { estNumeroLotAuto, genererNumeroLot } from "@/lib/recolte/lot"
 import { prochainNumeroLotVerger } from '@/lib/verger/numero-lot'
 import { alerteSaisonRecolteArbre, chargerPeriodesRecolteVarietes, retirerMarqueSaison } from "@/lib/verger/saison-recolte-arbre"
 
@@ -92,7 +96,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       await verrouillerStockCommercial(tx, session!.user.id)
       const existing = await tx.recolteArbre.findUnique({
         where: { id: recolteId, userId },
-        include: { arbre: { select: { espece: true } } },
+        include: { arbre: { select: { espece: true, datePlantation: true } } },
       })
 
       if (!existing) {
@@ -105,6 +109,11 @@ export async function PUT(request: NextRequest, { params }: Params) {
 
       if (existing.statut === 'vendu' || existing.factureId) return NextResponse.json({ error: 'Ce lot est vendu. Corrigez la vente ou sa facture, ou annulez sa vente avant de modifier la récolte.' }, { status: 409 })
       const body = await request.json()
+      // Version de fiche : le formulaire resté ouvert ne réécrit pas ce qui a changé ailleurs.
+      const lecture = lireVersionLue(body)
+      if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
+      // Avec une version lue : verrou de ligne, relecture de la version, refus si elle a avancé.
+      await controlerVersionFiche(tx, 'recoltes_arbres', recolteId, lecture.version, 'Récolte')
 
       // Production 2026-09-04 : un maraîcher a saisi deux fois la même récolte à
       // une minute d'écart, seule la date différait — l'écran n'offrait aucune
@@ -124,7 +133,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // QA cmv2ebsdk — l'arbre se corrige comme le reste : la route l'ignorait,
       // le formulaire l'envoyait. L'arbre doit appartenir au compte ; l'espèce
       // suit, et avec elle le numéro de lot automatique.
-      let nouvelArbre: { id: number; espece: string | null } | undefined
+      let nouvelArbre: { id: number; espece: string | null; datePlantation: Date | null } | undefined
       if (body.arbreId !== undefined && body.arbreId !== null && body.arbreId !== "") {
         const arbreId = typeof body.arbreId === "number" ? body.arbreId : Number(body.arbreId)
         if (!Number.isInteger(arbreId) || arbreId <= 0) {
@@ -133,7 +142,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
         if (arbreId !== existing.arbreId) {
           const arbre = await tx.arbre.findFirst({
             where: { id: arbreId, userId },
-            select: { id: true, espece: true },
+            select: { id: true, espece: true, datePlantation: true },
           })
           if (!arbre) {
             return NextResponse.json({ error: "Arbre non trouvé" }, { status: 404 })
@@ -149,6 +158,32 @@ export async function PUT(request: NextRequest, { params }: Params) {
         if (!nouvelleDate) {
           return NextResponse.json({ error: "Date de récolte invalide" }, { status: 400 })
         }
+      }
+
+      // La péremption ne précède jamais la récolte (même règle qu'au maraîchage).
+      // Confrontée à la valeur stockée de l'autre date, en jours civils, et
+      // seulement si l'une des deux change : un ancien lot incohérent reste
+      // corrigeable sur ses autres champs. Levée (et non renvoyée) avant toute
+      // écriture : un `return` validerait la transaction, numéro de lot compris.
+      const nouvellePeremption = body.datePeremption !== undefined
+        ? dateRecolteApi(body.datePeremption, 'datePeremption')
+        : undefined
+      const jourRecolteChange = nouvelleDate !== undefined && jourCivilStocke(nouvelleDate) !== jourCivilStocke(existing.date)
+      // FB-EFZIYD / FB-LSBHGO : comme à la création, mais seulement si la date ou
+      // l'arbre change ; un ancien lot mal daté reste corrigeable sur le reste.
+      if (jourRecolteChange || nouvelArbre) {
+        const dateFinale = nouvelleDate ?? existing.date
+        const refusDate = (jourRecolteChange ? refusRecolteArbreFuture(dateFinale) : null)
+          ?? refusRecolteAvantPlantation(dateFinale, nouvelArbre ? nouvelArbre.datePlantation : existing.arbre?.datePlantation)
+        if (refusDate) throw new ErreurVerger(refusDate, 400, 'date')
+      }
+      const peremptionChange = nouvellePeremption !== undefined && jourCivilStocke(nouvellePeremption) !== jourCivilStocke(existing.datePeremption)
+      if (jourRecolteChange || peremptionChange) {
+        const refusPeremption = refusPeremptionAvantRecolte(
+          nouvelleDate ?? existing.date,
+          nouvellePeremption !== undefined ? nouvellePeremption : existing.datePeremption,
+        )
+        if (refusPeremption) throw new ErreurVerger(refusPeremption, 400, jourRecolteChange ? 'date' : 'datePeremption')
       }
 
       // Parcelle d'origine : `null` explicite la retire, `undefined` la laisse.
@@ -214,7 +249,21 @@ export async function PUT(request: NextRequest, { params }: Params) {
         const dateChange = nouvelleDate !== undefined && nouvelleDate.getTime() !== existing.date.getTime()
         const parcelleChange = nouvelleParcelleId !== undefined && nouvelleParcelleId !== existing.parcelleId
         const especeChange = especeLot !== (existing.arbre?.espece ?? null)
-        if ((dateChange || parcelleChange || especeChange) && estNumeroLotAuto(existing.numLot)) {
+        // D354 — la forme seule ne dit pas qu'un lot est automatique : un numéro
+        // d'étiquetage saisi à la main sous la même forme (« 20261023-QALOT-
+        // Pommier-77 ») était régénéré au premier changement de date. Un lot
+        // n'est automatique que s'il porte le préfixe que Gleba aurait généré
+        // pour cette récolte (sa date, sa parcelle, son espèce).
+        const lotExistantAuto = async () => {
+          if (!existing.numLot) return true
+          if (!estNumeroLotAuto(existing.numLot)) return false
+          const parcelleNomExistante = existing.parcelleId
+            ? (await tx.parcelleGeo.findFirst({ where: { id: existing.parcelleId, userId }, select: { nom: true } }))?.nom ?? null
+            : null
+          const prefixe = genererNumeroLot({ date: existing.date, parcelleNom: parcelleNomExistante, espece: existing.arbre?.espece ?? null }).replace(/\d+$/, "")
+          return existing.numLot.startsWith(prefixe)
+        }
+        if ((dateChange || parcelleChange || especeChange) && await lotExistantAuto()) {
           const dateLot = nouvelleDate ?? existing.date
           const parcelleIdLot = nouvelleParcelleId !== undefined ? nouvelleParcelleId : existing.parcelleId
           let parcelleNomLot = nouvelleParcelleNom
@@ -248,9 +297,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
           stockDisponibleCommercial,
           qualite: texteOuNull(body.qualite),
           prixKg: prixFruitApi(body.prixKg, "prixKg"),
-          datePeremption: body.datePeremption !== undefined
-            ? dateRecolteApi(body.datePeremption, 'datePeremption')
-            : undefined,
+          datePeremption: nouvellePeremption,
           notes: texteOuNull(body.notes === undefined ? undefined : retirerMarqueSaison(body.notes)),
           parcelleId: nouvelleParcelleId,
           numLot,
@@ -258,6 +305,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
           destinationCommerce: texteOuNull(body.destinationCommerce),
           conditionnement: texteOuNull(body.conditionnement),
           statutBioSnapshot,
+          ...INCREMENT_VERSION,
         },
         include: {
           arbre: {
@@ -288,6 +336,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       return NextResponse.json(warnings.length > 0 ? { ...recolte, warnings } : recolte)
     })
   } catch (err) {
+    if (err instanceof FicheModifieeAilleurs) return err.reponse()
     if (err instanceof ErreurCommerciale) return NextResponse.json({ error: err.message }, { status: err.status })
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
@@ -312,7 +361,8 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     const refusDar = corpsRefusDar(err)
     if (refusDar) return NextResponse.json(refusDar, { status: 409 })
     if (err instanceof ErreurCommerciale) return NextResponse.json({ error: err.message }, { status: err.status })
-    if (err instanceof ErreurVerger || err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+    if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     if (String(err).includes('STOCK_COMMERCIAL_LIE')) return NextResponse.json({ error: 'Ce lot est lié à un document commercial. Actualisez les stocks.' }, { status: 409 })
     console.error('PATCH /api/arbres/recoltes/[id] error:', err)
     return NextResponse.json({ error: 'Erreur lors de la mise à jour' }, { status: 500 })

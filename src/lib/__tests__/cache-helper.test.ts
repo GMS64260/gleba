@@ -31,7 +31,7 @@ vi.mock("@/lib/prisma", () => ({
   },
 }))
 
-import { __resetEtatsMemoire, getOrFetch, purgeExpired } from "../cache-helper"
+import { __resetEtatsMemoire, getOrFetch, getOrFetchAvecFraicheur, purgeExpired } from "../cache-helper"
 
 const TTL = 30 * 60_000
 const HEURE = 60 * 60_000
@@ -65,6 +65,22 @@ describe("getOrFetch — cache frais", () => {
 
     await expect(getOrFetch("k", origine, TTL)).resolves.toEqual({ valeur: "fraîche" })
     expect(origine).not.toHaveBeenCalled()
+  })
+})
+
+describe("getOrFetchAvecFraicheur", () => {
+  it("dit qu'une valeur fraîche est à jour", async () => {
+    mocks.findUnique.mockResolvedValue({ key: "k", data: { valeur: "fraîche" }, expiresAt: new Date(Date.now() + TTL) })
+    await expect(getOrFetchAvecFraicheur("k", vi.fn(), TTL)).resolves.toEqual({ valeur: { valeur: "fraîche" }, perimeeDepuis: null })
+  })
+
+  it("date l'entrée périmée servie quand l'origine échoue", async () => {
+    const ligne = lignePerimee(5 * 60_000)
+    mocks.findUnique.mockResolvedValue(ligne)
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const lecture = await getOrFetchAvecFraicheur("k", vi.fn().mockRejectedValue(new Error("503")), TTL)
+    expect(lecture).toEqual({ valeur: { valeur: "périmée" }, perimeeDepuis: ligne.expiresAt })
+    warn.mockRestore()
   })
 })
 

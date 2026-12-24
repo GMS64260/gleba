@@ -4,6 +4,7 @@
  * Onglet Animaux - Animaux individuels + Lots en sous-onglets
  */
 
+import { versChampNombre } from "@/lib/saisie/nombre"
 import * as React from "react"
 import { ChampsEncaissement } from "@/components/comptabilite/ChampsEncaissement"
 import { encaissementVenteInitial } from "@/lib/comptabilite/encaissement-vente"
@@ -69,6 +70,7 @@ import {
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useToast } from "@/hooks/use-toast"
+import { lireConflitVersion, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { todayLocalISO } from '@/lib/format-utils'
 import { ImportAnimauxCsv } from './ImportAnimauxCsv'
 import {
@@ -76,6 +78,8 @@ import {
   placeholderIdentifiant,
   type TypeIdentifiant,
 } from '@/lib/identification-animal'
+import { ChampNombre } from '@/components/ui/champ-decimal'
+import { signalerFromagesEcartes } from '@/lib/elevage/signalement-fromages'
 
 // ============================================================
 // Types
@@ -83,6 +87,8 @@ import {
 
 interface Animal {
   id: number
+  /** Version de fiche, renvoyée à la modification. */
+  version?: number
   identifiant: string | null
   typeIdentifiant: string | null
   nom: string | null
@@ -131,6 +137,8 @@ interface Animal {
 }
 
 interface Lot {
+  /** Version de fiche, renvoyée à la modification. */
+  version?: number
   id: number
   nom: string | null
   dateArrivee: string | null
@@ -275,6 +283,8 @@ function AnimauxSubTab() {
   const [animalSubmitError, setAnimalSubmitError] = React.useState<string | null>(null)
   // QA 2026-05-15 — édition par ligne pour les animaux
   const [editingAnimalId, setEditingAnimalId] = React.useState<number | null>(null)
+  // Version de la fiche ouverte en modification ; adoptée après un refus, pour qu'un second envoi impose la saisie.
+  const versionAnimalOuvert = React.useRef<number | null>(null)
   // Statut et date de sortie de l'animal édité : la section « Sortie » du
   // formulaire n'apparaît que pour un animal sorti (ou incohérent).
   const [sortieEnEdition, setSortieEnEdition] = React.useState<{ statut: string; dateSortie: string | null } | null>(null)
@@ -332,6 +342,7 @@ function AnimauxSubTab() {
 
   const handleEditAnimal = (a: Animal) => {
     setEditingAnimalId(a.id)
+    versionAnimalOuvert.current = typeof a.version === "number" ? a.version : null
     setSortieEnEdition({ statut: a.statut, dateSortie: a.dateSortie ?? null })
     setIdentifiantCharge({ identifiant: a.identifiant ?? "", typeIdentifiant: a.typeIdentifiant ?? "" })
     setFormData({
@@ -360,7 +371,7 @@ function AnimauxSubTab() {
       // jour suivante écrasait 0 par null.
       prixAchat: a.prixAchat != null ? a.prixAchat.toString() : "",
       prixAchatInclusDansLot: a.prixAchatInclusDansLot,
-      poidsActuel: a.poidsActuel ? a.poidsActuel.toString() : "",
+      poidsActuel: versChampNombre(a.poidsActuel),
       notes: a.notes ?? "",
       mereId: a.mereId ? String(a.mereId) : "",
       pereId: a.pereId ? String(a.pereId) : "",
@@ -605,7 +616,7 @@ function AnimauxSubTab() {
       // ne puisse le faire naître « mort ». L'édition ne touche pas au statut ici
       // (géré par les actions dédiées vente/abattage/décès).
       const body = isEdit
-        ? { id: editingAnimalId, ...cleaned }
+        ? { id: editingAnimalId, ...cleaned, ...(versionAnimalOuvert.current !== null ? { versionLue: versionAnimalOuvert.current } : {}) }
         : { ...cleaned, statut: 'actif' }
       const envoyer = (corps: object) => fetch('/api/elevage/animaux', {
         method: isEdit ? 'PATCH' : 'POST',
@@ -613,6 +624,14 @@ function AnimauxSubTab() {
         body: JSON.stringify(corps),
       })
       let response = await envoyer(body)
+      // Fiche modifiée ailleurs : la saisie reste ouverte, un second « Enregistrer » l'impose.
+      const conflitVersion = isEdit ? await lireConflitVersion(response) : null
+      if (conflitVersion) {
+        versionAnimalOuvert.current = conflitVersion.versionActuelle
+        // La liste est relue : fermer ce dialogue montre bien la fiche à jour.
+        fetchData()
+        throw new Error(`${conflitVersion.message} Enregistrez de nouveau pour imposer votre saisie, ou fermez pour voir la fiche à jour.`)
+      }
       let refusDoublon: { code?: string; error?: string } | null = null
       if (response.status === 409) {
         refusDoublon = await response.clone().json().catch(() => null)
@@ -650,6 +669,7 @@ function AnimauxSubTab() {
       setIsDialogOpen(false)
       resetAnimalForm()
       fetchData()
+      signalerFromagesEcartes(payload)
     } catch (err) {
       const description = err instanceof Error ? err.message : "Impossible d'enregistrer"
       setAnimalSubmitError(description)
@@ -806,12 +826,11 @@ function AnimauxSubTab() {
       // (perdue). Le PATCH écrase le champ notes tel quel (pas de merge côté
       // serveur) : on APPEND donc à la note existante de l'animal, avec un
       // préfixe daté, sans jamais écraser ce qui était déjà saisi.
+      // Seule la ligne du décès part : le serveur l'ajoute à la note relue sous
+      // verrou, sans réécrire une note modifiée ailleurs entre-temps (D279).
       const noteDeces = mortForm.notes.trim()
-      const notesFusionnees = noteDeces
-        ? [
-            mortDialog.notes,
-            `Décès ${mortForm.date.split('-').reverse().join('/')} (${mortForm.cause || 'Mort'}) : ${noteDeces}`,
-          ].filter(Boolean).join('\n')
+      const noteSortie = noteDeces
+        ? `Décès ${mortForm.date.split('-').reverse().join('/')} (${mortForm.cause || 'Mort'}) : ${noteDeces}`
         : undefined
       const res = await fetch(`/api/elevage/animaux/${mortDialog.id}`, {
         method: 'PATCH',
@@ -820,7 +839,7 @@ function AnimauxSubTab() {
           statut: 'mort',
           dateSortie: mortForm.date,
           causeSortie: mortForm.cause || 'Mort',
-          ...(notesFusionnees !== undefined ? { notes: notesFusionnees } : {}),
+          ...(noteSortie !== undefined ? { noteSortie } : {}),
         }),
       })
       if (!res.ok) throw new Error(await motifRefus(res, "Impossible d'enregistrer le décès"))
@@ -1172,8 +1191,7 @@ function AnimauxSubTab() {
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>Prix achat</Label>
-                  <Input
-                    type="number"
+                  <ChampNombre
                     min="0"
                     step="0.01"
                     value={formData.prixAchat}
@@ -1199,7 +1217,7 @@ function AnimauxSubTab() {
                 </div>
                 <div className="space-y-2">
                   <Label>Poids (kg)</Label>
-                  <Input type="number" step="0.1" value={formData.poidsActuel} onChange={(e) => setFormData(f => ({ ...f, poidsActuel: e.target.value }))} />
+                  <ChampNombre step="0.1" value={formData.poidsActuel} onChange={(e) => setFormData(f => ({ ...f, poidsActuel: e.target.value }))} />
                 </div>
               </div>
               <div className="space-y-3 rounded-md border p-3">
@@ -1509,6 +1527,11 @@ function AnimauxSubTab() {
                             }}>
                               Enregistrer un décès
                             </DropdownMenuItem>
+                            {/* Fiche saisie par erreur : elle se supprime sans passer par un
+                                décès fictif. Le serveur refuse toute fiche qui porte des saisies (D150). */}
+                            <DropdownMenuItem className="text-red-600" onClick={() => handleDelete(animal)}>
+                              Supprimer la fiche (saisie par erreur)
+                            </DropdownMenuItem>
                           </>
                         ) : (
                           <DropdownMenuItem className="text-red-600" onClick={() => handleDelete(animal)}>
@@ -1734,18 +1757,16 @@ function AnimauxSubTab() {
                           </div>
                         </TooltipProvider>
                       )}
-                      {animal.statut !== 'actif' && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleDelete(animal)}
-                          className="text-red-600 hover:text-red-700"
-                          aria-label={`Supprimer ${nomLigneAnimal(animal)}`}
-                          title="Supprimer"
-                        >
-                          <span aria-hidden="true">&times;</span>
-                        </Button>
-                      )}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleDelete(animal)}
+                        className="text-red-600 hover:text-red-700"
+                        aria-label={`Supprimer ${nomLigneAnimal(animal)}`}
+                        title={animal.statut === 'actif' ? "Supprimer la fiche (saisie par erreur)" : "Supprimer"}
+                      >
+                        <span aria-hidden="true">&times;</span>
+                      </Button>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -1797,11 +1818,11 @@ function AnimauxSubTab() {
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Poids vif (kg)</Label>
-                <Input type="number" step="0.1" value={abattageForm.poidsVif} onChange={(e) => setAbattageForm(f => ({ ...f, poidsVif: e.target.value }))} />
+                <ChampNombre step="0.1" value={abattageForm.poidsVif} onChange={(e) => setAbattageForm(f => ({ ...f, poidsVif: e.target.value }))} />
               </div>
               <div className="space-y-2">
                 <Label>Poids carcasse (kg)</Label>
-                <Input type="number" step="0.1" value={abattageForm.poidsCarcasse} onChange={(e) => setAbattageForm(f => ({ ...f, poidsCarcasse: e.target.value }))} />
+                <ChampNombre step="0.1" value={abattageForm.poidsCarcasse} onChange={(e) => setAbattageForm(f => ({ ...f, poidsCarcasse: e.target.value }))} />
               </div>
             </div>
             {abattageForm.poidsVif && abattageForm.poidsCarcasse && (
@@ -1812,7 +1833,7 @@ function AnimauxSubTab() {
             {abattageForm.destination === 'vente' && (
               <div className="space-y-2">
                 <Label>Prix de vente (€)</Label>
-                <Input type="number" step="0.01" value={abattageForm.prixVente} onChange={(e) => setAbattageForm(f => ({ ...f, prixVente: e.target.value }))} placeholder="Prix total" />
+                <ChampNombre step="0.01" value={abattageForm.prixVente} onChange={(e) => setAbattageForm(f => ({ ...f, prixVente: e.target.value }))} placeholder="Prix total" />
               </div>
             )}
             <div className="space-y-2">
@@ -1859,7 +1880,7 @@ function AnimauxSubTab() {
               </div>
               <div className="space-y-2">
                 <Label>Prix de vente (€) *</Label>
-                <Input type="number" step="0.01" value={venteForm.prixUnitaire} onChange={(e) => setVenteForm(f => ({ ...f, prixUnitaire: e.target.value }))} placeholder="0.00" />
+                <ChampNombre step="0.01" value={venteForm.prixUnitaire} onChange={(e) => setVenteForm(f => ({ ...f, prixUnitaire: e.target.value }))} placeholder="0.00" />
               </div>
             </div>
             <div className="space-y-2">
@@ -1978,6 +1999,7 @@ function LotsSubTab() {
   const [isSavingLot, setIsSavingLot] = React.useState(false)
   // QA 2026-05-15 — édition par ligne
   const [editingLotId, setEditingLotId] = React.useState<number | null>(null)
+  const versionLot = useVersionFiche()
   // Composition groupée d'un lot (signalement 2026-09-25).
   const [lotAComposer, setLotAComposer] = React.useState<LotAComposer | null>(null)
   const ouvrirComposition = (lot: Lot) =>
@@ -1995,14 +2017,22 @@ function LotsSubTab() {
 
   const resetLotForm = () => {
     setEditingLotId(null)
+    versionLot.oublier()
     setStatutLotEdite(null)
     const defautEspece =
       especesPourAtelier.length === 1 ? especesPourAtelier[0].id : ""
     setFormData({ ...EMPTY_LOT_FORM, especeAnimaleId: defautEspece })
   }
 
+  // Prix tel que le formulaire l'a prérempli : en modification, un prix non
+  // touché ne part pas, la route le laisse intact (un prix de 0 € ne peut plus
+  // être effacé par la correction d'un autre champ, équipe debug D58).
+  const prixLotLuRef = React.useRef<string | null>(null)
+
   const handleEditLot = (lot: Lot) => {
+    prixLotLuRef.current = versChampNombre(lot.prixAchatTotal)
     setEditingLotId(lot.id)
+    versionLot.retenir(lot)
     setStatutLotEdite(lot.statut)
     setFormData({
       especeAnimaleId: lot.especeAnimale.id,
@@ -2010,7 +2040,7 @@ function LotsSubTab() {
       dateArrivee: lot.dateArrivee ? lot.dateArrivee.split('T')[0] : "",
       quantiteInitiale: lot.quantiteInitiale.toString(),
       provenance: lot.provenance ?? "",
-      prixAchatTotal: lot.prixAchatTotal ? lot.prixAchatTotal.toString() : "",
+      prixAchatTotal: versChampNombre(lot.prixAchatTotal),
       notes: lot.notes ?? "",
       parcelleGeoId: lot.parcelleGeo?.id ?? "",
       nExploitationDestination: lot.nExploitationDestination ?? "",
@@ -2233,7 +2263,9 @@ function LotsSubTab() {
         dateArrivee: formData.dateArrivee || undefined,
         quantiteInitiale: formData.quantiteInitiale ? parseInt(formData.quantiteInitiale, 10) : undefined,
         provenance: formData.provenance || null,
-        prixAchatTotal: formData.prixAchatTotal ? parseFloat(formData.prixAchatTotal) : null,
+        prixAchatTotal: isEdit && formData.prixAchatTotal === prixLotLuRef.current
+          ? undefined
+          : formData.prixAchatTotal ? parseFloat(formData.prixAchatTotal) : null,
         parcelleGeoId: formData.parcelleGeoId || null,
         notes: formData.notes || null,
       }
@@ -2249,8 +2281,10 @@ function LotsSubTab() {
       const response = await fetch('/api/elevage/lots', {
         method: isEdit ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(isEdit ? versionLot.joindre(body) : body),
       })
+      const refusVersion = isEdit ? await refusDansDialogue(response, versionLot) : null
+      if (refusVersion) throw new Error(refusVersion)
       if (!response.ok) {
         // QA caprin cms1vdadf — même pattern que le formulaire animal : on lit
         // le corps de la 400 (zod flatten → details.fieldErrors, ou message
@@ -2344,7 +2378,7 @@ function LotsSubTab() {
                   </div>
                   <div className="space-y-2">
                     <Label>{editingLotId !== null ? "Quantité à l'arrivée *" : "Quantité *"}</Label>
-                    <Input type="number" min={0} value={formData.quantiteInitiale} onChange={(e) => setFormData(f => ({ ...f, quantiteInitiale: e.target.value }))} />
+                    <ChampNombre entier min={0} value={formData.quantiteInitiale} onChange={(e) => setFormData(f => ({ ...f, quantiteInitiale: e.target.value }))} />
                     {editingLotId !== null && (
                       <p className="text-xs text-muted-foreground">
                         Nombre de têtes entrées à la mise en place. Le corriger déplace l’effectif du même écart ; ce n’est pas l’endroit où noter une perte ou une vente.
@@ -2359,7 +2393,7 @@ function LotsSubTab() {
                   </div>
                   <div className="space-y-2">
                     <Label>Prix total</Label>
-                    <Input type="number" min="0" step="0.01" value={formData.prixAchatTotal} onChange={(e) => setFormData(f => ({ ...f, prixAchatTotal: e.target.value }))} />
+                    <ChampNombre min="0" step="0.01" value={formData.prixAchatTotal} onChange={(e) => setFormData(f => ({ ...f, prixAchatTotal: e.target.value }))} />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
@@ -2443,6 +2477,31 @@ function LotsSubTab() {
                           Ajouter / retirer des animaux
                         </Button>
                       )}
+                      {/* Réformer, clôturer et réactiver n'existaient que dans le
+                          tableau, masqué sur téléphone : un lot vide ne pouvait
+                          pas y être clôturé (équipe debug, D301). */}
+                      {lot.statut === "actif" ? (
+                        <>
+                          <Button className="min-h-11" variant="outline" onClick={() => handleReformerLot(lot)}>
+                            <Archive className="mr-2 h-4 w-4" aria-hidden="true" />
+                            Réformer
+                          </Button>
+                          <Button className="min-h-11" variant="outline" onClick={() => handleCloturerLot(lot)}>
+                            <CheckCircle2 className="mr-2 h-4 w-4" aria-hidden="true" />
+                            Clôturer
+                          </Button>
+                        </>
+                      ) : (
+                        <Button className="col-span-2 min-h-11" variant="outline" onClick={() => handleReactiverLot(lot)}>
+                          <RotateCcw className="mr-2 h-4 w-4" aria-hidden="true" />
+                          Réactiver le lot
+                        </Button>
+                      )}
+                      {/* La suppression n'existait que dans le tableau, masqué sur téléphone (D176). */}
+                      <Button className="col-span-2 min-h-11 text-red-700" variant="outline" onClick={() => handleSupprimerLot(lot)}>
+                        <Trash2 className="mr-2 h-4 w-4" />
+                        Supprimer le lot
+                      </Button>
                     </div>
                   </article>
                 )
@@ -2542,7 +2601,7 @@ function LotsSubTab() {
                         <ParcelleAssignButton lotId={lot.id} parcelles={parcelles} onAssigned={fetchData} />
                       )}
                     </TableCell>
-                    <TableCell className="text-right">{lot.prixAchatTotal ? `${lot.prixAchatTotal.toFixed(2)} \u20ac` : '-'}</TableCell>
+                    <TableCell className="text-right">{lot.prixAchatTotal != null ? `${lot.prixAchatTotal.toFixed(2)} \u20ac` : '-'}</TableCell>
                     <TableCell><Badge className={STATUT_COLORS[lot.statut] || ''}>{labelStatutLot(lot.statut)}</Badge></TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
@@ -2700,7 +2759,7 @@ function LotsSubTab() {
               </div>
               <div className="space-y-2">
                 <Label>Quantité *</Label>
-                <Input type="number" min="1" max={abatLotDialog ? partCollectiveLot(abatLotDialog) || undefined : undefined} value={abatLotForm.quantite} onChange={(e) => setAbatLotForm(f => ({ ...f, quantite: e.target.value }))} />
+                <ChampNombre entier min="1" max={abatLotDialog ? partCollectiveLot(abatLotDialog) || undefined : undefined} value={abatLotForm.quantite} onChange={(e) => setAbatLotForm(f => ({ ...f, quantite: e.target.value }))} />
               </div>
               <div className="space-y-2">
                 <Label>Destination *</Label>
@@ -2717,17 +2776,17 @@ function LotsSubTab() {
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Poids vif total (kg)</Label>
-                <Input type="number" step="0.1" value={abatLotForm.poidsVif} onChange={(e) => setAbatLotForm(f => ({ ...f, poidsVif: e.target.value }))} />
+                <ChampNombre step="0.1" value={abatLotForm.poidsVif} onChange={(e) => setAbatLotForm(f => ({ ...f, poidsVif: e.target.value }))} />
               </div>
               <div className="space-y-2">
                 <Label>Poids carcasse total (kg)</Label>
-                <Input type="number" step="0.1" value={abatLotForm.poidsCarcasse} onChange={(e) => setAbatLotForm(f => ({ ...f, poidsCarcasse: e.target.value }))} />
+                <ChampNombre step="0.1" value={abatLotForm.poidsCarcasse} onChange={(e) => setAbatLotForm(f => ({ ...f, poidsCarcasse: e.target.value }))} />
               </div>
             </div>
             {abatLotForm.destination === 'vente' && (
               <div className="space-y-2">
                 <Label>Prix de vente total (€)</Label>
-                <Input type="number" step="0.01" value={abatLotForm.prixVente} onChange={(e) => setAbatLotForm(f => ({ ...f, prixVente: e.target.value }))} />
+                <ChampNombre step="0.01" value={abatLotForm.prixVente} onChange={(e) => setAbatLotForm(f => ({ ...f, prixVente: e.target.value }))} />
               </div>
             )}
             <div className="grid grid-cols-2 gap-4">

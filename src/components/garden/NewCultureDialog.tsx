@@ -37,6 +37,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { cocherApresSaisieManuelle, etapeDejaRealisable } from "@/lib/cultures/deja-fait"
 import { nbPlantsCulture } from "@/lib/cultures/quantite-plants"
 import { AIDE_QUANTITE_PLANTS, libelleQuantitePlants, useQuantiteManuelle } from "@/hooks/use-quantite-manuelle"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface ITPData {
   id: string
@@ -184,10 +185,21 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
       setItpId(null)
       return
     }
+    // La dernière espèce choisie gagne : la réponse lente d'une espèce
+    // précédente ne remplit plus variété, itinéraire, dates et rangs.
+    let actif = true
+    // Les listes de l'espèce précédente ne restent pas proposées pendant la lecture.
+    setVarietes([])
+    setItps([])
+    // Leurs champs disparaissent avec les listes : la variété et l'itinéraire de
+    // l'espèce précédente ne partent pas si l'on crée avant la réponse.
+    setVarieteId(null)
+    setItpId(null)
     Promise.all([
       fetch(`/api/especes/${encodeURIComponent(especeId)}`).then(r => r.json()),
       fetch(`/api/itps?especeId=${encodeURIComponent(especeId)}&pageSize=1000&applicable=1&calibre=1&sortBy=confiance`).then(r => r.json()),
     ]).then(([especeData, itpsData]) => {
+      if (!actif) return
       setVarietes(especeData.varietes || [])
       // La variété de l'espèce précédente restait sélectionnée : la culture
       // partait « Carotte / Tomate Marmande ». Le serveur refuse désormais cette
@@ -201,11 +213,13 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
         setItpId(null)
       }
     }).catch(() => {
+      if (!actif) return
       setVarietes([])
       setVarieteId(null)
       setItps([])
       setItpId(null)
     })
+    return () => { actif = false }
   }, [especeId])
 
   // Remplir dates et quantites depuis ITP
@@ -499,23 +513,22 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label className="text-xs">Longueur (m)</Label>
-              <Input type="number" step="0.1" className="mt-1" value={longueur ?? ""} onChange={e => setLongueur(e.target.value ? parseFloat(e.target.value) : null)} />
+              <ChampNombre step="0.1" className="mt-1" value={longueur ?? ""} onChange={e => setLongueur(e.target.value ? parseFloat(e.target.value) : null)} />
             </div>
             <div>
               <Label className="text-xs">Nb rangs</Label>
-              <Input type="number" min="1" className="mt-1" value={nbRangs ?? ""} onChange={e => setNbRangs(e.target.value ? parseInt(e.target.value) : null)} />
+              <ChampNombre entier min="1" className="mt-1" value={nbRangs ?? ""} onChange={e => setNbRangs(e.target.value ? parseInt(e.target.value) : null)} />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label className="text-xs">Espacement (cm)</Label>
-              <Input type="number" min="1" className="mt-1" value={espacement ?? ""} onChange={e => setEspacement(e.target.value ? parseInt(e.target.value) : null)} />
+              <ChampNombre entier min="1" className="mt-1" value={espacement ?? ""} onChange={e => setEspacement(e.target.value ? parseInt(e.target.value) : null)} />
             </div>
             <div>
               <Label className="text-xs" title={AIDE_QUANTITE_PLANTS}>{libelleQuantitePlants(quantiteManuelle)}</Label>
-              <Input
-                type="number"
+              <ChampNombre
                 className="mt-1"
                 value={quantite ?? ""}
                 onChange={e => {

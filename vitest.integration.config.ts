@@ -7,7 +7,8 @@ export default defineConfig({
     ...base.test,
     // Globs : les fichiers privés absents du dépôt public ne sont pas requis.
     include: ['src/**/*.integration.test.ts', 'src/**/integration.test.ts', 'src/**/*.postgres.test.ts'],
-    setupFiles: ['./scripts/tests-integration-setup.ts'],
+    // Avec les messages de validation en français de la configuration de base.
+    setupFiles: [...(base.test?.setupFiles ?? []), './scripts/tests-integration-setup.ts'],
     pool: 'threads',
     poolOptions: { threads: { singleThread: true } },
     fileParallelism: false,

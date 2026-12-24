@@ -1,7 +1,11 @@
 /**
  * API Registre de Culture (Cahier de culture)
  * GET /api/tracabilite/registre-culture?annee=2026&cultureId=123
- * Compile le registre complet de chaque culture de l'annee
+ * Compile le registre complet de chaque culture de l'année : planifiée,
+ * semée, plantée ou récoltée dans l'année, ou portant une intervention
+ * réalisée de l'année. Les sorties hors vente d'un lot y figurent, qu'elles
+ * changent son statut (lot libre) ou passent par le journal des sorties (lot
+ * lié à un document, clôture de caisse).
  */
 
 import { NextRequest, NextResponse } from 'next/server'
@@ -18,7 +22,9 @@ import {
   type QuantiteParUnite,
 } from '@/lib/recolte/quantites'
 import { jourCivilStocke } from '@/lib/jour-civil'
+import { NOTE_SCISSION } from '@/lib/recolte/lignee'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
+import { POSTE_PAR_NATURE } from '@/lib/comptabilite/conciliation-recoltes'
 
 /**
  * Dates du registre rendues en JOUR CIVIL « AAAA-MM-JJ », que l'écran affiche
@@ -28,6 +34,15 @@ import { surfaceCultureM2 } from '@/lib/culture-surface'
  */
 function jour(date: Date): string {
   return jourCivilStocke(date) ?? ''
+}
+
+/** Sorties de stock hors vente d'un lot de récolte, telles que le cahier les nomme. */
+const LIBELLES_SORTIE: Record<string, string> = {
+  perte: 'Perte',
+  consomme: 'Consommation personnelle',
+  don: 'Don',
+  ecart: 'Écart d’inventaire',
+  transformé: 'Transformation',
 }
 
 /** Une ligne héritée sans unité compte des kilos (défaut du schéma). */
@@ -68,6 +83,19 @@ export async function GET(request: NextRequest) {
       cultureWhere.id = parseInt(cultureIdParam)
     }
 
+    // Revue du 2026-12-19 : une vivace binée dans l'année sans jalon ni pesée
+    // de l'année sortait du cahier avec ses interventions, même filtrée par
+    // son identifiant. Une culture qui porte une intervention réalisée de
+    // l'année figure au cahier de l'année. `Intervention.cultureId` n'a pas
+    // de relation Prisma : lecture préalable.
+    const avecIntervention = await prisma.intervention.findMany({
+      where: { userId, fait: true, date: { gte: startOfYear, lte: endOfYear }, cultureId: cultureWhere.id ?? { not: null } },
+      select: { cultureId: true },
+      distinct: ['cultureId'],
+    })
+    const idsAvecIntervention = [...new Set(avecIntervention.flatMap((i) => (i.cultureId != null ? [i.cultureId] : [])))]
+    if (idsAvecIntervention.length > 0) cultureWhere.OR.push({ id: { in: idsAvecIntervention } })
+
     // Recuperer toutes les cultures de l'annee avec leurs relations
     const cultures = await prisma.culture.findMany({
       where: cultureWhere,
@@ -96,6 +124,9 @@ export async function GET(request: NextRequest) {
             quantite: true,
             unite: true,
             statut: true,
+            dateSortie: true,
+            recolteOrigineId: true,
+            createdAt: true,
             prixKg: true,
             prixTotal: true,
             notes: true,
@@ -104,6 +135,24 @@ export async function GET(request: NextRequest) {
       },
       orderBy: [{ especeId: 'asc' }, { dateSemis: 'asc' }],
     })
+
+    // Sorties hors vente inscrites au journal : un lot lié à un bon, une
+    // facture ou une publication garde son statut quand on en perd, donne ou
+    // consomme une part (L4.1), et la clôture de caisse sort ainsi tout lot
+    // emporté au marché. Le cahier ne lisait que le statut des lots.
+    const idsLots = cultures.flatMap((c) => c.recoltes.map((r) => r.id))
+    const mouvements = idsLots.length > 0
+      ? await prisma.mouvementStockCommercial.findMany({
+          where: { userId, recolteId: { in: idsLots }, nature: { in: Object.keys(POSTE_PAR_NATURE) }, quantite: { gt: 0 } },
+          orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+          select: { recolteId: true, nature: true, quantite: true, date: true },
+        })
+      : []
+    const sortiesParLot = new Map<number, typeof mouvements>()
+    for (const m of mouvements) {
+      if (m.recolteId == null) continue
+      sortiesParLot.set(m.recolteId, [...(sortiesParLot.get(m.recolteId) ?? []), m])
+    }
 
     // Pour chaque culture, compiler l'historique complet
     const registre = await Promise.all(
@@ -116,6 +165,9 @@ export async function GET(request: NextRequest) {
         // dans la fenêtre active de cette culture (semis/plantation → récolte).
         const cultureStart = culture.dateSemis || culture.datePlantation || startOfYear
         const cultureEnd = culture.finRecolte || culture.dateRecolte || endOfYear
+        const finApports = cultureEnd >= startOfYear && cultureEnd < endOfYear
+          ? new Date(Date.parse(`${jour(cultureEnd)}T23:59:59.999Z`))
+          : endOfYear
         const interventions = await prisma.intervention.findMany({
           where: {
             userId,
@@ -169,7 +221,13 @@ export async function GET(request: NextRequest) {
             where: {
               userId,
               plancheId: culture.plancheId,
-              date: { gte: startOfYear, lte: endOfYear },
+              // Revue du 2026-12-19 : un apport de juin était attribué aussi
+              // à la culture finie en mars. Borne haute à la fin du jour de la
+              // fin de culture quand elle tombe dans l'année ; une vivace dont
+              // la récolte a fini une année antérieure garde ses apports de
+              // l'année, et un apport de fond antérieur au semis reste sur la
+              // culture.
+              date: { gte: startOfYear, lte: finApports },
             },
             orderBy: { date: 'asc' },
             select: {
@@ -278,22 +336,72 @@ export async function GET(request: NextRequest) {
           })
         })
 
-        // Recoltes
-        culture.recoltes.forEach((r) => {
+        // Récoltes : un événement par récolte SAISIE, pas par ligne. Une vente
+        // ou une sortie partielle scinde le lot en plusieurs lignes : listées une
+        // à une, une récolte de 10 kg dont 1 kg est perdu se lisait « 1 kg » puis
+        // « 9 kg » (défaut D51 de l'équipe debug, 2026-11-25). Une part suit sa
+        // lignée (`recolteOrigineId`). Une part d'avant la lignée se reconnaît à
+        // la note qui cite son lot, même jour, ou à ce qu'elle garde le jour et
+        // l'instant de saisie de son lot (depuis le 2026-11-24). Deux récoltes
+        // saisies le même jour restent deux événements.
+        const ligneParId = new Map(culture.recoltes.map((r) => [r.id, r]))
+        const saisieDe = (r: (typeof culture.recoltes)[number]): number => {
+          if (r.recolteOrigineId != null) return r.recolteOrigineId
+          const citee = ligneParId.get(Number(NOTE_SCISSION.exec(r.notes ?? '')?.[1]))
+          // La ligne citée est plus ancienne : la remontée se termine toujours.
+          return citee && citee.id < r.id && jour(citee.date) === jour(r.date) ? saisieDe(citee) : r.id
+        }
+        const saisies = new Map<number, { date: string; dateSaisie: string | null; quantites: QuantiteParUnite }>()
+        const saisieParInstant = new Map<string, number>()
+        for (const r of culture.recoltes) {
+          const date = jour(r.date)
+          const instant = `${date}|${r.createdAt.getTime()}`
+          const propre = saisieDe(r)
+          const cle = propre !== r.id || saisies.has(propre) ? propre : saisieParInstant.get(instant) ?? propre
+          if (!saisieParInstant.has(instant)) saisieParInstant.set(instant, cle)
+          const saisie = saisies.get(cle) ?? { date, dateSaisie: null, quantites: {} }
+          // Date de la récolte saisie quand elle est lue ; sinon le jour le plus ancien de ses parts.
+          if (r.id === cle) saisie.dateSaisie = date
+          if (date < saisie.date) saisie.date = date
+          ajouterQuantite(saisie.quantites, uniteRecolte(r.unite), r.quantite)
+          saisies.set(cle, saisie)
+        }
+        for (const { date, dateSaisie, quantites } of saisies.values()) {
+          const arrondies = arrondirQuantites(quantites)
           chronologie.push({
-            date: jour(r.date),
+            date: dateSaisie ?? date,
             type: 'recolte',
-            description: `Récolte : ${formatQuantite(r.quantite, uniteRecolte(r.unite))}`,
-            details: {
-              quantite: r.quantite,
-              unite: uniteRecolte(r.unite),
-              statut: r.statut,
-              prixKg: r.prixKg,
-              prixTotal: r.prixTotal,
-              notes: r.notes,
-            },
+            description: `Récolte : ${formatQuantiteParUnite(arrondies)}`,
+            details: { quantites: arrondies },
           })
-        })
+        }
+        // Ce qui est sorti du stock sans être vendu, à son jour de sortie (connu
+        // depuis le 2026-11-24 ; une sortie plus ancienne n'a pas de date). La
+        // sortie suit sa récolte : celle d'un lot récolté en décembre et perdu
+        // en janvier se lit dans le cahier de l'année de récolte.
+        for (const r of culture.recoltes) {
+          const libelle = LIBELLES_SORTIE[r.statut]
+          if (!libelle || !r.dateSortie) continue
+          chronologie.push({
+            date: jour(r.dateSortie),
+            type: 'sortie',
+            description: `${libelle} : ${formatQuantite(r.quantite, uniteRecolte(r.unite))}`,
+            details: { quantite: r.quantite, unite: uniteRecolte(r.unite), statut: r.statut },
+          })
+        }
+        // Puis celles du journal, à leur jour, dans l'unité du lot.
+        for (const r of culture.recoltes) {
+          const unite = uniteRecolte(r.unite)
+          for (const m of sortiesParLot.get(r.id) ?? []) {
+            const statut = POSTE_PAR_NATURE[m.nature]
+            chronologie.push({
+              date: jour(m.date),
+              type: 'sortie',
+              description: `${LIBELLES_SORTIE[statut] ?? 'Sortie'} : ${formatQuantite(m.quantite, unite)}`,
+              details: { quantite: m.quantite, unite, statut },
+            })
+          }
+        }
 
         // Trier la chronologie par jour (« AAAA-MM-JJ » : l'ordre du texte est
         // celui des dates ; tri stable, l'ordre d'insertion départage un même jour).

@@ -9,9 +9,9 @@ import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { ouvrirApercu } from '@/lib/apercu-document'
 import { confirmDialog } from '@/lib/global-dialog'
+import { envoyerAvecConfirmationLait } from '@/lib/elevage/confirmation-lait'
 import { LABELS_STATUT } from '@/lib/commercial/regles'
-import { dateIsoFacture } from '@/lib/facture-regles'
-import { todayLocalISO } from '@/lib/format-utils'
+import { aujourdhuiPiece, dateIsoFacture } from '@/lib/facture-regles'
 import { getAvailableYears } from '@/components/year-selector'
 import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
 import { useExploitation } from '@/hooks/use-exploitation'
@@ -28,8 +28,26 @@ export type DocumentVue = Omit<DocumentComplet, DatesDocument> & {
 async function requete(url: string, method = 'GET', body?: unknown) {
   const r = await fetch(url, { method, ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) })
   const j = await r.json()
-  if (!r.ok) throw new Error(j.error || 'Action impossible')
+  // Le code et la version actuelle suivent l'erreur : l'éditeur s'en sert pour le refus « modifié ailleurs ».
+  if (!r.ok) throw Object.assign(new Error(j.error || 'Action impossible'), { code: j.code as string | undefined, versionActuelle: j.versionActuelle as number | undefined })
   return j
+}
+
+/**
+ * Livraison ou facturation qui sort un fromage au lait écarté, ou un stock
+ * promis à la boutique : le serveur demande une confirmation (422
+ * FROMAGE_LAIT_ECARTE, revue du 2026-12-19 ; STOCK_PROMIS_BOUTIQUE), la requête
+ * repart confirmée. `null` si l'utilisateur renonce.
+ */
+async function requeteConfirmantLait(url: string, method: string, body: Record<string, unknown>, libelle: string) {
+  const envoi = await envoyerAvecConfirmationLait((_confirmer, confirmations) => fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...body, ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}), ...(confirmations.stockPromis ? { confirmerStockPromis: true } : {}) }),
+  }), { libelleConfirmerLaitEcarte: libelle, libelleConfirmerStockPromis: libelle })
+  if (!envoi) return null
+  if (!envoi.res.ok) throw Object.assign(new Error(envoi.json?.error || 'Action impossible'), { code: envoi.json?.code as string | undefined })
+  return envoi.json
 }
 
 export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'livraison'; onFacture: () => void }) {
@@ -104,7 +122,7 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
       emettre: ['Émettre ce document ?', 'Un numéro définitif sera attribué. Le client, les lignes et les conditions seront figés. Aucun courriel ne part à cette étape.'],
       accepter: ['Enregistrer l’accord du client ?', 'Confirmez avoir reçu son accord et conservez le devis signé ou la preuve de son acceptation.'],
       refuser: ['Enregistrer le refus du client ?', 'Le devis restera consultable dans votre historique.'],
-      annuler: ['Annuler ce document ?', 'Il restera consultable, sans pouvoir être facturé. Si les produits ont été livrés, confirmez leur retour physique : les quantités seront remises en stock.'],
+      annuler: ['Annuler ce document ?', 'Il restera consultable, sans pouvoir être facturé.'],
       retourner: ['Confirmer le retour physique ?', 'Toutes les quantités liées à ce bon seront remises en stock. La facture reste inchangée : émettez un avoir si le client doit être remboursé.'],
     }
     const [titre, description] = descriptions[action]
@@ -118,7 +136,8 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     const ids = facturation
     if (!ids) return
     await mutation(async () => {
-      const j = await requete('/api/comptabilite/documents/facturer', 'POST', { ids, dateEcheance })
+      const j = (await requeteConfirmantLait('/api/comptabilite/documents/facturer', 'POST', { ids, dateEcheance }, 'Facturer quand même')) as { data: { id: number; numero: string } } | null
+      if (!j) return
       setFacturation(null); setSelection([])
       ouvrirApercu(`/api/comptabilite/factures/${j.data.id}/pdf`, `Facture ${j.data.numero}`)
       onFacture()
@@ -132,7 +151,19 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     </div>
     <p className="rounded-lg border bg-white p-3 text-sm text-muted-foreground">{type === 'devis' ? 'Le devis et son acceptation ne créent aucun revenu. Le chiffre d’affaires apparaît à l’émission de la facture.' : 'Choisissez vos produits dans les stocks : leurs quantités sont déduites à la confirmation de livraison. La facture reprend le bon sans nouvelle sortie de stock.'}</p>
     {editeur && <FormulaireDocument key={editeur.cle} type={type} initial={editeur.document} preselection={!editeur.document ? preselection : undefined} copie={editeur.copie} onFermer={fermerEditeur} onSauver={async (contenu) => {
-      if (editeur.document && !editeur.copie) await requete(`/api/comptabilite/documents/${editeur.document.id}`, 'PUT', contenu)
+      if (editeur.document && !editeur.copie) {
+        const document = editeur.document
+        const versionLue = (document as { version?: unknown }).version
+        try {
+          await requete(`/api/comptabilite/documents/${document.id}`, 'PUT', typeof versionLue === 'number' ? { ...contenu, versionLue } : contenu)
+        } catch (e) {
+          const refus = e as Error & { code?: string; versionActuelle?: number }
+          if (refus.code !== 'MODIFIE_AILLEURS' || typeof refus.versionActuelle !== 'number') throw e
+          // La saisie reste ouverte (même clé d'éditeur) ; un second enregistrement l'impose.
+          setEditeur({ ...editeur, document: { ...document, version: refus.versionActuelle } as typeof document })
+          throw new Error(`${refus.message} Enregistrez de nouveau pour imposer votre saisie, ou fermez ce formulaire et actualisez la page pour voir le document à jour.`)
+        }
+      }
       else await requete('/api/comptabilite/documents', 'POST', { cle: editeur.cle, contenu })
       fermerEditeur(); setPage(1); setFiltre(''); setRecherche(''); setDocumentCible(''); exercice('all'); actualiser()
     }} />}
@@ -147,7 +178,7 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     {type === 'livraison' && selection.length > 0 && <div className="flex flex-wrap items-center gap-3 rounded-lg bg-blue-50 p-3"><p>{selection.length} bon(s) sélectionné(s)</p><Button disabled={actionEnCours} onClick={() => setFacturation([...selection])}>Facturer la sélection</Button><Button variant="ghost" onClick={() => setSelection([])}>Désélectionner</Button></div>}
     {charge ? <p role="status">Chargement des documents…</p> : documents.length === 0 ? erreur ? null : <div className="rounded-xl border bg-white p-8 text-center text-muted-foreground">Aucun document pour ces filtres. {peutEcrire ? 'Créez votre premier brouillon avec le bouton ci-dessus.' : ''}</div> : documents.map((d) => {
       const converti = !!d.factureId || !!d.bonLivraison
-      const expire = d.type === 'devis' && d.statut === 'emis' && d.dateValidite && dateIsoFacture(d.dateValidite) < todayLocalISO()
+      const expire = d.type === 'devis' && d.statut === 'emis' && d.dateValidite && dateIsoFacture(d.dateValidite) < aujourdhuiPiece()
       return <article key={d.id} id={`document-${d.id}`} className="space-y-3 rounded-xl border bg-white p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0"><div className="flex flex-wrap items-center gap-2">
@@ -177,7 +208,7 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
       </article>
     })}
     {!charge && total > 50 && <div className="flex items-center justify-center gap-3"><Button variant="outline" disabled={page <= 1} onClick={() => setPage((v) => v - 1)}>Précédente</Button><span>Page {page} / {Math.ceil(total / 50)}</span><Button variant="outline" disabled={page * 50 >= total} onClick={() => setPage((v) => v + 1)}>Suivante</Button></div>}
-    <Dialog open={!!facturation} onOpenChange={(o) => { if (!o && !actionEnCours) setFacturation(null) }}><DialogContent><DialogHeader><DialogTitle>Émettre la facture</DialogTitle><DialogDescription>{facturation?.length || 0} document(s). Les lignes et conditions seront reprises sur une facture définitive. Les bons groupés doivent concerner le même client et le même mois ; émettez la facture récapitulative avant la fin de ce mois.</DialogDescription></DialogHeader><form onSubmit={facturer} className="space-y-4"><div><Label htmlFor="doc-echeance">Date limite de paiement *</Label><Input id="doc-echeance" name="dateEcheance" type="date" required min={todayLocalISO()} defaultValue={todayLocalISO()} /></div>{erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}<Button type="submit" disabled={actionEnCours}>{actionEnCours ? 'Facturation…' : 'Confirmer et générer la facture'}</Button></form></DialogContent></Dialog>
-    <Dialog open={!!livraison} onOpenChange={(o) => { if (!o && !actionEnCours) setLivraison(null) }}><DialogContent><DialogHeader><DialogTitle>Confirmer la livraison</DialogTitle><DialogDescription>Les produits liés seront déduits du stock à cette confirmation. Indiquez la date réelle et conservez le bon signé par le destinataire.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); const dateLivraison = new FormData(e.currentTarget).get('dateLivraison'); const id = livraison?.id; void mutation(async () => { await requete(`/api/comptabilite/documents/${id}`, 'PATCH', { action: 'livrer', dateLivraison }); setLivraison(null) }) }}><Label htmlFor="doc-livre">Livré le *</Label><Input id="doc-livre" name="dateLivraison" type="date" required max={todayLocalISO()} defaultValue={todayLocalISO()} />{erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}<Button type="submit" disabled={actionEnCours}>Confirmer la livraison</Button></form></DialogContent></Dialog>
+    <Dialog open={!!facturation} onOpenChange={(o) => { if (!o && !actionEnCours) setFacturation(null) }}><DialogContent><DialogHeader><DialogTitle>Émettre la facture</DialogTitle><DialogDescription>{facturation?.length || 0} document(s). Les lignes et conditions seront reprises sur une facture définitive. Les bons groupés doivent concerner le même client et le même mois ; émettez la facture récapitulative avant la fin de ce mois.</DialogDescription></DialogHeader><form onSubmit={facturer} className="space-y-4"><div><Label htmlFor="doc-echeance">Date limite de paiement *</Label><Input id="doc-echeance" name="dateEcheance" type="date" required min={aujourdhuiPiece()} defaultValue={aujourdhuiPiece()} /></div>{erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}<Button type="submit" disabled={actionEnCours}>{actionEnCours ? 'Facturation…' : 'Confirmer et générer la facture'}</Button></form></DialogContent></Dialog>
+    <Dialog open={!!livraison} onOpenChange={(o) => { if (!o && !actionEnCours) setLivraison(null) }}><DialogContent><DialogHeader><DialogTitle>Confirmer la livraison</DialogTitle><DialogDescription>Les produits liés seront déduits du stock à cette confirmation. Indiquez la date réelle et conservez le bon signé par le destinataire.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); const dateLivraison = new FormData(e.currentTarget).get('dateLivraison'); const id = livraison?.id; void mutation(async () => { if (await requeteConfirmantLait(`/api/comptabilite/documents/${id}`, 'PATCH', { action: 'livrer', dateLivraison }, 'Livrer quand même')) setLivraison(null) }) }}><Label htmlFor="doc-livre">Livré le *</Label><Input id="doc-livre" name="dateLivraison" type="date" required max={aujourdhuiPiece()} defaultValue={aujourdhuiPiece()} />{erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}<Button type="submit" disabled={actionEnCours}>Confirmer la livraison</Button></form></DialogContent></Dialog>
   </div>
 }

@@ -86,7 +86,7 @@ export function parcelleParDefautArbre(parcelles: ParcelleCandidate[]): string |
   return vergers.length === 1 ? vergers[0].id : null
 }
 
-interface ClientEspeces {
+export interface ClientEspeces {
   espece: {
     findMany(args: {
       where: object
@@ -95,13 +95,9 @@ interface ClientEspeces {
   }
 }
 
-/** Résout la saisie contre les espèces d'arbres visibles par l'utilisateur. */
-export async function resoudreEspeceArbre(
-  client: ClientEspeces,
-  userId: string,
-  saisie: string,
-): Promise<EspeceResolue> {
-  const candidats = await client.espece.findMany({
+/** Espèces d'arbres visibles par l'utilisateur : officielles, partagées, les siennes. */
+export async function chargerEspecesArbre(client: ClientEspeces, userId: string): Promise<EspeceCandidate[]> {
+  return client.espece.findMany({
     where: {
       AND: [
         { type: { in: [...TYPES_ESPECE_ARBRE] } },
@@ -110,5 +106,13 @@ export async function resoudreEspeceArbre(
     },
     select: { id: true, nom: true, userId: true, type: true },
   })
-  return choisirEspeceArbre(saisie, candidats, userId)
+}
+
+/** Résout la saisie contre les espèces d'arbres visibles par l'utilisateur. */
+export async function resoudreEspeceArbre(
+  client: ClientEspeces,
+  userId: string,
+  saisie: string,
+): Promise<EspeceResolue> {
+  return choisirEspeceArbre(saisie, await chargerEspecesArbre(client, userId), userId)
 }

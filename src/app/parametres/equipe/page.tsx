@@ -169,17 +169,31 @@ export default function EquipePage() {
   async function renvoyer(membre: Membre) {
     setActionEnCours(membre.id)
     try {
-      const reponse = await fetch('/api/exploitation/membres', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: membre.email, role: membre.role, modules: membre.modules }),
-      })
+      // Un accès retiré se réinvite (nouvelle invitation) ; une invitation en
+      // attente ou expirée se renvoie, sans repasser par la garde de création
+      // qui refusait toute adresse déjà invitée (D75).
+      const reponse = membre.etat === 'REVOQUEE'
+        ? await fetch('/api/exploitation/membres', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: membre.email, role: membre.role, modules: membre.modules }),
+          })
+        : await fetch(`/api/exploitation/membres/${encodeURIComponent(membre.id)}/renvoi`, { method: 'POST' })
       const corps = await reponse.json().catch(() => ({}))
       if (!reponse.ok) {
         toast({ title: 'Renvoi impossible', description: corps.error ?? 'Erreur', variant: 'destructive' })
+        if (reponse.status === 409) await charger()
         return
       }
-      toast({ title: 'Invitation renvoyée', description: `Nouveau lien envoyé à ${membre.email}.` })
+      if (corps.data?.emailEnvoye === false) {
+        toast({
+          title: 'Courriel non envoyé',
+          description: `Le lien est prêt mais le courriel vers ${membre.email} n'est pas parti. Réessayez dans quelques minutes.`,
+          variant: 'destructive',
+        })
+      } else {
+        toast({ title: 'Invitation renvoyée', description: `Nouveau lien envoyé à ${membre.email}.` })
+      }
       await charger()
     } finally {
       setActionEnCours(null)
@@ -260,9 +274,10 @@ export default function EquipePage() {
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label>Rôle</Label>
+                    {/* D427 — le sélecteur porte son nom pour les lecteurs d'écran. */}
+                    <Label htmlFor="invitation-role">Rôle</Label>
                     <Select value={role} onValueChange={(v) => setRole(v as Membre['role'])}>
-                      <SelectTrigger>
+                      <SelectTrigger id="invitation-role">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -330,7 +345,9 @@ export default function EquipePage() {
                 <ul className="divide-y">
                   {membres.map((membre) => (
                     <li key={membre.id} className="flex flex-wrap items-center gap-3 py-3">
-                      <div className="min-w-0 flex-1">
+                      {/* D367 — au téléphone le nom prend sa ligne : coincé à côté du
+                          badge et du sélecteur, l'adresse était tronquée à quelques lettres. */}
+                      <div className="min-w-0 flex-1 basis-full sm:basis-0">
                         <p className="truncate text-sm font-medium">
                           {membre.nom ? `${membre.nom} · ` : ''}
                           {membre.email}
@@ -347,7 +364,7 @@ export default function EquipePage() {
                           value={membre.role}
                           onValueChange={(v) => changerRole(membre, v as Membre['role'])}
                         >
-                          <SelectTrigger className="w-[200px]">
+                          <SelectTrigger className="w-[200px]" aria-label={`Rôle de ${membre.nom || membre.email}`}>
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>

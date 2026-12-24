@@ -14,14 +14,14 @@
 import { NextRequest, NextResponse } from "next/server"
 
 import prisma from "@/lib/prisma"
-import { arreterAvantSuppression } from "@/lib/abonnement/stripe"
 import { requireAuthApi, verifyPassword } from "@/lib/auth-utils"
 import { getActeurId } from "@/lib/exploitation/garde-session"
-import { reprendreReferentielCommunaute, supprimerFichiersUtilisateur, COMMUNAUTE_USER_ID, supprimerDonneesSansCleEtrangere } from "@/lib/account-lifecycle"
+import { COMMUNAUTE_USER_ID } from "@/lib/account-lifecycle"
+import { supprimerCompte } from "@/lib/suppression-compte"
 import { sendMail, accountDeletedEmail } from "@/lib/mail"
 import { checkRateLimit, getClientIP } from "@/lib/rate-limit"
 import { MESSAGES_REFUS_DEMO, refusSiCompteDemo } from "@/lib/demo-garde"
-import { purgerCaisseEntrainementTx, refusConservationCaisse } from "@/lib/caisse/conservation"
+import { refusConservationCaisse } from "@/lib/caisse/conservation"
 
 /**
  * GET /api/account — état du compte pour l'écran Paramètres.
@@ -133,27 +133,10 @@ export async function DELETE(request: NextRequest) {
     const refusCaisse = await refusConservationCaisse(userId, "compte")
     if (refusCaisse) return refusCaisse
 
-    await arreterAvantSuppression(userId)
+    const suppression = await supprimerCompte(userId)
+    if (suppression instanceof NextResponse) return suppression
 
-    // Même contrat que la suppression admin : les entrées de référentiel
-    // PARTAGÉES sont reprises par la sentinelle « Communauté Gleba » avant le
-    // delete, qui emporte en cascade le reste du compte.
-    await prisma.$transaction(
-      async (tx) => {
-        await reprendreReferentielCommunaute(tx, userId)
-        // Seules les données de caisse d'entraînement partent ; un fait réel
-        // fait échouer la transaction (fonction SQL et clés RESTRICT).
-        await purgerCaisseEntrainementTx(tx, userId)
-        await tx.user.delete({ where: { id: userId } })
-        await supprimerDonneesSansCleEtrangere(tx, userId)
-      },
-      { timeout: 30_000 }
-    )
-
-    // Après le commit uniquement : ni le ménage des fichiers ni l'email ne
-    // doivent pouvoir annuler une suppression déjà acquise en base.
-    const fichiers = await supprimerFichiersUtilisateur(userId)
-
+    // L'email ne doit pas pouvoir annuler une suppression déjà acquise en base.
     try {
       const mail = accountDeletedEmail(user.name)
       await sendMail({ to: user.email, subject: mail.subject, html: mail.html })
@@ -164,7 +147,7 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({
       success: true,
       message: "Votre compte et vos données ont été définitivement supprimés.",
-      fichiersSupprimes: fichiers.dossiersSupprimes,
+      fichiersSupprimes: suppression.dossiersSupprimes,
     })
   } catch (err) {
     console.error("DELETE /api/account error:", err)

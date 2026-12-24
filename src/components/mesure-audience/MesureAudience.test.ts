@@ -30,7 +30,7 @@ vi.mock("lucide-react", () => ({ Cookie: "svg", X: "svg" }))
 import { MesureAudience } from "./MesureAudience"
 import { OppositionMesureAudience } from "./OppositionMesureAudience"
 import { CookieBanner } from "@/components/CookieBanner"
-import { CLE_CHOIX_COOKIES } from "@/lib/consentement-cookies"
+import { ACCORD_MESURE, CLE_CHOIX_COOKIES, CLE_VISITEUR_MESURE, DUREE_CHOIX_MS } from "@/lib/consentement-cookies"
 import { estPageMesuree } from "@/lib/mesure-audience/pages"
 
 function rendre<T>(composant: () => T): T {
@@ -56,6 +56,7 @@ function trouverBouton(arbre: unknown, libelle: string): Element | undefined {
 }
 
 const requete = vi.fn<typeof fetch>()
+const envoi = (appel = 0) => JSON.parse(String(requete.mock.calls[appel][1]?.body))
 let stockage: Map<string, string>
 beforeEach(() => {
   simulation.chemin = "/tarifs"
@@ -65,16 +66,18 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", {
     getItem: (cle: string) => stockage.get(cle) ?? null,
     setItem: (cle: string, valeur: string) => { stockage.set(cle, valeur) },
+    removeItem: (cle: string) => { stockage.delete(cle) },
   })
   vi.stubGlobal("window", Object.assign(new EventTarget(), {
     location: { origin: "https://gleba.example", search: "?token=secret", hash: "#secret" },
   }))
-  vi.stubGlobal("navigator", { doNotTrack: "0" })
+  vi.stubGlobal("navigator", { doNotTrack: "0", language: "fr-FR" })
   vi.stubGlobal("document", { referrer: "", title: "Titre privé à ne pas transmettre" })
   vi.stubGlobal("fetch", requete)
   requete.mockReset().mockResolvedValue({} as Response)
-  vi.stubEnv("NEXT_PUBLIC_MATOMO_URL", "https://mesure.example/statistiques/")
-  vi.stubEnv("NEXT_PUBLIC_MATOMO_SITE_ID", "7")
+  vi.stubEnv("NEXT_PUBLIC_SYNALYSE_URL", "https://mesure.example/statistiques/")
+  vi.stubEnv("NEXT_PUBLIC_SYNALYSE_CLE", "0123456789abcdef01234567")
+  vi.stubEnv("NEXT_PUBLIC_SYNALYSE_CLE_ACCORD", "76543210fedcba9876543210")
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -107,12 +110,14 @@ describe("mesure des seules pages publiques sans session", () => {
     rendre(MesureAudience) // Réexécution d'effet, notamment en StrictMode.
     expect(requete).toHaveBeenCalledTimes(1)
     const [url, options] = requete.mock.calls[0]
-    expect(url).toBe("https://mesure.example/statistiques/matomo.php")
+    expect(url).toBe("https://mesure.example/statistiques/i")
     expect(options).toMatchObject({ method: "POST", credentials: "omit", mode: "no-cors", referrerPolicy: "no-referrer" })
-    const parametres = options?.body as URLSearchParams
-    expect(Object.fromEntries(parametres)).toEqual({
-      idsite: "7", rec: "1", apiv: "1", url: "https://gleba.example/tarifs",
-      action_name: "/tarifs", cookie: "0", send_image: "0",
+    // Une chaîne, sans en-tête : text/plain, donc aucune requête préalable.
+    expect(typeof options?.body).toBe("string")
+    expect(options?.headers).toBeUndefined()
+    expect(envoi()).toEqual({
+      k: "0123456789abcdef01234567", l: "fr-FR",
+      e: [{ t: "pageview", u: "https://gleba.example/tarifs" }],
     })
   })
 
@@ -128,9 +133,8 @@ describe("mesure des seules pages publiques sans session", () => {
   it("ne transmet que l'origine du référent externe", () => {
     vi.stubGlobal("document", { referrer: "https://recherche.example/prive?token=secret#fragment" })
     rendre(MesureAudience)
-    const body = requete.mock.calls[0][1]?.body as URLSearchParams
-    expect(body.get("urlref")).toBe("https://recherche.example")
-    expect(body.toString()).not.toContain("secret")
+    expect(envoi().e[0].r).toBe("https://recherche.example")
+    expect(String(requete.mock.calls[0][1]?.body)).not.toMatch(/secret|prive/)
   })
 
   it("cesse les appels après connexion et pendant la résolution de session", () => {
@@ -162,18 +166,24 @@ describe("mesure des seules pages publiques sans session", () => {
   })
 
   it.each(["", "http://mesure.example/", "invalide", "https://login:secret@mesure.example/", "https://mesure.example/?token=secret"])("aucun appel avec URL absente ou invalide : %s", (adresse) => {
-    vi.stubEnv("NEXT_PUBLIC_MATOMO_URL", adresse)
+    vi.stubEnv("NEXT_PUBLIC_SYNALYSE_URL", adresse)
     rendre(MesureAudience)
     expect(requete).not.toHaveBeenCalled()
   })
 
-  it.each(["", "0", "abc"])("aucun appel avec identifiant de site invalide : %s", (id) => {
-    vi.stubEnv("NEXT_PUBLIC_MATOMO_SITE_ID", id)
+  it.each(["", "7", "clé du site", "0123456789abcdef/../"])("aucun appel avec clé de site absente ou invalide : %s", (cle) => {
+    vi.stubEnv("NEXT_PUBLIC_SYNALYSE_CLE", cle)
     rendre(MesureAudience)
     expect(requete).not.toHaveBeenCalled()
   })
 
-  it("ne bloque pas la navigation si Matomo est indisponible", async () => {
+  it("accepte une installation sans barre finale", () => {
+    vi.stubEnv("NEXT_PUBLIC_SYNALYSE_URL", "https://mesure.example/statistiques")
+    rendre(MesureAudience)
+    expect(requete.mock.calls[0][0]).toBe("https://mesure.example/statistiques/i")
+  })
+
+  it("ne bloque pas la navigation si Synalyse est indisponible", async () => {
     requete.mockRejectedValue(new Error("Réseau indisponible"))
     expect(() => rendre(MesureAudience)).not.toThrow()
     await Promise.resolve()
@@ -209,7 +219,7 @@ describe("opposition depuis les commandes réellement affichées", () => {
     expect(requete).toHaveBeenCalledTimes(1)
   })
 
-  it("le bouton de confidentialité refuse sans requête Matomo et conserve les autres choix", () => {
+  it("le bouton de confidentialité refuse sans requête de mesure et conserve les autres choix", () => {
     stockage.set(CLE_CHOIX_COOKIES, JSON.stringify({ marketing: false, personnalisation: true }))
     rendre(OppositionMesureAudience)
     const arbre = rendre(OppositionMesureAudience)
@@ -224,6 +234,129 @@ describe("opposition depuis les commandes réellement affichées", () => {
     stockage.set(CLE_CHOIX_COOKIES, "illisible")
     rendre(MesureAudience)
     vi.stubGlobal("localStorage", { getItem: () => { throw new Error("Stockage inaccessible") } })
+    rendre(MesureAudience)
+    expect(requete).not.toHaveBeenCalled()
+  })
+})
+
+describe("mesure détaillée, seulement après accord", () => {
+  const DETAIL = "76543210fedcba9876543210"
+  const details = () => requete.mock.calls
+    .filter(([url]) => String(url).endsWith("/i"))
+    .map(([, options]) => JSON.parse(String(options?.body)))
+    .filter((corps) => corps.k === DETAIL)
+  const accepter = (date = new Date(), mesure: string | null = ACCORD_MESURE) =>
+    stockage.set(CLE_CHOIX_COOKIES, JSON.stringify({ analytics: true, mesure, date: date.toISOString() }))
+
+  it("sans choix, rien n'est envoyé en détail ni écrit dans le navigateur", () => {
+    rendre(MesureAudience)
+    expect(requete).toHaveBeenCalledTimes(1)
+    expect(envoi()).not.toHaveProperty("d")
+    expect(stockage.size).toBe(0)
+  })
+
+  it("un accord donné pour la mesure anonyme n'ouvre qu'elle, sans faire revenir le bandeau", () => {
+    accepter(new Date(), null)
+    rendre(MesureAudience)
+    expect(requete).toHaveBeenCalledTimes(1)
+    expect(envoi()).not.toHaveProperty("d")
+    expect(details()).toEqual([])
+    expect(stockage.has(CLE_VISITEUR_MESURE)).toBe(false)
+    simulation.etats = []
+    rendre(CookieBanner)
+    expect(rendre(CookieBanner)).toBeNull()
+  })
+
+  it("passé trois ans, le bandeau redemande un choix ; pas avant", () => {
+    accepter(new Date(Date.now() - 1094 * 86_400_000), null)
+    rendre(CookieBanner)
+    expect(rendre(CookieBanner)).toBeNull()
+    accepter(new Date(Date.now() - 1096 * 86_400_000), null)
+    simulation.etats = []
+    rendre(CookieBanner)
+    expect(rendre(CookieBanner)).not.toBeNull()
+  })
+
+  it("un accord en cours ne fait pas revenir le bandeau ; périmé, il ne vaut plus rien", () => {
+    accepter()
+    rendre(CookieBanner)
+    expect(rendre(CookieBanner)).toBeNull()
+    accepter(new Date(Date.now() - DUREE_CHOIX_MS - 60_000))
+    stockage.set(CLE_VISITEUR_MESURE, "ancien-numero")
+    simulation.etats = []
+    rendre(MesureAudience)
+    expect(details()).toEqual([])
+  })
+
+  it("« Tout accepter » envoie aussitôt la page d'arrivée, avec sa campagne et rien d'autre de l'adresse", async () => {
+    window.location.search = "?token=secret&utm_source=lettre&utm_campaign=noel&email=ana%40exemple.test"
+    rendre(MesureAudience)
+    expect(requete).toHaveBeenCalledTimes(1)
+    simulation.etats = []
+    rendre(CookieBanner)
+    await trouverBouton(rendre(CookieBanner), "Tout accepter")!.props.onClick!()
+    const [corps, ...autres] = details()
+    expect(autres).toEqual([])
+    expect(corps).toEqual({
+      k: DETAIL, d: stockage.get(CLE_VISITEUR_MESURE), l: "fr-FR",
+      e: [{ t: "pageview", u: "https://gleba.example/tarifs?utm_source=lettre&utm_campaign=noel" }],
+    })
+    expect(corps.d).toMatch(/^[0-9a-f-]{36}$/)
+    expect(JSON.stringify(requete.mock.calls)).not.toMatch(/secret|ana%40|ana@/)
+  })
+
+  it("garde le même numéro d'une page à l'autre, à côté de la mesure anonyme", () => {
+    accepter()
+    rendre(MesureAudience)
+    rendre(MesureAudience)
+    simulation.chemin = "/"
+    rendre(MesureAudience)
+    expect(requete).toHaveBeenCalledTimes(4)
+    expect(new Set(details().map((corps) => corps.d)).size).toBe(1)
+  })
+
+  it.each(["Tout refuser", "M’opposer à la mesure d’audience"])("%s efface le numéro et arrête les deux mesures", async (libelle) => {
+    accepter()
+    rendre(MesureAudience)
+    expect(stockage.has(CLE_VISITEUR_MESURE)).toBe(true)
+    if (libelle === "Tout refuser") stockage.delete(CLE_CHOIX_COOKIES)
+    const composant = libelle === "Tout refuser" ? CookieBanner : OppositionMesureAudience
+    simulation.etats = []
+    rendre<unknown>(composant)
+    await trouverBouton(rendre<unknown>(composant), libelle)!.props.onClick!()
+    expect(stockage.has(CLE_VISITEUR_MESURE)).toBe(false)
+    requete.mockClear()
+    simulation.etats = []
+    simulation.chemin = "/"
+    rendre(MesureAudience)
+    expect(requete).not.toHaveBeenCalled()
+  })
+
+  it("lever l'opposition ne rend que la mesure anonyme", () => {
+    stockage.set(CLE_CHOIX_COOKIES, JSON.stringify({ analytics: false, marketing: true }))
+    rendre(OppositionMesureAudience)
+    trouverBouton(rendre(OppositionMesureAudience), "Autoriser la mesure sans cookie")!.props.onClick!()
+    expect(JSON.parse(stockage.get(CLE_CHOIX_COOKIES)!)).toEqual({ marketing: true })
+    simulation.etats = []
+    rendre(MesureAudience)
+    expect(requete).toHaveBeenCalledTimes(1)
+    expect(details()).toEqual([])
+  })
+
+  it("sans seconde clé, l'accord n'écrit rien et n'envoie que la mesure anonyme", () => {
+    vi.stubEnv("NEXT_PUBLIC_SYNALYSE_CLE_ACCORD", "")
+    accepter()
+    rendre(MesureAudience)
+    expect(requete).toHaveBeenCalledTimes(1)
+    expect(stockage.has(CLE_VISITEUR_MESURE)).toBe(false)
+  })
+
+  it("aucun détail une fois connecté, ni avec Ne pas me pister", () => {
+    accepter()
+    simulation.status = "authenticated"
+    rendre(MesureAudience)
+    simulation.status = "unauthenticated"
+    vi.stubGlobal("navigator", { doNotTrack: "1" })
     rendre(MesureAudience)
     expect(requete).not.toHaveBeenCalled()
   })

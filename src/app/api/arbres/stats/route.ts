@@ -3,6 +3,7 @@
  * GET /api/arbres/stats - Retourne toutes les stats des arbres
  */
 
+import { jourCivilStocke, jourLocalISO } from '@/lib/jour-civil'
 import { NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
@@ -97,6 +98,10 @@ export async function GET(request: NextRequest) {
     const arbresFruitsTotal = arbresFruitiers + arbresPetitsFruits + arbresLianes
     for (const a of arbresAvecDates) {
       if (!a.datePlantation) continue
+      // Un arbre dont la plantation est encore à venir n'a pas d'âge : son âge
+      // négatif le rangeait parmi les « 0 à 5 ans » (équipe debug, D310).
+      // Comparaison en jours civils : planté aujourd'hui, il compte.
+      if ((jourCivilStocke(a.datePlantation) ?? '') > jourLocalISO(now)) continue
       const ageMs = now.getTime() - new Date(a.datePlantation).getTime()
       const ageYears = ageMs / (1000 * 60 * 60 * 24 * 365.25)
       if (ageYears < 5) pyramideAge.age_0_5++

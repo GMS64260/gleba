@@ -41,7 +41,8 @@ interface SourceUsage {
 export const SOURCES_USAGE: SourceUsage[] = [
   // Maraîchage
   { table: "cultures", groupe: "maraichage", libelle: "Cultures" },
-  { table: "recoltes", groupe: "maraichage", libelle: "Récoltes" },
+  // Récoltes saisies : les parts d'un lot scindé (vente ou sortie partielle) ne comptent pas.
+  { table: "recoltes", groupe: "maraichage", libelle: "Récoltes", filtre: "recolte_origine_id IS NULL" },
   { table: "interventions", groupe: "maraichage", libelle: "Interventions" },
   { table: "irrigations_planifiees", groupe: "maraichage", libelle: "Irrigations" },
   { table: "fertilisations", groupe: "maraichage", libelle: "Fertilisations" },
@@ -172,6 +173,21 @@ export function startOfBucket(d: Date, bucket: Bucket): Date {
     x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7))
   }
   return x
+}
+
+/**
+ * Premier jour (UTC) d'une période de `days` jours civils qui finit
+ * aujourd'hui : « 7 jours » va d'aujourd'hui à J-6.
+ *
+ * Une seule borne pour la liste, la fiche d'un compte et les métriques. Elle
+ * ne dépend pas de la granularité d'affichage : alignée sur le mois, la
+ * période « 30 jours » remontait au 1er du mois précédent et ne concordait
+ * plus avec la fiche, alignée sur la semaine (équipe debug, D67). Et une
+ * fenêtre glissante à la milliseconde, comparée à une colonne de jours,
+ * comptait huit jours sur sept (D88).
+ */
+export function debutPeriode(now: Date, days: number): Date {
+  return new Date(startOfBucket(now, "day").getTime() - (Math.max(1, days) - 1) * 86_400_000)
 }
 
 /** Liste continue des buckets (clés YYYY-MM-DD) entre start et end inclus. */

@@ -11,6 +11,8 @@ import { CalendarClock, Plus, Trash2, Pencil, FileText } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -18,6 +20,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { useToast } from "@/hooks/use-toast"
+import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { confirmDialog } from "@/lib/global-dialog"
 import { useFiliereSelection, filiereMatch } from "@/lib/elevage/filiere-context"
 
@@ -58,6 +61,7 @@ export function ReservationsSubTab() {
   const [naissances, setNaissances] = React.useState<NaissanceOpt[]>([])
   const [open, setOpen] = React.useState(false)
   const [editingId, setEditingId] = React.useState<string | null>(null)
+  const versionLigne = useVersionFiche()
   const [form, setForm] = React.useState(EMPTY)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
 
@@ -92,6 +96,7 @@ export function ReservationsSubTab() {
   const openCreate = () => { setEditingId(null); setForm(EMPTY); setOpen(true) }
   const openEdit = (r: Reservation) => {
     setEditingId(r.id)
+    versionLigne.retenir(r)
     setForm({
       id: r.id, acquereurNom: r.acquereurNom, acquereurEmail: r.acquereurEmail ?? "", acquereurTel: r.acquereurTel ?? "",
       naissanceId: r.naissanceId != null ? String(r.naissanceId) : "", statut: r.statut,
@@ -105,11 +110,16 @@ export function ReservationsSubTab() {
     e.preventDefault()
     if (isSubmitting) return
     if (!form.acquereurNom.trim()) { toast({ variant: "destructive", title: "Nom de l'acquéreur requis" }); return }
+    // D396 — acompte et prix relus ici : le serveur refuse « 150,50 », que le
+    // champ numérique du navigateur transformait selon sa langue.
+    const acompte = lireNombreSaisi(form.acompte)
+    const montant = lireNombreSaisi(form.montant)
+    if (Number.isNaN(acompte) || Number.isNaN(montant)) { toast({ variant: "destructive", title: "Montant illisible", description: "Exemple de saisie : 150,50" }); return }
     const payload = {
       ...(editingId ? { id: editingId } : {}),
       acquereurNom: form.acquereurNom, acquereurEmail: form.acquereurEmail || null, acquereurTel: form.acquereurTel || null,
       naissanceId: form.naissanceId ? Number(form.naissanceId) : null,
-      statut: form.statut, acompte: form.acompte || null, montant: form.montant || null,
+      statut: form.statut, acompte: acompte || null, montant: montant || null,
       dateLivraison: form.dateLivraison || null, notes: form.notes || null,
     }
     setIsSubmitting(true)
@@ -117,8 +127,11 @@ export function ReservationsSubTab() {
       const res = await fetch("/api/elevage/reservations", {
         method: editingId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(editingId ? versionLigne.joindre(payload) : payload),
       })
+      // Réservation modifiée ailleurs : la saisie reste ouverte, un second envoi l'impose.
+      const refusVersion = editingId ? await refusDansDialogue(res, versionLigne) : null
+      if (refusVersion) { toast({ variant: "destructive", title: "Modifiée ailleurs", description: refusVersion }); return }
       if (!res.ok) { const j = await res.json().catch(() => null); toast({ variant: "destructive", title: "Erreur", description: j?.error || "Échec" }); return }
       toast({ title: editingId ? "Réservation modifiée" : "Réservation créée" })
       setOpen(false); fetchData()
@@ -132,7 +145,12 @@ export function ReservationsSubTab() {
       method: "PATCH", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: r.id, statut }),
     })
-    if (res.ok) { setReservations((prev) => prev.map((x) => (x.id === r.id ? { ...x, statut } : x))) }
+    // La ligne reprend la réponse du serveur, version comprise : sinon le formulaire
+    // ouvert juste après serait refusé pour ce propre changement de statut.
+    if (res.ok) {
+      const enregistree = (await res.json().catch(() => null))?.data as Partial<Reservation> | undefined
+      setReservations((prev) => prev.map((x) => (x.id === r.id ? { ...x, statut, ...(enregistree ?? {}) } : x)))
+    }
     else toast({ variant: "destructive", title: "Erreur" })
   }
 
@@ -208,8 +226,8 @@ export function ReservationsSubTab() {
                       <DropdownMenuItem onClick={() => ouvrirApercu(`/api/elevage/reservations/${r.id}/document?type=attestation`, `Projet d'attestation — ${r.acquereurNom}`)}>Projet d’attestation</DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                  <Button variant="ghost" size="sm" onClick={() => openEdit(r)}><Pencil className="h-4 w-4" /></Button>
-                  <Button variant="ghost" size="sm" className="text-red-600" onClick={() => supprimer(r)}><Trash2 className="h-4 w-4" /></Button>
+                  <Button variant="ghost" size="sm" onClick={() => openEdit(r)} aria-label="Modifier la réservation" title="Modifier"><Pencil className="h-4 w-4" aria-hidden="true" /></Button>
+                  <Button variant="ghost" size="sm" className="text-red-600" onClick={() => supprimer(r)} aria-label="Supprimer la réservation" title="Supprimer"><Trash2 className="h-4 w-4" aria-hidden="true" /></Button>
                 </div>
               )
             })}
@@ -239,8 +257,8 @@ export function ReservationsSubTab() {
               </Select>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-2"><Label>Acompte (€)</Label><Input type="number" step="0.01" value={form.acompte} onChange={(e) => setForm((f) => ({ ...f, acompte: e.target.value }))} /></div>
-              <div className="space-y-2"><Label>Prix (€)</Label><Input type="number" step="0.01" value={form.montant} onChange={(e) => setForm((f) => ({ ...f, montant: e.target.value }))} /></div>
+              <div className="space-y-2"><Label>Acompte (€)</Label><ChampDecimal name="acompte" value={form.acompte} onValeur={(v) => setForm((f) => ({ ...f, acompte: v }))} /></div>
+              <div className="space-y-2"><Label>Prix (€)</Label><ChampDecimal name="montant" value={form.montant} onValeur={(v) => setForm((f) => ({ ...f, montant: v }))} /></div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">

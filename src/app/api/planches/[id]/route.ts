@@ -14,8 +14,9 @@ import { invalidateKpi } from '@/lib/kpi'
 import { resoudreIdPlanche } from '@/lib/planches/resolution'
 import { compterTracesPlanches, refusSuppressionPlanche } from '@/lib/planches/traces'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
+import { masquerItinerairesPrives } from '@/lib/rotations/itp-etapes'
 import { parcelleRefusee } from '@/lib/parcelles/appartenance'
-import { surfacePlanche } from '@/lib/planches/surface'
+import { surfaceRetenue } from '@/lib/planches/surface'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -76,8 +77,14 @@ export async function GET(
     }
 
     // ITP des étapes de rotation, espèce et variété des cultures : jamais l'id
-    // de l'auteur d'une entrée partagée par un autre compte (revue 2026-10-20).
-    return NextResponse.json(masquerReferentielsEmbarques(planche, session!.user.id))
+    // de l'auteur d'une entrée partagée par un autre compte (revue 2026-10-20),
+    // ni l'ITP d'une étape resté privé.
+    const userId = session!.user.id
+    const rotation = planche.rotation && {
+      ...planche.rotation,
+      details: masquerItinerairesPrives(planche.rotation.details, userId),
+    }
+    return NextResponse.json(masquerReferentielsEmbarques({ ...planche, rotation }, userId))
   } catch (error) {
     console.error('GET /api/planches/[id] error:', error)
     return NextResponse.json(
@@ -153,8 +160,12 @@ export async function PUT(
     const dimensionEffacee =
       ('largeur' in data && data.largeur == null && existing.largeur != null) ||
       ('longueur' in data && data.longueur == null && existing.longueur != null)
-    const surface =
-      surfacePlanche(largeur, longueur) ?? ('surface' in data ? data.surface : dimensionEffacee ? null : undefined)
+    // Une dimension à zéro retire la surface, comme une dimension effacée (D337).
+    const surface = surfaceRetenue(
+      largeur,
+      longueur,
+      'surface' in data ? data.surface : dimensionEffacee ? null : undefined,
+    )
 
     // Mise à jour
     const planche = await prisma.planche.update({

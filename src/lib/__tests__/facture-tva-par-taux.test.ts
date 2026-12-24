@@ -28,6 +28,15 @@ describe('ventilation de la TVA par taux des factures structurées', () => {
     expect(ventilerTvaParTaux(lignes, 2.95)).not.toBeNull()
   })
 
+  it('arrondit en décimal : 23 € à 5,5 % font 1,27 € de TVA, comme à la création de la pièce (D341)', () => {
+    // 23 × 5,5 / 100 = 1,265 : l'arrondi binaire rendait 1,26 et aucune
+    // ventilation ne retrouvait le total 3,37, d'où un refus de l'export.
+    expect(ventilerTvaParTaux([l(23, 5.5), l(100, 2.1)], 3.37)).toEqual([
+      { taux: 2.1, base: 100, tva: 2.1 },
+      { taux: 5.5, base: 23, tva: 1.27 },
+    ])
+  })
+
   it('refuse un total qu’aucun arrondi ne retrouve', () => {
     expect(ventilerTvaParTaux([l(100, 20)], 19)).toBeNull()
     expect(ventilerTvaParTaux([l(1, 5.5), l(1, 5.5), l(1, 5.5)], 0.2)).toBeNull()
@@ -35,5 +44,14 @@ describe('ventilation de la TVA par taux des factures structurées', () => {
 
   it('franchise : taux nul, TVA nulle', () => {
     expect(ventilerTvaParTaux([l(40, 0), l(2.5, 0)], 0)).toEqual([{ taux: 0, base: 42.5, tva: 0 }])
+  })
+
+  // Une pièce enregistrée avant D341 a été arrondie en binaire (1,005 → 1,00) :
+  // son total doit rester retrouvé, sinon son export serait refusé après coup.
+  it("retrouve encore le total d'une pièce arrondie en binaire avant D341", () => {
+    const lignes = [{ netAmount: 20.1, vatRate: 5 }] // TVA 1,005 : 1,01 en décimal, 1,00 en binaire
+    expect(Math.round(20.1 * 5 / 100 * 100)).toBe(100)
+    expect(ventilerTvaParTaux(lignes, 1.0)).toEqual([{ taux: 5, base: 20.1, tva: 1 }])
+    expect(ventilerTvaParTaux(lignes, 1.01)).toEqual([{ taux: 5, base: 20.1, tva: 1.01 }])
   })
 })

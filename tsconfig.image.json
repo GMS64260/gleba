@@ -1,0 +1,21 @@
+{
+  // Contrôle de types de l'image de production (Dockerfile). Les fichiers de
+  // test n'y sont jamais livrés : les vérifier là épuisait le tas du
+  // compilateur. `npx tsc --noEmit` (CI et poste de travail) les couvre.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // Un seul passage dans l'image : le fichier d'état ne servirait jamais.
+    "incremental": false
+  },
+  "exclude": [
+    "node_modules",
+    "mcp-server",
+    "scripts/qa/serie-assistant-*.ts",
+    "scripts/banc-essai-assistant.ts",
+    "src/**/__tests__/**",
+    "vitest.config.ts",
+    "vitest.integration.config.ts",
+    "**/*.test.ts",
+    "**/*.test.tsx"
+  ]
+}

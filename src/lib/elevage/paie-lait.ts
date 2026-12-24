@@ -1,3 +1,4 @@
+import { arrondiCentimes } from '@/lib/comptabilite/arrondi'
 /**
  * Paie du lait (PROMPT 26) — fonctions pures.
  *
@@ -29,10 +30,35 @@ export const GRILLE_DEFAUT: GrilleQualite = {
   malusGermes: 15,
 }
 
-/** Montant HT d'une paie : (litres/1000) × prix base + prime − pénalité. */
+/**
+ * Valeur telle que la garde une colonne `numeric(…, 2)` : arrondie au demi
+ * supérieur, loin de zéro, sur l'écriture DÉCIMALE du nombre. `10.075 * 100`
+ * vaut 1007,4999… en binaire : arrondi là-dessus, la prime comptait 10,07 dans
+ * le total alors que la base enregistrait 10,08 (un centime d'écart dans la
+ * paie et le FEC, équipe debug, D262).
+ */
+export const auCentime = (n: number) => arrondiCentimes(n) / 100
+
+/**
+ * TVA et TTC d'une paie, au centime : mêmes montants dans l'écriture, le FEC et
+ * Économie du lait. Gardée brute, une paie de 501 € valait 528,555 € : deux
+ * paies affichaient 1 057,11 € contre 1 057,12 € au FEC (revue du 2026-12-19).
+ */
+export function montantsPaieTtc(montantHT: number, tauxTVA: number) {
+  const ht = auCentime(montantHT)
+  const montantTVA = auCentime((ht * tauxTVA) / 100)
+  return { montantHT: ht, montantTVA, montantTTC: auCentime(ht + montantTVA) }
+}
+
+/**
+ * Montant HT d'une paie : (litres/1000) × prix base + prime − pénalité.
+ * Chaque terme est arrondi au centime AVANT le calcul, comme il est stocké :
+ * calculé sur les saisies brutes, le total différait de la somme de ses
+ * montants relus (85,998 arrondi à 86,00 pour 85 + 2,34 − 1,35, D189).
+ */
 export function montantPaie(litres: number, prixBaseMille: number, prime = 0, penalite = 0): number {
-  const base = (litres / 1000) * prixBaseMille
-  return Math.round((base + prime - penalite) * 100) / 100
+  const base = (auCentime(litres) / 1000) * auCentime(prixBaseMille)
+  return auCentime(auCentime(base) + auCentime(prime) - auCentime(penalite))
 }
 
 export type QualiteLait = { tb?: number | null; tp?: number | null; cellules?: number | null; germes?: number | null }
@@ -60,4 +86,38 @@ export function estimePrimeQualite(
     prime: Math.round(primeParMille * mille * 100) / 100,
     penalite: Math.round(malusParMille * mille * 100) / 100,
   }
+}
+
+type LivraisonQualite = {
+  litres: number | string
+  tb?: number | string | null
+  tp?: number | string | null
+  cellules?: number | string | null
+  germes?: number | string | null
+}
+
+/**
+ * Qualité moyenne d'un ensemble de livraisons, pondérée par le volume.
+ *
+ * Un taux est une grandeur du lait livré : 3 L à TB 40 et 97 L à TB 60 font
+ * un lait à 59,4, pas à 50. La moyenne simple donnait le même poids aux deux
+ * livraisons et faussait la prime estimée (équipe debug, D99). Chaque taux est
+ * moyenné sur les seules livraisons qui le renseignent ; `null` si aucune.
+ */
+export function qualiteLivraisonsPonderee(livraisons: LivraisonQualite[]): Required<QualiteLait> {
+  const moyenne = (cle: 'tb' | 'tp' | 'cellules' | 'germes'): number | null => {
+    let somme = 0
+    let volume = 0
+    for (const l of livraisons) {
+      const brut = l[cle]
+      if (brut === null || brut === undefined || brut === '') continue
+      const taux = Number(brut)
+      const litres = Number(l.litres)
+      if (!Number.isFinite(taux) || !Number.isFinite(litres) || litres <= 0) continue
+      somme += taux * litres
+      volume += litres
+    }
+    return volume > 0 ? somme / volume : null
+  }
+  return { tb: moyenne('tb'), tp: moyenne('tp'), cellules: moyenne('cellules'), germes: moyenne('germes') }
 }

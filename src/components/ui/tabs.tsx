@@ -76,6 +76,21 @@ function collectTabValues(children: React.ReactNode): string[] {
 }
 
 /**
+ * Faut-il mémoriser la valeur d'un groupe d'onglets contrôlé, changée par le
+ * code de l'écran ? Oui si elle a changé depuis le rendu précédent sous la
+ * même clé de stockage et qu'elle désigne un onglet existant. Non à la
+ * première passe avec une clé : la restauration de la préférence décide.
+ */
+export function ongletAMemoriser(
+  avant: { cle: string | null; valeur: string | undefined },
+  cle: string,
+  valeur: string,
+  onglets: readonly string[],
+): boolean {
+  return avant.cle === cle && avant.valeur !== valeur && onglets.includes(valeur)
+}
+
+/**
  * Racine d'onglets avec mémorisation transverse.
  *
  * - clé isolée par route, groupe d'onglets et utilisateur ;
@@ -106,15 +121,35 @@ const Tabs = React.forwardRef<
     const currentParams = new URLSearchParams(window.location.search)
     const hasExplicitDeepLink = Array.from(currentParams.values()).some((requested) => allowedValues.includes(requested))
     if (hasExplicitDeepLink) return
-    const stored = window.localStorage.getItem(storageKey)
+    // Stockage refusé (navigation privée, quota) : l'écran reste utilisable.
+    let stored: string | null = null
+    try { stored = window.localStorage.getItem(storageKey) } catch { return }
     if (!stored || !allowedValues.includes(stored)) return
     if (controlled) onValueChangeRef.current?.(stored)
     else setInternalValue(stored)
   }, [controlled, signature, storageKey])
 
+  // Un onglet choisi par le code de l'écran (carte, bouton « tout afficher »)
+  // est mémorisé comme un clic sur l'onglet : sinon l'ancien filtre revenait
+  // au rechargement (équipe debug, D254). La première passe avec une clé de
+  // stockage laisse la restauration ci-dessus décider.
+  const precedente = React.useRef<{ cle: string | null; valeur: string | undefined }>({ cle: null, valeur: undefined })
+  React.useEffect(() => {
+    const avant = precedente.current
+    precedente.current = { cle: storageKey, valeur: value }
+    if (controlled && storageKey && value !== undefined && ongletAMemoriser(avant, storageKey, value, signature.split("|"))) {
+      // Un onglet imposé par l'adresse (lien de recherche, de notification) ne
+      // remplace pas la préférence : seul un choix fait dans l'écran la change.
+      if (Array.from(new URLSearchParams(window.location.search).values()).includes(value)) return
+      // Dans un effet, une erreur de stockage démonterait l'écran : elle est ignorée.
+      try { window.localStorage.setItem(storageKey, value) } catch { /* préférence non mémorisée */ }
+    }
+  }, [controlled, signature, storageKey, value])
+
   const handleValueChange = React.useCallback((next: string) => {
     if (!controlled) setInternalValue(next)
-    if (storageKey) window.localStorage.setItem(storageKey, next)
+    // Un stockage refusé (quota, navigation privée) ne bloque pas le changement d'onglet.
+    if (storageKey) { try { window.localStorage.setItem(storageKey, next) } catch { /* préférence non mémorisée */ } }
     onValueChangeRef.current?.(next)
   }, [controlled, storageKey])
 

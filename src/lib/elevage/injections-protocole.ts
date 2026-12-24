@@ -36,6 +36,7 @@
  *    garde son heure réelle (ticket cmvnp6s3z, 2026-10-25).
  */
 
+import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { Prisma } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
 import { calendrierInjections, derniereInjectionActive, ajouterJours, type InjectionEtat } from './injections'
@@ -152,6 +153,7 @@ export function fenetresAttenteDepuisInjections(injections: InjectionEtat[], del
 import prisma from '@/lib/prisma'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ciblesLaitAffectees, resyncEcartementLait } from './attente-lait'
+import { fromagesTouchesParEcartement, type SignalementFromages } from './fromages-lait-ecarte'
 import { fenetreSoin, restituerPrelevement } from './suppression-soin'
 import { debutJourCivilSoin } from './stock-medicament'
 import { invalidateKpi } from '@/lib/kpi'
@@ -161,7 +163,7 @@ import type { DelaiAttente, RefusDelaisAttente } from './delais-saisie-libre'
 import { delaisFinaux, refusDelaisInvalides, refusDelaisValidationSoin, RefusDelaisSousVerrou } from './delais-validation-soin'
 
 export type ResultatEcriture<T> =
-  | { ok: true; soin: T }
+  | { ok: true; soin: T; fromagesEcartes?: SignalementFromages | null }
   | { ok: false; status: number; error: string; code?: string; delaisManquants?: DelaiAttente[] }
 
 export interface DatationInjection {
@@ -256,6 +258,7 @@ export async function daterInjection(
   }
   const delaisFournis = datation.delais !== undefined && Object.values(datation.delais).some((v) => v !== undefined)
 
+  let fromagesEcartes: SignalementFromages | null = null
   try {
     const result = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, userId)
@@ -352,15 +355,16 @@ export async function daterInjection(
           : null
       }
 
-      const updated = await tx.soinAnimal.update({ where: { id: soinId }, data })
+      // Date, « fait » et délais figurent dans le formulaire du soin : sa version avance.
+      const updated = await tx.soinAnimal.update({ where: { id: soinId }, data: { ...data, ...INCREMENT_VERSION } })
       const cibles = await ciblesLaitAffectees(tx, userId, courant.animalId, courant.lotId)
       const f = fenetreSoin(courant.date, updated.date, courant.finAttenteLait, updated.finAttenteLait)
-      if (f) await resyncEcartementLait(tx, userId, cibles, f.min, f.max)
+      if (f) fromagesEcartes = await fromagesTouchesParEcartement(tx, userId, (await resyncEcartementLait(tx, userId, cibles, f.min, f.max)).ecartees)
       if (options.dansTransaction) await options.dansTransaction(tx, updated)
       return { ...updated, injections: apres }
     })
     invalidateKpi(userId)
-    return { ok: true, soin: result }
+    return { ok: true, soin: result, fromagesEcartes }
   } catch (error) {
     if (error instanceof RefusSousVerrou) return error.resultat
     if (error instanceof RefusDelaisSousVerrou) return refusDelais(error.refus)
@@ -432,6 +436,7 @@ export async function mettreAJourProtocoleSoin(
   }
   const delaisFournis = protocole.tempsAttenteLaitJ !== undefined || protocole.tempsAttenteOeufsJ !== undefined || protocole.tempsAttenteViandeJ !== undefined
 
+  let fromagesEcartes: SignalementFromages | null = null
   const result = await prisma.$transaction(async (tx) => {
     await verrouillerReglements(tx, userId)
     // Délais non fournis relus sous le mutex : une correction concurrente des
@@ -443,7 +448,8 @@ export async function mettreAJourProtocoleSoin(
     }) ?? existing
     const delais = delaisFinaux(stockes, protocole)
     if (delaisFournis) Object.assign(data, delais, { delaiAttenteSource: 'prescription' })
-    await tx.soinAnimal.update({ where: { id: soinId }, data })
+    // Produit, notes et délais figurent dans le formulaire du soin : sa version avance.
+    await tx.soinAnimal.update({ where: { id: soinId }, data: { ...data, ...INCREMENT_VERSION } })
     const avant = await lireInjections(tx, userId, soinId)
     const premiereRealisee = avant.some((i) => i.numero === 1 && i.statut === 'realisee')
     await synchroniserInjections(tx, userId, soinId, { debut, nombre, intervalleHeures: nombre > 1 ? intervalle : null }, {
@@ -462,9 +468,9 @@ export async function mettreAJourProtocoleSoin(
     })
     const cibles = await ciblesLaitAffectees(tx, userId, existing.animalId, existing.lotId)
     const f = fenetreSoin(existing.date, existing.finAttenteLait, updated.date, updated.finAttenteLait)
-    if (f) await resyncEcartementLait(tx, userId, cibles, f.min, f.max)
+    if (f) fromagesEcartes = await fromagesTouchesParEcartement(tx, userId, (await resyncEcartementLait(tx, userId, cibles, f.min, f.max)).ecartees)
     return { ...updated, injections }
   })
   invalidateKpi(userId)
-  return { ok: true, soin: result }
+  return { ok: true, soin: result, fromagesEcartes }
 }

@@ -8,6 +8,7 @@
 import * as React from "react"
 import { Check, X } from "lucide-react"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface InlineEditFieldProps {
   value: string | number | null
@@ -22,6 +23,8 @@ interface InlineEditFieldProps {
   step?: string
   /** Libellé affiché d'une valeur (liste et lecture), la valeur enregistrée restant inchangée. */
   libelle?: (valeur: string) => string
+  /** Membre en consultation : la valeur se lit, sans commande d'édition. */
+  lectureSeule?: boolean
 }
 
 export function InlineEditField({
@@ -35,6 +38,7 @@ export function InlineEditField({
   className = '',
   step,
   libelle,
+  lectureSeule = false,
 }: InlineEditFieldProps) {
   const [isEditing, setIsEditing] = React.useState(false)
   const [editValue, setEditValue] = React.useState('')
@@ -81,17 +85,24 @@ export function InlineEditField({
     }
   }
 
+  if (lectureSeule) {
+    return <span className={`inline-block px-2 py-1 ${className}`}>{displayValue}</span>
+  }
+
   if (!isEditing) {
     return (
-      <span
+      // D425 — un vrai bouton : la cellule se modifie aussi au clavier et se
+      // présente comme une commande aux lecteurs d'écran.
+      <button
+        type="button"
         onClick={handleEdit}
         // PROMPT 20c — Indicateur visuel d'édition rapide :
         // underline dotted en hover + curseur "text", tooltip explicite
-        className={`cursor-text hover:bg-yellow-50 hover:ring-1 hover:ring-yellow-400 hover:underline hover:decoration-dotted hover:decoration-yellow-500 rounded px-2 py-1 transition-all ${className}`}
+        className={`cursor-text text-left hover:bg-yellow-50 hover:ring-1 hover:ring-yellow-400 hover:underline hover:decoration-dotted hover:decoration-yellow-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yellow-500 rounded px-2 py-1 transition-all ${className}`}
         title="Cliquez pour éditer (Entrée = valider, Échap = annuler)"
       >
         {displayValue}
-      </span>
+      </button>
     )
   }
 
@@ -164,16 +175,29 @@ export function InlineEditField({
 
   return (
     <div className="flex items-center gap-1">
-      <input
-        ref={inputRef as React.RefObject<HTMLInputElement>}
-        type={type}
-        value={editValue}
-        onChange={(e) => setEditValue(e.target.value)}
-        onKeyDown={handleKeyDown}
-        disabled={isSaving}
-        step={type === 'number' ? step ?? '0.1' : undefined}
-        className="w-full rounded border border-green-500 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
-      />
+      {type === 'number' ? (
+        // Champ en texte : la virgule se tape, la valeur gardée reste en notation à point.
+        <ChampNombre
+          brut
+          ref={inputRef as React.RefObject<HTMLInputElement>}
+          entier={step === '1'}
+          value={editValue}
+          onChange={(e) => setEditValue(e.target.value)}
+          onKeyDown={handleKeyDown}
+          disabled={isSaving}
+          className="w-full rounded border border-green-500 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
+        />
+      ) : (
+        <input
+          ref={inputRef as React.RefObject<HTMLInputElement>}
+          type="text"
+          value={editValue}
+          onChange={(e) => setEditValue(e.target.value)}
+          onKeyDown={handleKeyDown}
+          disabled={isSaving}
+          className="w-full rounded border border-green-500 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
+        />
+      )}
       <button
         onClick={handleSave}
         disabled={isSaving}

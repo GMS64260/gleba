@@ -5,6 +5,7 @@
 'use client'
 
 import * as React from 'react'
+import { ChampDecimalNombre, ChampNombre } from '@/components/ui/champ-decimal'
 import { AbonnementSection } from '@/components/abonnement/AbonnementSection'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -24,10 +25,12 @@ import { MODULES, MODULE_IDS, type ModuleId } from '@/lib/modules'
 import { useElevageModes } from '@/hooks/use-elevage-modes'
 import { ELEVAGE_MODES, ELEVAGE_MODE_IDS, type ElevageModeId } from '@/lib/elevage-modes'
 import { seDeconnecter } from '@/lib/deconnexion'
+import { messageErreurReponse } from '@/lib/api-erreur'
 import { confirmDialog } from '@/lib/global-dialog'
 import { todayLocalISO } from '@/lib/format-utils'
 import { useIsDemoAccount } from '@/hooks/use-is-demo'
 import { MESSAGES_REFUS_DEMO } from '@/lib/demo'
+import { nettoyerReglagesPlan, refusReglagesPlan } from '@/lib/jardin/reglages-plan'
 import { DEFAULT_NOTIF_PREFS, parseNotifPrefs, type NotifPrefs } from '@/lib/notifications/prefs'
 import {
   BRIEFING_AUTO_PAR_DEFAUT,
@@ -220,7 +223,7 @@ function ParametresContent() {
       if (stored) {
         try {
           const parsed = JSON.parse(stored)
-          setSettings({ ...defaultSettings, ...parsed })
+          setSettings(nettoyerReglagesPlan({ ...defaultSettings, ...parsed }, defaultSettings))
         } catch {
           // ignore
         }
@@ -232,7 +235,7 @@ function ParametresContent() {
         const prefs = await res.json()
         const remote = prefs?.[SETTINGS_PREF_KEY]
         if (remote && typeof remote === 'object' && !cancelled) {
-          const merged = { ...defaultSettings, ...remote }
+          const merged = nettoyerReglagesPlan({ ...defaultSettings, ...remote }, defaultSettings)
           setSettings(merged)
           localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged))
           setServerSynced(true)
@@ -348,6 +351,13 @@ function ParametresContent() {
   }
 
   const handleSave = async () => {
+    // Les attributs min / max des champs ne bloquent rien (le bouton n'est pas
+    // dans un formulaire) : refus ici, avant toute écriture (D344).
+    const refus = refusReglagesPlan(settings)
+    if (refus) {
+      toast({ variant: 'destructive', title: 'Réglages non enregistrés', description: refus })
+      return
+    }
     setSaving(true)
     // BUG #10 : on écrit localStorage SYNCHRONIQUEMENT (UX immédiate) puis
     // on POST au serveur. Si le POST échoue, on prévient l'utilisateur que
@@ -522,7 +532,7 @@ function ParametresContent() {
         title: 'Sauvegarde complète téléchargée',
         description: avertissement
           ? `${avertissement} Conservez ce fichier précieusement.`
-          : 'Conservez ce fichier précieusement. Il contient toutes vos données.',
+          : 'Conservez ce fichier précieusement. Il contient vos données de ferme.',
       })
     } catch {
       toast({
@@ -547,7 +557,9 @@ function ParametresContent() {
       'Restaurer une sauvegarde complète ?\n\n' +
         'Recommandé sur un compte VIERGE (instance fraîchement installée). ' +
         "Sur un compte déjà rempli, l'import est annulé pour éviter tout conflit — " +
-        'aucune donnée existante ne sera modifiée.\n\nContinuer ?'
+        'aucune donnée existante ne sera modifiée.\n\n' +
+        'Après « Supprimer mes données de culture », ce qui a été gardé (parcelles, stocks, réglages…) ' +
+        'reprend les valeurs de la sauvegarde.\n\nContinuer ?'
     )
     if (!ok) {
       if (fullFileInputRef.current) fullFileInputRef.current.value = ''
@@ -568,9 +580,10 @@ function ParametresContent() {
       const warn = Array.isArray(result.warnings) && result.warnings.length
         ? ` (${result.warnings.length} avertissement${result.warnings.length > 1 ? 's' : ''})`
         : ''
+      const aVerifier: string[] = warn ? result.warnings.filter((texte: string) => texte.startsWith('À vérifier')) : []
       toast({
         title: 'Restauration réussie',
-        description: (result.message || 'Données restaurées') + warn,
+        description: [(result.message || 'Données restaurées') + warn, ...aVerifier].join('. '),
       })
     } catch (err) {
       toast({
@@ -644,25 +657,29 @@ function ParametresContent() {
         body: JSON.stringify(passwordRequis ? { password: deleteAccountPassword } : {}),
       })
 
-      const result = await response.json()
-      if (!response.ok) {
-        throw new Error(result.error || 'Erreur lors de la suppression du compte')
-      }
+      // 404 : une demande partie en même temps, d'un autre onglet ou de l'administration, a abouti.
+      if (!response.ok && response.status !== 404) throw new Error(await messageErreurReponse(response))
 
       setDeleteAccountDialogOpen(false)
       toast({
         title: 'Compte supprimé',
-        description: 'Vos données ont été effacées. Un email de confirmation vous a été envoyé.',
+        description: `Vos données ont été effacées.${response.ok ? ' Un email de confirmation vous a été envoyé.' : ''}`,
+        duration: 20000,
       })
 
       // Le compte n'existe plus : on ferme la session côté client pour éviter
-      // de naviguer avec un JWT qui ne référence plus aucun utilisateur.
-      await seDeconnecter({ callbackUrl: '/' })
+      // de naviguer avec un JWT qui ne référence plus aucun utilisateur. Si le
+      // réseau tombe ici, l'annonce reste : le compte, lui, est bien supprimé.
+      await seDeconnecter({ callbackUrl: '/' }).catch(() => setDeletingAccount(false))
     } catch (err) {
       toast({
         variant: 'destructive',
         title: 'Erreur',
-        description: err instanceof Error ? err.message : 'Impossible de supprimer le compte',
+        // `fetch` n'échoue ainsi que sans réponse : la suppression a pu aboutir.
+        description: err instanceof TypeError
+          ? 'La réponse n’est pas arrivée. Si vous recevez l’email de confirmation, votre compte est supprimé ; sinon, recommencez.'
+          : err instanceof Error ? err.message : 'Impossible de supprimer le compte',
+        duration: 20000,
       })
       setDeletingAccount(false)
     } finally {
@@ -794,8 +811,7 @@ function ParametresContent() {
               <div className="grid grid-cols-3 gap-4">
                 <div>
                   <label htmlFor="jardin-planWidth" className="block text-sm text-slate-600 mb-1">Largeur (m)</label>
-                  <input id="jardin-planWidth"
-                    type="number"
+                  <ChampNombre brut id="jardin-planWidth"
                     name="planWidth"
                     value={settings.planWidth}
                     onChange={handleChange}
@@ -806,8 +822,7 @@ function ParametresContent() {
                 </div>
                 <div>
                   <label htmlFor="jardin-planHeight" className="block text-sm text-slate-600 mb-1">Hauteur (m)</label>
-                  <input id="jardin-planHeight"
-                    type="number"
+                  <ChampNombre brut id="jardin-planHeight"
                     name="planHeight"
                     value={settings.planHeight}
                     onChange={handleChange}
@@ -818,8 +833,7 @@ function ParametresContent() {
                 </div>
                 <div>
                   <label htmlFor="jardin-gridSize" className="block text-sm text-slate-600 mb-1">Grille (m)</label>
-                  <input id="jardin-gridSize"
-                    type="number"
+                  <ChampNombre brut id="jardin-gridSize"
                     name="gridSize"
                     value={settings.gridSize}
                     onChange={handleChange}
@@ -840,27 +854,19 @@ function ParametresContent() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="jardin-defaultPlancheLargeur" className="block text-sm text-slate-600 mb-1">Largeur (m)</label>
-                  <input id="jardin-defaultPlancheLargeur"
-                    type="number"
+                  <ChampDecimalNombre id="jardin-defaultPlancheLargeur"
                     name="defaultPlancheLargeur"
                     value={settings.defaultPlancheLargeur}
-                    onChange={handleChange}
-                    min="0.3"
-                    max="2"
-                    step="0.1"
+                    onNombre={(n) => setSettings((prev) => ({ ...prev, defaultPlancheLargeur: n ?? 0 }))}
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
                   <label htmlFor="jardin-defaultPlancheLongueur" className="block text-sm text-slate-600 mb-1">Longueur (m)</label>
-                  <input id="jardin-defaultPlancheLongueur"
-                    type="number"
+                  <ChampDecimalNombre id="jardin-defaultPlancheLongueur"
                     name="defaultPlancheLongueur"
                     value={settings.defaultPlancheLongueur}
-                    onChange={handleChange}
-                    min="1"
-                    max="50"
-                    step="0.5"
+                    onNombre={(n) => setSettings((prev) => ({ ...prev, defaultPlancheLongueur: n ?? 0 }))}
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -1041,8 +1047,10 @@ function ParametresContent() {
               <div className="space-y-3">
                 <h4 className="text-sm font-medium text-slate-900">Sauvegarde complète</h4>
                 <p className="text-sm text-slate-500">
-                  Un seul fichier avec <strong>toutes</strong> vos données : potager, verger,
-                  élevage, comptabilité, stocks, préférences. Vos données vous appartiennent.
+                  Un seul fichier avec vos données de ferme : potager, verger, élevage,
+                  comptabilité, stocks, préférences. La boutique en ligne (produits, commandes)
+                  n’en fait pas partie ; le fichier le rappelle s’il y a lieu. Vos données vous
+                  appartiennent.
                 </p>
                 <Button onClick={handleExportFull} disabled={exportingFull}>
                   {exportingFull ? (
@@ -1059,7 +1067,10 @@ function ParametresContent() {
                 <h4 className="text-sm font-medium text-slate-900">Restaurer / migrer</h4>
                 <p className="text-sm text-slate-500">
                   Importez une sauvegarde complète sur cette instance. À faire sur un
-                  compte <strong>vierge</strong> (ex. votre nouvelle installation).
+                  compte <strong>vierge</strong> (ex. votre nouvelle installation), ou
+                  après avoir supprimé vos données de culture. Un animal, un client, une
+                  facture, une vente ou une dépense, même créée par la vente d&apos;une
+                  récolte, empêche la restauration.
                 </p>
                 <input
                   ref={fullFileInputRef}
@@ -1087,7 +1098,9 @@ function ParametresContent() {
                 <strong>Migrer vers mon propre serveur :</strong> téléchargez votre sauvegarde
                 ici, installez Gleba chez vous (voir la documentation d&apos;auto-hébergement),
                 créez votre compte sur la nouvelle instance, puis restaurez le fichier. Vous
-                récupérez tout, sans repartir de zéro.
+                récupérez vos données de ferme, sans repartir de zéro. Vos contributions à
+                la communauté (avis, signalements, propositions, votes) et vos échanges avec
+                l’assistant ne font pas partie de la sauvegarde.
               </p>
             </div>
           </CardContent>
@@ -1185,8 +1198,10 @@ function ParametresContent() {
                         variant="outline"
                         size="sm"
                         onClick={() => handleCopyMcp(mcpToken, 'token')}
+                        aria-label={mcpCopied === 'token' ? 'Jeton copié' : 'Copier le jeton'}
+                        title="Copier le jeton"
                       >
-                        {mcpCopied === 'token' ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />}
+                        {mcpCopied === 'token' ? <Check aria-hidden="true" className="h-4 w-4 text-green-600" /> : <Copy aria-hidden="true" className="h-4 w-4" />}
                       </Button>
                     </div>
                   </div>
@@ -1248,8 +1263,10 @@ function ParametresContent() {
                     size="sm"
                     className="absolute top-2 right-2 bg-slate-800 text-white hover:bg-slate-700 border-slate-600"
                     onClick={() => handleCopyMcp(claudeDesktopConfig!, 'config')}
+                    aria-label={mcpCopied === 'config' ? 'Configuration copiée' : 'Copier la configuration Claude Desktop'}
+                    title="Copier la configuration"
                   >
-                    {mcpCopied === 'config' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                    {mcpCopied === 'config' ? <Check aria-hidden="true" className="h-4 w-4" /> : <Copy aria-hidden="true" className="h-4 w-4" />}
                   </Button>
                 </div>
 
@@ -1309,11 +1326,13 @@ function ParametresContent() {
               <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
                 <div className="flex-1">
                   <h4 className="text-sm font-medium text-slate-900 mb-1">
-                    Supprimer toutes mes données
+                    Supprimer mes données de culture
                   </h4>
+                  {/* D411 — la portée exacte : la boutique restait publiée sans que rien ne le dise. */}
                   <p className="text-sm text-slate-600">
-                    Supprime toutes vos cultures, planches, récoltes, arbres et objets.
-                    Les référentiels (espèces, ITPs, etc.) sont conservés.
+                    Supprime vos cultures, planches, récoltes, arbres, objets du plan et capteurs connectés.
+                    Sont conservés : les référentiels (espèces, ITP, etc.), la boutique en ligne
+                    et ses produits, l&apos;élevage, la comptabilité et la caisse.
                   </p>
                 </div>
                 <Button
@@ -1333,7 +1352,7 @@ function ParametresContent() {
                   ) : (
                     <>
                       <Trash2 className="h-4 w-4 mr-2" />
-                      Tout supprimer
+                      Supprimer ces données
                     </>
                   )}
                 </Button>
@@ -1352,7 +1371,8 @@ function ParametresContent() {
                   <p className="text-sm text-slate-600">
                     Supprime définitivement votre compte, vos données et vos fichiers.
                     Les fiches de référentiel que vous avez partagées avec la communauté
-                    sont conservées sous le nom « Communauté Gleba ».{' '}
+                    sont conservées sous le nom « Communauté Gleba ». Une fiche privée qui sert
+                    encore à d&apos;autres reste aussi, sans votre nom.{' '}
                     <Link href="/suppression-compte" className="underline underline-offset-2">
                       En savoir plus
                     </Link>
@@ -1413,15 +1433,22 @@ function ParametresContent() {
             <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl bg-red-100">
               <Trash2 className="h-5 w-5 text-red-700" />
             </div>
-            <DialogTitle>Supprimer toutes vos données ?</DialogTitle>
-            <DialogDescription>Cette action est irréversible. Les référentiels Gleba seront conservés.</DialogDescription>
+            <DialogTitle>Supprimer vos données de culture ?</DialogTitle>
+            <DialogDescription>
+              Cette action est irréversible. Elle ne touche ni les référentiels, ni la boutique en ligne
+              (qui reste publiée avec ses produits), ni l&apos;élevage, ni la comptabilité, ni la caisse.
+            </DialogDescription>
           </DialogHeader>
           <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
             <p className="font-medium">Seront définitivement supprimés :</p>
             <ul className="mt-2 list-disc space-y-1 pl-5 text-red-800">
               <li>Cultures, récoltes et irrigations</li>
+              <li>Sorties de stock et comptages des récoltes</li>
               <li>Planches et fertilisations</li>
-              <li>Arbres, objets du jardin et notes</li>
+              <li>Analyses de sol, y compris celles sans planche</li>
+              <li>Arbres, lots transformés et sorties du verger</li>
+              <li>Objets du jardin et notes</li>
+              <li>Capteurs connectés et leurs mesures</li>
             </ul>
           </div>
           <div className="space-y-2">
@@ -1474,7 +1501,10 @@ function ParametresContent() {
             </ul>
             <p className="mt-3 text-xs">
               Vos fiches de référentiel partagées avec la communauté sont conservées,
-              réattribuées à « Communauté Gleba » et détachées de votre identité.
+              réattribuées à « Communauté Gleba » et détachées de votre identité. Une fiche
+              privée qui sert encore à d&apos;autres reste aussi, sans votre nom. Vos photos
+              publiées dans l&apos;encyclopédie restent sur les fiches visibles de tous, avec
+              le nom indiqué pour le crédit.
             </p>
           </div>
           <div className="space-y-2">

@@ -71,6 +71,13 @@ describe('Documents commerciaux : montants et engagement', () => {
     expect(transitionDocument(devis, 'accepter', new Date('2026-10-31T20:00:00Z'))).toBe('accepte')
     expect(() => transitionDocument(devis, 'accepter', new Date('2026-10-31T23:30:00Z'))).toThrow('expiré')
   })
+  it('ne laisse pas annuler un bon livré : il se retourne, même facturé', () => {
+    const bonLivre = { type: 'livraison', statut: 'livre', dateValidite: null, factureId: null, bonLivraison: null }
+    expect(() => transitionDocument(bonLivre, 'annuler')).toThrow('état')
+    expect(transitionDocument(bonLivre, 'retourner')).toBe('retourne')
+    expect(transitionDocument({ ...bonLivre, factureId: 1 }, 'retourner')).toBe('retourne')
+    expect(transitionDocument({ ...bonLivre, statut: 'emis' }, 'annuler')).toBe('annule')
+  })
   it('fige les documents convertis et refuse les transitions inverses', () => {
     expect(() => transitionDocument({ ...devis, bonLivraison: { id: 'bl' } }, 'annuler')).toThrow('converti')
     expect(() => transitionDocument({ ...devis, factureId: 1 }, 'refuser')).toThrow('converti')
@@ -93,5 +100,14 @@ describe('Facturation groupée', () => {
   it('ne facture pas directement un devis qui possède déjà un BL', () => {
     expect(() => verifierSourcesFacturables([bon({ type: 'devis', statut: 'accepte', bonLivraison: { id: 'bl' } })])).toThrow('sans bon')
     expect(() => verifierSourcesFacturables([bon({ type: 'devis', statut: 'accepte' })])).not.toThrow()
+  })
+})
+
+describe('montantsLigne (D341)', () => {
+  it('arrondit le demi-centime décimal vers le haut, là où le produit binaire le perdait', async () => {
+    const { montantsLigne } = await import('./regles')
+    expect(montantsLigne(1, 23, 5.5)).toEqual({ montantHT: 23, montantTVA: 1.27, montantTTC: 24.27 })
+    expect(montantsLigne(225, 1, 2.1)).toEqual({ montantHT: 225, montantTVA: 4.73, montantTTC: 229.73 })
+    expect(montantsLigne(3, 1.005, 0)).toEqual({ montantHT: 3.02, montantTVA: 0, montantTTC: 3.02 })
   })
 })

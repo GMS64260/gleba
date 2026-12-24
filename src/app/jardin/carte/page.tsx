@@ -7,7 +7,7 @@
  */
 
 import { confirmDialog } from "@/lib/global-dialog"
-import { useState, useEffect, useCallback, Suspense } from "react"
+import { useState, useEffect, useCallback, useRef, Suspense } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import dynamic from "next/dynamic"
@@ -16,6 +16,7 @@ import type L from "leaflet"
 
 import { Button } from "@/components/ui/button"
 import { useToast } from "@/hooks/use-toast"
+import { MESSAGE_FICHE_NON_ENREGISTREE, envoyerFiche, joindreVersion, versionDe } from "@/hooks/use-version-fiche"
 import type { ParcelleGeoData } from "@/components/carte/ParcelleLayer"
 import { corpsCopieParcelle } from "@/lib/geo-duplication"
 import type { CadastreResult } from "@/components/carte/CadastreSearch"
@@ -207,11 +208,19 @@ function CartePageContent() {
         toast({ title: "Parcelle créée", description: `"${data.nom}" a été ajoutée.` })
       } else if (selectedParcelle) {
         // Edition
-        const res = await fetch(`/api/carte/${selectedParcelle.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(data),
-        })
+        // Version de la parcelle telle que le panneau l'a ouverte : refus si elle a changé ailleurs.
+        let versionLue = versionDe(selectedParcelle)
+        const res = await envoyerFiche(
+          { joindre: (corps: typeof data) => joindreVersion(corps, versionLue), adopter: (actuelle) => { versionLue = actuelle } },
+          data,
+          (corps) => fetch(`/api/carte/${selectedParcelle.id}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(corps),
+          }),
+          confirmDialog,
+        )
+        if (!res) throw new Error(MESSAGE_FICHE_NON_ENREGISTREE)
         if (!res.ok) {
           const err = await res.json().catch(() => null)
           throw new Error(err?.error || "Erreur lors de la mise à jour")
@@ -265,20 +274,26 @@ function CartePageContent() {
   // -- Duplication (vigie5388, 2026-09-18) --
   // Même tracé posé juste à l'est de l'original, sans référence cadastrale
   // (une copie n'est pas la parcelle du cadastre, et l'API refuse le doublon).
+  const duplicationEnCours = useRef(false)
   const handleDuplicate = useCallback(async (id: string) => {
     const source = parcelles.find((p) => p.id === id)
     if (!source) return
+    // Un seul envoi à la fois : un double clic créait deux copies.
+    if (duplicationEnCours.current) return
+    duplicationEnCours.current = true
     // Activités (couches) comprises : la copie les perdait (PLAN-03, 2026-11-12).
     const corps = corpsCopieParcelle(source, parcelles.map((p) => p.nom))
     if (!corps) {
       toast({ title: "Duplication impossible", description: "Le tracé de cette parcelle n'est pas exploitable.", variant: "destructive" })
+      duplicationEnCours.current = false
       return
     }
     try {
       const res = await fetch("/api/carte", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(corps),
+        // `copieDe` : le serveur choisit le nom libre, même si un autre onglet a déjà créé une copie.
+        body: JSON.stringify({ ...corps, copieDe: source.nom }),
       })
       if (!res.ok) {
         const err = await res.json().catch(() => null)
@@ -296,6 +311,8 @@ function CartePageContent() {
     } catch (err) {
       const message = err instanceof Error ? err.message : "Erreur inconnue"
       toast({ title: "Erreur", description: message, variant: "destructive" })
+    } finally {
+      duplicationEnCours.current = false
     }
   }, [parcelles, fetchParcelles, toast])
 
@@ -534,8 +551,10 @@ function CartePageContent() {
       {/* Contenu principal */}
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {/* Liste des parcelles (gauche) */}
+        {/* D400 — au téléphone la liste couvre toute la carte : pendant
+            l'édition d'un tracé, elle s'efface pour laisser les sommets. */}
         {showList && (
-          <div className="absolute inset-0 z-40 min-h-0 md:static md:block md:shrink-0">
+          <div className={`absolute inset-0 z-40 min-h-0 md:static md:block md:shrink-0${isEditing ? " max-md:hidden" : ""}`}>
             <ParcelleList
               parcelles={parcelles}
               selectedId={selectedParcelle?.id ?? null}
@@ -552,7 +571,7 @@ function CartePageContent() {
             (rail + liste à ~1040 px de large) : boutons radio des fonds
             inaccessibles, menu refermé au passage de la souris sur la barre.
             Les contrôles du coin haut droit passent sous la barre. */}
-        <div className="relative min-h-0 min-w-0 flex-1 [&_.leaflet-top.leaflet-right]:top-[60px]">
+        <div className="relative min-h-0 min-w-0 flex-1 [&_.leaflet-top.leaflet-right]:top-[60px] [&_.leaflet-top.leaflet-left]:top-[60px]">
           {loading ? (
             <div className="h-full w-full flex items-center justify-center bg-muted">
               <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -605,9 +624,12 @@ function CartePageContent() {
           )}
         </div>
 
-        {/* Panneau d'edition (droite) */}
+        {/* Panneau d'edition (droite). Sur téléphone c'est une surcouche qui
+            recouvre le bas de la carte : pendant l'édition du tracé elle est
+            masquée (sans être démontée, la saisie est gardée) pour laisser les
+            poignées recevoir le geste ; la barre du haut porte Valider et Annuler. */}
         {isPanelOpen && (
-          <div className="absolute inset-x-0 bottom-0 z-40 h-[72%] min-h-0 md:static md:h-auto md:w-80 md:shrink-0">
+          <div className={`absolute inset-x-0 bottom-0 z-40 h-[72%] min-h-0 md:static md:h-auto md:w-80 md:shrink-0${isEditing ? " max-md:hidden" : ""}`}>
             <ParcellePanel
               parcelle={selectedParcelle}
               isCreating={isCreating}

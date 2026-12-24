@@ -6,7 +6,7 @@
  * Conformité :
  *  - Refus aussi facile que l'acceptation (CNIL délibération 2020-091)
  *  - Pas de cookie tiers déposé avant consentement
- *  - Stockage du choix (date, choix, IP hashée) côté serveur 13 mois
+ *  - Stockage du choix (date, choix, IP hashée) côté serveur, trois ans
  *  - LocalStorage `gleba-cookie-consent` côté client pour ne pas
  *    réafficher le bandeau à chaque page
  */
@@ -16,8 +16,13 @@ import { Cookie, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
 import {
+  ACCORD_MESURE,
   CLE_CHOIX_COOKIES as STORAGE_KEY,
+  DUREE_CHOIX_MS,
   enregistrerChoixCookies,
+  EVENEMENT_ROUVRIR_BANDEAU,
+  lireChoixCookies,
+  mesureDetailleeAcceptee,
 } from "@/lib/consentement-cookies"
 const SESSION_KEY = "gleba-session-id"
 
@@ -26,6 +31,8 @@ interface ConsentChoice {
   analytics: boolean
   marketing: boolean
   personnalisation: boolean
+  /** Texte sur lequel porte l'accord à la mesure d'audience. */
+  mesure?: string
   date: string
 }
 
@@ -39,11 +46,12 @@ function getOrCreateSessionId(): string {
   return id
 }
 
-async function persistConsent(choice: Omit<ConsentChoice, "date" | "essentiel">) {
+async function persistConsent(choice: Omit<ConsentChoice, "date" | "essentiel" | "mesure">) {
   // Enregistrer immédiatement : un serveur lent ne doit pas retarder le refus.
   enregistrerChoixCookies({
     essentiel: true,
     ...choice,
+    ...(choice.analytics ? { mesure: ACCORD_MESURE } : {}),
     date: new Date().toISOString(),
   })
   try {
@@ -74,14 +82,32 @@ export function CookieBanner() {
     }
     try {
       const parsed: ConsentChoice = JSON.parse(raw)
-      // Si > 13 mois, redemander
+      // Passé trois ans, redemander.
       const ageMs = Date.now() - new Date(parsed.date).getTime()
-      if (ageMs > 395 * 24 * 60 * 60 * 1000) {
+      // Un accord donné à l'ancienne mesure, anonyme, reste ce qu'il est : ces visites sont comptées
+      // sans numéro, et le bandeau ne revient pas pour en demander plus.
+      if (ageMs > DUREE_CHOIX_MS) {
         setOpen(true)
       }
     } catch {
       setOpen(true)
     }
+  }, [])
+
+  // Réouverture à la demande (page Confidentialité) : le bandeau reprend les
+  // choix enregistrés, pour qu'un accord puisse être retiré (D172).
+  React.useEffect(() => {
+    const rouvrir = () => {
+      let choix: Record<string, unknown> | null = null
+      try { choix = lireChoixCookies() } catch { choix = null }
+      setAnalytics(mesureDetailleeAcceptee())
+      setMarketing(choix?.marketing === true)
+      setPerso(choix?.personnalisation === true)
+      setDetail(true)
+      setOpen(true)
+    }
+    window.addEventListener(EVENEMENT_ROUVRIR_BANDEAU, rouvrir)
+    return () => window.removeEventListener(EVENEMENT_ROUVRIR_BANDEAU, rouvrir)
   }, [])
 
   const accepterTout = async () => {
@@ -113,7 +139,8 @@ export function CookieBanner() {
           <div className="flex-1 text-sm">
             {!detail ? (
               <p className="text-slate-700">
-                Cookies essentiels au site ; cookies optionnels uniquement avec votre accord.
+                Cookies essentiels au site. Avec votre accord seulement : mesure
+                détaillée de vos visites, communication ciblée et préférences d&apos;affichage.
                 <a href="/confidentialite" className="underline ml-1">
                   En savoir plus
                 </a>
@@ -139,7 +166,7 @@ export function CookieBanner() {
                     className="h-4 w-4"
                   />
                   <span className="text-xs">
-                    <strong>Mesure d&apos;audience</strong> — statistiques de fréquentation anonymes, sans cookie. Décochez pour vous y opposer.
+                    <strong>Mesure d&apos;audience détaillée</strong> — un numéro gardé 3 ans au plus dans votre navigateur relie vos visites des pages publiques, avec le site ou la campagne qui vous y amène. Si vous décochez, vos visites ne sont pas comptées du tout.
                   </span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">

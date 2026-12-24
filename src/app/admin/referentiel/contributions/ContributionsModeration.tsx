@@ -40,7 +40,11 @@ export function ContributionsModeration() {
       {notice && <p role="status" className="rounded-lg bg-sauge-doux p-3 text-sm text-foret">{notice}</p>}
       {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</p>}
       {!loading && !error && items.length === 0 && <p className="rounded-xl border border-lin bg-craie p-6 text-sm text-ardoise">Aucune proposition en attente de relecture.</p>}
-      {items.map(item => <Proposition key={item.id} item={item} onDecision={message => { setItems(values => values.filter(value => value.id !== item.id)); setNotice(message) }} onConflict={() => setRefresh(v => v + 1)} />)}
+      {items.map(item => <Proposition key={item.id} item={item} onDecision={message => {
+        // Une lecture partie avant la décision remettrait la carte : la relance de
+        // l'effet l'annule et relit la file après l'enregistrement (D316).
+        setItems(values => values.filter(value => value.id !== item.id)); setNotice(message); setRefresh(v => v + 1)
+      }} onConflict={() => setRefresh(v => v + 1)} />)}
     </div>
   )
 }

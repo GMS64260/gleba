@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
 import { confirmDialog } from "@/lib/global-dialog"
+import { messageErreurReponse } from "@/lib/api-erreur"
 import { Badge } from "@/components/ui/badge"
 import {
   DropdownMenu,
@@ -186,9 +187,13 @@ export function UserTable({ users }: UserTableProps) {
         method: "DELETE",
       })
 
-      if (!res.ok) throw new Error("Erreur")
+      // Le refus dit pourquoi : caisse à conserver, ou suppression bloquée par la base.
+      if (!res.ok && res.status !== 404) {
+        toast({ title: "Compte non supprimé", description: await messageErreurReponse(res), variant: "destructive", duration: 20000 })
+        return
+      }
 
-      toast({ title: "Utilisateur supprimé" })
+      toast({ title: res.ok ? "Utilisateur supprimé" : "Compte déjà supprimé" })
       router.refresh()
     } catch {
       toast({
@@ -383,7 +388,7 @@ export function UserTable({ users }: UserTableProps) {
             <Button
               type="button"
               variant="secondary"
-              className="w-full"
+              className="w-full h-auto min-h-11 whitespace-normal"
               onClick={() => window.open(impersonation.url, "_blank", "noopener")}
             >
               <ExternalLink className="h-4 w-4 mr-1.5" />

@@ -21,6 +21,7 @@
  */
 
 import * as React from "react"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { useRouter } from "next/navigation"
 import {
   ChevronRight,
@@ -46,6 +47,7 @@ import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useToast } from "@/hooks/use-toast"
 import { CODES_TERRITOIRES, TERRITOIRES, getTerritoire, LABELS_REGIME_TVA } from "@/lib/territoires"
+import { aujourdhuiParis } from "@/components/parametres/HistoriqueRegimeTva"
 import { ELEVAGE_MODES, ELEVAGE_MODE_IDS } from "@/lib/elevage-modes"
 import {
   ZONES_CLIMAT,
@@ -163,6 +165,12 @@ const TERRITOIRE_PAR_PREFIXE: Record<string, string> = {
   "976": "MAYOTTE",
 }
 
+/** Territoire choisi, avec un régime de taxe qui y existe : l'actuel, sinon celui par défaut. */
+const avecTerritoire = (etat: OnboardingState, code: string): Pick<OnboardingState, "territoire" | "regimeTva"> => {
+  const t = getTerritoire(code)
+  return { territoire: code, regimeTva: t.regimesTva.includes(etat.regimeTva) ? etat.regimeTva : t.regimeTvaDefaut }
+}
+
 export default function OnboardingPage() {
   const router = useRouter()
   const { toast } = useToast()
@@ -170,6 +178,9 @@ export default function OnboardingPage() {
   const [saving, setSaving] = React.useState(false)
   // FRONT-01 : erreurs de l'identité de facturation, affichées sous leur champ.
   const [erreursFacturation, setErreursFacturation] = React.useState<ErreursFacturation>({})
+  // Changement de régime de TVA alors que des écritures existent : le serveur
+  // demande sa date, `null` tant qu'il ne l'a pas demandée.
+  const [regimeTvaDateEffet, setRegimeTvaDateEffet] = React.useState<string | null>(null)
   const [hydrating, setHydrating] = React.useState(true)
   const [suggestions, setSuggestions] = React.useState<CommuneApi[]>([])
   const [chercheCommune, setChercheCommune] = React.useState(false)
@@ -196,9 +207,21 @@ export default function OnboardingPage() {
 
   // Reprise : relire l'étape atteinte et les choix persistés (invariant 2026-08-06).
   React.useEffect(() => {
-    fetch("/api/user/preferences")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((prefs) => {
+    const lire = (url: string) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    Promise.all([lire("/api/user/preferences"), lire("/api/exploitation")])
+      .then(([prefs, exploitation]) => {
+        // Fiche déjà remplie : ses choix, pas les valeurs par défaut. Refaire
+        // cette étape remettait sinon la ferme en franchise sans le demander.
+        const fiche = exploitation?.data
+        if (fiche) {
+          setS((prev) => ({
+            ...prev,
+            territoire: fiche.territoire ?? prev.territoire,
+            formeJuridique: fiche.formeJuridique ?? prev.formeJuridique,
+            regimeFiscal: fiche.regimeFiscal ?? prev.regimeFiscal,
+            regimeTva: fiche.regimeTva ?? prev.regimeTva,
+          }))
+        }
         if (!prefs) return
         setS((prev) => {
           const suivant = { ...prev }
@@ -260,7 +283,7 @@ export default function OnboardingPage() {
       commune: { nom: c.nom, codePostal, lat, lng },
       rechercheCommune: c.nom,
       // Pré-sélection du territoire fiscal pour l'étape facturation (DROM).
-      territoire: (codePostal && TERRITOIRE_PAR_PREFIXE[codePostal.slice(0, 3)]) || prev.territoire,
+      ...avecTerritoire(prev, (codePostal && TERRITOIRE_PAR_PREFIXE[codePostal.slice(0, 3)]) || prev.territoire),
       codePostal: codePostal ?? prev.codePostal,
       ville: c.nom,
     }))
@@ -421,14 +444,7 @@ export default function OnboardingPage() {
   // --- Étape 4 : facturation (identité légale) -------------------------------
   const terr = getTerritoire(s.territoire)
   const usesSiret = terr.typeIdentifiant === "SIRET"
-  const onTerritoireChange = (code: string) => {
-    const t = getTerritoire(code)
-    setS((prev) => ({
-      ...prev,
-      territoire: code,
-      regimeTva: t.regimesTva.includes(prev.regimeTva) ? prev.regimeTva : t.regimeTvaDefaut,
-    }))
-  }
+  const onTerritoireChange = (code: string) => setS((prev) => ({ ...prev, ...avecTerritoire(prev, code) }))
   const validerFacturation = async () => {
     if (!s.siret && !s.identifiantLegal && !s.raisonSociale) {
       suivante()
@@ -452,22 +468,27 @@ export default function OnboardingPage() {
           emailContact: s.emailContact,
           regimeFiscal: s.regimeFiscal,
           regimeTva: s.regimeTva,
+          // Premier choix : la fiche créée à l'inscription ne portait qu'une valeur par défaut.
+          ...(regimeTvaDateEffet ? { regimeTvaDateEffet } : { regimeTvaDepuisOrigine: true }),
         }),
       })
       if (!res.ok) {
         const j = await res.json().catch(() => null)
-        const erreurs = erreursDepuisReponse(j)
+        const dateAPreciser = j?.champ === "regimeTvaDateEffet"
+        if (dateAPreciser) setRegimeTvaDateEffet((date) => date ?? "")
+        const erreurs = dateAPreciser ? { regimeTvaDateEffet: String(j.error) } : erreursDepuisReponse(j)
         setErreursFacturation(erreurs)
         toast({
           variant: "destructive",
-          title: "Identité de facturation à compléter",
-          description: resumeErreurs(erreurs) ?? j?.error ?? "Vérifiez la saisie",
+          title: dateAPreciser ? "Date du régime de TVA à préciser" : "Identité de facturation à compléter",
+          description: dateAPreciser ? j.error : resumeErreurs(erreurs) ?? j?.error ?? "Vérifiez la saisie",
         })
         const champ = premierChampEnErreur(erreurs)
         if (champ) requestAnimationFrame(() => document.getElementById(`facturation-${champ}`)?.focus())
         return
       }
       setErreursFacturation({})
+      setRegimeTvaDateEffet(null)
       suivante()
     } finally {
       setSaving(false)
@@ -738,9 +759,9 @@ export default function OnboardingPage() {
                     <div className="border rounded p-3 space-y-2">
                       <Label className="flex items-center gap-2"><Sprout className="h-4 w-4 text-green-600" /> Première planche de culture</Label>
                       <div className="grid md:grid-cols-4 gap-2">
-                        <Input className="md:col-span-2" placeholder="Nom (ex : Planche 1, Jardin Est)" value={s.plancheNom} onChange={(e) => set("plancheNom", e.target.value)} />
-                        <Input type="number" inputMode="decimal" placeholder="Longueur (m)" value={s.plancheLongueur} onChange={(e) => set("plancheLongueur", e.target.value)} />
-                        <Input type="number" inputMode="decimal" placeholder="Largeur (m)" value={s.plancheLargeur} onChange={(e) => set("plancheLargeur", e.target.value)} />
+                        <Input className="md:col-span-2" aria-label="Nom de la planche" placeholder="Nom (ex : Planche 1, Jardin Est)" value={s.plancheNom} onChange={(e) => set("plancheNom", e.target.value)} />
+                        <ChampDecimal aria-label="Longueur de la planche (m)" placeholder="Longueur (m)" value={s.plancheLongueur} onValeur={(v) => set("plancheLongueur", v)} />
+                        <ChampDecimal aria-label="Largeur de la planche (m)" placeholder="Largeur (m)" value={s.plancheLargeur} onValeur={(v) => set("plancheLargeur", v)} />
                       </div>
                       <div className="flex items-center gap-2">
                         <Label htmlFor="onboarding-plancheSol" className="text-xs text-muted-foreground shrink-0">Type de sol</Label>
@@ -754,8 +775,8 @@ export default function OnboardingPage() {
                     <div className="border rounded p-3 space-y-2">
                       <Label className="flex items-center gap-2"><TreeDeciduous className="h-4 w-4 text-emerald-700" /> Premier arbre</Label>
                       <div className="grid md:grid-cols-2 gap-2">
-                        <Input placeholder="Espèce (Pommier, Olivier…)" value={s.arbreEspece} onChange={(e) => set("arbreEspece", e.target.value)} />
-                        <Input placeholder="Nom (facultatif : Pommier du fond)" value={s.arbreNom} onChange={(e) => set("arbreNom", e.target.value)} />
+                        <Input aria-label="Espèce du premier arbre" placeholder="Espèce (Pommier, Olivier…)" value={s.arbreEspece} onChange={(e) => set("arbreEspece", e.target.value)} />
+                        <Input aria-label="Nom du premier arbre (facultatif)" placeholder="Nom (facultatif : Pommier du fond)" value={s.arbreNom} onChange={(e) => set("arbreNom", e.target.value)} />
                       </div>
                     </div>
                   )}
@@ -785,11 +806,11 @@ export default function OnboardingPage() {
                                 {c.libelle}
                               </button>
                               {actif && (
-                                <Input
-                                  type="number"
+                                <ChampNombre entier
                                   inputMode="numeric"
                                   min={1}
                                   placeholder="Nb"
+                                  aria-label={`Effectif : ${c.libelle}`}
                                   className="h-8 w-20"
                                   value={s.cheptel[c.especeAnimaleId] ?? ""}
                                   onChange={(e) => set("cheptel", { ...s.cheptel, [c.especeAnimaleId]: e.target.value })}
@@ -841,6 +862,8 @@ export default function OnboardingPage() {
                         <option value="SCEA">SCEA</option>
                         <option value="SARL">SARL</option>
                         <option value="SAS">SAS</option>
+                        <option value="SASU">SASU</option>
+                        <option value="SCIC">SCIC</option>
                         <option value="autre">Autre</option>
                       </select>
                     </div>
@@ -946,6 +969,20 @@ export default function OnboardingPage() {
                       </select>
                     </div>
                   </div>
+                  {regimeTvaDateEffet !== null && (
+                    <div className="rounded-md border border-amber-300 bg-amber-50 p-3">
+                      <Label htmlFor="facturation-regimeTvaDateEffet">Nouveau régime à partir du</Label>
+                      <Input
+                        id="facturation-regimeTvaDateEffet" type="date" required autoFocus max={aujourdhuiParis()} className="mt-1 min-h-11 bg-white"
+                        value={regimeTvaDateEffet}
+                        onChange={(e) => { setRegimeTvaDateEffet(e.target.value); setErreursFacturation((prev) => ({ ...prev, regimeTvaDateEffet: undefined })) }}
+                        aria-invalid={erreursFacturation.regimeTvaDateEffet ? true : undefined}
+                        aria-describedby="facturation-regimeTvaDateEffet-erreur facturation-regimeTvaDateEffet-aide"
+                      />
+                      <ErreurChamp id="facturation-regimeTvaDateEffet-erreur" message={erreursFacturation.regimeTvaDateEffet} />
+                      <p id="facturation-regimeTvaDateEffet-aide" className="mt-1 text-xs text-slate-600">Si ce régime est le vôtre depuis le début, indiquez la date de début de votre activité. Les exports déjà faits depuis cette date donneront un résultat différent si vous les refaites.</p>
+                    </div>
+                  )}
                 </CardContent>
                 {navigation({ onSuivant: validerFacturation, suivantLabel: "Enregistrer et continuer", passer: true })}
               </Card>

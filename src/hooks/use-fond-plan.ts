@@ -69,15 +69,21 @@ interface FondApiMeta {
   imageUrl?: string
 }
 
-async function chargerDepuisApi(parcelleKey: string): Promise<FondPlanState | null> {
+/** « fond » nul sans erreur : aucun fond enregistré ; avec erreur : fond illisible (FB-CFQ9I9). */
+interface LectureFond {
+  fond: FondPlanState | null
+  erreur: boolean
+}
+
+async function chargerDepuisApi(parcelleKey: string): Promise<LectureFond> {
   const res = await fetch(`/api/jardin/fond?parcelle=${encodeURIComponent(parcelleKey)}`)
-  if (!res.ok) return null
+  if (!res.ok) return { fond: null, erreur: true }
   const meta: FondApiMeta = await res.json()
-  if (!meta.exists || !meta.imageUrl) return null
+  if (!meta.exists || !meta.imageUrl) return { fond: null, erreur: false }
   const imgRes = await fetch(meta.imageUrl)
-  if (!imgRes.ok) return null
+  if (!imgRes.ok) return { fond: null, erreur: true }
   const image = await blobToDataUrl(await imgRes.blob())
-  return {
+  const fond: FondPlanState = {
     image,
     opacity: meta.opacity ?? 0.5,
     scale: meta.scale ?? 0.1,
@@ -88,6 +94,7 @@ async function chargerDepuisApi(parcelleKey: string): Promise<FondPlanState | nu
     parcelleKey: meta.parcelleKey ?? "global",
     source: meta.source ?? "global",
   }
+  return { fond, erreur: false }
 }
 
 /**
@@ -162,14 +169,27 @@ async function migrerFondLegacy(parcelleKey: string): Promise<FondPlanState | nu
   return migrerDepuisStorage(SETTINGS_KEY, "global")
 }
 
+async function lireFond(parcelleKey: string): Promise<LectureFond> {
+  try {
+    const lecture = await chargerDepuisApi(parcelleKey)
+    if (lecture.fond) return lecture
+    const migre = await migrerFondLegacy(parcelleKey)
+    return migre ? { fond: migre, erreur: false } : lecture
+  } catch {
+    return { fond: null, erreur: true }
+  }
+}
+
 export function useFondPlan(parcelleId?: string | null) {
   // "none" (éléments non assignés) et "all"/null partagent le fond global
   const parcelleKey = parcelleId && parcelleId !== "none" ? parcelleId : "global"
   const [fond, setFond] = React.useState<FondPlanState | null>(null)
   const [loading, setLoading] = React.useState(true)
+  const [erreur, setErreur] = React.useState(false)
   const patchTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingPatch = React.useRef<{ parcelle: string; reglages: FondReglagesPartiels } | null>(null)
 
+  const rechargerRef = React.useRef<(() => Promise<unknown> | void) | null>(null)
   const envoyerPatch = React.useCallback(() => {
     const patch = pendingPatch.current
     pendingPatch.current = null
@@ -178,6 +198,10 @@ export function useFondPlan(parcelleId?: string | null) {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ parcelle: patch.parcelle, ...patch.reglages }),
+    }).then((res) => {
+      // Réglage refusé par le serveur : l'écran reprend l'état enregistré au
+      // lieu de garder une valeur qui disparaîtra au rechargement (D157).
+      if (!res.ok) void rechargerRef.current?.()
     }).catch(() => {
       // hors-ligne : les réglages restent appliqués localement pour la session
     })
@@ -185,31 +209,22 @@ export function useFondPlan(parcelleId?: string | null) {
 
   const recharger = React.useCallback(async () => {
     setLoading(true)
-    try {
-      let state = await chargerDepuisApi(parcelleKey)
-      if (!state) state = await migrerFondLegacy(parcelleKey)
-      setFond(state)
-    } catch {
-      setFond(null)
-    } finally {
-      setLoading(false)
-    }
+    const lecture = await lireFond(parcelleKey)
+    setFond(lecture.fond)
+    setErreur(lecture.erreur)
+    setLoading(false)
   }, [parcelleKey])
+  rechargerRef.current = recharger
 
   React.useEffect(() => {
     let cancelled = false
     setLoading(true)
-    ;(async () => {
-      try {
-        let state = await chargerDepuisApi(parcelleKey)
-        if (!state) state = await migrerFondLegacy(parcelleKey)
-        if (!cancelled) setFond(state)
-      } catch {
-        if (!cancelled) setFond(null)
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    })()
+    void lireFond(parcelleKey).then((lecture) => {
+      if (cancelled) return
+      setFond(lecture.fond)
+      setErreur(lecture.erreur)
+      setLoading(false)
+    })
     return () => {
       cancelled = true
     }
@@ -311,6 +326,7 @@ export function useFondPlan(parcelleId?: string | null) {
         parcelleKey: meta.parcelleKey ?? parcelleKey,
         source: meta.source ?? "parcelle",
       })
+      setErreur(false)
       return { ok: true }
     },
     [parcelleKey, fond]
@@ -328,5 +344,5 @@ export function useFondPlan(parcelleId?: string | null) {
     return true
   }, [fond, recharger])
 
-  return { fond, loading, majReglages, decalerFond, televerserImage, supprimerImage, recharger }
+  return { fond, loading, erreur, majReglages, decalerFond, televerserImage, supprimerImage, recharger }
 }

@@ -10,7 +10,7 @@ import { createPlancheSchema } from '@/lib/validations'
 import { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { invalidateKpi } from '@/lib/kpi'
-import { surfacePlanche } from '@/lib/planches/surface'
+import { surfaceRetenue } from '@/lib/planches/surface'
 import { parcelleRefusee } from '@/lib/parcelles/appartenance'
 import { lireParametresListe } from '@/lib/cultures/pagination-liste'
 
@@ -135,7 +135,7 @@ export async function POST(request: NextRequest) {
     if (parcelle) return NextResponse.json(parcelle, { status: 400 })
 
     // Calculer la surface si largeur et longueur sont fournies
-    const surface = surfacePlanche(data.largeur, data.longueur) ?? data.surface
+    const surface = surfaceRetenue(data.largeur, data.longueur, data.surface)
 
     // Création avec userId (id auto-generated as cuid)
     const { nom, ...rest } = data

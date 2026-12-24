@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { montantPaie, estimePrimeQualite, GRILLE_DEFAUT } from "../paie-lait"
+import { montantPaie, montantsPaieTtc, estimePrimeQualite, GRILLE_DEFAUT } from "../paie-lait"
 
 describe("montantPaie", () => {
   it("calcule base + prime − pénalité", () => {
@@ -8,6 +8,17 @@ describe("montantPaie", () => {
   })
   it("sans prime ni pénalité", () => {
     expect(montantPaie(2000, 750)).toBe(1500)
+  })
+})
+
+describe("montantsPaieTtc", () => {
+  it.each([
+    [501, 27.56, 528.56], [-501, -27.56, -528.56], [0.1, 0.01, 0.11], [33.33, 1.83, 35.16], [9000, 495, 9495],
+  ])("%s € HT à 5,5 %% : %s € de TVA, %s € TTC", (ht, tva, ttc) => {
+    expect(montantsPaieTtc(ht, 5.5)).toEqual({ montantHT: ht, montantTVA: tva, montantTTC: ttc })
+  })
+  it("sans TVA, le total est le hors taxe", () => {
+    expect(montantsPaieTtc(501, 0)).toEqual({ montantHT: 501, montantTVA: 0, montantTTC: 501 })
   })
 })
 

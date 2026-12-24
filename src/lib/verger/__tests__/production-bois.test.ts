@@ -48,6 +48,8 @@ describe("libellés d'un lot de bois", () => {
     expect(libelleVolumeBois(3)).toBe("3 m³")
     // Totaux des cartes En stock / Vendu : pas de bavure du flottant.
     expect(libelleVolumeBois(0.1 + 0.2)).toBe("0,3 m³")
+    // Un petit lot garde sa valeur saisie, sans arrondi au millième.
+    expect(libelleVolumeBois(0.0125)).toBe("0,0125 m³")
     expect(libellePoidsBois(35.5)).toBe("35,5 kg")
   })
 

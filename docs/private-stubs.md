@@ -158,6 +158,7 @@ vrai module.
 | `src/lib/caisse/conservation.ts` | Refuse la suppression d'un compte ou de ses données tant que des encaissements réels doivent être conservés | Rien à conserver ni à purger |
 | `src/lib/caisse/creances.ts` | Montant restant à régler des tickets de caisse, avoirs déduits | Aucun ticket |
 | `src/lib/caisse/sortie.ts` | Retient la déconnexion tant que des ventes hors ligne ne sont pas synchronisées | Ne retient rien |
+| `src/lib/caisse/ventes-fromage-caisse.ts` | Rend les fromages vendus au marché (quantité, montant net du ticket) au bilan Économie du lait | Aucun ticket |
 
 Un fichier public qui n'importe que des modules ainsi couverts est identique sur
 GitHub et en production.

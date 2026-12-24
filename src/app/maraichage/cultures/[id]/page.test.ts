@@ -9,7 +9,9 @@ import EditCulturePage from "./page"
 const m = vi.hoisted(() => ({
   router: { push: vi.fn(), refresh: vi.fn() },
   toast: vi.fn(),
+  peutEcrire: true,
 }))
+vi.mock("@/hooks/use-exploitation", () => ({ useExploitation: () => ({ peutEcrire: m.peutEcrire }) }))
 vi.mock("next/navigation", () => ({ useRouter: () => m.router, useParams: () => ({ id: "49" }) }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: "ferme-test" } } }) }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: m.toast }) }))
@@ -81,6 +83,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
   corpsEnvoye = undefined
+  m.peutEcrire = true
   fetchMock = vi.fn<typeof fetch>()
   vi.stubGlobal("fetch", fetchMock)
   vi.stubGlobal("ResizeObserver", class {
@@ -220,5 +223,24 @@ describe("fiche culture : effets du formulaire d'édition", () => {
     const corps = await enregistrer()
     expect(corps).toMatchObject({ datePlantation: "2026-10-20" })
     expect(format(new Date(corps.dateRecolte as string), "yyyy-MM-dd")).toBe("2026-12-22")
+  })
+})
+
+describe("fiche culture en lecture seule (D418)", () => {
+  it("annonce la lecture seule, neutralise les champs et retire Enregistrer pour un membre en consultation", async () => {
+    m.peutEcrire = false
+    await ouvrir()
+    expect(screen.getByRole("status").textContent).toContain("lecture seule")
+    expect((screen.getByPlaceholderText("Notes sur cette culture...") as HTMLTextAreaElement).matches(":disabled")).toBe(true)
+    expect((screen.getByLabelText("Longueur (m)") as HTMLInputElement).matches(":disabled")).toBe(true)
+    expect(screen.queryByRole("button", { name: "Enregistrer" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Retour" })).toBeTruthy()
+  })
+
+  it("laisse la fiche modifiable à qui peut écrire", async () => {
+    await ouvrir()
+    expect(screen.queryByRole("status")).toBeNull()
+    expect((screen.getByPlaceholderText("Notes sur cette culture...") as HTMLTextAreaElement).matches(":disabled")).toBe(false)
+    expect(screen.getByRole("button", { name: "Enregistrer" })).toBeTruthy()
   })
 })

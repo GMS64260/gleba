@@ -81,8 +81,12 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
   doc.fillColor("#1e293b").font("Helvetica-Bold").fontSize(16)
   doc.text(emetteur?.raisonSociale || "—", 50, 50, { width: 280 })
 
+  // Une raison sociale longue passe sur deux lignes : la suite de l'en-tête
+  // part de la fin réelle du texte, pas d'une ordonnée fixe (la forme
+  // juridique s'imprimait sur la seconde ligne).
+  const basRaisonSociale = doc.y
   doc.font("Helvetica").fontSize(9).fillColor("#475569")
-  let y = 72
+  let y = Math.max(72, basRaisonSociale + 2)
   if (emetteur) {
     const formeLabel = emetteur.formeJuridique === "EI" ? "EI" : emetteur.formeJuridique
     doc.text(`${formeLabel}${emetteur.capitalSocial ? ` au capital de ${formatMontant(emetteur.capitalSocial, devise)} ${sym}` : ""}`, 50, y, { width: 280 })
@@ -467,8 +471,13 @@ function formatMontant(n: number, devise: string = "EUR"): string {
   return sansEspaceFine(n.toLocaleString("fr-FR", { minimumFractionDigits: decimals, maximumFractionDigits: decimals }))
 }
 
+/**
+ * Quantité d'une ligne : quatre décimales, comme la facture structurée
+ * (`quantity()` de l'UBL). À trois, 0,3617 stère s'imprimait 0,362 et la ligne
+ * ne se recalculait plus : 0,362 × 100 € ≠ 36,17 € (D413).
+ */
 function formatNumber(n: number): string {
-  return sansEspaceFine(n.toLocaleString("fr-FR", { maximumFractionDigits: 3 }))
+  return sansEspaceFine(n.toLocaleString("fr-FR", { maximumFractionDigits: 4 }))
 }
 
 function labelModePaiement(m: string): string {

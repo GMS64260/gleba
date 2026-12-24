@@ -203,6 +203,8 @@ async function etapeExploitation(
             geometry: carre.geometry,
             centroidLat: carre.centroidLat,
             centroidLng: carre.centroidLng,
+            // La surface suit le nouveau contour, comme à la création.
+            surface: carre.surfaceHa,
             commune: commune.nom,
             notes,
           },

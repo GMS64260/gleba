@@ -59,6 +59,8 @@ interface OperationEvent {
   date: string
   datePrevue: string | null
   fait: boolean
+  /** Opération soldée (abandonnée) : ni faite ni à faire. */
+  abandonneeLe?: string | null
   description: string | null
   produit: string | null
   quantite: number | null
@@ -70,6 +72,8 @@ interface OperationEvent {
 interface VergerCalendarViewProps {
   year: number
   onToggleFait?: (op: OperationEvent) => void
+  /** Compteur du parent : chaque changement fait relire les opérations (D365). */
+  rafraichir?: number
 }
 
 const TYPE_CONFIG: Record<string, { icon: React.ComponentType<{ className?: string }>; color: string; bg: string; label: string }> = {
@@ -83,7 +87,7 @@ const TYPE_CONFIG: Record<string, { icon: React.ComponentType<{ className?: stri
 
 const WEEK_DAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
 
-export function VergerCalendarView({ year }: VergerCalendarViewProps) {
+export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewProps) {
   const { toast } = useToast()
   const [currentMonth, setCurrentMonth] = React.useState(() => {
     const now = new Date()
@@ -123,7 +127,7 @@ export function VergerCalendarView({ year }: VergerCalendarViewProps) {
       }
     }
     fetchOps()
-  }, [displayedYear])
+  }, [displayedYear, rafraichir])
 
   const prevMonth = () => setCurrentMonth(subMonths(currentMonth, 1))
   const nextMonth = () => setCurrentMonth(addMonths(currentMonth, 1))
@@ -142,15 +146,20 @@ export function VergerCalendarView({ year }: VergerCalendarViewProps) {
         }),
       })
       if (res.ok) {
+        // L'écran reprend la date enregistrée : une opération faite se range au
+        // jour de sa réalisation, pas à sa date prévue (équipe debug, D110).
+        const maj = (await res.json().catch(() => null)) as (OperationDelai & { fait?: boolean; date?: string; datePrevue?: string | null }) | null
         setOperations((prev) =>
-          prev.map((o) => (o.id === op.id ? { ...o, fait: !op.fait } : o))
+          prev.map((o) => (o.id === op.id
+            ? { ...o, fait: maj?.fait ?? !op.fait, date: maj?.date ?? o.date, datePrevue: maj?.datePrevue !== undefined ? maj.datePrevue : o.datePrevue }
+            : o))
         )
         toast({ title: op.fait ? "Remis en attente" : "Fait !" })
         // Traitement coché « fait » sans délai : on le demande sur place.
-        const maj = (await res.json().catch(() => null)) as OperationDelai | null
         if (!op.fait && maj && delaiTraitementASaisir(maj)) setDelaiOp(maj)
       } else {
-        toast({ variant: "destructive", title: "Mise à jour refusée" })
+        const refus = await res.json().catch(() => null)
+        toast({ variant: "destructive", title: "Mise à jour refusée", description: refus?.error })
       }
     } catch {
       toast({ variant: "destructive", title: "Erreur" })
@@ -188,18 +197,28 @@ export function VergerCalendarView({ year }: VergerCalendarViewProps) {
     return map
   }, [operations])
 
+  // Panneau du jour sur téléphone : sa liste est relue dans `eventsByDay` à
+  // chaque rendu, comme la bulle sur ordinateur. Figée à l'ouverture, une taille
+  // marquée faite restait sous son ancienne date (équipe debug, D110).
+  const operationsDuPanneau = selectedDayForMobile
+    ? eventsByDay.get(format(selectedDayForMobile.date, "yyyy-MM-dd")) ?? []
+    : []
+
   // Count operations this month
   const monthOpsCount = React.useMemo(() => {
     let total = 0
     let done = 0
+    let soldees = 0
     days.forEach((d) => {
       if (!isSameMonth(d, currentMonth)) return
       const dateKey = format(d, "yyyy-MM-dd")
       const dayOps = eventsByDay.get(dateKey) || []
       total += dayOps.length
       done += dayOps.filter((o) => o.fait).length
+      soldees += dayOps.filter((o) => !o.fait && o.abandonneeLe).length
     })
-    return { total, done, remaining: total - done }
+    // Une opération soldée n'est plus à faire (même règle que l'onglet Opérations).
+    return { total, done, remaining: total - done - soldees }
   }, [days, currentMonth, eventsByDay])
 
   return (
@@ -454,7 +473,9 @@ export function VergerCalendarView({ year }: VergerCalendarViewProps) {
 
             {/* Mobile Sheet */}
             <Sheet open={daySheetOpen} onOpenChange={setDaySheetOpen}>
-              <SheetContent side="bottom" className="h-auto max-h-[70dvh]">
+              {/* La feuille défile elle-même : plafonnée sans défilement, ses
+                  dernières opérations restaient sous le bas de l'écran (D268). */}
+              <SheetContent side="bottom" data-masque-bulle className="h-auto max-h-[70dvh] overflow-y-auto overscroll-contain">
                 <SheetHeader>
                   <SheetTitle>
                     {selectedDayForMobile &&
@@ -465,11 +486,11 @@ export function VergerCalendarView({ year }: VergerCalendarViewProps) {
                       )}
                   </SheetTitle>
                   <SheetDescription>
-                    {selectedDayForMobile?.events.length} opération(s)
+                    {operationsDuPanneau.length} opération(s)
                   </SheetDescription>
                 </SheetHeader>
-                <div className="py-4 space-y-2 overflow-y-auto">
-                  {selectedDayForMobile?.events.map((op) => {
+                <div className="py-4 space-y-2">
+                  {operationsDuPanneau.map((op) => {
                     const config = TYPE_CONFIG[op.type] || TYPE_CONFIG.autre
                     const Icon = config.icon
                     return (
@@ -506,6 +527,8 @@ export function VergerCalendarView({ year }: VergerCalendarViewProps) {
                           <Badge className="bg-green-100 text-green-800">
                             Fait
                           </Badge>
+                        ) : op.abandonneeLe ? (
+                          <Badge variant="secondary">Soldée</Badge>
                         ) : (
                           <Badge variant="outline">À faire</Badge>
                         )}

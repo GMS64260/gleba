@@ -35,11 +35,15 @@ import prisma from "@/lib/prisma"
 import { visibiliteReferentiel } from "@/lib/referentiel-communaute"
 import { whereAlimentAccessible } from "@/lib/elevage/aliment-accessible"
 import {
-  champProprietaire, PLAFOND_REFERENTIELS_RECREES, recreerReferentielPersonnel, referentielsUtilises, remapperCompositionRation,
+  ajouterFichesCitees, champProprietaire, PLAFOND_REFERENTIELS_RECREES, recreerReferentielPersonnel, referentielsUtilises, remapperCompositionRation,
+  type ModeleRestaure,
 } from "@/lib/portabilite/referentiels-personnels"
+import { avertissementConservees, avertissementLiensPerdus, LignesRestantes, reecrireLigne, resteTelleQuelle, vientDuCompte } from "@/lib/portabilite/lignes-restantes"
 import { sansCoordonneesBancaires } from "@/lib/comptabilite/fournisseur-public"
 import { FUSEAU_PAR_DEFAUT, FUSEAUX_PROPOSES, RETENTION_MESURES_JOURS, SEUIL_MESURES_BRUTES_EXPORT } from "@/lib/capteurs/connecteurs"
 import { marquerAgregatsSansBrut } from "@/lib/capteurs/agregats"
+import { marquerEcartementsManuels } from "@/lib/elevage/attente-lait"
+import { facturesNeesDUneVente } from "@/lib/comptabilite/facture-nee-d-une-vente"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Configuration
@@ -90,6 +94,19 @@ const EXCLUDED = new Set<string>([
   "ProduitBoutique",
   "CommandeBoutique",
   "LigneCommandeBoutique",
+  // Signalement d'une entrée partagée : modération de la communauté de CETTE
+  // instance, comme les avis. Restauré, il doublerait la file de modération
+  // ou viserait une entrée qui n'existe pas ailleurs (équipe debug, D93).
+  "Signalement",
+  // Photo du référentiel commun : sans propriétaire, publiée après modération.
+  // Elle n'appartient à aucun compte, et un fichier forgé qui en porterait une
+  // au statut « validée » la publierait sans modération (contre-relecture du
+  // 2026-11-26 : depuis que les champs énumérés sont copiés, la ligne
+  // s'écrivait).
+  "MediaReferentiel",
+  // Adhésion à l'exploitation d'un AUTRE compte : un droit d'accès, pas une
+  // donnée de ferme. Une sauvegarde ne doit ni le transporter ni le recréer.
+  "MembreExploitation",
 ])
 
 /** Référentiels partagés à PK string : ré-importés en upsert par id (préservé).
@@ -132,7 +149,7 @@ type Row = Record<string, unknown>
  * contrat minimal commun à tous les délégués.
  */
 interface DelegueDynamique {
-  findMany: (args?: { where?: Row }) => Promise<Row[]>
+  findMany: (args?: { where?: Row; select?: Row }) => Promise<Row[]>
   count: (args?: { where?: Row }) => Promise<number>
   create: (args: { data: Row }) => Promise<Row>
   createMany: (args: { data: Row[]; skipDuplicates?: boolean }) => Promise<{ count: number }>
@@ -146,6 +163,27 @@ interface DelegueDynamique {
  */
 const REFERENTIELS_HORS_RELATION: Readonly<Record<string, readonly RelMeta[]>> = {
   ProphylaxieElevage: [{ fkField: "especeAnimaleId", targetModel: "EspeceAnimale", nullable: true }],
+}
+
+/**
+ * Client et facture d'une vente de récolte, de fruits ou de bois : ces colonnes
+ * n'ont pas de relation Prisma. Laissées telles quelles, elles désignaient la
+ * facture ou le client d'un autre rang du compte restauré, et le FEC comptait
+ * l'encaissement d'une vente sur une facture qui n'en venait pas. De même la
+ * culture, la planche et l'arbre d'une intervention.
+ */
+const LIENS_HORS_RELATION: Readonly<Record<string, readonly RelMeta[]>> = {
+  Recolte: [
+    { fkField: "clientId", targetModel: "Client", nullable: true },
+    { fkField: "factureId", targetModel: "Facture", nullable: true },
+  ],
+  Intervention: [
+    { fkField: "cultureId", targetModel: "Culture", nullable: true },
+    { fkField: "plancheId", targetModel: "Planche", nullable: true },
+    { fkField: "arbreId", targetModel: "Arbre", nullable: true },
+  ],
+  RecolteArbre: [{ fkField: "clientId", targetModel: "Client", nullable: true }],
+  ProductionBois: [{ fkField: "clientId", targetModel: "Client", nullable: true }],
 }
 
 /** Écriture d'un référentiel personnel recréé : un refus de la base remonte tel quel. */
@@ -211,10 +249,15 @@ function buildManifest(): Map<string, ModelMeta> {
     const hasCompositePk = !!m.primaryKey && (m.primaryKey.fields?.length ?? 0) > 0
     const hasUserId = m.fields.some((f) => f.name === "userId" && f.kind === "scalar")
 
-    // Les listes scalaires font aussi partie des réglages à restaurer.
+    // Les listes scalaires font aussi partie des réglages à restaurer, et les
+    // champs ÉNUMÉRÉS aussi : Prisma les range dans un genre à part (`enum`),
+    // et les oublier ici perdait la valeur à la restauration. Sur un champ
+    // obligatoire sans défaut, une seule ligne annulait toute la restauration
+    // (équipe debug, D93) ; ailleurs la valeur retombait en silence sur son
+    // défaut (couches d'une parcelle).
     const scalarFieldNames = new Map<string, { type: string; required: boolean; isList: boolean }>()
     for (const f of m.fields) {
-      if (f.kind === "scalar") {
+      if (f.kind === "scalar" || f.kind === "enum") {
         scalarFieldNames.set(f.name, { type: f.type, required: f.isRequired, isList: f.isList })
       }
     }
@@ -284,6 +327,8 @@ export interface ExportResult {
   appVersion: string
   /** id utilisateur source (sert d'information ; non réutilisé tel quel) */
   sourceUserId: string
+  /** Date de création du compte source : « admin » existe sur toutes les installations. */
+  sourceUserCreatedAt?: string
   /** données : { Modèle: Row[] } */
   data: Record<string, Row[]>
   stats: Record<string, number>
@@ -291,11 +336,38 @@ export interface ExportResult {
   avertissements?: string[]
 }
 
+/** Phrase d'avertissement si le compte a une boutique en ligne, sinon `null`. */
+async function decrireBoutiqueNonSauvegardee(userId: string): Promise<string | null> {
+  const compter = async (modele: string) => Number(await delegue(prisma, modele)?.count({ where: { userId } })) || 0
+  const [boutiques, produits, commandes] = await Promise.all([
+    compter("boutique"),
+    compter("produitBoutique"),
+    compter("commandeBoutique"),
+  ])
+  if (boutiques + produits + commandes === 0) return null
+  const pluriel = (n: number, mot: string) => `${n.toLocaleString("fr-FR")} ${mot}${n > 1 ? "s" : ""}`
+  return `Boutique en ligne non incluse : ${pluriel(produits, "produit")} et leur stock, ${pluriel(commandes, "commande")}. Ces données ne seront pas restaurées par ce fichier.`
+}
+
+/** Vue du manifeste attendue par `portabilite/referentiels-personnels`. */
+function modelesRestaures(manifest: Map<string, ModelMeta>): ModeleRestaure[] {
+  return [...manifest.values()].filter((m) => m.klass !== "excluded").map((m) => ({
+    name: m.name, referentiel: m.klass === "referential", pkField: m.pkField, relations: [...m.rels, ...(REFERENTIELS_HORS_RELATION[m.name] ?? [])],
+  }))
+}
+
 export async function exportAccount(userId: string, appVersion = "1.0.0"): Promise<ExportResult> {
   const manifest = buildManifest()
   const data: Record<string, Row[]> = {}
   const stats: Record<string, number> = {}
   const avertissements: string[] = []
+
+  // La boutique en ligne n'est pas dans la sauvegarde (son adresse est unique
+  // sur l'instance, ses commandes portent des données de clients et un
+  // instantané fiscal). L'écran promettait pourtant « toutes vos données » :
+  // on le dit, avec ce qui manque (équipe debug, D77).
+  const avertissementBoutique = await decrireBoutiqueNonSauvegardee(userId)
+  if (avertissementBoutique) avertissements.push(avertissementBoutique)
 
   // 1) Référentiels : tout, SAUF le privé d'autrui dans les référentiels
   //    communautaires (cf. REFERENTIAL_COMMUNAUTAIRE).
@@ -327,7 +399,7 @@ export async function exportAccount(userId: string, appVersion = "1.0.0"): Promi
       where: { userId },
     })
     data[meta.name] = rows.map((row) => {
-      const copie = Object.fromEntries(Object.entries(row).map(([nom, valeur]) => [nom, typeof valeur === 'bigint' ? valeur.toString() : valeur]))
+      const copie = Object.fromEntries(Object.entries(row).map(([nom, valeur]) => [nom, valeurExportable(valeur)]))
       // Une sauvegarde de données ne transporte aucun accès bancaire.
       if (meta.name === 'ConnexionStripe') Object.assign(copie, { jetonChiffre: '', actif: false, verrouSynchroJusqua: null })
       return copie
@@ -360,9 +432,11 @@ export async function exportAccount(userId: string, appVersion = "1.0.0"): Promi
             childExportedIds.has(r.targetModel)),
       )
       // Si une FK propriétaire pointe vers un child pas encore traité, on
-      // attend le prochain tour.
+      // attend le prochain tour. Une auto-référence (lieu de détention parent)
+      // ne bloque pas : l'import la rattache en second passage.
       const waitingOnChild = meta.rels.some(
         (r) =>
+          r.targetModel !== meta.name &&
           manifest.get(r.targetModel)?.klass === "child" &&
           !childExportedIds.has(r.targetModel),
       )
@@ -438,12 +512,26 @@ export async function exportAccount(userId: string, appVersion = "1.0.0"): Promi
     }
   }
 
+  // 4) Fiches privées d'un autre membre dont ces données ne peuvent pas se passer.
+  await ajouterFichesCitees(modelesRestaures(manifest), data, userId, async ({ name, pkField }, ids, champs) => {
+    const rows = await delegue(prisma, manifest.get(name)!.delegate).findMany({
+      where: { [pkField as string]: { in: ids } },
+      select: Object.fromEntries(champs.map((champ) => [champ, true])),
+    })
+    stats[name] += rows.length
+    return rows
+  })
+
   // JSON n'a pas d'entier 64 bits : une chaîne décimale conserve la précision
   // des BigInt (PK et FK), sans modifier les identifiants utilisés ci-dessus
   // pour sélectionner les enfants. L'import les relit selon le DMMF.
+  // La version de fiche est un compteur technique : elle ne sort ni de la
+  // sauvegarde ni des exports tabulaires qui en dérivent, quel que soit le
+  // classement du modèle (compte, référentiel ou enfant).
   for (const [model, rows] of Object.entries(data)) {
+    const sansVersion = MODELES_A_VERSION_DE_FICHE.has(model)
     data[model] = rows.map((row) => Object.fromEntries(
-      Object.entries(row).map(([key, value]) => [key, typeof value === "bigint" ? value.toString() : value]),
+      Object.entries(row).filter(([key]) => !(sansVersion && key === "version")).map(([key, value]) => [key, valeurExportable(value)]),
     ))
   }
 
@@ -452,6 +540,7 @@ export async function exportAccount(userId: string, appVersion = "1.0.0"): Promi
     exportDate: new Date().toISOString(),
     appVersion,
     sourceUserId: userId,
+    sourceUserCreatedAt: (await prisma.user.findFirst({ where: { id: userId }, select: { createdAt: true } }))?.createdAt.toISOString(),
     data,
     stats,
     avertissements,
@@ -518,8 +607,45 @@ function topoOrder(manifest: Map<string, ModelMeta>, models: ModelMeta[]): Model
   return order.map((n) => manifest.get(n)!).filter(Boolean)
 }
 
+/**
+ * Valeur d'une ligne telle qu'elle s'écrit en JSON : un entier 64 bits en
+ * chaîne décimale, des octets en base64. Laissé tel quel, un `Buffer` devenait
+ * `{"type":"Buffer","data":[…]}`, que la restauration ne savait pas relire
+ * (équipe debug, D76).
+ */
+function valeurExportable(valeur: unknown): unknown {
+  if (typeof valeur === "bigint") return valeur.toString()
+  if (valeur instanceof Uint8Array) return Buffer.from(valeur).toString("base64")
+  return valeur
+}
+
+/** Octets d'une sauvegarde : base64 (format actuel) ou formes laissées par les fichiers déjà téléchargés. */
+function octetsDepuisSauvegarde(value: unknown): Buffer {
+  if (value instanceof Uint8Array) return Buffer.from(value)
+  if (typeof value === "string") {
+    // `Buffer.from(…, "base64")` ne refuse rien : la forme se contrôle ici.
+    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
+      throw new Error("Contenu binaire illisible dans la sauvegarde")
+    }
+    return Buffer.from(value, "base64")
+  }
+  const estOctet = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 255
+  if (Array.isArray(value) && value.every(estOctet)) return Buffer.from(value)
+  if (value && typeof value === "object") {
+    // `JSON.stringify` d'un Buffer : { type: "Buffer", data: [...] }.
+    const { type, data } = value as { type?: unknown; data?: unknown }
+    if (type === "Buffer" && Array.isArray(data) && data.every(estOctet)) return Buffer.from(data)
+    // `JSON.stringify` d'un Uint8Array : { "0": 37, "1": 80, … }.
+    const cles = Object.keys(value)
+    const octets = Object.values(value)
+    if (cles.length > 0 && cles.every((c, i) => c === String(i)) && octets.every(estOctet)) return Buffer.from(octets)
+  }
+  throw new Error("Contenu binaire illisible dans la sauvegarde")
+}
+
 function coerceValue(value: unknown, type: string): unknown {
   if (value === null || value === undefined) return value
+  if (type === "Bytes") return octetsDepuisSauvegarde(value)
   if (type === "DateTime") {
     return value instanceof Date ? value : new Date(value as string)
   }
@@ -607,16 +733,37 @@ export async function importAccount(
     if (Object.keys(existants).length > 0) throw new ErreurCompteDejaRempli(existants)
 
     const pending: PendingPatch[] = []
+    /** Lignes que le compte portait encore, par modèle. */
+    const restes = new Map<string, LignesRestantes>()
+    /** Lignes de la sauvegarde écartées au profit de celles du compte cible. */
+    const conservees = new Map<string, number>()
     const referencesStock: { delegate: string; pkField: string; newPk: unknown; type: string; oldId: string }[] = []
+
+    // Fiches du compte encore là : restaurer sa propre sauvegarde ne les recrée pas.
+    // Sans ce tri, sa variété d'une espèce retirée du partage ramenait à chaque
+    // passage une copie de plus de cette espèce.
+    const encoreLa = new Set<string>()
+    const compte = payload?.sourceUserCreatedAt ? await tx.user.findFirst({ where: { id: userId }, select: { createdAt: true } }) : null
+    const memeCompte = vientDuCompte(payload, userId, compte?.createdAt)
+    for (const { name, delegate, klass, pkField, estCommunautaire } of payload?.sourceUserId === userId ? manifest.values() : []) {
+      const proprietaire = klass === "referential" ? champProprietaire(name, estCommunautaire) : null
+      if (!proprietaire || !pkField || !data[name]?.length) continue
+      const siennes = await delegue(tx, delegate).findMany({ where: { [proprietaire]: userId }, select: { [pkField]: true } })
+      for (const ligne of siennes) encoreLa.add(`${name}:${String(ligne[pkField])}`)
+    }
+
+    // Itinéraires que le compte voit ici : ils gardent leur identifiant et leur espèce.
+    const itinerairesVus = await tx.iTP.findMany({
+      where: { AND: [{ id: { in: (data.ITP ?? []).map((row) => String(row.id)) } }, visibiliteReferentiel(userId)] },
+      select: { id: true },
+    })
+    const gardees = new Set(itinerairesVus.map(({ id }) => `ITP:${id}`))
 
     // Entrées de référentiel utiles au compte, copies déjà faites et plafond
     // de la recréation des référentiels personnels (FB-GJLDGZ).
-    const referentielsUtiles = referentielsUtilises(
-      [...manifest.values()].filter((m) => m.klass !== "excluded").map((m) => ({
-        name: m.name, referentiel: m.klass === "referential", pkField: m.pkField, relations: [...m.rels, ...(REFERENTIELS_HORS_RELATION[m.name] ?? [])],
-      })),
-      data,
-    )
+    const referentielsUtiles = referentielsUtilises(modelesRestaures(manifest), data, payload?.sourceUserId, { sauf: encoreLa, gardees })
+    // Fiches de l'administrateur ou du catalogue dont un autre membre a repris l'identifiant (« Modèle:identifiant »).
+    const dUnAutre = new Set<string>()
     const copiesDuCompte = new Map<string, Set<unknown>>()
     let referentielsRecrees = 0
 
@@ -626,9 +773,83 @@ export async function importAccount(
     // touche QUE ses propres données (owned/child ci-dessous).
     for (const meta of manifest.values()) {
       if (meta.klass !== "referential" || !meta.pkField) continue
-      const rows = data[meta.name] ?? []
-      if (!opts.isAdmin) {
-        if (rows.length) skipped[meta.name] = rows.length
+      const pkField = meta.pkField
+      const lignes = data[meta.name] ?? []
+      const proprietaire = champProprietaire(meta.name, meta.estCommunautaire)
+      const utiles = referentielsUtiles.get(meta.name)
+      const map = ensureMap(meta.name)
+
+      // Espèce dont dépend la fiche, peut-être celle d'un autre membre. Copiée pour ce
+      // compte, elle emmène la variété ou la race qu'il en utilise : sinon une culture
+      // aurait l'espèce copiée et une variété de l'ancienne. Un itinéraire visible (lien
+      // facultatif) reste où il est : recopié, ses semaines pouvaient faire refuser toute
+      // la restauration, ou le confondre avec un autre de même période.
+      const parents = meta.rels.filter((rel) => manifest.get(rel.targetModel)?.estCommunautaire)
+      const suitUneCopie = (row: Row) => parents.some(({ targetModel, fkField, nullable }) => {
+        const cible = idMap.get(targetModel)?.get(row[fkField])
+        return !nullable && cible !== undefined && cible !== row[fkField]
+      })
+      const aCopier = new Set(proprietaire ? lignes.filter((row) => utiles?.has(row[pkField]) && suitUneCopie(row)).map((row) => row[pkField]) : [])
+
+      // Un admin réécrit le catalogue officiel et ses propres fiches, jamais celle d'un
+      // autre membre : depuis la sauvegarde, il a pu la corriger, la retirer du partage
+      // ou partir. Elle garde l'espèce du fichier, même quand il s'en fait une copie.
+      // Une fiche dont l'espèce n'est plus sur cette instance suit le chemin ordinaire.
+      const aReecrire = opts.isAdmin ? lignes.filter((row) => !proprietaire || (row[proprietaire] ?? userId) === userId) : []
+      // Un identifiant lisible (« chevre_naine ») a pu être repris depuis par un autre membre.
+      if (proprietaire && aReecrire.length > 0) {
+        const prises = await delegue(tx, meta.delegate).findMany({
+          where: { [pkField]: { in: aReecrire.map((row) => row[pkField]) }, AND: [{ [proprietaire]: { not: null } }, { [proprietaire]: { not: userId } }] },
+          select: { [pkField]: true },
+        })
+        for (const ligne of prises) dUnAutre.add(`${meta.name}:${String(ligne[pkField])}`)
+      }
+      const absentes = new Set<unknown>()
+      for (const { targetModel, fkField } of parents) {
+        const cible = manifest.get(targetModel)!
+        const ailleurs = [...new Set(aReecrire.map((row) => row[fkField]))].filter((id) => id !== null && id !== undefined && idMap.get(targetModel)?.get(id) !== id)
+        if (ailleurs.length === 0) continue
+        const la = await delegue(tx, cible.delegate).findMany({ where: { [cible.pkField as string]: { in: ailleurs } }, select: { [cible.pkField as string]: true } })
+        const presentes = new Set(la.map((ligne) => ligne[cible.pkField as string]))
+        ailleurs.filter((id) => !presentes.has(id) || dUnAutre.has(`${targetModel}:${String(id)}`)).forEach((id) => absentes.add(id))
+      }
+      const reecriture = new Set(aReecrire.filter((row) => !dUnAutre.has(`${meta.name}:${String(row[pkField])}`) && !parents.some((rel) => absentes.has(row[rel.fkField]))))
+
+      // Les siennes d'abord : la copie d'une fiche du même nom ne prend pas leur place.
+      let reecrites = 0
+      for (const row of reecriture) {
+        const pk = coerceValue(row[pkField], meta.pkType)
+        if (pk === null || pk === undefined) continue
+        const createData = buildScalarData(meta, row)
+        const updateData = { ...createData }
+        delete (updateData as Row)[pkField]
+        try {
+          await tx.$executeRawUnsafe("SAVEPOINT sp_ref")
+          await delegue(tx, meta.delegate).upsert({
+            where: { [pkField]: pk },
+            create: createData,
+            update: updateData,
+          })
+          await tx.$executeRawUnsafe("RELEASE SAVEPOINT sp_ref")
+          if (!aCopier.has(row[pkField])) map.set(pk, pk)
+          reecrites++
+        } catch (e) {
+          // Sans savepoint, une erreur avorte TOUTE la transaction Postgres
+          // (25P02) et les upserts suivants échouaient en silence → faux
+          // succès (audit 2026-07 #50). On rétablit l'état et on continue.
+          await tx.$executeRawUnsafe("ROLLBACK TO SAVEPOINT sp_ref").catch(() => {})
+          warnings.push(
+            `Référentiel ${meta.name} #${String(pk)} ignoré : ${(e as Error).message.split("\n")[0]}`,
+          )
+        }
+      }
+
+      // Les fiches du compte d'abord : elles gardent leur nom, un homonyme est renommé.
+      const duCompte = (row: Row) => !!proprietaire && row[proprietaire] === payload?.sourceUserId
+      const restantes = lignes.filter((row) => !reecriture.has(row) || aCopier.has(row[pkField]))
+      const rows = [...restantes.filter(duCompte), ...restantes.filter((row) => !duCompte(row))]
+      let recreees = 0
+      if (rows.length > 0) {
         // idMap identité, mais SEULEMENT pour les clés réellement présentes sur
         // la cible.
         //
@@ -640,9 +861,8 @@ export async function importAccount(
         // en silence toutes les cultures appuyées sur un itinéraire perso. Les
         // clés absentes de la map partent en `deferredForRow` : la culture est
         // créée sans itinéraire, ce qui est récupérable, au lieu d'être perdue.
-        const map = ensureMap(meta.name)
         const pks = rows
-          .map((row) => row[meta.pkField as string])
+          .map((row) => row[pkField])
           .filter((pk) => pk !== null && pk !== undefined)
         if (pks.length > 0) {
           const delegue = (tx as unknown as Record<string, { findMany: (args: unknown) => Promise<Row[]> }>)[
@@ -658,30 +878,31 @@ export async function importAccount(
               ? whereAlimentAccessible(userId)
               : null
           const presentes = await delegue.findMany({
-            where: visibilite ? { AND: [{ [meta.pkField]: { in: pks } }, visibilite] } : { [meta.pkField]: { in: pks } },
-            select: { [meta.pkField]: true },
+            where: visibilite ? { AND: [{ [pkField]: { in: pks } }, visibilite] } : { [pkField]: { in: pks } },
+            select: { [pkField]: true },
           })
           for (const ligne of presentes) {
-            const pk = ligne[meta.pkField as string]
-            map.set(pk, pk)
+            const pk = ligne[pkField]
+            if (!aCopier.has(pk)) map.set(pk, pk)
           }
+          const cibles = new Set(map.values())
           // FB-GJLDGZ : les entrées PERSONNELLES du fichier qui ne sont pas
           // visibles ici (compte vierge de la même instance, autre instance)
           // sont recréées pour ce compte, privées et sous un nouvel identifiant.
           // Sans cela, toute ligne qui en dépend par une référence obligatoire
           // (culture, récolte, stock, animal) rendait la restauration impossible.
-          const proprietaire = champProprietaire(meta.name, meta.estCommunautaire)
-          let recreees = 0
           if (proprietaire) {
             const ecritures = delegue as unknown as Parameters<typeof recreerReferentielPersonnel>[0]["delegue"]
             for (const row of rows) {
-              const ancien = row[meta.pkField as string]
+              const ancien = row[pkField]
               if (ancien === null || ancien === undefined || map.has(ancien)) continue
-              if (row[proprietaire] === null || row[proprietaire] === undefined) continue
+              // Une fiche officielle absente n'est pas recréée, sauf celle d'une espèce copiée
+              // ou dont un autre membre a repris l'identifiant.
+              if ((row[proprietaire] === null || row[proprietaire] === undefined) && !aCopier.has(ancien) && !dUnAutre.has(`${meta.name}:${String(ancien)}`)) continue
               // Seulement ce qui sert au compte : ses propres entrées et celles que
               // ses données utilisent. Le reste du catalogue partagé de l'instance
               // d'origine, embarqué par l'export, n'est pas recopié.
-              if (row[proprietaire] !== payload?.sourceUserId && !referentielsUtiles.get(meta.name)?.has(ancien)) continue
+              if (!utiles?.has(ancien)) continue
               if (referentielsRecrees >= PLAFOND_REFERENTIELS_RECREES) {
                 if (referentielsRecrees === PLAFOND_REFERENTIELS_RECREES) {
                   referentielsRecrees++
@@ -689,19 +910,30 @@ export async function importAccount(
                 }
                 continue
               }
+              const donnees = buildScalarData(meta, row)
+              // La base vide la plantation d'un semis direct (`itp_dates_consistency`) : la vider
+              // ici aussi, sinon la copie d'une restauration précédente n'est pas reconnue.
+              if (meta.name === "ITP" && donnees.semainePlantation != null) {
+                // eslint-disable-next-line no-restricted-syntax -- Identifiant technique exact du modèle Prisma.
+                const especeId = idMap.get("Espece")?.get(row.especeId)
+                const espece = especeId ? await tx.espece.findUnique({ where: { id: String(especeId) }, select: { typeCultureSemis: true } }) : null
+                if (espece?.typeCultureSemis === "semis_direct") donnees.semainePlantation = null
+              }
               const copie = await ecrireReferentiel(meta.name, ancien, () => recreerReferentielPersonnel({
                 modele: meta.name,
                 delegue: ecritures,
-                pkField: meta.pkField as string,
-                donnees: buildScalarData(meta, row),
+                pkField,
+                donnees,
                 proprietaire,
                 utilisateurCible: userId,
                 relations: meta.rels,
                 resoudre: (modeleCible, ancienId) => idMap.get(modeleCible)?.get(ancienId),
                 estDuCompte: (modeleCible, id) => copiesDuCompte.get(modeleCible)?.has(id) ?? false,
+                dejaPrise: (id) => cibles.has(id),
               }))
               if (!copie) continue
               map.set(ancien, copie.id)
+              cibles.add(copie.id)
               const copies = copiesDuCompte.get(meta.name) ?? copiesDuCompte.set(meta.name, new Set()).get(meta.name)!
               copies.add(copie.id)
               if (!copie.reprise) { recreees++; referentielsRecrees++ }
@@ -712,49 +944,18 @@ export async function importAccount(
                 warnings.push(`${meta.name} : « ${String(row.nom ?? "").slice(0, 80)} » existe déjà sur cette instance ; votre copie est restaurée sous le nom « ${copie.renomme.slice(0, 100)} ».`)
               }
             }
-            if (recreees) {
-              imported[meta.name] = recreees
-              skipped[meta.name] = rows.length - recreees
-            }
           }
-          const manquantes = pks.filter((pk) => !map.has(pk)).length
+          // Seulement ce que les données utilisent : une fiche citée par rien ne manque à rien.
+          const manquantes = pks.filter((pk) => !map.has(pk) && utiles?.has(pk)).length
           if (manquantes > 0) {
             warnings.push(
               `${meta.name} : ${manquantes} référence(s) du fichier n'existent pas sur cette instance. Les lignes qui en dépendaient sont créées sans cette référence plutôt que perdues.`
             )
           }
         }
-        continue
+        skipped[meta.name] = rows.length - recreees
       }
-      const map = ensureMap(meta.name)
-      let count = 0
-      for (const row of rows) {
-        const pk = coerceValue(row[meta.pkField], meta.pkType)
-        if (pk === null || pk === undefined) continue
-        const createData = buildScalarData(meta, row)
-        const updateData = { ...createData }
-        delete (updateData as Row)[meta.pkField]
-        try {
-          await tx.$executeRawUnsafe("SAVEPOINT sp_ref")
-          await delegue(tx, meta.delegate).upsert({
-            where: { [meta.pkField]: pk },
-            create: createData,
-            update: updateData,
-          })
-          await tx.$executeRawUnsafe("RELEASE SAVEPOINT sp_ref")
-          map.set(pk, pk)
-          count++
-        } catch (e) {
-          // Sans savepoint, une erreur avorte TOUTE la transaction Postgres
-          // (25P02) et les upserts suivants échouaient en silence → faux
-          // succès (audit 2026-07 #50). On rétablit l'état et on continue.
-          await tx.$executeRawUnsafe("ROLLBACK TO SAVEPOINT sp_ref").catch(() => {})
-          warnings.push(
-            `Référentiel ${meta.name} #${String(pk)} ignoré : ${(e as Error).message.split("\n")[0]}`,
-          )
-        }
-      }
-      imported[meta.name] = count
+      if (opts.isAdmin || recreees > 0) imported[meta.name] = reecrites + recreees
     }
 
     // 2) OWNED + CHILD — ordre topologique, remap PK entières, FK réécrites.
@@ -763,11 +964,48 @@ export async function importAccount(
     )
     const ordered = topoOrder(manifest, dynamicModels)
 
+    // La fiche de l'exploitation est reprise de la sauvegarde : l'historique du
+    // régime de TVA la suit ENTIER. Une période du compte cible, absente du
+    // fichier, contredirait sinon le régime de la fiche restaurée.
+    if ((data.Exploitation ?? []).length) await tx.regimeTvaPeriode.deleteMany({ where: { userId } })
+
     for (const meta of ordered) {
       if (!meta.pkField) continue
+      // Sécurité (contre-relecture du 2026-11-26) : même règle qu'à l'export.
+      // Un modèle sans propriétaire ne s'importe que rattaché à une donnée du
+      // compte. Sans lien possible vers un modèle transporté (autorisation
+      // d'impersonation, détails de référentiels partagés, erreurs d'API…),
+      // l'export n'en produit jamais : un fichier qui en contient est forgé,
+      // et ses lignes s'écrivaient telles quelles.
+      const liensProprietaires = meta.rels.filter((r) => {
+        const cible = manifest.get(r.targetModel)?.klass
+        return r.targetModel !== meta.name && (cible === "owned" || cible === "child")
+      })
+      if (meta.klass === "child" && liensProprietaires.length === 0) {
+        const nombre = (data[meta.name] ?? []).length
+        if (nombre) {
+          skipped[meta.name] = nombre
+          warnings.push(`${nombre} ligne(s) « ${meta.name} » ignorée(s) : ce type de donnée n'appartient à aucun compte.`)
+        }
+        continue
+      }
       const rows = [...(data[meta.name] ?? [])]
       if (meta.name === 'MouvementStockCommercial') rows.sort((a, b) => Number(!!a.origineRetourId) - Number(!!b.origineRetourId))
       const map = ensureMap(meta.name)
+      const horsRelation = [...(LIENS_HORS_RELATION[meta.name] ?? []), ...(REFERENTIELS_HORS_RELATION[meta.name] ?? [])]
+      const restantes = await LignesRestantes.lire({
+        modele: meta,
+        delegue: delegue(tx, meta.delegate),
+        userId,
+        parents: liensProprietaires.map((r) => ({ fkField: r.fkField, ids: restes.get(r.targetModel)?.reprises ?? [] })),
+        liens: new Map(meta.rels.map((r) => [r.fkField, restes.get(r.targetModel)])),
+        liensSansCle: new Map(horsRelation.map((r) => [r.fkField, restes.get(r.targetModel)])),
+        nouvelId: (champ, ancien) => idMap.get(horsRelation.find((r) => r.fkField === champ)?.targetModel ?? "")?.get(ancien),
+        fichier: rows,
+        memeCompte,
+        inutile: meta.name === 'MesureCapteur',
+      })
+      restes.set(meta.name, restantes)
       let count = 0
       let skip = 0
       // Brut des capteurs : inséré par lots, pas ligne par ligne (trois
@@ -791,6 +1029,11 @@ export async function importAccount(
       }
 
       for (const row of rows) {
+        // Une ligne sans propriétaire doit citer au moins une donnée du compte.
+        if (meta.klass === "child" && !liensProprietaires.some((r) => row[r.fkField] !== null && row[r.fkField] !== undefined)) {
+          skip++
+          continue
+        }
         const oldPk = coerceValue(row[meta.pkField], meta.pkType)
         const createData = buildScalarData(meta, row)
         // Connexion Stripe : arrive inactive, sans jeton ni bail. Nouvel id
@@ -829,6 +1072,8 @@ export async function importAccount(
         // Résolution des FK. Les FK différées (référence en avant / cycle /
         // auto-référence) sont mises à null puis reconnectées en 2e passage.
         const deferredForRow: { fkField: string; targetModel: string; oldValue: unknown }[] = []
+        // Colonnes que la sauvegarde ne sait pas remplir : une ligne conservée y garde sa valeur.
+        const liensNonResolus = new Set<string>()
         let unresolvedRequired = false
 
         for (const rel of meta.rels) {
@@ -840,6 +1085,7 @@ export async function importAccount(
 
           // Cible non migrée (exclue, ou référentiel à PK composite) → null
           if (!targetMeta || targetMeta.klass === "excluded") {
+            liensNonResolus.add(rel.fkField)
             if (rel.nullable) createData[rel.fkField] = null
             else unresolvedRequired = true
             continue
@@ -851,6 +1097,7 @@ export async function importAccount(
           } else if (rel.nullable) {
             // référence pas encore connue → null maintenant, patch ensuite
             createData[rel.fkField] = null
+            liensNonResolus.add(rel.fkField)
             deferredForRow.push({ fkField: rel.fkField, targetModel: rel.targetModel, oldValue: oldVal })
           } else {
             unresolvedRequired = true
@@ -860,6 +1107,17 @@ export async function importAccount(
         if (unresolvedRequired) {
           skip++
           continue
+        }
+
+        // Même remappage qu'une clé étrangère : rien ne garantit que la facture
+        // et le client soient importés avant la vente, d'où le second passage.
+        for (const rel of LIENS_HORS_RELATION[meta.name] ?? []) {
+          const ancien = createData[rel.fkField]
+          if (ancien === null || ancien === undefined) continue
+          const nouveau = idMap.get(rel.targetModel)?.get(ancien)
+          createData[rel.fkField] = nouveau ?? null
+          if (nouveau === undefined) liensNonResolus.add(rel.fkField)
+          if (nouveau === undefined) deferredForRow.push({ fkField: rel.fkField, targetModel: rel.targetModel, oldValue: ancien })
         }
 
         // Colonnes d'identifiant sans relation Prisma qui visent un référentiel.
@@ -874,6 +1132,16 @@ export async function importAccount(
           if (nonResolus) warnings.push(`Ration « ${String(row.nom ?? "").slice(0, 80)} » : ${nonResolus} aliment(s) indisponible(s) sur ce compte, à choisir de nouveau.`)
         }
 
+        // La sortie d'un lot par une consommation porte l'identifiant de cette
+        // consommation dans sa clé (`sortie-lots.ts`). Renumérotée ici, l'ancienne
+        // clé désignerait une autre sortie : annuler l'une rendrait le stock de l'autre.
+        if (meta.name === 'MouvementStockCommercial' && typeof createData.cleIdempotence === 'string') {
+          createData.cleIdempotence = createData.cleIdempotence.replace(/^consommation:(\d+):/, (cle, ancien) => {
+            const sortie = idMap.get('Consommation')?.get(Number(ancien))
+            return sortie === undefined ? cle : `consommation:${String(sortie)}:`
+          })
+        }
+
         if (meta.name === 'MesureCapteur') {
           lot.push(createData)
           if (lot.length >= LOT_IMPORT_MESURES) await viderLot()
@@ -885,11 +1153,27 @@ export async function importAccount(
           // transaction et les créations suivantes échouent en silence tandis
           // que la fonction renvoyait quand même « N importés » (audit #50).
           await tx.$executeRawUnsafe("SAVEPOINT sp_row")
-          const created = await delegue(tx, meta.delegate).create({
-            data: createData,
-          })
+          const existante = restantes.prendre(oldPk, createData)
+          let newPk = existante?.[meta.pkField]
+          if (existante) {
+            // Ligne que le compte porte encore : elle garde son identifiant.
+            const { aEcrire, gardee } = restantes.ecarts(existante, createData)
+            for (const champ of liensNonResolus) delete aEcrire[champ]
+            if (gardee) conservees.set(meta.name, (conservees.get(meta.name) ?? 0) + 1)
+            if (resteTelleQuelle(meta.name)) {
+              await tx.$executeRawUnsafe("RELEASE SAVEPOINT sp_row")
+              if (oldPk !== null && oldPk !== undefined) map.set(oldPk, newPk)
+              skip++
+              continue
+            }
+            if (Object.keys(aEcrire).length > 0) {
+              const version = MODELES_A_VERSION_DE_FICHE.has(meta.name) ? { version: { increment: 1 } } : {}
+              await reecrireLigne(delegue(tx, meta.delegate), meta, existante, { ...aEcrire, ...version })
+            }
+          } else {
+            newPk = (await delegue(tx, meta.delegate).create({ data: createData }))[meta.pkField]
+          }
           await tx.$executeRawUnsafe("RELEASE SAVEPOINT sp_row")
-          const newPk = created[meta.pkField]
           if (oldPk !== null && oldPk !== undefined) map.set(oldPk, newPk)
           count++
 
@@ -989,7 +1273,20 @@ export async function importAccount(
       }
       await delegue(tx, 'cibleReglement').update({ where: { id: pk }, data: { cle, ...(reference !== undefined ? { reference: String(reference) } : {}) } })
     }
+    // Lignes gardées avec leurs propres valeurs : la culture ou la planche qu'elles
+    // citent est revenue sous un nouveau numéro.
+    for (const [modele, restantes] of restes) {
+      const meta = manifest.get(modele)
+      if (!meta?.pkField) continue
+      const { lignes, perdus } = restantes.liensARenouer()
+      for (const { pk, data: liens } of lignes) await delegue(tx, meta.delegate).update({ where: { [meta.pkField]: pk }, data: liens })
+      if (perdus) warnings.push(avertissementLiensPerdus(perdus))
+    }
+    // Une seule station active, comme à l'écran : celle de la sauvegarde.
+    const stationsActives = (data.StationMeteo ?? []).filter((station) => station.active === true).flatMap((station) => idMap.get("StationMeteo")?.get(station.id) ?? []) as string[]
+    if (stationsActives.length) await tx.stationMeteo.updateMany({ where: { userId, active: true, id: { notIn: stationsActives } }, data: { active: false } })
     if (patched) warnings.push(`${patched} référence(s) différée(s) reconnectée(s).`)
+    for (const [modele, nombre] of conservees) warnings.push(avertissementConservees(modele, nombre))
 
     // Revue Codex du 2026-11-12 (CAP-01) : une journée d'agrégat restaurée
     // sans aucune mesure brute ce jour-là devient une part archivée. Une
@@ -1000,6 +1297,30 @@ export async function importAccount(
       const pl = journeesArchivees > 1
       warnings.push(`${journeesArchivees} journée${pl ? "s" : ""} d'agrégats restaurée${pl ? "s" : ""} sans ${pl ? "leurs" : "ses"} mesures brutes : minimum, maximum, moyenne et nombre sont conservés tels quels ; une mesure arrivée en retard pour ${pl ? "ces jours" : "ce jour"} s'y ajoute sans les remplacer.`)
     }
+
+    // Ancien export : l'origine d'un écartement de traite (`ecarteManuel`) n'y
+    // figure pas. Une traite écartée qu'aucun soin importé ne couvre l'a été à
+    // la main ; sans cette reprise, le premier soin voisin la remettait dans le
+    // lait utilisable.
+    const traitesSansOrigine = (data.CollecteLait ?? [])
+      .filter((row) => row.ecarteAttente === true && row.ecarteManuel === undefined)
+      .flatMap((row) => {
+        const id = idMap.get('CollecteLait')?.get(row.id)
+        return typeof id === 'string' ? [id] : []
+      })
+    const traitesManuelles = await marquerEcartementsManuels(tx, userId, traitesSansOrigine)
+    if (traitesManuelles) {
+      const pl = traitesManuelles > 1
+      warnings.push(`${traitesManuelles} traite${pl ? "s" : ""} écartée${pl ? "s" : ""} sans soin correspondant : reprise${pl ? "s" : ""} comme écartée${pl ? "s" : ""} à la main.`)
+    }
+
+    // Même reprise pour l'origine d'une facture : le FEC s'y fie quand la vente
+    // qui la portait est effacée.
+    const facturesDeVente = facturesNeesDUneVente(data).flatMap((ancien) => {
+      const id = idMap.get('Facture')?.get(ancien as number)
+      return typeof id === 'number' ? [id] : []
+    })
+    if (facturesDeVente.length) await tx.facture.updateMany({ where: { userId, id: { in: facturesDeVente } }, data: { neeDUneVente: true } })
 
     if (opts.dryRun) {
       throw new RollbackSignal("dry-run")
@@ -1018,10 +1339,21 @@ export async function importAccount(
 }
 
 /** Construit l'objet de données scalaires (typage Date/Decimal géré). */
+/**
+ * Modèles dont `version` est la version de fiche (`src/lib/api/version-fiche.ts`).
+ * Elle ne se restaure pas : la fiche recréée repart de zéro. Recopiée, une
+ * version qui recule laisserait passer un formulaire resté ouvert, et un
+ * fichier forgé portant le plus grand entier rendrait la fiche impossible à
+ * enregistrer. D'autres modèles ont un champ `version` qui est une donnée.
+ */
+// eslint-disable-next-line no-restricted-syntax -- noms de modèles Prisma, sans accent par construction
+const MODELES_A_VERSION_DE_FICHE = new Set("Culture Recolte Intervention ITP Espece Variete UserStockEspece Association Rotation Client Fournisseur DocumentCommercial Boutique CommandeBoutique Exploitation Arbre ObjetJardin LotArbres RecolteArbre ObservationSante ParcelleGeo Abattage VenteProduit ProductionOeuf ProductionRuche NaissanceAnimale Saillie PlanRation ReservationElevage ConsommationAliment SoinAnimal LotAnimaux Animal JustificatifAlimentElevage JustificatifEquarrissageElevage ProphylaxieElevage PreparationDocumentCirculation LieuDetentionElevage IntervenantElevage PedigreeElevage EspeceAnimale".split(" "))
+
 function buildScalarData(meta: ModelMeta, row: Row): Row {
   const out: Row = {}
   for (const f of meta.scalarFields) {
     if (!(f.name in row)) continue
+    if (f.name === "version" && MODELES_A_VERSION_DE_FICHE.has(meta.name)) continue
     const value = row[f.name]
     out[f.name] = f.isList && Array.isArray(value)
       ? value.map((v) => coerceValue(v, f.type))
@@ -1060,7 +1392,11 @@ export function describeManifest() {
       }
     }
   }
-  return { byClass, order, violations }
+  // Champs copiés par modèle : le test de couverture y cherche tout champ
+  // scalaire ou énuméré du schéma (un champ oublié se perd à la restauration).
+  const champs: Record<string, string[]> = {}
+  for (const m of manifest.values()) champs[m.name] = m.scalarFields.map((f) => f.name)
+  return { byClass, order, violations, champs }
 }
 
 /** Validation légère d'un payload d'import. */

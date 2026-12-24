@@ -1,3 +1,4 @@
+import { jourChange, motifArriveeAvantNaissance, motifSortieAvantEntree } from '@/lib/elevage/chronologie'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -11,8 +12,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import type { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
+import { FicheModifieeAilleurs, avecVersionSiFiche, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { createDepenseFromAchatAnimal } from '@/lib/auto-compta'
 import { animalSchema, isPlausibleAnimalDate } from '@/lib/validations/elevage-animal'
+import { ecarterTraitesApresChangementLot } from '@/lib/elevage/attente-lait'
+import { champFromagesEcartes, fromagesTouchesParEcartement, type SignalementFromages } from '@/lib/elevage/fromages-lait-ecarte'
 import { enregistrerChangementLot, isAssignableAnimalLot, isOwnedParcelle, redaterAffectationInitiale, regleAchatInclusLot } from '@/lib/elevage/animal-lot'
 import { resoudreRaceTexte } from '@/lib/elevage/race-referentiel'
 import { normaliserSexe, SEXES_ANIMAL } from '@/lib/elevage/sexe'
@@ -177,6 +181,13 @@ export async function POST(request: NextRequest) {
       notes,
       parcelleGeoId,
     } = parsed.data
+
+    // Seule une arrivée saisie est comparée : sans elle, l'arrivée vaut le jour
+    // de la saisie.
+    const refusChronologie = dateArrivee ? motifArriveeAvantNaissance({ dateNaissance, dateArrivee }) : null
+    if (refusChronologie) {
+      return NextResponse.json({ error: refusChronologie, champ: 'dateArrivee' }, { status: 400 })
+    }
 
     // L'espèce doit exister ET être visible du compte (catalogue, communauté
     // ou fiche perso), comme au PATCH.
@@ -382,6 +393,9 @@ export async function PATCH(request: NextRequest) {
     if (!id) {
       return NextResponse.json({ error: 'ID requis' }, { status: 400 })
     }
+    // Version de fiche : le formulaire resté ouvert ne réécrit pas ce qui a changé ailleurs.
+    const lecture = lireVersionLue(body)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
 
     const existing = await prisma.animal.findFirst({
       where: { id: parseInt(id), userId: session.user.id },
@@ -611,6 +625,29 @@ export async function PATCH(request: NextRequest) {
       }
       updateData[field] = d
     }
+    // La comparaison ne joue que si l'une des deux dates CHANGE : l'écran les
+    // renvoie toujours, et une fiche ancienne déjà incohérente doit rester
+    // modifiable sur ses autres champs.
+    if (
+      ('dateNaissance' in updateData && jourChange(updateData.dateNaissance as Date | null, existing.dateNaissance))
+      || ('dateArrivee' in updateData && jourChange(updateData.dateArrivee as Date | null, existing.dateArrivee))
+    ) {
+      const refusChronologie = motifArriveeAvantNaissance({
+        dateNaissance: 'dateNaissance' in updateData ? (updateData.dateNaissance as Date | null) : existing.dateNaissance,
+        dateArrivee: 'dateArrivee' in updateData ? (updateData.dateArrivee as Date | null) : existing.dateArrivee,
+      })
+      if (refusChronologie) {
+        return NextResponse.json({ error: refusChronologie, champ: 'dateArrivee' }, { status: 400 })
+      }
+      // Même règle que la déclaration de décès : une arrivée corrigée ne passe
+      // pas après la sortie déjà enregistrée (équipe debug, D278).
+      const sortieFinale = 'dateSortie' in updateData ? (updateData.dateSortie as Date | null) : existing.dateSortie
+      const refusSortie = sortieFinale ? motifSortieAvantEntree(sortieFinale, {
+        dateNaissance: 'dateNaissance' in updateData ? (updateData.dateNaissance as Date | null) : existing.dateNaissance,
+        dateArrivee: 'dateArrivee' in updateData ? (updateData.dateArrivee as Date | null) : existing.dateArrivee,
+      }, { evenement: 'Sortie', sujet: "de l'animal" }) : null
+      if (refusSortie) return NextResponse.json({ error: refusSortie, champ: 'dateArrivee' }, { status: 400 })
+    }
     if (pereIdentifiant !== undefined) updateData.pereIdentifiant = pereIdentifiant ?? null
     if (mereIdentifiant !== undefined) updateData.mereIdentifiant = mereIdentifiant ?? null
     if (identifiant !== undefined) updateData.identifiant = identifiant ?? null
@@ -623,16 +660,20 @@ export async function PATCH(request: NextRequest) {
     // (avant : actif avec une date de mort au 15/03).
     Object.assign(updateData, effacementSortieSiActif(statut))
 
+    let fromagesEcartes: SignalementFromages | null = null
     const animal = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
       // État de référence relu sous verrou : `existing`, lu avant la
       // transaction, peut dater d'avant une requête concurrente. Le redatage,
       // le changement de lot, le déplacement et la garde partent de `avant`.
       const avant = await lireFicheSousVerrou(tx, session.user.id, existing.id)
+      if (versionFichePerimee(lecture.version, avant)) throw new FicheModifieeAilleurs('Animal', avant.version)
       await garantirRemiseActifPossible(tx, session.user.id, avant, statut)
       const updated = await tx.animal.update({
         where: { id: parseInt(id) },
-        data: updateData,
+        // La position sur le plan n'est pas un champ de la fiche : la déplacer
+        // ne fait pas avancer la version.
+        data: avecVersionSiFiche(updateData, ['posX', 'posY']),
         include: {
           especeAnimale: { select: { id: true, nom: true, type: true, couleur: true } },
           lot: { select: { id: true, nom: true } },
@@ -640,12 +681,19 @@ export async function PATCH(request: NextRequest) {
       })
       // L'entrée dans le premier lot suit la date d'arrivée corrigée (avant
       // l'éventuel changement de lot de ce même PATCH, qui clôt cette ligne).
+      const traitesEcartees: string[] = []
       if (updateData.dateArrivee instanceof Date && updateData.dateArrivee.getTime() !== avant.dateArrivee?.getTime()) {
-        await redaterAffectationInitiale(tx, session.user.id, avant.id, updateData.dateArrivee)
+        traitesEcartees.push(...(await redaterAffectationInitiale(tx, session.user.id, avant.id, updateData.dateArrivee)).ecartees)
       }
       if (updateData.lotId !== undefined) {
-        await enregistrerChangementLot(tx, session.user.id, avant.id, avant.lotId, updated.lotId)
+        const dateChangement = new Date()
+        await enregistrerChangementLot(tx, session.user.id, avant.id, avant.lotId, updated.lotId, dateChangement)
+        // Revue du 2026-12-19 : traites déjà saisies du lot d'arrivée d'une
+        // femelle en temps d'attente lait, écartées (jamais réintégrées).
+        traitesEcartees.push(...(await ecarterTraitesApresChangementLot(tx, session.user.id, [{ animalId: avant.id, ancienLotId: avant.lotId, nouveauLotId: updated.lotId }], dateChangement)).ecartees)
       }
+      // Fromages déjà faits avec le lait que ces deux corrections écartent.
+      fromagesEcartes = await fromagesTouchesParEcartement(tx, session.user.id, traitesEcartees)
       // Garde du délai d'attente viande sur l'état FINAL : après le redatage
       // de l'historique, que la garde lit (elle passait avant, et une arrivée
       // reculée avec « abattu » dans la même requête la contournait).
@@ -675,11 +723,12 @@ export async function PATCH(request: NextRequest) {
     })
     invalidateKpi(session.user.id)
 
-    return NextResponse.json({ data: animal })
+    return NextResponse.json({ data: animal, ...champFromagesEcartes(fromagesEcartes) })
   } catch (error) {
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurElevage) return NextResponse.json(corpsRefusElevage(error), { status: error.status })
     if (error instanceof ErreurMouvementCheptel) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof FicheModifieeAilleurs) return error.reponse()
     console.error('PATCH /api/elevage/animaux error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la mise à jour', details: "Erreur interne du serveur" },

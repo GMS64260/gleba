@@ -81,6 +81,15 @@ describe('récoltes prévues par mois : année civile de la date stockée', () =
     expect(kgParPeriode(semaines2027.periodes).every((kg) => kg === 0)).toBe(true)
   })
 
+  it('charge aussi la culture du millésime suivant récoltée avant la semaine 1 ISO (D306)', async () => {
+    m.db.culture.findMany.mockResolvedValue([culture({ annee: 2027, dateRecolte: new Date('2027-01-02T00:00:00Z') })])
+    const semaines2026 = await getRecoltesPrevuesDetail('moi', 2026, 'semaine')
+    expect(semaines2026.periodes[52].totalKg).toBe(20)
+    // La requête demande bien ce millésime, borné au lundi 4 janvier 2027.
+    const wheres = m.db.culture.findMany.mock.calls.map((c: unknown[]) => JSON.stringify((c[0] as { where: unknown }).where))
+    expect(wheres.some((w: string) => w.includes('"annee":2027') && w.includes('2027-01-04T00:00:00.000Z'))).toBe(true)
+  })
+
   it('une récolte du 29 décembre 2025 (semaine ISO 1 de 2026) reste en décembre 2025', async () => {
     m.db.culture.findMany.mockResolvedValue([culture({ annee: 2025, dateRecolte: new Date('2025-12-29T00:00:00Z') })])
 

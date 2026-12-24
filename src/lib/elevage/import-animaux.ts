@@ -1,3 +1,4 @@
+import { jourCivilStocke } from '@/lib/jour-civil'
 import { isValidIdentifiant, placeholderIdentifiant, TYPES_IDENTIFIANT, type TypeIdentifiant } from '@/lib/identification-animal'
 import { ORIENTATIONS_PRODUCTION, type OrientationProduction } from '@/lib/validations/elevage-animal'
 // La normalisation du sexe est partagée avec le schéma d'écriture : source unique.
@@ -58,6 +59,28 @@ function parseLine(line: string, separator: string): string[] {
   return values
 }
 
+/**
+ * Découpe le fichier en enregistrements : un saut de ligne ne termine la
+ * ligne que hors guillemets. Une note sur deux lignes, que tout tableur
+ * exporte entre guillemets, faisait refuser le fichier entier.
+ */
+function decouperEnregistrements(content: string): string[] {
+  const enregistrements: string[] = []
+  let courant = ''
+  let quoted = false
+  for (let i = 0; i < content.length; i++) {
+    const char = content[i]
+    if (char === '"') quoted = !quoted
+    if (!quoted && (char === '\n' || (char === '\r' && content[i + 1] === '\n'))) {
+      if (char === '\r') i++
+      enregistrements.push(courant)
+      courant = ''
+    } else courant += char
+  }
+  enregistrements.push(courant)
+  return enregistrements.filter((ligne) => ligne.trim())
+}
+
 export type AnimauxCsvParse = {
   rows: AnimalCsvRow[]
   /** En-têtes présents dans le fichier mais inconnus : leurs colonnes ne seront PAS importées. */
@@ -65,7 +88,7 @@ export type AnimauxCsvParse = {
 }
 
 export function parseAnimauxCsv(content: string): AnimauxCsvParse {
-  const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.trim())
+  const lines = decouperEnregistrements(content.replace(/^\uFEFF/, ''))
   if (lines.length < 2) throw new Error('Le fichier doit contenir un en-tete et au moins une ligne')
   const separator = ([';', ',', '\t'] as const)
     .map((sep) => ({ sep, n: lines[0].split(sep).length - 1 }))
@@ -94,11 +117,14 @@ export function parseAnimauxCsv(content: string): AnimauxCsvParse {
 export function parseDateCsv(value: string): string | null | undefined {
   const v = value.trim()
   if (!v) return null
-  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v
   const fr = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)
-  if (fr) return `${fr[3]}-${fr[2].padStart(2, '0')}-${fr[1].padStart(2, '0')}`
-  if (/^\d{4}$/.test(v)) return `${v}-01-01`
-  return undefined
+  const iso = /^\d{4}-\d{2}-\d{2}$/.test(v) ? v
+    : fr ? `${fr[3]}-${fr[2].padStart(2, '0')}-${fr[1].padStart(2, '0')}`
+    : /^\d{4}$/.test(v) ? `${v}-01-01` : null
+  if (!iso) return undefined
+  // Un jour absent du calendrier (31/02) est illisible : passé tel quel, il
+  // était enregistré comme une autre date (le 3 mars, équipe debug D221).
+  return jourCivilStocke(iso) === iso ? iso : undefined
 }
 
 /** Type d'identifiant CSV → valeur canonique (`IPG Ovin` → `IPG ovin`). `undefined` si inconnu. */
@@ -175,6 +201,11 @@ export function problemesLigne(row: AnimalCsvRow): string[] {
     const iso = parseDateCsv(valeur)
     if (iso === undefined) problemes.push(`${label} « ${valeur} » illisible (attendu AAAA-MM-JJ, JJ/MM/AAAA ou année seule)`)
     else if (iso && !anneePlausible(iso)) problemes.push(`${label} « ${valeur} » hors bornes (année entre ${ANNEE_MIN} et ${new Date().getFullYear() + 1})`)
+  }
+  const naissance = row.date_naissance ? parseDateCsv(row.date_naissance) : null
+  const arrivee = row.date_arrivee ? parseDateCsv(row.date_arrivee) : null
+  if (naissance && arrivee && arrivee < naissance) {
+    problemes.push(`date d'arrivée « ${row.date_arrivee} » antérieure à la date de naissance « ${row.date_naissance} »`)
   }
   for (const [label, valeur] of [['prix', row.prix_achat], ['poids', row.poids_kg]] as const) {
     if (valeur && !Number.isFinite(Number(valeur.replace(',', '.')))) problemes.push(`${label} « ${valeur} » invalide`)

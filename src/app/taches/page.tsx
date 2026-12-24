@@ -43,6 +43,7 @@ import { phraseExcluesTournee, phraseHorsTournee, type CultureHorsTournee } from
 import { notifierEnregistrement } from "@/lib/notifications-ecran"
 import { LigneArrosage, LigneTache } from "@/components/potager/LigneTache"
 import { SaisieArrosage } from "@/components/potager/SaisieArrosage"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface TacheItem {
   id: number
@@ -90,6 +91,12 @@ function TachesContent() {
     | { kind: "report"; cultureId: number; type: "semis" | "plantation" | "recolte"; label: string; unite?: undefined }
     | null
   >(null)
+  // Commande qui a ouvert la fenêtre d'action : le focus lui est rendu à la fermeture (D426).
+  const declencheurActionRef = React.useRef<HTMLElement | null>(null)
+  const ouvrirAction = (action: NonNullable<typeof pendingAction>) => {
+    declencheurActionRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setPendingAction(action)
+  }
   const [actionValue, setActionValue] = React.useState("")
   const [actionLoading, setActionLoading] = React.useState(false)
 
@@ -151,13 +158,13 @@ function TachesContent() {
       setActionValue("")
       // L'unité vient de la tâche : la quantité récoltée se saisit en kilos,
       // en tiges, en pièces ou en bottes selon l'espèce (2026-08-20).
-      setPendingAction({ kind: "recolte", cultureId, especeId, label, unite })
+      ouvrirAction({ kind: "recolte", cultureId, especeId, label, unite })
       return
     }
 
     if (type === "recolte" && currentValue) {
       setActionValue("")
-      setPendingAction({ kind: "annulation-recolte", cultureId, especeId, label, unite })
+      ouvrirAction({ kind: "annulation-recolte", cultureId, especeId, label, unite })
       return
     }
 
@@ -269,7 +276,12 @@ function TachesContent() {
         const detail = await response.json().catch(() => null)
         throw new Error(detail?.error || "Erreur")
       }
-      const avertissements = avertissementsReponse(await response.json().catch(() => null))
+      const reponse = await response.json().catch(() => null)
+      const avertissements = avertissementsReponse(reponse)
+      // La route recale la date de l'étape (jour de réalisation, ou plan rendu
+      // à l'annulation) : la ligne la reprend, sans attendre un rechargement.
+      const champDate = type === "semis" ? "dateSemis" : type === "plantation" ? "datePlantation" : "dateRecolte"
+      const dateServeur = typeof reponse?.[champDate] === "string" ? (reponse[champDate] as string) : null
 
       // Mettre a jour localement
       setData(prev => {
@@ -278,7 +290,7 @@ function TachesContent() {
         return {
           ...prev,
           [key]: prev[key].map(t =>
-            t.id === cultureId ? { ...t, fait: !currentValue } : t
+            t.id === cultureId ? { ...t, fait: !currentValue, ...(dateServeur ? { date: dateServeur } : {}) } : t
           ),
         }
       })
@@ -307,7 +319,7 @@ function TachesContent() {
   const LIBELLE_REPORT = { semis: "Semis", plantation: "Plantation", recolte: "Récolte" } as const
   const ouvrirReport = (item: TacheItem, type: "semis" | "plantation" | "recolte") => {
     setActionValue(format(new Date(), "yyyy-MM-dd"))
-    setPendingAction({
+    ouvrirAction({
       kind: "report",
       cultureId: item.id,
       type,
@@ -400,7 +412,11 @@ function TachesContent() {
     }
   }
 
-  const TaskCard = ({
+  // Fonction de rendu, pas composant : déclarée dans le rendu, un composant
+  // changerait d'identité à chaque passage et React remonterait toute la carte.
+  // Le bouton qui a ouvert la fenêtre de report n'existait alors plus à sa
+  // fermeture, et le focus partait sur BODY malgré D426.
+  const rendreCarteTaches = ({
     title,
     icon: Icon,
     iconColor,
@@ -588,32 +604,32 @@ function TachesContent() {
         {/* Sections de taches */}
         {data && (
           <>
-            <TaskCard
-              title="Semis à faire"
-              icon={Sprout}
-              iconColor="text-orange-600"
-              items={data.semis}
-              type="semis"
-              emptyText="Aucun semis prévu cette semaine"
-            />
+            {rendreCarteTaches({
+              title: "Semis à faire",
+              icon: Sprout,
+              iconColor: "text-orange-600",
+              items: data.semis,
+              type: "semis",
+              emptyText: "Aucun semis prévu cette semaine",
+            })}
 
-            <TaskCard
-              title="Plantations"
-              icon={Leaf}
-              iconColor="text-green-600"
-              items={data.plantations}
-              type="plantation"
-              emptyText="Aucune plantation prévue cette semaine"
-            />
+            {rendreCarteTaches({
+              title: "Plantations",
+              icon: Leaf,
+              iconColor: "text-green-600",
+              items: data.plantations,
+              type: "plantation",
+              emptyText: "Aucune plantation prévue cette semaine",
+            })}
 
-            <TaskCard
-              title="Récoltes"
-              icon={Package}
-              iconColor="text-purple-600"
-              items={data.recoltes}
-              type="recolte"
-              emptyText="Aucune récolte prévue cette semaine"
-            />
+            {rendreCarteTaches({
+              title: "Récoltes",
+              icon: Package,
+              iconColor: "text-purple-600",
+              items: data.recoltes,
+              type: "recolte",
+              emptyText: "Aucune récolte prévue cette semaine",
+            })}
 
             {/* Irrigation */}
             <Card>
@@ -650,7 +666,7 @@ function TachesContent() {
                           arrosage.sousAbri ? "sous abri" : null,
                         ]}
                         onAction={() => {
-                          setPendingAction({
+                          ouvrirAction({
                             kind: "irrigation",
                             arrosage,
                             label: [arrosage.plancheNom, arrosage.especes].filter(Boolean).join(" · "),
@@ -685,7 +701,17 @@ function TachesContent() {
       <Dialog open={pendingAction !== null} onOpenChange={(nextOpen) => {
         if (!nextOpen && !actionLoading) setPendingAction(null)
       }}>
-        <DialogContent className="max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-w-[430px]">
+        <DialogContent
+          className="max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-w-[430px]"
+          // D426 — la fenêtre s'ouvre par un bouton de la liste, pas par un
+          // déclencheur Radix : à la fermeture le focus partait sur BODY. Il
+          // revient à la commande d'origine, si elle est encore à l'écran.
+          onCloseAutoFocus={(event) => {
+            const declencheur = declencheurActionRef.current
+            if (declencheur?.isConnected) { event.preventDefault(); declencheur.focus() }
+            declencheurActionRef.current = null
+          }}
+        >
           {pendingAction?.kind === "recolte" && (
             <>
               <DialogHeader>
@@ -698,9 +724,8 @@ function TachesContent() {
               <div className="space-y-2 rounded-xl border border-purple-200 bg-purple-50/60 p-4">
                 <Label htmlFor="task-recolte-quantite">Quantité récoltée</Label>
                 <div className="relative">
-                  <Input
+                  <ChampNombre
                     id="task-recolte-quantite"
-                    type="number"
                     inputMode="decimal"
                     min="0.01"
                     step="0.01"

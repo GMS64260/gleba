@@ -1,3 +1,4 @@
+import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 
@@ -45,8 +46,9 @@ export async function recalerPosition(tx: Prisma.TransactionClient, userId: stri
     select: { parcelleApresId: true },
   })
   const parcelleGeoId = dernier ? dernier.parcelleApresId : repli
-  if (cible.animalId) await tx.animal.updateMany({ where: { id: cible.animalId, userId }, data: { parcelleGeoId } })
-  else if (cible.lotId) await tx.lotAnimaux.updateMany({ where: { id: cible.lotId, userId }, data: { parcelleGeoId } })
+  // La parcelle figure dans les formulaires de l'animal et du lot : leur version avance.
+  if (cible.animalId) await tx.animal.updateMany({ where: { id: cible.animalId, userId }, data: { parcelleGeoId, ...INCREMENT_VERSION } })
+  else if (cible.lotId) await tx.lotAnimaux.updateMany({ where: { id: cible.lotId, userId }, data: { parcelleGeoId, ...INCREMENT_VERSION } })
 }
 
 /**
@@ -63,6 +65,8 @@ export async function creerMouvementCheptel(
   tx: Prisma.TransactionClient,
   userId: string,
   d: z.infer<typeof mouvementSchema>,
+  /** `verifierOrigine` : refuser (409) si l'origine annoncée n'est plus la position réelle. */
+  options: { verifierOrigine?: boolean } = {},
 ) {
   if (d.animalId) {
     const a = await tx.animal.findFirst({ where: { id: d.animalId, userId }, select: { id: true } })
@@ -83,6 +87,41 @@ export async function creerMouvementCheptel(
 
   const cible = { animalId: d.animalId ?? null, lotId: d.lotId ?? null }
   await verrouillerCible(tx, userId, cible)
+  // Formulaire resté ouvert : l'origine qu'il annonce n'est plus la position
+  // réelle. Le mouvement s'écrivait « aucune parcelle → aucune parcelle » et
+  // la sortie perdait sa parcelle de départ (équipe debug, D223). Un mouvement
+  // antidaté complète l'historique : il n'est pas contrôlé.
+  if (options.verifierOrigine) {
+    const dernier = await tx.mouvementCheptel.findFirst({
+      where: { userId, ...(cible.animalId ? { animalId: cible.animalId } : { lotId: cible.lotId }) },
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+      select: { date: true },
+    })
+    if (!dernier || dernier.date.getTime() <= d.date.getTime()) {
+      const fiche = cible.animalId
+        ? await tx.animal.findFirst({ where: { id: cible.animalId, userId }, select: { parcelleGeoId: true } })
+        : await tx.lotAnimaux.findFirst({ where: { id: cible.lotId!, userId }, select: { parcelleGeoId: true } })
+      // Une bête sans position connue garde une origine libre, mais seulement
+      // pour son PREMIER mouvement. Ensuite, « sans parcelle » est une position
+      // comme une autre : la même sortie envoyée depuis un second onglet
+      // annonçait encore l'ancienne parcelle et s'enregistrait deux fois
+      // (équipe debug, D280).
+      const positionReelle = fiche?.parcelleGeoId ?? null
+      if ((dernier || positionReelle !== null) && (d.parcelleAvantId ?? null) !== positionReelle) {
+        throw new ErreurMouvementCheptel("La position a changé depuis l'ouverture de cet écran (autre onglet ou autre membre). Rechargez la page avant d'enregistrer ce déplacement : rien n'a été enregistré.", 409)
+      }
+    }
+  }
+  // Un déplacement change de place : « aucune parcelle → aucune parcelle » (une
+  // sortie pour un lot qui n'est nulle part) ou « A → A » n'en est pas un
+  // (équipe debug, D319). Contrôlé APRÈS l'origine : un écran périmé apprend
+  // d'abord que la position a changé.
+  if ((d.parcelleAvantId ?? null) === (d.parcelleApresId ?? null)) {
+    throw new ErreurMouvementCheptel(
+      d.parcelleApresId ? 'Le lot ou l’animal est déjà sur cette parcelle : aucun déplacement à enregistrer.' : 'Le lot ou l’animal n’est sur aucune parcelle : choisissez une parcelle de destination.',
+      422,
+    )
+  }
   const mouvement = await tx.mouvementCheptel.create({
     data: {
       userId,

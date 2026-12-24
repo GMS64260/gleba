@@ -7,6 +7,7 @@
 
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
 import { dateRealisationPourFait } from '@/lib/elevage/date-realisation'
+import { signalerFromagesEcartes } from '@/lib/elevage/signalement-fromages'
 import * as React from "react"
 import { urlApercu } from "@/lib/apercu-document"
 import Link from "next/link"
@@ -162,6 +163,7 @@ interface DashboardData {
 interface QualiteLaitSummary {
   nbSuivis: number
   nbAvecMesure: number
+  nbAvecNumeration?: number
   nbAlerte: number
   nbSurveillance: number
   cellulesMoyennes: number | null
@@ -258,13 +260,34 @@ export function DashboardTab({ year }: DashboardTabProps) {
     }
   }, [])
 
-  const modifierPreference = (key: keyof DashboardPreferences, value: boolean) => {
-    setPreferences((current) => {
-      const next = { ...current, [key]: value }
-      window.localStorage.setItem(DASHBOARD_PREFS_KEY, JSON.stringify(next))
-      return next
-    })
+  const lirePreferencesStockees = (): DashboardPreferences | null => {
+    try {
+      const stockees = window.localStorage.getItem(DASHBOARD_PREFS_KEY)
+      return stockees ? { ...DASHBOARD_PREFS_DEFAULT, ...JSON.parse(stockees) } : null
+    } catch {
+      return null
+    }
   }
+
+  const modifierPreference = (key: keyof DashboardPreferences, value: boolean) => {
+    // Repartir du stockage, pas de l'état de cet onglet : un autre onglet a pu
+    // changer une autre option depuis l'ouverture, et elle était annulée (D201).
+    const next = { ...(lirePreferencesStockees() ?? preferences), [key]: value }
+    setPreferences(next)
+    try { window.localStorage.setItem(DASHBOARD_PREFS_KEY, JSON.stringify(next)) } catch { /* préférence facultative */ }
+  }
+
+  React.useEffect(() => {
+    const synchroniser = (e: StorageEvent) => {
+      if (e.key !== DASHBOARD_PREFS_KEY) return
+      try {
+        const stockees = window.localStorage.getItem(DASHBOARD_PREFS_KEY)
+        setPreferences(stockees ? { ...DASHBOARD_PREFS_DEFAULT, ...JSON.parse(stockees) } : DASHBOARD_PREFS_DEFAULT)
+      } catch { /* préférence facultative */ }
+    }
+    window.addEventListener("storage", synchroniser)
+    return () => window.removeEventListener("storage", synchroniser)
+  }, [])
 
   const appliquerPresetTerrain = () => {
     const next: DashboardPreferences = {
@@ -364,17 +387,24 @@ export function DashboardTab({ year }: DashboardTabProps) {
     if (soinsDus.length === 0) return
     const valides = new Set(soinsDus)
     setSoins((liste) => liste.filter((soin) => !valides.has(soin))) // optimistic
+    // Une seule alerte à la fin, pas une par soin (fromages d'un lait écarté).
+    const reponses: unknown[] = []
+    const garder = (reponse: unknown) => { reponses.push(reponse) }
     try {
       // Audit #83 : on vérifie chaque res.ok — fetch ne rejette pas sur 4xx/5xx,
       // donc un échec passait pour un succès. Si une PATCH échoue, on recharge.
-      const res = await Promise.all(
+      // Toutes les réponses sont attendues : après une coupure, celles qui
+      // suivent peuvent encore signaler un fromage au lait écarté.
+      const resultats = await Promise.allSettled(
         soinsDus.map((soin) =>
           soin.injectionId
             ? validerSoin(`/api/elevage/soins/${soin.id}/injections`,
-                { injectionId: soin.injectionId, statut: 'realisee', dateRealisee: new Date().toISOString() }, libelleSoin(soin))
-            : validerSoin('/api/elevage/soins', { id: soin.id, fait: true, date: new Date().toISOString() }, libelleSoin(soin))
+                { injectionId: soin.injectionId, statut: 'realisee', dateRealisee: new Date().toISOString() }, libelleSoin(soin), garder)
+            : validerSoin('/api/elevage/soins', { id: soin.id, fait: true, date: new Date().toISOString() }, libelleSoin(soin), garder)
         )
       )
+      const res = resultats.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
+      if (res.length < resultats.length) throw new Error('connexion interrompue')
       const refuses = res.filter((r) => !r.ok)
       const echecs = refuses.length
       if (echecs > 0) {
@@ -385,7 +415,8 @@ export function DashboardTab({ year }: DashboardTabProps) {
         toast({ variant: 'destructive', title: `${echecs} soin${echecs > 1 ? 's' : ''} non enregistré${echecs > 1 ? 's' : ''}`, description: motif })
         fetchSoins()
       } else {
-        toast({ title: `${soins.length} soin(s) marqué(s) comme fait(s)` })
+        // Seuls les soins dus ont été envoyés, pas toute la liste chargée (D270).
+        toast({ title: `${soinsDus.length} soin(s) marqué(s) comme fait(s)` })
         // Recompte serveur (`stats.echeancesSoins`) : bandeau, badge et tuile
         // ne doivent pas garder les soins qui viennent d'être faits.
         fetchSoins()
@@ -393,6 +424,8 @@ export function DashboardTab({ year }: DashboardTabProps) {
     } catch {
       toast({ variant: 'destructive', title: 'Erreur, recharge en cours' })
       fetchSoins()
+    } finally {
+      signalerFromagesEcartes(...reponses)
     }
   }
   // « Reporter » ne déplace que la date prévue d'un soin planifié. Une ligne
@@ -969,7 +1002,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                       Lait non affecté (30 j)
                     </CardDescription>
                     <CardTitle className={`text-2xl ${data.stats.bilanLait30j.nonAffecte < 0 ? "text-amber-700" : "text-cyan-700"}`}>
-                      {data.stats.bilanLait30j.nonAffecte.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} L
+                      {data.stats.bilanLait30j.nonAffecte.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="pb-3 px-4">
@@ -983,7 +1016,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
               </Link>
             )}
             {/* PROMPT 20 — Qualité du lait / cellules (uniquement si élevage laitier suivi) */}
-            {qualite && qualite.nbSuivis > 0 && qualite.nbAvecMesure > 0 && (
+            {qualite && qualite.nbSuivis > 0 && (qualite.nbAvecNumeration ?? qualite.nbAvecMesure) > 0 && (
               <Link href="/elevage?tab=production" className="block">
                 <Card
                   className={

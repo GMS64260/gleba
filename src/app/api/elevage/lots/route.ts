@@ -11,6 +11,7 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
+import { FicheModifieeAilleurs, avecVersionSiFiche, controlerVersionFiche, lireVersionLue } from '@/lib/api/version-fiche'
 import { Prisma } from '@prisma/client'
 import { lotSchema } from '@/lib/validations/elevage-lot'
 import { deleteAutoEntry, createDepenseFromLotAnimaux } from '@/lib/auto-compta'
@@ -21,6 +22,7 @@ import { calculerTetesNonPondeuses, effectifPondeuses, estEspecePondeuse } from 
 import { createDepenseFromAchatAnimal } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
 import { especeAnimaleAccessible } from '@/lib/elevage/espece-accessible'
+import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { MOTIF_MISE_EN_PLACE_LOT, MOTIF_MODIFICATION_FICHE_LOT, MOTIFS_MOUVEMENTS_AUTOMATIQUES_LOT, messageRefusSuppressionLot } from '@/lib/elevage/traces-lot'
 
 export async function GET(request: NextRequest) {
@@ -176,7 +178,7 @@ export async function POST(request: NextRequest) {
     })
     invalidateKpi(session.user.id)
 
-    return NextResponse.json({ data: lot }, { status: 201 })
+    return NextResponse.json({ data: masquerReferentielsEmbarques(lot, session!.user.id) }, { status: 201 })
   } catch (error) {
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('POST /api/elevage/lots error:', error)
@@ -198,6 +200,9 @@ export async function PATCH(request: NextRequest) {
     if (!id) {
       return NextResponse.json({ error: 'ID requis' }, { status: 400 })
     }
+    // Version de fiche : le formulaire resté ouvert ne réécrit pas ce qui a changé ailleurs.
+    const lecture = lireVersionLue(body)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
 
     const existing = await prisma.lotAnimaux.findFirst({
       where: { id: parseInt(id), userId: session.user.id },
@@ -322,6 +327,7 @@ export async function PATCH(request: NextRequest) {
 
     const lot = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
+      await controlerVersionFiche(tx, 'lots_animaux', existing.id, lecture.version, 'Lot')
       if (corrigeQuantiteInitiale && updateData.quantiteInitiale !== undefined) {
         // Relu sous le mutex : un abattage ou une naissance validés entre-temps
         // ont déjà déplacé le compteur, l'écart s'applique à sa valeur courante.
@@ -336,7 +342,8 @@ export async function PATCH(request: NextRequest) {
       }
       const updated = await tx.lotAnimaux.update({
         where: { id: parseInt(id) },
-        data: updateData,
+        // Réformer, réactiver, clôturer : gestes de la liste, hors formulaire.
+        data: avecVersionSiFiche(updateData, ['statut', 'dateReforme']),
         include: { especeAnimale: true },
       })
       if (updateData.parcelleGeoId !== undefined && updated.parcelleGeoId !== existing.parcelleGeoId) {
@@ -379,9 +386,10 @@ export async function PATCH(request: NextRequest) {
     })
     invalidateKpi(session.user.id)
 
-    return NextResponse.json({ data: lot })
+    return NextResponse.json({ data: masquerReferentielsEmbarques(lot, session!.user.id) })
   } catch (error) {
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof FicheModifieeAilleurs) return error.reponse()
     console.error('PATCH /api/elevage/lots error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la mise à jour', details: "Erreur interne du serveur" },

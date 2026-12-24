@@ -10,15 +10,14 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import { getKpiMaraichage } from "@/lib/kpi"
 import { finRecoltesYtd } from "@/lib/kpi/periode-recoltes"
 import { getRecoltesAnneeAggregat } from "@/lib/kpi/recoltes-annee"
-import { surfaceCultureM2 } from "@/lib/culture-surface"
-import { projectionRecolte, type UniteQuantite } from "@/lib/recolte/projection"
+import { type UniteQuantite } from "@/lib/recolte/projection"
 import {
   ajouterQuantite,
   arrondirQuantites,
   partKg,
   type QuantiteParUnite,
 } from "@/lib/recolte/quantites"
-import { chargerSurchargesRendement, rendementEffectif } from "@/lib/recolte/rendement-effectif"
+import { compterLignees } from "@/lib/recolte/lignee"
 
 export async function GET(request: NextRequest) {
   const { error, session } = await requireAuthApi()
@@ -53,9 +52,12 @@ export async function GET(request: NextRequest) {
     const [especesCount, arbresCount, recoltesCountYear] = await Promise.all([
       prisma.espece.count(),
       prisma.arbre.count({ where: filtreArbresVivants(userId) }),
-      prisma.recolte.count({
+      // Récoltes saisies : les lignées distinctes, pas les lignes (une vente ou
+      // une sortie partielle scinde un lot).
+      prisma.recolte.findMany({
         where: { userId, date: { gte: startOfYear, lte: finRecoltes }, cultureId: { not: null } },
-      }),
+        select: { id: true, recolteOrigineId: true },
+      }).then(compterLignees),
     ])
 
     // Récoltes par mois (annee en cours). Groupé AUSSI par unité : depuis le
@@ -72,46 +74,6 @@ export async function GET(request: NextRequest) {
       },
       _sum: { quantite: true },
     })
-
-    // Récoltes prévisionnelles (cultures non récoltées)
-    const recoltesPrevisionnelles = await prisma.culture.findMany({
-      where: {
-        userId,
-        annee: currentYear,
-        recolteFaite: false,
-        terminee: null,
-        dateRecolte: {
-          gte: startOfYear,
-          lte: endOfYear,
-        },
-      },
-      select: {
-        dateRecolte: true,
-        longueur: true,
-        especeId: true,
-        espece: {
-          select: {
-            id: true,
-            rendement: true,
-            uniteRendement: true,
-          },
-        },
-        planche: {
-          select: {
-            largeur: true,
-            longueur: true,
-            surface: true,
-          },
-        },
-      },
-    })
-
-    // Rendements déclarés par la ferme : ils priment sur le catalogue, et sont
-    // le seul moyen pour un membre de fixer l'unité d'une espèce officielle.
-    const surchargesRendement = await chargerSurchargesRendement(
-      userId,
-      [...new Set(recoltesPrevisionnelles.map((c) => c.especeId).filter(Boolean))],
-    )
 
     // Agréger par mois (recoltes réelles). Chaque mois porte la PART EN KILOS,
     // que le graphique trace, et la ventilation complète, que la légende affiche.
@@ -131,22 +93,13 @@ export async function GET(request: NextRequest) {
       ajouterQuantite(monthData[month], (r.unite ?? 'kg') as UniteQuantite, r._sum.quantite || 0)
     })
 
-    // Ajouter les recoltes prévisionnelles.
-    // Surface : SSOT `surfaceCultureM2` (la formule locale multipliait puis
-    // divisait par nbRangs, et retombait sur la planche ENTIÈRE dès que
-    // nbRangs manquait). Quantité : SSOT `projectionRecolte`, qui lit l'unité
-    // du rendement au lieu de traiter kg/arbre et t/ha en kg/m², et rend
-    // désormais l'unité avec le nombre.
-    recoltesPrevisionnelles.forEach((c) => {
-      if (!c.dateRecolte) return
-      const month = new Date(c.dateRecolte).getMonth()
-      const effectif = rendementEffectif(c.espece, surchargesRendement.get(c.especeId))
-      const { quantite, unite } = projectionRecolte(
-        surfaceCultureM2(c),
-        effectif.rendement,
-        effectif.uniteRendement,
-      )
-      ajouterQuantite(monthDataPrev[month], unite, quantite)
+    // Prévisionnel : celui de l'agrégat annuel, déjà chargé. Le recalcul local
+    // ignorait le reste des récoltes commencées et comptait deux fois une
+    // planche partagée (revue du 2026-12-19) ; il n'y a plus qu'une source.
+    recoltesAggregat.parMois.forEach((m) => {
+      for (const [unite, quantite] of Object.entries(m.projectionParUnite)) {
+        ajouterQuantite(monthDataPrev[m.mois - 1], unite as UniteQuantite, quantite ?? 0)
+      }
     })
 
     moisNoms.forEach((nom, i) => {

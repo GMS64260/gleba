@@ -5,15 +5,16 @@
  * DELETE /api/admin/users/[id] - Supprimer un utilisateur
  */
 
+import { WHERE_RECOLTE_SAISIE } from "@/lib/recolte/lignee"
 import { NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
-import { arreterAvantSuppression } from "@/lib/abonnement/stripe"
 import { requireAdminApi, hashPassword } from "@/lib/auth-utils"
 import { getActeurId } from "@/lib/exploitation/garde-session"
 import { REVOCATION_CHANGEMENT_MOT_DE_PASSE } from "@/lib/mot-de-passe-revocation"
 import { reemettreSession } from "@/lib/session-reemission"
-import { reprendreReferentielCommunaute, COMMUNAUTE_USER_ID, supprimerDonneesSansCleEtrangere, supprimerFichiersUtilisateur } from "@/lib/account-lifecycle"
-import { purgerCaisseEntrainementTx, refusConservationCaisse } from "@/lib/caisse/conservation"
+import { COMMUNAUTE_USER_ID } from "@/lib/account-lifecycle"
+import { supprimerCompte } from "@/lib/suppression-compte"
+import { refusConservationCaisse } from "@/lib/caisse/conservation"
 
 interface RouteParams {
   params: Promise<{ id: string }>
@@ -42,7 +43,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
           select: {
             cultures: true,
             planches: true,
-            recoltes: true,
+            recoltes: { where: WHERE_RECOLTE_SAISIE },
             fertilisations: true,
             objetsJardin: true,
           },
@@ -226,35 +227,14 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     const refusCaisse = await refusConservationCaisse(id, "compte")
     if (refusCaisse) return refusCaisse
 
-    await arreterAvantSuppression(id)
-
-    // Décision produit #2 — reprise par la communauté : dans une transaction, on
-    // réattribue d'abord les entrées de référentiel PARTAGÉES du membre à la
-    // sentinelle « Communauté Gleba » (elles survivent, badge Communauté), PUIS on
-    // supprime le compte — le cascade emporte alors ses données et ses entrées de
-    // référentiel restées PRIVÉES.
-    const { reprises } = await prisma.$transaction(
-      async (tx) => {
-        const r = await reprendreReferentielCommunaute(tx, id)
-        await purgerCaisseEntrainementTx(tx, id)
-        await tx.user.delete({ where: { id } })
-        await supprimerDonneesSansCleEtrangere(tx, id)
-        return r
-      },
-      // Le delete cascade sur toutes les données du compte (cultures, récoltes,
-      // animaux…) — timeout élargi pour les comptes volumineux.
-      { timeout: 30_000 }
-    )
-
-    // Comme la suppression par le membre (`DELETE /api/account`) : les
-    // justificatifs, photos et archives de registre du compte partent aussi,
-    // après le commit (revue du 2026-11-04).
-    const fichiers = await supprimerFichiersUtilisateur(id)
+    // Même séquence que la suppression par le membre (`DELETE /api/account`).
+    const suppression = await supprimerCompte(id, 'administration')
+    if (suppression instanceof NextResponse) return suppression
 
     return NextResponse.json({
       success: true,
-      referentielReprisParCommunaute: reprises,
-      fichiersSupprimes: fichiers.dossiersSupprimes,
+      referentielReprisParCommunaute: suppression.reprises,
+      fichiersSupprimes: suppression.dossiersSupprimes,
     })
   } catch (error) {
     console.error("DELETE /api/admin/users/[id] error:", error)

@@ -1,5 +1,6 @@
 import { verifierReferencesCampagne, masquerReferencesCampagnes } from "@/lib/verger/references-campagne"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { lireNombresCampagne } from "@/lib/verger/saisie-campagne"
 /**
  * API Routes pour les Campagnes de plantation (replantation forestière, haie, agroforesterie, verger)
  * GET /api/arbres/campagnes - Liste
@@ -9,7 +10,7 @@ import { ErreurVerger } from "@/lib/verger/erreur"
 import { NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
-import { ETAPES_TYPES, type TypeFormation } from "@/data/essences-forestieres"
+import { ETAPES_TYPES, datePrevueEtapeType, type TypeFormation } from "@/data/essences-forestieres"
 
 // GET /api/arbres/campagnes?statut=...&type=...
 export async function GET(request: NextRequest) {
@@ -66,13 +67,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Le type de formation est requis" }, { status: 400 })
     }
 
+    const nombres = lireNombresCampagne(body)
+
     // Densité calculée si non fournie mais surface + nombre disponibles
-    let densite: number | null = body.densitePlantsParHa ? parseFloat(body.densitePlantsParHa) : null
-    if (!densite && body.nombrePlants && body.surfaceHa) {
-      const n = parseInt(body.nombrePlants)
-      const s = parseFloat(body.surfaceHa)
-      if (n > 0 && s > 0) densite = n / s
-    }
+    let densite = nombres.densitePlantsParHa ?? null
+    if (!densite && nombres.nombrePlants && nombres.surfaceHa) densite = nombres.nombrePlants / nombres.surfaceHa
 
     const datePrevue = body.datePlantationPrevue ? new Date(body.datePlantationPrevue) : null
 
@@ -105,24 +104,24 @@ export async function POST(request: NextRequest) {
         cause: body.cause || null,
         peuplementPrecedent: body.peuplementPrecedent || null,
         essencePrecedente: body.essencePrecedente || null,
-        ageAvantCoupe: body.ageAvantCoupe ? parseInt(body.ageAvantCoupe) : null,
-        surfacePrecedenteHa: body.surfacePrecedenteHa ? parseFloat(body.surfacePrecedenteHa) : null,
+        ageAvantCoupe: nombres.ageAvantCoupe,
+        surfacePrecedenteHa: nombres.surfacePrecedenteHa,
         productionBoisId: body.productionBoisId ? parseInt(body.productionBoisId) : null,
         parcelleGeoId: body.parcelleGeoId || null,
         zoneVergerId: body.zoneVergerId ? parseInt(body.zoneVergerId) : null,
-        surfaceHa: body.surfaceHa ? parseFloat(body.surfaceHa) : null,
+        surfaceHa: nombres.surfaceHa,
         especeId: body.especeId || null,
         essenceLibre: body.essenceLibre || null,
         varieteOuProvenance: body.varieteOuProvenance || null,
-        nombrePlants: body.nombrePlants ? parseInt(body.nombrePlants) : null,
+        nombrePlants: nombres.nombrePlants,
         densitePlantsParHa: densite,
-        ecartementRang: body.ecartementRang ? parseFloat(body.ecartementRang) : null,
-        ecartementPlant: body.ecartementPlant ? parseFloat(body.ecartementPlant) : null,
+        ecartementRang: nombres.ecartementRang,
+        ecartementPlant: nombres.ecartementPlant,
         pepiniere: body.pepiniere || null,
-        prixUnitaire: body.prixUnitaire ? parseFloat(body.prixUnitaire) : null,
-        budgetPrevu: body.budgetPrevu ? parseFloat(body.budgetPrevu) : null,
+        prixUnitaire: nombres.prixUnitaire,
+        budgetPrevu: nombres.budgetPrevu,
         aidesObtenues: body.aidesObtenues || null,
-        montantAides: body.montantAides ? parseFloat(body.montantAides) : null,
+        montantAides: nombres.montantAides,
         statut: body.statut || "planifiee",
         datePlantationPrevue: datePrevue,
         protectionType: body.protectionType || null,
@@ -146,25 +145,15 @@ export async function POST(request: NextRequest) {
         // référentiel Gleba dit « Janv. → Mars ». Les étapes de taille sont
         // recalées dans la première fenêtre hivernale (15/02) qui SUIT la
         // date brute — même logique que le calendrier d'entretien par espèce.
-        const dansFenetreHivernale = (d: Date) => {
-          const m = d.getMonth() + 1
-          return m >= 1 && m <= 3
-        }
-        const calerTailleFenetre = (brute: Date): Date => {
-          if (dansFenetreHivernale(brute)) return brute
-          const annee = brute.getMonth() + 1 > 3 ? brute.getFullYear() + 1 : brute.getFullYear()
-          return new Date(annee, 1, 15) // 15 février
-        }
         await prisma.etapeCampagne.createMany({
           data: etapesTypes.map((e, idx) => {
-            const brute = new Date(datePrevue.getTime() + e.offsetJours * 24 * 60 * 60 * 1000)
             return {
               userId: session!.user.id,
               campagneId: campagne.id,
               type: e.type,
               ordre: idx,
               description: e.libelle,
-              datePrevue: e.type === "elagage_formation" ? calerTailleFenetre(brute) : brute,
+              datePrevue: datePrevueEtapeType(datePrevue, e),
               fait: false,
             }
           }),

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const mocks = vi.hoisted(() => ({
+  ecarterTraitesApresChangementLot: vi.fn(async (): Promise<{ ecartees: string[]; reintegrees: string[] }> => ({ ecartees: [], reintegrees: [] })),
   requireAuthApi: vi.fn(),
   isAssignableAnimalLot: vi.fn(),
   especeFindUnique: vi.fn(),
@@ -12,11 +13,17 @@ const mocks = vi.hoisted(() => ({
   animalCreate: vi.fn(),
   animalUpdate: vi.fn(),
   enregistrerChangementLot: vi.fn(),
-  redaterAffectationInitiale: vi.fn(),
+  redaterAffectationInitiale: vi.fn(async (): Promise<{ ecartees: string[]; reintegrees: string[] }> => ({ ecartees: [], reintegrees: [] })),
   exploitationFindUnique: vi.fn(),
   lotAnimauxFindFirst: vi.fn(),
 }))
 
+// Revue du 2026-12-19 : l'écartement du lait après un changement de lot est
+// éprouvé à part (attente-lait) ; ici, seul son appel compte.
+vi.mock('@/lib/elevage/attente-lait', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/elevage/attente-lait')>()),
+  ecarterTraitesApresChangementLot: mocks.ecarterTraitesApresChangementLot,
+}))
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/elevage/animal-lot', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/elevage/animal-lot')>()),
@@ -238,6 +245,16 @@ describe('affectation d’un lot via /api/elevage/animaux', () => {
     }))
   })
 
+  // Revue du 2026-12-19 : un changement de lot par la liste relit
+  // l'écartement du lait des traites déjà saisies.
+  it('PATCH d’un changement de lot relit l’écartement du lait, une fois', async () => {
+    mocks.isAssignableAnimalLot.mockResolvedValue(true)
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, especeAnimaleId: 'ovin', lotId: 58, prixAchat: null, prixAchatInclusDansLot: false, parcelleGeoId: null })
+    expect((await PATCH(request('PATCH', { id: 7, lotId: 42 }))).status).toBe(200)
+    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenCalledTimes(1)
+    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenCalledWith(expect.anything(), 'user-1', [{ animalId: 7, ancienLotId: 58, nouveauLotId: 42 }], expect.any(Date))
+  })
+
   it('PATCH de « Modifier » conserve un prix d’achat à 0 au lieu de l’effacer', async () => {
     mocks.isAssignableAnimalLot.mockResolvedValue(true)
     mocks.animalFindFirst.mockResolvedValue({ id: 7, especeAnimaleId: 'brebis_solognote', lotId: 42, prixAchat: 0, prixAchatInclusDansLot: false, parcelleGeoId: null })
@@ -248,6 +265,34 @@ describe('affectation d’un lot via /api/elevage/animaux', () => {
     expect(mocks.animalUpdate).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ prixAchat: 0, dateNaissance: new Date('2026-10-10') }),
     }))
+  })
+
+  it('POST refuse une arrivée antérieure à la naissance, et accepte le jour même (D220)', async () => {
+    mocks.isAssignableAnimalLot.mockResolvedValue(true)
+
+    const refus = await POST(request('POST', { ...corpsEcranAnimaux, statut: 'actif', dateNaissance: '2026-11-20', dateArrivee: '2026-11-19' }))
+    expect(refus.status).toBe(400)
+    expect(await refus.json()).toMatchObject({ champ: 'dateArrivee', error: expect.stringContaining('précède la naissance') })
+    expect(mocks.animalCreate).not.toHaveBeenCalled()
+
+    const accepte = await POST(request('POST', { ...corpsEcranAnimaux, statut: 'actif', dateNaissance: '2026-11-20', dateArrivee: '2026-11-20' }))
+    expect(accepte.status).toBe(201)
+  })
+
+  it('PATCH compare la date envoyée à celle de la fiche, et laisse modifier une fiche déjà incohérente', async () => {
+    const fiche = { id: 7, especeAnimaleId: 'brebis_solognote', lotId: null, prixAchat: null, prixAchatInclusDansLot: false, parcelleGeoId: null,
+      dateNaissance: new Date('2026-11-20T00:00:00Z'), dateArrivee: new Date('2026-11-25T00:00:00Z') }
+    mocks.animalFindFirst.mockResolvedValue(fiche)
+
+    const refus = await PATCH(request('PATCH', { id: 7, dateArrivee: '2026-11-19' }))
+    expect(refus.status).toBe(400)
+    expect(mocks.animalUpdate).not.toHaveBeenCalled()
+
+    mocks.animalFindFirst.mockResolvedValue({ ...fiche, dateArrivee: new Date('2026-11-19T00:00:00Z') })
+    // L'écran renvoie ses deux dates, inchangées, avec le champ corrigé.
+    expect((await PATCH(request('PATCH', { id: 7, nom: 'Renommée', dateNaissance: '2026-11-20', dateArrivee: '2026-11-19' }))).status).toBe(200)
+    // Changer l'une des deux dates sans lever l'incohérence reste refusé.
+    expect((await PATCH(request('PATCH', { id: 7, dateNaissance: '2026-11-21', dateArrivee: '2026-11-19' }))).status).toBe(400)
   })
 
   it('PATCH accepte un lot assignable et permet le détachement', async () => {

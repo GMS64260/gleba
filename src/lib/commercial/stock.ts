@@ -1,6 +1,7 @@
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 export { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import type { Prisma } from '@prisma/client'
+import { controlerPromessesBoutique, lirePromessesBoutique, type PromessesBoutique } from '@/lib/boutique/stock-promis'
 import { chargerCatalogueStock } from './catalogue-stock'
 import { cleArticle, stockEstDenombrable, type ReferenceArticleStock } from './stock-types'
 import { ErreurCommerciale } from './regles'
@@ -8,16 +9,27 @@ import { livraisonFuture, finJourLivraison, dateEffetStockCommercial } from './d
 import { computeStockOeufsParLots } from '@/lib/elevage/stock-oeufs-lots'
 import { sortirStockRuche, verrouillerStockRuche } from '@/lib/elevage/stock-ruche'
 import type { ProduitRuche, UniteProduitRuche } from '@/lib/elevage/produits-ruche'
-import { recalerEtatLotFromage, verrouillerEtVerifierStockFromage } from '@/lib/elevage/stock-fromage'
+import { poidsPiecesSansPeseeKg } from '@/lib/elevage/cave-fromage'
+import { recalerEtatLotFromage, verdictsLotsFromage, verrouillerEtVerifierStockFromage } from '@/lib/elevage/stock-fromage'
+import { controlerSortieFromages } from './refus-fromage'
 import { calculerStocksNet } from '@/lib/stocks-helpers'
 
 type Tx = Prisma.TransactionClient
 type Ligne = ReferenceArticleStock & { id?: string | number; description: string; quantite: number; unite: string; statutBio?: string | null }
-type Origine = { documentId?: string; factureId?: number; commandeBoutiqueId?: number; numero: string; date: Date }
+type Origine = { documentId?: string; factureId?: number; commandeBoutiqueId?: number; numero: string; date: Date; confirmerLaitEcarte?: boolean; confirmerStockPromis?: boolean }
 
 /** Le navigateur choisit une référence ; l'appartenance, l'unité et le bio viennent du serveur. */
 export async function verifierLignesStock<T extends Ligne>(tx: Tx, userId: string, lignes: T[], dateEffet = new Date()): Promise<T[]> {
   if (!lignes.some((l) => l.articleStockType || l.articleStockId)) return lignes
+  // Revue du 2026-12-19 : une DLC dépassée à la date de la pièce est refusée en
+  // nommant le lot ; le catalogue l'écartait avec un refus générique qui
+  // proposait une ligne libre. Le lait écarté se confirme à la sortie.
+  const lotsFromage = lignes.filter((l) => l.articleStockType === 'fromage' && l.articleStockId).map((l) => l.articleStockId!)
+  if (lotsFromage.length) {
+    controlerSortieFromages((await verdictsLotsFromage(tx, userId, lotsFromage, dateEffet)).values(), {
+      refus: 'Enregistrement refusé', verbe: 'vendre', confirmerLaitEcarte: true,
+    })
+  }
   const catalogue = new Map((await chargerCatalogueStock(userId, tx, dateEffet)).map((a) => [cleArticle(a), a]))
   return lignes.map((l) => {
     if (!l.articleStockType && !l.articleStockId) return l
@@ -77,6 +89,24 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
     const deja = await tx.mouvementStockCommercial.count({ where: { userId, ...filtreOrigine, origineRetourId: null } })
     if (deja) return // reprise d'une même livraison / émission
   }
+  // Revue du 2026-12-19 : un bon livré, une facture émise ou un devis facturé
+  // relisent chaque lot de fromage au moment où il part, avant toute écriture.
+  // DLC dépassée : refus ; lait écarté par un soin : confirmation (#decision du
+  // 2026-12-19). La boutique juge ses lots en amont.
+  let promesses: PromessesBoutique | null = null
+  if (origine.commandeBoutiqueId == null) {
+    const lotsFromage = aSortir.filter((l) => l.articleStockType === 'fromage' && l.articleStockId).map((l) => l.articleStockId!)
+    if (lotsFromage.length) {
+      controlerSortieFromages((await verdictsLotsFromage(tx, userId, lotsFromage, origine.date)).values(), {
+        refus: origine.documentId ? 'Livraison refusée' : 'Facturation refusée',
+        verbe: origine.documentId ? 'livrer' : 'facturer',
+        confirmerLaitEcarte: origine.confirmerLaitEcarte === true,
+      })
+    }
+    // FB-YZENNB (2026-12-24) : œufs, miel ou fromage promis à une commande en
+    // ligne ne partent pas chez un autre client sans que l'éleveur tranche.
+    if (!origine.confirmerStockPromis) promesses = await lirePromessesBoutique(tx, userId, aSortir.map((l) => l.articleStockType))
+  }
   const dateLimite = finJourLivraison(origine.date)
   const catalogue = new Map((await chargerCatalogueStock(userId, tx, origine.date)).map((a) => [cleArticle(a), a]))
   for (const l of aSortir) {
@@ -119,9 +149,11 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
       if (!modifie) throw new ErreurCommerciale(`Le lot « ${a.nom} » a changé ou n'existait pas à la date de livraison. Actualisez le document.`)
       trace.lotTransformeId = Number(a.id)
     } else if (a.type === 'boutique') {
-      const lignes = await tx.$queryRaw<Array<{ stock_dispo: number | null }>>`UPDATE produits_boutique SET stock_dispo = CASE WHEN stock_dispo IS NULL THEN NULL ELSE stock_dispo - ${l.quantite} END WHERE id = ${Number(a.id)} AND user_id = ${userId} AND (stock_dispo IS NULL OR stock_dispo >= ${l.quantite}) RETURNING stock_dispo`
+      const lignes = await tx.$queryRaw<Array<{ stock_dispo: number | null; lait_cru_litres?: number | null }>>`UPDATE produits_boutique SET stock_dispo = CASE WHEN stock_dispo IS NULL THEN NULL ELSE stock_dispo - ${l.quantite} END WHERE id = ${Number(a.id)} AND user_id = ${userId} AND (stock_dispo IS NULL OR stock_dispo >= ${l.quantite}) RETURNING stock_dispo, lait_cru_litres`
       if (!lignes.length) throw new ErreurCommerciale(`Le stock boutique de « ${a.nom} » a changé. Actualisez le document.`)
       trace.produitBoutiqueId = Number(a.id); trace.stockSuivi = lignes[0].stock_dispo != null
+      // Lait cru : volume du jour figé sur la sortie, comme sur la ligne d'une commande.
+      if (lignes[0].lait_cru_litres != null) trace.laitCruLitres = lignes[0].lait_cru_litres
     } else if (a.type === 'oeufs') {
       let restant = l.quantite
       // Fraîcheur jugée à la date de la livraison, comme la vente directe
@@ -143,7 +175,7 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
       for (const m of mouvements) await tx.mouvementStockCommercial.create({ data: { ...trace, rucheId: m.productionId, mouvementRucheId: m.id, quantite: m.quantite, unite: m.production.unite } })
     } else if (a.type === 'fromage') {
       const { stock } = await verrouillerEtVerifierStockFromage(tx, userId, a.id, l.quantite, 0)
-      const poidsKg = stock.restantPieces > 0 ? stock.restantKg * l.quantite / stock.restantPieces : 0
+      const poidsKg = poidsPiecesSansPeseeKg(stock, l.quantite)
       const m = await tx.mouvementFromage.create({ data: { userId, lotFromageId: a.id, date: origine.date, type: 'sortie_vente', nbPieces: l.quantite, poidsKg, notes } })
       trace.fromageId = a.id; trace.mouvementFromageId = m.id; trace.poidsKg = poidsKg
       await recalerEtatLotFromage(tx, userId, a.id, 'sortie')
@@ -151,6 +183,7 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
     if (!['oeufs', 'ruche'].includes(a.type)) await tx.mouvementStockCommercial.create({ data: trace })
     if (a.disponible != null) a.disponible = Math.max(0, a.disponible - l.quantite)
   }
+  await controlerPromessesBoutique(tx, userId, promesses)
 }
 
 /** Retour physique explicite, tracé et répétable sans ajouter deux fois les quantités. */

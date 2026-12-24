@@ -5,6 +5,7 @@
 import nodemailer from "nodemailer"
 import type { Devise } from "@/lib/territoires"
 import { formatMontantDevise } from "@/lib/format-utils"
+import { libelleJourCivil } from "@/lib/jour-civil"
 
 /**
  * URL publique de l'instance (dérivée de NEXTAUTH_URL, bascule propre en
@@ -266,9 +267,8 @@ interface CommandeBoutiqueEmailArgs {
 }
 
 export function commandeBoutiqueEmail(args: CommandeBoutiqueEmailArgs) {
-  const dateRetrait = args.dateRetraitSouhaitee
-    ? args.dateRetraitSouhaitee.toLocaleDateString("fr-FR", { weekday: "long", day: "2-digit", month: "long" })
-    : null
+  // Jour civil, indépendant du fuseau du processus (D331).
+  const dateRetrait = libelleJourCivil(args.dateRetraitSouhaitee, { weekday: "long", day: "2-digit", month: "long" })
   const lignesHtml = args.lignes
     .map(
       (l) => `
@@ -609,9 +609,8 @@ export function commandeSuiviUrl(slug: string, numero: string, token: string): s
  */
 export function commandeClientConfirmationEmail(args: CommandeClientEmailArgs) {
   const suiviUrl = commandeSuiviUrl(args.slug, args.numero, args.suiviToken)
-  const dateRetrait = args.dateRetraitSouhaitee
-    ? args.dateRetraitSouhaitee.toLocaleDateString("fr-FR", { weekday: "long", day: "2-digit", month: "long" })
-    : null
+  // Jour civil, indépendant du fuseau du processus (D331).
+  const dateRetrait = libelleJourCivil(args.dateRetraitSouhaitee, { weekday: "long", day: "2-digit", month: "long" })
   const lignesHtml = args.lignes
     .map(
       (l) => `
@@ -828,7 +827,7 @@ export function accountDeletedEmail(name?: string | null) {
             </p>
             <p style="margin:0 0 12px;font-size:15px;color:#1e293b;font-weight:600;">Ce qui est conservé</p>
             <p style="margin:0 0 20px;font-size:14px;color:#64748b;line-height:1.6;">
-              Les fiches de référentiel que vous aviez explicitement partagées avec la communauté restent disponibles pour les autres membres, sous le nom « Communauté Gleba » et sans lien avec votre identité. Les journaux techniques de sécurité sont conservés jusqu'à douze mois, comme l'impose la réglementation.
+              Les fiches de référentiel que vous aviez explicitement partagées avec la communauté restent disponibles pour les autres membres, sous le nom « Communauté Gleba » et sans lien avec votre identité. Une fiche privée qui servait encore à d'autres reste aussi, sans votre nom. Vos photos publiées dans l'encyclopédie restent sur les fiches visibles de tous, avec le nom que vous aviez indiqué pour le crédit. Les journaux techniques de sécurité sont conservés jusqu'à douze mois, comme l'impose la réglementation.
             </p>
             <p style="margin:0;font-size:14px;color:#64748b;line-height:1.6;">
               Vous n'avez rien d'autre à faire. Si cette suppression ne vient pas de vous, écrivez-nous immédiatement à <a href="mailto:contact@gleba.fr" style="color:#10b981;text-decoration:none;">contact@gleba.fr</a>.

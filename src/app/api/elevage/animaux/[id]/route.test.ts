@@ -2,19 +2,26 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const mocks = vi.hoisted(() => ({
+  ecarterTraitesApresChangementLot: vi.fn(async (): Promise<{ ecartees: string[]; reintegrees: string[] }> => ({ ecartees: [], reintegrees: [] })),
   requireAuthApi: vi.fn(),
   isAssignableAnimalLot: vi.fn(),
   animalFindFirst: vi.fn(),
   animalUpdate: vi.fn(),
   animalFindMany: vi.fn(),
   enregistrerChangementLot: vi.fn(),
-  redaterAffectationInitiale: vi.fn(),
+  redaterAffectationInitiale: vi.fn(async (): Promise<{ ecartees: string[]; reintegrees: string[] }> => ({ ecartees: [], reintegrees: [] })),
   soinFindMany: vi.fn(),
   especeFindFirst: vi.fn(),
   refusRemiseActif: vi.fn(),
   garantirAttenteViandeFiche: vi.fn(),
 }))
 
+// Revue du 2026-12-19 : l'écartement du lait après un changement de lot est
+// éprouvé à part (attente-lait) ; ici, seul son appel compte.
+vi.mock('@/lib/elevage/attente-lait', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/elevage/attente-lait')>()),
+  ecarterTraitesApresChangementLot: mocks.ecarterTraitesApresChangementLot,
+}))
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/elevage/sortie-animal.server', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/elevage/sortie-animal.server')>()),
@@ -183,6 +190,21 @@ describe('affectation d’un lot via PUT /api/elevage/animaux/[id]', () => {
     expect(mocks.animalUpdate).not.toHaveBeenCalled()
   })
 
+  // Revue du 2026-12-19 : une femelle en temps d'attente lait qui rejoint un
+  // lot écarte les traites déjà saisies de ce lot ; une fiche sans changement
+  // de lot ne relit rien.
+  it('un changement de lot par la fiche relit l’écartement du lait, une fois', async () => {
+    mocks.isAssignableAnimalLot.mockResolvedValue(true)
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, especeAnimaleId: 'ovin', lotId: 58 })
+    expect((await callPut({ lotId: 42 })).status).toBe(200)
+    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenCalledTimes(1)
+    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenCalledWith(expect.anything(), 'user-1', [{ animalId: 7, ancienLotId: 58, nouveauLotId: 42 }], expect.any(Date))
+
+    mocks.ecarterTraitesApresChangementLot.mockClear()
+    expect((await callPut({ nom: 'Blanchette' })).status).toBe(200)
+    expect(mocks.ecarterTraitesApresChangementLot).not.toHaveBeenCalled()
+  })
+
   it('valide le lot contre l’espèce finale de l’animal', async () => {
     mocks.isAssignableAnimalLot.mockResolvedValue(true)
 
@@ -327,6 +349,24 @@ describe('sorties et filiation — /api/elevage/animaux/[id]', () => {
     const data = mocks.animalUpdate.mock.calls[0][0].data
     expect(data.dateSortie).toEqual(new Date('2026-03-15'))
     expect(data.causeSortie).toBe('Mort')
+  })
+
+  it("refuse (422) un décès daté avant l'arrivée de l'animal, sans rien écrire (D278)", async () => {
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, statut: 'actif', dateSortie: null, dateArrivee: new Date('2026-03-20'), notes: null })
+
+    const response = await callPatch({ statut: 'mort', dateSortie: '2026-03-15', causeSortie: 'Mort' })
+
+    expect(response.status).toBe(422)
+    expect((await response.json()).error).toContain("précède l'arrivée")
+    expect(mocks.animalUpdate).not.toHaveBeenCalled()
+  })
+
+  it("ajoute la note du décès à la note relue sous verrou, et ignore l'ancien champ notes (D279)", async () => {
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, statut: 'actif', dateSortie: null, dateArrivee: new Date('2026-01-10'), notes: 'Achetée au marché' })
+
+    await callPatch({ statut: 'mort', dateSortie: '2026-03-15', causeSortie: 'Mort', noteSortie: 'Décès 15/03/2026 (Mort) : entérotoxémie', notes: 'réécriture périmée' })
+
+    expect(mocks.animalUpdate.mock.calls[0][0].data.notes).toBe('Achetée au marché\nDécès 15/03/2026 (Mort) : entérotoxémie')
   })
 
   it('accepte une mère morte pour un petit né avant sa mort', async () => {
