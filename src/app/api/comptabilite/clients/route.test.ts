@@ -77,7 +77,12 @@ describe("GET /api/comptabilite/clients — nbVentes", () => {
     )
     expect(mocks.venteGroupBy).toHaveBeenCalledWith({
       by: ["clientId"],
-      where: { userId: "u1", clientId: { in: [7, 8] } },
+      // L'annulation d'une commande de boutique n'est pas une vente de plus.
+      where: {
+        userId: "u1",
+        clientId: { in: [7, 8] },
+        OR: [{ sourceType: null }, { sourceType: { not: "commande_boutique" } }, { sourceRef: null }],
+      },
       _count: { _all: true },
     })
     expect(mocks.factureGroupBy).toHaveBeenCalledWith({

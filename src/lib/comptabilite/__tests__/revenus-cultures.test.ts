@@ -7,6 +7,8 @@ vi.mock('@/lib/prisma', async () => {
   return { default: {
     recolte: { findMany: (args: never) => delegueMemoire(etat.recoltes).findMany(args) },
     facture: { findMany: (args: never) => delegueMemoire(etat.factures).findMany(args) },
+    // Ventes en ligne : rejouées sur base réelle (`ventes-en-ligne.integration.test.ts`).
+    venteManuelle: { findMany: async () => [] },
   } }
 })
 import { chargerRevenusCultures } from '../revenus-cultures'

@@ -518,7 +518,8 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         const maj = (await res.json().catch(() => null)) as OperationDelai | null
         if (maj && delaiTraitementASaisir(maj)) setDelaiOp(maj)
       } else {
-        toast({ variant: "destructive", title: "Validation impossible" })
+        const refus = await res.json().catch(() => null)
+        toast({ variant: "destructive", title: "Validation impossible", description: refus?.error })
       }
     } catch {
       toast({ variant: "destructive", title: "Erreur" })

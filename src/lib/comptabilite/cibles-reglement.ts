@@ -4,7 +4,7 @@ import { modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { Prisma } from '@prisma/client'
 import { deviseDuTerritoire } from '@/lib/territoires'
 import type { CibleDeReglement } from '@/lib/validations/reglements'
-import { cleFacture, cleMiroirReglement, cleSourceReglement } from './cle-reglement'
+import { cleFacture, cleMiroirReglement, cleSourceReglement, commandeAnnuleePar, refAnnulationCommande } from './cle-reglement'
 import { enCentimes, entierCentimes, ErreurReglement } from './monnaie'
 export type DbReglement = Prisma.TransactionClient
 export interface CibleResolue {
@@ -21,6 +21,8 @@ export interface CibleResolue {
   piece: string
   date: Date
   historiquePaye: boolean
+  /** Vente d'une commande de boutique annulée : plus rien n'est dû par le client. */
+  commandeAnnulee?: boolean
   miroir?: {
     nature: 'vente' | 'depense'
     where: { userId: string; id?: number; auto?: boolean; sourceType?: string; sourceId?: number }
@@ -114,6 +116,15 @@ export async function resoudreCibleReglement(
       throw new ErreurReglement(
         'Les acomptes de réservation se suivent dans Élevage, sur la réservation correspondante.',
       )
+    const annulee = v.auto ? commandeAnnuleePar(v) : null
+    if (annulee != null) {
+      const origine = await db.venteManuelle.findFirst({ where: { userId, auto: true, sourceType: 'commande_boutique', sourceId: annulee }, select: { id: true } })
+      if (!origine) throw new ErreurReglement('La vente que cette écriture annule est introuvable.', 404)
+      return resoudreCibleReglement(db, userId, { type: 'VenteManuelle', id: origine.id }, verrou)
+    }
+    const annulation = v.auto && v.sourceType === 'commande_boutique' && v.sourceId != null
+      ? await db.venteManuelle.findFirst({ where: { userId, auto: true, sourceType: 'commande_boutique', sourceRef: refAnnulationCommande(v.sourceId) }, select: { montant: true } })
+      : null
     const cle = cleMiroirReglement('vente', v)
     return {
       type: 'VenteManuelle',
@@ -121,7 +132,7 @@ export async function resoudreCibleReglement(
       cle,
       cles: [cle],
       sens: 'encaissement',
-      total: enCentimes(v.montant),
+      total: Math.max(0, enCentimes(v.montant) + enCentimes(annulation?.montant ?? 0)),
       brut: enCentimes(v.montant),
       devise,
       libelle: v.description,
@@ -129,6 +140,7 @@ export async function resoudreCibleReglement(
       piece: v.numeroPiece || 'V-' + v.id,
       date: v.date,
       historiquePaye: v.paye,
+      ...(annulation ? { commandeAnnulee: true } : {}),
       miroir: { nature: 'vente', where: { userId, id: v.id } },
     }
   }
@@ -199,7 +211,17 @@ export async function projeterEtatReglement(
     const data = { paye, ...(dernierMode ? { modeReglement: dernierMode } : {}) }
     if (cible.miroir.nature === 'vente') {
       await db.venteManuelle.updateMany({ where: cible.miroir.where, data })
-      if (cible.type === 'VenteManuelle')
+      if (cible.commandeAnnulee) {
+        // Une commande annulée ne redevient ni « Confirmé » ni « En attente » :
+        // son journal dit seulement si le client a été remboursé.
+        const remboursee = regle === 0 && await db.reglement.count({
+          where: { userId, annuleLe: null, montantCentimes: { lt: 0 }, dossier: { cibles: { some: { userId, cle: { in: cible.cles } } } } },
+        }) > 0
+        await db.commandeBoutique.updateMany({
+          where: { userId, venteManuelleId: cible.id, statut: 'annulee' },
+          data: { paiementStatut: remboursee ? 'Remboursé' : 'Annulé' },
+        })
+      } else if (cible.type === 'VenteManuelle')
         await db.commandeBoutique.updateMany({
           where: { userId, venteManuelleId: cible.id },
           data: { paiementStatut: paye ? 'Confirmé' : 'En attente' },

@@ -11,7 +11,8 @@
  */
 
 import { chargerFacturesRevenus, whereVentesRevenus } from '@/lib/kpi/compta'
-import { moduleDeVente } from '@/lib/comptabilite/ventilation-revenus'
+import { ateliersDeVente } from '@/lib/comptabilite/ventilation-revenus'
+import { repartirVentesEnLigne, SELECT_VENTE_EN_LIGNE } from '@/lib/comptabilite/ventes-en-ligne'
 import { bucketModuleCompta } from '@/lib/comptabilite/modules'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -57,7 +58,7 @@ export async function GET(request: NextRequest) {
     const [ventes, factures, exploitation] = await Promise.all([
       prisma.venteManuelle.findMany({
         where: whereVentesRevenus(userId, startOfYear, endOfYear),
-        select: { montant: true, module: true, categorie: true, sourceType: true, auto: true, ...SELECT_CONTEXTE_FISCAL_VENTE },
+        select: { ...SELECT_VENTE_EN_LIGNE, module: true, ...SELECT_CONTEXTE_FISCAL_VENTE },
       }),
       chargerFacturesRevenus(userId, startOfYear, endOfYear),
       prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
@@ -97,11 +98,12 @@ export async function GET(request: NextRequest) {
     // Boutique désigne le canal de vente, indépendamment de l'atelier d'imputation.
     const estVenteBoutique = (v: (typeof ventes)[number]) =>
       v.auto ? v.sourceType === 'commande_boutique' : v.module?.trim().toLowerCase() === 'boutique'
-    for (const vente of ventes) {
+    for (const vente of await repartirVentesEnLigne(prisma, userId, ventes)) {
       if (filtreBoutique && !estVenteBoutique(vente)) continue
-      const moduleVente = moduleDeVente(vente)
-      if (moduleFiltre && moduleVente !== moduleFiltre) continue
-      add(moduleVente, vente.auto ? (vente.sourceType || 'auto') : 'manuel', monnaieVente(vente, deviseCourante), vente.montant)
+      for (const part of ateliersDeVente(vente)) {
+        if (moduleFiltre && part.module !== moduleFiltre) continue
+        add(part.module, vente.auto ? (vente.sourceType || 'auto') : 'manuel', monnaieVente(vente, deviseCourante), part.montant)
+      }
     }
     if (!filtreBoutique) for (const facture of factures) {
       const moduleFacture = facture.moduleSource ?? 'autre'

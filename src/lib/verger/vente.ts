@@ -19,7 +19,8 @@ import { quantiteBois } from '@/lib/commercial/stock-types'
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { ErreurVerger } from './erreur'
 import { prixFruitApi, dateRecolteApi } from './creation-recolte'
-import { montantVenteFruit } from './montant-vente'
+import { montantVenteFruit, tarifVenteFruit } from './montant-vente'
+import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 import { libellesVenteBois } from './production-bois'
 import { verdictDarFruit } from './dar'
 import { exigerVenteHorsDar } from '@/lib/phyto/refus-dar'
@@ -100,7 +101,8 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     const montant = fruit
       ? totalSaisi ?? (prixKgSaisi !== undefined ? fruit.quantite * (prixKgSaisi ?? 0) : montantVenteFruit(fruit))
       : totalSaisi ?? bois!.prixVente ?? 0
-    const total = Math.round(montant * 100) / 100
+    const total = arrondiEuros(montant)
+    const tarifKg = fruit ? tarifVenteFruit(fruit.quantite, total, prixKgSaisi ?? fruit.prixKg) : null
     if (statut === 'vendu' && (!Number.isFinite(total) || total <= 0)) throw new ErreurVerger('Le montant de la vente doit être supérieur à zéro.', 400, 'prixTotal')
     const historique = courant.statut === 'vendu' ? await tx.venteManuelle.findFirst({
       where: { userId, auto: true, sourceType, sourceId: id }, select: { paye: true, modeReglement: true, montant: true },
@@ -133,7 +135,7 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     const updated = fruit
       // Prix, notes et péremption figurent dans le formulaire de la récolte : sa version avance.
       ? await tx.recolteArbre.update({ where: { id, userId }, data: { ...commun, ...INCREMENT_VERSION,
-        ...(statut === 'vendu' ? { prixTotal: total, prixKg: total / fruit.quantite } : { prixTotal: totalSaisi, prixKg: prixKgSaisi }),
+        ...(statut === 'vendu' ? { prixTotal: total, prixKg: tarifKg } : { prixTotal: totalSaisi, prixKg: prixKgSaisi }),
         ...(saisie.datePeremption !== undefined ? { datePeremption: dateRecolteApi(saisie.datePeremption, 'datePeremption') } : {}),
       }, include: { arbre: { select: { id: true, nom: true, type: true, espece: true } } } })
       : await tx.productionBois.update({ where: { id, userId }, data: { ...commun, destination: statut === 'vendu' ? 'vente' : texte('destination'),
@@ -141,7 +143,7 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     let miroir: { id: number } | null = null
     if (updated.statut === 'vendu') {
       miroir = fruit
-        ? await createVenteFromRecolteArbre(userId, { ...fruit, ...commun, quantite: fruit.quantite, prixTotal: total, prixKg: total / fruit.quantite }, tx)
+        ? await createVenteFromRecolteArbre(userId, { ...fruit, ...commun, quantite: fruit.quantite, prixTotal: total, prixKg: tarifKg }, tx)
         : await createVenteFromProductionBois(userId, { ...bois!, ...commun, prixVente: total }, tx)
     } else if (courant.statut === 'vendu') await deleteAutoEntry(sourceType, id, 'vente', userId, tx)
     if (nouvelleVente && saisie.paye === true) {

@@ -81,7 +81,7 @@ describe("PUT /api/arbres/recoltes/[id] — changement d'arbre", () => {
     expect(res.status).toBe(200)
     expect(mocks.arbreFindFirst).toHaveBeenCalledWith({
       where: { id: 20, userId: "u1" },
-      select: { id: true, espece: true },
+      select: { id: true, espece: true, datePlantation: true },
     })
     const data = mocks.recolteUpdate.mock.calls[0][0].data
     expect(data.arbreId).toBe(20)
@@ -270,5 +270,37 @@ describe("PUT /api/arbres/recoltes/[id] — la péremption ne précède pas la r
   it("laisse corriger la quantité d'un ancien lot déjà incohérent", async () => {
     mocks.recolteFindUnique.mockResolvedValue({ ...RECOLTE, datePeremption: new Date("2026-10-05T00:00:00.000Z") })
     expect((await modifier({ date: "2026-10-10", datePeremption: "2026-10-05", quantite: 7 })).status).toBe(200)
+  })
+})
+
+describe("PUT /api/arbres/recoltes/[id] — chronologie (FB-EFZIYD, FB-LSBHGO)", () => {
+  const plantation = new Date("2026-09-01T00:00:00Z")
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "u1" } } })
+    mocks.recolteFindUnique.mockResolvedValue({ ...RECOLTE, arbre: { espece: "Prunier", datePlantation: plantation } })
+    mocks.recolteUpdate.mockResolvedValue(RECOLTE)
+    mocks.parcelleFindFirst.mockResolvedValue({ id: "parc-1", nom: "Verger" })
+  })
+
+  it("refuse une nouvelle date future ou antérieure à la plantation", async () => {
+    for (const date of ["2099-10-11", "2026-08-31"]) {
+      const res = await modifier({ date })
+      expect(res.status).toBe(400)
+      expect((await res.json()).champ).toBe("date")
+    }
+    expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+  })
+
+  it("refuse le rattachement à un arbre planté après la récolte", async () => {
+    mocks.arbreFindFirst.mockResolvedValue({ id: 20, espece: "Prunier", datePlantation: new Date("2026-11-02T00:00:00Z") })
+    expect((await modifier({ arbreId: 20 })).status).toBe(400)
+    expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+  })
+
+  it("laisse corriger un ancien lot mal daté, puis sa date", async () => {
+    mocks.recolteFindUnique.mockResolvedValue({ ...RECOLTE, date: new Date("2099-10-11T00:00:00Z"), arbre: { espece: "Prunier", datePlantation: plantation } })
+    expect((await modifier({ date: "2099-10-11", notes: "Correction" })).status).toBe(200)
+    expect((await modifier({ date: "2026-10-11" })).status).toBe(200)
   })
 })

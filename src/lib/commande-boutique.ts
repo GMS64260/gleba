@@ -28,6 +28,7 @@ import {
   suiviReglementActif,
   verifierSuppressionSourceReglee,
 } from "@/lib/comptabilite/suivi-reglement-source"
+import { annulerVenteCommande, encaisserVenteCommande, SANS_ENCAISSEMENT, type MouvementCommande } from "@/lib/comptabilite/vente-commande"
 import { verrouillerStockCommercial } from "@/lib/stocks/verrou-commercial"
 import { chargerCatalogueStock } from '@/lib/commercial/catalogue-stock'
 import { retournerStockCommercial, sortirStockCommercial, verrouillerStocksDesLignes } from '@/lib/commercial/stock'
@@ -89,6 +90,15 @@ async function verrouillerCommande(commandeId: number, tx: Tx) {
   }
   return commande
 }
+
+/**
+ * Recette d'une commande déjà vendue. Le repli par la source couvre les données
+ * historiques (seed), où la vente existe sans lien retour sur la commande.
+ */
+const venteDeCommande = (commande: { id: number; userId: string; venteManuelleId: number | null }, tx: Tx) =>
+  tx.venteManuelle.findFirst({
+    where: { userId: commande.userId, ...(commande.venteManuelleId ? { id: commande.venteManuelleId } : { sourceType: "commande_boutique", sourceId: commande.id }) },
+  })
 
 /** Ligne reliée à un stock dont la sortie n'a pas pu avoir lieu, faute de stock. */
 export type SortieStockManquante = { ligneId: number; nom: string; demande: number; disponible: number; unite: string | null }
@@ -465,15 +475,21 @@ async function materialiserVenteCommande(
  * @param commandeId  id de la CommandeBoutique
  * @param opts        provider/ref pour le snapshot paiement ; `modeReglement`
  *                    = mode réellement reçu (Espèces, Chèque…), `null` si
- *                    l'appelant ne le connaît pas
+ *                    l'appelant ne le connaît pas ; `date` = jour où l'argent
+ *                    a été reçu (aujourd'hui par défaut)
  * @param tx          optionnel : transaction Prisma parente (composition)
+ *
+ * FB-H3EYZ2 : dès que le mode est connu, le paiement s'écrit au journal des
+ * règlements, à sa date. La recette garde celle de la commande : la créance
+ * reste ouverte jusqu'au jour où la banque ou la caisse bouge. Sans mode, la
+ * recette est seulement pointée payée ; aucun compte ne bouge.
  *
  * Refuse (ErreurCommandeBoutique, 409) une commande annulée, et une commande
  * dont la recette porte déjà des versements au journal des règlements.
  */
 export async function confirmCommandeBoutique(
   commandeId: number,
-  opts: { provider?: string; modeReglement?: string | null; ref?: string; tauxTVA?: number } = {},
+  opts: { provider?: string; modeReglement?: string | null; ref?: string; tauxTVA?: number; date?: Date; acteurId?: string } = {},
   tx: Tx = prisma
 ): Promise<ConfirmationResult> {
   // Verrou (audit 2026-07, #4) : sérialise les confirmations concurrentes de
@@ -507,16 +523,7 @@ export async function confirmCommandeBoutique(
   // à la livraison), ni nouvelle VenteManuelle. Le repli findFirst couvre les
   // données historiques (seed) où la vente existe sans back-link sur la
   // commande — sans lui, on créerait une écriture en double.
-  const venteLiee = commande.venteManuelleId
-    ? { id: commande.venteManuelleId }
-    : await tx.venteManuelle.findFirst({
-        where: {
-          userId: commande.userId,
-          sourceType: "commande_boutique",
-          sourceId: commande.id,
-        },
-        select: { id: true },
-      })
+  const venteLiee = await venteDeCommande(commande, tx)
   // Revue du 2026-11-11 : dès qu'un versement est journalisé sur la recette,
   // c'est le journal qui dit ce qui reste dû. Pointer « payé » d'ici déclarait
   // la commande soldée alors que le journal gardait un reste à payer. Le
@@ -528,15 +535,16 @@ export async function confirmCommandeBoutique(
     )
   }
 
+  // Une commande offerte n'a rien à encaisser : elle est seulement pointée.
+  const mode = modeReglementRetenu(opts)
+  const paiement: MouvementCommande | null = mode && Math.round(commande.total * 100) > 0
+    ? { date: opts.date ?? new Date(), modeReglement: mode, reference: opts.ref }
+    : null
+  const acteurId = opts.acteurId ?? commande.userId
+
   if (venteLiee) {
-    const modeReglementConfirmation = modeReglementRetenu(opts)
-    await tx.venteManuelle.update({
-      where: { id: venteLiee.id },
-      data: {
-        paye: true,
-        ...(modeReglementConfirmation ? { modeReglement: modeReglementConfirmation } : {}),
-      },
-    })
+    if (paiement) await encaisserVenteCommande(tx as Prisma.TransactionClient, acteurId, commande, venteLiee, paiement)
+    else await tx.venteManuelle.update({ where: { id: venteLiee.id }, data: { paye: true } })
     await tx.commandeBoutique.update({
       where: { id: commande.id },
       data: {
@@ -557,9 +565,11 @@ export async function confirmCommandeBoutique(
   // 1-2) Stock + VenteManuelle payée + fiche client.
   const { venteManuelleId, stockNegatifs, sortiesStockManquantes } = await materialiserVenteCommande(
     commande,
-    { paye: true, provider: opts.provider, modeReglement: opts.modeReglement, tauxTVA: opts.tauxTVA },
+    // Payée par son journal, juste après : la recette naît due.
+    { paye: !paiement, provider: opts.provider, modeReglement: opts.modeReglement, tauxTVA: opts.tauxTVA },
     tx
   )
+  if (paiement) await encaisserVenteCommande(tx as Prisma.TransactionClient, acteurId, commande, { id: venteManuelleId, montant: commande.total }, paiement)
 
   // 3) Mise à jour de la commande.
   await tx.commandeBoutique.update({
@@ -632,14 +642,7 @@ export async function livrerCommandeBoutique(
   // Données historiques (seed notamment) : une VenteManuelle de cette commande
   // peut exister SANS que commande.venteManuelleId soit renseigné. La relier
   // au lieu d'en créer une seconde (et de re-décrémenter le stock).
-  const venteExistante = await tx.venteManuelle.findFirst({
-    where: {
-      userId: commande.userId,
-      sourceType: "commande_boutique",
-      sourceId: commande.id,
-    },
-    select: { id: true },
-  })
+  const venteExistante = await venteDeCommande(commande, tx)
   if (venteExistante) {
     await tx.commandeBoutique.update({
       where: { id: commande.id },
@@ -673,18 +676,19 @@ export async function livrerCommandeBoutique(
 }
 
 /**
- * Annule une commande (paiement annulé / remboursé). Remet le stock si la
- * commande était matérialisée et supprime sa VenteManuelle (cf. audit #10
- * ci-dessous).
+ * Annule une commande. Remet le stock si la commande était matérialisée ; sa
+ * recette reste à sa date et une écriture inverse, datée du jour, la compense
+ * (FB-UBVQAS, cf. `annulerVenteCommande`).
  *
- * Refuse (ErreurReglement, 409) tant que la recette porte un versement actif
- * au journal des règlements : il faut d'abord l'annuler ou le rembourser.
+ * `remboursement` : ce que le producteur a rendu au client, à sa date et par
+ * son mode. Sans lui, l'argent reçu reste dû au client.
  * Idempotent : une commande déjà annulée n'est pas annulée deux fois.
  */
 export async function annulerCommandeBoutique(
   commandeId: number,
   motif: "Annulé" | "Remboursé" = "Annulé",
-  tx: Tx = prisma
+  tx: Tx = prisma,
+  options: { remboursement?: MouvementCommande; acteurId?: string } = {},
 ): Promise<void> {
   const commande = await verrouillerCommande(commandeId, tx)
 
@@ -692,10 +696,12 @@ export async function annulerCommandeBoutique(
   // jusqu'ici qu'à la suppression de la recette).
   if (commande.statut === "annulee") return
 
-  // Revue du 2026-11-11 : l'annulation supprimait la recette sans regarder le
-  // journal ; un versement actif restait rattaché à une pièce disparue et ne
-  // pouvait plus être annulé. Même garde que pour toute pièce réglée.
-  await verifierSuppressionSourceReglee(
+  // Revue du 2026-11-11 : un versement actif ne doit jamais rester rattaché à
+  // une pièce disparue. La recette est conservée ; la garde ne sert plus que si
+  // elle manque déjà alors qu'un journal existe.
+  const vente = await venteDeCommande(commande, tx)
+  if (!vente && options.remboursement) throw new ErreurCommandeBoutique(SANS_ENCAISSEMENT)
+  if (!vente) await verifierSuppressionSourceReglee(
     tx as Prisma.TransactionClient,
     commande.userId,
     cleReglementCommande(commande.id),
@@ -703,7 +709,7 @@ export async function annulerCommandeBoutique(
 
   // Réintégration stock si la commande avait été matérialisée (paiement
   // confirmé OU livraison — QA cmsw9bv3s : une livrée-non-payée a aussi
-  // décrémenté le stock et créé une VenteManuelle à neutraliser).
+  // décrémenté le stock).
   if (commande.paiementStatut === "Confirmé" || commande.venteManuelleId) {
     for (const ligne of commande.lignes) {
       if (!ligne.produit || ligne.produit.stockDispo === null) continue
@@ -719,13 +725,6 @@ export async function annulerCommandeBoutique(
         })
       }
     }
-    // Audit 2026-07 (#10) : on SUPPRIME la VenteManuelle auto au lieu de la
-    // passer paye=false. Le CA (sumVenteManuelle) somme toutes les VenteManuelle
-    // sans filtrer `paye` — une commande annulée restait donc comptée dans le
-    // chiffre d'affaires. La commande reste tracée (statut='annulee').
-    if (commande.venteManuelleId) {
-      await tx.venteManuelle.delete({ where: { id: commande.venteManuelleId } })
-    }
   }
 
   // Stocks du verger et de l'élevage sortis par cette commande : rendus lot
@@ -737,6 +736,9 @@ export async function annulerCommandeBoutique(
     data: {
       paiementStatut: motif,
       statut: "annulee",
+      ...(vente ? { venteManuelleId: vente.id } : {}),
     },
   })
+  // Après le statut : le journal pose « Remboursé » sur une commande annulée.
+  if (vente) await annulerVenteCommande(tx as Prisma.TransactionClient, options.acteurId ?? commande.userId, commande, vente, options.remboursement)
 }

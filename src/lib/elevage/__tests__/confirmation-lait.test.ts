@@ -42,6 +42,18 @@ describe('envoyerAvecConfirmationLait', () => {
     expect(confirmDialog.mock.calls[0][1]).toMatchObject({ title: 'Fromage fabriqué avec du lait écarté' })
   })
 
+  // Revue du 2026-12-24 : récolte périmée entre la commande et la remise.
+  it('récolte périmée : la question nomme le fait déclaré, puis la confirmation part', async () => {
+    const envoyer = vi.fn(async (_confirmer: boolean, confirmations: { recoltePerimee?: boolean }) =>
+      confirmations.recoltePerimee ? reponse(200, {}) : reponse(422, { code: 'RECOLTE_PERIMEE', error: 'Livraison refusée : date de péremption dépassée.' }))
+    const envoi = await envoyerAvecConfirmationLait(envoyer, { libelleConfirmerRecoltePerimee: 'Servi à temps ou lot remplacé' })
+    expect(envoi?.res.status).toBe(200)
+    expect(envoyer).toHaveBeenCalledTimes(2)
+    expect(confirmDialog.mock.calls).toEqual([[expect.stringContaining('péremption'), expect.objectContaining({ title: 'Récolte périmée', confirmLabel: 'Servi à temps ou lot remplacé' })]])
+    confirmDialog.mockResolvedValue(false)
+    expect(await envoyerAvecConfirmationLait(envoyer)).toBeNull()
+  })
+
   // Livraison d'une commande : lait écarté, puis lot sorti en partie au poids.
   it('pose une question par refus, et garde les confirmations déjà données', async () => {
     const refusPieces = () => reponse(422, { code: 'FROMAGE_PIECES_ENTIERES', error: 'Vérifiez en cave que vous avez bien ces pièces.' })

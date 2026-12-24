@@ -187,11 +187,15 @@ const possede = (objet: object, cle: string) => Object.prototype.hasOwnProperty.
  * son lait cru, son stock relié. Une commande en ligne range d'abord le lait
  * cru déclaré en litres (`categorieMajoritaire`, commande-boutique.ts) : le
  * même produit classé « Autre » reste ici au 708000.
+ *
+ * La catégorie gardée à l'émission de la facture passe avant tout : la fiche
+ * relue ici peut avoir changé depuis (`categoriesAGarder`).
  */
 export function categorieFecLienStock(
-  ligne: ReferenceArticleStock,
+  ligne: ReferenceArticleStock & { categorieComptable?: string | null },
   articles: Partial<Pick<ContexteCategorieFec, 'qualitesBois' | 'produitsBoutique'>> = {},
 ): string | null {
+  if (ligne.categorieComptable) return possede(COMPTES_VENTES, ligne.categorieComptable) ? ligne.categorieComptable : 'autre'
   const type = ligne.articleStockType
   if (!type || !possede(CATEGORIE_PAR_TYPE_STOCK, type)) return null
   const id = ligne.articleStockId ?? ''
@@ -229,6 +233,8 @@ export function categorieFecLibelle(description: string | null | undefined): str
 
 /** Ligne de facture telle que l'export la lit. */
 export interface LigneFactureFec extends ReferenceArticleStock {
+  /** Gardée à l'émission ; absente des factures antérieures. */
+  categorieComptable?: string | null
   description: string
   montantHT: number
   montantTVA: number

@@ -107,8 +107,11 @@ export async function modifierDocument(userId: string, id: string, contenu: Cont
   })
 }
 
-/** `confirmations.laitEcarte` : livraison confirmée d'un fromage au lait écarté (revue du 2026-12-19). */
-export async function agirSurDocument(userId: string, id: string, action: string, livraison?: string, confirmations: { laitEcarte?: boolean } = {}) {
+/**
+ * `confirmations.laitEcarte` : livraison confirmée d'un fromage au lait écarté
+ * (revue du 2026-12-19) ; `stockPromis` : d'un stock promis à la boutique.
+ */
+export async function agirSurDocument(userId: string, id: string, action: string, livraison?: string, confirmations: { laitEcarte?: boolean; stockPromis?: boolean } = {}) {
   return prisma.$transaction(async (tx) => {
     await verrouiller(tx, userId, [id])
     const d = await lire(tx, userId, id)
@@ -122,7 +125,7 @@ export async function agirSurDocument(userId: string, id: string, action: string
     if (action === 'livrer') {
       if (!livraison || livraison > dateIsoFacture(new Date())) throw new ErreurCommerciale('Indiquez la date réelle de livraison, aujourd’hui ou avant', 400)
       data.dateLivraison = dateCivile(livraison)
-      await sortirStockCommercial(tx, userId, d.lignes, { documentId: d.id, numero: d.numero, date: dateCivile(livraison), confirmerLaitEcarte: confirmations.laitEcarte === true })
+      await sortirStockCommercial(tx, userId, d.lignes, { documentId: d.id, numero: d.numero, date: dateCivile(livraison), confirmerLaitEcarte: confirmations.laitEcarte === true, confirmerStockPromis: confirmations.stockPromis === true })
     }
     if (action === 'retourner') await retournerStockCommercial(tx, userId, { documentId: d.id })
     return tx.documentCommercial.update({ where: { id }, data, include: relationsDocument })
@@ -160,7 +163,7 @@ export async function convertirEnLivraison(userId: string, id: string) {
 
 function fiscalite(e: EmetteurSnapshot) { return JSON.stringify([e.territoire, e.devise, e.regimeTva]) }
 
-export async function facturerDocuments(userId: string, ids: string[], echeance: string, confirmations: { laitEcarte?: boolean } = {}) {
+export async function facturerDocuments(userId: string, ids: string[], echeance: string, confirmations: { laitEcarte?: boolean; stockPromis?: boolean } = {}) {
   return prisma.$transaction(async (tx) => {
     await verrouiller(tx, userId, ids)
     const docs = await tx.documentCommercial.findMany({ where: { userId, id: { in: ids } }, orderBy: [{ dateLivraison: 'asc' }, { id: 'asc' }], include: relationsDocument })
@@ -195,7 +198,7 @@ export async function facturerDocuments(userId: string, ids: string[], echeance:
       totalTTC: arrondir(docs.reduce((s, d) => s + d.totalTTC, 0)), lignes,
     })
     if (premier.type === 'devis') {
-      await sortirStockCommercial(tx, userId, facture.lignes, { factureId: facture.id, numero: facture.numero, date: new Date(), confirmerLaitEcarte: confirmations.laitEcarte === true })
+      await sortirStockCommercial(tx, userId, facture.lignes, { factureId: facture.id, numero: facture.numero, date: new Date(), confirmerLaitEcarte: confirmations.laitEcarte === true, confirmerStockPromis: confirmations.stockPromis === true })
     } else {
       await tx.mouvementStockCommercial.updateMany({ where: { userId, documentId: { in: ids } }, data: { factureId: facture.id } })
     }

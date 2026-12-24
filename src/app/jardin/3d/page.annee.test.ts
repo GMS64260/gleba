@@ -73,6 +73,26 @@ function plan(nom: string) {
   }])
 }
 
+describe("vue 3D — date et parcelle de l'adresse (FB-USFJJD)", () => {
+  afterEach(() => { stables.recherche = new URLSearchParams() })
+
+  it("ouvre la date reçue du plan 2D et la rend au retour", async () => {
+    stables.recherche = new URLSearchParams("annee=2027&parcelle=all&date=2027-07-14")
+    render(createElement(Jardin3DPage))
+    expect(await screen.findByText("14 juillet 2027")).toBeTruthy()
+    const retour = () => screen.getByRole("link", { name: "Plan 2D" }).getAttribute("href")
+    expect(retour()).toBe("/jardin?annee=2027&parcelle=all&date=2027-07-14")
+    fireEvent.click(screen.getByRole("button", { name: "+1 an" }))
+    expect(retour()).toBe("/jardin?annee=2028&parcelle=all&date=2028-07-14")
+  })
+
+  it.each(["", "2027-02-31", "demain"])("revient à aujourd'hui pour la date « %s »", async (date) => {
+    stables.recherche = new URLSearchParams({ parcelle: "all", date })
+    render(createElement(Jardin3DPage))
+    expect(await screen.findByText("1 décembre 2026")).toBeTruthy()
+  })
+})
+
 describe("projection à la date du plan", () => {
   it("affiche la saison, transmet l'heure et active les contacts sur la planche mixte sélectionnée", async () => {
     const charger = vi.mocked(fetch).getMockImplementation()!

@@ -1,5 +1,6 @@
 import { verifierSuiviIndividuel } from '@/lib/verger/suivi-individuel'
 import { ErreurVerger } from '@/lib/verger/erreur'
+import { exigerPlantationAvantRecoltes } from '@/lib/verger/date-recolte-arbre'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { suiviReglementActif, verifierSuppressionSourceReglee } from '@/lib/comptabilite/suivi-reglement-source'
 import { cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
@@ -188,6 +189,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // sous le verrou partagé avec les lots agrégés et bulk-parcelle.
       const avant = await tx.arbre.findUnique({ where: { id: arbreId, userId: session!.user.id } })
       if (!avant) throw new ErreurVerger("Arbre non trouvé", 404)
+      await exigerPlantationAvantRecoltes(tx, session!.user.id, [avant], datePlantation.value)
       const gpsLat =
         body.gpsLat !== undefined
           ? body.gpsLat == null || body.gpsLat === ""
@@ -322,7 +324,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
     invalidateKpi(session!.user.id)
     return NextResponse.json(arbre)
   } catch (err) {
-    if (err instanceof ErreurVerger || err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+    if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("PUT /api/arbres/[id] error:", err)
     return NextResponse.json(
       { error: "Erreur lors de la mise à jour" },

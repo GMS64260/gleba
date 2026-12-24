@@ -546,14 +546,16 @@ export default function FacturesPage() {
     }
     setSavingFacture(true)
     try {
-      // Un fromage au lait écarté demande une confirmation (422
-      // FROMAGE_LAIT_ECARTE, revue du 2026-12-19) ; la facture repart confirmée,
+      // Un fromage au lait écarté ou un stock promis à la boutique demande une
+      // confirmation (422 FROMAGE_LAIT_ECARTE, revue du 2026-12-19, ou
+      // STOCK_PROMIS_BOUTIQUE) ; la facture repart confirmée,
       // avec la même clé de création (la première tentative n'a rien créé).
       const envoi = await envoyerAvecConfirmationLait((_confirmer, confirmations) => fetch('/api/comptabilite/factures', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}),
+          ...(confirmations.stockPromis ? { confirmerStockPromis: true } : {}),
           type: 'facture',
           cleCreationStock: cleStockFacture.current ||= crypto.randomUUID(),
           // Ticket cmvfljaru — fiche choisie : son id ; refus explicite : null ;
@@ -593,7 +595,7 @@ export default function FacturesPage() {
             montantTTC: l.montantTTC,
           })),
         }),
-      }), { libelleConfirmerLaitEcarte: 'Facturer quand même' })
+      }), { libelleConfirmerLaitEcarte: 'Facturer quand même', libelleConfirmerStockPromis: 'Facturer quand même' })
       if (!envoi) return
       const { res } = envoi
       const json = envoi.json as { error?: string; data: { id: number; numero?: string | null; client?: { nom?: string | null } | null } }

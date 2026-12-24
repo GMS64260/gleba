@@ -227,6 +227,21 @@ export function consoliderAttentes(soins: SoinAttenteRow[], today: Date): Attent
   return result
 }
 
+/**
+ * Attente de lait qui libère la cible EN DERNIER : plusieurs traitements se
+ * chevauchent souvent, et la liste est triée par échéance la plus proche
+ * (FB-B9WNSQ : le bandeau de traite annonçait la première remise en vente).
+ */
+export function derniereAttenteLait<T extends { lait: { remiseVente: string } | null }>(
+  attentes: readonly T[],
+  concerne: (attente: T) => boolean,
+): T | null {
+  return attentes.reduce<T | null>((retenue, attente) => {
+    if (!attente.lait || !concerne(attente)) return retenue
+    return retenue?.lait && Date.parse(retenue.lait.remiseVente) >= Date.parse(attente.lait.remiseVente) ? retenue : attente
+  }, null)
+}
+
 /** Date de remise en vente = lendemain de la fin d'attente (jour de fin encore écarté). */
 export function remiseVente(fin: Date | null): Date | null {
   if (!fin) return null

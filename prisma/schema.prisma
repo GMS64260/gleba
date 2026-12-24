@@ -3838,6 +3838,8 @@ model LigneFacture {
   @@map("lignes_factures")
   articleStockType String? @map("article_stock_type")
   articleStockId String? @map("article_stock_id")
+  /// Compte de vente d'un produit de la boutique ou d'un lot de bois, gardé à l'émission (FEC). Nul : relu sur la fiche.
+  categorieComptable String? @map("categorie_comptable")
   mouvementsCommerciaux MouvementStockCommercial[]
 
 }

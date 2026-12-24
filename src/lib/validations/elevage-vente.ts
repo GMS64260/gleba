@@ -65,6 +65,9 @@ export const venteProduitSchema = z
     // Revue du 2026-12-19 : confirme la vente d'un fromage dont le lot contient
     // du lait écarté (réponse 422 `FROMAGE_LAIT_ECARTE`).
     confirmerLaitEcarte: z.boolean().optional(),
+    // FB-YZENNB : confirme la vente d'un stock promis à des commandes en cours
+    // de la boutique (réponse 422 `STOCK_PROMIS_BOUTIQUE`).
+    confirmerStockPromis: z.boolean().optional(),
     notes: z.string().max(5000).nullable().optional(),
   })
   .transform((d) => ({ ...d, paye: d.paye ?? d.modeReglement !== 'À crédit' }))

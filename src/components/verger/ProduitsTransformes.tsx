@@ -20,6 +20,7 @@ import { FlaskConical, Plus, Trash2, RotateCcw } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
 import { todayLocalISO, formatNombre } from "@/lib/format-utils"
+import { recolteArbreAVenir } from "@/lib/verger/statut-recolte-arbre"
 import { UNITES_PRODUIT_TRANSFORME, TAUX_TVA_PRODUIT_TRANSFORME } from "@/lib/verger/transformation-options"
 
 interface LotFruit {
@@ -92,7 +93,7 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
     let actif = true
     fetch("/api/arbres/recoltes?statut=en_stock").then(r => (r.ok ? r.json() : [])).then((liste: LotFruit[]) => {
       if (!actif) return
-      const enStock = liste.filter(l => disponible(l) > 0)
+      const enStock = liste.filter(l => disponible(l) > 0 && !recolteArbreAVenir(l))
       setLots(enStock)
       // Par défaut, tout le reliquat du lot choisi depuis sa ligne.
       const choisi = enStock.find(l => l.id === lotInitialId)

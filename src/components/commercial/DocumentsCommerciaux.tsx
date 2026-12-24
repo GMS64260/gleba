@@ -34,16 +34,17 @@ async function requete(url: string, method = 'GET', body?: unknown) {
 }
 
 /**
- * Livraison ou facturation qui sort un fromage au lait écarté : le serveur
- * demande une confirmation (422 FROMAGE_LAIT_ECARTE, revue du 2026-12-19),
- * la requête repart confirmée. `null` si l'utilisateur renonce.
+ * Livraison ou facturation qui sort un fromage au lait écarté, ou un stock
+ * promis à la boutique : le serveur demande une confirmation (422
+ * FROMAGE_LAIT_ECARTE, revue du 2026-12-19 ; STOCK_PROMIS_BOUTIQUE), la requête
+ * repart confirmée. `null` si l'utilisateur renonce.
  */
 async function requeteConfirmantLait(url: string, method: string, body: Record<string, unknown>, libelle: string) {
   const envoi = await envoyerAvecConfirmationLait((_confirmer, confirmations) => fetch(url, {
     method,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...body, ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}) }),
-  }), { libelleConfirmerLaitEcarte: libelle })
+    body: JSON.stringify({ ...body, ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}), ...(confirmations.stockPromis ? { confirmerStockPromis: true } : {}) }),
+  }), { libelleConfirmerLaitEcarte: libelle, libelleConfirmerStockPromis: libelle })
   if (!envoi) return null
   if (!envoi.res.ok) throw Object.assign(new Error(envoi.json?.error || 'Action impossible'), { code: envoi.json?.code as string | undefined })
   return envoi.json

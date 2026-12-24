@@ -16,6 +16,7 @@ import { chargerCaveEnStock } from '@/lib/elevage/stock-cave'
 import prisma from '@/lib/prisma'
 import { disponibleCommercial, quantiteBois } from '@/lib/commercial/stock-types'
 import { concilierRecoltes } from './conciliation-recoltes'
+import { atelierProduitBoutique } from './ventes-en-ligne'
 import { libelleTypeBois } from '@/lib/verger/production-bois'
 import { calculerStockOeufs, chargerIdsRecoltesHorsStock, OEUFS_PAR_UNITE } from '@/lib/stocks-helpers'
 import { arrondiQuantiteStock, computeStocksTotaux, moyennePrix } from '@/lib/stocks/agregation'
@@ -219,7 +220,8 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
 
     // Fruits en stock (recoltes arbres)
     prisma.recolteArbre.findMany({
-      where: { userId, statut: 'en_stock' },
+      // FB-EFZIYD : un lot daté après aujourd'hui n'est pas encore disponible.
+      where: { userId, statut: 'en_stock', date: { lte: finJourLivraison(maintenant) } },
       include: {
         arbre: { select: { id: true, nom: true, type: true, espece: true } },
       },
@@ -756,7 +758,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
   }
 
   const produitsBoutique = await prisma.produitBoutique.findMany({ where: { userId, stockDispo: { gt: 0 } } })
-  for (const p of produitsBoutique) stocks.push({ id: `boutique-${p.id}`, module: p.recolteId || ['legumes', 'fleurs'].includes(p.categorie || '') ? 'potager' : p.categorie === 'fruits' ? 'verger' : ['viande', 'oeufs', 'miel'].includes(p.categorie || '') ? 'elevage' : 'autre', categorie: 'Stock boutique', nom: p.nom, stock: p.stockDispo!, unite: p.unite, stockMin: null, alerteBas: false, valeur: p.stockDispo! * p.prix })
+  for (const p of produitsBoutique) stocks.push({ id: `boutique-${p.id}`, module: atelierProduitBoutique(p), categorie: 'Stock boutique', nom: p.nom, stock: p.stockDispo!, unite: p.unite, stockMin: null, alerteBas: false, valeur: p.stockDispo! * p.prix })
 
   // Stats
   // BUG #7 : on utilise le sélecteur testé `computeStocksTotaux` au lieu

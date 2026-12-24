@@ -96,4 +96,14 @@ describe('lecture des pièces', () => {
     expect(await chargerRecettesLaitCruPieces({ facture: { findMany } } as never, 'u1', annee, 'EUR')).toEqual({ total: 5.5, ecartees: [] })
     expect(findMany.mock.calls[0][0].where.userId).toBe('u1')
   })
+
+  // FB-XC9SF2 : la vente directe porte déjà ses 20 € ; seule la remise est à déduire.
+  it('ne déduit que les avoirs de la période pour la facture d’une vente directe', async () => {
+    const lire = (avoirs: FactureLaitCru['avoirs']) => {
+      const findMany = vi.fn().mockResolvedValue([{ ...facture({ totalTTC: 20 }), mouvementsStock: [], ventesProduits: [{ prixTotal: 20 }], avoirsLies: avoirs }])
+      return chargerRecettesLaitCruPieces({ facture: { findMany } } as never, 'u1', annee, 'EUR')
+    }
+    expect(await lire([avoir(5)])).toEqual({ total: -5, ecartees: [] })
+    expect(await lire([avoir(5, { statut: 'brouillon' }), avoir(5, { date: new Date('2027-01-05T10:00:00Z') })])).toEqual({ total: 0, ecartees: [] })
+  })
 })

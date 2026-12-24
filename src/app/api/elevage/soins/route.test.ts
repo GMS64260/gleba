@@ -245,6 +245,23 @@ describe('soins planifies et temps attente lait', () => {
     })
   })
 
+  // FB-2B8I2P : le stock remontait en entier, la 2e injection restant réalisée.
+  it('refuse de rouvrir en une fois un soin dont une autre injection est réalisée, sans rien écrire', async () => {
+    const existing = { ...soinDeLot(), fait: true, produitId: 'p1', stockMedicamentId: 'stock-1', quantite: 2, quantitePreleveeStock: 2, nbInjections: 2, intervalleInjectionsHeures: 24 }
+    mocks.soinFindFirst.mockResolvedValue(existing)
+    mocks.soinUpdate.mockImplementation(async ({ data }) => ({ ...existing, ...data }))
+    const injection = (numero: number, statut: string) => ({ id: `inj-${numero}`, numero, datePrevue: existing.date, dateRealisee: statut === 'realisee' ? existing.date : null, statut })
+    mocks.queryRaw.mockImplementation(async (strings) => Array.isArray(strings) && strings.join('').includes('FROM injections_soins') ? [injection(1, 'realisee'), injection(2, 'realisee')] : [])
+
+    const reponse = await PATCH(request('PATCH', { id: 1, fait: false, annulation: ERREUR_SAISIE }))
+    expect(reponse.status).toBe(409)
+    expect(await reponse.json()).toMatchObject({ code: 'REOUVERTURE_PAR_INJECTION', error: expect.stringContaining('Rouvrir') })
+    expect(mocks.soinUpdate).not.toHaveBeenCalled()
+    expect(mocks.stockUpdate).not.toHaveBeenCalled()
+    expect(mocks.stockUpdateMany).not.toHaveBeenCalled()
+    expect(mocks.annulationCreate).not.toHaveBeenCalled()
+  })
+
   it('une simple correction d’un soin réalisé (notes) ne demande pas de motif', async () => {
     const existing = { ...soinDeLot(), fait: true }
     mocks.soinFindFirst.mockResolvedValue(existing)

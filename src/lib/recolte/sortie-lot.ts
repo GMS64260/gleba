@@ -13,6 +13,9 @@ import { estAuMillieme } from '@/lib/stocks/milliemes'
 
 const EPSILON = 1e-9
 
+/** Une quantité plus fine ferait un lot que la boutique et la caisse ne savent pas publier. */
+export const MESSAGE_PRECISION_LOT = 'Indiquez une quantité avec trois décimales au plus.'
+
 /**
  * Date enregistrée d'une sortie du jour `jour` : l'instant présent si c'est
  * aujourd'hui (à Paris), pour qu'une sortie saisie après un comptage du même
@@ -61,7 +64,7 @@ export function preparerSortieLot(
   // quantité plus fine ferait un lot que la boutique ne sait pas publier. Le
   // lot entier sort tel qu'il est, quelle que soit sa précision d'origine.
   if (!lotEntier && !estAuMillieme(quantite)) {
-    return { ok: false, error: 'Indiquez une quantité avec trois décimales au plus.', champ: 'quantiteSortie' }
+    return { ok: false, error: MESSAGE_PRECISION_LOT, champ: 'quantiteSortie' }
   }
   // Jours civils. Sans date : aujourd'hui à Paris, ou le jour du lot s'il est
   // en avance (Outre-mer de l'Est : une récolte du matin y est datée du
