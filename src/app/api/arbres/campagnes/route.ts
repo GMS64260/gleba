@@ -1,5 +1,6 @@
 import { verifierReferencesCampagne, masquerReferencesCampagnes } from "@/lib/verger/references-campagne"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { lireNombresCampagne } from "@/lib/verger/saisie-campagne"
 /**
  * API Routes pour les Campagnes de plantation (replantation forestière, haie, agroforesterie, verger)
  * GET /api/arbres/campagnes - Liste
@@ -12,17 +13,6 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import { ETAPES_TYPES, datePrevueEtapeType, type TypeFormation } from "@/data/essences-forestieres"
 
 // GET /api/arbres/campagnes?statut=...&type=...
-/**
- * Nombre saisi dans un formulaire : `0` est une valeur, pas une absence. Le
- * test « valeur ? … : null » effaçait une surface enregistrée à 0 ha (équipe
- * debug, D267).
- */
-function nombreSaisi(valeur: unknown, entier = false): number | null {
-  if (valeur == null || valeur === '') return null
-  const n = entier ? parseInt(String(valeur), 10) : parseFloat(String(valeur))
-  return Number.isFinite(n) ? n : null
-}
-
 export async function GET(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
@@ -77,13 +67,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Le type de formation est requis" }, { status: 400 })
     }
 
+    const nombres = lireNombresCampagne(body)
+
     // Densité calculée si non fournie mais surface + nombre disponibles
-    let densite: number | null = body.densitePlantsParHa ? parseFloat(body.densitePlantsParHa) : null
-    if (!densite && body.nombrePlants && body.surfaceHa) {
-      const n = parseInt(body.nombrePlants)
-      const s = parseFloat(body.surfaceHa)
-      if (n > 0 && s > 0) densite = n / s
-    }
+    let densite = nombres.densitePlantsParHa ?? null
+    if (!densite && nombres.nombrePlants && nombres.surfaceHa) densite = nombres.nombrePlants / nombres.surfaceHa
 
     const datePrevue = body.datePlantationPrevue ? new Date(body.datePlantationPrevue) : null
 
@@ -116,24 +104,24 @@ export async function POST(request: NextRequest) {
         cause: body.cause || null,
         peuplementPrecedent: body.peuplementPrecedent || null,
         essencePrecedente: body.essencePrecedente || null,
-        ageAvantCoupe: body.ageAvantCoupe ? parseInt(body.ageAvantCoupe) : null,
-        surfacePrecedenteHa: nombreSaisi(body.surfacePrecedenteHa),
+        ageAvantCoupe: nombres.ageAvantCoupe,
+        surfacePrecedenteHa: nombres.surfacePrecedenteHa,
         productionBoisId: body.productionBoisId ? parseInt(body.productionBoisId) : null,
         parcelleGeoId: body.parcelleGeoId || null,
         zoneVergerId: body.zoneVergerId ? parseInt(body.zoneVergerId) : null,
-        surfaceHa: nombreSaisi(body.surfaceHa),
+        surfaceHa: nombres.surfaceHa,
         especeId: body.especeId || null,
         essenceLibre: body.essenceLibre || null,
         varieteOuProvenance: body.varieteOuProvenance || null,
-        nombrePlants: nombreSaisi(body.nombrePlants, true),
+        nombrePlants: nombres.nombrePlants,
         densitePlantsParHa: densite,
-        ecartementRang: body.ecartementRang ? parseFloat(body.ecartementRang) : null,
-        ecartementPlant: body.ecartementPlant ? parseFloat(body.ecartementPlant) : null,
+        ecartementRang: nombres.ecartementRang,
+        ecartementPlant: nombres.ecartementPlant,
         pepiniere: body.pepiniere || null,
-        prixUnitaire: body.prixUnitaire ? parseFloat(body.prixUnitaire) : null,
-        budgetPrevu: body.budgetPrevu ? parseFloat(body.budgetPrevu) : null,
+        prixUnitaire: nombres.prixUnitaire,
+        budgetPrevu: nombres.budgetPrevu,
         aidesObtenues: body.aidesObtenues || null,
-        montantAides: body.montantAides ? parseFloat(body.montantAides) : null,
+        montantAides: nombres.montantAides,
         statut: body.statut || "planifiee",
         datePlantationPrevue: datePrevue,
         protectionType: body.protectionType || null,

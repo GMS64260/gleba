@@ -77,7 +77,7 @@ interface RevenusDevise {
   count: number
   total: number
   parModule: Record<string, number>
-  /** Ventes passées par la boutique, déjà comptées dans les ateliers (revenus seulement). */
+  /** Ventes passées par la boutique, déjà comptées dans `parModule` (revenus seulement). */
   boutique?: number
 }
 
@@ -100,6 +100,8 @@ interface Transaction {
   reglementsDisponibles?: boolean
   montantRegle?: number | null
   resteAPayer?: number | null
+  /** Vente d'une commande en ligne annulée, ou l'écriture qui l'annule. */
+  annulee?: boolean
   id: string
   source: string
   sourceId: number
@@ -110,6 +112,10 @@ interface Transaction {
   unite: string | null
   prixUnitaire: number | null
   montant: number
+  /** Panier en ligne venu de plusieurs ateliers : la part de chacun. */
+  ateliers?: Array<{ module: string; montant: number }>
+  /** Sous un filtre d'atelier : la seule part de cette vente qui lui revient. */
+  montantAtelier?: number
   client?: string | null
   fournisseur?: string | null
   paye: boolean | null
@@ -927,6 +933,9 @@ function TransactionsPageInner() {
     }
   }
 
+  // Part des revenus qu'aucun atelier ne porte, quelle que soit la devise.
+  const revenusSansAtelier = (statsRevenus?.parDevise ?? [{ parModule: statsRevenus?.parModule }]).some(g => g.parModule?.autre)
+
   return (
     <div className="min-h-screen bg-slate-50 aurora-bg-subtle">
       <div className="fixed inset-0 dot-grid opacity-40 pointer-events-none" aria-hidden="true" />
@@ -1115,7 +1124,7 @@ function TransactionsPageInner() {
             </Card>
 
             {statsRevenus && (
-              <div className="grid grid-cols-2 gap-3 md:gap-4 max-md:[&>*>*]:px-3 max-md:[&>*>*:first-child]:pt-3 max-md:[&>*>*:last-child]:pb-3 max-md:[&_.text-2xl]:text-xl max-md:[&>*:first-child]:col-span-2 md:grid-cols-5 mb-6">
+              <div className={`grid grid-cols-2 gap-3 md:gap-4 max-md:[&>*>*]:px-3 max-md:[&>*>*:first-child]:pt-3 max-md:[&>*>*:last-child]:pb-3 max-md:[&_.text-2xl]:text-xl ${revenusSansAtelier ? 'md:grid-cols-6' : 'max-md:[&>*:first-child]:col-span-2 md:grid-cols-5'} mb-6`}>
                 <Card className="bg-gradient-to-br from-blue-500 to-blue-600 text-white">
                   <CardHeader className="pb-2"><CardTitle className="text-sm text-blue-100">Total</CardTitle></CardHeader>
                   <CardContent><p className="text-2xl font-bold">{totauxRevenus(g => g.total)}</p></CardContent>
@@ -1132,12 +1141,20 @@ function TransactionsPageInner() {
                   <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Élevage</CardTitle></CardHeader>
                   <CardContent><p className="text-xl font-bold text-amber-600">{totauxRevenus(g => g.parModule?.elevage || 0)}</p></CardContent>
                 </Card>
+                {/* FB-K0MBA3 : ce qui ne revient à aucun atelier se voit, au lieu
+                    de manquer entre le total et les cartes d'atelier. */}
+                {revenusSansAtelier && (
+                  <Card>
+                    <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Autre</CardTitle></CardHeader>
+                    <CardContent><p className="text-xl font-bold text-blue-600">{totauxRevenus(g => g.parModule?.autre || 0)}</p><p className="text-xs text-muted-foreground">sans atelier</p></CardContent>
+                  </Card>
+                )}
                 {/* Bug feedback cmpkyeynq — Card Boutique manquait : Total ≠ somme
                     des modules visibles. Pour la démo Marie Dubois/Jean Bertin…,
                     389 € de revenus boutique n'apparaissaient nulle part. */}
                 <Card>
                   <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Boutique</CardTitle></CardHeader>
-                  <CardContent><p className="text-xl font-bold text-teal-600">{totauxRevenus(g => g.boutique || 0)}</p><p className="text-xs text-muted-foreground">déjà comptée dans les ateliers</p></CardContent>
+                  <CardContent><p className="text-xl font-bold text-teal-600">{totauxRevenus(g => g.boutique || 0)}</p><p className="text-xs text-muted-foreground">déjà comptée dans les autres cartes</p></CardContent>
                 </Card>
               </div>
             )}
@@ -1166,14 +1183,18 @@ function TransactionsPageInner() {
                           <TableRow key={r.id}>
                             <TableCell className="whitespace-nowrap">{formatJourPiece(r.date)}</TableCell>
                             <TableCell>
-                              <div className="flex items-center gap-1">
-                                {MODULE_ICONS[r.module]}
-                                <span className="capitalize text-sm">{moduleLabel(r.module)}</span>
-                              </div>
+                              {(r.ateliers ?? [{ module: r.module, montant: r.montant }]).map((a) => (
+                                <div key={a.module} className="flex items-center gap-1">
+                                  {MODULE_ICONS[a.module]}
+                                  <span className="capitalize text-sm">{moduleLabel(a.module)}</span>
+                                  {r.ateliers && <span className="whitespace-nowrap text-xs text-muted-foreground">{formatTransaction(a.montant, r)}</span>}
+                                </div>
+                              ))}
                             </TableCell>
                             <TableCell className="max-w-[250px] truncate">{r.description}</TableCell>
                             <TableCell className="text-right font-bold text-green-600">
-                              {formatTransaction(r.montant, r)}
+                              {formatTransaction(r.montantAtelier ?? r.montant, r)}
+                              {r.montantAtelier != null && <p className="whitespace-nowrap text-xs font-normal text-muted-foreground">sur {formatTransaction(r.montant, r)}</p>}
                               {/* Bug cmp8skoaa (Marc 2026-05-16) — badge sur les
                                   transactions à 0 € marquées Payé : héritées de
                                   l'ancienne saisie permissive (bug 13). */}
@@ -1189,7 +1210,7 @@ function TransactionsPageInner() {
                             <TableCell>{r.client || '-'}</TableCell>
                             <TableCell className="whitespace-nowrap">{r.modeReglement || r.ecriture?.suivi.modeReglement || 'Non renseigné'}</TableCell>
                             <TableCell>
-                              {r.facture ? <Badge variant="outline">Facturée</Badge> : r.montantRegle != null && r.montantRegle > 0 && (r.resteAPayer ?? 0) > 0 ? <Badge className="bg-amber-100 text-amber-800">Partiel · reste {formatTransaction(r.resteAPayer!, r)}</Badge> : r.paye === null ? (
+                              {r.facture ? <Badge variant="outline">Facturée</Badge> : r.annulee ? <Badge variant="outline">{r.montant < 0 ? 'Annulation' : (r.montantRegle ?? 0) > 0 ? 'Annulée · à rembourser' : 'Annulée'}</Badge> : r.montantRegle != null && r.montantRegle > 0 && (r.resteAPayer ?? 0) > 0 ? <Badge className="bg-amber-100 text-amber-800">Partiel · reste {formatTransaction(r.resteAPayer!, r)}</Badge> : r.paye === null ? (
                                 <Badge variant="outline">Non suivi</Badge>
                               ) : r.paye ? (
                                 <><Badge className="bg-green-100 text-green-800">{r.montantRegle == null ? 'Déclaré encaissé' : 'Encaissé'}</Badge>{r.montantRegle == null && r.montant > 0 && <p className="mt-1 text-xs text-muted-foreground">Pointage sans détail. À vérifier dans Règlements.</p>}</>

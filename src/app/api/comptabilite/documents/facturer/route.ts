@@ -10,7 +10,7 @@ export async function POST(request: NextRequest) {
   if (error) return error
   try {
     const d = facturationDocumentsSchema.parse(await request.json())
-    const data = await facturerDocuments(session.user.id, d.ids, d.dateEcheance, { laitEcarte: d.confirmerLaitEcarte === true })
+    const data = await facturerDocuments(session.user.id, d.ids, d.dateEcheance, { laitEcarte: d.confirmerLaitEcarte === true, stockPromis: d.confirmerStockPromis === true })
     invalidateKpi(session.user.id)
     return NextResponse.json({ data }, { status: 201 })
   } catch (error) { return erreurCommerciale(error) }

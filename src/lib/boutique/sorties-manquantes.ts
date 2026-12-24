@@ -39,7 +39,9 @@ export async function projeterSortiesStockManquantes(
   if (!commandeIds.length) return resultat
   const lignes = await db.ligneCommandeBoutique.findMany({
     where: {
-      commande: { userId, id: { in: commandeIds }, paiementStatut: 'Confirmé', statut: { not: 'annulee' } },
+      // La sortie est due dès que la vente existe : un paiement ensuite retiré du
+      // journal des règlements ne rend pas le stock déjà sorti.
+      commande: { userId, id: { in: commandeIds }, OR: [{ paiementStatut: 'Confirmé' }, { venteManuelleId: { not: null } }], statut: { not: 'annulee' } },
       stockLieType: { not: null }, OR: [{ stockLieMode: null }, { stockLieMode: 'stock' }],
     },
     select: {

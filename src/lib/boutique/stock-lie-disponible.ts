@@ -1,8 +1,9 @@
 /**
  * Disponible des stocks reliés aux produits de la boutique, lu dans le
  * catalogue du stock commercial (même fraîcheur qu'un bon de livraison), net de
- * ce que les commandes en cours retiennent. Limite connue : un bon de livraison
- * ou une vente directe ne voit pas cette retenue et peut prendre le stock promis.
+ * ce que les commandes en cours retiennent. Un bon de livraison, une facture ou
+ * une vente directe qui entamerait cette retenue la fait confirmer à l'éleveur
+ * (`stock-promis.ts`, FB-YZENNB).
  */
 import type { Prisma } from '@prisma/client'
 import { chargerCatalogueStock } from '@/lib/commercial/catalogue-stock'

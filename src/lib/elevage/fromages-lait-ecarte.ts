@@ -19,6 +19,7 @@ export type { SignalementFromages } from './message-fromages-ecartes'
  */
 
 type Db = Pick<Prisma.TransactionClient, 'collecteLait' | 'lotFromage'>
+const ORDRE_SORTIES: Prisma.MouvementFromageOrderByWithRelationInput[] = [{ date: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }]
 
 const CHAMPS_SORTIE = {
   date: true, type: true, nbPieces: true, poidsKg: true, venteProduitId: true,
@@ -100,7 +101,7 @@ export async function fromagesTouchesParEcartement(db: Db, userId: string, colle
     select: {
       id: true, typeFromage: true, numeroLot: true, nbPieces: true, poidsTotalKg: true,
       collectes: { where: { userId, ecarteAttente: true }, select: { quantiteLitres: true } },
-      mouvements: { where: { userId }, orderBy: [{ date: 'asc' }, { id: 'asc' }], select: CHAMPS_SORTIE },
+      mouvements: { where: { userId }, orderBy: ORDRE_SORTIES, select: CHAMPS_SORTIE },
     },
   })).flatMap((l) => {
     const laitEcarte = resumerLaitEcarte(l.collectes)
@@ -115,6 +116,20 @@ export async function fromagesTouchesParEcartement(db: Db, userId: string, colle
       : []
   })
   return lots.length ? { message: messageFromagesTouches(lots), lots } : null
+}
+
+/**
+ * Ce qui est déjà parti de ces lots, par lot. La cave garde ainsi la liste
+ * complète une fois l'alerte fermée, lot épuisé compris (FB-2IIGEK).
+ */
+export async function sortiesDesLotsFromage(
+  db: Pick<Prisma.TransactionClient, 'mouvementFromage'>, userId: string, lotIds: readonly string[],
+): Promise<Map<string, SortieFromageFaite[]>> {
+  if (!lotIds.length) return new Map()
+  const mouvements = await db.mouvementFromage.findMany({
+    where: { userId, lotFromageId: { in: [...lotIds] } }, orderBy: ORDRE_SORTIES, select: { ...CHAMPS_SORTIE, lotFromageId: true },
+  })
+  return new Map(lotIds.map((id) => [id, sortiesFaites(mouvements.filter((m) => m.lotFromageId === id))]))
 }
 
 /** Champ additif d'une réponse : absent quand aucun fromage n'est concerné. */

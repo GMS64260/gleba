@@ -30,7 +30,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   try {
     const { id } = await params
     const d = actionDocumentSchema.parse(await request.json())
-    return NextResponse.json({ data: await agirSurDocument(session.user.id, id, d.action, d.dateLivraison, { laitEcarte: d.confirmerLaitEcarte === true }) })
+    return NextResponse.json({ data: await agirSurDocument(session.user.id, id, d.action, d.dateLivraison, { laitEcarte: d.confirmerLaitEcarte === true, stockPromis: d.confirmerStockPromis === true }) })
   } catch (error) { return erreurCommerciale(error) }
 }
 

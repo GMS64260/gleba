@@ -17,6 +17,7 @@ import { lireAnnee } from "@/lib/api/annee"
 import { whereOperationsArbreAnnee } from "@/lib/verger/annee-operation"
 import { resoudreOperateurExploitation } from "@/lib/tracabilite/operateur-exploitation"
 import { lireDelaiEtNatureDeclares } from "@/lib/phyto/delai-avant-recolte"
+import { lireCoutOperation } from "@/lib/verger/cout-operation"
 
 // Types d'opérations
 export const TYPES_OPERATIONS = [
@@ -150,6 +151,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: delai.refus, champ: delai.champ }, { status: 400 })
     }
 
+    const lectureCout = lireCoutOperation(body.cout)
+    if ("refus" in lectureCout) {
+      return NextResponse.json({ error: lectureCout.refus, champ: lectureCout.champ }, { status: 400 })
+    }
+
     const fait = body.fait !== undefined ? Boolean(body.fait) : true
     const datePrevue = body.datePrevue ? new Date(body.datePrevue) : null
     if (datePrevue && Number.isNaN(datePrevue.getTime())) {
@@ -186,7 +192,7 @@ export async function POST(request: NextRequest) {
         natureProduit: body.type === "traitement" ? delai.natureProduit ?? null : null,
         quantite: body.quantite || null,
         unite: body.unite || null,
-        cout: body.cout != null ? parseFloat(body.cout) : null,
+        cout: lectureCout.cout ?? null,
         datePrevue,
         fait,
         notes: body.notes || null,

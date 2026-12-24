@@ -116,6 +116,20 @@ describe("GET /api/elevage/economie-lait", () => {
     expect(json.piecesEcartees).toEqual([expect.objectContaining({ factureId: 6, type: "avoir", typesFromage: [] })])
   })
 
+  it("FB-XC9SF2 : un avoir sur une vente directe facturée baisse la recette, pas les litres", async () => {
+    mocks.venteFindMany.mockResolvedValue([{ type: "lait", quantite: 10, unite: "L", prixTotal: 20, lotFromageId: null }])
+    mocks.factureFindMany.mockResolvedValue([{
+      id: 5, numero: "FA-2026-005", type: "facture", statut: "emise", date: new Date("2026-12-05T10:00:00Z"), totalTTC: 20, emetteurSnapshot: { devise: "EUR" },
+      mouvementsStock: [], ventesProduits: [{ prixTotal: 20 }],
+      avoirsLies: [{ id: 6, numero: "AV-2026-001", statut: "emise", date: new Date("2026-12-10T10:00:00Z"), totalTTC: 5 }],
+    }])
+    const json = await (await GET(new NextRequest("http://localhost/api/elevage/economie-lait?annee=2026"))).json()
+    expect(json.valorisation.laitCru).toBe(15)
+    expect(json.indicateurs.valorisation).toBe(15)
+    expect(json.production.litresVendusCru).toBe(10)
+    expect(json.piecesEcartees).toEqual([])
+  })
+
   // Revue 2026-10-20 — le prorata des têtes laitières lit l'effectif
   // reconstitué (écran Lots), pas le compteur stocké qui dérive.
   it("compte les lots à leur effectif reconstitué, pas au compteur stocké", async () => {

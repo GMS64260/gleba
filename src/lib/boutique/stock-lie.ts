@@ -126,28 +126,64 @@ export function commandableStockLie(disponibleStock: number, retenu: number, con
 
 type DbLignes = Pick<Prisma.TransactionClient, 'ligneCommandeBoutique'>
 
+/** Lignes dont la quantité est promise au client et encore dans le stock. */
+const lignesQuiRetiennent = (userId: string) => ({
+  // Une vente « à produire » promet une production à venir, pas le stock
+  // présent : seules les lignes « stock réel » retiennent.
+  AND: [{ OR: [{ stockLieMode: null }, { stockLieMode: 'stock' }] }],
+  stockLieType: { not: null },
+  // Une commande livrée ne retient plus rien : si sa sortie n'a pas pu se
+  // faire (reprise sans stock), l'écart est au journal, pas dans la vitrine.
+  commande: { userId, statut: { notIn: ['annulee', 'livree'] } },
+  mouvementsStock: { none: { origineRetourId: null } },
+}) satisfies Prisma.LigneCommandeBoutiqueWhereInput
+
+/** Numéros des commandes en cours qui retiennent l'un de ces stocks (`type:ref`), de la plus ancienne à la plus récente. */
+export async function commandesRetenant(db: DbLignes, userId: string, cles: ReadonlySet<string>): Promise<string[]> {
+  if (!cles.size) return []
+  const lignes = await db.ligneCommandeBoutique.findMany({
+    where: lignesQuiRetiennent(userId),
+    select: { stockLieType: true, stockLieRef: true, stockLieConditionnement: true, commande: { select: { numero: true } } },
+    orderBy: [{ commande: { createdAt: 'asc' } }, { id: 'asc' }],
+  })
+  return [...new Set(lignes.flatMap((l) => {
+    const lie = lireStockLie(l)
+    return lie && cles.has(cleStockLie(lie)) ? [l.commande.numero] : []
+  }))]
+}
+
 /**
  * Stock retenu par les commandes en cours, par stock lié (unité du stock) :
  * lignes reliées de commandes ni annulées ni livrées dont la sortie n'a pas
  * encore eu lieu. Une commande payée restée sans stock continue de retenir sa quantité.
  */
 export async function stockLieRetenu(db: DbLignes, userId: string, avant?: { id: number; createdAt: Date }): Promise<Map<string, number>> {
+  return quantitesParStock(db, {
+    // `avant` : seulement les commandes passées avant celle-ci. La retenue
+    // suit l'ordre des commandes : quand le stock ne couvre plus toutes les
+    // retenues, la plus ancienne sort quand même, au lieu que chacune bloque
+    // sur la retenue des autres.
+    ...(avant ? { OR: [{ commande: { createdAt: { lt: avant.createdAt } } }, { commande: { createdAt: avant.createdAt, id: { lt: avant.id } } }] } : {}),
+    ...lignesQuiRetiennent(userId),
+  })
+}
+
+/**
+ * Stock que d'autres clients, déjà prévenus, viendront prendre : lignes « à
+ * produire » des commandes « prêtes », qui ne retiennent rien. Sans elles, deux
+ * clients étaient invités à retirer les mêmes œufs.
+ */
+export function stockLieAnnonce(db: DbLignes, userId: string, saufCommandeId: number): Promise<Map<string, number>> {
+  return quantitesParStock(db, {
+    stockLieMode: 'a_produire', stockLieType: { not: null },
+    commande: { userId, statut: 'prete', id: { not: saufCommandeId } },
+    mouvementsStock: { none: { origineRetourId: null } },
+  })
+}
+
+async function quantitesParStock(db: DbLignes, where: Prisma.LigneCommandeBoutiqueWhereInput): Promise<Map<string, number>> {
   const lignes = await db.ligneCommandeBoutique.findMany({
-    where: {
-      // `avant` : seulement les commandes passées avant celle-ci. La retenue
-      // suit l'ordre des commandes : quand le stock ne couvre plus toutes les
-      // retenues, la plus ancienne sort quand même, au lieu que chacune bloque
-      // sur la retenue des autres.
-      ...(avant ? { OR: [{ commande: { createdAt: { lt: avant.createdAt } } }, { commande: { createdAt: avant.createdAt, id: { lt: avant.id } } }] } : {}),
-      AND: [{ OR: [{ stockLieMode: null }, { stockLieMode: 'stock' }] }],
-      stockLieType: { not: null },
-      // (Une vente « à produire » promet une production à venir, pas le stock
-      // présent : seules les lignes « stock réel » retiennent.)
-      // Une commande livrée ne retient plus rien : si sa sortie n'a pas pu se
-      // faire (reprise sans stock), l'écart est au journal, pas dans la vitrine.
-      commande: { userId, statut: { notIn: ['annulee', 'livree'] } },
-      mouvementsStock: { none: { origineRetourId: null } },
-    },
+    where,
     select: { quantite: true, stockLieType: true, stockLieRef: true, stockLieConditionnement: true },
   })
   const retenu = new Map<string, number>()

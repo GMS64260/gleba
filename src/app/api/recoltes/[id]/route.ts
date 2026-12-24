@@ -19,7 +19,8 @@ import prisma from '@/lib/prisma'
 import { modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { updateRecolteSchema, recoltePatchSchema } from '@/lib/validations'
 import { estSortieRecolte, STATUT_ECART_INVENTAIRE } from '@/lib/validations/recolte'
-import { instantSortie, jourSortie, lendemain, preparerSortieLot } from '@/lib/recolte/sortie-lot'
+import { MESSAGE_PRECISION_LOT, instantSortie, jourSortie, lendemain, preparerSortieLot } from '@/lib/recolte/sortie-lot'
+import { estAuMillieme, retirerDuStock } from '@/lib/stocks/milliemes'
 import { dateIsoFacture } from '@/lib/facture-regles'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { createVenteFromRecolte, deleteAutoEntry } from '@/lib/auto-compta'
@@ -34,6 +35,7 @@ import {
   verrouillerCultures,
 } from '@/lib/cultures/execution'
 import { refusPeremptionAvantRecolte, refusRecolteAvantDebut } from '@/lib/recolte/date-coherente'
+import { CODE_RECOLTE_PERIMEE, refusVentePeremption } from '@/lib/recolte/peremption'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { cederLaLignee } from '@/lib/recolte/lignee'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
@@ -159,6 +161,10 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       }
       if (data.quantite != null && (lot.unite ?? 'kg') !== 'kg' && !Number.isInteger(data.quantite)) {
         throw new ErreurCommerciale('Indiquez une quantité entière dans l’unité de ce lot.', 400)
+      }
+      // Un ancien lot plus fin que le gramme reste corrigeable sur ses autres champs.
+      if (data.quantite != null && data.quantite !== lot.quantite && !(data.quantite > 0 && estAuMillieme(data.quantite))) {
+        throw new ErreurCommerciale(data.quantite > 0 ? MESSAGE_PRECISION_LOT : 'Indiquez une quantité supérieure à zéro.', 400)
       }
       // Lot d'inventaire (né d'un comptage, sans culture) : il se corrige par un
       // nouveau comptage, jamais en le rattachant ou en le redatant ici. La fiche
@@ -355,8 +361,13 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       if (statut === 'vendu' && (existing.unite ?? 'kg') !== 'kg' && !Number.isInteger(quantiteVendue)) {
         return refuser(`Un nombre entier de ${libelleUniteQuantite(existing.unite as UniteQuantite, 2)} est attendu.`, 400, { champ: 'quantiteVendue' })
       }
+      // Une part de lot se vend au gramme près, comme une sortie ; le lot entier
+      // part tel qu'il est, quelle que soit sa précision d'origine.
+      if (statut === 'vendu' && quantiteVendue !== existing.quantite && !estAuMillieme(quantiteVendue)) {
+        return refuser(MESSAGE_PRECISION_LOT, 400, { champ: 'quantiteVendue' })
+      }
       const reliquat = sortie?.ok ? sortie.reliquat
-        : statut === 'vendu' && existing.statut === 'en_stock' ? existing.quantite - quantiteVendue : 0
+        : statut === 'vendu' && existing.statut === 'en_stock' ? retirerDuStock(existing.quantite, quantiteVendue) : 0
       if (donnees.clientId != null && !await tx.client.findFirst({ where: { id: donnees.clientId, userId }, select: { id: true } })) {
         return refuser('Client introuvable', 400, { champ: 'clientId' })
       }
@@ -395,6 +406,15 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           }
           dateVenteRetenue = instantSortie(jourVente)
         }
+      }
+      // Revue du 2026-12-24 : la publication refusait un lot périmé, la vente
+      // directe l'acceptait. Comparé au jour de la vente, pas à celui de la
+      // saisie. Comme le délai avant récolte, une vente déjà faite n'est pas
+      // rejugée quand on la corrige.
+      if (statut === 'vendu' && existing.statut !== 'vendu') {
+        const peremption = body.datePeremption !== undefined ? donnees.datePeremption : existing.datePeremption
+        const refusPerime = refusVentePeremption(peremption, dateVenteRetenue ?? new Date())
+        if (refusPerime) return refuser(refusPerime, 409, { champ: 'dateVente', code: CODE_RECOLTE_PERIMEE })
       }
       const updateData: Record<string, unknown> = {}
       for (const champ of ['statut','dateVente','prixKg','prixTotal','clientId','clientNom','datePeremption','notes'] as const) {

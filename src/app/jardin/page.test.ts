@@ -35,14 +35,19 @@ const tailleSvg = (svg: SVGSVGElement | null) => {
 }
 vi.mock("@/components/garden/GardenView", () => ({
   DEFAULT_LAYERS: { fond: true, grille: true, etiquettes: true, associations: false },
-  GardenView: ({ planches, onPlancheMove, recadrage }: {
+  GardenView: ({ planches, arbres, objets, onPlancheMove, onArbreMove, recadrage }: {
     planches: { id: string; posX: number; cultures: { espece: { nom: string } }[] }[]
+    arbres: { id: number; nom: string }[]
+    objets: { id: number; nom: string }[]
     onPlancheMove: (id: string, x: number, y: number) => void
+    onArbreMove: (id: number, x: number, y: number) => void
     recadrage?: number
   }) => React.createElement("div", { "data-testid": "plan", "data-recadrage": recadrage ?? 0 },
     // La famille que le plan hérite de `body` dans l'application (jsdom ne
     // calcule pas l'héritage de font-family).
     React.createElement("svg", { ref: tailleSvg, viewBox: "-1 -1 20 12", style: { fontFamily: '"__geist_essai", sans-serif' } }),
+    [...arbres, ...objets].map(e => React.createElement("span", { key: e.nom }, e.nom)),
+    arbres.map(a => React.createElement("button", { key: a.id, onClick: () => onArbreMove(a.id, 9, 9) }, `Déplacer ${a.nom}`)),
     planches.map(p =>
     React.createElement("div", { key: p.id },
       React.createElement("span", null, p.cultures.map(c => c.espece.nom).join(", ")),
@@ -120,6 +125,7 @@ beforeEach(() => {
   })
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal("fetch", fetchMock)
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   fetchMock.mockReset().mockImplementation(async (url, options) => repondre(url, options))
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -345,5 +351,134 @@ describe("Plan 2D : recadrage et export", () => {
       Reflect.deleteProperty(URL, "createObjectURL")
       Reflect.deleteProperty(URL, "revokeObjectURL")
     }
+  })
+})
+
+/** Trois parcelles fictives, une mâche en place de juillet à octobre et une vivace. */
+const mache = { ...planche(N).cultures[0], datePlantation: `${N}-07-01`, dateRecolte: `${N}-09-01`, finRecolte: `${N}-10-01`, espece: { ...planche(N).cultures[0].espece, id: "mache", nom: "Mâche" } }
+const planchesFictives = [
+  { ...planche(N), id: "p-a1", nom: "Planche A1", parcelleGeoId: "a", cultures: [mache] },
+  { ...planche(N), id: "p-a2", nom: "Planche A2", parcelleGeoId: "a", cultures: [] },
+  { ...planche(N), id: "p-b1", nom: "Planche B1", parcelleGeoId: "b", cultures: [{ ...mache, id: 2 }] },
+]
+const arbresFictifs = [{ id: 1, nom: "Pommier fictif", type: "fruitier", posX: 1, posY: 1, envergure: 2, gpsLat: null, gpsLng: null, parcelleGeoId: "a" }]
+const objetsFictifs = [{ id: 7, nom: "Cabanon fictif", type: "cabanon", posX: 1, posY: 1, largeur: 2, longueur: 2, rotation2D: 0, couleur: null, parcelleGeoId: "a" }]
+/** `panne` : parcelles dont les couches arbres et objets répondent 503. */
+function serveur(panne: string[] = []) {
+  fetchMock.mockImplementation(async (url, options) => {
+    const u = new URL(String(url), "http://localhost")
+    const parcelle = u.searchParams.get("parcelle") ?? "all"
+    const filtrer = <T extends { parcelleGeoId: string }>(rows: T[]) => Response.json(rows.filter(r => parcelle === "all" || r.parcelleGeoId === parcelle))
+    if (options?.method || u.pathname === "/api/carte") return repondre(url, options)
+    if (u.pathname === "/api/jardin") return filtrer(planchesFictives)
+    if (u.pathname === "/api/arbres" || u.pathname === "/api/objets-jardin") {
+      if (panne.includes(parcelle)) return Response.json({ error: "Panne fictive" }, { status: 503 })
+      return u.pathname === "/api/arbres" ? filtrer(arbresFictifs) : filtrer(objetsFictifs)
+    }
+    return Response.json([])
+  })
+}
+const choisirParcelle = (id: string) => fireEvent.change(screen.getByRole("combobox", { name: "Parcelle de test" }), { target: { value: id } })
+const choisirJour = (rang: number) => fireEvent.change(screen.getByLabelText("Date affichée sur le plan"), { target: { value: String(rang) } })
+const saison = () => (screen.getByRole("combobox", { name: "Saison" }) as HTMLSelectElement).value
+const statistique = (nom: string | RegExp) => screen.getByText(nom).nextElementSibling?.textContent
+
+describe("Plan 2D : saison, date et adresse (FB-USFJJD)", () => {
+  it("ouvre la date de l'adresse, et sa saison l'emporte ; la vue 3D reçoit les trois paramètres", async () => {
+    window.history.replaceState(null, "", `/jardin?annee=${N}&parcelle=a&date=${N + 1}-07-14`)
+    render(React.createElement(JardinPage))
+    await waitFor(() => expect(cultureAffichee()).toContain(`Culture ferme-a ${N + 1}`))
+    expect(saison()).toBe(String(N + 1))
+    expect(screen.getByText(new RegExp(`14 juil\\. ${N + 1}`))).toBeTruthy()
+    expect(appelsPlan().every(([url]) => String(url).includes(`annee=${N + 1}&`))).toBe(true)
+    expect(screen.getByRole("link", { name: "Ouvrir la vue 3D" }).getAttribute("href"))
+      .toBe(`/jardin/3d?annee=${N + 1}&parcelle=a&date=${N + 1}-07-14`)
+  })
+
+  it("« +1 an » fait suivre la saison, la requête et l'adresse ; la saison garde le jour et le mois", async () => {
+    window.history.replaceState(null, "", `/jardin?annee=${N}&parcelle=a&date=${N}-07-14`)
+    render(React.createElement(JardinPage))
+    await screen.findByTestId("plan")
+    fireEvent.click(screen.getByRole("button", { name: "+1 an" }))
+    await waitFor(() => expect(cultureAffichee()).toContain(`Culture ferme-a ${N + 1}`))
+    expect(saison()).toBe(String(N + 1))
+    expect(window.location.search).toBe(`?annee=${N + 1}&parcelle=a&date=${N + 1}-07-14`)
+    choisir(N - 1)
+    await waitFor(() => expect(cultureAffichee()).toContain(`Culture ferme-a ${N - 1}`))
+    expect(window.location.search).toContain(`date=${N - 1}-07-14`)
+    fireEvent.click(screen.getByRole("button", { name: "Aujourd'hui" }))
+    await waitFor(() => expect(cultureAffichee()).toContain(`Culture ferme-a ${N}`))
+    expect(window.location.search).toBe(`?annee=${N}&parcelle=a`)
+  })
+
+  it("projette au-delà des saisons du module sans perdre la saison", async () => {
+    window.history.replaceState(null, "", `/jardin?annee=${N + 5}&parcelle=a&date=${N + 5}-07-14`)
+    render(React.createElement(JardinPage))
+    await screen.findByTestId("plan")
+    fireEvent.click(screen.getByRole("button", { name: "+1 an" }))
+    await waitFor(() => expect(cultureAffichee()).toContain(`Culture ferme-a ${N + 6}`))
+    expect(saison()).toBe(String(N + 6))
+  })
+})
+
+describe("Plan 2D : couches arbres et objets par parcelle (FB-UVVOEE)", () => {
+  it("n'affiche jamais les couches d'une autre parcelle, nomme l'échec et réessaie", async () => {
+    serveur(["b"])
+    render(React.createElement(JardinPage))
+    await screen.findByText("Pommier fictif")
+    choisirParcelle("b")
+    const alerte = await screen.findByRole("alert")
+    await waitFor(() => expect(alerte.textContent).toContain("les arbres et les objets"))
+    expect(await screen.findByTestId("plan")).toBeTruthy()
+    expect(screen.queryByText("Pommier fictif")).toBeNull()
+    expect(screen.queryByText("Cabanon fictif")).toBeNull()
+    expect(screen.queryByText("Surface canopée")).toBeNull()
+    serveur()
+    fireEvent.click(screen.getByRole("button", { name: "Réessayer" }))
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+    expect(fetchMock.mock.calls.every(([, options]) => !options?.method)).toBe(true)
+  })
+
+  it("enregistre le seul arbre déplacé quand sa couche est vidée puis en échec", async () => {
+    serveur(["b"])
+    render(React.createElement(JardinPage))
+    fireEvent.click(await screen.findByRole("button", { name: "Déplacer Pommier fictif" }))
+    choisirParcelle("b")
+    await screen.findByRole("alert")
+    const ecritures = () => fetchMock.mock.calls.filter(([, options]) => options?.method)
+    await waitFor(() => expect(ecritures()).toHaveLength(1), { timeout: 3000 })
+    expect(ecritures()[0][0]).toBe("/api/arbres/1")
+    expect(ecritures()[0][1]?.method).toBe("PUT")
+    expect(JSON.parse(String(ecritures()[0][1]?.body))).toMatchObject({ posX: 9, posY: 9 })
+  })
+})
+
+describe("Plan 2D : légende, compteurs et sélection de la vue", () => {
+  it("légende et « Cultivées » suivent la date affichée (FB-FUFTFD)", async () => {
+    serveur()
+    window.history.replaceState(null, "", `/jardin?annee=${N}&parcelle=all&date=${N}-08-01`)
+    render(React.createElement(JardinPage))
+    expect(await screen.findByRole("button", { name: /Mâche/ })).toBeTruthy()
+    expect(statistique(/^Cultivées/)).toBe("2")
+    choisirJour(0)
+    expect(screen.queryByRole("button", { name: /Mâche/ })).toBeNull()
+    expect(statistique(/^Cultivées/)).toBe("0")
+  })
+
+  it("la sélection de groupe se limite à la parcelle affichée et ne revient pas (FB-10CE71)", async () => {
+    serveur()
+    window.history.replaceState(null, "", `/jardin?annee=${N}&parcelle=all&date=${N}-08-01`)
+    render(React.createElement(JardinPage))
+    fireEvent.click(await screen.findByRole("button", { name: /Mâche/ }))
+    expect(screen.getByText("Glissez pour déplacer le groupe")).toBeTruthy()
+    choisirParcelle("b")
+    expect(await screen.findByDisplayValue("Planche B1")).toBeTruthy()
+    expect(screen.queryByText("Glissez pour déplacer le groupe")).toBeNull()
+    choisirParcelle("none")
+    expect(await screen.findByText("Cliquez sur un élément pour voir ses détails")).toBeTruthy()
+    await screen.findByText("Aucun élément sur cette parcelle")
+    choisirParcelle("all")
+    await screen.findByRole("button", { name: /Mâche/ })
+    expect(screen.getByText("Cliquez sur un élément pour voir ses détails")).toBeTruthy()
   })
 })

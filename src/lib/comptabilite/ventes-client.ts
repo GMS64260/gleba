@@ -35,7 +35,8 @@ export async function compterVentesParClient(
   const [ventes, factures] = await Promise.all([
     prisma.venteManuelle.groupBy({
       by: ['clientId'],
-      where: { userId, clientId: { in: clientIds } },
+      // L'annulation d'une commande corrige une vente, comme un avoir : elle n'en est pas une de plus.
+      where: { userId, clientId: { in: clientIds }, OR: [{ sourceType: null }, { sourceType: { not: 'commande_boutique' } }, { sourceRef: null }] },
       _count: { _all: true },
     }),
     prisma.facture.groupBy({

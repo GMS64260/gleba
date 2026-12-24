@@ -158,7 +158,8 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
         // Traitement coché « fait » sans délai : on le demande sur place.
         if (!op.fait && maj && delaiTraitementASaisir(maj)) setDelaiOp(maj)
       } else {
-        toast({ variant: "destructive", title: "Mise à jour refusée" })
+        const refus = await res.json().catch(() => null)
+        toast({ variant: "destructive", title: "Mise à jour refusée", description: refus?.error })
       }
     } catch {
       toast({ variant: "destructive", title: "Erreur" })

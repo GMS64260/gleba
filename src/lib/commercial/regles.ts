@@ -87,16 +87,19 @@ export const contenuDocumentSchema = z.object({
 })
 export const creationDocumentSchema = z.object({ cle: z.string().uuid(), contenu: contenuDocumentSchema }).strict()
 // `confirmerLaitEcarte` : sortie confirmée d'un fromage au lait écarté (422
-// FROMAGE_LAIT_ECARTE, revue du 2026-12-19).
+// FROMAGE_LAIT_ECARTE, revue du 2026-12-19). `confirmerStockPromis` : sortie
+// confirmée d'un stock promis à la boutique (422 STOCK_PROMIS_BOUTIQUE).
 export const actionDocumentSchema = z.object({
   action: z.enum(['emettre', 'accepter', 'refuser', 'livrer', 'annuler', 'retourner']),
   dateLivraison: dateCivileSchema.optional(),
   confirmerLaitEcarte: z.literal(true).optional(),
+  confirmerStockPromis: z.literal(true).optional(),
 }).strict()
 export const facturationDocumentsSchema = z.object({
   ids: z.array(z.string().min(1).max(80)).min(1).max(20).refine((ids) => new Set(ids).size === ids.length, 'Sélection répétée'),
   dateEcheance: dateCivileSchema,
   confirmerLaitEcarte: z.literal(true).optional(),
+  confirmerStockPromis: z.literal(true).optional(),
 }).strict()
 
 export type ContenuDocument = z.infer<typeof contenuDocumentSchema>

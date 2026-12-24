@@ -1,6 +1,7 @@
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 export { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import type { Prisma } from '@prisma/client'
+import { controlerPromessesBoutique, lirePromessesBoutique, type PromessesBoutique } from '@/lib/boutique/stock-promis'
 import { chargerCatalogueStock } from './catalogue-stock'
 import { cleArticle, stockEstDenombrable, type ReferenceArticleStock } from './stock-types'
 import { ErreurCommerciale } from './regles'
@@ -15,7 +16,7 @@ import { calculerStocksNet } from '@/lib/stocks-helpers'
 
 type Tx = Prisma.TransactionClient
 type Ligne = ReferenceArticleStock & { id?: string | number; description: string; quantite: number; unite: string; statutBio?: string | null }
-type Origine = { documentId?: string; factureId?: number; commandeBoutiqueId?: number; numero: string; date: Date; confirmerLaitEcarte?: boolean }
+type Origine = { documentId?: string; factureId?: number; commandeBoutiqueId?: number; numero: string; date: Date; confirmerLaitEcarte?: boolean; confirmerStockPromis?: boolean }
 
 /** Le navigateur choisit une référence ; l'appartenance, l'unité et le bio viennent du serveur. */
 export async function verifierLignesStock<T extends Ligne>(tx: Tx, userId: string, lignes: T[], dateEffet = new Date()): Promise<T[]> {
@@ -92,6 +93,7 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
   // relisent chaque lot de fromage au moment où il part, avant toute écriture.
   // DLC dépassée : refus ; lait écarté par un soin : confirmation (#decision du
   // 2026-12-19). La boutique juge ses lots en amont.
+  let promesses: PromessesBoutique | null = null
   if (origine.commandeBoutiqueId == null) {
     const lotsFromage = aSortir.filter((l) => l.articleStockType === 'fromage' && l.articleStockId).map((l) => l.articleStockId!)
     if (lotsFromage.length) {
@@ -101,6 +103,9 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
         confirmerLaitEcarte: origine.confirmerLaitEcarte === true,
       })
     }
+    // FB-YZENNB (2026-12-24) : œufs, miel ou fromage promis à une commande en
+    // ligne ne partent pas chez un autre client sans que l'éleveur tranche.
+    if (!origine.confirmerStockPromis) promesses = await lirePromessesBoutique(tx, userId, aSortir.map((l) => l.articleStockType))
   }
   const dateLimite = finJourLivraison(origine.date)
   const catalogue = new Map((await chargerCatalogueStock(userId, tx, origine.date)).map((a) => [cleArticle(a), a]))
@@ -178,6 +183,7 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
     if (!['oeufs', 'ruche'].includes(a.type)) await tx.mouvementStockCommercial.create({ data: trace })
     if (a.disponible != null) a.disponible = Math.max(0, a.disponible - l.quantite)
   }
+  await controlerPromessesBoutique(tx, userId, promesses)
 }
 
 /** Retour physique explicite, tracé et répétable sans ajouter deux fois les quantités. */

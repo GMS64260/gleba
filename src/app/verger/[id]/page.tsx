@@ -21,7 +21,8 @@ import { GpsMapPickerDialog } from "@/components/gps/GpsMapPickerDialog"
 import { roundCoord } from "@/lib/geolocation"
 import { parcelleCompatibleVerger } from "@/lib/verger/lot-arbres"
 import { avertissementSuppressionArbre, CONDUITES_ARBRE, ETATS_ARBRE as ETATS } from "@/lib/verger/arbre-constants"
-import { labelStatutRecolteArbre } from "@/lib/verger/statut-recolte-arbre"
+import { etatLotRecolteArbre, recolteArbreAVenir, resteLotRecolteArbre, type LotRecolteArbre } from "@/lib/verger/statut-recolte-arbre"
+import { formatNombre } from "@/lib/format-utils"
 import { TYPES_ARBRE, categoriesEspecePourTypeArbre, estTypeArbre, libelleTypeArbre } from "@/lib/verger/types-arbre"
 import { libelleVarieteOption } from "@/lib/verger/variete-arbre"
 import { lienOperationsArbre } from "@/lib/verger/lien-operations-arbre"
@@ -249,7 +250,7 @@ export default function DetailArbrePage() {
   // renvoyait vers la liste globale non filtrée. On charge ici les
   // récoltes de CET arbre (route déjà filtrable par arbreId).
   const [recoltesArbre, setRecoltesArbre] = React.useState<
-    Array<{ id: number; date: string; quantite: number; qualite: string | null; statut: string }>
+    Array<LotRecolteArbre & { id: number; date: string; qualite: string | null }>
   >([])
   const [recoltesLoading, setRecoltesLoading] = React.useState(true)
   React.useEffect(() => {
@@ -797,6 +798,8 @@ export default function DetailArbrePage() {
                       Total {Math.round(recoltesArbre.reduce((s, r) => s + (r.quantite || 0), 0) * 100) / 100} kg
                       {" · "}
                       {recoltesArbre.length} récolte{recoltesArbre.length > 1 ? "s" : ""}
+                      {" · "}
+                      {formatNombre(recoltesArbre.reduce((s, r) => s + (recolteArbreAVenir(r) ? 0 : resteLotRecolteArbre(r)), 0), 2)} kg en stock
                     </span>
                   )}
                 </CardTitle>
@@ -814,22 +817,32 @@ export default function DetailArbrePage() {
                       <thead>
                         <tr className="border-b text-left text-muted-foreground">
                           <th className="p-2 font-medium">Date</th>
-                          <th className="p-2 font-medium text-right">Quantité</th>
+                          <th className="p-2 font-medium text-right">Récolté</th>
+                          <th className="p-2 font-medium text-right">Reste</th>
                           <th className="p-2 font-medium">Qualité</th>
                           <th className="p-2 font-medium">Statut</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {recoltesArbre.map((r) => (
+                        {recoltesArbre.map((r) => {
+                          const etat = etatLotRecolteArbre(r)
+                          return (
                           <tr key={r.id} className="border-b hover:bg-slate-50">
                             <td className="p-2 whitespace-nowrap">
                               {new Date(r.date).toLocaleDateString("fr-FR")}
                             </td>
-                            <td className="p-2 text-right font-medium">{r.quantite} kg</td>
+                            <td className="p-2 text-right whitespace-nowrap">{formatNombre(r.quantite, 3)} kg</td>
+                            <td className="p-2 text-right font-medium whitespace-nowrap">{formatNombre(etat.reste, 3)} kg</td>
                             <td className="p-2 capitalize">{r.qualite || "—"}</td>
-                            <td className="p-2">{labelStatutRecolteArbre(r.statut)}</td>
+                            <td className="p-2">
+                              {etat.libelle}
+                              {etat.sorties.map((sortie) => (
+                                <span key={sortie} className="block text-xs text-muted-foreground">{sortie}</span>
+                              ))}
+                            </td>
                           </tr>
-                        ))}
+                          )
+                        })}
                       </tbody>
                     </table>
                   </div>

@@ -61,6 +61,7 @@ import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { verifierPrixAliment, type CategorieAliment } from "@/lib/elevage/prix-aliment-seuils"
 import { symboleDevise, formatMontantDevise, todayLocalISO } from '@/lib/format-utils'
 import { MESSAGE_SOIN_FAIT_FUTUR } from '@/lib/interventions/date-realisee'
+import { MESSAGE_REOUVERTURE_PAR_INJECTION, reouvertureParInjection } from '@/lib/elevage/injections'
 import { dateSoinARenvoyer, jourSoin } from '@/lib/elevage/date-soin'
 import { useFiliereSelection, capacitesSelection, filiereMatch } from "@/lib/elevage/filiere-context"
 import { SelecteurPeriodeExercice, parametreAnnee, type PeriodeListe } from "./SelecteurPeriodeExercice"
@@ -1690,6 +1691,10 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
     // C9 : décocher « Fait » sur un soin administré passe par l'annulation motivée.
     let annulationEdition: DemandeAnnulationSoin | null = null
     if (soinEnEdition?.fait && !formData.fait) {
+      if (reouvertureParInjection(soinEnEdition.injections)) {
+        toast({ variant: "destructive", title: "Soin non rouvert", description: MESSAGE_REOUVERTURE_PAR_INJECTION })
+        return
+      }
       annulationEdition = await demanderAnnulation(
         "Remettre le soin « à faire »",
         CONSEQUENCE_REOUVERTURE,
@@ -1803,6 +1808,10 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
     // Décocher un soin fait : erreur de saisie motivée (C9).
     let annulation: DemandeAnnulationSoin | null = null
     if (fait) {
+      if (reouvertureParInjection(soinCoche?.injections)) {
+        toast({ variant: "destructive", title: "Soin non rouvert", description: MESSAGE_REOUVERTURE_PAR_INJECTION })
+        return
+      }
       annulation = await demanderAnnulation(
         "Remettre le soin « à faire »",
         CONSEQUENCE_REOUVERTURE,

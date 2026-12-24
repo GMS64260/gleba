@@ -9,6 +9,7 @@
 import * as React from "react"
 import { ChampsEncaissement } from "@/components/comptabilite/ChampsEncaissement"
 import { encaissementVenteInitial } from "@/lib/comptabilite/encaissement-vente"
+import { arrondiEuros } from "@/lib/comptabilite/arrondi"
 import { Warehouse, ArrowDownToLine, AlertTriangle, Pencil } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -22,6 +23,7 @@ import { todayLocalISO } from "@/lib/format-utils"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { jourCivilStocke, libelleJourCivil } from "@/lib/jour-civil"
 import { correctionDateLimite, dateLimiteDuLot, dluoMasquee, erreurSaisieDateLimite, jourFrancais, libelleDateLimite, type TypeDateLimite } from "@/lib/elevage/date-limite-fromage"
+import { formatSortieFromage, type SortieFromageFaite } from "@/lib/elevage/message-fromages-ecartes"
 import { ChampDateLimiteFromage } from "./ChampDateLimiteFromage"
 
 type LotCave = {
@@ -41,6 +43,8 @@ type LotCave = {
   piecesEntieres?: number | null
   /** Le lot contient une traite écartée depuis sa fabrication. */
   avertissementLait?: string | null
+  /** Où sont parties les pièces d'un lot au lait écarté. */
+  sortiesLaitEcarte?: SortieFromageFaite[]
   // Prix moyen constaté des ventes du lot, dans leur unité (règle :
   // src/lib/elevage/cave-fromage.ts).
   prixConstate: number | null
@@ -67,7 +71,7 @@ const piecesEntieresLisibles = (n: number) =>
 export function AffinageSubTab() {
   const { toast } = useToast()
   const [lots, setLots] = React.useState<LotCave[]>([])
-  const [stats, setStats] = React.useState<{ nbLots: number; nbLotsMasques?: number; stockPiecesTotal: number; stockKgTotal: number; valorisationTotale: number; nbAlerteDlc: number } | null>(null)
+  const [stats, setStats] = React.useState<{ nbLots: number; nbLotsMasques?: number; nbLotsMasquesLaitEcarte?: number; stockPiecesTotal: number; stockKgTotal: number; valorisationTotale: number; nbAlerteDlc: number } | null>(null)
   const [inclureEcoules, setInclureEcoules] = React.useState(false)
   const [loading, setLoading] = React.useState(true)
   const [sortie, setSortie] = React.useState<LotCave | null>(null)
@@ -134,8 +138,9 @@ export function AffinageSubTab() {
       const enKg = poidsKg > 0
       const quantite = enKg ? poidsKg : nbPieces
       if (!(quantite > 0)) { toast({ variant: "destructive", title: "Quantité requise", description: "Indiquez les pièces ou le poids vendus." }); return }
-      // Un lot qui contient du lait écarté demande une confirmation (422
-      // `FROMAGE_LAIT_ECARTE`) : la vente repart confirmée, ou la saisie reste ouverte.
+      // Un lot qui contient du lait écarté, ou promis à la boutique, demande une
+      // confirmation (422 `FROMAGE_LAIT_ECARTE`, `STOCK_PROMIS_BOUTIQUE`) : la
+      // vente repart confirmée, ou la saisie reste ouverte.
       const envoi = await envoyerAvecConfirmationLait((_confirmer, confirmations) => fetch("/api/elevage/ventes", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -150,12 +155,13 @@ export function AffinageSubTab() {
           paye: form.paye,
           modeReglement: form.modeReglement || null,
           ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}),
+          ...(confirmations.stockPromis ? { confirmerStockPromis: true } : {}),
         }),
-      }))
+      }), { libelleConfirmerStockPromis: "Vendre quand même" })
       if (!envoi) return
       const { res, json: j } = envoi
       if (!res.ok) { toast({ variant: "destructive", title: "Erreur", description: j.error }); return }
-      toast({ title: "Vente enregistrée", description: `${quantite} ${enKg ? "kg" : "pièce(s)"} · ${(quantite * prixUnitaire).toLocaleString("fr-FR")} €` })
+      toast({ title: "Vente enregistrée", description: `${quantite} ${enKg ? "kg" : "pièce(s)"} · ${arrondiEuros(quantite * prixUnitaire).toLocaleString("fr-FR")} €` })
       setSortie(null); resetForm(); reload()
       return
     }
@@ -185,6 +191,7 @@ export function AffinageSubTab() {
             {!inclureEcoules && (stats?.nbLotsMasques ?? 0) > 0 && (
               <span className="text-xs text-slate-500" data-testid="lots-masques">
                 {stats?.nbLotsMasques} lot(s) écoulé(s) ou épuisé(s) masqué(s)
+                {!!stats?.nbLotsMasquesLaitEcarte && <span className="text-amber-700">, dont {stats.nbLotsMasquesLaitEcarte} au lait écarté</span>}
               </span>
             )}
             <label className="flex items-center gap-2 text-xs text-slate-600">
@@ -229,6 +236,12 @@ export function AffinageSubTab() {
                       {l.numeroLot}
                       {l.avertissementLait && (
                         <span className="mt-0.5 block max-w-56 font-sans text-xs text-amber-700" data-testid="lait-ecarte">{l.avertissementLait}</span>
+                      )}
+                      {!!l.sortiesLaitEcarte?.length && (
+                        <details className="mt-1 max-w-64 font-sans text-xs text-slate-700">
+                          <summary className="cursor-pointer rounded py-1 font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Déjà sorti de la cave ({l.sortiesLaitEcarte.length})</summary>
+                          <ul className="list-disc space-y-0.5 pl-4">{l.sortiesLaitEcarte.map((s) => <li key={s.origine}>{formatSortieFromage(s)}</li>)}</ul>
+                        </details>
                       )}
                     </td>
                     <td className="p-2">{l.typeFromage}</td>
@@ -320,7 +333,7 @@ export function AffinageSubTab() {
                 />
                 {(lireNombreSaisi(form.prixUnitaire) || 0) > 0 && (Number(form.nbPieces) > 0 || (lireNombreSaisi(form.poidsKg) || 0) > 0) && (
                   <p className="text-xs text-emerald-700">
-                    Recette : {(((lireNombreSaisi(form.poidsKg) || 0) > 0 ? lireNombreSaisi(form.poidsKg)! : Number(form.nbPieces)) * (lireNombreSaisi(form.prixUnitaire) || 0)).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} € — enregistrée en comptabilité et déduite du stock de cave.
+                    Recette : {arrondiEuros(((lireNombreSaisi(form.poidsKg) || 0) > 0 ? lireNombreSaisi(form.poidsKg)! : Number(form.nbPieces)) * (lireNombreSaisi(form.prixUnitaire) || 0)).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} € — enregistrée en comptabilité et déduite du stock de cave.
                   </p>
                 )}
               </>

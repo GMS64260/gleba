@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { champFromagesEcartes, fromagesTouchesParEcartement } from './fromages-lait-ecarte'
+import { champFromagesEcartes, fromagesTouchesParEcartement, sortiesDesLotsFromage } from './fromages-lait-ecarte'
 
 // Revue du 2026-12-19 : une traite de 10 L sert à quatre tommes le 5 janvier ;
 // un soin saisi ensuite l'écarte.
@@ -46,6 +46,7 @@ describe('fromages déjà faits avec une traite écartée', () => {
       'Tomme · L-2026-W02-01 : une traite écartée (10 L), 3 pièces encore en stock. Déjà sorti de la cave : 1 pièce (vente du 05/01/2026).',
       'Vérifiez ce fromage avant toute nouvelle vente : Gleba demandera une confirmation à chaque vente.',
       'Pour les pièces déjà sorties, c’est à vous de juger s’il faut prévenir les acheteurs.',
+      'La liste reste consultable dans Élevage > Production > Lait > Cave, lots écoulés inclus.',
     ].join('\n'))
     expect(s!.lots[0]).toMatchObject({ lotFromageId: 'l1', piecesRestantes: 3, laitEcarte: { collectes: 1, litres: 10 } })
     expect(db.collecteLait.findMany.mock.calls[0][0].where).toEqual({ userId: 'u1', id: { in: ['c1'] }, lotFromageId: { not: null } })
@@ -95,6 +96,18 @@ describe('fromages déjà faits avec une traite écartée', () => {
     expect(s!.message).toContain('; et 3 autres sorties.')
     expect(s!.message).toContain('plus aucune pièce en stock')
     expect(s!.message).not.toContain('nouvelle vente')
+  })
+
+  it('la cave relit les sorties de chaque lot demandé, dans le compte seulement', async () => {
+    const commande = (id: number) => ({ ...sortie({ mouvementsCommerciaux: [{ commandeBoutique: { id, numero: `CMD-${id}`, statut: 'livree' } }] }), lotFromageId: 'l1' })
+    const lire = vi.fn<(demande: object) => Promise<object[]>>().mockResolvedValue([...Array.from({ length: 7 }, (_, i) => commande(i + 1)), { ...sortie(), lotFromageId: 'l2' }])
+    const parLot = await sortiesDesLotsFromage({ mouvementFromage: { findMany: lire } } as never, 'u1', ['l1', 'l2', 'l3'])
+    expect(parLot.get('l1')!.map((s) => s.libelle)).toEqual(Array.from({ length: 7 }, (_, i) => `commande CMD-${i + 1} de la boutique`))
+    expect([parLot.get('l2')!.length, parLot.get('l3')]).toEqual([1, []])
+    expect(lire.mock.calls[0][0]).toMatchObject({ where: { userId: 'u1', lotFromageId: { in: ['l1', 'l2', 'l3'] } } })
+    lire.mockClear()
+    expect((await sortiesDesLotsFromage({ mouvementFromage: { findMany: lire } } as never, 'u1', [])).size).toBe(0)
+    expect(lire).not.toHaveBeenCalled()
   })
 
   it('plusieurs lots : une ligne chacun, au pluriel', async () => {

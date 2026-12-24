@@ -87,6 +87,9 @@ export const createFactureSchema = z
     // Facture émise d'un fromage au lait écarté, confirmée (422
     // FROMAGE_LAIT_ECARTE, revue du 2026-12-19).
     confirmerLaitEcarte: z.boolean().optional(),
+    // Stock promis à des commandes de la boutique, sorti quand même (422
+    // STOCK_PROMIS_BOUTIQUE, FB-YZENNB).
+    confirmerStockPromis: z.boolean().optional(),
   })
   .refine(
     (f) => {

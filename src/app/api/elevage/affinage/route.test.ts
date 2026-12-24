@@ -10,13 +10,14 @@ const mocks = vi.hoisted(() => ({
   lotFindMany: vi.fn(),
   lotFindFirst: vi.fn(),
   lotUpdate: vi.fn(),
+  mouvementFindMany: vi.fn(),
   commandesARevoir: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock("@/lib/boutique/fromages-a-revoir", () => ({ commandesARevoirDesLots: mocks.commandesARevoir }))
 vi.mock("@/lib/prisma", () => ({
-  default: { lotFromage: { findMany: mocks.lotFindMany, findFirst: mocks.lotFindFirst, update: mocks.lotUpdate } },
+  default: { lotFromage: { findMany: mocks.lotFindMany, findFirst: mocks.lotFindFirst, update: mocks.lotUpdate }, mouvementFromage: { findMany: mocks.mouvementFindMany } },
 }))
 
 import { GET, PATCH } from "./route"
@@ -41,6 +42,7 @@ const lot = (surcharge: Record<string, unknown> = {}) => ({
 describe("GET /api/elevage/affinage", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.mouvementFindMany.mockResolvedValue([])
     mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
   })
 
@@ -102,6 +104,23 @@ describe("GET /api/elevage/affinage", () => {
     const { data } = await (await GET(new NextRequest("http://localhost/api/elevage/affinage"))).json()
     expect(data[0]).toMatchObject({ id: "coupe", stockPieces: 3, piecesEntieres: 2, avertissementLait: "Fabriqué avec 2 traites écartées (12,5 L) : vérifiez ce lot avant de le vendre." })
     expect(data[1]).toMatchObject({ id: "sain", piecesEntieres: null, avertissementLait: null })
+  })
+
+  // FB-2IIGEK : l'alerte fermée, rien ne disait plus où était parti ce fromage.
+  it("garde la liste des sorties d'un lot au lait écarté, épuisé compris", async () => {
+    mocks.lotFindMany.mockResolvedValue([
+      lot({ id: "parti", mouvements: [{ nbPieces: 4, poidsKg: 0 }], collectes: [{ quantiteLitres: "10" }] }),
+      lot({ id: "sain" }),
+    ])
+    mocks.mouvementFindMany.mockResolvedValue([{ lotFromageId: "parti", date: new Date("2026-10-20T00:00:00Z"), type: "sortie_vente", nbPieces: 4, poidsKg: 0, venteProduitId: null,
+      mouvementsCommerciaux: [{ document: null, facture: null, commandeBoutique: { id: 7, numero: "CMD-7", statut: "livree" } }] }])
+    const defaut = await (await GET(new NextRequest("http://localhost/api/elevage/affinage"))).json()
+    expect(defaut.data).toMatchObject([{ id: "sain", sortiesLaitEcarte: [] }])
+    expect(defaut.stats).toMatchObject({ nbLotsMasques: 1, nbLotsMasquesLaitEcarte: 1 })
+    const tous = await (await GET(new NextRequest("http://localhost/api/elevage/affinage?inclureEcoules=1"))).json()
+    expect(tous.data[0].sortiesLaitEcarte).toEqual([{ origine: "boutique:7", libelle: "commande CMD-7 de la boutique", pieces: 4, kg: 0 }])
+    expect(tous.stats.nbLotsMasquesLaitEcarte).toBe(0)
+    expect(mocks.mouvementFindMany.mock.calls[0][0].where).toEqual({ userId: "user-1", lotFromageId: { in: ["parti"] } })
   })
 
   // D37 (2026-11-24) : « DLUO dépassée » s'affichait dès le matin du jour de

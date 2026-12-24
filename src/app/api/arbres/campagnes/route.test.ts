@@ -1,0 +1,56 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+/** FB-3MFE88 : nombres d'une campagne refusés s'ils sont négatifs, à la création comme à la correction. */
+const m = vi.hoisted(() => {
+  const existante = { id: 17, userId: "u1", nom: "Ancienne", surfaceHa: -0.7, nombrePlants: -3 }
+  const campagnePlantation = {
+    create: vi.fn<(a: { data: Record<string, unknown> }) => Promise<{ id: number }>>(async () => ({ id: 17 })),
+    update: vi.fn<(a: { data: Record<string, unknown> }) => Promise<typeof existante>>(async () => existante),
+    findFirst: vi.fn(async () => existante),
+    findUnique: vi.fn(async () => existante),
+  }
+  return { campagnePlantation }
+})
+vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: vi.fn(async () => ({ error: null, session: { user: { id: "u1" } } })) }))
+vi.mock("@/lib/prisma", () => {
+  const db = { campagnePlantation: m.campagnePlantation }
+  return { default: { ...db, $transaction: async (fn: (t: typeof db) => unknown) => fn(db) } }
+})
+vi.mock("@/lib/auto-compta", () => ({ createDepenseFromCampagnePlantation: vi.fn(), deleteAutoEntry: vi.fn() }))
+vi.mock("@/lib/kpi/cache", () => ({ invalidateKpi: vi.fn() }))
+vi.mock("@/lib/comptabilite/verrou-reglements", () => ({ verrouillerReglements: vi.fn() }))
+
+import { POST } from "./route"
+import { PUT } from "./[id]/route"
+
+const post = (body: object) => POST({ json: async () => ({ nom: "Verger", typeFormation: "verger", ...body }) } as never)
+const put = (body: object) => PUT({ json: async () => body } as never, { params: Promise.resolve({ id: "17" }) })
+
+describe("nombres d'une campagne de plantation (FB-3MFE88)", () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it.each([
+    ["nombrePlants", "-10"], ["nombrePlants", "10.5"], ["surfaceHa", "-0.5"], ["surfacePrecedenteHa", -1],
+    ["prixUnitaire", "-5"], ["budgetPrevu", "-25"], ["densitePlantsParHa", "-1"], ["surfaceHa", "abc"],
+  ])("refuse %s = %s sans rien écrire", async (champ, valeur) => {
+    const creation = await post({ [champ]: valeur })
+    expect(creation.status).toBe(400)
+    expect(await creation.json()).toMatchObject({ champ })
+    expect((await put({ [champ]: valeur })).status).toBe(400)
+    expect(m.campagnePlantation.create).not.toHaveBeenCalled()
+    expect(m.campagnePlantation.update).not.toHaveBeenCalled()
+  })
+
+  it("garde zéro, vide un champ vidé et déduit la densité", async () => {
+    expect((await post({ surfaceHa: "0.1", nombrePlants: "50", prixUnitaire: 0, budgetPrevu: "0.00", ecartementRang: "" })).status).toBe(201)
+    expect(m.campagnePlantation.create.mock.calls[0][0].data).toMatchObject({
+      surfaceHa: 0.1, nombrePlants: 50, densitePlantsParHa: 500, prixUnitaire: 0, budgetPrevu: 0, ecartementRang: null,
+    })
+  })
+
+  it("laisse corriger une ancienne fiche dont une valeur fautive est renvoyée telle quelle", async () => {
+    expect((await put({ surfaceHa: -0.7, nombrePlants: "12" })).status).toBe(200)
+    expect(m.campagnePlantation.update.mock.calls[0][0].data).toMatchObject({ surfaceHa: -0.7, nombrePlants: 12 })
+    expect((await put({ statut: "suivi" })).status).toBe(200)
+  })
+})

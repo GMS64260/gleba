@@ -16,11 +16,16 @@
 
 import { MODULES_COMPTA, bucketModuleCompta, ventilationVide, type ModuleCompta } from './modules'
 
+/** Part d'un atelier dans une vente. */
+export interface PartAtelier { module: ModuleCompta; montant: number }
+
 /** Une vente comptée au total des revenus (une ligne `VenteManuelle`). */
 export interface VenteAVentiler {
   montant: number
   module?: string | null
   categorie?: string | null
+  /** Vente en ligne : part de chaque atelier d'où viennent ses lignes, de somme `montant` (`ventes-en-ligne.ts`). */
+  ateliers?: readonly PartAtelier[]
 }
 
 /** Ventes métier portées par une facture (comptes de ses relations). */
@@ -80,6 +85,11 @@ export function moduleDeVente(vente: Pick<VenteAVentiler, 'module' | 'categorie'
   return (vente.categorie ?? '').trim().toLowerCase() === 'legumes' ? 'potager' : 'autre'
 }
 
+/** Ateliers d'une vente et leur part : un seul, sauf pour un panier en ligne qui en mêle plusieurs. */
+export function ateliersDeVente(vente: VenteAVentiler): readonly PartAtelier[] {
+  return vente.ateliers?.length ? vente.ateliers : [{ module: moduleDeVente(vente), montant: Number(vente.montant) || 0 }]
+}
+
 /** Module de la vente métier portée par une facture, `null` si elle n'en porte aucune. */
 export function moduleDesVentesPortees(ventes: VentesPorteesParFacture): ModuleCompta | null {
   if ((ventes.ventesProduits ?? 0) > 0 || (ventes.abattages ?? 0) > 0) return 'elevage'
@@ -115,9 +125,8 @@ export function ventilerRevenus(ventes: readonly VenteAVentiler[], factures: rea
   const composition: CompositionRevenus = { ventes: 0, facturesRattachees: 0, facturesSansVente: 0, avoirs: 0 }
 
   for (const v of ventes) {
-    const montant = Number(v.montant) || 0
-    parModule[moduleDeVente(v)] += montant
-    composition.ventes += montant
+    for (const part of ateliersDeVente(v)) parModule[part.module] += part.montant
+    composition.ventes += Number(v.montant) || 0
   }
   for (const f of factures) {
     const estAvoir = f.type === 'avoir'

@@ -53,6 +53,7 @@ import { BoutonPartagerRecolte } from "@/components/avis/PartagerRecolte"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { getAvailableYears } from "@/components/year-selector"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
+import { refusVentePeremption } from "@/lib/recolte/peremption"
 import { symboleDevise, formatMontantDevise } from "@/lib/format-utils"
 import { formatPrixUnitaire } from "@/lib/comptabilite/prix-unitaire"
 import {
@@ -358,6 +359,11 @@ export default function RecoltesPage() {
     })
     setShowVenteDialog(true)
   }
+
+  // Même règle que le serveur : un lot périmé se vend encore s'il l'a été à temps.
+  const ventePerimee = selectedRecolte && venteData.dateVente
+    ? refusVentePeremption(selectedRecolte.datePeremption, venteData.dateVente)
+    : null
 
   const handleVendre = async () => {
     if (!selectedRecolte || venteSubmitting) return
@@ -1091,7 +1097,9 @@ export default function RecoltesPage() {
                     max={jourLocalISO(new Date())}
                     value={venteData.dateVente}
                     onChange={(e) => setVenteData({ ...venteData, dateVente: e.target.value })}
+                    aria-describedby={ventePerimee ? "vente-peremption" : undefined}
                   />
+                  {ventePerimee && <p id="vente-peremption" role="status" className="mt-1 text-sm text-amber-800">{ventePerimee}</p>}
                 </div>
                 {venteData.prixKg && venteData.quantiteVendue && (
                   <div className="p-3 bg-blue-50 rounded-lg">

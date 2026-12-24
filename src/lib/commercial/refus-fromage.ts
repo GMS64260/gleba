@@ -37,10 +37,10 @@ export class ErreurLaitEcarteAConfirmer extends ErreurCommerciale {
 /** `lots` : ceux dont les pièces entières sont estimées. `lignes` : ce que la commande demande et ce que l'estimation lui laisse. */
 export class ErreurPiecesEntieresAConfirmer extends ErreurCommerciale {
   readonly code = CODE_FROMAGE_PIECES_ENTIERES
-  constructor(readonly lots: LotFromageEnCause[], lignes: Array<{ nom: string; demande: number; disponible: number }>) {
+  constructor(readonly lots: LotFromageEnCause[], lignes: Array<{ nom: string; demande: number; disponible: number }>, avant = 'de livrer') {
     const detail = lignes.map((l) => `${l.nom} : ${l.demande} à livrer, ${l.disponible > 0 ? `environ ${l.disponible} disponible${l.disponible > 1 ? 's' : ''}` : 'aucune disponible'}`).join(' ; ')
     const sujet = lots.length > 1 ? `Les lots ${lots.map((l) => l.nom).join(', ')} sont sortis` : `Le lot ${lots[0]?.nom ?? 'de cette commande'} est sorti`
-    super(`${sujet} de cave en partie au poids. D’après les poids notés, il n’y a plus assez de pièces entières pour cette commande (${detail}). Vérifiez en cave que vous avez bien ces pièces avant de livrer.`, 422)
+    super(`${sujet} de cave en partie au poids. D’après les poids notés, il n’y a plus assez de pièces entières pour cette commande (${detail}). Vérifiez en cave que vous avez bien ces pièces avant ${avant}.`, 422)
   }
 }
 

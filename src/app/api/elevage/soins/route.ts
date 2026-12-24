@@ -28,6 +28,7 @@ import { createDepenseFromSoinAnimal } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
 import { soinPatchSchema } from '@/lib/validations/elevage-soin'
 import { lireInjections, synchroniserInjections, fenetresAttenteDepuisInjections } from '@/lib/elevage/injections-protocole'
+import { MESSAGE_REOUVERTURE_PAR_INJECTION, reouvertureParInjection } from '@/lib/elevage/injections'
 import { dateSoinRetenue } from '@/lib/elevage/date-soin'
 import { lotMedicamentPerime, refusUnitePrelevement } from '@/lib/elevage/stock-medicament'
 // Review caprin 2026-07-22 — écartement du lait recalculé depuis la vérité
@@ -472,10 +473,12 @@ export async function PATCH(request: NextRequest) {
       }
       const devientRealise = fait === true && !courant.fait && courant.quantitePreleveeStock <= 0
       const devientPlanifie = fait === false && courant.fait && courant.quantitePreleveeStock > 0
+      const injectionsExistantes = await lireInjections(tx, session.user.id, id)
       if (fait === false && courant.fait) {
         // Relu sous le mutex : la garde ci-dessus a pu voir un soin encore à faire.
         const controle = demandeReouverture ?? controlerAnnulation(annulation)
         if (!controle.ok) throw new Error('ANNULATION_MOTIVEE_REQUISE')
+        if (reouvertureParInjection(injectionsExistantes)) throw new Error('REOUVERTURE_PAR_INJECTION')
         await journaliserAnnulationSoin(tx, {
           userId: session.user.id,
           acteurId: session.user.acteurId ?? session.user.id,
@@ -541,7 +544,6 @@ export async function PATCH(request: NextRequest) {
       if (rappelAMaterialiser && rappelDemande) rappelCree = await materialiserRappelSoinFait(tx, session.user.id, updated, rappelDemande)
       let finalSoin = updated
 
-      const injectionsExistantes = await lireInjections(tx, session.user.id, id)
       if (injectionsChangees || dateChangee || faitChange || taChange || injectionsExistantes.length === 0) {
         const nombre = updateData.nbInjections ?? existing.nbInjections
         const intervalle = updateData.intervalleInjectionsHeures !== undefined
@@ -629,6 +631,9 @@ export async function PATCH(request: NextRequest) {
     }
     if (error instanceof Error && error.message === 'ANNULATION_MOTIVEE_REQUISE') {
       return NextResponse.json({ error: MESSAGE_ANNULATION_REQUISE, code: 'ANNULATION_MOTIVEE_REQUISE' }, { status: 409 })
+    }
+    if (error instanceof Error && error.message === 'REOUVERTURE_PAR_INJECTION') {
+      return NextResponse.json({ error: MESSAGE_REOUVERTURE_PAR_INJECTION, code: 'REOUVERTURE_PAR_INJECTION' }, { status: 409 })
     }
     if (error instanceof Error && error.message.startsWith('LOT_MEDICAMENT_PERIME:')) {
       return NextResponse.json(

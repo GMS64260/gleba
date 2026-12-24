@@ -66,3 +66,22 @@ it.skipIf(!active)('un bon de lait cru sort ses litres une fois, sa facture en d
   await agirSurDocument(userId, rendu, 'retourner')
   expect(await bilan()).toMatchObject({ venduCru: 3, nonAffecte: 7 })
 })
+
+// FB-XC9SF2 : la facture d'une vente directe n'a pas de mouvement commercial.
+it.skipIf(!active)('lit l’avoir d’une vente directe facturée, pas celui d’une vente annulée ou d’un autre produit', async () => {
+  const userId = randomUUID()
+  await prisma.user.create({ data: { id: userId, email: `${userId}@example.invalid` } })
+  const date = new Date()
+  const vendre = async (type: string, annule = false) => {
+    const piece = { userId, date, clientNom: 'Client synthétique', totalHT: 20, totalTVA: 0, totalTTC: 20, statut: 'emise' }
+    const origine = await prisma.facture.create({ data: { ...piece, numero: randomUUID(), type: 'facture' } })
+    await prisma.facture.create({ data: { ...piece, numero: randomUUID(), type: 'avoir', totalHT: 5, totalTTC: 5, factureOrigineId: origine.id } })
+    await prisma.venteProduit.create({ data: { userId, date, type, quantite: 10, unite: 'L', prixUnitaire: 2, prixTotal: 20, annule, factureId: origine.id } })
+  }
+  const recette = () => chargerRecettesLaitCruPieces(prisma, userId, { debut: new Date(date.getTime() - 86_400_000), fin: new Date(date.getTime() + 86_400_000) }, 'EUR')
+  await vendre('viande')
+  await vendre('lait', true)
+  expect(await recette()).toEqual({ total: 0, ecartees: [] })
+  await vendre('lait')
+  expect(await recette()).toEqual({ total: -5, ecartees: [] })
+})

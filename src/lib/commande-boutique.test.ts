@@ -4,10 +4,16 @@ const reglements = vi.hoisted(() => ({
   suiviReglementActif: vi.fn(),
   verifierSuppressionSourceReglee: vi.fn(),
 }))
+// Paiement et annulation en comptabilité : rejoués sur base réelle par
+// `vente-commande.integration.test.ts`.
+const comptabilite = vi.hoisted(() => ({ encaisserVenteCommande: vi.fn(), annulerVenteCommande: vi.fn() }))
 const verrou = vi.hoisted(() => ({ verrouillerStockCommercial: vi.fn() }))
 vi.mock("@/lib/prisma", () => ({ default: {} }))
 vi.mock("@/lib/comptabilite/ensure-client", () => ({ ensureClientForUser: vi.fn(async () => 1) }))
 vi.mock("@/lib/comptabilite/suivi-reglement-source", () => reglements)
+vi.mock("@/lib/comptabilite/vente-commande", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/comptabilite/vente-commande")>(), ...comptabilite,
+}))
 vi.mock("@/lib/stocks/verrou-commercial", () => verrou)
 
 import {
@@ -31,6 +37,9 @@ function transaction(commande: Champs) {
   }
   const tx = {
     $executeRawUnsafe: vi.fn(async () => { ordre.push("ligne") }),
+    // Retour des stocks du verger et de l'élevage : cette commande n'en a sorti aucun.
+    $executeRaw: vi.fn(),
+    mouvementStockCommercial: { findMany: vi.fn(async () => []) },
     commandeBoutique: {
       findUnique: vi.fn(async () => etat),
       update: vi.fn(async ({ data }: { data: Champs }) => Object.assign(etat, data)),
@@ -38,7 +47,7 @@ function transaction(commande: Champs) {
     produitBoutique: { update: vi.fn(async () => ({ stockDispo: 9 })) },
     recolte: { updateMany: vi.fn() },
     venteManuelle: {
-      findFirst: vi.fn(async () => null),
+      findFirst: vi.fn(async () => (etat.venteManuelleId ? { id: etat.venteManuelleId, montant: etat.total } : null)),
       create: vi.fn(async ({ data }: { data: Champs }) => ({ id: 77, ...data })),
       update: vi.fn(),
       delete: vi.fn(),
@@ -76,12 +85,27 @@ describe("commande boutique : transitions refusées", () => {
     expect(brut.commandeBoutique.update).not.toHaveBeenCalled()
   })
 
-  it("n'annule pas une commande dont la recette a un règlement actif", async () => {
+  it("n'annule pas une commande dont la recette manque alors que son journal porte un règlement actif", async () => {
     reglements.verifierSuppressionSourceReglee.mockRejectedValue(new Error("Cette pièce a des règlements."))
-    const { tx, brut } = transaction({ statut: "livree", venteManuelleId: 77 })
+    const { tx, brut } = transaction({ statut: "livree" })
     await expect(annulerCommandeBoutique(12, "Annulé", tx)).rejects.toThrow("règlements")
-    expect(brut.venteManuelle.delete).not.toHaveBeenCalled()
     expect(brut.produitBoutique.update).not.toHaveBeenCalled()
+    expect(brut.commandeBoutique.update).not.toHaveBeenCalled()
+  })
+
+  it("FB-UBVQAS : annule une commande vendue sans supprimer sa recette, après avoir rendu le stock", async () => {
+    const { tx, brut } = transaction({ statut: "livree", paiementStatut: "Confirmé", venteManuelleId: 77 })
+    const remboursement = { date: new Date("2026-11-12T00:00:00Z"), modeReglement: "Espèces" }
+    await annulerCommandeBoutique(12, "Annulé", tx, { remboursement, acteurId: "salarie" })
+    expect(brut.venteManuelle.delete).not.toHaveBeenCalled()
+    expect(brut.produitBoutique.update).toHaveBeenCalledWith({ where: { id: 3 }, data: { stockDispo: { increment: 1 } } })
+    expect(brut.commandeBoutique.update).toHaveBeenCalledWith(expect.objectContaining({ data: { paiementStatut: "Annulé", statut: "annulee", venteManuelleId: 77 } }))
+    expect(comptabilite.annulerVenteCommande).toHaveBeenCalledWith(tx, "salarie", expect.objectContaining({ id: 12 }), expect.objectContaining({ id: 77 }), remboursement)
+  })
+
+  it("refuse un remboursement déclaré sur une commande jamais vendue", async () => {
+    const { tx, brut } = transaction({})
+    await expect(annulerCommandeBoutique(12, "Annulé", tx, { remboursement: { date: new Date(), modeReglement: "CB" } })).rejects.toMatchObject({ status: 409 })
     expect(brut.commandeBoutique.update).not.toHaveBeenCalled()
   })
 
@@ -100,10 +124,19 @@ describe("commande boutique : paiement confirmé", () => {
     expect(brut.venteManuelle.create.mock.calls[0][0].data).toMatchObject({ paye: true, modeReglement: null })
   })
 
-  it("conserve le mode déclaré", async () => {
+  it("FB-H3EYZ2 : avec un mode, la recette naît due et le journal l'encaisse à la date du paiement", async () => {
     const { tx, brut } = transaction({})
-    await confirmCommandeBoutique(12, { provider: "Manuel", modeReglement: "Chèque" }, tx)
-    expect(brut.venteManuelle.create.mock.calls[0][0].data.modeReglement).toBe("Chèque")
+    const date = new Date("2026-11-13T00:00:00Z")
+    await confirmCommandeBoutique(12, { provider: "Manuel", modeReglement: "Chèque", ref: "CHQ-9", date, acteurId: "salarie" }, tx)
+    expect(brut.venteManuelle.create.mock.calls[0][0].data).toMatchObject({ paye: false, date: new Date("2026-11-11T08:00:00Z") })
+    expect(comptabilite.encaisserVenteCommande).toHaveBeenCalledWith(tx, "salarie", expect.objectContaining({ id: 12 }), { id: 77, montant: 4.8 }, { date, modeReglement: "Chèque", reference: "CHQ-9" })
+  })
+
+  it("une commande offerte est pointée payée, sans encaissement au journal", async () => {
+    const { tx, brut } = transaction({ total: 0, lignes: [] })
+    await confirmCommandeBoutique(12, { modeReglement: "Espèces" }, tx)
+    expect(brut.venteManuelle.create.mock.calls[0][0].data).toMatchObject({ paye: true })
+    expect(comptabilite.encaisserVenteCommande).not.toHaveBeenCalled()
   })
 
   it("prend les verrous du compte avant la ligne de la commande", async () => {

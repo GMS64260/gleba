@@ -33,7 +33,7 @@ vi.mock('@/lib/terroir', async (importOriginal) => {
 })
 
 import prisma from '@/lib/prisma'
-import { getBesoinsSemences } from '../planification'
+import { getBesoinsPlants, getBesoinsSemences } from '../planification'
 
 const mocked = prisma as unknown as {
   planche: { findMany: ReturnType<typeof vi.fn> }
@@ -48,8 +48,9 @@ function cultureDirecte(
   id: number,
   especeId: string,
   planche: { nom: string; longueur: number; largeur: number },
-  culture?: { longueur?: number | null; nbRangs?: number | null; espacement?: number | null },
+  culture?: { longueur?: number | null; nbRangs?: number | null; espacement?: number | null; dates?: [plantation: string, recolte: string, fin: string] },
 ) {
+  const [plantation, recolte, fin] = culture?.dates?.map((d) => new Date(`${d}T00:00:00.000Z`)) ?? []
   return {
     id,
     plancheId: planche.nom,
@@ -69,8 +70,9 @@ function cultureDirecte(
     variete: null,
     annee: 2026,
     dateSemis: null,
-    datePlantation: null,
-    dateRecolte: null,
+    datePlantation: plantation ?? null,
+    dateRecolte: recolte ?? null,
+    finRecolte: fin ?? null,
     nbRangs: culture?.nbRangs ?? null,
     espacement: culture?.espacement ?? null,
     longueur: culture?.longueur ?? null,
@@ -177,5 +179,53 @@ describe('getBesoinsSemences (BUG-21 prorata multi-cultures)', () => {
 
     expect(radis.surfaceTotale).toBe(12)
     expect(radis.nbPlants).toBe(270)
+  })
+
+  describe('deux cycles sur la même planche (revue du 2026-12-24)', () => {
+    const planche = { nom: 'B1', longueur: 10, largeur: 1 }
+    const mars: [string, string, string] = ['2027-03-01', '2027-04-10', '2027-04-20']
+    const juin: [string, string, string] = ['2027-06-01', '2027-07-10', '2027-07-20']
+    const radis = { id: 'radis', couleur: null, modeSemis: 'graine_directe', doseSemis: 2, uniteDose: 'g_m2', tauxGermination: 100, margeSecuritePct: 0, densite: null, famille: null }
+    const laitue = { id: 'laitue', couleur: null, modeSemis: 'plant_repique', doseSemis: 1, uniteDose: 'graines_plant', tauxGermination: 100, margeSecuritePct: 0, densite: null, famille: null }
+    const cycles = (especeId: string, premier: [string, string, string], second: [string, string, string]) =>
+      mocked.culture.findMany.mockResolvedValue([premier, second].map((dates, i) =>
+        ({ ...cultureDirecte(i + 1, especeId, planche, { nbRangs: 1, espacement: 25, dates }), annee: 2027 })))
+
+    it('successifs : chaque cycle sème la planche entière', async () => {
+      cycles('radis', mars, juin)
+      mocked.espece.findMany.mockResolvedValue([radis])
+      const [besoin] = await getBesoinsSemences('u1', 2027)
+      expect([besoin.surfaceTotale, besoin.grainesNecessaires]).toEqual([20, 40])
+    })
+
+    it('successifs : les plants des deux cycles sont comptés', async () => {
+      cycles('laitue', mars, juin)
+      mocked.espece.findMany.mockResolvedValue([laitue])
+      const besoins = await getBesoinsPlants('u1', 2027)
+      expect(besoins.map((b) => b.nbPlants)).toEqual([40, 40])
+    })
+
+    it('simultanés : la planche reste partagée', async () => {
+      cycles('radis', mars, ['2027-04-01', '2027-05-10', '2027-05-20'])
+      mocked.espece.findMany.mockResolvedValue([radis])
+      const [besoin] = await getBesoinsSemences('u1', 2027)
+      expect([besoin.surfaceTotale, besoin.grainesNecessaires]).toEqual([10, 20])
+    })
+
+    it('deux itinéraires suggérés par la rotation : successifs entiers, simultanés partagés', async () => {
+      mocked.culture.findMany.mockResolvedValue([])
+      mocked.espece.findMany.mockResolvedValue([radis, { ...radis, id: 'mache' }])
+      const itp = (especeId: string, semaineSemis: number, semaineRecolte: number) => ({
+        annee: 1, itpId: `itp-${especeId}`,
+        itp: { id: `itp-${especeId}`, especeId, espece: { id: especeId, userId: null, communaute: true, vivace: false }, userId: null, semaineSemis, semainePlantation: null, semaineRecolte, dureeRecolte: 2 },
+      })
+      const rotation = (details: unknown[]) => mocked.planche.findMany.mockResolvedValue([
+        { id: 'p1', nom: 'B1', longueur: 10, largeur: 1, surface: 10, ilot: null, rotationId: 'r1', annee: 2027, cultures: [], rotation: { nbAnnees: 1, details } },
+      ])
+      rotation([itp('radis', 10, 16), itp('mache', 36, 44)])
+      expect((await getBesoinsSemences('u1', 2027)).map((b) => b.surfaceTotale)).toEqual([10, 10])
+      rotation([itp('radis', 10, 16), itp('mache', 12, 20)])
+      expect((await getBesoinsSemences('u1', 2027)).map((b) => b.surfaceTotale)).toEqual([5, 5])
+    })
   })
 })

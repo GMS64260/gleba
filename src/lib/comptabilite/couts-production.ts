@@ -25,6 +25,7 @@ import {
 import { chargerSurchargesRendement, rendementEffectif } from '@/lib/recolte/rendement-effectif'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
 import { chargerRevenusCultures } from './revenus-cultures'
+import { chargerPartsVentesEnLigne, SELECT_VENTE_EN_LIGNE } from './ventes-en-ligne'
 
 export interface CultureCost {
   cultureId: number
@@ -352,7 +353,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
   // ============================================================
   // 3. ELEVAGE : Ventes produits + Abattages + Coûts alimentation + Soins
   // ============================================================
-  const [venteProduits, abattages, revenusElevageSpeciaux, consoAliments, soins, depensesElevage] = await Promise.all([
+  const [venteProduits, abattages, revenusElevageSpeciaux, ventesEnLigne, consoAliments, soins, depensesElevage] = await Promise.all([
     // Audit compta 2026-06 : exclure les ventes/abattages annulés
     prisma.venteProduit.findMany({
       where: { userId, date: dateRange, annule: false },
@@ -368,6 +369,10 @@ export async function computeCoutsProduction(userId: string, year: number) {
         sourceType: { in: ['paie_lait', 'reservation_elevage'] },
       },
       select: { montant: true },
+    }),
+    prisma.venteManuelle.findMany({
+      where: { userId, date: dateRange, auto: true, sourceType: 'commande_boutique' },
+      select: SELECT_VENTE_EN_LIGNE,
     }),
     prisma.consommationAliment.findMany({
       where: { userId, date: dateRange },
@@ -403,6 +408,9 @@ export async function computeCoutsProduction(userId: string, year: number) {
   const elevageRevenus = venteProduits.reduce((sum, v) => sum + v.prixTotal, 0)
     + abattages.filter(a => a.destination === 'vente').reduce((sum, a) => sum + (a.prixVente || 0), 0)
     + revenusElevageSpeciaux.reduce((sum, v) => sum + v.montant, 0)
+    // Œufs, miel, fromages et lait vendus par la boutique en ligne.
+    + [...(await chargerPartsVentesEnLigne(prisma, userId, ventesEnLigne)).values()].flat()
+      .reduce((sum, p) => (p.module === 'elevage' ? sum + p.montant : sum), 0)
   const elevageCoutAlim = consoAliments.reduce((sum, c) => {
     const prixUnitaire = c.aliment.userStocks?.[0]?.coutUnitaire ?? c.aliment.userStocks?.[0]?.prix ?? c.aliment.prix ?? 0
     return sum + c.quantite * prixUnitaire

@@ -1,5 +1,6 @@
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
+import { controlerPromessesBoutique, corpsRefusStockPromis, lirePromessesBoutique } from '@/lib/boutique/stock-promis'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 /**
  * API Ventes de produits
@@ -35,6 +36,7 @@ import { modeReglementSchema, modePaiementDepuisReglement } from '@/lib/validati
 import { chargerSuiviDesSources, cleSource } from '@/lib/comptabilite/suivi-ecriture'
 import { ReglementVenteError } from '@/lib/comptabilite/reglement-vente'
 import { cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
+import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 import { verifierPointageDetaille } from '@/lib/comptabilite/suivi-reglement-source'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { invalidateKpi } from '@/lib/kpi'
@@ -60,7 +62,6 @@ import { avertissementAttenteLaitVente } from '@/lib/elevage/avertissement-lait-
 
 // Plafond d'une vente unitaire, à la saisie comme à la correction.
 const SEUIL_VENTE_PRODUIT = 100_000
-const arrondirCentime = (montant: number) => Math.round((montant + Number.EPSILON) * 100) / 100
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -169,7 +170,7 @@ export async function POST(request: NextRequest) {
     let notes = parsed.data.notes ?? null
     // Au centime : 0,347 kg × 24,90 € donnait 8,6403 €, repris tel quel par le
     // miroir, le KPI et la facture alors que le FEC arrondit ligne à ligne.
-    const prixTotal = arrondirCentime(quantite * prixUnitaire)
+    const prixTotal = arrondiEuros(quantite * prixUnitaire)
 
     // Ticket cms1vqsqu — vente d'animal vivant à 0 € sans garde-fou.
     // La validation stricte n'est appliquée QUE si le body porte le marqueur
@@ -316,6 +317,10 @@ export async function POST(request: NextRequest) {
           throw new ErreurElevage("Cet animal n'est plus disponible à la vente. Rechargez le cheptel.")
         }
       }
+      // Œufs, miel ou fromage promis à une commande de la boutique : jugé après
+      // la sortie, comme pour un bon de livraison (FB-YZENNB).
+      const promesses = parsed.data.confirmerStockPromis === true ? null
+        : await lirePromessesBoutique(tx, session.user.id, [fromageSortie ? 'fromage' : estVenteProduitRuche(type) ? 'ruche' : type])
       // Contrôle autoritatif sous verrou : le pré-contrôle ci-dessus améliore le
       // message, celui-ci empêche deux requêtes concurrentes de sur-vendre.
       if (fromageSortie) {
@@ -437,6 +442,7 @@ export async function POST(request: NextRequest) {
         paye: vente.paye,
         modeReglement: parsed.data.modeReglement,
       }, tx)
+      await controlerPromessesBoutique(tx, session.user.id, promesses)
 
       return vente
     })
@@ -450,6 +456,8 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const conflitCaisse = messageConflitStockCaisse(error)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
+    const refusPromis = corpsRefusStockPromis(error)
+    if (refusPromis) return NextResponse.json(refusPromis.corps, { status: refusPromis.status })
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
@@ -694,7 +702,9 @@ export async function PATCH(request: NextRequest) {
     if (updateData.quantite !== undefined || updateData.prixUnitaire !== undefined) {
       const q = updateData.quantite ?? existing.quantite
       const pu = updateData.prixUnitaire ?? existing.prixUnitaire
-      updateData.prixTotal = arrondirCentime(q * pu)
+      // Quantité et prix renvoyés inchangés par le formulaire : le total déjà
+      // enregistré (et facturé, encaissé) reste le sien (FB-5WCAQ8).
+      updateData.prixTotal = arrondiEuros(q === existing.quantite && pu === existing.prixUnitaire ? existing.prixTotal : q * pu)
     }
     // Mêmes gardes que le POST, sur les valeurs finales : le PATCH acceptait
     // une quantité de 3 pour UN animal vivant (recette triplée, une seule tête
@@ -873,6 +883,15 @@ export async function PATCH(request: NextRequest) {
         updateData.factureId = facture.id
       }
 
+      // Œufs ou miel promis à la boutique : la correction d'une vente peut en
+      // sortir davantage, elle se juge comme une nouvelle vente (FB-YZENNB).
+      const typeFinal = updateData.type ?? existing.type
+      const sortieCorrigee = typeFinal !== existing.type
+        || (updateData.quantite ?? existing.quantite) !== existing.quantite
+        || (updateData.unite ?? existing.unite) !== existing.unite
+        || (updateData.date ?? existing.date).getTime() !== existing.date.getTime()
+      const promesses = !sortieCorrigee || body.confirmerStockPromis === true ? null
+        : await lirePromessesBoutique(tx, userId, [estVenteProduitRuche(typeFinal) ? 'ruche' : typeFinal])
       const updated = await tx.venteProduit.update({
         where: { id: parseInt(id) },
         data: { ...updateData, ...INCREMENT_VERSION },
@@ -950,6 +969,7 @@ export async function PATCH(request: NextRequest) {
         paye: updated.paye,
         modeReglement: mode.data,
       }, tx)
+      await controlerPromessesBoutique(tx, userId, promesses)
       return updated
     })
     invalidateKpi(userId)
@@ -966,6 +986,8 @@ export async function PATCH(request: NextRequest) {
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     const conflitCaisse = messageConflitStockCaisse(error)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
+    const refusPromis = corpsRefusStockPromis(error)
+    if (refusPromis) return NextResponse.json(refusPromis.corps, { status: refusPromis.status })
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ReglementVenteError) return NextResponse.json({ error: error.message }, { status: 409 })

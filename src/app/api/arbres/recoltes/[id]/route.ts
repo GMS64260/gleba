@@ -6,6 +6,7 @@ import { modifierVenteVerger } from "@/lib/verger/vente"
 import { corpsRefusDar } from '@/lib/phyto/refus-dar'
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
+import { refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { etatSortiesLotVerger, NATURE_TRANSFORMATION, reliquatApresCorrection } from "@/lib/verger/sortie-stock"
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
@@ -95,7 +96,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       await verrouillerStockCommercial(tx, session!.user.id)
       const existing = await tx.recolteArbre.findUnique({
         where: { id: recolteId, userId },
-        include: { arbre: { select: { espece: true } } },
+        include: { arbre: { select: { espece: true, datePlantation: true } } },
       })
 
       if (!existing) {
@@ -132,7 +133,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // QA cmv2ebsdk — l'arbre se corrige comme le reste : la route l'ignorait,
       // le formulaire l'envoyait. L'arbre doit appartenir au compte ; l'espèce
       // suit, et avec elle le numéro de lot automatique.
-      let nouvelArbre: { id: number; espece: string | null } | undefined
+      let nouvelArbre: { id: number; espece: string | null; datePlantation: Date | null } | undefined
       if (body.arbreId !== undefined && body.arbreId !== null && body.arbreId !== "") {
         const arbreId = typeof body.arbreId === "number" ? body.arbreId : Number(body.arbreId)
         if (!Number.isInteger(arbreId) || arbreId <= 0) {
@@ -141,7 +142,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
         if (arbreId !== existing.arbreId) {
           const arbre = await tx.arbre.findFirst({
             where: { id: arbreId, userId },
-            select: { id: true, espece: true },
+            select: { id: true, espece: true, datePlantation: true },
           })
           if (!arbre) {
             return NextResponse.json({ error: "Arbre non trouvé" }, { status: 404 })
@@ -168,6 +169,14 @@ export async function PUT(request: NextRequest, { params }: Params) {
         ? dateRecolteApi(body.datePeremption, 'datePeremption')
         : undefined
       const jourRecolteChange = nouvelleDate !== undefined && jourCivilStocke(nouvelleDate) !== jourCivilStocke(existing.date)
+      // FB-EFZIYD / FB-LSBHGO : comme à la création, mais seulement si la date ou
+      // l'arbre change ; un ancien lot mal daté reste corrigeable sur le reste.
+      if (jourRecolteChange || nouvelArbre) {
+        const dateFinale = nouvelleDate ?? existing.date
+        const refusDate = (jourRecolteChange ? refusRecolteArbreFuture(dateFinale) : null)
+          ?? refusRecolteAvantPlantation(dateFinale, nouvelArbre ? nouvelArbre.datePlantation : existing.arbre?.datePlantation)
+        if (refusDate) throw new ErreurVerger(refusDate, 400, 'date')
+      }
       const peremptionChange = nouvellePeremption !== undefined && jourCivilStocke(nouvellePeremption) !== jourCivilStocke(existing.datePeremption)
       if (jourRecolteChange || peremptionChange) {
         const refusPeremption = refusPeremptionAvantRecolte(
