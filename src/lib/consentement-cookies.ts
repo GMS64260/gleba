@@ -11,11 +11,16 @@ export function lireChoixCookies(): Record<string, unknown> | null {
 
 /**
  * Texte du bandeau sur lequel porte l'accord à la mesure détaillée. Un accord
- * donné sur un autre texte ne vaut pas pour celui-ci : le bandeau revient.
+ * donné sur un autre texte ne vaut pas pour celui-ci : le visiteur reste compté
+ * sans numéro, comme il l'avait accepté.
  */
 export const ACCORD_MESURE = "2026-12-22"
-/** 13 mois au plus (CNIL, délibération 2020-091) : ensuite, le choix est redemandé. */
-export const DUREE_CHOIX_MS = 395 * 24 * 60 * 60 * 1000
+/**
+ * Trois ans, puis le choix est redemandé. Durée décidée par l'éditeur le
+ * 2026-12-22 ; la CNIL conseille six mois, à apprécier au cas par cas
+ * (délibération 2020-092). La page /confidentialite et le bandeau l'annoncent.
+ */
+export const DUREE_CHOIX_MS = 3 * 365 * 24 * 60 * 60 * 1000
 export const CLE_VISITEUR_MESURE = "gleba-mesure-visiteur"
 
 /** Accord en cours à la mesure détaillée : jamais supposé, jamais déduit d'un ancien choix. */

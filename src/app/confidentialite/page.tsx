@@ -355,11 +355,11 @@ export default function ConfidentialitePage() {
           <li>Données comptables : 10 ans (Code de commerce, art. L123-22).</li>
           <li>Fichiers de relevés bancaires importés : 30 jours, puis effacement automatique.</li>
           <li>Journaux de connexion : 12 mois.</li>
-          <li>Consentement aux cookies : 13 mois au maximum (délibération CNIL 2020-091).</li>
+          <li>Choix de cookies : 3 ans, puis le bandeau vous les redemande.</li>
           <li>
             Mesure d&apos;audience : détail des visites 13 mois, et jusqu&apos;à 6 mois de
             plus dans nos sauvegardes ; ensuite, seulement des comptes par jour.
-            Numéro de la mesure détaillée : 13 mois au plus dans votre navigateur.
+            Numéro de la mesure détaillée : 3 ans au plus dans votre navigateur.
           </li>
         </ul>
         <p>
@@ -483,7 +483,7 @@ export default function ConfidentialitePage() {
           <strong>Avec votre accord, la mesure est détaillée</strong> : nous voulons
           savoir comment les visiteurs découvrent Gleba, ce qu&apos;ils lisent d&apos;une
           visite à l&apos;autre et quelles annonces sont utiles. Un numéro tiré au hasard
-          est alors écrit dans votre navigateur, pour 13 mois au plus, et relie vos
+          est alors écrit dans votre navigateur, pour 3 ans au plus, et relie vos
           visites de ces mêmes pages. S&apos;y ajoute le nom de la campagne quand vous
           arrivez par un lien qui en porte un. Ces visites sont gardées à part des
           premières, sur le même serveur et pour la même durée. Elles ne sont ni

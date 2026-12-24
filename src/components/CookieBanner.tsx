@@ -6,7 +6,7 @@
  * Conformité :
  *  - Refus aussi facile que l'acceptation (CNIL délibération 2020-091)
  *  - Pas de cookie tiers déposé avant consentement
- *  - Stockage du choix (date, choix, IP hashée) côté serveur 13 mois
+ *  - Stockage du choix (date, choix, IP hashée) côté serveur, trois ans
  *  - LocalStorage `gleba-cookie-consent` côté client pour ne pas
  *    réafficher le bandeau à chaque page
  */
@@ -82,10 +82,11 @@ export function CookieBanner() {
     }
     try {
       const parsed: ConsentChoice = JSON.parse(raw)
-      // Si > 13 mois, redemander
+      // Passé trois ans, redemander.
       const ageMs = Date.now() - new Date(parsed.date).getTime()
-      // Un accord donné à une mesure anonyme ne vaut pas pour la mesure détaillée.
-      if (ageMs > DUREE_CHOIX_MS || (parsed.analytics === true && parsed.mesure !== ACCORD_MESURE)) {
+      // Un accord donné à l'ancienne mesure, anonyme, reste ce qu'il est : ces visites sont comptées
+      // sans numéro, et le bandeau ne revient pas pour en demander plus.
+      if (ageMs > DUREE_CHOIX_MS) {
         setOpen(true)
       }
     } catch {
@@ -165,7 +166,7 @@ export function CookieBanner() {
                     className="h-4 w-4"
                   />
                   <span className="text-xs">
-                    <strong>Mesure d&apos;audience détaillée</strong> — un numéro gardé 13 mois au plus dans votre navigateur relie vos visites des pages publiques, avec le site ou la campagne qui vous y amène. Si vous décochez, vos visites ne sont pas comptées du tout.
+                    <strong>Mesure d&apos;audience détaillée</strong> — un numéro gardé 3 ans au plus dans votre navigateur relie vos visites des pages publiques, avec le site ou la campagne qui vous y amène. Si vous décochez, vos visites ne sont pas comptées du tout.
                   </span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">

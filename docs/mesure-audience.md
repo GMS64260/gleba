@@ -43,11 +43,12 @@ s’additionnent pas.
 
 - L’accord porte sur un texte précis (`ACCORD_MESURE` dans
   `src/lib/consentement-cookies.ts`) : **changer ce que la mesure détaillée
-  recueille demande de changer cette valeur**, et le bandeau revient chez ceux
-  qui avaient accepté. Les accords d’avant le 22 décembre 2026, donnés pour une
-  mesure anonyme, ne l’ouvrent pas.
-- Le numéro est effacé à chaque nouveau choix et n’est plus lu au bout de 395
-  jours. Un refus arrête les deux mesures.
+  recueille demande de changer cette valeur**. Un accord donné sur un autre texte
+  n’ouvre pas la mesure détaillée : ceux d’avant le 22 décembre 2026 portaient sur
+  des « statistiques anonymes, sans cookie ». Ces visiteurs restent comptés ainsi,
+  et le bandeau ne revient qu’au bout des trois ans de leur choix.
+- Le numéro est effacé à chaque nouveau choix et n’est plus lu au bout de
+  trois ans, comme l’accord. Un refus arrête les deux mesures.
 - La page où l’accord est donné est envoyée à ce moment-là : c’est souvent celle
   qui porte la campagne.
 
