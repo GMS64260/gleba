@@ -69,7 +69,7 @@ const PRISES = {
     },
     options: (t) => {
       const k = adoucir(Math.min(1, Math.max(0, (t - 0.06) / 0.94)))
-      return { champ: mix(20, 42, k), exposition: EXPOSITION, lumiere: JOURNEE }
+      return { champ: mix(20, 42, k), proche: 1, exposition: EXPOSITION, lumiere: JOURNEE }
     },
   },
   /** Image d'attente de la visite publique : date, heure et vue de la scène au départ. */
