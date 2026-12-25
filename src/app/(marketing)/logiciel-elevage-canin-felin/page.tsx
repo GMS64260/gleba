@@ -4,7 +4,7 @@ import { ogBase } from "@/lib/seo/og";
 
 export const metadata: Metadata = {
   title: "Logiciel d'élevage canin et félin gratuit",
-  description: "Chiens, chats, portées, tests de santé, consanguinité, réservations, acomptes et documents de cession : un logiciel d'élevage libre et gratuit.",
+  description: "Chiens, chats, portées, tests de santé, ancêtres communs, réservations, acomptes et documents de cession : un logiciel d'élevage libre et gratuit.",
   alternates: { canonical: "https://gleba.fr/logiciel-elevage-canin-felin" },
   openGraph: {
     ...ogBase,

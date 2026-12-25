@@ -100,7 +100,7 @@ function MarketingNav() {
 }
 
 const RESSOURCES: [string, string][] = [
-  ["/videos/un-matin-a-la-ferme", "Films de démonstration"],
+  ["/videos/un-matin-a-la-ferme", "Le film de démonstration"],
   ["/referentiel", "Référentiel des cultures"],
   ["/glossaire", "Glossaire agricole"],
   ["/communaute?tab=roadmap", "Feuille de route publique"],
@@ -162,7 +162,7 @@ function MarketingFooter() {
         </div>
         <div className="mt-12 flex flex-col gap-3 border-t border-lin pt-6 text-sm text-ardoise lg:flex-row lg:items-center lg:justify-between">
           <p>
-            Carnet gratuit, formule Complet à {FORMULES.complet.prix} € HT par mois. Logiciel libre conçu par{" "}
+            Carnet gratuit, formule Complet à {FORMULES.complet.prix}&nbsp;€&nbsp;HT par mois. Logiciel libre conçu par{" "}
             <a href="https://synalto.eu/" className={`underline underline-offset-2 hover:text-encre ${FOCUS}`}>
               Synalto
             </a>

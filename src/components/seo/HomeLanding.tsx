@@ -152,7 +152,7 @@ export function HomeLanding() {
 
       <Section
         titre="Ouvrir Gleba le matin, savoir quoi faire"
-        chapeau="Les semis, les plantations, les récoltes, les soins aux animaux et les factures échues tiennent dans une seule liste, du plus pressé au moins pressé."
+        chapeau="Les semis, les plantations, les récoltes, les soins aux animaux et les factures à envoyer tiennent dans une seule liste, du plus pressé au moins pressé."
       >
         <Ecran
           bureau={{ src: "/screenshots/aujourdhui-bureau.webp", width: 1920, height: 1080 }}

@@ -81,7 +81,7 @@ export default function Page() {
         { question: "Peut-on n'utiliser que le maraîchage, ou que l'élevage ?", answer: "Oui. Chaque atelier fonctionne seul. Les écrans que vous n'utilisez pas restent à l'écart." },
         { question: "Existe-t-il un logiciel de gestion de ferme gratuit ?", answer: "Oui, Gleba en est un : culture, verger, élevage, stocks, factures et registres sont dans le carnet gratuit. Notre page sur les logiciels agricoles gratuits compare les autres offres." },
         { question: "Gleba remplace-t-il un comptable ?", answer: "Non. Il garde vos ventes et, avec la formule Complet, vos dépenses et votre TVA. Il exporte les écritures pour votre comptable ; la liasse fiscale et le conseil restent son métier." },
-        { question: "Peut-on l'installer sur son propre serveur ?", answer: "Oui. Le code est public sous licence AGPL-3.0, avec une configuration Docker Compose. L'assistant IA, la boutique en ligne et la caisse de marché n'en font pas partie." },
+        { question: "Peut-on l'installer sur son propre serveur ?", answer: "Oui. Le code est public sous licence AGPL-3.0, avec une configuration Docker Compose. L'assistant IA et la boutique en ligne n'en font pas partie." },
       ]}
     />
   );

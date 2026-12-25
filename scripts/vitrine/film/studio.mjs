@@ -1,6 +1,8 @@
 // Studio de tournage : assemble la scène, la sert en local et ouvre un
 // navigateur sans écran. Aucun appel au site en ligne : les modèles et les
 // textures viennent du disque (GLEBA_MODELES, défaut /var/www/gleba/dl/plan-3d/modeles).
+// Ailleurs que sur ce serveur, GLEBA_MODELES_ORIGINE=https://gleba.fr va chercher
+// une fois chaque modèle manquant et le range dans GLEBA_MODELES.
 import fs from "node:fs"
 import http from "node:http"
 import path from "node:path"
@@ -27,17 +29,29 @@ export async function assembler(entree, sortie) {
   })
 }
 
+async function rapporter(adresse, fichier) {
+  const reponse = await fetch(adresse)
+  if (!reponse.ok) return console.log("modèle absent :", reponse.status, adresse)
+  fs.mkdirSync(path.dirname(fichier), { recursive: true })
+  const tampon = `${fichier}.${process.hrtime.bigint()}`
+  fs.writeFileSync(tampon, Buffer.from(await reponse.arrayBuffer()))
+  fs.renameSync(tampon, fichier)
+}
+
 /** `dossiers` : { "/prefixe/": dossier } en plus des textures et des modèles. */
 export async function servir(dossiers = {}) {
   const routes = { "/dl/plan-3d/modeles/": modeles, "/": path.join(racine, "public"), ...dossiers }
   const prefixes = Object.keys(routes).sort((a, b) => b.length - a.length)
-  const serveur = http.createServer((req, res) => {
+  const origine = process.env.GLEBA_MODELES_ORIGINE
+  const serveur = http.createServer(async (req, res) => {
     const chemin = decodeURIComponent(new URL(req.url, "http://studio").pathname)
     for (const prefixe of prefixes) {
       if (!chemin.startsWith(prefixe)) continue
       const base = path.resolve(routes[prefixe])
       const fichier = path.resolve(base, "." + path.sep + chemin.slice(prefixe.length))
-      if (!fichier.startsWith(base) || !fs.existsSync(fichier) || !fs.statSync(fichier).isFile()) continue
+      if (!fichier.startsWith(base)) continue
+      if (origine && prefixe.startsWith("/dl/") && !fs.existsSync(fichier)) await rapporter(origine + chemin, fichier)
+      if (!fs.existsSync(fichier) || !fs.statSync(fichier).isFile()) continue
       res.writeHead(200, { "content-type": types[path.extname(fichier)] ?? "application/octet-stream", "cache-control": "max-age=3600" })
       return fs.createReadStream(fichier).pipe(res)
     }

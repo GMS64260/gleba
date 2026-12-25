@@ -6,7 +6,7 @@ import { ogBase } from "@/lib/seo/og";
 
 export const metadata: Metadata = {
   title: "Registre phytosanitaire : modèle gratuit Excel, PDF",
-  description: "Un modèle gratuit qui suit les colonnes de l'arrêté du 24 décembre 2025, les informations à noter et les délais avant récolte ou de rentrée par défaut.",
+  description: "Un modèle gratuit qui suit l'arrêté du 24 décembre 2025, les informations à noter à chaque traitement, et les règles par défaut : récolte, rentrée, ZNT.",
   alternates: { canonical: "https://gleba.fr/registre-phytosanitaire" },
   openGraph: { ...ogBase, title: "Registre phytosanitaire : modèle gratuit en Excel et PDF", description: "Les colonnes de l'arrêté du 24 décembre 2025, prêtes à remplir.", url: "https://gleba.fr/registre-phytosanitaire", type: "article" },
 };
@@ -74,12 +74,13 @@ export default function Page() {
               <p>
                 Ce n&apos;est pas le fichier officiel : le ministère de l&apos;Agriculture publie le sien, avec les listes de produits et
                 de codes de culture, sur <a href={PAGE_MINISTERE}>sa page consacrée au registre électronique</a>. Le nôtre est plus
-                léger.
+                léger. Ses colonnes portent les mots de l&apos;arrêté ; pour les parcelles, un onglet donne aussi les intitulés fixés par
+                le ministère.
               </p>
               <p>
-                Papier ou fichier ? Pour les traitements de 2026, le papier suffit. Ceux de 2027 devront être dans un fichier avant le
-                31 janvier 2028. Le détail est dans le guide du{" "}
-                <Link href="/registre-phytosanitaire-numerique">registre phytosanitaire numérique</Link>.
+                Papier ou fichier ? Pour les traitements de 2026, le papier suffit. Ceux de 2027 devront être dans un tableur, ou un
+                autre fichier lisible par un programme, avant le 31 janvier 2028 : un PDF ne suffira pas. Le détail est dans le guide
+                du <Link href="/registre-phytosanitaire-numerique">registre phytosanitaire numérique</Link>.
               </p>
             </>
           ),

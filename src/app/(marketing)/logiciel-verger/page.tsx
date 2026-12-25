@@ -50,7 +50,7 @@ export default function Page() {
       sections={[
         {
           titre: "Quand tailler et récolter ses arbres fruitiers",
-          chapeau: "Des périodes indicatives pour un climat tempéré. Une variété précoce peut devancer la barre : Burlat se cueille dès la fin mai, Reine des Reinettes dès la fin août. Avancez dans le Midi, retardez en altitude, et ne taillez jamais par temps de gel.",
+          chapeau: "Des périodes indicatives pour un climat tempéré. Une variété précoce peut devancer la barre : Burlat se cueille dès la fin mai, Reine des Reinettes dès la fin août. Avancez ces dates dans le Midi, retardez-les en altitude, et ne taillez jamais par temps de gel.",
           mise: "large",
           contenu: (
             <>
@@ -106,8 +106,8 @@ export default function Page() {
       capabilitiesTitle="Le suivi du verger dans Gleba"
       capabilities={[
         { title: "Une fiche par arbre", description: "Variété, porte-greffe, date de plantation, conduite, état, et ses récoltes avec leur total. Un bouton ouvre ses tailles et ses traitements." },
-        { title: "Les arbres sur le plan", description: "Placez-les à la souris, ou marchez de l'un à l'autre : le téléphone relève leur position à la suite. Pour qu'ils se rangent seuls sur le plan, capturez d'abord la photo aérienne de la parcelle." },
-        { title: "Un calendrier d'entretien", description: "Vingt-neuf espèces ont leur calendrier : tailles, apports, traitements préventifs, récoltes selon le cas. À la création d'un arbre, Gleba inscrit ses travaux jusqu'à la fin de l'année. Vous supprimez ceux qui ne vous servent pas." },
+        { title: "Les arbres sur le plan", description: "Placez-les à la souris, ou marchez d'arbre en arbre : le téléphone relève leur position. Pour qu'ils se rangent seuls sur le plan, capturez d'abord la photo aérienne de la parcelle." },
+        { title: "Un calendrier d'entretien", description: "Vingt-neuf espèces ont leur calendrier : tailles, apports, traitements préventifs et récoltes, selon le cas. À la création d'un arbre, Gleba inscrit ses travaux jusqu'à la fin de l'année. Vous supprimez ceux qui ne vous servent pas." },
         { title: "Pollinisation", description: "Pour chaque arbre, les partenaires compatibles déjà présents, selon la floraison et la ploïdie. Ceux qui n'en ont pas sont signalés." },
         { title: "Récoltes et transformation", description: "Kilos par arbre, mise en stock, puis jus, compotes ou confitures, jusqu'à la vente." },
         { title: "Santé et traitements", description: <>Observations datées sur l&apos;arbre. Les traitements rejoignent le <Link href="/registre-phytosanitaire" className={LIEN}>registre phytosanitaire</Link>.</> },

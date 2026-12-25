@@ -29,7 +29,7 @@ export default function Page() {
       breadcrumb="Registre phytosanitaire numérique"
       currentPath="/registre-phytosanitaire-numerique"
       title="Registre phytosanitaire numérique : ce qui change, et quand"
-      chapeau="Le registre des traitements phytopharmaceutiques doit désormais pouvoir être tenu sous forme électronique, dans un format lisible par machine. Le règlement européen 2023/564 en pose le principe ; l'arrêté français du 24 décembre 2025 fixe les informations à enregistrer et un calendrier progressif jusqu'en 2030."
+      chapeau="Le registre phytosanitaire numérique devient obligatoire pour les traitements faits à partir du 1er janvier 2027 : le premier fichier est à produire avant le 31 janvier 2028. Le règlement européen 2023/564 en pose le principe ; l'arrêté français du 24 décembre 2025 fixe les informations à enregistrer et un calendrier progressif jusqu'en 2030."
       miseAJour="2026-12-25"
       aRetenir={[
         "Les informations obligatoires s'appliquent depuis le 1er janvier 2026 ; c'est la conversion au format électronique qui est progressive.",
@@ -67,7 +67,7 @@ export default function Page() {
                 lignes={CALENDRIER.map(([periode, regle]) => ({ cle: periode, cellules: [periode, regle] }))}
               />
               <p>
-                En cas de contrôle, l&apos;administration peut demander le format électronique avant ces échéances. Vous avez alors dix jours ouvrables au plus pour le fournir.
+                En cas de contrôle, vous montrez votre registre sans attendre, tel qu&apos;il est. L&apos;administration peut aussi le demander au format électronique avant ces échéances : vous avez alors dix jours ouvrables au plus.
               </p>
               <p>Le registre se conserve au moins cinq ans après l&apos;enregistrement, en garantissant sa pérennité et son intégrité.</p>
             </>
@@ -104,7 +104,7 @@ export default function Page() {
                 Le PDF ne suffira pas. La même notice ne le considère pas comme facilement lisible par une machine.
               </p>
               <p>
-                Le ministère publie son propre tableur, avec un guide d&apos;utilisation, sur <a href="https://agriculture.gouv.fr/le-registre-dutilisation-des-produits-phytopharmaceutiques-au-format-electronique">sa page consacrée au registre électronique</a>. Le nôtre est plus léger, gratuit et sans inscription : le <Link href="/registre-phytosanitaire">modèle de registre phytosanitaire en Excel</Link> reprend une à une les colonnes de l&apos;annexe II et signale ce qui manque.
+                Le ministère publie son propre tableur, avec un guide d&apos;utilisation, sur <a href="https://agriculture.gouv.fr/le-registre-dutilisation-des-produits-phytopharmaceutiques-au-format-electronique">sa page consacrée au registre électronique</a>. Nous en proposons un plus léger, gratuit et sans inscription : le <Link href="/registre-phytosanitaire">modèle de registre phytosanitaire en Excel</Link>. Il reprend une à une les colonnes de l&apos;annexe II, avec les mots de l&apos;arrêté, et signale ce qui manque. Pour les parcelles, un onglet donne aussi les intitulés de la notice.
               </p>
             </>
           ),
@@ -121,9 +121,9 @@ export default function Page() {
               </p>
               <p>Trois points restent à votre charge. Ils se règlent dans le CSV, avec un tableur :</p>
               <ul>
-                <li>Le code OEPP de la culture. Gleba inscrit son nom : l&apos;arrêté l&apos;accepte, mais le ministère préfère le code, et Gleba n&apos;a pas de case pour lui.</li>
-                <li>Le numéro d&apos;îlot et de parcelle, pour une parcelle déclarée à la PAC. Gleba ne l&apos;enregistre que pour un semis de semences traitées.</li>
-                <li>Les intitulés des colonnes. Ce sont les nôtres, pas ceux de la notice du ministère.</li>
+                <li><strong>La culture.</strong> Gleba inscrit son nom, ce que l&apos;arrêté accepte. Le ministère préfère le code OEPP, que vous ajoutez vous-même.</li>
+                <li><strong>Le lieu.</strong> Planche, parcelle, commune et coordonnées GPS tiennent dans une seule colonne, alors que la notice veut une information par colonne. Gardez les coordonnées. Si la parcelle est déclarée à la PAC, remplacez-les par trois colonnes : l&apos;îlot, le numéro de parcelle et le code Insee de la commune.</li>
+                <li><strong>Les intitulés.</strong> Ce sont les nôtres, pas ceux de la notice. Mettez aussi de côté les lignes de titre, au-dessus du tableau, et les corrections listées en dessous.</li>
               </ul>
             </>
           ),
@@ -131,14 +131,17 @@ export default function Page() {
         {
           titre: "Les points à vérifier sur votre exploitation",
           contenu: (
-            <ul>
-              <li>Le numéro d&apos;AMM de chaque produit, sur sept chiffres.</li>
-              <li>La localisation de chaque traitement, rapprochée de votre déclaration PAC (îlot et parcelle) ou en coordonnées GPS.</li>
-              <li>Les traitements réalisés par un prestataire (entreprise de travaux, Cuma) : leur registre doit vous être remis ou rendu accessible.</li>
-              <li>La conservation des registres pendant cinq ans au moins, sur un support qui garantit leur intégrité.</li>
-              <li>Le registre fait partie des points contrôlés au titre de la conditionnalité des aides de la PAC.</li>
-              <li>Traiter sans tenir un registre conforme expose aussi à une amende de troisième classe, jusqu&apos;à 450 €.</li>
-            </ul>
+            <>
+              <ul>
+                <li>Le numéro d&apos;AMM de chaque produit, sur sept chiffres.</li>
+                <li>La localisation de chaque traitement, rapprochée de votre déclaration PAC (îlot et parcelle) ou en coordonnées GPS.</li>
+                <li>Les traitements réalisés par un prestataire (entreprise de travaux, Cuma) : leur registre doit vous être remis ou rendu accessible.</li>
+                <li>Une copie de sauvegarde de vos fichiers, qui doivent rester lisibles et intacts pendant toute la durée de conservation.</li>
+              </ul>
+              <p>
+                Le registre fait partie des points contrôlés pour les aides de la PAC, au titre de la conditionnalité. Traiter sans tenir un registre conforme expose aussi à une amende de troisième classe, jusqu&apos;à 450 €.
+              </p>
+            </>
           ),
         },
       ]}
@@ -165,7 +168,7 @@ export default function Page() {
         { question: "Combien de temps conserver le registre phytosanitaire ?", answer: "Au moins cinq ans après l'enregistrement, selon l'arrêté du 24 décembre 2025, en garantissant la pérennité et l'intégrité des données." },
         { question: "Un PDF suffit-il pour le registre numérique ?", answer: "Non. Le ministère ne considère pas le PDF comme facilement lisible par une machine. Il accepte le CSV, le JSON, le XML et le tableur. Gardez le PDF pour relire ou imprimer le registre." },
         { question: "Faut-il un logiciel payant ?", answer: "Non. Le ministère propose un tableur gratuit et annonce une application gratuite pour le début de 2027. Un logiciel de ferme évite surtout de ressaisir ce que vous notez déjà." },
-        { question: "Gleba produit-il un registre conforme à l'arrêté ?", answer: "Gleba exporte en CSV les informations demandées par l'arrêté, sauf le numéro d'îlot et de parcelle de la PAC, et signale les principaux oublis : produit, numéro d'autorisation, dose, surface. Aucun logiciel ne peut garantir la conformité à votre place : elle dépend de vos saisies et du choix du produit." },
+        { question: "Gleba produit-il un registre conforme à l'arrêté ?", answer: "Gleba exporte en CSV les informations demandées par l'arrêté, sauf le numéro d'îlot et de parcelle de la PAC, et signale les principaux oublis : produit, numéro d'autorisation, dose, surface. Les intitulés des colonnes sont à reprendre pour suivre la notice du ministère. Aucun logiciel ne peut garantir la conformité à votre place : elle dépend de vos saisies et du choix du produit." },
       ]}
     />
   );

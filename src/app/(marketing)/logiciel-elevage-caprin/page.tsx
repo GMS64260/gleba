@@ -70,7 +70,7 @@ export default function Page() {
       capabilities={[
         { title: "Chèvres, boucs et lots", description: "Recherche par boucle ou par nom, lots de traite, de taries, de chevrettes." },
         { title: "Traitements", description: "Chaque injection d'un protocole se coche séparément, et les délais lait et viande se recalculent à chaque fois." },
-        { title: "Rations", description: "Foin, luzerne, granulés : Gleba compare la ration aux besoins de la chèvre, selon son stade et son lait." },
+        { title: "Rations", description: "Foin, luzerne, granulés : Gleba compare la ration aux besoins de la chèvre, selon son poids, son lait et sa gestation." },
         { title: "Lots de fromage", description: "Numéro, type, lait utilisé, pièces, poids, date limite et étiquette PDF." },
         { title: "Pâturage", description: "Qui est dans quelle parcelle, depuis combien de jours, et quel repos pour les autres." },
         { title: "Registres", description: <>Registre d&apos;élevage, registre sanitaire, carnet de saillies et inventaire en PDF. Le détail est sur la page <Link href="/registre-elevage" className={LIEN}>registre d&apos;élevage</Link>.</> },

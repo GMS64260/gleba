@@ -30,7 +30,7 @@ const USAGES = [
 ].map((cellules) => ({ cle: cellules[0], cellules }));
 
 const FAQS = [
-  { question: "Le plan de ferme en 3D est-il gratuit ?", answer: "Oui. Le plan, la vue en 3D et le suivi des cultures font partie du carnet gratuit de Gleba, sans carte bancaire. Un plan couvre au plus un carré de 200 mètres de côté." },
+  { question: "Le plan de ferme en 3D est-il gratuit ?", answer: "Oui. Le plan, la vue en 3D et le suivi des cultures font partie du carnet gratuit de Gleba, sans carte bancaire." },
   { question: "Faut-il installer un logiciel ?", answer: "Non. La 3D s'affiche dans le navigateur, sur ordinateur comme sur un téléphone récent. L'appareil doit accepter WebGL 2, ce que font les navigateurs à jour." },
   { question: "Peut-on faire le plan de son potager en 3D ?", answer: "Oui. Vous dessinez les planches à plat, à leurs vraies dimensions, puis vous passez en 3D. Un potager de trois planches s'affiche aussi bien qu'une ferme." },
   { question: "Quelles plantes sont dessinées en 3D ?", answer: "Près de deux cents espèces : légumes, fruitiers, petits fruits, arbres de haie et arbres forestiers, avec plusieurs stades de croissance. Une espèce absente du catalogue, comme le thym ou la phacélie, prend un dessin simplifié." },
@@ -46,8 +46,9 @@ export default function Page() {
         <div className="mx-auto grid max-w-6xl items-end gap-x-12 gap-y-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
           <h1 className={TITRE_PAGE}>Le plan de votre ferme, en 3D et en saison</h1>
           <p className="max-w-[56ch] text-[17px] leading-relaxed text-encre sm:text-lg">
-            Voici une ferme fictive de Vendée, dessinée planche par planche dans Gleba. Faites défiler l&apos;année, touchez une
-            planche, entrez dans la serre. La vôtre peut s&apos;afficher pareil, gratuitement.
+            Voici le plan en 3D d&apos;une ferme fictive de Vendée, dessiné planche par planche dans Gleba. Faites défiler
+            l&apos;année, touchez une planche, entrez dans la serre. Votre ferme ou votre potager s&apos;affiche de la même façon,
+            gratuitement.
           </p>
         </div>
       </section>
@@ -62,7 +63,7 @@ export default function Page() {
         <Link href={LIEN_DEMO_3D} className={LIEN}>ouvrir ce plan dans l&apos;application</Link>, sans inscription.
       </p>
 
-      <Section titre="À quoi sert un plan de ferme en 3D ?" chapeau="Un joli dessin ne fait pas pousser les légumes. Voici les questions auxquelles il répond mieux qu'un plan à plat.">
+      <Section titre="À quoi sert un plan de ferme en 3D ?" chapeau="Un joli dessin ne fait pas pousser les légumes. Voici pourtant quatre questions auxquelles la 3D répond mieux qu'un plan à plat.">
         <Tableau legende="Questions auxquelles répond la vue en 3D" colonnes={["Votre question", "Dans la vue 3D"]} lignes={USAGES} />
       </Section>
 
@@ -109,15 +110,16 @@ export default function Page() {
       <Section titre="Passer votre ferme en 3D" fond="craie">
         <Etapes
           items={[
-            { title: "Situez votre terrain", description: "Cherchez votre commune et votre numéro de parcelle, ou laissez le téléphone relever la position. La photo aérienne sert de fond." },
+            { title: "Situez votre terrain", description: "Cherchez votre parcelle au cadastre par commune, section et numéro, ou centrez la carte sur votre position avec le téléphone. La photo aérienne sert de fond." },
             { title: "Dessinez les planches et les arbres", description: "Saisissez les vraies mesures. Une planche se duplique en un geste. Un pommier aussi : ses copies s'alignent à côté, jusqu'à dix à la fois." },
             { title: "Posez les cultures", description: "Espèce, variété, date : les espacements sont proposés et se corrigent." },
             { title: "Ouvrez la vue 3D", description: "Elle est prête. Avancez la date pour voir votre mois de juillet." },
           ]}
         />
         <p className="mt-9 max-w-[68ch] text-[17px] leading-relaxed text-ardoise">
-          Ce que la 3D ne fait pas : elle ne calcule ni le relief ni l&apos;écoulement de l&apos;eau, elle ne prévoit pas la récolte, et
-          elle demande un appareil assez récent. Le plan à plat reste toujours disponible.
+          La 3D ne calcule ni le relief ni l&apos;écoulement de l&apos;eau, et elle ne prévoit pas la récolte. Elle demande un appareil
+          assez récent ; sinon, le plan à plat reste disponible. Sur un même plan, les planches se placent dans un carré de
+          200 mètres de côté.
         </p>
       </Section>
 

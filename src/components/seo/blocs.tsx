@@ -223,7 +223,7 @@ export function Actions({ demo = "/login?demo=1", libelleDemo = "Visiter la ferm
         </Link>
       </div>
       <p className="mt-3.5 max-w-xl text-[15px] leading-relaxed text-ardoise">
-        Le carnet est gratuit, sans carte bancaire. La formule Complet, à {FORMULES.complet.prix} € HT par mois,
+        Le carnet est gratuit, sans carte bancaire. La formule Complet, à {FORMULES.complet.prix}&nbsp;€&nbsp;HT par mois,
         s&apos;essaie {MOIS_ESSAI} mois.
       </p>
     </div>

@@ -2,7 +2,8 @@
 //   node scripts/vitrine/film/prises3d.mjs <dossier> <prise> [prise…]
 // Chaque prise écrit <dossier>/<prise>/0000.jpg… et reprend là où elle s'est
 // arrêtée. SECONDES borne une tranche. ESSAI="0,0.5,1" ne dessine que ces
-// instants (0 à 1), en petit, pour juger le cadre et la lumière.
+// instants (0 à 1), en petit, pour juger le cadre et la lumière. PLAGE="40-79"
+// ne rend que ces images : une prise se partage entre plusieurs machines.
 import fs from "node:fs"
 import path from "node:path"
 import { adoucir, EXPOSITION, interpolerCadrage, VUES } from "../../../src/components/vitrine/cadrages.ts"
@@ -12,6 +13,7 @@ import { ecrireDataUrl } from "./studio.mjs"
 const [racine, ...voulues] = process.argv.slice(2)
 const essai = process.env.ESSAI?.split(",").map(Number)
 const largeur = essai ? 960 : 1920, hauteur = essai ? 540 : 1080
+const [premiere, derniere] = process.env.PLAGE?.split("-").map(Number) ?? [0, Infinity]
 const limite = Date.now() + Number(process.env.SECONDES ?? 150) * 1000
 const MESURE = 2.4725, CADENCE = 30
 const images = (mesures, fondu = 0.4) => Math.ceil((mesures * MESURE + fondu) * CADENCE)
@@ -101,7 +103,7 @@ for (const nom of voulues) {
   fs.mkdirSync(dossier, { recursive: true })
   const liste = essai
     ? essai.map((t) => ({ nom, t, fichier: path.join(dossier, `${nom}-${String(Math.round(t * 100)).padStart(3, "0")}.jpg`) }))
-    : Array.from({ length: n }, (_, i) => ({ nom, t: i / (n - 1), fichier: path.join(dossier, String(i).padStart(4, "0") + ".jpg") }))
+    : Array.from({ length: n }, (_, i) => ({ nom, t: i / (n - 1), fichier: path.join(dossier, String(i).padStart(4, "0") + ".jpg") })).slice(premiere, derniere + 1)
   reste.push(...liste.filter((x) => essai || !fs.existsSync(x.fichier)))
 }
 if (!reste.length) { console.log("terminé"); process.exit(0) }
