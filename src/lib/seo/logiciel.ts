@@ -40,7 +40,7 @@ export const jsonLdSoftware = {
   featureList: [
     "Écran Aujourd'hui : tâches du jour classées par urgence",
     "Planification maraîchère, calendrier de semis et rotation des cultures",
-    "Plan 2D et vue 3D de la ferme sur photo aérienne et cadastre",
+    "Plan 2D et vue 3D de la ferme sur photo aérienne, contours des parcelles repris du cadastre",
     "Météo à la parcelle et conseils d'irrigation",
     "Suivi du verger arbre par arbre",
     "Ateliers d'élevage : lots, soins, naissances, productions",

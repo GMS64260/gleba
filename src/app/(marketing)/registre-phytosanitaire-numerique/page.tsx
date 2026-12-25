@@ -6,7 +6,7 @@ import { ogBase } from "@/lib/seo/og";
 
 export const metadata: Metadata = {
   title: "Registre phytosanitaire numérique : les échéances",
-  description: "Arrêté du 24 décembre 2025 et règlement européen 2023/564 : mentions obligatoires, formats acceptés, calendrier et conservation de cinq ans.",
+  description: "Obligatoire pour les traitements de 2027, fichier prêt avant le 31 janvier 2028 : mentions à noter, formats acceptés, contrôles et conservation de cinq ans.",
   alternates: { canonical: "https://gleba.fr/registre-phytosanitaire-numerique" },
   openGraph: {
     ...ogBase,

@@ -228,7 +228,7 @@ export const PAGES: readonly PagePublique[] = [
   {
     href: "/logiciel-elevage-canin-felin",
     titre: "Élevage canin et félin",
-    resume: "Pedigree, portées, compatibilité des reproducteurs et suivi des petits.",
+    resume: "Pedigree, ancêtres communs, portées et réservations.",
     theme: "elevage",
     priorite: 0.75,
     maj: MAJ,
