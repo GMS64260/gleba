@@ -68,7 +68,7 @@ export default function Page() {
           </p>
         </>
       }
-      screenshot={{ src: "/screenshots/vitrine-calendrier-itp-bureau.webp", alt: "Seize itinéraires techniques de la tomate dans Gleba, du semis à la récolte, mois par mois", caption: "Les itinéraires de la tomate dans Gleba, recalés sur le climat de la ferme : semis ou plantation, croissance, récolte.", width: 1920, height: 1200 }}
+      screenshot={{ src: "/screenshots/vitrine-calendrier-itp-bureau.webp", alt: "Seize itinéraires techniques de la tomate dans Gleba, du semis à la récolte, mois par mois", caption: "Les itinéraires de la tomate dans Gleba, mois par mois : semis ou plantation, croissance, récolte.", width: 1920, height: 1200 }}
       sections={[
         {
           titre: "Un itinéraire technique complet : la tomate sous serre",

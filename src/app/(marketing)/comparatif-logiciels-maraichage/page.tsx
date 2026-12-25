@@ -19,7 +19,7 @@ export const metadata: Metadata = {
 };
 
 const LIGNES = [
-  ["Ouvretaferme", "L'offre Essentiel : ventes, factures, boutiques, caisse, stocks, plan de culture", "120 € HT par an pour la comptabilité et la banque, 300 € pour l'offre la plus complète", "Oui, depuis décembre 2026 (AGPL-3.0). Son éditeur en exclut la comptabilité, la caisse et la facturation électronique"],
+  ["Ouvretaferme", "L'offre Essentiel : ventes, factures, boutiques, caisse, stocks, plan de culture", "120 € HT par an pour la comptabilité et la banque, 300 € pour l'offre la plus complète", "Oui, depuis décembre 2026 (AGPL-3.0). Son éditeur en exclut la comptabilité, la banque, la caisse et la facturation électronique"],
   ["Gleba", "Le carnet : plan, cultures, verger, élevage, registres, stocks, factures", `${FORMULES.complet.prix} € HT par mois pour l'assistant IA, la météo, la boutique et la gestion ; ${MOIS_ESSAI} mois d'essai`, "Oui (AGPL-3.0), sans l'assistant IA ni la boutique en ligne. S'installe avec Docker Compose"],
   ["PermaTechnics", "Tout, jusqu'à 50 ares cultivés et planifiés", "19,95 € HT par mois jusqu'à 1,5 hectare, 34,95 € au-delà, avec engagement d'un an ; un peu moins au paiement annuel", "Non"],
   ["CropMaker", "Tout, sans compte. À vous d'enregistrer un fichier à chaque séance : le serveur efface tout chaque nuit", "Aucun prix", "Non précisé, pas de code public trouvé"],
@@ -46,7 +46,7 @@ export default function Page() {
       breadcrumb="Comparatif des logiciels de maraîchage"
       currentPath="/comparatif-logiciels-maraichage"
       title="Logiciels de maraîchage gratuits ou libres : le comparatif"
-      chapeau="Quatre logiciels de maraîchage s'utilisent gratuitement en ligne et en français, sans période d'essai : Ouvretaferme, Gleba, LiteFarm et CropMaker. PermaTechnics est gratuit lui aussi, jusqu'à 50 ares. Ce comparatif est publié par Gleba, l'un des logiciels comparés : chaque prix renvoie à la page de son éditeur."
+      chapeau="Quatre logiciels de maraîchage ont une offre gratuite en ligne et en français, qui ne s'arrête pas après un essai : Ouvretaferme, Gleba, LiteFarm et CropMaker. PermaTechnics est gratuit lui aussi, jusqu'à 50 ares. Ce comparatif est publié par Gleba, l'un des logiciels comparés : chaque prix renvoie à la page de son éditeur."
       miseAJour="2026-12-25"
       aRetenir={[
         "Pour vendre en direct, Ouvretaferme offre le plus sans payer : factures, boutiques, caisse et plan de culture.",

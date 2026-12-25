@@ -128,9 +128,12 @@ async function especesMemeFamille(familleId: string, especeId: string) {
 
 type Espece = NonNullable<Awaited<ReturnType<typeof getEspece>>>;
 
+/** Bulbes, tubercules et boutures se plantent, même quand un ancien itinéraire leur prête une semaine de semis (pomme de terre, échalote). */
+const SE_PLANTE = ["bulbe_caieu", "tubercule", "bouture", "rejet", "greffe"];
+
 /** Même titre dans l'onglet et sous le nom : il ne cite le semis que si le calendrier ou un itinéraire le date. */
 const titreDe = (espece: Espece, name: string, calendrier: CalendrierFiche | null) =>
-  titreFiche(name, calendrier, espece.varietes.length, espece.itps.some((itp) => itp.semaineSemis !== null));
+  titreFiche(name, calendrier, espece.varietes.length, !SE_PLANTE.includes(espece.modeSemis ?? "") && espece.itps.some((itp) => itp.semaineSemis !== null));
 
 /** Arbre, arbuste, liane ou ligneux d'agrément : planté pour des années, sans planche à choisir ni rotation à tenir. */
 const auVerger = (espece: Espece, calendrier: CalendrierFiche | null) =>

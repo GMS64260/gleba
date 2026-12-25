@@ -35,9 +35,9 @@ export default function Page() {
       introduction={
         <>
           <p>
-            Gleba suit le lait de la traite au fromage vendu : collectes matin et soir, lait écarté pendant un traitement,
-            livraisons à la laiterie, lots de fabrication, cave d&apos;affinage et coût du litre. Vaches, chèvres ou
-            brebis.
+            Dans une petite ferme laitière, Gleba suit le lait de la traite au fromage vendu : collectes matin et soir,
+            lait écarté pendant un traitement, livraisons à la laiterie, lots de fabrication, cave d&apos;affinage et coût
+            du litre. Vaches, chèvres ou brebis.
           </p>
           <p>
             Il s&apos;adresse aux fermes qui traient de quelques bêtes à quelques dizaines et transforment tout ou partie
@@ -70,10 +70,10 @@ export default function Page() {
           contenu: (
             <>
               <p>
-                Vous enregistrez un antibiotique ou un vermifuge avec son délai d&apos;attente. À partir de ce moment, les
-                traites de l&apos;animal sont marquées comme écartées, et l&apos;application refuse de les mettre dans un
-                lot de fromage. Si vous notez la traite par lot, sortez l&apos;animal du lot pendant ce délai : sinon, le
-                lait de tout le lot est écarté.
+                Vous enregistrez un antibiotique ou un vermifuge avec son délai d&apos;attente. Jusqu&apos;à la fin de ce
+                délai, les traites de l&apos;animal sont marquées comme écartées, et l&apos;application refuse de les mettre
+                dans un lot de fromage. Si vous notez la traite par lot, sortez l&apos;animal du lot pendant ce temps :
+                sinon, le lait de tout le lot est écarté.
               </p>
               <p>
                 Le soin est saisi après coup ? Gleba cherche les fromages déjà fabriqués avec ce lait et vous les
@@ -135,7 +135,7 @@ export default function Page() {
       ]}
       workflowTitle="Commencer en une matinée"
       workflow={[
-        { title: "Créer les animaux et le lot de traite", description: "À la main ou par un fichier CSV : numéro, nom, race, date de naissance." },
+        { title: "Créer les animaux et le lot de traite", description: "Les animaux, à la main ou par un fichier CSV : numéro, nom, race, date de naissance. Cochez ensuite ceux que vous trayez ensemble pour composer le lot." },
         { title: "Noter les traites d'aujourd'hui", description: "Une quantité le matin, une le soir. Demain, le bouton Idem hier recopiera ces chiffres." },
         { title: "Ouvrir un premier lot de fromage", description: "Cochez les collectes utilisées : le lien entre le lait et le fromage est fait." },
       ]}
@@ -145,7 +145,7 @@ export default function Page() {
         { question: "Existe-t-il un logiciel de gestion laitière gratuit ?", answer: "Oui. Le carnet d'élevage de Gleba est gratuit, sans période d'essai. Il comprend les traites, les lots de fromage, les soins et les registres. La formule Complet ajoute la vente en ligne et la gestion financière." },
         { question: "Gleba convient-il à un troupeau de vaches laitières ?", answer: "Oui pour un petit troupeau suivi à la main : traites, soins, vêlages, tarissement, livraisons et coût du litre. Il ne se connecte pas aux robots, aux colliers ni au contrôle laitier." },
         { question: "Comment calculer le coût du litre de lait ?", answer: "Additionnez l'aliment et les soins du troupeau laitier sur la période, puis divisez par les litres valorisables, c'est-à-dire la collecte moins le lait écarté. Avec 1 008 € et 2 880 litres, le coût est de 0,35 € par litre, hors travail et bâtiments." },
-        { question: "Peut-on suivre les cellules et les taux ?", answer: "Oui, à la main : les analyses se rattachent aux collectes et aux livraisons. Pour chaque bête, Gleba affiche la dernière valeur, la moyenne et la tendance." },
+        { question: "Peut-on suivre les cellules et les taux ?", answer: "Oui, à la main : les analyses se rattachent aux collectes et aux livraisons. Par bête ou par lot, Gleba affiche les derniers taux, ainsi que la dernière numération cellulaire, sa moyenne et sa tendance." },
         { question: "Le logiciel édite-t-il les étiquettes des fromages ?", answer: "Il produit une étiquette PDF par lot, avec les ingrédients, les allergènes et la date limite que vous avez saisis. À vous de vérifier qu'elle convient à votre circuit de vente." },
       ]}
     />

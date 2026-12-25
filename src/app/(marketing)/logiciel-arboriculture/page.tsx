@@ -57,7 +57,7 @@ export default function Page() {
               <p>
                 Un verger reçoit plus de traitements que la plupart des cultures, y compris en bio avec le cuivre et le soufre. Chaque
                 passage se note avec sa date, le produit, son numéro d&apos;autorisation, la dose et la surface. Gleba y joint la
-                culture, le lieu et la conduite en bio ou non, d&apos;après la fiche de l&apos;arbre et de sa parcelle.
+                culture, le lieu et la conduite en bio ou non, d&apos;après la fiche de l&apos;arbre et celle de sa parcelle.
               </p>
               <p>
                 Gleba retient aussi le délai avant récolte. Si vous notez une cueillette trop tôt, il vous prévient et bloque la mise en
@@ -77,7 +77,7 @@ export default function Page() {
         { title: "Lots de fruits", description: "Chaque récolte se saisit pour un arbre et devient un lot numéroté, avec son poids, sa date et sa parcelle. Vous le retrouvez jusqu'à la vente." },
         { title: "Produits transformés", description: "Jus, compotes, confitures : la transformation retire les fruits du stock et y ajoute les bouteilles et les pots." },
         { title: "Projet de plantation", description: "L'assistant Plantation, un formulaire en cinq étapes sans IA, pose les questions utiles : projet, terrain, essences et densité, calendrier, budget. Un catalogue recense des aides à la plantation." },
-        { title: "Comptes du verger", description: "Revenus, dépenses, marge et kilos du verger sur l'année, à côté du maraîchage et de l'élevage. Formule Complet." },
+        { title: "Comptes du verger", description: <>Revenus, dépenses, marge et kilos du verger sur l&apos;année, à côté du maraîchage et de l&apos;élevage, avec la <Link href="/tarifs" className={LIEN}>formule Complet</Link>.</> },
       ]}
       workflowTitle="De l'arbre à la facture"
       workflow={[
@@ -88,7 +88,7 @@ export default function Page() {
       limits="Il ne gère ni palox, ni calibrage, ni station de conditionnement, ni paie des saisonniers. La récolte se saisit arbre par arbre, pas au rang. Il ne modélise pas les risques de tavelure ou de carpocapse."
       appel={{ titre: "Mettez votre verger au clair avant l'hiver", texte: "Créez un arbre, dupliquez-le : chaque copie reçoit ses travaux jusqu'à la fin de l'année. En janvier, un bouton les recalcule, arbre par arbre." }}
       faqs={[
-        { question: "Gleba peut-il faire l'inventaire des arbres d'un verger ?", answer: "Oui. Chaque arbre a sa fiche et sa position. Un arbre se duplique, et un relevé GPS en série permet de les situer en marchant." },
+        { question: "Gleba peut-il faire l'inventaire des arbres d'un verger ?", answer: "Oui. Chaque arbre a sa fiche et sa position. Pour aller vite, dupliquez un arbre, puis situez les copies en marchant, avec le relevé GPS en série." },
         { question: "Le logiciel gère-t-il les délais avant récolte ?", answer: "Oui. Le délai saisi sur un traitement est comparé à la date de cueillette. Trop tôt, le lot est signalé et ne peut pas être mis en vente." },
         { question: "Peut-on suivre les porte-greffes ?", answer: "Oui. Un référentiel est fourni, vous le complétez, et chaque arbre indique le sien." },
         { question: "Convient-il à une station fruitière ?", answer: "Non. Il ne gère ni palox, ni calibrage, ni expéditions en volume." },

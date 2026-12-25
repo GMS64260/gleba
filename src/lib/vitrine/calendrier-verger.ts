@@ -34,7 +34,7 @@ const FIGUIER: Record<string, string> = {
 
 /** Libellé d'entretien de l'application, mis en mots pour une page publique. */
 export const enClair = (label: string, espece?: string) =>
-  (espece === "Figuier" && FIGUIER[label]) || label.replace(/\s*\(.*\)/, "").replace("/", " et ")
+  (espece === "Figuier" && FIGUIER[label]) || label.replace(/\s*\(.*\)/, "").replace(/\s*\/\s*/, " et ")
 
 const periode = (o: TreeCareOperation): PeriodeMois => [o.moisDebut, o.moisFin]
 

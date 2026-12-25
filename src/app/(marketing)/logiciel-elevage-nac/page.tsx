@@ -66,7 +66,7 @@ export default function Page() {
       ]}
       capabilitiesTitle="Ce que vous tenez à jour"
       capabilities={[
-        { title: "Couples et portées", description: "Reproducteurs, date de mise en couple, naissance attendue, puis nombre de nés et de vivants." },
+        { title: "Couples et portées", description: "Pour les mammifères : reproducteurs, date de mise en couple, naissance attendue, puis nombre de nés et de vivants." },
         { title: "Une fiche par petit", description: "Sexe, poids, statut, parents et numéro de bague, de puce ou d'élevage. La couleur se note à la naissance, sur la ligne de chaque petit." },
         { title: "Variétés et morphs", description: "Le catalogue propose les variétés courantes de chaque espèce. Vous pouvez en ajouter." },
         { title: "Ascendance", description: "La mère est reliée à la naissance, le père se choisit sur la fiche. L'arbre se remonte ensuite de génération en génération." },
@@ -79,11 +79,11 @@ export default function Page() {
         { title: "Noter la mise en couple", description: "Pour un mammifère, la naissance attendue s'affiche aussitôt. Elle entre dans l'agenda quand la gestation est confirmée." },
         { title: "Décrire les petits", description: "Chacun reçoit sa fiche, reliée à sa mère, et garde son historique. Vous y ajoutez le père." },
       ]}
-      limits="Il ne vérifie pas les autorisations de détention, ne tient pas le registre des espèces protégées (CITES, i-FAP), ne produit aucun certificat et ne pilote pas d'incubateur."
+      limits="Il ne vérifie pas les autorisations de détention, ne tient pas le registre des espèces protégées (CITES, i-FAP), ne produit aucun certificat et ne pilote pas d'incubateur. Si vous vendez vos animaux à titre commercial, le registre de santé demandé par l'arrêté du 19 juin 2025 reste à tenir à part, comme le registre des entrées et sorties pour les furets."
       appel={{ titre: "Commencez par un couple", texte: "Deux rongeurs, une date, et la naissance attendue s'affiche. Le carnet est gratuit." }}
       faqs={[
         { question: "Quels NAC peut-on suivre ?", answer: "Furet, lapin nain, cochon d'Inde, hamster, rat, souris, gerbille, chinchilla, octodon, cochon nain, perruches, perroquets, canaris, diamants mandarins, tortues terrestres, geckos, pogonas, serpents et axolotls sont dans le catalogue. Vous pouvez ajouter une espèce." },
-        { question: "Peut-on suivre les pontes d'un reptile ou d'un oiseau ?", answer: "En partie. Les éclosions se notent, petit par petit. En revanche, Gleba n'enregistre pas la mise en couple des oiseaux et des reptiles du catalogue et ne calcule pas leur date d'éclosion. L'incubateur n'est pas piloté." },
+        { question: "Peut-on suivre les pontes d'un reptile ou d'un oiseau ?", answer: "En partie. Vous notez l'éclosion, avec une ligne par petit. En revanche, Gleba n'enregistre pas la mise en couple des oiseaux, des reptiles et des axolotls du catalogue, et ne calcule pas leur date d'éclosion." },
         { question: "Gleba tient-il le registre obligatoire des espèces protégées ?", answer: "Non. Pour les espèces CITES, le registre, le marquage et les certificats restent à tenir dans les outils officiels." },
         { question: "Est-ce gratuit ?", answer: "Oui, le carnet d'élevage est gratuit, sans période d'essai." },
       ]}

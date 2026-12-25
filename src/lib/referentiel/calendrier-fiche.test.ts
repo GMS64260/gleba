@@ -30,6 +30,11 @@ describe("calendrier d'une fiche publique", () => {
     expect(titreFiche("Thym", null, 2)).toBe("Thym : culture, besoins et variétés")
   })
 
+  it("met en mots les libellés à barre oblique, sans double espace", () => {
+    expect(calendrierFiche("Vigne", "Vigne")!.resume).toContain("vendange et récolte du raisin en septembre et octobre")
+    expect(calendrierFiche("Pommier", "Pommier")!.resume).toContain("taille de formation et fructification de janvier à mars")
+  })
+
   it("dit à quelles variétés de figuier chaque taille s'adresse, même dans une description coupée", () => {
     const figuier = calendrierFiche("Figuier", "Figuier")!
     expect(figuier.lignes.slice(0, 2).map((l) => l.titre)).toEqual([

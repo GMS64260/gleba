@@ -35,7 +35,7 @@ export default function VideoMatinPage() {
       <Breadcrumb items={[{ label: film.titre, href: film.page }]} />
       <article className="mx-auto max-w-6xl px-4 pb-16 pt-6 sm:px-6 sm:pt-8">
         <h1 className={`max-w-4xl ${TITRE_PAGE}`}>{film.titre}</h1>
-        <p className="mt-5 max-w-3xl text-[19px] leading-relaxed text-ardoise">{film.description}</p>
+        <p className="mt-5 max-w-3xl text-[19px] leading-relaxed text-ardoise">Voici à quoi sert un logiciel de gestion de ferme, du matin au soir. {film.description}</p>
         <div className="mt-9"><LecteurFilm /></div>
         <p className="mt-3 text-[15px] text-ardoise">Durée {film.dureeEnMots}, en musique et sans voix : tout se lit à l&apos;écran.</p>
 
@@ -60,8 +60,8 @@ export default function VideoMatinPage() {
         <Prose className="mt-5">
           <p>
             La ferme est fictive : ses planches, ses arbres, ses chèvres et ses clients n&apos;existent que dans Gleba.
-            Les écrans, eux, sont ceux de l&apos;application. Le pointeur est ajouté au montage, et deux boutons flottants sont
-            masqués. La météo est celle de juillet 2026 en Vendée, rejouée pour le tournage.
+            Les écrans, eux, sont ceux de l&apos;application. Le montage ajoute un rond à l&apos;endroit touché et une loupe sur la
+            ligne utile ; il masque deux boutons flottants. La météo est celle de juillet 2026 en Vendée, rejouée pour le tournage.
           </p>
           <p>
             Les plantes et les bâtiments en 3D sont ceux du plan de l&apos;application. Le ciel, les coteaux et le bocage

@@ -37,7 +37,7 @@ export default function Page() {
       breadcrumb="Logiciels agricoles gratuits"
       currentPath="/logiciel-agricole-gratuit"
       title="Quel logiciel agricole est vraiment gratuit ?"
-      chapeau="Dix logiciels de gestion agricole ont une offre gratuite qui ne s'arrête pas après un mois. Aucun ne convient à toutes les fermes : iPlantia va bien aux grandes cultures de moins de 50 hectares, Ouvretaferme à la vente directe, Gleba aux petites fermes qui mêlent légumes, arbres et animaux. Gleba publie cette page ; les prix viennent des autres éditeurs, avec le lien."
+      chapeau="Dix logiciels de gestion agricole ont une offre gratuite qui ne s'arrête pas après un mois. Aucun ne convient à toutes les fermes : iPlantia va bien aux grandes cultures de moins de 50 hectares, Ouvretaferme à la vente directe, Gleba aux petites fermes qui mêlent légumes, arbres et animaux. Cette page est publiée par Gleba ; les prix des autres logiciels sont ceux de leurs sites, cités en bas de page."
       miseAJour="2026-12-25"
       aRetenir={[
         "Un essai gratuit n'est pas un logiciel gratuit : regardez ce qui reste après le trentième jour.",
@@ -86,8 +86,8 @@ export default function Page() {
               </p>
               <h3>Vous voulez seulement facturer</h3>
               <p>
-                FermeGestion suffit jusqu&apos;à vingt clients. Ouvretaferme et Gleba facturent aussi gratuitement, en rattachant la
-                vente à la récolte.
+                FermeGestion suffit jusqu&apos;à vingt clients. Ouvretaferme et Gleba facturent aussi gratuitement, avec le plan de
+                culture et les stocks dans le même outil.
               </p>
               <p>
                 À partir du 1er septembre 2027, les petites entreprises devront émettre leurs factures entre professionnels au format

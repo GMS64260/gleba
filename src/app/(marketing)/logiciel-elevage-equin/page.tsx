@@ -65,7 +65,8 @@ export default function Page() {
                 vétérinaire.
               </p>
               <p>
-                Gleba garde ces informations datées, mais ne produit pas de registre propre aux équidés. La page{" "}
+                Gleba garde une bonne part de ces informations, datées, mais ne produit pas de registre propre aux
+                équidés. La page{" "}
                 <Link href="/registre-elevage">registre d&apos;élevage : contenu obligatoire</Link> détaille les pièces à
                 réunir et propose un modèle à imprimer, avec des pages pour les chevaux.
               </p>
@@ -93,7 +94,7 @@ export default function Page() {
       faqs={[
         { question: "Quel logiciel pour gérer la reproduction des chevaux ?", answer: "Gleba enregistre saillies, inséminations et transferts d'embryon, calcule la date de poulinage à 330 jours, rappelle le diagnostic et relie le poulain à sa mère (l'étalon se choisit sur la fiche). Il est gratuit pour tenir ce carnet." },
         { question: "Quelle est la durée de gestation d'une jument ?", answer: "Environ onze mois. Gleba compte 330 jours pour une jument, 335 pour une ponette et 365 pour une ânesse. La naissance peut arriver plusieurs jours, voire quelques semaines, autour de cette date." },
-        { question: "Gleba tient-il le registre d'élevage des équidés ?", answer: "Non, pas sous forme de registre dédié. Il conserve les soins, les mouvements et les ordonnances datés, à reporter dans votre registre. Un modèle à imprimer est proposé sur la page consacrée au registre d'élevage." },
+        { question: "Gleba tient-il le registre d'élevage des équidés ?", answer: "Non, pas sous forme de registre dédié. Il conserve les soins et les mouvements datés, avec le lien vers chaque ordonnance, à reporter dans votre registre. Un modèle à imprimer est proposé sur la page consacrée au registre d'élevage." },
         { question: "Les données sont-elles transmises à l'IFCE ?", answer: "Non. Les déclarations de lieu de détention, de saillie ou de naissance restent à faire auprès de l'IFCE." },
         { question: "Peut-on suivre des ânes et des poneys ?", answer: "Oui, ainsi que les mulets et les bardots. Chaque espèce a ses races dans le catalogue." },
       ]}

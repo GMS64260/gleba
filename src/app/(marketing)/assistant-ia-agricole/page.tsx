@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BusinessLanding } from "@/components/seo/BusinessLanding";
-import { LIEN, Tableau } from "@/components/seo/blocs";
+import { Tableau } from "@/components/seo/blocs";
 import { FORMULES, MOIS_ESSAI } from "@/lib/abonnement/catalogue";
 import { ogBase } from "@/lib/seo/og";
 
@@ -29,8 +29,8 @@ export default function Page() {
       introduction={
         <>
           <p>
-            Posez une question à une IA ordinaire, elle vous parlera des tomates en général. L&apos;assistant de Gleba regarde les
-            vôtres : quelle variété, sur quelle planche, plantée quand, arrosée quand.
+            Posez une question à une IA ordinaire, elle vous parlera des tomates en général. L&apos;assistant IA agricole de
+            Gleba regarde les vôtres : quelle variété, sur quelle planche, plantée quand, arrosée quand.
           </p>
           <p>
             Il sert surtout à noter sans taper. Vous parlez, il prépare la saisie, et rien n&apos;est enregistré sans votre accord.

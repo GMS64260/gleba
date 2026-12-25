@@ -135,7 +135,7 @@ export default function Page() {
         { title: "Un avertissement au bon moment", description: "Si une nouvelle culture ne suit pas la rotation de la planche, Gleba le dit avant d'enregistrer. Vous confirmez ou vous changez." },
         { title: "Les cultures de l'année en une fois", description: <>À partir des rotations, créez les cultures de la saison par lot dans le <Link href="/planification-maraichage" className={LIEN}>plan de culture</Link>.</> },
       ]}
-      screenshot={{ src: "/screenshots/vitrine-rotations-bureau.webp", alt: "Liste des rotations de la ferme de démonstration dans Gleba", caption: "Les rotations de la ferme de démonstration : cycles de trois et quatre ans, et nombre de planches qui les suivent.", width: 1920, height: 1200 }}
+      screenshot={{ src: "/screenshots/vitrine-rotations-bureau.webp", alt: "Liste des rotations du catalogue dans Gleba, avec leur durée et leurs cultures", caption: "Les rotations du catalogue, et le nombre de planches de la ferme de démonstration qui suivent chacune.", width: 1920, height: 1200 }}
       workflowTitle="Mettre une rotation en place"
       workflow={[
         { title: "Noter ce qui a poussé", description: "Saisissez les cultures des trois dernières années, même de mémoire. Sans ce passé, Gleba ne signale aucune famille à éviter." },

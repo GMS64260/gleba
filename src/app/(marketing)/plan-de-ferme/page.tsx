@@ -95,7 +95,7 @@ export default function Page() {
         { title: "Dessiner les planches et les rangs", description: "Une planche, puis ses copies à intervalle régulier. Même chose pour les arbres." },
         { title: "S'en servir", description: "Posez une culture sur une planche : la surface, les plants et l'historique suivent." },
       ]}
-      limits="Il ne lit ni le registre parcellaire graphique, ni les fichiers KML, GeoJSON ou Shapefile. Il ne gère pas les baux. Le cadastre est indicatif et ne remplace pas un bornage. Une planche mesure au plus 10 m sur 100 m. Le plan d'une parcelle couvre au plus un carré de 200 m de côté et s'exporte en image, pas en PDF."
+      limits="Il ne lit ni le registre parcellaire graphique, ni les fichiers KML, GeoJSON ou Shapefile. Il ne gère pas les baux. Le cadastre est indicatif et ne remplace pas un bornage. Une planche mesure au plus 10 m sur 100 m, et celles d'un même plan se placent dans un carré de 200 m de côté. Le plan s'exporte en image, pas en PDF."
       appel={{ titre: "Retrouvez votre première parcelle", texte: "Commune, section et numéro suffisent pour la voir apparaître sur la carte." }}
       faqs={[
         { question: "Comment faire un plan de ferme gratuitement ?", answer: "Avec Gleba : créez un compte, cherchez vos parcelles au cadastre, puis dessinez planches, serres et arbres sur la photo aérienne. Sur la carte, ouvrez la parcelle et choisissez « Capturer le fond satellite » : la photo se place sous le plan, déjà à l'échelle. Le plan fait partie du carnet gratuit." },

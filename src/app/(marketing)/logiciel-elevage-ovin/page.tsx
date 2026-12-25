@@ -73,7 +73,7 @@ export default function Page() {
         { title: "Animaux et lots", description: "Recherche par boucle ou par nom, lots de brebis, d'agnelles ou d'agneaux, ventes, abattages et décès." },
         { title: "Soins", description: "Vaccins, vermifuges, parage, tonte, prophylaxies : prévus, faits, avec produit, dose et délai d'attente." },
         { title: "Pâturage", description: "Chargement par hectare, jours d'occupation et de repos de chaque parcelle." },
-        { title: "Rations", description: "Foin, céréales, complément : Gleba compare la ration aux besoins de la brebis selon son stade et donne le coût par jour." },
+        { title: "Rations", description: "Foin, céréales, complément : Gleba compare la ration aux besoins de la brebis, selon son poids, son lait et sa gestation, et donne le coût par jour." },
         { title: "Lait de brebis", description: <>Traite, lait écarté, fromages et coût du litre : voir la page <Link href="/logiciel-ferme-laitiere" className={LIEN}>ferme laitière</Link>.</> },
         { title: "Registre d'élevage", description: <>Mouvements, soins et inventaire en PDF. Le contenu attendu est sur la page <Link href="/registre-elevage" className={LIEN}>registre d&apos;élevage</Link>.</> },
       ]}

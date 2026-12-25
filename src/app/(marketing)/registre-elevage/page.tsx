@@ -6,7 +6,7 @@ import { ogBase } from "@/lib/seo/og";
 
 export const metadata: Metadata = {
   title: "Registre d'élevage : contenu et modèle gratuit",
-  description: "Ce que l'arrêté du 5 juin 2000 demande, pièce par pièce, combien de temps le garder, et un modèle à remplir en Excel ou PDF, chevaux et volailles compris.",
+  description: "Ce que l'arrêté du 5 juin 2000 demande, combien de temps garder le registre d'élevage, et un modèle à remplir en Excel ou PDF, chevaux et volailles compris.",
   alternates: { canonical: "https://gleba.fr/registre-elevage" },
   openGraph: {
     ...ogBase,
@@ -23,14 +23,14 @@ const PARTIES = [
     cellules: [
       "L'exploitation",
       "Numéro d'exploitation, nom et adresse, détenteur, personne chargée du registre, propriétaire des animaux s'il est différent, espèces détenues.",
-      "Un plan des bâtiments et des parcelles où vivent les animaux.",
+      "Les lieux où vivent les animaux, par exemple sur un plan des bâtiments et des parcelles.",
     ],
   },
   {
     cle: "encadrement",
     cellules: [
       "L'encadrement, une fiche par espèce",
-      "Type de production, lieux et durée de détention, vétérinaire de suivi, vétérinaire sanitaire, organisation de production, groupement sanitaire.",
+      "Type de production, lieux et durée de détention, vétérinaire de suivi et vétérinaire sanitaire. Si vous y adhérez : organisation de production, programme sanitaire d'élevage, groupement sanitaire.",
       "Rien d'obligatoire à classer ici : les noms et les adresses suffisent.",
     ],
   },
@@ -38,7 +38,7 @@ const PARTIES = [
     cle: "mouvements",
     cellules: [
       "Les mouvements",
-      "Naissances, entrées, sorties et morts : date, type d'animaux, identification de l'animal ou du lot, provenance ou destination.",
+      "Naissances, entrées, sorties et morts : date, type d'animaux, identification de l'animal, ou du lot avec son effectif, provenance ou destination, cause de la sortie.",
       "Bons de livraison ou d'enlèvement, certificats sanitaires, bons d'équarrissage.",
     ],
   },
@@ -105,7 +105,7 @@ export default function Page() {
               legende="Contenu obligatoire du registre d'élevage selon l'arrêté du 5 juin 2000"
               colonnes={["Partie", "Ce que vous écrivez", "Ce que vous classez avec"]}
               lignes={PARTIES}
-              note={<>Articles 3 à 9 de l&apos;arrêté du 5 juin 2000. Les données se notent dans l&apos;ordre des dates, par type.</>}
+              note={<>Articles 3 à 10 de l&apos;arrêté du 5 juin 2000. Les données se notent dans l&apos;ordre des dates, par type.</>}
             />
           ),
         },
@@ -230,14 +230,16 @@ export default function Page() {
               <p>
                 Dans Gleba, vous notez une fois une naissance, une vente ou un soin, et le registre se remplit. À la fin du
                 trimestre, vous sortez le registre complet en PDF : exploitation, encadrement, inventaire, mouvements,
-                soins, ordonnances. Sa dernière rubrique, lisible à l&apos;écran avant d&apos;imprimer, liste ce qui
-                manque : numéro EDE, dose ou voie d&apos;un traitement, ordonnance, destination d&apos;une sortie. Vous
-                pouvez aussi archiver le dossier de l&apos;année en ZIP, avec les justificatifs que vous avez déposés.
+                soins, références des ordonnances. Sa dernière rubrique, lisible à l&apos;écran avant d&apos;imprimer,
+                liste ce qui manque : numéro EDE, dose ou voie d&apos;un traitement, ordonnance, destination d&apos;une
+                sortie. Vous pouvez aussi archiver le dossier de l&apos;année en ZIP, avec les justificatifs que vous avez
+                déposés, comme les étiquettes d&apos;aliments et les bons d&apos;équarrissage.
               </p>
               <p>
-                Quatre limites à connaître. Les visites restent à faire viser sur papier par le vétérinaire. Le registre
-                propre aux équidés n&apos;est pas proposé. La fiche par bande des volailles se remplit à la main, avec le
-                modèle ci-dessus. Et Gleba n&apos;envoie aucune notification aux bases officielles.
+                Quatre limites à connaître. Les visites restent à faire viser sur papier par le vétérinaire, et les
+                ordonnances à classer à côté : Gleba n&apos;en garde que le lien. Le registre propre aux équidés n&apos;est
+                pas proposé. La fiche par bande des volailles se remplit à la main, avec le modèle ci-dessus. Et Gleba
+                n&apos;envoie aucune notification aux bases officielles.
               </p>
             </>
           ),
@@ -245,7 +247,7 @@ export default function Page() {
       ]}
       appel={{
         titre: "Notez vos soins une seule fois",
-        texte: "Le carnet d'élevage de Gleba est gratuit. Il garde les soins, les mouvements et les ordonnances, puis imprime le registre.",
+        texte: "Le carnet d'élevage de Gleba est gratuit. Il garde les mouvements, les soins et le lien vers chaque ordonnance, puis en tire le registre en PDF.",
         href: "/logiciel-elevage",
         libelle: "Voir le logiciel d'élevage",
       }}
