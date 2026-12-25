@@ -3,7 +3,7 @@
  * poids, jamais de conversion de l'un vers l'autre.
  */
 import { describe, expect, it } from 'vitest'
-import { estEnStockSemences, formaterStockGrainesVariete } from '../affichage-stock-variete'
+import { accorderGraines, estEnStockSemences, formaterStockGrainesVariete } from '../affichage-stock-variete'
 
 describe('formaterStockGrainesVariete', () => {
   it('affiche le nombre de graines seul', () => {
@@ -46,5 +46,11 @@ describe('estEnStockSemences', () => {
     expect(estEnStockSemences({ stockGraines: null, stockNbGraines: null })).toBe(false)
     expect(estEnStockSemences({ stockGraines: 0, stockNbGraines: 0 })).toBe(false)
     expect(estEnStockSemences({})).toBe(false)
+  })
+})
+
+describe('accorderGraines', () => {
+  it('singulier pour 0 et 1, pluriel au-delà', () => {
+    expect([0, 1, 2].map(accorderGraines)).toEqual(['graine', 'graine', 'graines'])
   })
 })

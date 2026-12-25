@@ -48,6 +48,7 @@ import {
 } from '@/lib/elevage/produits-ruche'
 import { TYPES_ARBRE } from '@/lib/verger/types-arbre'
 import { chargerCheptelEnStock } from '@/lib/elevage/stock-cheptel'
+import { accorderGraines } from '@/lib/stocks/affichage-stock-variete'
 
 export interface StockUnifieItem {
   id: string
@@ -330,7 +331,7 @@ export async function computeStocksUnifies(userId: string) {
         categorie: 'Graines',
         nom: `${uv.variete.nom ?? uv.variete.id} (${uv.variete.espece.nom ?? uv.variete.espece.id})`,
         stock: uv.stockNbGraines,
-        unite: 'graines',
+        unite: accorderGraines(uv.stockNbGraines),
         stockMin: null,
         alerteBas: false,
         valeur: null,

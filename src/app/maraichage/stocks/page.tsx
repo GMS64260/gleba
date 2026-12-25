@@ -49,7 +49,7 @@ import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projecti
 import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
 import { lienFicheEspece, lienVarieteFicheEspece } from "@/lib/especes/fiche-url"
-import { estEnStockSemences } from "@/lib/stocks/affichage-stock-variete"
+import { accorderGraines, estEnStockSemences } from "@/lib/stocks/affichage-stock-variete"
 import { formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
 
 interface VarieteStock {
@@ -687,7 +687,7 @@ function StocksPageContent() {
                       <TableHead>Espèce</TableHead>
                       <TableHead>Graines/g</TableHead>
                       <TableHead>Stock (g)</TableHead>
-                      <TableHead>Nb de graines</TableHead>
+                      <TableHead>Nombre de graines</TableHead>
                       <TableHead>Fournisseur</TableHead>
                       <TableHead>Date MAJ</TableHead>
                     </TableRow>
@@ -720,7 +720,7 @@ function StocksPageContent() {
                             onChange={(val) => updateLocalStock("graines", v.id, "stockNbGraines", val)}
                             onSave={(val) => saveStock("nbGraines", v.id, val)}
                             isInteger
-                            unit="graines"
+                            unit={accorderGraines(v.stockNbGraines)}
                           />
                         </TableCell>
                         <TableCell>{v.fournisseurId || "-"}</TableCell>

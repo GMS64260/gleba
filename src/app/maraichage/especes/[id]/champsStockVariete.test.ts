@@ -69,6 +69,20 @@ describe("section « Graines et plants » du dialogue de variété", () => {
   ])("pas de repère : %s", (_cas, valeurs) => {
     expect(rendre(valeurs)).not.toContain("Repère")
   })
+  it("chaque champ a un nom accessible, avec des identifiants uniques entre deux instances", () => {
+    const deux = renderToStaticMarkup(
+      createElement(
+        "div",
+        null,
+        ...[1, 2].map((cle) => createElement(ChampsStockVariete, { key: cle, valeurs: vide, onChange: () => {} })),
+      ),
+    )
+    const ids = [...deux.matchAll(/<input[^>]* id="([^"]+)"/g)].map((m) => m[1])
+    const cibles = [...deux.matchAll(/<label[^>]* for="([^"]+)"/g)].map((m) => m[1])
+    expect(ids).toHaveLength(10)
+    expect(new Set(ids).size).toBe(10)
+    expect(cibles).toEqual(ids)
+  })
   it("catalogue verrouillé : champs de la variété désactivés et message conservé, stock non désactivé", () => {
     const h = rendre({}, true)
     expect(h).toContain("Variété du catalogue : ses caractéristiques ne sont modifiables que par son auteur. Seuls vos stocks sont enregistrés ici.")
