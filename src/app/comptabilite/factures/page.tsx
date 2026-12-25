@@ -323,13 +323,15 @@ export default function FacturesPage() {
       ])
 
       // Une source illisible rend le total faux : l'écran le dit, au lieu
-      // d'annoncer que tout est payé.
-      if (!ventesRes.ok || !manuellesRes.ok || !facturesRes.ok) throw new Error('Créances illisibles')
+      // d'annoncer que tout est payé. 403 : élevage fermé à ce membre, les
+      // ventes d'élevage se lisent alors dans leur copie comptable.
+      const elevageFerme = ventesRes.status === 403
+      if ((!ventesRes.ok && !elevageFerme) || !manuellesRes.ok || !facturesRes.ok) throw new Error('Créances illisibles')
       const facturesData = await facturesRes.json()
       const factures: FactureImpayee[] = Array.isArray(facturesData)
         ? facturesData
         : (facturesData.data || facturesData.factures || [])
-      const ventes = (await ventesRes.json()).data || []
+      const ventes = elevageFerme ? null : (await ventesRes.json()).data || []
       const ventesManuelles = (await manuellesRes.json()).data || []
 
       // QA cmsqlqcuq / cmsqmbfxs — l'agrégation vit dans une fonction partagée :
