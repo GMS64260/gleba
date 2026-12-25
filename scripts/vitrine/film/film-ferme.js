@@ -23,7 +23,7 @@ const T = {
 const cliente = new Telephone(matin.boite), ferme = new Telephone(matin.boite)
 const loupe = new Loupe(matin.boite), loupePoids = new Loupe(matin.boite), loupeCommande = new Loupe(matin.boite)
 
-const BARRE = `path("M0 735H390V797H0Z M173 746a22 22 0 1 0 44 0a22 22 0 1 0 -44 0Z")`
+const BARRE = `path("M0 735H390V797H0Z M173 746a22 22 0 1 1 44 0a22 22 0 1 1 -44 0Z")`
 const DEFILE_LISTE = ecrans["barre-basse"].defile, LIGNE = ecrans["liste-visee"].cibles.ligne
 const recolter = { x: centre("liste-visee", "recolter").x, y: centre("liste-visee", "recolter").y + ecrans["liste-visee"].defile - DEFILE_LISTE }
 const ligne = { x: LIGNE.x, y: LIGNE.y + ecrans["liste-visee"].defile - DEFILE_LISTE, l: LIGNE.l, h: LIGNE.h }
@@ -98,14 +98,14 @@ async function jouerMatin(t) {
   const monte = entre(t, m(2) + 0.05, m(2) + 0.95, poser), glisse = entre(t, m(6), m(6) + 0.75)
   const pose = { x: mix(1236, 800, glisse), y: mix(51, 64, glisse) + (1 - monte) * 1060, l: mix(452, 440, glisse) }
   ferme.boite.style.visibility = monte > 0 ? "visible" : "hidden"
-  ferme.placer({ ...pose, heure: t < m(6) ? "7:10" : t < TAP.valider ? "7:14" : "7:54" })
+  ferme.placer({ ...pose, heure: t < m(6) ? "7:10" : t < m(7.5) ? "7:14" : t < TAP.valider + 0.45 ? "8:46" : "8:47" })
   if (monte > 0) {
     await ferme.ecran.montrer(etats(t, COTE_FERME))
     ferme.ecran.toucher(t, GESTES_FERME)
   }
   const venue = entre(t, m(7.5), m(7.5) + 0.8, poser)
   cliente.boite.style.visibility = venue > 0 ? "visible" : "hidden"
-  cliente.placer({ x: 1350 + (1 - venue) * 640, y: 64, l: 440, heure: "7:53", fond: "#FFFEFA" })
+  cliente.placer({ x: 1350 + (1 - venue) * 640, y: 64, l: 440, heure: "8:46", fond: "#FFFEFA" })
   if (venue > 0) {
     await cliente.ecran.montrer(etats(t, COTE_CLIENTE))
     cliente.ecran.toucher(t, GESTES_CLIENTE)

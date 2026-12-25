@@ -65,7 +65,7 @@ export default function Page() {
               lignes={FAMILLES}
               note={
                 <>
-                  Troisième colonne&nbsp;: valeurs par défaut du référentiel de Gleba. Quatrième colonne&nbsp;:{" "}
+                  Délai dans Gleba&nbsp;: valeurs par défaut du référentiel. Délai conseillé&nbsp;:{" "}
                   <a href={DRIAAF} className={LIEN}>bulletin maraîchage de la DRIAAF Île-de-France, mars 2026</a>. En cas de maladie du sol
                   avérée, suivez toujours le délai le plus long.
                 </>

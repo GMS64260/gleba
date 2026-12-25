@@ -19,7 +19,7 @@ export default function GlossairePage() {
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white">
         <div className="container mx-auto flex items-center gap-4 px-4 py-4">
           <Button variant="ghost" size="sm" asChild>
-            <Link href="/aide">
+            <Link href="/aide" rel="nofollow">
               <ArrowLeft className="mr-2 h-4 w-4" />
               Centre d’aide
             </Link>

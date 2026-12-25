@@ -6,6 +6,7 @@
 // VTT=fichier : n'écrit que les sous-titres, tirés des textes du film.
 // SECONDES borne une tranche : les tronçons déjà rendus sont gardés, relancer
 // jusqu'à « terminé ». MUSIQUE : piste sonore ajoutée à l'assemblage final.
+// Le débit est borné : 15 Mo pour 68 s, lisible sans coupure sur un téléphone.
 import { spawn } from "node:child_process"
 import { once } from "node:events"
 import fs from "node:fs"
@@ -68,9 +69,9 @@ if (process.env.VTT) {
   if (faits === n) {
     fs.writeFileSync(path.join(travail, "liste.txt"), Array.from({ length: n }, (_, i) => `file '${nom(i)}'`).join("\n"))
     const musique = process.env.MUSIQUE
-    const son = musique ? ["-i", musique, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "160k", "-shortest"] : ["-an"]
+    const son = musique ? ["-i", musique, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "128k", "-shortest"] : ["-an"]
     const ff = spawn("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", path.join(travail, "liste.txt"), ...son,
-      "-c:v", "libx264", "-preset", "slow", "-crf", process.env.CRF ?? "20", "-pix_fmt", "yuv420p", "-profile:v", "high", "-g", "60",
+      "-c:v", "libx264", "-preset", "medium", "-crf", process.env.CRF ?? "28", "-maxrate", "2200k", "-bufsize", "4400k", "-pix_fmt", "yuv420p", "-profile:v", "high", "-g", "60",
       "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-movflags", "+faststart", path.join(travail, path.basename(film, ".js") + ".mp4")], { stdio: "inherit" })
     const [code] = await once(ff, "close")
     if (code) throw new Error("assemblage : " + code)
