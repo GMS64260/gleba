@@ -1,0 +1,86 @@
+{
+  "source": {"title":"Pépinière-Mesclun","version":"1.1","publisher":"INRAE","doi":"10.57745/IQVM2I","url":"https://entrepot.recherche.data.gouv.fr/dataset.xhtml?persistentId=doi:10.57745/IQVM2I","licence":"Licence Ouverte / Open Licence Etalab 2.0"},
+  "groupes": [
+    { "groupe": "Légumes-fruits", "cultures": [
+      {"nom":"Aubergine","espece":"Aubergine","lieux":[{"lieu":"Sous abri","cycles":3,"mode":["Plantation"],"pose":[[11,20]],"recolte":[[22,44]],"attente":[11,11]}]},
+      {"nom":"Concombre","espece":"Concombre","lieux":[{"lieu":"Plein champ","cycles":2,"mode":["Plantation"],"pose":[[20,27]],"recolte":[[27,35]],"attente":[7,7]},{"lieu":"Sous abri","cycles":4,"mode":["Plantation"],"pose":[[14,29]],"recolte":[[20,44]],"attente":[6,7]}]},
+      {"nom":"Cornichon","espece":"Cornichon","lieux":[{"lieu":"Plein champ","cycles":2,"mode":["Plantation"],"pose":[[20,27]],"recolte":[[26,35]],"attente":[6,6]}]},
+      {"nom":"Courge","espece":"Courge","lieux":[{"lieu":"Plein champ","cycles":4,"mode":["Semis","Plantation"],"pose":[[14,27]],"recolte":[[31,44]],"attente":[11,17]}]},
+      {"nom":"Courgette","espece":"Courgette","lieux":[{"lieu":"Plein champ","cycles":4,"mode":["Semis","Plantation"],"pose":[[18,29]],"recolte":[[22,42]],"attente":[4,7]},{"lieu":"Sous abri","cycles":2,"mode":["Plantation"],"pose":[[11,14],[33,35]],"recolte":[[18,27],[37,46]],"attente":[4,7]}]},
+      {"nom":"Maïs doux","espece":"Maïs","lieux":[{"lieu":"Plein champ","cycles":4,"mode":["Semis","Plantation"],"pose":[[16,24]],"recolte":[[31,42]],"attente":[15,15]}]},
+      {"nom":"Melon","espece":"Melon","lieux":[{"lieu":"Plein champ","cycles":3,"mode":["Plantation"],"pose":[[20,27]],"recolte":[[33,42]],"attente":[13,13]},{"lieu":"Sous abri","cycles":6,"mode":["Plantation"],"pose":[[14,27]],"recolte":[[27,42]],"attente":[13,13]}]},
+      {"nom":"Pastèque","espece":"Pastèque","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Plantation"],"pose":[[20,22]],"recolte":[[35,40]],"attente":[15,15]},{"lieu":"Sous abri","cycles":3,"mode":["Plantation"],"pose":[[16,22]],"recolte":[[31,40]],"attente":[15,15]}]},
+      {"nom":"Piment","espece":"Piment","lieux":[{"lieu":"Sous abri","cycles":2,"mode":["Plantation"],"pose":[[14,20]],"recolte":[[36,44]],"attente":[20,22]}]},
+      {"nom":"Poivron","espece":"Poivron","lieux":[{"lieu":"Sous abri","cycles":2,"mode":["Plantation"],"pose":[[14,20]],"recolte":[[24,42]],"attente":[8,10]}]},
+      {"nom":"Tomate ancienne","espece":"Tomate","lieux":[{"lieu":"Sous abri","cycles":4,"mode":["Plantation"],"pose":[[11,24]],"recolte":[[24,44]],"attente":[11,13]}]},
+      {"nom":"Tomate cerise","espece":"Tomate","lieux":[{"lieu":"Sous abri","cycles":4,"mode":["Plantation"],"pose":[[11,24]],"recolte":[[24,44]],"attente":[11,13]}]},
+      {"nom":"Tomate ronde","espece":"Tomate","lieux":[{"lieu":"Sous abri","cycles":4,"mode":["Plantation"],"pose":[[11,24]],"recolte":[[24,44]],"attente":[11,13]}]},
+      {"nom":"Fraise","espece":"Fraisier","lieux":[{"lieu":"Plein champ","cycles":3,"mode":["Plantation"],"pose":[[9,14],[27,35]],"recolte":[[14,44]],"attente":[13,39]},{"lieu":"Sous abri","cycles":3,"mode":["Plantation"],"pose":[[27,35],[48,52]],"recolte":[[14,31]],"attente":[18,39]}]}
+    ] },
+    { "groupe": "Racines et tubercules", "cultures": [
+      {"nom":"Betterave de conservation","espece":"Betterave","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Semis"],"pose":[[20,24]],"recolte":[[35,52]],"attente":[15,15]}]},
+      {"nom":"Betterave primeur","espece":"Betterave","lieux":[{"lieu":"Plein champ","cycles":2,"mode":["Semis","Plantation"],"pose":[[11,16]],"recolte":[[22,35]],"attente":[11,13]},{"lieu":"Sous abri","cycles":2,"mode":["Plantation"],"pose":[[5,7],[42,44]],"recolte":[[14,22]],"attente":[13,24]}]},
+      {"nom":"Carotte de conservation","espece":"Carotte","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Semis"],"pose":[[20,27]],"recolte":[[35,52]],"attente":[15,15]}]},
+      {"nom":"Carotte primeur","espece":"Carotte","lieux":[{"lieu":"Plein champ","cycles":2,"mode":["Semis"],"pose":[[14,20]],"recolte":[[29,37]],"attente":[15,15]},{"lieu":"Sous abri","cycles":3,"mode":["Semis"],"pose":[[9,11],[42,3]],"recolte":[[14,29]],"attente":[15,24]}]},
+      {"nom":"Céleri-rave","espece":"Céleri-rave","lieux":[{"lieu":"Plein champ","cycles":2,"mode":["Plantation"],"pose":[[16,24]],"recolte":[[33,48]],"attente":[15,17]}]},
+      {"nom":"Cerfeuil tubéreux","espece":"Cerfeuil tubéreux","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Semis"],"pose":[[5,14]],"recolte":[[24,29]],"attente":[19,19]}]},
+      {"nom":"Crosne","espece":"Crosne","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Plantation"],"pose":[[5,18]],"recolte":[[44,52]],"attente":[39,39]}]},
+      {"nom":"Navet de conservation","espece":"Navet","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Semis"],"pose":[[31,35]],"recolte":[[40,52]],"attente":[9,9]}]},
+      {"nom":"Navet primeur","espece":"Navet","lieux":[{"lieu":"Plein champ","cycles":2,"mode":["Plantation"],"pose":[[9,16]],"recolte":[[18,27]],"attente":[8,9]},{"lieu":"Sous abri","cycles":3,"mode":["Plantation"],"pose":[[1,11]],"recolte":[[9,22]],"attente":[8,9]}]},
+      {"nom":"Panais","espece":"Panais","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Semis"],"pose":[[20,24]],"recolte":[[40,52]],"attente":[20,20]}]},
+      {"nom":"Patate douce","espece":"Patate douce","lieux":[{"lieu":"Plein champ","cycles":2,"mode":["Plantation"],"pose":[[20,24]],"recolte":[[40,46]],"attente":[20,20]},{"lieu":"Sous abri","cycles":1,"mode":["Plantation"],"pose":[[20,22]],"recolte":[[37,44]],"attente":[17,17]}]},
+      {"nom":"Pomme de terre de conservation","espece":"Pomme de terre","lieux":[{"lieu":"Plein champ","cycles":2,"mode":["Plantation"],"pose":[[11,18]],"recolte":[[24,44]],"attente":[13,19]}]},
+      {"nom":"Pomme de terre primeur","espece":"Pomme de terre","lieux":[{"lieu":"Sous abri","cycles":2,"mode":["Plantation"],"pose":[[5,7],[48,50]],"recolte":[[14,27]],"attente":[13,18]}]},
+      {"nom":"Radis d'hiver","espece":"Radis noir","lieux":[{"lieu":"Plein champ","cycles":2,"mode":["Semis"],"pose":[[27,33]],"recolte":[[37,9]],"attente":[10,11]}]},
+      {"nom":"Radis rose","espece":"Radis","lieux":[{"lieu":"Plein champ","cycles":29,"mode":["Semis"],"pose":[[10,38]],"recolte":[[16,43]],"attente":[4,6]},{"lieu":"Sous abri","cycles":13,"mode":["Semis"],"pose":[[39,42],[48,10]],"recolte":[[8,16],[44,49]],"attente":[5,12]}]},
+      {"nom":"Rutabaga","espece":"Rutabaga","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Semis"],"pose":[[24,27]],"recolte":[[42,52]],"attente":[18,18]}]},
+      {"nom":"Salsifis","espece":"Salsifis","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Semis"],"pose":[[9,22]],"recolte":[[40,14]],"attente":[31,31]}]},
+      {"nom":"Scorsonère","espece":"Scorsonère","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Semis"],"pose":[[9,18]],"recolte":[[40,48]],"attente":[31,31]}]},
+      {"nom":"Topinambour","espece":"Topinambour","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Plantation"],"pose":[[7,18]],"recolte":[[42,14]],"attente":[35,35]}]}
+    ] },
+    { "groupe": "Choux", "cultures": [
+      {"nom":"Brocoli","espece":"Chou brocoli","lieux":[{"lieu":"Plein champ","cycles":3,"mode":["Plantation"],"pose":[[11,31]],"recolte":[[22,48]],"attente":[11,13]},{"lieu":"Sous abri","cycles":2,"mode":["Plantation"],"pose":[[5,11]],"recolte":[[16,24]],"attente":[11,11]}]},
+      {"nom":"Chou cabus et chou pointu","espece":"Chou pommé","lieux":[{"lieu":"Plein champ","cycles":6,"mode":["Plantation"],"pose":[[14,29]],"recolte":[[27,14]],"attente":[13,17]},{"lieu":"Sous abri","cycles":2,"mode":["Plantation"],"pose":[[5,7],[40,42]],"recolte":[[14,22]],"attente":[13,26]}]},
+      {"nom":"Chou chinois","espece":"Chou de Chine","lieux":[{"lieu":"Plein champ","cycles":6,"mode":["Plantation"],"pose":[[14,16],[31,35]],"recolte":[[20,27],[35,48]],"attente":[4,9]},{"lieu":"Sous abri","cycles":6,"mode":["Semis","Plantation"],"pose":[[5,11],[35,37]],"recolte":[[14,22],[44,5]],"attente":[7,11]}]},
+      {"nom":"Chou de Bruxelles","espece":"Chou de Bruxelles","lieux":[{"lieu":"Plein champ","cycles":4,"mode":["Plantation"],"pose":[[20,29]],"recolte":[[40,11]],"attente":[20,21]}]},
+      {"nom":"Chou de Milan","espece":"Chou frisé","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Plantation"],"pose":[[27,29]],"recolte":[[44,18]],"attente":[17,17]}]},
+      {"nom":"Chou kale","espece":"Chou kale","lieux":[{"lieu":"Plein champ","cycles":6,"mode":["Plantation"],"pose":[[20,31]],"recolte":[[35,14]],"attente":[15,16]}]},
+      {"nom":"Chou-rave","espece":"Chou-rave","lieux":[{"lieu":"Plein champ","cycles":6,"mode":["Plantation"],"pose":[[9,33]],"recolte":[[20,44]],"attente":[8,11]},{"lieu":"Sous abri","cycles":3,"mode":["Plantation"],"pose":[[1,7],[35,37]],"recolte":[[14,20],[44,48]],"attente":[9,13]}]},
+      {"nom":"Chou romanesco","espece":"Chou romanesco","lieux":[{"lieu":"Plein champ","cycles":3,"mode":["Plantation"],"pose":[[20,31]],"recolte":[[35,48]],"attente":[15,16]}]},
+      {"nom":"Chou-fleur","espece":"Chou-fleur","lieux":[{"lieu":"Plein champ","cycles":7,"mode":["Plantation"],"pose":[[11,31]],"recolte":[[1,52]],"attente":[11,34]}]}
+    ] },
+    { "groupe": "Salades et légumes-feuilles", "cultures": [
+      {"nom":"Blette","espece":"Blette","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Plantation"],"pose":[[11,14]],"recolte":[[20,29]],"attente":[9,9]},{"lieu":"Sous abri","cycles":1,"mode":["Plantation"],"pose":[[35,37]],"recolte":[[44,18]],"attente":[9,9]}]},
+      {"nom":"Cardon","espece":"Cardon","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Semis"],"pose":[[20,22]],"recolte":[[42,50]],"attente":[22,22]}]},
+      {"nom":"Céleri-branche","espece":"Céleri branche","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Plantation"],"pose":[[20,24]],"recolte":[[31,48]],"attente":[11,11]},{"lieu":"Sous abri","cycles":2,"mode":["Plantation"],"pose":[[5,7],[40,42]],"recolte":[[5,27]],"attente":[13,17]}]},
+      {"nom":"Chicorée frisée et scarole","espece":"Chicorée frisée","lieux":[{"lieu":"Plein champ","cycles":2,"mode":["Plantation"],"pose":[[11,14],[33,35]],"recolte":[[20,24],[42,52]],"attente":[9,9]},{"lieu":"Sous abri","cycles":3,"mode":["Plantation"],"pose":[[5,7],[37,44]],"recolte":[[46,20]],"attente":[9,15]}]},
+      {"nom":"Endive","espece":"Endive","lieux":[{"lieu":"Plein champ","cycles":3,"mode":["Semis"],"pose":[[16,24]],"recolte":[[40,50]],"attente":[24,24]}]},
+      {"nom":"Épinard","espece":"Épinard","lieux":[{"lieu":"Plein champ","cycles":3,"mode":["Plantation"],"pose":[[11,18],[33,35]],"recolte":[[20,27],[40,50]],"attente":[6,9]},{"lieu":"Sous abri","cycles":6,"mode":["Plantation"],"pose":[[1,7],[35,42]],"recolte":[[42,22]],"attente":[7,10]}]},
+      {"nom":"Fenouil","espece":"Fenouil","lieux":[{"lieu":"Plein champ","cycles":5,"mode":["Plantation"],"pose":[[14,33]],"recolte":[[24,46]],"attente":[10,11]},{"lieu":"Sous abri","cycles":4,"mode":["Plantation"],"pose":[[5,11],[37,40]],"recolte":[[7,24]],"attente":[11,22]}]},
+      {"nom":"Laitue","espece":"Laitue","lieux":[{"lieu":"Plein champ","cycles":16,"mode":["Plantation"],"pose":[[9,37]],"recolte":[[18,45]],"attente":[5,9]},{"lieu":"Sous abri","cycles":15,"mode":["Plantation"],"pose":[[39,9]],"recolte":[[7,19],[46,52]],"attente":[7,15]}]},
+      {"nom":"Mâche","espece":"Mâche","lieux":[{"lieu":"Plein champ","cycles":2,"mode":["Plantation"],"pose":[[33,37]],"recolte":[[37,44]],"attente":[4,5]},{"lieu":"Sous abri","cycles":9,"mode":["Plantation"],"pose":[[37,5]],"recolte":[[42,18]],"attente":[4,11]}]},
+      {"nom":"Roquette","espece":"Roquette","lieux":[{"lieu":"Plein champ","cycles":23,"mode":[],"pose":[[14,36]],"recolte":[[20,43]],"attente":[4,6]},{"lieu":"Sous abri","cycles":8,"mode":[],"pose":[[9,13],[37,40]],"recolte":[[16,20],[43,47]],"attente":[5,7]}]}
+    ] },
+    { "groupe": "Bulbes et poireau", "cultures": [
+      {"nom":"Ail sec","espece":"Ail","lieux":[{"lieu":"Plein champ","cycles":3,"mode":["Plantation"],"pose":[[3,7],[40,48]],"recolte":[[27,35]],"attente":[28,39]},{"lieu":"Sous abri","cycles":2,"mode":["Plantation"],"pose":[[3,7],[44,48]],"recolte":[[27,33]],"attente":[26,35]}]},
+      {"nom":"Ail nouveau","espece":"Ail","lieux":[{"lieu":"Plein champ","cycles":2,"mode":["Plantation"],"pose":[[3,7],[44,48]],"recolte":[[16,24]],"attente":[17,24]},{"lieu":"Sous abri","cycles":2,"mode":["Plantation"],"pose":[[3,7],[44,48]],"recolte":[[11,22]],"attente":[15,19]}]},
+      {"nom":"Échalote","espece":"Échalote","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Plantation"],"pose":[[5,11]],"recolte":[[22,31]],"attente":[17,17]}]},
+      {"nom":"Cébette","espece":"Ciboule-cébette","lieux":[{"lieu":"Sous abri","cycles":2,"mode":["Plantation"],"pose":[[37,44]],"recolte":[[7,16]],"attente":[21,22]}]},
+      {"nom":"Oignon de conservation","espece":"Oignon","lieux":[{"lieu":"Plein champ","cycles":2,"mode":["Plantation"],"pose":[[9,18]],"recolte":[[31,40]],"attente":[19,22]}]},
+      {"nom":"Oignon botte","espece":"Oignon","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Plantation"],"pose":[[9,11]],"recolte":[[22,29]],"attente":[13,13]},{"lieu":"Sous abri","cycles":4,"mode":["Plantation"],"pose":[[5,7],[37,44]],"recolte":[[14,27]],"attente":[15,29]}]},
+      {"nom":"Poireau","espece":"Poireau","lieux":[{"lieu":"Plein champ","cycles":4,"mode":["Plantation"],"pose":[[11,29]],"recolte":[[27,16]],"attente":[15,19]},{"lieu":"Sous abri","cycles":1,"mode":["Plantation"],"pose":[[5,7]],"recolte":[[20,27]],"attente":[15,15]}]}
+    ] },
+    { "groupe": "Pois, fèves et haricots", "cultures": [
+      {"nom":"Fève","espece":"Fève","lieux":[{"lieu":"Plein champ","cycles":2,"mode":["Plantation"],"pose":[[5,7],[42,46]],"recolte":[[20,29]],"attente":[19,30]},{"lieu":"Sous abri","cycles":2,"mode":["Plantation"],"pose":[[5,7],[44,46]],"recolte":[[16,24]],"attente":[15,24]}]},
+      {"nom":"Haricot à écosser","espece":"Haricot sec","lieux":[{"lieu":"Plein champ","cycles":9,"mode":["Semis"],"pose":[[18,29]],"recolte":[[31,44]],"attente":[13,16]}]},
+      {"nom":"Haricot vert","espece":"Haricot vert","lieux":[{"lieu":"Plein champ","cycles":7,"mode":["Semis"],"pose":[[16,31]],"recolte":[[27,44]],"attente":[10,11]},{"lieu":"Sous abri","cycles":4,"mode":["Plantation"],"pose":[[11,29]],"recolte":[[22,44]],"attente":[8,11]}]},
+      {"nom":"Petit pois et pois mange-tout","espece":"Petit pois","lieux":[{"lieu":"Plein champ","cycles":2,"mode":["Plantation"],"pose":[[9,11]],"recolte":[[20,27]],"attente":[11,13]},{"lieu":"Sous abri","cycles":4,"mode":["Semis","Plantation"],"pose":[[5,7],[42,44]],"recolte":[[14,22]],"attente":[11,26]}]}
+    ] },
+    { "groupe": "Aromatiques", "cultures": [
+      {"nom":"Basilic","espece":"Basilic","lieux":[{"lieu":"Sous abri","cycles":4,"mode":["Plantation"],"pose":[[16,31]],"recolte":[[22,44]],"attente":[6,7]}]},
+      {"nom":"Ciboulette","espece":"Ciboulette","lieux":[{"lieu":"Plein champ","cycles":1,"mode":["Plantation"],"pose":[[9,11]],"recolte":[[18,46]],"attente":[9,9]},{"lieu":"Sous abri","cycles":1,"mode":["Plantation"],"pose":[[35,37]],"recolte":[[42,20]],"attente":[7,7]}]},
+      {"nom":"Coriandre","espece":"Coriandre","lieux":[{"lieu":"Plein champ","cycles":5,"mode":["Plantation"],"pose":[[9,11],[18,33]],"recolte":[[16,42]],"attente":[4,7]},{"lieu":"Sous abri","cycles":3,"mode":["Plantation"],"pose":[[5,7],[37,44]],"recolte":[[44,16]],"attente":[6,7]}]},
+      {"nom":"Persil","espece":"Persil","lieux":[{"lieu":"Plein champ","cycles":5,"mode":["Plantation"],"pose":[[9,11],[18,33]],"recolte":[[16,44]],"attente":[4,7]},{"lieu":"Sous abri","cycles":3,"mode":["Plantation"],"pose":[[5,7],[37,44]],"recolte":[[44,16]],"attente":[6,7]}]}
+    ] }
+  ]
+}
