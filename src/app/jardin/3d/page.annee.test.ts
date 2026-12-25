@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const stables = vi.hoisted(() => ({ recherche: new URLSearchParams(), fond: { fond: null, loading: false } }))
 vi.mock("next/navigation", () => ({ useSearchParams: () => stables.recherche }))
 vi.mock("@/hooks/use-fond-plan", () => ({ useFondPlan: () => stables.fond }))
+vi.mock("@/hooks/use-exploitation", () => ({ useExploitation: () => ({ contexte: { tenantId: "ferme" }, peutEcrire: true }) }))
 vi.mock("@/components/garden/garden3d", () => ({
   Garden3DView: ({ data, heureSolaire, voirContacts, onSelectPlanche }: Garden3DViewProps) => {
     const planche = data.planches[0]
@@ -32,6 +33,7 @@ beforeEach(() => {
     if (url === "/api/objets-jardin?parcelle=all") return Response.json([{ id: "objet-fictif", type: "serre" }])
     if (url === "/api/arbres?parcelle=all" || url === "/api/carte") return Response.json([])
     if (/^\/api\/jardin\?annee=202[678]&parcelle=all$/.test(url)) return Response.json([])
+    if (url === "/api/cultures/irriguer?annee=2026") return Response.json({ error: "Non compris." }, { status: 403 })
     throw new Error(`Requête inattendue : ${url}`)
   }))
 })
@@ -93,6 +95,46 @@ describe("vue 3D — date et parcelle de l'adresse (FB-USFJJD)", () => {
   })
 })
 
+describe("vue 3D — l'adresse suit la date affichée", () => {
+  afterEach(() => {
+    stables.recherche = new URLSearchParams()
+    window.history.replaceState(null, "", "/")
+  })
+
+  function ouvrir(recherche: string) {
+    stables.recherche = new URLSearchParams(recherche)
+    window.history.replaceState(null, "", `/jardin/3d?${recherche}`)
+    render(createElement(Jardin3DPage))
+  }
+
+  it("écrit la nouvelle date, comme en 2D, sans ajouter de page à l'historique", async () => {
+    ouvrir("annee=2027&parcelle=all&date=2027-07-14")
+    const pages = window.history.length
+    fireEvent.click(await screen.findByRole("button", { name: "+1 an" }))
+    await waitFor(() => expect(window.location.search).toBe("?annee=2028&parcelle=all&date=2028-07-14"))
+    fireEvent.change(screen.getByLabelText("Choisir la date du plan"), { target: { value: "2026-03-02" } })
+    await waitFor(() => expect(window.location.search).toBe("?annee=2026&parcelle=all&date=2026-03-02"))
+    expect(window.location.pathname).toBe("/jardin/3d")
+    expect(window.history.length).toBe(pages)
+  })
+
+  it("retire la date au retour à aujourd'hui : un lien gardé rouvre le jour même", async () => {
+    ouvrir("annee=2027&parcelle=all&date=2027-07-14")
+    fireEvent.click(await screen.findByText("Aujourd'hui"))
+    await waitFor(() => expect(window.location.search).toBe("?annee=2026&parcelle=all"))
+  })
+
+  it("n'écrit qu'une fois pour toute une glissade du curseur", async () => {
+    ouvrir("annee=2026&parcelle=all")
+    const curseur = await screen.findByLabelText("Faire défiler le temps")
+    const remplacer = vi.spyOn(window.history, "replaceState")
+    for (let jour = 0; jour < 120; jour++) fireEvent.change(curseur, { target: { value: String(jour) } })
+    await waitFor(() => expect(window.location.search).toBe("?annee=2026&parcelle=all&date=2026-04-30"))
+    expect(remplacer).toHaveBeenCalledTimes(1)
+    remplacer.mockRestore()
+  })
+})
+
 describe("projection à la date du plan", () => {
   it("affiche la saison, transmet l'heure et active les contacts sur la planche mixte sélectionnée", async () => {
     const charger = vi.mocked(fetch).getMockImplementation()!
@@ -116,7 +158,8 @@ describe("projection à la date du plan", () => {
     expect(screen.getByText("1 janvier 2026")).toBeTruthy()
     fireEvent.click(screen.getByText("Aujourd'hui"))
     expect(screen.getByText("1 décembre 2026")).toBeTruthy()
-    expect(fetch).toHaveBeenCalledTimes(4)
+    // Objets, arbres, carte, plan de l'année et conseil d'arrosage : une fois chacun.
+    expect(fetch).toHaveBeenCalledTimes(5)
   })
 
   it("rejoint les étapes de la campagne depuis une planche vide et garde la frise accessible", async () => {

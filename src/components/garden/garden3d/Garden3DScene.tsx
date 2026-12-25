@@ -6,12 +6,15 @@ import { Html, OrbitControls } from "@react-three/drei"
 import * as THREE from "three"
 
 import type { Garden3DData, Garden3DFond, Objet3D, Planche3D } from "./types"
+import type { EauPlanche } from "@/lib/jardin/arrosage-plan"
+import { phraseEtatEau } from "@/lib/jardin/phrases-eau"
 import { abriPlanche, estAbri } from "@/lib/jardin/abris-plan"
 import { computeLayout } from "./layout"
 import { OBJET_COLORS, shade } from "./procedural"
 import { modeleCulture, useCatalogue3D, type Catalogue3D } from "./modeles"
 import { Vegetation, Verger, Haie, Pepiniere } from "./Vegetation"
 import { SOL, Allee, Lisiere, Prairie, Terre, Surface } from "./Sol"
+import { SolsVivants } from "./TerreEau"
 import { Bois, Abri } from "./Structures"
 import { Ressource } from "./Ressource"
 import { typeObjet } from "@/lib/jardin/objets-plan"
@@ -52,6 +55,8 @@ interface BedProps {
   catalogue?: Catalogue3D
   apercu?: ApercuGlb
   p: Planche3D
+  /** État d'eau de la planche, calque « Arrosage » allumé. */
+  eau?: EauPlanche
   objets: Objet3D[]
   hovered: boolean
   selected: boolean
@@ -61,7 +66,7 @@ interface BedProps {
   onSelect?: (planche: Planche3D) => void
 }
 
-const Bed = React.memo(function Bed({ p, objets, hovered, selected, voirContacts, apercu, catalogue, onHover, onSelect, budget }: BedProps) {
+const Bed = React.memo(function Bed({ p, eau, objets, hovered, selected, voirContacts, apercu, catalogue, onHover, onSelect, budget }: BedProps) {
   const L = Math.max(0.01, p.largeur ?? 1)
   const P = Math.max(0.01, p.longueur ?? 1)
   const cx = (p.posX ?? 0) + L / 2
@@ -81,7 +86,7 @@ const Bed = React.memo(function Bed({ p, objets, hovered, selected, voirContacts
 
   return (
     <group position={[cx, 0, cz]} rotation={[0, rotY, 0]}>
-      <Terre l={L} p={P} graine={seed} plants={plants} />
+      <Terre l={L} p={P} graine={seed} plants={plants} aspect={eau?.aspect} />
       <Lisiere l={L} p={P} graine={seed} />
       {(hovered || selected) && <Contour l={L} p={P} selected={selected} />}
       {/* Cible de survol invisible couvrant le volume de la planche (cultures
@@ -95,7 +100,7 @@ const Bed = React.memo(function Bed({ p, objets, hovered, selected, voirContacts
         <boxGeometry args={[L, cible, P]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
-      {fields.map(({ id, culture, ...lot }) => <Vegetation key={id} {...lot} url={apercu && apercu.nom === culture.espece.id ? apercu.url : modeleCulture(catalogue, culture, lot.croissance, hashId(id))} baseY={SOL - 0.006} />)}
+      {fields.map(({ id, culture, ...lot }) => <Vegetation key={id} {...lot} url={apercu && apercu.nom === culture.espece.id ? apercu.url : modeleCulture(catalogue, culture, lot.croissance, hashId(id))} baseY={SOL - 0.006} fletrissement={eau?.fletris[culture.id]} />)}
       {voirContacts && cultures.length > 1 && <Contacts lots={fields} />}
       {abri && <Abri l={L} p={P} bas={abri === "bas"} />}
       {/* Encart de détails au survol — taille fixe (lisible à tout zoom) */}
@@ -132,6 +137,7 @@ const Bed = React.memo(function Bed({ p, objets, hovered, selected, voirContacts
             ) : (
               <div style={{ color: "#6b7a70", fontStyle: "italic" }}>Aucune culture en cours</div>
             )}
+            {eau && eau.inconnu !== "sans-culture" && <div style={{ marginTop: 6, fontWeight: 600 }}>{phraseEtatEau(eau)}</div>}
           </div>
         </Html>
       )}
@@ -256,6 +262,8 @@ export interface Garden3DSceneProps {
   cadrage?: Cadrage
   onReady?: () => void
   data: Garden3DData
+  /** Manque d'eau par planche ; absent, la scène ne montre rien de l'arrosage. */
+  eau?: ReadonlyMap<string, EauPlanche>
   fond?: Garden3DFond | null
   autoRotate?: boolean
   showLabels?: boolean
@@ -303,7 +311,7 @@ function Navigation({ size, cx, cz, autoRotate, cadrage, bandeaux }: {
 }
 
 export default function Garden3DScene({
-  data, fond, autoRotate = false, showLabels = false, selectedPlancheId = null, onSelectPlanche,
+  data, eau, fond, autoRotate = false, showLabels = false, selectedPlancheId = null, onSelectPlanche,
   catalogue: fourni, chargeCatalogue = true, children, apercu, paysage = false, heureSolaire = 14, voirContacts = false, cadrage, onReady, bandeaux = 0,
 }: Garden3DSceneProps) {
   const { cx, cz, size } = React.useMemo(() => computeLayout(data, fond), [data, fond])
@@ -355,26 +363,30 @@ export default function Garden3DScene({
       />
       <Prairie size={size} saison={saison} />
       {paysage && <Paysage size={size} saison={saison} />}
+      <SolsVivants>
       <Pepiniere>
         <group position={[-cx, 0, -cz]}>
           {children}
           {fond && <Ressource key={fond.image} fallback={null}><Fond fond={fond} /></Ressource>}
           {data.planches.map((p) => (
             <Bed
-              key={`b-${p.id}`} p={p} objets={data.objets} budget={budget}
+              key={`b-${p.id}`} p={p} eau={eau?.get(p.id)} objets={data.objets} budget={budget}
               apercu={apercu} catalogue={catalogue}
               voirContacts={voirContacts && (!selectedPlancheId || selectedPlancheId === p.id)}
               hovered={hoverBed === p.id} selected={selectedPlancheId === p.id}
               onHover={setHoverBed} onSelect={onSelectPlanche}
             />
           ))}
-          {showLabels && <Etiquettes planches={data.planches} cx={cx} cz={cz} survolId={hoverBed} selectionId={selectedPlancheId} />}
+          {(showLabels || eau) && (
+            <Etiquettes planches={data.planches} eau={eau} noms={showLabels} cx={cx} cz={cz} survolId={hoverBed} selectionId={selectedPlancheId} />
+          )}
           {data.objets.map((o) => (
             <Objet key={`o-${o.id}`} o={o} />
           ))}
           <Verger arbres={data.arbres} semaine={semaine} catalogue={catalogue} />
         </group>
       </Pepiniere>
+      </SolsVivants>
       <Navigation size={size} cx={cx} cz={cz} cadrage={cadrage} autoRotate={autoRotate} bandeaux={bandeaux} />
     </Canvas>
   )
