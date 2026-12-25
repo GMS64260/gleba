@@ -147,7 +147,7 @@ function reperer(noms: string[]): Colonnes | null {
         .map((v, i) => ({ v, i }))
         .filter(
           ({ v }) =>
-            /^(?:montant|amount)/.test(v) && !/franc(?!s?cfp)|frf|tva|vat|solde|devise|^montantht$/.test(v),
+            /^(?:montant|amount)/.test(v) && !/franc(?!s?(?:cfp|pacifique))|frf|tva|vat|solde|devise|^montantht$/.test(v),
         )
       montant = (candidats.find(({ v }) => v.includes('eur')) ?? candidats[0])?.i ?? -1
     }

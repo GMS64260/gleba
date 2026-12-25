@@ -137,6 +137,7 @@ describe('devise du relevé (FB-QWHXIC)', () => {
     ['colonne Devise vide ou sans objet', panier('Montant;Devise', '29,52;', '30,00;-', '31,00;N/A'), 'EUR'],
     ['autre devise dans une colonne qui n’est pas lue', panier('Montant(EUROS);Montant(FRANCS);Devise locale', '29,52;193,64;USD'), 'EUR'],
     ['francs CFP écrits en toutes lettres', panier('Montant (francs CFP);Devise', '3 500;F CFP'), 'XPF'],
+    ['la devise en toutes lettres dans le nom de la colonne', panier('Montant en francs Pacifique', '3 500'), 'XPF'],
     ['montants suivis de leur devise', panier('Montant', '3 500 XPF', '1 200 F CFP'), 'XPF'],
     ['les noms courants du franc CFP', panier('Montant;Devise', ...['Franc Pacifique', 'Francs', 'Frs', 'Fr', 'F', 'Frs CFP', 'F.CFP', 'CFP'].map((d) => `3 500;${d}`)), 'XPF'],
     ['une devise que Gleba ne gère pas, sur un compte de cette devise', panier('Amount (CHF)', '29.52'), 'CHF'],
