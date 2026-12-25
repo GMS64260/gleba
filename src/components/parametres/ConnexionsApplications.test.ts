@@ -135,6 +135,15 @@ describe("ce qu’elles ont noté", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Annuler/ })).toBeNull())
   })
 
+  it("corrigée depuis, la fiche le dit avant l’accord", async () => {
+    etat = { ...etat, actions: [{ ...SAISIE, avertissement: "Elle a été corrigée depuis dans Gleba : 4 kg au lieu de 3 kg." }] }
+    ouvrir()
+    fireEvent.click(await screen.findByRole("button", { name: /^Annuler/ }))
+    expect((await screen.findByRole("dialog")).textContent).toContain("4 kg au lieu de 3 kg")
+    await choisir("La garder")
+    expect(envois).toEqual([])
+  })
+
   it("annulation refusée : la raison du serveur, et on peut recommencer", async () => {
     etat = { ...etat, actions: [SAISIE] }
     repondre = (methode) => (methode === "DELETE" ? refus("Cette récolte est déjà vendue.", 409) : undefined)

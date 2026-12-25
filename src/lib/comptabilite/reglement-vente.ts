@@ -4,7 +4,7 @@ import type { Prisma, VenteManuelle } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { cleMiroirReglement, estAcompteReservation, venteAnnuleePar } from './cle-reglement'
 import { chargerNetsVentesAnnulees } from './commandes-annulees'
-import { verifierPointageDetaille } from './suivi-reglement-source'
+import { verifierModeDetaille, verifierPointageDetaille } from './suivi-reglement-source'
 import { modeEncaisse } from './vente-commande'
 
 export class ReglementVenteError extends Error {}
@@ -82,6 +82,7 @@ export async function enregistrerReglementVente(
           ? 'Cette commande est annulée : son mode de règlement ne se modifie plus. Un remboursement s’enregistre sur la commande, dans la boutique.'
           : 'Cette réservation est annulée : son règlement ne se modifie plus. Un remboursement s’enregistre sur la réservation, dans Élevage.')
       }
+      if (!annulee) await verifierModeDetaille(tx, userId, cleMiroirReglement('vente', courante), modeChange(data, courante))
       return tx.venteManuelle.update({ where: { id: courante.id, userId }, data })
     }
     // Un acompte est une somme reçue, sans règlement à suivre : rendu dû ici, il

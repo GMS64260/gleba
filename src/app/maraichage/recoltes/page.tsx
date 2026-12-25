@@ -512,6 +512,28 @@ export default function RecoltesPage() {
     }
   }
 
+  // Une vente saisie par erreur s'annule ici, comme au verger ; facturée, elle se corrige par un avoir.
+  const handleAnnulerVente = async (recolte: RecolteWithRelations) => {
+    if (!(await confirmDialog("Annuler cette vente ? Le lot revient en stock et sa recette est retirée de la comptabilité.", { confirmLabel: "Annuler la vente", cancelLabel: "Conserver la vente", variant: "warning" }))) return
+    try {
+      const res = await fetch(`/api/recoltes/${recolte.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        // Rien de la vente ne reste sur le lot : son prix servait ensuite à valoriser le stock.
+        body: JSON.stringify({ statut: "en_stock", prixKg: null, prixTotal: null, dateVente: null, clientId: null, clientNom: null }),
+      })
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null)
+        toast({ variant: "destructive", title: "Annulation refusée", description: payload?.error || "La vente n’a pas pu être annulée." })
+        return
+      }
+      toast({ title: "Vente annulée", description: "Le lot est revenu en stock." })
+      fetchData()
+    } catch {
+      toast({ title: "Erreur", description: "Gleba ne répond pas. Vérifiez votre connexion, puis réessayez.", variant: "destructive" })
+    }
+  }
+
   const handleRemettreEnStock = async (recolte: RecolteWithRelations) => {
     if (!(await confirmDialog("Remettre ce lot en stock ? La sortie sera annulée."))) return
     try {
@@ -860,6 +882,7 @@ export default function RecoltesPage() {
                         <TableHead>Client</TableHead>
                         <TableHead>Facture</TableHead>
                         <TableHead>Communauté</TableHead>
+                        <TableHead className="text-right">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -897,6 +920,13 @@ export default function RecoltesPage() {
                             ) : "-"}
                           </TableCell>
                           <TableCell><BoutonPartagerRecolte recolteId={r.id} /></TableCell>
+                          <TableCell className="text-right">
+                            {!r.factureId && (
+                              <Button variant="ghost" size="sm" className="text-red-700" onClick={() => handleAnnulerVente(r)}>
+                                Annuler la vente
+                              </Button>
+                            )}
+                          </TableCell>
                         </TableRow>
                       ))}
                     </TableBody>

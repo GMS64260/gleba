@@ -145,26 +145,33 @@ export async function rattacherReglementsFacture(
   })
 }
 
+type ChangementDeMode = { voulu: string | null | undefined; actuel: string | null | undefined }
+
 /**
- * Un ancien booléen ne peut pas écraser un journal de versements détaillés, ni un
- * mode changé sur la pièce contredire celui d'un versement : la banque et le FEC
- * lisent le journal, l'écran montrait l'autre.
+ * Un mode changé sur la pièce ne contredit pas celui d'un versement : la banque et
+ * le FEC lisent le journal, l'écran montrait l'autre.
  */
+export async function verifierModeDetaille(db: Db, userId: string, cle: string, { voulu, actuel }: ChangementDeMode) {
+  if (!voulu || voulu === 'À crédit' || voulu === actuel) return
+  const suivi = await suiviReglementParCle(db, userId, cle)
+  if (suivi && (await lireVersementsActifs(db, userId, suivi.dossierId)).some((v) => v.modeReglement !== voulu))
+    throw new ErreurReglement(
+      'Ce paiement est détaillé dans Règlements, avec son mode. Pour le changer, annulez ce versement, puis notez-le de nouveau.',
+    )
+}
+
+/** Un ancien booléen ne peut pas écraser un journal de versements détaillés, ni un mode le contredire. */
 export async function verifierPointageDetaille(
   db: Db,
   userId: string,
   cle: string,
   montant: number,
   paye?: boolean,
-  mode?: { voulu: string | null | undefined; actuel: string | null | undefined },
+  mode?: ChangementDeMode,
 ) {
   const suivi = await suiviReglementParCle(db, userId, cle)
   if (!suivi) return {}
-  if (mode?.voulu && mode.voulu !== 'À crédit' && mode.voulu !== mode.actuel
-    && (await lireVersementsActifs(db, userId, suivi.dossierId)).some((v) => v.modeReglement !== mode.voulu))
-    throw new ErreurReglement(
-      'Ce paiement est détaillé dans Règlements, avec son mode. Pour le changer, annulez ce versement, puis notez-le de nouveau.',
-    )
+  if (mode) await verifierModeDetaille(db, userId, cle, mode)
   const total = enCentimes(montant)
   if (typeof paye === 'boolean' && paye !== suivi.regle >= total)
     throw new ErreurReglement(

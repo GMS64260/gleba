@@ -38,6 +38,8 @@ interface Saisie {
   le: string
   annulee: boolean
   annulable: boolean
+  /** À lire avant de l'annuler : fiche corrigée depuis, paiement rapproché de la banque. */
+  avertissement: string | null
 }
 
 interface Connexions {
@@ -285,7 +287,7 @@ function LigneSaisie({ saisie: s, recharger }: { saisie: Saisie; recharger: () =
   const [reponse, setReponse] = React.useState<{ texte: string; refus?: boolean } | null>(null)
 
   async function annuler(bouton: HTMLElement) {
-    if (occupe || !await confirmer(bouton, `${s.resume}\n\nGleba supprimera ce que cette saisie a créé.`, { title: "Annuler cette saisie ?", confirmLabel: "Annuler la saisie", cancelLabel: "La garder" })) return
+    if (occupe || !await confirmer(bouton, [s.resume, s.avertissement, "Gleba supprimera ce que cette saisie a créé."].filter(Boolean).join("\n\n"), { title: "Annuler cette saisie ?", confirmLabel: "Annuler la saisie", cancelLabel: "La garder" })) return
     setOccupe(true)
     setReponse(null)
     try {
