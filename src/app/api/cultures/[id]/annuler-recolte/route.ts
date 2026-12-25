@@ -63,7 +63,7 @@ export async function POST(_request: NextRequest, { params }: RouteParams) {
       await verrouillerCultures(tx, userId, [cultureId], 'sansCle')
       const culture = await tx.culture.findFirst({
         where: { id: cultureId, userId },
-        select: { id: true, recolteFaite: true, finRecolte: true, ...SELECT_ETAPES },
+        select: { id: true, finRecolte: true, ...SELECT_ETAPES },
       })
       if (!culture) throw new Refus(`Culture #${cultureId} non trouvée`, 404)
 
