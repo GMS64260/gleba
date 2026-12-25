@@ -117,16 +117,16 @@ export default async function ReferentielPage({ searchParams }: PageProps) {
       }
     >
       <Breadcrumb items={[{ label: "Référentiel", href: "/referentiel" }]} />
-      <div className="mx-auto max-w-6xl px-4 pb-16 pt-6 sm:px-6 sm:pt-8">
-        <h1 className={`max-w-4xl ${TITRE_PAGE}`}>{catalogueTotal} fiches de culture : périodes, besoins, variétés et voisinages</h1>
+      <div className="mx-auto max-w-[75rem] px-4 pb-16 pt-6 sm:px-6 sm:pt-8">
+        <h1 className={`max-w-4xl ${TITRE_PAGE}`}>{catalogueTotal} fiches de culture&nbsp;: périodes, besoins, variétés et voisinages</h1>
         <p className="mt-5 max-w-2xl text-[19px] leading-relaxed text-ardoise">
-          Quand semer, planter ou récolter : les légumes et les fruitiers courants en métropole ont leur calendrier.
+          Quand semer, planter ou récolter&nbsp;: les légumes et les fruitiers courants en métropole ont leur calendrier.
           Pour chaque plante, la fiche réunit ce que le catalogue connaît de ses besoins, de ses variétés, de ses
           voisinages et de ses itinéraires techniques. En tout, {varietes} variétés et {itps} itinéraires, en lecture
           libre et sans compte.
         </p>
         <p className="mt-3 max-w-2xl text-[17px] leading-relaxed text-ardoise">
-          Le catalogue compte aussi des cultures tropicales : igname, manioc, dachine, letchi, manguier, vanille.
+          Le catalogue compte aussi des cultures tropicales&nbsp;: igname, manioc, dachine, letchi, manguier, vanille.
         </p>
 
         {/* La clé remonte le formulaire quand les filtres changent : React ne réapplique
@@ -214,7 +214,7 @@ export default async function ReferentielPage({ searchParams }: PageProps) {
           <div>
             <h2 className={TITRE_BLOC}>Corriger ou compléter</h2>
             <p className="mt-2 text-[16px] leading-relaxed text-ardoise">
-              Une date fausse, une variété absente, une photo à ajouter : proposez-la depuis la fiche, elle est relue avant
+              Une date fausse, une variété absente, une photo à ajouter&nbsp;: proposez-la depuis la fiche, elle est relue avant
               publication. Les échanges se font dans <Link href="/communaute" className={LIEN}>la communauté</Link>.
             </p>
           </div>

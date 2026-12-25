@@ -49,7 +49,7 @@ export default function Page() {
         <>
           <p>
             La rotation des cultures, c&apos;est attendre trois à cinq ans avant de remettre la même famille de légumes sur une
-            planche. On compte par famille, pas par légume : après des tomates, les pommes de terre et les poivrons attendent aussi.
+            planche. On compte par famille, pas par légume&nbsp;: après des tomates, les pommes de terre et les poivrons attendent aussi.
           </p>
           <p>Voici le délai de chaque famille, un exemple complet sur quatre ans et la façon de le tenir sans se perdre.</p>
         </>
@@ -65,7 +65,7 @@ export default function Page() {
               lignes={FAMILLES}
               note={
                 <>
-                  Troisième colonne : valeurs par défaut du référentiel de Gleba. Quatrième colonne :{" "}
+                  Troisième colonne&nbsp;: valeurs par défaut du référentiel de Gleba. Quatrième colonne&nbsp;:{" "}
                   <a href={DRIAAF} className={LIEN}>bulletin maraîchage de la DRIAAF Île-de-France, mars 2026</a>. En cas de maladie du sol
                   avérée, suivez toujours le délai le plus long.
                 </>
@@ -85,19 +85,19 @@ export default function Page() {
                 lignes={QUATRE_ANS}
                 note={
                   <>
-                    D&apos;après la <a href={AGROBIO} className={LIEN}>fiche « La rotation des cultures en maraîchage » d&apos;Agrobio Bretagne</a>,
+                    D&apos;après la <a href={AGROBIO} className={LIEN}>fiche «&nbsp;La rotation des cultures en maraîchage&nbsp;» d&apos;Agrobio Bretagne</a>,
                     liste de légumes abrégée.
                   </>
                 }
               />
               <Prose className="mt-9">
                 <p>
-                  Ce découpage suit d&apos;abord la fumure : les légumes gourmands reçoivent le compost, les suivants profitent de ce qui
+                  Ce découpage suit d&apos;abord la fumure&nbsp;: les légumes gourmands reçoivent le compost, les suivants profitent de ce qui
                   reste, et l&apos;engrais vert remet le sol en état. Il a une faiblesse. Le poireau et l&apos;oignon sont de la même
                   famille, le chou et le navet aussi, et ils se retrouvent à deux ans d&apos;écart.
                 </p>
                 <p>
-                  Si votre terrain a connu la hernie du chou, ne remettez ni chou, ni navet, ni radis au même endroit avant dix ans :
+                  Si votre terrain a connu la hernie du chou, ne remettez ni chou, ni navet, ni radis au même endroit avant dix ans&nbsp;:
                   une cinquième part n&apos;y suffit pas. Après une pourriture blanche de l&apos;ail, gardez ail, oignons et poireaux
                   hors de la part touchée et demandez un avis technique.
                 </p>
@@ -111,16 +111,16 @@ export default function Page() {
             <>
               <p>
                 Sous un tunnel, l&apos;été se partage entre tomates, poivrons et aubergines d&apos;un côté, concombres, courgettes et
-                melons de l&apos;autre. Deux familles seulement : alternez-les d&apos;une année à l&apos;autre, et placez entre elles une
+                melons de l&apos;autre. Deux familles seulement&nbsp;: alternez-les d&apos;une année à l&apos;autre, et placez entre elles une
                 salade, de la mâche ou un engrais vert d&apos;hiver.
               </p>
               <p>
                 Sur un petit jardin, déplacez au moins les Solanacées et les choux. Changer de planche ne suffit pas si l&apos;eau
-                ruisselle de l&apos;une à l&apos;autre ou si la terre voyage avec les outils : nettoyez-les en cas de maladie.
+                ruisselle de l&apos;une à l&apos;autre ou si la terre voyage avec les outils&nbsp;: nettoyez-les en cas de maladie.
               </p>
               <p>
-                Les engrais verts comptent aussi. Une moutarde est une Brassicacée : ne la semez pas juste avant ou juste après des choux. La phacélie
-                n&apos;est parente d&apos;aucun légume courant : elle se glisse partout.
+                Les engrais verts comptent aussi. Une moutarde est une Brassicacée&nbsp;: ne la semez pas juste avant ou juste après des choux. La phacélie
+                n&apos;est parente d&apos;aucun légume courant&nbsp;: elle se glisse partout.
               </p>
             </>
           ),

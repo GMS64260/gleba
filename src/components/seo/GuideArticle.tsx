@@ -4,6 +4,7 @@ import { Breadcrumb } from "./Breadcrumb";
 import { FAQSection, type FAQItem } from "./FAQSection";
 import { InternalLinks } from "./InternalLinks";
 import { Prose, TITRE_BLOC, TITRE_PAGE, TITRE_SECTION } from "./blocs";
+import { insecables } from "./typographie";
 
 export type SourceArticle = { titre: string; url: string; editeur: string };
 
@@ -57,11 +58,11 @@ export function GuideArticle({ breadcrumb, currentPath, title, chapeau, miseAJou
       <Breadcrumb items={[{ label: breadcrumb, href: currentPath }]} />
       <article className="px-4 pb-16 pt-6 sm:px-6 sm:pt-10">
         <header className={COLONNE}>
-          <h1 className={TITRE_PAGE}>{title}</h1>
-          <p className="mt-6 text-lg leading-relaxed text-encre sm:text-xl">{chapeau}</p>
+          <h1 className={TITRE_PAGE}>{insecables(title)}</h1>
+          <p className="mt-6 text-lg leading-relaxed text-encre sm:text-xl">{insecables(chapeau)}</p>
           <p className="mt-5 text-sm text-ardoise">
             Vérifié le <time dateTime={miseAJour}>{date}</time>, avec{" "}
-            <a href="#sources" className="font-semibold text-sauge underline decoration-sauge/35 underline-offset-4 hover:decoration-sauge">{sources.length} sources</a>.
+            <a href="#sources" className="font-semibold text-sauge underline decoration-1 underline-offset-4 hover:decoration-2">{sources.length} sources</a>.
           </p>
         </header>
 
@@ -69,7 +70,7 @@ export function GuideArticle({ breadcrumb, currentPath, title, chapeau, miseAJou
           <aside aria-labelledby="a-retenir" className={cn(COLONNE, "mt-10 rounded-2xl bg-paille-doux p-6 sm:p-7")}>
             <h2 id="a-retenir" className={TITRE_BLOC}>À retenir</h2>
             <ul className="mt-3 list-disc space-y-2 pl-5 leading-relaxed text-encre marker:text-argile">
-              {aRetenir.map((point) => <li key={point} className="pl-1">{point}</li>)}
+              {aRetenir.map((point) => <li key={point} className="pl-1">{insecables(point)}</li>)}
             </ul>
           </aside>
         )}
@@ -79,7 +80,7 @@ export function GuideArticle({ breadcrumb, currentPath, title, chapeau, miseAJou
             {sections.map((section) => (
               <li key={section.titre}>
                 <a href={`#${ancre(section.titre)}`} className="inline-flex min-h-11 items-center font-semibold text-sauge underline decoration-transparent underline-offset-4 transition-colors duration-fast hover:decoration-sauge focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sauge sm:min-h-9">
-                  {section.titre}
+                  {insecables(section.titre)}
                 </a>
               </li>
             ))}
@@ -89,7 +90,7 @@ export function GuideArticle({ breadcrumb, currentPath, title, chapeau, miseAJou
         <div className="mt-12 space-y-14">
           {sections.map((section) => (
             <section key={section.titre} aria-labelledby={ancre(section.titre)}>
-              <h2 id={ancre(section.titre)} className={cn(COLONNE, TITRE_SECTION, "scroll-mt-24")}>{section.titre}</h2>
+              <h2 id={ancre(section.titre)} className={cn(COLONNE, TITRE_SECTION, "scroll-mt-24")}>{insecables(section.titre)}</h2>
               {section.large
                 ? <div className="mx-auto mt-6 max-w-5xl">{section.contenu}</div>
                 : <div className={cn(COLONNE, "mt-5")}><Prose>{section.contenu}</Prose></div>}
@@ -97,8 +98,8 @@ export function GuideArticle({ breadcrumb, currentPath, title, chapeau, miseAJou
           ))}
 
           <aside className={cn(COLONNE, "rounded-2xl bg-foret px-6 py-8 text-craie sm:px-8")}>
-            <h2 className="font-display text-[24px] font-medium leading-tight">{appel.titre}</h2>
-            <p className="mt-3 leading-relaxed text-sauge-doux">{appel.texte}</p>
+            <h2 className="font-display text-[24px] font-medium leading-tight">{insecables(appel.titre)}</h2>
+            <p className="mt-3 leading-relaxed text-sauge-doux">{insecables(appel.texte)}</p>
             <Link
               href={appel.href}
               className="mt-5 inline-flex min-h-11 items-center rounded-lg bg-craie px-5 font-semibold text-foret transition-colors duration-fast hover:bg-sauge-doux focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-craie"
@@ -110,13 +111,13 @@ export function GuideArticle({ breadcrumb, currentPath, title, chapeau, miseAJou
           <section aria-labelledby="sources" className={COLONNE}>
             <h2 id="sources" className={cn(TITRE_BLOC, "scroll-mt-24")}>Sources</h2>
             <p className="mt-2 text-ardoise">
-              Consultées le <time dateTime={miseAJour}>{date}</time>. Une information a changé ? Écrivez à{" "}
-              <a href="mailto:contact@gleba.fr" className="font-semibold text-sauge underline decoration-sauge/35 underline-offset-4 hover:decoration-sauge">contact@gleba.fr</a>.
+              Consultées le <time dateTime={miseAJour}>{date}</time>. Une information a changé&nbsp;? Écrivez à{" "}
+              <a href="mailto:contact@gleba.fr" className="font-semibold text-sauge underline decoration-1 underline-offset-4 hover:decoration-2">contact@gleba.fr</a>.
             </p>
             <ol className="mt-4 list-decimal space-y-2 pl-5 leading-relaxed text-encre marker:text-ardoise">
               {sources.map((s) => (
                 <li key={s.url} className="pl-1">
-                  <a href={s.url} rel="noopener" className="font-medium text-sauge underline decoration-sauge/35 underline-offset-4 hover:decoration-sauge">{s.titre}</a>
+                  <a href={s.url} rel="noopener" className="font-medium text-sauge underline decoration-1 underline-offset-4 hover:decoration-2">{insecables(s.titre)}</a>
                   <span className="text-ardoise">, {s.editeur}</span>
                 </li>
               ))}

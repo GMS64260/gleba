@@ -24,12 +24,12 @@ export default function Page() {
       introduction={
         <>
           <p>
-            Gleba suit un élevage de chiens ou de chats de la saillie à la cession : reproducteurs et pedigree, tests de
+            Gleba suit un élevage de chiens ou de chats de la saillie à la cession&nbsp;: reproducteurs et pedigree, tests de
             santé, portée détaillée petit par petit, liste d&apos;attente, acomptes et documents de cession à compléter.
           </p>
           <p>
-            Le mode Chiens et chats masque les écrans agricoles : ni traite, ni pâturage, ni abattage. La ferme de
-            démonstration a une portée de cinq chiots, avec ses réservations et ses acomptes ; elle se visite sans compte.
+            Le mode Chiens et chats masque les écrans agricoles&nbsp;: ni traite, ni pâturage, ni abattage. La ferme de
+            démonstration a une portée de cinq chiots, avec ses réservations et ses acomptes&nbsp;; elle se visite sans compte.
           </p>
         </>
       }
@@ -39,8 +39,8 @@ export default function Page() {
           contenu: (
             <>
               <p>
-                Dans l&apos;onglet Sélection, choisissez la femelle et le mâle : Gleba remonte quatre générations et affiche
-                les ancêtres qu&apos;ils ont en commun. Les résultats de santé de chacun sont juste en dessous :
+                Dans l&apos;onglet Sélection, choisissez la femelle et le mâle&nbsp;: Gleba remonte quatre générations et affiche
+                les ancêtres qu&apos;ils ont en commun. Les résultats de santé de chacun sont juste en dessous&nbsp;:
                 dysplasie, tares oculaires, panels ADN, filiation.
               </p>
               <p>
@@ -55,12 +55,12 @@ export default function Page() {
           contenu: (
             <>
               <p>
-                Une réservation porte un nom, un prix, un acompte et une date de départ prévue ; les préférences vont dans
-                les notes. Vous la rattachez à une portée. La liste montre qui attend encore et les acomptes reçus ; le
+                Une réservation porte un nom, un prix, un acompte et une date de départ prévue&nbsp;; les préférences vont dans
+                les notes. Vous la rattachez à une portée. La liste montre qui attend encore et les acomptes reçus&nbsp;; le
                 solde figure sur le contrat imprimé.
               </p>
               <p>
-                Trois documents sortent en PDF avec vos saisies : un projet de contrat de réservation, une trame pour le
+                Trois documents sortent en PDF avec vos saisies&nbsp;: un projet de contrat de réservation, une trame pour le
                 certificat d&apos;engagement et de connaissance, et un projet d&apos;attestation de cession. Ils sont à
                 relire et à compléter. Le certificat lui-même est délivré par une personne habilitée, au moins sept jours
                 avant la cession.

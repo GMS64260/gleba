@@ -89,12 +89,12 @@ export function MoisParMois() {
         const champ = misesEnPlace(i, "Plein champ"), abri = misesEnPlace(i, "Sous abri")
         return (
           <section key={mois} id={mois} aria-labelledby={`semer-${mois}`} className="scroll-mt-24">
-            <h3 id={`semer-${mois}`} className={TITRE_BLOC}>Que semer ou planter en {mois} ?</h3>
+            <h3 id={`semer-${mois}`} className={TITRE_BLOC}>Que semer ou planter en {mois}&nbsp;?</h3>
             <p className="mt-2 leading-relaxed text-ardoise">
-              <strong className="font-semibold text-encre">En plein champ :</strong> {champ.length ? <Enumeration cultures={champ} /> : "rien, le sol se repose"}.
+              <strong className="font-semibold text-encre">En plein champ&nbsp;:</strong> {champ.length ? <Enumeration cultures={champ} /> : "rien, le sol se repose"}.
             </p>
             <p className="mt-2 leading-relaxed text-ardoise">
-              <strong className="font-semibold text-encre">Sous abri :</strong> {abri.length ? <Enumeration cultures={abri} /> : "rien de nouveau"}.
+              <strong className="font-semibold text-encre">Sous abri&nbsp;:</strong> {abri.length ? <Enumeration cultures={abri} /> : "rien de nouveau"}.
             </p>
           </section>
         )

@@ -121,9 +121,16 @@ export function titreFiche(nom: string, calendrier: CalendrierFiche | null, vari
   return `${nom} : ${enumerer(contenu)}`
 }
 
+/** Sans calendrier, la fiche se présente par son nom latin et sa famille botanique, ce que l'on cherche alors. */
+function presentation(nom: string, latin?: string | null, famille?: string | null) {
+  // « Annonacées (corossols) » perd sa parenthèse ; « Couverts végétaux » n'est pas une famille.
+  const botanique = famille?.replace(/\s*\(.*\)$/, "")
+  return `${nom}${latin ? ` (${latin})` : ""}${botanique?.endsWith("acées") ? `, famille des ${botanique}` : ""} : fiche de culture.`
+}
+
 /** Description des résultats de recherche : la réponse d'abord, coupée entre deux phrases. */
-export function descriptionFiche(nom: string, calendrier: CalendrierFiche | null, complements: string[]) {
-  const morceaux = [calendrier?.resume ?? `${nom} : fiche de culture.`, ...complements]
+export function descriptionFiche(nom: string, calendrier: CalendrierFiche | null, complements: string[], botanique: { latin?: string | null; famille?: string | null } = {}) {
+  const morceaux = [calendrier?.resume ?? presentation(nom, botanique.latin, botanique.famille), ...complements]
   let texte = ""
   for (const m of morceaux) {
     const suite = texte ? `${texte} ${m}` : m

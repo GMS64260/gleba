@@ -123,27 +123,28 @@ export function HomeLanding() {
   return (
     <>
       <section aria-labelledby="titre-accueil" className="px-4 pt-10 sm:px-6 sm:pt-12 lg:pt-14">
-        <div className="mx-auto max-w-[82rem]">
-          <div className="grid items-end gap-x-14 gap-y-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]">
-            <h1 id="titre-accueil" className={TITRE_PAGE}>
-              Votre <span className="whitespace-nowrap">micro-ferme,</span> du plan de culture à la récolte
-            </h1>
-            <div>
-              <p className="max-w-[58ch] text-[17px] leading-relaxed text-encre sm:text-lg">
-                Gleba est un logiciel de gestion de ferme gratuit et libre, pour le maraîchage, le verger et l&apos;élevage. Vous
-                dessinez vos planches, vous posez vos cultures, et chaque matin il vous dit ce qu&apos;il y a à semer, à planter et à
-                récolter.
-              </p>
-              <div className="mt-6">
-                <Actions />
-              </div>
+        <div className="mx-auto grid max-w-6xl items-end gap-x-14 gap-y-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]">
+          <h1 id="titre-accueil" className={TITRE_PAGE}>
+            Votre <span className="whitespace-nowrap">micro-ferme,</span> du plan de culture à la récolte
+          </h1>
+          <div>
+            <p className="max-w-[58ch] text-[17px] leading-relaxed text-encre sm:text-lg">
+              Gleba est un logiciel de gestion de ferme gratuit et libre, pour le maraîchage, le verger et l&apos;élevage. Vous
+              dessinez vos planches, vous posez vos cultures, et chaque matin il vous dit ce qu&apos;il y a à semer, à planter et à
+              récolter.
+            </p>
+            <div className="mt-6">
+              <Actions />
             </div>
           </div>
-          <div className="-mx-4 mt-9 sm:mx-0 sm:mt-11">
-            <AnneeFerme />
-          </div>
+        </div>
+        {/* La ferme déborde de la grille : c'est elle qu'on vient voir. */}
+        <div className="-mx-4 mt-9 max-w-[82rem] sm:mx-auto sm:mt-11">
+          <AnneeFerme />
+        </div>
+        <div className="mx-auto max-w-6xl">
           <p className="mt-3 max-w-3xl text-[15px] leading-relaxed text-ardoise">
-            Une année à la Ferme du Bois Joli, notre ferme de démonstration : {CHIFFRES.planches} planches, {CHIFFRES.arbres} arbres et{" "}
+            Une année à la Ferme du Bois Joli, notre ferme de démonstration&nbsp;: {CHIFFRES.planches} planches, {CHIFFRES.arbres} arbres et{" "}
             {CHIFFRES.cultures} cultures saisies dans Gleba. Elle est fictive. Le ciel et les coteaux sont un décor ajouté pour cette
             page, tout le reste vient du plan 3D de l&apos;application.
           </p>
@@ -163,7 +164,7 @@ export function HomeLanding() {
         <div className="mt-9 grid gap-x-14 gap-y-6 md:grid-cols-2">
           <Prose>
             <p>
-              Le travail fait, vous touchez la ligne. Pour une récolte, Gleba demande la quantité et rien d&apos;autre : elle entre
+              Le travail fait, vous touchez la ligne. Pour une récolte, Gleba demande la quantité et rien d&apos;autre&nbsp;: elle entre
               en stock, et le registre de culture garde la date et la planche.
             </p>
           </Prose>
@@ -230,9 +231,9 @@ export function HomeLanding() {
           <div className="lg:order-3 lg:col-span-5 lg:self-center">
             <h3 className={TITRE_BLOC}>Toute l&apos;année, les registres suivent</h3>
             <p className="mt-2 text-[17px] leading-relaxed text-ardoise">
-              Traitements, soins aux animaux, entrées et sorties : ce que vous notez au champ alimente le{" "}
+              Traitements, soins aux animaux, entrées et sorties&nbsp;: ce que vous notez au champ alimente le{" "}
               <Link href="/registre-phytosanitaire" className={LIEN_TEXTE}>registre phytosanitaire</Link> et le{" "}
-              <Link href="/registre-elevage" className={LIEN_TEXTE}>registre d&apos;élevage</Link>. Un contrôle s&apos;annonce ? Vous
+              <Link href="/registre-elevage" className={LIEN_TEXTE}>registre d&apos;élevage</Link>. Un contrôle s&apos;annonce&nbsp;? Vous
               imprimez, ou vous exportez le fichier.
             </p>
           </div>
@@ -268,7 +269,7 @@ export function HomeLanding() {
           ))}
         </div>
         <p className="mt-9 max-w-3xl text-[17px] leading-relaxed text-encre">
-          Vous vous installez ? La page <Link href="/logiciel-micro-ferme" className={LIEN_TEXTE}>logiciel pour micro-ferme</Link> montre
+          Vous vous installez&nbsp;? La page <Link href="/logiciel-micro-ferme" className={LIEN_TEXTE}>logiciel pour micro-ferme</Link> montre
           une ferme complète, puis l&apos;ordre dans lequel ouvrir vos ateliers. Vous pouvez dessiner la vôtre et chiffrer les plants
           avant d&apos;avoir le terrain.
         </p>
@@ -300,14 +301,14 @@ export function HomeLanding() {
             <Prose>
               <p>
                 Gleba est un <Link href="/licence">logiciel libre</Link>, sous licence AGPL-3.0. Son{" "}
-                <a href="https://github.com/GMS64260/gleba" rel="noopener">code est public</a> : une coopérative, un lycée agricole ou un
+                <a href="https://github.com/GMS64260/gleba" rel="noopener">code est public</a>&nbsp;: une coopérative, un lycée agricole ou un
                 voisin bricoleur peuvent le lire, l&apos;installer et le modifier.
               </p>
             </Prose>
             <Prose>
               <p>
                 Les demandes des utilisateurs et leurs votes sont visibles sur la{" "}
-                <Link href="/communaute?tab=roadmap">feuille de route publique</Link> : ce qui est prévu, en cours et déjà livré.
+                <Link href="/communaute?tab=roadmap">feuille de route publique</Link>&nbsp;: ce qui est prévu, en cours et déjà livré.
               </p>
             </Prose>
           </div>

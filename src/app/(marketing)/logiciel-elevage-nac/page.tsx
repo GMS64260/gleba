@@ -43,10 +43,10 @@ export default function Page() {
       introduction={
         <>
           <p>
-            Gleba suit un élevage de NAC (nouveaux animaux de compagnie) : portées ou éclosions, soins et ascendance des
+            Gleba suit un élevage de NAC (nouveaux animaux de compagnie)&nbsp;: portées ou éclosions, soins et ascendance des
             rongeurs, lapins nains, furets, oiseaux de volière, tortues, geckos, serpents et axolotls.
           </p>
-          <p>Le mode NAC retire les écrans qui ne vous servent pas : traite, abattage, délais d&apos;attente.</p>
+          <p>Le mode NAC retire les écrans qui ne vous servent pas&nbsp;: traite, abattage, délais d&apos;attente.</p>
         </>
       }
       sections={[

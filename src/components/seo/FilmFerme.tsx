@@ -31,7 +31,7 @@ export function FilmFerme() {
       <figure>
         <LecteurFilm />
         <figcaption className="mt-3 max-w-3xl text-[15px] leading-relaxed text-ardoise">
-          Durée {film.dureeEnMots}, en musique et sans voix : tout se lit à l&apos;écran.{" "}
+          Durée {film.dureeEnMots}, en musique et sans voix&nbsp;: tout se lit à l&apos;écran.{" "}
           <Link href={film.page} className={`${LIEN} ${FOCUS}`}>{DEROULE.length > 0 ? "Lire le déroulé du film" : "Voir la page du film"}</Link>
         </figcaption>
       </figure>

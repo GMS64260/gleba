@@ -4,6 +4,8 @@ import { GithubLogo } from "@/lib/phosphor-icons";
 import { FORMULES } from "@/lib/abonnement/catalogue";
 import { NOMS_THEMES, pagesDuTheme, type Theme } from "@/lib/seo/pages";
 
+import { insecables } from "./typographie";
+
 /**
  * Navigation et pied de page partagés par l'accueil public et les pages
  * métier, dans la charte « carnet de ferme » (papier, craie, encre, sauge,
@@ -128,7 +130,7 @@ function MarketingFooter() {
           <div className="max-w-xs sm:col-span-2 lg:col-span-1">
             <Marque />
             <p className="mt-4 text-[15px] leading-relaxed text-ardoise">
-              Le carnet d&apos;exploitation libre des petites fermes : maraîchage, verger, élevage et gestion dans un
+              Le carnet d&apos;exploitation libre des petites fermes&nbsp;: maraîchage, verger, élevage et gestion dans un
               même dossier.
             </p>
             <div className="mt-4 flex flex-col items-start text-[15px]">
@@ -152,7 +154,7 @@ function MarketingFooter() {
                 {col.liens.map(([href, label]) => (
                   <li key={href}>
                     <Link href={href} className={`inline-flex min-h-9 items-center py-1 text-[15px] leading-snug text-ardoise transition-colors duration-fast hover:text-foret hover:underline ${FOCUS}`}>
-                      {label}
+                      {insecables(label)}
                     </Link>
                   </li>
                 ))}

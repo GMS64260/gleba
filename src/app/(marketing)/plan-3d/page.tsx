@@ -57,11 +57,13 @@ export default function Page() {
         jourInitial={IMAGE_VISITE.jour}
         image={{ src: IMAGE_VISITE.src, alt: "Vue en 3D de la ferme de démonstration à la mi-juillet : planches de légumes, tunnel, serre et verger au milieu du bocage" }}
       />
-      <p className="mx-auto mt-3 max-w-6xl px-4 text-[15px] leading-relaxed text-ardoise sm:px-6">
-        Ferme du Bois Joli, 23 planches et 16 arbres. Les cultures, les dates et les distances viennent du compte de démonstration. Le
-        ciel et les coteaux autour sont un décor ajouté pour cette page. Vous pouvez aussi{" "}
-        <Link href={LIEN_DEMO_3D} className={LIEN}>ouvrir ce plan dans l&apos;application</Link>, sans inscription.
-      </p>
+      <div className="px-4 sm:px-6">
+        <p className="mx-auto mt-3 max-w-6xl text-[15px] leading-relaxed text-ardoise">
+          Ferme du Bois Joli, 23 planches et 16 arbres. Les cultures, les dates et les distances viennent du compte de démonstration. Le
+          ciel et les coteaux autour sont un décor ajouté pour cette page. Vous pouvez aussi{" "}
+          <Link href={LIEN_DEMO_3D} className={LIEN}>ouvrir ce plan dans l&apos;application</Link>, sans inscription.
+        </p>
+      </div>
 
       <Section titre="À quoi sert un plan de ferme en 3D ?" chapeau="Un joli dessin ne fait pas pousser les légumes. Voici pourtant quatre questions auxquelles la 3D répond mieux qu'un plan à plat.">
         <Tableau legende="Questions auxquelles répond la vue en 3D" colonnes={["Votre question", "Dans la vue 3D"]} lignes={USAGES} />
@@ -71,7 +73,7 @@ export default function Page() {
         <div className="grid gap-x-14 gap-y-8 lg:grid-cols-2">
           <Prose>
             <p>
-              La vue en 3D ne se dessine pas à part. Elle lit le plan que vous tenez déjà : la longueur des planches, le nombre de
+              La vue en 3D ne se dessine pas à part. Elle lit le plan que vous tenez déjà&nbsp;: la longueur des planches, le nombre de
               rangs, l&apos;espacement, la date de plantation. Une tomate plantée le 4 mai a, au 14 juillet, la taille de ses dix
               semaines.
             </p>
@@ -87,7 +89,7 @@ export default function Page() {
               suivent une saison moyenne, et la période de récolte saisie pour la variété l&apos;emporte.
             </p>
             <p>
-              Tout part du <Link href="/plan-de-ferme">plan à plat</Link>, où l&apos;on travaille : c&apos;est là qu&apos;on trace,
+              Tout part du <Link href="/plan-de-ferme">plan à plat</Link>, où l&apos;on travaille&nbsp;: c&apos;est là qu&apos;on trace,
               qu&apos;on mesure et qu&apos;on corrige. La 3D sert à vérifier, à montrer, et à se projeter en janvier.
             </p>
           </Prose>
@@ -118,7 +120,7 @@ export default function Page() {
         />
         <p className="mt-9 max-w-[68ch] text-[17px] leading-relaxed text-ardoise">
           La 3D ne calcule ni le relief ni l&apos;écoulement de l&apos;eau, et elle ne prévoit pas la récolte. Elle demande un appareil
-          assez récent ; sinon, le plan à plat reste disponible. Sur un même plan, les planches se placent dans un carré de
+          assez récent&nbsp;; sinon, le plan à plat reste disponible. Sur un même plan, les planches se placent dans un carré de
           200 mètres de côté.
         </p>
       </Section>

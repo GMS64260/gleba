@@ -32,7 +32,7 @@ export default function Page() {
             de l&apos;année, enregistre les traitements et suit les fruits de la cueillette à la facture.
           </p>
           <p>
-            Il vise les vergers diversifiés et la vente directe : dix variétés sur un hectare plutôt qu&apos;une seule sur quarante.
+            Il vise les vergers diversifiés et la vente directe&nbsp;: dix variétés sur un hectare plutôt qu&apos;une seule sur quarante.
           </p>
         </>
       }

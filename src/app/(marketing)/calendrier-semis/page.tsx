@@ -58,7 +58,7 @@ export default function Page() {
           </p>
           <p>
             Ce calendrier donne ces périodes pour {NB_CULTURES} légumes et aromatiques, avec la récolte qui suit. Les dates viennent des
-            itinéraires publiés par l&apos;INRAE ; un tableau indique de combien les décaler chez vous.
+            itinéraires publiés par l&apos;INRAE&nbsp;; un tableau indique de combien les décaler chez vous.
           </p>
         </>
       }
@@ -67,7 +67,7 @@ export default function Page() {
           titre: "Le calendrier, légume par légume",
           chapeau: (
             <>
-              Dates pour le nord-ouest de la France. En jaune, la mise en place au jardin ; en vert, la récolte. Une plantation
+              Dates pour le nord-ouest de la France. En jaune, la mise en place au jardin&nbsp;; en vert, la récolte. Une plantation
               suppose un semis en pépinière quelques semaines plus tôt.
             </>
           ),
@@ -76,7 +76,7 @@ export default function Page() {
             <>
               <CalendrierCultures />
               <p className="mt-6 max-w-3xl text-[15px] leading-relaxed text-ardoise">
-                Source : {SOURCE_CALENDRIER.publisher}, jeu de données{" "}
+                Source&nbsp;: {SOURCE_CALENDRIER.publisher}, jeu de données{" "}
                 <a href={SOURCE_CALENDRIER.url} rel="noopener" className={LIEN}>
                   {SOURCE_CALENDRIER.title}
                 </a>{" "}

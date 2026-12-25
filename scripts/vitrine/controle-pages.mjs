@@ -49,7 +49,7 @@ function relever() {
     imagesCassees: [...document.images].filter((i) => i.complete && !i.naturalWidth && i.checkVisibility()).map((i) => i.currentSrc || i.src),
     imagesSansAlt: [...document.images].filter((i) => !i.hasAttribute("alt")).map((i) => i.src),
     muets: [...document.querySelectorAll("a[href],button,input,select,textarea")].filter((e) => e.checkVisibility() && e.type !== "hidden" && !nomAccessible(e)).map((e) => e.outerHTML.slice(0, 120)),
-    petits: innerWidth < 500 ? [...document.querySelectorAll("a[href],button,select,summary")].filter((e) => { const r = e.getBoundingClientRect(); return e.checkVisibility() && r.height && r.height < 24 && !e.closest("p,li,dd,td,th,figcaption,label") }).map((e) => texte(e).slice(0, 40)) : [],
+    petits: innerWidth < 500 ? [...document.querySelectorAll("a[href],button,select,summary")].filter((e) => { const r = e.getBoundingClientRect(); return e.checkVisibility() && r.height > 1 && r.height < 24 && !e.closest("p,li,dd,td,th,figcaption,label") }).map((e) => texte(e).slice(0, 40)) : [],
     liens: [...document.querySelectorAll("a[href]")].map((a) => a.href),
     ancres: [...document.querySelectorAll('a[href^="#"]')].map((a) => a.getAttribute("href").slice(1)).filter((id) => id && !document.getElementById(decodeURIComponent(id))),
     glissement: Math.round((window.__cls ?? 0) * 1000) / 1000, rebuts: (document.body.innerText.match(/undefined|\[object|NaN|&nbsp;|&apos;|\{[a-zA-Z.]+\}/g) ?? []),
@@ -80,8 +80,9 @@ for (const vue of VUES) {
       await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {})
       Object.assign(etat, await page.evaluate(relever))
       const hauteur = await page.evaluate(() => document.documentElement.scrollHeight)
-      const tranche = 5000
-      for (let y = 0, i = 0; y < hauteur && i < 8; y += tranche, i++) {
+      // Chrome recopie le haut de page au-delà de 8 192 pixels de haut.
+      const tranche = vue.mobile ? 4000 : 5000
+      for (let y = 0, i = 0; y < hauteur && i < 10; y += tranche, i++) {
         await page.screenshot({ path: path.join(dossier, `${nom}-${i}.jpg`), type: "jpeg", quality: 72, fullPage: true, animations: "disabled", clip: { x: 0, y, width: vue.width, height: Math.min(tranche, hauteur - y) } })
       }
       for (const l of new Set(etat.liens)) {

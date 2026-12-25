@@ -80,7 +80,7 @@ export default function Page() {
               </p>
               <h3>Vous avez un peu de tout</h3>
               <p>
-                C&apos;est pour ces fermes que Gleba existe : quelques planches, un verger, des poules ou des brebis, des paniers à livrer.
+                C&apos;est pour ces fermes que Gleba existe&nbsp;: quelques planches, un verger, des poules ou des brebis, des paniers à livrer.
                 La page <Link href="/logiciel-micro-ferme">logiciel de micro-ferme</Link> présente une ferme complète, atelier par
                 atelier.
               </p>
@@ -101,11 +101,11 @@ export default function Page() {
           titre: "Cinq questions à poser à un logiciel gratuit",
           contenu: (
             <ol>
-              <li><strong>Que se passe-t-il quand je grandis ?</strong> Une limite de surface ou de clients peut vous rattraper en pleine saison.</li>
-              <li><strong>Puis-je tout exporter ?</strong> Demandez un fichier lisible ailleurs, pas seulement une impression.</li>
-              <li><strong>Les registres sont-ils compris ?</strong> Un carnet de champ sans numéro d&apos;autorisation, sans dose ni surface traitée ne fait pas un <Link href="/registre-phytosanitaire">registre phytosanitaire</Link>.</li>
-              <li><strong>Comment l&apos;éditeur gagne-t-il sa vie ?</strong> Une formule payante claire vaut mieux qu&apos;un silence.</li>
-              <li><strong>Et s&apos;il ferme ?</strong> En 2026, les outils de La Pépinière se sont arrêtés. Un code libre peut être repris par d&apos;autres.</li>
+              <li><strong>Que se passe-t-il quand je grandis&nbsp;?</strong> Une limite de surface ou de clients peut vous rattraper en pleine saison.</li>
+              <li><strong>Puis-je tout exporter&nbsp;?</strong> Demandez un fichier lisible ailleurs, pas seulement une impression.</li>
+              <li><strong>Les registres sont-ils compris&nbsp;?</strong> Un carnet de champ sans numéro d&apos;autorisation, sans dose ni surface traitée ne fait pas un <Link href="/registre-phytosanitaire">registre phytosanitaire</Link>.</li>
+              <li><strong>Comment l&apos;éditeur gagne-t-il sa vie&nbsp;?</strong> Une formule payante claire vaut mieux qu&apos;un silence.</li>
+              <li><strong>Et s&apos;il ferme&nbsp;?</strong> En 2026, les outils de La Pépinière se sont arrêtés. Un code libre peut être repris par d&apos;autres.</li>
             </ol>
           ),
         },
@@ -115,8 +115,8 @@ export default function Page() {
             <>
               <p>
                 Le carnet est gratuit pour toutes les fermes, sans publicité et sans vente de données. La formule Complet, à{" "}
-                {FORMULES.complet.prix} € HT par mois, ajoute l&apos;assistant IA, la météo à la parcelle, la boutique en ligne et la
-                gestion : dépenses, banque, TVA et coûts de production. C&apos;est ainsi que le projet se finance.
+                {FORMULES.complet.prix}&nbsp;€ HT par mois, ajoute l&apos;assistant IA, la météo à la parcelle, la boutique en ligne et la
+                gestion&nbsp;: dépenses, banque, TVA et coûts de production. C&apos;est ainsi que le projet se finance.
               </p>
               <p>
                 À la première connexion, Complet est ouvert {MOIS_ESSAI} mois, sans carte bancaire. Ensuite, le carnet gratuit
@@ -124,7 +124,7 @@ export default function Page() {
               </p>
               <p>
                 Le code est public, sous <Link href="/licence">licence AGPL-3.0</Link>. Vous pouvez installer Gleba sur votre propre
-                serveur, sans nous, et y reprendre votre ferme : une sauvegarde se télécharge depuis les paramètres et se restaure sur
+                serveur, sans nous, et y reprendre votre ferme&nbsp;: une sauvegarde se télécharge depuis les paramètres et se restaure sur
                 un compte vierge. L&apos;assistant IA et la boutique en ligne ne font partie ni de cette version, ni de la sauvegarde.
               </p>
             </>
@@ -134,9 +134,9 @@ export default function Page() {
           titre: "Ceux qu'on dit gratuits et qui sont des essais",
           contenu: (
             <ul>
-              <li><strong>Brinjel</strong> : 30 jours sans carte, puis de 5 à 30 € HT par mois. Son code est libre.</li>
-              <li><strong>Elzeard</strong> : 30 jours, puis à partir de 20 € HT par mois.</li>
-              <li><strong>MaraîchPro</strong> : 14 jours avec carte bancaire, puis 15 € HT par mois.</li>
+              <li><strong>Brinjel</strong>&nbsp;: 30 jours sans carte, puis de 5 à 30&nbsp;€ HT par mois. Son code est libre.</li>
+              <li><strong>Elzeard</strong>&nbsp;: 30 jours, puis à partir de 20&nbsp;€ HT par mois.</li>
+              <li><strong>MaraîchPro</strong>&nbsp;: 14 jours avec carte bancaire, puis 15&nbsp;€ HT par mois.</li>
               <li><strong>MesParcelles</strong>, le logiciel des chambres d&apos;agriculture, se prend par abonnement annuel.</li>
             </ul>
           ),

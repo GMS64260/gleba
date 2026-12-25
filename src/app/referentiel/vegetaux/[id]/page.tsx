@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
 import { libellePeriodeSemaines, libelleSemaine } from "@/lib/semaines-lisibles";
 import Link from "next/link";
 import Image from "next/image";
@@ -151,7 +150,8 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     espece.varietes.length > 1 ? `${espece.varietes.length} variétés.` : "",
     espece._count.itps > 1 ? `${espece._count.itps} itinéraires techniques.` : "",
     auVerger(espece, calendrier) ? "Besoins et associations." : "Besoins, associations et rotation.",
-  ].filter(Boolean));
+    "En accès libre, sans compte.",
+  ].filter(Boolean), { latin: espece.nomLatin?.trim(), famille: espece.famille?.nomFr?.trim() });
   const url = `https://gleba.fr${cheminFicheVegetal(espece.id)}`;
   return { title, description, alternates: { canonical: url }, openGraph: { ...ogBase, title, description, url, type: "article" } };
 }
@@ -314,7 +314,7 @@ export default async function FicheVegetalPage({ params, searchParams }: PagePro
         />
       }
     >
-      <article className="mx-auto max-w-6xl px-4 pb-16 pt-6 sm:px-6 sm:pt-8">
+      <article className="mx-auto max-w-[75rem] px-4 pb-16 pt-6 sm:px-6 sm:pt-8">
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdSur(filAriane) }} />
         <nav aria-label="Fil d’Ariane" className="text-[15px] text-ardoise">
           <ol className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -330,7 +330,7 @@ export default async function FicheVegetalPage({ params, searchParams }: PagePro
           <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
             <h1 className={TITRE_PAGE}>
               {name}
-              <span className="sr-only"> : </span>
+              <span className="sr-only">&nbsp;: </span>
               <span className="mt-2 block font-sans text-[18px] font-normal leading-snug tracking-normal text-ardoise sm:text-[20px]">{sousTitre}</span>
             </h1>
             <ModifierItem cibleType="ESPECE" refId={espece.id} titre={name} champs={["nom", "nomLatin", "description"]} ariaLabel={`Modifier la présentation de ${name}`} />
@@ -343,7 +343,7 @@ export default async function FicheVegetalPage({ params, searchParams }: PagePro
           </p>
           {calendrier && <p className="mt-5 max-w-3xl text-[19px] leading-relaxed text-encre">{sansNom(name, calendrier.resume)}</p>}
           {presentation && <p className="mt-4 max-w-3xl whitespace-pre-line text-[17px] leading-relaxed text-ardoise">{presentation}</p>}
-          {sourcePresentation && <p className="mt-1.5 max-w-3xl text-[14px] leading-relaxed text-ardoise">Source : {sourcePresentation}</p>}
+          {sourcePresentation && <p className="mt-1.5 max-w-3xl text-[14px] leading-relaxed text-ardoise">Source&nbsp;: {sourcePresentation}</p>}
           {originePublique(espece) === "Communauté" && <p className="mt-3 text-[15px] text-ardoise">Fiche ajoutée et partagée par un membre de la communauté.</p>}
           <CorrectionsItem cibleType="ESPECE" refId={espece.id} champs={["nom", "nomLatin", "description"]} corrections={communaute.corrections ?? []} />
         </header>
@@ -351,7 +351,7 @@ export default async function FicheVegetalPage({ params, searchParams }: PagePro
         {planche && <PlancheStades nom={name} planche={planche} />}
         {calendrier && <Calendrier nom={name} calendrier={calendrier} enPepiniere={espece.modeSemis === "plant_repique"} />}
 
-        <Suspense fallback={<p className="py-6 text-[15px] text-ardoise">Chargement de la fiche…</p>}>
+        {/* Pas de Suspense autour : React enverrait la fiche en deux temps, et la page sauterait au chargement. */}
         <FicheCommunaute especeId={espece.id} nom={name} description={descriptionEspece} initialData={communaute}>
         <section className={BLOC} id={`${ancreCorrection("ESPECE", espece.id)}-caracteristiques`}>
           <EnTete titre="Caractéristiques">
@@ -399,10 +399,10 @@ export default async function FicheVegetalPage({ params, searchParams }: PagePro
                     </dl>
                     {(source || url || licence || version) && (
                       <div className="mt-4 space-y-1 border-t border-lin-doux pt-3 text-[14px] leading-relaxed text-ardoise">
-                        {source && <p>Source déclarée : {source}</p>}
+                        {source && <p>Source déclarée&nbsp;: {source}</p>}
                         {url && <p><ReferenceSource source={url} /></p>}
-                        {version && <p>Version : {version}</p>}
-                        {licence && <p>Licence : {licence}</p>}
+                        {version && <p>Version&nbsp;: {version}</p>}
+                        {licence && <p>Licence&nbsp;: {licence}</p>}
                       </div>
                     )}
                     <CorrectionsItem cibleType="ITP" refId={itp.id} />
@@ -457,7 +457,7 @@ export default async function FicheVegetalPage({ params, searchParams }: PagePro
                     {valeurRenseignee(bioagresseur.nomLatin) && <p className="text-[15px] italic text-ardoise">{valeurRenseignee(bioagresseur.nomLatin)}</p>}
                     {(type || organe) && <p className="mt-2 text-[15px] text-ardoise">{[type, organe && `organe touché : ${organe.toLocaleLowerCase("fr")}`].filter(Boolean).join(", ")}</p>}
                     {pression && <p className="mt-1 text-[15px] text-ardoise">{pression}</p>}
-                    {bioagresseur.methodesPbi.length > 0 && <p className="mt-1 text-[15px] text-ardoise">Leviers de protection : {bioagresseur.methodesPbi.map((methode) => methode.replaceAll("_", " ")).join(", ")}</p>}
+                    {bioagresseur.methodesPbi.length > 0 && <p className="mt-1 text-[15px] text-ardoise">Leviers de protection&nbsp;: {bioagresseur.methodesPbi.map((methode) => methode.replaceAll("_", " ")).join(", ")}</p>}
                   </div>
                 );
               })}
@@ -473,7 +473,7 @@ export default async function FicheVegetalPage({ params, searchParams }: PagePro
                 <div key={porteGreffe.id} className={CARTE}>
                   <h3 className="text-[17px] font-semibold text-encre">{porteGreffe.nom}</h3>
                   <p className="mt-2 text-[15px] text-ardoise">Vigueur {porteGreffe.vigueur}/5, précocité {porteGreffe.precocite}/5{porteGreffe.drageonnement ? ", drageonne" : ""}</p>
-                  {porteGreffe.sensibilites.length > 0 && <p className="mt-1 text-[15px] text-ardoise">Sensible à : {porteGreffe.sensibilites.map((sensibilite) => sensibilite.replaceAll("_", " ")).join(", ")}</p>}
+                  {porteGreffe.sensibilites.length > 0 && <p className="mt-1 text-[15px] text-ardoise">Sensible à&nbsp;: {porteGreffe.sensibilites.map((sensibilite) => sensibilite.replaceAll("_", " ")).join(", ")}</p>}
                 </div>
               ))}
             </div>
@@ -487,7 +487,7 @@ export default async function FicheVegetalPage({ params, searchParams }: PagePro
               <p>{name} appartient à la famille des <strong>{nomFamille}</strong>.
                 {!verger && (
                   <>
-                    {" "}Repère de rotation du catalogue : attendre {espece.famille!.intervalle} an{espece.famille!.intervalle > 1 ? "s" : ""} avant de remettre une culture de cette famille sur la même planche.{" "}
+                    {" "}Repère de rotation du catalogue&nbsp;: attendre {espece.famille!.intervalle} an{espece.famille!.intervalle > 1 ? "s" : ""} avant de remettre une culture de cette famille sur la même planche.{" "}
                     <Link href="/rotation-cultures-maraichage" className={LIEN}>Construire sa rotation</Link>
                   </>
                 )}
@@ -514,7 +514,7 @@ export default async function FicheVegetalPage({ params, searchParams }: PagePro
             <ModifierItem cibleType="ESPECE" refId={espece.id} titre={name} champs={["zonesAdaptees", "besoinFroid"]} ariaLabel={`Modifier le contexte climatique de ${name}`} />
           </EnTete>
           <p className="mt-4 text-[17px] text-encre">{zones.length ? zones.map(zoneLabel).join(", ") : "Zones adaptées encore non documentées."}</p>
-          {besoinFroid && <p className="mt-2 text-[17px] text-encre">Besoin de froid : <strong>{BESOIN_FROID[besoinFroid] ?? besoinFroid}</strong></p>}
+          {besoinFroid && <p className="mt-2 text-[17px] text-encre">Besoin de froid&nbsp;: <strong>{BESOIN_FROID[besoinFroid] ?? besoinFroid}</strong></p>}
           <CorrectionsItem cibleType="ESPECE" refId={espece.id} champs={["zonesAdaptees", "besoinFroid"]} />
         </section>
 
@@ -541,9 +541,8 @@ export default async function FicheVegetalPage({ params, searchParams }: PagePro
           ) : <Vide>Aucune photo validée pour le moment. Vous pouvez proposer la vôtre.</Vide>}
         </section>
 
-        <aside className="mt-12 max-w-3xl text-[15px] leading-relaxed text-ardoise"><strong className="text-encre">À vérifier chez vous.</strong> Les itinéraires sourcés citent leur provenance, les autres sont marqués « Repère à confirmer » ou « Contribution d&apos;un membre ». Les besoins, la densité et la levée sont des valeurs indicatives du catalogue. Les textes de la communauté sont relus et citent leurs sources ; les retours du terrain décrivent une expérience, dans son contexte.</aside>
+        <aside className="mt-12 max-w-3xl text-[15px] leading-relaxed text-ardoise"><strong className="text-encre">À vérifier chez vous.</strong> Les itinéraires sourcés citent leur provenance, les autres sont marqués «&nbsp;Repère à confirmer&nbsp;» ou «&nbsp;Contribution d&apos;un membre&nbsp;». Les besoins, la densité et la levée sont des valeurs indicatives du catalogue. Les textes de la communauté sont relus et citent leurs sources&nbsp;; les retours du terrain décrivent une expérience, dans son contexte.</aside>
         </FicheCommunaute>
-        </Suspense>
       </article>
     </ReferentielShell>
   );
@@ -679,7 +678,7 @@ function ListeAssociations({ titre, associations }: { titre: string; association
         {associations.map((association) => (
           <li key={association.id}>
             <span className="font-semibold text-encre">{association.nom}</span>
-            {association.description && <span> : {association.description}</span>}
+            {association.description && <span>&nbsp;: {association.description}</span>}
             {association.partenaires.length > 0 && <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1">{association.partenaires.map((partenaire) => <Link key={partenaire.id} href={cheminFicheVegetal(partenaire.id)} className={LIEN}>{nomPublic(partenaire)}</Link>)}</span>}
           </li>
         ))}

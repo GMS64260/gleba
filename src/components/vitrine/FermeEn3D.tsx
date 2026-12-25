@@ -25,13 +25,18 @@ import { cadragePlanche, VUES, type Cadrage, type NomVue } from "./cadrages";
 const Scene = dynamic(() => import("./SceneFerme"), { ssr: false });
 
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-paille";
-const MOIS = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
+const MOIS = ["Janv.", "Févr.", "Mars", "Avril", "Mai", "Juin", "Juil.", "Août", "Sept.", "Oct.", "Nov.", "Déc."];
 /** Jours écoulés par seconde pendant la lecture : une année en une demi-minute. */
 const VITESSE = 12;
 
 type Etat = "image" | "chargement" | "visite" | "indisponible";
 
-const minuscule = (noms: string[]) => noms.map((n) => n.charAt(0).toLocaleLowerCase("fr") + n.slice(1)).join(", ");
+/** « ail, aubergine, basilic et 8 autres » : la liste ne doit pas cacher la ferme. */
+function enumerer(noms: string[], max = 6) {
+  const vus = noms.slice(0, max).map((n) => n.charAt(0).toLocaleLowerCase("fr") + n.slice(1));
+  const reste = noms.length - vus.length;
+  return vus.join(", ") + (reste > 0 ? ` et ${reste} ${reste > 1 ? "autres" : "autre"}` : "");
+}
 
 /** « Tomate-Marmande » → « Tomate Marmande » : l'identifiant du catalogue reste la clé du modèle 3D, la fiche se lit. */
 const nomVariete = (nom: string) =>
@@ -205,7 +210,7 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
         )}
 
         {!enVisite && (
-          <div className="absolute inset-0 flex items-end justify-center bg-gradient-to-t from-foret/80 via-foret/10 to-transparent p-5 sm:p-8 lg:items-center lg:bg-none">
+          <div className="absolute inset-0 flex items-end justify-center bg-[linear-gradient(to_top,color-mix(in_srgb,var(--foret)_75%,transparent),transparent_60%)] p-5 sm:p-8 lg:items-center lg:bg-none">
             {etat === "indisponible" ? (
               <p role="status" className="max-w-md rounded-lg bg-foret px-5 py-4 text-[15px] leading-relaxed">
                 Cet appareil n&apos;affiche pas la 3D (WebGL 2 absent ou désactivé). L&apos;image montre la ferme à la
@@ -235,7 +240,7 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
                     type="button"
                     aria-pressed={vue === nom}
                     onClick={() => allerA(nom)}
-                    className={`min-h-11 rounded-lg px-3.5 text-sm font-semibold transition-colors duration-fast ${FOCUS} ${vue === nom ? "bg-foret text-craie" : "bg-craie/90 text-encre hover:bg-craie"}`}
+                    className={`min-h-11 rounded-lg px-3.5 text-sm font-semibold transition-colors duration-fast ${FOCUS} ${vue === nom ? "bg-foret text-craie" : "bg-craie text-encre hover:bg-sauge-doux"}`}
                   >
                     {VUES[nom].titre}
                   </button>
@@ -245,13 +250,13 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
                 type="button"
                 onClick={() => (plein ? quitter() : setPlein(true))}
                 aria-label={plein ? "Quitter le plein écran" : "Afficher en plein écran"}
-                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-craie/90 text-encre hover:bg-craie ${FOCUS}`}
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-craie text-encre hover:bg-sauge-doux ${FOCUS}`}
               >
                 {plein ? <X className="h-5 w-5" weight="bold" aria-hidden /> : <ArrowsOut className="h-5 w-5" weight="bold" aria-hidden />}
               </button>
             </div>
 
-            <div className="absolute bottom-3 left-3 right-3 max-h-[46%] overflow-y-auto rounded-xl bg-craie/95 p-4 text-encre sm:bottom-5 sm:left-5 sm:right-auto sm:w-[22rem] sm:p-5">
+            <div className="absolute bottom-3 left-3 right-3 max-h-[46%] overflow-y-auto rounded-xl bg-craie p-4 text-encre sm:bottom-5 sm:left-5 sm:right-auto sm:w-[22rem] sm:p-5">
               {fiche ? (
                 <>
                   <div className="flex items-start justify-between gap-3">
@@ -286,7 +291,7 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
                   )}
                   {fiche.suivante && (
                     <p className="mt-3 border-t border-lin pt-3 text-sm text-ardoise">
-                      Ensuite : <span className="font-medium text-encre">{fiche.suivante.espece.toLocaleLowerCase("fr")}</span>, le {fiche.suivante.date}.
+                      Ensuite&nbsp;: <span className="font-medium text-encre">{fiche.suivante.espece.toLocaleLowerCase("fr")}</span>, le {fiche.suivante.date}.
                     </p>
                   )}
                 </>
@@ -297,7 +302,7 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
                     {lignes.map(([titre, noms]) => (
                       <div key={titre} className="flex gap-2">
                         <dt className="w-[4.6rem] shrink-0 text-ardoise">{titre}</dt>
-                        <dd>{noms.length ? minuscule(noms) : "rien"}</dd>
+                        <dd>{noms.length ? enumerer(noms) : "rien"}</dd>
                       </div>
                     ))}
                   </dl>
@@ -341,7 +346,7 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
             />
             <div aria-hidden className="mt-0.5 grid grid-cols-12 text-[13px] text-sauge-doux">
               {MOIS.map((m) => (
-                <span key={m} className="border-l border-craie/25 pl-1.5">
+                <span key={m} className="border-l border-[color:color-mix(in_srgb,var(--craie)_40%,transparent)] pl-1.5">
                   <span className="hidden xl:inline">{m}</span>
                   <span className="xl:hidden">{m.charAt(0)}</span>
                 </span>

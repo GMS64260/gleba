@@ -29,11 +29,11 @@ export default function Page() {
       introduction={
         <>
           <p>
-            Un design de permaculture se fait en regardant le terrain, pas un écran. Un logiciel devient utile après : pour garder
+            Un design de permaculture se fait en regardant le terrain, pas un écran. Un logiciel devient utile après&nbsp;: pour garder
             le plan à l&apos;échelle, voir ce que les arbres deviendront et se souvenir de ce qui a marché.
           </p>
           <p>
-            C&apos;est ce que fait Gleba, gratuitement et sous licence libre : planches, arbres, haies et mares sur un même plan, bêtes
+            C&apos;est ce que fait Gleba, gratuitement et sous licence libre&nbsp;: planches, arbres, haies et mares sur un même plan, bêtes
             sur la carte des parcelles, avec leur histoire.
           </p>
         </>
@@ -50,11 +50,11 @@ export default function Page() {
           contenu: (
             <>
               <p>
-                Le référentiel classe les associations en trois groupes : favorables, neutres, incompatibles. Beaucoup viennent de la
+                Le référentiel classe les associations en trois groupes&nbsp;: favorables, neutres, incompatibles. Beaucoup viennent de la
                 tradition jardinière et peu ont été mesurées au champ. Prenez-les comme des pistes à essayer chez vous.
               </p>
               <p>
-                Le plus sûr reste le plus simple : mêler des plantes de hauteurs et de durées différentes, ne pas remettre la même
+                Le plus sûr reste le plus simple&nbsp;: mêler des plantes de hauteurs et de durées différentes, ne pas remettre la même
                 famille au même endroit, et noter ce que vous observez. Le <Link href="/rotation-cultures-maraichage">tableau des
                 rotations par famille</Link> donne les délais.
               </p>
@@ -65,7 +65,7 @@ export default function Page() {
       capabilitiesTitle="Ce que vous pouvez y suivre"
       capabilities={[
         { title: "Tout le lieu sur un plan", description: <>Planches, arbres, haies, serres, mares, chemins et bâtiments, <Link href="/plan-de-ferme" className={LIEN}>à l&apos;échelle</Link>, sur la photo aérienne.</> },
-        { title: "Le lieu en 3D, à toute date", description: <>Printemps, automne, ou l&apos;année suivante : <Link href="/plan-3d" className={LIEN}>la vue 3D</Link> montre les cultures et les arbres au stade où ils en seront.</> },
+        { title: "Le lieu en 3D, à toute date", description: <>Printemps, automne, ou l&apos;année suivante&nbsp;: <Link href="/plan-3d" className={LIEN}>la vue 3D</Link> montre les cultures et les arbres au stade où ils en seront.</> },
         { title: "Arbres et petits fruits", description: <>Une fiche par arbre, sa taille, ses récoltes, ses pollinisateurs. Le <Link href="/logiciel-verger" className={LIEN}>calendrier de taille</Link> couvre dix-huit espèces.</> },
         { title: "Animaux", description: "Poules, brebis ou cochons, avec leurs soins, leurs naissances et les parcelles où ils passent." },
         { title: "Observations et travaux", description: "Les observations se rattachent à un arbre, les travaux à une culture, une planche ou un arbre. Tout est daté et se relit avant de décider." },

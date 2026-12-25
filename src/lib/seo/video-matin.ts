@@ -11,7 +11,7 @@ const base = "/videos/une-journee-a-la-ferme";
 
 export const filmMatin = {
   titre: "Une journée à la ferme avec Gleba",
-  accroche: "Une journée de juillet, en un peu plus d'une minute",
+  accroche: "Une journée de juillet, de l'aube au soir",
   description: "Un vendredi de juillet, veille de marché, sur une ferme fictive : la liste du matin, la récolte notée depuis le rang, la boutique, le plan qui se lève en 3D, l'année entière en quelques secondes.",
   page,
   canonical: baseUrl + page,

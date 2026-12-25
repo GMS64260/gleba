@@ -35,7 +35,7 @@ export default function Page() {
             fait ensuite et ce qui a été récolté. Le carnet de culture réunit ces notes, culture par culture.
           </p>
           <p>
-            Gleba est un logiciel de suivi des cultures gratuit : vous notez le geste depuis le téléphone, il se range dans le
+            Gleba est un logiciel de suivi des cultures gratuit&nbsp;: vous notez le geste depuis le téléphone, il se range dans le
             carnet, et le registre s&apos;imprime en fin de saison.
           </p>
         </>
@@ -58,15 +58,15 @@ export default function Page() {
           titre: "Que doit contenir un carnet de culture ?",
           contenu: (
             <>
-              <p>Huit informations suffisent pour relire une saison et répondre à une question deux ans plus tard :</p>
+              <p>Huit informations suffisent pour relire une saison et répondre à une question deux ans plus tard&nbsp;:</p>
               <ul>
-                <li>la parcelle ou la planche, et sa surface ;</li>
-                <li>l&apos;espèce, la variété et l&apos;origine de la semence ou du plant ;</li>
-                <li>les dates de semis, de plantation et de fin de culture ;</li>
-                <li>les travaux : désherbage, paillage, tuteurage, avec le temps passé si vous calculez vos coûts ;</li>
-                <li>les apports : compost, fumier, engrais, avec la quantité ;</li>
-                <li>les arrosages, au moins les principaux ;</li>
-                <li>les traitements, avec tout ce que demande le <Link href="/registre-phytosanitaire">registre phytosanitaire</Link> ;</li>
+                <li>la parcelle ou la planche, et sa surface&nbsp;;</li>
+                <li>l&apos;espèce, la variété et l&apos;origine de la semence ou du plant&nbsp;;</li>
+                <li>les dates de semis, de plantation et de fin de culture&nbsp;;</li>
+                <li>les travaux&nbsp;: désherbage, paillage, tuteurage, avec le temps passé si vous calculez vos coûts&nbsp;;</li>
+                <li>les apports&nbsp;: compost, fumier, engrais, avec la quantité&nbsp;;</li>
+                <li>les arrosages, au moins les principaux&nbsp;;</li>
+                <li>les traitements, avec tout ce que demande le <Link href="/registre-phytosanitaire">registre phytosanitaire</Link>&nbsp;;</li>
                 <li>les récoltes, en poids ou en nombre.</li>
               </ul>
               <p>
@@ -83,7 +83,7 @@ export default function Page() {
               <p>
                 Le <strong>cahier</strong> ne tombe jamais en panne. Il devient pénible quand il faut retrouver tout ce qui s&apos;est
                 passé sur une planche en trois ans. Le <strong>tableur</strong> trie et additionne, mais personne ne l&apos;ouvre les
-                mains pleines de terre : on le remplit le dimanche, de mémoire.
+                mains pleines de terre&nbsp;: on le remplit le dimanche, de mémoire.
               </p>
               <p>
                 Un <strong>logiciel de suivi</strong> sert à noter sur place et à retrouver ensuite. Il vaut la peine dès que vous

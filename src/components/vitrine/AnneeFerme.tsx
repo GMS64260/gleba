@@ -87,7 +87,7 @@ export function AnneeFerme() {
         if (e.isIntersecting && voulu) film.play().catch(() => setVoulu(false));
         else film.pause();
       },
-      { threshold: 0.25 },
+      { threshold: 0.1 },
     );
     observateur.observe(cadre.current);
     return () => observateur.disconnect();
@@ -185,7 +185,7 @@ export function AnneeFerme() {
           />
           <div aria-hidden className="mt-0.5 grid grid-cols-12 text-[13px] text-sauge-doux">
             {MOIS.map((m) => (
-              <span key={m} className="border-l border-craie/25 pl-1 sm:pl-1.5">
+              <span key={m} className="border-l border-[color:color-mix(in_srgb,var(--craie)_40%,transparent)] pl-1 sm:pl-1.5">
                 <span className="hidden sm:inline">{m}</span>
                 <span className="sm:hidden">{m.charAt(0)}</span>
               </span>

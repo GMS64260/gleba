@@ -20,12 +20,12 @@ export default function Page() {
       introduction={
         <>
           <p>
-            Gleba suit un troupeau de brebis de la lutte à la vente des agneaux : boucles, lots, dates d&apos;agnelage,
+            Gleba suit un troupeau de brebis de la lutte à la vente des agneaux&nbsp;: boucles, lots, dates d&apos;agnelage,
             soins, pâturage. Vous retrouvez une bête par son numéro, et le registre d&apos;élevage sort en PDF.
           </p>
           <p>
             Le carnet est gratuit, sans limite d&apos;effectif. La ferme de démonstration a une quinzaine de brebis
-            Solognotes, avec leur lutte et leurs agnelages ; elle se visite sans compte.
+            Solognotes, avec leur lutte et leurs agnelages&nbsp;; elle se visite sans compte.
           </p>
         </>
       }
@@ -37,11 +37,11 @@ export default function Page() {
             <>
               <p>
                 En monte naturelle, on connaît rarement la date de chaque saillie. Vous enregistrez donc la campagne de
-                lutte : l&apos;espèce, la date d&apos;entrée des béliers, la date de sortie. Gleba décale ces deux dates
+                lutte&nbsp;: l&apos;espèce, la date d&apos;entrée des béliers, la date de sortie. Gleba décale ces deux dates
                 de 147 jours et affiche la période d&apos;agnelage dans l&apos;agenda.
               </p>
               <p>
-                Exemple : une lutte du 1er octobre au 5 novembre annonce des agnelages entre le 25 février et le 1er
+                Exemple&nbsp;: une lutte du 1er octobre au 5 novembre annonce des agnelages entre le 25 février et le 1er
                 avril.
               </p>
               <p>
@@ -56,8 +56,8 @@ export default function Page() {
           contenu: (
             <>
               <p>
-                Mère, date, nombre de nés et de vivants, puis pour chacun : sexe, poids, boucle, élevé sous la mère ou au
-                biberon. Les agneaux vivants reçoivent leur fiche, reliée à leur mère ; vous y choisissez ensuite le
+                Mère, date, nombre de nés et de vivants, puis pour chacun&nbsp;: sexe, poids, boucle, élevé sous la mère ou au
+                biberon. Les agneaux vivants reçoivent leur fiche, reliée à leur mère&nbsp;; vous y choisissez ensuite le
                 bélier.
               </p>
               <p>
@@ -74,7 +74,7 @@ export default function Page() {
         { title: "Soins", description: "Vaccins, vermifuges, parage, tonte, prophylaxies : prévus, faits, avec produit, dose et délai d'attente." },
         { title: "Pâturage", description: "Chargement par hectare, jours d'occupation et de repos de chaque parcelle." },
         { title: "Rations", description: "Foin, céréales, complément : Gleba compare la ration aux besoins de la brebis, selon son poids, son lait et sa gestation, et donne le coût par jour." },
-        { title: "Lait de brebis", description: <>Traite, lait écarté, fromages et coût du litre : voir la page <Link href="/logiciel-ferme-laitiere" className={LIEN}>ferme laitière</Link>.</> },
+        { title: "Lait de brebis", description: <>Traite, lait écarté, fromages et coût du litre&nbsp;: voir la page <Link href="/logiciel-ferme-laitiere" className={LIEN}>ferme laitière</Link>.</> },
         { title: "Registre d'élevage", description: <>Mouvements, soins et inventaire en PDF. Le contenu attendu est sur la page <Link href="/registre-elevage" className={LIEN}>registre d&apos;élevage</Link>.</> },
       ]}
       workflowTitle="Passer d'un tableur à Gleba"

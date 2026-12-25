@@ -59,11 +59,11 @@ export function PlanDeCulture({ legende }: { legende: string }) {
         </div>
       </div>
       <figcaption className="mt-3 max-w-3xl text-[15px] leading-relaxed text-ardoise">
-        {legende} <span className="font-semibold text-encre">En jaune</span>, la culture grandit ;{" "}
+        {legende} <span className="font-semibold text-encre">En jaune</span>, la culture grandit&nbsp;;{" "}
         <span className="font-semibold text-encre">en vert</span>, elle se récolte. Un espace vide est une planche libre.
       </figcaption>
       <details className="group mt-4 max-w-3xl text-[16px] leading-relaxed text-encre">
-        <summary className="inline-flex min-h-11 cursor-pointer items-center font-semibold text-sauge underline decoration-sauge/35 underline-offset-4 hover:decoration-sauge focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sauge">
+        <summary className="inline-flex min-h-11 cursor-pointer items-center font-semibold text-sauge underline decoration-1 underline-offset-4 hover:decoration-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sauge">
           Lire ce plan en toutes lettres
         </summary>
         {PLAN_DE_CULTURE.map(({ zone, planches }) => (

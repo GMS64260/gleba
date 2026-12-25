@@ -35,13 +35,13 @@ export default function Page() {
       introduction={
         <>
           <p>
-            Dans une petite ferme laitière, Gleba suit le lait de la traite au fromage vendu : collectes matin et soir,
+            Dans une petite ferme laitière, Gleba suit le lait de la traite au fromage vendu&nbsp;: collectes matin et soir,
             lait écarté pendant un traitement, livraisons à la laiterie, lots de fabrication, cave d&apos;affinage et coût
             du litre. Vaches, chèvres ou brebis.
           </p>
           <p>
             Il s&apos;adresse aux fermes qui traient de quelques bêtes à quelques dizaines et transforment tout ou partie
-            de leur lait. Le carnet est gratuit. La ferme de démonstration montre une année de traites et de fromages ;
+            de leur lait. Le carnet est gratuit. La ferme de démonstration montre une année de traites et de fromages&nbsp;;
             elle se visite sans compte.
           </p>
         </>
@@ -58,7 +58,7 @@ export default function Page() {
                 <strong>Idem hier</strong> recopie la veille.
               </p>
               <p>
-                Les analyses de la laiterie ou du laboratoire se rangent avec le lait : cellules, matière grasse, matière
+                Les analyses de la laiterie ou du laboratoire se rangent avec le lait&nbsp;: cellules, matière grasse, matière
                 protéique, germes. À partir des traites notées par animal, Gleba donne la production de chaque bête, sa
                 moyenne par jour et son total de lactation à 305 jours.
               </p>
@@ -72,11 +72,11 @@ export default function Page() {
               <p>
                 Vous enregistrez un antibiotique ou un vermifuge avec son délai d&apos;attente. Jusqu&apos;à la fin de ce
                 délai, les traites de l&apos;animal sont marquées comme écartées, et l&apos;application refuse de les mettre
-                dans un lot de fromage. Si vous notez la traite par lot, sortez l&apos;animal du lot pendant ce temps :
+                dans un lot de fromage. Si vous notez la traite par lot, sortez l&apos;animal du lot pendant ce temps&nbsp;:
                 sinon, le lait de tout le lot est écarté.
               </p>
               <p>
-                Le soin est saisi après coup ? Gleba cherche les fromages déjà fabriqués avec ce lait et vous les
+                Le soin est saisi après coup&nbsp;? Gleba cherche les fromages déjà fabriqués avec ce lait et vous les
                 signale, avec ce qui en est déjà sorti.
               </p>
             </>
@@ -94,7 +94,7 @@ export default function Page() {
               note={
                 <>
                   Exemple inventé, sur un mois, pour montrer le calcul. Gleba, lui, compte par année civile. Le lait écarté
-                  ne compte pas dans le diviseur : il a coûté, mais ne rapporte rien. Ce coût ne comprend ni votre travail,
+                  ne compte pas dans le diviseur&nbsp;: il a coûté, mais ne rapporte rien. Ce coût ne comprend ni votre travail,
                   ni les bâtiments, ni le matériel. Gleba affiche aussi la marge sur coût alimentaire, le rendement
                   fromager et le coût du kilo de fromage.
                 </>
@@ -112,7 +112,7 @@ export default function Page() {
                 Les autres allergènes s&apos;impriment tels que vous les saisissez.
               </p>
               <p>
-                La cave montre ce qui reste, ce qui arrive à échéance et ce qui est sorti : vendu, donné, perdu. Si vous
+                La cave montre ce qui reste, ce qui arrive à échéance et ce qui est sorti&nbsp;: vendu, donné, perdu. Si vous
                 vendez en ligne avec la formule Complet, la boutique puise dans ce même stock.
               </p>
               <p>

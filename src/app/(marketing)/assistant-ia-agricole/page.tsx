@@ -30,7 +30,7 @@ export default function Page() {
         <>
           <p>
             Posez une question à une IA ordinaire, elle vous parlera des tomates en général. L&apos;assistant IA agricole de
-            Gleba regarde les vôtres : quelle variété, sur quelle planche, plantée quand, arrosée quand.
+            Gleba regarde les vôtres&nbsp;: quelle variété, sur quelle planche, plantée quand, arrosée quand.
           </p>
           <p>
             Il sert surtout à noter sans taper. Vous parlez, il prépare la saisie, et rien n&apos;est enregistré sans votre accord.
@@ -58,7 +58,7 @@ export default function Page() {
                 détail.
               </p>
               <p>
-                Vous préférez vous en passer ? Tout le carnet fonctionne sans l&apos;assistant, et la version que l&apos;on installe sur
+                Vous préférez vous en passer&nbsp;? Tout le carnet fonctionne sans l&apos;assistant, et la version que l&apos;on installe sur
                 son propre serveur ne le contient pas.
               </p>
             </>
@@ -68,7 +68,7 @@ export default function Page() {
           titre: "Combien ça coûte",
           contenu: (
             <p>
-              L&apos;assistant fait partie de la formule Complet, à {FORMULES.complet.prix} € HT par mois, avec la météo, la boutique et
+              L&apos;assistant fait partie de la formule Complet, à {FORMULES.complet.prix}&nbsp;€ HT par mois, avec la météo, la boutique et
               la gestion. Elle s&apos;essaie {MOIS_ESSAI} mois sans carte bancaire. Le reste du{" "}
               <Link href="/logiciel-micro-ferme">carnet de ferme</Link> est gratuit.
             </p>
