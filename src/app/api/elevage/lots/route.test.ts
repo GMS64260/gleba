@@ -171,7 +171,7 @@ describe('PATCH /api/elevage/lots (clôture vs effectif restant)', () => {
     expect(res.status).toBe(409)
     expect(body.code).toBe('LOT_NON_SOLDE')
     expect(body.effectifRestant).toBe(3)
-    expect(body.error).toContain('3 tête(s)')
+    expect(body.error).toContain('3 têtes')
     expect(mocks.lotUpdate).not.toHaveBeenCalled()
   })
 
