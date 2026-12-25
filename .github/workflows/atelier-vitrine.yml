@@ -19,16 +19,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { prise: aube, plage: "109-134" }
-          - { prise: aube, plage: "135-160" }
-          - { prise: soir, plage: "0-40" }
-          - { prise: soir, plage: "41-81" }
-          - { prise: soir, plage: "82-122" }
-          - { prise: soir, plage: "123-163" }
-          - { prise: soir, plage: "164-204" }
-          - { prise: verger, plage: "0-40" }
-          - { prise: verger, plage: "41-81" }
-          - { prise: verger, plage: "82-122" }
+          - { prise: leve, plage: "0-29" }
+          - { prise: leve, plage: "30-59" }
+          - { prise: leve, plage: "60-89" }
+          - { prise: leve, plage: "90-119" }
+          - { prise: leve, plage: "120-148" }
+          - { prise: leve, plage: "149-177" }
+          - { prise: leve, plage: "178-206" }
+          - { prise: leve, plage: "207-234" }
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/preparer
