@@ -208,7 +208,7 @@ describe("fiche : adresse par slug et contenu du catalogue", () => {
     const html = await rendreFiche()
     expect(html).toContain("Quand tailler et récolter")
     expect(html).toContain("taille, récolte et variétés")
-    expect(html).toContain("Besoin de froid : <strong>élevé</strong>")
+    expect(html).toContain("Besoin de froid\u00a0: <strong>élevé</strong>")
     expect(html).not.toContain("sur la même planche")
     expect(html).not.toContain("Construire sa rotation")
   })
