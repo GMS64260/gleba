@@ -136,9 +136,14 @@ window.film = {
     etat3D.setSize(largeur, hauteur)
   },
   /** `fondu` : { semaine, poids } mélange la même vue avec la végétation d'une autre semaine. */
-  async image(vue, { type = "image/jpeg", qualite = 0.95, champ, exposition, complet = true, ombres = true, fondu, lumiere } = {}) {
+  async image(vue, { type = "image/jpeg", qualite = 0.95, champ, exposition, complet = true, ombres = true, fondu, lumiere, proche } = {}) {
     flushSync(() => poser((v) => ({ ...v, semaine: undefined, ...vue })))
-    if (champ) { etat3D.camera.fov = champ; etat3D.camera.updateProjectionMatrix() }
+    if (champ || proche) {
+      if (champ) etat3D.camera.fov = champ
+      // De très haut, le plan proche de l'application (3,5 cm) confond l'eau de la mare et le pré.
+      if (proche) etat3D.camera.near = proche
+      etat3D.camera.updateProjectionMatrix()
+    }
     if (exposition) etat3D.gl.toneMappingExposure = exposition
     const t0 = performance.now()
     if (complet) await stabiliser()
