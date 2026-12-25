@@ -2,10 +2,11 @@ import * as React from "react"
 import { useLoader } from "@react-three/fiber"
 import * as THREE from "three"
 import { Ressource } from "./Ressource"
+import { METRES_TERRE, TEINTE_PLANCHE, terreUnie, useTerreEau, type AspectTerre } from "./TerreEau"
 import { rnd } from "./procedural"
 import type { GltfInstance } from "./GltfModels"
 
-const metres = { herbe: 1.4, terre: 1.3, bois: 2, gravier: 1.5 }
+const metres = { herbe: 1.4, terre: METRES_TERRE, bois: 2, gravier: 1.5 }
 type Matiere = keyof typeof metres
 
 interface SurfaceProps {
@@ -23,7 +24,7 @@ export function Surface(props: SurfaceProps) {
 }
 
 /** Les UV comptent des mètres. Une texture partagée par matière quelle que soit la parcelle. */
-function Texture({ nom, couleur = "white", relief = 1, nuances = false }: SurfaceProps) {
+function useTextures(nom: Matiere) {
   const [map, normal] = useLoader(THREE.TextureLoader, [
     `/models/terrain/${nom}-diff.jpg`, `/models/terrain/${nom}-nor.jpg`,
   ])
@@ -35,6 +36,11 @@ function Texture({ nom, couleur = "white", relief = 1, nuances = false }: Surfac
       texture.anisotropy = 4
     }
   }, [map, normal, nom])
+  return { map, normal }
+}
+
+function Texture({ nom, couleur = "white", relief = 1, nuances = false }: SurfaceProps) {
+  const { map, normal } = useTextures(nom)
   return <meshStandardMaterial map={map} normalMap={normal} normalScale={[relief, relief]} color={couleur} roughness={0.96} vertexColors={nuances} />
 }
 
@@ -69,8 +75,17 @@ export function Prairie({ size, saison }: { size: number; saison: number }) {
 
 export const SOL = 0.095
 
+interface TerreProps {
+  l: number
+  p: number
+  graine: number
+  plants: GltfInstance[]
+  /** État d'eau du sol. Absent : terre fraîche ordinaire. */
+  aspect?: AspectTerre | null
+}
+
 /** Terre bombée aux bords irréguliers. Occlusion diffuse au pied de chaque plant. */
-export function Terre({ l, p, graine, plants }: { l: number; p: number; graine: number; plants: GltfInstance[] }) {
+export function Terre({ l, p, graine, plants, aspect }: TerreProps) {
   const geo = React.useMemo(() => {
     const nx = Math.min(64, Math.max(8, Math.ceil(l * 20)))
     const nz = Math.min(240, Math.max(8, Math.ceil(p * 18)))
@@ -107,7 +122,18 @@ export function Terre({ l, p, graine, plants }: { l: number; p: number; graine: 
     return g
   }, [l, p, graine, plants])
   React.useEffect(() => () => geo.dispose(), [geo])
-  return <mesh geometry={geo} castShadow receiveShadow><Surface nom="terre" couleur="#c6b0a4" nuances /></mesh>
+  if (aspect) return <TerreVivante geometrie={geo} aspect={aspect} />
+  return <mesh geometry={geo} castShadow receiveShadow><Surface nom="terre" couleur={TEINTE_PLANCHE} nuances /></mesh>
+}
+
+function TerreVivante({ geometrie, aspect }: { geometrie: THREE.BufferGeometry; aspect: AspectTerre }) {
+  const unie = <mesh geometry={geometrie} castShadow receiveShadow><meshStandardMaterial {...terreUnie(aspect)} vertexColors /></mesh>
+  return <Ressource fallback={unie}><TerrePhotographiee geometrie={geometrie} aspect={aspect} /></Ressource>
+}
+
+function TerrePhotographiee({ geometrie, aspect }: { geometrie: THREE.BufferGeometry; aspect: AspectTerre }) {
+  const { map, normal } = useTextures("terre")
+  return <mesh geometry={geometrie} material={useTerreEau(map, normal, aspect)} castShadow receiveShadow />
 }
 
 export function Allee({ l, p, couleur }: { l: number; p: number; couleur: string }) {

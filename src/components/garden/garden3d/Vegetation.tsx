@@ -7,6 +7,7 @@ import { nervures } from "./Nervures"
 import { arbre } from "./verger"
 import { placerHaie } from "./haie"
 import { plante } from "./botanique"
+import { fletrir, palierFletrissement } from "./fletrissement"
 import { creerCacheGlb, InstancedGltf, type GltfInstance } from "./GltfModels"
 import { modeleArbre, periodeVariete3D, type Catalogue3D } from "./modeles"
 import { rnd } from "./procedural"
@@ -80,10 +81,12 @@ interface LotProps {
   url?: string
   rapport?: number
   hauteur?: number
+  /** Manque d'eau visible sur le feuillage : 0 (port normal) à 1. Cultures seulement. */
+  fletrissement?: number
 }
 
 /** Un seul appel de dessin par lot. Les deux niveaux utilisent les mêmes poses. */
-export function Vegetation({ modele, instances, croissance = 1, fructification = true, saison = 5, espece = "", varianteArbre, baseY = 0, url, rapport, hauteur = 1 }: LotProps) {
+export function Vegetation({ modele, instances, croissance = 1, fructification = true, saison = 5, espece = "", varianteArbre, baseY = 0, url, rapport, hauteur = 1, fletrissement = 0 }: LotProps) {
   const groupe = React.useRef<THREE.Group>(null)
   const [detail, setDetail] = React.useState(false)
   const ligneux = varianteArbre !== undefined
@@ -116,8 +119,9 @@ export function Vegetation({ modele, instances, croissance = 1, fructification =
   })
 
   const catalogue = React.useContext(Catalogue)!
-  const geometrie = catalogue.obtenir([modele, croissance, fructification, varianteArbre, detail, saison, espece].join("/"), () =>
-    ligneux ? arbre(modele, varianteArbre, detail, saison, espece) : plante(modele, croissance, detail, fructification))
+  const fletri = palierFletrissement(fletrissement)
+  const geometrie = catalogue.obtenir([modele, croissance, fructification, varianteArbre, detail, saison, espece, fletri].join("/"), () =>
+    ligneux ? arbre(modele, varianteArbre, detail, saison, espece) : fletrir(plante(modele, croissance, detail, fructification), fletri))
 
   React.useLayoutEffect(() => catalogue.utiliser(geometrie), [catalogue, geometrie])
   React.useEffect(() => catalogue.purger(), [catalogue, geometrie])
@@ -146,7 +150,7 @@ export function Vegetation({ modele, instances, croissance = 1, fructification =
     <group ref={groupe}>
       {url && detail ? (
         <Ressource key={url} fallback={local}>
-          <InstancedGltf cache={catalogue.glb} url={url} instances={instances} baseY={baseY} rapport={rapport} fallback={local} />
+          <InstancedGltf cache={catalogue.glb} url={url} instances={instances} baseY={baseY} rapport={rapport} fletri={fletri} fallback={local} />
         </Ressource>
       ) : local}
     </group>
