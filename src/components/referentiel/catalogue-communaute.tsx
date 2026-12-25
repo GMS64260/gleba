@@ -153,10 +153,10 @@ function SignalerButton({ refType, refId, nom }: { refType: AvisRefType; refId: 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-md" onClick={(ev) => ev.stopPropagation()}>
           <DialogHeader>
-            <DialogTitle>Signaler « {nom} »</DialogTitle>
+            <DialogTitle>Signaler «&nbsp;{nom}&nbsp;»</DialogTitle>
             <DialogDescription>
-              Cette entrée du catalogue communautaire vous semble erronée, inappropriée ou en double ?
-              Décrivez le problème : un modérateur la vérifiera.
+              Cette entrée du catalogue communautaire vous semble erronée, inappropriée ou en double&nbsp;?
+              Décrivez le problème&nbsp;: un modérateur la vérifiera.
             </DialogDescription>
           </DialogHeader>
           <Textarea

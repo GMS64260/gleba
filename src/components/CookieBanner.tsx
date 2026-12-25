@@ -131,7 +131,7 @@ export function CookieBanner() {
     <div
       role="dialog"
       aria-label="Bannière cookies"
-      className="fixed bottom-0 left-0 right-0 z-[100] border-t bg-white shadow-2xl"
+      className="fixed bottom-0 left-0 right-0 z-[100] border-t bg-white shadow-2xl lg:bottom-5 lg:left-auto lg:right-5 lg:w-[27rem] lg:rounded-xl lg:border"
     >
       <div className="container mx-auto px-4 py-3 max-w-4xl">
         <div className="flex items-start gap-3">
