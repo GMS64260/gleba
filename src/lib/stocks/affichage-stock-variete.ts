@@ -1,3 +1,8 @@
+/** « graine » jusqu'à 1 (0 compris), « graines » au-delà. */
+export function accorderGraines(nbGraines: number | null | undefined): "graine" | "graines" {
+  return (nbGraines ?? 0) > 1 ? "graines" : "graine"
+}
+
 /**
  * Affichage en lecture seule du stock de graines d'une variété : nombre de
  * graines et/ou poids en g, selon ce qui est renseigné. Aucune conversion de
@@ -9,7 +14,7 @@ export function formaterStockGrainesVariete(
 ): string {
   const morceaux: string[] = []
   if (nbGraines != null) {
-    morceaux.push(`${nbGraines.toLocaleString("fr-FR")} ${nbGraines > 1 ? "graines" : "graine"}`)
+    morceaux.push(`${nbGraines.toLocaleString("fr-FR")} ${accorderGraines(nbGraines)}`)
   }
   if (poidsG != null) {
     morceaux.push(`${poidsG.toLocaleString("fr-FR", { maximumFractionDigits: 3 })} g`)
