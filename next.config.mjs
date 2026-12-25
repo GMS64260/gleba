@@ -9,7 +9,11 @@ const nextConfig = {
   // de la panique turbo-tasks-backend (aggregation_update.rs) ; sans la variable, rien ne change.
   experimental: {
     cpus: 1,
-    turbopackMemoryLimit: 1024 * 1024 * 1024,
+    // Next 16.4 garde un cache disque des constructions et suit toutes leurs dépendances en
+    // mémoire. L'image repart de zéro à chaque fois et ne relit jamais ce cache, qui poussait
+    // la compilation au-delà du plafond mémoire du constructeur. Il remplace la borne
+    // `turbopackMemoryLimit`, que cette version ne connaît plus et ignorait.
+    turbopackFileSystemCacheForBuild: false,
     ...(process.env.GLEBA_TURBOPACK_CACHE_DEV === '0' ? { turbopackFileSystemCacheForDev: false } : {}),
   },
 
