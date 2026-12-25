@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 
-const DOSSIERS = ["src/components/vitrine", "src/components/seo", "src/components/referentiel", "src/app/(marketing)", "src/app/referentiel"]
+const DOSSIERS = ["src/components/vitrine", "src/components/seo", "src/components/referentiel", "src/components/encyclopedie", "src/components/abonnement", "src/app/(marketing)", "src/app/referentiel"]
 const CHARTE = "papier|craie|encre|ardoise|foret|sauge|sauge-doux|prairie|paille|paille-doux|argile|argile-doux|lin|lin-doux"
 const TRANSPARENCE = new RegExp(`(?:bg|text|border|from|via|to|decoration|ring|outline|divide)-(?:${CHARTE})/\\d+`, "g")
 

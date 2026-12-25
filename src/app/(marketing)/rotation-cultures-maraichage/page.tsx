@@ -81,7 +81,7 @@ export default function Page() {
             <>
               <Tableau
                 legende="Exemple de rotation sur quatre ans et quatre parcelles"
-                colonnes={["", "Part 1", "Part 2", "Part 3", "Part 4"]}
+                colonnes={["Année", "Part 1", "Part 2", "Part 3", "Part 4"]}
                 lignes={QUATRE_ANS}
                 note={
                   <>

@@ -112,7 +112,7 @@ export default function Page() {
               <div className="mt-10">
                 <Tableau
                   legende="Ce que font le tableur et Gleba pour un plan de culture"
-                  colonnes={["", "Tableur", "Gleba"]}
+                  colonnes={["Ce que vous faites", "Tableur", "Gleba"]}
                   lignes={COMPARAISON}
                   note="Pour une dizaine de planches et une seule personne, le tableur fait le travail. Il se complique avec les séries, les stocks de semences et le suivi au champ."
                 />

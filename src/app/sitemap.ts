@@ -61,6 +61,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: page.priorite,
     })),
     { url: `${baseUrl}/tarifs`, lastModified: new Date("2026-11-08"), changeFrequency: "monthly", priority: 0.7 },
+    { url: `${baseUrl}/glossaire`, lastModified: new Date("2026-10-10"), changeFrequency: "monthly", priority: 0.5 },
+    { url: `${baseUrl}/licence`, lastModified: new Date("2026-11-09"), changeFrequency: "yearly", priority: 0.3 },
   ];
 
   // Pages légales
