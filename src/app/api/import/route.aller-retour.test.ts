@@ -144,3 +144,47 @@ describe('POST /api/import, aller-retour de l’export partiel', () => {
     expect(corps.ignores).toBe(1)
   })
 })
+
+describe('POST /api/import, nombre de graines d’une variété', () => {
+  const fichier = (stockNbGraines: unknown) => ({
+    varietes: [{ id: 'Batavia', especeId: 'laitue', stockNbGraines }],
+    planches: [{ id: 'Planche A' }],
+  })
+
+  it.each([2147483648, -1, 2.5, '12', 'beaucoup', true])('refuse %j en 400 sans rien écrire', async (valeur) => {
+    base.role = 'ADMIN'
+
+    const { statut, corps } = await importer(fichier(valeur))
+
+    expect(statut).toBe(400)
+    expect(corps.error).toBe(
+      `Variété « Batavia » : nombre de graines invalide (${String(valeur)}). Il faut un nombre entier de 0 à 2 147 483 647. Rien n'a été importé.`,
+    )
+    expect(base.creations).toEqual([])
+  })
+
+  it.each([0, 2147483647])('importe %i', async (valeur) => {
+    base.role = 'ADMIN'
+
+    const { statut } = await importer(fichier(valeur))
+
+    expect(statut).toBe(200)
+    expect(creees('userStockVariete')).toEqual([expect.objectContaining({ stockNbGraines: valeur })])
+  })
+
+  it.each([undefined, null])('laisse le stock vide quand la valeur est %s', async (valeur) => {
+    base.role = 'ADMIN'
+
+    const { statut } = await importer(fichier(valeur))
+
+    expect(statut).toBe(200)
+    expect(creees('userStockVariete')).toEqual([])
+  })
+
+  it('ne refuse pas le fichier d’un compte ordinaire, dont les variétés ne sont pas relues', async () => {
+    const { statut, corps } = await importer(fichier(-1))
+
+    expect(statut).toBe(200)
+    expect(corps.stats.planches).toBe(1)
+  })
+})

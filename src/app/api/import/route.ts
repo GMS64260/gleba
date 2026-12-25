@@ -308,7 +308,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Avant toute écriture : une dimension négative n'entre pas par l'import (D264).
-    const refusNombres = refusNombresImportes(data)
+    const refusNombres = refusNombresImportes(data, session!.user.role === 'ADMIN')
     if (refusNombres) return NextResponse.json({ error: refusNombres }, { status: 400 })
 
     const userId = session!.user.id
