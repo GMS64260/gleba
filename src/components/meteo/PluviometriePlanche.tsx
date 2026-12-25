@@ -17,6 +17,11 @@ interface Props {
   plancheId: string
   /** Optionnel : type de la planche déjà connu pour éviter d'attendre l'API */
   typePlanche?: string | null
+  /**
+   * La fiche « Arrosage » voisine donne déjà la pluie des 7 derniers jours, jour
+   * même compris : deux cumuls différents sous le même mot se contrediraient.
+   */
+  sansCumul7j?: boolean
 }
 
 // Couleur d'une barre selon la quantité de pluie
@@ -133,7 +138,7 @@ export function PluviometriePlanche(props: Props) {
   const { acces } = useAccesService()
   return acces?.meteo ? <PluviometriePlancheInterne {...props} /> : null
 }
-function PluviometriePlancheInterne({ plancheId }: Props) {
+function PluviometriePlancheInterne({ plancheId, sansCumul7j = false }: Props) {
   const [data, setData] = React.useState<PluviometriePlancheResponse | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
@@ -226,10 +231,12 @@ function PluviometriePlancheInterne({ plancheId }: Props) {
 
       {/* Stats résumées */}
       <div className="grid grid-cols-2 gap-2">
-        <div className="rounded-md bg-blue-50 border border-blue-100 px-3 py-2 text-center">
-          <div className="text-lg font-bold text-blue-700">{formatCumul(total7j)}</div>
-          <div className="text-xs text-blue-500">7 derniers jours</div>
-        </div>
+        {!sansCumul7j && (
+          <div className="rounded-md bg-blue-50 border border-blue-100 px-3 py-2 text-center">
+            <div className="text-lg font-bold text-blue-700">{formatCumul(total7j)}</div>
+            <div className="text-xs text-blue-500">7 derniers jours</div>
+          </div>
+        )}
         <div className="rounded-md bg-slate-50 border border-slate-100 px-3 py-2 text-center">
           <div className="text-lg font-bold text-slate-700">{formatCumul(total30j)}</div>
           <div className="text-xs text-slate-500">30 derniers jours</div>

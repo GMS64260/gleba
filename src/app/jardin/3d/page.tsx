@@ -12,20 +12,27 @@ import * as React from "react"
 import Link from "next/link"
 import { getISOWeek } from "date-fns"
 import { useSearchParams } from "next/navigation"
-import { ArrowLeft, CalendarClock, ChevronsRight, ExternalLink, RotateCcw, RotateCw, SlidersHorizontal, Tags, X } from "lucide-react"
+import { ArrowLeft, CalendarClock, ChevronsRight, Droplets, ExternalLink, RotateCcw, RotateCw, SlidersHorizontal, Tags, X } from "lucide-react"
 
 import { envergureArbreADate } from "@/lib/plan-croissance"
 import { Garden3DView, type Culture3D, type Garden3DData, type Garden3DFond, type Planche3D } from "@/components/garden/garden3d"
+import { FicheArrosage } from "@/components/garden/arrosage/FicheArrosage"
+import { AnnonceArrosage, PastilleArrosage, ResumeArrosage } from "@/components/garden/arrosage/ResumeArrosage"
 import { PluviometriePlanche } from "@/components/meteo/PluviometriePlanche"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { budgetPlants } from "@/components/garden/garden3d/implantation"
 import { projeterPlanche, premierContact } from "@/components/garden/garden3d/projection"
 import { cultureSelectionnee } from "@/components/garden/garden3d/detail"
 import { useChargementPlanification } from "@/hooks/use-annee-planification"
+import { useAdressePlan } from "@/hooks/use-adresse-plan"
+import { arrosageEnfonce, useArrosagePlan } from "@/hooks/use-arrosage-plan"
+import { useExploitation } from "@/hooks/use-exploitation"
 import { useFondPlan } from "@/hooks/use-fond-plan"
+import { useGardenLayers } from "@/hooks/use-garden-layers"
 import { projeterGpsSurPlan } from "@/lib/gps-plan-utils"
-import { lienPlan2D, lireDatePlan, urlPlanJardin } from "@/lib/jardin/url-plan"
 import { placerPlanches } from "@/lib/jardin/grille-planches"
+import { phraseEtatEau } from "@/lib/jardin/phrases-eau"
+import { lienPlan2D, lireArrosagePlan, lireDatePlan, urlPlanJardin } from "@/lib/jardin/url-plan"
 import { jourCivilStocke, jourLocalISO, libelleJourCivil } from "@/lib/jour-civil"
 import { decalageUnAnPlusTard, decalerJoursCivils, ecartJoursCivils, rangJourAnnee } from "@/lib/dates/jours-civils"
 
@@ -67,8 +74,11 @@ async function lireCouche(couche: Couche, parcelleId: string | null): Promise<Re
 /** Hauteur (px) des bandeaux haut et bas de la scène quand le panneau de date est replié. */
 const BANDEAUX_PLAN = 116
 
-function CulturePanel({ planche, titreRef, culturesCampagne, contact, jour, voirJour, onClose }: {
+function CulturePanel({ planche, titreRef, culturesCampagne, contact, jour, voirJour, onClose, arrosage, sansCumul7j }: {
   planche: Planche3D
+  /** Fiche « Arrosage », en tête quand le calque est allumé. */
+  arrosage: React.ReactNode
+  sansCumul7j: boolean
   titreRef: React.Ref<HTMLHeadingElement>
   contact: ReturnType<typeof premierContact>
   culturesCampagne: Culture3D[]
@@ -116,6 +126,7 @@ function CulturePanel({ planche, titreRef, culturesCampagne, contact, jour, voir
       </div>
 
       <div id="detail-planche-3d" className={`space-y-3 px-3 py-3 md:space-y-5 md:px-5 md:py-5 ${replie ? "hidden md:block" : ""}`}>
+        {arrosage}
         {contact && (
           <button type="button" className="w-full rounded-lg bg-amber-50 p-3 text-left text-sm text-amber-900 hover:bg-amber-100"
             onClick={() => afficher(contact.date, contact.id)}>
@@ -186,7 +197,7 @@ function CulturePanel({ planche, titreRef, culturesCampagne, contact, jour, voir
         <section className="border-t pt-5" aria-label="Pluviométrie de la parcelle">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Pluviométrie de la parcelle · mm</p>
           <p className="mb-3 text-sm text-gray-700">{parcelleNom}</p>
-          <PluviometriePlanche plancheId={planche.id} typePlanche={planche.type} />
+          <PluviometriePlanche plancheId={planche.id} typePlanche={planche.type} sansCumul7j={sansCumul7j} />
         </section>
       </div>
     </aside>
@@ -206,10 +217,10 @@ function Jardin3DContent() {
   // « all » : toutes les parcelles, comme en 2D (FB-USFJJD).
   const parcelle = searchParams.get("parcelle")
   const parcelleId = parcelle && parcelle !== "all" ? parcelle : null
-  return <PlanDate key={parcelleId} parcelleId={parcelleId} dateInitiale={searchParams.get("date")} />
+  return <PlanDate key={parcelleId} parcelleId={parcelleId} dateInitiale={searchParams.get("date")} arrosageAdresse={lireArrosagePlan(searchParams)} />
 }
 
-function PlanDate({ parcelleId, dateInitiale }: { parcelleId: string | null; dateInitiale: string | null }) {
+function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: string | null; dateInitiale: string | null; arrosageAdresse: boolean }) {
   const [raw, setRaw] = React.useState<CouchesPlan | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [autoRotate, setAutoRotate] = React.useState(false)
@@ -243,6 +254,12 @@ function PlanDate({ parcelleId, dateInitiale }: { parcelleId: string | null; dat
     [today, offsetDays]
   )
   const estAujourdhui = offsetDays === 0
+  const jourAffiche = jourLocalISO(dateAffichee)
+  const [, , reglageArrosage] = useGardenLayers(arrosageAdresse)
+  // Seul un réglage demandé passe dans l'adresse et les liens, pas celui allumé d'office.
+  const arrosageDemande = reglageArrosage.allume && reglageArrosage.choisi
+  const { peutEcrire } = useExploitation()
+  useAdressePlan({ jour: jourAffiche, aujourdhui: estAujourdhui, arrosage: arrosageDemande })
   const annee = dateAffichee.getFullYear()
   const saison = ["Hiver", "Printemps", "Été", "Automne"][Math.floor(((dateAffichee.getMonth() + 1) % 12) / 3)]
   const libelleDate = dateAffichee.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })
@@ -394,6 +411,22 @@ function PlanDate({ parcelleId, dateInitiale }: { parcelleId: string | null; dat
     [data, selectedPlancheId, campagne.chargement, echecAnnee]
   )
 
+  const arrosage = useArrosagePlan({
+    reglage: reglageArrosage, jour: jourAffiche, aujourdhui: estAujourdhui,
+    planches: campagne.chargement || echecAnnee ? null : data?.planches ?? null,
+  })
+  const arrosageAllume = arrosageEnfonce(reglageArrosage, arrosage)
+  const eau = arrosage.etat === "pret" ? arrosage.bilan.planches : undefined
+  const [arrosageOuvert, setArrosageOuvert] = React.useState(false)
+  const etatEau = (id: string) => {
+    const planche = eau?.get(id)
+    return planche ? phraseEtatEau(planche) : ""
+  }
+  function choisirPlancheAArroser(id: string) {
+    setSelectedPlancheId(id)
+    requestAnimationFrame(() => titreFicheRef.current?.focus())
+  }
+
   const budget = data ? budgetPlants(data.planches) : 0
   const contact = React.useMemo(() => {
     const p = planchesAnnee?.find(p => p.id === selectedPlancheId)
@@ -402,6 +435,9 @@ function PlanDate({ parcelleId, dateInitiale }: { parcelleId: string | null; dat
 
   const planchesAuChoix = React.useMemo(() => [...(planchesAnnee ?? [])]
     .sort((a, b) => (a.nom || "").localeCompare(b.nom || "", "fr", { numeric: true })), [planchesAnnee])
+
+  const nommerPlanche = (p: { nom?: string | null; parcelleGeo?: { nom: string | null } | null }) =>
+    (p.nom || "Planche") + (!parcelleId && p.parcelleGeo?.nom ? ` · ${p.parcelleGeo.nom}` : "")
 
   function fermerFiche() {
     setSelectedPlancheId(null)
@@ -423,10 +459,10 @@ function PlanDate({ parcelleId, dateInitiale }: { parcelleId: string | null; dat
   return (
     <div className="relative flex min-h-0 min-w-0 w-full flex-col overflow-hidden bg-gradient-to-b from-sky-100 to-emerald-50 [&:fullscreen]:!h-[100dvh]" style={{ height: "calc(100dvh - var(--app-header-h, 0px) - var(--navigation-basse-h, 0px))" }}>
       {/* Barre flottante haute */}
-      <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-col gap-2">
+      <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-col gap-2 [&>*]:relative [&>*]:z-10">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="pointer-events-auto flex flex-wrap items-center gap-2">
-          <Link href={lienPlan2D(parcelleId, dateAffichee)} className={`${btn} bg-white/90 text-gray-700 hover:bg-white`}>
+          <Link href={lienPlan2D(parcelleId, dateAffichee, arrosageDemande)} className={`${btn} bg-white/90 text-gray-700 hover:bg-white`}>
             <ArrowLeft className="h-4 w-4" />
             Plan 2D
           </Link>
@@ -442,7 +478,9 @@ function PlanDate({ parcelleId, dateInitiale }: { parcelleId: string | null; dat
               }}>
               <SelectTrigger ref={choixPlancheRef} aria-label="Choisir une planche pour ouvrir sa fiche"
                 className={`${btn} h-11 w-auto max-w-[11rem] gap-1.5 border-0 bg-white/90 text-gray-700 hover:bg-white focus:ring-2 focus:ring-emerald-700 data-[placeholder]:text-gray-700`}>
-                <SelectValue placeholder="Choisir une planche" />
+                <SelectValue placeholder="Choisir une planche">
+                  {selectedPlanche && nommerPlanche(selectedPlanche)}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent onCloseAutoFocus={event => {
                 // Après un choix, le focus va à la fiche ouverte et non au sélecteur (FB-XB5GV5).
@@ -454,14 +492,26 @@ function PlanDate({ parcelleId, dateInitiale }: { parcelleId: string | null; dat
               }}>
                 {planchesAuChoix.map(p => (
                   <SelectItem key={p.id} value={p.id} className="min-h-11">
-                    {p.nom || "Planche"}{!parcelleId && p.parcelleGeo?.nom ? ` · ${p.parcelleGeo.nom}` : ""}
+                    {nommerPlanche(p)}
+                    {etatEau(p.id) && ` · ${etatEau(p.id)}`}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           )}
         </div>
-        {!sans3D && <div className="pointer-events-auto ml-auto flex flex-wrap items-center justify-end gap-2">
+        <div className="pointer-events-auto ml-auto flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => reglageArrosage.choisir(!arrosageAllume)}
+            aria-pressed={arrosageAllume}
+            title="Montrer les planches qui manquent d'eau"
+            className={`${btn} ${arrosageAllume ? "bg-emerald-600 text-white" : "bg-white/90 text-gray-700 hover:bg-white"}`}
+          >
+            <Droplets className="h-4 w-4" />
+            Arrosage
+          </button>
+          {!sans3D && <>
           <button
             type="button"
             onClick={() => setShowLabels((v) => !v)}
@@ -480,8 +530,20 @@ function PlanDate({ parcelleId, dateInitiale }: { parcelleId: string | null; dat
             <RotateCw className={`h-4 w-4 ${autoRotate ? "animate-spin" : ""}`} />
             Rotation
           </button>
-        </div>}
+          </>}
+        </div>
       </div>
+      <AnnonceArrosage etat={arrosage} />
+      {sceneOuverte && !echecAnnee && (
+        // En paysage au téléphone, à gauche : centrée, elle cacherait le jardin.
+        // Dépliée, au-dessus de la fiche et de la barre de date.
+        <div className={`flex justify-center [@media(max-height:500px)]:justify-start ${selectedPlanche ? "md:mr-[24rem]" : ""} ${arrosageOuvert && eau ? "!z-30" : ""}`}>
+          <PastilleArrosage
+            etat={arrosage} ouverte={arrosageOuvert} onOuvrir={setArrosageOuvert}
+            onChoisir={choisirPlancheAArroser} onAujourdhui={() => setOffsetDays(0)} avecArbres={data.arbres.length > 0}
+          />
+        </div>
+      )}
       {!error && data && (!attenteFond || fondTraite) && !sans3D && nonCharges.length > 0 && (
         <div role="status" className={`flex justify-center ${selectedPlanche ? "md:mr-[24rem]" : ""}`}>
           <p className="pointer-events-auto rounded-xl bg-white/95 px-4 py-1 text-sm font-medium text-gray-800 shadow">
@@ -523,19 +585,26 @@ function PlanDate({ parcelleId, dateInitiale }: { parcelleId: string | null; dat
         </div>
       ) : sans3D ? (
         <div className="flex h-full overflow-y-auto px-3 pb-3 pt-16">
-          <div role="alert" className="m-auto max-w-md rounded-xl bg-white/95 px-6 py-4 text-center shadow">
+          <div className="m-auto max-w-md space-y-3">
+          <div role="alert" className="rounded-xl bg-white/95 px-6 py-4 text-center shadow">
             <p className="text-sm font-semibold text-gray-900">La vue 3D ne peut pas s&apos;afficher sur cet appareil.</p>
             <p className="mt-1 text-sm text-gray-700">
               Votre navigateur ne donne pas accès au rendu 3D (WebGL). Activez l&apos;accélération graphique dans ses réglages, essayez un autre navigateur ou continuez sur le plan 2D.
             </p>
             <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4">
-              <Link href={lienPlan2D(parcelleId, dateAffichee)} className="inline-flex min-h-11 items-center text-sm font-semibold text-emerald-800 underline">
+              <Link href={lienPlan2D(parcelleId, dateAffichee, arrosageDemande)} className="inline-flex min-h-11 items-center text-sm font-semibold text-emerald-800 underline">
                 Ouvrir le plan 2D
               </Link>
               <button type="button" onClick={() => setSans3D(false)} className="min-h-11 text-sm font-medium text-emerald-800 underline">
                 Réessayer
               </button>
             </div>
+          </div>
+          {arrosage.etat !== "inactif" && (
+            <section aria-label="Arrosage du jour" className="rounded-xl bg-white/95 px-6 py-4 shadow">
+              <ResumeArrosage etat={arrosage} onAujourdhui={() => setOffsetDays(0)} avecArbres={data.arbres.length > 0} />
+            </section>
+          )}
           </div>
         </div>
       ) : (
@@ -545,7 +614,7 @@ function PlanDate({ parcelleId, dateInitiale }: { parcelleId: string | null; dat
               data={data} fond={fond3D} autoRotate={autoRotate} showLabels={showLabels}
               heureSolaire={heureSolaire} voirContacts={(selectedPlanche?.cultures.length ?? 0) > 1}
               selectedPlancheId={selectedPlancheId} onSelectPlanche={(planche) => setSelectedPlancheId(planche.id)}
-              bandeaux={BANDEAUX_PLAN} onIndisponible={() => setSans3D(true)}
+              eau={eau} bandeaux={BANDEAUX_PLAN} onIndisponible={() => setSans3D(true)}
             />
           )}
           {(campagne.chargement || echecAnnee) && (
@@ -585,7 +654,7 @@ function PlanDate({ parcelleId, dateInitiale }: { parcelleId: string | null; dat
                       aria-label="Choisir la date du plan"
                       min="2000-01-01"
                       max="2200-12-31"
-                      value={jourLocalISO(dateAffichee)}
+                      value={jourAffiche}
                       className="absolute inset-0 h-full w-full cursor-pointer opacity-0 focus-visible:bg-white focus-visible:opacity-100 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:w-full"
                       onChange={event => {
                         if (event.target.value && event.target.validity.valid) {
@@ -648,9 +717,16 @@ function PlanDate({ parcelleId, dateInitiale }: { parcelleId: string | null; dat
                 key={selectedPlanche.id} planche={selectedPlanche} titreRef={titreFicheRef}
                 contact={contact}
                 culturesCampagne={planchesAnnee?.find(p => p.id === selectedPlanche.id)?.cultures ?? []}
-                jour={jourLocalISO(dateAffichee)}
+                jour={jourAffiche}
                 voirJour={date => setOffsetDays(ecartJoursCivils(today, new Date(date + "T12:00:00")))}
                 onClose={fermerFiche}
+                arrosage={
+                  <FicheArrosage
+                    etat={arrosage} plancheId={selectedPlanche.id} peutEcrire={peutEcrire}
+                    className="border-b border-lin pb-3 md:pb-5"
+                  />
+                }
+                sansCumul7j={!!eau?.get(selectedPlanche.id)?.pluie}
               />
             )}
           </div>

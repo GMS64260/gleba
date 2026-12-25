@@ -17,8 +17,8 @@ import { useSearchParams } from "next/navigation"
 import { useAnneePlanification } from "@/hooks/use-annee-planification"
 import { useExploitation } from "@/hooks/use-exploitation"
 import { SelecteurAnneePlanification } from "@/components/maraichage/SelecteurAnneePlanification"
-import { ANNEE_PLAN_MAX, dateDansAnnee, lienVue3D, lireDatePlan, urlPlanJardin } from "@/lib/jardin/url-plan"
-import { Box, CalendarClock, ChevronDown, Download, ExternalLink, Image as ImageIcon, Layers as LayersIcon, Map as MapIcon, Maximize2, Minimize2, Move, RotateCcw, Ruler, Upload, ZoomIn, ZoomOut, Plus, Crosshair, Trash2, X, Copy } from "lucide-react"
+import { ANNEE_PLAN_MAX, dateDansAnnee, lienVue3D, lireArrosagePlan, lireDatePlan, urlPlanJardin } from "@/lib/jardin/url-plan"
+import { Box, CalendarClock, ChevronDown, Download, Droplets, ExternalLink, Image as ImageIcon, Layers as LayersIcon, Map as MapIcon, Maximize2, Minimize2, Move, RotateCcw, Ruler, Upload, ZoomIn, ZoomOut, Plus, Crosshair, Trash2, X, Copy } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -59,6 +59,10 @@ import {
   type SelectionItem,
 } from "@/components/garden/GardenView"
 import { useGardenLayers } from "@/hooks/use-garden-layers"
+import { useAdressePlan } from "@/hooks/use-adresse-plan"
+import { arrosageEnfonce, useArrosagePlan } from "@/hooks/use-arrosage-plan"
+import { FicheArrosage } from "@/components/garden/arrosage/FicheArrosage"
+import { AnnonceArrosage, PastilleArrosage } from "@/components/garden/arrosage/ResumeArrosage"
 import { useFondPlan } from "@/hooks/use-fond-plan"
 import { RotationControl } from "@/components/garden/RotationControl"
 import { calibrerFond, distance, formatDistance } from "@/lib/plan-fond-utils"
@@ -363,18 +367,20 @@ function JardinExploitation() {
   }
   // Les données et les éditions en attente ne traversent jamais un changement
   // d'exploitation, même si les deux exploitations ont des identifiants communs.
-  return <JardinContent key={contexte.tenantId} envoiAuDepartRef={envoiAuDepartRef} />
+  return <JardinContent key={contexte.tenantId} envoiAuDepartRef={envoiAuDepartRef} peutEcrire={contexte.peutEcrire} />
 }
 
-function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRefObject<EnvoiPlan | null> }) {
+function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: React.MutableRefObject<EnvoiPlan | null>; peutEcrire: boolean }) {
   const { toast } = useToast()
   const racinePlanRef = React.useRef<HTMLDivElement>(null)
   const entetePlanRef = React.useRef<HTMLDivElement>(null)
   const outilsPlanRef = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => {
     const publierHauteur = () => {
-      const hauteur = (entetePlanRef.current?.getBoundingClientRect().height ?? 0) + (outilsPlanRef.current?.getBoundingClientRect().height ?? 0)
+      const outils = outilsPlanRef.current?.getBoundingClientRect().height ?? 0
+      const hauteur = (entetePlanRef.current?.getBoundingClientRect().height ?? 0) + outils
       racinePlanRef.current?.style.setProperty("--plan-entete-h", hauteur + "px")
+      racinePlanRef.current?.style.setProperty("--plan-outils-h", outils + "px")
     }
     const observateur = new ResizeObserver(publierHauteur)
     if (entetePlanRef.current) observateur.observe(entetePlanRef.current)
@@ -398,26 +404,15 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
     () => anneesModule.includes(annee) ? anneesModule : [...anneesModule, annee].sort((a, b) => b - a),
     [anneesModule, annee]
   )
+  const [layers, setLayers, reglageArrosage] = useGardenLayers(lireArrosagePlan(searchParams))
+  // Seul un réglage demandé passe dans l'adresse et les liens, pas celui allumé d'office.
+  const arrosageDemande = reglageArrosage.allume && reglageArrosage.choisi
+  // Un changement de saison s'écrit tout de suite et devient celui du module.
+  const saisonHorsAdresse = searchParams.get("annee") !== String(annee)
   React.useEffect(() => {
-    if (!anneePrete) return
-    const ecrireAdresse = () => {
-      const params = new URLSearchParams(window.location.search)
-      params.set("annee", String(annee))
-      if (estAujourdhui) params.delete("date")
-      else params.set("date", jourAffiche)
-      if (`?${params}` === window.location.search) return
-      window.history.replaceState(null, "", `${window.location.pathname}?${params}`)
-    }
-    if (searchParams.get("annee") !== String(annee)) {
-      if (anneesModule.includes(annee)) definirAnnee(annee)
-      ecrireAdresse()
-      return
-    }
-    // Le curseur change la date en rafale, et Safari refuse plus de 100
-    // réécritures d'adresse en 30 secondes.
-    const minuteur = setTimeout(ecrireAdresse, 250)
-    return () => clearTimeout(minuteur)
-  }, [anneePrete, annee, anneesModule, definirAnnee, estAujourdhui, jourAffiche, searchParams])
+    if (anneePrete && saisonHorsAdresse && anneesModule.includes(annee)) definirAnnee(annee)
+  }, [anneePrete, saisonHorsAdresse, annee, anneesModule, definirAnnee])
+  useAdressePlan(anneePrete ? { jour: jourAffiche, aujourdhui: estAujourdhui, arrosage: arrosageDemande } : null, saisonHorsAdresse)
   const [parcelles, setParcelles] = React.useState<ParcelleOption[]>([])
   const [selectedParcelleId, setSelectedParcelleId] = React.useState<string | null>(() => {
     const parcelle = searchParams.get("parcelle")
@@ -484,7 +479,6 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
   const menuCopieObjet = useMenuOuvertAuClic()
   const [tool, setTool] = React.useState<GardenTool>('select')
 
-  const [layers, setLayers] = useGardenLayers()
   const [reglesAssociations, setReglesAssociations] = React.useState<RegleAssociation[]>([])
   const [showFondDialog, setShowFondDialog] = React.useState(false)
   const [fondDimensions, setFondDimensions] = React.useState<{ width: number; height: number } | null>(null)
@@ -2470,6 +2464,15 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
     }
   }
 
+  // Ce que le plan dessine à la date affichée, pas la campagne entière
+  // (FB-FUFTFD) : légende, sélection par espèce, compteurs et arrosage.
+  const planchesProjetees = React.useMemo(() => isLoading ? [] : planchesAffichees, [isLoading, planchesAffichees])
+  const arrosage = useArrosagePlan({
+    reglage: reglageArrosage, jour: jourAffiche, aujourdhui: estAujourdhui, planches: isLoading ? null : planchesProjetees,
+  })
+  const arrosageVisible = arrosage.etat !== "inactif"
+  const arrosageAllume = arrosageEnfonce(reglageArrosage, arrosage)
+
   // Menu des calques d'affichage (utilisé dans les deux barres d'outils)
   const calquesMenu = (
     <DropdownMenu>
@@ -2509,17 +2512,51 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
         >
           Associations entre planches
         </DropdownMenuCheckboxItem>
+        <DropdownMenuCheckboxItem
+          checked={arrosageAllume}
+          onCheckedChange={(v) => reglageArrosage.choisir(!!v)}
+        >
+          Manque d&apos;arrosage
+        </DropdownMenuCheckboxItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
+  const boutonArrosage = (
+    <Button
+      variant={arrosageAllume ? "default" : "outline"}
+      size="sm"
+      aria-pressed={arrosageAllume}
+      onClick={() => reglageArrosage.choisir(!arrosageAllume)}
+      title="Montrer les planches qui manquent d'eau"
+    >
+      <Droplets className="mr-2 h-4 w-4" />
+      Arrosage
+    </Button>
+  )
 
-  // Légende, sélection par espèce et compteurs : ce que le plan dessine à la
-  // date affichée, pas la campagne entière (FB-FUFTFD).
-  const planchesProjetees = React.useMemo(() => isLoading ? [] : planchesAffichees, [isLoading, planchesAffichees])
   const legendItems = React.useMemo(() => legendePlan(planchesProjetees), [planchesProjetees])
   const planchesParEspece = React.useMemo(() => indexerPlanchesParEspece(planchesProjetees), [planchesProjetees])
 
+  const [arrosageOuvert, setArrosageOuvert] = React.useState(false)
+  /** Colonne de droite : déplié d'office quand il y a à arroser, sinon une ligne suffit. */
+  const [colonneOuverte, setColonneOuverte] = React.useState<boolean | null>(null)
+  const choisirPlancheAArroser = (id: string) => {
+    setSelection([{ type: 'planche', id }])
+    // La fiche s'ouvre à côté du plan, pas par-dessus le plein écran.
+    setIsPlanFullscreen(false)
+    setDetailsMobilesOuverts(true)
+  }
+  const revenirAujourdhui = () => setDateVue(new Date())
+
   const planVide = planches.length === 0 && arbres.length === 0 && objets.length === 0 && !fond
+  const pastilleArrosage = (pose: "bandeau" | "flottante" | "colonne", className: string) => !erreurPlanches && !planVide && (
+    <PastilleArrosage
+      etat={arrosage} pose={pose} className={className}
+      ouverte={pose !== "colonne" ? arrosageOuvert : colonneOuverte ?? (arrosage.etat === "pret" && arrosage.bilan.aArroser.length > 0)}
+      onOuvrir={pose === "colonne" ? setColonneOuverte : setArrosageOuvert}
+      onChoisir={choisirPlancheAArroser} onAujourdhui={revenirAujourdhui} avecArbres={arbres.length > 0}
+    />
+  )
 
   const selectionPlancheIds = React.useMemo(
     () => new Set(selection.filter(s => s.type === 'planche').map(s => s.id as string)),
@@ -2617,7 +2654,7 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
 
             {/* Vue 3D (nouveauté) */}
             <Link
-              href={lienVue3D(selectedParcelleId, dateAffichee)}
+              href={lienVue3D(selectedParcelleId, dateAffichee, arrosageDemande)}
             >
               <Button
                 variant="outline"
@@ -2672,6 +2709,7 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
               <Download className="h-4 w-4" />
             </Button>
             {calquesMenu}
+            {boutonArrosage}
 
             <div className="w-px h-6 bg-slate-300 mx-1" />
 
@@ -2748,7 +2786,7 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
               asChild
             >
               <Link
-                href={lienVue3D(selectedParcelleId, dateAffichee)}
+                href={lienVue3D(selectedParcelleId, dateAffichee, arrosageDemande)}
                 aria-label="Ouvrir la vue 3D"
               >
                 <Box className="h-4 w-4" />
@@ -2777,6 +2815,7 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
             )}
 
             {calquesMenu}
+            {boutonArrosage}
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -2827,6 +2866,8 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
         <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
           {/* Plan */}
           <Card className={isPlanFullscreen ? "fixed inset-0 z-[100] overflow-hidden rounded-none border-0 bg-emerald-50" : "overflow-hidden"}>
+            {/* Sur grand écran, la colonne de droite porte ce résumé. */}
+            {!isPlanFullscreen && pastilleArrosage("bandeau", "lg:hidden")}
             <CardContent className={isPlanFullscreen ? "relative h-[100dvh] p-0" : "relative min-h-[420px] p-0 sm:min-h-[500px]"} style={isPlanFullscreen ? undefined : { height: "calc(100dvh - var(--app-header-h, 0px) - var(--plan-entete-h, 0px) - var(--navigation-basse-h, 0px) - 2rem)" }}>
               {isPlanFullscreen && (
                 <>
@@ -2870,7 +2911,7 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
                   </div>
                 </>
               )}
-              {selection.length > 0 && (!detailsMobilesOuverts || isPlanFullscreen) && <Button ref={boutonDetailsRef} type="button" variant="secondary" className="absolute right-3 top-16 z-30 min-h-11 max-w-[calc(100%_-_1.5rem)] lg:hidden" aria-controls="details-selection-plan" aria-expanded={false} onClick={() => { setIsPlanFullscreen(false); setDetailsMobilesOuverts(true) }}>Détails de {nomSelection}</Button>}
+              {selection.length > 0 && (!detailsMobilesOuverts || isPlanFullscreen) && !(arrosageVisible && arrosageOuvert) && <Button ref={boutonDetailsRef} type="button" variant="secondary" className={`absolute right-3 z-30 min-h-11 max-w-[calc(100%_-_1.5rem)] lg:hidden ${isPlanFullscreen && arrosageVisible ? "top-[7.75rem]" : "top-16"}`} aria-controls="details-selection-plan" aria-expanded={false} onClick={() => { setIsPlanFullscreen(false); setDetailsMobilesOuverts(true) }}>Détails de {nomSelection}</Button>}
               {tool !== 'select' && (
                 // En plein écran, le haut porte la barre de zoom : l'indication la
                 // recouvrait et prenait ses taps (FB-NB73H6). Elle passe en bas,
@@ -2949,6 +2990,7 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
                     onFondMove={decalerFond}
                     layers={layers}
                     liaisons={liaisons}
+                    eau={arrosage.etat === "pret" ? arrosage.bilan.planches : undefined}
                     backgroundImage={fond ? {
                       image: fond.image,
                       opacity: fond.opacity,
@@ -2974,6 +3016,7 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
                   <p>{echecEnvoi.description}</p>
                 </div>
               )}
+              {isPlanFullscreen && tool === 'select' && pastilleArrosage("flottante", "mx-auto")}
               {couchesEnEchec.length > 0 && !erreurPlanches && (
                 <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 shadow-lg">
                   <p>Impossible de charger {new Intl.ListFormat("fr").format(couchesEnEchec)}. Le plan affiché peut être incomplet.</p>
@@ -3085,7 +3128,7 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
                       variant="ghost"
                       size="sm"
                       className="min-h-11 min-w-11 px-1.5 text-xs text-emerald-700"
-                      onClick={() => setDateVue(new Date())}
+                      onClick={revenirAujourdhui}
                     >
                       Aujourd&apos;hui
                     </Button>
@@ -3133,6 +3176,10 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
+                  <FicheArrosage
+                    key={selectedPlancheData.id} etat={arrosage} plancheId={selectedPlancheData.id} peutEcrire={peutEcrire}
+                    className="border-b border-lin pb-3 pt-1"
+                  />
                   {selectedPlancheData.cultures.length > 0 ? (
                     <div>
                       <span className="text-sm text-muted-foreground">
@@ -3232,6 +3279,7 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
                     <PluviometriePlanche
                       plancheId={selectedPlancheData.id}
                       typePlanche={selectedPlancheData.type}
+                      sansCumul7j={arrosage.etat === "pret" && !!arrosage.bilan.planches.get(selectedPlancheData.id)?.pluie}
                     />
                   </div>
 
@@ -4023,6 +4071,10 @@ function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRe
             )}
               </div>
             </div>
+
+            <AnnonceArrosage etat={arrosage} />
+            {/* Sous 1024 px, le bandeau en tête du plan dit la même chose. */}
+            {pastilleArrosage("colonne", "hidden lg:block")}
 
             {/* Légende */}
             <Card>

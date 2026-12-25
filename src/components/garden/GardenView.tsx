@@ -8,6 +8,12 @@ import { couleurObjet, typeObjet } from "@/lib/jardin/objets-plan"
 import { etiquettePlanche, largeurTexte } from "@/lib/jardin/etiquette-planche"
 import { empriseNomPlanche } from "@/lib/jardin/cadre-plan"
 import { COULEURS_TYPES_ARBRE } from "@/lib/verger/types-arbre"
+import { DEFAULT_LAYERS, type GardenLayers } from "@/lib/jardin/calques"
+import type { EauPlanche } from "@/lib/jardin/arrosage-plan"
+import { mentionEau, phraseEtatEau } from "@/lib/jardin/phrases-eau"
+import { CoucheArrosage } from "./arrosage/CoucheArrosage"
+import { TraceGoutte } from "./arrosage/GoutteEau"
+import { etatGoutte } from "./arrosage/tons"
 
 export interface SelectionItem {
   type: 'planche' | 'objet' | 'arbre'
@@ -337,23 +343,6 @@ function defsCulture(cultureId: number, silhouette: Silhouette, couleur: string,
 
 export type GardenTool = 'select' | 'measure' | 'calibrate' | 'fond'
 
-/** Calques d'affichage togglables du plan. */
-export interface GardenLayers {
-  fond: boolean
-  grille: boolean
-  etiquettes: boolean
-  projectionAdulte: boolean
-  associations: boolean
-}
-
-export const DEFAULT_LAYERS: GardenLayers = {
-  fond: true,
-  grille: true,
-  etiquettes: true,
-  projectionAdulte: true,
-  associations: false,
-}
-
 /** Liaison d'association entre deux planches (calque « associations »). */
 export interface LiaisonAssociation {
   x1: number
@@ -412,6 +401,8 @@ interface GardenViewProps {
   layers?: Partial<GardenLayers>
   // Liaisons d'association entre planches (rendues si layers.associations)
   liaisons?: LiaisonAssociation[]
+  /** Calque « Arrosage » : manque d'eau par planche. Absent, le plan reste tel quel. */
+  eau?: ReadonlyMap<string, EauPlanche>
 }
 
 export function GardenView({
@@ -440,6 +431,7 @@ export function GardenView({
   onFondMove,
   layers,
   liaisons,
+  eau,
 }: GardenViewProps) {
   const calques: GardenLayers = { ...DEFAULT_LAYERS, ...layers }
   // Valeurs simples pour le cadrage : `calques` est un objet neuf à chaque rendu.
@@ -2032,6 +2024,9 @@ export function GardenView({
           )
         })}
 
+        {/* Manque d'eau, par-dessus le feuillage et les abris. */}
+        {eau && <CoucheArrosage planches={planches} eau={eau} scale={scale} />}
+
         {/* Liseré au-dessus du feuillage et des abris, fixe en pixels même au dézoom. */}
         {planches.filter(p => selectedPlanches.has(p.id)).map(p => {
           const w = p.largeur ?? 0.8
@@ -2049,14 +2044,21 @@ export function GardenView({
 
         {/* Une seule cible par planche, au-dessus des végétaux. Le contour natif
             du focus SVG serait agrandi par le zoom (5 px deviennent 5 mètres). */}
-        {calques.etiquettes && planches.map(planche => {
+        {(calques.etiquettes || eau) && planches.map(planche => {
           const w = planche.largeur ?? 0.8
           const l = planche.longueur ?? 2
           const nom = planche.nom || planche.id
           const cultures = planche.cultures.map(c => c.espece.nom || c.espece.id)
-          const titre = [nom, ...cultures].join(" · ")
-          const etiquette = etiquettePlanche(nom, cultures, w, l, planche.rotation2D ?? 0, scale)
-          const { corps, largeur, hauteur, angle, detail } = etiquette
+          const etatEau = eau?.get(planche.id)
+          const goutte = etatEau && etatEau.inconnu !== "sans-culture" ? etatEau : undefined
+          // Étiquettes masquées : ne garder que le manque d'eau et le besoin inconnu.
+          if (!calques.etiquettes && (!goutte || goutte.niveau === "bien" || goutte.inconnu === "exclue")) return null
+          const titre = [nom, ...cultures].join(" · ") + (goutte ? `. ${phraseEtatEau(goutte)}` : "")
+          const nomAffiche = calques.etiquettes ? nom : ""
+          const etiquette = etiquettePlanche(
+            nomAffiche, calques.etiquettes ? cultures : [], w, l, planche.rotation2D ?? 0, scale, goutte ? mentionEau(goutte) : undefined,
+          )
+          const { corps, largeur, hauteur, angle, mention, detail, goutteX, texteX } = etiquette
           const selectionnee = selectedPlanches.has(planche.id)
           const active = !toolActive && !!onSelectionChange
           const cx = (planche.posX ?? 0) + w / 2
@@ -2087,11 +2089,18 @@ export function GardenView({
                 stroke={selectionnee ? "#fffdf6" : "#425e45"} strokeOpacity={selectionnee ? 1 : 0.45}
                 strokeWidth={selectionnee ? 1.5 : 0.8} vectorEffect="non-scaling-stroke"
               />
+              {goutte && (
+                // Contre-tournée : la goutte reste droite quelle que soit la planche.
+                <g transform={`translate(${goutteX} 0) rotate(${-angle}) scale(${corps * 1.05})`} pointerEvents="none">
+                  <TraceGoutte etat={etatGoutte(goutte)} />
+                </g>
+              )}
+              {/* Sans arrondi des lettres au pixel : sous 10 px, le nom débordait de sa largeur estimée. */}
               <text
-                y={corps * 0.34} textAnchor="middle" fontSize={corps} fontWeight="700"
+                x={texteX} y={corps * 0.34} textAnchor="middle" fontSize={corps} fontWeight="700" textRendering="geometricPrecision"
                 fill={selectionnee ? "#ffffff" : "#1f2a24"} pointerEvents="none"
               >
-                {nom}<tspan fontWeight="500" fill={selectionnee ? "#edf5de" : "#405747"}>{detail}</tspan>
+                {nomAffiche}{mention}<tspan fontWeight="500" fill={selectionnee ? "#edf5de" : "#405747"}>{detail}</tspan>
               </text>
             </g>
           )

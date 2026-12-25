@@ -10,6 +10,7 @@ const etat = vi.hoisted(() => ({
 }))
 vi.mock("next/navigation", () => ({ useSearchParams: () => etat.recherche }))
 vi.mock("@/hooks/use-fond-plan", () => ({ useFondPlan: () => etat.fond }))
+vi.mock("@/hooks/use-exploitation", () => ({ useExploitation: () => ({ contexte: { tenantId: "ferme" }, peutEcrire: true }) }))
 vi.mock("@/components/meteo/PluviometriePlanche", () => ({ PluviometriePlanche: () => null }))
 vi.mock("@/components/garden/garden3d", async () => {
   const React = await import("react")

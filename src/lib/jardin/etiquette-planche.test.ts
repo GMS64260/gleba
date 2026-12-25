@@ -18,4 +18,20 @@ describe("étiquettes des rangs", () => {
     expect(repere.largeur).toBeLessThan(9)
     expect(repere.detail).toBe("")
   })
+
+  it("met le volume d'eau avant les cultures, sans déborder ni changer l'étiquette habituelle", () => {
+    const sans = etiquettePlanche("A1", ["Pois", "Navet"], 0.8, 10, 0, 16)
+    expect(sans).toMatchObject({ mention: "", detail: " · Pois, Navet", texteX: 0 })
+    const avec = etiquettePlanche("A1", ["Pois", "Navet"], 0.8, 10, 0, 16, "1 240 L")
+    expect(avec).toMatchObject({ mention: " · 1 240 L", detail: " · Pois +1" })
+    expect(avec.largeur).toBeLessThan(10 * 0.82 + 0.001)
+    // La goutte tient dans l'étiquette, avant le texte.
+    expect(avec.goutteX - avec.corps * 0.4).toBeGreaterThan(-avec.largeur / 2)
+    expect(avec.goutteX).toBeLessThan(avec.texteX)
+  })
+
+  it("garde la goutte seule quand le volume ne tient pas, et le volume seul sans les noms", () => {
+    expect(etiquettePlanche("Planche nord des tomates", [], 0.8, 3, 0, 16, "120 L").mention).toBe("")
+    expect(etiquettePlanche("", [], 0.8, 10, 0, 16, "120 L").mention).toBe("120 L")
+  })
 })
