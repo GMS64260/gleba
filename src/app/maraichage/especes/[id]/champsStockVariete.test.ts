@@ -5,9 +5,9 @@ import { ChampsStockVariete, type ValeursStockVariete } from "./champsStockVarie
 
 const vide: ValeursStockVariete = { nbGrainesG: "", prixGraine: "", stockGraines: "", stockNbGraines: "", stockPlants: "" }
 
-function rendre(valeurs: Partial<ValeursStockVariete> = {}, catalogueVerrouille = false) {
+function rendre(valeurs: Partial<ValeursStockVariete> = {}, catalogueVerrouille = false, especeNom?: string) {
   return renderToStaticMarkup(
-    createElement(ChampsStockVariete, { valeurs: { ...vide, ...valeurs }, onChange: () => {}, catalogueVerrouille }),
+    createElement(ChampsStockVariete, { valeurs: { ...vide, ...valeurs }, onChange: () => {}, catalogueVerrouille, especeNom }),
   )
 }
 
@@ -60,6 +60,11 @@ describe("section « Graines et plants » du dialogue de variété", () => {
       "Repère : environ 400 g (1\u202f000 graines à 2,5 graines/g), non enregistré.",
     )
     expect(rendre({ nbGrainesG: "2", stockNbGraines: "1" })).toContain("environ 0,5 g (1 graine à 2 graines/g)")
+  })
+  it("repère : sans graines/g sur la variété, valeur indicative de l'espèce, signalée", () => {
+    expect(rendre({ stockNbGraines: "500" }, false, "Radis")).toContain(
+      "Repère : environ 5 g (500 graines à 100 graines/g, valeur indicative de l&#x27;espèce), non enregistré.",
+    )
   })
   it.each([
     ["graines/g vide", { nbGrainesG: "", stockNbGraines: "35" }],

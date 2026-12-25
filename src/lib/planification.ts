@@ -1220,7 +1220,7 @@ export async function getBesoinsSemences(
   userId: string,
   annee: number
 ): Promise<BesoinSemence[]> {
-  const { calculerBesoin, defaultGrainesParGramme } = await import('./semences/calcul')
+  const { calculerBesoin, grainesParGrammeRetenues } = await import('./semences/calcul')
   // QA cmsob4f5t — les suggestions (existante: false) comptent dans les
   // besoins, comme le fait déjà getBesoinsPlants : l'écran Plants incluait
   // les tomates suggérées, Semences ignorait les haricots suggérés. Le
@@ -1263,7 +1263,7 @@ export async function getBesoinsSemences(
       where: { id: { in: especeIdsPrevues } },
       select: {
         id: true,
-        // Nom affiché : clé du repli graines/g (`defaultGrainesParGramme`).
+        // Nom affiché : clé du repli graines/g (`grainesParGrammeRetenues`).
         nom: true,
         couleur: true,
         modeSemis: true,
@@ -1415,7 +1415,7 @@ export async function getBesoinsSemences(
     // ne vaut le nom que pour le catalogue officiel ; celui d'une espèce
     // personnelle est un cuid, qui ne trouvait jamais rien (« Tomate » perso
     // sans graines/g, donc besoin à 0 g).
-    const grainesParGrammeDefaut = defaultGrainesParGramme(espece?.nom ?? acc.especeId)
+    const grainesParGramme = grainesParGrammeRetenues(variete?.nbGrainesG, espece?.nom ?? acc.especeId)
 
     // Dose : l'itinéraire rattaché prime, l'espèce sert de repli. L'ITP
     // exprime sa dose de semis en g/m² et ses graines/plant dans un champ
@@ -1434,11 +1434,11 @@ export async function getBesoinsSemences(
       acc.aDoseItp && uniteEspece === null ? 'g_m2' : uniteEspece
 
     // Stock en g : mesuré, sinon estimé depuis le nombre de graines (lecture
-    // seule, rien n'est écrit en base). Graines/g de la variété uniquement.
+    // seule, rien n'est écrit en base), avec les mêmes graines/g que le besoin.
     const stockEffectif = stockSemencesEffectifG({
       stockGraines: stock?.stockGraines,
       stockNbGraines: stock?.stockNbGraines,
-      nbGrainesG: variete?.nbGrainesG,
+      nbGrainesG: grainesParGramme,
     })
 
     const entree: BesoinSemenceInput = {
@@ -1450,7 +1450,7 @@ export async function getBesoinsSemences(
       tauxGerminationPct: espece?.tauxGermination ?? null,
       // Fallback PMG par espèce si la variété n'a pas de graines/g saisi
       // (évite « 0 g / — à commander » silencieux — cmpm700xw).
-      grainesParGramme: variete?.nbGrainesG ?? grainesParGrammeDefaut,
+      grainesParGramme,
       margeSecuritePct: espece?.margeSecuritePct ?? 15,
       stockGrammes: stockEffectif.grammes,
       stockUnites: stock?.stockPlants ?? 0,
@@ -1490,7 +1490,7 @@ export async function getBesoinsSemences(
       // Bug #7 (testeur Marc) : on retournait null alors que le calcul utilise le
       // fallback par espèce → l'UI affichait « - » avec un besoin pourtant calculé.
       // On expose la valeur réellement utilisée + un flag « estimé » pour la transparence.
-      nbGrainesG: variete?.nbGrainesG ?? grainesParGrammeDefaut,
+      nbGrainesG: grainesParGramme,
       nbGrainesGEstime: variete?.nbGrainesG == null,
       // Diluée par les cultures sans dose, la moyenne n'est pas une dose : « - ».
       doseSemis: acc.doseManquante ? null : doseEffective,

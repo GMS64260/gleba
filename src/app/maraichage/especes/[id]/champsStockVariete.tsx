@@ -12,6 +12,7 @@
 import { useId } from "react"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { Label } from "@/components/ui/label"
+import { grainesParGrammeRetenues } from "@/lib/semences/calcul"
 import { stockSemencesEffectifG } from "@/lib/semences/stock-effectif"
 
 export interface ValeursStockVariete {
@@ -26,23 +27,27 @@ interface PropsChampsStockVariete {
   valeurs: ValeursStockVariete
   onChange: (champ: keyof ValeursStockVariete, valeur: string) => void
   catalogueVerrouille?: boolean
+  especeNom?: string
 }
 
 /** « Repère : environ 0,11 g (35 graines à 325 graines/g), non enregistré. » ou null. */
-function reperePoids(nbGrainesG: string, nbGraines: string): string | null {
+function reperePoids(nbGrainesG: string, nbGraines: string, especeNom?: string): string | null {
   const stockNbGraines = parseFloat(nbGraines.replace(",", "."))
-  const grainesParGramme = parseFloat(nbGrainesG.replace(",", "."))
+  const saisie = parseFloat(nbGrainesG.replace(",", "."))
+  const nbGrainesVariete = Number.isNaN(saisie) ? null : saisie
+  const grainesParGramme = grainesParGrammeRetenues(nbGrainesVariete, especeNom)
   const { grammes, source } = stockSemencesEffectifG({ stockNbGraines, nbGrainesG: grainesParGramme })
-  if (source !== "estime") return null
+  if (source !== "estime" || grainesParGramme === null) return null
   const g = grammes.toLocaleString("fr-FR", { maximumFractionDigits: 2 })
   const n = stockNbGraines.toLocaleString("fr-FR")
   const gg = grainesParGramme.toLocaleString("fr-FR", { maximumFractionDigits: 2 })
-  return `Repère : environ ${g} g (${n} graine${stockNbGraines > 1 ? "s" : ""} à ${gg} graines/g), non enregistré.`
+  const origine = nbGrainesVariete === null ? ", valeur indicative de l'espèce" : ""
+  return `Repère : environ ${g} g (${n} graine${stockNbGraines > 1 ? "s" : ""} à ${gg} graines/g${origine}), non enregistré.`
 }
 
-export function ChampsStockVariete({ valeurs, onChange, catalogueVerrouille = false }: PropsChampsStockVariete) {
+export function ChampsStockVariete({ valeurs, onChange, catalogueVerrouille = false, especeNom }: PropsChampsStockVariete) {
   const id = useId()
-  const repere = reperePoids(valeurs.nbGrainesG, valeurs.stockNbGraines)
+  const repere = reperePoids(valeurs.nbGrainesG, valeurs.stockNbGraines, especeNom)
   return (
     <fieldset className="space-y-4">
       <legend className="text-sm font-medium">Graines et plants</legend>

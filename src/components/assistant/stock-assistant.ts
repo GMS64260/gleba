@@ -4,6 +4,7 @@
  * (ticket cmv29j6q7).
  */
 
+import { grainesParGrammeRetenues } from "@/lib/semences/calcul"
 import { stockSemencesEffectifG } from "@/lib/semences/stock-effectif"
 import { estEnStockSemences } from "@/lib/stocks/affichage-stock-variete"
 import type { VarieteData } from "./AssistantDialog"
@@ -43,6 +44,8 @@ interface EntreeVerificationStock {
   /** Besoin en grammes d'un semis direct dosé à la surface, sinon null. */
   besoinDirectG: number | null
   quantitePlants: number | null
+  /** Clé du repli graines/g quand la variété n'en a pas. */
+  especeNom?: string | null
 }
 
 export function verifierStock({
@@ -50,6 +53,7 @@ export function verifierStock({
   grainesParPlant,
   besoinDirectG,
   quantitePlants,
+  especeNom,
 }: EntreeVerificationStock): VerificationStock | null {
   const stockGraines = variete.userStockGraines ?? 0
   const stockPlants = variete.userStockPlants ?? 0
@@ -59,7 +63,7 @@ export function verifierStock({
   if (besoinDirectG !== null && compteSansPoids) {
     const { grammes, source } = stockSemencesEffectifG({
       stockNbGraines: nbGraines,
-      nbGrainesG: variete.nbGrainesG,
+      nbGrainesG: grainesParGrammeRetenues(variete.nbGrainesG, especeNom ?? variete.especeId),
     })
     return source === "estime"
       ? {

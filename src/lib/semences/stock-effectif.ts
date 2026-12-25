@@ -6,7 +6,8 @@
  * indépendantes en base : cette conversion est faite à la volée, jamais écrite.
  *
  *   - `stockGraines` renseigné et > 0 : valeur mesurée (`mesure`) ;
- *   - sinon `stockNbGraines` > 0 et graines/g de la variété > 0 : estimation
+ *   - sinon `stockNbGraines` > 0 et graines/g > 0 (variété, à défaut espèce,
+ *     cf. `grainesParGrammeRetenues`) : estimation
  *     `stockNbGraines / nbGrainesG` (`estime`). Un poids de 0 g n'écrase donc
  *     pas une estimation ;
  *   - sinon 0 g (`aucune`), ou `non_convertible` quand des graines sont

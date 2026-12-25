@@ -45,9 +45,14 @@ describe("vérification du stock au récapitulatif, sans poids", () => {
     ).toEqual({ suffisant: true, stockActuel: 3, besoin: 2, unite: "g", nbGrainesEstime: 900 })
   })
   it("semis direct dosé en grammes sans graines/g : non vérifiable", () => {
-    expect(verifierStock({ ...base, besoinDirectG: 2, variete: variete({ userStockNbGraines: 900 }) })).toEqual({
+    expect(verifierStock({ ...base, besoinDirectG: 2, especeNom: "Plante inconnue", variete: variete({ userStockNbGraines: 900 }) })).toEqual({
       suffisant: false, stockActuel: 900, besoin: 2, unite: "poids-non-converti",
     })
+  })
+  it("sans graines/g sur la variété : repli sur la valeur de l'espèce", () => {
+    expect(
+      verifierStock({ ...base, besoinDirectG: 2, especeNom: "Radis", variete: variete({ userStockNbGraines: 900 }) }),
+    ).toEqual({ suffisant: true, stockActuel: 9, besoin: 2, unite: "g", nbGrainesEstime: 900 })
   })
   it("un poids saisi reste prioritaire sur le nombre de graines", () => {
     expect(

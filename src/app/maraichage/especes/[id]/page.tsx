@@ -1998,6 +1998,7 @@ export default function EditEspecePage() {
                 valeurs={varieteForm}
                 onChange={(champ, valeur) => setVarieteForm({ ...varieteForm, [champ]: valeur })}
                 catalogueVerrouille={catalogueVerrouille}
+                especeNom={especeNom}
               />
 
               <div>

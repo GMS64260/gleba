@@ -195,6 +195,14 @@ export function defaultGrainesParGramme(especeNom: string | null | undefined): n
   return null
 }
 
+/** Graines/g de la variété, à défaut la valeur indicative de son espèce : règle du besoin comme du stock. */
+export function grainesParGrammeRetenues(
+  nbGrainesG: number | null | undefined,
+  especeNom: string | null | undefined,
+): number | null {
+  return nbGrainesG ?? defaultGrainesParGramme(especeNom)
+}
+
 /**
  * Grammes de semences d'un SEMIS DIRECT dosé à la surface : surface × dose
  * (g/m²) de l'itinéraire, à défaut celle de l'espèce. Sans marge de sécurité.
