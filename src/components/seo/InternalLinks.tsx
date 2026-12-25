@@ -4,6 +4,7 @@ import { pagesProches } from "@/lib/seo/pages";
 
 import { FOCUS } from "./MarketingShell";
 import { TITRE_BLOC } from "./blocs";
+import { insecables } from "./typographie";
 
 /**
  * Liens « à lire ensuite » : quelques pages voisines, choisies dans
@@ -24,8 +25,8 @@ export function InternalLinks({ currentPath }: { currentPath: string }) {
           {pages.map(({ href, titre, resume }) => (
             <li key={href} className="border-t border-lin">
               <Link href={href} className={`group block py-4 ${FOCUS}`}>
-                <span className={`${TITRE_BLOC} transition-colors duration-fast group-hover:text-sauge group-hover:underline group-hover:decoration-1 group-hover:underline-offset-4`}>{titre}</span>
-                <span className="mt-0.5 block text-[16px] leading-relaxed text-ardoise">{resume}</span>
+                <span className={`${TITRE_BLOC} transition-colors duration-fast group-hover:text-sauge group-hover:underline group-hover:decoration-1 group-hover:underline-offset-4`}>{insecables(titre)}</span>
+                <span className="mt-0.5 block text-[16px] leading-relaxed text-ardoise">{insecables(resume)}</span>
               </Link>
             </li>
           ))}

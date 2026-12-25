@@ -52,11 +52,11 @@ export default function Page() {
       introduction={
         <>
           <p>
-            Le registre phytosanitaire garde la trace de chaque traitement : le produit, la date, la dose, la culture et la parcelle.
-            Tout professionnel qui traite doit le tenir, en bio aussi : le cuivre et le soufre sont concernés.
+            Le registre phytosanitaire garde la trace de chaque traitement&nbsp;: le produit, la date, la dose, la culture et la parcelle.
+            Tout professionnel qui traite doit le tenir, en bio aussi&nbsp;: le cuivre et le soufre sont concernés.
           </p>
           <p>
-            Voici un modèle gratuit, sans inscription : un fichier Excel avec les colonnes de l&apos;arrêté du 24 décembre 2025, et
+            Voici un modèle gratuit, sans inscription&nbsp;: un fichier Excel avec les colonnes de l&apos;arrêté du 24 décembre 2025, et
             des feuilles PDF à imprimer.
           </p>
         </>
@@ -68,18 +68,18 @@ export default function Page() {
             <>
               <Telechargements fichiers={MODELES} />
               <p>
-                Dans le fichier Excel, la première ligne porte les intitulés et chaque ligne suivante est un traitement : un programme
+                Dans le fichier Excel, la première ligne porte les intitulés et chaque ligne suivante est un traitement&nbsp;: un programme
                 peut donc le lire, comme le demande l&apos;arrêté.
               </p>
               <p>
-                Ce n&apos;est pas le fichier officiel : le ministère de l&apos;Agriculture publie le sien, avec les listes de produits et
+                Ce n&apos;est pas le fichier officiel&nbsp;: le ministère de l&apos;Agriculture publie le sien, avec les listes de produits et
                 de codes de culture, sur <a href={PAGE_MINISTERE}>sa page consacrée au registre électronique</a>. Le nôtre est plus
-                léger. Ses colonnes portent les mots de l&apos;arrêté ; pour les parcelles, un onglet donne aussi les intitulés fixés par
+                léger. Ses colonnes portent les mots de l&apos;arrêté&nbsp;; pour les parcelles, un onglet donne aussi les intitulés fixés par
                 le ministère.
               </p>
               <p>
-                Papier ou fichier ? Pour les traitements de 2026, le papier suffit. Ceux de 2027 devront être dans un tableur, ou un
-                autre fichier lisible par un programme, avant le 31 janvier 2028 : un PDF ne suffira pas. Le détail est dans le guide
+                Papier ou fichier&nbsp;? Pour les traitements de 2026, le papier suffit. Ceux de 2027 devront être dans un tableur, ou un
+                autre fichier lisible par un programme, avant le 31 janvier 2028&nbsp;: un PDF ne suffira pas. Le détail est dans le guide
                 du <Link href="/registre-phytosanitaire-numerique">registre phytosanitaire numérique</Link>.
               </p>
             </>

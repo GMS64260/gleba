@@ -30,12 +30,12 @@ export default function Page() {
       introduction={
         <>
           <p>
-            Gleba suit un élevage de volailles lot par lot, de la basse-cour au petit atelier avicole : œufs ramassés,
+            Gleba suit un élevage de volailles lot par lot, de la basse-cour au petit atelier avicole&nbsp;: œufs ramassés,
             aliment distribué, soins, abattage. À partir de vos saisies, il calcule le taux de ponte sur sept jours et le
             coût de l&apos;œuf, et il additionne les dépenses de chaque lot.
           </p>
           <p>
-            Pondeuses, poulets, canards, oies, dindes ou pintades : la fiche du lot garde le profil d&apos;élevage et
+            Pondeuses, poulets, canards, oies, dindes ou pintades&nbsp;: la fiche du lot garde le profil d&apos;élevage et
             l&apos;effectif du jour. Pour des cailles, vous créez votre propre profil.
           </p>
         </>
@@ -53,7 +53,7 @@ export default function Page() {
               lignes={RAMASSAGE}
               note={
                 <>
-                  Total : 289 œufs pour 336 journées de poule (48 × 7), soit un taux de ponte de <strong>86 %</strong>.
+                  Total&nbsp;: 289 œufs pour 336 journées de poule (48 × 7), soit un taux de ponte de <strong>86&nbsp;%</strong>.
                   Dans Gleba, vous saisissez les œufs du jour, lot par lot. Le taux des sept derniers jours se met à
                   jour seul, pour l&apos;ensemble de vos pondeuses, et se compare à ce que l&apos;on attend d&apos;elles
                   en cette saison.
@@ -73,7 +73,7 @@ export default function Page() {
                 carcasse.
               </p>
               <p>
-                Notez chaque distribution pour le lot qui la mange : son coût s&apos;ajoute aux dépenses du lot. Le stock
+                Notez chaque distribution pour le lot qui la mange&nbsp;: son coût s&apos;ajoute aux dépenses du lot. Le stock
                 d&apos;aliment baisse d&apos;autant, et Gleba estime la date de rupture au rythme des trente derniers jours.
               </p>
             </>

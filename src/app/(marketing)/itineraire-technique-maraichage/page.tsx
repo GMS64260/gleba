@@ -58,7 +58,7 @@ export default function Page() {
       introduction={
         <>
           <p>
-            Un itinéraire technique est la suite des opérations qui mènent une culture de la graine à la récolte : quand la mettre
+            Un itinéraire technique est la suite des opérations qui mènent une culture de la graine à la récolte&nbsp;: quand la mettre
             en place, à quel écartement, combien de temps elle occupe la planche.
           </p>
           <p>
@@ -94,8 +94,8 @@ export default function Page() {
               lignes={REPERES}
               note={
                 <>
-                  Dates et délais : <a href={SOURCE_CALENDRIER.url} className={LIEN}>jeu de données Pépinière-Mesclun de l&apos;INRAE</a>,
-                  pour le nord-ouest de la France. Rangs et espacements : référentiel de Gleba, à adapter à la largeur de vos planches.
+                  Dates et délais&nbsp;: <a href={SOURCE_CALENDRIER.url} className={LIEN}>jeu de données Pépinière-Mesclun de l&apos;INRAE</a>,
+                  pour le nord-ouest de la France. Rangs et espacements&nbsp;: référentiel de Gleba, à adapter à la largeur de vos planches.
                 </>
               }
             />
@@ -106,15 +106,15 @@ export default function Page() {
           contenu: (
             <>
               <ul>
-                <li><strong>Le lieu et le mode de départ</strong> : plein champ ou abri, semis en place ou plant.</li>
+                <li><strong>Le lieu et le mode de départ</strong>&nbsp;: plein champ ou abri, semis en place ou plant.</li>
                 <li><strong>Les dates</strong>, à la semaine près. Le jour exact dépendra de la météo.</li>
-                <li><strong>Le temps de pépinière</strong>, que l&apos;on oublie souvent : dix semaines pour une tomate, quatorze pour un poivron ou un poireau.</li>
-                <li><strong>L&apos;attente avant récolte et la durée de récolte</strong> : c&apos;est ce qui dit quand la planche se libère.</li>
+                <li><strong>Le temps de pépinière</strong>, que l&apos;on oublie souvent&nbsp;: dix semaines pour une tomate, quatorze pour un poivron ou un poireau.</li>
+                <li><strong>L&apos;attente avant récolte et la durée de récolte</strong>&nbsp;: c&apos;est ce qui dit quand la planche se libère.</li>
                 <li><strong>L&apos;écartement</strong>, sur le rang et entre les rangs.</li>
-                <li><strong>Vos remarques</strong> : la variété qui a tenu, la semaine où il a fallu voiler.</li>
+                <li><strong>Vos remarques</strong>&nbsp;: la variété qui a tenu, la semaine où il a fallu voiler.</li>
               </ul>
               <p>
-                Un itinéraire publié est un point de départ. Au bout de deux saisons, le vôtre vaut mieux : notez les dates réelles et
+                Un itinéraire publié est un point de départ. Au bout de deux saisons, le vôtre vaut mieux&nbsp;: notez les dates réelles et
                 corrigez-le.
               </p>
             </>

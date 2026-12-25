@@ -2,6 +2,7 @@ import { Breadcrumb } from "./Breadcrumb";
 import { Actions, Appel, Etapes, Faits, Figure, Prose, Section, TITRE_PAGE, type Fait, type Illustration } from "./blocs";
 import { FAQSection, type FAQItem } from "./FAQSection";
 import { InternalLinks } from "./InternalLinks";
+import { insecables } from "./typographie";
 
 export type SectionLibre = {
   titre: string;
@@ -62,10 +63,10 @@ export function BusinessLanding({
       <Breadcrumb items={[{ label: breadcrumb, href: currentPath }]} />
       <section className="px-4 pb-14 pt-5 sm:px-6 sm:pb-20 sm:pt-9">
         <div className="mx-auto max-w-6xl">
-          <h1 className={`max-w-[21ch] ${TITRE_PAGE}`}>{title}</h1>
+          <h1 className={`max-w-[21ch] ${TITRE_PAGE}`}>{insecables(title)}</h1>
           <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:gap-14">
             <div className="max-w-[62ch] space-y-4 text-lg leading-relaxed text-encre sm:text-[20px] sm:leading-[1.6]">
-              {typeof introduction === "string" ? <p>{introduction}</p> : introduction}
+              {typeof introduction === "string" ? <p>{insecables(introduction)}</p> : introduction}
             </div>
             <Actions demo={demo?.href} libelleDemo={demo?.libelle} />
           </div>
@@ -93,7 +94,7 @@ export function BusinessLanding({
           {limits && (
             <div className="self-start rounded-2xl bg-paille-doux p-6 text-encre sm:p-7">
               <h3 className="font-display text-[22px] font-medium leading-snug">Ce que Gleba ne fait pas</h3>
-              <p className="mt-2.5 text-[16px] leading-relaxed">{limits}</p>
+              <p className="mt-2.5 text-[16px] leading-relaxed">{insecables(limits)}</p>
             </div>
           )}
         </div>

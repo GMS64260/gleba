@@ -11,13 +11,14 @@ import * as React from "react";
 import { FORMULES, MOIS_ESSAI } from "@/lib/abonnement/catalogue";
 
 import { CLASSES_CTA, CLASSES_CTA_SECONDAIRE } from "./MarketingShell";
+import { insecables } from "./typographie";
 
 export const TITRE_PAGE =
   "text-balance font-display text-[38px] font-medium leading-[1.06] tracking-[-0.02em] text-encre sm:text-[50px] lg:text-[60px]";
 export const TITRE_SECTION =
   "text-balance font-display text-[28px] font-medium leading-[1.14] tracking-[-0.015em] text-encre sm:text-[36px]";
 /** Lien dans une phrase, hors de `Prose` qui stylise déjà les siens. */
-export const LIEN = "font-semibold text-sauge underline decoration-sauge/35 underline-offset-4 hover:decoration-sauge";
+export const LIEN = "font-semibold text-sauge underline decoration-1 underline-offset-4 hover:decoration-2";
 export const TITRE_BLOC = "font-display text-[20px] font-medium leading-snug text-encre sm:text-[22px]";
 
 const FONDS = {
@@ -41,8 +42,8 @@ export function Section({
   return (
     <section id={id} className={`scroll-mt-6 px-4 py-14 sm:px-6 sm:py-20 ${FONDS[fond]}`}>
       <div className="mx-auto max-w-6xl">
-        <h2 className={`max-w-3xl ${TITRE_SECTION}`}>{titre}</h2>
-        {chapeau && <p className="mt-4 max-w-2xl text-[17px] leading-relaxed text-ardoise sm:text-lg">{chapeau}</p>}
+        <h2 className={`max-w-3xl ${TITRE_SECTION}`}>{insecables(titre)}</h2>
+        {chapeau && <p className="mt-4 max-w-2xl text-[17px] leading-relaxed text-ardoise sm:text-lg">{insecables(chapeau)}</p>}
         <div className="mt-9 sm:mt-11">{children}</div>
       </div>
     </section>
@@ -53,7 +54,7 @@ export function Section({
 export function Prose({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
     <div
-      className={`max-w-[68ch] space-y-4 text-[17px] leading-relaxed text-encre [&_a]:font-semibold [&_a]:text-sauge [&_a]:underline [&_a]:decoration-sauge/35 [&_a]:underline-offset-4 hover:[&_a]:decoration-sauge [&_h3]:pt-3 [&_h3]:font-display [&_h3]:text-[21px] [&_h3]:font-medium [&_h3]:leading-snug [&_ol]:list-decimal [&_ol]:space-y-1.5 [&_ol]:pl-6 [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-6 [&_ul]:marker:text-argile ${className}`}
+      className={`max-w-[68ch] space-y-4 text-[17px] leading-relaxed text-encre [&_a]:font-semibold [&_a]:text-sauge [&_a]:underline [&_a]:decoration-1 [&_a]:underline-offset-4 [&_a:hover]:decoration-2 [&_h3]:pt-3 [&_h3]:font-display [&_h3]:text-[21px] [&_h3]:font-medium [&_h3]:leading-snug [&_ol]:list-decimal [&_ol]:space-y-1.5 [&_ol]:pl-6 [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-6 [&_ul]:marker:text-argile ${className}`}
     >
       {children}
     </div>
@@ -68,8 +69,8 @@ export function Faits({ items }: { items: Fait[] }) {
     <dl className="grid gap-x-14 gap-y-8 md:grid-cols-2">
       {items.map((item) => (
         <div key={item.title}>
-          <dt className={TITRE_BLOC}>{item.title}</dt>
-          <dd className="mt-1.5 max-w-[58ch] text-[17px] leading-relaxed text-ardoise">{item.description}</dd>
+          <dt className={TITRE_BLOC}>{insecables(item.title)}</dt>
+          <dd className="mt-1.5 max-w-[58ch] text-[17px] leading-relaxed text-ardoise">{insecables(item.description)}</dd>
         </div>
       ))}
     </dl>
@@ -86,8 +87,8 @@ export function Etapes({ items }: { items: Fait[] }) {
             {i + 1}
           </span>
           <div className="pt-0.5">
-            <h3 className={TITRE_BLOC}>{item.title}</h3>
-            <p className="mt-1 text-[17px] leading-relaxed text-ardoise">{item.description}</p>
+            <h3 className={TITRE_BLOC}>{insecables(item.title)}</h3>
+            <p className="mt-1 text-[17px] leading-relaxed text-ardoise">{insecables(item.description)}</p>
           </div>
         </li>
       ))}
@@ -115,7 +116,7 @@ export function Tableau({
           <thead>
             <tr className="border-b border-lin bg-papier">
               {colonnes.map((c) => (
-                <th key={c} scope="col" className="px-4 py-3 align-bottom font-semibold">{c}</th>
+                <th key={c} scope="col" className="px-4 py-3 align-bottom font-semibold">{insecables(c)}</th>
               ))}
             </tr>
           </thead>
@@ -124,9 +125,9 @@ export function Tableau({
               <tr key={cle} className="border-b border-lin-doux last:border-0">
                 {cellules.map((cellule, i) =>
                   i === 0 ? (
-                    <th key={i} scope="row" className="px-4 py-3 align-top font-semibold">{cellule}</th>
+                    <th key={i} scope="row" className="px-4 py-3 align-top font-semibold">{insecables(cellule)}</th>
                   ) : (
-                    <td key={i} className="px-4 py-3 align-top">{cellule}</td>
+                    <td key={i} className="px-4 py-3 align-top">{insecables(cellule)}</td>
                   ),
                 )}
               </tr>
@@ -134,7 +135,7 @@ export function Tableau({
           </tbody>
         </table>
       </div>
-      {note && <figcaption className="mt-3 max-w-3xl text-[15px] leading-relaxed text-ardoise">{note}</figcaption>}
+      {note && <figcaption className="mt-3 max-w-3xl text-[15px] leading-relaxed text-ardoise">{insecables(note)}</figcaption>}
     </figure>
   );
 }
@@ -147,8 +148,8 @@ export function Telechargements({ fichiers }: { fichiers: Telechargement[] }) {
     <ul className="grid !list-none gap-3 !space-y-0 !pl-0 sm:grid-cols-2">
       {fichiers.map((f) => (
         <li key={f.href} className="rounded-xl border border-lin bg-craie p-5">
-          <a href={f.href} download className={LIEN}>{f.libelle}</a>
-          <span className="mt-1 block text-[16px] leading-relaxed text-ardoise">{f.detail}</span>
+          <a href={f.href} download className={LIEN}>{insecables(f.libelle)}</a>
+          <span className="mt-1 block text-[16px] leading-relaxed text-ardoise">{insecables(f.detail)}</span>
         </li>
       ))}
     </ul>
@@ -172,7 +173,7 @@ export function Figure({ image, prioritaire = false }: { image: Illustration; pr
           className="h-auto w-full"
         />
       </div>
-      <figcaption className="mt-3 max-w-3xl text-[15px] leading-relaxed text-ardoise">{image.caption}</figcaption>
+      <figcaption className="mt-3 max-w-3xl text-[15px] leading-relaxed text-ardoise">{insecables(image.caption)}</figcaption>
     </figure>
   );
 }
@@ -205,7 +206,7 @@ export function Ecran({
         {/* eslint-disable-next-line jsx-a11y/alt-text -- le texte alternatif vient de getImageProps. */}
         <img {...props} srcSet={srcSet} className="h-auto w-full rounded-2xl border border-lin bg-craie" />
       </picture>
-      {legende && <figcaption className="mt-3 max-w-3xl text-[15px] leading-relaxed text-ardoise">{legende}</figcaption>}
+      {legende && <figcaption className="mt-3 max-w-3xl text-[15px] leading-relaxed text-ardoise">{insecables(legende)}</figcaption>}
     </figure>
   );
 }
@@ -249,15 +250,15 @@ export function Appel({
     <section className="bg-foret px-4 py-14 text-craie sm:px-6 sm:py-20">
       <div className="mx-auto flex max-w-6xl flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
         <div className="max-w-2xl">
-          <h2 className="text-balance font-display text-[30px] font-medium leading-[1.12] tracking-[-0.015em] sm:text-[40px]">{titre}</h2>
-          <p className="mt-4 text-[17px] leading-relaxed text-sauge-doux sm:text-lg">{texte}</p>
+          <h2 className="text-balance font-display text-[30px] font-medium leading-[1.12] tracking-[-0.015em] sm:text-[40px]">{insecables(titre)}</h2>
+          <p className="mt-4 text-[17px] leading-relaxed text-sauge-doux sm:text-lg">{insecables(texte)}</p>
         </div>
         <div className="flex shrink-0 flex-col gap-3 sm:flex-row">
           <Link href={href} className={`inline-flex min-h-12 items-center justify-center rounded-lg bg-craie px-6 text-[15px] font-semibold text-foret transition-colors duration-fast hover:bg-sauge-doux ${focus}`}>
             {libelle}
           </Link>
           {second && (
-            <Link href={second.href} className={`inline-flex min-h-12 items-center justify-center rounded-lg border border-craie/45 px-6 text-[15px] font-semibold text-craie transition-colors duration-fast hover:border-craie ${focus}`}>
+            <Link href={second.href} className={`inline-flex min-h-12 items-center justify-center rounded-lg border border-[color:color-mix(in_srgb,var(--craie)_55%,transparent)] px-6 text-[15px] font-semibold text-craie transition-colors duration-fast hover:border-craie ${focus}`}>
               {second.libelle}
             </Link>
           )}

@@ -55,12 +55,12 @@ export default function Page() {
             <>
               <p>
                 Saillie notée, le terme s&apos;affiche à 150 jours et le tarissement 60 jours avant. Le diagnostic de
-                gestation est rappelé à 35 jours. À la mise-bas, chaque chevreau est décrit : sexe, poids, boucle, mode
+                gestation est rappelé à 35 jours. À la mise-bas, chaque chevreau est décrit&nbsp;: sexe, poids, boucle, mode
                 d&apos;élevage.
               </p>
               <p>
                 Si la chèvre et le bouc ont un ancêtre commun sur trois générations, l&apos;application le signale avant.
-                Pensez à choisir le père sur chaque fiche : l&apos;alerte s&apos;appuie dessus.
+                Pensez à choisir le père sur chaque fiche&nbsp;: l&apos;alerte s&apos;appuie dessus.
               </p>
             </>
           ),

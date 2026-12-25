@@ -25,7 +25,7 @@ export default function Page() {
       introduction={
         <>
           <p>
-            Gleba suit la reproduction d&apos;un petit haras : saillie ou insémination, diagnostic, date de poulinage
+            Gleba suit la reproduction d&apos;un petit haras&nbsp;: saillie ou insémination, diagnostic, date de poulinage
             calculée à 330 jours, naissance du poulain et filiation. Les soins sont sur la fiche de chaque équidé, les
             tests et les papiers dans l&apos;onglet Sélection.
           </p>
@@ -38,7 +38,7 @@ export default function Page() {
           contenu: (
             <>
               <p>
-                <strong>Avant la saillie</strong>, comparez la jument et l&apos;étalon dans l&apos;onglet Sélection :
+                <strong>Avant la saillie</strong>, comparez la jument et l&apos;étalon dans l&apos;onglet Sélection&nbsp;:
                 l&apos;application cherche leurs ancêtres communs sur quatre générations. Les tests ADN, la filiation, les
                 radios d&apos;ostéochondrose et le test de Coggins se rangent au même endroit, cheval par cheval.
               </p>
@@ -48,7 +48,7 @@ export default function Page() {
                 s&apos;affiche.
               </p>
               <p>
-                <strong>Au poulinage</strong>, enregistrez le poulain : sexe, robe, poids, vivant ou non. Sa fiche
+                <strong>Au poulinage</strong>, enregistrez le poulain&nbsp;: sexe, robe, poids, vivant ou non. Sa fiche
                 est créée et reliée à sa mère. Vous y choisissez l&apos;étalon, puis le pedigree sur trois générations
                 s&apos;imprime en PDF. Ce pedigree est un document interne, pas un papier officiel.
               </p>
@@ -67,7 +67,7 @@ export default function Page() {
               <p>
                 Gleba garde une bonne part de ces informations, datées, mais ne produit pas de registre propre aux
                 équidés. La page{" "}
-                <Link href="/registre-elevage">registre d&apos;élevage : contenu obligatoire</Link> détaille les pièces à
+                <Link href="/registre-elevage">registre d&apos;élevage&nbsp;: contenu obligatoire</Link> détaille les pièces à
                 réunir et propose un modèle à imprimer, avec des pages pour les chevaux.
               </p>
             </>

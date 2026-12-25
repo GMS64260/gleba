@@ -90,8 +90,8 @@ export default function Page() {
                 équidés, volailles, lapins, gibiers, poissons et abeilles.
               </p>
               <p>
-                Une exception : les animaux élevés seulement pour votre propre table. Quelques poules dont vous mangez les
-                œufs ne demandent pas de registre ; les mêmes poules dont vous vendez les œufs, si. Dans les deux cas, vous
+                Une exception&nbsp;: les animaux élevés seulement pour votre propre table. Quelques poules dont vous mangez les
+                œufs ne demandent pas de registre&nbsp;; les mêmes poules dont vous vendez les œufs, si. Dans les deux cas, vous
                 les enfermez ou les protégez par un filet quand le risque de grippe aviaire est élevé.
               </p>
             </>
@@ -120,7 +120,7 @@ export default function Page() {
               <Telechargements fichiers={MODELES} />
               <p>
                 Ce n&apos;est pas un document officiel. Vérifiez auprès de votre EDE, de votre GDS ou de votre vétérinaire
-                ce que votre filière demande en plus : les bovins, les ovins et les caprins ont aussi des règles propres
+                ce que votre filière demande en plus&nbsp;: les bovins, les ovins et les caprins ont aussi des règles propres
                 d&apos;identification et de notification des mouvements.
               </p>
             </>
@@ -133,11 +133,11 @@ export default function Page() {
               <p>
                 Les deux ensemble. Le texte demande un support en papier, avec des pages numérotées pour les visites du
                 vétérinaire et des contrôleurs. Il autorise l&apos;ordinateur pour les mouvements et pour
-                l&apos;administration des médicaments, si la version papier est mise à jour :
+                l&apos;administration des médicaments, si la version papier est mise à jour&nbsp;:
               </p>
               <ul>
-                <li>au moins une fois par trimestre ;</li>
-                <li>à chaque visite d&apos;un vétérinaire sur les animaux concernés ;</li>
+                <li>au moins une fois par trimestre&nbsp;;</li>
+                <li>à chaque visite d&apos;un vétérinaire sur les animaux concernés&nbsp;;</li>
                 <li>à chaque demande d&apos;un agent de contrôle.</li>
               </ul>
               <p>
@@ -165,19 +165,19 @@ export default function Page() {
             <>
               <p>
                 Tout détenteur d&apos;équidés est concerné, particulier compris, même pour un seul cheval et même si
-                l&apos;animal est exclu de la chaîne alimentaire : c&apos;est la lecture de l&apos;IFCE. Le registre
-                comporte alors, en plus du reste :
+                l&apos;animal est exclu de la chaîne alimentaire&nbsp;: c&apos;est la lecture de l&apos;IFCE. Le registre
+                comporte alors, en plus du reste&nbsp;:
               </p>
               <ul>
                 <li>
                   la liste des équidés présents, avec leur nom, leurs numéros SIRE et de transpondeur, ainsi que le nom et
-                  les coordonnées de leur propriétaire ;
+                  les coordonnées de leur propriétaire&nbsp;;
                 </li>
-                <li>les arrivées et les départs, avec le motif et l&apos;adresse d&apos;origine ou de destination ;</li>
+                <li>les arrivées et les départs, avec le motif et l&apos;adresse d&apos;origine ou de destination&nbsp;;</li>
                 <li>les déplacements temporaires, comme un concours, un stage ou une randonnée.</li>
               </ul>
               <p>
-                Deux autres démarches s&apos;y ajoutent : déclarer le lieu de détention à l&apos;IFCE avant l&apos;arrivée
+                Deux autres démarches s&apos;y ajoutent&nbsp;: déclarer le lieu de détention à l&apos;IFCE avant l&apos;arrivée
                 du premier équidé, et désigner un vétérinaire sanitaire à partir de trois équidés au même endroit.
                 L&apos;IFCE propose aussi un service gratuit pour tenir les mouvements en ligne.
               </p>
@@ -193,7 +193,7 @@ export default function Page() {
           contenu: (
             <>
               <p>
-                Les volailles, sauf les pigeons et les autruches, suivent une annexe particulière : un document unique par
+                Les volailles, sauf les pigeons et les autruches, suivent une annexe particulière&nbsp;: un document unique par
                 bande, du poussin au départ. On y note la date et l&apos;effectif de mise en place, la provenance, une mesure
                 de croissance ou de ponte par semaine, la mortalité de la semaine et cumulée, les quantités
                 d&apos;aliment, les traitements, puis chaque enlèvement avec sa destination.
@@ -201,7 +201,7 @@ export default function Page() {
               <p>
                 Le{" "}
                 <Link href="/logiciel-elevage-volailles">logiciel d&apos;élevage de volailles</Link> suit une partie de ces
-                points : effectif, ponte, aliment, soins et abattages. La croissance et la mortalité de la semaine restent à
+                points&nbsp;: effectif, ponte, aliment, soins et abattages. La croissance et la mortalité de la semaine restent à
                 noter sur la fiche papier.
               </p>
             </>
@@ -229,15 +229,15 @@ export default function Page() {
               />
               <p>
                 Dans Gleba, vous notez une fois une naissance, une vente ou un soin, et le registre se remplit. À la fin du
-                trimestre, vous sortez le registre complet en PDF : exploitation, encadrement, inventaire, mouvements,
+                trimestre, vous sortez le registre complet en PDF&nbsp;: exploitation, encadrement, inventaire, mouvements,
                 soins, références des ordonnances. Sa dernière rubrique, lisible à l&apos;écran avant d&apos;imprimer,
-                liste ce qui manque : numéro EDE, dose ou voie d&apos;un traitement, ordonnance, destination d&apos;une
+                liste ce qui manque&nbsp;: numéro EDE, dose ou voie d&apos;un traitement, ordonnance, destination d&apos;une
                 sortie. Vous pouvez aussi archiver le dossier de l&apos;année en ZIP, avec les justificatifs que vous avez
                 déposés, comme les étiquettes d&apos;aliments et les bons d&apos;équarrissage.
               </p>
               <p>
                 Quatre limites à connaître. Les visites restent à faire viser sur papier par le vétérinaire, et les
-                ordonnances à classer à côté : Gleba n&apos;en garde que le lien. Le registre propre aux équidés n&apos;est
+                ordonnances à classer à côté&nbsp;: Gleba n&apos;en garde que le lien. Le registre propre aux équidés n&apos;est
                 pas proposé. La fiche par bande des volailles se remplit à la main, avec le modèle ci-dessus. Et Gleba
                 n&apos;envoie aucune notification aux bases officielles.
               </p>

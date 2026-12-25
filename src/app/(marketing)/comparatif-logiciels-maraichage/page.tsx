@@ -86,8 +86,8 @@ export default function Page() {
               <li><strong>Vous vendez en AMAP, au marché, en boutique en ligne.</strong> Ouvretaferme est construit autour de la vente et son offre gratuite est large.</li>
               <li><strong>Vous ne faites que du maraîchage et vous planifiez finement.</strong> Comparez Brinjel, PermaTechnics et Elzeard sur votre surface réelle.</li>
               <li><strong>Vous avez aussi un verger, des poules, des brebis.</strong> Gleba, farmOS et LiteFarm sortent du seul potager. Elzeard couvre l&apos;arboriculture.</li>
-              <li><strong>Vous voulez pouvoir partir avec vos données.</strong> Demandez l&apos;export complet avant de commencer. Brinjel promet toutes vos données en un clic, Ouvretaferme en exporte la plupart en CSV, Gleba donne une archive de fichiers CSV, sans la boutique en ligne. Le fichier de CropMaker ne s&apos;ouvre que dans CropMaker, mais ses tableaux se copient dans un tableur. Un logiciel libre ajoute une garantie : si l&apos;éditeur s&apos;arrête, le code reste.</li>
-              <li><strong>Vous préparez votre installation.</strong> Testez pendant l&apos;hiver, quand on fait le plan de culture. Elzeard vend un forfait de 20 € aux porteurs de projet ; les outils gratuits suffisent souvent à ce stade.</li>
+              <li><strong>Vous voulez pouvoir partir avec vos données.</strong> Demandez l&apos;export complet avant de commencer. Brinjel promet toutes vos données en un clic, Ouvretaferme en exporte la plupart en CSV, Gleba donne une archive de fichiers CSV, sans la boutique en ligne. Le fichier de CropMaker ne s&apos;ouvre que dans CropMaker, mais ses tableaux se copient dans un tableur. Un logiciel libre ajoute une garantie&nbsp;: si l&apos;éditeur s&apos;arrête, le code reste.</li>
+              <li><strong>Vous préparez votre installation.</strong> Testez pendant l&apos;hiver, quand on fait le plan de culture. Elzeard vend un forfait de 20&nbsp;€ aux porteurs de projet&nbsp;; les outils gratuits suffisent souvent à ce stade.</li>
             </ul>
           ),
         },
@@ -99,13 +99,13 @@ export default function Page() {
               <p>
                 Né en 2019 dans une petite ferme maraîchère du Puy-de-Dôme. L&apos;offre Essentiel comprend les ventes, les factures, les
                 boutiques, la caisse, les stocks et le plan de culture. Depuis le 16 novembre 2026, la comptabilité, la banque et la TVA
-                passent par une offre payante. Le code a été publié sous licence libre en décembre 2026 ; ses instructions
+                passent par une offre payante. Le code a été publié sous licence libre en décembre 2026&nbsp;; ses instructions
                 d&apos;installation visent un environnement de test, pas un usage réel.
               </p>
               <h3>Brinjel</h3>
               <p>
                 Développé par un ancien maraîcher, il prend la suite de Qrop. Les trois formules portent un nom de surface, mais toutes les
-                fonctions sont dans chacune : ce qui change, c&apos;est le nombre de membres et la place pour les photos.
+                fonctions sont dans chacune&nbsp;: ce qui change, c&apos;est le nombre de membres et la place pour les photos.
               </p>
               <h3>PermaTechnics et Elzeard</h3>
               <p>
@@ -114,7 +114,7 @@ export default function Page() {
               </p>
               <h3>CropMaker</h3>
               <p>
-                Un planificateur en ligne écrit par des maraîchers anciens développeurs, proche d&apos;un tableur : emblavement, récoltes,
+                Un planificateur en ligne écrit par des maraîchers anciens développeurs, proche d&apos;un tableur&nbsp;: emblavement, récoltes,
                 temps de travail et chiffre d&apos;affaires par semaine. Ses auteurs le présentent eux-mêmes comme une modélisation
                 imparfaite.
               </p>
@@ -127,7 +127,7 @@ export default function Page() {
               <h3>Gleba</h3>
               <p>
                 C&apos;est le nôtre. Il relie maraîchage, verger et élevage, avec les registres, les stocks et les factures. Ses
-                limites : il ne crée pas les séries échelonnées tout seul, n&apos;importe pas la déclaration PAC et a besoin du réseau
+                limites&nbsp;: il ne crée pas les séries échelonnées tout seul, n&apos;importe pas la déclaration PAC et a besoin du réseau
                 pour enregistrer, sauf pour cocher les tâches de la tournée d&apos;élevage.
               </p>
             </>
@@ -143,7 +143,7 @@ export default function Page() {
               </p>
               <p>
                 Un <strong>logiciel gratuit</strong> ne coûte rien aujourd&apos;hui, sans rien dire du code ni de l&apos;avenir de
-                l&apos;offre. Un <strong>logiciel que l&apos;on héberge soi-même</strong> garde les données chez vous ; en échange, les
+                l&apos;offre. Un <strong>logiciel que l&apos;on héberge soi-même</strong> garde les données chez vous&nbsp;; en échange, les
                 sauvegardes et les mises à jour sont votre travail.
               </p>
             </>
@@ -153,10 +153,10 @@ export default function Page() {
           titre: "Ce qui a changé récemment",
           contenu: (
             <ul>
-              <li><strong>Ouvretaferme</strong> : offres payantes depuis le 16 novembre 2026, code sous licence libre depuis décembre 2026.</li>
-              <li><strong>Qrop</strong> : remplacé par Brinjel, présenté comme son successeur.</li>
-              <li><strong>La Pépinière</strong> (projet Mesclun) : outils arrêtés le 1er juillet 2026. Sa base de légumes reste publiée en données ouvertes ; c&apos;est elle que nous utilisons pour notre <Link href="/calendrier-semis">calendrier des semis</Link>.</li>
-              <li><strong>Tania</strong> : projet archivé.</li>
+              <li><strong>Ouvretaferme</strong>&nbsp;: offres payantes depuis le 16 novembre 2026, code sous licence libre depuis décembre 2026.</li>
+              <li><strong>Qrop</strong>&nbsp;: remplacé par Brinjel, présenté comme son successeur.</li>
+              <li><strong>La Pépinière</strong> (projet Mesclun)&nbsp;: outils arrêtés le 1er juillet 2026. Sa base de légumes reste publiée en données ouvertes&nbsp;; c&apos;est elle que nous utilisons pour notre <Link href="/calendrier-semis">calendrier des semis</Link>.</li>
+              <li><strong>Tania</strong>&nbsp;: projet archivé.</li>
             </ul>
           ),
         },

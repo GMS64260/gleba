@@ -37,7 +37,7 @@ export default function Page() {
       introduction={
         <>
           <p>
-            Un logiciel de verger garde la fiche de chaque arbre : variété, porte-greffe, année de plantation, tailles, traitements et
+            Un logiciel de verger garde la fiche de chaque arbre&nbsp;: variété, porte-greffe, année de plantation, tailles, traitements et
             récoltes. Vous savez ce qui reste à faire, et quels arbres donnent vraiment.
           </p>
           <p>
@@ -76,15 +76,15 @@ export default function Page() {
             <>
               <p>
                 La plupart des pommiers ont besoin du pollen d&apos;une <strong>autre variété</strong> de pommier, qui fleurit{" "}
-                <strong>en même temps</strong>. Deux arbres de la même variété ne comptent pas : ce sont des clones.
+                <strong>en même temps</strong>. Deux arbres de la même variété ne comptent pas&nbsp;: ce sont des clones.
               </p>
               <p>
-                Certaines variétés, dites triploïdes, ont en plus un pollen stérile : Belle de Boskoop, Jonagold, Reinette du Canada,
+                Certaines variétés, dites triploïdes, ont en plus un pollen stérile&nbsp;: Belle de Boskoop, Jonagold, Reinette du Canada,
                 Mutsu, Bramley. Elles donnent des pommes si on les aide, mais n&apos;aident aucun voisin.
               </p>
               <p>
                 Dans notre verger de démonstration, la Reine des Reinettes et la Golden se pollinisent l&apos;une l&apos;autre, et
-                s&apos;occupent des deux Boskoop. Retirez la Golden : la Reine des Reinettes se retrouve sans partenaire.
+                s&apos;occupent des deux Boskoop. Retirez la Golden&nbsp;: la Reine des Reinettes se retrouve sans partenaire.
               </p>
             </>
           ),

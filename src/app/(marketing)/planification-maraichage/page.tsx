@@ -37,7 +37,7 @@ export default function Page() {
       introduction={
         <>
           <p>
-            Un plan de culture répond à quatre questions, dans cet ordre : que récolter et quand, à quelle date mettre en place,
+            Un plan de culture répond à quatre questions, dans cet ordre&nbsp;: que récolter et quand, à quelle date mettre en place,
             sur quelle planche, avec combien de plants.
           </p>
           <p>
@@ -60,7 +60,7 @@ export default function Page() {
               <h3>Partir de ce que l&apos;on veut récolter</h3>
               <p>
                 Trente paniers par semaine demandent trente salades par semaine. Notez pour chaque légume la quantité et les semaines
-                de vente : le reste du plan en découle.
+                de vente&nbsp;: le reste du plan en découle.
               </p>
               <h3>Remonter jusqu&apos;à la date de mise en place</h3>
               <p>
@@ -70,8 +70,8 @@ export default function Page() {
               <h3>Compter les plants</h3>
               <p>
                 Divisez la longueur de la planche par l&apos;espacement sur le rang, arrondissez à l&apos;entier inférieur et multipliez par le
-                nombre de rangs. Pour 40 mètres de tomates en deux rangs, un plant tous les 60 cm : 4 000 ÷ 60 = 66 plants par rang, soit
-                132 plants. Avec une marge de 10 % pour les pertes en pépinière, semez-en 146.
+                nombre de rangs. Pour 40 mètres de tomates en deux rangs, un plant tous les 60 cm&nbsp;: 4 000 ÷ 60 = 66 plants par rang, soit
+                132 plants. Avec une marge de 10&nbsp;% pour les pertes en pépinière, semez-en 146.
               </p>
               <h3>Attribuer les planches</h3>
               <p>
@@ -94,11 +94,11 @@ export default function Page() {
             <>
               <Prose>
                 <ul>
-                  <li><strong>Planches</strong> : nom, zone, longueur, largeur, surface calculée.</li>
-                  <li><strong>Cultures</strong> : planche, espèce, date de mise en place, jours avant récolte. Les dates de récolte, de fin et le nombre de plants se calculent, et une colonne signale deux cultures au même endroit.</li>
-                  <li><strong>Occupation</strong> : la grille des 52 semaines, planche par planche, qui se remplit toute seule.</li>
-                  <li><strong>Semences et plants</strong> : le total à semer ou à commander par variété, marge comprise.</li>
-                  <li><strong>Légumes</strong> : la famille de chaque légume, le délai avant de revenir sur la planche et, pour 67 cultures, les dates de l&apos;INRAE.</li>
+                  <li><strong>Planches</strong>&nbsp;: nom, zone, longueur, largeur, surface calculée.</li>
+                  <li><strong>Cultures</strong>&nbsp;: planche, espèce, date de mise en place, jours avant récolte. Les dates de récolte, de fin et le nombre de plants se calculent, et une colonne signale deux cultures au même endroit.</li>
+                  <li><strong>Occupation</strong>&nbsp;: la grille des 52 semaines, planche par planche, qui se remplit toute seule.</li>
+                  <li><strong>Semences et plants</strong>&nbsp;: le total à semer ou à commander par variété, marge comprise.</li>
+                  <li><strong>Légumes</strong>&nbsp;: la famille de chaque légume, le délai avant de revenir sur la planche et, pour 67 cultures, les dates de l&apos;INRAE.</li>
                 </ul>
                 <p>
                   <a href={TABLEUR} download className={`${CLASSES_CTA} mt-2 min-h-12 px-6 text-[15px] !text-craie !no-underline`}>
@@ -123,12 +123,12 @@ export default function Page() {
       ]}
       capabilitiesTitle="Le plan de culture dans Gleba"
       capabilities={[
-        { title: "Un itinéraire par culture", description: <>Les dates viennent d&apos;un <Link href="/itineraire-technique-maraichage" className={LIEN}>itinéraire technique</Link> du référentiel. Rangs et espacement suivent quand l&apos;itinéraire les donne ; sinon, vous les saisissez.</> },
+        { title: "Un itinéraire par culture", description: <>Les dates viennent d&apos;un <Link href="/itineraire-technique-maraichage" className={LIEN}>itinéraire technique</Link> du référentiel. Rangs et espacement suivent quand l&apos;itinéraire les donne&nbsp;; sinon, vous les saisissez.</> },
         { title: "Besoins en semences et en plants", description: "Le total par variété, votre stock déduit, avec ou sans marge de sécurité pour les graines, et la liste de ce qui reste à commander, exportable en CSV." },
         { title: "Récoltes prévues", description: "Les kilos attendus, mois par mois et semaine par semaine, à partir des surfaces et d'un rendement par espèce, que vous pouvez corriger." },
         { title: "Place restante sur la planche", description: "Deux cultures peuvent partager une planche. Quand l'écart entre les rangs est connu, Gleba vérifie que la largeur suffit et prévient si ça ne rentre pas." },
         { title: "Voisinages", description: "Les associations connues, bonnes ou mauvaises, s'affichent entre cultures présentes en même temps sur des planches proches." },
-        { title: "Le plan en 3D", description: <>Avancez la date et regardez la ferme pousser sur le <Link href="/plan-3d" className={LIEN}>plan en 3D</Link> : les planches vides sautent aux yeux.</> },
+        { title: "Le plan en 3D", description: <>Avancez la date et regardez la ferme pousser sur le <Link href="/plan-3d" className={LIEN}>plan en 3D</Link>&nbsp;: les planches vides sautent aux yeux.</> },
       ]}
       workflowTitle="Une saison dans Gleba"
       workflow={[

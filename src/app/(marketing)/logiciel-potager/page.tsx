@@ -28,7 +28,7 @@ export default function Page() {
       introduction={
         <>
           <p>
-            Dessiner son potager, savoir quoi semer ce mois-ci, se rappeler où étaient les tomates l&apos;an dernier : voilà ce
+            Dessiner son potager, savoir quoi semer ce mois-ci, se rappeler où étaient les tomates l&apos;an dernier&nbsp;: voilà ce
             qu&apos;on demande à un logiciel de potager. Gleba le fait gratuitement, sur ordinateur et sur téléphone.
           </p>
           <p>
@@ -50,7 +50,7 @@ export default function Page() {
               lignes={POTAGER}
               note={
                 <>
-                  L&apos;année suivante, chaque culture avance d&apos;une planche : quatre familles, quatre ans avant de revenir au même
+                  L&apos;année suivante, chaque culture avance d&apos;une planche&nbsp;: quatre familles, quatre ans avant de revenir au même
                   endroit. Le <Link href="/rotation-cultures-maraichage" className={LIEN}>tableau des rotations</Link> donne le délai de chaque légume.
                 </>
               }
@@ -62,7 +62,7 @@ export default function Page() {
           contenu: (
             <>
               <p>
-                Mesurez d&apos;abord ce qui ne bouge pas : la maison, les arbres, le point d&apos;eau. Notez où l&apos;ombre tombe en
+                Mesurez d&apos;abord ce qui ne bouge pas&nbsp;: la maison, les arbres, le point d&apos;eau. Notez où l&apos;ombre tombe en
                 avril à dix heures. Placez ensuite des planches que vous pouvez atteindre des deux côtés, entre 80 centimètres et
                 1,20 mètre de large, avec des allées de 40 à 50 centimètres pour marcher, et au moins une de 80 à 90
                 centimètres pour la brouette.

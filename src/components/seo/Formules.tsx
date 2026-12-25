@@ -19,7 +19,7 @@ export function Formules() {
       ]}
       note={
         <>
-          Complet s&apos;essaie {MOIS_ESSAI} mois, sans carte bancaire. Gleba est aussi un <Link href="/licence" className={LIEN}>logiciel libre</Link> :
+          Complet s&apos;essaie {MOIS_ESSAI} mois, sans carte bancaire. Gleba est aussi un <Link href="/licence" className={LIEN}>logiciel libre</Link>&nbsp;:
           vous pouvez l&apos;installer sur votre propre serveur, sans l&apos;assistant IA ni la boutique en ligne.
         </>
       }

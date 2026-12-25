@@ -33,7 +33,7 @@ export default function Page() {
         <>
           <p>
             Gleba est un logiciel de gestion d&apos;élevage qui tient le carnet d&apos;un troupeau ou d&apos;une
-            basse-cour : animaux et lots, soins, saillies, naissances, lait, œufs, aliments. Les chiens et chats, les
+            basse-cour&nbsp;: animaux et lots, soins, saillies, naissances, lait, œufs, aliments. Les chiens et chats, les
             équidés et les NAC ont leur propre atelier, et le registre d&apos;élevage sort en PDF avec ce que vous avez
             saisi.
           </p>
@@ -51,7 +51,7 @@ export default function Page() {
               legende="Suivi disponible par espèce dans Gleba"
               colonnes={["Espèce", "Productions", "Gestation prise en compte", "En plus"]}
               lignes={ESPECES}
-              note={<>Ces durées servent à calculer la date de mise-bas ou d&apos;éclosion attendue. Celles du catalogue sont fixes ; pour une autre durée, créez votre propre profil d&apos;élevage.</>}
+              note={<>Ces durées servent à calculer la date de mise-bas ou d&apos;éclosion attendue. Celles du catalogue sont fixes&nbsp;; pour une autre durée, créez votre propre profil d&apos;élevage.</>}
             />
           ),
         },
@@ -66,7 +66,7 @@ export default function Page() {
               </p>
               <p>
                 Avant une monte naturelle, l&apos;application cherche les ancêtres communs sur trois générations et vous
-                prévient. À la mise-bas, chaque petit a sa ligne : sexe, poids, vivant ou non, boucle. Un petit vivant
+                prévient. À la mise-bas, chaque petit a sa ligne&nbsp;: sexe, poids, vivant ou non, boucle. Un petit vivant
                 devient une fiche animal en un geste.
               </p>
               <p>
@@ -83,14 +83,14 @@ export default function Page() {
               <p>
                 Un lot de poulets se suit en bloc, une chèvre laitière se suit une par une. Gleba accepte les deux dans
                 la même ferme. Vous composez un lot, vous en sortez un animal, vous clôturez le lot une fois vide. Son
-                économie se lit d&apos;un bloc : achat, aliments, soins, abattages vendus.
+                économie se lit d&apos;un bloc&nbsp;: achat, aliments, soins, abattages vendus.
               </p>
               <p>
                 Pour retrouver un animal, tapez son numéro de boucle ou son nom. En tournée, une douchette le retrouve
                 aussi. Un téléphone Android peut lire une étiquette NFC, si ce numéro y est écrit.
               </p>
               <p>
-                Vous vendez du lait ou des fromages ? La page{" "}
+                Vous vendez du lait ou des fromages&nbsp;? La page{" "}
                 <Link href="/logiciel-ferme-laitiere">ferme laitière et fromagère</Link> détaille la traite, la cave et le
                 coût du litre.
               </p>

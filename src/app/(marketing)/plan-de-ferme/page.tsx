@@ -32,7 +32,7 @@ export default function Page() {
             dessine à partir du cadastre et de la photo aérienne, gratuitement et sans logiciel de cartographie.
           </p>
           <p>
-            Le plan sert ensuite de carnet : chaque planche garde ses cultures, ses récoltes et ses apports, année après année, et
+            Le plan sert ensuite de carnet&nbsp;: chaque planche garde ses cultures, ses récoltes et ses apports, année après année, et
             chaque arbre ses travaux.
           </p>
         </>
@@ -51,16 +51,16 @@ export default function Page() {
             <>
               <p>
                 Une fois la parcelle posée, sa fiche donne la surface calculée sur le contour, l&apos;usage, le type de sol, vos
-                notes, la liste des planches et les animaux qui y pâturent. Le reste se lit sur la fiche de chaque planche :
+                notes, la liste des planches et les animaux qui y pâturent. Le reste se lit sur la fiche de chaque planche&nbsp;:
               </p>
               <ul>
-                <li>les cultures de l&apos;année et celles des années passées ;</li>
-                <li>les récoltes et les fertilisations ;</li>
-                <li>une estimation du sol d&apos;après la position de la parcelle : texture, pH, carbone organique.</li>
+                <li>les cultures de l&apos;année et celles des années passées&nbsp;;</li>
+                <li>les récoltes et les fertilisations&nbsp;;</li>
+                <li>une estimation du sol d&apos;après la position de la parcelle&nbsp;: texture, pH, carbone organique.</li>
               </ul>
               <p>
                 C&apos;est aussi du plan que vient la localisation écrite au{" "}
-                <Link href="/registre-phytosanitaire">registre phytosanitaire</Link> : planche, parcelle, commune et position GPS.
+                <Link href="/registre-phytosanitaire">registre phytosanitaire</Link>&nbsp;: planche, parcelle, commune et position GPS.
                 La surface traitée se saisit. Le délai de retour des familles se calcule planche par planche, dans les{" "}
                 <Link href="/rotation-cultures-maraichage">rotations</Link>.
               </p>
@@ -84,7 +84,7 @@ export default function Page() {
         { title: "Recherche au cadastre", description: "Commune, section, numéro : la parcelle s'ajoute à la carte avec son contour." },
         { title: "Dessin au centimètre", description: "Longueur, largeur et angle se saisissent au clavier. Les déplacements suivent un pas de dix centimètres, et les copies s'alignent sur l'original." },
         { title: "Tous les ateliers", description: "Planches, arbres, serres, mares, haies, clôtures et bâtiments partagent le même plan." },
-        { title: "Vue en 3D", description: <>Le plan se lève : les cultures et les arbres prennent leur volume, <Link href="/plan-3d" className={LIEN}>à la date que vous choisissez</Link>.</> },
+        { title: "Vue en 3D", description: <>Le plan se lève&nbsp;: les cultures et les arbres prennent leur volume, <Link href="/plan-3d" className={LIEN}>à la date que vous choisissez</Link>.</> },
         { title: "L'état du jour", description: "Sous le plan, l'accueil compte les planches à récolter du jour. Avec la formule Complet, il ajoute celles à arroser." },
         { title: "Export en image", description: "Pour l'imprimer, l'afficher à la grange ou le joindre à un dossier d'installation." },
       ]}

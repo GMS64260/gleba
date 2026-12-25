@@ -30,6 +30,16 @@ describe("calendrier d'une fiche publique", () => {
     expect(titreFiche("Thym", null, 2)).toBe("Thym : culture, besoins et variétés")
   })
 
+  it("présente par son nom latin et sa famille une plante sans calendrier", () => {
+    const suite = ["2 variétés.", "Besoins, associations et rotation.", "En accès libre, sans compte."]
+    expect(descriptionFiche("Thym", null, suite, { latin: "Thymus vulgaris", famille: "Lamiacées" })).toBe(
+      "Thym (Thymus vulgaris), famille des Lamiacées : fiche de culture. 2 variétés. Besoins, associations et rotation. En accès libre, sans compte.",
+    )
+    expect(descriptionFiche("Thym", null, [], { latin: "", famille: null })).toBe("Thym : fiche de culture.")
+    expect(descriptionFiche("Corossol", null, [], { famille: "Annonacées (corossols)" })).toBe("Corossol, famille des Annonacées : fiche de culture.")
+    expect(descriptionFiche("Vesce", null, [], { famille: "Couverts végétaux" })).toBe("Vesce : fiche de culture.")
+  })
+
   it("met en mots les libellés à barre oblique, sans double espace", () => {
     expect(calendrierFiche("Vigne", "Vigne")!.resume).toContain("vendange et récolte du raisin en septembre et octobre")
     expect(calendrierFiche("Pommier", "Pommier")!.resume).toContain("taille de formation et fructification de janvier à mars")
