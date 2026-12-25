@@ -137,7 +137,10 @@ describe('transactions — fenêtre des règlements d’une vente (D374)', () =>
 })
 
 describe('transactions — correction et chargement', () => {
-  it('corrige un montant tapé avec un séparateur de milliers', async () => {
+  it.each([
+    ['un montant tapé avec un séparateur de milliers', /^Montant TTC/, '1 250,50', { montant: 1250.5 }],
+    ['le client effacé', 'Client', '', { clientNom: null }],
+  ])('corrige %s', async (_cas, champ, value, envoye) => {
     const corps: Array<Record<string, unknown>> = []
     const habituel = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation(async (url, init) => {
@@ -148,9 +151,9 @@ describe('transactions — correction et chargement', () => {
     render(createElement(TransactionsPage))
     fireEvent.click(await screen.findByTitle('Corriger cette écriture'))
     const dialogue = within(await screen.findByRole('dialog'))
-    fireEvent.change(dialogue.getByLabelText(/^Montant TTC/), { target: { value: '1 250,50' } })
+    fireEvent.change(dialogue.getByLabelText(champ), { target: { value } })
     fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(corps).toEqual([{ id: 1, montant: 1250.5 }]))
+    await waitFor(() => expect(corps).toEqual([{ id: 1, ...envoye }]))
   })
 
   it('refuse un montant illisible au lieu d’en garder le début', async () => {

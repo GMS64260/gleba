@@ -202,6 +202,11 @@ export async function PATCH(request: NextRequest) {
     }
     if (updates.fournisseurNom !== undefined) updateData.fournisseurNom = updates.fournisseurNom
     if (updates.fournisseurId !== undefined) updateData.fournisseurId = updates.fournisseurId
+    // Même règle que pour le client d'une vente : la dépense suit le nom corrigé.
+    else if (updates.fournisseurNom !== undefined && !updates.fournisseurNom) updateData.fournisseurId = null
+    else if (updates.fournisseurNom && updates.fournisseurNom !== existing.fournisseurNom) {
+      updateData.fournisseurId = await ensureFournisseurForUser(session.user.id, { nom: updates.fournisseurNom })
+    }
     if (updates.refFacture !== undefined) updateData.refFacture = updates.refFacture
     if (updates.dateEcheance !== undefined) updateData.dateEcheance = updates.dateEcheance ?? null
     if (updates.notes !== undefined) updateData.notes = updates.notes

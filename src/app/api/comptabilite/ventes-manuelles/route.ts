@@ -252,6 +252,8 @@ export async function PATCH(request: NextRequest) {
     if (updates.clientId !== undefined) updateData.clientId = updates.clientId ?? null
     // Transactions n'envoie que le nom : la vente suit la fiche de ce client,
     // sinon elle restait comptée chez l'ancien (même règle qu'à la création).
+    // Un nom effacé la détache.
+    else if (updates.clientNom !== undefined && !updates.clientNom) updateData.clientId = null
     else if (updates.clientNom && updates.clientNom !== existing.clientNom) {
       updateData.clientId = await ensureClientForUser(session.user.id, { nom: updates.clientNom })
     }

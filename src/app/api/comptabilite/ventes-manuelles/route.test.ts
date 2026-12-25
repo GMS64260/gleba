@@ -140,6 +140,15 @@ describe("PATCH /api/comptabilite/ventes-manuelles — clientId", () => {
     expect(mocks.clientCreate).not.toHaveBeenCalled()
   })
 
+  it("effacer le nom du client détache la vente de sa fiche", async () => {
+    mocks.venteFindFirst.mockResolvedValue({ ...venteManuelle, clientId: 3, clientNom: "Épicerie fictive" })
+
+    const res = await PATCH(requete("PATCH", { id: 12, clientNom: null }))
+
+    expect(res.status).toBe(200)
+    expect(mocks.venteUpdate.mock.calls[0][0].data).toMatchObject({ clientId: null, clientNom: null })
+  })
+
   it("un nom inchangé garde la fiche déjà choisie", async () => {
     mocks.venteFindFirst.mockResolvedValue({ ...venteManuelle, clientId: 3, clientNom: "Épicerie fictive" })
 

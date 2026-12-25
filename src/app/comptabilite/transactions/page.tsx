@@ -503,8 +503,9 @@ function TransactionsPageInner() {
         }
         body.tauxTVA = taux
       }
-      const tiers = editForm.tiers.trim()
-      if (tiers && change("tiers")) {
+      // Vidé, le nom part aussi : l'écran disait « corrigée » et gardait l'ancien.
+      if (change("tiers")) {
+        const tiers = editForm.tiers.trim() || null
         if (editing.source === "VenteManuelle") body.clientNom = tiers
         else body.fournisseurNom = tiers
       }
@@ -1712,7 +1713,7 @@ function TransactionsPageInner() {
               </Label>
               <Input
                 id="edit-tiers"
-                placeholder="Inchangé"
+                placeholder="Aucun"
                 value={editForm.tiers}
                 onChange={(e) => setEditForm({ ...editForm, tiers: e.target.value })}
               />
