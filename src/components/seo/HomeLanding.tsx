@@ -34,12 +34,12 @@ const LIEN_TEXTE = `${LIEN} ${FOCUS}`;
 const ATELIERS: { titre: string; texte: string; pages: string[] }[] = [
   {
     titre: "Maraîchage",
-    texte: "Planches, semis, plantations, rotations, irrigation et récoltes, en plein champ comme sous abri.",
+    texte: "Planches, semis, plantations, rotations, arrosages et récoltes, en plein champ comme sous abri.",
     pages: ["/logiciel-maraichage", "/planification-maraichage", "/rotation-cultures-maraichage", "/itineraire-technique-maraichage", "/logiciel-potager"],
   },
   {
     titre: "Verger",
-    texte: "Chaque arbre a sa fiche : variété, porte-greffe, tailles, floraison, récoltes, et le jus qu'on en tire.",
+    texte: "Chaque arbre a sa fiche : variété, porte-greffe, tailles et récoltes. Vous suivez les fruits jusqu'au jus ou à la confiture.",
     pages: ["/logiciel-verger", "/logiciel-arboriculture", "/logiciel-permaculture"],
   },
   {
@@ -55,7 +55,7 @@ const RESSOURCES: { href: string; titre: string; texte: string }[] = [
   { href: "/planification-maraichage", titre: "Un plan de culture sur tableur", texte: "Il calcule les dates, les plants à prévoir et les surfaces. À ouvrir dans Excel ou LibreOffice." },
   { href: "/registre-phytosanitaire", titre: "Le modèle de registre phytosanitaire", texte: "Les mentions de l'arrêté dans un tableur, et un PDF à imprimer pour noter au local phyto." },
   { href: "/registre-elevage", titre: "Le modèle de registre d'élevage", texte: "Les feuilles demandées par l'arrêté, prêtes à remplir." },
-  { href: "/referentiel", titre: "Le référentiel des cultures", texte: "Plus de 200 végétaux, leurs variétés et leurs calendriers, en accès libre." },
+  { href: "/referentiel", titre: "Le référentiel des cultures", texte: "Plus de 200 végétaux en accès libre : besoins, variétés, voisinages, et le calendrier des principales cultures." },
   { href: "/logiciel-agricole-gratuit", titre: "Dix logiciels gratuits passés en revue", texte: "Ce que chacun offre vraiment sans payer. Nous y sommes, les autres aussi." },
 ];
 
@@ -77,7 +77,7 @@ const FAQS: FAQItem[] = [
   {
     question: "Est-ce adapté à une ferme en bio ou en permaculture ?",
     answer:
-      "Oui. Les rotations, les associations de cultures, les engrais verts et le calendrier lunaire y ont leur place, et le registre note les produits, les doses et les délais avant récolte. Les références proposées se corrigent : c'est vous qui connaissez votre sol.",
+      "Oui. Les rotations, les associations de cultures, les engrais verts et le calendrier lunaire y ont leur place, et le registre note les produits, les doses et les délais avant récolte. Les dates et les espacements proposés se corrigent culture par culture : c'est vous qui connaissez votre sol.",
   },
   {
     question: "Quelle différence avec Brinjel ou Ouvretaferme ?",
@@ -169,7 +169,7 @@ export function HomeLanding() {
           </Prose>
           <Prose>
             <p>
-              La <Link href="/carnet-de-culture">fiche de suivi des cultures</Link> se remplit donc toute seule, avec ce que vous avez
+              La <Link href="/carnet-de-culture">fiche de suivi des cultures</Link> se remplit ainsi au fil des jours, avec ce que vous avez
               vraiment fait. Au mois de janvier suivant, c&apos;est elle qui sert à refaire le plan.
             </p>
           </Prose>
@@ -188,10 +188,10 @@ export function HomeLanding() {
           vue={{ src: "/screenshots/plan-en-3d.webp", alt: "La même ferme vue en 3D depuis le ciel, à la mi-juillet" }}
         />
         <p className="mt-5 max-w-3xl text-[17px] leading-relaxed text-encre">
-          Avancez jusqu&apos;en août pour voir ce qui fera de l&apos;ombre, ou de cinq ans pour juger l&apos;écart entre deux pommiers.
-          Vous pouvez{" "}
+          Dans l&apos;application, avancez jusqu&apos;en août pour voir ce qui fera de l&apos;ombre, ou de cinq ans pour juger
+          l&apos;écart entre deux pommiers. Vous pouvez{" "}
           <Link href="/plan-3d" className={LIEN_TEXTE}>visiter la ferme en 3D</Link> sans compte, puis{" "}
-          <Link href="/plan-de-ferme" className={LIEN_TEXTE}>dessiner la vôtre sur le cadastre</Link>.
+          <Link href="/plan-de-ferme" className={LIEN_TEXTE}>dessiner la vôtre à partir du cadastre</Link>.
         </p>
       </Section>
 
