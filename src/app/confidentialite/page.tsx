@@ -264,12 +264,15 @@ export default function ConfidentialitePage() {
         <ul>
           <li>
             <strong>Assistant IA</strong> : lorsque vous l&apos;interrogez, votre
-            question, les derniers messages de la conversation et un résumé
+            question, les derniers messages de la conversation, un résumé
             pseudonymisé de votre exploitation (sans nom ni coordonnées de
-            personnes) et, lorsque la réponse le demande, les données lues dans
-            votre compte (cultures, animaux, stocks, ventes et factures avec le
-            nom des clients, fiche de votre exploitation) sont transmis à OpenAI (service Codex), établi aux
+            personnes) et, lorsque la réponse le demande, des données lues dans
+            votre compte sont transmis à OpenAI (service Codex), établi aux
             États-Unis, hors de l&apos;Union européenne, qui génère la réponse.
+            Ces données peuvent comprendre vos cultures, vos animaux et vos
+            stocks, vos ventes et vos factures, le nom et la ville de vos clients,
+            et la fiche de votre exploitation avec son SIRET, son adresse et son
+            courriel de contact.
             Le traitement de ces contenus par OpenAI relève de ses propres
             conditions et de sa politique de confidentialité. Si vous ne
             souhaitez pas ce transfert, n&apos;utilisez pas l&apos;assistant : le

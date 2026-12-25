@@ -37,7 +37,7 @@ export default function Page() {
           </p>
         </>
       }
-      screenshot={{ src: "/screenshots/vitrine-plan-planche-bureau.webp", alt: "Planche de tomates sélectionnée sur le plan du potager dans Gleba, avec ses rangs, ses dimensions et sa surface", caption: "Une planche ouverte sur le plan : ses cultures de la saison, le nombre de rangs, la longueur, la largeur et la surface.", width: 1920, height: 1200 }}
+      screenshot={{ src: "/screenshots/vitrine-plan-planche-bureau.webp", alt: "Planche de tomates ouverte sur le plan du potager dans Gleba, avec son besoin en eau et ses cultures de la saison", caption: "Une planche ouverte sur le plan : l'eau qui manque, le dernier arrosage et les cultures de la saison. Le conseil d'arrosage fait partie de la formule Complet.", width: 1920, height: 1200 }}
       sections={[
         {
           titre: "Un plan de potager pour commencer",
