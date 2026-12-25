@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { estTypeVerger } from "@/lib/validations/espece";
-import { libellePeriodeSemaines } from "@/lib/semaines-lisibles";
+import { libellePeriodeSemaines, libelleSemaine } from "@/lib/semaines-lisibles";
 import Link from "next/link";
 import Image from "next/image";
 import { notFound, permanentRedirect } from "next/navigation";
-import { CalendarDays, Droplets, Leaf, MapPin, Ruler, Sprout, TreeDeciduous } from "lucide-react";
 
+import { PlancheStades } from "@/components/referentiel/PlancheStades";
 import { ReferentielShell } from "@/components/referentiel/ReferentielShell";
+import { Appel, LIEN, TITRE_PAGE } from "@/components/seo/blocs";
+import { Legende, Piste, Pistes, TableauDouzeMois } from "@/components/vitrine/DouzeMois";
 import { AjouterPhoto } from "@/components/encyclopedie/AjouterPhoto";
 import { ModifierItem, CorrectionsItem } from "@/components/encyclopedie/CorrectionItem";
 import { ancreCorrection } from "@/components/encyclopedie/correction-liens";
@@ -25,6 +26,10 @@ import { valeurRenseignee } from "@/lib/referentiel-valeur";
 import { srcImageReferentielPublique } from "@/lib/referentiel-medias-public";
 import { cheminFicheVegetal, decoderSegmentFiche, resoudreFicheVegetal } from "@/lib/referentiel/url-fiche";
 import { jsonLdSur } from "@/lib/seo/json-ld";
+import { calendrierFiche, descriptionFiche, titreCalendrier, titreFiche, type CalendrierFiche } from "@/lib/referentiel/calendrier-fiche";
+import { SOURCE_CALENDRIER } from "@/lib/vitrine/calendrier-cultures";
+import { plancheDe } from "@/lib/vitrine/herbier";
+import { estTypeVerger } from "@/lib/validations/espece";
 
 export const dynamic = "force-dynamic";
 
@@ -121,15 +126,31 @@ async function especesMemeFamille(familleId: string, especeId: string) {
   });
 }
 
+type Espece = NonNullable<Awaited<ReturnType<typeof getEspece>>>;
+
+/** Même titre dans l'onglet et sous le nom : il ne cite le semis que si le calendrier ou un itinéraire le date. */
+const titreDe = (espece: Espece, name: string, calendrier: CalendrierFiche | null) =>
+  titreFiche(name, calendrier, espece.varietes.length, espece.itps.some((itp) => itp.semaineSemis !== null));
+
+/** Arbre, arbuste, liane ou ligneux d'agrément : planté pour des années, sans planche à choisir ni rotation à tenir. */
+const auVerger = (espece: Espece, calendrier: CalendrierFiche | null) =>
+  (estTypeVerger(espece.type) || espece.type === "ornement") && calendrier?.type !== "culture";
+
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { id } = await params;
   const fiche = await resoudreFiche(id);
   const espece = fiche ? await getEspece(fiche.id) : null;
   if (!espece) return { title: "Végétal introuvable", robots: { index: false, follow: false } };
   const name = nomPublic(espece);
-  const description = valeurRenseignee(espece.description) || `Fiche agricole de ${name} : variétés, exigences et itinéraires techniques selon le terroir.`;
+  const calendrier = calendrierFiche(espece.id, name);
+  const title = titreDe(espece, name, calendrier);
+  const description = descriptionFiche(name, calendrier, [
+    espece.varietes.length > 1 ? `${espece.varietes.length} variétés.` : "",
+    espece._count.itps > 1 ? `${espece._count.itps} itinéraires techniques.` : "",
+    auVerger(espece, calendrier) ? "Besoins et associations." : "Besoins, associations et rotation.",
+  ].filter(Boolean));
   const url = `https://gleba.fr${cheminFicheVegetal(espece.id)}`;
-  return { title: `${name} — Variétés, culture et terroirs`, description, alternates: { canonical: url }, openGraph: { ...ogBase, title: `${name} — Référentiel Gleba`, description, url, type: "article" } };
+  return { title, description, alternates: { canonical: url }, openGraph: { ...ogBase, title, description, url, type: "article" } };
 }
 
 /**
@@ -145,20 +166,20 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 function QualiteBadge({ statut }: { statut: string }) {
   if (statut === "source_documentee") {
     return (
-      <span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-medium text-emerald-800">
+      <span className="rounded-md bg-sauge-doux px-2 py-0.5 font-semibold text-foret">
         Source documentée
       </span>
     );
   }
   if (statut === "personnel") {
     return (
-      <span className="rounded-full bg-amber-100 px-2 py-1 text-xs font-medium text-amber-800">
+      <span className="rounded-md bg-paille-doux px-2 py-0.5 font-semibold text-encre">
         Contribution d&apos;un membre
       </span>
     );
   }
   return (
-    <span className="rounded-full bg-slate-200 px-2 py-1 text-xs font-medium text-slate-700">
+    <span className="rounded-md bg-lin-doux px-2 py-0.5 font-semibold text-encre">
       Repère à confirmer
     </span>
   );
@@ -226,7 +247,6 @@ export default async function FicheVegetalPage({ params, searchParams }: PagePro
   const espece = await getEspece(fiche.id);
   if (!espece) notFound();
   const name = nomPublic(espece);
-  const isTree = estTypeVerger(espece.type);
   const zones = espece.zonesAdaptees?.split(",").map((zone) => valeurRenseignee(zone)).filter((zone): zone is string => zone !== null) ?? [];
   // Ticket QA cmvnu7ad8 — une sentinelle d'import (« NON_TROUVE ») se lit absente.
   const descriptionEspece = valeurRenseignee(espece.description);
@@ -266,95 +286,156 @@ export default async function FicheVegetalPage({ params, searchParams }: PagePro
     throw error;
   }
 
+  const calendrier = calendrierFiche(espece.id, name);
+  const planche = plancheDe(espece.id);
+  const [presentation, sourcePresentation] = separerSource(descriptionEspece);
+  const sousTitre = titreDe(espece, name, calendrier).slice(name.length + 3);
+  const verger = auVerger(espece, calendrier);
+  // Sans profil d'entretien rien ne s'inscrit seul, et un arbre d'agrément ne se récolte pas.
+  const suiteAuPlan = calendrier
+    ? " : Gleba inscrit ses travaux au calendrier, jusqu'à la fin de l'année."
+    : espece.type === "ornement"
+      ? ", puis notez ses travaux."
+      : ", puis notez ses travaux et ses récoltes.";
+
   return (
-    <ReferentielShell>
-      <article className="mx-auto max-w-6xl px-4 pb-12 pt-8 sm:px-6 sm:pt-12">
+    <ReferentielShell
+      pied={
+        <Appel
+          titre="Mettez ces repères sur votre plan"
+          texte={
+            verger
+              ? `Placez votre ${minuscule(name.replace(/\s*\(.*\)$/, ""))} sur le plan${suiteAuPlan}`
+              : "Choisissez une planche et une culture : Gleba calcule les dates, vérifie la rotation et vous rappelle quoi faire, semaine après semaine."
+          }
+        />
+      }
+    >
+      <article className="mx-auto max-w-6xl px-4 pb-16 pt-6 sm:px-6 sm:pt-8">
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdSur(filAriane) }} />
-        <nav aria-label="Fil d’Ariane" className="text-sm text-ardoise">
+        <nav aria-label="Fil d’Ariane" className="text-[15px] text-ardoise">
           <ol className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <li><Link href="/" className="font-medium text-emerald-700 hover:text-emerald-900">Accueil</Link></li>
+            <li><Link href="/" className={LIEN_DISCRET}>Accueil</Link></li>
             <li aria-hidden>›</li>
-            <li><Link href="/referentiel" className="font-medium text-emerald-700 hover:text-emerald-900">Référentiel</Link></li>
+            <li><Link href="/referentiel" className={LIEN_DISCRET}>Référentiel</Link></li>
             <li aria-hidden>›</li>
             <li aria-current="page" className="text-encre">{name}</li>
           </ol>
         </nav>
-        <header id={ancreCorrection("ESPECE", espece.id)} className="mt-6 scroll-mt-8 rounded-xl border border-lin bg-craie p-6 sm:p-9">
-          <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
-            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-emerald-700 text-white">{isTree ? <TreeDeciduous className="h-8 w-8" /> : <Leaf className="h-8 w-8" />}</div>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2"><span className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-emerald-800 shadow-sm">{originePublique(espece)}</span>{espece.vivace && <span className="rounded-full bg-white px-2.5 py-1 text-xs text-slate-600 shadow-sm">Vivace</span>}</div>
-              <div className="mt-3 flex flex-wrap items-start justify-between gap-3"><h1 className="font-display text-4xl font-normal tracking-tight text-foret sm:text-5xl">{name}</h1><ModifierItem cibleType="ESPECE" refId={espece.id} titre={name} champs={["nom", "nomLatin", "description"]} ariaLabel={`Modifier la présentation de ${name}`} /></div>
-              {espece.nomLatin && <p className="mt-2 text-lg italic text-slate-500">{espece.nomLatin}</p>}
-              {descriptionEspece && <p className="mt-5 max-w-3xl text-base leading-7 text-slate-700">{descriptionEspece}</p>}
-              <CorrectionsItem cibleType="ESPECE" refId={espece.id} champs={["nom", "nomLatin", "description"]} corrections={communaute.corrections ?? []} />
-            </div>
+
+        <header id={ancreCorrection("ESPECE", espece.id)} className="mt-7 scroll-mt-8">
+          <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+            <h1 className={TITRE_PAGE}>
+              {name}
+              <span className="sr-only"> : </span>
+              <span className="mt-2 block font-sans text-[18px] font-normal leading-snug tracking-normal text-ardoise sm:text-[20px]">{sousTitre}</span>
+            </h1>
+            <ModifierItem cibleType="ESPECE" refId={espece.id} titre={name} champs={["nom", "nomLatin", "description"]} ariaLabel={`Modifier la présentation de ${name}`} />
           </div>
+          <p className="mt-3 text-[17px] text-ardoise">
+            {espece.nomLatin && <i>{espece.nomLatin}</i>}
+            {espece.nomLatin && nomFamille ? ", " : ""}
+            {nomFamille && <>famille des {nomFamille}</>}
+            {espece.vivace ? `${espece.nomLatin || nomFamille ? ", " : ""}plante vivace` : ""}
+          </p>
+          {calendrier && <p className="mt-5 max-w-3xl text-[19px] leading-relaxed text-encre">{sansNom(name, calendrier.resume)}</p>}
+          {presentation && <p className="mt-4 max-w-3xl whitespace-pre-line text-[17px] leading-relaxed text-ardoise">{presentation}</p>}
+          {sourcePresentation && <p className="mt-1.5 max-w-3xl text-[14px] leading-relaxed text-ardoise">Source : {sourcePresentation}</p>}
+          {originePublique(espece) === "Communauté" && <p className="mt-3 text-[15px] text-ardoise">Fiche ajoutée et partagée par un membre de la communauté.</p>}
+          <CorrectionsItem cibleType="ESPECE" refId={espece.id} champs={["nom", "nomLatin", "description"]} corrections={communaute.corrections ?? []} />
         </header>
 
-        <Suspense fallback={<p className="py-6 text-sm text-ardoise">Chargement de la fiche…</p>}>
-        <FicheCommunaute especeId={espece.id} nom={name} description={descriptionEspece} initialData={communaute}>
-        <section id="images-documentaires" className="mt-8 scroll-mt-8">
-          <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-display text-2xl text-foret">Images documentaires</h2><AjouterPhoto especeId={espece.id} nom={name} /></div>
-          {espece.medias.length ? (
-            <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {espece.medias.map((media) => <figure key={media.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white"><div className="relative aspect-[4/3] bg-slate-100"><Image src={srcImageReferentielPublique(media.id)} alt={`${name} — ${media.organe}`} fill sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw" className="object-cover" /></div><figcaption className="p-4 text-xs leading-5 text-slate-600"><div className="font-medium text-slate-800">{media.organe}{media.description ? ` — ${media.description}` : ""}</div><div className="mt-1">{media.citation}</div><div className="mt-1 flex flex-wrap gap-3"><a href={media.urlLicence} target="_blank" rel="noopener noreferrer" className="text-emerald-700 hover:underline">{media.licence}</a>{media.urlOrigine && <a href={media.urlOrigine} target="_blank" rel="noopener noreferrer" className="text-emerald-700 hover:underline">Voir l’original</a>}</div></figcaption></figure>)}
-            </div>
-          ) : <Empty>Aucune image validée pour le moment. Vous pouvez proposer votre propre photo.</Empty>}
-        </section>
+        {planche && <PlancheStades nom={name} planche={planche} />}
+        {calendrier && <Calendrier nom={name} calendrier={calendrier} enPepiniere={espece.modeSemis === "plant_repique"} />}
 
-        <section className="mt-8 scroll-mt-8" id={`${ancreCorrection("ESPECE", espece.id)}-caracteristiques`}>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 className="font-display text-2xl text-foret">Caractéristiques</h2><ModifierItem cibleType="ESPECE" refId={espece.id} titre={name} champs={["besoinEau", "irrigation", "densite", "joursLevee", "temperatureGerm", "vivace"]} ariaLabel={`Modifier les caractéristiques de ${name}`} /></div>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Fact icon={Sprout} label="Famille" value={valeurRenseignee(espece.famille?.nomFr) ?? valeurRenseignee(espece.famille?.id) ?? "À documenter"} />
-          <Fact icon={Droplets} label="Besoin en eau" value={espece.besoinEau ? `${espece.besoinEau}/5` : valeurRenseignee(espece.irrigation) ?? "À documenter"} />
-          <Fact icon={Ruler} label="Densité indicative" value={espece.densite ? `${espece.densite} plants/m²` : "À documenter"} />
-          <Fact icon={CalendarDays} label="Levée" value={espece.joursLevee ? `${espece.joursLevee} jours` : valeurRenseignee(espece.temperatureGerm) ?? "À documenter"} />
-          </div>
+        <Suspense fallback={<p className="py-6 text-[15px] text-ardoise">Chargement de la fiche…</p>}>
+        <FicheCommunaute especeId={espece.id} nom={name} description={descriptionEspece} initialData={communaute}>
+        <section className={BLOC} id={`${ancreCorrection("ESPECE", espece.id)}-caracteristiques`}>
+          <EnTete titre="Caractéristiques">
+            <ModifierItem cibleType="ESPECE" refId={espece.id} titre={name} champs={["besoinEau", "irrigation", "densite", "joursLevee", "temperatureGerm", "vivace"]} ariaLabel={`Modifier les caractéristiques de ${name}`} />
+          </EnTete>
+          <dl className={GRILLE_FAITS}>
+            <Fait label="Famille" value={nomFamille ?? "À documenter"} />
+            <Fait label="Besoin en eau" value={espece.besoinEau ? `${espece.besoinEau}/5` : valeurRenseignee(espece.irrigation) ?? "À documenter"} />
+            <Fait label="Densité indicative" value={espece.densite ? `${nombre(espece.densite)} plants/m²` : "À documenter"} />
+            <Fait label="Levée" value={espece.joursLevee ? `${espece.joursLevee} jours` : valeurRenseignee(espece.temperatureGerm) ?? "À documenter"} />
+          </dl>
           <CorrectionsItem cibleType="ESPECE" refId={espece.id} champs={["vivace", "besoinEau", "irrigation", "densite", "joursLevee", "temperatureGerm"]} />
         </section>
 
         {reperes.length > 0 && (
-          <section className="mt-10">
-            <h2 className="text-2xl font-bold text-slate-900">Repères de culture</h2>
-            <p className="mt-1 text-sm text-slate-500">Valeurs indicatives du catalogue, à ajuster à votre sol, à votre climat et à votre conduite.</p>
-            <dl className="mt-4 grid gap-x-6 gap-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2 lg:grid-cols-3">
-              {reperes.map((repere) => <MiniFact key={repere.label} label={repere.label} value={repere.value} />)}
-            </dl>
+          <section className={BLOC}>
+            <EnTete titre="Repères de culture" chapeau="Valeurs indicatives du catalogue, à ajuster à votre sol, à votre climat et à votre conduite." />
+            <dl className={GRILLE_FAITS}>{reperes.map((repere) => <Fait key={repere.label} label={repere.label} value={repere.value} />)}</dl>
           </section>
         )}
 
-        <section className="mt-10">
-          <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-3"><MapPin className="h-6 w-6 text-emerald-700" /><div><h2 className="text-2xl font-bold text-slate-900">Enveloppe climatique</h2><p className="text-sm text-slate-500">Repères généraux à affiner avec le sol et le microclimat de chaque parcelle.</p></div></div><ModifierItem cibleType="ESPECE" refId={espece.id} titre={name} champs={["zonesAdaptees", "besoinFroid"]} ariaLabel={`Modifier le contexte climatique de ${name}`} /></div>
-          <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-5">
-            <div className="flex flex-wrap gap-2">{zones.length ? zones.map((zone) => <span key={zone} className="rounded-full bg-emerald-50 px-3 py-1.5 text-sm text-emerald-800">{zoneLabel(zone)}</span>) : <span className="text-sm text-slate-500">Zones adaptées encore non documentées.</span>}</div>
-            {besoinFroid && <p className="mt-4 text-sm text-slate-600">Besoin de froid : <strong>{besoinFroid}</strong></p>}
-          </div>
-          <CorrectionsItem cibleType="ESPECE" refId={espece.id} champs={["zonesAdaptees", "besoinFroid"]} />
-        </section>
-
-        <section className="mt-10">
-          <h2 className="text-2xl font-bold text-slate-900">Itinéraires techniques par contexte</h2>
-          <p className="mt-1 text-sm text-slate-500">Ces calendriers sont des références contextualisées, pas des garanties de réussite.</p>
-          {espece.itps.length ? <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">{espece.itps.map((itp) => <div key={itp.id} id={ancreCorrection("ITP", itp.id)} className="min-w-0 scroll-mt-8 break-words rounded-2xl border border-slate-200 bg-white p-5"><div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><h3 className="break-words font-semibold text-slate-900">{nomAffichableItp(itp)}</h3></div><ModifierItem cibleType="ITP" refId={itp.id} titre={nomAffichableItp(itp)} ariaLabel={`Modifier l’itinéraire ${nomAffichableItp(itp)}`} /><div className="flex flex-wrap items-center gap-2"><QualiteBadge statut={itp.statutValidation} /><span className="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-600">{itp.zoneClimat ? zoneLabel(itp.zoneClimat) : "Référence générale"}</span></div></div><dl className="mt-4 grid grid-cols-2 gap-3 text-sm"><MiniFact label="Conduite" value={valeurRenseignee(itp.typePlanche) ?? "Non précisée"} /><MiniFact label="Démarrage" value={valeurRenseignee(itp.modeDemarrage) ?? "Non précisé"} /><MiniFact label="Semis" value={week(itp.semaineSemis)} /><MiniFact label="Plantation" value={week(itp.semainePlantation)} /><MiniFact label="Récolte" value={week(itp.semaineRecolte)} /><MiniFact label="Cycle" value={cycleLisible(itp)} /></dl>{(valeurRenseignee(itp.sourceReference) || valeurRenseignee(itp.sourceUrl) || valeurRenseignee(itp.sourceLicence) || valeurRenseignee(itp.sourceVersion)) && <div className="mt-4 space-y-1 border-t border-lin pt-3 text-xs leading-5 text-ardoise">{valeurRenseignee(itp.sourceReference) && <p>Source déclarée : {valeurRenseignee(itp.sourceReference)}</p>}{valeurRenseignee(itp.sourceUrl) && <p><ReferenceSource source={valeurRenseignee(itp.sourceUrl)!} /></p>}{valeurRenseignee(itp.sourceVersion) && <p>Version : {valeurRenseignee(itp.sourceVersion)}</p>}{valeurRenseignee(itp.sourceLicence) && <p>Licence : {valeurRenseignee(itp.sourceLicence)}</p>}</div>}<CorrectionsItem cibleType="ITP" refId={itp.id} /></div>)}</div> : <Empty>Les itinéraires contextualisés de ce végétal restent à documenter.</Empty>}
+        <section className={BLOC}>
+          <EnTete titre="Itinéraires techniques par contexte" chapeau="Des calendriers de référence, à recaler sur votre climat. Aucun ne garantit une réussite." />
+          {espece.itps.length ? (
+            <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
+              {espece.itps.map((itp) => {
+                const source = valeurRenseignee(itp.sourceReference), url = valeurRenseignee(itp.sourceUrl), licence = valeurRenseignee(itp.sourceLicence), version = valeurRenseignee(itp.sourceVersion);
+                return (
+                  <div key={itp.id} id={ancreCorrection("ITP", itp.id)} className={CARTE}>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <h3 className="min-w-0 break-words text-[17px] font-semibold text-encre">{nomAffichableItp(itp)}</h3>
+                      <ModifierItem cibleType="ITP" refId={itp.id} titre={nomAffichableItp(itp)} ariaLabel={`Modifier l’itinéraire ${nomAffichableItp(itp)}`} />
+                    </div>
+                    <p className="mt-1.5 flex flex-wrap items-center gap-2 text-[14px] text-ardoise">
+                      <QualiteBadge statut={itp.statutValidation} />
+                      {itp.zoneClimat ? zoneLabel(itp.zoneClimat) : "Référence générale"}
+                    </p>
+                    <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
+                      <Fait label="Conduite" value={valeurRenseignee(itp.typePlanche) ?? "Non précisée"} />
+                      <Fait label="Démarrage" value={valeurRenseignee(itp.modeDemarrage) ?? "Non précisé"} />
+                      <Fait label="Semis" value={semaine(itp.semaineSemis)} />
+                      <Fait label="Plantation" value={semaine(itp.semainePlantation)} />
+                      <Fait label="Récolte" value={semaine(itp.semaineRecolte)} />
+                      <Fait label="Cycle" value={cycleLisible(itp)} />
+                    </dl>
+                    {(source || url || licence || version) && (
+                      <div className="mt-4 space-y-1 border-t border-lin-doux pt-3 text-[14px] leading-relaxed text-ardoise">
+                        {source && <p>Source déclarée : {source}</p>}
+                        {url && <p><ReferenceSource source={url} /></p>}
+                        {version && <p>Version : {version}</p>}
+                        {licence && <p>Licence : {licence}</p>}
+                      </div>
+                    )}
+                    <CorrectionsItem cibleType="ITP" refId={itp.id} />
+                  </div>
+                );
+              })}
+            </div>
+          ) : <Vide>Les itinéraires contextualisés de ce végétal restent à documenter.</Vide>}
           {espece._count.itps > espece.itps.length && (
-            <p className="mt-4 text-sm text-slate-500">
-              {espece.itps.length} itinéraires affichés sur {espece._count.itps} publiés pour ce
-              végétal.
-            </p>
+            <p className="mt-4 text-[15px] text-ardoise">{espece.itps.length} itinéraires affichés sur {espece._count.itps} publiés pour ce végétal.</p>
           )}
         </section>
 
-        <section className="mt-10">
-          <h2 className="text-2xl font-bold text-slate-900">Variétés</h2>
-          {espece.varietes.length ? <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">{espece.varietes.map((variete) => <div key={variete.id} id={ancreCorrection("VARIETE", variete.id)} className="min-w-0 scroll-mt-8 break-words rounded-xl border border-slate-200 bg-white p-4"><div className="flex flex-wrap items-start justify-between gap-2"><h3 className="min-w-0 font-medium text-slate-900">{nomPublic(variete)}</h3><div className="flex flex-wrap items-center gap-2"><span className="text-xs text-slate-400">{originePublique(variete)}</span><ModifierItem cibleType="VARIETE" refId={variete.id} titre={nomPublic(variete)} ariaLabel={`Modifier la variété ${nomPublic(variete)}`} /></div></div>{faitsVariete(variete).length > 0 && <p className="mt-2 text-xs text-slate-500">{faitsVariete(variete).join(" · ")}</p>}<CorrectionsItem cibleType="VARIETE" refId={variete.id} /></div>)}</div> : <Empty>Aucune variété publique n’est encore rattachée à cette fiche.</Empty>}
+        <section className={BLOC}>
+          <EnTete titre="Variétés" />
+          {espece.varietes.length ? (
+            <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {espece.varietes.map((variete) => (
+                <div key={variete.id} id={ancreCorrection("VARIETE", variete.id)} className={CARTE}>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <h3 className="min-w-0 text-[17px] font-semibold text-encre">{nomPublic(variete)}</h3>
+                    <ModifierItem cibleType="VARIETE" refId={variete.id} titre={nomPublic(variete)} ariaLabel={`Modifier la variété ${nomPublic(variete)}`} />
+                  </div>
+                  {faitsVariete(variete).map((fait) => <p key={fait} className="mt-1 text-[15px] text-ardoise">{fait}</p>)}
+                  {originePublique(variete) === "Communauté" && <p className="mt-1 text-[14px] text-ardoise">Partagée par un membre</p>}
+                  <CorrectionsItem cibleType="VARIETE" refId={variete.id} />
+                </div>
+              ))}
+            </div>
+          ) : <Vide>Aucune variété publique n’est encore rattachée à cette fiche.</Vide>}
         </section>
 
         {(favorables.length > 0 || incompatibles.length > 0) && (
-          <section className="mt-10">
-            <h2 className="text-2xl font-bold text-slate-900">Associations de cultures</h2>
-            <p className="mt-1 text-sm text-slate-500">Voisinages recensés au catalogue : des tendances observées, pas des règles.</p>
-            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+          <section className={BLOC}>
+            <EnTete titre="Associations de cultures" chapeau="Voisinages recensés au catalogue : des tendances observées, pas des règles." />
+            <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
               <ListeAssociations titre="Associations favorables" associations={favorables} />
               <ListeAssociations titre="Associations à éviter" associations={incompatibles} />
             </div>
@@ -362,30 +443,34 @@ export default async function FicheVegetalPage({ params, searchParams }: PagePro
         )}
 
         {bioagresseurs.length > 0 && (
-          <section className="mt-10">
-            <h2 className="text-2xl font-bold text-slate-900">Maladies et ravageurs à surveiller</h2>
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {bioagresseurs.map((bioagresseur) => (
-                <div key={bioagresseur.id} className="min-w-0 break-words rounded-xl border border-slate-200 bg-white p-4">
-                  <h3 className="font-medium text-slate-900">{bioagresseur.nomCommun}</h3>
-                  {valeurRenseignee(bioagresseur.nomLatin) && <p className="text-sm italic text-slate-500">{valeurRenseignee(bioagresseur.nomLatin)}</p>}
-                  <p className="mt-2 text-xs text-slate-500">{[valeurRenseignee(bioagresseur.type), valeurRenseignee(bioagresseur.organeCible) && `Organe touché : ${valeurRenseignee(bioagresseur.organeCible)!.toLowerCase()}`, periodePression(bioagresseur.periodePression)].filter(Boolean).join(" · ")}</p>
-                  {bioagresseur.methodesPbi.length > 0 && <p className="mt-2 text-xs text-slate-600">Leviers de protection : {bioagresseur.methodesPbi.map((methode) => methode.replaceAll("_", " ")).join(", ")}</p>}
-                </div>
-              ))}
+          <section className={BLOC}>
+            <EnTete titre="Maladies et ravageurs à surveiller" />
+            <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {bioagresseurs.map((bioagresseur) => {
+                const type = valeurRenseignee(bioagresseur.type), organe = valeurRenseignee(bioagresseur.organeCible), pression = periodePression(bioagresseur.periodePression);
+                return (
+                  <div key={bioagresseur.id} className={CARTE}>
+                    <h3 className="text-[17px] font-semibold text-encre">{bioagresseur.nomCommun}</h3>
+                    {valeurRenseignee(bioagresseur.nomLatin) && <p className="text-[15px] italic text-ardoise">{valeurRenseignee(bioagresseur.nomLatin)}</p>}
+                    {(type || organe) && <p className="mt-2 text-[15px] text-ardoise">{[type, organe && `organe touché : ${organe.toLocaleLowerCase("fr")}`].filter(Boolean).join(", ")}</p>}
+                    {pression && <p className="mt-1 text-[15px] text-ardoise">{pression}</p>}
+                    {bioagresseur.methodesPbi.length > 0 && <p className="mt-1 text-[15px] text-ardoise">Leviers de protection : {bioagresseur.methodesPbi.map((methode) => methode.replaceAll("_", " ")).join(", ")}</p>}
+                  </div>
+                );
+              })}
             </div>
           </section>
         )}
 
         {portesGreffe.length > 0 && (
-          <section className="mt-10">
-            <h2 className="text-2xl font-bold text-slate-900">Porte-greffes</h2>
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <section className={BLOC}>
+            <EnTete titre="Porte-greffes" />
+            <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {portesGreffe.map((porteGreffe) => (
-                <div key={porteGreffe.id} className="min-w-0 break-words rounded-xl border border-slate-200 bg-white p-4">
-                  <h3 className="font-medium text-slate-900">{porteGreffe.nom}</h3>
-                  <p className="mt-2 text-xs text-slate-500">{[`Vigueur ${porteGreffe.vigueur}/5`, `Précocité ${porteGreffe.precocite}/5`, porteGreffe.drageonnement && "Drageonne"].filter(Boolean).join(" · ")}</p>
-                  {porteGreffe.sensibilites.length > 0 && <p className="mt-2 text-xs text-slate-600">Sensible à : {porteGreffe.sensibilites.map((sensibilite) => sensibilite.replaceAll("_", " ")).join(", ")}</p>}
+                <div key={porteGreffe.id} className={CARTE}>
+                  <h3 className="text-[17px] font-semibold text-encre">{porteGreffe.nom}</h3>
+                  <p className="mt-2 text-[15px] text-ardoise">Vigueur {porteGreffe.vigueur}/5, précocité {porteGreffe.precocite}/5{porteGreffe.drageonnement ? ", drageonne" : ""}</p>
+                  {porteGreffe.sensibilites.length > 0 && <p className="mt-1 text-[15px] text-ardoise">Sensible à : {porteGreffe.sensibilites.map((sensibilite) => sensibilite.replaceAll("_", " ")).join(", ")}</p>}
                 </div>
               ))}
             </div>
@@ -393,24 +478,67 @@ export default async function FicheVegetalPage({ params, searchParams }: PagePro
         )}
 
         {nomFamille && (
-          <section className="mt-10">
-            <h2 className="text-2xl font-bold text-slate-900">Famille botanique et rotation</h2>
-            <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-5 text-sm leading-6 text-slate-700">
-              <p>{name} appartient à la famille des <strong>{nomFamille}</strong>. Repère de rotation du catalogue : attendre {espece.famille!.intervalle} an{espece.famille!.intervalle > 1 ? "s" : ""} avant de remettre une culture de cette famille sur la même planche.</p>
+          <section className={BLOC}>
+            <EnTete titre={verger ? "Famille botanique" : "Famille botanique et rotation"} />
+            <div className="mt-4 max-w-3xl text-[17px] leading-relaxed text-encre">
+              <p>{name} appartient à la famille des <strong>{nomFamille}</strong>.
+                {!verger && (
+                  <>
+                    {" "}Repère de rotation du catalogue : attendre {espece.famille!.intervalle} an{espece.famille!.intervalle > 1 ? "s" : ""} avant de remettre une culture de cette famille sur la même planche.{" "}
+                    <Link href="/rotation-cultures-maraichage" className={LIEN}>Construire sa rotation</Link>
+                  </>
+                )}
+              </p>
               {descriptionFamille && <p className="mt-3">{descriptionFamille}</p>}
-              {memeFamille.length > 0 && (
-                <>
-                  <h3 className="mt-4 font-semibold text-slate-900">Autres végétaux de la même famille</h3>
-                  <ul className="mt-2 flex flex-wrap gap-2">
-                    {memeFamille.map((voisine) => <li key={voisine.id}><Link href={cheminFicheVegetal(voisine.id)} className="inline-flex min-h-9 items-center rounded-full bg-emerald-50 px-3 text-sm text-emerald-800 hover:bg-emerald-100">{nomPublic(voisine)}</Link></li>)}
-                  </ul>
-                </>
-              )}
             </div>
+            {memeFamille.length > 0 && (
+              <>
+                <h3 className="mt-6 text-[17px] font-semibold text-encre">Autres végétaux de la même famille</h3>
+                <ul className="mt-3 flex flex-wrap gap-2">
+                  {memeFamille.map((voisine) => (
+                    <li key={voisine.id}>
+                      <Link href={cheminFicheVegetal(voisine.id)} className="inline-flex min-h-11 items-center rounded-lg border border-lin bg-craie px-3.5 text-[15px] text-encre transition-colors duration-fast hover:border-sauge hover:text-foret focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sauge">{nomPublic(voisine)}</Link>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </section>
         )}
 
-        <aside className="mt-8 rounded-xl border border-lin bg-papier p-5 text-sm leading-6 text-ardoise"><strong className="text-encre">Repères à vérifier localement.</strong> Les itinéraires et les caractéristiques du catalogue gardent leur provenance. Les textes communautaires sont relus et conservent leurs sources ; les retours du terrain décrivent une expérience dans son contexte.</aside>
+        <section className={BLOC}>
+          <EnTete titre="Enveloppe climatique" chapeau="Repères généraux, à affiner avec le sol et le microclimat de chaque parcelle.">
+            <ModifierItem cibleType="ESPECE" refId={espece.id} titre={name} champs={["zonesAdaptees", "besoinFroid"]} ariaLabel={`Modifier le contexte climatique de ${name}`} />
+          </EnTete>
+          <p className="mt-4 text-[17px] text-encre">{zones.length ? zones.map(zoneLabel).join(", ") : "Zones adaptées encore non documentées."}</p>
+          {besoinFroid && <p className="mt-2 text-[17px] text-encre">Besoin de froid : <strong>{BESOIN_FROID[besoinFroid] ?? besoinFroid}</strong></p>}
+          <CorrectionsItem cibleType="ESPECE" refId={espece.id} champs={["zonesAdaptees", "besoinFroid"]} />
+        </section>
+
+        <section id="images-documentaires" className={BLOC}>
+          <EnTete titre="Images documentaires"><AjouterPhoto especeId={espece.id} nom={name} /></EnTete>
+          {espece.medias.length ? (
+            <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {espece.medias.map((media) => (
+                <figure key={media.id} className="overflow-hidden rounded-xl border border-lin bg-craie">
+                  <div className="relative aspect-[4/3] bg-lin-doux">
+                    <Image src={srcImageReferentielPublique(media.id)} alt={`${name}, ${media.organe}`} fill sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw" className="object-cover" />
+                  </div>
+                  <figcaption className="p-4 text-[14px] leading-relaxed text-ardoise">
+                    <p className="font-semibold text-encre">{media.organe}{media.description ? ` : ${media.description}` : ""}</p>
+                    <p className="mt-1">{media.citation}</p>
+                    <p className="mt-1 flex flex-wrap gap-3">
+                      <a href={media.urlLicence} target="_blank" rel="noopener noreferrer" className={LIEN}>{media.licence}</a>
+                      {media.urlOrigine && <a href={media.urlOrigine} target="_blank" rel="noopener noreferrer" className={LIEN}>Voir l’original</a>}
+                    </p>
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+          ) : <Vide>Aucune photo validée pour le moment. Vous pouvez proposer la vôtre.</Vide>}
+        </section>
+
+        <aside className="mt-12 max-w-3xl text-[15px] leading-relaxed text-ardoise"><strong className="text-encre">À vérifier chez vous.</strong> Les itinéraires sourcés citent leur provenance, les autres sont marqués « Repère à confirmer » ou « Contribution d&apos;un membre ». Les besoins, la densité et la levée sont des valeurs indicatives du catalogue. Les textes de la communauté sont relus et citent leurs sources ; les retours du terrain décrivent une expérience, dans son contexte.</aside>
         </FicheCommunaute>
         </Suspense>
       </article>
@@ -418,13 +546,89 @@ export default async function FicheVegetalPage({ params, searchParams }: PagePro
   );
 }
 
+const LIEN_DISCRET = "inline-flex min-h-9 items-center hover:text-foret hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sauge";
+const BLOC = "mt-12 scroll-mt-8";
+const CARTE = "min-w-0 scroll-mt-8 break-words rounded-xl border border-lin bg-craie p-5";
+const GRILLE_FAITS = "mt-5 grid gap-x-8 gap-y-5 sm:grid-cols-2 lg:grid-cols-4";
+
+/** Quand semer, planter, tailler, récolter : la barre de l'année et la même chose en mots. */
+function Calendrier({ nom, calendrier, enPepiniere }: { nom: string; calendrier: CalendrierFiche; enPepiniere: boolean }) {
+  const culture = calendrier.type === "culture";
+  // La légende et le titre ne nomment que les gestes datés : pas de taille pour la rhubarbe.
+  const avantRecolte = calendrier.gestes.filter((geste) => geste !== "récolte").join(" ou ");
+  return (
+    <section className="mt-12">
+      <h2 className="font-display text-[26px] font-medium leading-tight text-encre sm:text-[30px]">{titreCalendrier(calendrier)}</h2>
+      <div className="mt-5 space-y-4">
+        <Legende
+          entrees={[
+            ...(avantRecolte ? [{ couleur: culture ? "bg-paille" : "bg-argile", libelle: majuscule(avantRecolte) }] : []),
+            { couleur: "bg-sauge", libelle: "Récolte" },
+          ]}
+        />
+        <TableauDouzeMois legende={`${nom} : calendrier sur douze mois`} entete={culture ? "Conduite" : "Geste"}>
+          {calendrier.lignes.map((ligne) => (
+            <tr key={ligne.titre} className="border-b border-lin-doux last:border-0">
+              <th scope="row" className="px-3 pb-3 pt-3 align-top font-semibold sm:px-4">{ligne.titre}</th>
+              <td className="px-3 pb-3 pt-4 align-top sm:px-4">
+                <Pistes>{ligne.pistes.map((p, i) => <Piste key={i} segments={p.segments} couleur={p.couleur} />)}</Pistes>
+                <span className="mt-1.5 block text-ardoise">{ligne.phrase}</span>
+              </td>
+            </tr>
+          ))}
+        </TableauDouzeMois>
+      </div>
+      <p className="mt-3 max-w-3xl text-[15px] leading-relaxed text-ardoise">
+        {culture ? (
+          <>Dates du Nord-Ouest de la France, tirées des itinéraires <a href={SOURCE_CALENDRIER.url} target="_blank" rel="noopener noreferrer" className={LIEN}>{SOURCE_CALENDRIER.title}, {SOURCE_CALENDRIER.publisher}</a>. {enPepiniere && calendrier.gestes.includes("plantation") ? "Une plantation suppose un semis en pépinière quelques semaines plus tôt : les durées les plus courantes sont dans le" : "Voir aussi le"} <Link href="/calendrier-semis" className={LIEN}>calendrier des semis de toutes les cultures</Link>.</>
+        ) : (
+          <>Repères pour la France métropolitaine, à avancer au sud et à retarder en altitude. Voir aussi le <Link href="/logiciel-verger" className={LIEN}>calendrier de taille et de récolte des principaux fruitiers</Link>.</>
+        )}
+      </p>
+    </section>
+  );
+}
+
+const majuscule = (texte: string) => texte.charAt(0).toLocaleUpperCase("fr") + texte.slice(1);
+const minuscule = (texte: string) => texte.charAt(0).toLocaleLowerCase("fr") + texte.slice(1);
+
+/** Le nom ne se répète pas sous le titre, sauf quand il précise la culture (« Carotte de conservation »). */
+function sansNom(nom: string, resume: string) {
+  const debut = `${nom} : `;
+  return resume.startsWith(debut) ? majuscule(resume.slice(debut.length)) : resume;
+}
+
+function EnTete({ titre, chapeau, children }: { titre: string; chapeau?: string; children?: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+      <div className="max-w-3xl">
+        <h2 className="font-display text-[24px] font-medium leading-tight text-encre sm:text-[27px]">{titre}</h2>
+        {chapeau && <p className="mt-1.5 text-[16px] leading-relaxed text-ardoise">{chapeau}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Les descriptions du catalogue finissent par une ligne « Source: … » : dite à part. */
+function separerSource(description: string | null): [string | null, string | null] {
+  if (!description) return [null, null];
+  const [texte, ...reste] = description.split(/\s*\n\s*Sources?\s*:\s*/);
+  return [texte.trim() || null, reste.join(" ").trim() || null];
+}
+
 function zoneLabel(zone: string) { return ZONE_CLIMAT_LABEL[zone as ZoneClimat] || zone.replaceAll("_", " "); }
-function week(value: number | null) { return value ? `Semaine ${value}` : "Non précisé"; }
-function Fact({ icon: Icon, label, value }: { icon: typeof Leaf; label: string; value: string }) { return <div className="rounded-2xl border border-slate-200 bg-white p-4"><Icon className="h-5 w-5 text-emerald-700" /><div className="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">{label}</div><div className="mt-1 font-medium text-slate-800">{value}</div></div>; }
-function MiniFact({ label, value }: { label: string; value: string }) { return <div><dt className="text-xs text-slate-400">{label}</dt><dd className="mt-0.5 text-slate-700">{value}</dd></div>; }
-function Empty({ children }: { children: React.ReactNode }) { return <div className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-6 text-sm text-slate-600">{children}</div>; }
+/** « Début avril (semaine 14) » : la semaine seule ne parle qu'aux planificateurs. */
+function semaine(value: number | null) {
+  if (!value) return "Non précisé";
+  const mots = libelleSemaine(value);
+  return `${mots.charAt(0).toLocaleUpperCase("fr")}${mots.slice(1)} (semaine ${value})`;
+}
+function Fait({ label, value }: { label: string; value: string }) { return <div><dt className="text-[14px] text-ardoise">{label}</dt><dd className="mt-0.5 text-[16px] text-encre">{value}</dd></div>; }
+function Vide({ children }: { children: React.ReactNode }) { return <p className="mt-4 max-w-3xl text-[16px] leading-relaxed text-ardoise">{children}</p>; }
 
 const UNITES_RENDEMENT: Record<string, string> = { kg_m2: "kg/m²", kg_arbre: "kg par arbre", biomasse_t_ha: "t/ha de biomasse" };
+const BESOIN_FROID: Record<string, string> = { aucun: "aucun", faible: "faible", modere: "modéré", eleve: "élevé" };
 const MODES_SEMIS: Record<string, string> = { graine_directe: "Semis direct", plant_repique: "Plant repiqué", bulbe_caieu: "Bulbe ou caïeu", bouture: "Bouture" };
 
 function nombre(valeur: number) { return valeur.toLocaleString("fr-FR", { maximumFractionDigits: 2 }); }
@@ -466,14 +670,14 @@ function periodePression(periodes: string[]): string | null {
 function ListeAssociations({ titre, associations }: { titre: string; associations: { id: string; nom: string; description: string | null; partenaires: { id: string; nom: string | null }[] }[] }) {
   if (associations.length === 0) return null;
   return (
-    <div className="min-w-0 break-words rounded-2xl border border-slate-200 bg-white p-5">
-      <h3 className="font-semibold text-slate-900">{titre}</h3>
-      <ul className="mt-3 space-y-3 text-sm text-slate-700">
+    <div className={CARTE}>
+      <h3 className="text-[17px] font-semibold text-encre">{titre}</h3>
+      <ul className="mt-3 space-y-3 text-[16px] leading-relaxed text-ardoise">
         {associations.map((association) => (
           <li key={association.id}>
-            <span className="font-medium text-slate-900">{association.nom}</span>
+            <span className="font-semibold text-encre">{association.nom}</span>
             {association.description && <span> : {association.description}</span>}
-            {association.partenaires.length > 0 && <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1">{association.partenaires.map((partenaire) => <Link key={partenaire.id} href={cheminFicheVegetal(partenaire.id)} className="text-emerald-700 underline-offset-4 hover:underline">{nomPublic(partenaire)}</Link>)}</span>}
+            {association.partenaires.length > 0 && <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1">{association.partenaires.map((partenaire) => <Link key={partenaire.id} href={cheminFicheVegetal(partenaire.id)} className={LIEN}>{nomPublic(partenaire)}</Link>)}</span>}
           </li>
         ))}
       </ul>

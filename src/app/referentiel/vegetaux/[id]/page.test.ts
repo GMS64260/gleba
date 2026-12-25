@@ -118,7 +118,7 @@ describe("/referentiel/vegetaux/Pommier : sentinelle d'import jamais affichée",
     const html = await rendreFiche()
 
     expect(html).not.toContain("NON_TROUVE")
-    expect(html).toMatch(/>Levée<\/div><div[^>]*>À documenter<\/div>/)
+    expect(html).toMatch(/>Levée<\/dt><dd[^>]*>À documenter<\/dd>/)
   })
 
   it("aucune autre caractéristique n'affiche de sentinelle", async () => {
@@ -199,6 +199,18 @@ describe("fiche : adresse par slug et contenu du catalogue", () => {
     expect(html).not.toContain("Niveau de difficulté")
     expect(html).not.toContain("Usages")
     expect(html).not.toContain("Taux de germination")
+  })
+
+  // Relecture de la vitrine, 2026-12-25 : la fiche du pommier demandait d'attendre
+  // quatre ans avant de le remettre « sur la même planche ».
+  it("parle de taille sur la fiche d'un arbre, jamais de planche ni de rotation", async () => {
+    mocks.especeFindFirst.mockResolvedValue({ ...POMMIER, besoinFroid: "eleve" })
+    const html = await rendreFiche()
+    expect(html).toContain("Quand tailler et récolter")
+    expect(html).toContain("taille, récolte et variétés")
+    expect(html).toContain("Besoin de froid : <strong>élevé</strong>")
+    expect(html).not.toContain("sur la même planche")
+    expect(html).not.toContain("Construire sa rotation")
   })
 
   it("maille la fiche : associations, famille, sans jamais lier une espèce privée", async () => {

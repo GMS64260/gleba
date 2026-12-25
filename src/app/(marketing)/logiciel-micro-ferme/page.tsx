@@ -1,32 +1,88 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { Formules } from "@/components/seo/Formules";
 import { BusinessLanding } from "@/components/seo/BusinessLanding";
+import { LIEN, Tableau } from "@/components/seo/blocs";
+import { FORMULES, MOIS_ESSAI } from "@/lib/abonnement/catalogue";
 import { ogBase } from "@/lib/seo/og";
 
 export const metadata: Metadata = {
-  title: "Logiciel micro-ferme : maraîchage, verger et élevage",
-  description: "Le carnet libre des micro-fermes diversifiées : planches, arbres, animaux, stocks, traçabilité et ventes dans un seul dossier, sur le plan de la ferme.",
+  title: "Logiciel micro-ferme : cultures, animaux et ventes",
+  description: "Gérer une micro-ferme dans un seul carnet gratuit : planches, arbres, animaux, stocks, factures et registres, avec une ferme fictive complète à visiter.",
   alternates: { canonical: "https://gleba.fr/logiciel-micro-ferme" },
-  openGraph: { ...ogBase, title: "Gleba, le carnet d'exploitation libre des micro-fermes", description: "Maraîchage, verger, élevage et gestion reliés dans le même dossier d'exploitation.", url: "https://gleba.fr/logiciel-micro-ferme", type: "article" },
+  openGraph: { ...ogBase, title: "Logiciel de gestion pour micro-ferme, gratuit et libre", description: "Planches, arbres, animaux, stocks, factures et registres dans un seul carnet.", url: "https://gleba.fr/logiciel-micro-ferme", type: "article" },
 };
 
+const FERME = [
+  ["Maraîchage", "23 planches, dont sept sous serre ou tunnel, et 49 cultures dans l'année", "Plan de culture, travaux du jour, récoltes pesées"],
+  ["Verger", "16 arbres : pommiers, poiriers, pruniers, cerisiers, noyers et un figuier", "Fiche par arbre, taille, cueillette"],
+  ["Chèvres et fromagerie", "Alpines, traites chaque jour", "Lait, lots de fromage, cave, coût du litre"],
+  ["Brebis, cochons, poules", "Solognotes, Gascons, Marans", "Soins, naissances, ponte, délais d'attente"],
+  ["Ventes", "Restaurant, épicerie, cantine, particuliers", "Bons de livraison, factures, règlements, boutique en ligne"],
+].map((cellules) => ({ cle: cellules[0], cellules }));
+
 export default function Page() {
-  return <BusinessLanding breadcrumb="Logiciel pour micro-ferme" currentPath="/logiciel-micro-ferme" eyebrow="Micro-fermes professionnelles · Installation agricole" title="Le carnet d'exploitation libre" highlightedTitle="des micro-fermes diversifiées" introduction="Gleba relie le plan de culture, le terrain, le verger et les éventuels ateliers d'élevage aux stocks, à la traçabilité et à la gestion. Une micro-ferme prépare sa saison puis conserve le réalisé dans le même dossier, sans empiler carnets et tableurs." proof="les modules Maraîchage, Verger, Élevage, Comptabilité, Stocks, Boutique, Météo et Interventions sont présents dans l'application et reliés au même compte." capabilities={[
-    { title: "Écran Aujourd'hui", description: "Chaque matin, les gestes du jour de tous les ateliers classés par urgence : semis, récoltes, arrosages, soins, déclarations et factures échues." },
-    { title: "Maraîchage", description: "Planification, planches, cultures, rotations, interventions, récoltes et stocks." },
-    { title: "Verger", description: "Arbres, variétés, porte-greffes, opérations, pollinisation, observations et récoltes." },
-    { title: "Élevage", description: "Animaux, lots, soins, alimentation, productions, reproduction et naissances." },
-    { title: "Comptabilité opérationnelle", description: "Transactions, clients, fournisseurs, factures, TVA, rapports et exports disponibles." },
-    { title: "Vente directe", description: "Une boutique publique permet de présenter des produits actifs et de recevoir des commandes." },
-    { title: "Météo et tâches", description: "Prévisions, stations compatibles, conseils d'irrigation, calendriers et tâches complètent le suivi quotidien." },
-  ]} workflowTitle="Les ateliers dans un référentiel commun" workflow={[
-    { title: "Décrire l'exploitation", description: "Créez les parcelles et configurez les informations communes de la ferme." },
-    { title: "Activer les ateliers", description: "Utilisez seulement les modules correspondant aux productions réellement conduites." },
-    { title: "Relier la gestion", description: "Consignez récoltes, productions, stocks, ventes, dépenses et factures dans leurs écrans dédiés." },
-  ]} limits="Gleba ne produit pas de bilan ou de liasse fiscale et ne remplace pas les téléprocédures réglementaires. Les liens entre production, stock, boutique et comptabilité dépendent des flux effectivement pris en charge et des saisies de l'utilisateur." faqs={[
-    { question: "Gleba convient-il à un projet d'installation agricole ?", answer: "Oui. Une personne en installation peut préparer parcelles, planches, itinéraires techniques, ateliers et besoins avant la saison, puis conserver le suivi réel dans la même application." },
-    { question: "Quels ateliers sont réunis dans Gleba ?", answer: "L'application comprend notamment maraîchage, verger, élevage, stocks, comptabilité, boutique, météo, interventions et plan de l'exploitation." },
-    { question: "Peut-on n'utiliser qu'un seul module ?", answer: "Oui. Une exploitation peut utiliser les modules pertinents sans devoir saisir des données dans les autres ateliers." },
-    { question: "Gleba remplace-t-il un expert-comptable ?", answer: "Non. Il fournit une gestion opérationnelle, des factures, rapports et certains exports, mais ni bilan ni liasse fiscale." },
-    { question: "Le logiciel est-il auto-hébergeable ?", answer: "Oui. Le dépôt contient une configuration Docker Compose et le code est publié sous licence AGPL-3.0." },
-  ]} />;
+  return (
+    <BusinessLanding
+      breadcrumb="Logiciel pour micro-ferme"
+      currentPath="/logiciel-micro-ferme"
+      title="Logiciel de gestion pour micro-ferme"
+      introduction={
+        <>
+          <p>
+            Une micro-ferme, c&apos;est quarante cultures, quelques bêtes, un verger et un étal, tenus par une ou deux personnes. Gleba
+            est un logiciel de gestion de ferme gratuit qui réunit tout cela dans un seul carnet, au lieu d&apos;un cahier, trois
+            tableurs et un classeur.
+          </p>
+          <p>Vous n&apos;ouvrez que les ateliers que vous avez. Le reste ne vous encombre pas.</p>
+        </>
+      }
+      screenshot={{ src: "/screenshots/vitrine-comptabilite-bureau.webp", alt: "Comptabilité de la ferme de démonstration dans Gleba : revenus, dépenses, bénéfice et créances de l'année", caption: "Les comptes de la ferme de démonstration en juillet : recettes, dépenses, factures en attente et commandes de la boutique. La gestion fait partie de la formule Complet.", width: 1920, height: 1200 }}
+      sections={[
+        {
+          titre: "Une micro-ferme complète, à visiter",
+          chapeau: "La Ferme du Bois Joli est fictive, mais ses comptes tombent juste. Entrez-y sans vous inscrire et essayez les saisies. Elle est partagée : n'y mettez rien de personnel.",
+          mise: "large",
+          contenu: (
+            <Tableau
+              legende="Les ateliers de la ferme de démonstration"
+              colonnes={["Atelier", "Sur la ferme", "Ce que vous y verrez"]}
+              lignes={FERME}
+              note={<>Commencez par la <Link href="/plan-3d" className={LIEN}>ferme en 3D</Link>, puis ouvrez les ateliers.</>}
+            />
+          ),
+        },
+        {
+          titre: "Combien coûte un logiciel de micro-ferme ?",
+          chapeau: `Chez nous, le carnet est gratuit. La formule Complet, à ${FORMULES.complet.prix} € HT par mois, ajoute l'assistant IA, la météo, la boutique et la gestion : dépenses, banque, TVA et coûts de production. Vous l'essayez ${MOIS_ESSAI} mois ; ensuite, sans abonnement, le compte revient au carnet gratuit et garde ses données.`,
+          mise: "large",
+          contenu: <Formules />,
+        },
+      ]}
+      capabilitiesTitle="Ce qui change au quotidien"
+      capabilities={[
+        { title: "Une seule liste le matin", description: "Récolte à faire, soin du jour, mise bas qui approche, facture à envoyer : planches, animaux et factures se rangent dans la même liste, du plus urgent au moins urgent." },
+        { title: "Rien à saisir deux fois", description: "Une récolte entre en stock. Un bon de livraison l'en sort. La facture reprend le bon." },
+        { title: "Un plan pour tout le monde", description: <>Planches, arbres et serres sont à l&apos;échelle sur <Link href="/plan-de-ferme" className={LIEN}>le même plan</Link>, avec la photo aérienne en fond. Le contour de la parcelle se reprend du cadastre.</> },
+        { title: "Les registres se remplissent", description: <>Traitements, soins et mouvements d&apos;animaux nourrissent le <Link href="/registre-phytosanitaire" className={LIEN}>registre phytosanitaire</Link> et le <Link href="/registre-elevage" className={LIEN}>registre d&apos;élevage</Link>.</> },
+        { title: "Le coût réel d'un produit", description: "Le coût du litre de lait, aliments et soins compris, est dans le carnet gratuit. Avec la formule Complet, vous rapportez dépenses et heures de travail à chaque culture." },
+        { title: "Votre comptable s'y retrouve", description: "Les factures numérotées sont dans le carnet gratuit. La formule Complet y ajoute les dépenses, la banque et le suivi de la TVA. Les écritures s'exportent au format FEC." },
+      ]}
+      workflowTitle="Démarrer sans tout saisir"
+      workflow={[
+        { title: "Un atelier d'abord", description: "Choisissez celui qui vous prend le plus de temps à suivre. Les planches, le plus souvent." },
+        { title: "Le quotidien pendant deux semaines", description: "Notez semis, récoltes et soins au fil des jours. Le carnet prend forme sans soirée de saisie." },
+        { title: "Les autres quand vous êtes prêt", description: "Ajoutez le verger, les animaux ou les ventes. Ils se branchent sur ce qui existe déjà." },
+      ]}
+      limits="Il ne produit pas de liasse fiscale, ne fait pas de déclaration à votre place et ne remplace pas votre comptable. Il n'est pas fait pour deux cents hectares de céréales."
+      appel={{ titre: "Votre ferme tient dans un carnet", texte: "Ouvrez-le gratuitement, commencez par une planche ou un animal, et exportez vos données quand vous voulez." }}
+      faqs={[
+        { question: "Gleba convient-il à un projet d'installation ?", answer: "Oui. Vous pouvez dessiner la ferme, choisir les cultures et chiffrer les besoins en plants avant d'avoir le terrain, puis continuer dans le même dossier une fois installé." },
+        { question: "Peut-on n'utiliser que le maraîchage, ou que l'élevage ?", answer: "Oui. Chaque atelier fonctionne seul. Les écrans que vous n'utilisez pas restent à l'écart." },
+        { question: "Existe-t-il un logiciel de gestion de ferme gratuit ?", answer: "Oui, Gleba en est un : culture, verger, élevage, stocks, factures et registres sont dans le carnet gratuit. Notre page sur les logiciels agricoles gratuits compare les autres offres." },
+        { question: "Gleba remplace-t-il un comptable ?", answer: "Non. Il garde vos ventes et, avec la formule Complet, vos dépenses et votre TVA. Il exporte les écritures pour votre comptable ; la liasse fiscale et le conseil restent son métier." },
+        { question: "Peut-on l'installer sur son propre serveur ?", answer: "Oui. Le code est public sous licence AGPL-3.0, avec une configuration Docker Compose. L'assistant IA, la boutique en ligne et la caisse de marché n'en font pas partie." },
+      ]}
+    />
+  );
 }

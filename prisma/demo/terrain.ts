@@ -73,7 +73,7 @@ export const ROTATIONS_PLANCHES: Record<string, [string, number]> = {
 }
 
 /** Objets du plan : [nom, type, posX, posY, largeur, longueur, parcelle, couleur]. */
-const OBJETS: Array<[string | null, string, number, number, number, number, string | null, string | null]> = [
+export const OBJETS: Array<[string | null, string, number, number, number, number, string | null, string | null]> = [
   [null, "haie", 0, 0, 86, 1.5, null, null],
   [null, "haie", 0, 1.5, 1.5, 55, null, null],
   [null, "allee", 29.5, 1.5, 2, 42.5, null, null],

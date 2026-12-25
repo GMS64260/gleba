@@ -1,5 +1,7 @@
 import { ChevronDown } from "lucide-react";
 
+import { TITRE_SECTION } from "./blocs";
+
 export type FAQItem = { question: string; answer: string };
 
 type Props = {
@@ -35,10 +37,7 @@ export function FAQSection({
       />
       <div className="mx-auto grid max-w-6xl gap-10 lg:grid-cols-12">
         <div className="lg:col-span-4">
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-sauge">FAQ</p>
-          <h2 className="mt-3 font-display text-[30px] font-medium leading-tight tracking-tight text-encre sm:text-[36px]">
-            {title}
-          </h2>
+          <h2 className={TITRE_SECTION}>{title}</h2>
           {subtitle && <p className="mt-4 text-ardoise">{subtitle}</p>}
         </div>
 
@@ -49,7 +48,7 @@ export function FAQSection({
                 <h3 className="text-[17px] font-semibold text-encre">{faq.question}</h3>
                 <ChevronDown className="h-5 w-5 shrink-0 text-sauge transition-transform duration-base group-open:rotate-180" aria-hidden />
               </summary>
-              <p className="whitespace-pre-line pb-5 pr-8 leading-relaxed text-ardoise">{faq.answer}</p>
+              <p className="max-w-[68ch] whitespace-pre-line pb-6 pr-8 text-[17px] leading-relaxed text-ardoise">{faq.answer}</p>
             </details>
           ))}
         </div>

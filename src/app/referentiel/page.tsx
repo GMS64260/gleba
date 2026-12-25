@@ -1,28 +1,29 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
-import { BookOpen, ChevronRight, Globe2, Leaf, MapPin, Search, Sprout, TreeDeciduous } from "lucide-react";
+import { Search } from "lucide-react";
 
 import { ReferentielShell } from "@/components/referentiel/ReferentielShell";
+import { Appel, LIEN, TITRE_BLOC, TITRE_PAGE } from "@/components/seo/blocs";
+import { Breadcrumb } from "@/components/seo/Breadcrumb";
+import { CLASSES_CTA, FOCUS } from "@/components/seo/MarketingShell";
 import prisma from "@/lib/prisma";
 import { nomPublic, originePublique, visibiliteEnfantPublic, visibiliteReferentielPublic } from "@/lib/referentiel-public";
-import { ESPECE_TYPES, estTypeVerger, libelleTypeEspece } from "@/lib/validations/espece";
+import { ESPECE_TYPES, libelleTypeEspece } from "@/lib/validations/espece";
 import { ogBase } from "@/lib/seo/og";
-import { valeurRenseignee } from "@/lib/referentiel-valeur";
 import { cheminFicheVegetal } from "@/lib/referentiel/url-fiche"
+import { vignetteDe } from "@/lib/vitrine/herbier";
 
 export const dynamic = "force-dynamic";
 
+const TITRE = "Fiches de culture : quand semer, planter et récolter";
+const DESCRIPTION = "Plus de 200 fiches libres sur les légumes, les fruits et les fleurs : besoins, variétés, associations, itinéraires, et le calendrier des principales cultures.";
+
 export const metadata: Metadata = {
-  title: "Référentiel agricole ouvert : cultures et variétés",
-  description: "Explorez le référentiel agricole contributif de Gleba : légumes, arbres fruitiers, variétés et itinéraires techniques contextualisés par climat et terroir.",
+  title: TITRE,
+  description: DESCRIPTION,
   alternates: { canonical: "https://gleba.fr/referentiel" },
-  openGraph: {
-    ...ogBase,
-    title: "Le référentiel agricole ouvert de Gleba",
-    description: "Des connaissances agricoles structurées, sourcées et adaptées aux terroirs.",
-    url: "https://gleba.fr/referentiel",
-    type: "website",
-  },
+  openGraph: { ...ogBase, title: TITRE, description: DESCRIPTION, url: "https://gleba.fr/referentiel", type: "website" },
 };
 
 type PageProps = {
@@ -82,25 +83,8 @@ export default async function ReferentielPage({ searchParams }: PageProps) {
   const [especes, total, catalogueTotal, varietes, itps] = await globalThis.Promise.all([
     prisma.espece.findMany({
       where,
-      select: {
-        id: true,
-        nom: true,
-        nomLatin: true,
-        type: true,
-        description: true,
-        vivace: true,
-        zonesAdaptees: true,
-        userId: true,
-        _count: {
-          select: {
-            varietes: { where: visibiliteEnfantPublic() },
-            // `actif: true` comme partout ailleurs : la carte comptait aussi les
-            // scénarios retirés du service, que la fiche ne montre plus.
-            itps: { where: { AND: [{ actif: true }, visibiliteEnfantPublic()] } },
-          },
-        },
-      },
-      orderBy: [{ type: "asc" }, { nom: "asc" }, { id: "asc" }],
+      select: { id: true, nom: true, nomLatin: true, type: true, userId: true },
+      orderBy: [{ nom: "asc" }, { id: "asc" }],
       // Le catalogue public dépasse 200 fiches : bornée à 120, la liste laissait
       // les autres sans aucun lien interne, hors recherche et sitemap.
       take: 400,
@@ -108,102 +92,134 @@ export default async function ReferentielPage({ searchParams }: PageProps) {
     prisma.espece.count({ where }),
     prisma.espece.count({ where: visibiliteReferentielPublic }),
     prisma.variete.count({ where: visibiliteEnfantPublic() }),
-    prisma.iTP.count({ where: visibiliteEnfantPublic() }),
+    // `actif: true` comme partout ailleurs : les scénarios retirés du service ne comptent pas.
+    prisma.iTP.count({ where: { AND: [{ actif: true }, visibiliteEnfantPublic()] } }),
   ]);
 
+  // Une rubrique par type, dans l'ordre des filtres ; les types rares ferment la marche.
+  const ordre = [...TYPES.map((t) => t.value as string).filter(Boolean), ...ESPECE_TYPES];
+  const rubriques = [...new Set([...ordre, ...especes.map((e) => e.type)])]
+    .map((valeur) => ({
+      valeur,
+      titre: TYPE_LABELS[valeur] || valeur,
+      especes: especes.filter((e) => e.type === valeur).sort((a, b) => nomPublic(a).localeCompare(nomPublic(b), "fr")),
+    }))
+    .filter((r) => r.especes.length > 0);
+  const filtre = Boolean(q || type);
+
   return (
-    <ReferentielShell>
-      <section className="px-4 pb-10 pt-8 sm:px-6 sm:pt-14">
-        <div className="mx-auto max-w-6xl">
-          <div className="max-w-3xl">
-            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-sm font-medium text-emerald-800">
-              <BookOpen className="h-4 w-4" /> Encyclopédie agricole contributive
-            </div>
-            <h1 className="text-4xl font-bold tracking-tight text-slate-950 sm:text-6xl">
-              Les végétaux et les pratiques, <span className="text-emerald-700">reliés à leur terroir</span>
-            </h1>
-            <p className="mt-5 max-w-2xl text-lg leading-8 text-slate-600">
-              Gleba ouvre progressivement son référentiel de cultures, variétés et itinéraires techniques. Une connaissance générale devient vraiment utile lorsqu’elle est replacée dans un climat, un sol et une pratique.
-            </p>
-          </div>
+    <ReferentielShell
+      pied={
+        <Appel
+          titre="De la fiche à la planche"
+          texte="Dans Gleba, choisir une culture suffit : les dates viennent de l'itinéraire, la rotation se vérifie et le plan suit la saison."
+        />
+      }
+    >
+      <Breadcrumb items={[{ label: "Référentiel", href: "/referentiel" }]} />
+      <div className="mx-auto max-w-6xl px-4 pb-16 pt-6 sm:px-6 sm:pt-8">
+        <h1 className={`max-w-4xl ${TITRE_PAGE}`}>{catalogueTotal} fiches de culture : périodes, besoins, variétés et voisinages</h1>
+        <p className="mt-5 max-w-2xl text-[19px] leading-relaxed text-ardoise">
+          Quand semer, planter ou récolter : les légumes et les fruitiers courants en métropole ont leur calendrier.
+          Pour chaque plante, la fiche réunit ce que le catalogue connaît de ses besoins, de ses variétés, de ses
+          voisinages et de ses itinéraires techniques. En tout, {varietes} variétés et {itps} itinéraires, en lecture
+          libre et sans compte.
+        </p>
+        <p className="mt-3 max-w-2xl text-[17px] leading-relaxed text-ardoise">
+          Le catalogue compte aussi des cultures tropicales : igname, manioc, dachine, letchi, manguier, vanille.
+        </p>
 
-          <div className="mt-8 grid gap-3 sm:grid-cols-3">
-            <Stat icon={Leaf} value={catalogueTotal} label="végétaux visibles" />
-            <Stat icon={Sprout} value={varietes} label="variétés" />
-            <Stat icon={MapPin} value={itps} label="itinéraires techniques" />
-          </div>
+        {/* La clé remonte le formulaire quand les filtres changent : React ne réapplique
+            pas un nouveau defaultValue à un champ déjà monté, et « Effacer les filtres »
+            laissait le type de végétal affiché, repris à la recherche suivante (D40). */}
+        <form key={`${q}|${type}`} role="search" className="mt-9 flex max-w-3xl flex-col gap-3 sm:flex-row" action="/referentiel">
+          <label className="relative flex-1">
+            <span className="sr-only">Rechercher un végétal</span>
+            <Search aria-hidden className="pointer-events-none absolute left-3.5 top-3.5 h-5 w-5 text-ardoise" />
+            <input
+              type="search"
+              name="q"
+              defaultValue={q}
+              maxLength={80}
+              placeholder="Tomate, pommier, Malus domestica…"
+              className={`h-12 w-full rounded-lg border border-lin bg-craie pl-11 pr-3 text-[17px] text-encre placeholder:text-ardoise ${FOCUS}`}
+            />
+          </label>
+          <select name="type" aria-label="Type de végétal" defaultValue={type} className={`h-12 rounded-lg border border-lin bg-craie px-3 text-[16px] text-encre ${FOCUS}`}>
+            {TYPES.map((item) => <option key={item.value} value={item.value}>{item.value ? item.label : "Tous les végétaux"}</option>)}
+          </select>
+          <button className={`${CLASSES_CTA} h-12 px-6 text-[15px]`}>Rechercher</button>
+        </form>
 
-          {/* La clé remonte le formulaire quand les filtres changent : React ne réapplique
-              pas un nouveau defaultValue à un champ déjà monté, et « Effacer les filtres »
-              laissait le type de végétal affiché, repris à la recherche suivante (D40). */}
-          <form key={`${q}|${type}`} className="mt-10 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" action="/referentiel">
-            <div className="flex flex-col gap-3 md:flex-row">
-              <label className="relative flex-1">
-                <span className="sr-only">Rechercher un végétal</span>
-                <Search className="pointer-events-none absolute left-3 top-3 h-5 w-5 text-slate-400" />
-                <input
-                  name="q"
-                  defaultValue={q}
-                  maxLength={80}
-                  placeholder="Tomate, pommier, Malus domestica…"
-                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-3 text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
-                />
-              </label>
-              <select name="type" aria-label="Type de végétal" defaultValue={type} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-slate-700 outline-none focus:border-emerald-500">
-                {TYPES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-              </select>
-              <button className="h-11 rounded-xl bg-emerald-700 px-5 font-medium text-white transition hover:bg-emerald-800">Rechercher</button>
-            </div>
-          </form>
+        {filtre ? (
+          <p className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-[16px] text-ardoise">
+            {total === 0 ? "Aucune fiche ne correspond à cette recherche." : `${total} fiche${total > 1 ? "s" : ""} trouvée${total > 1 ? "s" : ""}`}
+            <Link href="/referentiel" className={`${LIEN} ${FOCUS}`}>Voir toutes les fiches</Link>
+          </p>
+        ) : (
+          <nav aria-label="Types de végétaux" className="mt-6">
+            <ul className="flex flex-wrap gap-x-6 gap-y-1 text-[16px]">
+              {rubriques.map((r) => (
+                <li key={r.valeur}><a href={`#${r.valeur}`} className={`inline-flex min-h-11 items-center ${LIEN} ${FOCUS}`}>{r.titre}</a></li>
+              ))}
+            </ul>
+          </nav>
+        )}
 
-          <div className="mt-5 flex items-center justify-between gap-4">
-            <p className="text-sm text-slate-500">{total} résultat{total > 1 ? "s" : ""}{total > especes.length ? ` · ${especes.length} affichés` : ""}</p>
-            {(q || type) && <Link href="/referentiel" className="text-sm font-medium text-emerald-700 hover:text-emerald-900">Effacer les filtres</Link>}
-          </div>
-
-          {especes.length === 0 ? (
-            <div className="mt-6 rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-slate-600">Aucun végétal public ne correspond à cette recherche.</div>
-          ) : (
-            <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {especes.map((espece) => {
-                const name = nomPublic(espece);
-                const isTree = estTypeVerger(espece.type);
-                const Icon = isTree ? TreeDeciduous : Leaf;
+        {rubriques.map((rubrique, rang) => (
+          <section key={rubrique.valeur} id={rubrique.valeur} aria-labelledby={`titre-${rubrique.valeur}`} className="mt-12 scroll-mt-6">
+            <h2 id={`titre-${rubrique.valeur}`} className="font-display text-[28px] font-medium leading-tight text-encre sm:text-[32px]">{rubrique.titre}</h2>
+            <ul className="mt-5 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3 lg:grid-cols-4">
+              {rubrique.especes.map((espece, i) => {
+                const vignette = vignetteDe(espece.id);
                 return (
-                  <Link key={espece.id} href={`${cheminFicheVegetal(espece.id)}`} className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-md">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"><Icon className="h-5 w-5" /></div>
-                      <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${espece.userId === null ? "bg-emerald-50 text-emerald-700" : "bg-sky-50 text-sky-700"}`}>{originePublique(espece)}</span>
-                    </div>
-                    <h2 className="mt-4 text-xl font-semibold text-slate-900 group-hover:text-emerald-800">{name}</h2>
-                    <p className="mt-1 min-h-5 text-sm italic text-slate-500">{espece.nomLatin || TYPE_LABELS[espece.type] || espece.type}</p>
-                    <p className="mt-3 line-clamp-2 min-h-10 text-sm leading-5 text-slate-600">{valeurRenseignee(espece.description) ?? `${TYPE_LABELS[espece.type] || "Végétal"} du référentiel agricole Gleba.`}</p>
-                    <div className="mt-4 flex items-center gap-3 border-t border-slate-100 pt-4 text-xs text-slate-500">
-                      <span>{espece._count.varietes} variété{espece._count.varietes > 1 ? "s" : ""}</span>
-                      <span>{espece._count.itps} ITP</span>
-                      <ChevronRight className="ml-auto h-4 w-4 text-emerald-600 transition group-hover:translate-x-1" />
-                    </div>
-                  </Link>
+                  <li key={espece.id}>
+                    <Link href={cheminFicheVegetal(espece.id)} className={`flex min-h-[4.75rem] items-center gap-3 rounded-lg py-1.5 pr-2 transition-colors duration-fast hover:bg-craie ${FOCUS}`}>
+                      {vignette ? (
+                        <Image src={vignette} alt="" width={72} height={72} sizes="72px" loading={rang === 0 && i < 12 ? "eager" : "lazy"} className="h-16 w-16 shrink-0 object-contain sm:h-[72px] sm:w-[72px]" />
+                      ) : (
+                        <span aria-hidden className="flex h-16 w-16 shrink-0 items-center justify-center sm:h-[72px] sm:w-[72px]">
+                          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-sauge-doux font-display text-[20px] text-foret">{nomPublic(espece).charAt(0).toLocaleUpperCase("fr")}</span>
+                        </span>
+                      )}
+                      <span className="min-w-0">
+                        <span className="block break-words text-[16px] font-semibold leading-snug text-encre">{nomPublic(espece)}</span>
+                        {espece.nomLatin && <span className="mt-0.5 block text-[14px] italic leading-snug text-ardoise">{espece.nomLatin}</span>}
+                        {originePublique(espece) === "Communauté" && <span className="mt-0.5 block text-[14px] leading-snug text-ardoise">Partagée par un membre</span>}
+                      </span>
+                    </Link>
+                  </li>
                 );
               })}
-            </div>
-          )}
+            </ul>
+          </section>
+        ))}
 
-          <div className="mt-12 grid gap-5 rounded-3xl bg-slate-950 p-6 text-white md:grid-cols-3 md:p-8">
-            <KnowledgePromise icon={Globe2} title="Une base mondiale">Noms, synonymes et faits stables sont séparés des pratiques locales.</KnowledgePromise>
-            <KnowledgePromise icon={MapPin} title="Des variantes de terroir">Climat, sol, exposition et système de culture contextualisent chaque ITP.</KnowledgePromise>
-            <KnowledgePromise icon={BookOpen} title="Une connaissance traçable">Le référentiel évoluera avec sources, historique et contributions vérifiables.</KnowledgePromise>
+        <section className="mt-16 grid gap-x-14 gap-y-9 border-t border-lin pt-10 md:grid-cols-3">
+          <div>
+            <h2 className={TITRE_BLOC}>Le calendrier de toute l&apos;année</h2>
+            <p className="mt-2 text-[16px] leading-relaxed text-ardoise">
+              Une vue par mois de ce qui se sème et se plante, en plein champ et sous abri, dans le{" "}
+              <Link href="/calendrier-semis" className={LIEN}>calendrier des semis</Link>.
+            </p>
           </div>
-        </div>
-      </section>
+          <div>
+            <h2 className={TITRE_BLOC}>D&apos;où viennent les données</h2>
+            <p className="mt-2 text-[16px] leading-relaxed text-ardoise">
+              Une partie des itinéraires vient de l&apos;INRAE, sous licence ouverte. Chacun dit s&apos;il s&apos;appuie sur
+              une source documentée, s&apos;il vient d&apos;un membre ou s&apos;il reste à confirmer.{" "}
+              <Link href="/itineraire-technique-maraichage" className={LIEN}>Lire un itinéraire technique</Link>
+            </p>
+          </div>
+          <div>
+            <h2 className={TITRE_BLOC}>Corriger ou compléter</h2>
+            <p className="mt-2 text-[16px] leading-relaxed text-ardoise">
+              Une date fausse, une variété absente, une photo à ajouter : proposez-la depuis la fiche, elle est relue avant
+              publication. Les échanges se font dans <Link href="/communaute" className={LIEN}>la communauté</Link>.
+            </p>
+          </div>
+        </section>
+      </div>
     </ReferentielShell>
   );
-}
-
-function Stat({ icon: Icon, value, label }: { icon: typeof Leaf; value: number; label: string }) {
-  return <div className="flex items-center gap-3 rounded-2xl border border-emerald-100 bg-white p-4"><div className="rounded-xl bg-emerald-50 p-2 text-emerald-700"><Icon className="h-5 w-5" /></div><div><div className="text-2xl font-bold text-slate-900">{value}</div><div className="text-sm text-slate-500">{label}</div></div></div>;
-}
-
-function KnowledgePromise({ icon: Icon, title, children }: { icon: typeof Leaf; title: string; children: React.ReactNode }) {
-  return <div><Icon className="h-6 w-6 text-emerald-400" /><h2 className="mt-3 font-semibold">{title}</h2><p className="mt-1 text-sm leading-6 text-slate-300">{children}</p></div>;
 }

@@ -2,6 +2,7 @@ import { MetadataRoute } from "next";
 import { filmMatin } from "@/lib/seo/video-matin";
 import prisma from "@/lib/prisma";
 import { cheminFicheVegetal } from "@/lib/referentiel/url-fiche";
+import { PAGES } from "@/lib/seo/pages";
 import { boutiquesIndexables } from "@/lib/boutique/indexable";
 
 // Le sitemap dépend de la base (boutiques publiques) : on le génère au runtime
@@ -14,28 +15,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // Dates éditoriales réelles : ne pas annoncer artificiellement une mise à
   // jour à chaque génération du sitemap.
   const marketingUpdatedAt = new Date("2026-08-01");
-  // Refonte de la vitrine dans la charte « carnet de ferme » et écran
-  // Aujourd'hui : accueil et pages métier réécrits le 2026-10-10.
-  const vitrineUpdatedAt = new Date("2026-11-08");
-  const seoPriorityByPath: Record<string, number> = {
-    "/logiciel-micro-ferme": 1.0,
-    "/logiciel-maraichage": 0.95,
-    "/logiciel-verger": 0.95,
-    "/planification-maraichage": 0.9,
-    "/logiciel-arboriculture": 0.85,
-    "/rotation-cultures-maraichage": 0.8,
-    "/itineraire-technique-maraichage": 0.8,
-    "/registre-phytosanitaire": 0.8,
-    "/logiciel-elevage": 0.8,
-    "/assistant-ia-agricole": 0.75,
-    "/logiciel-permaculture": 0.7,
-    "/logiciel-potager": 0.65,
-    "/plan-de-ferme": 0.8,
-    "/carnet-de-culture": 0.75,
-    "/registre-phytosanitaire-numerique": 0.8,
-    "/comparatif-logiciels-maraichage": 0.8,
-  };
-
+  // Fiches refaites avec leur calendrier et leur planche de stades.
+  const referentielUpdatedAt = new Date("2026-12-25");
   // Pages principales
   const corePages: MetadataRoute.Sitemap = [
     {
@@ -52,7 +33,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         description: filmMatin.description,
         thumbnail_loc: filmMatin.imageUrl,
         content_loc: filmMatin.contentUrl,
-        player_loc: filmMatin.lecteurYouTube,
         duration: filmMatin.secondes,
         publication_date: filmMatin.publication,
       }],
@@ -66,44 +46,22 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
     {
       url: `${baseUrl}/referentiel`,
-      lastModified: marketingUpdatedAt,
+      lastModified: referentielUpdatedAt,
       changeFrequency: "weekly",
       priority: 0.9,
     },
   ];
 
-  // Pages cibles SEO (longue traîne — priorité élevée)
+  // Pages de la vitrine : adresses, priorités et dates viennent de la liste unique.
   const seoTargetPages: MetadataRoute.Sitemap = [
-    "/tarifs",
-    "/logiciel-maraichage",
-    "/planification-maraichage",
-    "/rotation-cultures-maraichage",
-    "/itineraire-technique-maraichage",
-    "/logiciel-micro-ferme",
-    "/logiciel-permaculture",
-    "/logiciel-potager",
-    "/logiciel-verger",
-    "/logiciel-arboriculture",
-    "/logiciel-elevage",
-    "/logiciel-elevage-volailles",
-    "/logiciel-elevage-ovin",
-    "/logiciel-elevage-caprin",
-    "/logiciel-elevage-canin-felin",
-    "/logiciel-elevage-equin",
-    "/logiciel-elevage-nac",
-    "/registre-phytosanitaire",
-    "/calendrier-semis",
-    "/assistant-ia-agricole",
-    "/plan-de-ferme",
-    "/carnet-de-culture",
-    "/registre-phytosanitaire-numerique",
-    "/comparatif-logiciels-maraichage",
-  ].map((path) => ({
-    url: `${baseUrl}${path}`,
-    lastModified: vitrineUpdatedAt,
-    changeFrequency: "monthly" as const,
-    priority: seoPriorityByPath[path] ?? 0.7,
-  }));
+    ...PAGES.map((page) => ({
+      url: `${baseUrl}${page.href}`,
+      lastModified: new Date(page.maj),
+      changeFrequency: "monthly" as const,
+      priority: page.priorite,
+    })),
+    { url: `${baseUrl}/tarifs`, lastModified: new Date("2026-11-08"), changeFrequency: "monthly", priority: 0.7 },
+  ];
 
   // Pages légales
   const legalPages: MetadataRoute.Sitemap = [
@@ -160,7 +118,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     const chemins = [...new Set(especes.map((espece) => cheminFicheVegetal(espece.id)))];
     referentielPages = chemins.map((chemin) => ({
       url: `${baseUrl}${chemin}`,
-      lastModified: marketingUpdatedAt,
+      lastModified: referentielUpdatedAt,
       changeFrequency: "monthly" as const,
       priority: 0.6,
     }));
