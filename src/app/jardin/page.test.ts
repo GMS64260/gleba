@@ -600,7 +600,7 @@ describe("Plan 2D : fond et parcelles illisibles", () => {
     render(React.createElement(JardinPage))
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("les parcelles et l'image de fond"))
     panne = false
-    fireEvent.click(screen.getByRole("button", { name: "Réessayer" }))
+    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Réessayer" }))
     expect(relire).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(screen.getByRole("alert").textContent).not.toContain("les parcelles"))
     expect(screen.getByRole("combobox", { name: "Parcelle de test" })).toBeTruthy()

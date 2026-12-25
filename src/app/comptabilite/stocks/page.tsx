@@ -71,6 +71,8 @@ interface Reconciliation {
   parStatutTexte: Record<string, string>
 }
 
+const STATUTS_RECOLTE: Record<string, string> = { en_stock: 'En stock', vendu: 'Vendu', livre: 'Livré', consomme: 'Consommé', perte: 'Perdu' }
+
 export default function StocksPage() {
   const devise = useDevise()
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
@@ -294,7 +296,7 @@ export default function StocksPage() {
                 </div>
                 {Object.entries(reconciliation.parStatutTexte).map(([statut, texte]) => (
                   <div key={statut}>
-                    <p className="text-xs text-muted-foreground capitalize">{statut.replace(/_/g, ' ')}</p>
+                    <p className="text-xs text-muted-foreground first-letter:uppercase">{STATUTS_RECOLTE[statut] ?? statut.replace(/_/g, ' ')}</p>
                     <p className="font-medium">{texte}</p>
                   </div>
                 ))}
@@ -302,7 +304,7 @@ export default function StocksPage() {
               <p className="text-xs text-violet-700 mt-2">
                 Le total récolté du tableau de bord inclut les récoltes en stock,
                 vendues, données ou perdues. La table « Récoltes en stock »
-                ci-dessous n&apos;affiche que celles avec statut <code className="bg-white px-1 rounded">en_stock</code>.
+                ci-dessous ne montre que celles qui sont encore en stock.
               </p>
             </CardContent>
           </Card>
