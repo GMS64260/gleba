@@ -50,7 +50,7 @@ function facture(): FactureFictive {
 const fetchMock = vi.fn<typeof fetch>()
 let factures: FactureFictive[]
 let ventes: Array<{ id: number; date: string; type: string; description: string; prixTotal: number; client: string }>
-let ventesManuelles: Array<{ id: number; date: string; categorie: string; description: string; montant: number; monnaie: string; client: string }>
+let ventesManuelles: Array<{ id: number; date: string; categorie: string; description: string; montant: number; monnaie: string; client: string; auto?: boolean; sourceType?: string; sourceId?: number }>
 let refus: string | null
 const lecturesImpayees = () => fetchMock.mock.calls.filter(([url]) => url === '/api/comptabilite/factures?year=all').length
 const lecturesEmises = () => fetchMock.mock.calls.filter(([url]) => url === `/api/comptabilite/factures?year=${new Date().getFullYear()}`).length
@@ -493,14 +493,22 @@ describe('Factures : listes des créances et des factures émises', () => {
     expect(carte.textContent).toContain('—')
   })
 
-  it('garde les factures et les ventes impayées d’un membre à qui l’élevage est fermé', async () => {
+  it('garde toutes les créances d’un membre à qui l’élevage est fermé, ventes d’élevage comprises', async () => {
     factures = [facture()]
+    // Copie comptable de la vente d'élevage n° 7, seule lisible pour ce membre.
+    ventesManuelles = [{
+      id: 90, date: facture().date, categorie: 'fromage', description: 'Tommes fictives', montant: 240,
+      monnaie: 'EUR', client: 'Client fictif', auto: true, sourceType: 'vente_produit', sourceId: 7,
+    }]
     const habituel = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation(async (url, init) =>
       String(url).startsWith('/api/elevage/ventes') ? Response.json({ error: 'Module fermé' }, { status: 403 }) : habituel(url, init))
     await ouvrir()
-    await montantDu('100,00')
+    await montantDu('340,00')
     expect(screen.queryByText('Impossible de charger les créances. Actualisez la page.')).toBeNull()
+    fireEvent.click(within(screen.getByText('Tommes fictives').closest('tr')!).getByRole('button', { name: 'Règlements' }))
+    await waitFor(() => expect(fetchMock.mock.calls.map(([url]) => String(url)))
+      .toContain('/api/comptabilite/reglements?type=VenteProduit&id=7'))
   })
 
   it('ne dit pas « aucune facture » quand la liste de l’année n’a pas pu être lue', async () => {
