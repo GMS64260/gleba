@@ -42,7 +42,7 @@ export function AbonnementSection() {
       {etat.peutGerer && acces.etat === "a-demarrer" && <Button type="button" disabled={occupe} onClick={() => void agir("essai")} className="mt-4 min-h-11">{occupe ? "Démarrage…" : "Essayer Complet trois mois"}</Button>}
       {etat.peutGerer && etat.compteFacturation && <div className="mt-4 flex flex-wrap gap-3"><Button type="button" variant="outline" disabled={occupe} onClick={() => void agir("portail")}>Factures et moyen de paiement</Button>{etat.contratEnCours && !etat.annulationAuTerme && <Button type="button" variant="outline" disabled={occupe} onClick={async () => { if (await confirmDialog("Arrêter le renouvellement à la fin de votre période payée ? Votre carnet restera gratuit et vos données seront conservées.")) void agir("resilier") }}>{actif ? "Résilier au terme" : "Annuler la souscription"}</Button>}</div>}
     </div>
-    {etat.peutGerer && acces.etat === "gratuit" && <form className="space-y-5 rounded-xl border border-sauge bg-sauge-doux/40 p-6" onSubmit={event => { event.preventDefault(); void agir("checkout") }}>
+    {etat.peutGerer && acces.etat === "gratuit" && <form className="space-y-5 rounded-xl border border-sauge bg-[color:color-mix(in_srgb,var(--sauge-doux)_40%,transparent)] p-6" onSubmit={event => { event.preventDefault(); void agir("checkout") }}>
       <h3 className="font-display text-xl text-foret">{complet.nom} · {complet.prix} € HT/mois</h3>
       <p className="max-w-prose text-sm leading-6 text-ardoise">{complet.description}</p>
       <ul className="space-y-1 text-sm leading-6 text-encre">{GRATUIT.exclus.map(t => <li key={t}>{t}</li>)}</ul>

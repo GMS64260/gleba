@@ -29,7 +29,18 @@ const MOIS = ["Janv.", "Févr.", "Mars", "Avril", "Mai", "Juin", "Juil.", "Août
 /** Jours écoulés par seconde pendant la lecture : une année en une demi-minute. */
 const VITESSE = 12;
 
-type Etat = "image" | "chargement" | "visite" | "indisponible";
+type Etat = "image" | "chargement" | "visite" | "indisponible" | "panne";
+
+/**
+ * Module non reçu ou carte graphique qui lâche : la visite rend la main à
+ * l'image. Sans cette barrière, l'erreur remplacerait toute la page.
+ */
+class Garde extends React.Component<{ surPanne: () => void; children: React.ReactNode }, { panne: boolean }> {
+  state = { panne: false };
+  static getDerivedStateFromError() { return { panne: true }; }
+  componentDidCatch() { this.props.surPanne(); }
+  render() { return this.state.panne ? null : this.props.children; }
+}
 
 /** « ail, aubergine, basilic et 8 autres » : la liste ne doit pas cacher la ferme. */
 function enumerer(noms: string[], max = 6) {
@@ -78,12 +89,25 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
     setEtat((e) => (e === "image" ? "chargement" : e));
   }, []);
 
-  const pret = React.useCallback(() => setEtat("visite"), []);
+  const pret = React.useCallback(() => setEtat((e) => (e === "chargement" ? "visite" : e)), []);
 
-  function quitter() {
+  const tomberEnPanne = React.useCallback(() => {
     setPlein(false);
     setLecture(false);
-    boutonLancer.current?.focus();
+    setEtat("panne");
+  }, []);
+
+  /**
+   * Au doigt, on revient à l'image : une ferme encore active dans la page
+   * tournerait sous le doigt au lieu de laisser défiler. De même si la ferme
+   * n'a pas fini de se charger.
+   */
+  function quitter() {
+    const tactile = window.matchMedia("(pointer: coarse)").matches;
+    setPlein(false);
+    setLecture(false);
+    setEtat((e) => (e === "chargement" || (e === "visite" && tactile) ? "image" : e));
+    window.requestAnimationFrame(() => boutonLancer.current?.focus());
   }
 
   // Sur ordinateur, la visite démarre d'elle-même une fois la page affichée ;
@@ -147,7 +171,8 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
     };
   }, [plein]);
 
-  // Plein écran sur téléphone : la page ne défile plus derrière la ferme.
+  // Plein écran : la page ne défile plus derrière la ferme. Il passe devant le
+  // bandeau des cookies (z-100), qui cacherait ses commandes et revient à la sortie.
   React.useEffect(() => {
     if (!plein) return;
     const avant = document.body.style.overflow;
@@ -190,44 +215,59 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
       ref={cadre}
       role="group"
       aria-label="Visite de la ferme de démonstration en 3D"
-      className={`isolate flex flex-col overflow-hidden bg-foret text-craie ${plein ? "fixed inset-0 z-[60]" : "relative"}`}
+      className={`isolate flex flex-col overflow-hidden bg-foret text-craie ${plein ? "fixed inset-0 z-[110]" : "relative"}`}
     >
       <div className={`relative ${plein ? "min-h-0 flex-1" : "aspect-[4/5] sm:aspect-[16/10] lg:aspect-auto lg:h-[min(74svh,760px)]"}`}>
         <Image src={image.src} alt={image.alt} fill priority sizes="100vw" className="object-cover" />
         {(etat === "chargement" || enVisite) && (
           <div className={`absolute inset-0 transition-opacity duration-700 ${enVisite ? "opacity-100" : "opacity-0"}`}>
-            <Scene
-              jour={jour}
-              heure={heure}
-              cible={cible}
-              noms={noms}
-              selection={selection}
-              sansMouvement={sansMouvement}
-              onSelection={choisirPlanche}
-              onPret={pret}
-            />
+            <Garde surPanne={tomberEnPanne}>
+              <Scene
+                jour={jour}
+                heure={heure}
+                cible={cible}
+                noms={noms}
+                selection={selection}
+                sansMouvement={sansMouvement}
+                onSelection={choisirPlanche}
+                onPret={pret}
+              />
+            </Garde>
           </div>
         )}
 
         {!enVisite && (
           <div className="absolute inset-0 flex items-end justify-center bg-[linear-gradient(to_top,color-mix(in_srgb,var(--foret)_75%,transparent),transparent_60%)] p-5 sm:p-8 lg:items-center lg:bg-none">
-            {etat === "indisponible" ? (
+            {etat === "indisponible" || etat === "panne" ? (
               <p role="status" className="max-w-md rounded-lg bg-foret px-5 py-4 text-[15px] leading-relaxed">
-                Cet appareil n&apos;affiche pas la 3D (WebGL 2 absent ou désactivé). L&apos;image montre la ferme à la
-                mi-juillet.
+                {etat === "indisponible"
+                  ? "Cet appareil n'affiche pas la 3D (WebGL 2 absent ou désactivé)."
+                  : "La ferme en 3D n'a pas pu se charger. Rechargez la page pour réessayer."}{" "}
+                L&apos;image montre la ferme à la mi-juillet.
               </p>
             ) : (
               <button
                 ref={boutonLancer}
                 type="button"
                 disabled={etat === "chargement"}
-                onClick={() => lancer({ plein: window.matchMedia("(max-width: 1023px)").matches })}
+                onClick={() => lancer({ plein: window.matchMedia("(max-width: 1023px), (pointer: coarse)").matches })}
                 className={`inline-flex min-h-12 items-center justify-center rounded-lg bg-craie px-6 text-[15px] font-semibold text-foret hover:bg-sauge-doux disabled:opacity-90 ${FOCUS}`}
               >
                 {etat === "chargement" ? "La ferme se dessine…" : "Explorer la ferme en 3D"}
               </button>
             )}
           </div>
+        )}
+
+        {plein && !enVisite && (
+          <button
+            type="button"
+            onClick={quitter}
+            aria-label="Quitter le plein écran"
+            className={`absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-lg bg-craie text-encre hover:bg-sauge-doux sm:right-5 sm:top-5 ${FOCUS}`}
+          >
+            <X className="h-5 w-5" weight="bold" aria-hidden />
+          </button>
         )}
 
         {enVisite && (
