@@ -128,7 +128,8 @@ export default function Page() {
               <p>
                 C&apos;est le nôtre. Il relie maraîchage, verger et élevage, avec les registres, les stocks et les factures. Ses
                 limites&nbsp;: il ne crée pas les séries échelonnées tout seul, n&apos;importe pas la déclaration PAC et a besoin du réseau
-                pour enregistrer, sauf pour cocher les tâches de la tournée d&apos;élevage.
+                pour enregistrer. Deux exceptions&nbsp;: les tâches de la tournée d&apos;élevage se cochent sans réseau, et un
+                changement fait sur le plan part au retour de la connexion si la page est restée ouverte.
               </p>
             </>
           ),

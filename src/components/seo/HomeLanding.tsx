@@ -190,7 +190,8 @@ export function HomeLanding() {
         />
         <p className="mt-5 max-w-3xl text-[17px] leading-relaxed text-encre">
           Dans l&apos;application, avancez jusqu&apos;en août pour voir ce qui fera de l&apos;ombre, ou de cinq ans pour juger
-          l&apos;écart entre deux pommiers. Vous pouvez{" "}
+          l&apos;écart entre deux pommiers. Avec la formule Complet, une planche qui manque d&apos;eau s&apos;y voit&nbsp;: sa terre
+          pâlit, puis se fend. Vous pouvez{" "}
           <Link href="/plan-3d" className={LIEN_TEXTE}>visiter la ferme en 3D</Link> sans compte, puis{" "}
           <Link href="/plan-de-ferme" className={LIEN_TEXTE}>dessiner la vôtre à partir du cadastre</Link>.
         </p>

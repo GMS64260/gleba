@@ -83,7 +83,7 @@ export default function Page() {
       workflow={[
         { title: "Décrire le verger", description: "Créez un arbre et dupliquez-le, jusqu'à dix copies à la fois. Les positions GPS se relèvent en marchant. Des étiquettes à QR code s'impriment sur une planche A4, six par page : au pied de l'arbre, le téléphone ouvre sa fiche." },
         { title: "Conduire la campagne", description: "Tailles, éclaircissage, traitements et observations s'inscrivent au fil des semaines." },
-        { title: "Cueillir et vendre", description: "Le lot pesé entre en stock, puis en sort sur un bon de livraison ou une facture." },
+        { title: "Cueillir et vendre", description: "Le lot pesé entre en stock, puis en sort sur un bon de livraison ou une facture. Avec la formule Complet, vos fruits se vendent aussi dans votre boutique en ligne : une commande livrée les sort du stock, les plus anciens d'abord." },
       ]}
       limits="Il ne gère ni palox, ni calibrage, ni station de conditionnement, ni paie des saisonniers. La récolte se saisit arbre par arbre, pas au rang. Il ne modélise pas les risques de tavelure ou de carpocapse."
       appel={{ titre: "Mettez votre verger au clair avant l'hiver", texte: "Créez un arbre, dupliquez-le : chaque copie reçoit ses travaux jusqu'à la fin de l'année. En janvier, un bouton les recalcule, arbre par arbre." }}

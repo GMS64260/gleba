@@ -104,6 +104,7 @@ export default function Page() {
             { title: "Près de deux cents espèces", description: "Du radis au châtaignier, avec la couleur du feuillage, le port et les fruits de chacune." },
             { title: "Toute l'installation", description: "Serres, tunnels, haies, mares, chemins et bâtiments prennent leur volume à l'endroit où vous les avez dessinés." },
             { title: "La fiche de la planche", description: "Touchez une planche pour lire ses cultures, ses dates et ce qui la suit. Si deux cultures y sont voisines, la fiche estime le jour où leurs feuillages se toucheront." },
+            { title: "Les planches qui ont soif", description: "Dans l'application, avec la formule Complet, la terre d'une planche pâlit puis se fend quand elle manque d'eau, et les litres à apporter s'affichent au-dessus. Le calcul vaut pour le jour même, sans les arbres." },
             { title: "Le téléphone aussi", description: "Un doigt pour tourner autour de la ferme, deux pour s'approcher." },
           ]}
         />

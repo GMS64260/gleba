@@ -49,7 +49,8 @@ export default function Page() {
             <>
               <p>
                 Vos questions, les derniers messages de la conversation, les photos jointes et un résumé de l&apos;exploitation, sans
-                votre nom, sont envoyés à OpenAI, aux États-Unis, qui fait tourner le modèle. Si vous dictez, le navigateur peut
+                votre nom, sont envoyés à OpenAI, aux États-Unis, qui fait tourner le modèle. Quand il faut lire vos fiches pour répondre, leur
+                contenu part aussi&nbsp;: une culture, un animal, une facture avec le nom du client. Si vous dictez, le navigateur peut
                 transmettre l&apos;audio à son propre service vocal.
               </p>
               <p>
@@ -96,7 +97,7 @@ export default function Page() {
         { question: "Existe-t-il une IA pour l'agriculture ?", answer: "Il en existe plusieurs, de l'analyse d'images satellite au pilotage de tracteurs. Celle de Gleba sert au carnet de ferme : noter en parlant et retrouver une information dans ses propres données." },
         { question: "L'assistant peut-il modifier mes données tout seul ?", answer: "Non. En mode Normal, il propose et attend votre confirmation. Le mode Extra analyse sans rien modifier. Une suppression confirmée peut être définitive : relisez avant d'accepter." },
         { question: "Peut-il reconnaître une maladie sur une photo ?", answer: "Il décrit les symptômes et propose des pistes. Une photo ne remplace ni l'examen de la plante entière, ni l'avis d'un technicien ou d'un vétérinaire." },
-        { question: "Quelle IA est utilisée ?", answer: "Les demandes sont traitées par OpenAI, par son service Codex, aux États-Unis, avec un résumé de l'exploitation qui ne porte pas votre nom." },
+        { question: "Quelle IA est utilisée ?", answer: "Les demandes sont traitées par OpenAI, par son service Codex, aux États-Unis. Partent avec elles un résumé de l'exploitation, sans votre nom, et les fiches lues pour vous répondre." },
         { question: "Voit-il les données des autres fermes ?", answer: "Non. Il n'accède qu'aux données du compte connecté." },
       ]}
     />

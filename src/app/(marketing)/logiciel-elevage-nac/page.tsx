@@ -57,6 +57,7 @@ export default function Page() {
           contenu: (
             <Tableau
               legende="Durées de gestation, de couvaison ou d'incubation par espèce dans Gleba"
+              serre
               colonnes={["Espèce", "Type", "Durée"]}
               lignes={DUREES}
               note={<>Ce sont des moyennes. L&apos;incubation des reptiles varie beaucoup avec la température.</>}

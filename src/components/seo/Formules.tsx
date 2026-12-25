@@ -11,6 +11,7 @@ export function Formules() {
   return (
     <Tableau
       legende="Ce que comprennent le carnet gratuit et la formule Complet"
+      serre
       colonnes={["Fonction", "Carnet gratuit", `Complet, ${complet.prix} € HT par mois`]}
       lignes={[
         ...GRATUIT.inclus.map((nom) => ({ cle: nom, cellules: [nom, "Compris", "Compris"] })),

@@ -47,7 +47,7 @@ export default function Page() {
         },
         {
           titre: "Gratuit, et ce qui ne l'est pas",
-          chapeau: "Le suivi maraîcher est dans le carnet gratuit, sans limite de planches ni de durée. La météo et le conseil d'arrosage demandent la formule Complet.",
+          chapeau: "Le suivi maraîcher est dans le carnet gratuit, sans limite de planches ni de durée. La météo et le conseil d'arrosage, affiché jusque sur le plan, demandent la formule Complet.",
           mise: "large",
           contenu: <Formules />,
         },
@@ -73,7 +73,7 @@ export default function Page() {
         { question: "Quel est le meilleur logiciel de maraîchage gratuit ?", answer: "Cela dépend de votre ferme. Gleba convient si vous avez plusieurs ateliers et voulez un outil libre. D'autres sont plus poussés sur la planification seule. Notre comparatif donne les prix et les limites de chacun, sources à l'appui." },
         { question: "Gleba convient-il à une installation en maraîchage ?", answer: "Oui. Vous pouvez dessiner la ferme et bâtir le plan de culture avant d'avoir planté quoi que ce soit, puis garder le même dossier une fois installé." },
         { question: "Fonctionne-t-il sur téléphone ?", answer: "Oui. Gleba s'ouvre dans le navigateur et s'installe sur l'écran d'accueil, sur Android comme sur iPhone. Il faut du réseau pour enregistrer." },
-        { question: "Peut-on travailler à plusieurs ?", answer: "Oui. Le propriétaire de la ferme invite d'autres personnes par e-mail et choisit leur rôle : saisie, ou consultation en lecture seule." },
+        { question: "Peut-on travailler à plusieurs ?", answer: "Oui. Le propriétaire de la ferme invite d'autres personnes par e-mail, choisit leur rôle (saisie, ou consultation en lecture seule) et, s'il le veut, les seuls modules qui leur sont ouverts." },
         { question: "Mes données m'appartiennent-elles ?", answer: "Oui. Vous pouvez les exporter à tout moment et supprimer votre compte. Le code de Gleba est public, sous licence AGPL-3.0." },
       ]}
     />
