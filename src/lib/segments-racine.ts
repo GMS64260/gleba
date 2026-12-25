@@ -1,3 +1,5 @@
+import { PAGES } from "@/lib/seo/pages"
+
 /**
  * Premiers segments d'URL qui existent dans l'application.
  *
@@ -14,7 +16,7 @@ export const SEGMENTS_RACINE: ReadonlySet<string> = new Set([
   // Dossiers de `public` (fichiers servis par Next).
   "uploads", "csv-templates", "models", "fonts", "screenshots", "videos",
   // Fichiers à la racine non exclus par le matcher.
-  "robots.txt", "sitemap.xml", "manifest.json", ".well-known",
+  "robots.txt", "sitemap.xml", "llms.txt", "manifest.json", ".well-known",
   "1c943f7c7006d54211c7143b25a23aa8.txt",
   // Zone privée, absente d'un clone public mais présente dans l'image.
   "boutique", "feedback", "caisse", "visuels-ferme",
@@ -27,16 +29,8 @@ export const SEGMENTS_RACINE: ReadonlySet<string> = new Set([
   "taches", "tarifs", "tracabilite", "verger",
   // (auth)
   "login", "register", "mot-de-passe-oublie", "reset-password",
-  // (marketing)
-  "assistant-ia-agricole", "calendrier-semis", "carnet-de-culture",
-  "comparatif-logiciels-maraichage", "itineraire-technique-maraichage",
-  "logiciel-arboriculture", "logiciel-elevage", "logiciel-elevage-canin-felin",
-  "logiciel-elevage-caprin", "logiciel-elevage-equin", "logiciel-elevage-nac",
-  "logiciel-elevage-ovin", "logiciel-elevage-volailles", "logiciel-maraichage",
-  "logiciel-micro-ferme", "logiciel-permaculture", "logiciel-potager",
-  "logiciel-verger", "plan-de-ferme", "planification-maraichage",
-  "registre-phytosanitaire", "registre-phytosanitaire-numerique",
-  "rotation-cultures-maraichage",
+  // (marketing) : la liste unique des pages de la vitrine.
+  ...PAGES.map((page) => page.href.slice(1)),
 ])
 
 /** Cible de la réécriture d'une adresse inconnue : aucune route n'y répond. */

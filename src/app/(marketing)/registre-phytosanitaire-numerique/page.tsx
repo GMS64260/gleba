@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { GuideArticle } from "@/components/seo/GuideArticle";
+import { Tableau } from "@/components/seo/blocs";
 import { ogBase } from "@/lib/seo/og";
 
 export const metadata: Metadata = {
   title: "Registre phytosanitaire numérique : les échéances",
-  description: "Arrêté du 24 décembre 2025 et règlement européen 2023/564 : mentions obligatoires, format électronique, calendrier et conservation de cinq ans.",
+  description: "Arrêté du 24 décembre 2025 et règlement européen 2023/564 : mentions obligatoires, formats acceptés, calendrier et conservation de cinq ans.",
   alternates: { canonical: "https://gleba.fr/registre-phytosanitaire-numerique" },
   openGraph: {
     ...ogBase,
@@ -26,15 +28,14 @@ export default function Page() {
     <GuideArticle
       breadcrumb="Registre phytosanitaire numérique"
       currentPath="/registre-phytosanitaire-numerique"
-      eyebrow="Guide · Réglementation phytosanitaire"
       title="Registre phytosanitaire numérique : ce qui change, et quand"
       chapeau="Le registre des traitements phytopharmaceutiques doit désormais pouvoir être tenu sous forme électronique, dans un format lisible par machine. Le règlement européen 2023/564 en pose le principe ; l'arrêté français du 24 décembre 2025 fixe les informations à enregistrer et un calendrier progressif jusqu'en 2030."
-      miseAJour="2026-10-10"
+      miseAJour="2026-12-25"
       aRetenir={[
         "Les informations obligatoires s'appliquent depuis le 1er janvier 2026 ; c'est la conversion au format électronique qui est progressive.",
         "Traitements de 2027 : registre électronique à produire avant le 31 janvier 2028. À partir de 2030 : sous trente jours.",
         "Le registre se conserve au moins cinq ans après l'enregistrement.",
-        "Aucun format de fichier n'est imposé, mais il doit permettre l'extraction automatique des données : un tableur ou un CSV lève le doute qu'un PDF peut laisser.",
+        "Aucun logiciel n'est imposé, mais le fichier doit permettre l'extraction automatique des données : tableur, CSV, JSON ou XML. Le ministère écarte le PDF.",
       ]}
       sections={[
         {
@@ -60,24 +61,14 @@ export default function Page() {
               <p>
                 L&apos;<strong>arrêté du 24 décembre 2025</strong> relatif à la tenue des registres d&apos;utilisation des produits phytopharmaceutiques et de leurs adjuvants, en vigueur au 1er janvier 2026, prévoit un registre par établissement (SIRET) et le calendrier suivant :
               </p>
-              <div className="overflow-hidden rounded-xl border border-lin bg-craie">
-                <table className="w-full text-left text-[15px]">
-                  <thead className="border-b border-lin bg-papier text-sm text-ardoise">
-                    <tr>
-                      <th scope="col" className="px-4 py-3 font-semibold">Traitements</th>
-                      <th scope="col" className="px-4 py-3 font-semibold">Obligation</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-lin">
-                    {CALENDRIER.map(([periode, regle]) => (
-                      <tr key={periode} className="align-top">
-                        <th scope="row" className="px-4 py-3 font-semibold">{periode}</th>
-                        <td className="px-4 py-3">{regle}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <Tableau
+                legende="Calendrier du registre phytosanitaire numérique"
+                colonnes={["Traitements", "Obligation"]}
+                lignes={CALENDRIER.map(([periode, regle]) => ({ cle: periode, cellules: [periode, regle] }))}
+              />
+              <p>
+                En cas de contrôle, l&apos;administration peut demander le format électronique avant ces échéances. Vous avez alors dix jours ouvrables au plus pour le fournir.
+              </p>
               <p>Le registre se conserve au moins cinq ans après l&apos;enregistrement, en garantissant sa pérennité et son intégrité.</p>
             </>
           ),
@@ -97,7 +88,7 @@ export default function Page() {
                 <li>le numéro de lot des semences ou plants traités.</li>
               </ul>
               <p>
-                Selon le cas s&apos;y ajoutent les heures de début et de fin (quand l&apos;autorisation ou la réglementation l&apos;exige), le délai de rentrée et le stade phénologique ; la cible et le mode d&apos;application sont facultatifs. L&apos;arrêté précise aussi les formats : dates au format JJ/MM/AAAA, cultures en codes OEPP, stade BBCH sur deux chiffres, localisation par le registre parcellaire graphique (îlot, parcelle, code INSEE de la commune) ou par coordonnées GPS.
+                Selon le cas s&apos;y ajoutent les heures de début et de fin (quand l&apos;autorisation ou la réglementation l&apos;exige), la rentrée anticipée sur la parcelle et le stade phénologique ; la cible et le mode d&apos;application sont facultatifs. L&apos;arrêté précise aussi les formats : dates au format JJ/MM/AAAA, culture par son nom ou son code OEPP, stade BBCH sur deux chiffres, localisation par le registre parcellaire graphique (îlot, parcelle, code INSEE de la commune) ou par coordonnées GPS.
               </p>
             </>
           ),
@@ -107,10 +98,13 @@ export default function Page() {
           contenu: (
             <>
               <p>
-                Aucun format de fichier n&apos;est imposé et aucun modèle de tableur officiel n&apos;a été publié à ce jour. L&apos;exigence est un format lisible par machine, dont les données peuvent être extraites automatiquement.
+                L&apos;exigence est un format lisible par machine, dont les données peuvent être extraites automatiquement. Aucun logiciel n&apos;est imposé et plusieurs formats conviennent : le ministère de l&apos;Agriculture accepte le CSV, le JSON, le XML et le tableur, avec une seule information par colonne et des intitulés qu&apos;il précise dans sa notice du 22 septembre 2026.
               </p>
               <p>
-                Les avis divergent sur le PDF : la presse agricole cite comme acceptables les PDF issus de logiciels de traçabilité, quand d&apos;autres rappellent qu&apos;un cahier papier scanné ne suffira plus. Un export en tableur ou en CSV, une ligne par traitement, répond sans ambiguïté à l&apos;exigence d&apos;extraction automatique.
+                Le PDF ne suffira pas. La même notice ne le considère pas comme facilement lisible par une machine.
+              </p>
+              <p>
+                Le ministère publie son propre tableur, avec un guide d&apos;utilisation, sur <a href="https://agriculture.gouv.fr/le-registre-dutilisation-des-produits-phytopharmaceutiques-au-format-electronique">sa page consacrée au registre électronique</a>. Le nôtre est plus léger, gratuit et sans inscription : le <Link href="/registre-phytosanitaire">modèle de registre phytosanitaire en Excel</Link> reprend une à une les colonnes de l&apos;annexe II et signale ce qui manque.
               </p>
             </>
           ),
@@ -120,11 +114,17 @@ export default function Page() {
           contenu: (
             <>
               <p>
-                Le registre phytosanitaire de Gleba s&apos;exporte en PDF et en CSV (une ligne par traitement). Il contient le SIRET de l&apos;exploitation en en-tête, puis pour chaque traitement : date, parcelle ou planche, espèce et variété, surface traitée en hectares, cible, produit, numéro d&apos;AMM, substance active, autorisation du produit en agriculture biologique, dose, volume de bouillie, délai avant récolte, conditions météo, zone non traitée, opérateur et numéro Certiphyto.
+                Le registre phytosanitaire de Gleba s&apos;exporte en CSV, une ligne par traitement, et en PDF. Le CSV reprend les informations de l&apos;annexe I : SIRET de l&apos;exploitation et du client, produit, numéro d&apos;autorisation, date au format JJ/MM/AAAA, dose et unité, surface, culture, localisation, conduite biologique et, s&apos;il y a lieu, horaires, stade BBCH, rentrée anticipée et numéro de lot. Les semences traitées ont leurs propres colonnes.
               </p>
               <p>
-                Ne figurent pas encore dans l&apos;export : la localisation au format du registre parcellaire graphique ou en coordonnées GPS, les codes OEPP des cultures, le stade BBCH, les heures de début et de fin, le numéro de lot des semences ou plants traités, et la date au format JJ/MM/AAAA (l&apos;export l&apos;écrit en AAAA-MM-JJ). Vérifiez ces points avant votre première conversion obligatoire, au 31 janvier 2028 pour les traitements de 2027.
+                Gleba y ajoute ce qui sert au quotidien : cible, délai avant récolte, zone non traitée et opérateur. Pour un traitement chimique au verger, cuivre compris, la météo et le numéro de Certiphyto y sont aussi. Une correction faite après coup reste visible, avec la valeur d&apos;origine.
               </p>
+              <p>Trois points restent à votre charge. Ils se règlent dans le CSV, avec un tableur :</p>
+              <ul>
+                <li>Le code OEPP de la culture. Gleba inscrit son nom : l&apos;arrêté l&apos;accepte, mais le ministère préfère le code, et Gleba n&apos;a pas de case pour lui.</li>
+                <li>Le numéro d&apos;îlot et de parcelle, pour une parcelle déclarée à la PAC. Gleba ne l&apos;enregistre que pour un semis de semences traitées.</li>
+                <li>Les intitulés des colonnes. Ce sont les nôtres, pas ceux de la notice du ministère.</li>
+              </ul>
             </>
           ),
         },
@@ -137,23 +137,25 @@ export default function Page() {
               <li>Les traitements réalisés par un prestataire (entreprise de travaux, Cuma) : leur registre doit vous être remis ou rendu accessible.</li>
               <li>La conservation des registres pendant cinq ans au moins, sur un support qui garantit leur intégrité.</li>
               <li>Le registre fait partie des points contrôlés au titre de la conditionnalité des aides de la PAC.</li>
+              <li>Traiter sans tenir un registre conforme expose aussi à une amende de troisième classe, jusqu&apos;à 450 €.</li>
             </ul>
           ),
         },
       ]}
       appel={{
         titre: "Tenir son registre phyto au fil des traitements",
-        texte: "Dans Gleba, un traitement saisi alimente le registre phytosanitaire et le carnet de culture, avec un contrôle des champs manquants et un export CSV.",
+        texte: "Dans Gleba, un traitement noté sur une culture entre dans le registre phytosanitaire et dans son carnet de culture. Les principaux oublis sont signalés, et le registre s'exporte en CSV.",
         href: "/registre-phytosanitaire",
-        libelle: "Voir le registre phytosanitaire de Gleba",
+        libelle: "Télécharger le modèle de registre",
       }}
       sources={[
         { titre: "Règlement d'exécution (UE) 2023/564 du 10 mars 2023", url: "https://eur-lex.europa.eu/legal-content/FR/TXT/?uri=CELEX:32023R0564", editeur: "EUR-Lex" },
         { titre: "Règlement d'exécution (UE) 2025/2203 du 31 octobre 2025", url: "https://eur-lex.europa.eu/legal-content/FR/TXT/?uri=CELEX:32025R2203", editeur: "EUR-Lex" },
         { titre: "Règlement (CE) n° 1107/2009, article 67", url: "https://eur-lex.europa.eu/legal-content/FR/TXT/?uri=CELEX:32009R1107", editeur: "EUR-Lex" },
         { titre: "Arrêté du 24 décembre 2025 relatif à la tenue des registres d'utilisation des produits phytopharmaceutiques", url: "https://aida.ineris.fr/reglementation/arrete-241225-relatif-a-tenue-registres-dutilisation-produits-phytopharmaceutiques", editeur: "AIDA (Ineris)" },
-        { titre: "Guide phyto national, édition février 2024", url: "https://agri82.chambre-agriculture.fr/fileadmin/user_upload/Occitanie/075_Inst-Tarn-et-Garonne/6-PDF_PAGES_STATIQUES/4-Agroenvironnement/Reduire_ses_phytos_ecophyto/Guide_Phyto_National_Edition_Fevrier_2024.pdf", editeur: "Chambre d'agriculture de Tarn-et-Garonne" },
-        { titre: "Contrôle de la conditionnalité : utilisation des produits phytosanitaires", url: "https://draaf.centre-val-de-loire.agriculture.gouv.fr/IMG/odt/PHYTO_03_TOsimplifie_2020_cle03d4f1.odt", editeur: "DRAAF Centre-Val de Loire" },
+        { titre: "Le registre d'utilisation des produits phytopharmaceutiques au format électronique", url: "https://agriculture.gouv.fr/le-registre-dutilisation-des-produits-phytopharmaceutiques-au-format-electronique", editeur: "ministère de l'Agriculture" },
+        { titre: "Notice du registre électronique, 22 septembre 2026", url: "https://agriculture.gouv.fr/telecharger/156242", editeur: "ministère de l'Agriculture" },
+        { titre: "Guide phyto national, édition octobre 2026", url: "https://meuse.chambres-agriculture.fr/fileadmin/user_upload/275_chambre_dagriculture_de_meuse/Grandes_Cultures/Guide_Phytosanitaire_National_Edition_octobre_2026.pdf", editeur: "Chambres d'agriculture" },
         { titre: "Registre phytosanitaire numérique : Annie Genevard fixe les règles pour 2027", url: "https://www.reussir.fr/grandes-cultures/registre-phytosanitaire-numerique-annie-genevard-fixe-les-regles-pour-2027", editeur: "Réussir, 6 janvier 2026" },
         { titre: "L'application du registre phytosanitaire numérique reportée au 1er janvier 2027", url: "https://www.pleinchamp.com/actualite/l-application-du-registre-phytosanitaire-numerique-reportee-au-1er-janvier-2027", editeur: "Pleinchamp, 16 octobre 2025" },
         { titre: "Registre phyto numérique : ce que change vraiment le report", url: "https://www.corteva.com/fr/cultures/toutes-cultures/registre-phyto-numerique-ce-que-change-vraiment-le-report.html", editeur: "Corteva, 14 janvier 2026" },
@@ -161,9 +163,9 @@ export default function Page() {
       faqs={[
         { question: "Le registre phytosanitaire numérique est-il obligatoire en 2026 ?", answer: "Les informations à enregistrer s'appliquent depuis le 1er janvier 2026, mais les traitements réalisés en 2026 sont dispensés de conversion au format électronique. Pour les traitements de 2027 à 2029, la conversion doit être faite avant le 31 janvier de l'année suivante ; à partir de 2030, sous trente jours." },
         { question: "Combien de temps conserver le registre phytosanitaire ?", answer: "Au moins cinq ans après l'enregistrement, selon l'arrêté du 24 décembre 2025, en garantissant la pérennité et l'intégrité des données." },
-        { question: "Un PDF suffit-il pour le registre numérique ?", answer: "Aucun format n'est imposé, mais le registre doit être lisible par machine, c'est-à-dire permettre l'extraction automatique des données. Les avis divergent sur le PDF ; un tableur ou un CSV, une ligne par traitement, répond sans ambiguïté à cette exigence." },
-        { question: "Faut-il un logiciel payant ?", answer: "Non. Aucun logiciel particulier n'est imposé : ce qui compte est le contenu du registre et son format électronique lisible par machine." },
-        { question: "Gleba produit-il un registre conforme à l'arrêté ?", answer: "Gleba exporte le registre en CSV et en PDF avec la plupart des informations demandées. La localisation au format RPG ou GPS, les codes OEPP, le stade BBCH, les heures, le numéro de lot des semences traitées et le format de date JJ/MM/AAAA n'y figurent pas encore : vérifiez ces points avant votre première conversion obligatoire." },
+        { question: "Un PDF suffit-il pour le registre numérique ?", answer: "Non. Le ministère ne considère pas le PDF comme facilement lisible par une machine. Il accepte le CSV, le JSON, le XML et le tableur. Gardez le PDF pour relire ou imprimer le registre." },
+        { question: "Faut-il un logiciel payant ?", answer: "Non. Le ministère propose un tableur gratuit et annonce une application gratuite pour le début de 2027. Un logiciel de ferme évite surtout de ressaisir ce que vous notez déjà." },
+        { question: "Gleba produit-il un registre conforme à l'arrêté ?", answer: "Gleba exporte en CSV les informations demandées par l'arrêté, sauf le numéro d'îlot et de parcelle de la PAC, et signale les principaux oublis : produit, numéro d'autorisation, dose, surface. Aucun logiciel ne peut garantir la conformité à votre place : elle dépend de vos saisies et du choix du produit." },
       ]}
     />
   );

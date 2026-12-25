@@ -25,7 +25,7 @@ export const jsonLdSoftware = {
       price: 0,
       priceCurrency: "EUR",
       url: "https://gleba.fr/tarifs",
-      description: "Carnet gratuit sans limite de durée : jardin et maraîchage, verger, élevage, plan du terrain, stocks, traçabilité et facturation.",
+      description: "Carnet gratuit, sans période d'essai : jardin et maraîchage, verger, élevage, plan du terrain, stocks, traçabilité et facturation.",
     },
     {
       "@type": "Offer",
@@ -47,6 +47,6 @@ export const jsonLdSoftware = {
     "Registre phytosanitaire (AMM, dose, DAR, ZNT)",
     "Stocks, boutique de vente directe, factures et TVA",
     "Assistant IA connecté aux données de l'exploitation",
-    "Auto-hébergement Docker Compose et export complet des données",
+    "Auto-hébergement Docker Compose et export des données de ferme en CSV",
   ],
 };

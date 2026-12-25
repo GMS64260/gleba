@@ -1,37 +1,104 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { BusinessLanding } from "@/components/seo/BusinessLanding";
+import { LIEN, Tableau } from "@/components/seo/blocs";
 import { ogBase } from "@/lib/seo/og";
 
 export const metadata: Metadata = {
-  title: "Logiciel de potager avec plan 2D et vue 3D",
-  description: "Dessinez les planches d'une micro-ferme ou d'un potager à l'échelle, puis planifiez semis, associations, rotations, cultures et récoltes dans Gleba.",
+  title: "Logiciel de potager : plan, semis et récoltes",
+  description: "Dessinez votre potager à l'échelle, voyez-le en 3D et sachez quoi semer ce mois-ci. Un plan d'exemple sur quatre planches, et un logiciel gratuit.",
   alternates: { canonical: "https://gleba.fr/logiciel-potager" },
-  openGraph: { ...ogBase, title: "Plan de potager 2D et 3D, semis et récoltes — Gleba", description: "Dessinez les planches de votre potager à l'échelle, explorez la vue 3D et organisez semis, rotations et récoltes.", url: "https://gleba.fr/logiciel-potager", type: "article" },
+  openGraph: { ...ogBase, title: "Logiciel de potager gratuit : plan, 3D, semis et récoltes", description: "Dessinez vos planches, voyez-les en 3D et sachez quoi semer ce mois-ci.", url: "https://gleba.fr/logiciel-potager", type: "article" },
 };
 
+/** Quatre planches de 8 m × 1,20 m ; plants : ⌊800 / espacement⌋ × rangs. */
+const POTAGER = [
+  ["Planche 1", "Tomates, plantées en mai", "32 plants : 2 rangs, 50 cm", "Mâche en septembre"],
+  ["Planche 2", "Haricots verts, semés de mi-avril à mi-mai", "400 graines : 4 rangs, 8 cm", "Épinards fin août"],
+  ["Planche 3", "Carottes, semées de début à mi-avril", "800 graines : 5 rangs, 5 cm", "Laitues fin août"],
+  ["Planche 4", "Courgettes, de mai à mi-juillet", "8 pieds : 1 rang, 1 mètre", "Engrais vert d'hiver"],
+].map((cellules) => ({ cle: cellules[0], cellules }));
+
 export default function Page() {
-  return <BusinessLanding breadcrumb="Logiciel de potager" currentPath="/logiciel-potager" eyebrow="Planches · Plan 2D · Semis · Récoltes" title="Du plan de potager" highlightedTitle="au suivi d'une micro-ferme" introduction="Cette porte d'entrée permet de dessiner et organiser les planches du semis à la récolte : dimensions réelles, implantation des cultures, calendrier climatique, associations et rotations. Dans Gleba, ce plan peut ensuite grandir avec le projet et rejoindre verger, stocks, traçabilité et gestion." proof="les planches et objets se dessinent à l'échelle dans l'éditeur 2D, une photo du terrain peut servir de fond, et la vue 3D restitue cultures, arbres, étiquettes et croissance dans le temps à partir des mêmes données." screenshot={{ src: "/screenshots/vitrine-calendrier-itp-bureau.webp", alt: "Calendrier de semis dans Gleba, avec zone climatique et jours favorables", caption: "Calendrier du compte de démonstration : périodes de semis, croissance et récolte par culture, ajustées à la zone climatique, avec les jours favorables aux semis.", width: 1920, height: 1200 }} capabilities={[
-    { title: "Calendrier de semis", description: "Repérez les périodes de semis, de plantation et de récolte de chaque culture, ajustées à la zone climatique de votre potager, pour construire votre planning de saison." },
-    { title: "Plan du potager à l'échelle", description: "Dessinez vos planches aux vraies dimensions sur le plan 2D du jardin — au besoin sur une photo aérienne de votre terrain — et visualisez leur implantation." },
-    { title: "Vue 3D du jardin", description: "Explorez en trois dimensions les planches, cultures, arbres et objets issus du plan 2D, avec un sol procédural lorsque vous n'utilisez pas de photo." },
-    { title: "Croissance dans le temps", description: "Déplacez la date affichée pour faire évoluer la taille et le stade visuel des cultures et des arbres enregistrés." },
-    { title: "Associations de cultures", description: "Consultez le référentiel des associations favorables, neutres ou incompatibles avant de composer une planche de légumes." },
-    { title: "Rotations et précédents", description: "Préparez les séquences de cultures d'une année sur l'autre et relisez les précédents culturaux planche par planche." },
-    { title: "Jours favorables aux semis", description: "Affichez, si vous le souhaitez, les jours feuille, racine, fleur et fruit du calendrier biodynamique en complément des périodes de semis." },
-    { title: "Cultures et variétés", description: "Suivez espèce, variété, dates, état, quantités attendues et notes pour chaque légume cultivé, du semis à la fin de culture." },
-    { title: "Récoltes et semences", description: "Rattachez les récoltes à leur culture, suivez les quantités récoltées et gardez trace de vos réserves de semences." },
-  ]} workflowTitle="Un potager organisé du semis à la récolte" workflow={[
-    { title: "Planifier", description: "Choisissez vos légumes et calez semis et plantations grâce au calendrier de semis adapté à votre climat et aux rotations." },
-    { title: "Semer et planter", description: "Affectez les cultures aux planches en tenant compte des associations, puis notez les semis et plantations réalisés." },
-    { title: "Récolter", description: "Consignez récoltes et interventions pour comparer le prévu au réalisé et préparer l'année suivante." },
-  ]} limits="Gleba organise les données de votre potager mais ne décide pas du plan à votre place et ne garantit ni rendement, ni date, ni réussite d'une culture. Le calendrier, les associations et les rotations sont des références à adapter à votre climat, votre sol et votre expérience." faqs={[
-    { question: "Gleba aide-t-il à savoir quoi semer et quand ?", answer: "Oui. Le calendrier de semis indique les périodes de semis, de plantation et de récolte de chaque culture, ajustées à la zone climatique configurée, ce qui aide à construire le planning de la saison." },
-    { question: "Le calendrier tient-il compte de ma région ?", answer: "Il s'adapte à la zone climatique détectée ou configurée pour votre potager : décalage des dates de référence en métropole, et itinéraires dédiés aux saisons locales en outre-mer. Il reste à ajuster à votre microclimat et à votre sol." },
-    { question: "Puis-je gérer les associations et les rotations de mon potager ?", answer: "Oui. Un référentiel recense les associations favorables, neutres ou incompatibles, et les rotations permettent de suivre les précédents culturaux par planche. Ce sont des informations consultables, pas un placement automatique." },
-    { question: "Puis-je dessiner le plan de mon potager ?", answer: "Oui. Le plan 2D du jardin permet de tracer vos planches aux vraies dimensions, au besoin sur une photo aérienne de votre terrain, puis d'y affecter les cultures." },
-    { question: "Existe-t-il une vue 3D du potager ?", answer: "Oui. La vue 3D reprend les planches, cultures, arbres, objets et le fond du plan 2D. Une barre de temps permet de visualiser la croissance à la date choisie. Les espèces sans modèle fidèle utilisent une représentation végétale procédurale plutôt qu'un faux modèle." },
-    { question: "Le logiciel convient-il à un potager amateur ?", answer: "Il peut être utilisé pour un potager, mais Gleba est conçu en priorité pour les micro-fermes professionnelles et les projets en installation. Un jardinier recherchant un simple calendrier trouvera probablement l'application plus complète que nécessaire." },
-    { question: "Puis-je suivre mes récoltes ?", answer: "Oui. Chaque récolte est rattachée à sa culture, avec sa date et sa quantité, ce qui permet de relire la saison et de comparer le prévu au réalisé." },
-    { question: "Gleba est-il gratuit et open source ?", answer: "Le code est publié sous licence AGPL-3.0 avec une configuration Docker pour l'auto-hébergement, et un compte de démonstration est accessible sans installation." },
-  ]} />;
+  return (
+    <BusinessLanding
+      breadcrumb="Logiciel de potager"
+      currentPath="/logiciel-potager"
+      title="Logiciel de potager : plan, semis et récoltes"
+      introduction={
+        <>
+          <p>
+            Dessiner son potager, savoir quoi semer ce mois-ci, se rappeler où étaient les tomates l&apos;an dernier : voilà ce
+            qu&apos;on demande à un logiciel de potager. Gleba le fait gratuitement, sur ordinateur et sur téléphone.
+          </p>
+          <p>
+            Il est né pour de petites fermes. Un jardin de quatre planches y tient à l&apos;aise, et le plan se regarde aussi{" "}
+            <Link href="/plan-3d" className={LIEN}>en 3D</Link>.
+          </p>
+        </>
+      }
+      screenshot={{ src: "/screenshots/vitrine-plan-planche-bureau.webp", alt: "Planche de tomates sélectionnée sur le plan du potager dans Gleba, avec ses rangs, ses dimensions et sa surface", caption: "Une planche ouverte sur le plan : ses cultures de la saison, le nombre de rangs, la longueur, la largeur et la surface.", width: 1920, height: 1200 }}
+      sections={[
+        {
+          titre: "Un plan de potager pour commencer",
+          chapeau: "Quatre planches de 8 mètres sur 1,20 mètre : moins de quarante mètres carrés cultivés, et une rotation déjà prête.",
+          mise: "large",
+          contenu: (
+            <Tableau
+              legende="Plan de potager d'exemple sur quatre planches"
+              colonnes={["Planche", "Au printemps", "Quantité", "Ensuite"]}
+              lignes={POTAGER}
+              note={
+                <>
+                  L&apos;année suivante, chaque culture avance d&apos;une planche : quatre familles, quatre ans avant de revenir au même
+                  endroit. Le <Link href="/rotation-cultures-maraichage" className={LIEN}>tableau des rotations</Link> donne le délai de chaque légume.
+                </>
+              }
+            />
+          ),
+        },
+        {
+          titre: "Dessiner un plan qui servira vraiment",
+          contenu: (
+            <>
+              <p>
+                Mesurez d&apos;abord ce qui ne bouge pas : la maison, les arbres, le point d&apos;eau. Notez où l&apos;ombre tombe en
+                avril à dix heures. Placez ensuite des planches que vous pouvez atteindre des deux côtés, entre 80 centimètres et
+                1,20 mètre de large, avec des allées de 40 à 50 centimètres pour marcher, et au moins une de 80 à 90
+                centimètres pour la brouette.
+              </p>
+              <p>
+                Donnez-leur toutes la même longueur si le terrain le permet. Vos filets et vos voiles serviront partout, et les
+                rotations deviennent simples.
+              </p>
+            </>
+          ),
+        },
+      ]}
+      capabilitiesTitle="Votre potager dans Gleba"
+      capabilities={[
+        { title: "Le plan à l'échelle", description: "Dessinez les planches à leur vraie taille, sur la photo aérienne ou sur une photo de votre jardin." },
+        { title: "La vue en 3D", description: "Les légumes poussent avec la date, et un curseur règle l'heure solaire, de 9 h à 15 h : avancez jusqu'en juillet pour voir si les tomates feront de l'ombre aux carottes." },
+        { title: "Quoi semer ce mois-ci", description: <>Le calendrier de l&apos;application liste les semis des trois semaines à venir, et les dates de vos cultures se calent sur votre code postal. Le <Link href="/calendrier-semis" className={LIEN}>calendrier des semis</Link> est aussi en libre accès.</> },
+        { title: "Les voisinages", description: "Gleba signale deux cultures réputées gênantes côte à côte, et celles qui s'entendent bien." },
+        { title: "La lune, si vous y tenez", description: "Les prochains jours racine, feuille, fleur et fruit s'affichent au-dessus du calendrier. À suivre ou à ignorer." },
+        { title: "Les récoltes", description: "Pesez ou comptez : à l'automne, vous saurez quelle planche a nourri la maison." },
+      ]}
+      workflowTitle="Votre premier plan en trois étapes"
+      workflow={[
+        { title: "Situer le jardin", description: "Cherchez votre commune, puis votre parcelle. La photo aérienne sert de fond, et le code postal règle la zone climatique." },
+        { title: "Tracer les planches", description: "Tracez-en une, corrigez ses mesures au centimètre, puis dupliquez-la." },
+        { title: "Choisir les légumes", description: "Posez trois ou quatre cultures. Le semis paraît dans la liste du jour quand sa date arrive, et Gleba calcule les plants dès que rangs et espacement sont connus." },
+      ]}
+      limits="Il ne compose pas le potager à votre place et ne garantit ni date ni récolte. En 3D, la maison du voisin ne fait d'ombre que si vous la dessinez sur le plan, et les bâtiments y ont une hauteur fixe : c'est un repère, pas une mesure."
+      appel={{ titre: "Dessinez votre première planche", texte: "Quelques minutes suffisent, et elle vous attendra l'année prochaine avec son histoire." }}
+      faqs={[
+        { question: "Existe-t-il un logiciel de potager gratuit ?", answer: "Oui. Dans Gleba, le plan, la vue 3D, le calendrier, les cultures et les récoltes sont gratuits, sans carte bancaire. La météo et l'assistant IA font partie d'une formule payante." },
+        { question: "Peut-on faire un plan de potager en 3D ?", answer: "Oui. Vous dessinez le plan à plat, et la vue 3D le montre avec les légumes et les arbres à la taille qu'ils ont à la date choisie." },
+        { question: "Faut-il être professionnel pour utiliser Gleba ?", answer: "Non. L'outil est pensé pour les petites fermes, avec des mots de fermier, mais rien n'empêche un jardinier de s'en servir pour quelques planches." },
+        { question: "Quelle largeur donner à une planche de potager ?", answer: "Entre 80 centimètres et 1,20 mètre, pour atteindre le milieu des deux côtés sans marcher sur la terre. Prévoyez 40 à 50 centimètres d'allée pour marcher, 80 à 90 pour une brouette." },
+        { question: "Le calendrier tient-il compte de ma région ?", answer: "Oui. À la création d'une culture, les dates sont décalées selon la zone climatique tirée de votre code postal, et vous pouvez les avancer ou les retarder. L'outre-mer a ses propres itinéraires." },
+      ]}
+    />
+  );
 }

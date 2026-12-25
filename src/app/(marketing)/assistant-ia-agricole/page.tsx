@@ -1,32 +1,104 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { BusinessLanding } from "@/components/seo/BusinessLanding";
+import { LIEN, Tableau } from "@/components/seo/blocs";
+import { FORMULES, MOIS_ESSAI } from "@/lib/abonnement/catalogue";
 import { ogBase } from "@/lib/seo/og";
 
 export const metadata: Metadata = {
-  title: "Assistant IA agricole pour interroger sa ferme",
-  description: "Interrogez les cultures, le verger, l'élevage et la comptabilité de Gleba en langage naturel grâce à un assistant IA doté d'outils applicatifs.",
+  title: "Assistant IA agricole branché sur votre ferme",
+  description: "Dictez une récolte, montrez une feuille malade, demandez quoi arroser : un assistant IA qui lit vos données de ferme et attend votre accord avant d'écrire.",
   alternates: { canonical: "https://gleba.fr/assistant-ia-agricole" },
-  openGraph: { ...ogBase, title: "Assistant IA agricole connecté à Gleba", description: "Un assistant qui utilise les données et outils déjà disponibles dans Gleba.", url: "https://gleba.fr/assistant-ia-agricole", type: "article" },
+  openGraph: { ...ogBase, title: "Un assistant IA agricole qui connaît votre ferme", description: "Il lit vos planches, vos arbres et vos bêtes, et attend votre accord avant d'écrire.", url: "https://gleba.fr/assistant-ia-agricole", type: "article" },
 };
 
+const EXEMPLES = [
+  ["« J'ai cueilli douze kilos de tomates sur la B1 et six bottes de radis en A3. »", "Prépare les deux récoltes. Vous vérifiez, vous confirmez, c'est noté."],
+  ["« Qu'est-ce que je dois arroser ce soir ? »", "Regarde vos planches, les derniers arrosages et la météo de la parcelle."],
+  ["« Quelles planches seront libres en septembre ? »", "Lit votre plan de culture et les dates de fin prévues."],
+  ["« Quels soins restent à faire ? »", "Lit les soins prévus, avec leurs dates et les animaux concernés."],
+  ["Une photo de feuille tachée", "Décrit ce qu'il voit et donne des pistes à vérifier. Ce n'est pas un diagnostic."],
+].map((cellules) => ({ cle: cellules[0], cellules }));
+
 export default function Page() {
-  return <BusinessLanding breadcrumb="Assistant IA agricole" currentPath="/assistant-ia-agricole" eyebrow="Assistant · Outils Gleba · MCP" title="Un assistant IA agricole" highlightedTitle="connecté aux données de votre ferme" introduction="L'assistant de Gleba ne répond pas seulement à partir d'un texte général : il dispose d'outils dédiés pour consulter les données autorisées du compte et réaliser certaines saisies dans les modules agricoles." proof="l'assistant de gleba.fr s'appuie sur OpenAI (service Codex) et appelle des outils dédiés au maraîchage, au verger, à l'élevage et à la comptabilité. Une API MCP authentifiée expose aussi une sélection d'outils." capabilities={[
-    { title: "Cultures et planches", description: "L'assistant peut lister les cultures, planches, récoltes et références nécessaires pour répondre à une question sur la campagne." },
-    { title: "Verger", description: "Des outils dédiés permettent de consulter les arbres et d'ajouter un arbre après confirmation demandée dans les instructions de l'assistant." },
-    { title: "Élevage", description: "L'assistant peut consulter animaux, lots, productions et soins, puis créer certaines données prévues par ses outils." },
-    { title: "Comptabilité", description: "Il peut lister ventes, dépenses, clients, factures et statistiques, ou préparer certaines saisies prévues par les outils." },
-    { title: "Météo et agronomie", description: "Les outils couvrent aussi météo de parcelle, calendrier, interventions, registre phyto et référentiels agronomiques." },
-    { title: "Accès MCP", description: "Un token API personnel permet d'appeler les outils MCP exposés par l'instance depuis un client compatible correctement configuré." },
-  ]} workflowTitle="Une question, des outils, une réponse contextualisée" workflow={[
-    { title: "Formuler la demande", description: "Posez une question précise ou demandez une saisie à partir des données de votre exploitation." },
-    { title: "Consulter les outils", description: "Le modèle choisit les outils disponibles et reçoit uniquement les résultats autorisés pour le compte." },
-    { title: "Vérifier la réponse", description: "Relisez les données et confirmez explicitement les actions demandées avant de vous y fier." },
-  ]} limits="Une IA peut se tromper ou choisir un outil inadapté. Les actions proposées en mode Normal nécessitent une confirmation contrôlée par Gleba. Une analyse visuelle reste une aide à vérifier sur le terrain et ne remplace pas un diagnostic vétérinaire. Les actions ne sont pas toutes réversibles et les réponses agronomiques, sanitaires, fiscales ou réglementaires doivent être vérifiées." faqs={[
-    { question: "Quel service d'IA utilise gleba.fr ?", answer: "Sur gleba.fr, les questions posées à l'assistant sont traitées par OpenAI (service Codex), aux États-Unis, avec un résumé pseudonymisé de l'exploitation. Le détail figure dans la politique de confidentialité." },
-    { question: "Puis-je envoyer des photos ?", answer: "Oui, jusqu'à trois photos depuis la galerie ou l'appareil photo : identification de plantes, indices de maladie ou de carence, verger et animaux. Ajoutez le contexte pour affiner l'analyse. Les photos restent privées dans la conversation et sont transmises à l'IA pour analyse, comme indiqué dans la politique de confidentialité." },
-    { question: "L'assistant voit-il toutes les données de tous les utilisateurs ?", answer: "Non. Les outils applicatifs passent par l'authentification et travaillent avec l'identifiant du compte autorisé." },
-    { question: "Peut-il modifier les données ?", answer: "Certains outils créent ou modifient des données. Le mode Normal propose les modifications, puis Gleba attend votre confirmation avant de les exécuter. Les modes Support et Extra restent en lecture seule. Contrôlez le résultat dans le module concerné." },
-    { question: "Les actions sont-elles toujours réversibles ?", answer: "Non. Certaines suppressions sont explicitement irréversibles. Gleba ne présente donc pas l'assistant comme infaillible ni toutes ses actions comme annulables." },
-    { question: "Peut-on connecter un client MCP ?", answer: "Oui, si le client sait appeler un serveur MCP distant avec le mode d'authentification proposé par Gleba. La compatibilité exacte dépend du client et de sa configuration." },
-  ]} />;
+  return (
+    <BusinessLanding
+      breadcrumb="Assistant IA agricole"
+      currentPath="/assistant-ia-agricole"
+      title="Assistant IA agricole, branché sur votre ferme"
+      introduction={
+        <>
+          <p>
+            Posez une question à une IA ordinaire, elle vous parlera des tomates en général. L&apos;assistant de Gleba regarde les
+            vôtres : quelle variété, sur quelle planche, plantée quand, arrosée quand.
+          </p>
+          <p>
+            Il sert surtout à noter sans taper. Vous parlez, il prépare la saisie, et rien n&apos;est enregistré sans votre accord.
+          </p>
+        </>
+      }
+      sections={[
+        {
+          titre: "Ce que vous pouvez lui demander",
+          mise: "large",
+          contenu: <Tableau legende="Exemples de demandes à l'assistant et ce qu'il en fait" colonnes={["Vous dites, ou vous montrez", "Il fait"]} lignes={EXEMPLES} />,
+        },
+        {
+          titre: "Où vont vos données ?",
+          contenu: (
+            <>
+              <p>
+                Vos questions, les derniers messages de la conversation, les photos jointes et un résumé de l&apos;exploitation, sans
+                votre nom, sont envoyés à OpenAI, aux États-Unis, qui fait tourner le modèle. Si vous dictez, le navigateur peut
+                transmettre l&apos;audio à son propre service vocal.
+              </p>
+              <p>
+                Avant l&apos;envoi, les photos sont réduites et leur position GPS est retirée. Dans Gleba, elles restent dans votre
+                conversation et disparaissent avec elle. La <Link href="/confidentialite">politique de confidentialité</Link> donne le
+                détail.
+              </p>
+              <p>
+                Vous préférez vous en passer ? Tout le carnet fonctionne sans l&apos;assistant, et la version que l&apos;on installe sur
+                son propre serveur ne le contient pas.
+              </p>
+            </>
+          ),
+        },
+        {
+          titre: "Combien ça coûte",
+          contenu: (
+            <p>
+              L&apos;assistant fait partie de la formule Complet, à {FORMULES.complet.prix} € HT par mois, avec la météo, la boutique et
+              la gestion. Elle s&apos;essaie {MOIS_ESSAI} mois sans carte bancaire. Le reste du{" "}
+              <Link href="/logiciel-micro-ferme">carnet de ferme</Link> est gratuit.
+            </p>
+          ),
+        },
+      ]}
+      capabilitiesTitle="Ce qu'il sait faire"
+      capabilities={[
+        { title: "Écrire à votre place", description: "Récoltes, arrosages, soins, dépenses : il remplit la fiche et vous la montre avant de l'enregistrer." },
+        { title: "Lire vos cahiers", description: "Cultures, arbres, animaux, stocks et factures. Il cite vos chiffres, pas une moyenne." },
+        { title: "Regarder des photos", description: "Jusqu'à trois à la fois : une plante à reconnaître, une feuille abîmée, un fruit, une bête." },
+        { title: "Croiser avec la météo", description: "Pluie passée et prévue sur la parcelle, pour décider d'un arrosage ou d'un traitement." },
+        { title: "Se tenir en lecture seule", description: "Le mode Extra analyse vos données sans pouvoir rien modifier. En mode Normal, chaque écriture attend votre accord." },
+        { title: "Se brancher ailleurs", description: "Une clé personnelle ouvre une sélection d'outils à un logiciel compatible MCP. C'est alors ce logiciel qui demande, ou non, votre accord avant d'écrire : Gleba ne repose pas la question." },
+      ]}
+      workflowTitle="Dicter une récolte depuis le champ"
+      workflow={[
+        { title: "Appuyer sur le micro", description: "Dites ce que vous avez cueilli, sur quelles planches, en une phrase." },
+        { title: "Relire", description: "L'assistant affiche ce qu'il a compris, ligne par ligne." },
+        { title: "Confirmer", description: "La récolte entre dans le carnet et dans le stock. Une erreur se corrige sur la fiche." },
+      ]}
+      limits="Il peut se tromper, avec aplomb. Vérifiez une dose, un délai ou une règle avant d'agir, et appelez le vétérinaire pour une bête malade. Il a besoin du réseau."
+      appel={{ titre: "Essayez avec une vraie phrase", texte: `Créez votre carnet : la formule Complet y est ouverte ${MOIS_ESSAI} mois, sans carte bancaire. Dictez votre prochaine récolte.` }}
+      faqs={[
+        { question: "Existe-t-il une IA pour l'agriculture ?", answer: "Il en existe plusieurs, de l'analyse d'images satellite au pilotage de tracteurs. Celle de Gleba sert au carnet de ferme : noter en parlant et retrouver une information dans ses propres données." },
+        { question: "L'assistant peut-il modifier mes données tout seul ?", answer: "Non. En mode Normal, il propose et attend votre confirmation. Le mode Extra analyse sans rien modifier. Une suppression confirmée peut être définitive : relisez avant d'accepter." },
+        { question: "Peut-il reconnaître une maladie sur une photo ?", answer: "Il décrit les symptômes et propose des pistes. Une photo ne remplace ni l'examen de la plante entière, ni l'avis d'un technicien ou d'un vétérinaire." },
+        { question: "Quelle IA est utilisée ?", answer: "Les demandes sont traitées par OpenAI, par son service Codex, aux États-Unis, avec un résumé de l'exploitation qui ne porte pas votre nom." },
+        { question: "Voit-il les données des autres fermes ?", answer: "Non. Il n'accède qu'aux données du compte connecté." },
+      ]}
+    />
+  );
 }
