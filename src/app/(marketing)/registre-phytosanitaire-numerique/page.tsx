@@ -117,7 +117,7 @@ export default function Page() {
                 Le registre phytosanitaire de Gleba s&apos;exporte en CSV, une ligne par traitement, et en PDF. Le CSV reprend les informations de l&apos;annexe I : SIRET de l&apos;exploitation et du client, produit, numéro d&apos;autorisation, date au format JJ/MM/AAAA, dose et unité, surface, culture, localisation, conduite biologique et, s&apos;il y a lieu, horaires, stade BBCH, rentrée anticipée et numéro de lot. Les semences traitées ont leurs propres colonnes.
               </p>
               <p>
-                Gleba y ajoute ce qui sert au quotidien : cible, délai avant récolte, zone non traitée et opérateur. Pour un traitement chimique au verger, cuivre compris, la météo et le numéro de Certiphyto y sont aussi. Une correction faite après coup reste visible, avec la valeur d&apos;origine.
+                Gleba y ajoute ce qui sert au quotidien : cible, délai avant récolte, zone non traitée et opérateur. Si le délai avant récolte vient du catalogue et non de votre saisie, une colonne le dit : vérifiez-le sur l&apos;étiquette. Pour un traitement chimique au verger, cuivre compris, la météo et le numéro de Certiphyto y sont aussi. Une correction faite après coup reste visible, avec la valeur d&apos;origine.
               </p>
               <p>Trois points restent à votre charge. Ils se règlent dans le CSV, avec un tableur :</p>
               <ul>

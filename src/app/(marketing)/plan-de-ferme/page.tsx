@@ -85,7 +85,7 @@ export default function Page() {
         { title: "Dessin au centimètre", description: "Longueur, largeur et angle se saisissent au clavier. Les déplacements suivent un pas de dix centimètres, et les copies s'alignent sur l'original." },
         { title: "Tous les ateliers", description: "Planches, arbres, serres, mares, haies, clôtures et bâtiments partagent le même plan." },
         { title: "Vue en 3D", description: <>Le plan se lève&nbsp;: les cultures et les arbres prennent leur volume, <Link href="/plan-3d" className={LIEN}>à la date que vous choisissez</Link>.</> },
-        { title: "L'état du jour", description: "Sous le plan, l'accueil compte les planches à récolter du jour. Avec la formule Complet, il ajoute celles à arroser." },
+        { title: "L'état du jour", description: "Sous le plan, l'accueil compte les planches à récolter du jour. Avec la formule Complet, le plan marque d'une goutte celles qui manquent d'eau et donne les litres à apporter, d'après le sol, la pluie et vos derniers arrosages. Touchez la planche pour noter l'arrosage." },
         { title: "Export en image", description: "Pour l'imprimer, l'afficher à la grange ou le joindre à un dossier d'installation." },
       ]}
       workflowTitle="Faire le plan de sa ferme"
@@ -100,7 +100,7 @@ export default function Page() {
       faqs={[
         { question: "Comment faire un plan de ferme gratuitement ?", answer: "Avec Gleba : créez un compte, cherchez vos parcelles au cadastre, puis dessinez planches, serres et arbres sur la photo aérienne. Sur la carte, ouvrez la parcelle et choisissez « Capturer le fond satellite » : la photo se place sous le plan, déjà à l'échelle. Le plan fait partie du carnet gratuit." },
         { question: "Le plan est-il à l'échelle ?", answer: "Oui. Les dimensions se saisissent en mètres et le fond aérien est géoréférencé. Les surfaces et le nombre de plants en découlent." },
-        { question: "Où trouver le numéro cadastral de ma parcelle ?", answer: "Sur votre relevé de propriété, votre bail ou l'acte d'achat : commune, section (une ou deux lettres, souvent un nombre en Alsace et en Moselle) et numéro. Dans Gleba, écrivez la section sur deux caractères et le numéro sur quatre chiffres : 0A et 0123. Le site cadastre.gouv.fr permet aussi de le chercher par adresse." },
+        { question: "Où trouver le numéro cadastral de ma parcelle ?", answer: "Sur votre relevé de propriété, votre bail ou l'acte d'achat : commune, section (une ou deux lettres, souvent un nombre en Alsace et en Moselle) et numéro. Dans Gleba, recopiez-les comme ils sont écrits, par exemple A et 123 : les zéros s'ajoutent seuls. Si plusieurs communes portent le même nom, vous choisissez la vôtre. Le site cadastre.gouv.fr permet aussi de le chercher par adresse." },
         { question: "Gleba est-il un logiciel de gestion parcellaire ?", answer: "Oui pour une petite ferme : surfaces par parcelle, cultures, apports et historique par planche, travaux et traitements notés sur la planche ou sur l'arbre. Non pour les grandes cultures : pas d'import PAC, pas de plan de fumure réglementaire." },
         { question: "Peut-on voir la ferme en 3D ?", answer: "Oui. La vue 3D reprend le plan et montre cultures et arbres à la date choisie. Une ferme de démonstration est ouverte à tous." },
       ]}

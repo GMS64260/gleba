@@ -15,7 +15,7 @@ export function Offres({ compacte = false }: { compacte?: boolean }) {
         <ul className="mt-5 space-y-2 text-sm leading-6 text-encre">{GRATUIT.inclus.map(t => <li key={t}>{t}</li>)}</ul>
         <Link href="/register" className="mt-6 inline-flex min-h-11 items-center justify-center rounded-md border border-sauge px-5 py-3 text-sm font-semibold text-foret hover:bg-sauge-doux focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sauge">Créer mon carnet gratuit</Link>
       </article>
-      <article className="border-t border-lin bg-sauge-doux/40 p-6 sm:p-8 md:border-l md:border-t-0">
+      <article className="border-t border-lin bg-[color:color-mix(in_srgb,var(--sauge-doux)_40%,var(--craie))] p-6 sm:p-8 md:border-l md:border-t-0">
         <h3 className="font-display text-2xl font-medium text-foret">{complet.nom}</h3>
         <p className="mt-3 tabular-nums text-encre"><strong className="text-4xl font-semibold">{complet.prix} €</strong><span className="ml-2 text-sm text-ardoise">HT / mois par exploitation</span></p>
         <p className="mt-4 max-w-prose text-sm leading-6 text-ardoise">{complet.description}</p>

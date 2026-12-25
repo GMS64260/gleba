@@ -49,6 +49,7 @@ export default function Page() {
           contenu: (
             <Tableau
               legende="Exemple de ramassage sur sept jours pour 48 poules"
+              serre
               colonnes={["Jour", "Œufs ramassés", "Dont cassés"]}
               lignes={RAMASSAGE}
               note={
@@ -84,7 +85,7 @@ export default function Page() {
       capabilities={[
         { title: "Ramassage des œufs", description: "Ramassés, cassés, souillés et calibre, par lot et par jour. Le stock d'œufs vendables suit : les plus anciens sortent d'abord, et ceux de plus de 21 jours ou sous délai d'attente ne se vendent pas." },
         { title: "Lots et effectifs", description: "L'effectif du jour suit les naissances et les abattages. Pour les animaux qui ont leur fiche, une mort ou une vente compte aussi." },
-        { title: "Soins", description: "Vermifuge, vaccin ou traitement appliqué au lot entier, avec le délai d'attente pour les œufs et la viande." },
+        { title: "Soins", description: "Vermifuge, vaccin ou traitement appliqué au lot entier, avec le délai d'attente pour les œufs et la viande. La date de remise en vente des œufs s'affiche sur le tableau de bord." },
         { title: "Abattage", description: "Date, nombre, poids vif, poids carcasse et prix de vente. La recette s'ajoute à la fiche du lot." },
         { title: "Reproduction maison", description: "Une éclosion se note avec la poule et le lot des poussins, si vous faites naître chez vous." },
         { title: "Registre d'élevage", description: <>Mouvements, soins et inventaire sortent en PDF. La fiche par bande demandée pour les volailles se remplit à la main, sur un modèle à télécharger depuis la page <Link href="/registre-elevage" className={LIEN}>registre d&apos;élevage</Link>.</> },
@@ -93,7 +94,7 @@ export default function Page() {
       workflow={[
         { title: "Ouvrir le lot", description: "Profil d'élevage, date d'arrivée, effectif, provenance et prix d'achat." },
         { title: "Noter chaque jour en deux lignes", description: "Aliment distribué et œufs ramassés, et les soins s'il y en a. Depuis le téléphone, l'écran est le même." },
-        { title: "Clôturer", description: "Une fois tous les animaux sortis, le lot se clôture. Sa fiche garde l'achat, les dépenses et les recettes d'abattage." },
+        { title: "Clôturer", description: "Quand la bande est partie, le lot se clôture. S'il reste des têtes au compteur, des pertes par exemple, Gleba vous le dit et, si vous confirmez, les sort du registre à la date du jour. Sa fiche garde l'achat, les dépenses et les recettes d'abattage." },
       ]}
       limits="Il ne pilote ni couveuse, ni bâtiment, ni pesage automatique, et ne suit pas le mirage. Dans un lot suivi en bloc, les pertes ne se décomptent pas : notez-les sur la fiche de bande. Il ne remplit aucune déclaration à votre place."
       appel={{ titre: "Ouvrez un lot de poules", texte: "Un profil, un effectif, le ramassage d'aujourd'hui : au bout d'une semaine, le taux de ponte est là. La ferme de démonstration suit une trentaine de poules Marans et se visite sans compte." }}

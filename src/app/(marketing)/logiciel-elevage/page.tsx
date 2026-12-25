@@ -82,7 +82,7 @@ export default function Page() {
             <>
               <p>
                 Un lot de poulets se suit en bloc, une chèvre laitière se suit une par une. Gleba accepte les deux dans
-                la même ferme. Vous composez un lot, vous en sortez un animal, vous clôturez le lot une fois vide. Son
+                la même ferme. Vous composez un lot, vous en sortez un animal, vous clôturez le lot quand il est parti. Son
                 économie se lit d&apos;un bloc&nbsp;: achat, aliments, soins, abattages vendus.
               </p>
               <p>

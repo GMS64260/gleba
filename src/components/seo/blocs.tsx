@@ -96,38 +96,60 @@ export function Etapes({ items }: { items: Fait[] }) {
   );
 }
 
-/** Tableau de référence : l'en-tête reste associé à ses lignes, défile seul sur téléphone. */
+/**
+ * Tableau de référence. Sur téléphone, chaque ligne devient une fiche : son
+ * titre, puis chaque valeur en face du nom de sa colonne. `serre` garde le
+ * tableau tel quel quand les cellules tiennent en un mot ou deux.
+ */
 export function Tableau({
   legende,
   colonnes,
   lignes,
   note,
+  serre = false,
 }: {
   legende: string;
   colonnes: string[];
   lignes: { cle: string; cellules: React.ReactNode[] }[];
   note?: React.ReactNode;
+  serre?: boolean;
 }) {
+  // À deux colonnes, la valeur se lit sous le titre : le nom de colonne n'apprend rien.
+  const nommer = colonnes.length > 2;
+  const c = serre
+    ? { entete: "", cellule: "max-sm:px-3", ligne: "", titre: "max-sm:px-3", valeur: "" }
+    : {
+        entete: "max-sm:sr-only",
+        cellule: "",
+        ligne: "max-sm:block max-sm:px-4 max-sm:py-4",
+        titre: "max-sm:block max-sm:p-0 max-sm:text-[16px]",
+        valeur: nommer
+          ? "max-sm:mt-2 max-sm:grid max-sm:grid-cols-[6.75rem_minmax(0,1fr)] max-sm:gap-x-3 max-sm:p-0 max-sm:before:text-[14px] max-sm:before:text-ardoise max-sm:before:content-[attr(data-colonne)]"
+          : "max-sm:mt-1.5 max-sm:block max-sm:p-0",
+      };
   return (
     <figure>
-      <div tabIndex={0} role="region" aria-label={legende} className="overflow-x-auto rounded-xl border border-lin bg-craie focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sauge">
-        <table className="w-full min-w-[40rem] border-collapse text-left text-[15px] leading-snug text-encre">
+      <div className="overflow-x-auto rounded-xl border border-lin bg-craie">
+        {/* Les rôles sont redits : passées en blocs, les lignes perdent leur sens de tableau dans certains lecteurs d'écran. */}
+        <table role="table" className="w-full border-collapse text-left text-[15px] leading-snug text-encre">
           <caption className="sr-only">{legende}</caption>
-          <thead>
-            <tr className="border-b border-lin bg-papier">
-              {colonnes.map((c) => (
-                <th key={c} scope="col" className="px-4 py-3 align-bottom font-semibold">{insecables(c)}</th>
+          <thead role="rowgroup" className={c.entete}>
+            <tr role="row" className="border-b border-lin bg-papier">
+              {colonnes.map((nom) => (
+                <th key={nom} role="columnheader" scope="col" className={`px-4 py-3 align-bottom font-semibold ${c.cellule}`}>{insecables(nom)}</th>
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup" className={serre ? "" : "max-sm:block"}>
             {lignes.map(({ cle, cellules }) => (
-              <tr key={cle} className="border-b border-lin-doux last:border-0">
+              <tr key={cle} role="row" className={`border-b border-lin-doux last:border-0 ${c.ligne}`}>
                 {cellules.map((cellule, i) =>
                   i === 0 ? (
-                    <th key={i} scope="row" className="px-4 py-3 align-top font-semibold">{insecables(cellule)}</th>
+                    <th key={i} role="rowheader" scope="row" className={`px-4 py-3 align-top font-semibold ${c.titre}`}>{insecables(cellule)}</th>
                   ) : (
-                    <td key={i} className="px-4 py-3 align-top">{insecables(cellule)}</td>
+                    <td key={i} role="cell" data-colonne={colonnes[i]} className={`px-4 py-3 align-top ${c.cellule} ${c.valeur}`}>
+                      <div>{insecables(cellule)}</div>
+                    </td>
                   ),
                 )}
               </tr>

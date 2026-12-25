@@ -89,6 +89,7 @@ export default function Page() {
           contenu: (
             <Tableau
               legende="Exemple de calcul du coût du litre de lait"
+              serre
               colonnes={["Poste du mois", "Valeur"]}
               lignes={COUT}
               note={
