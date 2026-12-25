@@ -121,3 +121,48 @@ jobs:
           path: ${{ runner.temp }}/pages
           retention-days: 1
           compression-level: 0
+
+  tableurs:
+    name: tableurs
+    if: contains(github.event.head_commit.message, '[tableurs]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: LibreOffice
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libreoffice-calc poppler-utils python3-openpyxl fonts-liberation > /dev/null
+      - name: Ouvrir, recalculer, imprimer
+        run: |
+          S="$RUNNER_TEMP/tableurs"; mkdir -p "$S"
+          for f in $(find public -name '*.xlsx'); do
+            soffice --headless --convert-to 'xlsx:Calc MS Excel 2007 XML' --outdir "$S/recalcul" "$f" > /dev/null
+            soffice --headless --convert-to pdf --outdir "$S/pdf" "$f" > /dev/null
+            b=$(basename "$f" .xlsx); pdftoppm -r 45 -jpeg "$S/pdf/$b.pdf" "$S/$b"
+          done
+          python3 - "$S" <<'EOF'
+          import glob, os, sys
+          import openpyxl
+          dossier = sys.argv[1]
+          for source in glob.glob("public/**/*.xlsx", recursive=True):
+              formules = openpyxl.load_workbook(source)
+              valeurs = openpyxl.load_workbook(os.path.join(dossier, "recalcul", os.path.basename(source)), data_only=True)
+              print("==", source, "onglets :", ", ".join(formules.sheetnames))
+              for feuille in formules:
+                  calcul = valeurs[feuille.title]; n = vides = 0; fautes = []; exemples = []
+                  for ligne in feuille.iter_rows():
+                      for c in ligne:
+                          if not (isinstance(c.value, str) and c.value.startswith("=")): continue
+                          n += 1; v = calcul[c.coordinate].value
+                          if v in (None, ""): vides += 1
+                          elif isinstance(v, str) and v.startswith(("#", "Err:")): fautes.append(f"{c.coordinate}={v} ({c.value[:80]})")
+                          elif len(exemples) < 6: exemples.append(f"{c.coordinate}={v}")
+                  if n: print(f"  {feuille.title} : {n} formules, {vides} vides, {len(fautes)} en erreur", fautes[:8], exemples)
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tableurs
+          path: ${{ runner.temp }}/tableurs
+          retention-days: 1
