@@ -1,0 +1,123 @@
+# Atelier temporaire du lot « vitrine » : rend les prises 3D du film et ouvre
+# toutes les pages publiques dans un navigateur. Retiré avant la fusion.
+name: Atelier vitrine
+
+on:
+  push:
+    branches: [feat/vitrine-seo-20261225]
+
+permissions:
+  contents: read
+
+jobs:
+  prises:
+    name: prises ${{ matrix.prise }} ${{ matrix.plage }}
+    if: contains(github.event.head_commit.message, '[prises]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { prise: aube, plage: "109-134" }
+          - { prise: aube, plage: "135-160" }
+          - { prise: soir, plage: "0-40" }
+          - { prise: soir, plage: "41-81" }
+          - { prise: soir, plage: "82-122" }
+          - { prise: soir, plage: "123-163" }
+          - { prise: soir, plage: "164-204" }
+          - { prise: verger, plage: "0-40" }
+          - { prise: verger, plage: "41-81" }
+          - { prise: verger, plage: "82-122" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/preparer
+      - name: Navigateur sans écran
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund playwright@1.61.1
+          npx playwright install --with-deps --only-shell chromium
+      - name: Rendu
+        run: |
+          mkdir -p "$RUNNER_TEMP/prises"
+          node scripts/vitrine/film/prises3d.mjs "$RUNNER_TEMP/prises" "$PRISE"
+          rm -f "$RUNNER_TEMP/prises/scene.js"
+        env:
+          PRISE: ${{ matrix.prise }}
+          PLAGE: ${{ matrix.plage }}
+          SECONDES: "1100"
+          PLAYWRIGHT_MODULE: ${{ runner.temp }}/pw/node_modules/playwright/index.mjs
+          GLEBA_MODELES: ${{ runner.temp }}/modeles
+          GLEBA_MODELES_ORIGINE: https://gleba.fr
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prise-${{ matrix.prise }}-${{ matrix.plage }}
+          path: ${{ runner.temp }}/prises
+          retention-days: 1
+          compression-level: 0
+
+  pages:
+    name: pages
+    if: contains(github.event.head_commit.message, '[pages]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4-alpine
+        env:
+          POSTGRES_PASSWORD: gleba_test
+          POSTGRES_DB: gleba_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d gleba_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: "postgresql://postgres:gleba_test@localhost:5432/gleba_test"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_FEATURE_BOUTIQUE: "true"
+      TZ: Europe/Paris
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/preparer
+      - name: Base et ferme de démonstration
+        run: |
+          npx prisma migrate deploy
+          npx tsx prisma/seed.ts
+          npx tsx prisma/seed-demo.ts || echo "::warning::ferme de démonstration non semée"
+        env:
+          ADMIN_EMAIL: "admin@example.test"
+          ADMIN_NAME: "Test Admin"
+          ADMIN_PASSWORD: "ci-only-password"
+      - name: Construction
+        run: npx next build
+        env:
+          GLEBA_TYPECHECK_PREALABLE: "1"
+          NODE_OPTIONS: "--max-old-space-size=6144"
+      - name: Contrôle des pages
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && (cd "$RUNNER_TEMP/pw" && npm init -y > /dev/null && npm install --no-audit --no-fund playwright@1.61.1)
+          cp -r public .next/standalone/public
+          mkdir -p .next/standalone/.next && cp -r .next/static .next/standalone/.next/static
+          (cd .next/standalone && node server.js > "$RUNNER_TEMP/serveur.log" 2>&1 &)
+          for i in $(seq 1 60); do curl -sf -o /dev/null http://127.0.0.1:3000/llms.txt && break; sleep 1; done
+          node scripts/vitrine/controle-pages.mjs http://127.0.0.1:3000 "$RUNNER_TEMP/pages"
+          tail -50 "$RUNNER_TEMP/serveur.log" > "$RUNNER_TEMP/pages/serveur.txt"
+        env:
+          PORT: "3000"
+          HOSTNAME: 127.0.0.1
+          NEXTAUTH_URL: http://127.0.0.1:3000
+          NEXTAUTH_SECRET: ci-only-secret-ci-only-secret-0000
+          AUTH_TRUST_HOST: "true"
+          CANAL: chrome
+          PLAYWRIGHT_MODULE: ${{ runner.temp }}/pw/node_modules/playwright/index.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pages
+          path: ${{ runner.temp }}/pages
+          retention-days: 1
+          compression-level: 0
