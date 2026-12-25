@@ -38,7 +38,8 @@ export interface EspeceResolue {
   horsCatalogue: boolean
 }
 
-const nomAffiche = (e: EspeceCandidate) => e.nom?.trim() || e.id
+/** Nom à proposer et à enregistrer : une espèce personnelle a un code pour identifiant. */
+export const nomEspeceArbre = (e: Pick<EspeceCandidate, "id" | "nom">) => e.nom?.trim() || e.id
 
 /**
  * Choisit l'entrée du référentiel désignée par la saisie, sans accès base.
@@ -53,7 +54,7 @@ export function choisirEspeceArbre(
   const libre = saisie.replace(/\s+/g, " ").trim()
   const cle = normalizeReferentielKey(libre)
   const correspondants = candidats.filter(
-    (e) => normalizeReferentielKey(nomAffiche(e)) === cle || normalizeReferentielKey(e.id) === cle,
+    (e) => normalizeReferentielKey(nomEspeceArbre(e)) === cle || normalizeReferentielKey(e.id) === cle,
   )
   if (correspondants.length === 0) {
     return { espece: libre, especeId: null, horsCatalogue: true }
@@ -62,7 +63,7 @@ export function choisirEspeceArbre(
     ((TYPES_ESPECE_ARBRE as readonly string[]).includes(e.type) ? 0 : 10) +
     (e.userId === userId ? 0 : e.userId == null ? 1 : 2)
   const retenue = [...correspondants].sort((a, b) => rang(a) - rang(b))[0]
-  return { espece: nomAffiche(retenue), especeId: retenue.id, horsCatalogue: false }
+  return { espece: nomEspeceArbre(retenue), especeId: retenue.id, horsCatalogue: false }
 }
 
 export interface ParcelleCandidate {

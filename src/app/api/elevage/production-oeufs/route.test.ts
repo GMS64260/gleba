@@ -68,6 +68,17 @@ it("la liste garde une ponte future corrigeable sans la compter comme produite",
   }
 })
 
+it("`annee=all` lit toutes les années : le bandeau « Premiers pas » ne revient pas au 1er janvier", async () => {
+  mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+  mocks.productionFindMany.mockResolvedValue([{ id: 1, date: new Date("2025-11-03"), quantite: 20 }])
+  mocks.productionAggregate.mockResolvedValue({ _count: 1, _sum: { quantite: 20 } })
+  const res = await GET(new NextRequest("http://localhost/api/elevage/production-oeufs?annee=all&limit=1"))
+  expect(res.status).toBe(200)
+  expect((await res.json()).data).toHaveLength(1)
+  expect(mocks.productionFindMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { userId: "user-1", date: {} }, take: 1 }))
+  expect(Object.keys(mocks.productionAggregate.mock.lastCall![0].where.date)).toEqual(["lte"])
+})
+
 const LOT_PINTADES = {
   id: 71,
   quantiteInitiale: 2,

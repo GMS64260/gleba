@@ -44,6 +44,7 @@ import {
   quantitesNonNulles,
   type QuantiteParUnite,
 } from "@/lib/recolte/quantites"
+import { formatNombre } from "@/lib/format-utils"
 
 interface RecoltePrevue {
   periode: string
@@ -325,7 +326,7 @@ function RecoltesPrevuesContent() {
                         {formatQuantiteParUnite(r.totalParUnite ?? {})}
                       </TableCell>
                       <TableCell className="text-right">
-                        {r.totalSurface.toFixed(1)}
+                        {formatNombre(r.totalSurface, 1)}
                       </TableCell>
                     </TableRow>
                   ))}

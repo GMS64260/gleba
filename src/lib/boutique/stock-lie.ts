@@ -14,10 +14,18 @@ import { stockEstDenombrable } from '@/lib/commercial/stock-types'
 /**
  * Stocks que la boutique sait vendre aujourd'hui (FIFO natif). `fromage` :
  * la référence est le type de fromage de la cave (« Tomme »), servi sur ses
- * lots prêts du plus ancien au plus récent, à la pièce.
+ * lots prêts du plus ancien au plus récent, à la pièce. `fruit` : l'espèce et
+ * la variété de l'arbre (`cleFruits`), servies au kilo sur les récoltes du
+ * verger, de la plus ancienne à la plus récente.
  */
-export const TYPES_STOCK_LIE = ['oeufs', 'ruche', 'fromage'] as const
+export const TYPES_STOCK_LIE = ['oeufs', 'ruche', 'fromage', 'fruit'] as const
+/**
+ * Stocks qui se vendent aussi « à produire ». Les autres attendent un écran qui
+ * montre ces besoins : une commande sans stock n'apparaîtrait nulle part.
+ */
+export const TYPES_A_PRODUIRE: readonly string[] = ['oeufs', 'ruche']
 export const REF_FROMAGE_MAX = 100
+const REF_FRUITS_MAX = 120
 export type TypeStockLie = (typeof TYPES_STOCK_LIE)[number]
 export interface StockLie { type: TypeStockLie; ref: string; conditionnement: number }
 export interface ChampsStockLie { stockLieType: string | null; stockLieRef: string | null; stockLieConditionnement: number | null }
@@ -43,6 +51,23 @@ const MILLI = 1000
 
 export class ErreurStockLie extends Error {
   constructor(message: string, public champ = 'stockLie') { super(message); this.name = 'ErreurStockLie' }
+}
+
+/** Fruits d'un arbre tels qu'on les vend : espèce et variété, sinon le nom de l'arbre. */
+export function libelleFruits(arbre: { nom: string; espece?: string | null; variete?: string | null }): string {
+  const espece = arbre.espece?.trim(), variete = arbre.variete?.trim()
+  return espece ? (variete ? `${espece} · ${variete}` : espece) : arbre.nom.trim() || 'Fruits du verger'
+}
+/** Référence du stock de fruits : « pommier » et « Pommier » sont le même stock. */
+export function cleFruits(libelle: string): string {
+  return libelle.trim().replace(/\s+/g, ' ').toLocaleLowerCase('fr-FR').slice(0, REF_FRUITS_MAX)
+}
+/** Référence du stock que la boutique relie à cet article ; `null` si elle ne le relie pas. */
+export function refStockLie(a: { type: string; id: string; groupe?: string }): string | null {
+  if (!(TYPES_STOCK_LIE as readonly string[]).includes(a.type)) return null
+  if (a.type === 'fromage') return a.groupe || null
+  if (a.type === 'fruit') return a.groupe ? cleFruits(a.groupe) : null
+  return a.id
 }
 
 export function cleStockLie(lie: Pick<StockLie, 'type' | 'ref'>) { return `${lie.type}:${lie.ref}` }
@@ -73,12 +98,14 @@ export function validerStockLie(brut: unknown, uniteStock?: string): StockLie | 
   if (typeof brut !== 'object') throw new ErreurStockLie('Stock lié invalide.')
   const { type, ref, conditionnement } = brut as Record<string, unknown>
   if (typeof type !== 'string' || !(TYPES_STOCK_LIE as readonly string[]).includes(type))
-    throw new ErreurStockLie('Choisissez le stock à vendre : œufs, produit de la ruche ou fromage de la cave.')
-  const reference = type === 'oeufs' ? 'stock' : typeof ref === 'string' ? ref.trim() : ''
+    throw new ErreurStockLie('Choisissez le stock à vendre : œufs, produit de la ruche, fromage de la cave ou fruits du verger.')
+  const saisie = typeof ref === 'string' ? ref.trim() : ''
+  const reference = type === 'oeufs' ? 'stock' : type === 'fruit' ? cleFruits(saisie) : saisie
   if (type === 'ruche' && !(PRODUITS_RUCHE as readonly string[]).includes(reference))
     throw new ErreurStockLie('Choisissez le produit de la ruche à vendre.')
   if (type === 'fromage' && (!reference || reference.length > REF_FROMAGE_MAX))
     throw new ErreurStockLie('Choisissez le fromage de la cave à vendre.')
+  if (type === 'fruit' && !reference) throw new ErreurStockLie('Choisissez les fruits du verger à vendre.')
   const c = nombre(conditionnement)
   if (!Number.isFinite(c) || c <= 0 || c > CONDITIONNEMENT_MAX || Math.abs(c * MILLI - Math.round(c * MILLI)) > 1e-6)
     throw new ErreurStockLie('Conditionnement : indiquez la quantité de stock contenue dans une unité vendue (par exemple 12 pour une douzaine d’œufs, 0,5 pour un pot de 500 g).', 'stockLieConditionnement')

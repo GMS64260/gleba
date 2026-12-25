@@ -37,6 +37,7 @@ import {
   fusionnerStocksBas,
   rappelsArrosageCritique,
 } from "./detect"
+import { jourLocalISO } from "@/lib/jour-civil"
 import {
   resumeTachesItpSemaine,
   semaineCourante,
@@ -335,17 +336,19 @@ export async function chargerTachesDuJour(userId: string): Promise<TacheJour[]> 
   const start = debutDeJournee()
   const end = finDeJournee()
 
+  // `end` est le minuit de demain, exclu : une date calculée par l'itinéraire
+  // est à cet instant-là. Culture terminée : même règle que `/taches`.
   const [semis, plantations, recoltes, culturesMures, arrosages] = await Promise.all([
     prisma.culture.findMany({
-      where: { userId, dateSemis: { gte: start, lte: end } },
+      where: { userId, dateSemis: { gte: start, lt: end }, OR: [{ terminee: null }, { semisFait: true }] },
       select: CULTURE_SELECT,
     }),
     prisma.culture.findMany({
-      where: { userId, datePlantation: { gte: start, lte: end } },
+      where: { userId, datePlantation: { gte: start, lt: end }, OR: [{ terminee: null }, { plantationFaite: true }] },
       select: CULTURE_SELECT,
     }),
     prisma.culture.findMany({
-      where: { userId, dateRecolte: { gte: start, lte: end } },
+      where: { userId, dateRecolte: { gte: start, lt: end }, OR: [{ terminee: null }, { recolteFaite: true }] },
       select: CULTURE_SELECT,
     }),
     // Récoltes mûres du jour : cultures sans dateRecolte planifiée dont la
@@ -525,18 +528,18 @@ async function chargerAssociations(especesIds: string[], userId: string) {
 }
 
 /** Tâches (semis/plantation/récolte) dont l'échéance est dépassée et non faites. */
-async function detecterTachesEnRetard(userId: string): Promise<AlerteUrgente[]> {
+export async function detecterTachesEnRetard(userId: string): Promise<AlerteUrgente[]> {
   const start = debutDeJournee()
   const cultures = await prisma.culture.findMany({
     where: {
       userId,
-      semisFait: false,
-      plantationFaite: false,
       recolteFaite: false,
       terminee: null,
+      // Étape par étape, comme `/taches` : une plante semée en pépinière dont
+      // la plantation est passée, ou plantée et jamais récoltée, est en retard.
       OR: [
-        { dateSemis: { not: null, lt: start } },
-        { datePlantation: { not: null, lt: start } },
+        { semisFait: false, plantationFaite: false, dateSemis: { not: null, lt: start } },
+        { plantationFaite: false, datePlantation: { not: null, lt: start } },
         // Une récolte n'est en retard qu'une fois sa FENÊTRE close. Le filtre
         // portait sur `dateRecolte`, qui n'en est que le début : une culture
         // récoltée sur plusieurs semaines était déclarée en retard dès le
@@ -553,16 +556,19 @@ async function detecterTachesEnRetard(userId: string): Promise<AlerteUrgente[]> 
       datePlantation: true,
       dateRecolte: true,
       finRecolte: true,
+      semisFait: true,
+      plantationFaite: true,
       espece: { select: { nom: true } },
       planche: { select: { nom: true } },
     },
   })
 
+  const libelles = { semis: "Semis", plantation: "Plantation", recolte: "Récolte" } as const
   const urgentes: AlerteUrgente[] = []
   for (const culture of cultures) {
-    const actions: Array<{ kind: "semis" | "plantation" | "recolte"; date: Date }> = []
-    if (culture.dateSemis) actions.push({ kind: "semis", date: culture.dateSemis })
-    if (culture.datePlantation) actions.push({ kind: "plantation", date: culture.datePlantation })
+    const actions: Array<{ kind: keyof typeof libelles; date: Date }> = []
+    if (culture.dateSemis && !culture.semisFait && !culture.plantationFaite) actions.push({ kind: "semis", date: culture.dateSemis })
+    if (culture.datePlantation && !culture.plantationFaite) actions.push({ kind: "plantation", date: culture.datePlantation })
     // L'échéance d'une récolte est la fin de sa fenêtre, pas son début.
     const echeanceRecolte = finDeCycle(culture)
     if (echeanceRecolte) actions.push({ kind: "recolte", date: echeanceRecolte })
@@ -570,15 +576,18 @@ async function detecterTachesEnRetard(userId: string): Promise<AlerteUrgente[]> 
     if (enRetard.length === 0) continue
 
     const { kind, date } = enRetard[0]
-    const jours = Math.max(1, Math.floor((start.getTime() - date.getTime()) / 86_400_000))
+    // Jours civils : une date calculée par l'itinéraire est à minuit LOCAL,
+    // `toISOString` annonçait la veille du jour écrit sur la fiche.
+    const jour = jourLocalISO(date)
+    const jours = Math.max(1, Math.round((Date.parse(jourLocalISO(start)) - Date.parse(jour)) / 86_400_000))
     const especeNom = culture.espece?.nom ?? culture.especeId
     const planche = culture.planche?.nom
     urgentes.push({
       type: "tache-retard",
-      titre: `${kind} en retard de ${jours} jour${jours > 1 ? "s" : ""}`,
-      message: `${kind[0].toUpperCase()}${kind.slice(1)} « ${especeNom} »${
+      titre: `${libelles[kind].toLowerCase()} en retard de ${jours} jour${jours > 1 ? "s" : ""}`,
+      message: `${libelles[kind]} « ${especeNom} »${
         planche ? ` (planche ${planche})` : ""
-      } prévu le ${formatDateFr(date.toISOString().split("T")[0])} et toujours non fait.`,
+      } prévu${kind === "semis" ? "" : "e"} le ${formatDateFr(jour)}, pas encore fait${kind === "semis" ? "" : "e"}.`,
       key: `tache-retard:${kind}:${culture.id}`,
     })
   }

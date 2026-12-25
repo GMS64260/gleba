@@ -10,9 +10,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi, getUserId } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
-import { fetchOpenMeteoForecast, fetchOpenMeteoHistory, resumerPluie } from '@/lib/meteo'
-import { jourCivilLocalISO } from '@/lib/irrigation-meteo-decision'
+import { fetchOpenMeteoForecast } from '@/lib/meteo'
 import { estSousAbri } from '@/lib/irrigation/abri'
+import { chargerMeteoBilan, joursSansPluieRecue, pluieSeptDerniersJours } from '@/lib/irrigation/meteo-bilan'
 
 export interface PluviometriePlancheResponse {
   plancheId: string
@@ -23,12 +23,12 @@ export interface PluviometriePlancheResponse {
   sousAbri: boolean
   pluviometrie: {
     previsions: { date: string; mm: number; proba: number }[]  // 7 prochains jours
-    historique: { date: string; mm: number }[]    // jours mesurés des 30 derniers jours
-    total7j: number | null    // null : archive en panne ou pas encore publiée
+    historique: { date: string; mm: number }[]    // 30 derniers jours, hier compris
+    total7j: number | null    // null : pluie passée inconnue
     total30j: number | null
-    /** Aucun jour mesuré : les cumuls sont inconnus, pas nuls. */
+    /** Pluie passée indisponible : les cumuls sont inconnus, pas nuls. */
     historiqueIndisponible?: boolean
-    joursSansPluie: number    // jours mesurés consécutifs sans pluie (< 1 mm) jusqu'à hier
+    joursSansPluie: number    // même compteur que le conseil d'irrigation, aujourd'hui compris ; 0 si inconnu
     prochainePluie: string | null  // date ISO de la prochaine pluie prévue >= 5mm
     prochaineQuantite: number
   } | null
@@ -90,7 +90,7 @@ export async function GET(request: NextRequest) {
     const lat = planche.parcelleGeo?.centroidLat
     const lng = planche.parcelleGeo?.centroidLng
 
-    if (!lat || !lng) {
+    if (lat == null || lng == null) {
       return NextResponse.json({
         plancheId: planche.id,
         plancheNom: planche.nom,
@@ -102,32 +102,17 @@ export async function GET(request: NextRequest) {
       } satisfies PluviometriePlancheResponse)
     }
 
-    // Bornes en jours civils du serveur : en jours UTC, la fenêtre glissait
-    // d'un jour entre minuit et 1 h ou 2 h du matin.
-    const today = new Date()
-    const thirtyDaysAgo = new Date(today)
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30)
-    const yesterday = new Date(today)
-    yesterday.setDate(yesterday.getDate() - 1)
-
-    // Archive et prévisions ensemble. Une panne d'archive ne coupe pas les
-    // prévisions, mais elle est dite : `null` et non une liste vide, qui se
-    // lisait « 0 mm sur 30 jours ».
-    const [historiqueRaw, forecast] = await Promise.all([
-      fetchOpenMeteoHistory(lat, lng, jourCivilLocalISO(thirtyDaysAgo), jourCivilLocalISO(yesterday))
-        .catch(() => null),
+    // Pluie passée : la série du bilan hydrique, pour que la planche et son
+    // conseil d'irrigation donnent le même cumul. L'archive seule ignorait les
+    // derniers jours, pas encore publiés : l'orage d'hier manquait. Son échec
+    // ne coupe pas les prévisions, mais il est dit (`null`, jamais 0 mm).
+    const [bilan, forecast] = await Promise.all([
+      chargerMeteoBilan(lat, lng).catch(() => null),
       fetchOpenMeteoForecast(lat, lng),
     ])
     const previsions = forecast.daily
-
-    // Seuls les jours publiés par l'archive comptent : rangés à 0 mm, les
-    // jours en attente passaient pour des jours secs.
-    const mesures = (historiqueRaw ?? []).filter(d => !d.precipitationInconnue)
-    const historiqueIndisponible = mesures.length === 0
-    const historique = mesures.map(d => ({
-      date: d.date,
-      mm: Math.round(d.precipitation * 10) / 10,
-    }))
+    const derniers30j = bilan?.historique.slice(-30) ?? []
+    const historique = derniers30j.map(d => ({ date: d.date, mm: Math.round(d.pluie * 10) / 10 }))
 
     // Formater les prévisions (garder seulement date, mm, proba)
     const previsionsFmt = previsions.map(d => ({
@@ -135,15 +120,6 @@ export async function GET(request: NextRequest) {
       mm: Math.round(d.precipitation * 10) / 10,
       proba: (d as typeof d & { precipitationProba?: number }).precipitationProba ?? 0,
     }))
-
-    // Cumuls sur les jours civils demandés, pas sur les « 7 derniers éléments »
-    // (qui remontaient plus loin dès qu'un jour récent manquait).
-    const debut7j = new Date(today)
-    debut7j.setDate(debut7j.getDate() - 7)
-    const borne7j = jourCivilLocalISO(debut7j)
-    const total7j = historique.filter(d => d.date >= borne7j).reduce((sum, d) => sum + d.mm, 0)
-    const total30j = historique.reduce((sum, d) => sum + d.mm, 0)
-    const { joursSansPluie } = resumerPluie(mesures)
 
     // Prochaine pluie >= 5mm
     let prochainePluie: string | null = null
@@ -166,10 +142,10 @@ export async function GET(request: NextRequest) {
       pluviometrie: {
         historique,
         previsions: previsionsFmt,
-        total7j: historiqueIndisponible ? null : Math.round(total7j * 10) / 10,
-        total30j: historiqueIndisponible ? null : Math.round(total30j * 10) / 10,
-        joursSansPluie,
-        ...(historiqueIndisponible ? { historiqueIndisponible: true } : {}),
+        total7j: bilan ? Math.round(pluieSeptDerniersJours(bilan) * 10) / 10 : null,
+        total30j: bilan ? Math.round(derniers30j.reduce((sum, d) => sum + d.pluie, 0) * 10) / 10 : null,
+        joursSansPluie: bilan ? joursSansPluieRecue(bilan) : 0,
+        ...(bilan ? {} : { historiqueIndisponible: true }),
         prochainePluie,
         prochaineQuantite,
       },

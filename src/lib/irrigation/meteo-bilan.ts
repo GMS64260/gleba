@@ -197,8 +197,7 @@ export async function aligner7DerniersJours(
       const archive = parDate.get(j.date)
       if (!archive) return null
       // La pluie est désormais celle du bilan (prévision des jours passés
-      // quand l'archive ne l'a pas publiée) : elle n'est plus inconnue, sinon
-      // `resumerPluie` l'écarte du cumul que l'écran affiche à côté.
+      // quand l'archive ne l'a pas publiée) : elle n'est plus inconnue.
       const jour: MeteoJournaliere = { ...archive, precipitation: j.pluie, et0: j.et0 }
       delete jour.precipitationInconnue
       return jour

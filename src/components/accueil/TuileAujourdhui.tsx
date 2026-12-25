@@ -150,10 +150,12 @@ export function TuileAujourdhui({
     recoltesCreees.current.set(e.id, resultat.recolteId)
     if (resultat.recolteId !== null) setDerniereRecolte({ id: resultat.recolteId, elementId: e.id, nom: saisie.especeNom })
     poserPhase(e.id, "fait")
+    // Un seul message tient à l'écran : l'avertissement y remplace le détail.
     notifierEnregistrement({
       titre: "Récolte notée",
-      detail: `${quantite.toLocaleString("fr-FR")} ${saisie.unite} · ${saisie.especeNom}${saisie.plancheNom ? ` · ${saisie.plancheNom}` : ""}`,
+      detail: resultat.avertissement ?? `${quantite.toLocaleString("fr-FR")} ${saisie.unite} · ${saisie.especeNom}${saisie.plancheNom ? ` · ${saisie.plancheNom}` : ""}`,
       annuler: () => annuler(e),
+      recolte: resultat.reponse,
     })
     programmerRepli(e)
   }

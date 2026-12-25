@@ -749,6 +749,15 @@ export function GardenView({
 
     const alreadySelected = isItemSelected(type, id)
 
+    // Au doigt, faire défiler un plan couvert de planches en déplaçait une,
+    // enregistrée aussitôt : un élément se touche d'abord, puis se glisse.
+    if (e.pointerType === 'touch' && !alreadySelected) {
+      const scroller = scrollRef.current
+      panStart.current = { clientX: e.clientX, clientY: e.clientY, scrollLeft: scroller?.scrollLeft ?? 0, scrollTop: scroller?.scrollTop ?? 0 }
+      setPanning(true)
+      return
+    }
+
     if (alreadySelected && selection.length > 1) {
       // Start group drag
       setGroupDrag({ startX: svgP.x, startY: svgP.y, lastX: svgP.x, lastY: svgP.y })
@@ -945,10 +954,11 @@ export function GardenView({
     }
   }
 
-  const finishInteraction = () => {
-    // Fin du pan : un clic sans mouvement sur le fond désélectionne tout
+  const finishInteraction = (touche: SelectionItem[] | null) => {
+    // Fin du pan : un clic sans mouvement sur le fond désélectionne tout ;
+    // sur un élément touché au doigt, il le sélectionne.
     if (panStart.current) {
-      if (!hasMoved) onSelectionChange?.([])
+      if (!hasMoved) onSelectionChange?.(touche ?? [])
       panStart.current = null
       setPanning(false)
       setHasMoved(false)
@@ -1032,7 +1042,7 @@ export function GardenView({
       return
     }
 
-    if (activePointers.current.size === 0) finishInteraction()
+    if (activePointers.current.size === 0) finishInteraction(activation)
     if (activation?.length) onSelectionActivate?.(activation)
   }
 

@@ -76,6 +76,8 @@ import {
   confirmerSauvegarde,
   enAttenteHorsVue,
   fusionnerRechargement,
+  type AnnonceSauvegarde,
+  type RefusSauvegarde,
 } from "@/lib/jardin/rechargement-plan"
 import { parcelleDeCreation } from "@/lib/jardin/filtre-parcelle"
 import { legendePlan, planchesParEspece as indexerPlanchesParEspece } from "@/lib/jardin/legende-plan"
@@ -109,7 +111,7 @@ import { Combobox } from "@/components/ui/combobox"
 import { useToast } from "@/hooks/use-toast"
 import { useSettings } from "@/hooks/use-settings"
 import { confirmDialog } from "@/lib/global-dialog"
-import { todayLocalISO } from '@/lib/format-utils'
+import { todayLocalISO, formatNombre } from '@/lib/format-utils'
 import { jourLocalISO } from "@/lib/jour-civil"
 import { Textarea } from "@/components/ui/textarea"
 import { parcelleCompatibleVerger } from "@/lib/verger/lot-arbres"
@@ -172,11 +174,6 @@ interface ObjetJardin {
   rotation2D: number
   couleur: string | null
   parcelleGeoId?: string | null
-}
-
-interface Espece {
-  id: string
-  couleur: string | null
 }
 
 interface Arbre {
@@ -306,6 +303,7 @@ const OBJET_PERSISTE = champsPersistes<ObjetJardin>([
   "posY",
   "rotation2D",
   "couleur",
+  "parcelleGeoId",
 ])
 const empreinteObjet = OBJET_PERSISTE.empreinte
 
@@ -349,17 +347,26 @@ export default function JardinPage() {
   )
 }
 
+type EnvoiPlan = (depart?: "ecran" | "fermeture") => Promise<void>
+
 function JardinExploitation() {
   const { contexte, contexteConfirme } = useExploitation()
+  // Quitter le plan envoie le geste encore dans son délai d'une seconde.
+  // Démonté avec la page seulement : jamais sur un changement d'exploitation.
+  const envoiAuDepartRef = React.useRef<EnvoiPlan | null>(null)
+  React.useLayoutEffect(() => {
+    const envoi = envoiAuDepartRef
+    return () => { void envoi.current?.("ecran") }
+  }, [])
   if (!contexteConfirme || !contexte?.tenantId) {
     return <div role="status">Chargement de l’exploitation…</div>
   }
   // Les données et les éditions en attente ne traversent jamais un changement
   // d'exploitation, même si les deux exploitations ont des identifiants communs.
-  return <JardinContent key={contexte.tenantId} />
+  return <JardinContent key={contexte.tenantId} envoiAuDepartRef={envoiAuDepartRef} />
 }
 
-function JardinContent() {
+function JardinContent({ envoiAuDepartRef }: { envoiAuDepartRef: React.MutableRefObject<EnvoiPlan | null> }) {
   const { toast } = useToast()
   const racinePlanRef = React.useRef<HTMLDivElement>(null)
   const entetePlanRef = React.useRef<HTMLDivElement>(null)
@@ -457,7 +464,6 @@ function JardinContent() {
     objets: new Set<string | number>(),
     arbres: new Set<string | number>(),
   })
-  const [, setEspeces] = React.useState<Espece[]>([])
   const [chargementPlanches, setIsLoading] = React.useState(true)
   const [vueChargee, setVueChargee] = React.useState<typeof vue | null>(null)
   const [erreurPlanches, setErreurPlanches] = React.useState(false)
@@ -471,7 +477,8 @@ function JardinContent() {
   const [hasChanges, setHasChanges] = React.useState(false)
 
   // Image de fond persistée côté serveur (satellite/drone) + outils du plan
-  const { fond, majReglages, decalerFond, televerserImage, supprimerImage } = useFondPlan(selectedParcelleId)
+  const { fond, erreur: fondNonLu, recharger: relireFond, majReglages, decalerFond, televerserImage, supprimerImage } = useFondPlan(selectedParcelleId)
+  const [parcellesNonLues, setParcellesNonLues] = React.useState(false)
   // Menus « Dupliquer » : au doigt, ouverts au clic et non à l'appui (D121).
   const menuCopiePlanche = useMenuOuvertAuClic()
   const menuCopieObjet = useMenuOuvertAuClic()
@@ -544,6 +551,12 @@ function JardinContent() {
    */
   const versionPlanRef = React.useRef(0)
   /**
+   * Dernier envoi échoué : refusé tel quel par le serveur, ou à rejouer (réseau,
+   * panne). Dit sur le plan jusqu'à réparation, là où un autre message ne
+   * l'efface pas : le plan à l'écran n'est pas celui qui est enregistré.
+   */
+  const [echecEnvoi, setEchecEnvoi] = React.useState<(AnnonceSauvegarde & { refus: boolean; vue: unknown[] }) | null>(null)
+  /**
    * Marque le plan comme modifié. Passe TOUJOURS par ici plutôt que par
    * `setHasChanges(true)` : la version avance en même temps, seul moyen pour
    * une sauvegarde qui se termine de savoir si elle a bien écrit le dernier
@@ -610,7 +623,7 @@ function JardinContent() {
   // sa position (sous TOUTES les planches du compte) sortait de la limite du
   // plan (posY ≤ 100 m), d'où un « Données invalides » muet.
   const [newPlanche, setNewPlanche] = React.useState({ nom: "", largeur: settings.defaultPlancheLargeur, longueur: settings.defaultPlancheLongueur, parcelleGeoId: "" })
-  const [newObjet, setNewObjet] = React.useState({ nom: "", type: "allee", largeur: 0.5, longueur: 5 })
+  const [newObjet, setNewObjet] = React.useState({ nom: "", type: "allee", largeur: 0.5, longueur: 5, parcelleGeoId: "" })
   const [newArbre, setNewArbre] = React.useState({ nom: "", type: "fruitier", espece: "", variete: "", fournisseur: "", envergure: 2, envergureAdulte: "" })
 
   // Mettre à jour les valeurs par défaut quand les settings changent
@@ -762,18 +775,6 @@ function JardinContent() {
     return purger
   }, [selectedParcelleId])
 
-  // Charger les especes pour la création de cultures
-  const fetchEspeces = React.useCallback(async () => {
-    try {
-      const response = await fetch("/api/especes?pageSize=200")
-      if (!response.ok) return
-      const data = await response.json()
-      setEspeces(data.data || [])
-    } catch {
-      // Ignorer
-    }
-  }, [])
-
   // Charger les arbres
   // Feedback Marc 2026-05-16 — V3 Bug 1 : avant ce fix, on chargeait
   // TOUS les arbres sans filtre, donc les 20 fruitiers du Verger
@@ -824,6 +825,8 @@ function JardinContent() {
   const couchesEnEchec = [
     coucheArbres.etat === "echec" ? "les arbres" : null,
     coucheObjets.etat === "echec" ? "les objets" : null,
+    parcellesNonLues ? "les parcelles" : null,
+    fondNonLu ? "l'image de fond" : null,
   ].filter((nom) => nom !== null)
   const couchesEnChargement = coucheArbres.etat === "chargement" || coucheObjets.etat === "chargement"
   const reessayerCouches = () => {
@@ -835,14 +838,17 @@ function JardinContent() {
       setCoucheObjets({ parcelle: selectedParcelleId, etat: "chargement" })
       void fetchObjets()
     }
+    if (parcellesNonLues) void fetchParcelles()
+    if (fondNonLu) void relireFond()
   }
 
   // Charger les parcelles
   const fetchParcelles = React.useCallback(async () => {
     try {
       const response = await fetch("/api/carte")
-      if (!response.ok) return
+      if (!response.ok) throw new Error("Erreur chargement")
       const data = await response.json()
+      setParcellesNonLues(false)
       setParcelles((data as ParcelleApi[]).map((p) => ({
         id: p.id,
         nom: p.nom,
@@ -853,7 +859,7 @@ function JardinContent() {
         arbreCount: p._count?.arbres ?? 0,
       })))
     } catch {
-      // Ignorer
+      setParcellesNonLues(true)
     }
   }, [])
 
@@ -1050,8 +1056,8 @@ function JardinContent() {
 
   // Charger arbres et données de reference une seule fois
   React.useEffect(() => {
-    Promise.all([fetchArbres(), fetchEspeces(), fetchParcelles(), fetchPlanchesSansParcelle(), fetchArbresSansParcelle()])
-  }, [fetchArbres, chargerArbres, fetchEspeces, fetchParcelles, fetchPlanchesSansParcelle, fetchArbresSansParcelle])
+    Promise.all([fetchArbres(), fetchParcelles(), fetchPlanchesSansParcelle(), fetchArbresSansParcelle()])
+  }, [fetchArbres, chargerArbres, fetchParcelles, fetchPlanchesSansParcelle, fetchArbresSansParcelle])
 
   // Le GPS et le plan utilisent deux repères indépendants : WGS84 pour le
   // relevé terrain, mètres SVG pour l'éditeur. Une capture issue de la
@@ -1499,8 +1505,9 @@ function JardinContent() {
     marquerChangement()
   }
 
-  // Sauvegarder les positions
-  const handleSave = async () => {
+  // Sauvegarder les positions. `depart` : on quitte le plan, rien ne rejouera
+  // cet envoi ; à la fermeture de l'onglet, il doit en plus lui survivre.
+  const handleSave = async (depart?: "ecran" | "fermeture") => {
     // Témoin d'ordre : incrémenté à chaque changement d'état du plan (effet
     // ci-dessous). Si un déplacement survient pendant l'écriture, le compteur
     // aura bougé et `hasChanges` doit rester armé (ticket cmsx6ak15).
@@ -1526,11 +1533,17 @@ function JardinContent() {
     const arbresModifies = arbresAEcrire.filter(a =>
       idsArbresHorsVue.has(a.id) || arbresSauvesRef.current.get(a.id) !== empreinteArbre(a)
     )
+    const annoncerEchec = (annonce: AnnonceSauvegarde, refus: boolean) => {
+      setEchecEnvoi({ ...annonce, refus, vue: [planches, objets, arbres] })
+      // Le bandeau part avec le plan : le message suit sur l'écran suivant.
+      if (depart) toast({ ...annonce, duration: Number.POSITIVE_INFINITY })
+    }
     setSaving(true)
     try {
       const planchePromises = planchesAEcrire.map(p =>
         fetch(`/api/planches/${encodeURIComponent(p.id)}`, {
           method: "PUT",
+          keepalive: depart === "fermeture",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             posX: p.posX,
@@ -1545,6 +1558,7 @@ function JardinContent() {
       const objetPromises = objetsAEcrire.map(o =>
         fetch(`/api/objets-jardin/${o.id}`, {
           method: "PUT",
+          keepalive: depart === "fermeture",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             nom: o.nom,
@@ -1554,7 +1568,8 @@ function JardinContent() {
             posX: o.posX,
             posY: o.posY,
             rotation2D: o.rotation2D,
-            couleur: o.couleur
+            couleur: o.couleur,
+            parcelleGeoId: o.parcelleGeoId
           })
         })
       )
@@ -1562,6 +1577,7 @@ function JardinContent() {
       const arbrePromises = arbresModifies.map(a =>
         fetch(`/api/arbres/${a.id}`, {
           method: "PUT",
+          keepalive: depart === "fermeture",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             nom: a.nom,
@@ -1601,35 +1617,73 @@ function JardinContent() {
       const results = await Promise.all([...planchePromises, ...objetPromises, ...arbrePromises])
       const reussi = results.every(r => r.ok)
 
+      // Un refus ne retient pas les autres : chaque élément accepté est à jour.
+      const accepte = (debut: number) => (_: unknown, i: number) => results[debut + i].ok
+      const debutObjets = planchesAEcrire.length
+      const debutArbres = debutObjets + objetsAEcrire.length
+      confirmerSauvegarde(planchesSauveesRef.current, planchesHorsVueRef.current, planchesAEcrire.filter(accepte(0)), empreintePlanche)
+      confirmerSauvegarde(objetsSauvesRef.current, objetsHorsVueRef.current, objetsAEcrire.filter(accepte(debutObjets)), empreinteObjet)
+      confirmerSauvegarde(arbresSauvesRef.current, arbresHorsVueRef.current, arbresModifies.filter(accepte(debutArbres)), empreinteArbre)
+      let refus: RefusSauvegarde | undefined
+      // Session expirée ou trop d'envois : cela passe, comme une panne.
+      let aCorriger = results.every(r => r.status < 500 && r.status !== 401 && r.status !== 429)
       if (reussi) {
-        confirmerSauvegarde(planchesSauveesRef.current, planchesHorsVueRef.current, planchesAEcrire, empreintePlanche)
-        confirmerSauvegarde(objetsSauvesRef.current, objetsHorsVueRef.current, objetsAEcrire, empreinteObjet)
-        confirmerSauvegarde(arbresSauvesRef.current, arbresHorsVueRef.current, arbresModifies, empreinteArbre)
+        setEchecEnvoi(null)
         if (versionPlanRef.current === versionAuDepart) setHasChanges(false)
       } else {
+        const premier = results.findIndex(r => !r.ok)
+        const planche = planchesAEcrire[premier]
+        const objet = objetsAEcrire[premier - debutObjets]
+        const arbre = arbresModifies[premier - debutArbres]
+        const corps = await results[premier].json().catch(() => null)
+        refus = {
+          element: planche ? `planche « ${planche.nom || planche.id} »`
+            : objet ? `objet « ${objet.nom || labelTypeObjet(objet.type)} »`
+            : arbre?.nom ? `arbre « ${arbre.nom} »` : "arbre",
+          motif: planche && !grilleDansLePlan([{ posX: planche.posX ?? 0, posY: planche.posY ?? 0 }])
+            ? "Le plan s'arrête à 100 m : rapprochez cette planche pour l'enregistrer."
+            : aCorriger && typeof corps?.error === "string" ? corps.error
+            : depart ? "Le serveur n'a pas pu l'enregistrer : à refaire sur le plan."
+            : "Le serveur n'a pas pu l'enregistrer. Nouvel essai automatique : gardez cette page ouverte.",
+          autres: results.filter(r => !r.ok).length - 1,
+        }
         // Un élément en file hors vue qui n'existe plus (404, supprimé
         // ailleurs) ne peut plus être écrit : le garder ferait échouer
-        // toutes les sauvegardes suivantes.
+        // toutes les sauvegardes suivantes. Le reste repart sans lui.
         const files = [
           ...planchesAEcrire.map(p => [planchesHorsVueRef.current, p.id] as const),
           ...objetsAEcrire.map(o => [objetsHorsVueRef.current, o.id] as const),
           ...arbresModifies.map(a => [arbresHorsVueRef.current, a.id] as const),
         ]
-        results.forEach((r, i) => { if (r.status === 404) files[i][0].delete(files[i][1]) })
+        results.forEach((r, i) => { if (r.status === 404 && files[i][0].delete(files[i][1])) aCorriger = false })
       }
       // Jamais « Plan sauvegardé » sans envoi (PLAN-01).
-      const annonce = annonceSauvegarde({ envoyes: results.length, differes: arbresDifferes.length, reussi })
-      if (annonce) toast(annonce)
+      const annonce = annonceSauvegarde({ envoyes: results.length, differes: arbresDifferes.length, reussi, refus })
+      if (annonce && !reussi) annoncerEchec(annonce, aCorriger)
+      else if (annonce) toast(annonce)
     } catch {
-      toast({
+      annoncerEchec({
         variant: "destructive",
-        title: "Erreur",
-        description: "Impossible de sauvegarder le plan"
-      })
+        title: "Plan non enregistré",
+        description: depart
+          ? "Pas de connexion au moment de quitter le plan : vos dernières modifications sont à refaire."
+          : "Pas de connexion. Vos modifications restent affichées et repartiront au retour du réseau : gardez cette page ouverte.",
+      }, false)
     } finally {
       setSaving(false)
     }
   }
+  // Le minuteur s'arrête avec la page : un geste suivi aussitôt d'un clic vers
+  // un autre écran, ou de la fermeture de l'onglet, était perdu sans un mot.
+  envoiAuDepartRef.current = hasChanges ? handleSave : null
+  React.useEffect(() => {
+    const fermer = () => { void envoiAuDepartRef.current?.("fermeture") }
+    window.addEventListener("pagehide", fermer)
+    return () => {
+      window.removeEventListener("pagehide", fermer)
+      envoiAuDepartRef.current = null
+    }
+  }, [envoiAuDepartRef])
 
   // Auto-save débounced (1s après le dernier changement)
   //
@@ -1652,10 +1706,14 @@ function JardinContent() {
     // mais l'effet sera rejoué à sa retombée (`saving` est en dépendance) et
     // réarmera le minuteur avec l'état le plus récent.
     if (saving) return
+    // Refusé tel quel : le même envoi le serait encore, chaque seconde. Tout
+    // changement du plan le relance ; une panne se rejoue, plus lentement.
+    const inchange = echecEnvoi !== null && [planches, objets, arbres].every((liste, i) => liste === echecEnvoi.vue[i])
+    if (inchange && echecEnvoi.refus) return
     if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
     autoSaveTimer.current = setTimeout(() => {
       handleSave()
-    }, 1000)
+    }, inchange ? 5000 : 1000)
     return () => {
       if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
     }
@@ -1704,9 +1762,6 @@ function JardinContent() {
     setShowNewPlancheDialog(true)
   }
 
-  // Limite de position acceptée par l'API (schéma planche : posX/posY ≤ 100 m).
-  const POS_MAX = 100
-
   // Planches de la parcelle cible, pour y trouver une position libre. L'état
   // `planches` ne porte que le filtre courant : si la cible est une autre
   // parcelle, on la lit à part, sinon la nouvelle planche se posait sur la
@@ -1739,13 +1794,13 @@ function JardinContent() {
 
     try {
       // Position libre : sous les planches de la MÊME parcelle (le plan se lit
-      // par parcelle), bornée à la limite du plan.
-      let maxY = 0
-      for (const p of await planchesDeLaParcelle(parcelleGeoId)) {
-        const bottom = (p.posY || 0) + (p.longueur || 2)
-        if (bottom > maxY) maxY = bottom
-      }
-      const posY = Math.max(0, Math.min(maxY + 0.5, POS_MAX - newPlanche.longueur))
+      // par parcelle), ou à leur droite au bout des 100 m du plan. Seulement
+      // bornée, la troisième planche de 50 m recouvrait la deuxième.
+      const { placements } = placerPlanches([
+        ...await planchesDeLaParcelle(parcelleGeoId),
+        { largeur: newPlanche.largeur, longueur: newPlanche.longueur, posX: null, posY: null },
+      ])
+      const { posX, posY } = placements[placements.length - 1]
 
       const response = await fetch("/api/planches", {
         method: "POST",
@@ -1755,7 +1810,7 @@ function JardinContent() {
           largeur: newPlanche.largeur,
           longueur: newPlanche.longueur,
           surface: newPlanche.largeur * newPlanche.longueur,
-          posX: 0,
+          posX,
           posY,
           parcelleGeoId: parcelleGeoId ?? undefined,
         })
@@ -1954,11 +2009,22 @@ function JardinContent() {
   }
 
   // Créer un nouvel objet
+  // Depuis « Toutes les parcelles », la sienne se choisit, comme pour une
+  // planche : sans parcelle, il manquait au plan de chacune sans un mot.
+  const parcelleObjetAChoisir = parcelles.length > 0 && !parcelleDeCreation(selectedParcelleId)
+  const ouvrirNouvelObjet = () => {
+    setNewObjet(o => ({ ...o, parcelleGeoId: parcelleFiltreCourante || (parcelles.length === 1 ? parcelles[0].id : "") }))
+    setShowNewObjetDialog(true)
+  }
   const handleCreateObjet = async () => {
     // Audit #35 : refuser les dimensions nulles (un champ vidé donnait 0 via
     // `parseFloat("")||0`) → objet créé mais invisible sur le plan.
     if (!newObjet.largeur || newObjet.largeur <= 0 || !newObjet.longueur || newObjet.longueur <= 0) {
       toast({ variant: "destructive", title: "Dimensions requises", description: "Largeur et longueur doivent être supérieures à 0." })
+      return
+    }
+    if (parcelleObjetAChoisir && !newObjet.parcelleGeoId) {
+      toast({ variant: "destructive", title: "Parcelle à choisir", description: "Indiquez la parcelle de l'objet, ou « Sans parcelle »." })
       return
     }
     try {
@@ -1983,7 +2049,7 @@ function JardinContent() {
           longueur: newObjet.longueur,
           posX: 0,
           posY: maxY + 0.5,
-          parcelleGeoId: parcelleDeCreation(selectedParcelleId),
+          parcelleGeoId: parcelleDeCreation(parcelleObjetAChoisir ? newObjet.parcelleGeoId : selectedParcelleId),
         })
       })
 
@@ -1996,7 +2062,7 @@ function JardinContent() {
       setShowNewObjetDialog(false)
       // On garde le type qui vient d'être utilisé, avec son gabarit : créer
       // plusieurs murs à la suite est le cas courant.
-      setNewObjet(o => ({ nom: "", type: o.type, ...gabaritObjet(o.type) }))
+      setNewObjet(o => ({ nom: "", type: o.type, ...gabaritObjet(o.type), parcelleGeoId: "" }))
       fetchObjets()
     } catch (error) {
       toast({
@@ -2279,14 +2345,14 @@ function JardinContent() {
     const file = e.target.files?.[0]
     if (fondFileInputRef.current) fondFileInputRef.current.value = ""
     if (!file) return
-    const result = await televerserImage(file)
+    const result = await televerserImage(file).catch((e: unknown) => ({ ok: false, erreur: e instanceof Error ? e.message : undefined }))
     if (result.ok) {
       toast({
         title: "Image de fond enregistrée",
         description: "Calibrez maintenant l'échelle en cliquant 2 repères connus du plan.",
       })
     } else {
-      toast({ variant: "destructive", title: "Erreur", description: result.erreur })
+      toast({ variant: "destructive", title: "Image non enregistrée", description: result.erreur ?? "L'envoi a échoué. Réessayez." })
     }
   }
 
@@ -2294,7 +2360,7 @@ function JardinContent() {
     if (!fond) return
     const cible = fond.source === 'global' ? "le fond commun à toutes les parcelles" : "le fond de cette parcelle"
     if (!(await confirmDialog(`Supprimer ${cible} ?`))) return
-    const ok = await supprimerImage()
+    const ok = await supprimerImage().catch(() => false)
     toast(ok ? { title: "Image de fond supprimée" } : { variant: "destructive", title: "Erreur", description: "Suppression impossible" })
   }
 
@@ -2613,7 +2679,7 @@ function JardinContent() {
               <Plus className="h-4 w-4 mr-2" />
               Planche
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setShowNewObjetDialog(true)}>
+            <Button variant="outline" size="sm" onClick={ouvrirNouvelObjet}>
               <Plus className="h-4 w-4 mr-2" />
               Objet
             </Button>
@@ -2724,7 +2790,7 @@ function JardinContent() {
                 <DropdownMenuItem onSelect={ouvrirNouvellePlanche}>
                   <Plus /> Nouvelle planche
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setShowNewObjetDialog(true)}>
+                <DropdownMenuItem onSelect={ouvrirNouvelObjet}>
                   <Plus /> Nouvel objet
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setShowNewArbreDialog(true)}>
@@ -2902,9 +2968,15 @@ function JardinContent() {
                   replie, dépasse 10 rem et le second le recouvrait, boutons
                   compris. Empilés en flux, chacun prend sa hauteur. */}
               <div className={`pointer-events-none absolute left-1/2 z-20 flex w-[min(30rem,calc(100%-1.5rem))] -translate-x-1/2 flex-col gap-2 [&>*]:pointer-events-auto ${isPlanFullscreen ? "top-[4.5rem] xl:top-3" : "top-3"}`}>
+              {echecEnvoi && (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 shadow-lg">
+                  <p className="font-medium">{echecEnvoi.title}</p>
+                  <p>{echecEnvoi.description}</p>
+                </div>
+              )}
               {couchesEnEchec.length > 0 && !erreurPlanches && (
                 <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 shadow-lg">
-                  <p>Impossible de charger {couchesEnEchec.join(" et ")}. Le plan affiché peut être incomplet.</p>
+                  <p>Impossible de charger {new Intl.ListFormat("fr").format(couchesEnEchec)}. Le plan affiché peut être incomplet.</p>
                   <Button variant="outline" size="sm" className="mt-2 min-h-11" onClick={reessayerCouches}>
                     Réessayer
                   </Button>
@@ -3064,7 +3136,7 @@ function JardinContent() {
                   {selectedPlancheData.cultures.length > 0 ? (
                     <div>
                       <span className="text-sm text-muted-foreground">
-                        Culture{selectedPlancheData.cultures.length > 1 ? 's' : ''} de la saison {annee} ({selectedPlancheData.cultures.length}):
+                        Culture{selectedPlancheData.cultures.length > 1 ? 's' : ''} en {annee} ({selectedPlancheData.cultures.length}) :
                       </span>
                       <div className="space-y-1.5 mt-1">
                         {selectedPlancheData.cultures.map((culture) => {
@@ -3144,7 +3216,7 @@ function JardinContent() {
                     <div className="col-span-2">
                       <span className="text-muted-foreground">Surface:</span>
                       <span className="ml-1 font-medium">
-                        {((selectedPlancheData.largeur || 0) * (selectedPlancheData.longueur || 0)).toFixed(1)} m²
+                        {formatNombre((selectedPlancheData.largeur || 0) * (selectedPlancheData.longueur || 0), 1)} m²
                       </span>
                     </div>
                   </div>
@@ -3270,6 +3342,32 @@ function JardinContent() {
                           placeholder="Ex: Allee principale"
                         />
                       </div>
+
+                      {/* Parcelle : seul moyen de rattacher un objet né sans elle */}
+                      {parcelles.length > 0 && (
+                        <div>
+                          <Label htmlFor="inspecteur-objet-parcelle" className="text-xs text-muted-foreground">Parcelle</Label>
+                          <Select
+                            value={selectedObjetData.parcelleGeoId || "__none__"}
+                            onValueChange={(v) => {
+                              setObjets(prev => prev.map(o =>
+                                o.id === selectedObjet ? { ...o, parcelleGeoId: v === "__none__" ? null : v } : o
+                              ))
+                              marquerChangement()
+                            }}
+                          >
+                            <SelectTrigger id="inspecteur-objet-parcelle" className="h-8 text-sm">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__none__">Sans parcelle</SelectItem>
+                              {parcelles.map(p => (
+                                <SelectItem key={p.id} value={p.id}>{p.nom}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
 
                       {/* Dimensions */}
                       <div className="grid grid-cols-2 gap-2">
@@ -3983,7 +4081,7 @@ function JardinContent() {
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Surface planches</span>
                   <span className="font-medium">
-                    {isLoading ? "–" : `${planches.reduce((sum, p) => sum + (p.largeur || 0) * (p.longueur || 0), 0).toFixed(1)} m²`}
+                    {isLoading ? "–" : `${formatNombre(planches.reduce((sum, p) => sum + (p.largeur || 0) * (p.longueur || 0), 0), 1)} m²`}
                   </span>
                 </div>
                 {arbres.length > 0 && (
@@ -3999,7 +4097,7 @@ function JardinContent() {
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Surface canopée</span>
                       <span className="font-medium">
-                        {arbresAffiches.reduce((sum, a) => sum + (a.envergure || 0) ** 2, 0).toFixed(1)} m²
+                        {formatNombre(arbresAffiches.reduce((sum, a) => sum + (a.envergure || 0) ** 2, 0), 1)} m²
                       </span>
                     </div>
                   </>
@@ -4013,7 +4111,7 @@ function JardinContent() {
                 <CardTitle className="text-sm">Aide</CardTitle>
               </CardHeader>
               <CardContent className="text-xs text-muted-foreground space-y-1">
-                <p>• Glissez un élément pour le déplacer</p>
+                <p>• Glissez un élément pour le déplacer (au doigt, touchez-le d&apos;abord)</p>
                 <p>• Glissez le fond pour déplacer la vue</p>
                 <p>• Shift+clic pour multi-sélection</p>
                 <p>• Maj+glissez pour sélectionner un groupe au rectangle</p>
@@ -4089,7 +4187,7 @@ function JardinContent() {
               </div>
             </div>
             <div className="text-sm text-muted-foreground">
-              Surface: {(newPlanche.largeur * newPlanche.longueur).toFixed(1)} m²
+              Surface : {formatNombre(newPlanche.largeur * newPlanche.longueur, 1)} m²
             </div>
             {parcelles.length > 0 && (
               <div>
@@ -4171,6 +4269,25 @@ function JardinContent() {
                 />
               </div>
             </div>
+            {parcelleObjetAChoisir && (
+              <div>
+                <Label htmlFor="objet-parcelle">Parcelle</Label>
+                <Select
+                  value={newObjet.parcelleGeoId || undefined}
+                  onValueChange={v => setNewObjet(o => ({ ...o, parcelleGeoId: v }))}
+                >
+                  <SelectTrigger id="objet-parcelle">
+                    <SelectValue placeholder="Choisir une parcelle…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {parcelles.map(p => (
+                      <SelectItem key={p.id} value={p.id}>{p.nom}</SelectItem>
+                    ))}
+                    <SelectItem value="none">Sans parcelle</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowNewObjetDialog(false)}>Annuler</Button>
@@ -4422,6 +4539,12 @@ function JardinContent() {
             </div>
           ) : (
             <div className="space-y-3 py-2">
+              {fondNonLu && (
+                <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                  L&apos;image déjà enregistrée n&apos;a pas pu être lue. Réessayez depuis le plan avant d&apos;en importer
+                  une autre : la nouvelle la remplacerait, échelle et décalage compris.
+                </p>
+              )}
               <div
                 onClick={() => fondFileInputRef.current?.click()}
                 className="cursor-pointer rounded-lg border-2 border-dashed border-slate-300 p-8 text-center transition-colors hover:border-green-500 hover:bg-green-50"
@@ -4487,6 +4610,7 @@ function JardinContent() {
           plancheId={selectedPlancheData.id}
           plancheNom={selectedPlancheData.nom || selectedPlancheData.id}
           plancheLongueur={selectedPlancheData.longueur}
+          annee={annee}
           onCreated={fetchPlanches}
         />
       )}

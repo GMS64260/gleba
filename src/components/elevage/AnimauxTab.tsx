@@ -71,7 +71,7 @@ import {
 } from "@/components/ui/tooltip"
 import { useToast } from "@/hooks/use-toast"
 import { lireConflitVersion, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
-import { todayLocalISO } from '@/lib/format-utils'
+import { formatNombre, todayLocalISO } from '@/lib/format-utils'
 import { ImportAnimauxCsv } from './ImportAnimauxCsv'
 import {
   isValidIdentifiant,
@@ -80,6 +80,7 @@ import {
 } from '@/lib/identification-animal'
 import { ChampNombre } from '@/components/ui/champ-decimal'
 import { signalerFromagesEcartes } from '@/lib/elevage/signalement-fromages'
+import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-chargee"
 
 // ============================================================
 // Types
@@ -162,6 +163,10 @@ interface Lot {
 
 /** Part collective servie par la route, repli sur le compteur stocké pour un lot non enrichi. */
 const partCollectiveLot = (lot: Lot) => lot.effectifCollectif ?? lot.quantiteActuelle
+
+/** Têtes présentes : un lot réformé ou terminé ne garde que ses fiches encore actives. */
+const tetesPresentes = (lot: Lot) =>
+  lot.statut === "actif" ? lot.effectifCalcule ?? lot.quantiteActuelle : lot.nominatifsActifs ?? 0
 
 interface Parcelle {
   id: string
@@ -267,6 +272,7 @@ function AnimauxSubTab() {
   const searchInputRef = React.useRef<HTMLInputElement>(null)
   const [isLoading, setIsLoading] = React.useState(true)
   const [animaux, setAnimaux] = React.useState<Animal[]>([])
+  const [nonCharge, setNonCharge] = React.useState(false)
   // Ticket cmud1e386 — tout le cheptel, sorties comprises, pour les
   // sélecteurs de parents : la liste affichée suit le filtre de statut
   // (« actif » par défaut), et une chèvre morte n'y était plus proposable
@@ -479,7 +485,11 @@ function AnimauxSubTab() {
         setParcellesList((Array.isArray(pj) ? pj : []).map((p: { id: string; nom: string }) => ({ id: p.id, nom: p.nom })))
       }
       if (racesRes.ok) setRaces((await racesRes.json()).data ?? [])
+      exigerReponse(animauxRes)
+      setNonCharge(false)
     } catch {
+      setAnimaux([])
+      setNonCharge(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
     } finally {
       setIsLoading(false)
@@ -1544,7 +1554,7 @@ function AnimauxSubTab() {
                 </article>
               ))}
               {filteredAnimaux.length === 0 && (
-                <p className="py-8 text-center text-muted-foreground">Aucun animal trouvé</p>
+                <p className="py-8 text-center text-muted-foreground">{nonCharge ? LISTE_NON_CHARGEE : "Aucun animal trouvé"}</p>
               )}
             </div>
             <div className="hidden overflow-x-auto lg:block">
@@ -1773,7 +1783,7 @@ function AnimauxSubTab() {
                 {filteredAnimaux.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={10} className="text-center py-8 text-muted-foreground">
-                      Aucun animal trouvé
+                      {nonCharge ? LISTE_NON_CHARGEE : "Aucun animal trouvé"}
                     </TableCell>
                   </TableRow>
                 )}
@@ -1991,6 +2001,7 @@ function LotsSubTab() {
   const { toast } = useToast()
   const [isLoading, setIsLoading] = React.useState(true)
   const [lots, setLots] = React.useState<Lot[]>([])
+  const [nonCharge, setNonCharge] = React.useState(false)
   const filiereSel = useFiliereSelection()
   const { filieres } = useElevageModes()
   const [especes, setEspeces] = React.useState<EspeceAnimale[]>([])
@@ -2100,26 +2111,47 @@ function LotsSubTab() {
     }
   }
 
-  // Réforme d'un lot : sortie du cycle productif (ex. pondeuses en fin de ponte
-  // conservées). Transition supportée par l'API (PATCH statut + dateReforme).
-  const handleReformerLot = async (lot: Lot) => {
-    if (!(await confirmDialog(`Réformer le lot ${lot.nom || `#${lot.id}`} ? Il sortira du cycle productif.`))) return
+  // Réforme et clôture. La route refuse un lot qui compte encore des têtes : des
+  // têtes sans fiche, mortes ou vendues vivantes, n'ont pas de sortie à saisir.
+  // Le lot se ferme alors sur confirmation, daté : le registre porte leur sortie.
+  const fermerLot = async (
+    lot: Lot,
+    corps: { statut: 'reforme' | 'termine'; dateReforme?: string; forcerCloture?: true },
+    textes: { fait: string; echec: string; bouton: string },
+  ) => {
     try {
       const res = await fetch('/api/elevage/lots', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: lot.id, statut: 'reforme', dateReforme: new Date().toISOString() }),
+        body: JSON.stringify({ id: lot.id, ...corps }),
       })
       if (res.ok) {
-        toast({ title: "Lot réformé" })
+        toast({ title: textes.fait })
         fetchData()
-      } else {
-        const p = await res.json().catch(() => null)
-        toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible de réformer le lot" })
+        return
       }
+      const p = await res.json().catch(() => null)
+      if (p?.code === 'LOT_NON_SOLDE' && !corps.forcerCloture && !lot.nominatifsActifs) {
+        const n = Number(p.effectifRestant)
+        const accord = await confirmDialog(
+          `Le lot ${lot.nom || `#${lot.id}`} compte encore ${n} tête${n > 1 ? 's' : ''} sans sortie enregistrée (perte, vente…). Si vous continuez, ${n > 1 ? 'elles sortent' : 'elle sort'} du registre avec le lot, à la date d’aujourd’hui.`,
+          { title: "Il reste des animaux dans ce lot", confirmLabel: textes.bouton, variant: "warning" },
+        )
+        if (accord) await fermerLot(lot, { ...corps, dateReforme: new Date().toISOString(), forcerCloture: true }, textes)
+        return
+      }
+      toast({ variant: "destructive", title: "Erreur", description: p?.error || textes.echec })
     } catch {
       toast({ variant: "destructive", title: "Erreur", description: "Erreur réseau" })
     }
+  }
+
+  // Réforme : sortie du cycle productif (ex. pondeuses en fin de ponte conservées).
+  const handleReformerLot = async (lot: Lot) => {
+    if (!(await confirmDialog(`Réformer le lot ${lot.nom || `#${lot.id}`} ? Il sortira du cycle productif.`))) return
+    await fermerLot(lot, { statut: 'reforme', dateReforme: new Date().toISOString() }, {
+      fait: "Lot réformé", echec: "Impossible de réformer le lot", bouton: "Réformer quand même",
+    })
   }
 
   // Réactivation : annule une réforme/clôture (ex. lots créés par erreur puis
@@ -2167,22 +2199,9 @@ function LotsSubTab() {
   // Clôture d'un lot : marqué « terminé » (lot vendu en bloc, fusionné, vidé…).
   const handleCloturerLot = async (lot: Lot) => {
     if (!(await confirmDialog(`Clôturer le lot ${lot.nom || `#${lot.id}`} ? Il sera marqué terminé.`))) return
-    try {
-      const res = await fetch('/api/elevage/lots', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: lot.id, statut: 'termine' }),
-      })
-      if (res.ok) {
-        toast({ title: "Lot clôturé" })
-        fetchData()
-      } else {
-        const p = await res.json().catch(() => null)
-        toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible de clôturer le lot" })
-      }
-    } catch {
-      toast({ variant: "destructive", title: "Erreur", description: "Erreur réseau" })
-    }
+    await fermerLot(lot, { statut: 'termine' }, {
+      fait: "Lot clôturé", echec: "Impossible de clôturer le lot", bouton: "Clôturer quand même",
+    })
   }
 
   const fetchData = React.useCallback(async () => {
@@ -2196,7 +2215,11 @@ function LotsSubTab() {
       if (lotsRes.ok) setLots((await lotsRes.json()).data)
       if (especesRes.ok) setEspeces((await especesRes.json()).data)
       if (parcellesRes.ok) setParcelles(await parcellesRes.json())
+      exigerReponse(lotsRes)
+      setNonCharge(false)
     } catch {
+      setLots([])
+      setNonCharge(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
     } finally {
       setIsLoading(false)
@@ -2325,7 +2348,7 @@ function LotsSubTab() {
       />
       <div className="flex items-center justify-between">
         <div className="text-sm text-muted-foreground">
-          {lots.length} lot(s) &bull; {lots.reduce((sum, l) => sum + ((l as typeof l & { effectifCalcule?: number }).effectifCalcule ?? l.quantiteActuelle), 0)} animaux au total
+          {lots.length} lot(s) &bull; {lots.reduce((sum, l) => sum + tetesPresentes(l), 0)} animaux présents
         </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={fetchData}>
@@ -2447,8 +2470,7 @@ function LotsSubTab() {
             <>
             <div className="space-y-3 p-3 sm:hidden">
               {lots.filter((lot) => filiereMatch(filiereSel, lot.especeAnimale.filiere)).map((lot) => {
-                const lotCalcule = lot as typeof lot & { effectifCalcule?: number }
-                const effectif = lotCalcule.effectifCalcule ?? lot.quantiteActuelle
+                const effectif = tetesPresentes(lot)
                 return (
                   <article key={lot.id} className="rounded-lg border bg-white p-3 shadow-sm">
                     <div className="flex items-start justify-between gap-3">
@@ -2507,7 +2529,7 @@ function LotsSubTab() {
                 )
               })}
               {lots.length === 0 && (
-                <p className="py-8 text-center text-muted-foreground">Aucun lot enregistré</p>
+                <p className="py-8 text-center text-muted-foreground">{nonCharge ? LISTE_NON_CHARGEE : "Aucun lot enregistré"}</p>
               )}
             </div>
             <div className="hidden overflow-x-auto sm:block">
@@ -2561,11 +2583,10 @@ function LotsSubTab() {
                         const l = lot as typeof lot & {
                           naissancesVivantes?: number
                           abattagesTotal?: number
-                          effectifCalcule?: number
                         }
                         const naissances = l.naissancesVivantes ?? 0
                         const abattages = l.abattagesTotal ?? 0
-                        const effectif = l.effectifCalcule ?? lot.quantiteActuelle
+                        const effectif = tetesPresentes(lot)
                         const parts = [`${lot.quantiteInitiale} initial`]
                         if (naissances > 0) parts.push(`+${naissances} naissance(s)`)
                         if (abattages > 0) parts.push(`−${abattages} abattage(s)`)
@@ -2601,7 +2622,7 @@ function LotsSubTab() {
                         <ParcelleAssignButton lotId={lot.id} parcelles={parcelles} onAssigned={fetchData} />
                       )}
                     </TableCell>
-                    <TableCell className="text-right">{lot.prixAchatTotal != null ? `${lot.prixAchatTotal.toFixed(2)} \u20ac` : '-'}</TableCell>
+                    <TableCell className="text-right">{lot.prixAchatTotal != null ? `${formatNombre(lot.prixAchatTotal, 2)} €` : '-'}</TableCell>
                     <TableCell><Badge className={STATUT_COLORS[lot.statut] || ''}>{labelStatutLot(lot.statut)}</Badge></TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
@@ -2713,7 +2734,7 @@ function LotsSubTab() {
                   </TableRow>
                 ))}
                 {lots.length === 0 && (
-                  <TableRow><TableCell colSpan={9} className="text-center py-8 text-muted-foreground">Aucun lot enregistré</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={9} className="text-center py-8 text-muted-foreground">{nonCharge ? LISTE_NON_CHARGEE : "Aucun lot enregistré"}</TableCell></TableRow>
                 )}
               </TableBody>
             </Table>

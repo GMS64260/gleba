@@ -27,6 +27,7 @@ import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVe
 import { createDepenseFromSoinAnimal } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
 import { soinPatchSchema } from '@/lib/validations/elevage-soin'
+import { chargerReferenceDelais, retenirDelais } from '@/lib/elevage/delais-retenus'
 import { lireInjections, synchroniserInjections, fenetresAttenteDepuisInjections } from '@/lib/elevage/injections-protocole'
 import { MESSAGE_REOUVERTURE_PAR_INJECTION, reouvertureParInjection } from '@/lib/elevage/injections'
 import { dateSoinRetenue } from '@/lib/elevage/date-soin'
@@ -50,6 +51,9 @@ function addDays(d: Date, n: number): Date {
 }
 
 const TYPES_MEDICAMENTEUX = TYPES_SOIN_MEDICAMENTEUX
+const CHAMPS_DELAIS = ['tempsAttenteLaitJ', 'tempsAttenteViandeJ', 'tempsAttenteOeufsJ'] as const
+/** Origines d'un délai repris du catalogue, par opposition à un délai prescrit ou saisi. */
+const SOURCES_CATALOGUE = new Set(['referentiel_produit', 'referentiel_espece', 'cascade'])
 
 
 export async function GET(request: NextRequest) {
@@ -426,6 +430,7 @@ export async function PATCH(request: NextRequest) {
       }
     }
 
+    let delaisModifies = taChange
     let rappelCree: number | null = null
     let fromagesEcartes: SignalementFromages | null = null
     const soin = await prisma.$transaction(async (tx) => {
@@ -442,10 +447,36 @@ export async function PATCH(request: NextRequest) {
         where: { id, userId: session!.user.id },
         select: {
           fait: true, quantitePreleveeStock: true, type: true, produitId: true, animalId: true, lotId: true,
-          tempsAttenteLaitJ: true, tempsAttenteViandeJ: true, tempsAttenteOeufsJ: true,
+          tempsAttenteLaitJ: true, tempsAttenteViandeJ: true, tempsAttenteOeufsJ: true, delaiAttenteSource: true,
         },
       }) ?? existing
-      const delaisSousVerrou = delaisFinauxSoin(courant)
+      let delaisSousVerrou = delaisFinauxSoin(courant)
+      // Médicament référencé : mêmes délais qu'à la création (champ vide = délai
+      // du produit, planchers hors AMM, volailles). Un soin dont ni les délais,
+      // ni le produit, ni la cible ne changent n'est pas recalculé.
+      const voulu = soinFinal(courant)
+      const produitOuCibleChange = voulu.produitId !== courant.produitId
+        || voulu.animalId !== courant.animalId || voulu.lotId !== courant.lotId
+      const reference = taChange || produitOuCibleChange || (fait === true && !courant.fait)
+        ? await chargerReferenceDelais(tx, session!.user.id, voulu)
+        : null
+      if (reference) {
+        // Un délai repris du catalogue suit le nouveau produit ou la nouvelle
+        // espèce ; un délai prescrit ou saisi à l'instant est gardé.
+        const duCatalogue = produitOuCibleChange && SOURCES_CATALOGUE.has(courant.delaiAttenteSource ?? '')
+        const saisi = (champ: keyof typeof delaisSousVerrou) =>
+          duCatalogue && delaisSousVerrou[champ] === courant[champ] ? null : delaisSousVerrou[champ]
+        const retenus = retenirDelais(reference, {
+          tempsAttenteLaitJ: saisi('tempsAttenteLaitJ'),
+          tempsAttenteViandeJ: saisi('tempsAttenteViandeJ'),
+          tempsAttenteOeufsJ: saisi('tempsAttenteOeufsJ'),
+        })
+        delaisSousVerrou = retenus.stockes
+        Object.assign(updateData, retenus.stockes)
+        delete updateData.delaiAttenteSource
+        delaisModifies = CHAMPS_DELAIS.some((champ) => retenus.stockes[champ] !== courant[champ])
+        if (delaisModifies || produitOuCibleChange) updateData.delaiAttenteSource = retenus.source
+      }
       if (fait === true && !courant.fait) {
         const refus = await refusDelaisValidationSoin(tx, session!.user.id, soinFinal(courant), delaisSousVerrou)
         if (refus) throw new RefusDelaisSousVerrou(refus)
@@ -453,7 +484,7 @@ export async function PATCH(request: NextRequest) {
       const taLaitEffectif = delaisSousVerrou.tempsAttenteLaitJ
       const taViandeEffectif = delaisSousVerrou.tempsAttenteViandeJ
       const taOeufsEffectif = delaisSousVerrou.tempsAttenteOeufsJ
-      if (dateChangee || faitChange || injectionsChangees || taChange) {
+      if (dateChangee || faitChange || injectionsChangees || delaisModifies) {
         const newDate = (updateData.date as Date | undefined) ?? existing.date
         const seraFait = (updateData.fait as boolean | undefined) ?? existing.fait
         const nbInj = (updateData.nbInjections as number | undefined) ?? existing.nbInjections ?? 1
@@ -544,7 +575,7 @@ export async function PATCH(request: NextRequest) {
       if (rappelAMaterialiser && rappelDemande) rappelCree = await materialiserRappelSoinFait(tx, session.user.id, updated, rappelDemande)
       let finalSoin = updated
 
-      if (injectionsChangees || dateChangee || faitChange || taChange || injectionsExistantes.length === 0) {
+      if (injectionsChangees || dateChangee || faitChange || delaisModifies || injectionsExistantes.length === 0) {
         const nombre = updateData.nbInjections ?? existing.nbInjections
         const intervalle = updateData.intervalleInjectionsHeures !== undefined
           ? updateData.intervalleInjectionsHeures
@@ -579,7 +610,7 @@ export async function PATCH(request: NextRequest) {
       const cibleChangee =
         (updateData.animalId !== undefined && updateData.animalId !== existing.animalId) ||
         (updateData.lotId !== undefined && updateData.lotId !== existing.lotId)
-      if (dateChangee || faitChange || cibleChangee || injectionsChangees || taChange) {
+      if (dateChangee || faitChange || cibleChangee || injectionsChangees || delaisModifies) {
         const c1 = await ciblesLaitAffectees(tx, session.user.id, existing.animalId, existing.lotId)
         const c2 = await ciblesLaitAffectees(tx, session.user.id, updated.animalId, updated.lotId)
         const cibles = {

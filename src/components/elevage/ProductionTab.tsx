@@ -66,9 +66,11 @@ import { oeufsAttendusJour } from "@/lib/elevage/taux-ponte"
 import { labelStatutLot, labelUnite } from "@/lib/elevage/labels"
 import { confirmDialog } from "@/lib/global-dialog"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
-import { symboleDevise, formatMontantDevise, todayLocalISO } from '@/lib/format-utils'
+import { symboleDevise, formatMontantDevise, todayLocalISO, formatNombre } from '@/lib/format-utils'
 import { tauxTvaVenteProduitParDefaut } from '@/lib/elevage/produits-ruche'
 import { jourCivilStocke } from '@/lib/jour-civil'
+import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-chargee"
+import { rangeeAilleurs } from "@/lib/rangement-annee"
 
 // ============================================================
 // Composant principal
@@ -293,6 +295,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
   const { toast } = useToast()
   const [isLoading, setIsLoading] = React.useState(true)
   const [productions, setProductions] = React.useState<Production[]>([])
+  const [nonCharge, setNonCharge] = React.useState(false)
   const [lots, setLots] = React.useState<LotVolaille[]>([])
   const [stats, setStats] = React.useState<OeufsStats | null>(null)
   const [stockOeufs, setStockOeufs] = React.useState<StockOeufs | null>(null)
@@ -407,7 +410,12 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
       if (stockRes.ok) {
         setStockTrace(await stockRes.json())
       }
+      exigerReponse(prodRes)
+      setNonCharge(false)
     } catch {
+      setProductions([])
+      setStats(null)
+      setNonCharge(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
     } finally {
       setIsLoading(false)
@@ -603,7 +611,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
       }
       toast({
         title: editingId ? "Collecte mise à jour" : "Production enregistrée",
-        description: `${formData.quantite} œufs`,
+        description: [`${formData.quantite} œufs.`, rangeeAilleurs(submittedDate, effectiveYear)].filter(Boolean).join(" "),
       })
       setIsDialogOpen(false)
       resetForm()
@@ -772,7 +780,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                 <CardTitle className="text-2xl text-red-600">{stats.casses}</CardTitle>
               </CardHeader>
               <CardContent className="pb-3 px-4">
-                <p className="text-xs text-muted-foreground">{stats.total > 0 ? ((stats.casses / stats.total) * 100).toFixed(1) : 0}%</p>
+                <p className="text-xs text-muted-foreground">{stats.total > 0 ? formatNombre((stats.casses / stats.total) * 100, 1) : 0}%</p>
               </CardContent>
             </Card>
             <Card>
@@ -781,7 +789,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                 <CardTitle className="text-2xl text-orange-600">{stats.sales}</CardTitle>
               </CardHeader>
               <CardContent className="pb-3 px-4">
-                <p className="text-xs text-muted-foreground">{stats.total > 0 ? ((stats.sales / stats.total) * 100).toFixed(1) : 0}%</p>
+                <p className="text-xs text-muted-foreground">{stats.total > 0 ? formatNombre((stats.sales / stats.total) * 100, 1) : 0}%</p>
               </CardContent>
             </Card>
           </>
@@ -1164,7 +1172,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                   </TableRow>
                 ))}
                 {productions.length === 0 && (
-                  <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">Aucune production enregistrée</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">{nonCharge ? LISTE_NON_CHARGEE : 'Aucune production enregistrée'}</TableCell></TableRow>
                 )}
               </TableBody>
             </Table>
@@ -1285,6 +1293,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
   const anneeExercice = year ?? new Date().getFullYear()
   const [periode, setPeriode] = React.useState<PeriodeListe>("exercice")
   const [ventes, setVentes] = React.useState<Vente[]>([])
+  const [nonCharge, setNonCharge] = React.useState(false)
   const [stats, setStats] = React.useState<{ totalVentes: number; nbVentes: number } | null>(null)
   const [isDialogOpen, setIsDialogOpen] = React.useState(false)
   // QA 2026-05-15 — édition par ligne
@@ -1358,14 +1367,21 @@ function VentesSubTab({ year }: { year?: number } = {}) {
     if (squelette) setIsLoading(true)
     try {
       const response = await fetch(`/api/elevage/ventes?limit=500&${parametreAnnee(periode, anneeExercice)}`)
-      if (response.ok) {
-        const result = await response.json()
-        if (numero !== demandeVentes.current) return
-        setVentes(result.data)
-        setStats(result.stats)
-      }
+      exigerReponse(response)
+      const result = await response.json()
+      if (numero !== demandeVentes.current) return
+      setVentes(result.data)
+      setStats(result.stats)
+      setNonCharge(false)
     } catch {
-      if (numero === demandeVentes.current) toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les ventes" })
+      if (numero !== demandeVentes.current) return
+      // Après un règlement, la liste déjà lue reste affichée.
+      if (squelette) {
+        setVentes([])
+        setStats(null)
+        setNonCharge(true)
+      }
+      toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les ventes" })
     } finally {
       if (numero === demandeVentes.current) setIsLoading(false)
     }
@@ -1498,7 +1514,10 @@ function VentesSubTab({ year }: { year?: number } = {}) {
       const total = typeof json?.data?.prixTotal === "number" ? json.data.prixTotal : arrondiEuros(quantiteLue * prixLu)
       toast({
         title: "Vente enregistrée",
-        description: formData.cessionGratuite ? "Cession à titre gratuit" : formatMontant(total),
+        description: [
+          `${formData.cessionGratuite ? "Cession à titre gratuit" : formatMontant(total)}.`,
+          periode === "exercice" && rangeeAilleurs(formData.date, anneeExercice),
+        ].filter(Boolean).join(" "),
       })
       // Review caprin 2026-07-22 — alerte délai d'attente lait sur vente de lait cru.
       if (json?.warning) toast({ variant: "destructive", title: "Attention lait", description: json.warning })
@@ -1773,7 +1792,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
                   </TableRow>
                 ))}
                 {ventes.length === 0 && (
-                  <TableRow><TableCell colSpan={9} className="text-center py-8 text-muted-foreground">Aucune vente enregistrée</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={9} className="text-center py-8 text-muted-foreground">{nonCharge ? LISTE_NON_CHARGEE : 'Aucune vente enregistrée'}</TableCell></TableRow>
                 )}
               </TableBody>
             </Table>
@@ -1831,6 +1850,7 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
   const anneeExercice = year ?? new Date().getFullYear()
   const [periode, setPeriode] = React.useState<PeriodeListe>("exercice")
   const [abattages, setAbattages] = React.useState<Abattage[]>([])
+  const [nonCharge, setNonCharge] = React.useState(false)
   const [lots, setLots] = React.useState<LotActif[]>([])
   const [isDialogOpen, setIsDialogOpen] = React.useState(false)
   const [especeFilter, setEspeceFilter] = React.useState<Set<string>>(new Set())
@@ -1880,7 +1900,11 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
       ])
       if (abatRes.ok) { const r = await abatRes.json(); setAbattages(r.data) }
       if (lotsRes.ok) setLots((await lotsRes.json()).data)
+      exigerReponse(abatRes)
+      setNonCharge(false)
     } catch {
+      setAbattages([])
+      setNonCharge(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
     } finally {
       setIsLoading(false)
@@ -1985,7 +2009,10 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
         toast({ variant: "destructive", title: "Abattage refusé", description: detail || "Impossible d'enregistrer" })
         return
       }
-      toast({ title: isEdit ? "Abattage mis à jour" : "Abattage enregistré" })
+      toast({
+        title: isEdit ? "Abattage mis à jour" : "Abattage enregistré",
+        description: (periode === "exercice" && rangeeAilleurs(formData.date, anneeExercice)) || undefined,
+      })
       setIsDialogOpen(false)
       resetForm()
       fetchData()
@@ -2016,13 +2043,13 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
           <Card>
             <CardHeader className="pb-1 pt-3 px-4">
               <CardDescription className="text-xs">Poids vif total</CardDescription>
-              <CardTitle className="text-2xl">{poidsVifTotal.toFixed(1)} kg</CardTitle>
+              <CardTitle className="text-2xl">{formatNombre(poidsVifTotal, 1)} kg</CardTitle>
             </CardHeader>
           </Card>
           <Card>
             <CardHeader className="pb-1 pt-3 px-4">
               <CardDescription className="text-xs">Poids carcasse</CardDescription>
-              <CardTitle className="text-2xl">{poidsCarcasseTotal.toFixed(1)} kg</CardTitle>
+              <CardTitle className="text-2xl">{formatNombre(poidsCarcasseTotal, 1)} kg</CardTitle>
             </CardHeader>
           </Card>
           <Card className="bg-gradient-to-br from-emerald-500 to-emerald-600 text-white">
@@ -2197,7 +2224,7 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
                   )
                 })}
                 {filteredAbattages.length === 0 && (
-                  <TableRow><TableCell colSpan={9} className="text-center py-8 text-muted-foreground">{especeFilter.size > 0 ? 'Aucun abattage pour cette sélection' : 'Aucun abattage enregistré'}</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={9} className="text-center py-8 text-muted-foreground">{nonCharge ? LISTE_NON_CHARGEE : especeFilter.size > 0 ? 'Aucun abattage pour cette sélection' : 'Aucun abattage enregistré'}</TableCell></TableRow>
                 )}
               </TableBody>
             </Table>

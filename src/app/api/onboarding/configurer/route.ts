@@ -8,7 +8,8 @@
  *
  *   { etape: "exploitation", nomExploitation?, commune?, zoneClimat? }
  *      → Exploitation minimale (codePostal/ville), parcelle géolocalisée à la
- *        commune (créée, ou RECALÉE si le compte n'a que le décor Paris),
+ *        commune (créée, ou RECALÉE si le compte n'a que le décor Paris
+ *        ou la parcelle posée par un premier passage de cette étape),
  *        surcharge éventuelle de la zone climatique.
  *   { etape: "production", planche?, arbre?, cheptel? }
  *      → crée réellement ce que l'ancien wizard collectait puis jetait.
@@ -123,6 +124,14 @@ export async function POST(request: NextRequest) {
 // Étape « exploitation » : nom, commune, zone climatique
 // ---------------------------------------------------------------------------
 
+const DEBUT_NOTES_APPROXIMATIVES = 'Position approximative : '
+
+/** Parcelle encore exactement au carré posé au centre de la commune. */
+function estCarreDuParcours(p: { geometry: string; notes: string | null; centroidLat: number | null; centroidLng: number | null }): boolean {
+  if (p.centroidLat == null || p.centroidLng == null || !p.notes?.startsWith(DEBUT_NOTES_APPROXIMATIVES)) return false
+  return p.geometry === parcelleCarreeAutour(p.centroidLat, p.centroidLng).geometry
+}
+
 async function etapeExploitation(
   userId: string,
   d: z.infer<typeof exploitationSchema>,
@@ -158,10 +167,19 @@ async function etapeExploitation(
         },
       })
     } else {
+      // Fiche encore telle que le parcours l'a créée (ni adresse, ni identifiant) :
+      // revenir corriger le nom ou la commune la met à jour. L'écran annonçait
+      // la nouvelle commune alors que la zone climatique restait sur l'ancienne.
+      const ficheDuParcours = existante.adresseSiege === '' && !existante.siret && !existante.identifiantLegal
       const data: Record<string, string> = {}
-      if (nom && !existante.raisonSociale?.trim()) data.raisonSociale = nom
-      if (commune?.codePostal && !existante.codePostal?.trim()) data.codePostal = commune.codePostal
-      if (commune?.nom && !existante.ville?.trim()) data.ville = commune.nom
+      if (nom && (ficheDuParcours || !existante.raisonSociale?.trim())) data.raisonSociale = nom
+      if (commune && ficheDuParcours) {
+        data.codePostal = commune.codePostal ?? ''
+        data.ville = commune.nom
+      } else {
+        if (commune?.codePostal && !existante.codePostal?.trim()) data.codePostal = commune.codePostal
+        if (commune?.nom && !existante.ville?.trim()) data.ville = commune.nom
+      }
       if (Object.keys(data).length > 0) {
         await tx.exploitation.update({ where: { userId }, data })
       }
@@ -173,12 +191,15 @@ async function etapeExploitation(
     // refonte qui repassent ici), on le recale au lieu d'en créer une seconde.
     if (commune && coordonneesValides(commune.lat, commune.lng)) {
       const carre = parcelleCarreeAutour(commune.lat, commune.lng)
-      const notes = `Position approximative : centre de ${commune.nom}. Affinez le contour depuis la carte.`
+      const notes = `${DEBUT_NOTES_APPROXIMATIVES}centre de ${commune.nom}. Affinez le contour depuis la carte.`
       const parcelles = await tx.parcelleGeo.findMany({
         where: { userId },
-        select: { id: true, nom: true, centroidLat: true, centroidLng: true },
+        select: { id: true, nom: true, geometry: true, notes: true, centroidLat: true, centroidLng: true },
       })
       const decorParis = parcelles.find((p) => estCentroidExemple(p.centroidLat, p.centroidLng))
+      // Seule parcelle du compte, encore au carré posé par ce parcours : elle
+      // suit la commune corrigée. Un contour repris sur la carte ne bouge pas.
+      const poseeParLeParcours = parcelles.length === 1 && estCarreDuParcours(parcelles[0]) ? parcelles[0] : null
 
       if (parcelles.length === 0) {
         const creee = await tx.parcelleGeo.create({
@@ -210,6 +231,22 @@ async function etapeExploitation(
           },
         })
         resultat.parcelle = { id: decorParis.id, nom: decorParis.nom, action: 'recalee' }
+      } else if (poseeParLeParcours) {
+        // Un nom de parcelle choisi par l'utilisateur reste ; celui repris de l'exploitation suit.
+        const nomRepris = poseeParLeParcours.nom === 'Mon exploitation' || poseeParLeParcours.nom === existante?.raisonSociale
+        const nomParcelle = nom && nomRepris ? nom : poseeParLeParcours.nom
+        await tx.parcelleGeo.update({
+          where: { id: poseeParLeParcours.id },
+          data: {
+            nom: nomParcelle,
+            geometry: carre.geometry,
+            centroidLat: carre.centroidLat,
+            centroidLng: carre.centroidLng,
+            commune: commune.nom,
+            notes,
+          },
+        })
+        resultat.parcelle = { id: poseeParLeParcours.id, nom: nomParcelle, action: 'recalee' }
       } else {
         // Des parcelles réelles existent déjà : on ne touche à rien.
         resultat.parcelle = { id: parcelles[0].id, nom: parcelles[0].nom, action: 'existante' }

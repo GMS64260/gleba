@@ -24,6 +24,7 @@ import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { jourCivilStocke, libelleJourCivil } from "@/lib/jour-civil"
 import { correctionDateLimite, dateLimiteDuLot, dluoMasquee, erreurSaisieDateLimite, jourFrancais, libelleDateLimite, type TypeDateLimite } from "@/lib/elevage/date-limite-fromage"
 import { formatSortieFromage, type SortieFromageFaite } from "@/lib/elevage/message-fromages-ecartes"
+import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-chargee"
 import { ChampDateLimiteFromage } from "./ChampDateLimiteFromage"
 
 type LotCave = {
@@ -79,11 +80,14 @@ export function AffinageSubTab() {
   const [form, setForm] = React.useState({ date: todayLocalISO(), type: "sortie_vente", nbPieces: "", poidsKg: "", prixUnitaire: "", client: "", notes: "", ...encaissementVenteInitial() })
   const resetForm = () => setForm({ date: todayLocalISO(), type: "sortie_vente", nbPieces: "", poidsKg: "", prixUnitaire: "", client: "", notes: "", ...encaissementVenteInitial() })
 
+  const [nonCharge, setNonCharge] = React.useState(false)
+
   const reload = React.useCallback(() => {
     setLoading(true)
     fetch(`/api/elevage/affinage?inclureEcoules=${inclureEcoules ? "1" : "0"}`)
-      .then((r) => r.json())
-      .then((j) => { setLots(j.data || []); setStats(j.stats || null) })
+      .then((r) => { exigerReponse(r); return r.json() })
+      .then((j) => { setLots(j.data || []); setStats(j.stats || null); setNonCharge(false) })
+      .catch(() => { setLots([]); setStats(null); setNonCharge(true) })
       .finally(() => setLoading(false))
   }, [inclureEcoules])
   React.useEffect(() => { reload() }, [reload])
@@ -214,7 +218,7 @@ export function AffinageSubTab() {
         {loading ? (
           <div className="text-sm text-slate-500">Chargement…</div>
         ) : lots.length === 0 ? (
-          <div className="text-sm text-slate-500 bg-slate-50 p-4 rounded">Aucun lot en cave. Les fabrications (onglet Fabrications) alimentent l&apos;inventaire.</div>
+          <div className="text-sm text-slate-500 bg-slate-50 p-4 rounded">{nonCharge ? LISTE_NON_CHARGEE : "Aucun lot en cave. Les fabrications (onglet Fabrications) alimentent l'inventaire."}</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="min-w-full text-sm">

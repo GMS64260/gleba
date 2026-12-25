@@ -9,6 +9,7 @@ import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ArrowLeft, Sprout, Save } from "lucide-react"
+import { lireAnneeMemorisee } from "@/lib/annee-memorisee"
 import { formatSemaine } from "@/lib/assistant-helpers"
 import { useForm, type FieldErrors } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -52,6 +53,7 @@ import { AIDE_QUANTITE_PLANTS, libelleQuantitePlants, useQuantiteManuelle } from
 import { RotationAdviceCompact } from "@/components/planche"
 import { EspeceCombobox, type EspeceOption } from "@/components/especes/EspeceCombobox"
 import { datesCalculeesEnJoursSeuls, valeurChampDate } from "@/lib/cultures/champ-date"
+import { ErreurChargementPlanification } from "@/components/maraichage/SelecteurAnneePlanification"
 import { AdjacenceAdvisor } from "@/components/cultures/AdjacenceAdvisor"
 import {
   DASHBOARD_YEAR_STORAGE_KEY,
@@ -67,6 +69,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { cocherApresSaisieManuelle, etapeDejaRealisable } from "@/lib/cultures/deja-fait"
 import { ecartJoursCivils } from "@/lib/dates/jours-civils"
 import { alerteSaisonCulture } from "@/lib/cultures/saison-culture"
+import { avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
 
 // Bug #1 — payload de violation renvoyé par POST /api/cultures (status 409).
 type RotationViolation = {
@@ -75,6 +78,13 @@ type RotationViolation = {
   familleAttendue: string | null
   familleDemandee: string | null
   message: string
+}
+
+/** Corps JSON d'une lecture réussie ; un refus du serveur n'est pas une liste vide. */
+async function lireJson(url: string) {
+  const reponse = await fetch(url)
+  if (!reponse.ok) throw new Error(`Lecture refusée (${reponse.status})`)
+  return reponse.json()
 }
 
 interface ITPData {
@@ -250,7 +260,7 @@ export default function NewCulturePage() {
   React.useEffect(() => {
     let storedYear: string | null = null
     try {
-      storedYear = localStorage.getItem(DASHBOARD_YEAR_STORAGE_KEY)
+      storedYear = lireAnneeMemorisee(localStorage.getItem(DASHBOARD_YEAR_STORAGE_KEY))
     } catch {
       // Stockage indisponible : le deep-link ou l'année courante suffisent.
     }
@@ -320,13 +330,17 @@ export default function NewCulturePage() {
     }
   }, [selectedItp, form])
 
+  // Lectures en échec : dites, et relançables sans perdre la saisie.
+  const [echecListes, setEchecListes] = React.useState(false)
+  const [echecEspece, setEchecEspece] = React.useState(false)
+  const [essaiListes, setEssaiListes] = React.useState(0)
+  const [essaiEspece, setEssaiEspece] = React.useState(0)
+
   // Charger les données de reference
   React.useEffect(() => {
-    Promise.all([
-      fetch("/api/especes?pageSize=500").then((r) => r.json()),
-      fetch("/api/planches?pageSize=500").then((r) => r.json()),
-    ])
+    Promise.all([lireJson("/api/especes?pageSize=500"), lireJson("/api/planches?pageSize=500")])
       .then(([especesData, planchesData]) => {
+        setEchecListes(false)
         const loadedPlanches = planchesData.data || []
         setEspeces(especesData.data || [])
         setPlanches(loadedPlanches)
@@ -345,8 +359,9 @@ export default function NewCulturePage() {
       .catch(() => {
         setEspeces([])
         setPlanches([])
+        setEchecListes(true)
       })
-  }, [form])
+  }, [form, essaiListes])
 
   // Dernier début de cycle APPLIQUÉ (par l'effet ITP ou par l'utilisateur).
   // Sert au recalage de la récolte : seul un CHANGEMENT de début le déclenche,
@@ -377,6 +392,7 @@ export default function NewCulturePage() {
     // précédente ne remplit plus les variétés, les itinéraires ni les champs
     // du formulaire de l'espèce affichée.
     let actif = true
+    setEchecEspece(false)
     if (selectedEspece) {
       // Les listes de l'espèce précédente ne restent pas proposées pendant la lecture.
       setVarietes([])
@@ -389,8 +405,8 @@ export default function NewCulturePage() {
       autoItpRef.current = null
       lectureEspeceRef.current = true
       Promise.all([
-        fetch(`/api/especes/${encodeURIComponent(selectedEspece)}`).then((r) => r.json()),
-        fetch(`/api/itps?especeId=${encodeURIComponent(selectedEspece)}&pageSize=1000&applicable=1&calibre=1&sortBy=confiance`).then((r) => r.json()),
+        lireJson(`/api/especes/${encodeURIComponent(selectedEspece)}`),
+        lireJson(`/api/itps?especeId=${encodeURIComponent(selectedEspece)}&pageSize=1000&applicable=1&calibre=1&sortBy=confiance`),
       ])
         .then(([especeData, itpsData]) => {
           if (!actif) return
@@ -419,6 +435,7 @@ export default function NewCulturePage() {
           lectureEspeceRef.current = false
           setVarietes([])
           setItps([])
+          setEchecEspece(true)
           autoItpRef.current = null
           setMotifProposition(null)
           form.setValue("itpId", null)
@@ -431,7 +448,7 @@ export default function NewCulturePage() {
       setMotifProposition(null)
     }
     return () => { actif = false }
-  }, [selectedEspece, form, retirerValeursItp])
+  }, [selectedEspece, essaiEspece, form, retirerValeursItp])
 
   const [datesSaisies, setDatesSaisies] = React.useState(false)
   const marquerSaisie = React.useCallback((champ: ChampSaisi) => {
@@ -756,20 +773,16 @@ export default function NewCulturePage() {
 
       const culture = payload
       creee = true
-      toast({
-        title: "Culture créée",
-        description: `La culture #${culture.id} a été créée avec succès`,
-      })
-      // Audit Marc 2026-05-14 — Bug 04 : afficher les warnings ITP non
-      // bloquants ("Semis le 01/06 hors fenêtre ITP recommandée mars–avril")
-      if (Array.isArray(culture.warnings) && culture.warnings.length > 0) {
-        for (const w of culture.warnings) {
-          toast({
-            variant: "default",
-            title: "Avertissement agronomique",
-            description: w,
-          })
-        }
+      // Un seul message est visible à la fois : en envoyer un par avertissement
+      // ne laissait lire que le dernier.
+      const avertissements = avertissementsReponse(culture)
+      if (avertissements.length > 0) {
+        toast({ title: "Culture créée, à vérifier", description: avertissements.join(" · "), duration: 15000 })
+      } else {
+        toast({
+          title: "Culture créée",
+          description: `La culture #${culture.id} a été créée avec succès`,
+        })
       }
       router.push("/maraichage/cultures")
     } catch (error) {
@@ -853,6 +866,12 @@ export default function NewCulturePage() {
                 <CardTitle>Plante et emplacement</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
+                {echecListes && (
+                  <ErreurChargementPlanification
+                    message="Vos espèces et vos planches n'ont pas pu être chargées."
+                    onReessayer={() => setEssaiListes((n) => n + 1)}
+                  />
+                )}
                 <FormField
                   control={form.control}
                   name="especeId"
@@ -876,6 +895,13 @@ export default function NewCulturePage() {
                   )}
                 />
 
+                {echecEspece && (
+                  <ErreurChargementPlanification
+                    message="Les variétés et les itinéraires de cette espèce n'ont pas pu être chargés."
+                    onReessayer={() => setEssaiEspece((n) => n + 1)}
+                  />
+                )}
+
                 <FormField
                   control={form.control}
                   name="varieteId"
@@ -889,7 +915,7 @@ export default function NewCulturePage() {
                       >
                         <FormControl>
                           <SelectTrigger>
-                            <SelectValue placeholder={varietes.length === 0 ? "Aucune variété" : "Sélectionner"} />
+                            <SelectValue placeholder={echecEspece ? "Non chargées" : varietes.length === 0 ? "Aucune variété" : "Sélectionner"} />
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent>
@@ -925,7 +951,7 @@ export default function NewCulturePage() {
                       >
                         <FormControl>
                           <SelectTrigger>
-                            <SelectValue placeholder={itps.length === 0 ? "Aucun ITP" : "Sélectionner un ITP"} />
+                            <SelectValue placeholder={echecEspece ? "Non chargés" : itps.length === 0 ? "Aucun ITP" : "Sélectionner un ITP"} />
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent>

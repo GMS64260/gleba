@@ -3,6 +3,7 @@ import type { RecolteArbre } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { normaliserStock, quantiteCanonique, retirerDuStock, stockCouvre } from '@/lib/stocks/milliemes'
+import { controlerPromessesBoutique, lirePromessesBoutique } from '@/lib/boutique/stock-promis'
 import { stockEstDenombrable } from '@/lib/commercial/stock-types'
 import { dateIsoFacture } from '@/lib/facture-regles'
 import { invalidateKpi } from '@/lib/kpi/cache'
@@ -34,6 +35,7 @@ const saisieSchema = z.object({
   numLot: z.string().trim().max(60, 'Numéro de lot trop long.').nullable().optional(),
   notes: z.string().trim().max(2000, 'Notes trop longues.').nullable().optional(),
   cleIdempotence: z.string({ error: 'Actualisez la page avant d’enregistrer cette transformation.' }).min(8, 'Actualisez la page avant d’enregistrer cette transformation.').max(100),
+  confirmerStockPromis: z.boolean().optional(),
   sources: z.array(z.object({
     fruitId: z.number({ error: 'Lot de fruits invalide.' }).int().positive(),
     quantite: z.number({ error: 'Indiquez les kilos de fruits utilisés.' }).finite().positive('Indiquez les kilos de fruits utilisés.')
@@ -82,6 +84,8 @@ export async function creerLotTransforme(userId: string, brut: unknown) {
       }
       return precedent
     }
+    // Fruits promis à une commande de la boutique : confirmation demandée, comme pour une vente.
+    const promesses = saisie.confirmerStockPromis ? null : await lirePromessesBoutique(tx, userId, ['fruit'])
     // Verrous des lots dans un ordre stable, comme les ventes de plusieurs lots.
     const fruits = []
     for (const source of [...saisie.sources].sort((a, b) => a.fruitId - b.fruitId)) {
@@ -115,6 +119,7 @@ export async function creerLotTransforme(userId: string, brut: unknown) {
         sourceNom: fruit.numLot ?? `Récolte #${fruit.id}`, unite: 'kg', quantite, date: jour, fruitId: fruit.id, transformationId: cree.id,
       } })
     }
+    await controlerPromessesBoutique(tx, userId, promesses)
     return cree
   })
   invalidateKpi(userId)

@@ -29,6 +29,7 @@ import BandeauLocalisationExemple, {
   type LocalisationExempleInfo,
 } from "@/components/carte/BandeauLocalisationExemple"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
+import { formatNombre } from "@/lib/format-utils"
 const PARCELLE_METEO_KEY = "gleba_meteo_parcelle"
 
 /** Parcelle mémorisée, ou null si le stockage du navigateur est refusé. */
@@ -161,7 +162,7 @@ export default function MeteoPage() {
         if ((totaux.get(p.nom) ?? 0) < 2) return [p.id, p.nom] as const
         const rang = (vus.get(p.nom) ?? 0) + 1
         vus.set(p.nom, rang)
-        const surface = p.surface != null ? ` · ${p.surface.toFixed(2)} ha` : ""
+        const surface = p.surface != null ? ` · ${formatNombre(p.surface, 2)} ha` : ""
         return [p.id, `${p.nom} (${rang})${surface}`] as const
       })
     )

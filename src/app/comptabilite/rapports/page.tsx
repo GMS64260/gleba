@@ -7,9 +7,12 @@
 
 import { formatJourPiece } from "@/lib/facture-regles"
 import { celluleCsv } from "@/lib/csv-cellule"
+import { MODULE_COMPTA_LABELS, type ModuleCompta } from "@/lib/comptabilite/modules"
 import * as React from "react"
 import { useDevise } from "@/hooks/use-devise"
-import { formatMontantDevise } from "@/lib/format-utils"
+import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
+import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
+import { RevenusADeduire, type CategorieADeduire } from "@/components/comptabilite/RevenusADeduire"
 import { deviseCommuneDesSeries, libellesTotauxParDevise, soustraireParDevise, type TotalDevise } from "@/lib/comptabilite/totaux-devise"
 import { chargerStatsComptables } from "@/lib/comptabilite/stats-client"
 import { groupesRapport, libelleDevise, MODULES_RAPPORT, type GroupeRapport, type StatsRapport } from "@/lib/comptabilite/rapport-devises"
@@ -100,6 +103,8 @@ interface LigneTransaction {
   client?: string | null
   fournisseur?: string | null
   paye: boolean | null
+  /** Faux : coût interne, hors total comptable. */
+  comptable?: boolean
 }
 
 interface ChartData {
@@ -107,6 +112,7 @@ interface ChartData {
   mensuel: { mois: string; revenus: number | null; depenses: number | null; benefice: number | null; revenusParDevise?: TotalDevise[]; depensesParDevise?: TotalDevise[]; beneficeParDevise?: TotalDevise[] }[]
   // `montant: null` : le graphique compte deux devises (voir `montantParDevise`).
   revenusParCategorie: { categorie: string; montant: number | null; montantParDevise?: TotalDevise[]; couleur: string }[]
+  revenusADeduire?: CategorieADeduire[]
   depensesParCategorie: { categorie: string; montant: number | null; montantParDevise?: TotalDevise[]; couleur: string }[]
 }
 
@@ -202,6 +208,12 @@ const INFERENCE_LABELS: Record<string, string> = {
   fertilisations: 'Fertilisations (20 %)',
 }
 
+/** Montant d'un export : à la virgule, sinon un tableur français y lit du texte ou une date. */
+const montantCsv = (n: number) => n.toFixed(2).replace(".", ",")
+const libelleModule = (m: string) => MODULE_COMPTA_LABELS[m as ModuleCompta] ?? m
+// `null` : le règlement se suit ailleurs (avoir, coût interne), pas « non payé ».
+const libellePaye = (paye: boolean | null) => (paye === null ? "N/A" : paye ? "Oui" : "Non")
+
 /** Les exports écrivent tout l'exercice, pas la première page de la liste (FB-U56YHR). */
 const LIMITE_EXPORT = 5000
 
@@ -235,8 +247,8 @@ export default function RapportsPage() {
   // l'année demandée et l'écrasait (rapport « 2025 » aux chiffres 2026).
   const [yearHydrated, setYearHydrated] = React.useState(false)
   React.useEffect(() => {
-    const stored = window.localStorage.getItem("gleba_compta_year")
-    if (stored && /^\d{4}$/.test(stored)) {
+    const stored = lireAnneeMemorisee(window.localStorage.getItem("gleba_compta_year"))
+    if (stored) {
       const y = parseInt(stored, 10)
       setSelectedYear((prev) => (y !== prev ? y : prev))
     }
@@ -244,7 +256,7 @@ export default function RapportsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   React.useEffect(() => {
-    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", String(selectedYear))
+    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", anneeAMemoriser(selectedYear))
   }, [yearHydrated, selectedYear])
   const [charts, setCharts] = React.useState<ChartData | null>(null)
   const [revenus, setRevenus] = React.useState<LigneTransaction[]>([])
@@ -377,13 +389,13 @@ export default function RapportsPage() {
     if (type === 'revenus') {
       csv = 'Date;Module;Catégorie;Description;Montant;Devise;Client;Payé\n'
       revenus.forEach(r => {
-        csv += `${formatJourPiece(r.date)};${celluleCsv(r.module)};${celluleCsv(r.categorie)};${celluleCsv(r.description)};${r.montant};${libelleDevise(r.monnaie === undefined ? devise : r.monnaie)};${celluleCsv(r.client || '')};${r.paye ? 'Oui' : 'Non'}\n`
+        csv += `${formatJourPiece(r.date)};${celluleCsv(libelleModule(r.module))};${celluleCsv(r.categorie)};${celluleCsv(r.description)};${montantCsv(r.montant)};${libelleDevise(r.monnaie === undefined ? devise : r.monnaie)};${celluleCsv(r.client || '')};${libellePaye(r.paye)}\n`
       })
       filename = `revenus_${selectedYear}.csv`
     } else if (type === 'depenses') {
-      csv = 'Date;Module;Catégorie;Description;Montant;Devise;Fournisseur;Payé\n'
+      csv = 'Date;Module;Catégorie;Description;Montant;Devise;Fournisseur;Payé;Charge comptable\n'
       depenses.forEach(d => {
-        csv += `${formatJourPiece(d.date)};${celluleCsv(d.module)};${celluleCsv(d.categorie)};${celluleCsv(d.description)};${d.montant};${libelleDevise(d.monnaie === undefined ? devise : d.monnaie)};${celluleCsv(d.fournisseur || '')};${d.paye === null ? 'N/A' : d.paye ? 'Oui' : 'Non'}\n`
+        csv += `${formatJourPiece(d.date)};${celluleCsv(libelleModule(d.module))};${celluleCsv(d.categorie)};${celluleCsv(d.description)};${montantCsv(d.montant)};${libelleDevise(d.monnaie === undefined ? devise : d.monnaie)};${celluleCsv(d.fournisseur || '')};${libellePaye(d.paye)};${d.comptable === false ? 'Non (coût interne)' : 'Oui'}\n`
       })
       filename = `depenses_${selectedYear}.csv`
     } else {
@@ -391,22 +403,21 @@ export default function RapportsPage() {
       csv = 'Indicateur;Devise;Valeur\n'
       if (stats) {
         const groupes = groupesRapport(stats, devise)
-        const libelles: Record<(typeof MODULES_RAPPORT)[number], string> = { potager: 'Maraîchage', verger: 'Verger', elevage: 'Élevage', autre: 'Autre' }
         // Compte qui collecte la TVA : les montants sont TTC, le fichier le dit.
         const ttc = stats.collecteTva ? ' TTC' : ''
         for (const g of groupes) {
           const d = libelleDevise(g.monnaie)
-          csv += `Revenus totaux${ttc};${d};${g.revenus}\n`
-          csv += `Dépenses totales${ttc};${d};${g.depenses}\n`
-          csv += `Bénéfice${ttc};${d};${g.benefice}\n`
+          csv += `Revenus totaux${ttc};${d};${montantCsv(g.revenus)}\n`
+          csv += `Dépenses totales${ttc};${d};${montantCsv(g.depenses)}\n`
+          csv += `Bénéfice${ttc};${d};${montantCsv(g.benefice)}\n`
         }
         if (stats.collecteTva) csv += `Note;;Montants toutes taxes comprises. Le résultat hors taxes est celui du FEC.\n`
-        if (stats.margePercent !== null && groupes.length === 1) csv += `Marge;;${stats.margePercent}%\n`
+        if (stats.margePercent !== null && groupes.length === 1) csv += `Marge;;${String(stats.margePercent).replace(".", ",")}%\n`
         for (const g of groupes) {
           csv += `\nRevenus par module;${libelleDevise(g.monnaie)};\n`
-          for (const m of MODULES_RAPPORT) csv += `${libelles[m]};${libelleDevise(g.monnaie)};${g.revenusParModule[m]}\n`
+          for (const m of MODULES_RAPPORT) csv += `${libelleModule(m)};${libelleDevise(g.monnaie)};${montantCsv(g.revenusParModule[m])}\n`
           csv += `\nDépenses par module;${libelleDevise(g.monnaie)};\n`
-          for (const m of MODULES_RAPPORT) csv += `${libelles[m]};${libelleDevise(g.monnaie)};${g.depensesParModule[m]}\n`
+          for (const m of MODULES_RAPPORT) csv += `${libelleModule(m)};${libelleDevise(g.monnaie)};${montantCsv(g.depensesParModule[m])}\n`
         }
       }
       filename = `compte-de-resultat_${selectedYear}.csv`
@@ -638,7 +649,7 @@ export default function RapportsPage() {
                           <p className="text-xs text-muted-foreground">Indisponible : revenus et dépenses en devises différentes</p>
                         </>
                       ) : (
-                        <p className="text-xl md:text-3xl font-bold">{stats.margePercent}%</p>
+                        <p className="text-xl md:text-3xl font-bold">{formatNombre(stats.margePercent, 1)} %</p>
                       )}
                     </CardContent>
                   </Card>
@@ -688,7 +699,7 @@ export default function RapportsPage() {
                             <TableBody>
                               {rows.map((r) => (
                                 <TableRow key={r.mod}>
-                                  <TableCell className="font-medium capitalize">{r.mod}</TableCell>
+                                  <TableCell className="font-medium">{libelleModule(r.mod)}</TableCell>
                                   <TableCell className="text-right text-green-600">{formatEn(r.rev, g.monnaie)}</TableCell>
                                   <TableCell className="text-right text-red-600">{formatEn(r.dep, g.monnaie)}</TableCell>
                                   <TableCell className={`text-right font-bold ${r.res >= 0 ? 'text-emerald-600' : 'text-orange-600'}`}>
@@ -766,7 +777,7 @@ export default function RapportsPage() {
             })() : (
               <Card>
                 <CardContent className="py-8 text-center text-muted-foreground">
-                  Aucune donnée disponible
+                  Impossible de charger le compte de résultat. Actualisez la page.
                 </CardContent>
               </Card>
             )}
@@ -1150,7 +1161,7 @@ export default function RapportsPage() {
                           <TableBody>
                             {Object.entries(tvaData.collectee.parTaux).map(([taux, data]) => (
                               <TableRow key={taux}>
-                                <TableCell>{taux}%</TableCell>
+                                <TableCell>{formatNombre(Number(taux), 2)} %</TableCell>
                                 <TableCell className="text-right">{formatMontant(data.base)}</TableCell>
                                 <TableCell className="text-right font-medium text-green-600">{formatMontant(data.tva)}</TableCell>
                               </TableRow>
@@ -1181,7 +1192,7 @@ export default function RapportsPage() {
                           <TableBody>
                             {Object.entries(tvaData.deductible.parTaux).map(([taux, data]) => (
                               <TableRow key={taux}>
-                                <TableCell>{taux}%</TableCell>
+                                <TableCell>{formatNombre(Number(taux), 2)} %</TableCell>
                                 <TableCell className="text-right">{formatMontant(data.base)}</TableCell>
                                 <TableCell className="text-right font-medium text-red-600">{formatMontant(data.tva)}</TableCell>
                               </TableRow>
@@ -1338,6 +1349,7 @@ export default function RapportsPage() {
                         Aucun revenu
                       </div>
                     )}
+                    <RevenusADeduire categories={charts.revenusADeduire} />
                   </CardContent>
                 </Card>
 
@@ -1422,7 +1434,7 @@ export default function RapportsPage() {
             ) : (
               <Card>
                 <CardContent className="py-8 text-center text-muted-foreground">
-                  Aucune donnée disponible
+                  Impossible de charger les graphiques. Actualisez la page.
                 </CardContent>
               </Card>
             )}

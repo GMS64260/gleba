@@ -57,6 +57,15 @@ describe("AccueilEnTete", () => {
     expect(html).toContain("6 mm dimanche")
     expect(html).toContain("+ Récolte")
   })
+
+  it("n'accuse pas une parcelle manquante quand la météo est en panne ou absente du compte", () => {
+    const rendu = (p: Partial<Parameters<typeof AccueilEnTete>[0]>) =>
+      renderToStaticMarkup(createElement(AccueilEnTete, { date: "2026-10-08", fenetre: null, ...p }))
+    expect(rendu({})).toContain("indisponible sans parcelle géolocalisée")
+    expect(rendu({ erreurFenetre: true })).toContain("météo indisponible pour le moment")
+    expect(rendu({ erreurFenetre: true })).not.toContain("sans parcelle")
+    expect(rendu({ sansMeteo: true })).not.toContain("Fenêtre de travail")
+  })
 })
 
 describe("TuileAujourdhui", () => {

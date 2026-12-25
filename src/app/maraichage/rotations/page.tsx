@@ -13,6 +13,7 @@ import { ColumnDef } from "@tanstack/react-table"
 import { ArrowLeft, RefreshCw, CheckCircle2, XCircle, LayoutGrid, AlertTriangle } from "lucide-react"
 
 import { DataTable } from "@/components/tables/DataTable"
+import { ErreurChargementPlanification } from "@/components/maraichage/SelecteurAnneePlanification"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { useToast } from "@/hooks/use-toast"
@@ -155,6 +156,8 @@ export default function RotationsPage() {
   const peutModifier = session?.user?.role === "ADMIN"
   const [data, setData] = React.useState<RotationWithRelations[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  // Un échec ne doit pas se lire comme « aucune rotation ».
+  const [erreur, setErreur] = React.useState(false)
   const [pageIndex, setPageIndex] = React.useState(0)
   const [pageCount, setPageCount] = React.useState(0)
   const pageSize = 50
@@ -162,6 +165,7 @@ export default function RotationsPage() {
   // Charger les données
   const fetchData = React.useCallback(async () => {
     setIsLoading(true)
+    setErreur(false)
     try {
       const url = `/api/rotations?page=${pageIndex + 1}&pageSize=${pageSize}`
       const response = await fetch(url)
@@ -170,6 +174,7 @@ export default function RotationsPage() {
       setData(result.data)
       setPageCount(result.totalPages)
     } catch {
+      setErreur(true)
       toast({
         variant: "destructive",
         title: "Erreur",
@@ -333,6 +338,13 @@ export default function RotationsPage() {
           </div>
         </div>
 
+        {erreur && (
+          <ErreurChargementPlanification
+            message="Les rotations n’ont pas pu être chargées."
+            onReessayer={fetchData}
+          />
+        )}
+
         <DataTable
           columns={columns}
           data={data}
@@ -349,9 +361,11 @@ export default function RotationsPage() {
           onRowDelete={peutModifier ? handleDelete : undefined}
           searchPlaceholder="Rechercher une rotation..."
           emptyMessage={
-            peutModifier
-              ? "Aucune rotation trouvée. Cliquez sur + pour en créer une."
-              : "Aucune rotation trouvée. Les plans de rotation sont un référentiel partagé, géré par l'équipe Gleba."
+            erreur
+              ? "Chargement impossible."
+              : peutModifier
+                ? "Aucune rotation trouvée. Cliquez sur + pour en créer une."
+                : "Aucune rotation trouvée. Les plans de rotation sont un référentiel partagé, géré par l'équipe Gleba."
           }
         />
       </main>

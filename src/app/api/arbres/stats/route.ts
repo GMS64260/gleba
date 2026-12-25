@@ -5,11 +5,13 @@
 
 import { jourCivilStocke, jourLocalISO } from '@/lib/jour-civil'
 import { NextRequest, NextResponse } from "next/server"
+import { finComparaisonN1 } from "@/lib/kpi/types"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { filtreArbresVivants, filtreOperationsArbresEnAttente } from "@/lib/verger/arbres-vivants"
 import { TYPES_ARBRE, TYPES_ARBRE_FRUITIERS, estTypeArbre, couleurTypeArbre } from "@/lib/verger/types-arbre"
 import { chargerAvoirsBois } from '@/lib/comptabilite/avoirs-bois.server'
+import { chargerSuiviCommercialVerger } from '@/lib/verger/suivi-commercial'
 
 export async function GET(request: NextRequest) {
   const { error, session } = await requireAuthApi()
@@ -175,19 +177,27 @@ export async function GET(request: NextRequest) {
         userId,
         date: { gte: startOfYear, lt: endOfYear },
       },
-      _sum: { volumeM3: true, poidsKg: true, prixVente: true },
-      _count: { id: true },
+      _sum: { volumeM3: true },
     })
     // Une vente de bois facturée se corrige par un avoir : la tuile restait au
     // montant d'origine alors que les Rapports le déduisaient (FB-6Y9GPS).
     // L'avoir suit son lot, pas sa propre date : la vente est comptée l'année
     // de production du lot, un avoir de l'année suivante doit s'en déduire là.
-    const lotsFactures = await prisma.productionBois.findMany({
-      where: { userId, date: { gte: startOfYear, lt: endOfYear }, statut: 'vendu', factureId: { not: null } },
-      select: { factureId: true },
+    const lotsBois = await prisma.productionBois.findMany({
+      where: { userId, date: { gte: startOfYear, lt: endOfYear } },
+      select: { id: true, statut: true, factureId: true, prixVente: true, volumeM3: true, poidsKg: true, stockDisponibleCommercial: true },
     })
-    const avoirsBoisAnnee = (await chargerAvoirsBois(userId, { factureOrigineIds: [...new Set(lotsFactures.map((l) => l.factureId!))] }))
+    // Même décompte que Productions > Bois : les lots vendus en direct (une vente
+    // annulée garde son prix, mais plus son statut), puis les bons et factures.
+    const ventesBois = await chargerSuiviCommercialVerger(userId, 'bois', lotsBois.filter((l) => l.stockDisponibleCommercial != null).map((l) => l.id))
+    const vendusDirects = lotsBois.filter((l) => l.statut === 'vendu' && !ventesBois.get(l.id)?.some((v) => v.facture?.id === l.factureId))
+    const facturesBois = vendusDirects.flatMap((l) => (l.factureId == null ? [] : [l.factureId]))
+    const avoirsBoisAnnee = (await chargerAvoirsBois(userId, { factureOrigineIds: [...new Set(facturesBois)] }))
       .reduce((somme, a) => somme + a.montant, 0)
+    const venteBoisAnnee = vendusDirects.reduce((somme, l) => somme + (l.prixVente || 0), 0) - avoirsBoisAnnee
+      + [...ventesBois.values()].flat().reduce((somme, v) => somme + (v.revenuTTC ?? 0), 0)
+    // Un lot mesuré seulement au poids n'a pas de volume : il est rendu à part.
+    const poidsBoisSansVolume = lotsBois.reduce((somme, l) => somme + (l.volumeM3 ? 0 : l.poidsKg || 0), 0)
 
     // Production bois par mois
     const productionBoisParMois = await prisma.productionBois.groupBy({
@@ -301,12 +311,12 @@ export async function GET(request: NextRequest) {
 
     // Récoltes annee précédente (comparaison)
     const lastYearStart = new Date(currentYear - 1, 0, 1)
-    const lastYearEnd = new Date(currentYear, 0, 1)
+    const finN1 = finComparaisonN1(currentYear)
 
     const recoltesFruitsLastYear = await prisma.recolteArbre.aggregate({
       where: {
         userId,
-        date: { gte: lastYearStart, lt: lastYearEnd },
+        date: { gte: lastYearStart, lte: finN1 },
       },
       _sum: { quantite: true },
     })
@@ -363,8 +373,8 @@ export async function GET(request: NextRequest) {
         recoltesFruitsCount: recoltesFruitsYear._count?.id || 0,
         recoltesFruitsAnneePrecedente: Math.round((recoltesFruitsLastYear._sum.quantite || 0) * 100) / 100,
         productionBoisAnnee: Math.round((productionBoisYear._sum.volumeM3 || 0) * 100) / 100,
-        productionBoisKg: Math.round((productionBoisYear._sum.poidsKg || 0) * 100) / 100,
-        venteBoisAnnee: Math.round(((productionBoisYear._sum.prixVente || 0) - avoirsBoisAnnee) * 100) / 100,
+        productionBoisKg: Math.round(poidsBoisSansVolume * 100) / 100,
+        venteBoisAnnee: Math.round(venteBoisAnnee * 100) / 100,
         operationsEnAttente,
         // Bug #6 — Nouveaux KPI Verger (audit Marc 2026-05-14).
         surfaceVergerHa,

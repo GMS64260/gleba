@@ -20,4 +20,15 @@ describe("liens des premiers pas", () => {
     const animal = CONFIGS.elevage.buildSteps({}).find((e) => e.key === "animal")
     expect(animal!.href).toBe("/elevage?tab=animaux")
   })
+
+  // Ces routes se bornent à l'année en cours sans paramètre : le bandeau
+  // revenait au 1er janvier chez un éleveur ou un maraîcher installé.
+  it.each([
+    ["elevage", "soin", "annee"],
+    ["elevage", "prod_oeufs", "annee"],
+    ["comptabilite", "fact", "year"],
+  ] as const)("%s : l'étape « %s » se lit sur toutes les années", (module, cle, parametre) => {
+    const lecture = CONFIGS[module].fetches.find((f) => f.key === cle)
+    expect(new URL(lecture!.url, "https://exemple.invalid").searchParams.get(parametre)).toBe("all")
+  })
 })

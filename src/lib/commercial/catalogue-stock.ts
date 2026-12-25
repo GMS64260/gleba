@@ -14,6 +14,7 @@ import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
 import { indisponibiliteLotVerger } from '@/lib/verger/disponibilite-lot'
 import { finJourLivraison } from './dates-stock'
 import { quantitesReservees, stockCommandable } from './reservations-boutique'
+import { libelleFruits } from '@/lib/boutique/stock-lie'
 
 export type DbStockCommercial = Prisma.TransactionClient
 
@@ -30,7 +31,7 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
   const finJour = finJourLivraison(maintenant)
   const [recoltes, fruits, bois, produits, oeufs, ruches, fromages, transformes, prixRecoltes, ventes] = await Promise.all([
     db.recolte.findMany({ where: { userId, statut: 'en_stock', date: { lte: finJour }, produitsBoutique: { none: {} } }, include: { espece: { select: { id: true, nom: true, prixKg: true, userId: true, uniteRendement: true } }, culture: { select: { plancheId: true, planche: { select: { parcelleGeoId: true } }, variete: { select: { nom: true } } } } }, orderBy: [{ date: 'asc' }, { id: 'asc' }] }),
-    db.recolteArbre.findMany({ where: { userId, statut: 'en_stock', date: { lte: finJour } }, include: { arbre: { select: { nom: true, espece: true } } }, orderBy: [{ date: 'asc' }, { id: 'asc' }] }),
+    db.recolteArbre.findMany({ where: { userId, statut: 'en_stock', date: { lte: finJour } }, include: { arbre: { select: { nom: true, espece: true, variete: true } } }, orderBy: [{ date: 'asc' }, { id: 'asc' }] }),
     db.productionBois.findMany({ where: { userId, statut: 'en_stock', date: { lte: finJour } }, orderBy: [{ date: 'asc' }, { id: 'asc' }] }),
     db.produitBoutique.findMany({ where: { userId }, include: { recolte: { select: { id: true, cultureId: true, date: true, datePeremption: true, culture: { select: { plancheId: true, planche: { select: { parcelleGeoId: true } } } } } } }, orderBy: { nom: 'asc' } }),
     computeStockOeufsParLots(userId, maintenant, db),
@@ -61,7 +62,7 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
   for (const r of fruits) {
     const dispo = disponibleCommercial(r)
     if (dispo <= 0 || indisponibiliteLotVerger(r, maintenant)) continue
-    articles.push({ type: 'fruit', id: String(r.id), nom: `${r.arbre.espece || 'Fruits'} · ${r.arbre.nom || `Arbre ${r.arbreId}`}`, categorie: 'Récoltes du verger', disponible: dispo, unite: 'kg', prixTTC: r.prixKg, tauxTVA: 5.5, statutBio: r.statutBioSnapshot, dateLot: dateIsoFacture(r.date), href: `/verger/${r.arbreId}`, avertissements: avertissementsFruits.get(r.id) })
+    articles.push({ type: 'fruit', id: String(r.id), nom: `${r.arbre.espece || 'Fruits'} · ${r.arbre.nom || `Arbre ${r.arbreId}`}`, categorie: 'Récoltes du verger', disponible: dispo, unite: 'kg', prixTTC: r.prixKg, tauxTVA: 5.5, statutBio: r.statutBioSnapshot, dateLot: dateIsoFacture(r.date), href: `/verger/${r.arbreId}`, groupe: libelleFruits(r.arbre), avertissements: avertissementsFruits.get(r.id) })
   }
   for (const b of bois) {
     const q = quantiteBois(b); const dispo = b.stockDisponibleCommercial ?? q.quantite

@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   soinCount: vi.fn(), animalFindMany: vi.fn(), queryRaw: vi.fn(), executeRaw: vi.fn(),
   stockFindFirst: vi.fn(), stockUpdateMany: vi.fn(), stockUpdate: vi.fn(),
   annulationCreate: vi.fn(), injectionFindMany: vi.fn(), effectifTraiteAuJour: vi.fn(),
+  lotFindFirst: vi.fn(),
 }))
 
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -23,12 +24,14 @@ vi.mock('@/lib/prisma', () => {
     stockMedicamentElevage: { updateMany: mocks.stockUpdateMany, update: mocks.stockUpdate, findFirst: mocks.stockFindFirst },
     annulationSoinAnimal: { create: mocks.annulationCreate },
     injectionSoin: { findMany: mocks.injectionFindMany },
+    produitVeterinaire: { findUnique: mocks.produitFindUnique },
+    lotAnimaux: { findFirst: mocks.lotFindFirst },
     $queryRaw: mocks.queryRaw,
     $executeRaw: mocks.executeRaw,
   }
   return { default: {
     animal: { findFirst: mocks.animalFindFirst },
-    lotAnimaux: { findFirst: vi.fn() },
+    lotAnimaux: { findFirst: mocks.lotFindFirst },
     produitVeterinaire: { findUnique: mocks.produitFindUnique },
     soinAnimal: { findFirst: mocks.soinFindFirst, findMany: mocks.soinFindMany, count: mocks.soinCount },
     injectionSoin: { findMany: mocks.injectionFindMany },
@@ -741,5 +744,81 @@ describe('ticket cmvnp6s3z : modifier le protocole garde l’heure réelle de la
       [1, 'realisee', minuitTrente.toISOString(), minuitTrente.toISOString()],
       [2, 'a_faire', new Date(2026, 8, 25, 0, 30).toISOString(), null],
     ])
+  })
+})
+
+describe('correction d’un soin au médicament référencé : délais d’attente', () => {
+  const VACHE = { id: 'vache_holstein', nom: 'Vache Holstein', type: 'mammifere_grand', production: 'lait', productions: [], categorieReglementaire: 'bovin' }
+  const CHEVRE = { id: 'chevre_alpine', nom: 'Chèvre alpine', type: 'mammifere_petit', production: 'lait', productions: [], categorieReglementaire: 'caprin' }
+  const POULE = { id: 'poule', nom: 'Poule', type: 'volaille', production: 'oeufs', productions: [], categorieReglementaire: 'volaille' }
+  // Antibiotique autorisé chez les bovins et les volailles, pas chez les chèvres.
+  const ANTIBIOTIQUE = { id: 'p1', nom: 'Antibiotique essai', especesCibles: ['bovin', 'volaille'], tempsAttenteLaitJ: 4, tempsAttenteViandeJ: 10, tempsAttenteOeufsJ: 0, delaisParEspece: [] }
+  const soin = {
+    id: 1, version: 0, userId: 'user-1', animalId: 7, lotId: null, date: new Date('2026-12-20T00:00:00Z'), datePrevue: null, fait: true,
+    type: 'Traitement vétérinaire', description: null, produit: 'Antibiotique essai', produitId: 'p1', stockMedicamentId: null, quantitePreleveeStock: 0,
+    dose: '5 mL', voie: 'IM', motif: 'Boiterie', ordonnanceUrl: null, veterinaire: null, quantite: null, unite: null, cout: null, notes: null,
+    nbInjections: 1, intervalleInjectionsHeures: null,
+    tempsAttenteLaitJ: 7, tempsAttenteViandeJ: 28, tempsAttenteOeufsJ: null, delaiAttenteSource: 'cascade',
+    finAttenteLait: new Date('2026-12-27T00:00:00Z'), finAttenteViande: new Date('2027-01-17T00:00:00Z'), finAttenteOeufs: null,
+  }
+  /** Corps du formulaire « Modifier le soin » : tous ses champs, délais vides à null. */
+  const formulaire = (champs: object) => ({
+    id: 1, date: '2026-12-20', type: soin.type, description: null, produit: soin.produit, produitId: 'p1', stockMedicamentId: null,
+    dose: '5 mL', voie: 'IM', motif: 'Boiterie', ordonnanceUrl: null, veterinaire: null, datePrevue: null, quantite: null, unite: null, cout: null,
+    fait: true, notes: null, nbInjections: 1, intervalleInjectionsHeures: null,
+    tempsAttenteLaitJ: 7, tempsAttenteViandeJ: 28, tempsAttenteOeufsJ: null, animalId: 7, lotId: null, ...champs,
+  })
+  let enregistre: Record<string, unknown>
+  const corriger = async (depart: Record<string, unknown>, champs: object) => {
+    enregistre = { ...depart }
+    mocks.soinFindFirst.mockImplementation(async () => ({ ...enregistre }))
+    mocks.soinUpdate.mockImplementation(async ({ data }) => (enregistre = { ...enregistre, ...data }))
+    const reponse = await PATCH(request('PATCH', formulaire(champs)))
+    expect(reponse.status, JSON.stringify(await reponse.clone().json())).toBe(200)
+    return enregistre
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: 'user-1' } } })
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, especeAnimale: CHEVRE })
+    mocks.lotFindFirst.mockResolvedValue({ id: 4, especeAnimale: POULE })
+    mocks.produitFindUnique.mockResolvedValue(ANTIBIOTIQUE)
+    for (const liste of [mocks.collecteFindMany, mocks.soinFindMany, mocks.animalFindMany]) liste.mockResolvedValue([])
+    // Injection n° 1 réalisée le jour du soin.
+    mocks.queryRaw.mockResolvedValue([{ id: 'i1', numero: 1, datePrevue: soin.date, dateRealisee: soin.date, statut: 'realisee' }])
+    mocks.executeRaw.mockResolvedValue(1)
+    mocks.effectifTraiteAuJour.mockResolvedValue(null)
+  })
+
+  it('ne descend pas sous 28 jours de viande pour un médicament hors AMM', async () => {
+    const corrige = await corriger(soin, { tempsAttenteViandeJ: 5 })
+    expect(corrige).toMatchObject({ tempsAttenteLaitJ: 7, tempsAttenteViandeJ: 28, finAttenteViande: new Date('2027-01-17T00:00:00Z') })
+  })
+
+  it('un délai effacé reprend celui du médicament au lieu de lever l’attente', async () => {
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, especeAnimale: VACHE })
+    const vache = { ...soin, tempsAttenteLaitJ: 4, tempsAttenteViandeJ: 10, delaiAttenteSource: 'referentiel_produit', finAttenteLait: new Date('2026-12-24T00:00:00Z'), finAttenteViande: new Date('2026-12-30T00:00:00Z') }
+    const corrige = await corriger(vache, { tempsAttenteLaitJ: 4, tempsAttenteViandeJ: null })
+    expect(corrige).toMatchObject({ tempsAttenteLaitJ: 4, tempsAttenteViandeJ: 10, finAttenteViande: new Date('2026-12-30T00:00:00Z') })
+  })
+
+  it('un délai « lait » saisi pour des pondeuses compte pour les œufs', async () => {
+    const pondeuses = { ...soin, animalId: null, lotId: 4, tempsAttenteLaitJ: null, tempsAttenteViandeJ: 10, tempsAttenteOeufsJ: 4 }
+    const corrige = await corriger(pondeuses, { animalId: null, lotId: 4, tempsAttenteLaitJ: 9, tempsAttenteViandeJ: 10, tempsAttenteOeufsJ: null })
+    expect(corrige).toMatchObject({ tempsAttenteLaitJ: 0, tempsAttenteOeufsJ: 9, finAttenteLait: null, finAttenteOeufs: new Date('2026-12-29T00:00:00Z') })
+  })
+
+  it('une vache remplacée par une chèvre prend les délais hors AMM', async () => {
+    const vache = { ...soin, animalId: 8, tempsAttenteLaitJ: 4, tempsAttenteViandeJ: 10, delaiAttenteSource: 'referentiel_produit' }
+    const corrige = await corriger(vache, { tempsAttenteLaitJ: 4, tempsAttenteViandeJ: 10 })
+    expect(corrige).toMatchObject({ tempsAttenteLaitJ: 7, tempsAttenteViandeJ: 28, delaiAttenteSource: 'cascade' })
+  })
+
+  it('corriger une note ne recalcule pas les délais d’un ancien soin', async () => {
+    const ancien = { ...soin, tempsAttenteViandeJ: 5, delaiAttenteSource: 'prescription' }
+    const corrige = await corriger(ancien, { tempsAttenteViandeJ: 5, notes: 'Va mieux' })
+    expect(corrige).toMatchObject({ tempsAttenteViandeJ: 5, delaiAttenteSource: 'prescription', notes: 'Va mieux' })
+    expect(mocks.produitFindUnique).not.toHaveBeenCalled()
   })
 })

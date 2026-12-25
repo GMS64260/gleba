@@ -8,6 +8,7 @@ import { bucketModuleCompta } from '@/lib/comptabilite/modules'
 import { getKpiCompta } from '@/lib/kpi'
 import { bornesExerciceKpi, chargerFacturesRevenus, chargerLignesDepensesDevise, chargerMensuelComptaParDevise } from '@/lib/kpi/compta'
 import { partsFacturesSansVente } from './parts-factures-sans-vente'
+import { chargerCategoriesVendues } from './categories-vendues.server'
 import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
 import { monnaieImpayee, ventilerImpayeesParDevise } from '@/lib/comptabilite/ventilation-impayees'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
@@ -26,7 +27,7 @@ import { estPresent, soustraireParDevise, sommerParDevise, totalSiUneDevise, typ
 import { collecteTvaFrancaise, getTerritoire, type Devise } from '@/lib/territoires'
 import { chargerAvoirsBois } from '@/lib/comptabilite/avoirs-bois.server'
 import { chargerEncoursCompta } from '@/lib/comptabilite/encours'
-import { montantVenteFruit } from '@/lib/verger/montant-vente'
+import { montantVenteFruit, periodeVenteVerger } from '@/lib/verger/montant-vente'
 import { STATUTS_COMMANDES_EN_ATTENTE } from '@/lib/comptabilite/alertes'
 
 const MOIS_LABELS = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Jun', 'Jul', 'Aoû', 'Sep', 'Oct', 'Nov', 'Déc']
@@ -145,6 +146,11 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   const sourcesAuto = [...(options.sourcesAutoCategorie ?? SOURCES_AUTO_CATEGORIE)]
   const startOfYear = new Date(year, 0, 1)
   const endOfYear = new Date(year, 11, 31, 23, 59, 59, 999)
+  // Ce qui reste à encaisser ou à livrer n'a pas d'exercice : bornées à l'année
+  // en cours, une facture impayée et une commande à livrer de décembre
+  // quittaient ce tableau de bord au 1er janvier, alors que l'onglet Impayées
+  // et la boutique les gardent. Une année passée garde ses seules pièces.
+  const enAttenteDepuis = year === asOf.getFullYear() ? null : startOfYear
 
   // Source unique de vérité : revenus, dépenses, bénéfice, N-1 YTD.
   // Les ventilations détaillées (par catégorie, par mois, par module)
@@ -192,9 +198,10 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
       select: { id: true, type: true, prixTotal: true, factureId: true },
     }),
 
-    // Récoltes arbres avec prix (vendues uniquement)
+    // Récoltes d'arbres vendues, à la date de vente comme leur écriture : des
+    // pommes d'octobre vendues en janvier comptent dans l'année de la vente.
     prisma.recolteArbre.findMany({
-      where: { userId, date: { gte: startOfYear, lte: endOfYear }, prixKg: { not: null }, statut: 'vendu' },
+      where: { userId, ...periodeVenteVerger(startOfYear, endOfYear), statut: 'vendu' },
       select: { id: true, quantite: true, prixKg: true, prixTotal: true, date: true, factureId: true },
     }),
 
@@ -203,9 +210,11 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     prisma.productionBois.findMany({
       where: {
         userId,
-        date: { gte: startOfYear, lte: endOfYear },
         prixVente: { not: null },
-        OR: [{ statut: 'vendu' }, { destination: { in: ['vente', 'Vente'] } }],
+        AND: [
+          periodeVenteVerger(startOfYear, endOfYear),
+          { OR: [{ statut: 'vendu' }, { destination: { in: ['vente', 'Vente'] } }] },
+        ],
       },
       select: { id: true, prixVente: true, factureId: true },
     }),
@@ -330,9 +339,9 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     // Stocks bas graines (per-user)
     prisma.userStockVariete.count({ where: { userId, stockGraines: { lt: 100, not: null } } }),
 
-    // QA 2026-05-15 — Bug #5 : commandes boutique non livrées de l'année.
+    // QA 2026-05-15 — Bug #5 : commandes boutique non livrées.
     prisma.commandeBoutique.findMany({
-      where: { userId, createdAt: { gte: startOfYear, lte: endOfYear }, statut: { in: [...STATUTS_COMMANDES_EN_ATTENTE] } },
+      where: { userId, createdAt: { ...(enAttenteDepuis ? { gte: enAttenteDepuis } : {}), lte: endOfYear }, statut: { in: [...STATUTS_COMMANDES_EN_ATTENTE] } },
     }),
   ])
 
@@ -361,11 +370,11 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   ])
   const monnaieDossier = (cle: string) => monnaieParCle(cle, devisesDossiers, devise)
 
-  // Impayés de l'exercice : mêmes règles que l'écran Factures. La table
+  // Impayés : mêmes règles que l'écran Factures. La table
   // Facture porte les avoirs et les factures manuelles sans source métier ;
   // le helper impute les avoirs et dédoublonne facture↔vente. Chaque vente
   // manuelle garde la devise de son contexte figé (QA180 / ADV181).
-  const encours = await chargerEncoursCompta(userId, startOfYear, endOfYear, devise)
+  const encours = await chargerEncoursCompta(userId, enAttenteDepuis, endOfYear, devise)
   const impayeesExercice = encours.creances
   const facturesImpayeesParDevise = ventilerImpayeesParDevise(impayeesExercice.items, devise)
 
@@ -452,6 +461,8 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     categorie === 'animal_vivant' ? 'Animaux' :
     categorie === 'service' ? 'Services' :
     categorie === 'produits_ruche' ? 'Produits de la ruche' :
+    // Catégorie de la boutique : une seule part avec les ventes saisies à la main.
+    categorie === 'transformations' ? 'Transformation' :
     categorie.charAt(0).toUpperCase() + categorie.slice(1)
   const libelleTypeElevage = (type: string) =>
     type === 'oeufs' ? 'Oeufs' :
@@ -474,6 +485,20 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     (f) => monnaieFacture(f.emetteurSnapshot, f.date),
     (cle) => COLORS[cle as keyof typeof COLORS] ?? COLORS.autre,
   )
+  // Avoirs sur une vente facturée hors bois : déduits de la catégorie vendue,
+  // comme ils le sont du total.
+  const categoriesVendues = await chargerCategoriesVendues(userId, facturesExercice)
+  const partsAvoirsVentes = facturesExercice.flatMap((f) => {
+    const vendue = f.type === 'avoir' && f.factureOrigineId != null ? categoriesVendues.get(f.factureOrigineId) : undefined
+    if (!vendue) return []
+    const cle = vendue === 'recolte' ? 'legumes' : vendue === 'fruit' ? 'fruits' : vendue
+    return [{
+      categorie: vendue === 'recolte' ? 'Légumes (récoltes)' : vendue === 'fruit' ? 'Fruits' : libelleTypeElevage(vendue),
+      couleur: COLORS[cle as keyof typeof COLORS] || COLORS.autre,
+      montant: -(Number(f.totalTTC) || 0),
+      monnaie: monnaieFacture(f.emetteurSnapshot, f.date),
+    }]
+  })
   const partsCategorie: Array<{ categorie: string; montant: number; couleur: string; monnaie: Devise | null }> = [
     ...ventesElevage.map((v) => ({
       categorie: libelleTypeElevage(v.type),
@@ -494,6 +519,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
       monnaie: monnaieVenteBrute(monnaiesVentes, { sourceType: 'production_bois', id: b.id }, devise),
     })),
     ...partsAvoirsBois,
+    ...partsAvoirsVentes,
     ...partsFactures,
     ...ventesManuellesParCategorie.map((v) => ({
       categorie: libelleCategorieVente(v.categorie),
@@ -520,6 +546,13 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     }))
   }
   const revenusParCategorie = ventilerCategories(partsCategorie)
+  // Ce que le camembert ne peut pas dessiner : ses parts dépassent sinon le total sans explication.
+  const revenusADeduire = [...new Set(partsCategorie.map((p) => p.categorie))].flatMap((categorie) => {
+    const montantParDevise = sommerParDevise(partsCategorie.filter((p) => p.categorie === categorie), (p) => p.monnaie, (p) => p.montant, devise)
+      .filter((t) => t.total < 0)
+      .map(({ monnaie, total }) => ({ monnaie, total }))
+    return montantParDevise.length > 0 ? [{ categorie, montantParDevise }] : []
+  })
 
   // Dépenses par catégorie — mêmes charges que le total comptable, chacune
   // dans la devise de son dossier de règlement (sinon devise courante).
@@ -733,7 +766,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
       // Contexte de commande figé quand il existe ; sinon devise courante.
       commandesEnAttenteTotalParDevise,
     },
-    charts: { mensuel, revenusParCategorie, depensesParCategorie, parModule },
+    charts: { mensuel, revenusParCategorie, revenusADeduire, depensesParCategorie, parModule },
     activity: { dernieresTransactions, facturesImpayees, alertesStock },
     meta: { year, devise, generatedAt: new Date().toISOString() },
   }

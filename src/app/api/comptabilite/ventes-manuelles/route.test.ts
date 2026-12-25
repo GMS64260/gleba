@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   venteCreate: vi.fn(),
   sourceUpdateMany: vi.fn(),
   clientFindFirst: vi.fn(),
+  clientFindMany: vi.fn(),
+  clientCreate: vi.fn(),
   queryRaw: vi.fn(),
   venteDelete: vi.fn(),
 }))
@@ -35,7 +37,7 @@ vi.mock("@/lib/prisma", () => {
       delete: mocks.venteDelete,
     },
     venteProduit: { updateMany: mocks.sourceUpdateMany },
-    client: { findFirst: mocks.clientFindFirst },
+    client: { findFirst: mocks.clientFindFirst, findMany: mocks.clientFindMany, create: mocks.clientCreate },
   }
   return { default: { ...db, $transaction: (callback: (tx: unknown) => unknown) => callback(db) } }
 })
@@ -65,6 +67,8 @@ beforeEach(() => {
   mocks.venteDelete.mockResolvedValue({ id: 12 })
   mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "u1" } } })
   mocks.sourceUpdateMany.mockResolvedValue({ count: 1 })
+  mocks.clientFindMany.mockResolvedValue([])
+  mocks.clientCreate.mockResolvedValue({ id: 40 })
   mocks.venteFindFirst.mockResolvedValue(venteManuelle)
   mocks.venteUpdate.mockImplementation(({ data }: { data: object }) => ({ ...venteManuelle, ...data }))
   mocks.venteCreate.mockImplementation(({ data }: { data: object }) => ({ id: 13, ...data }))
@@ -117,6 +121,31 @@ describe("PATCH /api/comptabilite/ventes-manuelles — clientId", () => {
 
     expect(res.status).toBe(200)
     expect(mocks.clientFindFirst).not.toHaveBeenCalled()
+  })
+
+  it("corriger le nom du client rattache la vente à la fiche de ce client", async () => {
+    // Corps envoyé par la fenêtre « Corriger l'écriture » de Transactions : le nom seul.
+    mocks.venteFindFirst.mockResolvedValue({ ...venteManuelle, clientId: 3, clientNom: "Épicerie fictive" })
+    mocks.clientFindMany.mockResolvedValue([
+      { id: 3, nom: "Épicerie fictive", email: null },
+      { id: 8, nom: "Restaurant Fictif", email: null },
+    ])
+
+    const res = await PATCH(requete("PATCH", { id: 12, clientNom: "restaurant fictif" }))
+
+    expect(res.status).toBe(200)
+    expect(mocks.venteUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ clientId: 8, clientNom: "restaurant fictif" }) })
+    )
+    expect(mocks.clientCreate).not.toHaveBeenCalled()
+  })
+
+  it("un nom inchangé garde la fiche déjà choisie", async () => {
+    mocks.venteFindFirst.mockResolvedValue({ ...venteManuelle, clientId: 3, clientNom: "Épicerie fictive" })
+
+    await PATCH(requete("PATCH", { id: 12, clientNom: "Épicerie fictive", montant: 35 }))
+
+    expect(mocks.venteUpdate.mock.calls[0][0].data).not.toHaveProperty("clientId")
   })
 })
 

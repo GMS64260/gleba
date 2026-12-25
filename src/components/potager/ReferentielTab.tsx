@@ -183,6 +183,7 @@ export function ReferentielTab({ year }: ReferentielTabProps) {
   const [data, setData] = React.useState<EspeceWithRelations[]>([])
   const [filteredData, setFilteredData] = React.useState<EspeceWithRelations[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  const [echec, setEchec] = React.useState(false)
   const [selectedType, setSelectedType] = React.useState("all")
   // Filtre par origine (catalogue communautaire) : Tout / Gleba / Communauté / Mes espèces
   const [filtreOrigine, setFiltreOrigine] = React.useState<FiltreOrigineValue>("tout")
@@ -196,7 +197,9 @@ export function ReferentielTab({ year }: ReferentielTabProps) {
       const items = Array.isArray(result) ? result : result.data || []
       setData(items)
       setFilteredData(items)
+      setEchec(false)
     } catch {
+      setEchec(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les espèces" })
     } finally {
       setIsLoading(false)
@@ -243,7 +246,7 @@ export function ReferentielTab({ year }: ReferentielTabProps) {
               className="flex items-center gap-1"
             >
               <Icon className="h-4 w-4" />
-              <span className="hidden sm:inline">{label}</span>
+              <span>{label}</span>
             </TabsTrigger>
           ))}
         </TabsList>
@@ -263,7 +266,7 @@ export function ReferentielTab({ year }: ReferentielTabProps) {
         onRowClick={(row) => router.push(`/maraichage/especes/${encodeURIComponent(row.id)}`)}
         onRowEdit={(row) => router.push(`/maraichage/especes/${encodeURIComponent(row.id)}`)}
         searchPlaceholder="Rechercher une espèce..."
-        emptyMessage="Aucune espèce trouvée."
+        emptyMessage={echec ? "Les espèces n’ont pas pu être chargées. Utilisez Actualiser pour réessayer." : "Aucune espèce trouvée."}
       />
     </div>
   )

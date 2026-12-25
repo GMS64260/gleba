@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+
+import * as React from "react"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+const m = vi.hoisted(() => ({ toast: vi.fn(), params: new URLSearchParams() }))
+vi.mock("next/navigation", () => ({ useSearchParams: () => m.params }))
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: m.toast }), toast: m.toast }))
+
+import TachesPage from "./page"
+
+const tache = (id: number, type: string, especeNom: string) => ({
+  id, type, especeId: especeNom, especeNom, varieteId: null, plancheId: "P1",
+  date: new Date().toISOString(), fait: false, couleur: null, unite: "kg", retardJours: 0,
+})
+const taches = (partiel: Record<string, unknown> = {}) => ({
+  semis: [], plantations: [], recoltes: [], irrigation: [], irrigationHorsTournee: [],
+  stats: { semisPrevus: 0, semisFaits: 0, plantationsPrevues: 0, plantationsFaites: 0, recoltesPrevues: 0, recoltesFaites: 0, aIrriguer: 0 },
+  ...partiel,
+})
+
+let lecture: () => Response
+let creer: () => Response
+let marquer: () => Response
+let recoltesCreees: number
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  recoltesCreees = 0
+  lecture = () => Response.json(taches())
+  creer = () => Response.json({ id: 1 }, { status: 201 })
+  marquer = () => Response.json({ id: 9 })
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.startsWith("/api/taches?")) return lecture()
+    if (url === "/api/recoltes") { recoltesCreees += 1; return creer() }
+    if (url.startsWith("/api/cultures/")) return marquer()
+    throw new Error(`Requête inattendue : ${url}`)
+  }))
+})
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+const cliquer = async (nom: RegExp | string) => fireEvent.click(await screen.findByRole("button", { name: nom }))
+const panne = () => Response.json({ error: "Erreur" }, { status: 500 })
+
+describe("Tâches : lecture en échec", () => {
+  it("ne garde pas les tâches de cette semaine sous le titre de la suivante", async () => {
+    lecture = () => Response.json(taches({ semis: [tache(1, "semis", "Radis")] }))
+    render(React.createElement(TachesPage))
+    await screen.findByText("Radis")
+
+    lecture = panne
+    await cliquer("Semaine suivante")
+    expect((await screen.findByRole("alert")).textContent).toContain("n'ont pas pu être lues")
+    expect(screen.queryByText("Radis")).toBeNull()
+
+    lecture = () => Response.json(taches({ semis: [tache(2, "semis", "Navet")] }))
+    await cliquer("Réessayer")
+    expect(await screen.findByText("Navet")).toBeTruthy()
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("n'annonce pas « aucune planche à arroser » pour une semaine où l'arrosage n'est pas calculé", async () => {
+    render(React.createElement(TachesPage))
+    expect(await screen.findByText(/Aucune planche à arroser aujourd'hui/)).toBeTruthy()
+    await cliquer("Semaine suivante")
+    expect(await screen.findByText(/L'arrosage se calcule jour par jour/)).toBeTruthy()
+    expect(screen.queryByText(/Aucune planche à arroser aujourd'hui/)).toBeNull()
+  })
+})
+
+describe("Tâches : récolte notée", () => {
+  const noterTomate = async () => {
+    lecture = () => Response.json(taches({ recoltes: [tache(9, "recolte", "Tomate")] }))
+    render(React.createElement(TachesPage))
+    await screen.findByText("Tomate")
+    await cliquer(/Noter/)
+    fireEvent.change(await screen.findByLabelText("Quantité récoltée"), { target: { value: "4,5" } })
+    await cliquer("Enregistrer la récolte")
+  }
+  // Un seul message tient à l'écran : c'est le dernier envoyé qui se lit.
+  const dernierMessage = (title: string) => waitFor(() => expect(m.toast).toHaveBeenLastCalledWith(expect.objectContaining({ title })))
+
+  it("connexion perdue ensuite : la quantité est dite enregistrée et n'est pas redemandée", async () => {
+    const coupure = () => { throw new TypeError("Failed to fetch") }
+    marquer = () => { lecture = coupure; return coupure() }
+    await noterTomate()
+
+    expect(await screen.findByText("Tout fait ✓ (1)")).toBeTruthy()
+    await dernierMessage("Récolte enregistrée mais statut non mis à jour")
+    expect(screen.queryByLabelText("Quantité récoltée")).toBeNull()
+    expect(recoltesCreees).toBe(1)
+  })
+
+  it("le délai avant récolte reste à l'écran après la confirmation", async () => {
+    creer = () => Response.json({ id: 1, warnings: ["Récolte avant la fin du délai."] }, { status: 201 })
+    await noterTomate()
+
+    await dernierMessage("Délai avant récolte")
+    expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Récolte enregistrée" }))
+  })
+})

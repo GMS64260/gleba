@@ -167,3 +167,23 @@ describe("ArbresTab : la planche d'étiquettes suit la recherche", () => {
     expect(screen.getByText(/Planche QR codes/).closest("a")!.getAttribute("aria-disabled")).toBe("true")
   })
 })
+
+// Une espèce personnelle a un identifiant technique : la liste proposait ce code au lieu de son nom.
+it("propose une espèce personnelle sous son nom, jamais sous son identifiant", async () => {
+  fetchMock.mockImplementation(async (url) => {
+    if (String(url).startsWith("/api/especes")) return Response.json({ data: [
+      { id: "Poirier", nom: null, userId: null, type: "arbre_fruitier" },
+      { id: "cmperso0001", nom: "Asiminier", userId: "acteur-fictif", type: "arbre_fruitier" },
+    ] })
+    if (String(url).startsWith("/api/arbres?")) return Response.json([arbre])
+    if (String(url).startsWith("/api/arbres/lots") || String(url) === "/api/carte") return Response.json([])
+    return Response.json({ data: [] })
+  })
+  Element.prototype.scrollIntoView ??= () => {}
+  await afficher()
+  fireEvent.click(screen.getByRole("button", { name: /Ajouter/ }))
+  fireEvent.focus(await screen.findByPlaceholderText("Ex : Pommier, Chêne…"))
+  await screen.findByRole("option", { name: "Poirier" })
+  expect(screen.queryByRole("option", { name: "Asiminier" })).not.toBeNull()
+  expect(screen.queryByText("cmperso0001")).toBeNull()
+})

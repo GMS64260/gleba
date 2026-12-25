@@ -1,6 +1,8 @@
 "use client"
 
 import { formatJourPiece } from "@/lib/facture-regles"
+import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
+import { rangeeAilleurs } from "@/lib/rangement-annee"
 import { bornesDateEcriture } from "@/lib/exercices"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
@@ -195,7 +197,7 @@ const CATEGORIES_VENTE = [
 ] as const
 
 const CATEGORIES_DEPENSE = [
-  ["semences", "Semences et plants"], ["engrais", "Engrais et amendements"],
+  ["semences", "Semences et plants"], ["aliments", "Aliments animaux"], ["engrais", "Engrais et amendements"],
   ["phyto", "Produits phytosanitaires"], ["carburant", "Carburant"],
   ["energie", "Énergie (eau, élec, gaz)"], ["materiel", "Matériel agricole"],
   ["petit_outillage", "Petit outillage"], ["prestation", "Prestation / sous-traitance"],
@@ -338,8 +340,8 @@ function TransactionsPageInner() {
   // après celle de l'année choisie et l'écraser.
   const [yearHydrated, setYearHydrated] = React.useState(false)
   React.useEffect(() => {
-    const stored = window.localStorage.getItem("gleba_compta_year")
-    if (stored && /^\d{4}$/.test(stored)) {
+    const stored = lireAnneeMemorisee(window.localStorage.getItem("gleba_compta_year"))
+    if (stored) {
       const y = parseInt(stored, 10)
       setSelectedYear((prev) => (y !== prev ? y : prev))
     }
@@ -348,7 +350,7 @@ function TransactionsPageInner() {
   }, [])
   React.useEffect(() => {
     // Ne persiste qu'après la lecture initiale, sinon le fallback écrase la préférence.
-    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", String(selectedYear))
+    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", anneeAMemoriser(selectedYear))
   }, [yearHydrated, selectedYear])
   // TICKETS cmsog6ddw / cmsogfefz — initialisé depuis l'URL (validé contre la
   // liste blanche), et resynchronisé si l'URL change (lien profond, retour).
@@ -433,6 +435,8 @@ function TransactionsPageInner() {
   const [erreurSuivi, setErreurSuivi] = React.useState<string | null>(null)
   const [isSavingSuivi, setIsSavingSuivi] = React.useState(false)
   const [suiviPaye, setSuiviPaye] = React.useState(false)
+  // Listes que le serveur n'a pas rendues : à distinguer d'une liste vide.
+  const [nonLus, setNonLus] = React.useState({ revenus: false, depenses: false, sources: false })
   // Un abattage n'a pas de pointage à la source : son miroir le porte et le
   // conserve. Le décocher ici en fait une vente à crédit (décision du 2026-10-30).
   const peutPointer = (t: Transaction) => t.source === 'VenteProduit' || t.source === 'Abattage' || (t.source !== 'VenteManuelle' && t.comptable === true)
@@ -469,9 +473,10 @@ function TransactionsPageInner() {
   const saveEdit = async () => {
     if (!editing || isSavingEdit) return
     const change = (champ: keyof typeof editFormVide) => editForm[champ].trim() !== editInitial.current[champ].trim()
-    const montant = parseFloat(editForm.montant.replace(",", "."))
+    // Même lecture qu'à la saisie : « 1 250,00 » s'enregistrait 1 €.
+    const montant = lireNombreSaisi(editForm.montant) ?? NaN
     if (change("montant") && (!Number.isFinite(montant) || montant < 0)) {
-      toast({ variant: "destructive", title: "Montant invalide", description: "Saisissez un montant valide." })
+      toast({ variant: "destructive", title: "Montant invalide", description: "Saisissez un montant, par exemple 2,50." })
       return
     }
     if (change("date") && Number.isNaN(new Date(editForm.date).getTime())) {
@@ -517,7 +522,13 @@ function TransactionsPageInner() {
         const data = await res.json().catch(() => ({}))
         throw new Error(data.error || "Correction refusée")
       }
-      toast({ title: "Écriture corrigée", description: formatTransaction(change("montant") ? montant : editing.montant, editing) })
+      toast({
+        title: "Écriture corrigée",
+        description: [
+          `${formatTransaction(change("montant") ? montant : editing.montant, editing)}.`,
+          change("date") && rangeeAilleurs(editForm.date, selectedYear),
+        ].filter(Boolean).join(" "),
+      })
       setEditing(null)
       fetchData()
     } catch (err) {
@@ -740,42 +751,43 @@ function TransactionsPageInner() {
   const lireDonnees = React.useCallback(async (squelette: boolean) => {
     const numero = ++demandeDonnees.current
     if (squelette) setIsLoading(true)
-    try {
-      const params = new URLSearchParams({ year: selectedYear.toString() })
-      if (selectedModule && selectedModule !== 'all') params.set('module', selectedModule)
+    const params = new URLSearchParams({ year: selectedYear.toString() })
+    if (selectedModule && selectedModule !== 'all') params.set('module', selectedModule)
 
-      const [revRes, depRes, srcRes] = await Promise.all([
-        // Tout l'exercice, comme l'export des Rapports : à 200 lignes par défaut,
-        // les plus anciennes écritures manquaient sous des cartes de total qui
-        // les comptent (FB-7C4K9D). L'affichage reste progressif.
-        fetch(`/api/comptabilite/revenus?${params}&limit=5000`),
-        fetch(`/api/comptabilite/depenses?${params}&limit=5000`),
-        // Même exercice et même atelier que les deux listes (D231).
-        fetch(`/api/comptabilite/sources?${params}`),
-      ])
-
-      // Les trois corps sont lus avant toute écriture d'état, puis écartés si
-      // un autre exercice ou un autre module a été demandé entre-temps (D207).
-      const [revenusLus, depensesLues, sourcesLues] = await Promise.all([
-        revRes.ok ? revRes.json() : null,
-        depRes.ok ? depRes.json() : null,
-        srcRes.ok ? srcRes.json() : null,
-      ])
-      if (numero !== demandeDonnees.current) return
-      if (revenusLus) {
-        setRevenus(revenusLus.data)
-        setStatsRevenus(revenusLus.stats)
-      }
-      if (depensesLues) {
-        setDepenses(depensesLues.data)
-        setStatsDepenses(depensesLues.stats)
-      }
-      if (sourcesLues) setSourcesBreakdown(sourcesLues.sources || [])
-    } catch {
-      if (numero === demandeDonnees.current) toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
-    } finally {
-      if (numero === demandeDonnees.current) setIsLoading(false)
+    // `null` : lecture refusée ou coupée, à distinguer d'une liste vide.
+    const lire = (url: string) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    // Les trois corps sont lus avant toute écriture d'état, puis écartés si
+    // un autre exercice ou un autre module a été demandé entre-temps (D207).
+    const [revenusLus, depensesLues, sourcesLues] = await Promise.all([
+      // Tout l'exercice, comme l'export des Rapports : à 200 lignes par défaut,
+      // les plus anciennes écritures manquaient sous des cartes de total qui
+      // les comptent (FB-7C4K9D). L'affichage reste progressif.
+      lire(`/api/comptabilite/revenus?${params}&limit=5000`),
+      lire(`/api/comptabilite/depenses?${params}&limit=5000`),
+      // Même exercice et même atelier que les deux listes (D231).
+      lire(`/api/comptabilite/sources?${params}`),
+    ])
+    if (numero !== demandeDonnees.current) return
+    // Une liste non lue se vide et le dit : ni « aucun revenu », ni les lignes
+    // de l'exercice précédent. Après un règlement, la liste affichée reste.
+    if (revenusLus || squelette) {
+      setRevenus(revenusLus?.data ?? [])
+      setStatsRevenus(revenusLus?.stats ?? null)
     }
+    if (depensesLues || squelette) {
+      setDepenses(depensesLues?.data ?? [])
+      setStatsDepenses(depensesLues?.stats ?? null)
+    }
+    if (sourcesLues || squelette) setSourcesBreakdown(sourcesLues?.sources ?? [])
+    setNonLus((avant) => ({
+      revenus: !revenusLus && (squelette || avant.revenus),
+      depenses: !depensesLues && (squelette || avant.depenses),
+      sources: !sourcesLues && (squelette || avant.sources),
+    }))
+    if (!revenusLus || !depensesLues || !sourcesLues) {
+      toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger toutes les données" })
+    }
+    setIsLoading(false)
   }, [selectedYear, selectedModule, toast])
   const fetchData = React.useCallback(() => lireDonnees(true), [lireDonnees])
   const relireApresReglement = React.useCallback(() => { void lireDonnees(false) }, [lireDonnees])
@@ -897,7 +909,10 @@ function TransactionsPageInner() {
       })
 
       if (res.ok) {
-        toast({ title: "Enregistré", description: `${formType === "vente" ? "Vente" : "Dépense"} ajoutée` })
+        toast({
+          title: "Enregistré",
+          description: [`${formType === "vente" ? "Vente" : "Dépense"} ajoutée.`, rangeeAilleurs(formData.date, selectedYear)].filter(Boolean).join(" "),
+        })
         setFormData({
           date: todayLocalISO(),
           categorie: "",
@@ -933,8 +948,9 @@ function TransactionsPageInner() {
     }
   }
 
-  // Part des revenus qu'aucun atelier ne porte, quelle que soit la devise.
+  // Part des revenus et des dépenses qu'aucun atelier ne porte, quelle que soit la devise.
   const revenusSansAtelier = (statsRevenus?.parDevise ?? [{ parModule: statsRevenus?.parModule }]).some(g => g.parModule?.autre)
+  const depensesSansAtelier = (statsDepenses?.parDevise ?? [{ parModule: statsDepenses?.parModule }]).some(g => g.parModule?.autre)
 
   return (
     <div className="min-h-screen bg-slate-50 aurora-bg-subtle">
@@ -1100,7 +1116,7 @@ function TransactionsPageInner() {
                           {sourcesBreakdown.length === 0 && (
                             <TableRow>
                               <TableCell colSpan={4} className="text-center py-4 text-muted-foreground text-xs">
-                                Aucune donnée pour cette année
+                                {nonLus.sources ? "Impossible de charger ce détail. Actualisez la page." : "Aucune donnée pour cette année"}
                               </TableCell>
                             </TableRow>
                           )}
@@ -1159,10 +1175,12 @@ function TransactionsPageInner() {
               </div>
             )}
             <Card>
-              <CardHeader><CardTitle>Revenus ({revenus.length})</CardTitle></CardHeader>
+              <CardHeader><CardTitle>Revenus{nonLus.revenus ? "" : ` (${revenus.length})`}</CardTitle></CardHeader>
               <CardContent className="p-0">
                 {isLoading ? (
                   <div className="p-8 space-y-4">{[...Array(5)].map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
+                ) : nonLus.revenus ? (
+                  <p role="alert" className="p-8 text-center text-red-700">Impossible de charger les revenus. Actualisez la page.</p>
                 ) : (
                   <div className="overflow-x-auto">
                     <Table>
@@ -1236,7 +1254,7 @@ function TransactionsPageInner() {
           {/* Onglet Dépenses */}
           <TabsContent value="depenses">
             {statsDepenses && (
-              <div className="grid grid-cols-2 gap-3 md:gap-4 max-md:[&>*>*]:px-3 max-md:[&>*>*:first-child]:pt-3 max-md:[&>*>*:last-child]:pb-3 max-md:[&_.text-2xl]:text-xl max-md:[&>*:first-child]:col-span-2 md:grid-cols-5 mb-6">
+              <div className={`grid grid-cols-2 gap-3 md:gap-4 max-md:[&>*>*]:px-3 max-md:[&>*>*:first-child]:pt-3 max-md:[&>*>*:last-child]:pb-3 max-md:[&_.text-2xl]:text-xl ${depensesSansAtelier ? 'md:grid-cols-6' : 'max-md:[&>*:first-child]:col-span-2 md:grid-cols-5'} mb-6`}>
                 <Card className="bg-gradient-to-br from-red-500 to-red-600 text-white">
                   <CardHeader className="pb-2"><CardTitle className="text-sm text-red-100">Total comptable</CardTitle></CardHeader>
                   <CardContent><p className="text-2xl font-bold">{totauxDepenses(g => g.total)}</p></CardContent>
@@ -1260,13 +1278,21 @@ function TransactionsPageInner() {
                   <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Élevage</CardTitle></CardHeader>
                   <CardContent><p className="text-xl font-bold text-red-600">{totauxDepenses(g => g.parModule?.elevage || 0)}</p></CardContent>
                 </Card>
+                {depensesSansAtelier && (
+                  <Card>
+                    <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Autre</CardTitle></CardHeader>
+                    <CardContent><p className="text-xl font-bold text-red-600">{totauxDepenses(g => g.parModule?.autre || 0)}</p><p className="text-xs text-muted-foreground">sans atelier</p></CardContent>
+                  </Card>
+                )}
               </div>
             )}
             <Card>
-              <CardHeader><CardTitle>Dépenses ({depenses.length})</CardTitle></CardHeader>
+              <CardHeader><CardTitle>Dépenses{nonLus.depenses ? "" : ` (${depenses.length})`}</CardTitle></CardHeader>
               <CardContent className="p-0">
                 {isLoading ? (
                   <div className="p-8 space-y-4">{[...Array(5)].map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
+                ) : nonLus.depenses ? (
+                  <p role="alert" className="p-8 text-center text-red-700">Impossible de charger les dépenses. Actualisez la page.</p>
                 ) : (
                   <div className="overflow-x-auto">
                     <Table>
@@ -1625,7 +1651,7 @@ function TransactionsPageInner() {
             </div>
             <div>
               <Label htmlFor="edit-montant">Montant TTC ({libelleDeviseEdition})</Label>
-              <Input id="edit-montant" inputMode="decimal" value={editForm.montant} onChange={(e) => setEditForm({ ...editForm, montant: e.target.value })} />
+              <ChampDecimal id="edit-montant" value={editForm.montant} onValeur={(montant) => setEditForm({ ...editForm, montant })} />
             </div>
             <div>
               <Label htmlFor="edit-categorie">Catégorie</Label>

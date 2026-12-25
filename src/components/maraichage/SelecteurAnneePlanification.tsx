@@ -68,7 +68,7 @@ export function ErreurChargementPlanification({
       )}
     >
       <p>{message}</p>
-      <Button variant="outline" size="sm" onClick={onReessayer}>
+      <Button type="button" variant="outline" size="sm" onClick={onReessayer}>
         Réessayer
       </Button>
     </div>

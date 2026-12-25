@@ -234,7 +234,7 @@ export async function GET(request: NextRequest) {
         animal: n.mere ? (n.mere.nom || n.mere.identifiant || '-') : '-',
         espece: n.mere?.especeAnimale.nom || '-',
         identifiant: '-',
-        detail: `${n.nombreNes} ne(s), ${n.nombreVivants} vivant(s)${n.nombreMales ? ` (${n.nombreMales}M/${n.nombreFemelles || 0}F)` : ''}`,
+        detail: `${n.nombreNes} né(s), ${n.nombreVivants} vivant(s)${n.nombreMales ? ` (${n.nombreMales}M/${n.nombreFemelles || 0}F)` : ''}`,
         lot: '-',
       })
     })

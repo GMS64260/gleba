@@ -354,3 +354,70 @@ describe("Registre de culture : interventions de l'année et sorties du journal"
     expect(mocks.fertilisationFindMany.mock.calls[0][0].where.date).toEqual({ gte: debut2027, lte: fin2027 })
   })
 })
+
+/**
+ * Une intervention saisie sur la planche, sans culture précise, revient à la
+ * culture qui occupait la planche ce jour-là.
+ */
+describe("Registre de culture : interventions saisies sur la planche seule", () => {
+  type Bornes = { gte?: Date; lte?: Date; lt?: Date }
+  type Ligne = { id: number; type: string; date: Date; produitPhyto?: string }
+  const dans = (d: Date, b: Bornes) => (!b.gte || d >= b.gte) && (!b.lte || d <= b.lte) && (!b.lt || d < b.lt)
+  /** Applique le filtre envoyé à la base aux lignes « planche seule » du scénario. */
+  const surLaPlanche = (lignes: Ligne[]) => {
+    mocks.interventionFindMany.mockImplementation(async ({ where, distinct }) => {
+      if (distinct) return []
+      const planche = where.OR.find((c: { plancheId?: string }) => c.plancheId === PLANCHE.id)
+      return lignes.filter((l) =>
+        planche && dans(l.date, where.date) && dans(l.date, planche.date) &&
+        !(planche.NOT && l.type === planche.NOT.type && dans(l.date, planche.NOT.date)))
+    })
+  }
+  const jourUtc = (iso: string) => new Date(`${iso}T00:00:00.000Z`)
+  const cuivre = (id: number, date: Date): Ligne => ({ id, type: "traitement_phyto", date, produitPhyto: "Bouillie bordelaise" })
+  const recolte = (id: number, iso: string) => ({
+    id, date: jourUtc(iso), quantite: 12, unite: "kg", statut: "en_stock", dateSortie: null,
+    recolteOrigineId: null, createdAt: jourUtc(iso), prixKg: null, prixTotal: null, notes: null,
+  })
+  const traites = async () => (await lireRegistre2027()).registre[0].traitementsPhyto.map((x: { date: string }) => x.date)
+
+  it("une tomate récoltée jusqu'en septembre garde le traitement d'août, sans prendre celui de la salade d'avril", async () => {
+    // Semée en pépinière en février, plantée le 10 mai ; récolte prévue mi-juillet, sans fin saisie.
+    const tomate = { ...ligneRegistre(1, "Tomate", { dateSemis: jourUtc("2027-02-15"), datePlantation: jourUtc("2027-05-10") }), dateRecolte: jourUtc("2027-07-15") }
+    mocks.cultureFindMany.mockResolvedValue([{ ...tomate, recoltes: [recolte(1, "2027-07-20"), recolte(2, "2027-09-12")] }])
+    surLaPlanche([
+      cuivre(1, jourUtc("2027-04-10")),
+      { id: 2, type: "travail_sol", date: jourUtc("2027-05-05") },
+      cuivre(3, jourUtc("2027-06-15")),
+      cuivre(4, jourUtc("2027-08-20")),
+      cuivre(5, jourUtc("2027-10-05")),
+    ])
+    const { registre } = await lireRegistre2027()
+    expect(registre[0].traitementsPhyto.map((x: { date: string }) => x.date)).toEqual(["2027-06-15", "2027-08-20"])
+    // La préparation du sol avant la plantation reste à la culture.
+    expect(registre[0].interventions.map((x: { date: string }) => x.date)).toEqual(["2027-05-05"])
+  })
+
+  it("le dernier jour compte en entier, le lendemain non", async () => {
+    const radis = { ...ligneRegistre(1, "Radis", { dateSemis: jourUtc("2027-03-01"), datePlantation: null }), dateRecolte: jourUtc("2027-04-10"), finRecolte: jourUtc("2027-04-30") }
+    mocks.cultureFindMany.mockResolvedValue([radis])
+    surLaPlanche([cuivre(1, new Date("2027-04-30T08:30:00.000Z")), cuivre(2, jourUtc("2027-05-01"))])
+    expect(await traites()).toEqual(["2027-04-30"])
+  })
+
+  it("une vivace en place garde les traitements faits après sa récolte", async () => {
+    const asperge = ligneRegistre(1, "Asperge", { dateSemis: null, datePlantation: jourUtc("2024-04-10") })
+    mocks.cultureFindMany.mockResolvedValue([{
+      ...asperge, espece: { ...asperge.espece, vivace: true }, dateRecolte: jourUtc("2027-04-15"), finRecolte: jourUtc("2027-06-15"),
+    }])
+    surLaPlanche([cuivre(1, jourUtc("2027-08-05"))])
+    expect(await traites()).toEqual(["2027-08-05"])
+  })
+
+  it("une culture finie l'an passé ne prend pas les traitements de la suivante", async () => {
+    const chou = { ...ligneRegistre(1, "Chou", { dateSemis: null, datePlantation: jourUtc("2026-07-01") }), dateRecolte: jourUtc("2026-11-15") }
+    mocks.cultureFindMany.mockResolvedValue([chou])
+    surLaPlanche([cuivre(1, jourUtc("2027-06-15"))])
+    expect(await traites()).toEqual([])
+  })
+})

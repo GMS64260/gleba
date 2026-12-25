@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { commandableStockLie, ErreurStockLie, lireModeStockLie, lireStockLie, quantiteStockLie, repartirFifo, validerModeStockLie, validerStockLie } from './stock-lie'
+import { cleFruits, commandableStockLie, ErreurStockLie, libelleFruits, lireModeStockLie, lireStockLie, quantiteStockLie, repartirFifo, validerModeStockLie, validerStockLie } from './stock-lie'
 import { regleDeRattachement } from './reprise-stock-lie'
 import { commandableProduitLie, lignesEnRuptureStockLie, type EtatStockLie } from './stock-lie-disponible'
 
@@ -18,6 +18,13 @@ describe('stock lié : validation du lien', () => {
     expect(lireStockLie({ stockLieType: 'fromage', stockLieRef: 'Tomme', stockLieConditionnement: 2 })).toEqual({ type: 'fromage', ref: 'Tomme', conditionnement: 2 })
     for (const brut of [{ type: 'fromage', ref: 'Tomme', conditionnement: 0.5 }, { type: 'fromage', ref: '  ', conditionnement: 1 }, { type: 'fromage', ref: 'x'.repeat(101), conditionnement: 1 }])
       expect(() => validerStockLie(brut)).toThrow(ErreurStockLie)
+  })
+  it('relie des fruits du verger par espèce et variété, au poids, quelle que soit la casse', () => {
+    expect(cleFruits(libelleFruits({ nom: 'Arbre 12', espece: ' Pommier ', variete: 'Golden' }))).toBe('pommier · golden')
+    expect(libelleFruits({ nom: 'Arbre 12', espece: 'Pommier', variete: null })).toBe('Pommier')
+    expect(libelleFruits({ nom: 'Vieux figuier', espece: null, variete: 'Violette' })).toBe('Vieux figuier')
+    expect(validerStockLie({ type: 'fruit', ref: ' Pommier ·  GOLDEN ', conditionnement: '2,5' }, 'kg')).toEqual({ type: 'fruit', ref: 'pommier · golden', conditionnement: 2.5 })
+    expect(() => validerStockLie({ type: 'fruit', ref: ' ', conditionnement: 1 }, 'kg')).toThrow(ErreurStockLie)
   })
   it('sert les lots du plus ancien au plus récent, la ligne entière ou rien', () => {
     expect(repartirFifo([{ id: 'A', disponible: 1 }, { id: 'B', disponible: 4 }], 2)).toEqual([{ id: 'A', quantite: 1 }, { id: 'B', quantite: 1 }])

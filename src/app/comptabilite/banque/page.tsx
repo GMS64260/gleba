@@ -950,7 +950,11 @@ export default function BanquePage() {
             <optgroup label="Créer un règlement sur une pièce">
               {candidats.map((c) => (
                 <option key={c.type + c.id} value={c.type + ':' + c.id}>
-                  {c.libelle} · reste {argent(c.resteAPayer, c.devise)}
+                  {/* Payée sans règlement détaillé : son reste nul ne dirait pas quelle pièce c'est. */}
+                  {c.libelle} ·{' '}
+                  {!c.detaille && c.montantRegle > 0
+                    ? `notée payée, ${argent(c.montantTotal, c.devise)}`
+                    : `reste ${argent(c.resteAPayer, c.devise)}`}
                 </option>
               ))}
             </optgroup>

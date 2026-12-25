@@ -99,7 +99,7 @@ export interface ResultatBilanSol {
   etcPotentielleMoyenne7j: number
   kc: number
   profondeurRacinesM: number
-  /** Pluie (mm) attendue aujourd'hui (pas encore comptée) et les deux prochains jours, 0 sous abri. */
+  /** Pluie (mm) attendue aujourd'hui (pas encore comptée) et demain, 0 sous abri. */
   pluiePrevue48h: number
   /** Dernier apport ayant rechargé le sol (pluie utile ≥ 10 mm reçue ou arrosage noté). */
   dernierApport: { type: 'pluie' | 'arrosage'; date: string; mm: number | null } | null
@@ -561,15 +561,17 @@ export function bilanReserveSol(e: EntreeBilanSol): ResultatBilanSol {
   const pluieDuJour = enPlace(e, e.aujourdhui.date) ? pluieDe(e.aujourdhui) : 0
   const proj: EtatBilan = { depletion: Math.max(0, depletion - pluieDuJour), p: etat.p, potentielles: [...etat.potentielles] }
   let joursAvantSeuil: number | null = enPlace(e, e.aujourdhui.date) && depletion >= raw ? 0 : null
+  // 48 h : aujourd'hui et demain. Avec après-demain, une pluie attendue à 60 h
+  // annulait un arrosage dû aujourd'hui.
   let depletion48h = proj.depletion
   e.previsions.slice(0, HORIZON_PROJECTION_JOURS).forEach((jour, i) => {
     if (enPlace(e, jour.date)) {
       avancer(proj, jour, false)
       if (joursAvantSeuil === null && proj.depletion >= raw) joursAvantSeuil = i + 1
     }
-    if (i <= 1) depletion48h = proj.depletion
+    if (i === 0) depletion48h = proj.depletion
   })
-  const pluiePrevue48h = e.culture.sousAbri ? 0 : [e.aujourdhui, ...e.previsions.slice(0, 2)].reduce((s, j) => s + j.pluie, 0)
+  const pluiePrevue48h = e.culture.sousAbri ? 0 : [e.aujourdhui, ...e.previsions.slice(0, 1)].reduce((s, j) => s + j.pluie, 0)
 
   const taux = raw > 0 ? depletion / raw : 0
   const seuilCritique = raw + 0.5 * (taw - raw)

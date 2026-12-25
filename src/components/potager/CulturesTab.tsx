@@ -466,7 +466,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
     try {
       let url = `/api/cultures?page=${pageIndex + 1}&pageSize=${pageSize}`
       if (year) {
-        url += `&annee=${year}`
+        url += `&annee=${year}&reportees=1`
       }
       if (selectedEtat && selectedEtat !== "all") {
         url += `&etat=${encodeURIComponent(selectedEtat)}`
@@ -567,8 +567,9 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
             <span>
               <strong>{pluieResume.total7j} mm</strong> de pluie cumulée sur 7 j
-              {pluieResume.joursSansPluie > 0 && (
-                <> · {pluieResume.joursSansPluie} jour{pluieResume.joursSansPluie > 1 ? "s" : ""} sans pluie</>
+              {/* Aujourd'hui compris : 1 veut dire qu'il a plu hier. */}
+              {pluieResume.joursSansPluie > 1 && (
+                <> · {pluieResume.joursSansPluie} jours sans pluie significative</>
               )}
               <span className="text-muted-foreground"> (moyenne {pluieResume.nbPlanches} planches plein air)</span>
             </span>
@@ -589,7 +590,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
               className="flex items-center gap-1"
             >
               <Icon className="h-4 w-4" />
-              <span className="hidden sm:inline">{label}</span>
+              <span>{label}</span>
             </TabsTrigger>
           ))}
         </TabsList>

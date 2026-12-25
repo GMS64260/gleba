@@ -46,8 +46,9 @@ import type { BilanLait } from "@/lib/elevage/bilan-lait"
 import { derniereAttenteLait } from "@/lib/elevage/attentes"
 import type { OrigineLactation } from "@/lib/elevage/lactation-origine"
 import { BilanLaitResume } from "./BilanLaitResume"
-import { todayLocalISO } from '@/lib/format-utils'
+import { todayLocalISO, formatNombre } from '@/lib/format-utils'
 import { INGREDIENTS_FROMAGE_DEFAUT } from "@/lib/elevage/etiquette-fromage"
+import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-chargee"
 import {
   listerCiblesCollecteLait,
   plafondCollecteLait,
@@ -775,12 +776,14 @@ function CollecteView() {
     (signal) => {
       const from = addDaysIso(endDate, -6)
       const to = endDate
+      // Une erreur n'est ni une fenêtre vide, ni un troupeau vide, ni une absence
+      // de délai d'attente : les cases restent fermées et l'erreur est dite.
+      const lire = (url: string) => fetch(url, { signal }).then((r) => { exigerReponse(r); return r.json() })
       return Promise.all([
-        fetch("/api/elevage/animaux?statut=actif", { signal }).then((r) => r.json()),
-        fetch("/api/elevage/lots?statut=actif", { signal }).then((r) => r.json()),
-        // Une erreur n'est pas une fenêtre vide : les cases restent fermées et l'erreur est dite.
-        fetch(`/api/elevage/collectes-lait?from=${from}&to=${to}`, { signal }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Collectes illisibles (${r.status})`)))),
-        fetch("/api/elevage/attentes", { signal }).then((r) => r.json()),
+        lire("/api/elevage/animaux?statut=actif"),
+        lire("/api/elevage/lots?statut=actif"),
+        lire(`/api/elevage/collectes-lait?from=${from}&to=${to}`),
+        lire("/api/elevage/attentes"),
         // Bilan matière des 7 jours affichés et du mois (2026-11-03) ; un échec
         // n'empêche pas la saisie.
         fetch(`/api/elevage/bilan-lait?date=${to}`, { signal }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
@@ -1152,7 +1155,7 @@ function CollecteView() {
                           </td>
                         )
                       })}
-                      <td className="p-2 text-right font-semibold">{total.toFixed(2)} L</td>
+                      <td className="p-2 text-right font-semibold">{formatNombre(total, 2)} L</td>
                     </tr>
                   )
                 })}
@@ -1165,12 +1168,12 @@ function CollecteView() {
                     )
                     return (
                       <td key={d} className="p-2 text-center font-semibold">
-                        {total > 0 ? `${total.toFixed(2)} L` : "—"}
+                        {total > 0 ? `${formatNombre(total, 2)} L` : "—"}
                       </td>
                     )
                   })}
                   <td className="p-2 text-right font-bold text-blue-700">
-                    {(totalMatin + totalSoir).toFixed(2)} L
+                    {formatNombre(totalMatin + totalSoir, 2)} L
                   </td>
                 </tr>
               </tbody>
@@ -1461,11 +1464,14 @@ function FabricationsView() {
     }
   }
 
+  const [nonCharge, setNonCharge] = React.useState(false)
+
   const reload = React.useCallback(() => {
     setLoading(true)
     fetch(`/api/elevage/lots-fromage?year=${year}`)
-      .then((r) => r.json())
-      .then(({ data }) => setLots(data || []))
+      .then((r) => { exigerReponse(r); return r.json() })
+      .then(({ data }) => { setLots(data || []); setNonCharge(false) })
+      .catch(() => { setLots([]); setNonCharge(true) })
       .finally(() => setLoading(false))
   }, [year])
 
@@ -1511,7 +1517,7 @@ function FabricationsView() {
         {loading ? (
           <div className="text-sm text-slate-500">Chargement…</div>
         ) : lots.length === 0 ? (
-          <div className="text-sm text-slate-500 bg-slate-50 p-4 rounded">Aucune fabrication enregistrée pour {year}.</div>
+          <div className="text-sm text-slate-500 bg-slate-50 p-4 rounded">{nonCharge ? LISTE_NON_CHARGEE : `Aucune fabrication enregistrée pour ${year}.`}</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
@@ -1842,7 +1848,7 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
           <div className="flex items-center justify-between mb-2">
             <Label>Collectes disponibles ({collectesDispo.length})</Label>
             <span className="text-sm font-semibold text-blue-700">
-              Volume sélection : {volumeSelection.toFixed(2)} L
+              Volume sélection : {formatNombre(volumeSelection, 2)} L
             </span>
           </div>
           <div className="max-h-64 overflow-y-auto border rounded">
@@ -2065,7 +2071,7 @@ function SparkLactation(props: { points: { dim: number; volume: number; moyenne7
         {/* Moyenne 7j */}
         <polyline points={polyAvg} fill="none" stroke="#7c3aed" strokeWidth="2" />
         {/* Axe Y */}
-        <text x={4} y={padY + 4} fontSize="9" fill="#64748b">{maxV.toFixed(1)} L</text>
+        <text x={4} y={padY + 4} fontSize="9" fill="#64748b">{formatNombre(maxV, 1)} L</text>
         <text x={4} y={h - padY} fontSize="9" fill="#64748b">0</text>
       </svg>
       <div className="text-xs text-slate-500 mt-1">

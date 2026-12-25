@@ -66,4 +66,10 @@ describe("données d'exemple : dates au jour seul", () => {
     expect(premiere.dateSemis.toISOString()).toBe(`${anneePassee}-03-15T00:00:00.000Z`)
     expect(premiere.datePlantation.toISOString()).toBe(`${anneePassee}-05-10T00:00:00.000Z`)
   })
+
+  it("les arbres sont posés sur la parcelle, comme les planches", async () => {
+    await createSampleDataForUser("u-neuf", { parcelleGeoId: "parcelle-1" })
+    const parcelles = [mocks.plancheCreate, mocks.arbreCreate].map((m) => m.mock.calls.map(([{ data }]) => data.parcelleGeoId))
+    expect(parcelles).toEqual([["parcelle-1", "parcelle-1"], ["parcelle-1", "parcelle-1"]])
+  })
 })

@@ -7,7 +7,9 @@
 
 import * as React from "react"
 import { useDevise } from "@/hooks/use-devise"
-import { formatMontantDevise } from "@/lib/format-utils"
+import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
+import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
+import { RevenusADeduire, type CategorieADeduire } from "@/components/comptabilite/RevenusADeduire"
 import { deviseCommuneDesSeries, libellesTotauxParDevise } from "@/lib/comptabilite/totaux-devise"
 import { chargerStatsComptables } from "@/lib/comptabilite/stats-client"
 import type { Devise } from "@/lib/territoires"
@@ -206,6 +208,7 @@ interface ComptaStats {
     mensuel: { mois: string; revenus: number | null; depenses: number | null; benefice: number | null }[]
     // `montant: null` : le graphique compte deux devises (lot devise-totaux-api).
     revenusParCategorie: { categorie: string; montant: number | null; montantParDevise?: TotalDeviseApi[]; couleur: string }[]
+    revenusADeduire?: CategorieADeduire[]
     depensesParCategorie: { categorie: string; montant: number | null; montantParDevise?: TotalDeviseApi[]; couleur: string }[]
     parModule: { module: string; revenus: number | null; revenusParDevise?: TotalDeviseApi[]; depenses: number | null; depensesParDevise?: TotalDeviseApi[]; benefice: number | null }[]
   }
@@ -296,8 +299,8 @@ export default function DashboardComptabilite() {
   // (sinon la salve « année par défaut » peut écraser celle de l'année choisie).
   const [yearHydrated, setYearHydrated] = React.useState(false)
   React.useEffect(() => {
-    const stored = window.localStorage.getItem("gleba_compta_year")
-    if (stored && /^\d{4}$/.test(stored)) {
+    const stored = lireAnneeMemorisee(window.localStorage.getItem("gleba_compta_year"))
+    if (stored) {
       const y = parseInt(stored, 10)
       if (y !== selectedYear) setSelectedYear(y)
     }
@@ -307,7 +310,7 @@ export default function DashboardComptabilite() {
   }, [])
   React.useEffect(() => {
     // Ne persiste qu'après la lecture initiale, sinon le fallback écrase la préférence.
-    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", String(selectedYear))
+    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", anneeAMemoriser(selectedYear))
   }, [yearHydrated, selectedYear])
 
   // Années disponibles
@@ -485,12 +488,14 @@ export default function DashboardComptabilite() {
                 </CardHeader>
                 <CardContent>
                   <p className="text-3xl font-bold" title={data.stats.margePercent === null ? "Marge indisponible : montants en devises différentes" : "Marge nette en %"}>
-                    {data.stats.margePercent === null ? '—' : `${data.stats.margePercent}%`}
+                    {data.stats.margePercent === null ? '—' : `${formatNombre(data.stats.margePercent, 1)} %`}
                   </p>
                 </CardContent>
               </Card>
             </>
-          ) : null}
+          ) : (
+            <p role="alert" className="lg:col-span-4 text-red-700">Impossible de charger les chiffres de {selectedYear}. Actualisez la page.</p>
+          )}
         </div>
 
         {/* Alertes */}
@@ -677,6 +682,7 @@ export default function DashboardComptabilite() {
                     Aucun revenu enregistré
                   </div>
                 )}
+                <RevenusADeduire categories={data.charts.revenusADeduire} />
               </CardContent>
             </Card>
 

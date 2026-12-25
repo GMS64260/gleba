@@ -22,7 +22,7 @@ import { visibiliteReferentiel } from "@/lib/referentiel-communaute"
 import { trouverParcelleGpsProche } from "@/lib/parcelle-gps-utils"
 import { messageErreurCoordonnees } from "@/lib/geolocation"
 import { normaliserLibelle } from "@/lib/libelle-libre"
-import { parcelleParDefautArbre, resoudreEspeceArbre } from "@/lib/verger/espece-arbre"
+import { TYPES_ESPECE_ARBRE, choisirEspeceArbre, parcelleParDefautArbre, resoudreEspeceArbre } from "@/lib/verger/espece-arbre"
 import { chargerPeriodesRecolteVarietes } from "@/lib/verger/saison-recolte-arbre"
 import { porteGreffeAccessible } from "@/lib/verger/porte-greffe-accessible"
 import { chargerPorteGreffesArbres } from "@/lib/verger/porte-greffe-lecture"
@@ -90,8 +90,9 @@ export async function GET(request: NextRequest) {
     }))
 
     // Étalement adulte de l'espèce (repli du cercle pointillé quand
-    // envergureAdulte n'est pas saisie sur l'arbre). Le catalogue officiel a
-    // id = nom, donc le champ texte libre `espece` se résout directement.
+    // envergureAdulte n'est pas saisie sur l'arbre). Un arbre sans lien au
+    // catalogue (« prunier ») se résout comme à la création, sans tenir compte
+    // de la casse ni des accents.
     const clesEspeces = [
       ...new Set(
         arbres.flatMap((a) => [a.especeId, a.espece].filter((v): v is string => Boolean(v)))
@@ -100,13 +101,21 @@ export async function GET(request: NextRequest) {
     const etalements = clesEspeces.length
       ? await prisma.espece.findMany({
           where: {
-            AND: [{ id: { in: clesEspeces } }, visibiliteReferentiel(session!.user.id)],
+            AND: [
+              { OR: [{ id: { in: clesEspeces } }, { type: { in: [...TYPES_ESPECE_ARBRE] } }] },
+              visibiliteReferentiel(session!.user.id),
+            ],
             etalement: { not: null },
           },
-          select: { id: true, etalement: true },
+          select: { id: true, nom: true, userId: true, type: true, etalement: true },
         })
       : []
     const etalementParEspece = new Map(etalements.map((e) => [e.id, e.etalement]))
+    for (const nom of new Set(arbres.map((a) => a.espece))) {
+      if (!nom || etalementParEspece.has(nom)) continue
+      const { especeId } = choisirEspeceArbre(nom, etalements, session!.user.id)
+      if (especeId) etalementParEspece.set(nom, etalementParEspece.get(especeId) ?? null)
+    }
 
     // QA cmvkoxe5o (2026-10-23) — période de récolte de la variété, pour que
     // l'encart « hors saison » du formulaire de récolte applique la même règle

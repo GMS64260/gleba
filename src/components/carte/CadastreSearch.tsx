@@ -11,6 +11,7 @@ import { Search, Loader2, MapPin, ChevronDown, ChevronUp } from "lucide-react"
 
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
+import { CODE_INSEE } from "@/lib/carte/reference-cadastrale"
 
 /** Resultat d'une recherche cadastrale retourne par l'API */
 export interface CadastreResult {
@@ -23,15 +24,36 @@ export interface CadastreResult {
   geometry: string // GeoJSON string
 }
 
-interface CadastreSearchProps {
-  onImport?: (result: CadastreResult) => void
+interface CommuneTrouvee {
+  nom: string
+  code: string
+  codesPostaux?: string[]
 }
+
+interface CadastreSearchProps {
+  /** Rend `true` quand la parcelle est sur la carte ; un refus la laisse importable. */
+  onImport: (result: CadastreResult) => Promise<boolean>
+}
+
+const sansAccent = (texte: string) =>
+  texte.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+
+/** Communes à départager : celles du nom exact, sinon toutes les propositions. */
+function communesPossibles(saisie: string, communes: CommuneTrouvee[]): CommuneTrouvee[] {
+  const exactes = communes.filter((c) => sansAccent(c.nom) === sansAccent(saisie))
+  return exactes.length > 0 ? exactes : communes
+}
+
+const libelleCommune = (c: CommuneTrouvee) =>
+  c.codesPostaux?.length ? `${c.nom} (${c.codesPostaux[0]})` : `${c.nom} (INSEE ${c.code})`
 
 export default function CadastreSearch({ onImport }: CadastreSearchProps) {
   const [commune, setCommune] = useState("")
   const [section, setSection] = useState("")
   const [numero, setNumero] = useState("")
   const [results, setResults] = useState<CadastreResult[]>([])
+  // Communes du même nom : l'utilisateur choisit, la première venue était prise sans le dire.
+  const [homonymes, setHomonymes] = useState<CommuneTrouvee[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState(false)
@@ -39,11 +61,10 @@ export default function CadastreSearch({ onImport }: CadastreSearchProps) {
   // « Mellionnec - WK 0016 » sur le compte démo. On marque les résultats déjà
   // importés dans cette session ; le serveur (409) arbitre les autres cas.
   const [importedIds, setImportedIds] = useState<Set<string>>(new Set())
+  const [importEnCours, setImportEnCours] = useState<string | null>(null)
 
-  const handleSearch = useCallback(
-    async (e: FormEvent) => {
-      e.preventDefault()
-
+  const chercher = useCallback(
+    async (choisie: CommuneTrouvee | null) => {
       if (!commune.trim()) {
         setError("Veuillez saisir un nom de commune.")
         return
@@ -52,27 +73,33 @@ export default function CadastreSearch({ onImport }: CadastreSearchProps) {
       setLoading(true)
       setError(null)
       setResults([])
+      setHomonymes([])
 
       try {
         // L'API cadastre attend un code INSEE (5 chiffres). Si l'utilisateur
         // a saisi un nom de commune, on le résout d'abord via /communes.
         // (Audit 2026-07, #23 : avant, le nom était envoyé tel quel → 400.)
         const saisie = commune.trim()
-        let codeInsee = saisie
-        let nomCommune = saisie
-        if (!/^\d{5}$/.test(saisie)) {
+        let codeInsee = choisie?.code ?? saisie
+        let nomCommune = choisie?.nom ?? saisie
+        if (!choisie && !CODE_INSEE.test(saisie)) {
           const rc = await fetch(`/api/carte/communes?q=${encodeURIComponent(saisie)}`)
           if (!rc.ok) {
             const d = await rc.json().catch(() => null)
             throw new Error(d?.error || "Impossible de rechercher la commune.")
           }
-          const communes: Array<{ nom: string; code: string }> = await rc.json()
+          const communes: CommuneTrouvee[] = await rc.json()
           if (!Array.isArray(communes) || communes.length === 0) {
-            setError("Aucune commune trouvée pour ce nom. Essayez le code INSEE (5 chiffres).")
+            setError("Aucune commune trouvée pour ce nom. Essayez le code INSEE (5 caractères).")
             return
           }
-          codeInsee = communes[0].code
-          nomCommune = communes[0].nom
+          const possibles = communesPossibles(saisie, communes)
+          if (possibles.length > 1) {
+            setHomonymes(possibles)
+            return
+          }
+          codeInsee = possibles[0].code
+          nomCommune = possibles[0].nom
         }
 
         // Construction des parametres de requete
@@ -106,7 +133,8 @@ export default function CadastreSearch({ onImport }: CadastreSearchProps) {
           const num = String(p.numero ?? "")
           return {
             id: String(p.idu ?? `${codeInsee}-${sec}-${num}-${idx}`),
-            commune: nomCommune,
+            // Recherche par code INSEE : le cadastre donne le nom de la commune.
+            commune: CODE_INSEE.test(nomCommune) ? String(p.nom_com ?? nomCommune) : nomCommune,
             codeCommune: String(p.code_insee ?? codeInsee),
             section: sec,
             numero: num,
@@ -132,15 +160,12 @@ export default function CadastreSearch({ onImport }: CadastreSearchProps) {
   )
 
   const handleImport = useCallback(
-    (result: CadastreResult) => {
-      setImportedIds((prev) => {
-        if (prev.has(result.id)) return prev
-        const next = new Set(prev)
-        next.add(result.id)
-        return next
-      })
-      if (onImport) {
-        onImport(result)
+    async (result: CadastreResult) => {
+      setImportEnCours(result.id)
+      try {
+        if (await onImport(result)) setImportedIds((prev) => new Set(prev).add(result.id))
+      } finally {
+        setImportEnCours(null)
       }
     },
     [onImport]
@@ -152,7 +177,7 @@ export default function CadastreSearch({ onImport }: CadastreSearchProps) {
   const formatSurface = (contenance: number | null): string => {
     if (!contenance) return "N/A"
     if (contenance >= 10000) {
-      return `${(contenance / 10000).toFixed(2)} ha`
+      return `${(contenance / 10000).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ha`
     }
     return `${contenance.toLocaleString("fr-FR")} m\u00B2`
   }
@@ -180,7 +205,7 @@ export default function CadastreSearch({ onImport }: CadastreSearchProps) {
         {!collapsed && (
           <div className="p-3 space-y-3">
             {/* Formulaire de recherche */}
-            <form onSubmit={handleSearch} className="space-y-2">
+            <form onSubmit={(e: FormEvent) => { e.preventDefault(); void chercher(null) }} className="space-y-2">
               <Input
                 placeholder="Commune (ex: Aurillac)"
                 value={commune}
@@ -223,16 +248,27 @@ export default function CadastreSearch({ onImport }: CadastreSearchProps) {
 
             {/* Message d'erreur */}
             {error && (
-              <p className="text-xs text-red-600 bg-red-50 rounded p-2">
+              <p role="alert" className="text-xs text-red-600 bg-red-50 rounded p-2">
                 {error}
               </p>
+            )}
+
+            {homonymes.length > 0 && (
+              <div className="max-h-60 space-y-1 overflow-y-auto">
+                <p className="text-xs text-slate-600">Plusieurs communes correspondent. Laquelle ?</p>
+                {homonymes.map((c) => (
+                  <Button key={c.code} type="button" variant="outline" size="sm" className="w-full justify-start" onClick={() => void chercher(c)}>
+                    {libelleCommune(c)}
+                  </Button>
+                ))}
+              </div>
             )}
 
             {/* Liste des resultats */}
             {results.length > 0 && (
               <div className="max-h-60 overflow-y-auto space-y-1">
                 <p className="text-xs text-slate-500">
-                  {results.length} parcelle{results.length > 1 ? "s" : ""} trouvee
+                  {results.length} parcelle{results.length > 1 ? "s" : ""} trouvée
                   {results.length > 1 ? "s" : ""}
                 </p>
                 {results.map((result) => (
@@ -252,12 +288,12 @@ export default function CadastreSearch({ onImport }: CadastreSearchProps) {
                       type="button"
                       variant="ghost"
                       size="icon"
-                      onClick={() => handleImport(result)}
-                      disabled={importedIds.has(result.id)}
+                      onClick={() => void handleImport(result)}
+                      disabled={importedIds.has(result.id) || importEnCours !== null}
                       title={importedIds.has(result.id) ? "Parcelle déjà importée" : "Importer cette parcelle"}
                       className="ml-2 flex-shrink-0"
                     >
-                      <MapPin className="h-4 w-4" />
+                      {importEnCours === result.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <MapPin className="h-4 w-4" />}
                     </Button>
                   </div>
                 ))}

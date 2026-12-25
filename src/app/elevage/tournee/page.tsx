@@ -58,6 +58,7 @@ export default function TourneePage() {
   const id = React.useId()
   const [tasks, setTasks] = React.useState<TacheTournee[]>([])
   const [echeances, setEcheances] = React.useState<EcheanceAgenda[]>([])
+  const [echeancesNonChargees, setEcheancesNonChargees] = React.useState(false)
   const [online, setOnline] = React.useState(true)
   const [queued, setQueued] = React.useState(0)
   const [open, setOpen] = React.useState(false)
@@ -93,7 +94,8 @@ export default function TourneePage() {
         const { echeances: all } = await res.json() as { echeances: EcheanceAgenda[] }
         setEcheances(all.filter(e => KINDS_TOURNEE.has(e.kind)))
       }
-    } catch { /* hors connexion : section masquée */ }
+      setEcheancesNonChargees(!res.ok)
+    } catch { setEcheancesNonChargees(true) }
     setQueued((await lireFile(acteurRef.current)).length)
   }, [])
 
@@ -308,6 +310,7 @@ export default function TourneePage() {
         {scanResult && <div className="mt-3 rounded-lg bg-emerald-50 p-3"><Link className="font-medium underline" href={`/elevage/animaux/${scanResult.id}`}>{scanResult.nom || scanResult.identifiant} · {scanResult.especeAnimale.nom}</Link></div>}
       </CardContent>
     </Card>
+    {echeancesNonChargees && <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">Les soins, les injections et les délais d&apos;attente n&apos;ont pas pu être chargés. Actualisez la tournée quand le réseau revient.</p>}
     {echeances.length > 0 && <div className="space-y-3">
       <h2 className="text-lg font-semibold">Échéances élevage (7 jours)</h2>
       {echeances.map(e => (
@@ -337,6 +340,6 @@ export default function TourneePage() {
     </div>}
     <div className="space-y-3">
     <h2 className="text-lg font-semibold">Tâches terrain</h2>
-    {tasks.map(task => <Card key={task.id} className={task.priorite === 'urgente' ? 'border-red-400' : ''}><CardHeader className="pb-2"><div className="flex justify-between gap-3"><div><CardTitle className="text-lg">{task.titre}</CardTitle><CardDescription>{new Date(task.prochaineEcheance).toLocaleString('fr-FR')} · {CATEGORIES[task.categorie] ?? task.categorie}{task.recurrenceJours ? ` · tous les ${task.recurrenceJours} j` : ''}</CardDescription></div><Badge variant={task.priorite === 'urgente' ? 'destructive' : 'outline'}>{PRIORITES[task.priorite] ?? task.priorite}</Badge></div></CardHeader><CardContent><p className="mb-3 text-sm">{task.description}</p><Button className="w-full min-h-12" onClick={() => terminer(task)}><Check className="h-5 w-5 mr-2" />Fait</Button></CardContent></Card>)}{!tasks.length && <Card><CardContent className="py-12 text-center text-muted-foreground">{echeances.length > 0 ? 'Aucune tâche terrain planifiée — voir les échéances ci-dessus.' : 'Aucune tâche à réaliser dans les sept prochains jours.'}</CardContent></Card>}</div>
+    {tasks.map(task => <Card key={task.id} className={task.priorite === 'urgente' ? 'border-red-400' : ''}><CardHeader className="pb-2"><div className="flex justify-between gap-3"><div><CardTitle className="text-lg">{task.titre}</CardTitle><CardDescription>{new Date(task.prochaineEcheance).toLocaleString('fr-FR')} · {CATEGORIES[task.categorie] ?? task.categorie}{task.recurrenceJours ? ` · tous les ${task.recurrenceJours} j` : ''}</CardDescription></div><Badge variant={task.priorite === 'urgente' ? 'destructive' : 'outline'}>{PRIORITES[task.priorite] ?? task.priorite}</Badge></div></CardHeader><CardContent><p className="mb-3 text-sm">{task.description}</p><Button className="w-full min-h-12" onClick={() => terminer(task)}><Check className="h-5 w-5 mr-2" />Fait</Button></CardContent></Card>)}{!tasks.length && <Card><CardContent className="py-12 text-center text-muted-foreground">{echeances.length > 0 ? 'Aucune tâche terrain planifiée — voir les échéances ci-dessus.' : echeancesNonChargees ? 'Aucune tâche terrain planifiée.' : 'Aucune tâche à réaliser dans les sept prochains jours.'}</CardContent></Card>}</div>
   </main></div>
 }

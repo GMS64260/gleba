@@ -84,6 +84,7 @@ function CartePageContent() {
   const [showList, setShowList] = useState(true)
   const [mapRef, setMapRef] = useState<L.Map | null>(null)
   const [loading, setLoading] = useState(true)
+  const [parcellesNonLues, setParcellesNonLues] = useState(false)
   const [didAutoFocus, setDidAutoFocus] = useState(false)
   // Edition de parcelle
   const [isEditing, setIsEditing] = useState(false)
@@ -99,7 +100,9 @@ function CartePageContent() {
       if (!res.ok) throw new Error("Erreur serveur")
       const data: ParcelleGeoData[] = await res.json()
       setParcelles(data)
+      setParcellesNonLues(false)
     } catch {
+      setParcellesNonLues(true)
       toast({
         title: "Erreur",
         description: "Impossible de charger les parcelles.",
@@ -317,7 +320,7 @@ function CartePageContent() {
   }, [parcelles, fetchParcelles, toast])
 
   // -- Import cadastral --
-  const handleCadastreImport = useCallback(async (result: CadastreResult) => {
+  const handleCadastreImport = useCallback(async (result: CadastreResult): Promise<boolean> => {
     try {
       // QA cmsnodx00 — rien n'empêchait de ré-importer N fois la même
       // parcelle cadastrale : 6 lignes au nom identique rendaient les
@@ -335,7 +338,7 @@ function CartePageContent() {
           description: `${result.commune} - ${result.section} ${result.numero} existe déjà sur la carte.`,
           variant: "destructive",
         })
-        return
+        return true
       }
 
       const body = {
@@ -365,9 +368,11 @@ function CartePageContent() {
       })
 
       await fetchParcelles()
+      return true
     } catch (err) {
       const message = err instanceof Error ? err.message : "Erreur inconnue"
       toast({ title: "Erreur", description: message, variant: "destructive" })
+      return false
     }
   }, [fetchParcelles, toast, parcelles])
 
@@ -408,16 +413,20 @@ function CartePageContent() {
       }
       toast({
         title: "Parcelle modifiée",
-        description: `Le trace de "${editingParcelle.nom}" a été mis à jour.`,
+        description: `Le tracé de « ${editingParcelle.nom} » a été mis à jour.`,
       })
       await fetchParcelles()
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue"
-      toast({ title: "Erreur", description: message, variant: "destructive" })
-    } finally {
       setIsEditing(false)
       setEditingParcelle(null)
       setSelectedParcelle(null)
+    } catch (err) {
+      // Le tracé corrigé reste affiché : refermer ici obligeait à le refaire.
+      const message = err instanceof Error ? err.message : "Erreur inconnue"
+      toast({
+        title: "Tracé non enregistré",
+        description: `Il reste affiché : corrigez-le ou validez de nouveau. ${message}`,
+        variant: "destructive",
+      })
     }
   }, [editingParcelle, fetchParcelles, toast])
 
@@ -555,6 +564,12 @@ function CartePageContent() {
             l'édition d'un tracé, elle s'efface pour laisser les sommets. */}
         {showList && (
           <div className={`absolute inset-0 z-40 min-h-0 md:static md:block md:shrink-0${isEditing ? " max-md:hidden" : ""}`}>
+            {parcellesNonLues && parcelles.length === 0 ? (
+              <div role="alert" className="h-full w-full border-r bg-white p-4 text-sm md:w-64">
+                <p>Impossible de charger vos parcelles. Elles ne sont pas perdues.</p>
+                <Button variant="outline" className="mt-3 min-h-11" onClick={fetchParcelles}>Réessayer</Button>
+              </div>
+            ) : (
             <ParcelleList
               parcelles={parcelles}
               selectedId={selectedParcelle?.id ?? null}
@@ -562,6 +577,7 @@ function CartePageContent() {
               onFlyTo={handleFlyTo}
               className="w-full md:w-64"
             />
+            )}
           </div>
         )}
 

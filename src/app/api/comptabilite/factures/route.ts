@@ -64,6 +64,7 @@ export async function GET(request: NextRequest) {
     const statut = searchParams.get('statut')
     const type = searchParams.get('type')
     const clientId = searchParams.get('clientId')
+    const limite = parseInt(searchParams.get('limit') ?? '', 10)
 
     const userId = session.user.id
 
@@ -76,6 +77,7 @@ export async function GET(request: NextRequest) {
     const factures = await prisma.facture.findMany({
       where,
       orderBy: { date: 'desc' },
+      ...(limite > 0 ? { take: limite } : {}),
       include: {
         client: { select: { id: true, nom: true } },
         lignes: true,

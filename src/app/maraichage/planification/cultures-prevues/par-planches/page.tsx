@@ -20,8 +20,9 @@ import {
   ErreurChargementPlanification,
   SelecteurAnneePlanification,
 } from "@/components/maraichage/SelecteurAnneePlanification"
-import { telechargerCsv } from "../../export-csv"
+import { telechargerCsv, uneDecimale } from "../../export-csv"
 import { statutsAgro, type StatutAgro, LIBELLE_STATUT_AGRO } from "./statut-agro"
+import { formatNombre } from "@/lib/format-utils"
 
 interface CulturePrevue {
   plancheId: string
@@ -142,7 +143,7 @@ const columns: ColumnDef<LigneCulture>[] = [
   {
     accessorKey: "surface",
     header: "Surface",
-    cell: ({ getValue }) => `${(getValue() as number).toFixed(1)} m²`,
+    cell: ({ getValue }) => `${formatNombre(getValue() as number, 1)} m²`,
   },
   {
     id: "statut",
@@ -217,7 +218,7 @@ function CulturesPrevuesParPlanchesContent() {
         c.semaineSemis?.toString() || "",
         c.semainePlantation?.toString() || "",
         c.semaineRecolte?.toString() || "",
-        c.surface.toFixed(1),
+        uneDecimale(c.surface),
         // D363 — le statut de l'écran, alertes de chevauchement comprises.
         LIBELLE_STATUT_AGRO[c.statut],
       ]),

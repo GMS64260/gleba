@@ -14,6 +14,7 @@ import Link from "next/link"
 import { useSession } from "next-auth/react"
 import { LIBELLES_NATURE_PRODUIT, NATURES_PRODUIT_DECLAREES } from "@/lib/phyto/delai-avant-recolte"
 import { getAvailableYears } from "@/components/year-selector"
+import { rangeeAilleurs } from "@/lib/rangement-annee"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -43,7 +44,7 @@ import { ZntFieldset } from "@/components/phyto/ZntFieldset"
 import { DarField } from "@/components/phyto/DarField"
 import { MotifRectificationField } from "@/components/phyto/MotifRectificationField"
 import { interventionAuRegistre } from "@/lib/tracabilite/historique-phyto"
-import { formatMontantDevise, todayLocalISO } from '@/lib/format-utils'
+import { formatMontantDevise, todayLocalISO, formatNombre } from '@/lib/format-utils'
 import { TYPES_INTERVENTION, libelleTypeIntervention } from "@/lib/interventions/types"
 import type { StatsInterventions } from "@/lib/interventions/stats"
 import {
@@ -655,7 +656,7 @@ export default function InterventionsPage() {
       if (res.ok) {
         toast({
           title: editingIntervention ? "Modifié" : "Créé",
-          description: editingIntervention ? "Intervention modifiée" : "Intervention créée",
+          description: [editingIntervention ? "Intervention modifiée." : "Intervention créée.", rangeeAilleurs(form.date, selectedYear)].filter(Boolean).join(" "),
         })
         setDialogOpen(false)
         setEditingIntervention(null)
@@ -1647,7 +1648,7 @@ export default function InterventionsPage() {
                 </CardHeader>
                 <CardContent>
                   <p className="text-2xl font-bold text-orange-700">
-                    {stats.heuresTravaillees.toFixed(1)}h
+                    {formatNombre(stats.heuresTravaillees, 1)} h
                   </p>
                 </CardContent>
               </Card>
@@ -1672,7 +1673,7 @@ export default function InterventionsPage() {
                 <CardContent>
                   <p className="text-2xl font-bold text-orange-700">{stats.planifiees}</p>
                   <p className="mt-2 text-sm text-muted-foreground">
-                    Heures planifiées : <span className="font-semibold text-orange-700">{stats.heuresPlanifiees.toFixed(1)}h</span>
+                    Heures planifiées : <span className="font-semibold text-orange-700">{formatNombre(stats.heuresPlanifiees, 1)} h</span>
                   </p>
                 </CardContent>
               </Card>

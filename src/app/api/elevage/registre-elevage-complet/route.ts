@@ -10,6 +10,7 @@ import path from "node:path"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { refusSiLectureSeule } from "@/lib/exploitation/garde-session"
 import { reconstituerEffectifsLots } from "@/lib/elevage/effectif"
+import { cleTypeSoin, TYPES_SOIN_MEDICAMENTEUX } from "@/lib/elevage/types-soin"
 import prisma from "@/lib/prisma"
 import {
   construireArchiveRegistre,
@@ -530,8 +531,10 @@ export async function GET(request: NextRequest) {
     })),
   ]
 
+  // Dose et voie ne s'attendent que d'un médicament : une tonte ou un parage n'en a pas.
   const traitementsIncomplets = soins.filter((soin) =>
-    soin.fait && (!soin.dose || !soin.voie),
+    soin.fait && (!soin.dose || !soin.voie) &&
+    (TYPES_SOIN_MEDICAMENTEUX.has(cleTypeSoin(soin.type)) || soin.produitVeterinaire || soin.produit?.trim()),
   ).length
   const ordonnancesManquantes = soins.filter((soin) =>
     soin.fait && soin.produitVeterinaire?.ordonnanceObligatoire && !soin.ordonnanceUrl,
@@ -762,7 +765,7 @@ export async function GET(request: NextRequest) {
         ? ` · injections ${soin.injections.filter((injection) => injection.dateRealisee).length}/${soin.injections.length}`
         : ""
       ligne(
-        `${formatDate(dateRegistreSoin(soin))} · ${soin.fait ? soin.type : `${soin.type} (prévu)`} · ${cible} · ${produit}${soin.produitVeterinaire?.amm ? ` (AMM ${soin.produitVeterinaire.amm})` : ""} · dose ${soin.dose || "—"} · voie ${soin.voie || "—"}${injections} · attente lait ${formatDate(soin.finAttenteLait)} · viande ${formatDate(soin.finAttenteViande)} · vétérinaire ${soin.veterinaire || "—"} · ordonnance ${soin.ordonnanceUrl ? "référencée" : "non référencée"}`,
+        `${formatDate(dateRegistreSoin(soin))} · ${soin.fait ? soin.type : `${soin.type} (prévu)`} · ${cible} · ${produit}${soin.produitVeterinaire?.amm ? ` (AMM ${soin.produitVeterinaire.amm})` : ""} · dose ${soin.dose || "—"} · voie ${soin.voie || "—"}${injections} · attente lait ${formatDate(soin.finAttenteLait)} · œufs ${formatDate(soin.finAttenteOeufs)} · viande ${formatDate(soin.finAttenteViande)} · vétérinaire ${soin.veterinaire || "—"} · ordonnance ${soin.ordonnanceUrl ? "référencée" : "non référencée"}`,
       )
     }
     if (!soins.length) vide("Aucun soin enregistré sur la période.")

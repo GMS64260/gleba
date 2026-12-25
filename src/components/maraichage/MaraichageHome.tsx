@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { AppHeader } from "@/components/shell/AppHeader"
 import { ModuleTabBar } from "@/components/shell/ModuleTabBar"
+import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 import {
   DASHBOARD_YEAR_STORAGE_KEY,
@@ -74,7 +75,7 @@ function HomeContent() {
   React.useEffect(() => {
     try {
       setSelectedYear(resolveDashboardYear({
-        storedValue: localStorage.getItem(DASHBOARD_YEAR_STORAGE_KEY),
+        storedValue: lireAnneeMemorisee(localStorage.getItem(DASHBOARD_YEAR_STORAGE_KEY)),
         fallbackYear: currentYearNow,
         allowedYears: availableYears,
       }))
@@ -91,7 +92,7 @@ function HomeContent() {
     const y = parseInt(value, 10)
     setSelectedYear(y)
     try {
-      localStorage.setItem(DASHBOARD_YEAR_STORAGE_KEY, String(y))
+      localStorage.setItem(DASHBOARD_YEAR_STORAGE_KEY, anneeAMemoriser(y))
     } catch {
       // ignore
     }

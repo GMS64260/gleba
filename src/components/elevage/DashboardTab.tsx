@@ -39,7 +39,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { BulkActions } from "@/components/calendrier/BulkActions"
 import { SoinDetailDialog } from "@/components/elevage/SoinDetailDialog"
 import { libelleTypeSoin } from "@/lib/elevage/types-soin"
-import { todayLocalISO } from "@/lib/format-utils"
+import { todayLocalISO, formatNombre } from "@/lib/format-utils"
 import type { BilanLait } from "@/lib/elevage/bilan-lait"
 import {
   classerEcheanceSoin,
@@ -232,10 +232,13 @@ export function DashboardTab({ year }: DashboardTabProps) {
   // sur les lignes mêmes de la liste « Soins à faire » (tuile, bandeau, liste).
   const [echeancesSoins, setEcheancesSoins] = React.useState<CompteEcheancesSoins | null>(null)
   const [loadingSoins, setLoadingSoins] = React.useState(true)
+  // Lecture en échec : ne pas annoncer « tous les soins sont à jour ».
+  const [soinsNonCharges, setSoinsNonCharges] = React.useState(false)
   // PROMPT 20 — synthèse qualité du lait (cellules) sur 90 j
   const [qualite, setQualite] = React.useState<QualiteLaitSummary | null>(null)
   // Délais d'attente lait/viande en cours (remise en vente)
   const [attentes, setAttentes] = React.useState<AttenteItem[]>([])
+  const [attentesNonChargees, setAttentesNonChargees] = React.useState(false)
   const [validationRapide, setValidationRapide] = React.useState<string | null>(null)
   // Ticket cmrz0s7r8 — sur mobile, les graphiques repoussent le travail du jour
   // sous plusieurs écrans. On les replie par défaut sur petit écran (bouton
@@ -350,8 +353,9 @@ export function DashboardTab({ year }: DashboardTabProps) {
             compterEcheancesSoins(aFaire.map((s) => echeanceSoinAFaire(s)), todayLocalISO()),
         )
       }
+      setSoinsNonCharges(!res.ok)
     } catch {
-      // silent
+      setSoinsNonCharges(true)
     } finally {
       setLoadingSoins(false)
     }
@@ -369,12 +373,12 @@ export function DashboardTab({ year }: DashboardTabProps) {
       .catch(() => {})
   }, [])
 
-  // Délais d'attente en cours (remise en vente lait/viande)
+  // Délais d'attente en cours (remise en vente lait/œufs/viande)
   React.useEffect(() => {
     fetch('/api/elevage/attentes')
       .then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (j?.data) setAttentes(j.data) })
-      .catch(() => {})
+      .then((j) => { if (j?.data) setAttentes(j.data); else setAttentesNonChargees(true) })
+      .catch(() => setAttentesNonChargees(true))
   }, [])
 
   // PROMPT 20a — Bulk actions sur les soins. « Tout fait » ne vise que les
@@ -611,14 +615,22 @@ export function DashboardTab({ year }: DashboardTabProps) {
                     className={`${chip} ${soinsRetard > 0 ? "bg-red-50 text-red-700" : soinsAFaire > 0 ? "bg-blue-50 text-blue-700" : "bg-slate-100 text-slate-600"}`}
                   >
                     <Stethoscope className="h-4 w-4" />
-                    {soinsAFaire > 0 ? `${soinsAFaire} soin(s) à faire` : "Aucun soin à faire"}
+                    {soinsAFaire > 0
+                      ? `${soinsAFaire} soin(s) à faire`
+                      : soinsNonCharges ? "Soins non chargés" : loadingSoins ? "Chargement des soins…" : "Aucun soin à faire"}
                     {soinsRetard > 0 ? ` · ${soinsRetard} en retard` : ""}
                   </a>
                   {attentes.length > 0 && (
                     <a href="#delais-section" className={`${chip} bg-amber-50 text-amber-800`}>
                       <AlertTriangle className="h-4 w-4" />
-                      {attentes.length} délai(s) lait/viande
+                      {attentes.length} délai(s) d&apos;attente
                     </a>
+                  )}
+                  {attentesNonChargees && (
+                    <span className={`${chip} bg-amber-50 text-amber-800`}>
+                      <AlertTriangle className="h-4 w-4" />
+                      Délais d&apos;attente non chargés
+                    </span>
                   )}
                 </div>
                 {(soinsPrioritaires.length > 0 || attentesPrioritaires.length > 0) && (
@@ -864,7 +876,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
               <CardContent className="pb-3 px-4">
                 <p className={`text-xs ${kpiSubtleClass("neutre")}`}>
                   {data.stats.productionOeufsAnneePrecedente > 0
-                    ? `${data.stats.productionOeufsAnnee >= data.stats.productionOeufsAnneePrecedente ? '+' : ''}${Math.round(((data.stats.productionOeufsAnnee - data.stats.productionOeufsAnneePrecedente) / data.stats.productionOeufsAnneePrecedente) * 100)}% vs ${year - 1}`
+                    ? `${data.stats.productionOeufsAnnee >= data.stats.productionOeufsAnneePrecedente ? '+' : ''}${Math.round(((data.stats.productionOeufsAnnee - data.stats.productionOeufsAnneePrecedente) / data.stats.productionOeufsAnneePrecedente) * 100)}% vs ${year - 1}${year === new Date().getFullYear() ? ' à la même date' : ''}`
                     : `œufs en ${year}`
                   }
                 </p>
@@ -904,7 +916,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                       : <TrendingDown className="h-3 w-3 text-red-200" />
                   })()}
                 </CardDescription>
-                <CardTitle className="text-2xl">{data.stats.ventesAnnee.toFixed(0)} &euro;</CardTitle>
+                <CardTitle className="text-2xl">{formatNombre(data.stats.ventesAnnee)} &euro;</CardTitle>
               </CardHeader>
               <CardContent className="pb-3 px-4">
                 {/* Feedback Marc 2026-05-16 — V4 Bug 4 : on signale
@@ -913,7 +925,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                     « Ventes 0 € » alors qu'on en a une à 0 €. */}
                 <p className={`text-xs ${kpiSubtleClass("revenu")}`}>
                   {data.stats.ventesAnneePrecedente > 0
-                    ? `${data.stats.ventesAnnee >= data.stats.ventesAnneePrecedente ? '+' : ''}${Math.round(((data.stats.ventesAnnee - data.stats.ventesAnneePrecedente) / data.stats.ventesAnneePrecedente) * 100)}% vs ${year - 1}`
+                    ? `${data.stats.ventesAnnee >= data.stats.ventesAnneePrecedente ? '+' : ''}${Math.round(((data.stats.ventesAnnee - data.stats.ventesAnneePrecedente) / data.stats.ventesAnneePrecedente) * 100)}% vs ${year - 1}${year === new Date().getFullYear() ? ' à la même date' : ''}`
                     : `${data.stats.nbVentes} vente${data.stats.nbVentes > 1 ? 's' : ''}${data.stats.nbVentes > 0 && data.stats.ventesAnnee === 0 ? ' (prix manquants)' : ''}`
                   }
                 </p>
@@ -940,7 +952,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                     (perte de rendement ~30% normale entre vif et carcasse). */}
                 <p className={`text-xs ${kpiSubtleClass("neutre")}`}>
                   {data.stats.poidsCarcasseAnnee > 0
-                    ? `${data.stats.poidsCarcasseAnnee.toFixed(1)} kg carcasse`
+                    ? `${formatNombre(data.stats.poidsCarcasseAnnee, 1)} kg carcasse`
                     : data.stats.abattagesAnnee > 0
                       ? "Poids carcasse à compléter"
                       : "—"}
@@ -1053,7 +1065,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                       {qualite.cellulesMoyennes != null
                         ? `moyenne ${
                             qualite.cellulesMoyennes >= 1000
-                              ? `${(qualite.cellulesMoyennes / 1000).toFixed(2)} M`
+                              ? `${formatNombre(qualite.cellulesMoyennes / 1000, 2)} M`
                               : `${qualite.cellulesMoyennes} k`
                           }/mL sur 90 j`
                         : "sur 90 j"}
@@ -1354,7 +1366,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
             <Badge variant="secondary">{attentes.length}</Badge>
           </h2>
           <p className="text-xs text-muted-foreground mb-3">
-            Lait et viande à ne pas commercialiser avant la date indiquée (temps d&apos;attente vétérinaire).
+            Lait, œufs et viande à ne pas commercialiser avant la date indiquée (temps d&apos;attente vétérinaire).
           </p>
           <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
@@ -1363,6 +1375,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                   <th className="p-2 text-left">Animal / Lot</th>
                   <th className="p-2 text-left">Traitement</th>
                   <th className="p-2 text-left">🥛 Lait — remise en vente</th>
+                  <th className="p-2 text-left">🥚 Œufs — remise en vente</th>
                   <th className="p-2 text-left">🥩 Viande — remise en vente</th>
                 </tr>
               </thead>
@@ -1375,6 +1388,13 @@ export function DashboardTab({ year }: DashboardTabProps) {
                     <td className="p-2">
                       {a.lait ? (
                         <span className="text-blue-700 font-medium">le {new Date(a.lait.remiseVente).toLocaleDateString('fr-FR')}</span>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td className="p-2">
+                      {a.oeufs ? (
+                        <span className="text-amber-700 font-medium">le {new Date(a.oeufs.remiseVente).toLocaleDateString('fr-FR')}</span>
                       ) : (
                         <span className="text-slate-400">—</span>
                       )}
@@ -1437,6 +1457,13 @@ export function DashboardTab({ year }: DashboardTabProps) {
               <Skeleton key={i} className="h-20" />
             ))}
           </div>
+        ) : soinsNonCharges ? (
+          <Card role="alert" className="border-amber-200 bg-amber-50">
+            <CardContent className="flex flex-wrap items-center justify-between gap-2 py-4">
+              <p className="text-sm text-amber-800">Les soins n&apos;ont pas pu être chargés.</p>
+              <Button variant="outline" size="sm" onClick={() => fetchSoins()}>Réessayer</Button>
+            </CardContent>
+          </Card>
         ) : soins.length === 0 ? (
           <Card className="bg-green-50 border-green-200">
             <CardContent className="py-4">
@@ -1483,7 +1510,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                       </span>
                     )}
                     {soin.cout && (
-                      <span className="text-xs text-muted-foreground">{soin.cout.toFixed(2)} &euro;</span>
+                      <span className="text-xs text-muted-foreground">{formatNombre(soin.cout, 2)} &euro;</span>
                     )}
                   </div>
                 </div>

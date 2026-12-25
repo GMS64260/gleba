@@ -40,6 +40,7 @@ vi.mock("@/lib/elevage/declarations-reglementaires.server", () => ({
 }))
 
 import { composerAujourdhui } from "./composition.server"
+import { getKpiCompta } from "@/lib/kpi"
 // Type tiré de la fonction testée : pas d’import de `@/lib/auth-utils` (surcharge privée), le test reste publiable.
 type SessionExploitation = Parameters<typeof composerAujourdhui>[0]
 
@@ -79,6 +80,22 @@ describe("composerAujourdhui — créances et cheptel", () => {
     ])
     // Ventes d'atelier et ventes à crédit comprises, comme le Bilan.
     expect(accueil.optionnelles.tresorerie?.totalCreances).toBe(260)
+  })
+
+  it("compte en janvier les créances de décembre, comme l'onglet Impayées", async () => {
+    // Les indicateurs de l'exercice qui s'ouvre n'ont encore aucune pièce.
+    vi.mocked(getKpiCompta).mockResolvedValueOnce({ beneficeYtdParDevise: [], margePercentYtd: 0, nbRevenusNonPayes: 0 } as never)
+    mocks.factureFindMany.mockResolvedValue([])
+    mocks.chargerEncoursCompta.mockResolvedValue({
+      creances: { items: [{ id: 2, source: "Facture", montant: 200 }, { id: 7, source: "VenteProduit", montant: 60 }], total: 260 },
+      dettes: { total: 0, nombre: 0 },
+    })
+    const session = {
+      user: { id: "u1", acteurId: "u1", modulesExploitation: ["comptabilite"] },
+    } as unknown as SessionExploitation
+
+    const accueil = await composerAujourdhui(session, { maintenant: new Date(2027, 0, 5, 9, 0) })
+    expect(accueil.reperes.comptabilite?.nbRevenusNonPayes).toBe(2)
   })
 
   it("signale une devise historique inconnue sans supposer celle de l’exploitation", async () => {

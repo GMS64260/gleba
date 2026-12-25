@@ -46,6 +46,7 @@ import {
   type IdTuile,
 } from "@/lib/accueil/disposition"
 import { calculerFenetreTravail, phraseFenetreTravail, type PhraseFenetre } from "@/lib/accueil/fenetre-travail"
+import { messageLecture, PAS_DE_CONNEXION } from "@/lib/accueil/client"
 import { appliquerElementsAuPlan } from "@/lib/accueil/plan-vignette"
 import type { AccueilAujourdhui, ElementAujourdhui } from "@/lib/accueil/types"
 import { symboleDevise } from "@/lib/format-utils"
@@ -122,7 +123,7 @@ async function chargerMeteo(): Promise<(MeteoSemaine & { nbParcelles: number }) 
 
 
 export function Accueil() {
-  const { acces } = useAccesService()
+  const { acces, erreur: erreurAcces } = useAccesService()
   const [accueil, setAccueil] = React.useState<Chargement<AccueilAujourdhui>>(INITIAL)
   const [meteo, setMeteo] = React.useState<Chargement<MeteoSemaine & { nbParcelles: number }>>(INITIAL)
   const [tentative, setTentative] = React.useState(0)
@@ -154,27 +155,30 @@ export function Accueil() {
         }
       })
       .catch((e: unknown) => {
-        if (!annule) setAccueil({ donnees: null, erreur: e instanceof Error ? e.message : "Erreur réseau", chargement: false })
+        if (!annule) setAccueil({ donnees: null, erreur: messageLecture(e), chargement: false })
       })
     return () => {
       annule = true
     }
   }, [tentative, cleTuiles])
 
+  const droitMeteo = acces ? (acces.meteo ? "ouvert" : "ferme") : erreurAcces ? "illisible" : "attente"
   React.useEffect(() => {
     let annule = false
-    if (!acces?.meteo) { setMeteo({ donnees: null, erreur: null, chargement: false }); return }
+    // Droits pas encore lus : la météo est en attente, pas « sans parcelle ».
+    setMeteo({ donnees: null, erreur: droitMeteo === "illisible" ? PAS_DE_CONNEXION : null, chargement: droitMeteo === "attente" || droitMeteo === "ouvert" })
+    if (droitMeteo !== "ouvert") return
     chargerMeteo()
       .then((donnees) => {
         if (!annule) setMeteo({ donnees, erreur: null, chargement: false })
       })
       .catch((e: unknown) => {
-        if (!annule) setMeteo({ donnees: null, erreur: e instanceof Error ? e.message : "Erreur réseau", chargement: false })
+        if (!annule) setMeteo({ donnees: null, erreur: messageLecture(e), chargement: false })
       })
     return () => {
       annule = true
     }
-  }, [acces?.meteo])
+  }, [droitMeteo])
 
   const marquerSoldee = React.useCallback((e: ElementAujourdhui) => setSoldees((s) => new Set(s).add(e.id)), [])
   const restaurer = React.useCallback((e: ElementAujourdhui) => {
@@ -227,7 +231,9 @@ export function Accueil() {
   const rs = donnees?.reperes.semaine ? { ...donnees.reperes.semaine, aFaire: Math.max(0, donnees.reperes.semaine.aFaire - tachesSoldees) } : null
   // Les cultures terminées ne sont ni « en place » ni « non démarrées ».
   const terminees = rm?.culturesTerminees ?? 0
-  const nonDemarrees = rm ? Math.max(0, rm.culturesPlanifiees - rm.culturesActives - terminees) : 0
+  // Celles d'une année passée encore en place s'ajoutent au total : elles sont déjà parmi les actives.
+  const totalCultures = rm ? rm.culturesPlanifiees + rm.culturesReportees : 0
+  const nonDemarrees = rm ? Math.max(0, totalCultures - rm.culturesActives - terminees) : 0
   const detailCultures = rm
     ? [
         `${nonDemarrees} non démarrée${nonDemarrees > 1 ? "s" : ""}`,
@@ -314,7 +320,7 @@ export function Accueil() {
     switch (id) {
       case "repere:cultures":
         return (
-          <Repere libelle="Cultures en place" valeur={rm ? <NombreAnime valeur={rm.culturesActives} /> : null} unite={rm ? `/ ${rm.culturesPlanifiees}` : undefined} detail={detailCultures} vide={chargementRepere} href="/maraichage/cultures" />
+          <Repere libelle="Cultures en place" valeur={rm ? <NombreAnime valeur={rm.culturesActives} /> : null} unite={rm ? `/ ${totalCultures}` : undefined} detail={detailCultures} vide={chargementRepere} href="/maraichage/cultures" />
         )
       case "repere:surface":
         return (
@@ -330,7 +336,7 @@ export function Accueil() {
         )
       case "repere:semaine":
         return (
-          <Repere libelle="Semaine" valeur={rs ? <NombreAnime valeur={rs.aFaire} /> : null} unite={rs ? (rs.aFaire > 1 ? "tâches" : "tâche") : undefined} detail={rs && rs.enRetard === 0 ? "rien en retard" : undefined} alerte={rs && rs.enRetard > 0 ? `${rs.enRetard} en retard` : undefined} vide={accueil.chargement ? "…" : accueil.erreur ? "indisponible" : undefined} href="/taches" />
+          <Repere libelle="Semaine" valeur={rs ? <NombreAnime valeur={rs.aFaire} /> : null} unite={rs ? (rs.aFaire > 1 ? "tâches" : "tâche") : undefined} detail={rs && rs.enRetard === 0 ? "rien en retard" : undefined} alerte={rs && rs.enRetard > 0 ? `${rs.enRetard} en retard` : undefined} vide={accueil.chargement ? "…" : "indisponible"} href="/taches" />
         )
     }
   }
@@ -383,6 +389,8 @@ export function Accueil() {
             date={date}
             fenetre={fenetre}
             chargementFenetre={meteo.chargement}
+            erreurFenetre={meteo.erreur !== null}
+            sansMeteo={acces !== null && !acces.meteo}
             temperature={meteo.donnees?.actuelle?.temperature ?? null}
             actions={
               !edition && (

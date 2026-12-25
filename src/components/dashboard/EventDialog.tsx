@@ -7,6 +7,9 @@
 
 import { TITRE_AVERTISSEMENT_CULTURE, avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
+import { noterRecolte } from "@/lib/accueil/client"
+import { formatNombre } from "@/lib/format-utils"
+import { jourLocalISO } from "@/lib/jour-civil"
 import * as React from "react"
 import Link from "next/link"
 import { format } from "date-fns"
@@ -31,12 +34,19 @@ import {
   type UniteQuantite,
 } from "@/lib/recolte/projection"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { Input } from "@/components/ui/input"
 
 /** Unité servie par la route ; une valeur absente ou inconnue compte des kilos. */
 function uniteConnue(valeur: unknown): UniteQuantite | null {
   return typeof valeur === "string" && (UNITES_QUANTITE as readonly string[]).includes(valeur)
     ? (valeur as UniteQuantite)
     : null
+}
+
+/** Motif donné par le serveur : il dit quoi corriger (plantation avant le semis, étape portée par une récolte). */
+async function motifDuRefus(response: Response): Promise<string> {
+  const corps = await response.json().catch(() => null)
+  return typeof corps?.error === "string" ? corps.error : "Impossible de mettre à jour"
 }
 
 interface CalendarEvent {
@@ -69,6 +79,8 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
   const [loading, setLoading] = React.useState(false)
   const [completionMode, setCompletionMode] = React.useState(false)
   const [quantite, setQuantite] = React.useState("")
+  // Un jour passé s'ouvre d'un clic : la récolte faite ce jour-là partait datée d'aujourd'hui, sans le dire.
+  const [dateRecolte, setDateRecolte] = React.useState("")
   const [notes, setNotes] = React.useState("")
   const eventId = event?.id
   const eventType = event?.type
@@ -77,6 +89,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
   React.useEffect(() => {
     setCompletionMode(Boolean(!eventFait && (eventType === "recolte" || eventType === "irrigation")))
     setQuantite("")
+    setDateRecolte(jourLocalISO(new Date()))
     setNotes("")
   }, [eventId, eventType, eventFait, open])
 
@@ -138,55 +151,35 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
         })
         return
       }
-
-      setLoading(true)
-      try {
-        // Créer la recolte
-        const responseRecolte = await fetch("/api/recoltes", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            cultureId: event.id,
-            especeId: event.especeId,
-            date: new Date().toISOString(),
-            quantite: parsedQuantite,
-          }),
-        })
-        if (!responseRecolte.ok) {
-          // Le refus du serveur dit quoi corriger (récolte avant la
-          // plantation, cmv2r19al) : il était remplacé par un message muet.
-          const p = await responseRecolte.json().catch(() => null)
-          throw new Error(p?.error || "Impossible d'enregistrer la récolte")
-        }
-        // L'unité est celle que le serveur a figée sur la récolte (comme la
-        // page de saisie) : « kg » en dur annonçait 19 kg pour 19 tiges.
-        const creee = await responseRecolte.json().catch(() => null)
-        signalerAvertissementsRecolte(creee, toast)
-        const uniteEnregistree = uniteConnue(creee?.unite) ?? uniteConnue(event.unite) ?? "kg"
-
-        // Marquer la culture comme récoltée
-        await fetch(`/api/cultures/${event.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ recolteFaite: true }),
-        })
-
-        toast({
-          title: "Récolte enregistrée",
-          description: `${parsedQuantite} ${libelleUniteQuantite(uniteEnregistree, parsedQuantite)} de ${event.especeNom ?? event.especeId}`,
-        })
-
-        onUpdate()
-        onOpenChange(false)
-      } catch (error) {
+      if (!dateRecolte || dateRecolte > jourLocalISO(new Date())) {
         toast({
           variant: "destructive",
-          title: "Erreur",
-          description: error instanceof Error ? error.message : "Impossible d'enregistrer la récolte",
+          title: "Date à corriger",
+          description: "Indiquez le jour de la récolte, aujourd’hui au plus tard.",
         })
-      } finally {
-        setLoading(false)
+        return
       }
+
+      setLoading(true)
+      const resultat = await noterRecolte({ cultureId: event.id, especeId: event.especeId }, parsedQuantite, new Date(dateRecolte))
+      setLoading(false)
+      if (!resultat.ok) {
+        // Le refus du serveur dit quoi corriger (récolte avant la plantation, cmv2r19al).
+        toast({ variant: "destructive", title: "Récolte non enregistrée", description: resultat.error })
+        return
+      }
+      // L'unité est celle que le serveur a figée sur la récolte (comme la
+      // page de saisie) : « kg » en dur annonçait 19 kg pour 19 tiges.
+      const uniteEnregistree = uniteConnue((resultat.reponse as { unite?: unknown } | null)?.unite) ?? uniteConnue(event.unite) ?? "kg"
+      toast({
+        title: "Récolte enregistrée",
+        description: resultat.avertissement
+          ?? `${formatNombre(parsedQuantite, 3)} ${libelleUniteQuantite(uniteEnregistree, parsedQuantite)} de ${event.especeNom ?? event.especeId}`,
+      })
+      // Un seul message tient à l'écran : le délai avant récolte passe en dernier.
+      signalerAvertissementsRecolte(resultat.reponse, toast)
+      onUpdate()
+      onOpenChange(false)
       return
     }
 
@@ -205,7 +198,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
             notes: !event.fait ? notes.trim() || null : null,
           }),
         })
-        if (!response.ok) throw new Error("Erreur")
+        if (!response.ok) throw new Error(await motifDuRefus(response))
       } else {
         // Marquer semis/plantation/recolte
         const response = await fetch(`/api/cultures/${event.id}`, {
@@ -215,7 +208,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
             [config.field]: !event.fait,
           }),
         })
-        if (!response.ok) throw new Error("Erreur")
+        if (!response.ok) throw new Error(await motifDuRefus(response))
         avertissements = avertissementsReponse(await response.json().catch(() => null))
       }
 
@@ -225,9 +218,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
       } else {
         toast({
           title: "Mis à jour",
-          description: event.fait
-            ? `${config.label} marqué comme non effectué`
-            : `${config.label} marqué comme effectué`,
+          description: `${config.label} ${event.type === "semis" ? "marqué" : "marquée"} comme ${event.fait ? "non fait" : "fait"}${event.type === "semis" ? "" : "e"}`,
         })
       }
 
@@ -238,11 +229,11 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
       }
       onUpdate()
       onOpenChange(false)
-    } catch {
+    } catch (error) {
       toast({
         variant: "destructive",
         title: "Erreur",
-        description: "Impossible de mettre à jour",
+        description: error instanceof Error ? error.message : "Impossible de mettre à jour",
       })
     } finally {
       setLoading(false)
@@ -345,6 +336,17 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
                   </span>
                 </div>
               </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="event-recolte-date">Jour de la récolte</Label>
+                <Input
+                  id="event-recolte-date"
+                  type="date"
+                  value={dateRecolte}
+                  max={jourLocalISO(new Date())}
+                  onChange={(e) => setDateRecolte(e.target.value)}
+                  className="h-11 bg-white text-base"
+                />
+              </div>
             </div>
           )}
 
@@ -392,11 +394,11 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
                   Mise à jour...
                 </>
               ) : event.fait ? (
-                <>Annuler</>
+                <>Marquer comme non {event.type === "semis" ? "fait" : "faite"}</>
               ) : completionMode && event.type === "recolte" ? (
                 <>Enregistrer la récolte</>
               ) : (
-                <>Marquer comme fait</>
+                <>Marquer comme {event.type === "semis" ? "fait" : "faite"}</>
               )}
             </Button>
             <Link href={`/maraichage/cultures/${event.id}`} className="flex-1">
@@ -408,7 +410,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
           )}
 
           {/* Info selon type */}
-          {event.type !== "irrigation" && (event.fait || event.type !== "recolte") ? (
+          {!event.fait && (event.type === "semis" || event.type === "plantation") ? (
             <div className="text-xs text-muted-foreground p-3 bg-muted/50 rounded-lg">
               {config.action}
             </div>

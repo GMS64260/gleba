@@ -60,6 +60,7 @@ export function LivraisonLaitSubTab() {
   const [paies, setPaies] = React.useState<Paie[]>([])
   const [paieStats, setPaieStats] = React.useState<{ montantTotal: number; litresTotal: number; prixMoyenMille: number | null } | null>(null)
   const [livStats, setLivStats] = React.useState<{ nb: number; litresTotal: number } | null>(null)
+  const [nonCharge, setNonCharge] = React.useState(false)
 
   const [livForm, setLivForm] = React.useState({ date: todayLocalISO(), litres: "", laiterie: "", tb: "", tp: "", cellules: "", germes: "" })
   const [paieForm, setPaieForm] = React.useState({ mois: new Date().getMonth() + 1, litres: "", prixBaseMille: "700", primeQualite: "0", penalite: "0", laiterie: "" })
@@ -79,6 +80,7 @@ export function LivraisonLaitSubTab() {
       return { livraisonsLues, paiesLues }
     },
     (reponse) => {
+      setNonCharge(reponse.etat === "erreur")
       if (reponse.etat === "pret") {
         setLivraisons(reponse.donnees.livraisonsLues.data || [])
         setLivStats(reponse.donnees.livraisonsLues.stats || null)
@@ -205,6 +207,12 @@ export function LivraisonLaitSubTab() {
           {[0, -1, -2, -3, -4, -5].map((d) => <option key={d} value={new Date().getFullYear() + d}>{new Date().getFullYear() + d}</option>)}
         </select>
       </div>
+
+      {nonCharge && (
+        <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          Les livraisons et les paies n’ont pas pu être chargées. Rechargez la page.
+        </p>
+      )}
 
       {/* Paie du lait */}
       <Card>

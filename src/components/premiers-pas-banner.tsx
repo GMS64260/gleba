@@ -186,8 +186,10 @@ export const CONFIGS: Record<ModuleKey, ModuleConfig> = {
       { key: "expl", url: "/api/exploitation" },
       { key: "anim", url: "/api/elevage/animaux?limit=1" },
       { key: "lot", url: "/api/elevage/lots?limit=1" },
-      { key: "soin", url: "/api/elevage/soins?limit=1" },
-      { key: "prod_oeufs", url: "/api/elevage/production-oeufs?limit=1" },
+      // Sans année, ces routes se bornent à l'année en cours : le bandeau
+      // revenait au 1er janvier chez un éleveur installé.
+      { key: "soin", url: "/api/elevage/soins?annee=all&limit=1" },
+      { key: "prod_oeufs", url: "/api/elevage/production-oeufs?annee=all&limit=1" },
       { key: "prod_lait", url: "/api/elevage/collectes-lait?limit=1" },
       { key: "saillie", url: "/api/elevage/saillies?limit=1" },
     ],
@@ -248,10 +250,7 @@ export const CONFIGS: Record<ModuleKey, ModuleConfig> = {
       { key: "expl", url: "/api/exploitation" },
       { key: "cli", url: "/api/comptabilite/clients?limit=1" },
       { key: "four", url: "/api/comptabilite/fournisseurs?limit=1" },
-      {
-        key: "fact",
-        url: "/api/comptabilite/factures?year=" + new Date().getFullYear() + "&limit=1",
-      },
+      { key: "fact", url: "/api/comptabilite/factures?year=all&limit=1" },
       { key: "vente", url: "/api/comptabilite/ventes-manuelles?limit=1" },
       { key: "dep", url: "/api/comptabilite/depenses-manuelles?limit=1" },
     ],

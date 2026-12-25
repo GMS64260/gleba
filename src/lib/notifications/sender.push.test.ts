@@ -35,8 +35,8 @@ vi.mock("@/lib/prisma", () => ({ default: { genericCache: {
   }),
   deleteMany: vi.fn(async () => ({ count: 0 })),
 } } }))
-vi.mock("./templates", () => ({ alerteUrgenteEmail: () => ({ subject: "s", html: "h" }), alerteMeteoEmail: vi.fn(), resumeQuotidienEmail: () => ({ subject: "résumé", html: "h" }) }))
-vi.mock("@/lib/push", () => ({ construirePayloadAlerteUrgente: () => ({}), envoyerPushUtilisateur: m.envoyerPushUtilisateur, pushConfigure: m.pushConfigure }))
+vi.mock("./templates", () => ({ alerteUrgenteEmail: () => ({ subject: "s", html: "h" }), alertesUrgentesEmail: (_: unknown, alertes: unknown[]) => ({ subject: `${alertes.length} alertes`, html: "h" }), alerteMeteoEmail: vi.fn(), resumeQuotidienEmail: () => ({ subject: "résumé", html: "h" }) }))
+vi.mock("@/lib/push", () => ({ construirePayloadAlerteUrgente: (alerte: unknown) => alerte, envoyerPushUtilisateur: m.envoyerPushUtilisateur, pushConfigure: m.pushConfigure }))
 
 import { envoyerAlertesMeteoTempsReel, envoyerAlertesUrgentes, envoyerResumeQuotidien, notificationsEnabled } from "./sender"
 import { marquerAlerteEnvoyee, resetStorePourTests } from "./store"
@@ -178,11 +178,36 @@ describe("alertes urgentes et push", () => {
     await expect(envoyerAlertesUrgentes()).resolves.toBe(2)
   })
 
-  it("borne aussi un scan exclusivement push à 15 alertes acceptées par compte", async () => {
-    m.smtpConfigure.mockResolvedValue(false)
-    m.detecterAlertesUrgentes.mockResolvedValue(Array.from({ length: 20 }, (_, i) => ({ type: "tache-retard", titre: "T", message: "M", key: `k${i}` })))
-    await expect(envoyerAlertesUrgentes()).resolves.toBe(30)
-    expect(m.envoyerPushUtilisateur).toHaveBeenCalledTimes(30)
+  it("un arriéré de 86 tâches donne un seul courriel et une seule notification, puis plus rien", async () => {
+    m.getDestinatairesNotifications.mockResolvedValue([{ id: "u1", email: "u1@example.invalid", name: "U1" }])
+    m.detecterAlertesUrgentes.mockResolvedValue(Array.from({ length: 86 }, (_, i) => ({ type: "tache-retard", titre: "semis en retard de 3 jours", message: `Semis ${i}`, key: `k${i}` })))
+    await expect(envoyerAlertesUrgentes()).resolves.toBe(86)
+    expect(m.sendMail).toHaveBeenCalledTimes(1)
+    expect(m.sendMail).toHaveBeenCalledWith(expect.objectContaining({ subject: "86 alertes" }))
+    expect(m.envoyerPushUtilisateur).toHaveBeenCalledTimes(1)
+    expect(m.envoyerPushUtilisateur).toHaveBeenCalledWith("u1", expect.objectContaining({ titre: "86 actions à faire" }))
+    resetStorePourTests()
+    await expect(envoyerAlertesUrgentes()).resolves.toBe(0)
+    expect(m.sendMail).toHaveBeenCalledTimes(1)
+  })
+
+  it("une nouvelle alerte part seule : les anciennes ne sont pas répétées", async () => {
+    await envoyerAlertesUrgentes()
+    m.detecterAlertesUrgentes.mockResolvedValue(["k", "k2"].map((key) => ({ type: "tache-retard", titre: "T", message: "M", key })))
+    await expect(envoyerAlertesUrgentes()).resolves.toBe(2)
+    expect(m.sendMail).toHaveBeenLastCalledWith(expect.objectContaining({ subject: "s" }))
+    expect(m.envoyerPushUtilisateur).toHaveBeenLastCalledWith("u2", expect.objectContaining({ key: "k2" }))
+  })
+
+  it("un courriel groupé refusé par le serveur d'envoi repart entier au passage suivant", async () => {
+    m.pushConfigure.mockResolvedValue(false)
+    m.getDestinatairesNotifications.mockResolvedValue([{ id: "u1", email: "u1@example.invalid", name: "U1" }])
+    m.detecterAlertesUrgentes.mockResolvedValue(["k", "k2"].map((key) => ({ type: "tache-retard", titre: "T", message: "M", key })))
+    m.sendMail.mockRejectedValueOnce(new Error("SMTP indisponible"))
+    await expect(envoyerAlertesUrgentes()).resolves.toBe(0)
+    expect(m.bdd.size).toBe(0)
+    await expect(envoyerAlertesUrgentes()).resolves.toBe(2)
+    expect(m.sendMail).toHaveBeenLastCalledWith(expect.objectContaining({ subject: "2 alertes" }))
   })
 })
 

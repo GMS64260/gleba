@@ -3,7 +3,7 @@
  *
  * GET /api/search?q=carot
  *
- * Sources : Cultures, Variétés (catalogue partagé), Arbres, Animaux,
+ * Sources : Cultures, Planches, Variétés (catalogue partagé), Arbres, Animaux,
  * Lots, Clients, Factures, Produits boutique, Parcelles, Soins, Récoltes.
  *
  * Format réponse : { items: SearchItem[] } où SearchItem = {
@@ -70,7 +70,7 @@ export async function GET(request: NextRequest) {
   const varieteVisible = { AND: [visible, { espece: visible }] }
   const varieteRecherchee = { AND: [varieteVisible, noms] }
 
-  const [cultures, varietes, arbres, animaux, lots, clients, factures, documents, parcelles, soins, recoltes, produitsBout] = await Promise.all([
+  const [cultures, planches, varietes, arbres, animaux, lots, clients, factures, documents, parcelles, soins, recoltes, produitsBout] = await Promise.all([
     prisma.culture.findMany({
       where: { userId, OR: [
         // Compatibilité des identifiants historiques, en complément des noms visibles.
@@ -80,6 +80,12 @@ export async function GET(request: NextRequest) {
       take: TAKE,
       orderBy: { id: 'desc' },
       select: { id: true, especeId: true, varieteId: true, plancheId: true, annee: true, planche: { select: { nom: true } }, espece: { select: SELECT_NOM_VISIBLE }, variete: { select: { ...SELECT_NOM_VISIBLE, espece: { select: SELECT_NOM_VISIBLE } } } },
+    }),
+    prisma.planche.findMany({
+      where: { userId, nom: like },
+      take: TAKE,
+      orderBy: { nom: 'asc' },
+      select: { id: true, nom: true, ilot: true },
     }),
     // Variétés que le compte voit, comme GET /api/varietes (règle cascadée sur
     // l'espèce) : la recherche listait les variétés privées des autres comptes.
@@ -168,6 +174,13 @@ export async function GET(request: NextRequest) {
       type: 'Culture',
       href: `/maraichage/cultures/${c.id}`,
     })),
+    ...planches.map((p): SearchItem => ({
+      id: `planche-${p.id}`,
+      label: p.nom,
+      sub: p.ilot,
+      type: 'Planche',
+      href: `/maraichage/planches/${encodeURIComponent(p.id)}`,
+    })),
     ...varietes.map((v): SearchItem => ({
       id: `variete-${v.id}`,
       label: v.nom ?? v.id,
@@ -227,7 +240,7 @@ export async function GET(request: NextRequest) {
       // affichés « 0.25 m² »). Même format que l'écran Parcelles.
       sub: p.surface != null ? formatSurface(p.surface) : null,
       type: 'Parcelle',
-      href: `/parcelles`,
+      href: `/parcelles/${encodeURIComponent(p.id)}`,
     })),
     ...soins.map((s): SearchItem => ({
       id: `soin-${s.id}`,
@@ -242,7 +255,7 @@ export async function GET(request: NextRequest) {
       label: `${nomVisible(r.espece, userId) ?? r.especeId ?? ''} · ${formatQuantite(r.quantite, (UNITES_QUANTITE as readonly string[]).includes(r.unite ?? '') ? (r.unite as UniteQuantite) : 'kg')}`,
       sub: `${r.notes || ''} · ${new Date(r.date).toLocaleDateString('fr-FR')}`.trim(),
       type: 'Récolte',
-      href: `/maraichage/recoltes`,
+      href: `/maraichage/recoltes/${r.id}`,
     })),
     ...produitsBout.map((p): SearchItem => ({
       id: `produit-bout-${p.id}`,

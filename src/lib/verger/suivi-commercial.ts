@@ -1,7 +1,8 @@
 import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import type { VenteCommercialeVerger } from './suivi-commercial-types'
-import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
+import { repartirAuProrata } from '@/lib/comptabilite/categorie-fec'
+import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
 import { arrondir } from '@/lib/commercial/regles'
 
 type Nature = 'fruit' | 'bois'
@@ -90,6 +91,7 @@ export async function chargerSuiviCommercialVerger(
     if (ligne && ligne.quantite > 0) v.montantLivre += ligne.montantTTC * m.quantite / ligne.quantite
     if (document && !v.documents.some(d => d.id === document.id)) v.documents.push({ id: document.id, numero: document.numero })
   }
+  for (const { lotId, vente } of nature === 'fruit' ? await ventesBoutique(db, userId, ids) : []) groupes.set(vente.cle, { lotId, vente })
   for (const { lotId, vente } of groupes.values()) {
     vente.quantiteNette = Math.max(0, vente.quantiteLivree - vente.quantiteRetournee)
     vente.montantLivre = arrondir(vente.montantLivre)
@@ -100,4 +102,49 @@ export async function chargerSuiviCommercialVerger(
     resultat.set(lotId, lots)
   }
   return resultat
+}
+
+/**
+ * Fruits sortis pour une commande de la boutique. La recette est celle de la
+ * commande, répartie entre les lots servis selon les quantités : zéro tant
+ * qu'elle n'est pas en comptabilité. Une commande annulée a rendu ses lots :
+ * elle ne laisse aucune vente.
+ */
+async function ventesBoutique(db: Prisma.TransactionClient, userId: string, ids: number[]) {
+  const deCommande = { userId, nature: 'livraison', origineRetourId: null, retour: null, documentId: null, factureId: null,
+    commandeBoutique: { userId, statut: { not: 'annulee' } } } satisfies Prisma.MouvementStockCommercialWhereInput
+  const lignes = await db.mouvementStockCommercial.findMany({
+    where: { ...deCommande, fruitId: { in: ids }, ligneCommandeBoutiqueId: { not: null } },
+    select: { ligneCommandeBoutiqueId: true }, distinct: ['ligneCommandeBoutiqueId'],
+  })
+  if (!lignes.length) return []
+  // Tous les lots servis sur ces lignes, même non demandés : ils portent une part du montant.
+  const [mouvements, exploitation] = await Promise.all([
+    db.mouvementStockCommercial.findMany({
+      where: { ...deCommande, ligneCommandeBoutiqueId: { in: lignes.map(l => l.ligneCommandeBoutiqueId!) } },
+      select: { fruitId: true, quantite: true, unite: true, date: true, ligneCommandeBoutiqueId: true, ligneCommandeBoutique: { select: { total: true } },
+        commandeBoutique: { select: { id: true, numero: true, clientNom: true, venteManuelleId: true } } },
+      orderBy: { id: 'asc' },
+    }),
+    db.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
+  ])
+  const devise = deviseCouranteExploitation(exploitation)
+  const ventes = new Map<string, { lotId: number; vente: VenteCommercialeVerger }>()
+  for (const ligneId of new Set(mouvements.map(m => m.ligneCommandeBoutiqueId))) {
+    const servis = mouvements.filter(m => m.ligneCommandeBoutiqueId === ligneId && m.quantite > 0)
+    if (!servis.length) continue
+    const parts = repartirAuProrata(servis[0].ligneCommandeBoutique?.total ?? 0, servis.map(m => m.quantite))
+    servis.forEach((m, i) => {
+      const lotId = m.fruitId, commande = m.commandeBoutique
+      if (lotId == null || !commande || !ids.includes(lotId)) return
+      const cle = `${lotId}:boutique:${commande.id}`
+      const vente = ventes.get(cle)?.vente ?? { cle, date: m.date.toISOString(), quantiteLivree: 0, quantiteRetournee: 0, quantiteNette: 0, unite: m.unite, devise,
+        montantLivre: 0, revenuTTC: 0, montantAvoirs: 0, documents: [], facture: null, boutique: { numero: commande.numero }, clientNom: commande.clientNom }
+      vente.quantiteLivree += m.quantite
+      vente.montantLivre += parts[i]
+      if (commande.venteManuelleId != null) vente.revenuTTC = (vente.revenuTTC ?? 0) + parts[i]
+      ventes.set(cle, { lotId, vente })
+    })
+  }
+  return [...ventes.values()]
 }

@@ -45,7 +45,7 @@ import {
   type TypeArbre,
 } from "@/lib/verger/types-arbre"
 import { libelleVarieteOption } from "@/lib/verger/variete-arbre"
-import { choisirEspeceArbre } from "@/lib/verger/espece-arbre"
+import { choisirEspeceArbre, nomEspeceArbre } from "@/lib/verger/espece-arbre"
 import type { ZoneClimat } from "@/lib/terroir"
 import { Snowflake } from "lucide-react"
 import { ChampNombre } from "@/components/ui/champ-decimal"
@@ -672,8 +672,8 @@ export function ArbresTab() {
     // sous Fruitier et Petit fruit pour les arbres déjà saisis ainsi.
     const categories = categoriesEspecePourTypeArbre(newArbre.type)
     const refEspeces = categories
-      ? especesRef.filter(e => categories.includes(e.type)).map(e => e.id)
-      : especesRef.map(e => e.id)
+      ? especesRef.filter(e => categories.includes(e.type)).map(nomEspeceArbre)
+      : especesRef.map(nomEspeceArbre)
     const userEspeces = data.map(a => a.espece).filter(Boolean) as string[]
     const unique = [...new Set([...refEspeces, ...userEspeces])]
     return unique.sort().map(v => ({ value: v, label: v }))
@@ -939,7 +939,7 @@ export function ArbresTab() {
               className="flex items-center gap-1"
             >
               <Icon className="h-4 w-4" />
-              <span className="hidden sm:inline">{label}</span>
+              <span>{label}</span>
             </TabsTrigger>
           ))}
         </TabsList>
@@ -1322,7 +1322,7 @@ export function ArbresTab() {
                 />
               </div>
               <div>
-                <Label>Prix d&apos;achat (EUR)</Label>
+                <Label>Prix d&apos;achat (€)</Label>
                 <ChampNombre
                   step="0.01"
                   min="0"

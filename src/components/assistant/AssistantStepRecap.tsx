@@ -31,9 +31,14 @@ import { corpsCultureSemer, libelleDonneesManquantes, plantsSemer } from "./corp
 import type { AssistantState } from "./AssistantDialog"
 import { useToast } from "@/hooks/use-toast"
 import { nomAffichableItp } from "@/lib/itp-label"
+import { avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
+import { confirmDialog } from "@/lib/global-dialog"
+import { formatNombre } from "@/lib/format-utils"
 
 interface AssistantStepRecapProps {
   state: AssistantState
+  /** La planche demandée vient d'être créée : l'assistant continue sur elle. */
+  onPlancheCreee: (plancheId: string) => void
   onSuccess: (plancheId?: string, cultureId?: number) => void
 }
 
@@ -43,7 +48,7 @@ interface AssociationReco {
   description?: string
 }
 
-export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps) {
+export function AssistantStepRecap({ state, onPlancheCreee, onSuccess }: AssistantStepRecapProps) {
   const { toast } = useToast()
   const [loading, setLoading] = React.useState(false)
   const [associations, setAssociations] = React.useState<AssociationReco[]>([])
@@ -190,6 +195,7 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
   // Creer la planche et/ou la culture
   const handleCreate = async () => {
     setLoading(true)
+    let plancheToutJusteCreee: string | null = null
     try {
       // Le mode décide : en « Nouvelle planche », l'identifiant d'une planche
       // choisie plus tôt (ou restauré d'un brouillon) n'est jamais repris, sinon
@@ -220,6 +226,10 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
         if (plancheRes.ok) {
           const newPlanche = await plancheRes.json()
           plancheId = newPlanche.id // cuid for FK
+          // Si la culture est refusée ensuite, un nouvel essai se fait sur cette
+          // planche au lieu de buter sur son nom, déjà pris.
+          plancheToutJusteCreee = plancheName
+          onPlancheCreee(newPlanche.id)
           toast({
             title: "Planche créée",
             description: `La planche "${plancheName}" a été créée`,
@@ -241,14 +251,25 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
 
       const cultureBody = corpsCultureSemer(state, { plancheId: plancheId || null, aIrriguer })
 
-      const cultureRes = await fetch('/api/cultures', {
+      const envoyer = (confirmRotation: boolean) => fetch('/api/cultures', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cultureBody),
+        body: JSON.stringify({ ...cultureBody, confirmRotation }),
       })
+      let cultureRes = await envoyer(false)
+      let err = cultureRes.ok ? null : await cultureRes.json().catch(() => ({}))
 
-      if (!cultureRes.ok) {
-        const err = await cultureRes.json().catch(() => ({}))
+      // Culture hors rotation : le serveur demande un accord, il ne refuse pas.
+      if (cultureRes.status === 409 && err?.rotationViolation) {
+        const accord = await confirmDialog(`${err.rotationViolation.message}\n\nCréer la culture quand même ?`, {
+          title: 'Rotation non respectée', confirmLabel: 'Créer quand même', variant: 'warning',
+        })
+        if (!accord) return
+        cultureRes = await envoyer(true)
+        err = cultureRes.ok ? null : await cultureRes.json().catch(() => ({}))
+      }
+
+      if (err) {
         const errorMsg = err.error || 'Erreur de création de la culture'
         // QA cmv2r1v63 — un refus de largeur porte ses ajustements lisibles :
         // les dire plutôt que de vider l'objet `details` (largeurs brutes).
@@ -260,18 +281,27 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
 
       const newCulture = await cultureRes.json()
 
-      toast({
-        title: "Culture créée",
-        description: `La culture de ${espece?.nom || espece?.id || culture.especeId} a été créée`,
-      })
+      // Un seul message est visible à la fois : ce qui est à vérifier passe devant.
+      const aVerifier = avertissementsReponse(newCulture)
+      if (aVerifier.length > 0) {
+        toast({ title: "Culture créée, à vérifier", description: aVerifier.join(" · "), duration: 15000 })
+      } else {
+        toast({
+          title: "Culture créée",
+          description: `La culture de ${espece?.nom || espece?.id || culture.especeId} a été créée`,
+        })
+      }
 
       onSuccess(plancheId || undefined, newCulture.id)
     } catch (error) {
       console.error('Error creating:', error)
+      const raison = error instanceof Error ? error.message : 'Erreur lors de la création'
       toast({
         variant: "destructive",
         title: "Erreur",
-        description: error instanceof Error ? error.message : 'Erreur lors de la création',
+        description: plancheToutJusteCreee
+          ? `La planche « ${plancheToutJusteCreee} » est créée, mais pas la culture : ${raison}`
+          : raison,
       })
     } finally {
       setLoading(false)
@@ -307,7 +337,7 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
               {planche.surface && (
                 <div>
                   <span className="text-muted-foreground">Surface:</span>{' '}
-                  <span className="font-medium">{planche.surface.toFixed(1)} m²</span>
+                  <span className="font-medium">{formatNombre(planche.surface, 1)} m²</span>
                 </div>
               )}
               {planche.ilot && (

@@ -1,3 +1,4 @@
+import { corpsRefusStockPromis } from "@/lib/boutique/stock-promis"
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { prixFruitApi, dateRecolteApi, statutBioApresModification } from "@/lib/verger/creation-recolte"
 import { snapshotStatutBio } from "@/lib/statut-bio"
@@ -360,6 +361,9 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     // Délai avant récolte en cours : 409 { error, code: 'DAR_EN_COURS', traitements }.
     const refusDar = corpsRefusDar(err)
     if (refusDar) return NextResponse.json(refusDar, { status: 409 })
+    // Fruits promis à la boutique : 422 { error, code, details }, confirmable.
+    const promis = corpsRefusStockPromis(err)
+    if (promis) return NextResponse.json(promis.corps, { status: promis.status })
     if (err instanceof ErreurCommerciale) return NextResponse.json({ error: err.message }, { status: err.status })
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })

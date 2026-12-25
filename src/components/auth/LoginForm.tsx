@@ -16,8 +16,17 @@ import { cibleApresConnexion } from "@/lib/auth-retour"
 
 const VERIFY_MESSAGES: Record<string, { text: string; type: "success" | "error" | "info" }> = {
   success: { text: "Email vérifié ! Vous pouvez maintenant vous connecter.", type: "success" },
-  expired: { text: "Le lien de vérification a expiré. Inscrivez-vous à nouveau.", type: "error" },
-  invalid: { text: "Lien de vérification invalide.", type: "error" },
+  // Le compte existe déjà : une nouvelle inscription serait refusée. Le renvoi
+  // du lien est offert après une connexion refusée pour adresse non vérifiée.
+  expired: {
+    text: "Le lien de vérification a expiré. Connectez-vous avec votre mot de passe : vous pourrez demander un nouveau lien.",
+    type: "error",
+  },
+  // Le lien est effacé dès qu'il a servi : un second clic arrive ici aussi.
+  invalid: {
+    text: "Ce lien n'est plus valable : il a déjà servi, ou un plus récent l'a remplacé. Connectez-vous ; si votre adresse reste à vérifier, vous pourrez demander un nouveau lien.",
+    type: "info",
+  },
   already: { text: "Cet email est déjà vérifié. Connectez-vous.", type: "info" },
   error: { text: "Erreur lors de la vérification.", type: "error" },
 }

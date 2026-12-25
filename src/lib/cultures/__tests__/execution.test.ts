@@ -102,6 +102,20 @@ describe('mémoire de la date de plan', () => {
     })
   })
 
+  it('semis coché après la plantation : aucune date du jour inventée', () => {
+    const plantee = { dateSemis: null, datePlantation: new Date('2026-05-20T00:00:00Z'), plantationFaite: true }
+    expect(ecrituresPassageAFait(plantee, 'semisFait', maintenant)).toEqual({})
+    // Plantation seulement prévue : le semis a bien lieu maintenant.
+    expect(ecrituresPassageAFait({ ...plantee, plantationFaite: false }, 'semisFait', maintenant)).toEqual({ dateSemis: maintenant })
+  })
+
+  it('étape prévue après une étape déjà faite : ramenée au jour de celle-ci, plan gardé', () => {
+    const recolte = new Date('2026-08-02T00:00:00Z')
+    const plan = new Date('2026-09-01T00:00:00Z')
+    expect(ecrituresPassageAFait({ datePlantation: plan, dateRecolte: recolte, recolteFaite: true }, 'plantationFaite', maintenant))
+      .toEqual({ datePlantation: recolte, datePlantationPlan: plan })
+  })
+
   it('ne devine aucune date quand aucun plan n’a été mémorisé', () => {
     const heritee = { dateRecolte: new Date(2026, 7, 20), dateRecoltePlan: null }
     expect(ecrituresRetourANonFait(heritee, 'recolteFaite')).toEqual({})

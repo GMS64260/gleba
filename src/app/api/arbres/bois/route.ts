@@ -15,6 +15,7 @@ import { m3PleinToStere, stereToM3Plein } from "@/lib/recolte/lot"
 // Types de production bois : liste unique partagée avec l'écran (QA cmvnp0dm9).
 import { refusTypeProductionBois } from "@/lib/verger/production-bois"
 import { prixFruitApi, dateRecolteApi, quantiteLotApi } from '@/lib/verger/creation-recolte'
+import { refusProductionBoisFuture } from '@/lib/verger/date-recolte-arbre'
 import { ErreurVerger } from '@/lib/verger/erreur'
 import { prochainNumeroLotVerger } from '@/lib/verger/numero-lot'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
@@ -172,6 +173,8 @@ export async function POST(request: NextRequest) {
       }
 
       const dateProd = dateRecolteApi(body.date, 'date', new Date())!
+      const refusDate = refusProductionBoisFuture(dateProd)
+      if (refusDate) throw new ErreurVerger(refusDate, 400, 'date')
 
       // DEV3 #4 — Conversion automatique stère ↔ m³ plein
       // Si l'utilisateur saisit l'un, on calcule l'autre.

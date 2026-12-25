@@ -16,17 +16,23 @@ vi.mock("@/components/garden/garden3d", async () => {
   return {
     Garden3DView: ({ data, fond, onIndisponible }: Garden3DViewProps) => {
       React.useEffect(() => { if (etat.sansWebgl) onIndisponible?.() }, [onIndisponible])
-      return createElement("div", { "data-testid": "scene", "data-fond": String(!!fond) }, `${data.objets.length} objet, ${data.arbres.length} arbre`)
+      return createElement("div", { "data-testid": "scene", "data-fond": String(!!fond), "data-places": data.planches.map(p => `${p.posX};${p.posY}`).join(" ") }, `${data.objets.length} objet, ${data.arbres.length} arbre`)
     },
   }
 })
 
 import Jardin3DPage from "./page"
 import type { Garden3DViewProps } from "@/components/garden/garden3d"
+import { placerPlanches } from "@/lib/jardin/grille-planches"
 
 let enPanne: string[]
 let objets: unknown[]
+let planches: { id: string; nom: string; cultures: never[]; largeur?: number; longueur?: number; posX?: number | null; posY?: number | null }[]
 beforeEach(() => {
+  planches = [
+    { id: "p10", nom: "Planche 10", cultures: [] },
+    { id: "p2", nom: "Planche 2", cultures: [] },
+  ]
   enPanne = []
   objets = [{ id: 1, type: "serre" }]
   etat.sansWebgl = false
@@ -39,10 +45,7 @@ beforeEach(() => {
     if (url.startsWith("/api/objets-jardin")) return Response.json(objets)
     if (url.startsWith("/api/arbres")) return Response.json([{ id: 1, nom: "Pommier", type: "fruitier", envergure: 3, posX: 1, posY: 1 }])
     if (url === "/api/carte") return Response.json([])
-    return Response.json([
-      { id: "p10", nom: "Planche 10", cultures: [] },
-      { id: "p2", nom: "Planche 2", cultures: [] },
-    ])
+    return Response.json(planches)
   }))
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -123,5 +126,19 @@ describe("vue 3D : commandes", () => {
     fireEvent.click(bouton)
     expect(bouton.getAttribute("aria-expanded")).toBe("true")
     expect(reglages.className).toBe("")
+  })
+})
+
+describe("vue 3D : planches jamais placées sur le plan", () => {
+  it("prennent la même place qu'en 2D au lieu de s'empiler à l'origine", async () => {
+    // Trois planches créées depuis Maraîchage, sans passer par le plan.
+    planches = ["A1", "A2", "A3"].map(nom => ({ id: nom, nom, cultures: [], largeur: 0.8, longueur: 10, posX: null, posY: null }))
+    render(createElement(Jardin3DPage))
+    const places = () => screen.getByTestId("scene").dataset.places!.split(" ").filter(Boolean)
+    await screen.findByTestId("scene")
+    await waitFor(() => expect(places()).toHaveLength(3))
+    expect(new Set(places()).size).toBe(3)
+    const attendues = placerPlanches(planches.map(p => ({ ...p, posX: null, posY: null }))).planches
+    expect(places()).toEqual(attendues.map(p => `${p.posX};${p.posY}`))
   })
 })

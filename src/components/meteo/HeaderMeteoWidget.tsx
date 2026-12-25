@@ -135,7 +135,16 @@ function HeaderMeteoWidgetInterne({ showLune = false }: { showLune?: boolean }) 
     )
   }
 
-  if (!parcelle || !meteo) return null
+  if (!parcelle) return null
+
+  // Une météo muette ne doit pas passer pour « rien à signaler ».
+  if (!meteo) {
+    return (
+      <Link href="/meteo" className="rounded-lg border border-lin bg-papier px-2 py-1.5 text-xs text-ardoise hover:bg-lin-doux">
+        Météo indisponible
+      </Link>
+    )
+  }
 
   return (
     <div className="isolate flex flex-shrink-0 items-stretch gap-0 overflow-hidden rounded-lg border border-lin">

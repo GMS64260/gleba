@@ -37,6 +37,7 @@ export interface PartLigneEnLigne { module: ModuleCompta; montant: number; recol
  */
 export function atelierProduitBoutique(p: { recolteId?: number | null; stockLieType?: string | null; laitCruLitres?: number | null; categorie?: string | null }): ModuleCompta {
   if (p.recolteId != null) return 'potager'
+  if (p.stockLieType === 'fruit') return 'verger'
   if (p.stockLieType || (p.laitCruLitres ?? 0) > 0) return 'elevage'
   switch (p.categorie) {
     case 'legumes': case 'fleurs': return 'potager'
