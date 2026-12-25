@@ -4,7 +4,7 @@
  * Régression du 2026-08-12 : trois 500 d'affilée sur un avoir du compte démo.
  */
 import { describe, it, expect, vi } from "vitest"
-import { annulerFactureLiee, creerFacture, reserverProchainNumeroForEmission } from "@/lib/facture-utils"
+import { annulerFactureLiee, creerFacture, facturesCouvertes, reserverProchainNumeroForEmission } from "@/lib/facture-utils"
 
 function fauxTx(opts: { prochainNum: number; maxExistant: number | null }) {
   const executeRaw = vi.fn().mockResolvedValue(1)
@@ -153,9 +153,28 @@ describe("annulerFactureLiee — dossier de règlements", () => {
     expect(update).toHaveBeenCalledWith({ where: { id: 9 }, data: { statut: "annulee" } })
   })
 
+  it("prudent (une application annule sa vente) : la facture émise entre-temps reste, un avoir la corrige", async () => {
+    const { tx, update } = fauxDossier(0)
+    await expect(annulerFactureLiee(tx, "u1", 9, true)).resolves.toEqual({ ok: false, raison: "Cette vente a été facturée depuis (F-QA-9). Faites un avoir du montant total, dans Comptabilité > Factures, puis redemandez l’annulation." })
+    expect(update).not.toHaveBeenCalled()
+  })
+
   it("exige toujours un avoir quand un versement actif reste enregistré", async () => {
     const { tx, update } = fauxDossier(1)
     await expect(annulerFactureLiee(tx, "u1", 9)).resolves.toMatchObject({ ok: false })
     expect(update).not.toHaveBeenCalled()
+  })
+})
+
+describe("facturesCouvertes : la vente peut s'annuler sans rien émettre de plus", () => {
+  it("annulée, ou couverte au centime par ses avoirs", async () => {
+    const f = (id: number, statut: string, totalTTC: number, ...avoirs: number[]) => ({ id, statut, totalTTC, avoirsLies: avoirs.map((a) => ({ totalTTC: a })) })
+    const findMany = vi.fn().mockResolvedValue([f(1, "annulee", 40), f(2, "payee", 40, 25.1, 14.9), f(3, "emise", 40, 39.99), f(4, "emise", 40)])
+    expect([...await facturesCouvertes({ facture: { findMany } } as never, "u1", [1, 2, null, 3, 4, 4, undefined])]).toEqual([1, 2])
+    expect(findMany.mock.calls[0][0].where).toEqual({ userId: "u1", id: { in: [1, 2, 3, 4] } })
+  })
+
+  it("sans facture, ne lit rien", async () => {
+    expect((await facturesCouvertes({} as never, "u1", [null, undefined])).size).toBe(0)
   })
 })

@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
+import { reglementDepuisModePaiement } from '@/lib/validations/reglement'
 import { chargerFacturesRevenus, whereVentesRevenus } from '@/lib/kpi/compta'
 import { atelierPrincipal, ateliersDeFacture, ateliersDeVente, ventilerRevenusParDevise, type PartAtelier } from '@/lib/comptabilite/ventilation-revenus'
 import { LIGNES_DETAIL } from '@/lib/comptabilite/detail-vente'
@@ -111,6 +112,7 @@ export async function GET(request: NextRequest) {
       quantite: null, unite: null, prixUnitaire: null, montant: (f.type === 'avoir' ? -1 : 1) * f.totalTTC,
       client: f.clientNom, paye: f.type === 'avoir' ? null : f.statut === 'payee',
       categorie: f.type === 'avoir' ? 'Avoirs' : 'Factures', reglementsDisponibles: f.type !== 'avoir',
+      modeReglement: f.type !== 'avoir' && f.statut === 'payee' ? reglementDepuisModePaiement(f.modePaiement) : null,
       // Seule la devise figée sort : l'instantané émetteur (RIB, adresse) reste
       // côté serveur (lot devise-totaux-api).
       monnaie: monnaieFacture(f.emetteurSnapshot, f.date),

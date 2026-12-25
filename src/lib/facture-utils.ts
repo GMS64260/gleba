@@ -402,10 +402,23 @@ export async function montantAvoirsEmis(db: Pick<PrismaTx, 'facture'>, userId: s
   return avoirs._sum.totalTTC ?? 0
 }
 
+/** Parmi ces factures, celles dont la vente s'annule sans rien émettre de plus : annulées, ou couvertes en entier par leurs avoirs (même règle qu'`annulerFactureLiee`). */
+export async function facturesCouvertes(db: Pick<PrismaTx, 'facture'>, userId: string, factureIds: ReadonlyArray<number | null | undefined>): Promise<Set<number>> {
+  const ids = [...new Set(factureIds.filter((id) => id != null))]
+  if (ids.length === 0) return new Set()
+  const factures = await db.facture.findMany({
+    where: { userId, id: { in: ids } },
+    select: { id: true, statut: true, totalTTC: true, avoirsLies: { where: { userId, type: 'avoir', statut: { in: ['emise', 'payee'] } }, select: { totalTTC: true } } },
+  })
+  return new Set(factures.filter((f) => f.statut === 'annulee' || f.avoirsLies.reduce((somme, a) => somme + a.totalTTC, 0) >= f.totalTTC - 0.005).map((f) => f.id))
+}
+
+/** `prudent` : une application annule sa saisie sans voir l'écran. Une facture émise entre-temps n'est jamais annulée avec elle. */
 export async function annulerFactureLiee(
   db: PrismaTx,
   userId: string,
-  factureId: number
+  factureId: number,
+  prudent = false,
 ): Promise<{ ok: true } | { ok: false; raison: string }> {
   await db.$queryRaw`SELECT id FROM factures WHERE id = ${factureId} AND user_id = ${userId} FOR UPDATE`
   const facture = await db.facture.findFirst({
@@ -428,6 +441,7 @@ export async function annulerFactureLiee(
     return { ok: true }
   }
 
+  if (prudent) return { ok: false, raison: `Cette vente a été facturée depuis (${facture.numero}). Faites un avoir du montant total, dans Comptabilité > Factures, puis redemandez l’annulation.` }
   await db.facture.update({
     where: { id: facture.id },
     data: { statut: 'annulee' },

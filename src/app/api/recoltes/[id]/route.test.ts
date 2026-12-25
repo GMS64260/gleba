@@ -34,6 +34,7 @@ vi.mock("@/lib/prisma", () => {
       findMany: mocks.recolteFindMany, updateMany: mocks.recolteUpdateMany, delete: mocks.recolteDelete,
     },
     venteManuelle: { findFirst: vi.fn().mockResolvedValue(null) },
+    actionApplication: { findMany: vi.fn().mockResolvedValue([]) },
     produitBoutique: { count: vi.fn().mockResolvedValue(0) },
     // Verdict DAR de la mise en vente : aucun traitement sur ce lot.
     intervention: { findMany: vi.fn().mockResolvedValue([]) },
@@ -659,6 +660,16 @@ describe("lignée d'une récolte scindée", () => {
       { where: { userId: "u1", id: 1151 }, data: { recolteOrigineId: null } },
     ])
     expect(mocks.recolteUpdateMany.mock.invocationCallOrder.at(-1)!).toBeLessThan(mocks.recolteDelete.mock.invocationCallOrder[0])
+  })
+
+  it("supprimée par une application (prudent) : vendue depuis à l'écran, elle reste avec sa vente", async () => {
+    mocks.recolteDelete.mockClear()
+    mocks.recolteFindUnique.mockResolvedValue({ ...SAISIE, statut: "vendu" })
+    const supprimer = (suite: string) => DELETE(new Request(`http://localhost/api/recoltes/1150${suite}`, { method: "DELETE" }) as never, params)
+    const refusee = await supprimer("?prudent=1")
+    expect([refusee.status, (await refusee.json()).error]).toEqual([409, "Cette récolte a été vendue ou est sortie du stock depuis : annulez d’abord cette sortie, puis la récolte."])
+    expect(mocks.recolteDelete).not.toHaveBeenCalled()
+    expect((await supprimer("")).status).toBe(200)
   })
 
   it("supprimée sans part : aucune écriture de lignée", async () => {

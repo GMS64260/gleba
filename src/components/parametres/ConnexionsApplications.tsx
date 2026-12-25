@@ -38,8 +38,10 @@ interface Saisie {
   le: string
   annulee: boolean
   annulable: boolean
-  /** À lire avant de l'annuler : fiche corrigée depuis, paiement rapproché de la banque. */
+  /** À lire avant de l'annuler : fiche corrigée depuis, dépense retirée avec elle, paiement rapproché de la banque. */
   avertissement: string | null
+  /** Pourquoi elle ne s'annule pas en ce moment. */
+  obstacle: string | null
 }
 
 interface Connexions {
@@ -291,11 +293,12 @@ function LigneSaisie({ saisie: s, recharger }: { saisie: Saisie; recharger: () =
     setOccupe(true)
     setReponse(null)
     try {
-      setReponse({ texte: (await envoyer(`/saisies/${s.id}`, "DELETE")).message })
-      recharger()
+      setReponse({ texte: (await envoyer(`/saisies/${s.id}`, "DELETE", { avertissement: s.avertissement })).message })
     } catch (erreur) {
       setReponse({ texte: (erreur as Error).message, refus: true })
     }
+    // Refusée aussi : la fiche a pu changer depuis l'ouverture de la page.
+    recharger()
     setOccupe(false)
   }
 
@@ -308,6 +311,7 @@ function LigneSaisie({ saisie: s, recharger }: { saisie: Saisie; recharger: () =
             <bdi>{s.application}</bdi>, {instant.format(new Date(s.le))} :{" "}
             {s.annulee ? "annulée" : s.reussie ? "enregistrée" : <span className="font-medium text-garance">refusée</span>}
           </p>
+          {s.obstacle && !reponse && <p>{s.obstacle}</p>}
         </div>
         {s.annulable && <Button type="button" variant="outline" onClick={(e) => void annuler(e.currentTarget)} aria-label={`Annuler : ${s.resume}`} className="min-h-11">Annuler</Button>}
       </div>

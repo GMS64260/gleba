@@ -517,7 +517,7 @@ export async function DELETE(request: NextRequest) {
       if (!courante || courante.annule) throw new ErreurElevage('Vente déjà annulée ou introuvable. Rechargez la liste.')
       // Symétrie annulation ↔ facture + miroir dans la même transaction.
       if (courante.factureId) {
-        const liee = await annulerFactureLiee(tx, session.user.id, courante.factureId)
+        const liee = await annulerFactureLiee(tx, session.user.id, courante.factureId, searchParams.get('prudent') === '1')
         if (!liee.ok) return liee
       }
       await deleteAutoEntry('vente_produit', existing.id, 'vente', session.user.id, tx)

@@ -121,6 +121,8 @@ interface RecolteWithRelations extends PieceAvecDevise {
   clientId: number | null
   clientNom: string | null
   factureId: number | null
+  /** Facture annulée ou couverte en entier par des avoirs. */
+  factureCouverte?: boolean
   datePeremption: string | null
   notes: string | null
   /**
@@ -921,7 +923,7 @@ export default function RecoltesPage() {
                           </TableCell>
                           <TableCell><BoutonPartagerRecolte recolteId={r.id} /></TableCell>
                           <TableCell className="text-right">
-                            {!r.factureId && (
+                            {(!r.factureId || r.factureCouverte) && (
                               <Button variant="ghost" size="sm" className="text-red-700" onClick={() => handleAnnulerVente(r)}>
                                 Annuler la vente
                               </Button>

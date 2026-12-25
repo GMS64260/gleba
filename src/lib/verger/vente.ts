@@ -91,7 +91,7 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     }
     let factureId = courant.factureId
     if (factureId && courant.statut === 'vendu' && statut !== 'vendu') {
-      const annulation = await annulerFactureLiee(tx, userId, factureId)
+      const annulation = await annulerFactureLiee(tx, userId, factureId, saisie.prudent === true)
       if (!annulation.ok) throw new ErreurVerger(annulation.raison, 409)
       factureId = null
     }

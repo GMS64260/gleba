@@ -108,6 +108,14 @@ const EXCLUDED = new Set<string>([
   // Adhésion à l'exploitation d'un AUTRE compte : un droit d'accès, pas une
   // donnée de ferme. Une sauvegarde ne doit ni le transporter ni le recréer.
   "MembreExploitation",
+  // Abonnement aux notifications d'un navigateur : propre à l'appareil
+  // (`endpoint` unique sur l'instance). Restauré dans un autre compte, il
+  // enverrait à ce navigateur les notifications du compte cible (B12).
+  "PushSubscription",
+  // Accès donnés à des applications extérieures et trace de leurs saisies : une
+  // sauvegarde ne doit ni transporter un accès ni le recréer ailleurs.
+  "ConnexionApplication",
+  "ActionApplication",
 ])
 
 /** Référentiels partagés à PK string : ré-importés en upsert par id (préservé).

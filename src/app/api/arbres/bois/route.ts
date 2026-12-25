@@ -6,6 +6,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
+import { facturesCouvertes } from "@/lib/facture-utils"
 import { chargerSuiviDesLignes } from "@/lib/comptabilite/suivi-ecriture"
 import { chargerSuiviCommercialVerger } from "@/lib/verger/suivi-commercial"
 import { lotVergerFige } from "@/lib/verger/sortie-stock"
@@ -110,9 +111,11 @@ export async function GET(request: NextRequest) {
         avoirsParLot.set(p.id, (avoirsParLot.get(p.id) ?? 0) + part)
       })
     }
+    const couvertes = await facturesCouvertes(prisma, userId, vendusFactures.map(p => p.factureId))
     // `figeCommercial` : seul un BL ou une facture interdit de corriger ou de
     // supprimer le lot ; ses usages internes s'annulent un à un.
-    return NextResponse.json(productions.map(p => ({ ...p, avoirsTTC: Math.round((avoirsParLot.get(p.id) ?? 0) * 100) / 100, ecriture: suivi.get(String(p.id))?.ecriture, ventesCommerciales: commercial.get(p.id) ?? [],
+    // `factureCouverte` : facture annulée ou couverte par des avoirs, la vente peut s'annuler.
+    return NextResponse.json(productions.map(p => ({ ...p, factureCouverte: couvertes.has(p.factureId!), avoirsTTC: Math.round((avoirsParLot.get(p.id) ?? 0) * 100) / 100, ecriture: suivi.get(String(p.id))?.ecriture, ventesCommerciales: commercial.get(p.id) ?? [],
       figeCommercial: lotVergerFige(quantiteBois(p), p.stockDisponibleCommercial, p.mouvementsCommerciaux, p._count.mouvementsCommerciaux) })))
   } catch (err) {
     console.error("GET /api/arbres/bois error:", err)

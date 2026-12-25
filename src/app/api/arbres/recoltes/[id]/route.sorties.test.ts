@@ -45,7 +45,7 @@ const modifier = (body: Record<string, unknown>) =>
   PUT(new Request("http://localhost/api/arbres/recoltes/5", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }) as never, params)
-const supprimer = () => DELETE(new Request("http://localhost/api/arbres/recoltes/5", { method: "DELETE" }) as never, params)
+const supprimer = (suite = "") => DELETE(new Request(`http://localhost/api/arbres/recoltes/5${suite}`, { method: "DELETE" }) as never, params)
 
 const perte = { id: "perte-1", nature: "perte", quantite: 2, unite: "kg", date: new Date("2026-10-22T12:00:00Z") }
 const livraison = { id: "bl-1", nature: "livraison", quantite: 3, unite: "kg", date: new Date("2026-10-23T12:00:00Z") }
@@ -97,6 +97,16 @@ describe("DELETE /api/arbres/recoltes/[id] — lot entamé par une perte", () =>
     expect(res.status).toBe(200)
     expect(mocks.mouvementsDeleteMany).toHaveBeenCalledWith({ where: { userId: "u1", id: { in: ["perte-1"] } } })
     expect(mocks.remove).toHaveBeenCalledWith({ where: { id: 5, userId: "u1" } })
+  })
+
+  it("par une application (prudent) : une perte ou une vente notée à l'écran depuis garde le lot", async () => {
+    for (const lot of [mocks.lot!, { ...mocks.lot!, statut: "vendu", stockDisponibleCommercial: null }]) {
+      mocks.lot = lot
+      const res = await supprimer("?prudent=1")
+      expect([res.status, (await res.json()).error]).toEqual([409, "Cette récolte a été vendue ou est sortie du stock depuis : annulez d’abord cette sortie, puis la récolte."])
+      mocks.mouvements = []
+    }
+    expect(mocks.remove).not.toHaveBeenCalled()
   })
 
   it("conserve un lot livré par BL et ses mouvements", async () => {

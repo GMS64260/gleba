@@ -11,7 +11,7 @@ const CLAUDE = {
   id: "a1", genre: "accord", nom: "Claude", hote: "claude.ai", hoteRetour: "claude.ai", ecriture: true,
   jetonApercu: null, connecteeLe: "2026-12-25T10:00:00.000Z", derniereUtilisation: null,
 }
-const SAISIE = { id: "s1", application: "Claude", resume: "3 kg de tomates en S4", reussie: true, le: "2026-12-25T10:05:00.000Z", annulee: false, annulable: true }
+const SAISIE = { id: "s1", application: "Claude", resume: "3 kg de tomates en S4", reussie: true, le: "2026-12-25T10:05:00.000Z", annulee: false, annulable: true, avertissement: null, obstacle: null }
 
 let etat: Record<string, unknown>
 let repondre: (methode: string, chemin: string) => Response | undefined
@@ -131,7 +131,7 @@ describe("ce qu’elles ont noté", () => {
     etat = { ...etat, actions: [{ ...SAISIE, annulee: true, annulable: false }] }
     await choisir("Annuler la saisie")
     expect(await screen.findByText("Saisie annulée : 3 kg de tomates en S4")).toBeTruthy()
-    expect(envois).toEqual([["DELETE", "/api/user/applications/saisies/s1"]])
+    expect(envois).toEqual([["DELETE", "/api/user/applications/saisies/s1", { avertissement: null }]])
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Annuler/ })).toBeNull())
   })
 
@@ -142,6 +142,17 @@ describe("ce qu’elles ont noté", () => {
     expect((await screen.findByRole("dialog")).textContent).toContain("4 kg au lieu de 3 kg")
     await choisir("La garder")
     expect(envois).toEqual([])
+    // L'accord part avec ce qui a été lu : le serveur refuse s'il ne dit plus la même chose.
+    fireEvent.click(await screen.findByRole("button", { name: /^Annuler/ }))
+    await choisir("Annuler la saisie")
+    await waitFor(() => expect(envois).toEqual([["DELETE", "/api/user/applications/saisies/s1", { avertissement: "Elle a été corrigée depuis dans Gleba : 4 kg au lieu de 3 kg." }]]))
+  })
+
+  it("retenue par une facture : la raison à la place du bouton", async () => {
+    etat = { ...etat, actions: [{ ...SAISIE, annulable: false, obstacle: "Cette vente a été facturée depuis." }] }
+    ouvrir()
+    expect(await screen.findByText("Cette vente a été facturée depuis.")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /^Annuler/ })).toBeNull()
   })
 
   it("annulation refusée : la raison du serveur, et on peut recommencer", async () => {
@@ -152,6 +163,8 @@ describe("ce qu’elles ont noté", () => {
     await choisir("Annuler la saisie")
     expect((await screen.findByRole("alert")).textContent).toBe("Cette récolte est déjà vendue.")
     expect(await bouton(/^Annuler/)).toBeTruthy()
+    // La fiche a pu changer depuis l'ouverture de la page : la liste est relue.
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([, init]) => !init?.method)).toHaveLength(2))
   })
 })
 
