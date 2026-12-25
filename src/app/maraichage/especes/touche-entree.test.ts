@@ -15,6 +15,7 @@ const m = vi.hoisted(() => ({
   session: { user: { id: "ferme-test", role: "USER" } },
 }))
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/maraichage/especes",
   useRouter: () => m.router, useParams: () => m.params, useSearchParams: () => new URLSearchParams(),
 }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: m.session }) }))

@@ -77,13 +77,13 @@ export default function StocksPage() {
   const { toast } = useToast()
   const [isLoading, setIsLoading] = React.useState(true)
   const [stocks, setStocks] = React.useState<StockItem[]>([])
-  // Lecture refusée ou coupée : à distinguer d'une liste vide.
-  const [illisible, setIllisible] = React.useState(false)
   const [alertes, setAlertes] = React.useState<StockItem[]>([])
   const [stats, setStats] = React.useState<StocksStats | null>(null)
   const [reconciliation, setReconciliation] = React.useState<Reconciliation | null>(null)
   const [selectedModule, setSelectedModule] = React.useState<string>("all")
   const [alertesSeulement, setAlertesSeulement] = React.useState(false)
+  // Lecture refusée ou coupée : à distinguer d'une liste vide.
+  const [illisible, setIllisible] = React.useState(false)
 
   React.useEffect(() => {
     const lire = () => setAlertesSeulement(new URLSearchParams(window.location.search).get('alerte') === 'bas')

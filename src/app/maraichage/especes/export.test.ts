@@ -11,7 +11,7 @@ const m = vi.hoisted(() => ({
   session: { user: { id: "ferme-test" } },
   toast: vi.fn(),
 }))
-vi.mock("next/navigation", () => ({ useRouter: () => m.router, useSearchParams: () => m.recherche }))
+vi.mock("next/navigation", () => ({ usePathname: () => "/maraichage/especes", useRouter: () => m.router, useSearchParams: () => m.recherche }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: m.session }) }))
 vi.mock("@/hooks/use-toast", () => {
   const rendu = { toast: m.toast }
