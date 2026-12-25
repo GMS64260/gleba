@@ -72,6 +72,12 @@ const PRISES = {
       return { champ: mix(20, 42, k), exposition: EXPOSITION, lumiere: JOURNEE }
     },
   },
+  /** Image d'attente de la visite publique : date, heure et vue de la scène au départ. */
+  attente: {
+    n: 1,
+    vue: () => ({ jour: 194, heure: 14, cadrage: VUES.ferme.cadrage }),
+    options: () => ({ champ: 42, exposition: EXPOSITION }),
+  },
   /** Verger en juillet, à hauteur d'échelle. */
   verger: {
     n: images(1.5),
@@ -103,7 +109,7 @@ for (const nom of voulues) {
   fs.mkdirSync(dossier, { recursive: true })
   const liste = essai
     ? essai.map((t) => ({ nom, t, fichier: path.join(dossier, `${nom}-${String(Math.round(t * 100)).padStart(3, "0")}.jpg`) }))
-    : Array.from({ length: n }, (_, i) => ({ nom, t: i / (n - 1), fichier: path.join(dossier, String(i).padStart(4, "0") + ".jpg") })).slice(premiere, derniere + 1)
+    : Array.from({ length: n }, (_, i) => ({ nom, t: n > 1 ? i / (n - 1) : 0, fichier: path.join(dossier, String(i).padStart(4, "0") + ".jpg") })).slice(premiere, derniere + 1)
   reste.push(...liste.filter((x) => essai || !fs.existsSync(x.fichier)))
 }
 if (!reste.length) { console.log("terminé"); process.exit(0) }
