@@ -57,6 +57,38 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  attente:
+    name: image d'attente
+    if: contains(github.event.head_commit.message, '[attente]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/preparer
+      - name: Navigateur sans écran
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund playwright@1.61.1
+          npx playwright install --with-deps --only-shell chromium
+      - name: Rendu
+        run: |
+          mkdir -p "$RUNNER_TEMP/prises"
+          node scripts/vitrine/film/prises3d.mjs "$RUNNER_TEMP/prises" "$PRISE"
+          rm -f "$RUNNER_TEMP/prises/scene.js"
+        env:
+          PRISE: attente
+          SECONDES: "1100"
+          PLAYWRIGHT_MODULE: ${{ runner.temp }}/pw/node_modules/playwright/index.mjs
+          GLEBA_MODELES: ${{ runner.temp }}/modeles
+          GLEBA_MODELES_ORIGINE: https://gleba.fr
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prise-attente
+          path: ${{ runner.temp }}/prises
+          retention-days: 1
+          compression-level: 0
+
   pages:
     name: pages
     if: contains(github.event.head_commit.message, '[pages]')
