@@ -5,7 +5,7 @@ import { cheminDeRetour } from "@/lib/auth-retour"
 // Le middleware est enveloppé par `auth()` d'Auth.js : on le remplace par une
 // enveloppe qui pose la session voulue, pour exécuter le vrai corps du
 // middleware sans jeton JWT.
-const session = vi.hoisted(() => ({ courante: null as null | { user: { id: string; role: string } } }))
+const session = vi.hoisted(() => ({ courante: null as null | { message: string } | { user: { id: string; role: string } } }))
 vi.mock("@/lib/auth", () => ({
   auth:
     (handler: (req: NextRequest & { auth: unknown }) => Response) =>
@@ -94,6 +94,18 @@ describe("middleware : lien profond sans session (QA cmvnout4y)", () => {
     const res = visiter("https://gleba.fr/api/cultures?annee=2026")
     expect(res.status).toBe(401)
     expect(res.headers.get("location")).toBeNull()
+  })
+
+  // Sur une erreur de configuration, `auth()` d'Auth.js peut rendre un objet
+  // d'erreur, sans utilisateur, au lieu de `null`.
+  it("un objet d'erreur d'Auth.js n'est pas une session : API en 401, page vers la connexion", () => {
+    session.courante = { message: "There was a problem with the server configuration." }
+    expect(visiter("https://gleba.fr/api/cultures").status).toBe(401)
+    const page = visiter("https://gleba.fr/taches")
+    expect(page.status).toBe(307)
+    expect(new URL(page.headers.get("location")!).pathname).toBe("/login")
+    // La page de connexion reste ouverte, sans renvoi en boucle vers l'accueil.
+    expect(visiter("https://gleba.fr/login").headers.get("location")).toBeNull()
   })
 
   it("avec une session, le lien profond est servi tel quel", () => {

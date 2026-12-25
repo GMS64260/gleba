@@ -19,6 +19,12 @@ export function refusRecolteArbreFuture(date: Date | string, maintenant: Date = 
   return `Une récolte se date au plus tard aujourd’hui (${formatJourPiece(maintenant)}) : elle entre au stock dès son enregistrement. Datez-la du jour où elle a été faite.`
 }
 
+/** Même règle pour le bois : le lot se vend dès son enregistrement. */
+export function refusProductionBoisFuture(date: Date | string, maintenant: Date = new Date()): string | null {
+  if (!apresDemain(new Date(date), maintenant)) return null
+  return `Une production de bois se date au plus tard aujourd’hui (${formatJourPiece(maintenant)}) : elle entre au stock dès son enregistrement. Datez-la du jour où elle a été faite.`
+}
+
 /** Sans date de plantation connue, rien n'est refusé. */
 export function refusRecolteAvantPlantation(date: Date | string, datePlantation: Date | string | null | undefined): string | null {
   if (!datePlantation || dateIsoFacture(date) >= dateIsoFacture(datePlantation)) return null

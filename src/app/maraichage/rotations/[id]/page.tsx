@@ -99,6 +99,8 @@ export default function EditRotationPage() {
   const [rotationData, setRotationData] = React.useState<RotationData | null>(null)
   // PROMPT 12 — gestion du rattachement multi-planches
   const [allPlanches, setAllPlanches] = React.useState<Array<{ id: string; nom: string; ilot: string | null; rotationId: string | null }>>([])
+  // Un échec ne doit pas se lire comme « aucune planche ».
+  const [planchesIllisibles, setPlanchesIllisibles] = React.useState(false)
   const [selectedPlancheIds, setSelectedPlancheIds] = React.useState<Set<string>>(new Set())
   const [isSavingPlanches, setIsSavingPlanches] = React.useState(false)
 
@@ -121,6 +123,7 @@ export default function EditRotationPage() {
           fetch("/api/planches?pageSize=500"),
         ])
 
+        setPlanchesIllisibles(!planchesRes.ok)
         if (planchesRes.ok) {
           const planchesData = await planchesRes.json()
           const planchesList = (planchesData?.data || []) as typeof allPlanches
@@ -520,7 +523,11 @@ export default function EditRotationPage() {
                   }
                   return null
                 })()}
-                {allPlanches.length === 0 ? (
+                {planchesIllisibles ? (
+                  <p role="alert" className="text-sm text-red-700">
+                    Vos planches n&apos;ont pas pu être chargées. Rechargez la page pour réessayer.
+                  </p>
+                ) : allPlanches.length === 0 ? (
                   <p className="text-sm text-muted-foreground">Aucune planche disponible.</p>
                 ) : (
                   <div className="space-y-2 max-h-72 overflow-y-auto rounded border p-2">

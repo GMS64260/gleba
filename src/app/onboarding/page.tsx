@@ -70,6 +70,7 @@ import {
   resumeErreurs,
   type ErreursFacturation,
 } from "@/lib/onboarding/erreurs-facturation"
+import { dejaEnregistres, MESSAGE_HORS_LIGNE, preparerProduction, refusCommune } from "@/lib/onboarding/saisie"
 
 const ETAPE_LABELS: Record<EtapeId, string> = {
   exploitation: "Exploitation",
@@ -184,6 +185,10 @@ export default function OnboardingPage() {
   const [hydrating, setHydrating] = React.useState(true)
   const [suggestions, setSuggestions] = React.useState<CommuneApi[]>([])
   const [chercheCommune, setChercheCommune] = React.useState(false)
+  // Recherche sans résultat ou en panne, commune tapée sans être choisie : dit sous le champ.
+  const [messageCommune, setMessageCommune] = React.useState<string | null>(null)
+  // Ville déjà enregistrée, pour le récapitulatif après une reprise du parcours.
+  const [villeEnregistree, setVilleEnregistree] = React.useState<string | null>(null)
   // Récapitulatif de ce qui a réellement été créé (retours serveur).
   const [creations, setCreations] = React.useState<{
     parcelle?: string | null
@@ -214,6 +219,7 @@ export default function OnboardingPage() {
         // cette étape remettait sinon la ferme en franchise sans le demander.
         const fiche = exploitation?.data
         if (fiche) {
+          setVilleEnregistree(fiche.ville?.trim() || null)
           setS((prev) => ({
             ...prev,
             territoire: fiche.territoire ?? prev.territoire,
@@ -256,16 +262,28 @@ export default function OnboardingPage() {
   // Auto-complétion commune (geo.api.gouv.fr via /api/carte/communes), debounce.
   React.useEffect(() => {
     const q = s.rechercheCommune.trim()
+    setMessageCommune(null)
     if (q.length < 2 || (s.commune && q === s.commune.nom)) {
       setSuggestions([])
+      setChercheCommune(false)
       return
     }
     setChercheCommune(true)
     const t = setTimeout(() => {
       fetch(`/api/carte/communes?q=${encodeURIComponent(q)}`)
-        .then((r) => (r.ok ? r.json() : []))
-        .then((rows: CommuneApi[]) => setSuggestions(Array.isArray(rows) ? rows.slice(0, 6) : []))
-        .catch(() => setSuggestions([]))
+        .then((r) => {
+          if (!r.ok) throw new Error("recherche indisponible")
+          return r.json()
+        })
+        .then((rows: CommuneApi[]) => {
+          const trouvees = Array.isArray(rows) ? rows.slice(0, 6) : []
+          setSuggestions(trouvees)
+          if (trouvees.length === 0) setMessageCommune("Aucune commune trouvée : vérifiez l'orthographe.")
+        })
+        .catch(() => {
+          setSuggestions([])
+          setMessageCommune("Recherche de commune indisponible pour le moment. Réessayez, ou passez cette étape.")
+        })
         .finally(() => setChercheCommune(false))
     }, 300)
     return () => clearTimeout(t)
@@ -310,6 +328,10 @@ export default function OnboardingPage() {
   const suivante = () => allerA(etapes[Math.min(indexEtape + 1, etapes.length - 1)])
   const precedente = () => allerA(etapes[Math.max(indexEtape - 1, 0)])
 
+  // Sans ce message, une coupure réseau laissait le bouton sans effet visible.
+  const signalerCoupure = () =>
+    toast({ variant: "destructive", title: "Connexion interrompue", description: MESSAGE_HORS_LIGNE })
+
   // Sortie de secours : jamais de séquestration dans le wizard.
   const terminerPlusTard = async () => {
     setSaving(true)
@@ -321,6 +343,8 @@ export default function OnboardingPage() {
         return
       }
       router.push("/")
+    } catch {
+      signalerCoupure()
     } finally {
       setSaving(false)
     }
@@ -328,6 +352,12 @@ export default function OnboardingPage() {
 
   // --- Étape 1 : exploitation -----------------------------------------------
   const validerExploitation = async () => {
+    const refus = refusCommune(s.rechercheCommune, s.commune)
+    if (refus) {
+      setMessageCommune(refus)
+      document.getElementById("onboarding-commune")?.focus()
+      return
+    }
     setSaving(true)
     try {
       const res = await fetch("/api/onboarding/configurer", {
@@ -348,6 +378,8 @@ export default function OnboardingPage() {
       const j = await res.json()
       if (j.parcelle) setCreations((c) => ({ ...c, parcelle: j.parcelle.nom }))
       suivante()
+    } catch {
+      signalerCoupure()
     } finally {
       setSaving(false)
     }
@@ -395,33 +427,17 @@ export default function OnboardingPage() {
 
   // --- Étape 3 : production --------------------------------------------------
   const validerProduction = async () => {
+    const saisie = preparerProduction(s)
+    if ("erreur" in saisie) {
+      toast({ variant: "destructive", title: "Saisie à compléter", description: saisie.erreur })
+      return
+    }
     setSaving(true)
     try {
-      const nombre = (v: string) => {
-        const n = parseFloat(v.replace(",", "."))
-        return Number.isFinite(n) && n > 0 ? n : null
-      }
-      const cheptel = Object.entries(s.cheptel)
-        .map(([especeAnimaleId, effectif]) => ({ especeAnimaleId, effectif: parseInt(effectif, 10) }))
-        .filter((c) => Number.isInteger(c.effectif) && c.effectif >= 1)
       const res = await fetch("/api/onboarding/configurer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          etape: "production",
-          planche: s.modulesActifs.maraichage && s.plancheNom.trim()
-            ? {
-                nom: s.plancheNom.trim(),
-                longueur: nombre(s.plancheLongueur),
-                largeur: nombre(s.plancheLargeur),
-                typeSol: s.plancheSol,
-              }
-            : null,
-          arbre: s.modulesActifs.verger && s.arbreEspece.trim()
-            ? { espece: s.arbreEspece.trim(), nom: s.arbreNom.trim() || null }
-            : null,
-          cheptel: s.modulesActifs.elevage ? cheptel : null,
-        }),
+        body: JSON.stringify(saisie.corps),
       })
       if (!res.ok) {
         const j = await res.json().catch(() => null)
@@ -435,7 +451,13 @@ export default function OnboardingPage() {
         arbre: j.arbre?.nom ?? c.arbre,
         lots: j.lots?.length ? j.lots.map((l: { nom: string; effectif: number }) => `${l.nom} (${l.effectif})`) : c.lots,
       }))
+      const inchanges = dejaEnregistres(saisie.corps, j)
+      if (inchanges.length > 0) {
+        toast({ title: `Déjà créé : ${inchanges.join(", ")}`, description: "Pour corriger, ouvrez la fiche une fois le parcours terminé." })
+      }
       suivante()
+    } catch {
+      signalerCoupure()
     } finally {
       setSaving(false)
     }
@@ -446,7 +468,8 @@ export default function OnboardingPage() {
   const usesSiret = terr.typeIdentifiant === "SIRET"
   const onTerritoireChange = (code: string) => setS((prev) => ({ ...prev, ...avecTerritoire(prev, code) }))
   const validerFacturation = async () => {
-    if (!s.siret && !s.identifiantLegal && !s.raisonSociale) {
+    // Code postal et ville sont préremplis : seuls les autres champs disent qu'une saisie a commencé.
+    if (![s.siret, s.identifiantLegal, s.raisonSociale, s.adresseSiege, s.emailContact].some((v) => v.trim())) {
       suivante()
       return
     }
@@ -490,6 +513,8 @@ export default function OnboardingPage() {
       setErreursFacturation({})
       setRegimeTvaDateEffet(null)
       suivante()
+    } catch {
+      signalerCoupure()
     } finally {
       setSaving(false)
     }
@@ -501,11 +526,20 @@ export default function OnboardingPage() {
     try {
       await persistModules()
       if (s.avecExemple) {
-        await fetch("/api/onboarding/configurer", {
+        const exemple = await fetch("/api/onboarding/configurer", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ etape: "exemple", avecExemple: true }),
-        }).catch(() => { /* non bloquant : l'exemple reste proposable plus tard */ })
+        })
+        // Un échec tu ouvrait une application vide après avoir demandé l'exemple.
+        if (!exemple.ok) {
+          toast({
+            variant: "destructive",
+            title: "Données d'exemple non créées",
+            description: "Réessayez, ou décochez la case pour démarrer sans.",
+          })
+          return
+        }
       }
       // Si le marquage échoue, ne pas rediriger (sinon boucle de redirection).
       const res = await fetch("/api/onboarding", { method: "POST" })
@@ -515,6 +549,8 @@ export default function OnboardingPage() {
       }
       const premier = modulesActifsList[0] || "maraichage"
       router.push(`/${premier}`)
+    } catch {
+      signalerCoupure()
     } finally {
       setSaving(false)
     }
@@ -622,6 +658,8 @@ export default function OnboardingPage() {
                         }}
                         placeholder="Commencez à taper : Périgueux, Saint-Denis…"
                         autoComplete="off"
+                        aria-invalid={messageCommune ? true : undefined}
+                        aria-describedby={messageCommune ? "onboarding-commune-erreur" : undefined}
                       />
                       {chercheCommune && <Loader2 className="absolute right-2.5 top-3 h-4 w-4 animate-spin text-muted-foreground" />}
                     </div>
@@ -640,6 +678,9 @@ export default function OnboardingPage() {
                         ))}
                       </div>
                     )}
+                    <div role="status">
+                      <ErreurChamp id="onboarding-commune-erreur" message={messageCommune ?? undefined} />
+                    </div>
                     <p className="mt-1 text-xs text-muted-foreground">
                       Communes de France (outre-mer inclus). Hors de France : passez la commune et
                       choisissez votre zone climatique ci-dessous, puis dessinez votre parcelle sur la carte.
@@ -1004,6 +1045,8 @@ export default function OnboardingPage() {
                       <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
                       {s.commune
                         ? <>Exploitation localisée à <strong>{s.commune.nom}</strong>{zoneEffective ? <> — climat {ZONE_CLIMAT_LABEL[zoneEffective]}</> : null}{creations.parcelle ? <> (parcelle « {creations.parcelle} » à affiner sur la carte)</> : null}</>
+                        : villeEnregistree
+                        ? <>Exploitation située à <strong>{villeEnregistree}</strong></>
                         : <>Localisation à définir — dessinez votre parcelle depuis la carte pour caler la météo</>}
                     </li>
                     <li className="flex items-center gap-2">
@@ -1031,7 +1074,7 @@ export default function OnboardingPage() {
                       <span className="text-sm text-slate-700">
                         <span className="font-medium flex items-center gap-1"><Database className="h-4 w-4" /> Ajouter des données d&apos;exemple</span>
                         Quelques planches, cultures{s.modulesActifs.verger ? " et arbres" : ""} de démonstration pour explorer les écrans
-                        — géolocalisées sur votre exploitation, identifiables et supprimables.
+                        — {s.commune || villeEnregistree ? "géolocalisées sur votre exploitation" : "posées à Paris tant que votre commune n'est pas indiquée"}, identifiables et supprimables.
                       </span>
                     </label>
                   )}

@@ -274,7 +274,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       if (cultureCible != null && (cultureCible !== lot.cultureId || dateChange)) {
         const etat = await tx.culture.findFirst({
           where: { id: cultureCible, userId },
-          select: { recolteFaite: true, ...SELECT_ETAPES },
+          select: SELECT_ETAPES,
         })
         const recalage = etat?.recolteFaite ? ecrituresPassageAFait(etat, 'recolteFaite', dateCible) : {}
         if (Object.keys(recalage).length > 0) {
@@ -553,7 +553,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       if (recolte.cultureId === apercu?.cultureId) {
         const etat = await tx.culture.findFirst({
           where: { id: recolte.cultureId, userId },
-          select: { recolteFaite: true, ...SELECT_ETAPES },
+          select: SELECT_ETAPES,
         })
         if (etat?.recolteFaite && etat.dateRecolte && etat.dateRecoltePlan
           && jourCivilLocal(etat.dateRecolte) === jourCivilLocal(recolte.date)) {

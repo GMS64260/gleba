@@ -20,7 +20,7 @@ import {
   ErreurChargementPlanification,
   SelecteurAnneePlanification,
 } from "@/components/maraichage/SelecteurAnneePlanification"
-import { telechargerCsv } from "../export-csv"
+import { telechargerCsv, uneDecimale } from "../export-csv"
 import { besoinEnUnites, formatUnites, grammesCsv } from "./besoin-unites"
 import { ColumnDef } from "@tanstack/react-table"
 import { ArrowLeft, Sprout, AlertTriangle, Package, Clock } from "lucide-react"
@@ -41,6 +41,7 @@ import {
   totalGrainesACommander,
 } from "@/lib/semences/calcul"
 import { computeManquantsBreakdown } from "@/lib/semences/manquants"
+import { formatNombre } from "@/lib/format-utils"
 
 interface BesoinSemence {
   especeId: string
@@ -184,7 +185,7 @@ const baseColumns: ColumnDef<BesoinSemence>[] = [
   {
     accessorKey: "surfaceTotale",
     header: "Surface",
-    cell: ({ getValue }) => `${(getValue() as number).toFixed(1)} m²`,
+    cell: ({ getValue }) => `${formatNombre(getValue() as number, 1)} m²`,
   },
   {
     accessorKey: "nbPlants",
@@ -223,7 +224,7 @@ function brutGraines(b: BesoinSemence): number {
 function formatGrammes(v: number): string {
   if (v <= 0) return "0 g"
   if (v < 0.1) return "<0.1 g"
-  return `${v.toFixed(1)} g`
+  return `${formatNombre(v, 1)} g`
 }
 
 // Besoin compté en unités (cf. `besoinEnUnites`) : le nombre, marge comprise,
@@ -258,7 +259,7 @@ function GrainesTooltip({ b, appliquerMarge }: { b: BesoinSemence; appliquerMarg
           <div>
             Dose × surface : <strong>{formatGrammes(brut)}</strong>
             {b.doseSemis !== null && (
-              <span className="text-slate-300"> ({b.doseMoyenne ? 'dose moyenne : ' : ''}{b.doseSemis} {uniteLabel(b.uniteDose)} × {b.surfaceTotale.toFixed(1)} m²)</span>
+              <span className="text-slate-300"> ({b.doseMoyenne ? 'dose moyenne : ' : ''}{b.doseSemis} {uniteLabel(b.uniteDose)} × {formatNombre(b.surfaceTotale, 1)} m²)</span>
             )}
           </div>
           {b.margeSecuritePct > 0 && (
@@ -513,7 +514,7 @@ function SemencesContent() {
         b.especeNom ?? b.especeId,
         b.varieteNom ?? b.varieteId ?? "",
         b.mode,
-        b.surfaceTotale.toFixed(1),
+        uneDecimale(b.surfaceTotale),
         b.nbPlants,
         grammesCsv(graines),
         b.mode === "bulbe_caieu" ? besoinCaieuxAffiche(b, appliquerMarge) : b.besoinCaieux,

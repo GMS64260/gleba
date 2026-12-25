@@ -24,6 +24,7 @@ import {
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { NOTE_SCISSION } from '@/lib/recolte/lignee'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
+import { debutOccupation, estVivaceEnPlace, finDeCycle } from '@/lib/cultures/fenetre-recolte'
 import { POSTE_PAR_NATURE } from '@/lib/comptabilite/conciliation-recoltes'
 
 /**
@@ -100,7 +101,7 @@ export async function GET(request: NextRequest) {
     const cultures = await prisma.culture.findMany({
       where: cultureWhere,
       include: {
-        espece: { select: { id: true, nom: true, familleId: true, type: true } },
+        espece: { select: { id: true, nom: true, familleId: true, type: true, vivace: true } },
         variete: { select: { id: true, nom: true, bio: true } },
         itp: { select: { id: true, nbRangs: true, espacement: true } },
         planche: {
@@ -164,10 +165,16 @@ export async function GET(request: NextRequest) {
         // culture, (b) les interventions au niveau planche SANS culture précise,
         // dans la fenêtre active de cette culture (semis/plantation → récolte).
         const cultureStart = culture.dateSemis || culture.datePlantation || startOfYear
-        const cultureEnd = culture.finRecolte || culture.dateRecolte || endOfYear
-        const finApports = cultureEnd >= startOfYear && cultureEnd < endOfYear
+        // La culture tient la planche jusqu'à sa dernière récolte saisie, même
+        // passée la date prévue ; une vivace en place ne la quitte pas.
+        const finPrevue = estVivaceEnPlace(culture) ? endOfYear : finDeCycle(culture) ?? endOfYear
+        const derniereRecolte = culture.recoltes[culture.recoltes.length - 1]?.date
+        const cultureEnd = derniereRecolte && derniereRecolte > finPrevue ? derniereRecolte : finPrevue
+        // Dernier jour compris, quelle que soit l'heure enregistrée.
+        const finPresence = cultureEnd < endOfYear
           ? new Date(Date.parse(`${jour(cultureEnd)}T23:59:59.999Z`))
           : endOfYear
+        const finApports = cultureEnd >= startOfYear ? finPresence : endOfYear
         const interventions = await prisma.intervention.findMany({
           where: {
             userId,
@@ -181,7 +188,10 @@ export async function GET(request: NextRequest) {
                 ? [{
                     plancheId: culture.plancheId,
                     cultureId: null,
-                    date: { gte: cultureStart, lte: cultureEnd },
+                    date: { gte: cultureStart, lte: finPresence },
+                    // Un traitement fait avant la plantation a visé la culture
+                    // précédente, pas un plant encore en pépinière.
+                    NOT: { type: 'traitement_phyto', date: { lt: debutOccupation(culture) ?? startOfYear } },
                   }]
                 : []),
             ],

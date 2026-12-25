@@ -7,6 +7,7 @@
 
 import * as React from "react"
 import { alertDialog } from "@/lib/global-dialog"
+import { messageErreurReponse } from "@/lib/api-erreur"
 
 interface EditableSelectCellProps {
   plancheId: string
@@ -49,14 +50,14 @@ export function EditableSelectCell({
       })
 
       if (!res.ok) {
-        throw new Error('Erreur sauvegarde')
+        throw new Error(await messageErreurReponse(res))
       }
 
       // Rafraîchir les données
       onUpdate()
     } catch (error) {
       console.error('Erreur:', error)
-      await alertDialog('Erreur lors de la sauvegarde')
+      await alertDialog(error instanceof Error ? error.message : 'Erreur lors de la sauvegarde')
       // Revenir à l'ancienne valeur
       setLocalValue(value || '')
     } finally {

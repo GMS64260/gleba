@@ -293,7 +293,7 @@ export async function PATCH(request: NextRequest) {
       if (effectifRestant > 0) {
         return NextResponse.json(
           {
-            error: `Le lot compte encore ${effectifRestant} tête(s) : enregistrez d'abord leurs sorties (vente, abattage, mortalité ou transfert) pour un registre cohérent.`,
+            error: `Le lot compte encore ${effectifRestant} tête${effectifRestant > 1 ? 's' : ''} : enregistrez d'abord leurs sorties (vente, abattage, mortalité ou transfert) pour un registre cohérent.`,
             code: 'LOT_NON_SOLDE',
             effectifRestant,
           },
@@ -468,7 +468,7 @@ export async function DELETE(request: NextRequest) {
     if (animauxPresents > 0) {
       return NextResponse.json(
         {
-          error: `Ce lot contient encore ${animauxPresents} animal(aux) présent(s) : retirez-les du lot (« Ajouter / retirer des animaux ») ou clôturez le lot.`,
+          error: `Ce lot contient encore ${animauxPresents > 1 ? `${animauxPresents} animaux présents : retirez-les` : '1 animal présent : retirez-le'} du lot (« Ajouter / retirer des animaux ») ou clôturez le lot.`,
           details: { ...deps, animauxPresents },
         },
         { status: 409 }
@@ -476,9 +476,10 @@ export async function DELETE(request: NextRequest) {
     }
     const productions = deps.productionsOeufs + deps.productionsRuche + deps.collectesLait
     if (deps.abattages > 0 || productions > 0) {
+      const compte = (n: number, mot: string) => (n > 0 ? [`${n} ${mot}${n > 1 ? 's' : ''}`] : [])
       return NextResponse.json(
         {
-          error: `Ce lot porte ${deps.abattages} abattage(s) et ${productions} production(s) : il reste au registre. Clôturez-le plutôt que de le supprimer.`,
+          error: `Ce lot porte ${[...compte(deps.abattages, 'abattage'), ...compte(productions, 'production')].join(' et ')} : il reste au registre. Clôturez-le plutôt que de le supprimer.`,
           details: deps,
         },
         { status: 409 }

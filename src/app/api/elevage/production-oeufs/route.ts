@@ -7,6 +7,7 @@
 
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { NextRequest, NextResponse } from 'next/server'
+import { lireAnnee } from '@/lib/api/annee'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
@@ -120,11 +121,9 @@ export async function GET(request: NextRequest) {
     const dateDebut = searchParams.get('dateDebut')
     const dateFin = searchParams.get('dateFin')
     const limit = parseInt(searchParams.get('limit') || '100')
-    const annee = parseInt(searchParams.get('annee') || String(new Date().getFullYear()))
-    const yearStart = new Date(annee, 0, 1)
-    const yearEnd = new Date(annee, 11, 31, 23, 59, 59, 999)
+    const { annee, bornes } = lireAnnee(searchParams)
 
-    const date: Prisma.DateTimeFilter = { gte: yearStart, lte: yearEnd }
+    const date: Prisma.DateTimeFilter = { ...bornes }
     if (dateDebut) date.gte = new Date(dateDebut)
     if (dateFin) date.lte = new Date(dateFin)
     const where: Prisma.ProductionOeufWhereInput = { userId: session.user.id, date }
@@ -150,7 +149,7 @@ export async function GET(request: NextRequest) {
       // Les lignes futures restent dans la liste pour être corrigées, comme
       // dans l'alerte du stock, mais ne constituent pas une production acquise.
       where: { ...where, date: { ...date, lte: new Date(Math.min(
-        (date.lte as Date).getTime(), finJourLivraison(new Date()).getTime(),
+        (date.lte as Date | undefined)?.getTime() ?? Infinity, finJourLivraison(new Date()).getTime(),
       )) } },
       _sum: {
         quantite: true,

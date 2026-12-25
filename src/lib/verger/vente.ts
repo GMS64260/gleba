@@ -18,6 +18,7 @@ import { indisponibiliteLotVerger } from './disponibilite-lot'
 import { quantiteBois } from '@/lib/commercial/stock-types'
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { ErreurVerger } from './erreur'
+import { controlerPromessesBoutique, lirePromessesBoutique } from '@/lib/boutique/stock-promis'
 import { prixFruitApi, dateRecolteApi } from './creation-recolte'
 import { montantVenteFruit, tarifVenteFruit } from './montant-vente'
 import { arrondiEuros } from '@/lib/comptabilite/arrondi'
@@ -73,6 +74,8 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     const nouvelleVente = statut === 'vendu' && courant.statut !== 'vendu'
     const sourceType = fruit ? 'recolte_arbre' : 'production_bois'
     if (nouvelleVente && courant.statut !== 'en_stock') throw new ErreurVerger('Remettez ce lot en stock avant de le vendre.', 409)
+    // Vendre un lot promis à une commande de la boutique demande confirmation, comme pour un BL.
+    const promesses = nouvelleVente && saisie.confirmerStockPromis !== true ? await lirePromessesBoutique(tx, userId, [type]) : null
     if (nouvelleVente && await suiviReglementParCle(tx, userId, cleSourceReglement('vente', sourceType, id))) throw new ErreurVerger('Ce lot possède déjà un historique de vente et de règlements. Préparez un nouveau BL pour revendre le stock retourné avec son propre suivi.', 409)
     if (courant.statut === 'vendu' && saisie.paye !== undefined) throw new ErreurVerger('Corrigez les versements depuis Règlements pour conserver leur historique.', 409)
     if (courant.factureId && saisie.creerFacture) throw new ErreurVerger('Ce lot est déjà facturé.', 409)
@@ -140,6 +143,7 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
       }, include: { arbre: { select: { id: true, nom: true, type: true, espece: true } } } })
       : await tx.productionBois.update({ where: { id, userId }, data: { ...commun, destination: statut === 'vendu' ? 'vente' : texte('destination'),
         prixVente: statut === 'vendu' ? total : totalSaisi }, include: { arbre: { select: { id: true, nom: true, type: true, espece: true } } } })
+    await controlerPromessesBoutique(tx, userId, promesses)
     let miroir: { id: number } | null = null
     if (updated.statut === 'vendu') {
       miroir = fruit

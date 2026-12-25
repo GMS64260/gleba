@@ -48,6 +48,7 @@ import {
 import { getAidesByType, NIVEAU_LIBELLE } from "@/data/aides-plantation"
 import { libelleForesterie } from "@/lib/verger/libelles-foresterie"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { formatNombre } from "@/lib/format-utils"
 
 const TYPES_PROJET: Array<{ value: TypeFormation; label: string; icon: React.ComponentType<{ className?: string }>; description: string }> = [
   { value: "forestier_futaie", label: "Futaie forestière", icon: Trees, description: "Bois d'œuvre, cycle long (50-150 ans). Ex : chêne, hêtre, douglas." },
@@ -701,7 +702,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                       <SelectItem value="_none">Aucune parcelle</SelectItem>
                       {parcelles.map((p) => (
                         <SelectItem key={p.id} value={p.id}>
-                          {p.nom}{p.surface ? ` — ${p.surface.toFixed(2)} ha` : ""}
+                          {p.nom}{p.surface ? ` — ${formatNombre(p.surface, 2)} ha` : ""}
                         </SelectItem>
                       ))}
                     </SelectContent>

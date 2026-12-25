@@ -143,6 +143,7 @@ interface AnimalDetail {
     fait: boolean
     finAttenteLait: string | null
     finAttenteViande: string | null
+    finAttenteOeufs: string | null
     // Ticket cmsoglwee — soin posé sur le LOT de l'animal, fusionné par l'API
     // dans la fiche du membre (alerte délai + timeline).
     viaLot?: boolean
@@ -381,7 +382,7 @@ export default function AnimalDetailPage() {
               </div>
             </div>
 
-            {/* Délai d'attente — remise en vente lait/viande (feedback éleveur 2026-07-24).
+            {/* Délai d'attente — remise en vente lait/viande/œufs (feedback éleveur 2026-07-24).
                 Concept de rente : masqué pour compagnie/équin/NAC (2026-07-25). */}
             {capacites(coerceFiliere(animal.especeAnimale.filiere)).delaisAttente && (() => {
               const auj = new Date(new Date().toDateString()).getTime()
@@ -390,7 +391,8 @@ export default function AnimalDetailPage() {
                 arr.filter((d): d is string => !!d).map((d) => new Date(d).getTime()).filter((t) => t >= auj)
               const laitTs = futurs(faits.map((s) => s.finAttenteLait))
               const viandeTs = futurs(faits.map((s) => s.finAttenteViande))
-              if (laitTs.length === 0 && viandeTs.length === 0) return null
+              const oeufsTs = futurs(faits.map((s) => s.finAttenteOeufs))
+              if (laitTs.length === 0 && viandeTs.length === 0 && oeufsTs.length === 0) return null
               const remise = (ts: number) => {
                 const x = new Date(ts)
                 x.setDate(x.getDate() + 1)
@@ -405,6 +407,9 @@ export default function AnimalDetailPage() {
                     )}
                     {viandeTs.length > 0 && (
                       <span>🥩 Viande à partir du <b>{remise(Math.max(...viandeTs))}</b></span>
+                    )}
+                    {oeufsTs.length > 0 && (
+                      <span>🥚 Œufs pondus vendables à partir du <b>{remise(Math.max(...oeufsTs))}</b></span>
                     )}
                   </div>
                 </div>

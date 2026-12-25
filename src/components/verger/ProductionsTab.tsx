@@ -8,6 +8,8 @@ import { arrondiCentimes, arrondiEuros } from "@/lib/comptabilite/arrondi"
 import * as React from "react"
 import { ReglementVente, paiementVenteInitial } from "./ReglementVente"
 import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
+import { EchecChargement } from './EchecChargement'
+import { envoyerAvecConfirmationLait } from '@/lib/elevage/confirmation-lait'
 import { MontantCommercial, PiecesCommerciales, QuantiteCommerciale, RevenusProductions } from './SuiviVenteCommerciale'
 import type { VenteCommercialeVerger } from '@/lib/verger/suivi-commercial-types'
 import { montantVenteFruit } from '@/lib/verger/montant-vente'
@@ -52,7 +54,7 @@ import { AssistantPlantationDialog } from "./AssistantPlantationDialog"
 import { todayLocalISO, formatNombre } from '@/lib/format-utils'
 import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
 import { labelStatutRecolteArbre, recolteArbreAVenir, resteLotRecolteArbre } from '@/lib/verger/statut-recolte-arbre'
-import { refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
+import { refusProductionBoisFuture, refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
 import { estTypeArbreFruitier } from '@/lib/verger/types-arbre'
 // QA cmsjhmi58 puis cmvnp0dm9 — type et volume d'un lot de bois affichés par
 // la source partagée avec la facture (« Élagage », « 0,2 m³ »), jamais par la
@@ -258,6 +260,8 @@ function RecoltesFruitsSubTab() {
   // DEV3 #4 — Champs traçabilité AB (audit Marc 2026-05-14)
   const [newRecolte, setNewRecolte] = React.useState(formulaireRecolteVierge)
 
+  const [echec, setEchec] = React.useState(false)
+
   const fetchData = React.useCallback(async () => {
     setLoading(true)
     try {
@@ -267,6 +271,7 @@ function RecoltesFruitsSubTab() {
         fetch("/api/comptabilite/clients?actif=true"),
         fetch("/api/carte"),
       ])
+      setEchec(!recoltesRes.ok)
       if (recoltesRes.ok) setRecoltes(await recoltesRes.json())
       if (arbresRes.ok) setArbres(await arbresRes.json())
       if (parcellesRes.ok) {
@@ -279,11 +284,11 @@ function RecoltesFruitsSubTab() {
         setClients(result.data || [])
       }
     } catch {
-      toast({ variant: "destructive", title: "Erreur" })
+      setEchec(true)
     } finally {
       setLoading(false)
     }
-  }, [toast])
+  }, [])
 
   React.useEffect(() => {
     fetchData()
@@ -580,11 +585,12 @@ function RecoltesFruitsSubTab() {
     if (!client && nomDePlusieursFiches(clients, venteData.client)) { toast({ title: "Client à préciser", description: CLIENT_HOMONYME_A_CHOISIR, variant: "destructive" }); return }
     setVenteEnCours(true)
     try {
-      const res = await fetch(`/api/arbres/recoltes/${selectedRecolte.id}`, {
+      const envoi = await envoyerAvecConfirmationLait((_, confirmations) => fetch(`/api/arbres/recoltes/${selectedRecolte.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           statut: "vendu",
+          confirmerStockPromis: confirmations.stockPromis,
           prixKg,
           prixTotal,
           clientId: client?.id ?? null,
@@ -594,14 +600,15 @@ function RecoltesFruitsSubTab() {
           modeReglement: venteData.modeReglement || null,
           datePaiement: venteData.paye ? venteData.datePaiement : undefined,
         }),
-      })
+      }), { libelleConfirmerStockPromis: "Vendre quand même" })
+      if (!envoi) return
+      const { res, json } = envoi
       if (res.ok) {
         setShowVenteDialog(false)
         toast({ title: "Vente enregistrée" })
         fetchData()
       } else {
-        const data = await res.json().catch(() => ({}))
-        toast({ title: "Échec de la vente", description: data.error || `Erreur ${res.status}`, variant: "destructive" })
+        toast({ title: "Échec de la vente", description: json.error || `Erreur ${res.status}`, variant: "destructive" })
       }
     } catch {
       toast({ title: "Erreur", variant: "destructive" })
@@ -652,6 +659,9 @@ function RecoltesFruitsSubTab() {
     finally { setSortieEnCours(false) }
   }
 
+  // Les tuiles afficheraient « 0 kg » : rien n'est chiffré sans la liste.
+  if (echec && !loading) return <EchecChargement message="Les récoltes n’ont pas pu être chargées." onReessayer={fetchData} />
+
   return (
     <div className="space-y-4">
       {/* Stats */}
@@ -666,7 +676,7 @@ function RecoltesFruitsSubTab() {
           <CardContent className="pb-3 px-4">
             <p className="text-2xl font-bold">{formatNombre(stockKg, 2)} kg</p>
             {stockValeur > 0 && (
-              <p className="text-xs text-muted-foreground">{Math.round(stockValeur)} € estimé</p>
+              <p className="text-xs text-muted-foreground">{formatNombre(stockValeur)} € estimés</p>
             )}
           </CardContent>
         </Card>
@@ -785,7 +795,7 @@ function RecoltesFruitsSubTab() {
                       <TableCell className="font-medium">{r.arbre.nom}{r.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}</TableCell>
                       <TableCell className="text-right">{r.quantite} kg</TableCell>
                       <TableCell className="capitalize">{r.qualite || "-"}</TableCell>
-                      <TableCell className="text-right">{r.prixKg ? `${r.prixKg} EUR` : "-"}</TableCell>
+                      <TableCell className="text-right">{r.prixKg ? `${formatNombre(r.prixKg, 2)} €` : "-"}</TableCell>
                       <TableCell>
                         {r.datePeremption ? (
                         <div className="flex items-center gap-2">
@@ -853,8 +863,8 @@ function RecoltesFruitsSubTab() {
                       <TableCell>{new Date(r.date).toLocaleDateString("fr-FR")}</TableCell>
                       <TableCell className="font-medium">{r.arbre.nom}{r.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}</TableCell>
                       <TableCell className="text-right">{r.quantite} kg</TableCell>
-                      <TableCell className="text-right">{r.prixKg ? `${r.prixKg} EUR` : "-"}</TableCell>
-                      <TableCell className="text-right font-bold">{r.prixTotal ? `${r.prixTotal.toFixed(2)} EUR` : "-"}</TableCell>
+                      <TableCell className="text-right">{r.prixKg ? `${formatNombre(r.prixKg, 2)} €` : "-"}</TableCell>
+                      <TableCell className="text-right font-bold">{r.prixTotal ? `${formatNombre(r.prixTotal, 2)} €` : "-"}</TableCell>
                       <TableCell>{r.clientNom || "-"}</TableCell>
                       <TableCell>{r.dateVente ? new Date(r.dateVente).toLocaleDateString("fr-FR") : "-"}</TableCell>
                       <TableCell>
@@ -1236,7 +1246,7 @@ function RecoltesFruitsSubTab() {
               </div>
               {venteData.prixKg && (
                 <p className="text-sm font-bold">
-                  Total : {arrondiEuros((parseFloat(venteData.prixKg) || 0) * selectedRecolte.quantite).toFixed(2)} EUR
+                  Total : {formatNombre(arrondiEuros((parseFloat(venteData.prixKg) || 0) * selectedRecolte.quantite), 2)} €
                 </p>
               )}
               {selectedRecolte.warnings?.map(message => <p key={message} role="alert" className="text-sm text-amber-800">{message}</p>)}
@@ -1326,6 +1336,8 @@ function ProductionBoisSubTab() {
     setShowReplanter(true)
   }
 
+  const [echec, setEchec] = React.useState(false)
+
   const fetchData = React.useCallback(async () => {
     setLoading(true)
     try {
@@ -1334,6 +1346,7 @@ function ProductionBoisSubTab() {
         fetch("/api/arbres"),
         fetch("/api/comptabilite/clients?actif=true"),
       ])
+      setEchec(!boisRes.ok)
       if (boisRes.ok) setProductions(await boisRes.json())
       if (arbresRes.ok) {
         const allArbres = await arbresRes.json()
@@ -1354,7 +1367,7 @@ function ProductionBoisSubTab() {
         setClients(data.data || [])
       }
     } catch {
-      toast({ variant: "destructive", title: "Erreur" })
+      setEchec(true)
     } finally {
       setLoading(false)
     }
@@ -1381,6 +1394,8 @@ function ProductionBoisSubTab() {
   ].sort((a, b) => (b.dateUsage ?? b.date).localeCompare(a.dateUsage ?? a.date))
 
   const stockVolume = stockProductions.reduce((sum, p) => sum + (p.volumeM3 || 0), 0)
+  // Un lot pesé, sans volume, ne se lit pas « 0 m³ ».
+  const stockPoids = stockProductions.reduce((sum, p) => sum + (p.volumeM3 ? 0 : p.poidsKg || 0), 0)
   const venduVolume = venduProductions.reduce((sum, p) => sum + (p.volumeM3 || 0), 0) + livraisonsBois.reduce((sum, { lot, vente }) => {
     const initial = quantiteBois(lot).quantite
     return sum + (initial > 0 ? (lot.volumeM3 ?? 0) * vente.quantiteNette / initial : 0)
@@ -1422,6 +1437,12 @@ function ProductionBoisSubTab() {
         description: "Indiquez un volume ou un poids supérieur à zéro.",
         variant: "destructive",
       })
+      return
+    }
+
+    const refusDate = newProduction.date > todayLocalISO() ? refusProductionBoisFuture(newProduction.date) ?? "Datez la production au plus tard aujourd’hui." : null
+    if (refusDate) {
+      toast({ title: "Date de production à corriger", description: refusDate, variant: "destructive" })
       return
     }
 
@@ -1598,6 +1619,8 @@ function ProductionBoisSubTab() {
     setShowUtiliseDialog(true)
   }
 
+  if (echec && !loading) return <EchecChargement message="Les lots de bois n’ont pas pu être chargés." onReessayer={fetchData} />
+
   return (
     <div className="space-y-4">
       {/* Stats */}
@@ -1608,7 +1631,8 @@ function ProductionBoisSubTab() {
               <Package className="h-4 w-4 text-amber-600" />
               <p className="text-sm text-amber-700">En stock</p>
             </div>
-            <p className="text-2xl font-bold text-amber-800">{libelleVolumeBois(stockVolume)}</p>
+            {(stockVolume > 0 || stockPoids === 0) && <p className="text-2xl font-bold text-amber-800">{libelleVolumeBois(stockVolume)}</p>}
+            {stockPoids > 0 && <p className={stockVolume > 0 ? "text-sm text-amber-700" : "text-2xl font-bold text-amber-800"}>{libellePoidsBois(stockPoids)}</p>}
             <p className="text-xs text-amber-600">{stockProductions.length} lot(s)</p>
           </CardContent>
         </Card>
@@ -1618,8 +1642,8 @@ function ProductionBoisSubTab() {
               <ShoppingCart className="h-4 w-4 text-green-600" />
               <p className="text-sm text-green-700">Vendu / livré</p>
             </div>
-            <p className="text-2xl font-bold text-green-800">{libelleVolumeBois(venduVolume)}</p>
-            {venduPoids > 0 && <p className="text-sm text-green-700">{libellePoidsBois(venduPoids)}</p>}
+            {(venduVolume > 0 || venduPoids === 0) && <p className="text-2xl font-bold text-green-800">{libelleVolumeBois(venduVolume)}</p>}
+            {venduPoids > 0 && <p className={venduVolume > 0 ? "text-sm text-green-700" : "text-2xl font-bold text-green-800"}>{libellePoidsBois(venduPoids)}</p>}
             <p className="text-xs text-green-600">{nombreVentesBois} vente(s) / livraison(s)</p>
           </CardContent>
         </Card>
@@ -1750,7 +1774,7 @@ function ProductionBoisSubTab() {
                       <TableCell className="text-right">{formatNombre(quantiteBois(p).quantite, 4)} {quantiteBois(p).unite}</TableCell>
                       <TableCell>{p.clientNom || "-"}</TableCell>
                       <TableCell className="text-right font-medium text-green-600">
-                        {p.prixVente ? `${p.prixVente} EUR` : "-"}
+                        {p.prixVente ? `${formatNombre(p.prixVente, 2)} €` : "-"}
                       </TableCell>
                       <TableCell>
                         {p.factureId ? (
@@ -1858,9 +1882,11 @@ function ProductionBoisSubTab() {
                 </Select>
               </div>
               <div>
-                <Label>Date</Label>
+                <Label htmlFor="production-bois-date">Date</Label>
                 <Input
+                  id="production-bois-date"
                   type="date"
+                  max={todayLocalISO()}
                   value={newProduction.date}
                   onChange={(e) => setNewProduction({ ...newProduction, date: e.target.value })}
                 />
@@ -1984,7 +2010,7 @@ function ProductionBoisSubTab() {
                 />
               </div>
               <div>
-                <Label>Prix de vente (EUR) *</Label>
+                <Label>Prix de vente (€) *</Label>
                 <ChampDecimal
                   value={venteData.prixVente}
                   onValeur={(v) => setVenteData({ ...venteData, prixVente: v.replace(',', '.') })}

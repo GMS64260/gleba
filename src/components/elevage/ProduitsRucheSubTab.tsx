@@ -42,6 +42,7 @@ import {
   uniteProduitRucheParDefaut,
 } from "@/lib/elevage/produits-ruche"
 import { todayLocalISO } from "@/lib/format-utils"
+import { rangeeAilleurs } from "@/lib/rangement-annee"
 import { confirmDialog } from "@/lib/global-dialog"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 
@@ -249,7 +250,10 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
       const result = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(result?.error || "Impossible d’enregistrer la récolte")
 
-      toast({ title: editingId ? "Récolte mise à jour" : "Récolte enregistrée" })
+      toast({
+        title: editingId ? "Récolte mise à jour" : "Récolte enregistrée",
+        description: rangeeAilleurs(formData.date, effectiveYear) ?? undefined,
+      })
       setIsDialogOpen(false)
       resetForm()
       await fetchData()

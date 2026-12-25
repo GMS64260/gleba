@@ -63,6 +63,7 @@ import { merePresenteALaNaissance } from "@/lib/elevage/sortie-animal"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
+import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-chargee"
 
 // ============================================================
 // Types
@@ -328,6 +329,7 @@ function CampagnesSubTab() {
   const { toast } = useToast()
   const filiereSel = useFiliereSelection()
   const [campagnes, setCampagnes] = React.useState<Campagne[]>([])
+  const [nonCharge, setNonCharge] = React.useState(false)
   const [especes, setEspeces] = React.useState<{ id: string; nom: string }[]>([])
   const [loading, setLoading] = React.useState(true)
   const [open, setOpen] = React.useState(false)
@@ -342,8 +344,9 @@ function CampagnesSubTab() {
   const reload = React.useCallback(() => {
     setLoading(true)
     fetch("/api/elevage/campagnes")
-      .then((r) => r.json())
-      .then((j) => setCampagnes(j.data || []))
+      .then((r) => { exigerReponse(r); return r.json() })
+      .then((j) => { setCampagnes(j.data || []); setNonCharge(false) })
+      .catch(() => { setCampagnes([]); setNonCharge(true) })
       .finally(() => setLoading(false))
   }, [])
 
@@ -420,7 +423,7 @@ function CampagnesSubTab() {
           <div className="text-sm text-slate-500">Chargement…</div>
         ) : campagnes.length === 0 ? (
           <div className="text-sm text-slate-500 bg-slate-50 p-4 rounded">
-            Aucune campagne. Créez-en une pour planifier une période de lutte et regrouper les saillies.
+            {nonCharge ? LISTE_NON_CHARGEE : "Aucune campagne. Créez-en une pour planifier une période de lutte et regrouper les saillies."}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -778,6 +781,7 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
   const [isLoading, setIsLoading] = React.useState(true)
   const filiereSel = useFiliereSelection()
   const [naissances, setNaissances] = React.useState<Naissance[]>([])
+  const [nonCharge, setNonCharge] = React.useState(false)
   const [femelles, setFemelles] = React.useState<AnimalFemelle[]>([])
   // Lots actifs pour rattacher une portée (élevage en lot, cmpm79lql)
   const [lots, setLots] = React.useState<{ id: number; nom: string | null; especeAnimale: { id: string; nom: string; filiere?: string | null } }[]>([])
@@ -1047,7 +1051,11 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
             maleLabel: s.male ? (s.male.nom || s.male.identifiant) : (s.pereExterneRef ?? null),
           })))
       }
+      exigerReponse(naissRes)
+      setNonCharge(false)
     } catch {
+      setNaissances([])
+      setNonCharge(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
     } finally {
       setIsLoading(false)
@@ -1785,7 +1793,7 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
                   </TableRow>
                 ))}
                 {naissancesF.length === 0 && (
-                  <TableRow><TableCell colSpan={11} className="text-center py-8 text-muted-foreground">Aucune naissance enregistrée</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={11} className="text-center py-8 text-muted-foreground">{nonCharge ? LISTE_NON_CHARGEE : "Aucune naissance enregistrée"}</TableCell></TableRow>
                 )}
               </TableBody>
             </Table>
@@ -1932,6 +1940,7 @@ function SailliesSubTab({ year }: { year?: number } = {}) {
   const [loading, setLoading] = React.useState(true)
   const [open, setOpen] = React.useState(false)
   const [filtreStatut, setFiltreStatut] = React.useState<string>("")
+  const [nonCharge, setNonCharge] = React.useState(false)
   // QA 2026-05-15 — saillie en cours d'édition (null = mode création)
   const [editingSaillie, setEditingSaillie] = React.useState<SaillieRow | null>(null)
 
@@ -1940,12 +1949,17 @@ function SailliesSubTab({ year }: { year?: number } = {}) {
     const params = new URLSearchParams()
     if (filtreStatut) params.set("statut", filtreStatut)
     Promise.all([
-      fetch(`/api/elevage/saillies?${params.toString()}`).then((r) => r.json()),
+      fetch(`/api/elevage/saillies?${params.toString()}`).then((r) => { exigerReponse(r); return r.json() }),
       fetch("/api/elevage/animaux?statut=actif").then((r) => r.json()),
     ])
       .then(([s, a]) => {
         setSaillies(s.data || [])
         setAnimaux(a.data || [])
+        setNonCharge(false)
+      })
+      .catch(() => {
+        setSaillies([])
+        setNonCharge(true)
       })
       .finally(() => setLoading(false))
   }, [filtreStatut])
@@ -2096,7 +2110,7 @@ function SailliesSubTab({ year }: { year?: number } = {}) {
             <Skeleton className="h-40 w-full" />
           ) : visibleSaillies.length === 0 ? (
             <div className="text-sm text-slate-500 bg-slate-50 p-4 rounded">
-              {saillies.length > 0 && year != null
+              {nonCharge ? LISTE_NON_CHARGEE : saillies.length > 0 && year != null
                 ? `Aucune saillie en ${year} — changez l'année sélectionnée pour voir l'historique.`
                 : 'Aucune saillie enregistrée.'}
             </div>

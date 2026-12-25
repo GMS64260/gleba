@@ -20,7 +20,9 @@ import { sansCookieSessionRecopie } from "@/lib/session-cookie-recopie"
 
 const avecSession = auth((req) => {
   const { pathname } = req.nextUrl
-  const isLoggedIn = !!req.auth
+  // L'identifiant, pas l'objet : sur une erreur de configuration, `auth()` peut
+  // rendre un objet d'erreur sans utilisateur.
+  const isLoggedIn = !!req.auth?.user?.id
   const isAdminRoute = estSurfaceAdministration(pathname)
 
   // La racine reste une landing statique pour les visiteurs et les moteurs.

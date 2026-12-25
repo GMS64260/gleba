@@ -40,7 +40,7 @@ import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
 import { MESSAGE_FICHE_NON_ENREGISTREE, envoyerFiche, useVersionFiche } from "@/hooks/use-version-fiche"
 import { updateITPSchema, type UpdateITPInput, ITP_TYPE_PLANCHE } from "@/lib/validations/itp"
-import { decalageItpPourLecteur, decalerSemaine, labelZone } from "@/lib/calendrier-climat"
+import { decalageDansLAnnee, decalageItpPourLecteur, decalerSemaine, labelZone } from "@/lib/calendrier-climat"
 import { nomAffichableItp } from "@/lib/itp-label"
 import { badgeOrigine, origineReferentiel } from "@/lib/referentiel-communaute"
 import type { ZoneClimat } from "@/lib/terroir"
@@ -299,7 +299,7 @@ export default function EditITPPage() {
 
   const currentUserId = (session?.user as { id?: string } | undefined)?.id
   const decalageAffiche = itpData
-    ? decalageItpPourLecteur(itpData, zoneUser, currentUserId ?? null)
+    ? decalageDansLAnnee(itpData, decalageItpPourLecteur(itpData, zoneUser, currentUserId ?? null))
     : 0
   const canEdit =
     !itpData?.sourceRecordId &&

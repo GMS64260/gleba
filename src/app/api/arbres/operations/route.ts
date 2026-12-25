@@ -18,6 +18,7 @@ import { whereOperationsArbreAnnee } from "@/lib/verger/annee-operation"
 import { resoudreOperateurExploitation } from "@/lib/tracabilite/operateur-exploitation"
 import { lireDelaiEtNatureDeclares } from "@/lib/phyto/delai-avant-recolte"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
+import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
 
 // Types d'opérations
 export const TYPES_OPERATIONS = [
@@ -174,6 +175,10 @@ export async function POST(request: NextRequest) {
         : new Date()
     if (Number.isNaN(date.getTime())) {
       return NextResponse.json({ error: "Date de réalisation invalide" }, { status: 400 })
+    }
+    // Réalisée, elle porte une dépense et, pour un traitement, une ligne du registre.
+    if (fait && apresDemain(date)) {
+      return NextResponse.json({ error: MESSAGE_REALISEE_FUTURE, champ: "date" }, { status: 400 })
     }
 
     const operation = await prisma.$transaction(async (tx) => {

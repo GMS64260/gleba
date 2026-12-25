@@ -22,6 +22,10 @@ export interface AccueilEnTeteProps {
   fenetre: PhraseFenetre | null
   /** Météo en cours de lecture : la ligne reste réservée, sans texte inventé. */
   chargementFenetre?: boolean
+  /** La météo n'a pas répondu : ne pas accuser une parcelle manquante. */
+  erreurFenetre?: boolean
+  /** Compte sans accès à la météo : aucune fenêtre à annoncer. */
+  sansMeteo?: boolean
   /** Température actuelle, en tête de la ligne sur téléphone (le bandeau météo n'y est pas). */
   temperature?: number | null
   /** Actions supplémentaires à droite (bouton Personnaliser). */
@@ -36,7 +40,7 @@ export function libelleDate(dateIso: string): string {
   return texte.charAt(0).toUpperCase() + texte.slice(1)
 }
 
-export function AccueilEnTete({ date, fenetre, chargementFenetre = false, temperature, actions, className }: AccueilEnTeteProps) {
+export function AccueilEnTete({ date, fenetre, chargementFenetre = false, erreurFenetre = false, sansMeteo = false, temperature, actions, className }: AccueilEnTeteProps) {
   return (
     <PageEntete id="aujourdhui" className={className} description={<div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className="min-h-6 font-medium text-encre">
@@ -49,7 +53,7 @@ export function AccueilEnTete({ date, fenetre, chargementFenetre = false, temper
             </>
           )}
         </span>
-        <span aria-hidden>·</span>
+        {!sansMeteo && <span aria-hidden>·</span>}
         <span aria-live="polite">
           {typeof temperature === "number" && (
             <span className="font-semibold text-encre lg:hidden">
@@ -68,6 +72,8 @@ export function AccueilEnTete({ date, fenetre, chargementFenetre = false, temper
             </>
           ) : chargementFenetre ? (
             <span className="text-ardoise/70">Fenêtre de travail : lecture de la météo…</span>
+          ) : sansMeteo ? null : erreurFenetre ? (
+            <span>Fenêtre de travail : météo indisponible pour le moment.</span>
           ) : (
             <span>Fenêtre de travail : indisponible sans parcelle géolocalisée.</span>
           )}

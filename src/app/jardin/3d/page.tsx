@@ -30,6 +30,7 @@ import { useExploitation } from "@/hooks/use-exploitation"
 import { useFondPlan } from "@/hooks/use-fond-plan"
 import { useGardenLayers } from "@/hooks/use-garden-layers"
 import { projeterGpsSurPlan } from "@/lib/gps-plan-utils"
+import { placerPlanches } from "@/lib/jardin/grille-planches"
 import { phraseEtatEau } from "@/lib/jardin/phrases-eau"
 import { lienPlan2D, lireArrosagePlan, lireDatePlan, urlPlanJardin } from "@/lib/jardin/url-plan"
 import { jourCivilStocke, jourLocalISO, libelleJourCivil } from "@/lib/jour-civil"
@@ -272,7 +273,12 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
       setPlanchesNues(campagne.resultat.map(p => ({ ...p, cultures: [] })))
     }
   }, [campagne.resultat])
-  const planchesAnnee = Array.isArray(campagne.resultat) ? campagne.resultat : planchesNues
+  // Une planche jamais placée (créée depuis Maraîchage) prend la même place
+  // qu'en 2D : toutes s'empilaient à l'origine de la scène.
+  const planchesAnnee = React.useMemo(() => {
+    const lues = Array.isArray(campagne.resultat) ? campagne.resultat : planchesNues
+    return lues && placerPlanches(lues).planches
+  }, [campagne.resultat, planchesNues])
   const echecAnnee = !campagne.chargement && !Array.isArray(campagne.resultat)
 
   React.useEffect(() => {

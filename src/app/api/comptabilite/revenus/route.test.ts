@@ -151,3 +151,10 @@ describe('Transactions et périmètre comptable commun',()=>{
   expect((await GET(new NextRequest('http://localhost/api/comptabilite/revenus?year=x'))).status).toBe(400)
  })
 })
+
+it('nomme les catégories de la boutique comme celles saisies à la main',async()=>{
+  const vente=(id:number,categorie:string)=>({...miroirs[0],id,sourceType:'commande_boutique',sourceId:id,clientNom:'Client fictif',categorie,montant:10})
+  mocks.ventes.mockResolvedValue([vente(91,'transformations'),vente(92,'miel'),vente(93,'fleurs'),{...vente(94,'transformation'),auto:false,sourceType:null,sourceId:null}])
+  const j=await(await GET(new NextRequest('http://localhost/api/comptabilite/revenus?year=2026'))).json()
+  expect(j.data.map((l:{categorie:string})=>l.categorie).sort()).toEqual(['Fleurs','Miel','Transformation','Transformation'])
+})

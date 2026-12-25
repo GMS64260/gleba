@@ -7,6 +7,7 @@
 
 import * as React from "react"
 import { useDevise } from "@/hooks/use-devise"
+import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
 import { formatMontantDevise } from "@/lib/format-utils"
 import Link from "next/link"
 import { getAvailableYears } from "@/components/year-selector"
@@ -218,8 +219,8 @@ export default function CoutsProductionPage() {
   // (sinon la salve « année par défaut » peut écraser celle de l'année choisie).
   const [yearHydrated, setYearHydrated] = React.useState(false)
   React.useEffect(() => {
-    const stored = window.localStorage.getItem("gleba_compta_year")
-    if (stored && /^\d{4}$/.test(stored)) {
+    const stored = lireAnneeMemorisee(window.localStorage.getItem("gleba_compta_year"))
+    if (stored) {
       const y = parseInt(stored, 10)
       setSelectedYear((prev) => (y !== prev ? y : prev))
     }
@@ -228,7 +229,7 @@ export default function CoutsProductionPage() {
   }, [])
   React.useEffect(() => {
     // Ne persiste qu'après la lecture initiale, sinon le fallback écrase la préférence.
-    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", String(selectedYear))
+    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", anneeAMemoriser(selectedYear))
   }, [yearHydrated, selectedYear])
 
   // QA Camille 2026-05-15 — bonus : plage factorisée [N+1 … N-4]
@@ -360,15 +361,15 @@ export default function CoutsProductionPage() {
 
       <main className="container mx-auto px-4 py-8 max-w-[1600px]">
         {/* Title + Back + Year selector */}
-        <div className="flex items-center justify-between mb-6">
-          <div className="flex items-center gap-3">
-            <Link href="/comptabilite">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <Link href="/comptabilite" className="shrink-0">
               <Button variant="ghost" size="sm">
                 <ArrowLeft className="h-4 w-4 mr-2" />
                 Comptabilité
               </Button>
             </Link>
-            <div className="w-10 h-10 rounded-lg bg-teal-100 flex items-center justify-center">
+            <div className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-teal-100 sm:flex">
               <BarChart3 className="h-5 w-5 text-teal-700" />
             </div>
             <h1 className="text-xl font-semibold text-slate-800">Coûts de production</h1>

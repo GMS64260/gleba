@@ -250,15 +250,11 @@ function PluviometriePlancheInterne({ plancheId, sansCumul7j = false }: Props) {
         </div>
       )}
 
-      {/* Jours sans pluie */}
-      {joursSansPluie > 0 && (
+      {/* Jours sans pluie, aujourd'hui compris : 1 veut dire qu'il a plu hier */}
+      {joursSansPluie > 1 && (
         <div className="flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-md px-2.5 py-1.5">
           <Droplets className="h-3.5 w-3.5 flex-shrink-0" />
-          <span>
-            {joursSansPluie === 1
-              ? "Pas de pluie significative hier"
-              : `${joursSansPluie} jours sans pluie significative`}
-          </span>
+          <span>{joursSansPluie} jours sans pluie significative</span>
         </div>
       )}
 

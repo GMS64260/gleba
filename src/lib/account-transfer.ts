@@ -1207,7 +1207,6 @@ export async function importAccount(
     }
 
     // 3) Patches différés (FK en avant / cycles)
-    let patched = 0
     for (const p of pending) {
       const targetMap = idMap.get(p.targetModel)
       const newFk = targetMap?.get(p.oldValue)
@@ -1219,7 +1218,6 @@ export async function importAccount(
           data: { [p.fkField]: newFk },
         })
         await tx.$executeRawUnsafe("RELEASE SAVEPOINT sp_patch")
-        patched++
       } catch {
         /* ligne disparue / contrainte : on laisse la FK à null (savepoint) */
         await tx.$executeRawUnsafe("ROLLBACK TO SAVEPOINT sp_patch").catch(() => {})
@@ -1285,7 +1283,6 @@ export async function importAccount(
     // Une seule station active, comme à l'écran : celle de la sauvegarde.
     const stationsActives = (data.StationMeteo ?? []).filter((station) => station.active === true).flatMap((station) => idMap.get("StationMeteo")?.get(station.id) ?? []) as string[]
     if (stationsActives.length) await tx.stationMeteo.updateMany({ where: { userId, active: true, id: { notIn: stationsActives } }, data: { active: false } })
-    if (patched) warnings.push(`${patched} référence(s) différée(s) reconnectée(s).`)
     for (const [modele, nombre] of conservees) warnings.push(avertissementConservees(modele, nombre))
 
     // Revue Codex du 2026-11-12 (CAP-01) : une journée d'agrégat restaurée

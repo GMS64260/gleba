@@ -52,6 +52,8 @@ vi.mock("@/lib/prisma", () => {
   return { default: client }
 })
 
+import { parcelleCarreeAutour } from "@/lib/onboarding-config"
+
 import { POST } from "./route"
 
 const request = (body: unknown) =>
@@ -147,6 +149,58 @@ describe("POST /api/onboarding/configurer", () => {
     expect(mocks.parcelleCreate).not.toHaveBeenCalled()
     expect(mocks.parcelleUpdate).not.toHaveBeenCalled()
     expect(mocks.exploitationUpdate).not.toHaveBeenCalled()
+  })
+
+  describe("retour en arrière pour corriger la commune", () => {
+    // Ce que l'étape a écrit au premier passage : Saint-Denis (93) choisi à la
+    // place de Saint-Denis de La Réunion.
+    const auto = parcelleCarreeAutour(48.9362, 2.3574)
+    const parcelleAuto = {
+      id: "parc-1", nom: "Ferme des Troi Chênes",
+      geometry: auto.geometry, centroidLat: auto.centroidLat, centroidLng: auto.centroidLng,
+      notes: "Position approximative : centre de Saint-Denis. Affinez le contour depuis la carte.",
+    }
+    const fiche = {
+      raisonSociale: "Ferme des Troi Chênes", codePostal: "93200", ville: "Saint-Denis",
+      adresseSiege: "", siret: null, identifiantLegal: null,
+    }
+    const corps = {
+      etape: "exploitation",
+      nomExploitation: "Ferme des Trois Chênes",
+      commune: { nom: "Saint-Denis", codePostal: "97400", lat: -20.8907, lng: 55.4551 },
+      zoneClimat: null,
+    }
+
+    it("déplace la parcelle posée par le parcours et corrige le nom et le code postal", async () => {
+      mocks.exploitationFindUnique.mockResolvedValue(fiche)
+      mocks.parcelleFindMany.mockResolvedValue([parcelleAuto])
+      const j = await (await POST(request(corps))).json()
+      expect(j.parcelle).toEqual({ id: "parc-1", nom: "Ferme des Trois Chênes", action: "recalee" })
+      expect(mocks.parcelleCreate).not.toHaveBeenCalled()
+      const maj = mocks.parcelleUpdate.mock.calls[0][0].data
+      expect(maj.centroidLat).toBeCloseTo(-20.8907, 5)
+      expect(maj.nom).toBe("Ferme des Trois Chênes")
+      expect(mocks.exploitationUpdate).toHaveBeenCalledWith({
+        where: { userId: "u1" },
+        data: { raisonSociale: "Ferme des Trois Chênes", codePostal: "97400", ville: "Saint-Denis" },
+      })
+    })
+
+    it("laisse en place une parcelle dont le contour a été repris sur la carte", async () => {
+      mocks.exploitationFindUnique.mockResolvedValue(fiche)
+      const contour = JSON.stringify({ type: "Polygon", coordinates: [[[2.35, 48.93], [2.36, 48.93], [2.36, 48.94], [2.35, 48.93]]] })
+      mocks.parcelleFindMany.mockResolvedValue([{ ...parcelleAuto, geometry: contour }])
+      const j = await (await POST(request(corps))).json()
+      expect(j.parcelle.action).toBe("existante")
+      expect(mocks.parcelleUpdate).not.toHaveBeenCalled()
+    })
+
+    it("ne réécrit pas une identité de facturation déjà remplie", async () => {
+      mocks.exploitationFindUnique.mockResolvedValue({ ...fiche, siret: "73282932000074", adresseSiege: "1 rue du Pré" })
+      mocks.parcelleFindMany.mockResolvedValue([parcelleAuto])
+      await POST(request(corps))
+      expect(mocks.exploitationUpdate).not.toHaveBeenCalled()
+    })
   })
 
   it("crée réellement planche, arbre et lots — ce que l'ancien wizard jetait", async () => {

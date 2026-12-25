@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/table"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
+import { formatNombre } from "@/lib/format-utils"
 
 interface CulturePrevue {
   plancheId: string
@@ -438,7 +439,7 @@ function CreerCulturesContent() {
                         <TableCell>{formatSemaine(c.semaineSemis)}</TableCell>
                         <TableCell>{formatSemaine(c.semainePlantation)}</TableCell>
                         <TableCell>{formatSemaine(c.semaineRecolte)}</TableCell>
-                        <TableCell>{c.surface.toFixed(1)} m²</TableCell>
+                        <TableCell>{formatNombre(c.surface, 1)} m²</TableCell>
                       </TableRow>
                     )
                   })}

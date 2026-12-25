@@ -149,6 +149,43 @@ describe('récoltes prévues par mois : suggestion de rotation sans date', () =>
   })
 })
 
+describe('récoltes prévues : suggestion plantée à l’automne, récoltée l’année suivante', () => {
+  // Ail : plantation S42, récolte S28 de l'année suivante.
+  const itpAil = {
+    id: 'itp-ail', especeId: 'Radis', espece: { couleur: null }, userId: null, zoneClimat: null,
+    semaineSemis: null, semainePlantation: 42, semaineRecolte: 28, dureeCulture: 270, nbRangs: 4, espacement: 12,
+  }
+  const plancheAil = {
+    ...planche, rotationId: 'rot', annee: 2026,
+    rotation: { nbAnnees: 1, details: [{ annee: 1, itpId: 'itp-ail', itp: itpAil }] },
+    cultures: [],
+  }
+  const maintenant = new Date(2026, 2, 10)
+
+  it('compte la récolte l’année où elle aura lieu, par mois comme par semaines', async () => {
+    // Seule la rotation de 2026 est suggérée : 2027 porte déjà une culture.
+    m.db.planche.findMany.mockImplementation(async (args: { include: { cultures: { where: { annee: number } } } }) =>
+      args.include.cultures.where.annee === 2026
+        ? [plancheAil]
+        : [{ ...plancheAil, cultures: [{ especeId: 'Radis', espece: { nom: 'Radis' }, itpId: 'itp-ail' }] }])
+
+    for (const groupBy of ['mois', 'semaine'] as const) {
+      const en2026 = await getRecoltesPrevuesDetail('moi', 2026, groupBy, maintenant)
+      expect(en2026.projectionSuggestionsKg).toBe(0)
+      const en2027 = await getRecoltesPrevuesDetail('moi', 2027, groupBy, maintenant)
+      expect(en2027.projectionSuggestionsKg).toBe(20)
+      expect(en2027.periodes[groupBy === 'mois' ? 6 : 27].totalKg).toBe(20)
+    }
+  })
+
+  it('ne reporte pas une plantation de l’an passé jamais créée', async () => {
+    m.db.planche.findMany.mockImplementation(async (args: { include: { cultures: { where: { annee: number } } } }) =>
+      args.include.cultures.where.annee === 2026 ? [plancheAil] : [])
+    const en2027 = await getRecoltesPrevuesDetail('moi', 2027, 'mois', new Date(2027, 0, 15))
+    expect(en2027.projectionSuggestionsKg).toBe(0)
+  })
+})
+
 describe('semaine d’une date stockée : jour civil, pas instant + 12 h', () => {
   it('un semis coché « fait » un dimanche à 15 h reste dans sa semaine', async () => {
     // Dimanche 21 mars 2027, 15:00 locales : l'étape marquée faite porte l'instant du clic.

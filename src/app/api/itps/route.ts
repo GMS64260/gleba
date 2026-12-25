@@ -28,7 +28,7 @@ import {
   nomItpDepuisSaisie,
 } from '@/lib/itp-nom'
 import { zoneEffectiveUser } from '@/lib/terroir'
-import { appliquerDecalageItp, decalageItpPourLecteur } from '@/lib/calendrier-climat'
+import { appliquerDecalageItp, decalageDansLAnnee, decalageItpPourLecteur } from '@/lib/calendrier-climat'
 import { especeDeLItineraire, whereItpApplicable, whereItpUtilisable } from '@/lib/itp-acces'
 
 const SORT_FIELDS = new Set([
@@ -246,7 +246,7 @@ export async function GET(request: NextRequest) {
         const decalage = decalageItpPourLecteur(itp, userZone, userId)
         return {
           ...appliquerDecalageItp(itp, decalage),
-          decalageClimatiqueApplique: decalage,
+          decalageClimatiqueApplique: decalageDansLAnnee(itp, decalage),
           zoneClimatCible: userZone,
         }
       })

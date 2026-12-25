@@ -453,7 +453,7 @@ function EspecesReferentiel() {
               className="flex items-center gap-1"
             >
               <Icon className="h-4 w-4" />
-              <span className="hidden sm:inline">{label}</span>
+              <span>{label}</span>
             </TabsTrigger>
           ))}
         </TabsList>

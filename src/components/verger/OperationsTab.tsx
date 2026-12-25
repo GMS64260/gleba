@@ -40,7 +40,8 @@ import {
   operationArbreDansAnnee,
   resumeCoutOperations,
 } from "@/lib/verger/annee-operation"
-import { symboleDevise, formatMontantDevise } from "@/lib/format-utils"
+import { symboleDevise, formatMontantDevise, todayLocalISO } from "@/lib/format-utils"
+import { MESSAGE_REALISEE_FUTURE } from "@/lib/interventions/date-realisee"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 import { lireArbreOuverture, operationsDeLArbre } from "@/lib/verger/lien-operations-arbre"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
@@ -471,6 +472,10 @@ export function OperationsTab({ annee }: OperationsTabProps) {
       })
       return
     }
+    if (newOperation.fait && date > todayLocalISO()) {
+      toast({ title: "Date à corriger", description: MESSAGE_REALISEE_FUTURE, variant: "destructive" })
+      return
+    }
     const lectureCout = lireCoutOperation(newOperation.cout)
     if ("refus" in lectureCout) {
       toast({ title: "Coût à corriger", description: lectureCout.refus, variant: "destructive" })
@@ -743,6 +748,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                 <Input
                   name="date"
                   type="date"
+                  max={newOperation.fait ? todayLocalISO() : undefined}
                   value={newOperation.date}
                   onChange={(e) => setNewOperation((prev) => ({ ...prev, date: e.target.value }))}
                   onBlur={(e) => {

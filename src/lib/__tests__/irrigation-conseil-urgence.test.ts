@@ -47,7 +47,9 @@ describe("resumeMeteo", () => {
     // Bruines de 1 et 2 mm : pas significatives (seuil 3 mm).
     expect(r.joursSansPluie).toBe(3)
     expect(r.joursAvantPluie).toBe(2)
-    expect(r.pluiePrevue48h).toBe(6)
+    // 48 h : aujourd'hui et demain ; les 6 mm d'après-demain sont dans les 5 jours.
+    expect(r.pluiePrevue48h).toBe(0)
+    expect(r.pluiePrevue5j).toBe(6)
     expect(r.pluie48hPassees).toBe(3)
   })
 
@@ -66,6 +68,8 @@ describe("resumeMeteo", () => {
     expect(r.pluie7jPassees).toBe(10)
     // Annoncée, pas reçue (revue du 2026-10-28) : la pluie du jour est prévue.
     expect(r.pluiePrevue48h).toBe(12)
+    // La pluie à 5 jours contient celle des 48 h : jamais « 12 mm (48h), 0 mm (5j) ».
+    expect(r.pluiePrevue5j).toBe(12)
     // …et aujourd'hui reste un jour sans pluie reçue (6 mm hier : 1 jour).
     expect(r.joursSansPluie).toBe(1)
   })

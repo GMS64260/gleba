@@ -48,7 +48,7 @@ function tailleLisible(octets: number): string {
     valeur /= 1024
     unite += 1
   }
-  return `${valeur.toFixed(unite === 0 ? 0 : 1)} ${TAILLES[unite]}`
+  return `${valeur.toFixed(unite === 0 ? 0 : 1).replace(".", ",")} ${TAILLES[unite]}`
 }
 
 export default function ApercuDocumentPage() {

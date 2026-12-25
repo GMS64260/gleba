@@ -75,8 +75,9 @@ export function TuileRecoltesSemaine({ recoltes, chargement, rang }: TuileRecolt
     if (resultat.recolteId !== null) setDerniereRecolte({ id: resultat.recolteId, cultureId: r.cultureId, nom: r.especeNom })
     notifierEnregistrement({
       titre: "Récolte notée",
-      detail: `${quantite.toLocaleString("fr-FR")} ${r.unite} · ${r.especeNom}${r.plancheNom ? ` · ${r.plancheNom}` : ""}`,
+      detail: resultat.avertissement ?? `${quantite.toLocaleString("fr-FR")} ${r.unite} · ${r.especeNom}${r.plancheNom ? ` · ${r.plancheNom}` : ""}`,
       annuler: () => annuler(r),
+      recolte: resultat.reponse,
     })
   }
 

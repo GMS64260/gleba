@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Pencil, Trash2, Move } from "lucide-react"
 import { calculateSurfaceHa } from "@/lib/geo-utils"
 import type { Feature, Geometry } from "geojson"
+import { formatNombre } from "@/lib/format-utils"
 
 const MapContainer = dynamic(
   () => import("@/components/carte/MapContainer"),
@@ -17,9 +18,11 @@ const EditingTools = dynamic(() => import("@/components/carte/EditingTools"), { 
 interface ParcelleFormMapProps {
   geometry: string | null
   onGeometryChange: (geojson: string | null) => void
+  /** Tracé commencé ou sommets déplacés sans « Valider » : le contour affiché n'est pas encore celui du formulaire. */
+  onContourEnCours?: (enCours: boolean) => void
 }
 
-export function ParcelleFormMap({ geometry, onGeometryChange }: ParcelleFormMapProps) {
+export function ParcelleFormMap({ geometry, onGeometryChange, onContourEnCours }: ParcelleFormMapProps) {
   const [isDrawing, setIsDrawing] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
   const [editMode, setEditMode] = useState<"vertices" | "move">("vertices")
@@ -33,6 +36,11 @@ export function ParcelleFormMap({ geometry, onGeometryChange }: ParcelleFormMapP
   const [carte, setCarte] = useState<any>(null)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const polygonLayerRef = useRef<any>(null)
+
+  const contourEnCours = isDrawing || isEditing
+  useEffect(() => {
+    onContourEnCours?.(contourEnCours)
+  }, [contourEnCours, onContourEnCours])
 
   // Calculer la surface quand la geometrie change
   useEffect(() => {
@@ -134,7 +142,7 @@ export function ParcelleFormMap({ geometry, onGeometryChange }: ParcelleFormMapP
 
   const surfaceDisplay = surface
     ? surface >= 1
-      ? `${surface.toFixed(2)} ha`
+      ? `${formatNombre(surface, 2)} ha`
       : `${Math.round(surface * 10000)} m\u00B2`
     : null
 
@@ -186,9 +194,14 @@ export function ParcelleFormMap({ geometry, onGeometryChange }: ParcelleFormMapP
             </>
           )}
           {isDrawing && (
-            <span className="text-sm text-emerald-600 font-medium">
-              Cliquez sur la carte pour dessiner le contour...
-            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-sm text-emerald-600 font-medium">
+                Cliquez sur la carte pour dessiner le contour...
+              </span>
+              <Button type="button" variant="outline" size="sm" onClick={() => setIsDrawing(false)}>
+                Annuler
+              </Button>
+            </div>
           )}
           {isEditing && (
             <div className="flex flex-wrap items-center gap-1">

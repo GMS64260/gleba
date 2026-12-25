@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { MapPin, ArrowLeft, AlertTriangle } from 'lucide-react'
+import { formatSurface } from '@/components/parcelles/parcelle-constants'
 import { libelleIrrigation } from '@/lib/planches/libelle-irrigation'
 
 interface ParcellePlanche {
@@ -117,11 +118,9 @@ export default function ParcelleDetailPage({ params }: PageProps) {
         <div className="mb-4 p-3 rounded-lg border border-amber-300 bg-amber-50 flex items-start gap-2 text-sm">
           <AlertTriangle className="h-4 w-4 text-amber-600 flex-shrink-0 mt-0.5" />
           <p className="text-amber-800">
-            <strong>Incohérence détectée.</strong> Vos planches couvrent seulement{" "}
-            <strong>{Math.round(planchesSurfaceM2)} m²</strong> sur{" "}
-            <strong>{parcelle.surface?.toFixed(2)} ha</strong> déclarés (
-            {((ratio ?? 0) * 100).toFixed(2)}%). Vérifiez la surface de la parcelle ou ajoutez les
-            planches manquantes.
+            Vos planches couvrent <strong>{Math.round(planchesSurfaceM2)} m²</strong> sur les{" "}
+            <strong>{formatSurface(parcelle.surface)}</strong> de la parcelle. Si toutes vos planches
+            sont saisies, vérifiez le contour de la parcelle sur la carte.
           </p>
         </div>
       )}
@@ -140,7 +139,7 @@ export default function ParcelleDetailPage({ params }: PageProps) {
               <tr>
                 <td className="py-2 text-muted-foreground w-1/3">Surface</td>
                 <td className="py-2 font-medium">
-                  {parcelle.surface != null ? `${parcelle.surface.toFixed(2)} ha` : '-'}
+                  {formatSurface(parcelle.surface)}
                 </td>
               </tr>
               {parcelle.couches.length > 0 && (

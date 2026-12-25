@@ -227,6 +227,16 @@ describe("annonceSauvegarde", () => {
       description: "Certaines positions n'ont pas pu être enregistrées",
     })
   })
+
+  it("refus : nomme l'élément, sa raison et le nombre d'autres", () => {
+    const dire = (autres: number) => annonceSauvegarde({
+      envoyes: 3, differes: 0, reussi: false,
+      refus: { element: "arbre « Pommier »", motif: "Le nom de l'arbre est obligatoire.", autres },
+    })
+    expect(dire(0)).toEqual({ variant: "destructive", title: "Non enregistré : arbre « Pommier »", description: "Le nom de l'arbre est obligatoire." })
+    expect(dire(1)?.description).toBe("Le nom de l'arbre est obligatoire. Un autre élément est dans le même cas.")
+    expect(dire(2)?.description).toBe("Le nom de l'arbre est obligatoire. 2 autres éléments sont dans le même cas.")
+  })
 })
 
 describe("champsPersistes", () => {

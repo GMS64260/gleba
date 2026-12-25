@@ -2,6 +2,7 @@ import * as React from "react"
 
 import { toast } from "@/hooks/use-toast"
 import { ToastAction } from "@/components/ui/toast"
+import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
 
 /**
  * Confirmation unique d'un enregistrement (récolte notée, arrosage, soin,
@@ -23,11 +24,13 @@ export interface EnregistrementNotifie {
   annuler?: () => Promise<void> | void
   /** Libellé du bouton d'annulation. */
   libelleAnnuler?: string
+  /** Réponse de `POST /api/recoltes` : un délai avant récolte en cours s'affiche à la place du détail, avec le même bouton. */
+  recolte?: unknown
 }
 
 export const DUREE_ANNULATION_MS = 8000
 
-export function notifierEnregistrement({ titre, detail, annuler, libelleAnnuler = "Annuler" }: EnregistrementNotifie) {
+export function notifierEnregistrement({ titre, detail, annuler, libelleAnnuler = "Annuler", recolte }: EnregistrementNotifie) {
   const action = annuler
     ? (
         <ToastAction
@@ -48,5 +51,7 @@ export function notifierEnregistrement({ titre, detail, annuler, libelleAnnuler 
         </ToastAction>
       )
     : undefined
-  return toast({ title: titre, description: detail, action, duration: DUREE_ANNULATION_MS })
+  toast({ title: titre, description: detail, action, duration: DUREE_ANNULATION_MS })
+  // Un seul message tient à l'écran : l'avertissement passe donc en dernier.
+  signalerAvertissementsRecolte(recolte, (message) => toast({ ...message, action }))
 }

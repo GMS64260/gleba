@@ -306,10 +306,11 @@ describe.skipIf(!active)('registre phyto : semences et plants traités (tableaux
     expect(valeur(c, 'SIRET détenteur')).toBe('11111111100013')
     expect(valeur(c, 'Produit')).toBe(PRODUIT_C)
     expect(valeur(c, 'N° AMM')).toBe('2100123')
-    expect(valeur(c, 'Dose (valeur)')).toBe('0.6')
+    // Virgule décimale, pour un tableur français.
+    expect(valeur(c, 'Dose (valeur)')).toBe('0,6')
     expect(valeur(c, 'Unité de dose')).toBe('L/t')
     expect(valeur(c, "Localisation de l'installation de traitement (GPS WGS84)")).toBe('43.30123 , -0.36988')
-    expect(valeur(c, 'Quantité de semences ou plants traitée (valeur)')).toBe('1.5')
+    expect(valeur(c, 'Quantité de semences ou plants traitée (valeur)')).toBe('1,5')
     expect(valeur(c, 'Quantité de semences ou plants traitée (unité)')).toBe('t')
     expect(valeur(c, 'Culture')).toBe('Pomme de terre (plants)')
     expect(valeur(c, 'N° lot')).toBe('PLANT-2026-07')
@@ -322,7 +323,7 @@ describe.skipIf(!active)('registre phyto : semences et plants traités (tableaux
     expect(valeur(d, 'Produit')).toBe(PRODUIT_D)
     expect(valeur(d, 'Substance active')).toBe('fludioxonil ; métalaxyl-M')
     expect(valeur(d, 'Localisation de la surface semée (GPS WGS84)')).toBe('43.29512 , -0.37079')
-    expect(valeur(d, 'Surface semée (ha)')).toBe('0.25')
+    expect(valeur(d, 'Surface semée (ha)')).toBe('0,25')
     expect(valeur(d, 'Surface traitée (ha)')).toBe('')
     expect(valeur(d, 'Densité de semis (valeur)')).toBe('80000')
     expect(valeur(d, 'Densité de semis (unité)')).toBe('semences/ha')
@@ -587,7 +588,7 @@ describe.skipIf(!active)('registre phyto : semences et plants traités (tableaux
       'Substance active': 'SUBSTANCE-SUPPRIMEE',
       'N° lot': `LOT-SUPPR-D-${suffixe}`,
       'Surface traitée (ha)': '',
-      'Surface semée (ha)': '0.3',
+      'Surface semée (ha)': '0,3',
       'Densité de semis (valeur)': '60000',
       'Densité de semis (unité)': 'semences/ha',
       "RPG : numéro d'îlot": '7',
@@ -607,16 +608,16 @@ describe.skipIf(!active)('registre phyto : semences et plants traités (tableaux
     const csvC = await exportCsv(A, '2026-03-12', '2026-03-12')
     expect(csvC.texte.split('Rectifications et suppressions')[0]).not.toContain(PRODUIT_C)
     const modifC = csvC.rectifications.find((x) => x['Action'] === 'modification')!
-    expect(modifC['Quantité de semences ou plants traitée (valeur)']).toBe('1.5')
+    expect(modifC['Quantité de semences ou plants traitée (valeur)']).toBe('1,5')
     const supprC = csvC.rectifications.find((x) => x['Motif'] === 'Suppression C')!
     expect(supprC).toMatchObject({
       "Type d'utilisation": 'Traitement de semences ou de plants',
       'Produit': PRODUIT_C,
       'N° AMM': '2100123',
-      'Dose (valeur)': '0.6',
+      'Dose (valeur)': '0,6',
       'Unité de dose': 'L/t',
       'N° lot': 'PLANT-2026-07',
-      'Quantité de semences ou plants traitée (valeur)': '1.8',
+      'Quantité de semences ou plants traitée (valeur)': '1,8',
       'Quantité de semences ou plants traitée (unité)': 't',
       "Localisation de l'installation de traitement (GPS WGS84)": '43.30123 , -0.36988',
       'Surface semée (ha)': '',

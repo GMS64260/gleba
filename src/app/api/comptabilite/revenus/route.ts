@@ -26,6 +26,8 @@ const SOURCES: Record<string, { source: string; prefixe: string; categorie: stri
 const CATEGORIES: Record<string, string> = {
   legumes: 'Légumes', fruits: 'Fruits', bois: 'Bois', oeufs: 'Œufs', viande: 'Viande', lait: 'Lait',
   fromage: 'Fromage', produits_ruche: 'Produits de la ruche', transformation: 'Transformation',
+  // Catégories des produits de la boutique.
+  transformations: 'Transformation', miel: 'Miel', fleurs: 'Fleurs',
   animal_vivant: 'Animaux vivants', service: 'Services', epicerie: 'Épicerie', autre: 'Autre',
 }
 interface Revenu {

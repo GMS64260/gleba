@@ -30,6 +30,7 @@ import { etatCulture } from '@/lib/cultures/etat'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
 import { typeSousAbri } from '@/lib/irrigation/abri'
 import { joursEntre, sourceSol } from '@/lib/irrigation/bilan-sol'
+import { lieuMeteo, parcelleDeRepli, sansLieu } from '@/lib/irrigation/parcelle-repli'
 import type { CauseSansMeteo } from '@/lib/irrigation/meteo-indisponible'
 import type { Prisma } from '@prisma/client'
 
@@ -63,6 +64,9 @@ export async function GET(request: NextRequest) {
 
     // ── Calcul complet ──────────────────────────────────────────
 
+    // Planches sans parcelle localisée : météo et sol de la parcelle de repli.
+    const repli = await parcelleDeRepli(userId)
+
     // Récupérer les cultures actives (non terminées) avec leurs planches et parcelles
     // Mêmes cultures que les lignes « à arroser » (revue du 2026-10-10) : une
     // culture finie non clôturée ne doit pas sortir « critique » ici.
@@ -70,9 +74,17 @@ export async function GET(request: NextRequest) {
       userId,
       terminee: null,
       AND: [cultureIrrigationDemarreeWhere, whereCulturesEnPlace(new Date().getFullYear())],
-      planche: parcelleId
-        ? { is: { parcelleGeoId: parcelleId } }
-        : { isNot: null },
+      planche: !parcelleId
+        ? { isNot: null }
+        // Sur la parcelle de repli figurent aussi les planches qu'elle calcule :
+        // la page Météo répondait « Aucune culture active » à leur sujet.
+        : repli?.id === parcelleId
+          ? { is: { OR: [
+              { parcelleGeoId: parcelleId },
+              { parcelleGeoId: null },
+              { parcelleGeo: { is: { OR: [{ centroidLat: null }, { centroidLng: null }] } } },
+            ] } }
+          : { is: { parcelleGeoId: parcelleId } },
     }
 
     const cultures = await prisma.culture.findMany({
@@ -116,20 +128,6 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ ...result, cached: false, cachedAt: new Date().toISOString(), cacheAgeMinutes: 0 })
     }
 
-    // Fallback coords : première parcelle géo de l'utilisateur
-    let fallbackLat: number | null = null
-    let fallbackLng: number | null = null
-    const premiereParcelle = await prisma.parcelleGeo.findFirst({
-      where: { userId, centroidLat: { not: null }, centroidLng: { not: null } },
-      select: { centroidLat: true, centroidLng: true, typeSol: true },
-    })
-    if (premiereParcelle?.centroidLat && premiereParcelle?.centroidLng) {
-      fallbackLat = premiereParcelle.centroidLat
-      fallbackLng = premiereParcelle.centroidLng
-    }
-    // Même repli que le conseil des tâches : météo ET sol de la première parcelle.
-    const solParcelleRepli = premiereParcelle?.typeSol ?? null
-
     // Regrouper les cultures par coordonnées de parcelle (évite les appels API redondants)
     const parCoords = new Map<string, {
       lat: number
@@ -141,12 +139,12 @@ export async function GET(request: NextRequest) {
     const sansCoordonnees: typeof cultures = []
 
     for (const culture of cultures) {
-      const lat = culture.planche?.parcelleGeo?.centroidLat ?? fallbackLat
-      const lng = culture.planche?.parcelleGeo?.centroidLng ?? fallbackLng
-      if (!lat || !lng) {
+      const lieu = lieuMeteo(culture.planche?.parcelleGeo, repli)
+      if (!lieu) {
         sansCoordonnees.push(culture)
         continue
       }
+      const { lat, lng } = lieu
 
       const key = `${Math.round(lat * 100)}_${Math.round(lng * 100)}`
       if (!parCoords.has(key)) {
@@ -254,7 +252,7 @@ export async function GET(request: NextRequest) {
             surface,
             retentionEau: culture.planche!.retentionEau,
             typeSol: culture.planche!.typeSol,
-            typeSolParcelle: culture.planche!.parcelleGeo ? culture.planche!.parcelleGeo.typeSol : solParcelleRepli,
+            typeSolParcelle: culture.planche!.parcelleGeo ? culture.planche!.parcelleGeo.typeSol : repli?.typeSol ?? null,
             irrigation: culture.planche!.irrigation,
           },
           sousAbri,
@@ -262,6 +260,7 @@ export async function GET(request: NextRequest) {
 
         recommandationsCultures.push({
           ...reco,
+          ...(repli?.mention && sansLieu(culture.planche?.parcelleGeo) ? { conseilMessage: `${reco.conseilMessage} ${repli.mention}` } : {}),
           // Jour du lieu, comme le bilan et « Arrosée aujourd'hui » (QA cmv3jatw8).
           ...contexte(culture, dernierArrosageDuLieu(meteo, culture.derniereIrrigation, arrosages.get(culture.id) ?? [])?.date ?? null),
           sansMeteo: null,

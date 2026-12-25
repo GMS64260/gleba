@@ -18,6 +18,7 @@ import { supprimerPlancheVerifiee } from "@/components/planches/suppression-plan
 import { EditableSelectCell } from "@/components/planches/EditableSelectCell"
 import { CompleterTerrainDialog } from "@/components/planches/CompleterTerrainDialog"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
+import { formatNombre } from "@/lib/format-utils"
 
 // Type pour les planches
 interface PlancheWithRelations {
@@ -69,7 +70,7 @@ const createColumns = (onUpdate: () => void): ColumnDef<PlancheWithRelations>[] 
     header: "Largeur (m)",
     cell: ({ getValue }) => {
       const val = getValue() as number | null
-      return val ? val.toFixed(2) : "-"
+      return val ? formatNombre(val, 2) : "-"
     },
   },
   {
@@ -77,7 +78,7 @@ const createColumns = (onUpdate: () => void): ColumnDef<PlancheWithRelations>[] 
     header: "Longueur (m)",
     cell: ({ getValue }) => {
       const val = getValue() as number | null
-      return val ? val.toFixed(1) : "-"
+      return val ? formatNombre(val, 1) : "-"
     },
   },
   {
@@ -85,7 +86,7 @@ const createColumns = (onUpdate: () => void): ColumnDef<PlancheWithRelations>[] 
     header: "Surface (m²)",
     cell: ({ getValue }) => {
       const val = getValue() as number | null
-      return val ? val.toFixed(1) : "-"
+      return val ? formatNombre(val, 1) : "-"
     },
   },
   {
@@ -250,7 +251,7 @@ export default function PlanchesPage() {
           )}
           <AssistantButton onClick={() => setShowAssistant(true)} />
           <div className="text-sm text-muted-foreground">
-            {data.length}{totalServeur !== null && totalServeur > data.length ? ` sur ${totalServeur}` : ""} planches • {totalSurface.toFixed(1)} m² total
+            {data.length}{totalServeur !== null && totalServeur > data.length ? ` sur ${totalServeur}` : ""} planches • {formatNombre(totalSurface, 1)} m² au total
           </div>
         </div>
       </PageToolbar>

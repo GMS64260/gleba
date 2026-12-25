@@ -175,3 +175,32 @@ describe("POST /api/cultures — conduite de l'ITP contre le type de la planche 
     expect((corps.warnings ?? []).some((w: string) => /conduit/.test(w))).toBe(false)
   })
 })
+
+describe("POST /api/cultures — culture sans aucune date", () => {
+  // Espèce personnelle sans itinéraire : le formulaire n'a aucune date à proposer.
+  const corps = (dateSemis: string | null) => ({
+    ...corpsFormulaire(2), especeId: "Maracuja", itpId: null, plancheId: null,
+    dateSemis, datePlantation: null, dateRecolte: null,
+  })
+  const envoyer = async (dateSemis: string | null) => {
+    const res = await POST(new Request("http://localhost/api/cultures", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps(dateSemis)),
+    }) as never)
+    expect(res.status).toBe(201)
+    return ((await res.json()).warnings ?? []) as string[]
+  }
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ session: { user: { id: "u1" } } })
+    mocks.especeFindFirst.mockResolvedValue({ id: "Maracuja", besoinEau: null, irrigation: null })
+    mocks.cultureCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: 1194, ...data }))
+  })
+
+  it("dit qu'elle n'apparaîtra ni au calendrier ni dans les tâches", async () => {
+    expect(await envoyer(null)).toEqual([expect.stringContaining("n'a aucune date")])
+  })
+
+  it("ne dit rien dès qu'une date est saisie", async () => {
+    expect((await envoyer("2026-04-10")).some((w) => w.includes("aucune date"))).toBe(false)
+  })
+})

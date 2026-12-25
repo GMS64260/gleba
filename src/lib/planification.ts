@@ -464,6 +464,8 @@ type OptionsCulturesPrevues = {
    * leurs dates réelles sont lues, jamais les semaines de l'itinéraire.
    */
   inclureReportees?: boolean
+  /** Les suggestions de rotation seulement, sans lire les cultures créées. */
+  suggestionsSeules?: boolean
 }
 
 /**
@@ -699,6 +701,8 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
       }
     }
   }
+
+  if (options?.suggestionsSeules) return { cultures: culturesPrevues, etapesNonSuivies, cyclesSuggeres }
 
   // Mode 2 : toute culture créée, avec ou sans rotation, sur ses propres
   // données (la phase de rotation de sa planche vient de `phaseParPlanche`).
@@ -945,8 +949,22 @@ export async function getRecoltesPrevuesDetail(
 ): Promise<RecoltesPrevuesDetail> {
   // Les récoltes commencées restent dans la liste pour leur RESTE à récolter
   // (revue du 2026-12-19), comme dans l'agrégat annuel.
-  const { cultures: culturesPrevues, cyclesSuggeres } = await getCulturesPrevuesEtEtapesNonSuivies(userId, annee, { inclureReportees: true, inclureEnRecolte: true })
-  const { creeeParId, surface: surfaceDe } = await chargerSurfacesRetenues(userId, culturesPrevues, cyclesSuggeres)
+  const { cultures: prevuesAnnee, cyclesSuggeres } = await getCulturesPrevuesEtEtapesNonSuivies(userId, annee, { inclureReportees: true, inclureEnRecolte: true })
+  const { creeeParId, surface: surfaceAnnee } = await chargerSurfacesRetenues(userId, prevuesAnnee, cyclesSuggeres)
+  // Une suggestion plantée à l'automne se récolte l'année suivante : elle compte
+  // dans l'année de sa récolte, comme la culture une fois créée. L'an passé
+  // révolu, une suggestion restée sans culture n'a pas été plantée.
+  const precedentes = maintenant.getFullYear() < annee
+    ? await getCulturesPrevuesEtEtapesNonSuivies(userId, annee - 1, { suggestionsSeules: true })
+    : { cultures: [], cyclesSuggeres: new Map<CulturePrevue, CycleCulture>() }
+  const { surface: surfacePrecedente } = await chargerSurfacesRetenues(userId, precedentes.cultures, precedentes.cyclesSuggeres)
+  const semaineRecolteSuggeree = (c: CulturePrevue): number | null => {
+    const recolte = (cyclesSuggeres.get(c) ?? precedentes.cyclesSuggeres.get(c))?.dateRecolte
+    return recolte ? dateVersSemaine(recolte, annee) : null
+  }
+  const reportees = precedentes.cultures.filter((c) => semaineRecolteSuggeree(c) !== null)
+  const culturesPrevues = [...prevuesAnnee, ...reportees]
+  const surfaceDe = (c: CulturePrevue) => (precedentes.cyclesSuggeres.has(c) ? surfacePrecedente(c) : surfaceAnnee(c))
   const realisesParCulture = await chargerRealisesParCulture(prisma, userId, [...creeeParId.values()].filter((c) => c.recolteFaite).map((c) => c.id))
   const projectionCreees: QuantiteParUnite = {}
   const projectionSuggestions: QuantiteParUnite = {}
@@ -1002,6 +1020,7 @@ export async function getRecoltesPrevuesDetail(
     const dateReste = creee && realises ? dateDuReste(creee, maintenant) : null
     if (realises && !dateReste) continue
     const surfaceRetenue = surfaceDe(culture)
+    const semaineRecolte = culture.existante ? culture.semaineRecolte : semaineRecolteSuggeree(culture)
 
     let periodeNum: number
     if (dateReste) {
@@ -1019,12 +1038,12 @@ export async function getRecoltesPrevuesDetail(
         if (Number(jourRecolte.slice(0, 4)) !== annee) continue
         periodeNum = Number(jourRecolte.slice(5, 7))
       } else {
-        if (!culture.semaineRecolte) continue
-        periodeNum = moisDeSemaineDansAnnee(annee, culture.semaineRecolte)
+        if (!semaineRecolte) continue
+        periodeNum = moisDeSemaineDansAnnee(annee, semaineRecolte)
       }
     } else {
-      if (!culture.semaineRecolte) continue
-      periodeNum = culture.semaineRecolte
+      if (!semaineRecolte) continue
+      periodeNum = semaineRecolte
     }
 
     if (!groupedMap.has(periodeNum)) {
@@ -1430,6 +1449,12 @@ export async function getBesoinsSemences(
     const besoinPartiel = (acc.doseManquante && calc.statut !== 'DONNEE_MANQUANTE' &&
       calculerBesoin({ ...entree, doseGParM2: null }).statut === 'DONNEE_MANQUANTE') ||
       (acc.caieuxInconnus && calc.besoinCaieux > 0)
+    // Toute ligne vient d'une culture prévue : sans planche, ni longueur, ni
+    // plants, elle dit ce qui manque au lieu de sortir de l'écran (`IGNORE`).
+    const manqueSansDimension: StatutSemence | null = calc.statut !== 'IGNORE' ? null
+      : calculerBesoin({ ...entree, surfaceM2: 1, nbPlants: 1, doseGParM2: doseEffective }).statut === 'DONNEE_MANQUANTE'
+        ? 'DONNEE_MANQUANTE'
+        : 'SURFACE_MANQUANTE'
 
     results.push({
       especeId: acc.especeId,
@@ -1458,8 +1483,8 @@ export async function getBesoinsSemences(
       caieuxACommander: calc.manqueCaieux,
       besoinCaieuxSansMarge: calcSansMarge.besoinCaieux,
       caieuxACommanderSansMarge: calcSansMarge.manqueCaieux,
-      statutSansMarge: besoinPartiel ? 'DONNEE_MANQUANTE' : calcSansMarge.statut,
-      statut: besoinPartiel ? 'DONNEE_MANQUANTE' : calc.statut,
+      statutSansMarge: besoinPartiel ? 'DONNEE_MANQUANTE' : manqueSansDimension ?? calcSansMarge.statut,
+      statut: besoinPartiel ? 'DONNEE_MANQUANTE' : manqueSansDimension ?? calc.statut,
       stockDateMaj: stock?.dateStock?.toISOString() ?? null,
     })
   }

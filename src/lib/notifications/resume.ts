@@ -7,6 +7,7 @@
 import { dateLocaleIso } from "./detect"
 import type {
   AlerteMeteoNotification,
+  AlerteUrgente,
   ResumeQuotidien,
   StockBas,
   TacheItpSemaine,
@@ -90,4 +91,21 @@ export function grouperTachesParType(taches: TacheJour[]): Map<TypeTache, TacheJ
 /** Nombre de tâches restant à faire (pour le pied du résumé). */
 export function nombreTachesAFaire(taches: TacheJour[]): number {
   return taches.filter((t) => !t.fait).length
+}
+
+/**
+ * Plusieurs alertes du même passage, annoncées en une seule : le texte de la
+ * notification push et le titre du courriel groupé.
+ */
+export function regrouperAlertesUrgentes(alertes: AlerteUrgente[]): AlerteUrgente {
+  const [premiere, deuxieme] = alertes
+  const autres = alertes.length - 2
+  const stocks = alertes.every((a) => a.type === "stock-bas")
+  return {
+    // Le type choisit l'écran ouvert : les stocks s'il n'y a que des stocks.
+    type: stocks ? "stock-bas" : alertes.find((a) => a.type !== "stock-bas")!.type,
+    titre: `${alertes.length} ${stocks ? "stocks critiques" : "actions à faire"}`,
+    message: `${premiere.message} ${deuxieme.message}${autres > 0 ? ` Et ${autres} autre${autres > 1 ? "s" : ""}.` : ""}`,
+    key: `groupe:${premiere.key}`,
+  }
 }

@@ -37,10 +37,28 @@ describe("GET /api/jardin — cultures en place", () => {
     expect(cultures.where.terminee).toBeNull()
     expect(cultures.where.OR).toEqual([
       { annee: new Date().getFullYear() },
+      { annee: new Date().getFullYear() - 1 },
       { espece: { vivace: true } },
     ])
     // Sans ce champ, croissanceCulture() traiterait la vivace comme une annuelle
     expect(cultures.select.espece.select.vivace).toBe(true)
+  })
+
+  it("garde en 2027 l'ail planté à l'automne 2026, pas la courge finie en octobre", async () => {
+    const base = { annee: 2026, dateSemis: null, finRecolte: null, itp: null, variete: null, espece: { id: "Ail", vivace: false } }
+    mocks.plancheFindMany.mockResolvedValue([{
+      id: "p1",
+      cultures: [
+        { ...base, id: 1, datePlantation: new Date("2026-10-20"), dateRecolte: new Date("2027-06-20") },
+        { ...base, id: 2, datePlantation: new Date("2026-05-15"), dateRecolte: new Date("2026-09-15"), finRecolte: new Date("2026-10-10") },
+      ],
+    }])
+    const lire = async (annee: number) => {
+      const [planche] = await (await GET(new NextRequest(`http://localhost/api/jardin?annee=${annee}`))).json()
+      return planche.cultures.map((c: { id: number }) => c.id)
+    }
+    expect(await lire(2027)).toEqual([1])
+    expect(await lire(2026)).toEqual([1, 2])
   })
 
   it("expose uniquement la clé de la variété officielle de la bonne espèce", async () => {
@@ -77,7 +95,7 @@ describe("GET /api/jardin — cultures en place", () => {
     await GET(new NextRequest("http://localhost/api/jardin?parcelle=none"))
     const args = mocks.plancheFindMany.mock.calls[0][0]
     expect(args.where).toEqual({ userId: "u1", parcelleGeoId: null })
-    expect(args.select.cultures.where.OR).toHaveLength(2)
+    expect(args.select.cultures.where.OR).toHaveLength(3)
   })
 
   it.each([2000, 2027, 2200])("accepte l'année %i aux bornes du contrat", async (annee) => {
@@ -86,7 +104,7 @@ describe("GET /api/jardin — cultures en place", () => {
     expect(mocks.plancheFindMany.mock.calls[0][0].select.cultures.where).toEqual({
       userId: "u1",
       terminee: null,
-      OR: [{ annee }, { espece: { vivace: true } }],
+      OR: [{ annee }, { annee: annee - 1 }, { espece: { vivace: true } }],
     })
   })
 

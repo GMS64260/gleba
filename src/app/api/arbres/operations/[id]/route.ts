@@ -14,6 +14,7 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import { contexteEstFige, contexteOperationTraitement } from "@/lib/tracabilite/contexte-registre"
 import { lireDelaiEtNatureDeclares } from "@/lib/phyto/delai-avant-recolte"
 import { MESSAGE_COUT_NEGATIF, lireCoutOperation } from "@/lib/verger/cout-operation"
+import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
 import {
   journaliserRectificationPhyto,
   motifRectification,
@@ -89,7 +90,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
         id: operationId,
         userId: session!.user.id,
       },
-      select: { id: true, fait: true, cout: true },
+      select: { id: true, fait: true, cout: true, date: true },
     })
 
     if (!apercu) {
@@ -116,6 +117,18 @@ export async function PUT(request: NextRequest, { params }: Params) {
     const coutFinal = lectureCout.cout === undefined ? apercu.cout : lectureCout.cout
     if (body.fait === true && !apercu.fait && (coutFinal ?? 0) < 0) {
       return NextResponse.json({ error: MESSAGE_COUT_NEGATIF, champ: "cout" }, { status: 400 })
+    }
+
+    // Une ancienne opération réalisée déjà datée après aujourd'hui se corrige
+    // sur le reste ; elle ne le devient pas.
+    const nouvelleDate = body.date ? new Date(body.date) : null
+    if (nouvelleDate && Number.isNaN(nouvelleDate.getTime())) {
+      return NextResponse.json({ error: "Date de réalisation invalide", champ: "date" }, { status: 400 })
+    }
+    const realisee = body.fait ?? apercu.fait
+    if (realisee && (nouvelleDate || !apercu.fait) && apresDemain(nouvelleDate ?? apercu.date)
+      && !(apercu.fait && nouvelleDate?.getTime() === apercu.date.getTime())) {
+      return NextResponse.json({ error: MESSAGE_REALISEE_FUTURE, champ: "date" }, { status: 400 })
     }
 
     const operation = await prisma.$transaction(async (tx) => {

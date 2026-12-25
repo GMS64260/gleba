@@ -1,8 +1,7 @@
 /**
- * Centre d'aide (PROMPT 22 §4).
- *
- * FAQ par module, liens vers glossaire, /feedback, /communaute, /raccourcis.
- * Les tutoriels vidéo sont des placeholders pour le MVP.
+ * Centre d'aide : questions fréquentes par module, liens vers le glossaire, les
+ * raccourcis, la communauté et les retours. Lu par l'agriculteur : ni terme de
+ * code, ni promesse de contenu à venir.
  */
 
 import Link from "next/link"
@@ -21,18 +20,22 @@ const FAQ = [
     section: "Démarrage",
     items: [
       {
-        q: "Comment configurer mon exploitation après l'onboarding ?",
-        a: "Rendez-vous dans Paramètres > Exploitation pour modifier raison sociale, SIRET, régime fiscal/TVA, coordonnées bancaires et mentions de pied de facture.",
+        q: "Comment compléter les informations de mon exploitation ?",
+        a: "Dans Paramètres, Exploitation : raison sociale, SIRET, régimes fiscal et de TVA, adresse, coordonnées bancaires et mentions de vos factures.",
       },
       // FB-6U2C9A : les visites guidées sont coupées (`GUIDED_TOURS_ENABLED`) ;
       // l'aide ne propose de les relancer que si elles peuvent démarrer.
       ...(GUIDED_TOURS_ENABLED ? [{
-        q: "Comment relancer le tour guidé d'un module ?",
-        a: "Chaque module a son propre tour Shepherd.js. Utilisez les boutons « Relancer le tour » au bas de cette page (Maraîchage, Verger, Élevage, Comptabilité).",
+        q: "Comment revoir la visite guidée d'un module ?",
+        a: "Les boutons « Relancer le tour » sont au bas de cette page.",
       }] : []),
       {
         q: "Comment naviguer rapidement ?",
-        a: "Cmd/Ctrl + K ouvre la recherche globale. Le préfixe `g` puis `m/v/e/c` bascule entre modules. La touche `?` ouvre la page raccourcis. Voir /raccourcis pour la liste complète.",
+        a: "Ctrl + K (⌘ + K sur Mac) ouvre la recherche. La touche g, puis m, v, e ou c, mène au maraîchage, au verger, à l'élevage ou à la comptabilité. La touche ? affiche tous les raccourcis.",
+      },
+      {
+        q: "Que trouve la recherche ?",
+        a: "Vos cultures, planches, variétés, arbres, animaux, lots, clients, factures, parcelles, soins, récoltes et produits de boutique.",
       },
     ],
   },
@@ -40,12 +43,12 @@ const FAQ = [
     section: "Maraîchage",
     items: [
       {
-        q: "Pourquoi mes dates de semis/plantation/récolte ne se remplissent pas automatiquement ?",
-        a: "Il faut d'abord choisir Espèce + Variété + ITP + Année. Les semaines de semis/plantation/récolte définies sur l'ITP servent au calcul (semaine ISO de l'année). Si un champ reste vide, c'est que l'ITP ne renseigne pas la semaine correspondante.",
+        q: "Pourquoi des dates de semis, de plantation ou de récolte restent-elles vides ?",
+        a: "Gleba les propose d'après l'itinéraire technique (ITP) de la culture. Si une date reste vide, cet itinéraire ne donne pas la semaine correspondante : saisissez-la vous-même.",
       },
       {
         q: "Comment marquer plusieurs tâches faites d'un coup ?",
-        a: 'Dans le calendrier de la semaine, le bouton "Tout fait (N)" apparaît dès qu\'il y a 2 tâches non terminées dans une section (semis ou plantations).',
+        a: "Dans le calendrier de la semaine, le bouton « Tout fait » apparaît dès que deux semis ou deux plantations restent à faire. Les récoltes se notent une par une, avec leur quantité.",
       },
     ],
   },
@@ -53,16 +56,16 @@ const FAQ = [
     section: "Élevage",
     items: [
       {
-        q: "Pourquoi je ne peux pas appliquer un soin à mon animal hors lot ?",
-        a: "Depuis la mise à jour PROMPT 19B, le formulaire de soin permet de cibler soit un animal individuel, soit un lot. Choisissez « Animal individuel » dans le sélecteur cible.",
+        q: "Comment noter un soin pour un seul animal ?",
+        a: "Dans le formulaire de soin, choisissez la cible « Animal individuel ». La cible « Lot » vaut pour tout le lot.",
       },
       {
-        q: "Pourquoi mon lait est-il marqué « écarté » ?",
-        a: "Un soin avec temps d'attente lait > 0 a été appliqué à cet animal ou ce lot. Les collectes effectuées dans la fenêtre d'attente sont automatiquement écartées (non transformables, non vendables) jusqu'à la date `finAttenteLait`.",
+        q: "Pourquoi mon lait est-il écarté ?",
+        a: "L'animal ou son lot a reçu un soin avec un délai d'attente pour le lait. Jusqu'à la fin de ce délai, les traites sont écartées : elles ne peuvent être ni transformées, ni vendues.",
       },
       {
-        q: "Quand suggérer un tarissement ?",
-        a: "L'écran Lactation suggère le tarissement à partir de DIM > 270 jours (jours depuis la mise-bas) ou production moyenne 7 jours < 0,5 L/j.",
+        q: "Quand Gleba propose-t-il de tarir une femelle ?",
+        a: "Au-delà de 270 jours depuis la mise-bas, ou après 60 jours quand la production récente passe sous 0,5 litre par jour.",
       },
     ],
   },
@@ -70,21 +73,12 @@ const FAQ = [
     section: "Comptabilité",
     items: [
       {
-        q: "Mes factures n'ont pas de SIRET. Pourquoi ?",
-        a: "L'identité légale n'a pas été renseignée dans Paramètres > Exploitation. Sans elle, les factures émises ne sont pas conformes (art. 242 nonies A CGI). Le PDF affiche un avertissement rouge.",
+        q: "Pourquoi mes factures n'affichent-elles pas de SIRET ?",
+        a: "L'identité légale de l'exploitation n'est pas renseignée. Complétez-la dans Paramètres, Exploitation : sans elle, vos factures n'ont pas toutes les mentions obligatoires, et le PDF le signale en rouge.",
       },
       {
         q: "Qu'est-ce que l'export FEC ?",
-        a: "Fichier des Écritures Comptables au format normalisé (arrêté du 29/07/2013). Document exigible en contrôle fiscal pour les exploitations au réel. Téléchargeable depuis Comptabilité > Export FEC. Il contient les écritures de l'exercice, sans les à-nouveaux de l'exercice précédent : votre comptable doit les ajouter avant tout dépôt.",
-      },
-    ],
-  },
-  {
-    section: "Productivité",
-    items: [
-      {
-        q: "Où trouver les raccourcis clavier ?",
-        a: 'La touche ? ouvre la page /raccourcis. Cmd/Ctrl + K ouvre la recherche globale (cherche dans cultures, variétés, arbres, animaux, lots, clients, factures, parcelles, soins, récoltes, produits boutique).',
+        a: "Le fichier des écritures comptables, au format fixé par l'administration (arrêté du 29 juillet 2013). Il est demandé en contrôle fiscal aux exploitations au régime réel. Vous le téléchargez dans Comptabilité, Export FEC. Il contient les écritures de l'exercice, sans les à-nouveaux de l'exercice précédent : votre comptable doit les ajouter avant tout dépôt.",
       },
     ],
   },
@@ -118,14 +112,14 @@ export default function AidePage() {
               <Keyboard className="h-4 w-4 text-blue-600 mt-0.5" />
               <div>
                 <strong>Raccourcis clavier</strong>
-                <p className="text-xs text-slate-500 mt-1">Cmd+K, g+m/v/e/c, etc.</p>
+                <p className="text-xs text-slate-500 mt-1">Recherche, changement de module, tâches</p>
               </div>
             </Link>
             <Link href="/feedback" className="flex items-start gap-2 p-3 border rounded hover:bg-slate-50">
               <MessageSquare className="h-4 w-4 text-pink-600 mt-0.5" />
               <div>
-                <strong>Feedback / suggestions</strong>
-                <p className="text-xs text-slate-500 mt-1">Signaler un bug, demander une fonctionnalité</p>
+                <strong>Un défaut, une idée ?</strong>
+                <p className="text-xs text-slate-500 mt-1">Signalez un problème ou demandez une amélioration</p>
               </div>
             </Link>
             <Link href="/communaute?tab=propositions" className="flex items-start gap-2 p-3 border rounded hover:bg-slate-50">
@@ -178,25 +172,13 @@ export default function AidePage() {
           <CardHeader>
             <CardTitle>Tour guidé</CardTitle>
             <CardDescription>
-              Chaque module propose un tour Shepherd.js qui présente les fonctionnalités clés. Cliquez sur un bouton pour le relancer (5 étapes par tour).
+              Une présentation en cinq étapes de chaque module.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <RelancerTours />
           </CardContent>
         </Card>}
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Tutoriels vidéo</CardTitle>
-            <CardDescription>
-              En préparation — les premiers tutoriels seront publiés au fil des sprints.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="text-sm text-slate-500 italic">
-            Placeholder MVP. Les captures et vidéos viendront enrichir cette section.
-          </CardContent>
-        </Card>
       </main>
     </div>
   )

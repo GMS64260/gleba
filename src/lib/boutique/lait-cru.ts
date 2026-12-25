@@ -29,7 +29,7 @@ export async function declarerLaitCruProduit(tx: Prisma.TransactionClient, userI
   const produit = await tx.produitBoutique.findFirst({ where: { id: produitId, userId } })
   if (!produit) throw new ErreurStockLie('Produit introuvable.', 'introuvable')
   const litres = validerLaitCruLitres(brut)
-  if (litres != null && produit.stockLieType) throw new ErreurStockLie('Ce produit est déjà relié à un stock de l’élevage : retirez ce lien avant de le déclarer en lait cru.')
+  if (litres != null && produit.stockLieType) throw new ErreurStockLie('Ce produit est déjà relié à un stock de l’élevage ou du verger : retirez ce lien avant de le déclarer en lait cru.')
   if (litres != null && produit.recolteId) throw new ErreurStockLie('Ce produit vend une récolte du maraîchage : créez un autre produit pour vendre du lait cru.')
   return tx.produitBoutique.update({ where: { id: produitId }, data: { laitCruLitres: litres } })
 }

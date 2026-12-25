@@ -269,6 +269,9 @@ export default function FacturesPage() {
     ventilation: {} as Record<string, string>,
   })
   const [savingAvoir, setSavingAvoir] = React.useState(false)
+  // Lecture refusée ou coupée : à distinguer d'une liste vide.
+  const [emisesIllisibles, setEmisesIllisibles] = React.useState(false)
+  const [impayeesIllisibles, setImpayeesIllisibles] = React.useState(false)
   const origineAvoir = facturesEmises.find((f) => String(f.id) === avoirData.factureOrigineId)
   // Une note de crédit suit la devise figée de la pièce qu'elle corrige,
   // même si l'exploitation a changé de territoire depuis son émission.
@@ -309,7 +312,7 @@ export default function FacturesPage() {
         // l'année civile courante (et à 100 lignes) et la vente de décembre
         // quittait cet onglet au 1er janvier alors que le bilan la garde en 411.
         fetch('/api/elevage/ventes?paye=false&annee=all&limit=1000'),
-        fetch('/api/comptabilite/ventes-manuelles?paye=false'),
+        fetch('/api/comptabilite/ventes-manuelles?paye=false&limit=5000'),
         // QA cmsjilhre — l'onglet Impayées n'interrogeait jamais la table
         // Facture : deux factures « Émise » non réglées ressortaient « 0 € dû ».
         // Une facture au statut « emise » (hors avoir) est un impayé.
@@ -319,15 +322,15 @@ export default function FacturesPage() {
         fetch(`/api/comptabilite/factures?year=all`),
       ])
 
-      let factures: FactureImpayee[] = []
-      if (facturesRes.ok) {
-        const facturesData = await facturesRes.json()
-        factures = Array.isArray(facturesData)
-          ? facturesData
-          : (facturesData.data || facturesData.factures || [])
-      }
-      const ventes = ventesRes.ok ? ((await ventesRes.json()).data || []) : []
-      const ventesManuelles = manuellesRes.ok ? ((await manuellesRes.json()).data || []) : []
+      // Une source illisible rend le total faux : l'écran le dit, au lieu
+      // d'annoncer que tout est payé.
+      if (!ventesRes.ok || !manuellesRes.ok || !facturesRes.ok) throw new Error('Créances illisibles')
+      const facturesData = await facturesRes.json()
+      const factures: FactureImpayee[] = Array.isArray(facturesData)
+        ? facturesData
+        : (facturesData.data || facturesData.factures || [])
+      const ventes = (await ventesRes.json()).data || []
+      const ventesManuelles = (await manuellesRes.json()).data || []
 
       // QA cmsqlqcuq / cmsqmbfxs — l'agrégation vit dans une fonction partagée :
       // elle impute les avoirs sur leur facture d'origine (comme le Bilan) et
@@ -336,12 +339,15 @@ export default function FacturesPage() {
       const { items } = construireImpayees({ factures, ventes, ventesManuelles })
       // Devise figée de chaque créance, lue dans ses pièces sources.
       setImpayees(projeterDevisesImpayees(items, { factures, ventesManuelles }))
+      setImpayeesIllisibles(false)
     } catch {
-      if (numero === demandeImpayees.current) toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
+      if (numero !== demandeImpayees.current) return
+      setImpayees([])
+      setImpayeesIllisibles(true)
     } finally {
       if (numero === demandeImpayees.current) setIsLoading(false)
     }
-  }, [toast])
+  }, [])
 
   // Revue 2026-09-28 — la page était câblée sur l'année civile courante, sans
   // sélecteur : au 1er janvier, toutes les factures émises en décembre (PDF,
@@ -361,13 +367,16 @@ export default function FacturesPage() {
     const numero = ++demandeEmises.current
     try {
       const res = await fetch(`/api/comptabilite/factures?year=${selectedYear}`)
-      if (res.ok) {
-        const data = await res.json()
-        if (numero !== demandeEmises.current) return
-        setFacturesEmises(Array.isArray(data) ? data : (data.data || data.factures || []))
-      }
+      if (!res.ok) throw new Error('Factures illisibles')
+      const data = await res.json()
+      if (numero !== demandeEmises.current) return
+      setFacturesEmises(Array.isArray(data) ? data : (data.data || data.factures || []))
+      setEmisesIllisibles(false)
     } catch {
-      // silent
+      // Ni « aucune facture », ni celles de l'exercice précédent.
+      if (numero !== demandeEmises.current) return
+      setFacturesEmises([])
+      setEmisesIllisibles(true)
     }
   }, [selectedYear])
 
@@ -813,9 +822,11 @@ export default function FacturesPage() {
                   <CardTitle className="text-sm text-muted-foreground">Créances en attente</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <p className={`text-3xl font-bold ${impayees.length > 0 ? 'text-amber-600' : 'text-green-600'}`}>
-                    {impayees.length}
-                  </p>
+                  {impayeesIllisibles ? <p className="text-3xl font-bold">—</p> : (
+                    <p className={`text-3xl font-bold ${impayees.length > 0 ? 'text-amber-600' : 'text-green-600'}`}>
+                      {impayees.length}
+                    </p>
+                  )}
                 </CardContent>
               </Card>
               <Card className={impayees.length > 0 ? "border-amber-200 bg-amber-50" : ""}>
@@ -824,7 +835,7 @@ export default function FacturesPage() {
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-1">
-                    {totauxImpayees.map(({ monnaie, montant }) => (
+                    {impayeesIllisibles ? <p className="text-3xl font-bold">—</p> : totauxImpayees.map(({ monnaie, montant }) => (
                       monnaie === 'EUR' || monnaie === 'XPF' || monnaie === null ? (
                         <p key={monnaie ?? 'chargement'} className={`break-words text-3xl font-bold ${impayees.length > 0 ? 'text-amber-600' : 'text-green-600'}`}>
                           {monnaie === null ? '—' : formatMontantDevise(montant, monnaie)}
@@ -849,6 +860,8 @@ export default function FacturesPage() {
               <CardContent className="p-0">
                 {isLoading ? (
                   <div className="p-8 space-y-4">{[...Array(3)].map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
+                ) : impayeesIllisibles ? (
+                  <p role="alert" className="p-8 text-center text-red-700">Impossible de charger les créances. Actualisez la page.</p>
                 ) : impayees.length === 0 ? (
                   <div className="p-8 text-center">
                     <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-green-100 flex items-center justify-center">
@@ -960,7 +973,11 @@ export default function FacturesPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                {facturesEmises.length === 0 ? (
+                {emisesIllisibles ? (
+                  <p role="alert" className="text-center text-red-700 py-8">
+                    Impossible de charger les factures. Actualisez la page.
+                  </p>
+                ) : facturesEmises.length === 0 ? (
                   <p className="text-center text-muted-foreground py-8">
                     Aucune facture émise cette année.
                   </p>

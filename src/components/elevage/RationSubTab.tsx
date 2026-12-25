@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button"
 import { useToast } from "@/hooks/use-toast"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { besoinsMonogastrique, besoinsRuminant, bilanRation, bilanRationMonogastrique, type ProfilEspeceRation, type StadeGestation, type LigneRation } from "@/lib/elevage/ration"
-import { symboleDevise, formatMontantDevise } from "@/lib/format-utils"
+import { symboleDevise, formatMontantDevise, formatNombre } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 
 type Aliment = {
@@ -315,7 +315,7 @@ export function RationSubTab() {
                     <td className="p-2 font-medium">{a.nom}</td>
                     <td className="p-2 text-right text-slate-600">{a.ufl ?? "—"}</td>
                     <td className="p-2 text-right text-slate-600">{a.pdin ?? "—"} / {a.pdie ?? "—"}</td>
-                    <td className="p-2 text-right text-slate-600">{a.prix != null ? a.prix.toFixed(2) : "—"}</td>
+                    <td className="p-2 text-right text-slate-600">{a.prix != null ? formatNombre(a.prix, 2) : "—"}</td>
                     <td className="p-2 text-right">
                       <ChampNombre
                         min="0"

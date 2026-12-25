@@ -24,6 +24,8 @@ import { avertissementSuppressionArbre, CONDUITES_ARBRE, ETATS_ARBRE as ETATS } 
 import { etatLotRecolteArbre, recolteArbreAVenir, resteLotRecolteArbre, type LotRecolteArbre } from "@/lib/verger/statut-recolte-arbre"
 import { formatNombre } from "@/lib/format-utils"
 import { TYPES_ARBRE, categoriesEspecePourTypeArbre, estTypeArbre, libelleTypeArbre } from "@/lib/verger/types-arbre"
+import { choisirEspeceArbre, nomEspeceArbre } from "@/lib/verger/espece-arbre"
+import { EchecChargement } from "@/components/verger/EchecChargement"
 import { libelleVarieteOption } from "@/lib/verger/variete-arbre"
 import { lienOperationsArbre } from "@/lib/verger/lien-operations-arbre"
 import { ChampPorteGreffe } from "@/components/verger/ChampPorteGreffe"
@@ -79,6 +81,8 @@ interface ParcelleVerger {
 
 interface EspeceRef {
   id: string
+  nom: string | null
+  userId: string | null
   type: string
 }
 
@@ -111,6 +115,9 @@ export default function DetailArbrePage() {
   const { id } = useParams()
   const router = useRouter()
   const { data: session } = useSession()
+  // La session est relue à chaque retour sur la page : dépendre de l'objet
+  // rechargeait la fiche et effaçait la saisie en cours.
+  const connecte = Boolean(session?.user)
   const { toast } = useToast()
   const [arbre, setArbre] = React.useState<Arbre | null>(null)
   const [loading, setLoading] = React.useState(true)
@@ -160,7 +167,7 @@ export default function DetailArbrePage() {
       fetch("/api/carte").then(r => r.ok ? r.json() : []).catch(() => []),
     ]).then(([especesRes, varietesRes, fournisseursRes, parcellesRes]) => {
       const especes = (Array.isArray(especesRes?.data) ? especesRes.data : []) as EspeceRef[]
-      setEspecesRef(especes.map((e) => ({ id: e.id, type: e.type })))
+      setEspecesRef(especes.map((e) => ({ id: e.id, nom: e.nom ?? null, userId: e.userId ?? null, type: e.type })))
       const especesIds = new Set(especes.map((e) => e.id))
       const varietes = (
         (Array.isArray(varietesRes?.data) ? varietesRes.data : []) as VarieteRef[]
@@ -190,8 +197,8 @@ export default function DetailArbrePage() {
   const especeOptions = React.useMemo(() => {
     const refTypes = arbre ? categoriesEspecePourTypeArbre(arbre.type) : null
     const refEspeces = refTypes
-      ? especesRef.filter(e => refTypes.includes(e.type)).map(e => e.id)
-      : especesRef.map(e => e.id)
+      ? especesRef.filter(e => refTypes.includes(e.type)).map(nomEspeceArbre)
+      : especesRef.map(nomEspeceArbre)
     return [...new Set([...refEspeces, ...suggestions.especes])]
       .sort()
       .map(v => ({ value: v, label: v }))
@@ -200,13 +207,17 @@ export default function DetailArbrePage() {
   const varieteOptions = React.useMemo(() => {
     // QA 2026-10-19 — une variété personnelle se propose sous son nom, pas
     // sous son id technique (voir src/lib/verger/variete-arbre.ts).
-    const refVarietes = arbre?.espece
-      ? varietesRef.filter(v => v.especeId === arbre.espece).map(libelleVarieteOption)
+    // L'espèce est lue par son nom : une espèce personnelle a un autre identifiant.
+    const especeId = arbre?.espece
+      ? choisirEspeceArbre(arbre.espece, especesRef, session?.user?.id ?? "").especeId ?? arbre.espece
+      : null
+    const refVarietes = especeId
+      ? varietesRef.filter(v => v.especeId === especeId).map(libelleVarieteOption)
       : varietesRef.map(libelleVarieteOption)
     return [...new Set([...refVarietes, ...suggestions.varietes])]
       .sort()
       .map(v => ({ value: v, label: v }))
-  }, [varietesRef, suggestions.varietes, arbre?.espece])
+  }, [varietesRef, especesRef, suggestions.varietes, arbre?.espece, session?.user?.id])
 
   const fournisseurOptions = React.useMemo(() => {
     return [...new Set([...fournisseursRef, ...suggestions.fournisseurs])]
@@ -225,26 +236,32 @@ export default function DetailArbrePage() {
     [parcelles, arbre?.parcelleGeoId]
   )
 
+  const [echecArbre, setEchecArbre] = React.useState(false)
+  const [tentative, setTentative] = React.useState(0)
   React.useEffect(() => {
     const fetchArbre = async () => {
+      setEchecArbre(false)
       try {
         const res = await fetch(`/api/arbres/${id}`)
         if (res.ok) {
           const lu = await res.json()
           arbreLu.current = lu
           setArbre(lu)
+        } else if (res.status >= 500) {
+          setEchecArbre(true)
         } else {
           router.push("/verger?tab=arbres")
         }
       } catch (err) {
         console.error("Erreur chargement:", err)
+        setEchecArbre(true)
       } finally {
         setLoading(false)
       }
     }
 
-    if (session?.user && id) fetchArbre()
-  }, [session?.user, id, router])
+    if (connecte && id) fetchArbre()
+  }, [connecte, id, router, tentative])
 
   // Bug feedback testeur 2026-05-26 (cmpm7260v) — l'onglet « Récoltes »
   // renvoyait vers la liste globale non filtrée. On charge ici les
@@ -253,15 +270,19 @@ export default function DetailArbrePage() {
     Array<LotRecolteArbre & { id: number; date: string; qualite: string | null }>
   >([])
   const [recoltesLoading, setRecoltesLoading] = React.useState(true)
+  const [echecRecoltes, setEchecRecoltes] = React.useState(false)
+  // Séparé de la fiche : la relire effacerait une saisie en cours.
+  const [tentativeRecoltes, setTentativeRecoltes] = React.useState(0)
   React.useEffect(() => {
-    if (!session?.user || !id) return
+    if (!connecte || !id) return
     setRecoltesLoading(true)
+    setEchecRecoltes(false)
     fetch(`/api/arbres/recoltes?arbreId=${id}`)
-      .then((r) => (r.ok ? r.json() : []))
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Erreur ${r.status}`))))
       .then((d) => setRecoltesArbre(Array.isArray(d) ? d : []))
-      .catch(() => setRecoltesArbre([]))
+      .catch(() => { setRecoltesArbre([]); setEchecRecoltes(true) })
       .finally(() => setRecoltesLoading(false))
-  }, [session?.user, id])
+  }, [connecte, id, tentativeRecoltes])
 
   // Fiche telle que le serveur l'a rendue en dernier, pour n'envoyer que les champs changés.
   const arbreLu = React.useRef<unknown>(null)
@@ -344,7 +365,9 @@ export default function DetailArbrePage() {
   if (!arbre) {
     return (
       <div className="min-h-screen flex items-center justify-center">
-        <p className="text-muted-foreground">Arbre non trouvé</p>
+        {echecArbre
+          ? <EchecChargement message="La fiche de cet arbre n’a pas pu être chargée." onReessayer={() => { setLoading(true); setTentative((n) => n + 1) }} />
+          : <p className="text-muted-foreground">Arbre non trouvé</p>}
       </div>
     )
   }
@@ -807,6 +830,8 @@ export default function DetailArbrePage() {
               <CardContent>
                 {recoltesLoading ? (
                   <p className="text-muted-foreground text-sm">Chargement…</p>
+                ) : echecRecoltes ? (
+                  <EchecChargement message="Les récoltes de cet arbre n’ont pas pu être chargées." onReessayer={() => setTentativeRecoltes((n) => n + 1)} />
                 ) : recoltesArbre.length === 0 ? (
                   <p className="text-muted-foreground text-sm mb-4">
                     Aucune récolte enregistrée pour cet arbre.

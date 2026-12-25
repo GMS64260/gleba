@@ -19,6 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Droplet, AlertTriangle, ShieldCheck, HelpCircle } from "lucide-react"
 import { LIBELLES_HYPOTHESES_CUIVRE, type HypotheseCuivre, type StatutCuivre } from "@/lib/phyto/cuivre"
+import { formatNombre } from "@/lib/format-utils"
 
 interface CuivreParcelle {
   parcelleId: string
@@ -98,7 +99,7 @@ function ProgressBar({ value, max, label, partiel }: { value: number; max: numbe
       <div className="flex items-center justify-between text-[11px]">
         <span className="text-slate-600">{label}</span>
         <span className="font-medium">
-          {partiel ? "au moins " : ""}{value.toFixed(2)} / {max} kg/ha
+          {partiel ? "au moins " : ""}{formatNombre(value, 2)} / {max} kg/ha
         </span>
       </div>
       <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
@@ -192,7 +193,7 @@ export function CuivreCounterCard() {
               <div className="flex items-center gap-2">
                 <span className="text-sm font-medium">{p.parcelleNom}</span>
                 <span className="text-[11px] text-slate-500">
-                  {p.surfaceHa.toFixed(2)} ha
+                  {formatNombre(p.surfaceHa, 2)} ha
                 </span>
               </div>
               <StatutBadge statut={p.statut} estime={(p.hypotheses?.length ?? 0) > 0} />
@@ -200,7 +201,7 @@ export function CuivreCounterCard() {
             {p.statut === "inconnu" ? (
               <p className="text-[11px] text-amber-700 flex items-center gap-1">
                 <AlertTriangle className="h-3 w-3" />
-                {p.cumulAnnuelKg.toFixed(2)} kg de cuivre cette année ({p.cumul7ansKg.toFixed(2)} kg sur 7 ans), mais la
+                {formatNombre(p.cumulAnnuelKg, 2)} kg de cuivre cette année ({formatNombre(p.cumul7ansKg, 2)} kg sur 7 ans), mais la
                 surface de la parcelle est inconnue : rattachez la planche ou l&apos;arbre à une parcelle de surface connue
                 pour vérifier le plafond.
               </p>

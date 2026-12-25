@@ -53,7 +53,7 @@ export async function createSampleDataForUser(
   const datePlantationArbres = jour(lastYear, 10, 15)
 
   if (avecVerger) {
-    await creerArbresExemple(userId, datePlantationArbres)
+    await creerArbresExemple(userId, options.parcelleGeoId ?? null, datePlantationArbres)
   }
   if (!avecMaraichage) return
 
@@ -251,11 +251,12 @@ export async function createSampleDataForUser(
   })
 }
 
-async function creerArbresExemple(userId: string, datePlantationArbres: Date): Promise<void> {
+async function creerArbresExemple(userId: string, parcelleGeoId: string | null, datePlantationArbres: Date): Promise<void> {
   // Créer 2 arbres fruitiers
   await prisma.arbre.create({
     data: {
       userId,
+      parcelleGeoId,
       nom: "Pommier Golden",
       type: "fruitier",
       especeId: "Pommier",
@@ -278,6 +279,7 @@ async function creerArbresExemple(userId: string, datePlantationArbres: Date): P
   await prisma.arbre.create({
     data: {
       userId,
+      parcelleGeoId,
       nom: "Cerisier Burlat",
       type: "fruitier",
       especeId: "Cerisier",

@@ -40,7 +40,7 @@ import { useToast } from "@/hooks/use-toast"
 import { getAidesByType, NIVEAU_LIBELLE } from "@/data/aides-plantation"
 import { nomEssenceCampagne } from "@/lib/verger/essence-campagne"
 import { libelleVolumeBois } from "@/lib/verger/production-bois"
-import { formatMontantDevise } from "@/lib/format-utils"
+import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { jourLocalISO } from "@/lib/jour-civil"
 import { NATURE_LIBELLES, labelStatut, labelTypeFormation } from "@/lib/verger/libelles-campagne"
@@ -424,7 +424,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                   <Info label="Pépinière" value={campagne.pepiniere || "—"} />
                   <Info label="Date plantation prévue" value={campagne.datePlantationPrevue ? new Date(campagne.datePlantationPrevue).toLocaleDateString("fr-FR") : "—"} />
                   <Info label="Date plantation réelle" value={campagne.datePlantationReelle ? new Date(campagne.datePlantationReelle).toLocaleDateString("fr-FR") : "—"} />
-                  <Info label="Taux de reprise" value={campagne.tauxReprise !== null ? `${campagne.tauxReprise.toFixed(1)}%` : "—"} />
+                  <Info label="Taux de reprise" value={campagne.tauxReprise !== null ? `${formatNombre(campagne.tauxReprise, 1)} %` : "—"} />
                   <Info label="Localisation" value={campagne.parcelleGeo?.nom || campagne.zoneVerger?.nom || "—"} />
                   <Info label="Protection" value={campagne.protectionType || "—"} />
                   <Info label="Objectifs" value={campagne.objectifs || "—"} />
@@ -685,7 +685,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                           <span className="font-medium">{new Date(obs.date).toLocaleDateString("fr-FR")}</span>
                           {obs.tauxReprise !== null && (
                             <Badge variant={obs.tauxReprise >= 80 ? "default" : obs.tauxReprise >= 60 ? "secondary" : "destructive"}>
-                              Reprise : {obs.tauxReprise.toFixed(1)}%
+                              Reprise : {formatNombre(obs.tauxReprise, 1)} %
                             </Badge>
                           )}
                         </div>

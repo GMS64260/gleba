@@ -1,5 +1,7 @@
 import { ErreurCommerciale } from '@/lib/commercial/regles'
-import { prixFruitApi, quantiteLotApi } from "@/lib/verger/creation-recolte"
+import { dateRecolteApi, prixFruitApi, quantiteLotApi } from "@/lib/verger/creation-recolte"
+import { refusProductionBoisFuture } from "@/lib/verger/date-recolte-arbre"
+import { jourCivilStocke } from "@/lib/jour-civil"
 import { modifierVenteVerger } from "@/lib/verger/vente"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { etatSortiesLotVerger, reliquatApresCorrection } from "@/lib/verger/sortie-stock"
@@ -126,7 +128,10 @@ export async function PUT(request: NextRequest, { params }: Params) {
         })
         if (!(apres.quantite > 0)) throw new ErreurVerger('Indiquez un volume ou un poids supérieur à zéro.', 400, 'volumeM3')
       }
-      const date = body.date ? new Date(body.date) : undefined
+      const date = body.date ? dateRecolteApi(body.date, 'date')! : undefined
+      // Un ancien lot déjà daté après aujourd'hui reste corrigeable sur le reste.
+      const refusDate = date && jourCivilStocke(date) !== jourCivilStocke(existing.date) ? refusProductionBoisFuture(date) : null
+      if (refusDate) throw new ErreurVerger(refusDate, 400, 'date')
       const stockDisponibleCommercial = existing.stockDisponibleCommercial == null ? undefined
         : reliquatApresCorrection(sorties, {
           ...quantiteBois({

@@ -27,7 +27,7 @@ describe('invariants de visibilité des noms recherchés', () => {
       { userId: 'ferme-b', partageCommunaute: true, visible: true },
       { userId: 'ferme-b', partageCommunaute: false, visible: false },
     ]
-    for (const modele of ['arbre', 'animal', 'lotAnimaux', 'client', 'facture', 'documentCommercial', 'parcelleGeo', 'soinAnimal', 'produitBoutique']) {
+    for (const modele of ['arbre', 'animal', 'lotAnimaux', 'client', 'facture', 'documentCommercial', 'planche', 'parcelleGeo', 'soinAnimal', 'produitBoutique']) {
       mocks.db[modele] = delegueMemoire([])
     }
     for (let cas = 0; cas < 384; cas++) {

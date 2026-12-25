@@ -5,6 +5,7 @@ import { deviseEditionFacture, noteLibreDeFacture, type FacturePourExport } from
 import { attacherFacturX, creerDocumentPdfA3, terminerPdf, type ProfilFacturX } from "@/lib/facturx/pdfa"
 import { LABELS_CATEGORIE_OPERATION, MENTION_OPTION_DEBITS, mentionsCodifiees, type CategorieOperation } from "@/lib/facture-regles"
 import { formatPrixUnitaire, mentionPrixUnitaireTTC } from "@/lib/comptabilite/prix-unitaire"
+import { uniteAccordee } from "@/lib/comptabilite/unites-facture"
 import { symboleDevise } from "@/lib/format-utils"
 import { formatSiren, formatSiret } from "@/lib/siret"
 import { acheteurDeFacture } from "@/lib/comptabilite/rattachement-client"
@@ -206,7 +207,9 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
     // Ticket cmvnuxvax — vente saisie TTC : le PU HT exact (1,20 / 1,055)
     // est suivi du PU TTC saisi, sur une seconde ligne de la colonne.
     const mentionTtc = mentionPrixUnitaireTTC(ligne, devise)
-    const rowH = Math.max(mentionTtc ? 22 : 18, descHeight + 4)
+    const quantite = `${formatNumber(ligne.quantite)} ${uniteAccordee(ligne.unite, ligne.quantite)}`.trim()
+    // « 120 barquettes » passe sur deux lignes dans sa colonne.
+    const rowH = Math.max(mentionTtc ? 22 : 18, descHeight + 4, doc.heightOfString(quantite, { width: 45 }) + 4)
 
     if (ly + rowH > 720) {
       doc.addPage()
@@ -216,7 +219,7 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
     doc.fillColor("#1e293b").text(desc, cols.desc + 6, ly, { width: 230 })
     doc.fillColor("#475569")
     doc.text(
-      `${formatNumber(ligne.quantite)} ${ligne.unite || ""}`.trim(),
+      quantite,
       cols.qte,
       ly,
       { width: 45, align: "right" }
@@ -226,7 +229,7 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
     // TTC est la mention TTC (quantité × PU TTC = total TTC). Les totaux
     // restent ceux stockés, calculés sur la valeur exacte.
     doc.text(formatPrixUnitaire(ligne.prixUnitaire, devise), cols.pu, ly, { width: 55, align: "right" })
-    doc.text(`${ligne.tauxTVA}%`, cols.tva, ly, { width: 40, align: "right" })
+    doc.text(`${formatNumber(ligne.tauxTVA)} %`, cols.tva, ly, { width: 40, align: "right" })
     doc.fillColor("#1e293b")
     doc.text(formatMontant(ligne.montantHT, devise), cols.ht, ly, { width: 55, align: "right" })
     doc.text(formatMontant(ligne.montantTTC, devise), cols.ttc, ly, { width: 45, align: "right" })
@@ -261,7 +264,7 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
     const sortedTaux = Object.keys(totaux).sort((a, b) => Number(a) - Number(b))
     for (const k of sortedTaux) {
       const t = totaux[k]
-      doc.text(`${k} %`, 50, yt, { width: 50, align: "left" })
+      doc.text(`${formatNumber(Number(k))} %`, 50, yt, { width: 50, align: "left" })
       doc.text(formatMontant(t.ht, devise), 100, yt, { width: 70, align: "right" })
       doc.text(formatMontant(t.tva, devise), 170, yt, { width: 70, align: "right" })
       yt += 12

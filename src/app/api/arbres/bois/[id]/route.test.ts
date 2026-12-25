@@ -135,6 +135,22 @@ describe("PUT /api/arbres/bois/[id] — type de production", () => {
     expect(mocks.productionUpdate).not.toHaveBeenCalled()
   })
 
+  it("refuse une nouvelle date à venir ou illisible, sans rien écrire", async () => {
+    for (const date of [new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10), "bientôt"]) {
+      const res = await modifier({ date })
+      expect(res.status).toBe(400)
+      expect((await res.json()).champ).toBe("date")
+    }
+    expect(mocks.productionUpdate).not.toHaveBeenCalled()
+  })
+
+  it("un ancien lot daté après aujourd'hui garde sa date et reste corrigeable", async () => {
+    mocks.productionFindUnique.mockResolvedValue({ ...LOT, date: new Date("2099-10-11T00:00:00Z") })
+
+    expect((await modifier({ date: "2099-10-11", notes: "Bois sec" })).status).toBe(200)
+    expect((await modifier({ date: "2026-10-11" })).status).toBe(200)
+  })
+
   it("laisse passer une modification sans type, ou avec un type de la liste", async () => {
     expect((await modifier({ notes: "Bois sec" })).status).toBe(200)
     expect((await modifier({ type: "branchage" })).status).toBe(200)

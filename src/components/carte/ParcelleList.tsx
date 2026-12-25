@@ -4,6 +4,7 @@ import { Crosshair, Map } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { formatNombre } from "@/lib/format-utils"
 
 interface ParcelleGeoData {
   id: string
@@ -51,7 +52,7 @@ export default function ParcelleList({
   // Formater la surface en hectares
   const formatSurface = (surface: number | null | undefined): string => {
     if (surface == null) return '--'
-    return `${surface.toFixed(2)} ha`
+    return `${formatNombre(surface, 2)} ha`
   }
 
   return (

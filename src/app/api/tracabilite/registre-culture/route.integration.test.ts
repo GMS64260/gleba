@@ -31,7 +31,7 @@ const U = `cahier-${suffixe}`
 const AUTRE = `cahier-autre-${suffixe}`
 const j = (iso: string) => new Date(`${iso}T00:00:00.000Z`)
 
-type Culture = { id: number; chronologie: Array<{ date: string; type: string; description: string }>; interventions: Array<{ date: string }> }
+type Culture = { id: number; chronologie: Array<{ date: string; type: string; description: string }>; interventions: Array<{ date: string }>; traitementsPhyto: Array<{ date: string }> }
 async function lireCahier(userId: string, query = 'annee=2026'): Promise<{ registre: Culture[] }> {
   identite.userId = userId
   const res = await cahier(new NextRequest(`http://localhost/api/tracabilite/registre-culture?${query}`))
@@ -94,6 +94,26 @@ describe.skipIf(!active)('cahier de culture sur PostgreSQL', () => {
     expect(seule.registre.map((c) => c.id)).toEqual([asperges])
     // L'autre exploitation ne voit que sa propre vivace.
     expect((await lireCahier(AUTRE)).registre.map((c) => c.id)).toEqual([vivaceAutre])
+  })
+
+  it('un traitement saisi sur la planche seule revient à la culture en place ce jour-là', async () => {
+    const tomate = await prisma.espece.create({ data: { userId: U, nom: `Tomate ${suffixe}` } })
+    const planche = await prisma.planche.create({ data: { userId: U, nom: `P2 ${suffixe}`, largeur: 1, longueur: 10 } })
+    const culture = await prisma.culture.create({ data: {
+      userId: U, especeId: tomate.id, plancheId: planche.id, annee: 2026,
+      dateSemis: j('2026-02-15'), datePlantation: j('2026-05-10'), dateRecolte: j('2026-07-15'),
+    } })
+    await prisma.recolte.create({ data: { userId: U, especeId: tomate.id, cultureId: culture.id, quantite: 12, unite: 'kg', date: j('2026-09-12') } })
+    await prisma.intervention.createMany({ data: [
+      { type: 'traitement_phyto', date: j('2026-04-10') },
+      { type: 'travail_sol', date: j('2026-05-05') },
+      { type: 'traitement_phyto', date: j('2026-08-20') },
+      { type: 'traitement_phyto', date: j('2026-10-05') },
+    ].map((i) => ({ ...i, userId: U, fait: true, plancheId: planche.id })) })
+
+    const { registre } = await lireCahier(U, `annee=2026&cultureId=${culture.id}`)
+    expect(registre[0].traitementsPhyto.map((i) => i.date)).toEqual(['2026-08-20'])
+    expect(registre[0].interventions.map((i) => i.date)).toEqual(['2026-05-05'])
   })
 
   it('une perte sur un lot livré en partie par un bon figure au cahier, le lot restant en stock', async () => {
