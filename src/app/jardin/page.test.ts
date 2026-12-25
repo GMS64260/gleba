@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 
 import * as React from "react"
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const contexte = vi.hoisted(() => ({ tenantId: "ferme-a", confirme: true }))
 vi.mock("@/hooks/use-exploitation", () => ({
   useExploitation: () => ({ contexte: { tenantId: contexte.tenantId }, contexteConfirme: contexte.confirme }),
 }))
+vi.mock("@/lib/irrigation-conseil", () => ({ computeConseilIrrigation: vi.fn() }))
 vi.mock("next/navigation", async () => {
   const { useMemo, useSyncExternalStore } = await import("react")
   const abonnement = (fn: () => void) => {
@@ -35,14 +36,17 @@ const tailleSvg = (svg: SVGSVGElement | null) => {
 }
 vi.mock("@/components/garden/GardenView", () => ({
   DEFAULT_LAYERS: { fond: true, grille: true, etiquettes: true, associations: false },
-  GardenView: ({ planches, arbres, objets, onPlancheMove, onArbreMove, recadrage }: {
+  GardenView: ({ planches, arbres, objets, onPlancheMove, onArbreMove, recadrage, eau }: {
     planches: { id: string; posX: number; cultures: { espece: { nom: string } }[] }[]
     arbres: { id: number; nom: string }[]
     objets: { id: number; nom: string }[]
     onPlancheMove: (id: string, x: number, y: number) => void
     onArbreMove: (id: number, x: number, y: number) => void
     recadrage?: number
-  }) => React.createElement("div", { "data-testid": "plan", "data-recadrage": recadrage ?? 0 },
+    eau?: Map<string, { niveau: string | null }>
+  }) => React.createElement("div", {
+    "data-testid": "plan", "data-recadrage": recadrage ?? 0, "data-eau": eau ? [...eau.values()].map(e => e.niveau).join(",") : "",
+  },
     // La famille que le plan hérite de `body` dans l'application (jsdom ne
     // calcule pas l'héritage de font-family).
     React.createElement("svg", { ref: tailleSvg, viewBox: "-1 -1 20 12", style: { fontFamily: '"__geist_essai", sans-serif' } }),
@@ -80,6 +84,7 @@ vi.mock("@/components/ui/dropdown-menu", async () => {
   }
 })
 
+import { conseil, culture, reserve } from "@/lib/__tests__/fixtures/conseil-arrosage"
 import JardinPage from "./page"
 
 const N = new Date().getFullYear()
@@ -480,5 +485,86 @@ describe("Plan 2D : légende, compteurs et sélection de la vue", () => {
     choisirParcelle("all")
     await screen.findByRole("button", { name: /Mâche/ })
     expect(screen.getByText("Cliquez sur un élément pour voir ses détails")).toBeTruthy()
+  })
+})
+
+describe("Plan 2D : manque d'arrosage", () => {
+  // La culture que `planche()` montre, sans date : elle est déjà en place.
+  const seche = culture("planche-fictive", reserve(40), { id: 1, datePlantation: null })
+  const conseils = () => fetchMock.mock.calls.filter(([url]) => String(url).startsWith("/api/cultures/irriguer"))
+  const eau = () => screen.getByTestId("plan").dataset.eau
+  const boutonArrosage = () => screen.getAllByRole("button", { name: "Arrosage" })[0]
+  const basculer = () => fireEvent.click(boutonArrosage())
+  beforeEach(() => {
+    fetchMock.mockImplementation(async (url, options) =>
+      String(url).startsWith("/api/cultures/irriguer") ? Response.json(conseil([seche])) : repondre(url, options))
+  })
+
+  it("se voit dès l'ouverture : les planches, le total et la même action qu'ailleurs", async () => {
+    render(React.createElement(JardinPage))
+    await waitFor(() => expect(eau()).toBe("critique"))
+    expect(conseils().map(([url]) => url)).toEqual([`/api/cultures/irriguer?annee=${N}`])
+    expect(boutonArrosage().getAttribute("aria-pressed")).toBe("true")
+    expect(screen.getByRole("status").textContent).toBe("1 planche à arroser\u00a0· 200\u00a0L")
+    expect(window.location.search).toBe(`?annee=${N}&parcelle=a`)
+
+    fireEvent.click(within(screen.getAllByRole("list", { name: "Planches à arroser" })[0]).getByRole("button"))
+    const fiche = screen.getByRole("region", { name: "Arrosage de la planche" })
+    expect(fiche.textContent).toContain("Apporter 200\u00a0L")
+    expect(within(fiche).getByRole("link", { name: /Ouvrir Irriguer/ })).toBeTruthy()
+    // Sans droit d'écriture, rien à noter.
+    expect(within(fiche).queryByRole("button", { name: "Noter un arrosage" })).toBeNull()
+
+    basculer()
+    expect(eau()).toBe("")
+    expect(boutonArrosage().getAttribute("aria-pressed")).toBe("false")
+    expect(screen.getByRole("status").textContent).toBe("")
+    expect(screen.queryByRole("region", { name: "Arrosage de la planche" })).toBeNull()
+
+    // Rallumé d'un clic : ce choix suit dans l'adresse et vers la vue 3D.
+    basculer()
+    await waitFor(() => expect(eau()).toBe("critique"))
+    expect(screen.getByRole("link", { name: "Ouvrir la vue 3D" }).getAttribute("href")).toMatch(/&arrosage=1$/)
+    await waitFor(() => expect(window.location.search).toBe(`?annee=${N}&parcelle=a&arrosage=1`))
+  })
+
+  it("reste éteint à la visite suivante une fois éteint", async () => {
+    const page = render(React.createElement(JardinPage))
+    await waitFor(() => expect(eau()).toBe("critique"))
+    basculer()
+    page.unmount()
+    render(React.createElement(JardinPage))
+    await waitFor(() => expect(cultureAffichee()).toContain(`Culture ferme-a ${N}`))
+    expect(eau()).toBe("")
+    expect(boutonArrosage().getAttribute("aria-pressed")).toBe("false")
+    expect(conseils()).toHaveLength(1)
+  })
+
+  it("tait un accès refusé tant qu'on n'appuie pas sur le bouton", async () => {
+    fetchMock.mockImplementation(async (url, options) => String(url).startsWith("/api/cultures/irriguer")
+      ? Response.json({ error: "La météo demande une autre formule.", code: "FORMULE_INSUFFISANTE" }, { status: 403 }) : repondre(url, options))
+    render(React.createElement(JardinPage))
+    await waitFor(() => expect(conseils()).toHaveLength(1))
+    await act(async () => {})
+    expect(boutonArrosage().getAttribute("aria-pressed")).toBe("false")
+    expect(screen.queryByText("La météo demande une autre formule.")).toBeNull()
+    basculer()
+    expect((await screen.findAllByText("La météo demande une autre formule.")).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole("link", { name: "Voir l'abonnement" })[0].getAttribute("href")).toBe("/parametres?section=abonnement")
+    expect(boutonArrosage().getAttribute("aria-pressed")).toBe("true")
+  })
+
+  it("rouvre le réglage de l'adresse et s'efface à une autre date, en le disant", async () => {
+    window.history.replaceState(null, "", `/jardin?annee=${N}&parcelle=a&arrosage=1`)
+    render(React.createElement(JardinPage))
+    await waitFor(() => expect(eau()).toBe("critique"))
+    choisir(N + 1)
+    await waitFor(() => expect(cultureAffichee()).toContain(`Culture ferme-a ${N + 1}`))
+    expect(eau()).toBe("")
+    expect(screen.getByRole("status").textContent).toBe("L'arrosage est calculé pour aujourd'hui seulement.")
+    expect(window.location.search).toContain("arrosage=1")
+    expect(conseils()).toHaveLength(1)
+    fireEvent.click(screen.getAllByRole("button", { name: "Revenir à aujourd'hui" })[0])
+    await waitFor(() => expect(eau()).toBe("critique"))
   })
 })
