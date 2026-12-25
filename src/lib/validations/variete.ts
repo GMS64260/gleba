@@ -19,7 +19,7 @@ export const varieteSchema = z.object({
   // Stock de l'APPELANT (`UserStockVariete`), jamais une colonne de la variété :
   // les routes les séparent du catalogue (`separerStockVariete`). Ticket cmv29j6q7.
   stockGraines: z.number().min(0).nullable().optional(),
-  stockNbGraines: z.number().int().min(0).nullable().optional(),
+  stockNbGraines: z.number().int().min(0).max(2147483647, 'Le nombre de graines ne peut pas dépasser 2 147 483 647').nullable().optional(),
   stockPlants: z.number().int().min(0).nullable().optional(),
   dateStock: z.coerce.date().nullable().optional(),
   bio: z.boolean().default(false),

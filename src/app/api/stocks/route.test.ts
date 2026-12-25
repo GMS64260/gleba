@@ -318,8 +318,8 @@ describe("PATCH /api/stocks — nombre de graines (type nbGraines)", () => {
     expect(mocks.userStockVarieteUpdate.mock.calls[0][0].data).toMatchObject({ stockGraines: 5, stockPlants: 2, stockNbGraines: 35 })
   })
 
-  it("refuse un nombre de graines décimal ou négatif, rien d'écrit", async () => {
-    for (const stock of [2.5, -3]) {
+  it("refuse un nombre de graines décimal, négatif ou hors INTEGER, rien d'écrit", async () => {
+    for (const stock of [2.5, -3, 2147483648]) {
       const response = await patch({ type: "nbGraines", id: "v1", stock })
       expect(response.status).toBe(400)
       expect((await response.json()).error).toContain("stockNbGraines")

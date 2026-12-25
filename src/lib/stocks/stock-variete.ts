@@ -20,7 +20,7 @@ import { z } from 'zod'
 export const stockVarieteSchema = z.object({
   stockGraines: z.number().min(0).nullable().optional(),
   // Nombre de graines comptées : entier, indépendant du poids en grammes.
-  stockNbGraines: z.number().int().min(0).nullable().optional(),
+  stockNbGraines: z.number().int().min(0).max(2147483647, 'Le nombre de graines ne peut pas dépasser 2 147 483 647').nullable().optional(),
   stockPlants: z.number().int().min(0).nullable().optional(),
   dateStock: z.coerce.date().nullable().optional(),
 })
