@@ -493,6 +493,16 @@ describe('Factures : listes des créances et des factures émises', () => {
     expect(carte.textContent).toContain('—')
   })
 
+  it('garde les factures et les ventes impayées d’un membre à qui l’élevage est fermé', async () => {
+    factures = [facture()]
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) =>
+      String(url).startsWith('/api/elevage/ventes') ? Response.json({ error: 'Module fermé' }, { status: 403 }) : habituel(url, init))
+    await ouvrir()
+    await montantDu('100,00')
+    expect(screen.queryByText('Impossible de charger les créances. Actualisez la page.')).toBeNull()
+  })
+
   it('ne dit pas « aucune facture » quand la liste de l’année n’a pas pu être lue', async () => {
     const habituel = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation(async (url, init) =>
