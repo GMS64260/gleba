@@ -40,8 +40,9 @@ import { useToast } from "@/hooks/use-toast"
 import { getAidesByType, NIVEAU_LIBELLE } from "@/data/aides-plantation"
 import { nomEssenceCampagne } from "@/lib/verger/essence-campagne"
 import { libelleVolumeBois } from "@/lib/verger/production-bois"
-import { formatMontantDevise } from "@/lib/format-utils"
+import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { jourLocalISO } from "@/lib/jour-civil"
 import { NATURE_LIBELLES, labelStatut, labelTypeFormation } from "@/lib/verger/libelles-campagne"
 
 const ETAPE_LIBELLES: Record<string, string> = {
@@ -228,15 +229,63 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
   }
 
   const deleteEtape = async (etape: Etape) => {
-    if (!(await confirmDialog(`Supprimer l'etape "${etape.description || ETAPE_LIBELLES[etape.type]}" ?`))) return
+    if (!(await confirmDialog(`Supprimer l'étape "${etape.description || ETAPE_LIBELLES[etape.type]}" ?`))) return
     const res = await fetch(`/api/arbres/campagnes/${campagneId}/etapes/${etape.id}`, {
       method: "DELETE",
     })
     if (res.ok) {
       load()
+      onUpdate?.()
     } else {
       const data = await res.json().catch(() => null)
       toast({ title: "Erreur", description: data?.error || "Suppression de l'étape impossible", variant: "destructive" })
+    }
+  }
+
+  // FB-BA8KU8 — reconnue par son type, jamais par son libellé.
+  const etapesPlantation = campagne?.etapes.filter((e) => e.type === "plantation") ?? []
+  const [datePlantation, setDatePlantation] = React.useState("")
+  const [plantationEnCours, setPlantationEnCours] = React.useState(false)
+  React.useEffect(() => {
+    if (open) setDatePlantation(jourLocalISO(new Date()))
+  }, [open])
+
+  const retablirPlantation = async (): Promise<Etape> => {
+    const res = await fetch(`/api/arbres/campagnes/${campagneId}/etapes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "plantation" }),
+    })
+    const data = await res.json().catch(() => null)
+    if (!res.ok) throw new Error(data?.error || "L'étape de plantation n'a pas pu être rétablie")
+    return data
+  }
+
+  /** Rétablit l'étape de plantation si elle manque, puis l'enregistre comme faite si une date est donnée. */
+  const enregistrerPlantation = async (date?: string) => {
+    if (plantationEnCours) return
+    setPlantationEnCours(true)
+    try {
+      const etape = etapesPlantation[0] ?? (await retablirPlantation())
+      if (date) {
+        const res = await fetch(`/api/arbres/campagnes/${campagneId}/etapes/${etape.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fait: true, dateRealisation: date }),
+        })
+        if (!res.ok) {
+          const data = await res.json().catch(() => null)
+          throw new Error(data?.error || "La date de plantation n'a pas pu être enregistrée")
+        }
+      }
+      toast({ title: date ? "Plantation enregistrée" : "Étape de plantation rétablie" })
+    } catch (err) {
+      toast({ title: "Erreur", description: err instanceof Error ? err.message : "Enregistrement impossible", variant: "destructive" })
+    } finally {
+      // Même après un échec : l'étape a pu être rétablie sans la date.
+      setPlantationEnCours(false)
+      load()
+      onUpdate?.()
     }
   }
 
@@ -375,7 +424,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                   <Info label="Pépinière" value={campagne.pepiniere || "—"} />
                   <Info label="Date plantation prévue" value={campagne.datePlantationPrevue ? new Date(campagne.datePlantationPrevue).toLocaleDateString("fr-FR") : "—"} />
                   <Info label="Date plantation réelle" value={campagne.datePlantationReelle ? new Date(campagne.datePlantationReelle).toLocaleDateString("fr-FR") : "—"} />
-                  <Info label="Taux de reprise" value={campagne.tauxReprise !== null ? `${campagne.tauxReprise.toFixed(1)}%` : "—"} />
+                  <Info label="Taux de reprise" value={campagne.tauxReprise !== null ? `${formatNombre(campagne.tauxReprise, 1)} %` : "—"} />
                   <Info label="Localisation" value={campagne.parcelleGeo?.nom || campagne.zoneVerger?.nom || "—"} />
                   <Info label="Protection" value={campagne.protectionType || "—"} />
                   <Info label="Objectifs" value={campagne.objectifs || "—"} />
@@ -427,6 +476,19 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
 
             {/* Etapes */}
             <TabsContent value="etapes" className="space-y-3">
+              {etapesPlantation.length === 0 && (
+                <Card className="border-amber-300 bg-amber-50/50">
+                  <CardContent className="p-3 text-sm text-amber-900 space-y-2">
+                    <p>
+                      Cette campagne n&apos;a pas d&apos;étape de plantation. Elle est nécessaire pour
+                      enregistrer la date réelle et suivre la reprise.
+                    </p>
+                    <Button type="button" variant="outline" className="h-11" disabled={plantationEnCours} onClick={() => enregistrerPlantation()}>
+                      <Plus className="h-4 w-4" />Rétablir l&apos;étape de plantation
+                    </Button>
+                  </CardContent>
+                </Card>
+              )}
               {campagne.etapes.length === 0 ? (
                 <Card><CardContent className="py-8 text-center text-muted-foreground">Aucune étape planifiée</CardContent></Card>
               ) : (
@@ -462,6 +524,11 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                             )}
                             {etape.cout != null && <span>{formatMontant(etape.cout)}</span>}
                           </div>
+                          {etape.type === "plantation" && etapesPlantation.length === 1 && (
+                            <p className="text-xs text-muted-foreground mt-1">
+                              Nécessaire au suivi de reprise : cette étape ne peut pas être supprimée.
+                            </p>
+                          )}
                           {/* Bug feedback testeur 2026-05-25 (cmplk4f5x) —
                               alerte quand dateRealisation < datePrevue, signe
                               probable d'erreur de saisie (ex. préparation
@@ -481,9 +548,16 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                               )
                             })()}
                         </div>
-                        <Button variant="ghost" size="sm" onClick={() => deleteEtape(etape)}>
-                          <Trash2 className="h-3.5 w-3.5 text-red-500" />
-                        </Button>
+                        {!(etape.type === "plantation" && etapesPlantation.length === 1) && (
+                          <Button
+                            variant="ghost"
+                            className="h-11 w-11 flex-shrink-0 p-0"
+                            aria-label={`Supprimer l'étape ${etape.description || ETAPE_LIBELLES[etape.type] || etape.type}`}
+                            onClick={() => deleteEtape(etape)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                          </Button>
+                        )}
                       </CardContent>
                     </Card>
                   ))}
@@ -498,12 +572,38 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                   le formulaire tant que datePlantationReelle est vide. */}
               {!campagne.datePlantationReelle && (
                 <Card className="border-amber-300 bg-amber-50/50">
-                  <CardContent className="p-3 text-sm text-amber-900 flex items-start gap-2">
-                    <HelpCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
-                    <span>
-                      La plantation n&apos;a pas encore été réalisée : enregistrez d&apos;abord
-                      l&apos;étape « Plantation » (onglet Étapes) pour pouvoir suivre la reprise.
-                    </span>
+                  <CardContent className="p-3 text-sm text-amber-900 space-y-3">
+                    <div className="flex items-start gap-2">
+                      <HelpCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+                      <span>
+                        La plantation n&apos;est pas encore enregistrée : indiquez sa date réelle
+                        pour pouvoir suivre la reprise.
+                        {etapesPlantation.length === 0 && " L'étape de plantation, absente de cette campagne, sera rétablie."}
+                      </span>
+                    </div>
+                    <form
+                      className="flex flex-wrap items-end gap-2"
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        void enregistrerPlantation(datePlantation)
+                      }}
+                    >
+                      <div>
+                        <Label htmlFor="campagne-date-plantation" className="text-xs">Date réelle de plantation</Label>
+                        <Input
+                          id="campagne-date-plantation"
+                          type="date"
+                          required
+                          max={jourLocalISO(new Date())}
+                          value={datePlantation}
+                          onChange={(e) => setDatePlantation(e.target.value)}
+                          className="h-11 bg-background text-foreground"
+                        />
+                      </div>
+                      <Button type="submit" className="h-11" disabled={plantationEnCours}>
+                        <Save className="h-4 w-4" />{plantationEnCours ? "Enregistrement..." : "Enregistrer la plantation"}
+                      </Button>
+                    </form>
                   </CardContent>
                 </Card>
               )}
@@ -585,7 +685,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                           <span className="font-medium">{new Date(obs.date).toLocaleDateString("fr-FR")}</span>
                           {obs.tauxReprise !== null && (
                             <Badge variant={obs.tauxReprise >= 80 ? "default" : obs.tauxReprise >= 60 ? "secondary" : "destructive"}>
-                              Reprise : {obs.tauxReprise.toFixed(1)}%
+                              Reprise : {formatNombre(obs.tauxReprise, 1)} %
                             </Badge>
                           )}
                         </div>

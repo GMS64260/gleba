@@ -53,6 +53,7 @@ import { BoutonPartagerRecolte } from "@/components/avis/PartagerRecolte"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { getAvailableYears } from "@/components/year-selector"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
+import { refusVentePeremption } from "@/lib/recolte/peremption"
 import { symboleDevise, formatMontantDevise } from "@/lib/format-utils"
 import { formatPrixUnitaire } from "@/lib/comptabilite/prix-unitaire"
 import {
@@ -69,6 +70,13 @@ import {
   type QuantiteParUnite,
 } from "@/lib/recolte/quantites"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import {
+  CLIENT_HOMONYME_A_CHOISIR,
+  clientChoisi,
+  nomDePlusieursFiches,
+  optionsClients,
+  type FicheAChoisir,
+} from "@/lib/comptabilite/rattachement-client"
 
 /** Unité d'une ligne de récolte ; null = kg (lignes antérieures au 2026-08-20). */
 const uniteRecolte = (unite: string | null | undefined): UniteQuantite =>
@@ -135,10 +143,7 @@ interface RecolteWithRelations extends PieceAvecDevise {
   } | null
 }
 
-interface Client {
-  id: number
-  nom: string
-}
+type Client = FicheAChoisir
 
 /** Sorties (ventes, pertes, consommations) chargées au plus, les plus récentes d'abord. */
 const PLAFOND_HISTORIQUE = 1000
@@ -172,10 +177,12 @@ export default function RecoltesPage() {
   const [showVenteDialog, setShowVenteDialog] = React.useState(false)
   const [selectedRecolte, setSelectedRecolte] = React.useState<RecolteWithRelations | null>(null)
   const [venteData, setVenteData] = React.useState({
-    clientId: "",
-    clientNom: "",
+    // Texte du champ Client : une fiche de la liste, ou un nom saisi librement.
+    client: "",
     prixKg: "",
     quantiteVendue: "",
+    // Jour de la vente (AAAA-MM-JJ), proposé à aujourd'hui.
+    dateVente: "",
     creerFacture: false,
   })
   const [venteSubmitting, setVenteSubmitting] = React.useState(false)
@@ -272,10 +279,7 @@ export default function RecoltesPage() {
   const ecartRecoltes = data.filter(r => r.statut === "ecart")
   const sortiesRecoltes = [...perteRecoltes, ...consoPersoRecoltes, ...donRecoltes, ...ecartRecoltes]
 
-  const clientOptions = React.useMemo(() =>
-    clients.map(c => ({ value: c.nom, label: c.nom })),
-    [clients]
-  )
+  const clientOptions = React.useMemo(() => optionsClients(clients), [clients])
 
   // Compter les périmés et proches de péremption.
   // Audit fuseaux #77 : la DLC est une date « jour seul » stockée à minuit UTC.
@@ -344,17 +348,22 @@ export default function RecoltesPage() {
   const openVenteDialog = (recolte: RecolteWithRelations) => {
     setSelectedRecolte(recolte)
     setVenteData({
-      clientId: "",
-      clientNom: "",
+      client: "",
       // Prix proposé = prix de valorisation du lot DANS SON UNITÉ, limité aux
       // sources admises pour une vente (`prixProposeDeVente`, la même liste que
       // la boutique) : jamais le barème indicatif ni un prix au kilo pour des tiges.
       prixKg: String(prixProposeDeVente(recolte.valorisation) ?? ""),
       quantiteVendue: recolte.quantite.toString(),
+      dateVente: jourLocalISO(new Date()),
       creerFacture: false,
     })
     setShowVenteDialog(true)
   }
+
+  // Même règle que le serveur : un lot périmé se vend encore s'il l'a été à temps.
+  const ventePerimee = selectedRecolte && venteData.dateVente
+    ? refusVentePeremption(selectedRecolte.datePeremption, venteData.dateVente)
+    : null
 
   const handleVendre = async () => {
     if (!selectedRecolte || venteSubmitting) return
@@ -391,12 +400,26 @@ export default function RecoltesPage() {
       })
       return
     }
-    if (!venteData.clientNom.trim()) {
+    if (!venteData.dateVente) {
+      toast({
+        variant: "destructive",
+        title: "Jour de la vente manquant",
+        description: "Indiquez le jour où la vente a eu lieu.",
+      })
+      return
+    }
+    if (!venteData.client.trim()) {
       toast({
         variant: "destructive",
         title: "Client manquant",
         description: "Sélectionnez un client ou saisissez son nom.",
       })
+      return
+    }
+    // Deux fiches du même nom : la vente ne part pas à la première venue.
+    const client = clientChoisi(clientOptions, venteData.client)
+    if (!client && nomDePlusieursFiches(clients, venteData.client)) {
+      toast({ variant: "destructive", title: "Client à préciser", description: CLIENT_HOMONYME_A_CHOISIR })
       return
     }
     // D394 — au centime, comme l'écriture de recette : le dialogue annonçait
@@ -410,12 +433,14 @@ export default function RecoltesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           statut: "vendu",
-          dateVente: new Date().toISOString(),
+          // Le jour saisi, pas l'instant du clic : une vente de la veille
+          // saisie le 1er tombait dans le mois suivant (revue du 2026-12-19).
+          dateVente: venteData.dateVente,
           prixKg,
           prixTotal,
           quantiteVendue: quantite,
-          clientId: venteData.clientId ? parseInt(venteData.clientId) : null,
-          clientNom: venteData.clientNom || null,
+          clientId: client?.id ?? null,
+          clientNom: client?.nom ?? venteData.client,
           creerFacture: venteData.creerFacture,
         }),
       })
@@ -841,7 +866,7 @@ export default function RecoltesPage() {
                       {venduRecoltes.map((r) => (
                         <TableRow key={r.id}>
                           <TableCell>
-                            {r.dateVente ? format(new Date(r.dateVente), "dd/MM/yyyy", { locale: fr }) : "-"}
+                            {r.dateVente ? format(jourLocal(jourCivilStocke(r.dateVente) ?? r.dateVente), "dd/MM/yyyy", { locale: fr }) : "-"}
                           </TableCell>
                           <TableCell>
                             <div className="flex items-center gap-2">
@@ -1016,6 +1041,9 @@ export default function RecoltesPage() {
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Vendre cette récolte</DialogTitle>
+              <DialogDescription>
+                Indiquez le client, le prix et le jour où la vente a eu lieu.
+              </DialogDescription>
             </DialogHeader>
             {selectedRecolte && (
               <div className="space-y-4">
@@ -1026,25 +1054,23 @@ export default function RecoltesPage() {
                   </p>
                 </div>
                 <div>
-                  <Label>Client</Label>
+                  <Label htmlFor="vente-client">Client</Label>
                   <Combobox
-                    value={venteData.clientNom}
-                    onValueChange={(v) => {
-                      const client = clients.find(c => c.nom === v)
-                      setVenteData({
-                        ...venteData,
-                        clientId: client ? client.id.toString() : "",
-                        clientNom: v
-                      })
-                    }}
+                    id="vente-client"
+                    value={venteData.client}
+                    onValueChange={(v) => setVenteData({ ...venteData, client: v })}
                     options={clientOptions}
                     placeholder="Nom du client"
                   />
+                  {!clientChoisi(clientOptions, venteData.client) && nomDePlusieursFiches(clients, venteData.client) && (
+                    <p role="status" className="mt-1 text-sm text-amber-800">{CLIENT_HOMONYME_A_CHOISIR}</p>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <Label>Prix {prixParUnite(uniteRecolte(selectedRecolte.unite))} ({symbole})</Label>
+                    <Label htmlFor="vente-prix">Prix {prixParUnite(uniteRecolte(selectedRecolte.unite))} ({symbole})</Label>
                     <ChampNombre
+                      id="vente-prix"
                       step="0.01"
                       min="0"
                       value={venteData.prixKg}
@@ -1052,14 +1078,28 @@ export default function RecoltesPage() {
                     />
                   </div>
                   <div>
-                    <Label>Quantité vendue ({libelleUniteQuantite(uniteRecolte(selectedRecolte.unite), 2)})</Label>
+                    <Label htmlFor="vente-quantite">Quantité vendue ({libelleUniteQuantite(uniteRecolte(selectedRecolte.unite), 2)})</Label>
                     <ChampNombre
+                      id="vente-quantite"
                       step={uniteRecolte(selectedRecolte.unite) === "kg" ? "0.01" : "1"}
                       min="0"
                       value={venteData.quantiteVendue}
                       onChange={(e) => setVenteData({ ...venteData, quantiteVendue: e.target.value })}
                     />
                   </div>
+                </div>
+                <div>
+                  <Label htmlFor="vente-date">Jour de la vente</Label>
+                  <Input
+                    id="vente-date"
+                    type="date"
+                    min={jourCivilStocke(selectedRecolte.date) ?? undefined}
+                    max={jourLocalISO(new Date())}
+                    value={venteData.dateVente}
+                    onChange={(e) => setVenteData({ ...venteData, dateVente: e.target.value })}
+                    aria-describedby={ventePerimee ? "vente-peremption" : undefined}
+                  />
+                  {ventePerimee && <p id="vente-peremption" role="status" className="mt-1 text-sm text-amber-800">{ventePerimee}</p>}
                 </div>
                 {venteData.prixKg && venteData.quantiteVendue && (
                   <div className="p-3 bg-blue-50 rounded-lg">

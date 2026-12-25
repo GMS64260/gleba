@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   userStockVarieteCreate: vi.fn(),
   userStockVarieteUpdate: vi.fn(),
   varieteFindMany: vi.fn(),
+  varieteFindFirst: vi.fn(),
   fertilisantFindMany: vi.fn(),
   especeFindMany: vi.fn(),
   especeFindFirst: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     variete: {
       findMany: mocks.varieteFindMany,
+      findFirst: mocks.varieteFindFirst,
     },
     fertilisant: {
       findMany: mocks.fertilisantFindMany,
@@ -76,6 +78,10 @@ const visibleVarietes = {
   ],
 }
 
+/** Variétés de l'onglet Semences : les visibles, celles du compte, et celles dont il a un stock ou une culture. */
+const duCompte = { some: { userId: "user-1" } }
+const varietesDuStock = { OR: [{ userId: "user-1" }, { AND: [visibleVarietes, { espece: visibleVarietes }] }, { userStocks: duCompte }, { cultures: duCompte }] }
+
 describe("GET /api/stocks", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -93,20 +99,38 @@ describe("GET /api/stocks", () => {
     mocks.especeFindMany.mockResolvedValue([])
   })
 
-  it("limite le catalogue complet aux variétés visibles par le compte", async () => {
+  it("limite le catalogue complet aux variétés visibles par le compte, et à celles dont il se sert", async () => {
     const response = await GET(new NextRequest("http://localhost/api/stocks"))
 
     expect(response.status).toBe(200)
     expect(mocks.varieteFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          AND: [visibleVarietes],
+          AND: [varietesDuStock],
         },
       })
     )
   })
 
-  it("applique aussi la visibilité aux stocks filtrés par type d'espèce", async () => {
+  // Revue du 2026-12-22 : retirée du partage par son auteur, ou restée après son
+  // départ, la variété emportait de l'écran la quantité saisie par les autres.
+  it("garde le stock d'une variété retirée du partage : son nom, sans son fournisseur ni ses réglages", async () => {
+    const variete = { id: "v1", nom: "Oca rouge", especeId: "e1", espece: { nom: "Oca" }, nbGrainesG: 300, fournisseurId: "f1", userId: "autre" }
+    const dateStock = new Date("2026-12-01T00:00:00.000Z")
+    const servie = async (partageCommunaute: boolean) => {
+      mocks.userStockVarieteFindMany.mockResolvedValue([{ stockGraines: 200, stockPlants: null, dateStock, variete: { ...variete, partageCommunaute } }])
+      const corps = await (await GET(new NextRequest("http://localhost/api/stocks?type=graines"))).json()
+      return corps.data[0]
+    }
+    const partagee = await servie(true)
+    expect(partagee).toEqual({
+      id: "v1", varieteNom: "Oca rouge", especeId: "e1", especeNom: "Oca", stockGraines: 200, stockPlants: null,
+      dateStock: dateStock.toISOString(), nbGrainesG: 300, fournisseurId: "f1",
+    })
+    expect(await servie(false)).toEqual({ ...partagee, nbGrainesG: null, fournisseurId: null })
+  })
+
+  it("filtre les stocks du compte par type d'espèce", async () => {
     const response = await GET(
       new NextRequest("http://localhost/api/stocks?type=plants&especeType=legumes")
     )
@@ -114,21 +138,7 @@ describe("GET /api/stocks", () => {
     expect(response.status).toBe(200)
     expect(mocks.userStockVarieteFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: {
-          userId: "user-1",
-          variete: {
-            AND: [
-              visibleVarietes,
-              {
-                espece: {
-                  type: {
-                    in: [...ESPECE_TYPES_MARAICHAGE],
-                  },
-                },
-              },
-            ],
-          },
-        },
+        where: { userId: "user-1", variete: { espece: { type: { in: [...ESPECE_TYPES_MARAICHAGE] } } } },
       })
     )
   })
@@ -286,6 +296,34 @@ describe("PATCH /api/stocks — comptage de stock d'une espèce (type recolte)",
   })
 })
 
+describe("PATCH /api/stocks — stock d'une variété", () => {
+  const patch = (body: object) =>
+    PATCH(new NextRequest("http://localhost/api/stocks", { method: "PATCH", body: JSON.stringify(body), headers: { "content-type": "application/json" } }))
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.userStockVarieteFindUnique.mockResolvedValue(null)
+    mocks.userStockVarieteCreate.mockImplementation(async (args: { data: object }) => args.data)
+  })
+
+  it("écrit le stock d'une variété visible, ou dont le compte se sert", async () => {
+    mocks.varieteFindFirst.mockResolvedValue({ id: "v1" })
+    const response = await patch({ type: "graines", id: "v1", stock: 200 })
+    expect(response.status).toBe(200)
+    expect(mocks.varieteFindFirst.mock.calls[0][0].where).toEqual({ AND: [{ id: "v1" }, varietesDuStock] })
+    expect((await response.json()).data).toMatchObject({ userId: "user-1", varieteId: "v1", stockGraines: 200 })
+  })
+
+  // Revue du 2026-12-22 : la ligne ainsi créée faisait lire le nom de la variété, puis l'espèce entière dans la sauvegarde.
+  it("variété privée d'un autre compte : 404, rien d'écrit", async () => {
+    mocks.varieteFindFirst.mockResolvedValue(null)
+    const response = await patch({ type: "plants", id: "secrete", stock: 3 })
+    expect(response.status).toBe(404)
+    expect(mocks.userStockVarieteCreate).not.toHaveBeenCalled()
+  })
+})
+
 describe("PATCH /api/stocks — nombre de graines (type nbGraines)", () => {
   const patch = (body: object) =>
     PATCH(
@@ -302,6 +340,7 @@ describe("PATCH /api/stocks — nombre de graines (type nbGraines)", () => {
     mocks.userStockVarieteFindUnique.mockResolvedValue({ stockGraines: 80, stockNbGraines: null, stockPlants: null, dateStock: new Date() })
     mocks.userStockVarieteUpdate.mockImplementation(async ({ data }: { data: object }) => data)
     mocks.userStockVarieteCreate.mockImplementation(async ({ data }: { data: object }) => data)
+    mocks.varieteFindFirst.mockResolvedValue({ id: "v1" })
   })
 
   it("écrit le nombre de graines sans toucher le poids", async () => {

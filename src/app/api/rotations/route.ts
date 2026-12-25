@@ -9,7 +9,7 @@ import prisma from '@/lib/prisma'
 import { createRotationSchema } from '@/lib/validations'
 import { Prisma } from '@prisma/client'
 import { requireAuthApi, requireAdminApi } from '@/lib/auth-utils'
-import { etapesRotationInvalides, messageEtapesInvalides } from '@/lib/rotations/itp-etapes'
+import { etapesRotationInvalides, masquerItinerairesPrives, messageEtapesInvalides } from '@/lib/rotations/itp-etapes'
 import { lireParametresListe } from '@/lib/cultures/pagination-liste'
 import { anneesEnDouble, messageAnneesEnDouble } from '@/lib/rotations/numerotation'
 
@@ -68,6 +68,8 @@ export async function GET(request: NextRequest) {
               itp: {
                 select: {
                   id: true,
+                  userId: true,
+                  partageCommunaute: true,
                   espece: {
                     select: {
                       id: true,
@@ -98,7 +100,12 @@ export async function GET(request: NextRequest) {
     ])
 
     return NextResponse.json({
-      data: rotations,
+      // Même masque que la fiche de la rotation ; l'auteur de l'itinéraire ne sort pas.
+      data: rotations.map((rotation) => ({
+        ...rotation,
+        details: masquerItinerairesPrives(rotation.details, userId)
+          .map(({ itp, ...etape }) => ({ ...etape, itp: itp && { id: itp.id, espece: itp.espece } })),
+      })),
       total,
       page,
       pageSize,

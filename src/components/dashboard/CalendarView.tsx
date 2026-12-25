@@ -43,6 +43,8 @@ import {
 import { EventDialog } from "./EventDialog"
 import { YearView } from "./YearView"
 import { useToast } from "@/hooks/use-toast"
+import { useDernierChargeur } from "@/hooks/use-chargement"
+import { ErreurChargementPlanification } from "@/components/maraichage/SelecteurAnneePlanification"
 
 interface CalendarEvent {
   id: number
@@ -80,6 +82,7 @@ export function CalendarView({ year }: CalendarViewProps) {
   const [events, setEvents] = React.useState<CalendarEvent[]>([])
   const [yearEvents, setYearEvents] = React.useState<CalendarEvent[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  const [echec, setEchec] = React.useState(false)
   const [selectedEvent, setSelectedEvent] = React.useState<CalendarEvent | null>(null)
   const [eventDialogOpen, setEventDialogOpen] = React.useState(false)
   const [draggedEvent, setDraggedEvent] = React.useState<CalendarEvent | null>(null)
@@ -92,70 +95,52 @@ export function CalendarView({ year }: CalendarViewProps) {
 
   // Mettre à jour le mois quand l'annee change
   React.useEffect(() => {
-    setCurrentMonth(prev => new Date(year, prev.getMonth(), 1))
+    setCurrentMonth(prev => prev.getFullYear() === year ? prev : new Date(year, prev.getMonth(), 1))
   }, [year])
 
-  // Charger les événements (mois ou annee)
-  React.useEffect(() => {
-    async function fetchEvents() {
-      setIsLoading(true)
-      try {
-        if (viewMode === 'month') {
-          // Charger événements du mois
-          const start = startOfMonth(currentMonth)
-          const end = endOfMonth(currentMonth)
-
-          const response = await fetch(
-            `/api/calendrier?start=${start.toISOString()}&end=${end.toISOString()}`
-          )
-          if (response.ok) {
-            const data = await response.json()
-            setEvents(data.events || [])
-          }
-        } else {
-          // Charger événements de l'annee
-          const start = new Date(year, 0, 1)
-          const end = new Date(year, 11, 31, 23, 59, 59)
-
-          const response = await fetch(
-            `/api/calendrier?start=${start.toISOString()}&end=${end.toISOString()}`
-          )
-          if (response.ok) {
-            const data = await response.json()
-            setYearEvents(data.events || [])
-          }
-        }
-      } catch (error) {
-        console.error("Erreur chargement calendrier:", error)
-      } finally {
-        setIsLoading(false)
-      }
+  // Charger les événements (mois ou année). Une lecture en échec se dit : elle
+  // laissait un mois vide, ou les événements du mois quitté.
+  const chargerEvenements = React.useCallback(async (estActuelle: () => boolean) => {
+    // La grille du mois montre aussi les jours voisins (28 décembre au-dessus du
+    // 1er janvier) : leurs événements sont lus avec.
+    const enSemaine = { weekStartsOn: 1 } as const
+    const [start, end] = viewMode === 'month'
+      ? [startOfWeek(startOfMonth(currentMonth), enSemaine), endOfWeek(endOfMonth(currentMonth), enSemaine)]
+      : [new Date(year, 0, 1), new Date(year, 11, 31, 23, 59, 59)]
+    const ranger = viewMode === 'month' ? setEvents : setYearEvents
+    try {
+      const response = await fetch(
+        `/api/calendrier?start=${start.toISOString()}&end=${end.toISOString()}`
+      )
+      if (!response.ok) throw new Error(`Lecture impossible (${response.status})`)
+      const data = await response.json()
+      if (!estActuelle()) return
+      ranger(data.events || [])
+      setEchec(false)
+    } catch (error) {
+      console.error("Erreur chargement calendrier:", error)
+      if (!estActuelle()) return
+      ranger([])
+      setEchec(true)
+    } finally {
+      if (estActuelle()) setIsLoading(false)
     }
-    fetchEvents()
   }, [currentMonth, viewMode, year])
+  const refreshEvents = useDernierChargeur(chargerEvenements)
+  const relire = () => {
+    setIsLoading(true)
+    void refreshEvents()
+  }
+
+  React.useEffect(() => {
+    setIsLoading(true)
+    void refreshEvents()
+  }, [refreshEvents, chargerEvenements])
 
   // Navigation
   const prevMonth = () => setCurrentMonth(subMonths(currentMonth, 1))
   const nextMonth = () => setCurrentMonth(addMonths(currentMonth, 1))
   const goToToday = () => setCurrentMonth(startOfMonth(new Date()))
-
-  // Rafraîchir les événements après modification
-  const refreshEvents = React.useCallback(async () => {
-    try {
-      const start = startOfMonth(currentMonth)
-      const end = endOfMonth(currentMonth)
-
-      const response = await fetch(
-        `/api/calendrier?start=${start.toISOString()}&end=${end.toISOString()}`
-      )
-      if (response.ok) {
-        const data = await response.json()
-        setEvents(data.events || [])
-      }
-    } catch (error) {
-      console.error("Erreur chargement calendrier:", error)
-    }
-  }, [currentMonth])
 
   // Gestion du drag & drop
   const handleDragStart = (event: CalendarEvent, e: React.DragEvent) => {
@@ -301,7 +286,7 @@ export function CalendarView({ year }: CalendarViewProps) {
             {/* Navigation (seulement en vue mois) */}
             {viewMode === 'month' && (
               <div className="flex items-center gap-1">
-                <Button variant="ghost" size="sm" onClick={prevMonth} className="h-8 w-8 p-0">
+                <Button variant="ghost" size="sm" onClick={prevMonth} aria-label="Mois précédent" className="h-8 w-8 p-0">
                   <ChevronLeft className="h-4 w-4" />
                 </Button>
                 <Button
@@ -312,7 +297,7 @@ export function CalendarView({ year }: CalendarViewProps) {
             >
               Aujourd&apos;hui
             </Button>
-            <Button variant="ghost" size="sm" onClick={nextMonth} className="h-8 w-8 p-0">
+            <Button variant="ghost" size="sm" onClick={nextMonth} aria-label="Mois suivant" className="h-8 w-8 p-0">
               <ChevronRight className="h-4 w-4" />
             </Button>
           </div>
@@ -328,6 +313,11 @@ export function CalendarView({ year }: CalendarViewProps) {
       <CardContent>
         {isLoading ? (
           <Skeleton className="h-[300px] w-full" />
+        ) : echec ? (
+          <ErreurChargementPlanification
+            message={`Le calendrier de ${viewMode === 'month' ? format(currentMonth, "MMMM yyyy", { locale: fr }) : year} n’a pas pu être chargé.`}
+            onReessayer={relire}
+          />
         ) : viewMode === 'year' ? (
           <YearView
             year={year}

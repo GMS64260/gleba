@@ -192,6 +192,22 @@ describe("Palette de recherche : résultats serveur", () => {
     expect(router.push).toHaveBeenCalledWith("/taches")
   })
 
+  it("n'annonce « Aucun résultat » ni pendant la recherche, ni après une panne", async () => {
+    const attente = differee()
+    vi.spyOn(globalThis, "fetch").mockReturnValueOnce(attente.promise).mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    const { commandes, champ } = await rendrePalette()
+    await saisir(champ, "carotte")
+    await temporisation()
+    expect(commandes.getByText("Recherche en cours…")).toBeTruthy()
+    await act(async () => attente.resolve(new Response("{}", { status: 500 })))
+    expect(commandes.getByText(/La recherche n’a pas répondu/)).toBeTruthy()
+    await saisir(champ, "carottes")
+    expect(commandes.getByText("Recherche en cours…")).toBeTruthy()
+    await temporisation()
+    expect(commandes.getByText(/La recherche n’a pas répondu/)).toBeTruthy()
+    expect(commandes.queryByText(/Aucun résultat/)).toBeNull()
+  })
+
   it("ne lance que la dernière frappe de la temporisation", async () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => reponse())
     const { champ, commandes } = await rendrePalette()

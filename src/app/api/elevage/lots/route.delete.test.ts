@@ -100,7 +100,7 @@ describe('DELETE /api/elevage/lots — lot dont tous les animaux sont sortis', (
     const res = await supprimer()
 
     expect(res.status).toBe(409)
-    expect((await res.json()).error).toContain('3 animal(aux) présent(s)')
+    expect((await res.json()).error).toContain('3 animaux présents')
     expect(mocks.lotDelete).not.toHaveBeenCalled()
   })
 

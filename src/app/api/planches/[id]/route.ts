@@ -14,6 +14,7 @@ import { invalidateKpi } from '@/lib/kpi'
 import { resoudreIdPlanche } from '@/lib/planches/resolution'
 import { compterTracesPlanches, refusSuppressionPlanche } from '@/lib/planches/traces'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
+import { masquerItinerairesPrives } from '@/lib/rotations/itp-etapes'
 import { parcelleRefusee } from '@/lib/parcelles/appartenance'
 import { surfaceRetenue } from '@/lib/planches/surface'
 
@@ -76,8 +77,14 @@ export async function GET(
     }
 
     // ITP des étapes de rotation, espèce et variété des cultures : jamais l'id
-    // de l'auteur d'une entrée partagée par un autre compte (revue 2026-10-20).
-    return NextResponse.json(masquerReferentielsEmbarques(planche, session!.user.id))
+    // de l'auteur d'une entrée partagée par un autre compte (revue 2026-10-20),
+    // ni l'ITP d'une étape resté privé.
+    const userId = session!.user.id
+    const rotation = planche.rotation && {
+      ...planche.rotation,
+      details: masquerItinerairesPrives(planche.rotation.details, userId),
+    }
+    return NextResponse.json(masquerReferentielsEmbarques({ ...planche, rotation }, userId))
   } catch (error) {
     console.error('GET /api/planches/[id] error:', error)
     return NextResponse.json(
@@ -104,7 +111,7 @@ export async function PUT(
     const validationResult = updatePlancheSchema.safeParse(body)
     if (!validationResult.success) {
       return NextResponse.json(
-        { error: 'Données invalides', details: validationResult.error.flatten() },
+        { error: validationResult.error.issues[0]?.message ?? 'Données invalides', details: validationResult.error.flatten() },
         { status: 400 }
       )
     }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createElement } from "react"
-import { cleanup, render } from "@testing-library/react"
+import { cleanup, fireEvent, render } from "@testing-library/react"
 import { GardenView } from "./GardenView"
 
 // D357 : l'export PNG reprend le cadre (viewBox) du plan. Le nom de la
@@ -53,7 +53,7 @@ describe("plan du jardin — cadre et noms de planche", () => {
     expect(avant.x).toBeLessThan(-1)
     expect(avant.x + avant.w).toBe(14)
     rerender(createElement(GardenView, { planches, objets: aucun, arbres: arbreJeune, scale: 16, layers: sansNomsNiProjection }))
-    expect(container.querySelector("text[data-selection-planche]")).toBeNull()
+    expect(container.querySelector("[data-selection-planche]")).toBeNull()
     expect(cadre(container)).toEqual(avant)
   })
 
@@ -64,5 +64,26 @@ describe("plan du jardin — cadre et noms de planche", () => {
     // d'aujourd'hui (rayon 0,5 m en X = 10), comme la boîte de la tuile.
     expect(x).toBe(-1)
     expect(x + w).toBe(11.5)
+  })
+
+  it("garde une seule cible par rang, utilisable au clavier et au pointeur sans déplacer la planche", () => {
+    const activer = vi.fn()
+    const deplacer = vi.fn()
+    const selectionner = vi.fn()
+    const { getByRole } = render(createElement(GardenView, {
+      planches, objets: aucun, arbres: aucun, editable: true, onSelectionChange: selectionner,
+      onSelectionActivate: activer, onPlancheMove: deplacer,
+    }))
+    const etiquette = getByRole("button", { name: "Détails de la planche QA grille export 360 C" })
+    expect(etiquette.tagName).toBe("g")
+    expect(etiquette.getAttribute("tabindex")).toBe("0")
+    expect(etiquette.querySelector("rect")?.getAttribute("vector-effect")).toBe("non-scaling-stroke")
+    fireEvent.pointerDown(etiquette)
+    expect(selectionner).toHaveBeenCalledWith([{ type: "planche", id: planche.id }])
+    fireEvent.pointerUp(etiquette)
+    fireEvent.keyDown(etiquette, { key: "Enter" })
+    fireEvent.keyDown(etiquette, { key: " " })
+    expect(activer).toHaveBeenCalledWith([{ type: "planche", id: planche.id }])
+    expect(deplacer).not.toHaveBeenCalled()
   })
 })

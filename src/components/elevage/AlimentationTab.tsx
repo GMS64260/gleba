@@ -59,13 +59,17 @@ import { useToast } from "@/hooks/use-toast"
 import { useDernierChargeur } from "@/hooks/use-chargement"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { verifierPrixAliment, type CategorieAliment } from "@/lib/elevage/prix-aliment-seuils"
-import { symboleDevise, formatMontantDevise, todayLocalISO } from '@/lib/format-utils'
+import { symboleDevise, formatMontantDevise, todayLocalISO, formatNombre } from '@/lib/format-utils'
 import { MESSAGE_SOIN_FAIT_FUTUR } from '@/lib/interventions/date-realisee'
+import { MESSAGE_REOUVERTURE_PAR_INJECTION, reouvertureParInjection } from '@/lib/elevage/injections'
 import { dateSoinARenvoyer, jourSoin } from '@/lib/elevage/date-soin'
 import { useFiliereSelection, capacitesSelection, filiereMatch } from "@/lib/elevage/filiere-context"
 import { SelecteurPeriodeExercice, parametreAnnee, type PeriodeListe } from "./SelecteurPeriodeExercice"
 import { stockMedicamentEstDisponible } from "@/lib/elevage/stock-medicament"
 import { TYPES_SOIN, libelleTypeSoin } from "@/lib/elevage/types-soin"
+import { signalerFromagesEcartes } from "@/lib/elevage/signalement-fromages"
+import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-chargee"
+import { rangeeAilleurs } from "@/lib/rangement-annee"
 
 // ============================================================
 // Composant principal
@@ -228,6 +232,7 @@ function StocksSubTab() {
   const [isLoading, setIsLoading] = React.useState(true)
   const [aliments, setAliments] = React.useState<Aliment[]>([])
   const [stats, setStats] = React.useState<{ total: number; stockBas: number } | null>(null)
+  const [nonCharge, setNonCharge] = React.useState(false)
   const [isDialogOpen, setIsDialogOpen] = React.useState(false)
   const [editingStock, setEditingStock] = React.useState<string | null>(null)
   const [newStock, setNewStock] = React.useState("")
@@ -251,12 +256,15 @@ function StocksSubTab() {
     setIsLoading(true)
     try {
       const response = await fetch('/api/elevage/aliments')
-      if (response.ok) {
-        const result = await response.json()
-        setAliments(result.data)
-        setStats(result.stats)
-      }
+      exigerReponse(response)
+      const result = await response.json()
+      setAliments(result.data)
+      setStats(result.stats)
+      setNonCharge(false)
     } catch {
+      setAliments([])
+      setStats(null)
+      setNonCharge(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les aliments" })
     } finally {
       setIsLoading(false)
@@ -533,7 +541,7 @@ function StocksSubTab() {
                     </TableRow>
                   )
                 })}
-                {aliments.length === 0 && <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">Aucun aliment enregistré</TableCell></TableRow>}
+                {aliments.length === 0 && <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">{nonCharge ? LISTE_NON_CHARGEE : "Aucun aliment enregistré"}</TableCell></TableRow>}
               </TableBody>
             </Table>
           )}
@@ -593,6 +601,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
   const anneeExercice = year ?? new Date().getFullYear()
   const [periode, setPeriode] = React.useState<PeriodeListe>("exercice")
   const [consommations, setConsommations] = React.useState<Consommation[]>([])
+  const [nonCharge, setNonCharge] = React.useState(false)
   const [totalConsommations, setTotalConsommations] = React.useState(0)
   const [aliments, setAliments] = React.useState<AlimentSimple[]>([])
   const [lots, setLots] = React.useState<LotSimple[]>([])
@@ -644,7 +653,13 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
       if (alimRes.ok) setAliments((await alimRes.json()).data)
       if (lotsRes.ok) setLots((await lotsRes.json()).data)
       if (animauxRes.ok) setAnimaux((await animauxRes.json()).data)
+      exigerReponse(consRes)
+      setNonCharge(false)
     } catch {
+      setConsommations([])
+      setStats(null)
+      setTotalConsommations(0)
+      setNonCharge(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
     } finally {
       setIsLoading(false)
@@ -679,7 +694,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
     if (response.ok) {
       toast({
         title: isEdit ? "Consommation mise à jour" : "Consommation enregistrée",
-        description: `${formData.quantite} kg`,
+        description: [`${formData.quantite} kg.`, periode === "exercice" && rangeeAilleurs(formData.date, anneeExercice)].filter(Boolean).join(" "),
       })
       resetConsoForm()
       fetchData()
@@ -785,7 +800,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
           <Card>
             <CardHeader className="pb-1 pt-3 px-4">
               <CardDescription className="text-xs">Total consommé</CardDescription>
-              <CardTitle className="text-2xl">{statsView.totalKg.toFixed(1)} kg</CardTitle>
+              <CardTitle className="text-2xl">{formatNombre(statsView.totalKg, 1)} kg</CardTitle>
             </CardHeader>
             <CardContent className="pb-3 px-4">
               <p className="text-xs text-muted-foreground">{statsView.nbEnregistrements} enregistrements</p>
@@ -795,7 +810,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
             <Card key={a.alimentId}>
               <CardHeader className="pb-1 pt-3 px-4">
                 <CardDescription className="text-xs">{a.nom}</CardDescription>
-                <CardTitle className="text-2xl">{a.totalKg.toFixed(1)} kg</CardTitle>
+                <CardTitle className="text-2xl">{formatNombre(a.totalKg, 1)} kg</CardTitle>
               </CardHeader>
               <CardContent className="pb-3 px-4">
                 <p className="text-xs text-muted-foreground">{a.count} distributions</p>
@@ -918,7 +933,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
                     <TableCell>{new Date(c.date).toLocaleDateString("fr-FR")}</TableCell>
                     <TableCell className="font-medium">{c.aliment.nom}</TableCell>
                     <TableCell>{c.animal ? (c.animal.nom || c.animal.identifiant || `Animal #${c.animal.id}`) : c.lot?.nom || (c.lot ? `Lot #${c.lot.id}` : "Global")}</TableCell>
-                    <TableCell className="text-right font-bold">{c.quantite} kg</TableCell>
+                    <TableCell className="text-right font-bold">{formatNombre(c.quantite, 2)} kg</TableCell>
                     <TableCell className="text-muted-foreground text-sm max-w-[200px] truncate">{c.notes || "-"}</TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1">
@@ -933,7 +948,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
                   </TableRow>
                 ))}
                 {consommationsVisibles.length === 0 && (
-                  <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">Aucune consommation enregistrée</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">{nonCharge ? LISTE_NON_CHARGEE : "Aucune consommation enregistrée"}</TableCell></TableRow>
                 )}
               </TableBody>
             </Table>
@@ -1131,6 +1146,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
   const { toast } = useToast()
   const [isLoading, setIsLoading] = React.useState(true)
   const [soins, setSoins] = React.useState<Soin[]>([])
+  const [nonCharge, setNonCharge] = React.useState(false)
   const [totalSoins, setTotalSoins] = React.useState(0)
   // Scoping par filière de l'atelier sélectionné (via l'espèce de l'animal ou du lot).
   const visibleSoins = soins.filter((s) => filiereMatch(filiereSel, s.animal?.especeAnimale?.filiere ?? s.lot?.especeAnimale?.filiere))
@@ -1223,6 +1239,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
       setIsDialogOpen(false)
       resetSoinForm()
       fetchData()
+      signalerFromagesEcartes(payload)
     } finally {
       setIsDeletingSoin(false)
     }
@@ -1397,8 +1414,10 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
       setLots(lotsJson.data)
       setAnimaux(animauxJson.data)
       setStocksMedicaments(stocksJson.data)
+      setNonCharge(false)
     } catch (error) {
       if (!estActuelle()) return
+      setNonCharge(true)
       toast({
         variant: "destructive",
         title: "Chargement incomplet",
@@ -1688,6 +1707,10 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
     // C9 : décocher « Fait » sur un soin administré passe par l'annulation motivée.
     let annulationEdition: DemandeAnnulationSoin | null = null
     if (soinEnEdition?.fait && !formData.fait) {
+      if (reouvertureParInjection(soinEnEdition.injections)) {
+        toast({ variant: "destructive", title: "Soin non rouvert", description: MESSAGE_REOUVERTURE_PAR_INJECTION })
+        return
+      }
       annulationEdition = await demanderAnnulation(
         "Remettre le soin « à faire »",
         CONSEQUENCE_REOUVERTURE,
@@ -1780,11 +1803,16 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
           : null
       toast({
         title: isEdit ? "Soin mis à jour" : "Soin enregistré",
-        description: [json.info, infosRappel].filter(Boolean).join(" ") || undefined,
+        description: [
+          json.info,
+          infosRappel,
+          periode === "exercice" && filterFait !== "false" && rangeeAilleurs(dateSoinSoumise, anneeExercice),
+        ].filter(Boolean).join(" ") || undefined,
       })
       setIsDialogOpen(false)
       resetSoinForm()
       fetchData()
+      signalerFromagesEcartes(json)
     } catch {
       toast({ variant: "destructive", title: "Erreur", description: "Impossible d'enregistrer le soin" })
     } finally {
@@ -1800,6 +1828,10 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
     // Décocher un soin fait : erreur de saisie motivée (C9).
     let annulation: DemandeAnnulationSoin | null = null
     if (fait) {
+      if (reouvertureParInjection(soinCoche?.injections)) {
+        toast({ variant: "destructive", title: "Soin non rouvert", description: MESSAGE_REOUVERTURE_PAR_INJECTION })
+        return
+      }
       annulation = await demanderAnnulation(
         "Remettre le soin « à faire »",
         CONSEQUENCE_REOUVERTURE,
@@ -2520,7 +2552,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
                   </TableRow>
                   )
                 })}
-                {visibleSoins.length === 0 && <TableRow><TableCell colSpan={caps.delaisAttente ? 8 : 7} className="text-center py-8 text-muted-foreground">Aucun soin enregistré</TableCell></TableRow>}
+                {visibleSoins.length === 0 && <TableRow><TableCell colSpan={caps.delaisAttente ? 8 : 7} className="text-center py-8 text-muted-foreground">{nonCharge ? LISTE_NON_CHARGEE : "Aucun soin enregistré"}</TableCell></TableRow>}
               </TableBody>
             </Table>
             </div>
@@ -2530,7 +2562,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, year }: { in
                 validation en un appui (ticket cmrz0tiph). */}
             <div className="lg:hidden divide-y">
               {visibleSoins.length === 0 ? (
-                <p className="text-center py-8 text-muted-foreground text-sm">Aucun soin enregistré</p>
+                <p className="text-center py-8 text-muted-foreground text-sm">{nonCharge ? LISTE_NON_CHARGEE : "Aucun soin enregistré"}</p>
               ) : visibleSoins.map((soin) => {
                 // Même règle que la vue tableau (QA cmsqlj7bn) : un soin fait
                 // s'affiche à sa date d'exécution, pas à sa date prévue.

@@ -38,11 +38,17 @@ import {
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
+import { signalerFromagesEcartes } from "@/lib/elevage/signalement-fromages"
+import { champsDateLimite, erreurSaisieDateLimite, libelleDateLimite, type TypeDateLimite } from "@/lib/elevage/date-limite-fromage"
+import { libelleJourCivil } from "@/lib/jour-civil"
+import { ChampDateLimiteFromage } from "./ChampDateLimiteFromage"
 import type { BilanLait } from "@/lib/elevage/bilan-lait"
+import { derniereAttenteLait } from "@/lib/elevage/attentes"
 import type { OrigineLactation } from "@/lib/elevage/lactation-origine"
 import { BilanLaitResume } from "./BilanLaitResume"
-import { todayLocalISO } from '@/lib/format-utils'
+import { todayLocalISO, formatNombre } from '@/lib/format-utils'
 import { INGREDIENTS_FROMAGE_DEFAUT } from "@/lib/elevage/etiquette-fromage"
+import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-chargee"
 import {
   listerCiblesCollecteLait,
   plafondCollecteLait,
@@ -85,6 +91,8 @@ type Collecte = {
   cellulesParMl: number | null
   temperatureC: string | number | null
   ecarteAttente: boolean
+  /** Écartement demandé par l'éleveur : seul un choix explicite le lève. */
+  ecarteManuel?: boolean
   lotFromageId: string | null
   lotFromage: { id: string; numeroLot: string; typeFromage: string } | null
   animal: { id: number; nom: string | null; identifiant: string | null } | null
@@ -108,13 +116,18 @@ type LotFromage = {
   volumeLaitUtiliseL: string
   nbPieces: number
   poidsTotalKg: string
+  dlc: string | null
   dluo: string | null
   statutBioSnapshot: string | null
   traitementThermique: string
   ingredients?: string | null
-  collectes: { id: string }[]
+  collectes: { id: string; quantiteLitres: string; ecarteAttente: boolean }[]
   ventesProduit: { id: number }[]
 }
+
+/** Litres écartés parmi les traites d'une fabrication ; 0 si aucune ne l'est. */
+const litresEcartes = (lot: LotFromage) =>
+  lot.collectes.reduce((total, c) => (c.ecarteAttente ? total + Number(c.quantiteLitres) : total), 0)
 
 function todayIso(): string {
   return todayLocalISO()
@@ -763,12 +776,14 @@ function CollecteView() {
     (signal) => {
       const from = addDaysIso(endDate, -6)
       const to = endDate
+      // Une erreur n'est ni une fenêtre vide, ni un troupeau vide, ni une absence
+      // de délai d'attente : les cases restent fermées et l'erreur est dite.
+      const lire = (url: string) => fetch(url, { signal }).then((r) => { exigerReponse(r); return r.json() })
       return Promise.all([
-        fetch("/api/elevage/animaux?statut=actif", { signal }).then((r) => r.json()),
-        fetch("/api/elevage/lots?statut=actif", { signal }).then((r) => r.json()),
-        // Une erreur n'est pas une fenêtre vide : les cases restent fermées et l'erreur est dite.
-        fetch(`/api/elevage/collectes-lait?from=${from}&to=${to}`, { signal }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Collectes illisibles (${r.status})`)))),
-        fetch("/api/elevage/attentes", { signal }).then((r) => r.json()),
+        lire("/api/elevage/animaux?statut=actif"),
+        lire("/api/elevage/lots?statut=actif"),
+        lire(`/api/elevage/collectes-lait?from=${from}&to=${to}`),
+        lire("/api/elevage/attentes"),
         // Bilan matière des 7 jours affichés et du mois (2026-11-03) ; un échec
         // n'empêche pas la saisie.
         fetch(`/api/elevage/bilan-lait?date=${to}`, { signal }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
@@ -880,12 +895,40 @@ function CollecteView() {
           toast({ title: "Lait écarté (délai d'attente)", description: json.info })
         }
         reload()
+        signalerFromagesEcartes(json)
       }
     } catch {
       toast({ variant: "destructive", title: "Traite non enregistrée", description: "Connexion interrompue : la valeur saisie n'a pas été enregistrée." })
       reload()
     } finally {
       setSavingKey(null)
+    }
+  }
+
+  // Seul chemin qui remet dans le lait utilisable une traite écartée à la main :
+  // corriger un soin ou redater la traite ne lève plus ce choix.
+  const [leveeEnCours, setLeveeEnCours] = React.useState<string | null>(null)
+  const leverEcartement = async (c: Collecte) => {
+    const question = c.lotFromage
+      ? `Cette traite a servi au lot ${c.lotFromage.numeroLot}. Sans écartement, Gleba ne demandera plus de confirmation pour elle avant de vendre ce fromage.`
+      : "Remettre cette traite dans le lait utilisable ? Elle pourra de nouveau être transformée ou vendue."
+    if (!(await confirmDialog(question, { title: "Lever l’écartement", confirmLabel: "Lever l’écartement", variant: "warning" }))) return
+    setLeveeEnCours(c.id)
+    try {
+      const res = await fetch("/api/elevage/collectes-lait", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: c.id, ecarteAttente: false }),
+      }).catch(() => null)
+      const json = await res?.json().catch(() => null)
+      if (!res?.ok) {
+        toast({ variant: "destructive", title: "Écartement non levé", description: json?.error ?? "Vérifiez votre connexion puis réessayez." })
+        return
+      }
+      toast({ title: json?.info ? "Traite toujours écartée" : "Écartement levé", description: json?.info ?? undefined })
+      reload()
+    } finally {
+      setLeveeEnCours(null)
     }
   }
 
@@ -928,14 +971,12 @@ function CollecteView() {
   const today = todayIso()
   const selectedAnimal =
     target === "animal" ? animaux.find((animal) => animal.id === selectedId) : null
-  const attenteLaitSelectionnee = attentesLait.find((attente) =>
-    Boolean(attente.lait) && (
-      (target === "lot" && attente.cible.type === "lot" && attente.cible.id === selectedId) ||
-      (target === "animal" && (
-        (attente.cible.type === "animal" && attente.cible.id === selectedId) ||
-        (attente.cible.type === "lot" && attente.cible.id === selectedAnimal?.lot?.id)
-      ))
-    )
+  const attenteLaitSelectionnee = derniereAttenteLait(attentesLait, (attente) =>
+    (target === "lot" && attente.cible.type === "lot" && attente.cible.id === selectedId) ||
+    (target === "animal" && (
+      (attente.cible.type === "animal" && attente.cible.id === selectedId) ||
+      (attente.cible.type === "lot" && attente.cible.id === selectedAnimal?.lot?.id)
+    ))
   )
 
   return (
@@ -1114,7 +1155,7 @@ function CollecteView() {
                           </td>
                         )
                       })}
-                      <td className="p-2 text-right font-semibold">{total.toFixed(2)} L</td>
+                      <td className="p-2 text-right font-semibold">{formatNombre(total, 2)} L</td>
                     </tr>
                   )
                 })}
@@ -1127,12 +1168,12 @@ function CollecteView() {
                     )
                     return (
                       <td key={d} className="p-2 text-center font-semibold">
-                        {total > 0 ? `${total.toFixed(2)} L` : "—"}
+                        {total > 0 ? `${formatNombre(total, 2)} L` : "—"}
                       </td>
                     )
                   })}
                   <td className="p-2 text-right font-bold text-blue-700">
-                    {(totalMatin + totalSoir).toFixed(2)} L
+                    {formatNombre(totalMatin + totalSoir, 2)} L
                   </td>
                 </tr>
               </tbody>
@@ -1145,7 +1186,7 @@ function CollecteView() {
         <div className="flex flex-wrap gap-3 text-xs text-slate-600">
           <span className="inline-flex items-center gap-1">
             <span className="inline-block w-3 h-3 bg-amber-100 border border-amber-300 rounded-sm" />
-            Lait écarté (temps d’attente vétérinaire)
+            Lait écarté (temps d’attente vétérinaire ou à la main)
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="inline-block w-3 h-3 bg-emerald-100 border border-emerald-300 rounded-sm" />
@@ -1178,9 +1219,28 @@ function CollecteView() {
                       {collecte.causeAttente.motif ? ` · Motif : ${collecte.causeAttente.motif}` : ""}
                       {" · "}délai lait jusqu&apos;au{" "}
                       <strong>{new Date(collecte.causeAttente.finAttenteLait).toLocaleDateString("fr-FR")} inclus</strong>
+                      {collecte.ecarteManuel ? ". Écartée aussi à la main." : ""}
                     </p>
                   ) : (
                     <p className="mt-1 text-xs text-slate-600">Motif : écartement manuel.</p>
+                  )}
+                  {collecte.lotFromage && (
+                    <p className="mt-1 text-xs text-amber-800">
+                      Déjà transformé : {collecte.lotFromage.typeFromage} · {collecte.lotFromage.numeroLot}. Vérifiez ce lot dans la cave.
+                    </p>
+                  )}
+                  {(!collecte.causeAttente || collecte.ecarteManuel) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mt-2"
+                      disabled={leveeEnCours !== null}
+                      onClick={() => void leverEcartement(collecte)}
+                    >
+                      {leveeEnCours === collecte.id && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
+                      Lever l’écartement
+                    </Button>
                   )}
                 </li>
               ))}
@@ -1248,6 +1308,7 @@ export function DialogueAnalysesCollecte(props: {
       if (!res.ok) return setErreur((typeof json?.error === "string" && json.error) || "Analyses non enregistrées.")
       toast({ title: "Analyses enregistrées" })
       props.onEnregistre()
+      signalerFromagesEcartes(json)
     } catch {
       setErreur("Analyses non enregistrées. Vérifiez votre connexion puis réessayez.")
     } finally {
@@ -1314,9 +1375,10 @@ function CellSaisie(props: {
       className={`relative inline-flex flex-col items-center gap-0.5 p-1 rounded ${bg}`}
       title={
         props.ecarte
-          ? props.causeAttente
-            ? `Lait exclu — ${props.causeAttente.traitement}, délai jusqu'au ${new Date(props.causeAttente.finAttenteLait).toLocaleDateString("fr-FR")} inclus`
-            : "Lait exclu manuellement"
+          ? (props.causeAttente
+              ? `Lait exclu : ${props.causeAttente.traitement}, délai jusqu'au ${new Date(props.causeAttente.finAttenteLait).toLocaleDateString("fr-FR")} inclus`
+              : "Lait exclu manuellement")
+            + (props.affecte ? ". Ce lait est déjà dans un fromage." : "")
           : props.affecte
             ? 'Lait déjà affecté à une fabrication. Annulez cette fabrication avant de corriger le volume.'
             : undefined
@@ -1402,11 +1464,14 @@ function FabricationsView() {
     }
   }
 
+  const [nonCharge, setNonCharge] = React.useState(false)
+
   const reload = React.useCallback(() => {
     setLoading(true)
     fetch(`/api/elevage/lots-fromage?year=${year}`)
-      .then((r) => r.json())
-      .then(({ data }) => setLots(data || []))
+      .then((r) => { exigerReponse(r); return r.json() })
+      .then(({ data }) => { setLots(data || []); setNonCharge(false) })
+      .catch(() => { setLots([]); setNonCharge(true) })
       .finally(() => setLoading(false))
   }, [year])
 
@@ -1452,7 +1517,7 @@ function FabricationsView() {
         {loading ? (
           <div className="text-sm text-slate-500">Chargement…</div>
         ) : lots.length === 0 ? (
-          <div className="text-sm text-slate-500 bg-slate-50 p-4 rounded">Aucune fabrication enregistrée pour {year}.</div>
+          <div className="text-sm text-slate-500 bg-slate-50 p-4 rounded">{nonCharge ? LISTE_NON_CHARGEE : `Aucune fabrication enregistrée pour ${year}.`}</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
@@ -1466,15 +1531,22 @@ function FabricationsView() {
                   <th className="p-2 text-right">Poids total</th>
                   <th className="p-2 text-center">Traitement</th>
                   <th className="p-2 text-center">Bio</th>
-                  <th className="p-2 text-center">DLUO</th>
+                  <th className="p-2 text-center">Date limite</th>
                   <th className="p-2"></th>
                 </tr>
               </thead>
               <tbody>
                 {lots.map((l) => (
                   <tr key={l.id} className="border-b hover:bg-slate-50">
-                    <td className="p-2 font-mono">{l.numeroLot}</td>
-                    <td className="p-2">{new Date(l.dateFabrication).toLocaleDateString("fr-FR")}</td>
+                    <td className="p-2 font-mono">
+                      {l.numeroLot}
+                      {litresEcartes(l) > 0 && (
+                        <span className="mt-0.5 block font-sans text-xs text-amber-700">
+                          Contient du lait écarté ({litresEcartes(l).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L)
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-2">{libelleJourCivil(l.dateFabrication, { day: "2-digit", month: "2-digit", year: "numeric" }) ?? "—"}</td>
                     <td className="p-2">{l.typeFromage}</td>
                     <td className="p-2 text-right">{Number(l.volumeLaitUtiliseL).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L</td>
                     <td className="p-2 text-right">{l.nbPieces}</td>
@@ -1489,7 +1561,7 @@ function FabricationsView() {
                         </Badge>
                       )}
                     </td>
-                    <td className="p-2 text-center text-xs">{l.dluo ? new Date(l.dluo).toLocaleDateString("fr-FR") : "—"}</td>
+                    <td className="p-2 text-center text-xs">{libelleDateLimite(l) ?? "—"}</td>
                     <td className="p-2 text-right">
                       <a
                         href={urlApercu(
@@ -1577,7 +1649,7 @@ function FabricationsView() {
   )
 }
 
-function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) => void; onCreated: (anneeFabrication: number) => void }) {
+export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) => void; onCreated: (anneeFabrication: number) => void }) {
   const { toast } = useToast()
   const [collectesDispo, setCollectesDispo] = React.useState<Collecte[]>([])
   const [selection, setSelection] = React.useState<Set<string>>(new Set())
@@ -1591,7 +1663,10 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
     // qu'à l'envoi — même règle que les autres champs numériques du module.
     nbPieces: "1",
     poidsTotalKg: "1",
-    dluo: "",
+    // Date limite : sa nature (DLC d'un frais, DLUO d'un affiné) est déclarée,
+    // sans valeur par défaut (revue du 2026-12-19 : seule la DLUO existait).
+    dateLimite: "",
+    typeDateLimite: "" as TypeDateLimite | "",
     traitementThermique: "cru",
     statutBioSnapshot: "",
     // Prérempli avec la recette la plus courante ; à corriger selon la fabrication.
@@ -1609,7 +1684,7 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
   // désormais la date de fabrication saisie : les 60 jours qui la précèdent.
   const dateFabricationValide = /^\d{4}-\d{2}-\d{2}$/.test(form.dateFabrication)
   const fenetreDebut = dateFabricationValide ? addDaysIso(form.dateFabrication, -FENETRE_COLLECTES_JOURS) : null
-  const dluoAvantFabrication = dateFabricationValide && !!form.dluo && form.dluo < form.dateFabrication
+  const erreurDateLimite = erreurSaisieDateLimite(form.typeDateLimite, form.dateLimite, dateFabricationValide ? form.dateFabrication : null)
   React.useEffect(() => {
     if (!props.open || !fenetreDebut) return
     let annule = false
@@ -1640,6 +1715,8 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
   const volumeFabrication = selection.size > 0 ? volumeSelection : Math.max(0, Number(volumeSansCollecte.replace(",", ".")) || 0)
 
   const submit = async () => {
+    const dates = champsDateLimite(form.typeDateLimite, form.dateLimite)
+    if (erreurDateLimite || !dates) return
     setSaving(true)
     try {
       // Bilan matière du lait (2026-11-03) : du lait déjà vendu ou livré sur
@@ -1653,7 +1730,7 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
           volumeLaitUtiliseL: volumeFabrication,
           nbPieces: Math.max(1, parseInt(form.nbPieces, 10) || 1),
           poidsTotalKg: Math.max(0, parseFloat(form.poidsTotalKg.replace(",", ".")) || 0),
-          dluo: form.dluo || null,
+          ...dates,
           traitementThermique: form.traitementThermique,
           statutBioSnapshot: form.statutBioSnapshot || null,
           ingredients: form.ingredients.trim() || null,
@@ -1670,6 +1747,9 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
         toast({ variant: "destructive", title: "Erreur", description: json.error || "Échec" })
       } else {
         toast({ title: "Lot créé", description: String(json.data?.numeroLot ?? "") })
+        // La date limite et sa nature ne repartent pas sur le lot suivant : un
+        // affiné après un frais garderait sinon « DLC » sans qu'on le voie.
+        setForm((f) => ({ ...f, dateLimite: "", typeDateLimite: "" }))
         props.onOpenChange(false)
         props.onCreated(parseInt(form.dateFabrication.slice(0, 4), 10) || new Date().getFullYear())
       }
@@ -1690,8 +1770,8 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
 
         <div className="grid md:grid-cols-2 gap-3">
           <div>
-            <Label>Date de fabrication</Label>
-            <Input type="date" value={form.dateFabrication} onChange={(e) => setForm({ ...form, dateFabrication: e.target.value })} />
+            <Label htmlFor="lot-date-fabrication">Date de fabrication</Label>
+            <Input id="lot-date-fabrication" type="date" value={form.dateFabrication} onChange={(e) => setForm({ ...form, dateFabrication: e.target.value })} />
           </div>
           <div>
             <Label>Type de fromage</Label>
@@ -1705,11 +1785,14 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
             <Label>Poids total (kg)</Label>
             <ChampNombre step="0.01" min="0" inputMode="decimal" value={form.poidsTotalKg} onChange={(e) => setForm({ ...form, poidsTotalKg: e.target.value })} />
           </div>
-          <div>
-            <Label>DLUO</Label>
-            <Input type="date" min={form.dateFabrication || undefined} aria-invalid={dluoAvantFabrication || undefined} value={form.dluo} onChange={(e) => setForm({ ...form, dluo: e.target.value })} />
-            {dluoAvantFabrication && <p role="alert" className="text-xs text-red-600">La DLUO précède la date de fabrication.</p>}
-          </div>
+          <ChampDateLimiteFromage
+            id="lot-date-limite"
+            type={form.typeDateLimite}
+            jour={form.dateLimite}
+            jourFabrication={dateFabricationValide ? form.dateFabrication : null}
+            onType={(typeDateLimite) => setForm({ ...form, typeDateLimite })}
+            onJour={(dateLimite) => setForm({ ...form, dateLimite })}
+          />
           <div>
             <Label>Traitement thermique</Label>
             <select className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white" value={form.traitementThermique} onChange={(e) => setForm({ ...form, traitementThermique: e.target.value })}>
@@ -1765,7 +1848,7 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
           <div className="flex items-center justify-between mb-2">
             <Label>Collectes disponibles ({collectesDispo.length})</Label>
             <span className="text-sm font-semibold text-blue-700">
-              Volume sélection : {volumeSelection.toFixed(2)} L
+              Volume sélection : {formatNombre(volumeSelection, 2)} L
             </span>
           </div>
           <div className="max-h-64 overflow-y-auto border rounded">
@@ -1809,7 +1892,7 @@ function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) =>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => props.onOpenChange(false)}>Annuler</Button>
-          <Button onClick={submit} disabled={saving || volumeFabrication === 0 || dluoAvantFabrication}>
+          <Button onClick={submit} disabled={saving || volumeFabrication === 0 || !!erreurDateLimite}>
             {saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Plus className="h-4 w-4 mr-2" />}
             Créer le lot
           </Button>
@@ -1988,7 +2071,7 @@ function SparkLactation(props: { points: { dim: number; volume: number; moyenne7
         {/* Moyenne 7j */}
         <polyline points={polyAvg} fill="none" stroke="#7c3aed" strokeWidth="2" />
         {/* Axe Y */}
-        <text x={4} y={padY + 4} fontSize="9" fill="#64748b">{maxV.toFixed(1)} L</text>
+        <text x={4} y={padY + 4} fontSize="9" fill="#64748b">{formatNombre(maxV, 1)} L</text>
         <text x={4} y={h - padY} fontSize="9" fill="#64748b">0</text>
       </svg>
       <div className="text-xs text-slate-500 mt-1">

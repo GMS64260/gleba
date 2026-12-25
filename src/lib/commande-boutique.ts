@@ -19,6 +19,7 @@
  * avec /api/boutique/public/[slug]/commande qui gère déjà l'email producteur).
  */
 
+import { etatsStocksLiesDuCatalogue } from '@/lib/boutique/stock-lie-disponible'
 import type { Prisma, PrismaClient } from "@prisma/client"
 import prisma from "@/lib/prisma"
 import { ensureClientForUser } from "@/lib/comptabilite/ensure-client"
@@ -27,11 +28,13 @@ import {
   suiviReglementActif,
   verifierSuppressionSourceReglee,
 } from "@/lib/comptabilite/suivi-reglement-source"
+import { annulerVenteCommande, encaisserVenteCommande, SANS_ENCAISSEMENT, type MouvementCommande } from "@/lib/comptabilite/vente-commande"
 import { verrouillerStockCommercial } from "@/lib/stocks/verrou-commercial"
 import { chargerCatalogueStock } from '@/lib/commercial/catalogue-stock'
 import { retournerStockCommercial, sortirStockCommercial, verrouillerStocksDesLignes } from '@/lib/commercial/stock'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
-import { cleStockLie, lireModeStockLie, lireStockLie, quantiteStockLie, stockLieRetenu } from '@/lib/boutique/stock-lie'
+import { ErreurPiecesEntieresAConfirmer } from '@/lib/commercial/refus-fromage'
+import { cleStockLie, lireModeStockLie, lireStockLie, quantiteStockLie, stockLieRetenu, repartirFifo } from '@/lib/boutique/stock-lie'
 
 type Tx = Prisma.TransactionClient | PrismaClient
 
@@ -88,6 +91,15 @@ async function verrouillerCommande(commandeId: number, tx: Tx) {
   return commande
 }
 
+/**
+ * Recette d'une commande déjà vendue. Le repli par la source couvre les données
+ * historiques (seed), où la vente existe sans lien retour sur la commande.
+ */
+const venteDeCommande = (commande: { id: number; userId: string; venteManuelleId: number | null }, tx: Tx) =>
+  tx.venteManuelle.findFirst({
+    where: { userId: commande.userId, ...(commande.venteManuelleId ? { id: commande.venteManuelleId } : { sourceType: "commande_boutique", sourceId: commande.id }) },
+  })
+
 /** Ligne reliée à un stock dont la sortie n'a pas pu avoir lieu, faute de stock. */
 export type SortieStockManquante = { ligneId: number; nom: string; demande: number; disponible: number; unite: string | null }
 
@@ -104,13 +116,17 @@ export type ConfirmationResult = {
  * Si une catégorie représente > 50% du panier, on l'utilise ; sinon "autre".
  */
 function categorieMajoritaire(
-  lignes: Array<{ total: number; produit: { categorie: string | null } | null }>
+  lignes: Array<{ total: number; laitCruLitres?: number | null; stockLieType?: string | null; produit: { categorie: string | null } | null }>
 ): string {
   if (lignes.length === 0) return "autre"
   const counts: Record<string, number> = {}
   let totalGlobal = 0
   for (const l of lignes) {
-    const cat = l.produit?.categorie ?? "autre"
+    // Lait cru déclaré sur la ligne : compte 701500, comme le lait vendu en
+    // direct ; sa catégorie « autre » l'envoyait au 708000 (revue du 2026-12-19).
+    // Fruits du verger sans catégorie (ou produit supprimé depuis) : le lien
+    // figé dit leur compte, 701200.
+    const cat = (l.laitCruLitres ?? 0) > 0 ? "transformations" : l.produit?.categorie ?? (l.stockLieType === "fruit" ? "fruits" : "autre")
     counts[cat] = (counts[cat] ?? 0) + l.total
     totalGlobal += l.total
   }
@@ -175,7 +191,8 @@ type CommandeMaterialisable = Prisma.CommandeBoutiqueGetPayload<{
  * Rejouable : une ligne déjà sortie ne sort pas deux fois.
  *
  * - `strict` (livraison) : la marchandise part ; sans le stock, la livraison
- *   est refusée.
+ *   est refusée. Lot de fromage sorti en partie au poids : ses pièces entières
+ *   ne sont qu'estimées, la livraison les fait confirmer au lieu de refuser.
  * - `tolerant` (paiement confirmé) : l'encaissement n'est jamais refusé pour
  *   une question de stock ; la ligne reste à sortir et retient sa quantité.
  */
@@ -183,6 +200,7 @@ async function sortirStockLieCommande(
   commande: CommandeMaterialisable,
   mode: 'strict' | 'tolerant',
   tx: Tx,
+  confirmerPiecesEntieres = false,
 ): Promise<SortieStockManquante[]> {
   const t = tx as Prisma.TransactionClient
   const liees = commande.lignes.flatMap((l) => {
@@ -210,10 +228,14 @@ async function sortirStockLieCommande(
   const date = new Date()
   // Verrous des stocks natifs AVANT de lire le disponible : une vente directe
   // concurrente ne peut plus le changer entre le contrôle et la sortie.
-  await verrouillerStocksDesLignes(t, commande.userId, restantes.map(({ ligne, lie }) => ({
-    articleStockType: lie.type, articleStockId: lie.ref, description: ligne.nom, quantite: 0, unite: '',
-  })))
-  const catalogue = new Map((await chargerCatalogueStock(commande.userId, t, date)).map((a) => [`${a.type}:${a.id}`, a]))
+  // Le fromage se relie par type : ce sont ses lots prêts qu'il faut verrouiller.
+  const typesFromage = [...new Set(restantes.filter(({ lie }) => lie.type === 'fromage').map(({ lie }) => lie.ref))]
+  const lotsFromage = typesFromage.length ? await t.lotFromage.findMany({ where: { userId: commande.userId, etat: 'pret' }, select: { id: true, typeFromage: true } }) : []
+  await verrouillerStocksDesLignes(t, commande.userId, restantes.flatMap(({ ligne, lie }) => lie.type === 'fromage'
+    ? lotsFromage.filter((f) => f.typeFromage.trim() === lie.ref).map((f) => ({ articleStockType: 'fromage', articleStockId: f.id, description: ligne.nom, quantite: 0, unite: '' }))
+    : [{ articleStockType: lie.type, articleStockId: lie.ref, description: ligne.nom, quantite: 0, unite: '' }]))
+  const articles = await chargerCatalogueStock(commande.userId, t, date)
+  const catalogue = await etatsStocksLiesDuCatalogue(t, commande.userId, articles)
   // Stock retenu que cette commande ne peut pas prendre :
   //  - ligne « stock réel » : la retenue des commandes passées AVANT elle. La
   //    retenue suit l'ordre des commandes ; si une vente directe ou un œuf
@@ -231,32 +253,84 @@ async function sortirStockLieCommande(
       propre.set(cleStockLie(lie), (propre.get(cleStockLie(lie)) ?? 0) + quantiteStockLie(ligne.quantite, lie.conditionnement))
     }
   }
-  const consomme = new Map<string, number>()
-  const manquantes: SortieStockManquante[] = []
-  const aSortir: Parameters<typeof sortirStockCommercial>[2] = []
-  for (const { ligne, lie } of restantes) {
-    const cle = cleStockLie(lie)
-    const article = catalogue.get(cle)
-    const demande = quantiteStockLie(ligne.quantite, lie.conditionnement)
-    const retenuAutres = lireModeStockLie(ligne.stockLieMode) === 'stock' ? retenuAvant.get(cle) ?? 0 : Math.max(0, (retenuTotal.get(cle) ?? 0) - (propre.get(cle) ?? 0))
-    const disponible = Math.max(0, Math.round(((article?.disponible ?? 0) - retenuAutres - (consomme.get(cle) ?? 0)) * 1000) / 1000)
-    if (!article || demande > disponible + 1e-6) {
-      manquantes.push({ ligneId: ligne.id, nom: ligne.nom, demande, disponible, unite: article?.unite ?? null })
-      continue
+  // Répartit les lignes sur un état du stock ; rien n'est écrit ici.
+  const planifier = (etats: typeof catalogue) => {
+    const consomme = new Map<string, number>()
+    const consommeLot = new Map<string, number>()
+    const manquantes: SortieStockManquante[] = []
+    const aSortir: Parameters<typeof sortirStockCommercial>[2] = []
+    for (const { ligne, lie } of restantes) {
+      const cle = cleStockLie(lie)
+      const article = etats.get(cle)
+      const demande = quantiteStockLie(ligne.quantite, lie.conditionnement)
+      const retenuAutres = lireModeStockLie(ligne.stockLieMode) === 'stock' ? retenuAvant.get(cle) ?? 0 : Math.max(0, (retenuTotal.get(cle) ?? 0) - (propre.get(cle) ?? 0))
+      const disponible = Math.max(0, Math.round(((article?.disponible ?? 0) - retenuAutres - (consomme.get(cle) ?? 0)) * 1000) / 1000)
+      if (!article || demande > disponible + 1e-6) {
+        manquantes.push({ ligneId: ligne.id, nom: ligne.nom, demande, disponible, unite: article?.unite ?? null })
+        continue
+      }
+      if (article.lots) {
+        // Fromage et fruits : la ligne sort de ses lots du plus ancien au plus récent,
+        // entière ou pas du tout. Chaque lot servi garde sa trace sur la ligne.
+        // Pièces entières estimées de chaque lot d'abord, reste du compte ensuite :
+        // vider au compte un lot entamé laisserait dans le lot suivant une pièce
+        // déjà partie.
+        const entieres = new Map(catalogue.get(cle)?.lots?.map((lot) => [lot.id, lot.disponible]))
+        const libres = article.lots.map((lot) => {
+          const pris = consommeLot.get(lot.id) ?? 0
+          const libre = Math.max(0, lot.disponible - pris)
+          return { id: lot.id, libre, entieres: Math.min(libre, Math.max(0, (entieres.get(lot.id) ?? 0) - pris)) }
+        })
+        const parts = repartirFifo([
+          ...libres.map((lot) => ({ id: lot.id, disponible: lot.entieres })),
+          ...libres.map((lot) => ({ id: lot.id, disponible: lot.libre - lot.entieres })),
+        ], demande)
+        if (!parts) {
+          manquantes.push({ ligneId: ligne.id, nom: ligne.nom, demande, disponible, unite: article.unite })
+          continue
+        }
+        const parLot = new Map<string, number>()
+        for (const part of parts) parLot.set(part.id, (parLot.get(part.id) ?? 0) + part.quantite)
+        for (const [id, quantite] of parLot) {
+          consommeLot.set(id, (consommeLot.get(id) ?? 0) + quantite)
+          aSortir.push({ articleStockType: lie.type, articleStockId: id, id: ligne.id, description: ligne.nom, quantite, unite: article.unite })
+        }
+        consomme.set(cle, (consomme.get(cle) ?? 0) + demande)
+        continue
+      }
+      consomme.set(cle, (consomme.get(cle) ?? 0) + demande)
+      aSortir.push({ articleStockType: lie.type, articleStockId: lie.ref, id: ligne.id, description: ligne.nom, quantite: demande, unite: article.unite })
     }
-    consomme.set(cle, (consomme.get(cle) ?? 0) + demande)
-    aSortir.push({ articleStockType: lie.type, articleStockId: lie.ref, id: ligne.id, description: ligne.nom, quantite: demande, unite: article.unite })
+    return { manquantes, aSortir }
+  }
+  let { manquantes, aSortir } = planifier(catalogue)
+  if (mode === 'strict' && manquantes.length && articles.some((a) => a.piecesEntieres != null)) {
+    const etatsAuCompte = await etatsStocksLiesDuCatalogue(t, commande.userId, articles, true)
+    const auCompte = planifier(etatsAuCompte)
+    // Ce qui manque même au compte se dit d'abord : l'éleveur peut y remédier.
+    if (auCompte.manquantes.length) manquantes = auCompte.manquantes
+    else if (!confirmerPiecesEntieres) {
+      const enCause = new Set(manquantes.map((m) => m.ligneId))
+      const lots = new Set(restantes.flatMap(({ ligne, lie }) => (enCause.has(ligne.id) ? etatsAuCompte.get(cleStockLie(lie))?.lots ?? [] : [])).map((l) => l.id))
+      throw new ErreurPiecesEntieresAConfirmer(
+        articles.filter((a) => a.type === 'fromage' && a.piecesEntieres != null && lots.has(a.id)).map((a) => ({ lotFromageId: a.id, nom: a.nom })),
+        manquantes,
+      )
+    } else ({ manquantes, aSortir } = auCompte)
   }
   if (mode === 'strict' && manquantes.length) {
+    // Le stock de fruits se reconnaît à l'arbre : renommé depuis, il paraît vide.
+    const arbreModifie = restantes.some(({ ligne, lie }) => lie.type === 'fruit' && !catalogue.has(cleStockLie(lie)) && manquantes.some((m) => m.ligneId === ligne.id))
+      ? ' Si l’espèce ou la variété de l’arbre a été modifiée depuis la commande, remettez l’ancienne le temps de la livrer.' : ''
     const detail = manquantes.map((m) => `${m.nom} : ${m.demande} ${m.unite ?? ''} à sortir, ${m.disponible} disponible(s) une fois servi ce que d'autres commandes ont retenu`.replace('  ', ' ')).join(' ; ')
     throw new ErreurCommandeBoutique(
-      `Stock insuffisant pour livrer cette commande (${detail}). Enregistrez la production manquante ou corrigez le stock, puis livrez à nouveau.`,
+      `Stock insuffisant pour livrer cette commande (${detail}). Enregistrez la production manquante ou corrigez le stock, puis livrez à nouveau.${arbreModifie}`,
     )
   }
   const origine = { commandeBoutiqueId: commande.id, numero: commande.numero, date }
   // Les refus du stock (fraîcheur des œufs jugée en fin de journée, lot de
   // ruche) sont des refus métier, jamais une erreur 500.
-  const refusStock = (e: unknown): e is Error => e instanceof ErreurCommerciale || (e instanceof Error && e.name === 'StockRucheError')
+  const refusStock = (e: unknown): e is Error => e instanceof ErreurCommerciale || (e instanceof Error && (e.name === 'StockRucheError' || e.name === 'StockFromageError'))
   if (mode === 'strict') {
     try {
       if (aSortir.length) await sortirStockCommercial(t, commande.userId, aSortir, origine)
@@ -269,17 +343,22 @@ async function sortirStockLieCommande(
   // Paiement : aucun refus de stock ne remonte. Chaque ligne sort sous son
   // point de reprise ; refusée en cours de FIFO, elle ne laisse aucune écriture
   // et reste à sortir. (Exige une transaction, comme les verrous de la commande.)
-  for (const ligne of aSortir) {
+  // Une ligne servie sur plusieurs lots de fromage ou de fruits sort d'un seul tenant :
+  // sortie à moitié, elle serait tenue pour déjà sortie au rejeu.
+  const parLigne = new Map<number, typeof aSortir>()
+  for (const element of aSortir) parLigne.set(Number(element.id), [...(parLigne.get(Number(element.id)) ?? []), element])
+  for (const [ligneId, elements] of parLigne) {
     await t.$executeRawUnsafe('SAVEPOINT sortie_stock_lie')
     try {
-      await sortirStockCommercial(t, commande.userId, [ligne], origine)
+      await sortirStockCommercial(t, commande.userId, elements, origine)
       await t.$executeRawUnsafe('RELEASE SAVEPOINT sortie_stock_lie')
     } catch (e) {
       if (!refusStock(e)) throw e
       await t.$executeRawUnsafe('ROLLBACK TO SAVEPOINT sortie_stock_lie')
       await t.$executeRawUnsafe('RELEASE SAVEPOINT sortie_stock_lie')
-      const cle = `${ligne.articleStockType}:${ligne.articleStockId}`
-      manquantes.push({ ligneId: Number(ligne.id), nom: ligne.description, demande: ligne.quantite, disponible: Math.max(0, catalogue.get(cle)?.disponible ?? 0), unite: ligne.unite })
+      const origineLigne = restantes.find(({ ligne }) => ligne.id === ligneId)
+      const etat = origineLigne ? catalogue.get(cleStockLie(origineLigne.lie)) : undefined
+      manquantes.push({ ligneId, nom: elements[0].description, demande: Math.round(elements.reduce((n, l) => n + l.quantite, 0) * 1000) / 1000, disponible: Math.max(0, etat?.disponible ?? 0), unite: elements[0].unite })
     }
   }
   return manquantes
@@ -401,15 +480,21 @@ async function materialiserVenteCommande(
  * @param commandeId  id de la CommandeBoutique
  * @param opts        provider/ref pour le snapshot paiement ; `modeReglement`
  *                    = mode réellement reçu (Espèces, Chèque…), `null` si
- *                    l'appelant ne le connaît pas
+ *                    l'appelant ne le connaît pas ; `date` = jour où l'argent
+ *                    a été reçu (aujourd'hui par défaut)
  * @param tx          optionnel : transaction Prisma parente (composition)
+ *
+ * FB-H3EYZ2 : dès que le mode est connu, le paiement s'écrit au journal des
+ * règlements, à sa date. La recette garde celle de la commande : la créance
+ * reste ouverte jusqu'au jour où la banque ou la caisse bouge. Sans mode, la
+ * recette est seulement pointée payée ; aucun compte ne bouge.
  *
  * Refuse (ErreurCommandeBoutique, 409) une commande annulée, et une commande
  * dont la recette porte déjà des versements au journal des règlements.
  */
 export async function confirmCommandeBoutique(
   commandeId: number,
-  opts: { provider?: string; modeReglement?: string | null; ref?: string; tauxTVA?: number } = {},
+  opts: { provider?: string; modeReglement?: string | null; ref?: string; tauxTVA?: number; date?: Date; acteurId?: string } = {},
   tx: Tx = prisma
 ): Promise<ConfirmationResult> {
   // Verrou (audit 2026-07, #4) : sérialise les confirmations concurrentes de
@@ -443,16 +528,7 @@ export async function confirmCommandeBoutique(
   // à la livraison), ni nouvelle VenteManuelle. Le repli findFirst couvre les
   // données historiques (seed) où la vente existe sans back-link sur la
   // commande — sans lui, on créerait une écriture en double.
-  const venteLiee = commande.venteManuelleId
-    ? { id: commande.venteManuelleId }
-    : await tx.venteManuelle.findFirst({
-        where: {
-          userId: commande.userId,
-          sourceType: "commande_boutique",
-          sourceId: commande.id,
-        },
-        select: { id: true },
-      })
+  const venteLiee = await venteDeCommande(commande, tx)
   // Revue du 2026-11-11 : dès qu'un versement est journalisé sur la recette,
   // c'est le journal qui dit ce qui reste dû. Pointer « payé » d'ici déclarait
   // la commande soldée alors que le journal gardait un reste à payer. Le
@@ -464,15 +540,16 @@ export async function confirmCommandeBoutique(
     )
   }
 
+  // Une commande offerte n'a rien à encaisser : elle est seulement pointée.
+  const mode = modeReglementRetenu(opts)
+  const paiement: MouvementCommande | null = mode && Math.round(commande.total * 100) > 0
+    ? { date: opts.date ?? new Date(), modeReglement: mode, reference: opts.ref }
+    : null
+  const acteurId = opts.acteurId ?? commande.userId
+
   if (venteLiee) {
-    const modeReglementConfirmation = modeReglementRetenu(opts)
-    await tx.venteManuelle.update({
-      where: { id: venteLiee.id },
-      data: {
-        paye: true,
-        ...(modeReglementConfirmation ? { modeReglement: modeReglementConfirmation } : {}),
-      },
-    })
+    if (paiement) await encaisserVenteCommande(tx as Prisma.TransactionClient, acteurId, commande, venteLiee, paiement)
+    else await tx.venteManuelle.update({ where: { id: venteLiee.id }, data: { paye: true } })
     await tx.commandeBoutique.update({
       where: { id: commande.id },
       data: {
@@ -493,9 +570,11 @@ export async function confirmCommandeBoutique(
   // 1-2) Stock + VenteManuelle payée + fiche client.
   const { venteManuelleId, stockNegatifs, sortiesStockManquantes } = await materialiserVenteCommande(
     commande,
-    { paye: true, provider: opts.provider, modeReglement: opts.modeReglement, tauxTVA: opts.tauxTVA },
+    // Payée par son journal, juste après : la recette naît due.
+    { paye: !paiement, provider: opts.provider, modeReglement: opts.modeReglement, tauxTVA: opts.tauxTVA },
     tx
   )
+  if (paiement) await encaisserVenteCommande(tx as Prisma.TransactionClient, acteurId, commande, { id: venteManuelleId, montant: commande.total }, paiement)
 
   // 3) Mise à jour de la commande.
   await tx.commandeBoutique.update({
@@ -535,7 +614,9 @@ export async function confirmCommandeBoutique(
  */
 export async function livrerCommandeBoutique(
   commandeId: number,
-  tx: Tx = prisma
+  tx: Tx = prisma,
+  // Livraison confirmée d'un lot sorti en partie au poids (422 FROMAGE_PIECES_ENTIERES).
+  options: { confirmerPiecesEntieres?: boolean } = {},
 ): Promise<ConfirmationResult> {
   // Même verrou que confirmCommandeBoutique : sérialise une livraison et une
   // confirmation de paiement concurrentes sur la même commande.
@@ -552,7 +633,7 @@ export async function livrerCommandeBoutique(
   // La marchandise part : les lignes reliées à un stock du verger ou de
   // l'élevage sortent maintenant, y compris celles qu'un paiement confirmé
   // sans stock avait laissées en attente. Sans le stock, pas de livraison.
-  await sortirStockLieCommande(commande, 'strict', tx)
+  await sortirStockLieCommande(commande, 'strict', tx, options.confirmerPiecesEntieres === true)
 
   if (commande.venteManuelleId) {
     return {
@@ -566,14 +647,7 @@ export async function livrerCommandeBoutique(
   // Données historiques (seed notamment) : une VenteManuelle de cette commande
   // peut exister SANS que commande.venteManuelleId soit renseigné. La relier
   // au lieu d'en créer une seconde (et de re-décrémenter le stock).
-  const venteExistante = await tx.venteManuelle.findFirst({
-    where: {
-      userId: commande.userId,
-      sourceType: "commande_boutique",
-      sourceId: commande.id,
-    },
-    select: { id: true },
-  })
+  const venteExistante = await venteDeCommande(commande, tx)
   if (venteExistante) {
     await tx.commandeBoutique.update({
       where: { id: commande.id },
@@ -607,18 +681,19 @@ export async function livrerCommandeBoutique(
 }
 
 /**
- * Annule une commande (paiement annulé / remboursé). Remet le stock si la
- * commande était matérialisée et supprime sa VenteManuelle (cf. audit #10
- * ci-dessous).
+ * Annule une commande. Remet le stock si la commande était matérialisée ; sa
+ * recette reste à sa date et une écriture inverse, datée du jour, la compense
+ * (FB-UBVQAS, cf. `annulerVenteCommande`).
  *
- * Refuse (ErreurReglement, 409) tant que la recette porte un versement actif
- * au journal des règlements : il faut d'abord l'annuler ou le rembourser.
+ * `remboursement` : ce que le producteur a rendu au client, à sa date et par
+ * son mode. Sans lui, l'argent reçu reste dû au client.
  * Idempotent : une commande déjà annulée n'est pas annulée deux fois.
  */
 export async function annulerCommandeBoutique(
   commandeId: number,
   motif: "Annulé" | "Remboursé" = "Annulé",
-  tx: Tx = prisma
+  tx: Tx = prisma,
+  options: { remboursement?: MouvementCommande; acteurId?: string } = {},
 ): Promise<void> {
   const commande = await verrouillerCommande(commandeId, tx)
 
@@ -626,10 +701,12 @@ export async function annulerCommandeBoutique(
   // jusqu'ici qu'à la suppression de la recette).
   if (commande.statut === "annulee") return
 
-  // Revue du 2026-11-11 : l'annulation supprimait la recette sans regarder le
-  // journal ; un versement actif restait rattaché à une pièce disparue et ne
-  // pouvait plus être annulé. Même garde que pour toute pièce réglée.
-  await verifierSuppressionSourceReglee(
+  // Revue du 2026-11-11 : un versement actif ne doit jamais rester rattaché à
+  // une pièce disparue. La recette est conservée ; la garde ne sert plus que si
+  // elle manque déjà alors qu'un journal existe.
+  const vente = await venteDeCommande(commande, tx)
+  if (!vente && options.remboursement) throw new ErreurCommandeBoutique(SANS_ENCAISSEMENT)
+  if (!vente) await verifierSuppressionSourceReglee(
     tx as Prisma.TransactionClient,
     commande.userId,
     cleReglementCommande(commande.id),
@@ -637,7 +714,7 @@ export async function annulerCommandeBoutique(
 
   // Réintégration stock si la commande avait été matérialisée (paiement
   // confirmé OU livraison — QA cmsw9bv3s : une livrée-non-payée a aussi
-  // décrémenté le stock et créé une VenteManuelle à neutraliser).
+  // décrémenté le stock).
   if (commande.paiementStatut === "Confirmé" || commande.venteManuelleId) {
     for (const ligne of commande.lignes) {
       if (!ligne.produit || ligne.produit.stockDispo === null) continue
@@ -653,13 +730,6 @@ export async function annulerCommandeBoutique(
         })
       }
     }
-    // Audit 2026-07 (#10) : on SUPPRIME la VenteManuelle auto au lieu de la
-    // passer paye=false. Le CA (sumVenteManuelle) somme toutes les VenteManuelle
-    // sans filtrer `paye` — une commande annulée restait donc comptée dans le
-    // chiffre d'affaires. La commande reste tracée (statut='annulee').
-    if (commande.venteManuelleId) {
-      await tx.venteManuelle.delete({ where: { id: commande.venteManuelleId } })
-    }
   }
 
   // Stocks du verger et de l'élevage sortis par cette commande : rendus lot
@@ -671,6 +741,9 @@ export async function annulerCommandeBoutique(
     data: {
       paiementStatut: motif,
       statut: "annulee",
+      ...(vente ? { venteManuelleId: vente.id } : {}),
     },
   })
+  // Après le statut : le journal pose « Remboursé » sur une commande annulée.
+  if (vente) await annulerVenteCommande(tx as Prisma.TransactionClient, options.acteurId ?? commande.userId, commande, vente, options.remboursement)
 }

@@ -8,6 +8,7 @@
  */
 
 import * as React from "react"
+import { useSession } from "next-auth/react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import {
@@ -161,7 +162,11 @@ const INITIAL_STATE: AssistantState = {
   dateMode: 'calculated',
 }
 
-const STORAGE_KEY = 'gleba-assistant-state'
+/** Un brouillon par compte : la planche commencée dans la démo n'existe pas chez le suivant. */
+const cleBrouillon = (compte: string) => `gleba-assistant-state:${compte}`
+const effacerBrouillon = (compte: string | undefined) => {
+  if (compte) localStorage.removeItem(cleBrouillon(compte))
+}
 
 // ---- Steps definition ----
 
@@ -203,6 +208,7 @@ function reviveDates(raw: unknown): AssistantState {
 // ---- Component ----
 
 export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
+  const compte = useSession().data?.user?.id
   const [state, setState] = React.useState<AssistantState>(INITIAL_STATE)
   const [restored, setRestored] = React.useState(false)
 
@@ -229,33 +235,39 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
 
   // ---- localStorage Persistence ----
 
-  // Restore from localStorage on mount
+  // Brouillon lu une fois, au montage : la fenêtre est encore fermée. Lu à
+  // l'ouverture, il avait déjà été recouvert par l'état vide enregistré au
+  // montage, et l'étape 1 y remettait son nom et ses dimensions par défaut.
+  const [brouillonLu, setBrouillonLu] = React.useState(false)
   React.useEffect(() => {
-    if (!open) return
-    const saved = localStorage.getItem(STORAGE_KEY)
+    if (!compte) return
+    const saved = localStorage.getItem(cleBrouillon(compte))
     if (saved) {
       try {
-        const parsed = JSON.parse(saved)
-        const revived = reviveDates(parsed)
-        // Only restore if not on success step
-        if (revived.step < 5) {
-          setState(revived)
-          setRestored(true)
-        } else {
-          localStorage.removeItem(STORAGE_KEY)
-        }
+        const revived = reviveDates(JSON.parse(saved))
+        // Rien de choisi (étape 1) ou culture déjà créée (étape 5) : rien à reprendre.
+        if (revived.step > 1 && revived.step < 5) setState(prev => (prev.step > 1 ? prev : revived))
+        else effacerBrouillon(compte)
       } catch {
-        localStorage.removeItem(STORAGE_KEY)
+        effacerBrouillon(compte)
       }
     }
-  }, [open])
+    setBrouillonLu(true)
+  }, [compte])
 
   // Save state on every change (except step 5)
   React.useEffect(() => {
-    if (state.step < 5) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+    if (compte && brouillonLu && state.step < 5) {
+      localStorage.setItem(cleBrouillon(compte), JSON.stringify(state))
     }
-  }, [state])
+  }, [compte, brouillonLu, state])
+
+  // À l'ouverture, une saisie déjà commencée est signalée, avec « Recommencer ».
+  const saisieCommencee = state.step > 1 && state.step < 5
+  React.useEffect(() => {
+    if (open) setRestored(saisieCommencee)
+    // Seule l'ouverture compte : avancer d'une étape n'affiche pas le bandeau.
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- Navigation ----
 
@@ -289,6 +301,16 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
 
   const handleSelectedPlancheIdChange = React.useCallback((id: string | null) => {
     setState(prev => ({ ...prev, selectedPlancheId: id }))
+  }, [])
+
+  // Planche créée au récapitulatif : elle existe, même si la culture est refusée.
+  const handlePlancheCreee = React.useCallback((id: string) => {
+    setState(prev => ({
+      ...prev,
+      mode: 'existing-planche',
+      selectedPlancheId: id,
+      planche: { ...prev.planche, id, isNew: false },
+    }))
   }, [])
 
   const handleEspeceChange = React.useCallback((espece: EspeceData | null) => {
@@ -374,7 +396,7 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
   // ---- Reset ----
 
   const reset = () => {
-    localStorage.removeItem(STORAGE_KEY)
+    effacerBrouillon(compte)
     setState(INITIAL_STATE)
     setRestored(false)
   }
@@ -395,7 +417,7 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
   // ---- Success handler ----
 
   const handleSuccess = (plancheId?: string, cultureId?: number) => {
-    localStorage.removeItem(STORAGE_KEY)
+    effacerBrouillon(compte)
     setState(prev => ({
       ...prev,
       step: 5,
@@ -407,7 +429,7 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
   // ---- Close from success ----
 
   const handleCloseFromSuccess = () => {
-    localStorage.removeItem(STORAGE_KEY)
+    effacerBrouillon(compte)
     reset()
     onOpenChange(false)
   }
@@ -565,6 +587,7 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
             {state.step === 4 && (
               <AssistantStepRecap
                 state={state}
+                onPlancheCreee={handlePlancheCreee}
                 onSuccess={handleSuccess}
               />
             )}

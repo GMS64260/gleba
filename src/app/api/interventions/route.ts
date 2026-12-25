@@ -102,8 +102,17 @@ export async function GET(request: NextRequest) {
     // Revue 2026-09-28 : `annee=all` (registre phyto du verger, qui n'a pas
     // d'exercice et perdait ses traitements de l'an passé au 1er janvier).
     const { annee, bornes } = lireAnnee(searchParams)
-    const yearStart = bornes?.gte ?? new Date(annee, 0, 1)
-    const yearEnd = bornes?.lte ?? new Date(annee, 11, 31, 23, 59, 59)
+    // Dates saisies (« du… au… ») : elles remplacent l'année, pour toutes les
+    // sources. Lues avec un jour de marge, puis triées au jour local plus bas.
+    const JOUR_MS = 86_400_000
+    const periodeSaisie = dateFrom || dateTo
+      ? {
+          ...(dateFrom ? { gte: new Date(new Date(dateFrom).getTime() - JOUR_MS) } : {}),
+          ...(dateTo ? { lte: new Date(new Date(dateTo + 'T23:59:59').getTime() + JOUR_MS) } : {}),
+        }
+      : null
+    const periode: { gte?: Date; lte?: Date } =
+      periodeSaisie ?? bornes ?? { gte: new Date(annee, 0, 1), lte: new Date(annee, 11, 31, 23, 59, 59) }
 
     // Build where clause for manual interventions
     const where: Prisma.InterventionWhereInput = { userId }
@@ -111,14 +120,7 @@ export async function GET(request: NextRequest) {
     if (fait === 'true') where.fait = true
     else if (fait === 'false') where.fait = false
 
-    if (dateFrom || dateTo) {
-      where.date = {
-        ...(dateFrom ? { gte: new Date(dateFrom) } : {}),
-        ...(dateTo ? { lte: new Date(dateTo + 'T23:59:59') } : {}),
-      }
-    } else if (bornes) {
-      where.date = { gte: yearStart, lte: yearEnd }
-    }
+    if (periodeSaisie || bornes) where.date = periode
 
     // === 1. Interventions manuelles (table Intervention) avec résolution noms ===
     const manualInterventions = await prisma.intervention.findMany({
@@ -169,10 +171,12 @@ export async function GET(request: NextRequest) {
     })
 
     // === 2. Cultures : semis et plantations planifiés + réalisés ===
+    // Chaque étape va dans l'année de SA date : l'ail planté en octobre 2026 se
+    // récolte au registre de 2027, quelle que soit la saison de la culture.
     const cultures = await prisma.culture.findMany({
       where: {
         userId,
-        annee,
+        OR: [{ dateSemis: periode }, { datePlantation: periode }, { dateRecolte: periode }],
       },
       include: {
         espece: SELECT_LIBELLE_REFERENTIEL,
@@ -181,13 +185,15 @@ export async function GET(request: NextRequest) {
       },
     })
 
+    const dansPeriode = (date: Date | null): date is Date =>
+      date !== null && (!periode.gte || date >= periode.gte) && (!periode.lte || date <= periode.lte)
     const cultureEntries: EntreeRegistre[] = []
     for (const c of cultures) {
       const cultureLabel = `${c.espece?.nom ?? c.espece?.id ?? '?'}${c.variete ? ' - ' + (c.variete.nom ?? c.variete.id) : ''}`
       const plancheLabel = c.planche?.nom || null
 
       // Semis planifié ou réalisé
-      if (c.dateSemis) {
+      if (dansPeriode(c.dateSemis)) {
         const entry = {
           id: c.id * 100000 + 1, // virtual ID
           date: c.dateSemis,
@@ -219,7 +225,7 @@ export async function GET(request: NextRequest) {
       }
 
       // Plantation planifiée ou réalisée
-      if (c.datePlantation) {
+      if (dansPeriode(c.datePlantation)) {
         const entry = {
           id: c.id * 100000 + 2,
           date: c.datePlantation,
@@ -251,7 +257,7 @@ export async function GET(request: NextRequest) {
       }
 
       // Récolte planifiée ou réalisée
-      if (c.dateRecolte) {
+      if (dansPeriode(c.dateRecolte)) {
         const entry = {
           id: c.id * 100000 + 3,
           date: c.dateRecolte,
@@ -291,10 +297,10 @@ export async function GET(request: NextRequest) {
     const irrigations = await prisma.irrigationPlanifiee.findMany({
       where: {
         userId,
-        AND: [whereArrosageNote(), { datePrevue: { gte: yearStart, lte: yearEnd } }],
+        AND: [whereArrosageNote(), { datePrevue: periode }],
       },
       include: {
-        culture: { include: { espece: { select: { id: true } }, planche: true } },
+        culture: { include: { espece: SELECT_LIBELLE_REFERENTIEL, planche: true } },
       },
     })
 
@@ -305,7 +311,7 @@ export async function GET(request: NextRequest) {
       cultureId: ir.cultureId,
       plancheId: ir.culture?.plancheId || null,
       arbreId: null,
-      description: `Irrigation ${ir.culture?.espece?.id || 'culture #' + ir.cultureId}${ir.culture?.planche ? ' sur ' + ir.culture.planche.nom : ''}`,
+      description: `Irrigation ${ir.culture?.espece?.nom || ir.culture?.espece?.id || 'culture #' + ir.cultureId}${ir.culture?.planche ? ' sur ' + ir.culture.planche.nom : ''}`,
       dureeMinutes: null,
       nbPersonnes: null,
       coutMainOeuvre: null,
@@ -328,7 +334,7 @@ export async function GET(request: NextRequest) {
       // Trace « Noter » : modifiable (complétée en intervention) ou supprimable
       // depuis le registre (ticket QA cmv2rfmzl).
       irrigationId: ir.id,
-      cultureNom: ir.culture?.espece?.id || null,
+      cultureNom: ir.culture?.espece?.nom || ir.culture?.espece?.id || null,
       plancheNom: ir.culture?.planche?.nom || null,
     }))
 
@@ -336,7 +342,7 @@ export async function GET(request: NextRequest) {
     const fertilisations = await prisma.fertilisation.findMany({
       where: {
         userId,
-        date: { gte: yearStart, lte: yearEnd },
+        date: periode,
       },
       include: {
         planche: true,
@@ -379,7 +385,7 @@ export async function GET(request: NextRequest) {
     const opsArbres = await prisma.operationArbre.findMany({
       where: {
         userId,
-        date: { gte: yearStart, lte: yearEnd },
+        date: periode,
       },
       include: { arbre: true },
     })
@@ -422,7 +428,7 @@ export async function GET(request: NextRequest) {
     const soins = await prisma.soinAnimal.findMany({
       where: {
         userId,
-        date: { gte: yearStart, lte: yearEnd },
+        date: periode,
       },
       include: {
         animal: true,

@@ -17,6 +17,8 @@ import { lireAnnee } from "@/lib/api/annee"
 import { whereOperationsArbreAnnee } from "@/lib/verger/annee-operation"
 import { resoudreOperateurExploitation } from "@/lib/tracabilite/operateur-exploitation"
 import { lireDelaiEtNatureDeclares } from "@/lib/phyto/delai-avant-recolte"
+import { lireCoutOperation } from "@/lib/verger/cout-operation"
+import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
 
 // Types d'opérations
 export const TYPES_OPERATIONS = [
@@ -150,6 +152,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: delai.refus, champ: delai.champ }, { status: 400 })
     }
 
+    const lectureCout = lireCoutOperation(body.cout)
+    if ("refus" in lectureCout) {
+      return NextResponse.json({ error: lectureCout.refus, champ: lectureCout.champ }, { status: 400 })
+    }
+
     const fait = body.fait !== undefined ? Boolean(body.fait) : true
     const datePrevue = body.datePrevue ? new Date(body.datePrevue) : null
     if (datePrevue && Number.isNaN(datePrevue.getTime())) {
@@ -169,6 +176,10 @@ export async function POST(request: NextRequest) {
     if (Number.isNaN(date.getTime())) {
       return NextResponse.json({ error: "Date de réalisation invalide" }, { status: 400 })
     }
+    // Réalisée, elle porte une dépense et, pour un traitement, une ligne du registre.
+    if (fait && apresDemain(date)) {
+      return NextResponse.json({ error: MESSAGE_REALISEE_FUTURE, champ: "date" }, { status: 400 })
+    }
 
     const operation = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, userId)
@@ -186,7 +197,7 @@ export async function POST(request: NextRequest) {
         natureProduit: body.type === "traitement" ? delai.natureProduit ?? null : null,
         quantite: body.quantite || null,
         unite: body.unite || null,
-        cout: body.cout != null ? parseFloat(body.cout) : null,
+        cout: lectureCout.cout ?? null,
         datePrevue,
         fait,
         notes: body.notes || null,

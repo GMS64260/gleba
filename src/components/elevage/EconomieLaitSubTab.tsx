@@ -12,6 +12,7 @@ import * as React from "react"
 import { Euro, TrendingUp, Milk, FileText, Info } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { formatNombre } from "@/lib/format-utils"
 
 type Economie = {
   annee: number
@@ -50,7 +51,7 @@ type Economie = {
     poidsVenduEstime?: boolean
   }[]
   methode: { partGlobaleLaitiere: number; tetesLaitieres: number; tetesTotales: number; note: string }
-  piecesEcartees?: { factureId: number; numero: string | null; type: string; motif: string }[]
+  piecesEcartees?: { factureId: number; numero: string | null; type: string; motif: string; typesFromage?: string[] }[]
 }
 
 const eur = (v: number | null | undefined, digits = 0) =>
@@ -146,9 +147,9 @@ export function EconomieLaitSubTab({ year }: { year?: number } = {}) {
                 <div role="status" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
                   <p className="font-medium">
                     {data.piecesEcartees.length > 1
-                      ? `${data.piecesEcartees.length} pièces ne sont pas comptées dans les recettes de fromage`
-                      : "Une pièce n’est pas comptée dans les recettes de fromage"}
-                    {" "}(prix moyen au kg non calculé pour les fromages concernés)
+                      ? `${data.piecesEcartees.length} pièces ne sont pas comptées dans les recettes de fromage ou de lait cru`
+                      : "Une pièce n’est pas comptée dans les recettes de fromage ou de lait cru"}
+                    {data.piecesEcartees.some((piece) => piece.typesFromage?.length) && " (prix moyen au kg non calculé pour les fromages concernés)"}
                   </p>
                   <ul className="mt-1 list-disc pl-5">
                     {data.piecesEcartees.map((piece) => (
@@ -170,13 +171,13 @@ export function EconomieLaitSubTab({ year }: { year?: number } = {}) {
                 />
                 <KpiTile
                   label="Coût alim. / litre"
-                  value={i.coutAlimentaireLitre != null ? `${i.coutAlimentaireLitre.toFixed(3)} €` : "—"}
-                  sub={i.coutRevientLitre != null ? `revient : ${i.coutRevientLitre.toFixed(3)} €/L` : undefined}
+                  value={i.coutAlimentaireLitre != null ? `${formatNombre(i.coutAlimentaireLitre, 3)} €` : "—"}
+                  sub={i.coutRevientLitre != null ? `revient : ${formatNombre(i.coutRevientLitre, 3)} €/L` : undefined}
                   tone="neutral"
                 />
                 <KpiTile
                   label="Prix moyen valorisé"
-                  value={i.prixMoyenLitreValorise != null ? `${i.prixMoyenLitreValorise.toFixed(3)} €/L` : "—"}
+                  value={i.prixMoyenLitreValorise != null ? `${formatNombre(i.prixMoyenLitreValorise, 3)} €/L` : "—"}
                   tone="neutral"
                 />
                 <KpiTile
@@ -249,7 +250,7 @@ export function EconomieLaitSubTab({ year }: { year?: number } = {}) {
                             <td className="p-2 text-right">{f.kg.toLocaleString("fr-FR")} kg</td>
                             <td className="p-2 text-right text-slate-500">{f.pieces || "—"}</td>
                             <td className="p-2 text-right">
-                              {f.rendementKgParL != null ? `${(f.rendementKgParL * 100).toFixed(1)} %` : "—"}
+                              {f.rendementKgParL != null ? `${formatNombre(f.rendementKgParL * 100, 1)} %` : "—"}
                             </td>
                             <td className="p-2 text-right text-slate-600">{f.litresParKg ?? "—"}</td>
                             <td className="p-2 text-right">{eur(f.ca)}</td>
@@ -268,7 +269,7 @@ export function EconomieLaitSubTab({ year }: { year?: number } = {}) {
                     Coût de revient moyen du kg de fromage (coûts alloués au prorata des litres transformés) :{" "}
                     <span className="font-semibold text-slate-700">{eur(i.coutRevientKgFromage, 2)}/kg</span>
                     {i.rendementFromager != null && (
-                      <> · rendement global {(i.rendementFromager * 100).toFixed(1)} % ({i.litresParKgFromage} L/kg)</>
+                      <> · rendement global {formatNombre(i.rendementFromager * 100, 1)} % ({i.litresParKgFromage} L/kg)</>
                     )}
                   </p>
                 )}

@@ -1,0 +1,57 @@
+{
+  "image": "/plan-3d/arbres-decor.webp",
+  "proportion": 0.9090909090909091,
+  "saisons": 7,
+  "essences": [
+    {
+      "nom": "Chêne pédonculé",
+      "port": "haut",
+      "fraction": 0.965
+    },
+    {
+      "nom": "Frêne commun",
+      "port": "haut",
+      "fraction": 0.965
+    },
+    {
+      "nom": "Châtaignier",
+      "port": "haut",
+      "fraction": 0.965
+    },
+    {
+      "nom": "Hêtre",
+      "port": "haut",
+      "fraction": 0.965
+    },
+    {
+      "nom": "Merisier",
+      "port": "haut",
+      "fraction": 0.965
+    },
+    {
+      "nom": "Tilleul à grandes feuilles",
+      "port": "haut",
+      "fraction": 0.965
+    },
+    {
+      "nom": "Aubépine",
+      "port": "bas",
+      "fraction": 0.965
+    },
+    {
+      "nom": "Noisetier",
+      "port": "bas",
+      "fraction": 0.965
+    },
+    {
+      "nom": "Cornouiller sanguin",
+      "port": "bas",
+      "fraction": 0.965
+    },
+    {
+      "nom": "Prunellier",
+      "port": "bas",
+      "fraction": 0.965
+    }
+  ]
+}

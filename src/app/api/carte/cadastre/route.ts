@@ -7,6 +7,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { CODE_INSEE, numeroCadastral, sectionCadastrale } from '@/lib/carte/reference-cadastrale'
 
 const IGN_CADASTRE_URL = 'https://apicarto.ign.fr/api/cadastre/parcelle'
 
@@ -15,9 +16,9 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
 
-    const commune = searchParams.get('commune')
-    const section = searchParams.get('section')
-    const numero = searchParams.get('numero')
+    const commune = searchParams.get('commune')?.trim().toUpperCase()
+    const section = sectionCadastrale(searchParams.get('section'))
+    const numero = numeroCadastral(searchParams.get('numero'))
 
     // Le code INSEE de la commune est obligatoire
     if (!commune) {
@@ -27,17 +28,16 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    // Validation basique du code INSEE (5 chiffres)
-    if (!/^\d{5}$/.test(commune)) {
+    if (!CODE_INSEE.test(commune)) {
       return NextResponse.json(
-        { error: 'Le code INSEE doit contenir exactement 5 chiffres' },
+        { error: 'Le code INSEE compte 5 caractères : 5 chiffres, ou 2A et 2B suivis de 3 chiffres en Corse' },
         { status: 400 }
       )
     }
 
     // Construction de l'URL avec les parametres
     const params = new URLSearchParams({ code_insee: commune })
-    if (section) params.append('section', section.toUpperCase())
+    if (section) params.append('section', section)
     if (numero) params.append('numero', numero)
 
     const url = `${IGN_CADASTRE_URL}?${params.toString()}`
@@ -61,7 +61,7 @@ export async function GET(request: NextRequest) {
       }
       if (response.status === 400) {
         return NextResponse.json(
-          { error: 'Paramètres de recherche invalides' },
+          { error: 'Section ou numéro non reconnu par le cadastre. Exemple : section AB, numéro 12.' },
           { status: 400 }
         )
       }

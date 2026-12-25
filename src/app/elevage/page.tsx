@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { AppHeader } from "@/components/shell/AppHeader"
 import { ModuleTabBar } from "@/components/shell/ModuleTabBar"
+import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import {
@@ -105,10 +106,10 @@ function ElevageDashboardInner() {
       // fait foi et devient l'année mémorisée du module.
       const demandee = new URLSearchParams(window.location.search).get("annee")
       if (demandee && /^\d{4}$/.test(demandee) && availableYears.includes(parseInt(demandee, 10))) {
-        localStorage.setItem("gleba_elevage_year", demandee)
+        localStorage.setItem("gleba_elevage_year", anneeAMemoriser(parseInt(demandee, 10)))
       }
-      const stored = localStorage.getItem("gleba_elevage_year")
-      if (stored && /^\d{4}$/.test(stored)) {
+      const stored = lireAnneeMemorisee(localStorage.getItem("gleba_elevage_year"))
+      if (stored) {
         const y = parseInt(stored, 10)
         if (availableYears.includes(y)) setSelectedYear(y)
       }
@@ -122,7 +123,7 @@ function ElevageDashboardInner() {
     const y = parseInt(value, 10)
     setSelectedYear(y)
     try {
-      localStorage.setItem("gleba_elevage_year", String(y))
+      localStorage.setItem("gleba_elevage_year", anneeAMemoriser(y))
     } catch {
       // ignore
     }

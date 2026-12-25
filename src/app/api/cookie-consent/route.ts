@@ -3,7 +3,7 @@
  *
  * POST /api/cookie-consent
  *   Enregistre le choix de l'utilisateur ou visiteur sur les catégories
- *   de cookies. Durée de vie 13 mois max (CNIL — delib 2020-091).
+ *   de cookies. Durée de vie : DUREE_CHOIX_MS, celle du bandeau.
  *
  * Body : {
  *   sessionId?: string,     // cookie technique anonyme côté navigateur
@@ -21,9 +21,9 @@ import prisma from "@/lib/prisma"
 import { getSession } from "@/lib/auth-utils"
 import { createHash } from "crypto"
 import { getClientIP } from "@/lib/rate-limit"
+import { DUREE_CHOIX_MS } from "@/lib/consentement-cookies"
 
 const HASH_SALT = "gleba-cookie-2026"
-const VALIDITY_DAYS = 395 // ≈ 13 mois
 
 function hashIp(ip: string): string {
   return createHash("sha256").update(ip + HASH_SALT).digest("hex").slice(0, 32)
@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
     const ipHash = ip ? hashIp(ip) : null
     const userAgent = request.headers.get("user-agent") || null
 
-    const expiresAt = new Date(Date.now() + VALIDITY_DAYS * 24 * 60 * 60 * 1000)
+    const expiresAt = new Date(Date.now() + DUREE_CHOIX_MS)
 
     const consent = await prisma.cookieConsent.create({
       data: {

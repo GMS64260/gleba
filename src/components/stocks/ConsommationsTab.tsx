@@ -42,6 +42,7 @@ import { confirmDialog } from "@/lib/global-dialog"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import { formatQuantite } from "@/lib/recolte/quantites"
+import { ErreurChargementPlanification } from "@/components/maraichage/SelecteurAnneePlanification"
 import { uniteSortieAffichee } from "@/lib/stocks/unite-sortie"
 import { symboleDevise, formatMontantDevise } from "@/lib/format-utils"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
@@ -65,7 +66,6 @@ interface Consommation {
     id: string
     nom?: string | null
     couleur: string | null
-    prixKg: number | null
   }
   destination: {
     id: string
@@ -99,6 +99,8 @@ export function ConsommationsTab() {
   >([])
   const [destinations, setDestinations] = React.useState<{ id: string; description: string | null }[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  // Lecture en échec : elle s'affichait « Aucune sortie de stock enregistrée ».
+  const [echec, setEchec] = React.useState(false)
   const [dialogOpen, setDialogOpen] = React.useState(false)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
 
@@ -132,6 +134,7 @@ export function ConsommationsTab() {
         fetch('/api/destinations'),
       ])
 
+      setEchec(!consosRes.ok || !especesRes.ok)
       if (consosRes.ok) {
         const data = await consosRes.json()
         setConsommations(data.consommations || [])
@@ -149,6 +152,7 @@ export function ConsommationsTab() {
       }
     } catch (error) {
       console.error('Erreur chargement:', error)
+      setEchec(true)
     } finally {
       setIsLoading(false)
     }
@@ -231,21 +235,33 @@ export function ConsommationsTab() {
 
     try {
       const response = await fetch(`/api/consommations/${id}`, { method: 'DELETE' })
-      if (!response.ok) throw new Error('Erreur suppression')
+      if (!response.ok) {
+        const corps = await response.json().catch(() => null)
+        throw new Error(typeof corps?.error === "string" ? corps.error : "Impossible d'annuler la sortie")
+      }
 
       toast({ title: "Sortie annulée" })
       fetchData()
-    } catch {
+    } catch (error) {
       toast({
         variant: "destructive",
         title: "Erreur",
-        description: "Impossible de supprimer",
+        description: error instanceof Error ? error.message : "Impossible d'annuler la sortie",
       })
     }
   }
 
   if (isLoading) {
     return <Skeleton className="h-96 w-full" />
+  }
+
+  if (echec) {
+    return (
+      <ErreurChargementPlanification
+        message="Les sorties de stock n'ont pas pu être chargées."
+        onReessayer={fetchData}
+      />
+    )
   }
 
   // Top 5 especes par stock net

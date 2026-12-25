@@ -26,7 +26,7 @@
  */
 
 import prisma from '@/lib/prisma'
-import { surfaceCultureM2 } from '@/lib/culture-surface'
+import { chargerOccupantsPlanches, chargerRealisesParCulture, dateDuReste, resteARecolter, surfacePrevisionCulture } from '@/lib/recolte/prevision-culture'
 import { projectionRecolte, type UniteQuantite } from '@/lib/recolte/projection'
 import {
   ajouterQuantite,
@@ -66,7 +66,8 @@ export interface RecoltesAnneeAggregat {
 
 export async function getRecoltesAnneeAggregat(
   userId: string,
-  year: number
+  year: number,
+  maintenant: Date = new Date(),
 ): Promise<RecoltesAnneeAggregat> {
   const startOfYear = new Date(year, 0, 1, 0, 0, 0, 0)
   const endOfYear = new Date(year, 11, 31, 23, 59, 59, 999)
@@ -96,11 +97,22 @@ export async function getRecoltesAnneeAggregat(
   const cultures = await prisma.culture.findMany({
     where: {
       userId,
-      dateRecolte: { gte: startOfYear, lte: endOfYear },
       terminee: null,
-      recolteFaite: false,
+      // Récolte commencée : elle garde son RESTE tant que la culture n'est pas
+      // terminée (revue du 2026-12-19 : la première pesée effaçait les 19 kg
+      // restants d'une prévision de 20 kg). Même population que le détail de
+      // « Récoltes prévues » : la récolte débute dans l'année. Le reste d'une
+      // fenêtre à cheval sur deux années n'est pas reporté sur la suivante.
+      dateRecolte: { gte: startOfYear, lte: endOfYear },
     },
     select: {
+      id: true,
+      annee: true,
+      recolteFaite: true,
+      finRecolte: true,
+      dateSemis: true,
+      datePlantation: true,
+      terminee: true,
       // Note DEV2 : Culture.dateRecolte (pas .semaineRecolte qui
       // n'existe pas sur le modèle Culture — seulement sur ITP/Variete).
       dateRecolte: true,
@@ -111,7 +123,7 @@ export async function getRecoltesAnneeAggregat(
       // `uniteRendement` est indispensable : `rendement` seul ne dit pas s'il
       // s'agit de kg/m², de kg/arbre, de t/ha ou de tiges/m² (cf.
       // recolte/projection).
-      espece: { select: { id: true, couleur: true, rendement: true, uniteRendement: true } },
+      espece: { select: { id: true, couleur: true, rendement: true, uniteRendement: true, vivace: true } },
     },
   })
 
@@ -149,17 +161,32 @@ export async function getRecoltesAnneeAggregat(
     }
   }
 
+  // Récolté cumulé des cultures commencées, et occupants des planches : des
+  // cultures simultanées sans longueur propre se partagent la planche.
+  const [realisesParCulture, occupants] = await Promise.all([
+    chargerRealisesParCulture(prisma, userId, cultures.filter((c) => c.recolteFaite).map((c) => c.id)),
+    chargerOccupantsPlanches(prisma, userId, cultures.flatMap((c) => (c.plancheId ? [c.plancheId] : []))),
+  ])
+
   // Projection
   for (const c of cultures) {
-    if (!c.especeId || !c.dateRecolte || c.dateRecolte < startOfYear || c.dateRecolte > endOfYear) continue
+    if (!c.especeId || !c.dateRecolte) continue
+    const realises = realisesParCulture.get(c.id) ?? []
+    // Marquée « récoltée » sans aucune pesée : rien ne dit ce qui reste, la
+    // prévision reste retirée comme avant.
+    if (c.recolteFaite && !realises.length) continue
+    const date = c.recolteFaite ? dateDuReste(c, maintenant) : c.dateRecolte
+    if (!date || date < startOfYear || date > endOfYear) continue
     const effectif = rendementEffectif(c.espece, surcharges.get(c.especeId))
     if (!effectif.rendement) continue
-    const surface = surfaceCultureM2(c)
+    const surface = surfacePrevisionCulture(c, c.plancheId ? occupants.get(c.plancheId) ?? [] : [])
     if (surface <= 0) continue
-    const { quantite, unite } = projectionRecolte(surface, effectif.rendement, effectif.uniteRendement)
-    // Note DEV2 : dérive le mois (0..11) depuis Culture.dateRecolte si
-    // saisie (la projection se mappe au mois prévu de récolte).
-    const mois = c.dateRecolte.getMonth()
+    const prevu = projectionRecolte(surface, effectif.rendement, effectif.uniteRendement)
+    const unite = prevu.unite
+    const quantite = c.recolteFaite ? resteARecolter(prevu, realises) : prevu.quantite
+    if (!(quantite > 0)) continue
+    // Mois prévu de récolte ; pour une récolte commencée, celui où il reste à récolter.
+    const mois = date.getMonth()
     ajouterQuantite(moisBuckets[mois].projection, unite, quantite)
     ajouterQuantite(bucketEspece(c.especeId, c.espece?.couleur ?? null).projection, unite, quantite)
   }

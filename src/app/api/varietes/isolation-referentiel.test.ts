@@ -102,6 +102,14 @@ describe('PUT / DELETE /api/varietes/[id]', () => {
     expect(JSON.stringify(corps)).not.toContain(AUTRE)
   })
 
+  it("PUT sur sa variété d'une espèce retirée du partage : l'espèce revient sans ses notes ni son prix", async () => {
+    const espece = { ...especePrivee, nom: 'Espèce retirée', description: 'Notes de culture', prixKg: 4 }
+    mocks.db.variete = delegueMemoire([{ ...jeu.moi, espece }] as Ligne[])
+    const res = await PUT(requete('PUT', `/api/varietes/${jeu.moi.id}`, { partageCommunaute: true }), params(String(jeu.moi.id)))
+    expect(res.status).toBe(200)
+    expect((await res.json()).espece).toEqual({ id: espece.id, nom: 'Espèce retirée', userId: 'communaute', famille: null })
+  })
+
   it("DELETE sur la privée d'un autre : 404, rien supprimé", async () => {
     const res = await DELETE(requete('DELETE', '/api/varietes/v-cm-privee'), params('v-cm-privee'))
     expect(res.status).toBe(404)

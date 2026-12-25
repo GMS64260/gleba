@@ -8,6 +8,8 @@ import * as React from "react"
 import Link from "next/link"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { useDevise } from "@/hooks/use-devise"
+import { formatMontantDevise } from "@/lib/format-utils"
 import {
   Euro,
   ShoppingBag,
@@ -46,6 +48,7 @@ interface Stats {
 }
 
 export function BoutiqueDashboardTab() {
+  const devise = useDevise()
   const [stats, setStats] = React.useState<Stats | null>(null)
   const [loading, setLoading] = React.useState(true)
 
@@ -63,8 +66,7 @@ export function BoutiqueDashboardTab() {
     return <div className="text-center py-12 text-muted-foreground">Erreur de chargement</div>
   }
 
-  const eur = (n: number) =>
-    n.toLocaleString("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 2 })
+  const montant = (n: number) => (devise === null ? "—" : formatMontantDevise(n, devise))
 
   return (
     <div className="space-y-6">
@@ -77,10 +79,10 @@ export function BoutiqueDashboardTab() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-xs text-muted-foreground">Ventes aujourd&apos;hui</p>
-                  <p className="text-2xl font-bold text-teal-700">{eur(stats.kpi.ca.jour)}</p>
+                  <p className="text-2xl font-bold text-teal-700">{montant(stats.kpi.ca.jour)}</p>
                   <p className="text-xs text-muted-foreground">{stats.kpi.commandes.jour} commande{stats.kpi.commandes.jour > 1 ? "s" : ""} reçue{stats.kpi.commandes.jour > 1 ? "s" : ""}</p>
                   {(stats.kpi.aLivrer?.jour ?? 0) > 0 && (
-                    <p className="text-xs text-amber-700">+ {eur(stats.kpi.aLivrer!.jour)} à livrer</p>
+                    <p className="text-xs text-amber-700">+ {montant(stats.kpi.aLivrer!.jour)} à livrer</p>
                   )}
                 </div>
                 <Euro className="h-8 w-8 text-teal-300" />
@@ -92,10 +94,10 @@ export function BoutiqueDashboardTab() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-xs text-muted-foreground">Ventes 7 jours</p>
-                  <p className="text-2xl font-bold text-emerald-700">{eur(stats.kpi.ca.semaine)}</p>
+                  <p className="text-2xl font-bold text-emerald-700">{montant(stats.kpi.ca.semaine)}</p>
                   <p className="text-xs text-muted-foreground">{stats.kpi.commandes.semaine} commande{stats.kpi.commandes.semaine > 1 ? "s" : ""} reçue{stats.kpi.commandes.semaine > 1 ? "s" : ""}</p>
                   {(stats.kpi.aLivrer?.semaine ?? 0) > 0 && (
-                    <p className="text-xs text-amber-700">+ {eur(stats.kpi.aLivrer!.semaine)} à livrer</p>
+                    <p className="text-xs text-amber-700">+ {montant(stats.kpi.aLivrer!.semaine)} à livrer</p>
                   )}
                 </div>
                 <TrendingUp className="h-8 w-8 text-emerald-300" />
@@ -107,10 +109,10 @@ export function BoutiqueDashboardTab() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-xs text-muted-foreground">Ventes du mois</p>
-                  <p className="text-2xl font-bold text-amber-700">{eur(stats.kpi.ca.mois)}</p>
+                  <p className="text-2xl font-bold text-amber-700">{montant(stats.kpi.ca.mois)}</p>
                   <p className="text-xs text-muted-foreground">{stats.kpi.commandes.mois} commande{stats.kpi.commandes.mois > 1 ? "s" : ""} reçue{stats.kpi.commandes.mois > 1 ? "s" : ""}</p>
                   {(stats.kpi.aLivrer?.mois ?? 0) > 0 && (
-                    <p className="text-xs text-amber-700">+ {eur(stats.kpi.aLivrer!.mois)} à livrer</p>
+                    <p className="text-xs text-amber-700">+ {montant(stats.kpi.aLivrer!.mois)} à livrer</p>
                   )}
                 </div>
                 <ShoppingBag className="h-8 w-8 text-amber-300" />
@@ -122,8 +124,8 @@ export function BoutiqueDashboardTab() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-xs text-muted-foreground">Panier moyen ({new Date().getFullYear()})</p>
-                  <p className="text-2xl font-bold text-blue-700">{eur(stats.kpi.panierMoyen)}</p>
-                  <p className="text-xs text-muted-foreground">{eur(stats.kpi.ca.annee)} vendus sur l&apos;année</p>
+                  <p className="text-2xl font-bold text-blue-700">{montant(stats.kpi.panierMoyen)}</p>
+                  <p className="text-xs text-muted-foreground">{montant(stats.kpi.ca.annee)} vendus sur l&apos;année</p>
                   <Link
                     href="/comptabilite/transactions?module=boutique"
                     className="text-[11px] text-blue-600 hover:text-blue-800 underline inline-flex items-center gap-0.5 mt-1"
@@ -196,10 +198,10 @@ export function BoutiqueDashboardTab() {
                         )}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        {day.commandes} commande{day.commandes > 1 ? "s" : ""} · {eur(day.total)}
+                        {day.commandes} commande{day.commandes > 1 ? "s" : ""} · {montant(day.total)}
                       </p>
                     </div>
-                    <Badge variant="secondary">{day.produits.length} reference{day.produits.length > 1 ? "s" : ""}</Badge>
+                    <Badge variant="secondary">{day.produits.length} référence{day.produits.length > 1 ? "s" : ""}</Badge>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                     {day.produits.map((p, idx) => (
@@ -246,7 +248,7 @@ export function BoutiqueDashboardTab() {
                           </p>
                         </td>
                         <td className="p-3 text-right font-semibold text-teal-700 whitespace-nowrap">
-                          {eur(p.total)}
+                          {montant(p.total)}
                         </td>
                       </tr>
                     ))}

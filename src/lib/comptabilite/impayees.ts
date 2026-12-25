@@ -76,6 +76,8 @@ export interface VenteManuelleImpayee {
   montantRegle?: number | null
   resteAPayer?: number | null
   client?: string | null
+  /** Nom du client tel que la route le rend. */
+  clientNom?: string | null
   auto?: boolean
   sourceType?: string | null
   /** Devise figée projetée par GET /api/comptabilite/ventes-manuelles. */
@@ -151,7 +153,7 @@ export function construireImpayees(sources: {
       type: m.categorie,
       description: m.description,
       montant: restant,
-      client: m.client ?? null,
+      client: m.client ?? m.clientNom ?? null,
       ...(m.monnaie !== undefined ? { monnaie: m.monnaie } : {}),
     })
   }

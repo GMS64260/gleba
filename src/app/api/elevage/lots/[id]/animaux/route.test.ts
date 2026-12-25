@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const mocks = vi.hoisted(() => ({
+  ecarterTraitesApresChangementLot: vi.fn(async (): Promise<{ ecartees: string[]; reintegrees: string[] }> => ({ ecartees: [], reintegrees: [] })),
   requireAuthApi: vi.fn(),
   lotFindFirst: vi.fn(),
   animalFindMany: vi.fn(),
@@ -10,6 +11,12 @@ const mocks = vi.hoisted(() => ({
   createDepenseFromAchatAnimal: vi.fn(),
 }))
 
+// Revue du 2026-12-19 : l'écartement du lait après un changement de lot est
+// éprouvé à part (attente-lait) ; ici, seul son appel compte.
+vi.mock('@/lib/elevage/attente-lait', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/elevage/attente-lait')>()),
+  ecarterTraitesApresChangementLot: mocks.ecarterTraitesApresChangementLot,
+}))
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/auto-compta', () => ({ createDepenseFromAchatAnimal: mocks.createDepenseFromAchatAnimal }))
 vi.mock('@/lib/kpi', () => ({ invalidateKpi: vi.fn() }))
@@ -81,6 +88,13 @@ describe('POST /api/elevage/lots/[id]/animaux — composer un lot en une fois', 
     expect(mocks.enregistrerChangementLot).toHaveBeenCalledWith(
       expect.anything(), 'user-1', 1, 79, 81, expect.any(Date), 'Composition du lot',
     )
+    // Revue du 2026-12-19 : les traites déjà saisies sont relues une fois, après l'historique.
+    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenCalledTimes(1)
+    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenCalledWith(expect.anything(), 'user-1', [
+      { animalId: 1, ancienLotId: 79, nouveauLotId: 81 },
+      { animalId: 2, ancienLotId: null, nouveauLotId: 81 },
+      { animalId: 4, ancienLotId: 81, nouveauLotId: null },
+    ], expect.any(Date))
     expect(mocks.animalFindMany.mock.calls[0][0].where.userId).toBe('user-1')
   })
 

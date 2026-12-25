@@ -15,6 +15,8 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { createDepenseFromAchatAnimal, deleteAutoEntry } from '@/lib/auto-compta'
 import { isPlausibleAnimalDate } from '@/lib/validations/elevage-animal'
+import { ecarterTraitesApresChangementLot } from '@/lib/elevage/attente-lait'
+import { champFromagesEcartes, fromagesTouchesParEcartement, type SignalementFromages } from '@/lib/elevage/fromages-lait-ecarte'
 import { enregistrerChangementLot, isAssignableAnimalLot, isOwnedParcelle, redaterAffectationInitiale } from '@/lib/elevage/animal-lot'
 import { verifierLienParenteSansCycle } from '@/lib/elevage/genealogie-validation'
 import { effacementSortieSiActif, erreurMereSortieAvantNaissance } from '@/lib/elevage/sortie-animal'
@@ -464,6 +466,7 @@ export async function PUT(
       }
     }
 
+    let fromagesEcartes: SignalementFromages | null = null
     const animal = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
       // État de référence relu sous verrou : `existing`, lu avant la
@@ -515,12 +518,19 @@ export async function PUT(
       // et la garde d'abattage ignore un soin de lot antérieur (délai d'attente
       // viande contourné, revue du 2026-11-11). Avant le changement de lot de
       // cette même requête, qui clôt cette ligne.
+      const traitesEcartees: string[] = []
       if (updated.dateArrivee && dateArrivee && updated.dateArrivee.getTime() !== avant.dateArrivee?.getTime()) {
-        await redaterAffectationInitiale(tx, session.user.id, avant.id, updated.dateArrivee)
+        traitesEcartees.push(...(await redaterAffectationInitiale(tx, session.user.id, avant.id, updated.dateArrivee)).ecartees)
       }
       if (lotId !== undefined) {
-        await enregistrerChangementLot(tx, session.user.id, avant.id, avant.lotId, updated.lotId)
+        const dateChangement = new Date()
+        await enregistrerChangementLot(tx, session.user.id, avant.id, avant.lotId, updated.lotId, dateChangement)
+        // Revue du 2026-12-19 : traites déjà saisies du lot d'arrivée d'une
+        // femelle en temps d'attente lait, écartées (jamais réintégrées).
+        traitesEcartees.push(...(await ecarterTraitesApresChangementLot(tx, session.user.id, [{ animalId: avant.id, ancienLotId: avant.lotId, nouveauLotId: updated.lotId }], dateChangement)).ecartees)
       }
+      // Fromages déjà faits avec le lait que ces deux corrections écartent.
+      fromagesEcartes = await fromagesTouchesParEcartement(tx, session.user.id, traitesEcartees)
       // Garde du délai d'attente viande sur l'état FINAL : après le redatage
       // de l'historique, que la garde lit (elle passait avant, et une arrivée
       // reculée avec « abattu » dans la même requête la contournait).
@@ -550,7 +560,7 @@ export async function PUT(
     })
     invalidateKpi(session.user.id)
 
-    return NextResponse.json({ data: masquerReferentielsEmbarques(animal, session.user.id) })
+    return NextResponse.json({ data: masquerReferentielsEmbarques(animal, session.user.id), ...champFromagesEcartes(fromagesEcartes) })
   } catch (error) {
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurElevage) return NextResponse.json(corpsRefusElevage(error), { status: error.status })

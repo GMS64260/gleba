@@ -102,6 +102,12 @@ describe("GET /api/elevage/analyse-couts — coûts unitaires par atelier", () =
     expect(atelier("reservations").revenus).toMatchObject({ ventes: 1500, total: 1500 })
   })
 
+  it("arrondit chaque paie au centime, comme Économie du lait et le FEC", async () => {
+    mocks.miroirsFindMany.mockResolvedValue([{ sourceType: "paie_lait", montant: 528.555 }, { sourceType: "paie_lait", montant: 528.555 }])
+    const json = await (await GET(request())).json()
+    expect(json.ateliers.find((a: { code: string }) => a.code === "lait_non_ventile").revenus.paiesLait).toBe(1057.12)
+  })
+
   it.each([0.3, 0])("valorise l'aliment au prix de la ferme (%s €), dans l'atelier comme dans le lot", async (coutUnitaire) => {
     mocks.consommationFindMany.mockResolvedValue([{
       lotId: 1, animalId: null, lot: { especeAnimaleId: "poule" }, animal: null,

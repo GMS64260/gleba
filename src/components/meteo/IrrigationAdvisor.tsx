@@ -5,7 +5,6 @@ import { useAccesService } from "@/hooks/use-acces-service"
 import * as React from "react"
 import {
   Droplets,
-  CheckCircle2,
   Loader2,
   ChevronDown,
   ChevronUp,
@@ -295,10 +294,11 @@ function IrrigationAdvisorInterne({ parcelleId, lat, lng, scopeLabel }: Irrigati
 
   if (!data || data.recommandations.length === 0) {
     return (
-      <div className="border rounded-lg p-4 bg-white">
-        <div className="flex items-center gap-2 text-slate-500">
-          <CheckCircle2 className="h-4 w-4 text-green-500" />
-          <span className="text-sm">Aucune culture active nécessitant une analyse d&apos;irrigation.</span>
+      <div className="border rounded-lg bg-white overflow-hidden">
+        <BlocNappe data={nappeData} indisponible={nappeIndisponible} />
+        <div className="flex items-center gap-2 p-4 text-slate-500">
+          <Info className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+          <span className="text-sm">{`Aucune culture en place à analyser · ${scopeLabel ?? "toute l’exploitation"}`}</span>
         </div>
       </div>
     )
@@ -372,79 +372,7 @@ function IrrigationAdvisorInterne({ parcelleId, lat, lng, scopeLabel }: Irrigati
       </div>
 
       {!collapsed && <>
-      {nappeIndisponible && !nappeData && (
-        <div className="px-3 py-1.5 border-b bg-slate-50 flex items-center gap-2 text-xs text-slate-500">
-          <Waves className="h-3.5 w-3.5 shrink-0" />
-          <span>{phraseNappeIndisponible(nappeIndisponible)}</span>
-        </div>
-      )}
-      {/* Nappe phreatique — masquer si relevé trop ancien (> 2 ans). Bug
-          feedback testeur 2026-05-26 (cmpm73mgd) — un relevé > 3 mois est
-          déjà périmé pour piloter l'irrigation : on affiche un bandeau
-          d'avertissement coloré (ambre) au lieu de l'info en cyan rassurant. */}
-      {nappeData && nappeData.nappe.dateReleve && (Date.now() - new Date(nappeData.nappe.dateReleve).getTime()) < 2 * 365 * 86400000 && (() => {
-        const ageMs = Date.now() - new Date(nappeData.nappe.dateReleve!).getTime()
-        const ageMois = Math.floor(ageMs / (30 * 86400000))
-        const isStale = ageMs > 90 * 86400000 // > 3 mois
-        return (
-        <div className={`px-3 py-2 border-b ${isStale ? 'bg-amber-50' : 'bg-cyan-50/50'}`}>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Waves className={`h-4 w-4 ${isStale ? 'text-amber-600' : 'text-cyan-600'}`} />
-              <div>
-                <p className={`text-xs font-medium ${isStale ? 'text-amber-800' : 'text-cyan-800'}`}>
-                  Nappe : {nappeData.station.commune}
-                  <span className={`font-normal ml-1 ${isStale ? 'text-amber-500' : 'text-cyan-500'}`}>({nappeData.station.distance_km} km)</span>
-                  {isStale && (
-                    <span className="ml-2 text-[10px] uppercase tracking-wide font-bold text-amber-700">⚠ Donnée périmée</span>
-                  )}
-                </p>
-                {nappeData.nappe.dateReleve && (
-                  <p className={`text-[10px] ${isStale ? 'text-amber-600' : 'text-cyan-500'}`}>
-                    Relevé du {new Date(nappeData.nappe.dateReleve).toLocaleDateString("fr-FR")}
-                    {isStale && ` — ${ageMois} mois, ne pas utiliser pour piloter l'arrosage`}
-                  </p>
-                )}
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5">
-              {nappeData.nappe.profondeurActuelle !== null && (
-                <span className="text-xs font-medium text-cyan-700">
-                  -{nappeData.nappe.profondeurActuelle.toFixed(1)}m
-                </span>
-              )}
-              {nappeData.nappe.tendance === "hausse" && (
-                <span title="En hausse"><TrendingUp className="h-3.5 w-3.5 text-green-600" /></span>
-              )}
-              {nappeData.nappe.tendance === "baisse" && (
-                <span title="En baisse"><TrendingDown className="h-3.5 w-3.5 text-red-500" /></span>
-              )}
-              {nappeData.nappe.tendance === "stable" && (
-                <span title="Stable"><Minus className="h-3.5 w-3.5 text-slate-400" /></span>
-              )}
-              {nappeData.nappe.variationMensuelle !== null && (
-                <span className={`text-[10px] ${
-                  nappeData.nappe.variationMensuelle < -0.5 ? "text-red-500" :
-                  nappeData.nappe.variationMensuelle > 0.5 ? "text-green-600" : "text-slate-400"
-                }`}>
-                  {nappeData.nappe.variationMensuelle > 0 ? "+" : ""}{nappeData.nappe.variationMensuelle}m/mois
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-        )
-      })()}
-
-      {/* Nappe trop ancienne — avertissement discret */}
-      {nappeData && nappeData.nappe.dateReleve && (Date.now() - new Date(nappeData.nappe.dateReleve).getTime()) >= 2 * 365 * 86400000 && (
-        <div className="px-3 py-1.5 border-b bg-slate-50 flex items-center gap-2">
-          <Info className="h-3.5 w-3.5 text-slate-400" />
-          <p className="text-[10px] text-slate-400">
-            Nappe ({nappeData.station.commune}) : dernier relevé trop ancien ({new Date(nappeData.nappe.dateReleve).toLocaleDateString("fr-FR")})
-          </p>
-        </div>
-      )}
+      <BlocNappe data={nappeData} indisponible={nappeIndisponible} />
 
       {bandeauMeteo && (
         <div className="px-3 py-1.5 border-b bg-slate-50 flex items-start gap-2 text-xs text-slate-600" role="status">
@@ -489,6 +417,91 @@ function IrrigationAdvisorInterne({ parcelleId, lat, lng, scopeLabel }: Irrigati
       <SourceOpenMeteo calcul className="border-t border-lin-doux px-4 py-2" />
       </>}
     </div>
+  )
+}
+
+// ============================================================
+// NAPPE
+// ============================================================
+
+/** Niveau de la nappe, ou pourquoi il manque. Affiché aussi sans culture à arroser. */
+function BlocNappe({ data: nappeData, indisponible }: { data: NappeData | null; indisponible: NappeIndisponible | null }) {
+  return (
+    <>
+      {indisponible && !nappeData && (
+        <div className="px-3 py-1.5 border-b bg-slate-50 flex items-center gap-2 text-xs text-slate-500">
+          <Waves className="h-3.5 w-3.5 shrink-0" />
+          <span>{phraseNappeIndisponible(indisponible)}</span>
+        </div>
+      )}
+      {/* Nappe phreatique — masquer si relevé trop ancien (> 2 ans). Bug
+          feedback testeur 2026-05-26 (cmpm73mgd) — un relevé > 3 mois est
+          déjà périmé pour piloter l'irrigation : on affiche un bandeau
+          d'avertissement coloré (ambre) au lieu de l'info en cyan rassurant. */}
+      {nappeData && nappeData.nappe.dateReleve && (Date.now() - new Date(nappeData.nappe.dateReleve).getTime()) < 2 * 365 * 86400000 && (() => {
+        const ageMs = Date.now() - new Date(nappeData.nappe.dateReleve!).getTime()
+        const ageMois = Math.floor(ageMs / (30 * 86400000))
+        const isStale = ageMs > 90 * 86400000 // > 3 mois
+        return (
+        <div className={`px-3 py-2 border-b ${isStale ? 'bg-amber-50' : 'bg-cyan-50/50'}`}>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Waves className={`h-4 w-4 ${isStale ? 'text-amber-600' : 'text-cyan-600'}`} />
+              <div>
+                <p className={`text-xs font-medium ${isStale ? 'text-amber-800' : 'text-cyan-800'}`}>
+                  Nappe : {nappeData.station.commune}
+                  <span className={`font-normal ml-1 ${isStale ? 'text-amber-500' : 'text-cyan-500'}`}>({nappeData.station.distance_km} km)</span>
+                  {isStale && (
+                    <span className="ml-2 text-[10px] uppercase tracking-wide font-bold text-amber-700">⚠ Donnée périmée</span>
+                  )}
+                </p>
+                {nappeData.nappe.dateReleve && (
+                  <p className={`text-[10px] ${isStale ? 'text-amber-600' : 'text-cyan-500'}`}>
+                    Relevé du {new Date(nappeData.nappe.dateReleve).toLocaleDateString("fr-FR")}
+                    {isStale && ` — ${ageMois} mois, ne pas utiliser pour piloter l'arrosage`}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {nappeData.nappe.profondeurActuelle !== null && (
+                <span className="text-xs font-medium text-cyan-700">
+                  -{formatNombre(nappeData.nappe.profondeurActuelle, 1)} m
+                </span>
+              )}
+              {nappeData.nappe.tendance === "hausse" && (
+                <span title="En hausse"><TrendingUp className="h-3.5 w-3.5 text-green-600" /></span>
+              )}
+              {nappeData.nappe.tendance === "baisse" && (
+                <span title="En baisse"><TrendingDown className="h-3.5 w-3.5 text-red-500" /></span>
+              )}
+              {nappeData.nappe.tendance === "stable" && (
+                <span title="Stable"><Minus className="h-3.5 w-3.5 text-slate-400" /></span>
+              )}
+              {nappeData.nappe.variationMensuelle !== null && (
+                <span className={`text-[10px] ${
+                  nappeData.nappe.variationMensuelle < -0.5 ? "text-red-500" :
+                  nappeData.nappe.variationMensuelle > 0.5 ? "text-green-600" : "text-slate-400"
+                }`}>
+                  {nappeData.nappe.variationMensuelle > 0 ? "+" : ""}{nappeData.nappe.variationMensuelle}m/mois
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+        )
+      })()}
+
+      {/* Nappe trop ancienne — avertissement discret */}
+      {nappeData && nappeData.nappe.dateReleve && (Date.now() - new Date(nappeData.nappe.dateReleve).getTime()) >= 2 * 365 * 86400000 && (
+        <div className="px-3 py-1.5 border-b bg-slate-50 flex items-center gap-2">
+          <Info className="h-3.5 w-3.5 text-slate-400" />
+          <p className="text-[10px] text-slate-400">
+            Nappe ({nappeData.station.commune}) : dernier relevé trop ancien ({new Date(nappeData.nappe.dateReleve).toLocaleDateString("fr-FR")})
+          </p>
+        </div>
+      )}
+    </>
   )
 }
 

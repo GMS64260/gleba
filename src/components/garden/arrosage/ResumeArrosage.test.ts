@@ -1,0 +1,49 @@
+// @vitest-environment jsdom
+import { createElement } from "react"
+import { cleanup, render, screen, within } from "@testing-library/react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@/lib/irrigation-conseil", () => ({ computeConseilIrrigation: vi.fn() }))
+
+import { conseil, culture, JOUR, plan, reserve } from "@/lib/__tests__/fixtures/conseil-arrosage"
+import { bilanArrosage, type CultureConseilPlan } from "@/lib/jardin/arrosage-plan"
+import { ResumeArrosage } from "./ResumeArrosage"
+
+afterEach(cleanup)
+
+function afficher(cultures: CultureConseilPlan[], vides: string[] = []) {
+  const planches = [...cultures.map(c => plan(c.planche!.id, [c])), ...vides.map(id => plan(id))]
+  const bilan = bilanArrosage(conseil(cultures), planches, JOUR)
+  return render(createElement(ResumeArrosage, { etat: { etat: "pret", bilan }, onAujourdhui: () => {}, avecArbres: true })).container
+}
+function sansDimensions(id: string) {
+  const c = culture(id, reserve(40))
+  Object.assign(c.planche!, { largeur: null, longueur: null })
+  return c
+}
+/** Goutte en pointillés : le signe d'un besoin inconnu. */
+const pointillee = (contenant: Element) => !!contenant.querySelector("p svg path[stroke-dasharray]")
+
+describe("résumé de l'arrosage du jour", () => {
+  it("nomme à part ce qui n'est pas connu, et les arbres", () => {
+    const contenu = afficher([culture("a1", reserve(24)), sansDimensions("s1"), culture("m1", null, { sansMeteo: "meteo-indisponible" })], ["v1"])
+    const legende = within(screen.getByRole("list", { name: "Légende, en nombre de planches" }))
+    expect(legende.getByText("Assez d'eau").nextSibling?.textContent).toBe("0")
+    expect(legende.getByText("Inconnu").nextSibling?.textContent).toBe("2")
+    for (const phrase of [
+      "Dimensions manquantes, besoin inconnu : S1. Dans vos tâches d'arrosage du jour : S1.",
+      "Météo indisponible, besoin inconnu : M1. À revoir plus tard.",
+      "1 planche sans culture, non comptée.",
+      "Les arbres ne sont pas calculés.",
+    ]) expect(screen.getByText(phrase)).toBeTruthy()
+    // La liste à arroser ne contient que ce qui est calculé.
+    expect(within(screen.getByRole("list", { name: "Planches à arroser" })).getAllByRole("listitem")).toHaveLength(1)
+    expect(pointillee(contenu)).toBe(false)
+  })
+
+  it("ne pose pas une goutte pleine quand la seule planche due n'a pas de dimensions", () => {
+    const contenu = afficher([culture("b1", reserve(3)), sansDimensions("s1")])
+    expect(contenu.textContent).toContain("Arrosage inconnu : 1 planche sans dimensions")
+    expect(pointillee(contenu)).toBe(true)
+  })
+})

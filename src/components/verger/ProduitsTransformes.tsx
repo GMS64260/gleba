@@ -19,7 +19,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { FlaskConical, Plus, Trash2, RotateCcw } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
+import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
+import { EchecChargement } from "./EchecChargement"
 import { todayLocalISO, formatNombre } from "@/lib/format-utils"
+import { recolteArbreAVenir } from "@/lib/verger/statut-recolte-arbre"
 import { UNITES_PRODUIT_TRANSFORME, TAUX_TVA_PRODUIT_TRANSFORME } from "@/lib/verger/transformation-options"
 
 interface LotFruit {
@@ -82,6 +85,7 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
   const [lots, setLots] = React.useState<LotFruit[]>([])
   const [form, setForm] = React.useState(() => formulaireVierge(lotInitialId))
   const [envoi, setEnvoi] = React.useState(false)
+  const [echec, setEchec] = React.useState(false)
   const cle = React.useRef("")
 
   React.useEffect(() => {
@@ -90,14 +94,15 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
     const initial = formulaireVierge(lotInitialId)
     setForm(initial)
     let actif = true
-    fetch("/api/arbres/recoltes?statut=en_stock").then(r => (r.ok ? r.json() : [])).then((liste: LotFruit[]) => {
+    setEchec(false)
+    fetch("/api/arbres/recoltes?statut=en_stock").then(r => (r.ok ? r.json() : Promise.reject(new Error()))).then((liste: LotFruit[]) => {
       if (!actif) return
-      const enStock = liste.filter(l => disponible(l) > 0)
+      const enStock = liste.filter(l => disponible(l) > 0 && !recolteArbreAVenir(l))
       setLots(enStock)
       // Par défaut, tout le reliquat du lot choisi depuis sa ligne.
       const choisi = enStock.find(l => l.id === lotInitialId)
       if (choisi) setForm(f => ({ ...f, sources: [{ fruitId: String(choisi.id), quantite: String(disponible(choisi)) }] }))
-    }).catch(() => { if (actif) setLots([]) })
+    }).catch(() => { if (actif) { setLots([]); setEchec(true) } })
     return () => { actif = false }
   }, [open, lotInitialId])
 
@@ -121,11 +126,12 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
     if (!form.produit.trim() || !(nombre(form.quantite) > 0)) return toast({ variant: "destructive", title: "Indiquez le produit et la quantité obtenue" })
     setEnvoi(true)
     try {
-      const res = await fetch("/api/arbres/transformations", {
+      const reponse = await envoyerAvecConfirmationLait((_, confirmations) => fetch("/api/arbres/transformations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sources,
+          confirmerStockPromis: confirmations.stockPromis,
           produit: form.produit.trim(),
           quantite: nombre(form.quantite),
           unite: form.unite,
@@ -137,9 +143,11 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
           notes: form.notes.trim() || null,
           cleIdempotence: cle.current,
         }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || `Erreur ${res.status}`)
+      }), { libelleConfirmerStockPromis: "Transformer quand même" })
+      if (!reponse) return
+      const { res } = reponse
+      if (!res.ok) throw new Error(reponse.json.error || `Erreur ${res.status}`)
+      const data = reponse.json as unknown as Pick<LotTransforme, "produit" | "numLot" | "quantite" | "unite">
       toast({ title: "Produit transformé en stock", description: `${data.produit} · lot ${data.numLot} : ${fmt(data.quantite)} ${data.unite}. Vendez-le par BL ou facture depuis « Ajouter depuis mes stocks ».` })
       onOpenChange(false)
       onCree?.()
@@ -162,7 +170,8 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
         <form onSubmit={enregistrer} noValidate className="space-y-4">
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Fruits utilisés</legend>
-            {lots.length === 0 && <p className="text-sm text-muted-foreground">Aucun lot de fruits en stock.</p>}
+            {echec && <p role="alert" className="text-sm text-red-600">Vos lots de fruits n’ont pas pu être chargés. Fermez puis rouvrez cette fenêtre.</p>}
+            {!echec && lots.length === 0 && <p className="text-sm text-muted-foreground">Aucun lot de fruits en stock.</p>}
             {form.sources.map((s, i) => (
               <div key={i} className="grid grid-cols-[1fr_7rem_auto] items-end gap-2">
                 <div>
@@ -253,6 +262,7 @@ export function ProduitsTransformesSubTab() {
   const [loading, setLoading] = React.useState(true)
   const [dialogue, setDialogue] = React.useState(false)
   const [annulation, setAnnulation] = React.useState(false)
+  const [echec, setEchec] = React.useState(false)
 
   const charger = React.useCallback(async () => {
     setLoading(true)
@@ -260,12 +270,13 @@ export function ProduitsTransformesSubTab() {
       const res = await fetch("/api/arbres/transformations")
       if (!res.ok) throw new Error()
       setLots(await res.json())
+      setEchec(false)
     } catch {
-      toast({ variant: "destructive", title: "Erreur", description: "Produits transformés indisponibles." })
+      setEchec(true)
     } finally {
       setLoading(false)
     }
-  }, [toast])
+  }, [])
 
   React.useEffect(() => { charger() }, [charger])
 
@@ -301,6 +312,8 @@ export function ProduitsTransformesSubTab() {
         <CardContent className="p-0">
           {loading ? (
             <p className="p-8 text-muted-foreground">Chargement...</p>
+          ) : echec ? (
+            <EchecChargement message="Les produits transformés n’ont pas pu être chargés." onReessayer={charger} />
           ) : lots.length === 0 ? (
             <p className="p-8 text-muted-foreground text-center">Aucun produit transformé. Utilisez « Transformer » sur un lot de fruits en stock.</p>
           ) : (

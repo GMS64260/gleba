@@ -27,13 +27,16 @@ import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVe
 import { createDepenseFromSoinAnimal } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
 import { soinPatchSchema } from '@/lib/validations/elevage-soin'
+import { chargerReferenceDelais, retenirDelais } from '@/lib/elevage/delais-retenus'
 import { lireInjections, synchroniserInjections, fenetresAttenteDepuisInjections } from '@/lib/elevage/injections-protocole'
+import { MESSAGE_REOUVERTURE_PAR_INJECTION, reouvertureParInjection } from '@/lib/elevage/injections'
 import { dateSoinRetenue } from '@/lib/elevage/date-soin'
 import { lotMedicamentPerime, refusUnitePrelevement } from '@/lib/elevage/stock-medicament'
 // Review caprin 2026-07-22 — écartement du lait recalculé depuis la vérité
 // (recompute-from-truth), cross-granularité individu↔lot et symétrique
 // POST/PATCH/DELETE. Cf. src/lib/elevage/attente-lait.ts.
 import { ciblesLaitAffectees, resyncEcartementLait } from '@/lib/elevage/attente-lait'
+import { champFromagesEcartes, fromagesTouchesParEcartement, type SignalementFromages } from '@/lib/elevage/fromages-lait-ecarte'
 import { fenetreSoin, restituerPrelevement, supprimerSoin } from '@/lib/elevage/suppression-soin'
 import { controlerAnnulation, journaliserAnnulationSoin, MESSAGE_ANNULATION_REQUISE } from '@/lib/elevage/annulation-soin'
 import { whereSoinAnimalPresent } from '@/lib/elevage/soins-a-faire'
@@ -48,6 +51,9 @@ function addDays(d: Date, n: number): Date {
 }
 
 const TYPES_MEDICAMENTEUX = TYPES_SOIN_MEDICAMENTEUX
+const CHAMPS_DELAIS = ['tempsAttenteLaitJ', 'tempsAttenteViandeJ', 'tempsAttenteOeufsJ'] as const
+/** Origines d'un délai repris du catalogue, par opposition à un délai prescrit ou saisi. */
+const SOURCES_CATALOGUE = new Set(['referentiel_produit', 'referentiel_espece', 'cascade'])
 
 
 export async function GET(request: NextRequest) {
@@ -424,7 +430,9 @@ export async function PATCH(request: NextRequest) {
       }
     }
 
+    let delaisModifies = taChange
     let rappelCree: number | null = null
+    let fromagesEcartes: SignalementFromages | null = null
     const soin = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
       await controlerVersionFiche(tx, 'soins_animaux', id, lecture.version, 'Soin')
@@ -439,10 +447,36 @@ export async function PATCH(request: NextRequest) {
         where: { id, userId: session!.user.id },
         select: {
           fait: true, quantitePreleveeStock: true, type: true, produitId: true, animalId: true, lotId: true,
-          tempsAttenteLaitJ: true, tempsAttenteViandeJ: true, tempsAttenteOeufsJ: true,
+          tempsAttenteLaitJ: true, tempsAttenteViandeJ: true, tempsAttenteOeufsJ: true, delaiAttenteSource: true,
         },
       }) ?? existing
-      const delaisSousVerrou = delaisFinauxSoin(courant)
+      let delaisSousVerrou = delaisFinauxSoin(courant)
+      // Médicament référencé : mêmes délais qu'à la création (champ vide = délai
+      // du produit, planchers hors AMM, volailles). Un soin dont ni les délais,
+      // ni le produit, ni la cible ne changent n'est pas recalculé.
+      const voulu = soinFinal(courant)
+      const produitOuCibleChange = voulu.produitId !== courant.produitId
+        || voulu.animalId !== courant.animalId || voulu.lotId !== courant.lotId
+      const reference = taChange || produitOuCibleChange || (fait === true && !courant.fait)
+        ? await chargerReferenceDelais(tx, session!.user.id, voulu)
+        : null
+      if (reference) {
+        // Un délai repris du catalogue suit le nouveau produit ou la nouvelle
+        // espèce ; un délai prescrit ou saisi à l'instant est gardé.
+        const duCatalogue = produitOuCibleChange && SOURCES_CATALOGUE.has(courant.delaiAttenteSource ?? '')
+        const saisi = (champ: keyof typeof delaisSousVerrou) =>
+          duCatalogue && delaisSousVerrou[champ] === courant[champ] ? null : delaisSousVerrou[champ]
+        const retenus = retenirDelais(reference, {
+          tempsAttenteLaitJ: saisi('tempsAttenteLaitJ'),
+          tempsAttenteViandeJ: saisi('tempsAttenteViandeJ'),
+          tempsAttenteOeufsJ: saisi('tempsAttenteOeufsJ'),
+        })
+        delaisSousVerrou = retenus.stockes
+        Object.assign(updateData, retenus.stockes)
+        delete updateData.delaiAttenteSource
+        delaisModifies = CHAMPS_DELAIS.some((champ) => retenus.stockes[champ] !== courant[champ])
+        if (delaisModifies || produitOuCibleChange) updateData.delaiAttenteSource = retenus.source
+      }
       if (fait === true && !courant.fait) {
         const refus = await refusDelaisValidationSoin(tx, session!.user.id, soinFinal(courant), delaisSousVerrou)
         if (refus) throw new RefusDelaisSousVerrou(refus)
@@ -450,7 +484,7 @@ export async function PATCH(request: NextRequest) {
       const taLaitEffectif = delaisSousVerrou.tempsAttenteLaitJ
       const taViandeEffectif = delaisSousVerrou.tempsAttenteViandeJ
       const taOeufsEffectif = delaisSousVerrou.tempsAttenteOeufsJ
-      if (dateChangee || faitChange || injectionsChangees || taChange) {
+      if (dateChangee || faitChange || injectionsChangees || delaisModifies) {
         const newDate = (updateData.date as Date | undefined) ?? existing.date
         const seraFait = (updateData.fait as boolean | undefined) ?? existing.fait
         const nbInj = (updateData.nbInjections as number | undefined) ?? existing.nbInjections ?? 1
@@ -470,10 +504,12 @@ export async function PATCH(request: NextRequest) {
       }
       const devientRealise = fait === true && !courant.fait && courant.quantitePreleveeStock <= 0
       const devientPlanifie = fait === false && courant.fait && courant.quantitePreleveeStock > 0
+      const injectionsExistantes = await lireInjections(tx, session.user.id, id)
       if (fait === false && courant.fait) {
         // Relu sous le mutex : la garde ci-dessus a pu voir un soin encore à faire.
         const controle = demandeReouverture ?? controlerAnnulation(annulation)
         if (!controle.ok) throw new Error('ANNULATION_MOTIVEE_REQUISE')
+        if (reouvertureParInjection(injectionsExistantes)) throw new Error('REOUVERTURE_PAR_INJECTION')
         await journaliserAnnulationSoin(tx, {
           userId: session.user.id,
           acteurId: session.user.acteurId ?? session.user.id,
@@ -539,8 +575,7 @@ export async function PATCH(request: NextRequest) {
       if (rappelAMaterialiser && rappelDemande) rappelCree = await materialiserRappelSoinFait(tx, session.user.id, updated, rappelDemande)
       let finalSoin = updated
 
-      const injectionsExistantes = await lireInjections(tx, session.user.id, id)
-      if (injectionsChangees || dateChangee || faitChange || taChange || injectionsExistantes.length === 0) {
+      if (injectionsChangees || dateChangee || faitChange || delaisModifies || injectionsExistantes.length === 0) {
         const nombre = updateData.nbInjections ?? existing.nbInjections
         const intervalle = updateData.intervalleInjectionsHeures !== undefined
           ? updateData.intervalleInjectionsHeures
@@ -575,15 +610,21 @@ export async function PATCH(request: NextRequest) {
       const cibleChangee =
         (updateData.animalId !== undefined && updateData.animalId !== existing.animalId) ||
         (updateData.lotId !== undefined && updateData.lotId !== existing.lotId)
-      if (dateChangee || faitChange || cibleChangee || injectionsChangees || taChange) {
+      if (dateChangee || faitChange || cibleChangee || injectionsChangees || delaisModifies) {
         const c1 = await ciblesLaitAffectees(tx, session.user.id, existing.animalId, existing.lotId)
         const c2 = await ciblesLaitAffectees(tx, session.user.id, updated.animalId, updated.lotId)
         const cibles = {
           animalIds: [...new Set([...c1.animalIds, ...c2.animalIds])],
           lotIds: [...new Set([...c1.lotIds, ...c2.lotIds])],
         }
-        const f = fenetreSoin(existing.date, existing.finAttenteLait, updated.date, updated.finAttenteLait)
-        if (f) await resyncEcartementLait(tx, session.user.id, cibles, f.min, f.max)
+        // `finalSoin` : la fin d'attente recalculée d'après les injections peut
+        // dépasser celle qui vient d'être écrite ; hors de la fenêtre, ses
+        // derniers jours n'étaient pas relus.
+        const f = fenetreSoin(existing.date, existing.finAttenteLait, updated.date, updated.finAttenteLait, finalSoin.date, finalSoin.finAttenteLait)
+        if (f) {
+          const { ecartees } = await resyncEcartementLait(tx, session.user.id, cibles, f.min, f.max)
+          fromagesEcartes = await fromagesTouchesParEcartement(tx, session.user.id, ecartees)
+        }
       }
 
       await createDepenseFromSoinAnimal(session.user.id, {
@@ -598,7 +639,7 @@ export async function PATCH(request: NextRequest) {
     invalidateKpi(session.user.id)
 
     // `rappel` : même champ que la création, l'écran annonce le rappel planifié.
-    return NextResponse.json({ data: soin, ...(rappelCree != null ? { rappel: { id: rappelCree } } : {}) })
+    return NextResponse.json({ data: soin, ...(rappelCree != null ? { rappel: { id: rappelCree } } : {}), ...champFromagesEcartes(fromagesEcartes) })
   } catch (error) {
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     if (error instanceof RefusDelaisSousVerrou) {
@@ -621,6 +662,9 @@ export async function PATCH(request: NextRequest) {
     }
     if (error instanceof Error && error.message === 'ANNULATION_MOTIVEE_REQUISE') {
       return NextResponse.json({ error: MESSAGE_ANNULATION_REQUISE, code: 'ANNULATION_MOTIVEE_REQUISE' }, { status: 409 })
+    }
+    if (error instanceof Error && error.message === 'REOUVERTURE_PAR_INJECTION') {
+      return NextResponse.json({ error: MESSAGE_REOUVERTURE_PAR_INJECTION, code: 'REOUVERTURE_PAR_INJECTION' }, { status: 409 })
     }
     if (error instanceof Error && error.message.startsWith('LOT_MEDICAMENT_PERIME:')) {
       return NextResponse.json(
@@ -657,7 +701,7 @@ export async function DELETE(request: NextRequest) {
       )
     }
 
-    return NextResponse.json({ success: true })
+    return NextResponse.json({ success: true, ...champFromagesEcartes(resultat.fromagesEcartes) })
   } catch (error) {
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('DELETE /api/elevage/soins error:', error)

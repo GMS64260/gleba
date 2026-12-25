@@ -97,6 +97,7 @@ describe("PATCH /api/arbres/bois/[id] — vente avec facture automatique", () =>
     expect(mocks.creerFacture).toHaveBeenCalledTimes(1)
     const facture = mocks.creerFacture.mock.calls[0][1]
     expect(facture.objet).toBe("Vente de bois - Élagage (0,2 m³)")
+    expect(facture.neeDUneVente).toBe(true)
     expect(facture.lignes).toHaveLength(1)
     expect(facture.lignes[0]).toMatchObject({
       description: "Élagage - Noyer 2",
@@ -132,6 +133,22 @@ describe("PUT /api/arbres/bois/[id] — type de production", () => {
     expect(res.status).toBe(400)
     expect((await res.json()).champ).toBe("type")
     expect(mocks.productionUpdate).not.toHaveBeenCalled()
+  })
+
+  it("refuse une nouvelle date à venir ou illisible, sans rien écrire", async () => {
+    for (const date of [new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10), "bientôt"]) {
+      const res = await modifier({ date })
+      expect(res.status).toBe(400)
+      expect((await res.json()).champ).toBe("date")
+    }
+    expect(mocks.productionUpdate).not.toHaveBeenCalled()
+  })
+
+  it("un ancien lot daté après aujourd'hui garde sa date et reste corrigeable", async () => {
+    mocks.productionFindUnique.mockResolvedValue({ ...LOT, date: new Date("2099-10-11T00:00:00Z") })
+
+    expect((await modifier({ date: "2099-10-11", notes: "Bois sec" })).status).toBe(200)
+    expect((await modifier({ date: "2026-10-11" })).status).toBe(200)
   })
 
   it("laisse passer une modification sans type, ou avec un type de la liste", async () => {

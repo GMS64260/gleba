@@ -20,7 +20,8 @@ import {
   ErreurChargementPlanification,
   SelecteurAnneePlanification,
 } from "@/components/maraichage/SelecteurAnneePlanification"
-import { telechargerCsv } from "../../export-csv"
+import { telechargerCsv, uneDecimale } from "../../export-csv"
+import { formatNombre } from "@/lib/format-utils"
 
 interface CulturePrevue {
   plancheId: string
@@ -109,7 +110,7 @@ const columns: ColumnDef<CulturePrevue>[] = [
   {
     accessorKey: "surface",
     header: "Surface",
-    cell: ({ getValue }) => `${(getValue() as number).toFixed(1)} m2`,
+    cell: ({ getValue }) => `${formatNombre(getValue() as number, 1)} m²`,
   },
   {
     accessorKey: "existante",
@@ -154,7 +155,7 @@ function CulturesPrevuesParIlotsContent() {
         c.semaineSemis?.toString() || "",
         c.semainePlantation?.toString() || "",
         c.semaineRecolte?.toString() || "",
-        c.surface.toFixed(1),
+        uneDecimale(c.surface),
         c.existante ? "Créée" : "À créer",
       ]),
     ])

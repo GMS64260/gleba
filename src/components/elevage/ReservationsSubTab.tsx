@@ -23,6 +23,7 @@ import { useToast } from "@/hooks/use-toast"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { confirmDialog } from "@/lib/global-dialog"
 import { useFiliereSelection, filiereMatch } from "@/lib/elevage/filiere-context"
+import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-chargee"
 
 type Reservation = {
   id: string
@@ -63,20 +64,24 @@ export function ReservationsSubTab() {
   const [editingId, setEditingId] = React.useState<string | null>(null)
   const versionLigne = useVersionFiche()
   const [form, setForm] = React.useState(EMPTY)
+  const [nonCharge, setNonCharge] = React.useState(false)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
 
   const fetchData = React.useCallback(async () => {
     setLoading(true)
     try {
       const [r, n] = await Promise.all([
-        fetch("/api/elevage/reservations", { cache: "no-store" }).then((x) => (x.ok ? x.json() : { data: [] })),
+        fetch("/api/elevage/reservations", { cache: "no-store" }).then((x) => { exigerReponse(x); return x.json() }),
         // Jusqu'à 500 portées : avec le défaut de 100, toutes filières
         // confondues, une portée ancienne sortait de la liste.
         fetch("/api/elevage/naissances?limit=500", { cache: "no-store" }).then((x) => (x.ok ? x.json() : { data: [] })),
       ])
       setReservations(r.data ?? [])
       setNaissances(n.data ?? [])
+      setNonCharge(false)
     } catch {
+      setReservations([])
+      setNonCharge(true)
       toast({ variant: "destructive", title: "Erreur", description: "Chargement impossible" })
     } finally {
       setLoading(false)
@@ -192,7 +197,7 @@ export function ReservationsSubTab() {
           <div className="space-y-2">{[...Array(3)].map((_, i) => <Skeleton key={i} className="h-14 w-full" />)}</div>
         ) : reservationsVisibles.length === 0 ? (
           <p className="text-sm text-muted-foreground py-8 text-center">
-            Aucune réservation. Ajoutez un acquéreur en liste d’attente et affectez-lui une portée.
+            {nonCharge ? LISTE_NON_CHARGEE : "Aucune réservation. Ajoutez un acquéreur en liste d’attente et affectez-lui une portée."}
           </p>
         ) : (
           <div className="divide-y">

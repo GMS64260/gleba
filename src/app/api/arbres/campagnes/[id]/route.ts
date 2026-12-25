@@ -1,6 +1,7 @@
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { verifierReferencesCampagne, masquerReferencesCampagnes } from "@/lib/verger/references-campagne"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { lireNombresCampagne } from "@/lib/verger/saisie-campagne"
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -20,17 +21,6 @@ interface Params {
 }
 
 // GET /api/arbres/campagnes/[id]
-/**
- * Nombre saisi dans un formulaire : `0` est une valeur, pas une absence. Le
- * test « valeur ? … : null » effaçait une surface enregistrée à 0 ha (équipe
- * debug, D267).
- */
-function nombreSaisi(valeur: unknown, entier = false): number | null {
-  if (valeur == null || valeur === '') return null
-  const n = entier ? parseInt(String(valeur), 10) : parseFloat(String(valeur))
-  return Number.isFinite(n) ? n : null
-}
-
 export async function GET(_request: NextRequest, { params }: Params) {
   const { error, session } = await requireAuthApi()
   if (error) return error
@@ -92,6 +82,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
     }
 
     const body = await request.json()
+    const nombres = lireNombresCampagne(body, existing)
 
     await verifierReferencesCampagne(prisma, session!.user.id, body)
 
@@ -106,12 +97,12 @@ export async function PUT(request: NextRequest, { params }: Params) {
         cause: body.cause !== undefined ? (body.cause || null) : undefined,
         peuplementPrecedent: body.peuplementPrecedent !== undefined ? (body.peuplementPrecedent || null) : undefined,
         essencePrecedente: body.essencePrecedente !== undefined ? (body.essencePrecedente || null) : undefined,
-        ageAvantCoupe: body.ageAvantCoupe !== undefined ? (body.ageAvantCoupe ? parseInt(body.ageAvantCoupe) : null) : undefined,
-        surfacePrecedenteHa: body.surfacePrecedenteHa !== undefined ? (nombreSaisi(body.surfacePrecedenteHa)) : undefined,
+        ageAvantCoupe: nombres.ageAvantCoupe,
+        surfacePrecedenteHa: nombres.surfacePrecedenteHa,
         productionBoisId: body.productionBoisId !== undefined ? (body.productionBoisId ? parseInt(body.productionBoisId) : null) : undefined,
         parcelleGeoId: body.parcelleGeoId !== undefined ? (body.parcelleGeoId || null) : undefined,
         zoneVergerId: body.zoneVergerId !== undefined ? (body.zoneVergerId ? parseInt(body.zoneVergerId) : null) : undefined,
-        surfaceHa: body.surfaceHa !== undefined ? (nombreSaisi(body.surfaceHa)) : undefined,
+        surfaceHa: nombres.surfaceHa,
         especeId: body.especeId !== undefined ? (body.especeId || null) : undefined,
         essenceLibre: body.essenceLibre !== undefined ? (body.essenceLibre || null) : undefined,
         varieteOuProvenance: body.varieteOuProvenance !== undefined ? (body.varieteOuProvenance || null) : undefined,
@@ -119,16 +110,16 @@ export async function PUT(request: NextRequest, { params }: Params) {
         typePlant: body.typePlant !== undefined ? (body.typePlant || null) : undefined,
         conduite: body.conduite !== undefined ? (body.conduite || null) : undefined,
         labelProvenance: body.labelProvenance !== undefined ? (body.labelProvenance || null) : undefined,
-        nombrePlants: body.nombrePlants !== undefined ? (nombreSaisi(body.nombrePlants, true)) : undefined,
-        densitePlantsParHa: body.densitePlantsParHa !== undefined ? (body.densitePlantsParHa ? parseFloat(body.densitePlantsParHa) : null) : undefined,
-        ecartementRang: body.ecartementRang !== undefined ? (body.ecartementRang ? parseFloat(body.ecartementRang) : null) : undefined,
-        ecartementPlant: body.ecartementPlant !== undefined ? (body.ecartementPlant ? parseFloat(body.ecartementPlant) : null) : undefined,
+        nombrePlants: nombres.nombrePlants,
+        densitePlantsParHa: nombres.densitePlantsParHa,
+        ecartementRang: nombres.ecartementRang,
+        ecartementPlant: nombres.ecartementPlant,
         pepiniere: body.pepiniere !== undefined ? (body.pepiniere || null) : undefined,
-        prixUnitaire: body.prixUnitaire !== undefined ? (body.prixUnitaire ? parseFloat(body.prixUnitaire) : null) : undefined,
-        budgetPrevu: body.budgetPrevu !== undefined ? (body.budgetPrevu ? parseFloat(body.budgetPrevu) : null) : undefined,
-        coutReel: body.coutReel !== undefined ? (body.coutReel ? parseFloat(body.coutReel) : null) : undefined,
+        prixUnitaire: nombres.prixUnitaire,
+        budgetPrevu: nombres.budgetPrevu,
+        coutReel: nombres.coutReel,
         aidesObtenues: body.aidesObtenues !== undefined ? (body.aidesObtenues || null) : undefined,
-        montantAides: body.montantAides !== undefined ? (body.montantAides ? parseFloat(body.montantAides) : null) : undefined,
+        montantAides: nombres.montantAides,
         statut: body.statut !== undefined ? body.statut : undefined,
         datePlantationPrevue: body.datePlantationPrevue !== undefined ? (body.datePlantationPrevue ? new Date(body.datePlantationPrevue) : null) : undefined,
         datePlantationReelle: body.datePlantationReelle !== undefined ? (body.datePlantationReelle ? new Date(body.datePlantationReelle) : null) : undefined,

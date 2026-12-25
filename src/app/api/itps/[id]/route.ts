@@ -27,6 +27,7 @@ import {
   messageConflitPeriodeItp,
   nomItpDepuisSaisie,
 } from '@/lib/itp-nom'
+import { especeDeLItineraire } from '@/lib/itp-acces'
 import { messageRefusSuppressionItp } from '@/lib/itp-suppression'
 
 type RouteParams = { params: Promise<{ id: string }> }
@@ -109,7 +110,7 @@ export async function GET(
     // Aucun id d'un autre compte ne sort (ITP communautaire, espèce parente).
     return NextResponse.json({
       ...masquerEntree(itp, userId),
-      espece: itp.espece ? masquerEntree(itp.espece, userId) : itp.espece,
+      espece: especeDeLItineraire(itp.espece, userId),
     })
   } catch (error) {
     console.error('GET /api/itps/[id] error:', error)
@@ -235,10 +236,12 @@ export async function PUT(
     }
 
     // Règles du trigger `enforce_itp_dates`, annoncées avant l'écriture sur les
-    // semaines telles qu'elles seront en base. Le trigger rejoue à CHAQUE
-    // écriture : un ITP déjà incohérent est refusé quel que soit le champ
-    // modifié, autant le dire.
-    if (periode.especeId) {
+    // semaines telles qu'elles seront en base. Comme lui, seulement si l'espèce
+    // ou une semaine est écrite : un ITP devenu incohérent (l'espèce a changé de
+    // mode d'implantation) doit pouvoir être annoté, ou retiré du partage.
+    const ecritLaPeriode = [data.especeId, data.semaineSemis, data.semainePlantation, data.semaineRecolte]
+      .some((valeur) => valeur !== undefined)
+    if (periode.especeId && ecritLaPeriode) {
       const incoherence = messageIncoherenceSemainesItp({
         typeCultureSemis,
         semaineSemis: periode.semaineSemis,
@@ -315,7 +318,7 @@ export async function PUT(
 
     return NextResponse.json({
       ...masquerEntree(itp, session!.user.id),
-      espece: itp.espece ? masquerEntree(itp.espece, session!.user.id) : itp.espece,
+      espece: especeDeLItineraire(itp.espece, session!.user.id),
       ...(doublon
         ? { doublonPotentiel: { id: doublon.id, nom: doublon.nom ?? doublon.id } }
         : {}),

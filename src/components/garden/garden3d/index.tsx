@@ -9,7 +9,9 @@
 import dynamic from "next/dynamic"
 import * as React from "react"
 
+import type { EauPlanche } from "@/lib/jardin/arrosage-plan"
 import type { Garden3DData, Garden3DFond, Planche3D } from "./types"
+import { webglDisponible } from "./webgl"
 
 const Garden3DScene = dynamic(() => import("./Garden3DScene"), {
   ssr: false,
@@ -25,17 +27,30 @@ const Garden3DScene = dynamic(() => import("./Garden3DScene"), {
 
 export interface Garden3DViewProps {
   data: Garden3DData
+  /** Manque d'eau par planche ; absent, la scène ne montre rien de l'arrosage. */
+  eau?: ReadonlyMap<string, EauPlanche>
   fond?: Garden3DFond | null
   autoRotate?: boolean
+  heureSolaire?: number
+  voirContacts?: boolean
   showLabels?: boolean
   selectedPlancheId?: string | null
   onSelectPlanche?: (planche: Planche3D) => void
+  bandeaux?: number
+  /** Appelé quand l'appareil ne peut pas dessiner la scène (FB-RDWXH6). */
+  onIndisponible?: () => void
 }
 
-export function Garden3DView({ data, fond, autoRotate, showLabels, selectedPlancheId, onSelectPlanche }: Garden3DViewProps) {
+export function Garden3DView({ onIndisponible, ...props }: Garden3DViewProps) {
+  const [disponible, setDisponible] = React.useState(false)
+  const prevenir = React.useRef(onIndisponible)
+  React.useEffect(() => {
+    if (webglDisponible()) setDisponible(true)
+    else prevenir.current?.()
+  }, [])
   return (
     <div className="h-full w-full">
-      <Garden3DScene data={data} fond={fond} autoRotate={autoRotate} showLabels={showLabels} selectedPlancheId={selectedPlancheId} onSelectPlanche={onSelectPlanche} />
+      {disponible && <Garden3DScene {...props} />}
     </div>
   )
 }

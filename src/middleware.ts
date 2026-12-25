@@ -15,12 +15,15 @@ import {
 import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server"
 import { ENTETE_CHEMIN, ENTETE_METHODE } from "@/lib/abonnement/requetes"
 import { CHEMIN_INTROUVABLE, segmentRacineInconnu } from "@/lib/segments-racine"
+import { PAGES } from "@/lib/seo/pages"
 import { segmentsUpload } from "@/lib/uploads-chemin"
 import { sansCookieSessionRecopie } from "@/lib/session-cookie-recopie"
 
 const avecSession = auth((req) => {
   const { pathname } = req.nextUrl
-  const isLoggedIn = !!req.auth
+  // L'identifiant, pas l'objet : sur une erreur de configuration, `auth()` peut
+  // rendre un objet d'erreur sans utilisateur.
+  const isLoggedIn = !!req.auth?.user?.id
   const isAdminRoute = estSurfaceAdministration(pathname)
 
   // La racine reste une landing statique pour les visiteurs et les moteurs.
@@ -103,7 +106,7 @@ const avecSession = auth((req) => {
   const publicRoutes = [
     "/login", "/register", "/mot-de-passe-oublie", "/reset-password",
     "/communaute", "/referentiel", "/glossaire", "/licence",
-    "/robots.txt", "/sitemap.xml", "/manifest.json",
+    "/robots.txt", "/sitemap.xml", "/llms.txt", "/manifest.json",
     // Films publics : la page et ses fichiers (public/videos). Une adresse
     // inconnue sous /videos reçoit le 404 de Next, pas la page de connexion.
     "/videos",
@@ -119,19 +122,8 @@ const avecSession = auth((req) => {
     // Politique Google Play : l'URL de demande de suppression de compte est
     // publiée sur la fiche Play Store, donc consultable sans session.
     "/suppression-compte",
-    // Pages cibles SEO (marketing)
-    "/logiciel-maraichage", "/logiciel-micro-ferme", "/logiciel-permaculture",
-    "/logiciel-verger", "/logiciel-elevage", "/calendrier-semis",
-    "/assistant-ia-agricole", "/logiciel-arboriculture",
-    "/logiciel-elevage-volailles", "/planification-maraichage",
-    "/logiciel-elevage-ovin", "/logiciel-elevage-caprin",
-    "/logiciel-elevage-canin-felin", "/logiciel-elevage-equin",
-    "/logiciel-elevage-nac",
-    "/rotation-cultures-maraichage", "/itineraire-technique-maraichage",
-    "/registre-phytosanitaire", "/referentiel",
-    "/logiciel-potager",
-    "/carnet-de-culture", "/plan-de-ferme",
-    "/registre-phytosanitaire-numerique", "/comparatif-logiciels-maraichage",
+    // Pages de la vitrine, et leurs fichiers à télécharger (public/<page>/…).
+    ...PAGES.map((page) => page.href),
   ]
   // La home publique est traitée à part car `route + "/"` matcherait tout
   // avec une route égale à "/".

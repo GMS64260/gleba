@@ -1,12 +1,20 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CLASSES_CTA } from "@/components/seo/MarketingShell";
+
+import { Breadcrumb } from "@/components/seo/Breadcrumb";
+import { Appel, LIEN, Prose, TITRE_BLOC, TITRE_PAGE, TITRE_SECTION } from "@/components/seo/blocs";
+import { LecteurFilm } from "@/components/seo/FilmFerme";
+import { FOCUS } from "@/components/seo/MarketingShell";
 import { ogBase } from "@/lib/seo/og";
-import { filmMatin as film, jsonLdFilmMatin } from "@/lib/seo/video-matin";
+import { DEROULE, filmMatin as film, jsonLdFilmMatin } from "@/lib/seo/video-matin";
+
+const TITRE = "Démonstration vidéo : logiciel de gestion de ferme";
+/** Celle du film, affichée en tête de page, est trop longue pour un résultat de recherche. */
+const DESCRIPTION = "Un logiciel de gestion de ferme en une minute de vidéo : la liste du matin, la récolte notée depuis le rang, la boutique, puis la ferme vue en 3D.";
 
 export const metadata: Metadata = {
-  title: { absolute: film.titre + " — Démo du logiciel agricole" },
-  description: film.description,
+  title: TITRE,
+  description: DESCRIPTION,
   alternates: { canonical: film.canonical },
   openGraph: {
     ...ogBase,
@@ -22,37 +30,49 @@ export const metadata: Metadata = {
 
 export default function VideoMatinPage() {
   return (
-    <article className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:py-14">
+    <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdFilmMatin) }} />
-      <h1 className="font-heading text-3xl font-semibold tracking-tight text-encre sm:text-5xl">{film.titre}</h1>
-      <p className="mb-5 mt-3 text-ardoise">Démonstration · {film.secondes} secondes · Sous-titres français</p>
-      <video
-        aria-label={film.titre}
-        controls
-        playsInline
-        preload="none"
-        width={1920}
-        height={1080}
-        poster={film.affiche}
-        className="block aspect-video w-full rounded-xl bg-encre focus-visible:outline-sauge"
-      >
-        <source src={film.fichier} type="video/mp4" />
-        <track kind="captions" src={film.sousTitres} srcLang="fr" label="Français" />
-        <a href={film.fichier}>Télécharger la vidéo</a>
-      </video>
-      <p className="mt-5 max-w-3xl text-lg leading-relaxed text-ardoise">{film.description}</p>
-      <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3">
-        <Link href="/login?demo=1" className={CLASSES_CTA}>Essayer la démo</Link>
-        <a href={film.youtube} className="font-semibold text-sauge underline underline-offset-4">Voir sur YouTube</a>
-      </div>
-      <details id="transcription" className="mt-8 max-w-3xl border-t border-lin pt-4">
-        <summary className="cursor-pointer font-semibold text-encre">Transcription de la vidéo</summary>
-        <div className="mt-4 space-y-3 leading-relaxed text-ardoise">
-          <p>Ce matin, les œufs à ramasser et les carottes pour le marché. Avant de sortir, je demande à l’assistant : est-ce le moment de semer mes fèves ? Avec les gelées annoncées, il me conseille d’attendre, et de vérifier que la terre ne colle plus.</p>
-          <p>En attendant, mes carottes sont prêtes. Je retrouve la planche B10 sur le plan. De retour du jardin, je clique sur « Récolter ». Huit kilos de carottes. Je note le poids et je valide. Mes huit kilos sont déjà en stock.</p>
-          <p>J’en garde cinq pour le marché. Les trois autres, je les mets en vente dans ma boutique en ligne. Et voilà mes carottes côté client. Un kilo dans le panier. À toi d’essayer la démo.</p>
-        </div>
-      </details>
-    </article>
+      <Breadcrumb items={[{ label: film.titre, href: film.page }]} />
+      <article className="mx-auto max-w-6xl px-4 pb-16 pt-6 sm:px-6 sm:pt-8">
+        <h1 className={`max-w-4xl ${TITRE_PAGE}`}>{film.titre}</h1>
+        <p className="mt-5 max-w-3xl text-[19px] leading-relaxed text-ardoise">Voici à quoi sert un logiciel de gestion de ferme, du matin au soir. {film.description}</p>
+        <div className="mt-9"><LecteurFilm /></div>
+        <p className="mt-3 text-[15px] text-ardoise">Durée {film.dureeEnMots}, en musique et sans voix&nbsp;: tout se lit à l&apos;écran.</p>
+
+        {DEROULE.length > 0 && (
+          <>
+            <h2 id="deroule" className={`mt-14 scroll-mt-6 ${TITRE_SECTION}`}>Le déroulé du film</h2>
+            <ol className="mt-7 max-w-3xl">
+              {DEROULE.map((d) => (
+                <li key={d.titre} className="grid gap-x-8 gap-y-1 border-t border-lin py-5 last:border-b sm:grid-cols-[9rem_1fr]">
+                  <p className="text-[16px] font-semibold tabular-nums text-sauge">{d.moment}</p>
+                  <div>
+                    <h3 className={TITRE_BLOC}>{d.titre}</h3>
+                    <p className="mt-1 text-[17px] leading-relaxed text-ardoise">{d.texte}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
+
+        <h2 className={`mt-14 ${TITRE_SECTION}`}>Ce qui est vrai, ce qui est inventé</h2>
+        <Prose className="mt-5">
+          <p>
+            La ferme est fictive&nbsp;: ses planches, ses arbres, ses chèvres et ses clients n&apos;existent que dans Gleba.
+            Les écrans, eux, sont ceux de l&apos;application. Le montage ajoute un rond à l&apos;endroit touché et une loupe sur la
+            ligne utile&nbsp;; il masque deux boutons flottants. La météo est celle de juillet 2026 en Vendée, rejouée pour le tournage.
+          </p>
+          <p>
+            Les plantes et les bâtiments en 3D sont ceux du plan de l&apos;application. Le ciel, les coteaux et le bocage
+            autour de la ferme ont été ajoutés pour le film. Vous pouvez{" "}
+            <Link href="/plan-3d">parcourir la même ferme en 3D</Link> ou{" "}
+            <Link href="/login?demo=1">ouvrir le compte de démonstration</Link>, sans inscription.
+          </p>
+        </Prose>
+        <p className="mt-6 text-[17px]"><Link href="/tarifs" className={`${LIEN} ${FOCUS}`}>Voir les formules et les tarifs</Link></p>
+      </article>
+      <Appel titre="À votre tour" texte="Dessinez une planche, choisissez une culture : la liste de demain matin s'écrit toute seule." />
+    </>
   );
 }

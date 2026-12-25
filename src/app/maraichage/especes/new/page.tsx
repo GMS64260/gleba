@@ -597,7 +597,8 @@ export default function NewEspecePage() {
 
             <div className="flex justify-end gap-4">
               <Link href="/maraichage/especes">
-                <Button variant="outline">Annuler</Button>
+                {/* Sans type, ce bouton serait celui de la touche Entrée : la saisie serait perdue. */}
+                <Button type="button" variant="outline">Annuler</Button>
               </Link>
               <Button type="submit" disabled={isSubmitting}>
                 <Save className="h-4 w-4 mr-2" />

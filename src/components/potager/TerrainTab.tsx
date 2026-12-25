@@ -25,6 +25,7 @@ import { confirmDialog } from "@/lib/global-dialog"
 import { EditableSelectCell } from "@/components/planches/EditableSelectCell"
 import { supprimerPlancheVerifiee } from "@/components/planches/suppression-planche"
 import { associationDetailTitle } from "@/lib/association-display"
+import { formatNombre } from "@/lib/format-utils"
 
 // ============================================================
 // Types
@@ -146,6 +147,8 @@ function PlanchesSubTab() {
   const { toast } = useToast()
   const [data, setData] = React.useState<PlancheWithRelations[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  // Une lecture en échec se dit : elle se lisait « 0 planches », « Aucune planche trouvée ».
+  const [echec, setEchec] = React.useState(false)
 
   const fetchData = React.useCallback(async () => {
     setIsLoading(true)
@@ -154,7 +157,9 @@ function PlanchesSubTab() {
       if (!response.ok) throw new Error("Erreur")
       const result = await response.json()
       setData(result.data)
+      setEchec(false)
     } catch {
+      setEchec(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les planches" })
     } finally {
       setIsLoading(false)
@@ -174,7 +179,7 @@ function PlanchesSubTab() {
         header: "Largeur (m)",
         cell: ({ getValue }) => {
           const val = getValue() as number | null
-          return val ? val.toFixed(2) : "-"
+          return val ? formatNombre(val, 2) : "-"
         },
       },
       {
@@ -182,7 +187,7 @@ function PlanchesSubTab() {
         header: "Longueur (m)",
         cell: ({ getValue }) => {
           const val = getValue() as number | null
-          return val ? val.toFixed(1) : "-"
+          return val ? formatNombre(val, 1) : "-"
         },
       },
       {
@@ -190,7 +195,7 @@ function PlanchesSubTab() {
         header: "Surface (m²)",
         cell: ({ getValue }) => {
           const val = getValue() as number | null
-          return val ? val.toFixed(1) : "-"
+          return val ? formatNombre(val, 1) : "-"
         },
       },
       {
@@ -240,12 +245,15 @@ function PlanchesSubTab() {
 
   return (
     <div className="space-y-3">
-      <div className="text-sm text-muted-foreground">
-        {/* BUG #20 (audit Marc 2026-05-15) : header arrondissait à
-            `245 m2` avec « m2 » alors que le Dashboard affichait
-            `244,8 m²`. On garde 1 décimale + m² typographique. */}
-        {data.length} planches &bull; {totalSurface.toFixed(1)} m² total
-      </div>
+      {!isLoading && !(echec && data.length === 0) && (
+        <div className="text-sm text-muted-foreground">
+          {/* BUG #20 (audit Marc 2026-05-15) : header arrondissait à
+              `245 m2` avec « m2 » alors que le Dashboard affichait
+              `244,8 m²`. On garde 1 décimale + m² typographique. */}
+          {data.length} planche{data.length > 1 ? "s" : ""} &bull;{" "}
+          {totalSurface.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} m² au total
+        </div>
+      )}
       <DataTable
         columns={columns}
         data={data}
@@ -262,7 +270,7 @@ function PlanchesSubTab() {
           if (await supprimerPlancheVerifiee(row, (href) => router.push(href))) fetchData()
         }}
         searchPlaceholder="Rechercher une planche..."
-        emptyMessage="Aucune planche trouvée."
+        emptyMessage={echec ? "Les planches n’ont pas pu être chargées. Utilisez Actualiser pour réessayer." : "Aucune planche trouvée."}
       />
     </div>
   )
@@ -356,6 +364,7 @@ function RotationsSubTab() {
   const estAdmin = session?.user?.role === "ADMIN"
   const [data, setData] = React.useState<RotationWithRelations[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  const [echec, setEchec] = React.useState(false)
 
   const fetchData = React.useCallback(async () => {
     setIsLoading(true)
@@ -364,7 +373,9 @@ function RotationsSubTab() {
       if (!response.ok) throw new Error("Erreur")
       const result = await response.json()
       setData(result.data)
+      setEchec(false)
     } catch {
+      setEchec(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les rotations" })
     } finally {
       setIsLoading(false)
@@ -409,7 +420,7 @@ function RotationsSubTab() {
           }
         }}
         searchPlaceholder="Rechercher une rotation..."
-        emptyMessage="Aucune rotation trouvée."
+        emptyMessage={echec ? "Les rotations n’ont pas pu être chargées. Utilisez Actualiser pour réessayer." : "Aucune rotation trouvée."}
       />
     </div>
   )
@@ -507,6 +518,7 @@ function AssociationsSubTab() {
   const estAdmin = session?.user?.role === "ADMIN"
   const [data, setData] = React.useState<AssociationWithRelations[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  const [echec, setEchec] = React.useState(false)
 
   const fetchData = React.useCallback(async () => {
     setIsLoading(true)
@@ -515,7 +527,9 @@ function AssociationsSubTab() {
       if (!response.ok) throw new Error("Erreur")
       const result = await response.json()
       setData(result)
+      setEchec(false)
     } catch {
+      setEchec(true)
       toast({
         variant: "destructive",
         title: "Erreur",
@@ -589,7 +603,7 @@ function AssociationsSubTab() {
           }
         }}
         searchPlaceholder="Rechercher une association..."
-        emptyMessage="Aucune association trouvée."
+        emptyMessage={echec ? "Les associations n’ont pas pu être chargées. Utilisez Actualiser pour réessayer." : "Aucune association trouvée."}
       />
     </div>
   )

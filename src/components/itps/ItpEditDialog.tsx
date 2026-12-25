@@ -31,7 +31,7 @@ import {
 } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
 import { nomAffichableItp } from "@/lib/itp-label"
-import { decalerSemaine } from "@/lib/calendrier-climat"
+import { decalageDansLAnnee, decalerSemaine } from "@/lib/calendrier-climat"
 import { ITP_TYPE_PLANCHE } from "@/lib/validations/itp"
 import { barresGantt, type ItpGantt } from "./gantt-barres"
 import { lireSaisieEntiere, saisieDepuisValeur, type SaisieEntiere } from "./saisie-semaine"
@@ -95,6 +95,7 @@ export function ItpEditDialog({
       (!!itp.userId && !!currentUserId && itp.userId === currentUserId))
 
   if (!canEdit) {
+    const decalageLu = decalageDansLAnnee(itp, decalage)
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="sm:max-w-md">
@@ -106,11 +107,11 @@ export function ItpEditDialog({
                 : "Itinéraire du catalogue Gleba : consultable, non modifiable. Créez un ITP personnel pour l'adapter à votre ferme."}
             </DialogDescription>
           </DialogHeader>
-          {decalage !== 0 && (
+          {decalageLu !== 0 && (
             <p className="rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
               Semaines de la source. Dans votre zone, le calendrier les décale de{" "}
-              {decalage > 0 ? "+" : "−"}
-              {Math.abs(decalage)} semaine{Math.abs(decalage) > 1 ? "s" : ""}.
+              {decalageLu > 0 ? "+" : "−"}
+              {Math.abs(decalageLu)} semaine{Math.abs(decalageLu) > 1 ? "s" : ""}.
             </p>
           )}
           <div className="grid grid-cols-2 gap-3 text-sm">
@@ -226,16 +227,17 @@ export function ItpEditDialog({
   }
 
   // Rappel du calage, quand l'écran appelant décale l'affichage.
+  const decalageLu = decalageDansLAnnee({ ...itp, semaineSemis, semainePlantation }, decalage)
   const rappelCalage =
-    decalage !== 0 ? (
+    decalageLu !== 0 ? (
       <p className="rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
         Ces semaines sont celles de la source. Dans votre zone, le calendrier et la planification
-        les décalent de {decalage > 0 ? "+" : "−"}
-        {Math.abs(decalage)} semaine{Math.abs(decalage) > 1 ? "s" : ""}
+        les décalent de {decalageLu > 0 ? "+" : "−"}
+        {Math.abs(decalageLu)} semaine{Math.abs(decalageLu) > 1 ? "s" : ""}
         {[
-          semaineSemis ? ` — semis S${decalerSemaine(semaineSemis, decalage)}` : null,
-          semainePlantation ? `, plantation S${decalerSemaine(semainePlantation, decalage)}` : null,
-          semaineRecolte ? `, récolte S${decalerSemaine(semaineRecolte, decalage)}` : null,
+          semaineSemis ? ` — semis S${decalerSemaine(semaineSemis, decalageLu)}` : null,
+          semainePlantation ? `, plantation S${decalerSemaine(semainePlantation, decalageLu)}` : null,
+          semaineRecolte ? `, récolte S${decalerSemaine(semaineRecolte, decalageLu)}` : null,
         ]
           .filter(Boolean)
           .join("")}

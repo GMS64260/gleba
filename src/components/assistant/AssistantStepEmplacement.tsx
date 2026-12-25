@@ -38,6 +38,7 @@ import {
 } from "@/lib/assistant-helpers"
 import type { PlancheData } from "./AssistantDialog"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { formatNombre } from "@/lib/format-utils"
 
 // ---------- Types ----------
 
@@ -482,7 +483,7 @@ function NewPlancheForm({
           <Ruler className="h-5 w-5 text-green-600 flex-shrink-0" />
           <div>
             <span className="font-medium">
-              Surface : {calculatedSurface.toFixed(1)} m²
+              Surface : {formatNombre(calculatedSurface, 1)} m²
             </span>
             <span className="text-sm text-muted-foreground ml-2">
               ({planche.largeur} x {planche.longueur} m)
@@ -801,7 +802,7 @@ function ExistingPlancheSelector({
                           arrondissait 9,6 m² à « 10 m² », ce qui faisait
                           paraître la liste fausse. On conserve 1 décimale
                           pour matcher l'écran Terrain et le Dashboard. */}
-                      — {p.surface.toFixed(1)} m²
+                      — {formatNombre(p.surface, 1)} m²
                     </span>
                   )}
                   {p._count && p._count.cultures > 0 && (
@@ -860,7 +861,7 @@ function ExistingPlancheSelector({
                 <div>
                   <span className="text-muted-foreground">Surface :</span>{" "}
                   <span className="font-medium">
-                    {selectedPlanche.surface.toFixed(1)} m²
+                    {formatNombre(selectedPlanche.surface, 1)} m²
                   </span>
                 </div>
               )}

@@ -1264,7 +1264,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       message: `${result.totalImported} enregistrement${result.totalImported > 1 ? 's' : ''} importé${result.totalImported > 1 ? 's' : ''}`
-        + (result.ignores > 0 ? `, ${result.ignores} ignoré${result.ignores > 1 ? 's' : ''}` : ''),
+        + (result.ignores > 0 ? `, ${result.ignores} ignoré${result.ignores > 1 ? 's' : ''}` : '')
+        + (result.referencesRetirees > 1 ? `. ${result.referencesRetirees} itinéraires ou variétés absents de ce compte ont été retirés des cultures importées.`
+          : result.referencesRetirees === 1 ? '. Un itinéraire ou une variété absent de ce compte a été retiré d’une culture importée.' : ''),
       crees: result.totalImported,
       ignores: result.ignores,
       referencesRetirees: result.referencesRetirees,

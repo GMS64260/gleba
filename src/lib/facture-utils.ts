@@ -16,6 +16,7 @@ import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { acheteurPiece } from '@/lib/comptabilite/acheteur-piece'
 import { factureSansTaxe, REGIMES_TVA_TOUS } from '@/lib/territoires'
 import { mentionDeRegime } from '@/lib/comptabilite/fiscalite-emission'
+import { categoriesAGarder } from '@/lib/comptabilite/categorie-fec-lecture'
 import { suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
 import { cleFacture } from '@/lib/comptabilite/cle-reglement'
 import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
@@ -55,6 +56,8 @@ export interface CreerFactureParams {
   mentionsLegales?: string | null
   notes?: string | null
   factureOrigineId?: number | null
+  /** Émise depuis une vente enregistrée : trace gardée si la vente disparaît (FEC). */
+  neeDUneVente?: boolean
   conditionsPaiement?: string | null
   mentionsSpecifiques?: string[]
   // Facturation électronique, lot 1 (2026-10-13) : catégorie de l'opération
@@ -494,6 +497,8 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
 
   const totaux = totauxParTaux(lignes)
   const mentions = params.mentionsSpecifiques ?? mentionsParDefaut(emetteur, lignes)
+  // Un brouillon prend la sienne à son émission (PATCH /factures).
+  const categories = statut === 'brouillon' ? [] : await categoriesAGarder(tx, params.userId, lignes)
 
   return tx.facture.create({
     data: {
@@ -515,6 +520,7 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
       modePaiement: params.modePaiement || null,
       datePaiement: params.datePaiement || null,
       factureOrigineId: params.factureOrigineId || null,
+      neeDUneVente: params.neeDUneVente === true,
       mentionsLegales: params.mentionsLegales || null,
       conditionsPaiement: params.conditionsPaiement ?? null,
       mentionsSpecifiques: mentions,
@@ -542,6 +548,7 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
           statutBio: l.statutBio ?? null,
           articleStockType: l.articleStockType ?? null,
           articleStockId: l.articleStockId ?? null,
+          categorieComptable: categories[index] ?? null,
         })),
       },
     },

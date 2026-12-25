@@ -41,12 +41,15 @@ import {
   ChevronRight,
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { EchecChargement } from "./EchecChargement"
 import { VergerCalendarView } from "./VergerCalendarView"
 import { TreeCareGantt, type EspeceArbreGantt } from "./TreeCareGantt"
 import { kpiCardClass, kpiSubtleClass } from "@/lib/kpi-theme"
 import { LigneRegistre } from "@/components/accueil/LigneRegistre"
 import { PastilleEtat, type EtatRegistre } from "@/components/accueil/PastilleEtat"
 import { libelleOperationArbre } from "@/lib/verger/operation-label"
+import { libellePoidsBois, libelleVolumeBois } from "@/lib/verger/production-bois"
+import { formatNombre } from "@/lib/format-utils"
 import {
   debutDeJour,
   libelleCourtOperation,
@@ -321,6 +324,9 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   // D365 — le calendrier mensuel charge ses propres opérations : il est relu
   // après chaque validation faite depuis les listes, sinon il gardait « À faire ».
   const [versionCalendrier, setVersionCalendrier] = React.useState(0)
+  const [echec, setEchec] = React.useState({ chiffres: false, operations: false })
+  const [tentative, setTentative] = React.useState(0)
+  const reessayer = () => setTentative((n) => n + 1)
 
   React.useEffect(() => {
     async function fetchData() {
@@ -332,6 +338,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           fetch("/api/arbres"),
         ])
 
+        setEchec({ chiffres: !statsRes.ok, operations: !opsRes.ok })
         if (statsRes.ok) {
           setData(await statsRes.json())
         }
@@ -361,13 +368,13 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           setEspecesUtilisateur([...paires.values()])
         }
       } catch {
-        toast({ variant: "destructive", title: "Erreur" })
+        setEchec({ chiffres: true, operations: true })
       } finally {
         setLoading(false)
       }
     }
     fetchData()
-  }, [year, toast])
+  }, [year, tentative])
 
   // Trois lots, dérivés d'une seule règle de statut partagée avec le briefing
   // et les autres écrans. `aujourdhui` est figé au rendu : recalculer minuit à
@@ -495,11 +502,11 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     if (!data?.stats) return { diff: 0, percent: "0", hasComparatif: false }
     const current = data.stats.recoltesFruitsAnnee
     const previous = data.stats.recoltesFruitsAnneePrecedente
-    const hasComparatif = previous >= 5
+    const hasComparatif = previous >= 5 && year <= new Date().getFullYear()
     const diff = current - previous
     const percent = previous > 0 ? Math.round((diff / previous) * 100) : 0
     return { diff, percent: percent.toString(), hasComparatif }
-  }, [data?.stats])
+  }, [data?.stats, year])
 
   const [delaiOp, setDelaiOp] = React.useState<OperationDelai | null>(null)
 
@@ -518,7 +525,8 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         const maj = (await res.json().catch(() => null)) as OperationDelai | null
         if (maj && delaiTraitementASaisir(maj)) setDelaiOp(maj)
       } else {
-        toast({ variant: "destructive", title: "Validation impossible" })
+        const refus = await res.json().catch(() => null)
+        toast({ variant: "destructive", title: "Validation impossible", description: refus?.error })
       }
     } catch {
       toast({ variant: "destructive", title: "Erreur" })
@@ -529,6 +537,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     <div className="space-y-6">
       <DelaiTraitementDialog operation={delaiOp} onClose={() => setDelaiOp(null)} />
       {/* Stats Cards */}
+      {echec.chiffres ? <EchecChargement message={`Les chiffres du verger en ${year} n’ont pas pu être chargés.`} onReessayer={reessayer} /> : (
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
         <Card className={kpiCardClass("neutre")}>
           <CardHeader className="pb-1 pt-3 px-4">
@@ -602,7 +611,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                   <TrendingDown className="h-3 w-3 text-red-200" />
                 )}
                 <span className={yearDiff.diff >= 0 ? "text-green-200" : "text-red-200"}>
-                  {yearDiff.diff >= 0 ? "+" : ""}{yearDiff.percent}% vs {year - 1}
+                  {yearDiff.diff >= 0 ? "+" : ""}{yearDiff.percent}% vs {year - 1}{year === new Date().getFullYear() && " à la même date"}
                 </span>
               </div>
             ) : (
@@ -617,16 +626,18 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           <CardHeader className="pb-1 pt-3 px-4">
             <CardDescription className={`${kpiSubtleClass("revenu")} text-xs`}>Production bois</CardDescription>
             <CardTitle className="text-2xl">
-              {loading ? <Skeleton className="h-8 w-16 bg-emerald-400" /> : `${data?.stats.productionBoisAnnee || 0} m³`}
+              {loading ? <Skeleton className="h-8 w-16 bg-emerald-400" /> : !data?.stats.productionBoisAnnee && data?.stats.productionBoisKg ? libellePoidsBois(data.stats.productionBoisKg) : libelleVolumeBois(data?.stats.productionBoisAnnee || 0)}
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
             <p className={`text-xs ${kpiSubtleClass("revenu")}`}>
-              {data?.stats.venteBoisAnnee ? `${data.stats.venteBoisAnnee} EUR vendus` : "Aucune vente"}
+              {data?.stats.productionBoisAnnee && data.stats.productionBoisKg ? `+ ${libellePoidsBois(data.stats.productionBoisKg)} sans volume · ` : ""}
+              {data?.stats.venteBoisAnnee ? `${formatNombre(data.stats.venteBoisAnnee, 2)} EUR vendus` : "Aucune vente"}
             </p>
           </CardContent>
         </Card>
       </div>
+      )}
 
       {/* Bug #6 — Pyramide d'âge + Top 5 espèces */}
       {(data?.stats.pyramideAge || data?.stats.topEspeces) && (
@@ -947,7 +958,9 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            {lotsAFaire.length === 0 ? (
+            {echec.operations ? (
+              <EchecChargement message="Les opérations du verger n’ont pas pu être chargées." onReessayer={reessayer} />
+            ) : lotsAFaire.length === 0 ? (
               <p className="text-muted-foreground text-sm">
                 Rien à faire aujourd’hui au verger.
               </p>
@@ -981,7 +994,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           </CardHeader>
           <CardContent>
             {lotsAVenir.length === 0 ? (
-              <p className="text-muted-foreground text-sm">Aucune opération planifiée</p>
+              <p className="text-muted-foreground text-sm">{echec.operations ? "Non chargées" : "Aucune opération planifiée"}</p>
             ) : (
               <div className="space-y-2">
                 {lotsAVenir.map((lot) => (

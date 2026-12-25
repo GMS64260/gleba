@@ -311,8 +311,10 @@ export function DataTable<TData, TValue>({
 
         <div className="flex flex-wrap items-center gap-2">
           {onRefresh && (
+            // Nommé à l'écran : les messages de panne renvoient à « Actualiser ».
             <Button variant="outline" size="sm" onClick={onRefresh}>
-              <RefreshCw className="h-4 w-4" />
+              <RefreshCw className="h-4 w-4 mr-2" />
+              Actualiser
             </Button>
           )}
           {onExport && (
@@ -468,7 +470,9 @@ export function DataTable<TData, TValue>({
                 {table.getFilteredSelectedRowModel().rows.length} sur{" "}
               </span>
             )}
-            {table.getFilteredRowModel().rows.length} résultat(s)
+            {table.getFilteredRowModel().rows.length} résultat{table.getFilteredRowModel().rows.length > 1 ? "s" : ""}
+            {/* Liste paginée par le serveur : seules les lignes de la page sont comptées. */}
+            {onPaginationChange && (pageCount ?? 1) > 1 ? " sur cette page" : ""}
           </div>
           {(() => {
             // Bug #7 (testeur) — En pagination serveur (`manualPagination`), la

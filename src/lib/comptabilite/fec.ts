@@ -251,8 +251,13 @@ export function genererFec(input: {
   // Sans ce gate, les écritures auto/manuelles (tauxTVA 5,5/20 par défaut)
   // injectaient une TVA fantôme contredisant le régime (audit 2026-07 #10).
   sansTva?: boolean
+  // Régime à la date de chaque écriture sans contexte figé : un changement de
+  // régime ne requalifie pas les ventes et dépenses datées d'avant (revue du
+  // 2026-12-19). Absent : `sansTva` vaut pour toutes les dates.
+  sansTvaAu?: (date: Date) => boolean
 }): FecLine[] {
   const sansTva = input.sansTva === true
+  const sansTvaAu = input.sansTvaAu ?? (() => sansTva)
   // Audit compta 2026-06 (lot 5) — deux exigences de la norme FEC :
   //   1. Montants POSITIFS uniquement : un avoir (ou une remise négative)
   //      inverse les colonnes débit/crédit au lieu de porter un montant < 0.
@@ -364,8 +369,9 @@ export function genererFec(input: {
     const libelle = `${v.description}${v.clientNom ? ' — ' + v.clientNom : ''}`
 
     const compteV = compteVente(v.categorie)
-    const ht = sansTva ? v.montant : (v.montantHT ?? (v.montant / (1 + v.tauxTVA / 100)))
-    const tva = sansTva ? 0 : (v.montantTVA ?? (v.montant - ht))
+    const sansTvaVente = sansTvaAu(v.date)
+    const ht = sansTvaVente ? v.montant : (v.montantHT ?? (v.montant / (1 + v.tauxTVA / 100)))
+    const tva = sansTvaVente ? 0 : (v.montantTVA ?? (v.montant - ht))
 
     const lignes: LigneTmp[] = []
     // Débit trésorerie (ou client si à crédit) = TTC
@@ -375,6 +381,11 @@ export function genererFec(input: {
     // Crédit TVA collectée
     if (tva !== 0) lignes.push({ compteNum: COMPTES_BILAN.tvaCollectee, compteLib: 'TVA collectée', debit: 0, credit: tva })
 
+    // Montant négatif (paie du lait) : le FEC change de colonne, jamais de signe.
+    for (const l of lignes) {
+      if (l.debit < 0) { l.credit -= l.debit; l.debit = 0 }
+      if (l.credit < 0) { l.debit -= l.credit; l.credit = 0 }
+    }
     ecritures.push({ journal, date: v.date, pieceRef, libelle, lignes })
   }
 
@@ -385,8 +396,9 @@ export function genererFec(input: {
     const libelle = `${d.description}${d.fournisseurNom ? ' — ' + d.fournisseurNom : ''}`
 
     const compteA = compteAchat(d.categorie)
-    const ht = sansTva ? d.montant : (d.montantHT ?? (d.montant / (1 + d.tauxTVA / 100)))
-    const tva = sansTva ? 0 : (d.montantTVA ?? (d.montant - ht))
+    const sansTvaDepense = sansTvaAu(d.date)
+    const ht = sansTvaDepense ? d.montant : (d.montantHT ?? (d.montant / (1 + d.tauxTVA / 100)))
+    const tva = sansTvaDepense ? 0 : (d.montantTVA ?? (d.montant - ht))
 
     const lignes: LigneTmp[] = []
     // Débit achat HT
@@ -482,6 +494,33 @@ function equilibrerArrondis<T extends { compteNum: string; debit: number; credit
   if (cible.debitCentimes > 0) cible.debitCentimes -= ecart
   else cible.creditCentimes += ecart
   return out
+}
+
+/** Ventilation d'une source réinjectée (récolte, fruit, bois, élevage, abattage) : HT puis TVA, au centime. */
+export function ventilationSourceBruteFec(ttc: number, tauxTVA: number): { ht: number; tva: number } {
+  const ht = Math.round((ttc / (1 + tauxTVA / 100)) * 100) / 100
+  return { ht, tva: Math.round((ttc - ht) * 100) / 100 }
+}
+
+/**
+ * HT et TVA en centimes signés tels que le FEC les écrit pour une vente ou une
+ * dépense simple (une ligne de produit ou de charge, une ligne de TVA, une
+ * contrepartie) : chaque ligne au centime, puis l'écart d'arrondi reporté sur
+ * la TVA. L'aide CA3 somme ces montants : elle se rapproche ainsi des comptes
+ * 4457 et 4456 du FEC au centime (revue du 2026-12-19).
+ */
+export function ventilationEcritureFec(e: { montant: number; ht: number; tva: number }, sens: 'vente' | 'depense'): { htCentimes: number; tvaCentimes: number } {
+  const vente = sens === 'vente'
+  const lignes = [
+    { compteNum: '512000', role: 'treso', debit: vente ? e.montant : 0, credit: vente ? 0 : e.montant },
+    ...(e.ht !== 0 ? [{ compteNum: vente ? '701000' : '601000', role: 'ht', debit: vente ? 0 : e.ht, credit: vente ? e.ht : 0 }] : []),
+    ...(e.tva !== 0 ? [{ compteNum: vente ? COMPTES_BILAN.tvaCollectee : COMPTES_BILAN.tvaDeductibleBiens, role: 'tva', debit: vente ? 0 : e.tva, credit: vente ? e.tva : 0 }] : []),
+  ]
+  // Comme les ventes du FEC : un montant négatif change de colonne.
+  if (vente) for (const l of lignes) { if (l.debit < 0) { l.credit -= l.debit; l.debit = 0 } if (l.credit < 0) { l.debit -= l.credit; l.credit = 0 } }
+  const equilibrees = equilibrerArrondis(lignes)
+  const solde = (role: string) => equilibrees.filter((l) => l.role === role).reduce((n, l) => n + (vente ? l.creditCentimes - l.debitCentimes : l.debitCentimes - l.creditCentimes), 0)
+  return { htCentimes: solde('ht'), tvaCentimes: solde('tva') }
 }
 
 /** Sérialise les écritures en TSV FEC (tabulation, UTF-8). */

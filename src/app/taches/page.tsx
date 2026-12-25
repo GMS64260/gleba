@@ -148,7 +148,9 @@ function TachesContent() {
     }
   }, [startIso, endIso, anneeChoisie, toast])
 
+  // Autre semaine : l'ancienne liste ne reste pas sous le nouveau titre si la lecture échoue.
   React.useEffect(() => {
+    setData(null)
     fetchData()
   }, [fetchData])
 
@@ -183,6 +185,8 @@ function TachesContent() {
       }
 
       setActionLoading(true)
+      let recolteCreee = false
+      let creee: unknown = null
       try {
         // Créer la recolte — on vérifie le succès avant de marquer "fait"
         // et d'afficher la confirmation (sinon faux succès, audit #32).
@@ -201,7 +205,8 @@ function TachesContent() {
           toast({ variant: "destructive", title: "Erreur", description: p?.error || "La récolte n'a pas pu être enregistrée." })
           return
         }
-        signalerAvertissementsRecolte(await recolteRes.json().catch(() => null), toast)
+        recolteCreee = true
+        creee = await recolteRes.json().catch(() => null)
 
         // Marquer comme fait
         const patchRes = await fetch(`/api/cultures/${cultureId}`, {
@@ -210,7 +215,9 @@ function TachesContent() {
           body: JSON.stringify({ recolteFaite: true }),
         })
         if (!patchRes.ok) {
-          toast({ variant: "destructive", title: "Récolte enregistrée mais statut non mis à jour", description: "Rafraîchissez la page." })
+          toast({ variant: "destructive", title: "Récolte enregistrée mais statut non mis à jour", description: "La quantité est bien notée : ne la saisissez pas une seconde fois." })
+          // Fenêtre laissée ouverte, la même récolte était enregistrée deux fois.
+          setPendingAction(null)
           fetchData()
           return
         }
@@ -222,8 +229,19 @@ function TachesContent() {
         setPendingAction(null)
         fetchData() // Recharger
       } catch {
-        toast({ variant: "destructive", title: "Erreur" })
+        if (recolteCreee) {
+          toast({ variant: "destructive", title: "Récolte enregistrée mais statut non mis à jour", description: "La quantité est bien notée : ne la saisissez pas une seconde fois." })
+          setPendingAction(null)
+          // Le serveur a déjà marqué la culture. Relire la liste sans réseau
+          // remplacerait ce message par une erreur de lecture.
+          setData(prev => prev && { ...prev, recoltes: prev.recoltes.map(t => t.id === cultureId ? { ...t, fait: true } : t) })
+        } else {
+          toast({ variant: "destructive", title: "Récolte non enregistrée", description: "Pas de connexion au serveur. Réessayez." })
+        }
       } finally {
+        // Un seul message tient à l'écran : la confirmation effaçait aussitôt
+        // le délai avant récolte, qui passe donc en dernier.
+        if (recolteCreee) signalerAvertissementsRecolte(creee, toast)
         setActionLoading(false)
       }
   }
@@ -483,6 +501,10 @@ function TachesContent() {
     </Card>
   )
 
+  // Hors de la semaine en cours, le serveur ne calcule pas l'arrosage : « 0 » ne voudrait rien dire.
+  const maintenant = new Date()
+  const contientAujourdhui = weekStart <= maintenant && maintenant <= weekEnd
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-slate-50 p-4">
@@ -581,7 +603,7 @@ function TachesContent() {
             </div>
             <div className="bg-cyan-50 rounded-lg p-2 text-center">
               <Droplets className="h-4 w-4 mx-auto text-cyan-600 mb-1" />
-              <p className="text-lg font-bold text-cyan-700">{data.stats.aIrriguer}</p>
+              <p className="text-lg font-bold text-cyan-700">{contientAujourdhui ? data.stats.aIrriguer : "–"}</p>
               <p className="text-xs text-cyan-600">Arrosage</p>
             </div>
           </div>
@@ -600,6 +622,15 @@ function TachesContent() {
           </span>
           <span className="text-xs text-slate-500">désherbage, traitement, taille…</span>
         </Link>
+
+        {!data && (
+          <Card>
+            <CardContent className="space-y-3 py-6 text-center" role="alert">
+              <p className="text-sm text-slate-700">Les tâches n&apos;ont pas pu être lues.</p>
+              <Button variant="outline" className="min-h-11" onClick={() => fetchData()}>Réessayer</Button>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Sections de taches */}
         {data && (
@@ -650,7 +681,9 @@ function TachesContent() {
                     (src/lib/irrigation/a-arroser.ts). Plus de plan d'avance. */}
                 {data.irrigation.length === 0 ? (
                   <p className="text-sm text-muted-foreground py-2">
-                    Aucune planche à arroser aujourd&apos;hui. Le conseil d&apos;irrigation détaille chaque culture.
+                    {contientAujourdhui
+                      ? "Aucune planche à arroser aujourd'hui. Le conseil d'irrigation détaille chaque culture."
+                      : "L'arrosage se calcule jour par jour : revenez à cette semaine pour le voir."}
                   </p>
                 ) : (
                   <div className="rounded-lg border border-lin-doux bg-craie">

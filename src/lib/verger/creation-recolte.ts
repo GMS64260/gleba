@@ -7,6 +7,7 @@ import { alerteSaisonRecolteArbre, chargerPeriodesRecolteVarietes } from './sais
 import { avertissementsDarFruit } from './dar'
 import { ErreurVerger } from './erreur'
 import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
+import { exigerDateRecolteArbre } from './date-recolte-arbre'
 
 export function dateRecolteApi(valeur: unknown, champ: string, defaut?: Date): Date | null {
   const r = normaliserDateApi(valeur)
@@ -58,6 +59,7 @@ export async function creerRecolteFruit(userId: string, saisie: Record<string, u
       parcelleGeo: { select: { id: true, nom: true, statutBio: true, dateDebutConversion: true } },
     } })
     if (!arbre) throw new ErreurVerger('Arbre non trouvé.', 404, 'arbreId')
+    exigerDateRecolteArbre(date, arbre.datePlantation)
     const parcelleId = texte('parcelleId') ?? arbre.parcelleGeo?.id ?? null
     const parcelle = parcelleId ? await tx.parcelleGeo.findFirst({ where: { id: parcelleId, userId },
       select: { id: true, nom: true, statutBio: true, dateDebutConversion: true } }) : null

@@ -254,7 +254,7 @@ function ContenuCommunaute() {
           </Link>
           <div className="flex items-center gap-2">
               <>
-                <Link href={urlConnexion(retour)}>
+                <Link href={urlConnexion(retour)} rel="nofollow">
                   <Button variant="ghost" size="sm">
                     Connexion
                   </Button>
@@ -275,7 +275,7 @@ function ContenuCommunaute() {
           <h2 id="titre-communaute" className="font-display text-xl font-medium leading-tight sm:text-2xl">{INTRODUCTIONS[onglet].titre}</h2>
           <p className="mt-3 max-w-3xl text-sm leading-6 text-ardoise sm:text-base">{INTRODUCTIONS[onglet].description}</p>
           {estSuiviProduit && <div className="mt-5">
-            {isAuthenticated ? <NewEvolutionDialog onCreated={fetchItems} /> : <Button asChild className="min-h-11"><Link href={urlConnexion(retour)}>Se connecter pour proposer et voter</Link></Button>}
+            {isAuthenticated ? <NewEvolutionDialog onCreated={fetchItems} /> : <Button asChild className="min-h-11"><Link href={urlConnexion(retour)} rel="nofollow">Se connecter pour proposer et voter</Link></Button>}
           </div>}
         </section>
 

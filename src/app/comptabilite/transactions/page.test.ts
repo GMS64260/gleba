@@ -135,3 +135,71 @@ describe('transactions — fenêtre des règlements d’une vente (D374)', () =>
     expect(await screen.findByRole('table')).toBeTruthy()
   })
 })
+
+describe('transactions — correction et chargement', () => {
+  it.each([
+    ['un montant tapé avec un séparateur de milliers', /^Montant TTC/, '1 250,50', { montant: 1250.5 }],
+    ['le client effacé', 'Client', '', { clientNom: null }],
+  ])('corrige %s', async (_cas, champ, value, envoye) => {
+    const corps: Array<Record<string, unknown>> = []
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method !== 'PATCH') return habituel(url, init)
+      corps.push(JSON.parse(init.body as string))
+      return Response.json({ data: {} })
+    })
+    render(createElement(TransactionsPage))
+    fireEvent.click(await screen.findByTitle('Corriger cette écriture'))
+    const dialogue = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialogue.getByLabelText(champ), { target: { value } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(corps).toEqual([{ id: 1, ...envoye }]))
+  })
+
+  it('refuse un montant illisible au lieu d’en garder le début', async () => {
+    render(createElement(TransactionsPage))
+    fireEvent.click(await screen.findByTitle('Corriger cette écriture'))
+    const dialogue = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialogue.getByLabelText(/^Montant TTC/), { target: { value: '12,50,00' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Montant invalide' })))
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
+  })
+
+  it.each([
+    ['revenus', 'Aucun revenu', 'Impossible de charger les revenus. Actualisez la page.'],
+    ['depenses', 'Aucune dépense', 'Impossible de charger les dépenses. Actualisez la page.'],
+  ])('dit que les %s n’ont pas été lus au lieu d’une liste vide', async (onglet, vide, message) => {
+    m.recherche.valeur = new URLSearchParams(`tab=${onglet}`)
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) =>
+      String(url).startsWith(`/api/comptabilite/${onglet}?`) ? Response.json({ error: 'Panne fictive' }, { status: 500 }) : habituel(url, init))
+    render(createElement(TransactionsPage))
+    expect(await screen.findByText(message)).toBeTruthy()
+    expect(screen.queryByText(vide)).toBeNull()
+  })
+
+  it('ne garde pas les lignes du filtre précédent quand la nouvelle lecture échoue', async () => {
+    const { rerender } = render(createElement(TransactionsPage))
+    expect(await screen.findByText('Vente de légumes fictive')).toBeTruthy()
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) =>
+      String(url).startsWith('/api/comptabilite/revenus?') ? Response.json({ error: 'Panne fictive' }, { status: 500 }) : habituel(url, init))
+    m.recherche.valeur = new URLSearchParams('tab=revenus&module=verger')
+    rerender(createElement(TransactionsPage))
+    expect(await screen.findByText('Impossible de charger les revenus. Actualisez la page.')).toBeTruthy()
+    expect(screen.queryByText('Vente de légumes fictive')).toBeNull()
+  })
+
+  it('montre dans une carte les dépenses sans atelier comprises dans le total', async () => {
+    m.recherche.valeur = new URLSearchParams('tab=depenses')
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) =>
+      String(url).startsWith('/api/comptabilite/depenses?')
+        ? Response.json({ data: [], stats: { total: 320, count: 2, totalAnalytique: 0, parModule: { potager: 200, verger: 0, elevage: 0, autre: 120 }, parCategorie: [] } })
+        : habituel(url, init))
+    render(createElement(TransactionsPage))
+    const carte = (await screen.findByText('sans atelier')).parentElement!
+    expect(carte.textContent?.replace(/\s/g, ' ')).toContain('120,00 €')
+  })
+})

@@ -14,7 +14,7 @@
 import * as React from "react"
 import { useExploitation } from "@/hooks/use-exploitation"
 import { ColumnDef } from "@tanstack/react-table"
-import { Share2, Lock, Trash2, Flag } from "lucide-react"
+import { Share2, Lock, Trash2, Flag, Pencil } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -93,6 +93,8 @@ export function useReferentielActions(apiBase: string, refetch: () => void, toas
 export interface OrigineActions {
   togglePartage: (id: string, nom: string, current: boolean) => void
   remove: (id: string, nom: string) => void
+  /** Si fourni, affiche « Modifier » sur les entrées de l'utilisateur. */
+  edit?: (id: string) => void
 }
 
 /**
@@ -151,10 +153,10 @@ function SignalerButton({ refType, refId, nom }: { refType: AvisRefType; refId: 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-md" onClick={(ev) => ev.stopPropagation()}>
           <DialogHeader>
-            <DialogTitle>Signaler « {nom} »</DialogTitle>
+            <DialogTitle>Signaler «&nbsp;{nom}&nbsp;»</DialogTitle>
             <DialogDescription>
-              Cette entrée du catalogue communautaire vous semble erronée, inappropriée ou en double ?
-              Décrivez le problème : un modérateur la vérifiera.
+              Cette entrée du catalogue communautaire vous semble erronée, inappropriée ou en double&nbsp;?
+              Décrivez le problème&nbsp;: un modérateur la vérifiera.
             </DialogDescription>
           </DialogHeader>
           <Textarea
@@ -225,6 +227,18 @@ function OrigineControlsResolus({
       ) : null}
       {mine && (
         <>
+          {actions.edit && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 w-8 p-0 hover:bg-slate-100"
+              title="Modifier"
+              aria-label={`Modifier « ${nom} »`}
+              onClick={() => actions.edit?.(entree.id)}
+            >
+              <Pencil className="h-4 w-4" />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="sm"

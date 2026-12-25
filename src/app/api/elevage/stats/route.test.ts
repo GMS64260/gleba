@@ -7,7 +7,7 @@
  * (lot 58, quatre fiches nominatives). La part d'un lot est désormais sa part
  * collective reconstituée, comme les ateliers de l'économie de l'élevage.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 
 const mocks = vi.hoisted(() => ({
@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   reconstituerEffectifsLots: vi.fn(),
   oeufsAggregate: vi.fn().mockResolvedValue({ _sum: {}, _count: 0 }),
   queryRaw: vi.fn().mockResolvedValue([]),
+  ventesAggregate: vi.fn().mockResolvedValue({ _sum: {}, _count: 0 }),
   aggregatVide: () => vi.fn().mockResolvedValue({ _sum: {}, _count: 0 }),
 }))
 
@@ -42,8 +43,10 @@ vi.mock("@/lib/prisma", () => ({
     animal: { count: mocks.animalCount, groupBy: mocks.animalGroupBy, findMany: vi.fn().mockResolvedValue([]) },
     lotAnimaux: { findMany: mocks.lotFindMany },
     productionOeuf: { aggregate: mocks.oeufsAggregate },
-    venteProduit: { aggregate: mocks.aggregatVide(), findMany: vi.fn().mockResolvedValue([]) },
+    venteProduit: { aggregate: mocks.ventesAggregate, findMany: vi.fn().mockResolvedValue([]) },
     livraisonLait: { findMany: vi.fn().mockResolvedValue([]) },
+    ligneCommandeBoutique: { findMany: vi.fn().mockResolvedValue([]) },
+    mouvementStockCommercial: { findMany: vi.fn().mockResolvedValue([]) },
     abattage: { aggregate: mocks.aggregatVide() },
     userStockAliment: { count: vi.fn().mockResolvedValue(0), findMany: vi.fn().mockResolvedValue([]) },
     consommationAliment: { aggregate: mocks.aggregatVide() },
@@ -153,5 +156,36 @@ describe("GET /api/elevage/stats — répartition par espèce", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe("GET /api/elevage/stats — comparaison avec l'année précédente", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.lotFindMany.mockResolvedValue([])
+    mocks.animalGroupBy.mockResolvedValue([])
+    mocks.animalCount.mockResolvedValue(0)
+    mocks.especeFindMany.mockResolvedValue([])
+    mocks.reconstituerEffectifsLots.mockResolvedValue(new Map())
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2027, 0, 5, 10) })
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const bornesN1 = async (annee: number) => {
+    expect((await GET(new NextRequest(`http://localhost/api/elevage/stats?annee=${annee}`))).status).toBe(200)
+    // Second appel de chaque agrégat : l'année précédente.
+    return [mocks.oeufsAggregate, mocks.ventesAggregate].map((m) => m.mock.calls[1][0].where.date)
+  }
+
+  it("s'arrête au même jour pour l'année en cours : le 5 janvier, 2026 n'est pas comptée en entier", async () => {
+    for (const { gte, lte } of await bornesN1(2027)) {
+      expect(gte).toEqual(new Date(2026, 0, 1))
+      expect(lte).toEqual(new Date(2026, 0, 5, 23, 59, 59, 999))
+    }
+  })
+
+  it("prend l'année précédente entière pour une année passée", async () => {
+    for (const { lte } of await bornesN1(2026)) expect(lte).toEqual(new Date(2025, 11, 31, 23, 59, 59, 999))
   })
 })

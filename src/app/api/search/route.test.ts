@@ -48,7 +48,7 @@ beforeEach(() => {
   acces.ouvert = false
   mocks.requireAuthApi.mockResolvedValue(sessionDe(MOI))
   const vide = { findMany: vi.fn(async () => []) }
-  for (const modele of ['culture', 'arbre', 'animal', 'lotAnimaux', 'client', 'facture', 'documentCommercial', 'parcelleGeo', 'soinAnimal', 'recolte', 'produitBoutique']) {
+  for (const modele of ['culture', 'arbre', 'animal', 'lotAnimaux', 'client', 'facture', 'documentCommercial', 'planche', 'parcelleGeo', 'soinAnimal', 'recolte', 'produitBoutique']) {
     mocks.db[modele] = vide
   }
   mocks.db.variete = delegueMemoire([...Object.values(varietes), surEspecePrivee] as Ligne[])
@@ -98,6 +98,23 @@ describe('GET /api/search?q=', () => {
     const parSub = Object.fromEntries(items.filter((i: { type: string }) => i.type === 'Parcelle').map((i: { label: string; sub: string }) => [i.label, i.sub]))
     expect(parSub['Ferme debug']).toBe('2500 m\u00B2')
     expect(parSub['Debug grande']).toBe('1.50 ha')
+  })
+
+  it('retrouve une planche par son nom et ouvre la fiche de l’enregistrement trouvé', async () => {
+    mocks.db.planche = delegueMemoire([
+      { id: 'pl-moi', userId: MOI, nom: 'Debug A1', ilot: 'Nord' },
+      { id: 'pl-autre', userId: AUTRE, nom: 'Debug B1', ilot: null },
+    ] as Ligne[])
+    mocks.db.parcelleGeo = delegueMemoire([{ id: 'p-1', userId: MOI, nom: 'Debug sud', surface: null }] as Ligne[])
+    mocks.db.recolte = delegueMemoire([
+      { id: 43, userId: MOI, especeId: 'Debug fictif', espece: null, quantite: 3, date: new Date('2026-11-01') },
+    ] as Ligne[])
+    const { items } = await (await GET(new NextRequest('http://localhost/api/search?q=debug'))).json()
+    expect(items.map((i: { type: string; href: string }) => [i.type, i.href])).toEqual([
+      ['Planche', '/maraichage/planches/pl-moi'],
+      ['Parcelle', '/parcelles/p-1'],
+      ['Récolte', '/maraichage/recoltes/43'],
+    ])
   })
 
   it('retrouve un devis par son identifiant, sans proposer celui d’une autre exploitation', async () => {

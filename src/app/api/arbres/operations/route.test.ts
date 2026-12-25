@@ -71,6 +71,24 @@ describe("POST /api/arbres/operations", () => {
     expect(mocks.operationCreate.mock.calls[0][0].data.cultureRegistre).toBeUndefined()
   })
 
+  it("refuse un coût négatif et accepte 0 (FB-0U5AW9)", async () => {
+    const refus = await POST(request({ arbreId: 42, type: "greffe", fait: true, cout: -11 }) as never)
+    expect(refus.status).toBe(400)
+    expect(await refus.json()).toMatchObject({ champ: "cout", error: expect.stringContaining("négatif") })
+    expect(mocks.operationCreate).not.toHaveBeenCalled()
+    expect((await POST(request({ arbreId: 42, type: "greffe", fait: true, cout: 0 }) as never)).status).toBe(201)
+  })
+
+  // Datée dans le futur, elle entrait au registre et sa dépense en comptabilité.
+  it("refuse une opération réalisée datée après aujourd'hui ; à faire, la même date passe", async () => {
+    const date = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10)
+    const refus = await POST(request({ arbreId: 42, type: "traitement", fait: true, date, cout: 35, produit: "Soufre" }) as never)
+    expect(refus.status).toBe(400)
+    expect(await refus.json()).toMatchObject({ champ: "date", error: expect.stringContaining("au plus tard aujourd'hui") })
+    expect(mocks.operationCreate).not.toHaveBeenCalled()
+    expect((await POST(request({ arbreId: 42, type: "traitement", fait: false, date, datePrevue: date }) as never)).status).toBe(201)
+  })
+
   it("refuse une opération à faire sans date prévue", async () => {
     const response = await POST(request({
       arbreId: 42,

@@ -558,6 +558,8 @@ type Ligne = Record<string, string | number | boolean | null>
 // Cellules par `celluleCsv` : guillemets ET neutralisation des préfixes de
 // formule (=, +, -, @) ; l'ancien échappement laissait « =HYPERLINK(…) »
 // s'exécuter à l'ouverture du fichier dans un tableur.
+// Virgule décimale : un tableur français lit « 1.5 » comme une date (1er mai).
+const cellule = (v: unknown) => (typeof v === "number" ? celluleCsv(v).replace(".", ",") : celluleCsv(v))
 
 function buildCsv(
   lignes: Array<Record<string, unknown>>,
@@ -603,6 +605,7 @@ function buildCsv(
     "Volume bouillie (L/ha)",
     "Volume bouillie (L total)",
     "DAR (j)",
+    "DAR indicatif (catalogue, à vérifier sur l'étiquette)",
     "Température (°C)",
     "Vent (km/h)",
     "Hygrométrie (%)",
@@ -662,6 +665,7 @@ function buildCsv(
         l.volumeBouillie,
         l.volumeBouillieTotal,
         l.dar,
+        l.dar == null ? null : ouiNon(l.darIndicatif === true),
         l.temperatureC,
         l.ventKmh,
         l.hygrometriePct,
@@ -685,7 +689,7 @@ function buildCsv(
         l.rpgCommuneInsee,
         l.localisationGpsSemis,
       ]
-        .map(celluleCsv)
+        .map(cellule)
         .join(";")
     )
   }
@@ -728,7 +732,7 @@ function buildCsv(
           e.rpgIlot, e.rpgParcelle, e.rpgCommuneInsee, e.localisationGpsSemis,
           e.siretBeneficiaire,
         ]
-          .map(celluleCsv)
+          .map(cellule)
           .join(";"),
       )
     }
@@ -1038,24 +1042,28 @@ async function buildPdf(
 
     // DEV3 #2 — Zone signature en bas de la dernière page (pour signature
     // manuscrite après impression, lors d'un contrôle DRAAF / Agence Bio).
-    const signatureY = Math.max(y + 20, doc.page.height - 110)
-    if (signatureY + 60 < doc.page.height - 30) {
-      doc.fontSize(8.5).fillColor("#1e293b").font("Helvetica-Bold")
-        .text("Certification du registre", 30, signatureY)
-      doc.fontSize(7.5).fillColor("#334155").font("Helvetica")
-        .text(
-          "Je soussigné(e), responsable de l'exploitation, certifie que les informations consignées ci-dessus sont exactes et conformes à la réglementation en vigueur.",
-          30,
-          signatureY + 14,
-          { width: doc.page.width - 60 }
-        )
-      // Cadres signature
-      doc.fontSize(7).fillColor("#64748b")
-      doc.text("Fait à : ____________________________", 30, signatureY + 40)
-      doc.text("Le : ____________________________", 30, signatureY + 52)
-      doc.text("Signature et cachet :", doc.page.width - 250, signatureY + 40)
-      doc.rect(doc.page.width - 250, signatureY + 50, 220, 40).strokeColor("#94a3b8").lineWidth(0.5).stroke()
+    let signatureY = Math.max(y + 20, doc.page.height - 110)
+    if (signatureY + 60 >= doc.page.height - 30) {
+      // Tableau fini trop bas : sans page de plus, le registre sortait sans place pour signer.
+      totalPages++
+      doc.addPage({ size: "A4", layout: "landscape", margin: 30 })
+      signatureY = 30
     }
+    doc.fontSize(8.5).fillColor("#1e293b").font("Helvetica-Bold")
+      .text("Certification du registre", 30, signatureY)
+    doc.fontSize(7.5).fillColor("#334155").font("Helvetica")
+      .text(
+        "Je soussigné(e), responsable de l'exploitation, certifie que les informations consignées ci-dessus sont exactes et conformes à la réglementation en vigueur.",
+        30,
+        signatureY + 14,
+        { width: doc.page.width - 60 }
+      )
+    // Cadres signature
+    doc.fontSize(7).fillColor("#64748b")
+    doc.text("Fait à : ____________________________", 30, signatureY + 40)
+    doc.text("Le : ____________________________", 30, signatureY + 52)
+    doc.text("Signature et cachet :", doc.page.width - 250, signatureY + 40)
+    doc.rect(doc.page.width - 250, signatureY + 50, 220, 40).strokeColor("#94a3b8").lineWidth(0.5).stroke()
 
     // DEV3 #2 — Pagination finale avec switchToPage : on (re-)dessine les
     // footers sur chaque page maintenant qu'on connaît `totalPages`.

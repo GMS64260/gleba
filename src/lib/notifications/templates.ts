@@ -10,7 +10,7 @@ import {
   formaterTemporaliteAlerte,
   indicationHoraireAlerte,
 } from "./detect"
-import { labelAlerteMeteoCourt, labelTypeTache, nombreTachesAFaire } from "./resume"
+import { labelAlerteMeteoCourt, labelTypeTache, nombreTachesAFaire, regrouperAlertesUrgentes } from "./resume"
 import type {
   AlerteMeteoNotification,
   AlerteUrgente,
@@ -295,6 +295,45 @@ export function alerteUrgenteEmail(
                 ${estIrrigationRappel ? "Voir mes tâches →" : estStockBas ? "Gérer les stocks →" : "Gérer dans Gleba →"}
               </a>
             </td>
+          </tr>
+        </table>`,
+    }),
+  }
+}
+
+/** Au-delà, l'écran des tâches se lit mieux qu'un courriel. */
+const MAX_ALERTES_PAR_EMAIL = 30
+
+/** Plusieurs alertes du même passage : un seul courriel qui les liste. */
+export function alertesUrgentesEmail(
+  user: DestinataireNotification,
+  alertes: AlerteUrgente[]
+): { subject: string; html: string } {
+  const { titre } = regrouperAlertesUrgentes(alertes)
+  const autres = alertes.length - MAX_ALERTES_PAR_EMAIL
+  const lignes = alertes
+    .slice(0, MAX_ALERTES_PAR_EMAIL)
+    .map((a) => `<li style="padding:8px 0;color:#1e293b;font-size:14px;line-height:1.5;">${escapeHtml(a.message)}</li>`)
+    .join("")
+  const stocks = alertes.some((a) => a.type === "stock-bas")
+  const taches = alertes.some((a) => a.type !== "stock-bas")
+  const bouton = (chemin: string, libelle: string) => `
+            <td style="padding-right:8px;">
+              <a href="${APP_URL}${chemin}" style="display:inline-block;background:#059669;border-radius:10px;padding:12px 20px;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;">
+                ${libelle}
+              </a>
+            </td>`
+  return {
+    subject: `[Gleba] ${titre}`,
+    html: layoutNotification({
+      unsubscribeUrl: user.unsubscribeUrl,
+      headerTitle: titre,
+      accent: "amber",
+      content: `
+        <ul style="margin:0;padding-left:20px;">${lignes}</ul>
+        ${autres > 0 ? `<p style="margin:12px 0 0;font-size:14px;color:#475569;">Et ${autres} autre${autres > 1 ? "s" : ""}, à retrouver dans Gleba.</p>` : ""}
+        <table cellpadding="0" cellspacing="0" style="margin:24px 0 0;">
+          <tr>${taches ? bouton(CHEMIN_TACHES, "Voir mes tâches →") : ""}${stocks ? bouton("/comptabilite/stocks", "Voir mes stocks →") : ""}
           </tr>
         </table>`,
     }),

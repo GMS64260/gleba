@@ -12,5 +12,7 @@ export interface VenteCommercialeVerger {
   montantAvoirs: number
   documents: Array<{ id: string; numero: string }>
   facture: { id: number; numero: string; statut: string } | null
+  /** Commande de la boutique en ligne servie sur ce lot : ni bon ni facture commerciale. */
+  boutique?: { numero: string }
   clientNom: string
 }

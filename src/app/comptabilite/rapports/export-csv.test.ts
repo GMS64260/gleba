@@ -1,0 +1,98 @@
+// @vitest-environment jsdom
+/**
+ * Fichiers de l'onglet Export des Rapports, ouverts dans un tableur réglé en
+ * français : un point décimal y devient du texte ou une date, et la colonne
+ * des montants ne s'additionne plus.
+ */
+import { createElement } from 'react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => m.outils }))
+vi.mock('@/hooks/use-devise', () => ({ useDevise: () => 'EUR' }))
+vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: { id: 'compte-fictif' } }, status: 'authenticated' }) }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({}), usePathname: () => '/comptabilite/rapports', useSearchParams: () => new URLSearchParams() }))
+const m = vi.hoisted(() => ({ outils: { toast: vi.fn() } }))
+
+import Rapports from './page'
+
+const modules = (potager: number, autre: number) => ({ potager, verger: 0, elevage: 0, autre })
+const stats = {
+  revenus: 1234.5, depenses: 60, benefice: 1174.5, margePercent: 95.1, collecteTva: false,
+  revenusParDevise: [{ monnaie: 'EUR', total: 1234.5, count: 2 }], depensesParDevise: [{ monnaie: 'EUR', total: 60, count: 1 }],
+  beneficeParDevise: [{ monnaie: 'EUR', total: 1174.5 }],
+  revenusParModule: modules(1234.5, 0), depensesParModule: modules(12.25, 60),
+}
+const revenus = [
+  { id: 'r1', date: '2026-10-03', module: 'potager', categorie: 'Légumes', description: 'Paniers', montant: 1255.6, monnaie: 'EUR', client: 'Épicerie fictive', paye: true },
+  { id: 'r2', date: '2026-10-12', module: 'potager', categorie: 'Factures', description: 'Avoir', montant: -21.1, monnaie: 'EUR', client: 'Épicerie fictive', paye: null },
+]
+const depenses = [
+  { id: 'd1', date: '2026-10-05', module: 'autre', categorie: 'Carburant', description: 'Gazole', montant: 60, monnaie: 'EUR', fournisseur: null, paye: true, comptable: true },
+  { id: 'd2', date: '2026-10-06', module: 'potager', categorie: 'Fertilisation', description: 'Compost', montant: 12.249999999999998, monnaie: 'EUR', fournisseur: null, paye: null, comptable: false },
+]
+let fichiers: Blob[]
+
+beforeEach(() => {
+  fichiers = []
+  window.localStorage.clear()
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.startsWith('/api/comptabilite/stats?')) return Response.json({ stats, charts: { mensuel: [], revenusParCategorie: [], depensesParCategorie: [], parModule: [] } })
+    if (url.startsWith('/api/comptabilite/revenus?')) return Response.json({ data: revenus, stats: { count: 2 } })
+    if (url.startsWith('/api/comptabilite/depenses?')) return Response.json({ data: depenses, stats: { count: 2 } })
+    return Response.json({ error: 'Non utilisé ici' }, { status: 409 })
+  }))
+  URL.createObjectURL = vi.fn((b: Blob) => { fichiers.push(b); return 'blob:fictif' }) as never
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+})
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+async function exporter(rang: number) {
+  render(createElement(Rapports))
+  await waitFor(() => expect(screen.getAllByRole('tab').length).toBeGreaterThan(4))
+  fireEvent.mouseDown(screen.getByRole('tab', { name: /Export/ }), { button: 0, ctrlKey: false })
+  const boutons = await screen.findAllByRole('button', { name: 'Exporter CSV' })
+  await waitFor(() => expect((boutons[rang] as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(boutons[rang])
+  const lecteur = new FileReader()
+  return new Promise<string[]>((resoudre) => {
+    lecteur.onload = () => resoudre(String(lecteur.result).replace(/^\ufeff/, '').trim().split('\n'))
+    lecteur.readAsText(fichiers[0])
+  })
+}
+
+it('revenus : montants à virgule, atelier en clair, avoir sans « non payé »', async () => {
+  expect(await exporter(1)).toEqual([
+    'Date;Module;Catégorie;Description;Montant;Devise;Client;Payé',
+    '03/10/2026;"Maraîchage";"Légumes";"Paniers";1255,60;EUR;"Épicerie fictive";Oui',
+    '12/10/2026;"Maraîchage";"Factures";"Avoir";-21,10;EUR;"Épicerie fictive";N/A',
+  ])
+})
+
+it('dépenses : un coût interne se distingue d’une charge comptable', async () => {
+  expect(await exporter(2)).toEqual([
+    'Date;Module;Catégorie;Description;Montant;Devise;Fournisseur;Payé;Charge comptable',
+    '05/10/2026;"Autre";"Carburant";"Gazole";60,00;EUR;"";Oui;Oui',
+    '06/10/2026;"Maraîchage";"Fertilisation";"Compost";12,25;EUR;"";N/A;Non (coût interne)',
+  ])
+})
+
+it('compte de résultat : montants à virgule', async () => {
+  const lignes = await exporter(0)
+  expect(lignes).toContain('Revenus totaux;EUR;1234,50')
+  expect(lignes).toContain('Marge;;95,1%')
+  expect(lignes.filter((l) => /\d\.\d/.test(l))).toEqual([])
+})
+
+it('écran : marge à virgule', async () => {
+  render(createElement(Rapports))
+  expect((await screen.findByText('95,1 %')).textContent).toBe('95,1 %')
+})
+
+it('écran : une lecture en échec est dite, pas « aucune donnée »', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Panne fictive' }, { status: 500 })))
+  render(createElement(Rapports))
+  expect(await screen.findByText('Impossible de charger le compte de résultat. Actualisez la page.')).toBeTruthy()
+  expect(screen.queryByText('Aucune donnée disponible')).toBeNull()
+})

@@ -23,8 +23,16 @@ export function computeFondCorners(fond: Garden3DFond): FondCorner[] {
 export function computeLayout(data: Garden3DData, fond?: Garden3DFond | null) {
   let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity
   const acc = (x: number, z: number) => { minX = Math.min(minX, x); minZ = Math.min(minZ, z); maxX = Math.max(maxX, x); maxZ = Math.max(maxZ, z) }
-  data.planches.forEach(p => { const x = p.posX ?? 0, z = p.posY ?? 0; acc(x, z); acc(x + (p.largeur ?? 1), z + (p.longueur ?? 1)) })
-  data.objets.forEach(o => { acc(o.posX, o.posY); acc(o.posX + o.largeur, o.posY + o.longueur) })
+  // Projection au sol du rectangle orienté autour de son centre (comme en 2D).
+  for (const element of [...data.planches, ...data.objets]) {
+    const l = (element.largeur ?? 1) / 2, p = (element.longueur ?? 1) / 2
+    const x = (element.posX ?? 0) + l, z = (element.posY ?? 0) + p
+    const angle = (element.rotation2D ?? 0) * Math.PI / 180
+    const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle))
+    const dx = l * cos + p * sin, dz = l * sin + p * cos
+    acc(x - dx, z - dz)
+    acc(x + dx, z + dz)
+  }
   data.arbres.forEach(a => { const r = Math.max(0.5, a.envergure / 2); acc(a.posX - r, a.posY - r); acc(a.posX + r, a.posY + r) })
   if (fond) {
     for (const [x, z] of computeFondCorners(fond)) acc(x, z)

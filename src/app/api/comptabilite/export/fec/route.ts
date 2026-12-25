@@ -10,14 +10,16 @@
  * sinon le fichier ne peut être nommé conformément au format imposé.
  */
 
+import { chargerHistoriqueRegimeTva, collecteTvaAu } from '@/lib/comptabilite/regime-tva-historique'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { montantVenteFruit, periodeVenteVerger } from '@/lib/verger/montant-vente'
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
-import { genererFec, serialiserFec, validerEquilibre, type FecInputVente, type FecInputDepense } from '@/lib/comptabilite/fec'
+import { genererFec, serialiserFec, validerEquilibre, type FecInputVente, type FecInputDepense, ventilationSourceBruteFec } from '@/lib/comptabilite/fec'
 import { getTerritoire, collecteTvaFrancaise } from '@/lib/territoires'
-import { categorieFecLigneFactureElevage, categorieFecMiroirDepense, categorieFecMiroirVente, categorieFecVenteElevage } from '@/lib/comptabilite/categorie-fec'
+import { categorieFecBois, categorieFecMiroirDepense, categorieFecMiroirVente, categorieFecVenteElevage, lignesFacturePourFec } from '@/lib/comptabilite/categorie-fec'
+import { chargerContexteCategorieFec } from '@/lib/comptabilite/categorie-fec-lecture'
 import { chargerSuiviDesSources, cleSource } from '@/lib/comptabilite/suivi-ecriture'
 import { formatMontantFec } from '@/lib/comptabilite/fec-affichage'
 import { chargerSoldesReglements } from '@/lib/comptabilite/reglements'
@@ -116,7 +118,7 @@ async function exporterFec(request: NextRequest) {
       // une pièce comptable — il ne doit pas sortir dans le FEC.
       where: { userId, date: { gte: start, lte: end }, statut: { notIn: ['annulee', 'brouillon'] } },
       orderBy: { date: 'asc' },
-      include: { lignes: true, ventesProduits: { select: { type: true } }, abattages: { select: { id: true } } },
+      include: { lignes: { orderBy: [{ ordre: 'asc' }, { id: 'asc' }] }, ventesProduits: { select: { type: true } }, abattages: { select: { id: true } }, recoltesArbres: { select: { id: true } }, productionsBois: { select: { qualiteBois: true } } },
     }),
     // DEV3 #5 - Audit Marc : Ventes directes ProductionBois SANS facture
     // (sinon double-comptage). Compte 701820 (Ventes de bois et produits forestiers).
@@ -221,6 +223,9 @@ async function exporterFec(request: NextRequest) {
       description: piece ? `${description} (${refSource})` : description,
     }
   }
+  /** 0 % quand la vente a été enregistrée pour un client exonéré, comme sur sa facture (revue du 2026-12-19). */
+  const tauxDeLaSource = (sourceType: string, sourceId: number, taux: number) =>
+    suiviSources.parSource.get(cleSource(sourceType, sourceId))?.clientExonere ? 0 : taux
 
   const ventesIn: FecInputVente[] = ventes.map((v) => ({
     id: v.id,
@@ -242,20 +247,13 @@ async function exporterFec(request: NextRequest) {
   // Catégorie 'bois' → compte 701820 ; même taux par défaut que la vente native.
   // Numéro pièce = celle saisie sur le miroir, sinon "BOIS-{id}" pour éviter
   // la collision avec les ventes manuelles.
-  function categorieBois(qualite: string | null): string {
-    if (!qualite) return 'bois'
-    if (qualite === "Bois d'œuvre") return 'bois_oeuvre'
-    if (qualite === 'Bois de chauffage') return 'bois_chauffage'
-    if (qualite === 'BRF' || qualite === 'Plaquette') return 'bois_brf'
-    return 'bois'
-  }
+  const categorieBois = categorieFecBois
   for (const b of ventesBois) {
     const ttc = b.prixVente as number
     // Audit compta 2026-06 : 10 % — aligné sur l'écriture auto et la facture
     // bois (auto-compta.ts, arbres/bois/[id]) ; le FEC sortait 20 %.
-    const tauxTVA = TAUX_TVA_BOIS_PAR_DEFAUT
-    const ht = Math.round((ttc / (1 + tauxTVA / 100)) * 100) / 100
-    const tva = Math.round((ttc - ht) * 100) / 100
+    const tauxTVA = tauxDeLaSource('production_bois', b.id, TAUX_TVA_BOIS_PAR_DEFAUT)
+    const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
     const desc = `Vente bois — ${b.arbre?.espece || b.arbre?.nom || b.qualiteBois || 'lot'} (${b.numLot ?? `#${b.id}`})`
     ventesIn.push({
       id: 1_000_000 + b.id,           // décalage pour éviter collision id
@@ -273,9 +271,8 @@ async function exporterFec(request: NextRequest) {
   for (const r of ventesFruits) {
     const ttc = montantVenteFruit(r)
     if (ttc <= 0) continue
-    const tauxTVA = 5.5  // Fruits frais : 5.5% TVA réduite
-    const ht = Math.round((ttc / (1 + tauxTVA / 100)) * 100) / 100
-    const tva = Math.round((ttc - ht) * 100) / 100
+    const tauxTVA = tauxDeLaSource('recolte_arbre', r.id, 5.5)  // Fruits frais : 5.5% TVA réduite
+    const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
     const desc = `Vente fruits — ${r.arbre?.espece || r.arbre?.nom || 'lot'} (${r.numLot ?? `#${r.id}`})`
     ventesIn.push({
       id: 2_000_000 + r.id,
@@ -303,8 +300,7 @@ async function exporterFec(request: NextRequest) {
     // Audit compta 2026-06 : taux réel de la vente (le FEC hardcodait 5,5 %
     // même pour une vente saisie à 10/20 %)
     const tauxTVA = v.tauxTVA ?? 5.5
-    const ht = Math.round((ttc / (1 + tauxTVA / 100)) * 100) / 100
-    const tva = Math.round((ttc - ht) * 100) / 100
+    const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
     ventesIn.push({
       id: 3_000_000 + v.id,
       date: v.date,
@@ -320,9 +316,8 @@ async function exporterFec(request: NextRequest) {
   }
   for (const r of ventesPotager) {
     const ttc = r.prixTotal || r.quantite * (r.prixKg || 0)
-    const tauxTVA = 5.5
-    const ht = Math.round((ttc / (1 + tauxTVA / 100)) * 100) / 100
-    const tva = Math.round((ttc - ht) * 100) / 100
+    const tauxTVA = tauxDeLaSource('recolte', r.id, 5.5)
+    const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
     ventesIn.push({
       id: 4_000_000 + r.id,
       date: r.dateVente ?? r.date,
@@ -344,8 +339,7 @@ async function exporterFec(request: NextRequest) {
     if (!((a.prixVente ?? 0) > 0)) continue
     const ttc = a.prixVente as number
     const tauxTVA = 5.5
-    const ht = Math.round((ttc / (1 + tauxTVA / 100)) * 100) / 100
-    const tva = Math.round((ttc - ht) * 100) / 100
+    const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
     ventesIn.push({
       id: 5_000_000 + a.id,
       date: a.date,
@@ -377,21 +371,21 @@ async function exporterFec(request: NextRequest) {
     reglementDetaille: soldesDetail.has(cleMiroirReglement('depense', d)),
   }))
 
-  // POSTREVIEW — Heuristique de catégorisation des lignes de facture pour
-  // ventilation comptable. Le modèle LigneFacture n'a pas de champ `categorie`
-  // explicite : on déduit depuis la description.
-  function categoriseLigne(description: string): string {
-    const d = (description || "").toLowerCase()
-    if (/légume|legume|carotte|tomate|courge|salade|poireau|chou|haricot|épinard/.test(d)) return "legumes"
-    if (/fruit|pomme|poire|abricot|cerise|prune|fraise|raisin|figue/.test(d)) return "fruits"
-    if (/œuf|oeuf/.test(d)) return "oeufs"
-    if (/viande|poulet|porc|agneau|veau|bœuf|boeuf|lapin/.test(d)) return "viande"
-    if (/miel|cire|propolis|pollen|gelée royale|gelee[_ ]royale|autre_ruche|produit de la ruche/.test(d)) return "produits_ruche"
-    if (/bois|stère|stere/.test(d)) return "bois"
-    if (/lait|fromage|tomme|crottin|brique/.test(d)) return "produits_transformes"
-    if (/service|prestation|main-d'?œuvre|main d'?oeuvre|formation|conseil/.test(d)) return "service"
-    return "autre"
-  }
+  // Un avoir se classe comme la facture qu'il corrige : ses lignes ventilées
+  // par taux portent le motif de l'avoir, pas le produit rendu.
+  const idsOrigine = [...new Set(factures.filter((f) => f.type === 'avoir' && f.factureOrigineId != null).map((f) => f.factureOrigineId as number))]
+  const facturesOrigine = idsOrigine.length > 0
+    ? await prisma.facture.findMany({
+        where: { userId, id: { in: idsOrigine } },
+        include: { lignes: { orderBy: [{ ordre: 'asc' }, { id: 'asc' }] }, ventesProduits: { select: { type: true } }, abattages: { select: { id: true } }, recoltesArbres: { select: { id: true } }, productionsBois: { select: { qualiteBois: true } } },
+      })
+    : []
+  // Classement de chaque ligne (revue du 2026-12-19) : son lien de stock, puis
+  // la vente unique portée par la facture, puis, pour un avoir, les lignes de
+  // la facture corrigée au même taux, enfin les mots du libellé
+  // (`lignesFacturePourFec`).
+  const contexteCategories = await chargerContexteCategorieFec(prisma, userId, [...factures, ...facturesOrigine])
+  const lignesOrigine = new Map(facturesOrigine.map((o) => [o.id, lignesFacturePourFec(o, contexteCategories)]))
 
   const facturesIn = factures.map((f) => ({
     id: f.id,
@@ -406,21 +400,19 @@ async function exporterFec(request: NextRequest) {
     totalTTC: f.totalTTC,
     totauxParTauxTva: f.totauxParTauxTva as Record<string, { ht: number; tva: number }> | null,
     modePaiement: f.modePaiement,
-    lignes: f.lignes.map((l) => ({
-      description: l.description,
-      // Facture d'une vente d'élevage ou d'un abattage : classée par sa source.
-      categorie: categorieFecLigneFactureElevage(f) ?? categoriseLigne(l.description),
-      montantHT: l.montantHT,
-      montantTVA: l.montantTVA,
-      tauxTVA: l.tauxTVA,
-    })),
+    lignes: lignesFacturePourFec(f, contexteCategories,
+      f.type === 'avoir' && f.factureOrigineId != null ? lignesOrigine.get(f.factureOrigineId) ?? [] : undefined),
   }))
 
   // Régime hors champ TVA française (293B, non-assujetti, TGC) : pas de ligne
   // de TVA au FEC (les écritures auto/manuelles ont un taux 5,5/20 par défaut
   // qui contredirait le régime déclaré — audit 2026-07 #10).
   const sansTva = !collecteTvaFrancaise(exploitation?.regimeTva)
-  const lignes = genererFec({ ventes: ventesIn, depenses: depensesIn, factures: facturesIn, sansTva, exercice, ...journalReglements })
+  // Une opération sans contexte figé suit le régime en vigueur à sa date, pas
+  // celui d'aujourd'hui : un changement de régime ne réécrit pas l'exercice passé.
+  const historiqueTva = await chargerHistoriqueRegimeTva(prisma, userId)
+  const sansTvaAu = (date: Date) => !collecteTvaAu(historiqueTva, date, exploitation?.regimeTva)
+  const lignes = genererFec({ ventes: ventesIn, depenses: depensesIn, factures: facturesIn, sansTva, sansTvaAu, exercice, ...journalReglements })
   const validation = validerEquilibre(lignes)
 
   if (check) {

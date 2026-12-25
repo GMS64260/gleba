@@ -13,6 +13,7 @@ vi.mock("react", async (importOriginal) => {
 })
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }))
 vi.mock("@/hooks/use-fond-plan", () => ({ useFondPlan: () => ({ fond: null, loading: false }) }))
+vi.mock("@/hooks/use-exploitation", () => ({ useExploitation: () => ({ contexte: { tenantId: "ferme" }, peutEcrire: true }) }))
 vi.mock("@/components/garden/garden3d", () => ({ Garden3DView: () => null }))
 vi.mock("@/components/meteo/PluviometriePlanche", () => ({ PluviometriePlanche: () => null }))
 

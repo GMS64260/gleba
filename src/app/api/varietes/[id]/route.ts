@@ -18,6 +18,7 @@ import {
 } from '@/lib/referentiel-communaute'
 import { enregistrerStockVariete, separerStockVariete, serialiserVariete } from '@/lib/stocks/stock-variete'
 import { SELECT_FOURNISSEUR_SANS_BANQUE } from '@/lib/comptabilite/fournisseur-public'
+import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -167,10 +168,8 @@ export async function PUT(
       // Rend le stock de l'appelant tel qu'il est après l'appel, écrit ou non.
       const userStock = await enregistrerStockVariete(tx, session!.user.id, id, stock)
       return serialiserVariete(
-        {
-          ...masquerEntree(maj, session!.user.id),
-          espece: masquerEntree(maj.espece, session!.user.id),
-        },
+        // L'espèce a pu être retirée du partage depuis : sa fiche ne sort plus entière.
+        masquerReferentielsEmbarques(masquerEntree(maj, session!.user.id), session!.user.id),
         userStock,
       )
     })

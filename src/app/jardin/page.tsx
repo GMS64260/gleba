@@ -5,7 +5,7 @@
  */
 
 import { useDernierChargeur } from "@/hooks/use-chargement"
-import { grilleDansLePlan, positionsEnGrille } from "@/lib/jardin/grille-planches"
+import { grilleDansLePlan, placerPlanches, positionsEnGrille } from "@/lib/jardin/grille-planches"
 import { useMenuOuvertAuClic } from "@/hooks/use-menu-ouvert-au-clic"
 import type { AssociationEvaluable } from "@/lib/associations-alertes"
 import { liaisonEntrePlanches } from "@/lib/associations-voisinage"
@@ -17,8 +17,8 @@ import { useSearchParams } from "next/navigation"
 import { useAnneePlanification } from "@/hooks/use-annee-planification"
 import { useExploitation } from "@/hooks/use-exploitation"
 import { SelecteurAnneePlanification } from "@/components/maraichage/SelecteurAnneePlanification"
-import { urlPlanJardin } from "@/lib/jardin/url-plan"
-import { Box, CalendarClock, ChevronDown, Download, ExternalLink, Image as ImageIcon, Layers as LayersIcon, Map as MapIcon, Maximize2, Minimize2, Move, RotateCcw, Ruler, Upload, ZoomIn, ZoomOut, Plus, Crosshair, Trash2, X, Copy } from "lucide-react"
+import { ANNEE_PLAN_MAX, dateDansAnnee, lienVue3D, lireArrosagePlan, lireDatePlan, urlPlanJardin } from "@/lib/jardin/url-plan"
+import { Box, CalendarClock, ChevronDown, Download, Droplets, ExternalLink, Image as ImageIcon, Layers as LayersIcon, Map as MapIcon, Maximize2, Minimize2, Move, RotateCcw, Ruler, Upload, ZoomIn, ZoomOut, Plus, Crosshair, Trash2, X, Copy } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -59,6 +59,10 @@ import {
   type SelectionItem,
 } from "@/components/garden/GardenView"
 import { useGardenLayers } from "@/hooks/use-garden-layers"
+import { useAdressePlan } from "@/hooks/use-adresse-plan"
+import { arrosageEnfonce, useArrosagePlan } from "@/hooks/use-arrosage-plan"
+import { FicheArrosage } from "@/components/garden/arrosage/FicheArrosage"
+import { AnnonceArrosage, PastilleArrosage } from "@/components/garden/arrosage/ResumeArrosage"
 import { useFondPlan } from "@/hooks/use-fond-plan"
 import { RotationControl } from "@/components/garden/RotationControl"
 import { calibrerFond, distance, formatDistance } from "@/lib/plan-fond-utils"
@@ -76,8 +80,12 @@ import {
   confirmerSauvegarde,
   enAttenteHorsVue,
   fusionnerRechargement,
+  type AnnonceSauvegarde,
+  type RefusSauvegarde,
 } from "@/lib/jardin/rechargement-plan"
-import { lienVue3D, parcelleDeCreation } from "@/lib/jardin/filtre-parcelle"
+import { parcelleDeCreation } from "@/lib/jardin/filtre-parcelle"
+import { legendePlan, planchesParEspece as indexerPlanchesParEspece } from "@/lib/jardin/legende-plan"
+import { limiterSelection } from "@/lib/jardin/selection-plan"
 import { nomsCopiesEnLot } from "@/lib/jardin/noms-copie"
 import { embarquerPolicePlan } from "@/lib/jardin/police-export"
 import { parcelleParDefautArbre } from "@/lib/verger/espece-arbre"
@@ -107,7 +115,8 @@ import { Combobox } from "@/components/ui/combobox"
 import { useToast } from "@/hooks/use-toast"
 import { useSettings } from "@/hooks/use-settings"
 import { confirmDialog } from "@/lib/global-dialog"
-import { todayLocalISO } from '@/lib/format-utils'
+import { todayLocalISO, formatNombre } from '@/lib/format-utils'
+import { jourLocalISO } from "@/lib/jour-civil"
 import { Textarea } from "@/components/ui/textarea"
 import { parcelleCompatibleVerger } from "@/lib/verger/lot-arbres"
 import { parcelleAutoSelectionnee } from "@/lib/jardin/auto-selection"
@@ -169,11 +178,6 @@ interface ObjetJardin {
   rotation2D: number
   couleur: string | null
   parcelleGeoId?: string | null
-}
-
-interface Espece {
-  id: string
-  couleur: string | null
 }
 
 interface Arbre {
@@ -265,6 +269,11 @@ interface ParcelleApi {
   _count?: { planches?: number; arbres?: number }
 }
 
+interface EtatCouche {
+  parcelle: string | null
+  etat: "chargement" | "prete" | "echec"
+}
+
 interface ParcelleOption {
   id: string
   nom: string
@@ -298,6 +307,7 @@ const OBJET_PERSISTE = champsPersistes<ObjetJardin>([
   "posY",
   "rotation2D",
   "couleur",
+  "parcelleGeoId",
 ])
 const empreinteObjet = OBJET_PERSISTE.empreinte
 
@@ -341,25 +351,36 @@ export default function JardinPage() {
   )
 }
 
+type EnvoiPlan = (depart?: "ecran" | "fermeture") => Promise<void>
+
 function JardinExploitation() {
   const { contexte, contexteConfirme } = useExploitation()
+  // Quitter le plan envoie le geste encore dans son délai d'une seconde.
+  // Démonté avec la page seulement : jamais sur un changement d'exploitation.
+  const envoiAuDepartRef = React.useRef<EnvoiPlan | null>(null)
+  React.useLayoutEffect(() => {
+    const envoi = envoiAuDepartRef
+    return () => { void envoi.current?.("ecran") }
+  }, [])
   if (!contexteConfirme || !contexte?.tenantId) {
     return <div role="status">Chargement de l’exploitation…</div>
   }
   // Les données et les éditions en attente ne traversent jamais un changement
   // d'exploitation, même si les deux exploitations ont des identifiants communs.
-  return <JardinContent key={contexte.tenantId} />
+  return <JardinContent key={contexte.tenantId} envoiAuDepartRef={envoiAuDepartRef} peutEcrire={contexte.peutEcrire} />
 }
 
-function JardinContent() {
+function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: React.MutableRefObject<EnvoiPlan | null>; peutEcrire: boolean }) {
   const { toast } = useToast()
   const racinePlanRef = React.useRef<HTMLDivElement>(null)
   const entetePlanRef = React.useRef<HTMLDivElement>(null)
   const outilsPlanRef = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => {
     const publierHauteur = () => {
-      const hauteur = (entetePlanRef.current?.getBoundingClientRect().height ?? 0) + (outilsPlanRef.current?.getBoundingClientRect().height ?? 0)
+      const outils = outilsPlanRef.current?.getBoundingClientRect().height ?? 0
+      const hauteur = (entetePlanRef.current?.getBoundingClientRect().height ?? 0) + outils
       racinePlanRef.current?.style.setProperty("--plan-entete-h", hauteur + "px")
+      racinePlanRef.current?.style.setProperty("--plan-outils-h", outils + "px")
     }
     const observateur = new ResizeObserver(publierHauteur)
     if (entetePlanRef.current) observateur.observe(entetePlanRef.current)
@@ -368,10 +389,30 @@ function JardinContent() {
     return () => observateur.disconnect()
   }, [])
   const searchParams = useSearchParams()
-  const { annee, annees, definirAnnee, pret: anneePrete } = useAnneePlanification()
+  const { annee: anneeModule, annees: anneesModule, definirAnnee, pret: anneeRestauree } = useAnneePlanification()
+  // Plan vivant : date choisie, dans l'adresse comme en vue 3D. Sans choix, le
+  // jour d'aujourd'hui dans la saison du module. La saison est toujours l'année
+  // de la date affichée (FB-USFJJD).
+  const [dateVue, setDateVue] = React.useState<Date | null>(() => lireDatePlan(searchParams.get("date")))
+  const dateAffichee = React.useMemo(() => dateVue ?? dateDansAnnee(new Date(), anneeModule), [dateVue, anneeModule])
+  const jourAffiche = jourLocalISO(dateAffichee)
+  const estAujourdhui = jourAffiche === jourLocalISO(new Date())
+  const annee = dateAffichee.getFullYear()
+  const anneePrete = dateVue !== null || anneeRestauree
+  // « +1 an » mène au-delà des saisons du module (projection du verger).
+  const annees = React.useMemo(
+    () => anneesModule.includes(annee) ? anneesModule : [...anneesModule, annee].sort((a, b) => b - a),
+    [anneesModule, annee]
+  )
+  const [layers, setLayers, reglageArrosage] = useGardenLayers(lireArrosagePlan(searchParams))
+  // Seul un réglage demandé passe dans l'adresse et les liens, pas celui allumé d'office.
+  const arrosageDemande = reglageArrosage.allume && reglageArrosage.choisi
+  // Un changement de saison s'écrit tout de suite et devient celui du module.
+  const saisonHorsAdresse = searchParams.get("annee") !== String(annee)
   React.useEffect(() => {
-    if (anneePrete && searchParams.get("annee") !== String(annee)) definirAnnee(annee)
-  }, [anneePrete, annee, definirAnnee, searchParams])
+    if (anneePrete && saisonHorsAdresse && anneesModule.includes(annee)) definirAnnee(annee)
+  }, [anneePrete, saisonHorsAdresse, annee, anneesModule, definirAnnee])
+  useAdressePlan(anneePrete ? { jour: jourAffiche, aujourdhui: estAujourdhui, arrosage: arrosageDemande } : null, saisonHorsAdresse)
   const [parcelles, setParcelles] = React.useState<ParcelleOption[]>([])
   const [selectedParcelleId, setSelectedParcelleId] = React.useState<string | null>(() => {
     const parcelle = searchParams.get("parcelle")
@@ -418,10 +459,12 @@ function JardinContent() {
     objets: new Set<string | number>(),
     arbres: new Set<string | number>(),
   })
-  const [, setEspeces] = React.useState<Espece[]>([])
   const [chargementPlanches, setIsLoading] = React.useState(true)
   const [vueChargee, setVueChargee] = React.useState<typeof vue | null>(null)
   const [erreurPlanches, setErreurPlanches] = React.useState(false)
+  // État des couches arbres et objets, avec la parcelle qu'elles décrivent.
+  const [coucheObjets, setCoucheObjets] = React.useState<EtatCouche>({ parcelle: selectedParcelleId, etat: "chargement" })
+  const [coucheArbres, setCoucheArbres] = React.useState<EtatCouche>({ parcelle: selectedParcelleId, etat: "chargement" })
   const isLoading = chargementPlanches || vueChargee !== vue
   const [scale, setScale] = React.useState(16)
   const [recadrage, setRecadrage] = React.useState(0)
@@ -429,15 +472,13 @@ function JardinContent() {
   const [hasChanges, setHasChanges] = React.useState(false)
 
   // Image de fond persistée côté serveur (satellite/drone) + outils du plan
-  const { fond, majReglages, decalerFond, televerserImage, supprimerImage } = useFondPlan(selectedParcelleId)
+  const { fond, erreur: fondNonLu, recharger: relireFond, majReglages, decalerFond, televerserImage, supprimerImage } = useFondPlan(selectedParcelleId)
+  const [parcellesNonLues, setParcellesNonLues] = React.useState(false)
   // Menus « Dupliquer » : au doigt, ouverts au clic et non à l'appui (D121).
   const menuCopiePlanche = useMenuOuvertAuClic()
   const menuCopieObjet = useMenuOuvertAuClic()
   const [tool, setTool] = React.useState<GardenTool>('select')
 
-  // Plan vivant : date affichée (null = aujourd'hui) + calques togglables
-  const [dateVue, setDateVue] = React.useState<Date | null>(null)
-  const [layers, setLayers] = useGardenLayers()
   const [reglesAssociations, setReglesAssociations] = React.useState<RegleAssociation[]>([])
   const [showFondDialog, setShowFondDialog] = React.useState(false)
   const [fondDimensions, setFondDimensions] = React.useState<{ width: number; height: number } | null>(null)
@@ -504,6 +545,12 @@ function JardinContent() {
    */
   const versionPlanRef = React.useRef(0)
   /**
+   * Dernier envoi échoué : refusé tel quel par le serveur, ou à rejouer (réseau,
+   * panne). Dit sur le plan jusqu'à réparation, là où un autre message ne
+   * l'efface pas : le plan à l'écran n'est pas celui qui est enregistré.
+   */
+  const [echecEnvoi, setEchecEnvoi] = React.useState<(AnnonceSauvegarde & { refus: boolean; vue: unknown[] }) | null>(null)
+  /**
    * Marque le plan comme modifié. Passe TOUJOURS par ici plutôt que par
    * `setHasChanges(true)` : la version avance en même temps, seul moyen pour
    * une sauvegarde qui se termine de savoir si elle a bien écrit le dernier
@@ -515,14 +562,29 @@ function JardinContent() {
   }, [])
 
   // Sélection multi-éléments
-  const [selection, setSelection] = React.useState<SelectionItem[]>([])
+  const [selectionDemandee, setSelection] = React.useState<SelectionItem[]>([])
+  // Panneau, compteurs et déplacement de groupe ne voient que les éléments
+  // chargés pour la parcelle affichée (FB-10CE71).
+  const planchesDeLaVue = vueChargee !== null && vueChargee.parcelle === selectedParcelleId
+  const selection = React.useMemo(
+    () => limiterSelection(selectionDemandee, { planches: planchesDeLaVue ? planches : [], objets, arbres }),
+    [selectionDemandee, planchesDeLaVue, planches, objets, arbres]
+  )
+  // Vue entièrement chargée : ce qui en est sorti ne revient pas au retour.
+  const parcelleTrieeRef = React.useRef(selectedParcelleId)
+  React.useEffect(() => {
+    if (parcelleTrieeRef.current === selectedParcelleId || !planchesDeLaVue) return
+    if ([coucheObjets, coucheArbres].some(c => c.parcelle !== selectedParcelleId || c.etat === "chargement")) return
+    parcelleTrieeRef.current = selectedParcelleId
+    setSelection(selection)
+  }, [selectedParcelleId, planchesDeLaVue, coucheObjets, coucheArbres, selection])
   const [detailsMobilesOuverts, setDetailsMobilesOuverts] = React.useState(false)
   const [detailsAgrandis, setDetailsAgrandis] = React.useState(false)
   const [renommageMobile, setRenommageMobile] = React.useState(false)
   const titreDetailsRef = React.useRef<HTMLHeadingElement>(null)
   const contenuDetailsRef = React.useRef<HTMLDivElement>(null)
   const boutonDetailsRef = React.useRef<HTMLButtonElement>(null)
-  const cleSelection = selection.map(item => item.type + ':' + item.id).join('|')
+  const cleSelection = selectionDemandee.map(item => item.type + ':' + item.id).join('|')
   React.useEffect(() => {
     if (!cleSelection) setDetailsMobilesOuverts(false)
     setDetailsAgrandis(false)
@@ -555,7 +617,7 @@ function JardinContent() {
   // sa position (sous TOUTES les planches du compte) sortait de la limite du
   // plan (posY ≤ 100 m), d'où un « Données invalides » muet.
   const [newPlanche, setNewPlanche] = React.useState({ nom: "", largeur: settings.defaultPlancheLargeur, longueur: settings.defaultPlancheLongueur, parcelleGeoId: "" })
-  const [newObjet, setNewObjet] = React.useState({ nom: "", type: "allee", largeur: 0.5, longueur: 5 })
+  const [newObjet, setNewObjet] = React.useState({ nom: "", type: "allee", largeur: 0.5, longueur: 5, parcelleGeoId: "" })
   const [newArbre, setNewArbre] = React.useState({ nom: "", type: "fruitier", espece: "", variete: "", fournisseur: "", envergure: 2, envergureAdulte: "" })
 
   // Mettre à jour les valeurs par défaut quand les settings changent
@@ -580,35 +642,16 @@ function JardinContent() {
     try {
       const response = await fetch(urlPlanJardin(annee, selectedParcelleId))
       if (!response.ok) throw new Error("Erreur chargement")
-      let data: PlancheWithCulture[] = await response.json()
+      const data: PlancheWithCulture[] = await response.json()
       if (!vue.active || tour !== vue.planches) return
 
       // Capturé avant l'auto-positionnement local : les anciennes planches
       // sans coordonnées seront persistées au prochain vrai geste.
       const etatServeur = indexerEtatSauve(data, empreintePlanche)
 
-      // Auto-positionner les planches sans position
-      const positioned = data.filter(p => p.posX !== null && p.posY !== null)
-      const unpositioned = data.filter(p => p.posX === null || p.posY === null)
-
-      if (unpositioned.length > 0) {
-        // Trouver la prochaine position libre
-        let maxY = 0
-        positioned.forEach(p => {
-          const bottom = (p.posY || 0) + (p.longueur || 2)
-          if (bottom > maxY) maxY = bottom
-        })
-
-        unpositioned.forEach((p, i) => {
-          p.posX = (i % 3) * 2
-          // Jamais au-delà du plan : la position serait refusée à l'enregistrement (D258).
-          p.posY = Math.min(maxY + Math.floor(i / 3) * 3 + 0.5, 100 - (p.longueur || 2))
-        })
-        data = [...positioned, ...unpositioned]
-      }
-
+      const { planches: rechargees, placements } = placerPlanches(data)
       const fusion = fusionnerRechargement({
-        rechargees: data,
+        rechargees,
         etatServeur,
         locales: planchesRef.current,
         etatSauve: planchesSauveesRef.current,
@@ -618,7 +661,7 @@ function JardinContent() {
         empreinte: empreintePlanche,
         reporter: PLANCHE_PERSISTEE.reporter,
       })
-      placementsLocauxRef.current = new Map(unpositioned.map(p => [p.id, empreintePlanche(p)]))
+      placementsLocauxRef.current = new Map(placements.map(p => [p.id, empreintePlanche(p)]))
       planchesSauveesRef.current = fusion.etatSauve
       planchesHorsVueRef.current = fusion.horsVue
       setPlanches(fusion.entites)
@@ -643,6 +686,42 @@ function JardinContent() {
     }
   }, [annee, anneePrete, selectedParcelleId, vue])
 
+  // FB-UVVOEE : les arbres et objets d'une autre parcelle quittent l'écran dès
+  // le changement, sans attendre une réponse qui peut échouer. Vider passe par
+  // la fusion : une modification pas encore écrite part en file hors vue, et la
+  // sauvegarde n'envoie rien pour les autres.
+  React.useLayoutEffect(() => {
+    const vide = { rechargees: [], etatServeur: new Map<string | number, string>() }
+    const fusionObjets = fusionnerRechargement<ObjetJardin>({
+      ...vide,
+      locales: objetsRef.current,
+      etatSauve: objetsSauvesRef.current,
+      horsVue: objetsHorsVueRef.current,
+      supprimees: supprimesRef.current.objets,
+      empreinte: empreinteObjet,
+      reporter: OBJET_PERSISTE.reporter,
+    })
+    const fusionArbres = fusionnerRechargement<Arbre>({
+      ...vide,
+      locales: arbresRef.current,
+      etatSauve: arbresSauvesRef.current,
+      horsVue: arbresHorsVueRef.current,
+      supprimees: supprimesRef.current.arbres,
+      empreinte: empreinteArbre,
+      reporter: ARBRE_PERSISTE.reporter,
+    })
+    objetsSauvesRef.current = fusionObjets.etatSauve
+    objetsHorsVueRef.current = fusionObjets.horsVue
+    arbresSauvesRef.current = fusionArbres.etatSauve
+    arbresHorsVueRef.current = fusionArbres.horsVue
+    objetsRef.current = fusionObjets.entites
+    arbresRef.current = fusionArbres.entites
+    setObjets(fusionObjets.entites)
+    setArbres(fusionArbres.entites)
+    setCoucheObjets({ parcelle: selectedParcelleId, etat: "chargement" })
+    setCoucheArbres({ parcelle: selectedParcelleId, etat: "chargement" })
+  }, [selectedParcelleId])
+
   // Charger les objets du jardin
   // La dernière parcelle choisie gagne, et un rechargement après une action relit
   // la parcelle affichée (jamais celle de la fermeture qui l'a lancé).
@@ -650,7 +729,7 @@ function JardinContent() {
     try {
       const params = selectedParcelleId ? `?parcelle=${selectedParcelleId}` : ''
       const response = await fetch(`/api/objets-jardin${params}`)
-      if (!response.ok) return
+      if (!response.ok) throw new Error("Erreur chargement")
       const data = await response.json()
       if (!estActuelle()) return
       const rows: ObjetJardin[] = data || []
@@ -667,8 +746,9 @@ function JardinContent() {
       objetsSauvesRef.current = fusion.etatSauve
       objetsHorsVueRef.current = fusion.horsVue
       setObjets(fusion.entites)
+      setCoucheObjets({ parcelle: selectedParcelleId, etat: "prete" })
     } catch {
-      // Ignorer
+      if (estActuelle()) setCoucheObjets({ parcelle: selectedParcelleId, etat: "echec" })
     }
   }, [selectedParcelleId])
   const fetchObjets = useDernierChargeur(chargerObjets)
@@ -689,18 +769,6 @@ function JardinContent() {
     return purger
   }, [selectedParcelleId])
 
-  // Charger les especes pour la création de cultures
-  const fetchEspeces = React.useCallback(async () => {
-    try {
-      const response = await fetch("/api/especes?pageSize=200")
-      if (!response.ok) return
-      const data = await response.json()
-      setEspeces(data.data || [])
-    } catch {
-      // Ignorer
-    }
-  }, [])
-
   // Charger les arbres
   // Feedback Marc 2026-05-16 — V3 Bug 1 : avant ce fix, on chargeait
   // TOUS les arbres sans filtre, donc les 20 fruitiers du Verger
@@ -716,7 +784,7 @@ function JardinContent() {
       // `parcelle=none` pour les arbres sans rattachement parcellaire).
       const params = selectedParcelleId ? `?parcelle=${selectedParcelleId}` : ''
       const response = await fetch(`/api/arbres${params}`)
-      if (!response.ok) return
+      if (!response.ok) throw new Error("Erreur chargement")
       const data = await response.json()
       if (!estActuelle()) return
       const rows = Array.isArray(data) ? data : data.data || []
@@ -741,18 +809,40 @@ function JardinContent() {
       arbresSauvesRef.current = fusion.etatSauve
       arbresHorsVueRef.current = fusion.horsVue
       setArbres(fusion.entites)
+      setCoucheArbres({ parcelle: selectedParcelleId, etat: "prete" })
     } catch {
-      // Ignorer
+      if (estActuelle()) setCoucheArbres({ parcelle: selectedParcelleId, etat: "echec" })
     }
   }, [selectedParcelleId])
   const fetchArbres = useDernierChargeur(chargerArbres)
+
+  const couchesEnEchec = [
+    coucheArbres.etat === "echec" ? "les arbres" : null,
+    coucheObjets.etat === "echec" ? "les objets" : null,
+    parcellesNonLues ? "les parcelles" : null,
+    fondNonLu ? "l'image de fond" : null,
+  ].filter((nom) => nom !== null)
+  const couchesEnChargement = coucheArbres.etat === "chargement" || coucheObjets.etat === "chargement"
+  const reessayerCouches = () => {
+    if (coucheArbres.etat === "echec") {
+      setCoucheArbres({ parcelle: selectedParcelleId, etat: "chargement" })
+      void fetchArbres()
+    }
+    if (coucheObjets.etat === "echec") {
+      setCoucheObjets({ parcelle: selectedParcelleId, etat: "chargement" })
+      void fetchObjets()
+    }
+    if (parcellesNonLues) void fetchParcelles()
+    if (fondNonLu) void relireFond()
+  }
 
   // Charger les parcelles
   const fetchParcelles = React.useCallback(async () => {
     try {
       const response = await fetch("/api/carte")
-      if (!response.ok) return
+      if (!response.ok) throw new Error("Erreur chargement")
       const data = await response.json()
+      setParcellesNonLues(false)
       setParcelles((data as ParcelleApi[]).map((p) => ({
         id: p.id,
         nom: p.nom,
@@ -763,7 +853,7 @@ function JardinContent() {
         arbreCount: p._count?.arbres ?? 0,
       })))
     } catch {
-      // Ignorer
+      setParcellesNonLues(true)
     }
   }, [])
 
@@ -960,8 +1050,8 @@ function JardinContent() {
 
   // Charger arbres et données de reference une seule fois
   React.useEffect(() => {
-    Promise.all([fetchArbres(), fetchEspeces(), fetchParcelles(), fetchPlanchesSansParcelle(), fetchArbresSansParcelle()])
-  }, [fetchArbres, chargerArbres, fetchEspeces, fetchParcelles, fetchPlanchesSansParcelle, fetchArbresSansParcelle])
+    Promise.all([fetchArbres(), fetchParcelles(), fetchPlanchesSansParcelle(), fetchArbresSansParcelle()])
+  }, [fetchArbres, chargerArbres, fetchParcelles, fetchPlanchesSansParcelle, fetchArbresSansParcelle])
 
   // Le GPS et le plan utilisent deux repères indépendants : WGS84 pour le
   // relevé terrain, mètres SVG pour l'éditeur. Une capture issue de la
@@ -1165,8 +1255,6 @@ function JardinContent() {
 
   // --- Plan vivant : tailles à la date affichée -------------------------
 
-  const dateAffichee = React.useMemo(() => dateVue ?? new Date(), [dateVue])
-
   // Cultures présentes à la date affichée, avec leur fraction de croissance
   const planchesAffichees = React.useMemo(() => {
     return planches.map(p => ({
@@ -1179,12 +1267,12 @@ function JardinContent() {
 
   // Arbres : envergure dessinée à la date affichée (mesure du jour par défaut)
   const arbresAffiches = React.useMemo(() => {
-    if (!dateVue) return arbres
+    if (estAujourdhui) return arbres
     const aujourdHui = new Date()
     return arbres
       .map(a => ({ ...a, envergure: envergureArbreADate(a, dateAffichee, aujourdHui) }))
       .filter(a => a.envergure > 0.05)
-  }, [arbres, dateVue, dateAffichee])
+  }, [arbres, estAujourdhui, dateAffichee])
 
   // Liaisons d'association entre planches voisines (centres < 4 m)
   const liaisons = React.useMemo<LiaisonAssociation[]>(() => {
@@ -1411,8 +1499,9 @@ function JardinContent() {
     marquerChangement()
   }
 
-  // Sauvegarder les positions
-  const handleSave = async () => {
+  // Sauvegarder les positions. `depart` : on quitte le plan, rien ne rejouera
+  // cet envoi ; à la fermeture de l'onglet, il doit en plus lui survivre.
+  const handleSave = async (depart?: "ecran" | "fermeture") => {
     // Témoin d'ordre : incrémenté à chaque changement d'état du plan (effet
     // ci-dessous). Si un déplacement survient pendant l'écriture, le compteur
     // aura bougé et `hasChanges` doit rester armé (ticket cmsx6ak15).
@@ -1438,11 +1527,17 @@ function JardinContent() {
     const arbresModifies = arbresAEcrire.filter(a =>
       idsArbresHorsVue.has(a.id) || arbresSauvesRef.current.get(a.id) !== empreinteArbre(a)
     )
+    const annoncerEchec = (annonce: AnnonceSauvegarde, refus: boolean) => {
+      setEchecEnvoi({ ...annonce, refus, vue: [planches, objets, arbres] })
+      // Le bandeau part avec le plan : le message suit sur l'écran suivant.
+      if (depart) toast({ ...annonce, duration: Number.POSITIVE_INFINITY })
+    }
     setSaving(true)
     try {
       const planchePromises = planchesAEcrire.map(p =>
         fetch(`/api/planches/${encodeURIComponent(p.id)}`, {
           method: "PUT",
+          keepalive: depart === "fermeture",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             posX: p.posX,
@@ -1457,6 +1552,7 @@ function JardinContent() {
       const objetPromises = objetsAEcrire.map(o =>
         fetch(`/api/objets-jardin/${o.id}`, {
           method: "PUT",
+          keepalive: depart === "fermeture",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             nom: o.nom,
@@ -1466,7 +1562,8 @@ function JardinContent() {
             posX: o.posX,
             posY: o.posY,
             rotation2D: o.rotation2D,
-            couleur: o.couleur
+            couleur: o.couleur,
+            parcelleGeoId: o.parcelleGeoId
           })
         })
       )
@@ -1474,6 +1571,7 @@ function JardinContent() {
       const arbrePromises = arbresModifies.map(a =>
         fetch(`/api/arbres/${a.id}`, {
           method: "PUT",
+          keepalive: depart === "fermeture",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             nom: a.nom,
@@ -1513,35 +1611,73 @@ function JardinContent() {
       const results = await Promise.all([...planchePromises, ...objetPromises, ...arbrePromises])
       const reussi = results.every(r => r.ok)
 
+      // Un refus ne retient pas les autres : chaque élément accepté est à jour.
+      const accepte = (debut: number) => (_: unknown, i: number) => results[debut + i].ok
+      const debutObjets = planchesAEcrire.length
+      const debutArbres = debutObjets + objetsAEcrire.length
+      confirmerSauvegarde(planchesSauveesRef.current, planchesHorsVueRef.current, planchesAEcrire.filter(accepte(0)), empreintePlanche)
+      confirmerSauvegarde(objetsSauvesRef.current, objetsHorsVueRef.current, objetsAEcrire.filter(accepte(debutObjets)), empreinteObjet)
+      confirmerSauvegarde(arbresSauvesRef.current, arbresHorsVueRef.current, arbresModifies.filter(accepte(debutArbres)), empreinteArbre)
+      let refus: RefusSauvegarde | undefined
+      // Session expirée ou trop d'envois : cela passe, comme une panne.
+      let aCorriger = results.every(r => r.status < 500 && r.status !== 401 && r.status !== 429)
       if (reussi) {
-        confirmerSauvegarde(planchesSauveesRef.current, planchesHorsVueRef.current, planchesAEcrire, empreintePlanche)
-        confirmerSauvegarde(objetsSauvesRef.current, objetsHorsVueRef.current, objetsAEcrire, empreinteObjet)
-        confirmerSauvegarde(arbresSauvesRef.current, arbresHorsVueRef.current, arbresModifies, empreinteArbre)
+        setEchecEnvoi(null)
         if (versionPlanRef.current === versionAuDepart) setHasChanges(false)
       } else {
+        const premier = results.findIndex(r => !r.ok)
+        const planche = planchesAEcrire[premier]
+        const objet = objetsAEcrire[premier - debutObjets]
+        const arbre = arbresModifies[premier - debutArbres]
+        const corps = await results[premier].json().catch(() => null)
+        refus = {
+          element: planche ? `planche « ${planche.nom || planche.id} »`
+            : objet ? `objet « ${objet.nom || labelTypeObjet(objet.type)} »`
+            : arbre?.nom ? `arbre « ${arbre.nom} »` : "arbre",
+          motif: planche && !grilleDansLePlan([{ posX: planche.posX ?? 0, posY: planche.posY ?? 0 }])
+            ? "Le plan s'arrête à 100 m : rapprochez cette planche pour l'enregistrer."
+            : aCorriger && typeof corps?.error === "string" ? corps.error
+            : depart ? "Le serveur n'a pas pu l'enregistrer : à refaire sur le plan."
+            : "Le serveur n'a pas pu l'enregistrer. Nouvel essai automatique : gardez cette page ouverte.",
+          autres: results.filter(r => !r.ok).length - 1,
+        }
         // Un élément en file hors vue qui n'existe plus (404, supprimé
         // ailleurs) ne peut plus être écrit : le garder ferait échouer
-        // toutes les sauvegardes suivantes.
+        // toutes les sauvegardes suivantes. Le reste repart sans lui.
         const files = [
           ...planchesAEcrire.map(p => [planchesHorsVueRef.current, p.id] as const),
           ...objetsAEcrire.map(o => [objetsHorsVueRef.current, o.id] as const),
           ...arbresModifies.map(a => [arbresHorsVueRef.current, a.id] as const),
         ]
-        results.forEach((r, i) => { if (r.status === 404) files[i][0].delete(files[i][1]) })
+        results.forEach((r, i) => { if (r.status === 404 && files[i][0].delete(files[i][1])) aCorriger = false })
       }
       // Jamais « Plan sauvegardé » sans envoi (PLAN-01).
-      const annonce = annonceSauvegarde({ envoyes: results.length, differes: arbresDifferes.length, reussi })
-      if (annonce) toast(annonce)
+      const annonce = annonceSauvegarde({ envoyes: results.length, differes: arbresDifferes.length, reussi, refus })
+      if (annonce && !reussi) annoncerEchec(annonce, aCorriger)
+      else if (annonce) toast(annonce)
     } catch {
-      toast({
+      annoncerEchec({
         variant: "destructive",
-        title: "Erreur",
-        description: "Impossible de sauvegarder le plan"
-      })
+        title: "Plan non enregistré",
+        description: depart
+          ? "Pas de connexion au moment de quitter le plan : vos dernières modifications sont à refaire."
+          : "Pas de connexion. Vos modifications restent affichées et repartiront au retour du réseau : gardez cette page ouverte.",
+      }, false)
     } finally {
       setSaving(false)
     }
   }
+  // Le minuteur s'arrête avec la page : un geste suivi aussitôt d'un clic vers
+  // un autre écran, ou de la fermeture de l'onglet, était perdu sans un mot.
+  envoiAuDepartRef.current = hasChanges ? handleSave : null
+  React.useEffect(() => {
+    const fermer = () => { void envoiAuDepartRef.current?.("fermeture") }
+    window.addEventListener("pagehide", fermer)
+    return () => {
+      window.removeEventListener("pagehide", fermer)
+      envoiAuDepartRef.current = null
+    }
+  }, [envoiAuDepartRef])
 
   // Auto-save débounced (1s après le dernier changement)
   //
@@ -1564,10 +1700,14 @@ function JardinContent() {
     // mais l'effet sera rejoué à sa retombée (`saving` est en dépendance) et
     // réarmera le minuteur avec l'état le plus récent.
     if (saving) return
+    // Refusé tel quel : le même envoi le serait encore, chaque seconde. Tout
+    // changement du plan le relance ; une panne se rejoue, plus lentement.
+    const inchange = echecEnvoi !== null && [planches, objets, arbres].every((liste, i) => liste === echecEnvoi.vue[i])
+    if (inchange && echecEnvoi.refus) return
     if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
     autoSaveTimer.current = setTimeout(() => {
       handleSave()
-    }, 1000)
+    }, inchange ? 5000 : 1000)
     return () => {
       if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
     }
@@ -1578,7 +1718,8 @@ function JardinContent() {
   const handleReset = async () => {
     // Le plan est enregistré automatiquement : sans confirmation, un clic
     // remplaçait pour de bon l'emplacement dessiné de chaque planche.
-    if (planches.length === 0) return
+    // Pendant un chargement ou après un échec, `planches` est la vue précédente.
+    if (isLoading || planches.length === 0) return
     if (!(await confirmDialog(
       `Réorganiser le plan ?\n\nLes ${planches.length} planche(s) seront replacées en grille et leur emplacement actuel sera perdu. Les objets et les arbres ne bougent pas.`
     ))) return
@@ -1615,9 +1756,6 @@ function JardinContent() {
     setShowNewPlancheDialog(true)
   }
 
-  // Limite de position acceptée par l'API (schéma planche : posX/posY ≤ 100 m).
-  const POS_MAX = 100
-
   // Planches de la parcelle cible, pour y trouver une position libre. L'état
   // `planches` ne porte que le filtre courant : si la cible est une autre
   // parcelle, on la lit à part, sinon la nouvelle planche se posait sur la
@@ -1650,13 +1788,13 @@ function JardinContent() {
 
     try {
       // Position libre : sous les planches de la MÊME parcelle (le plan se lit
-      // par parcelle), bornée à la limite du plan.
-      let maxY = 0
-      for (const p of await planchesDeLaParcelle(parcelleGeoId)) {
-        const bottom = (p.posY || 0) + (p.longueur || 2)
-        if (bottom > maxY) maxY = bottom
-      }
-      const posY = Math.max(0, Math.min(maxY + 0.5, POS_MAX - newPlanche.longueur))
+      // par parcelle), ou à leur droite au bout des 100 m du plan. Seulement
+      // bornée, la troisième planche de 50 m recouvrait la deuxième.
+      const { placements } = placerPlanches([
+        ...await planchesDeLaParcelle(parcelleGeoId),
+        { largeur: newPlanche.largeur, longueur: newPlanche.longueur, posX: null, posY: null },
+      ])
+      const { posX, posY } = placements[placements.length - 1]
 
       const response = await fetch("/api/planches", {
         method: "POST",
@@ -1666,7 +1804,7 @@ function JardinContent() {
           largeur: newPlanche.largeur,
           longueur: newPlanche.longueur,
           surface: newPlanche.largeur * newPlanche.longueur,
-          posX: 0,
+          posX,
           posY,
           parcelleGeoId: parcelleGeoId ?? undefined,
         })
@@ -1865,11 +2003,22 @@ function JardinContent() {
   }
 
   // Créer un nouvel objet
+  // Depuis « Toutes les parcelles », la sienne se choisit, comme pour une
+  // planche : sans parcelle, il manquait au plan de chacune sans un mot.
+  const parcelleObjetAChoisir = parcelles.length > 0 && !parcelleDeCreation(selectedParcelleId)
+  const ouvrirNouvelObjet = () => {
+    setNewObjet(o => ({ ...o, parcelleGeoId: parcelleFiltreCourante || (parcelles.length === 1 ? parcelles[0].id : "") }))
+    setShowNewObjetDialog(true)
+  }
   const handleCreateObjet = async () => {
     // Audit #35 : refuser les dimensions nulles (un champ vidé donnait 0 via
     // `parseFloat("")||0`) → objet créé mais invisible sur le plan.
     if (!newObjet.largeur || newObjet.largeur <= 0 || !newObjet.longueur || newObjet.longueur <= 0) {
       toast({ variant: "destructive", title: "Dimensions requises", description: "Largeur et longueur doivent être supérieures à 0." })
+      return
+    }
+    if (parcelleObjetAChoisir && !newObjet.parcelleGeoId) {
+      toast({ variant: "destructive", title: "Parcelle à choisir", description: "Indiquez la parcelle de l'objet, ou « Sans parcelle »." })
       return
     }
     try {
@@ -1894,7 +2043,7 @@ function JardinContent() {
           longueur: newObjet.longueur,
           posX: 0,
           posY: maxY + 0.5,
-          parcelleGeoId: parcelleDeCreation(selectedParcelleId),
+          parcelleGeoId: parcelleDeCreation(parcelleObjetAChoisir ? newObjet.parcelleGeoId : selectedParcelleId),
         })
       })
 
@@ -1907,7 +2056,7 @@ function JardinContent() {
       setShowNewObjetDialog(false)
       // On garde le type qui vient d'être utilisé, avec son gabarit : créer
       // plusieurs murs à la suite est le cas courant.
-      setNewObjet(o => ({ nom: "", type: o.type, ...gabaritObjet(o.type) }))
+      setNewObjet(o => ({ nom: "", type: o.type, ...gabaritObjet(o.type), parcelleGeoId: "" }))
       fetchObjets()
     } catch (error) {
       toast({
@@ -2190,14 +2339,14 @@ function JardinContent() {
     const file = e.target.files?.[0]
     if (fondFileInputRef.current) fondFileInputRef.current.value = ""
     if (!file) return
-    const result = await televerserImage(file)
+    const result = await televerserImage(file).catch((e: unknown) => ({ ok: false, erreur: e instanceof Error ? e.message : undefined }))
     if (result.ok) {
       toast({
         title: "Image de fond enregistrée",
         description: "Calibrez maintenant l'échelle en cliquant 2 repères connus du plan.",
       })
     } else {
-      toast({ variant: "destructive", title: "Erreur", description: result.erreur })
+      toast({ variant: "destructive", title: "Image non enregistrée", description: result.erreur ?? "L'envoi a échoué. Réessayez." })
     }
   }
 
@@ -2205,7 +2354,7 @@ function JardinContent() {
     if (!fond) return
     const cible = fond.source === 'global' ? "le fond commun à toutes les parcelles" : "le fond de cette parcelle"
     if (!(await confirmDialog(`Supprimer ${cible} ?`))) return
-    const ok = await supprimerImage()
+    const ok = await supprimerImage().catch(() => false)
     toast(ok ? { title: "Image de fond supprimée" } : { variant: "destructive", title: "Erreur", description: "Suppression impossible" })
   }
 
@@ -2315,6 +2464,15 @@ function JardinContent() {
     }
   }
 
+  // Ce que le plan dessine à la date affichée, pas la campagne entière
+  // (FB-FUFTFD) : légende, sélection par espèce, compteurs et arrosage.
+  const planchesProjetees = React.useMemo(() => isLoading ? [] : planchesAffichees, [isLoading, planchesAffichees])
+  const arrosage = useArrosagePlan({
+    reglage: reglageArrosage, jour: jourAffiche, aujourdhui: estAujourdhui, planches: isLoading ? null : planchesProjetees,
+  })
+  const arrosageVisible = arrosage.etat !== "inactif"
+  const arrosageAllume = arrosageEnfonce(reglageArrosage, arrosage)
+
   // Menu des calques d'affichage (utilisé dans les deux barres d'outils)
   const calquesMenu = (
     <DropdownMenu>
@@ -2354,41 +2512,51 @@ function JardinContent() {
         >
           Associations entre planches
         </DropdownMenuCheckboxItem>
+        <DropdownMenuCheckboxItem
+          checked={arrosageAllume}
+          onCheckedChange={(v) => reglageArrosage.choisir(!!v)}
+        >
+          Manque d&apos;arrosage
+        </DropdownMenuCheckboxItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
+  const boutonArrosage = (
+    <Button
+      variant={arrosageAllume ? "default" : "outline"}
+      size="sm"
+      aria-pressed={arrosageAllume}
+      onClick={() => reglageArrosage.choisir(!arrosageAllume)}
+      title="Montrer les planches qui manquent d'eau"
+    >
+      <Droplets className="mr-2 h-4 w-4" />
+      Arrosage
+    </Button>
+  )
 
-  // Légende des couleurs - toutes les cultures
-  const legendItems = React.useMemo(() => {
-    const items = new Map<string, { especeId: string; color: string; name: string; count: number }>()
-    if (isLoading) return []
-    planches.forEach(p => {
-      p.cultures.forEach(c => {
-        const espece = c.espece
-        const color = espece.couleur || espece.famille?.couleur || "#22c55e"
-        const existing = items.get(espece.id)
-        if (existing) {
-          existing.count++
-        } else {
-          items.set(espece.id, { especeId: espece.id, color, name: espece.nom ?? espece.id, count: 1 })
-        }
-      })
-    })
-    return Array.from(items.values()).sort((a, b) => b.count - a.count)
-  }, [planches, isLoading])
+  const legendItems = React.useMemo(() => legendePlan(planchesProjetees), [planchesProjetees])
+  const planchesParEspece = React.useMemo(() => indexerPlanchesParEspece(planchesProjetees), [planchesProjetees])
 
-  // Surbrillance depuis la légende : planches portant chaque espèce
-  const planchesParEspece = React.useMemo(() => {
-    const map = new Map<string, string[]>()
-    planches.forEach(p => {
-      p.cultures.forEach(c => {
-        const ids = map.get(c.espece.id) ?? []
-        if (!ids.includes(p.id)) ids.push(p.id)
-        map.set(c.espece.id, ids)
-      })
-    })
-    return map
-  }, [planches])
+  const [arrosageOuvert, setArrosageOuvert] = React.useState(false)
+  /** Colonne de droite : déplié d'office quand il y a à arroser, sinon une ligne suffit. */
+  const [colonneOuverte, setColonneOuverte] = React.useState<boolean | null>(null)
+  const choisirPlancheAArroser = (id: string) => {
+    setSelection([{ type: 'planche', id }])
+    // La fiche s'ouvre à côté du plan, pas par-dessus le plein écran.
+    setIsPlanFullscreen(false)
+    setDetailsMobilesOuverts(true)
+  }
+  const revenirAujourdhui = () => setDateVue(new Date())
+
+  const planVide = planches.length === 0 && arbres.length === 0 && objets.length === 0 && !fond
+  const pastilleArrosage = (pose: "bandeau" | "flottante" | "colonne", className: string) => !erreurPlanches && !planVide && (
+    <PastilleArrosage
+      etat={arrosage} pose={pose} className={className}
+      ouverte={pose !== "colonne" ? arrosageOuvert : colonneOuverte ?? (arrosage.etat === "pret" && arrosage.bilan.aArroser.length > 0)}
+      onOuvrir={pose === "colonne" ? setColonneOuverte : setArrosageOuvert}
+      onChoisir={choisirPlancheAArroser} onAujourdhui={revenirAujourdhui} avecArbres={arbres.length > 0}
+    />
+  )
 
   const selectionPlancheIds = React.useMemo(
     () => new Set(selection.filter(s => s.type === 'planche').map(s => s.id as string)),
@@ -2424,7 +2592,7 @@ function JardinContent() {
       <PageEntete ref={entetePlanRef} id="jardin"
         description={`Cultures en cours de l’année ${annee} et vivaces`}
         actions={<>
-          <SelecteurAnneePlanification annee={annee} annees={annees} onChange={definirAnnee} />
+          <SelecteurAnneePlanification annee={annee} annees={annees} onChange={(a) => setDateVue(dateDansAnnee(dateAffichee, a))} />
           {parcelles.length > 0 && (
                 <Select
                   value={selectedParcelleId ?? "all"}
@@ -2486,7 +2654,7 @@ function JardinContent() {
 
             {/* Vue 3D (nouveauté) */}
             <Link
-              href={lienVue3D(selectedParcelleId)}
+              href={lienVue3D(selectedParcelleId, dateAffichee, arrosageDemande)}
             >
               <Button
                 variant="outline"
@@ -2541,6 +2709,7 @@ function JardinContent() {
               <Download className="h-4 w-4" />
             </Button>
             {calquesMenu}
+            {boutonArrosage}
 
             <div className="w-px h-6 bg-slate-300 mx-1" />
 
@@ -2548,7 +2717,7 @@ function JardinContent() {
               <Plus className="h-4 w-4 mr-2" />
               Planche
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setShowNewObjetDialog(true)}>
+            <Button variant="outline" size="sm" onClick={ouvrirNouvelObjet}>
               <Plus className="h-4 w-4 mr-2" />
               Objet
             </Button>
@@ -2617,7 +2786,7 @@ function JardinContent() {
               asChild
             >
               <Link
-                href={lienVue3D(selectedParcelleId)}
+                href={lienVue3D(selectedParcelleId, dateAffichee, arrosageDemande)}
                 aria-label="Ouvrir la vue 3D"
               >
                 <Box className="h-4 w-4" />
@@ -2646,6 +2815,7 @@ function JardinContent() {
             )}
 
             {calquesMenu}
+            {boutonArrosage}
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -2659,7 +2829,7 @@ function JardinContent() {
                 <DropdownMenuItem onSelect={ouvrirNouvellePlanche}>
                   <Plus /> Nouvelle planche
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setShowNewObjetDialog(true)}>
+                <DropdownMenuItem onSelect={ouvrirNouvelObjet}>
                   <Plus /> Nouvel objet
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setShowNewArbreDialog(true)}>
@@ -2696,6 +2866,8 @@ function JardinContent() {
         <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
           {/* Plan */}
           <Card className={isPlanFullscreen ? "fixed inset-0 z-[100] overflow-hidden rounded-none border-0 bg-emerald-50" : "overflow-hidden"}>
+            {/* Sur grand écran, la colonne de droite porte ce résumé. */}
+            {!isPlanFullscreen && pastilleArrosage("bandeau", "lg:hidden")}
             <CardContent className={isPlanFullscreen ? "relative h-[100dvh] p-0" : "relative min-h-[420px] p-0 sm:min-h-[500px]"} style={isPlanFullscreen ? undefined : { height: "calc(100dvh - var(--app-header-h, 0px) - var(--plan-entete-h, 0px) - var(--navigation-basse-h, 0px) - 2rem)" }}>
               {isPlanFullscreen && (
                 <>
@@ -2739,7 +2911,7 @@ function JardinContent() {
                   </div>
                 </>
               )}
-              {selection.length > 0 && (!detailsMobilesOuverts || isPlanFullscreen) && <Button ref={boutonDetailsRef} type="button" variant="secondary" className="absolute right-3 top-16 z-30 min-h-11 max-w-[calc(100%_-_1.5rem)] lg:hidden" aria-controls="details-selection-plan" aria-expanded={false} onClick={() => { setIsPlanFullscreen(false); setDetailsMobilesOuverts(true) }}>Détails de {nomSelection}</Button>}
+              {selection.length > 0 && (!detailsMobilesOuverts || isPlanFullscreen) && !(arrosageVisible && arrosageOuvert) && <Button ref={boutonDetailsRef} type="button" variant="secondary" className={`absolute right-3 z-30 min-h-11 max-w-[calc(100%_-_1.5rem)] lg:hidden ${isPlanFullscreen && arrosageVisible ? "top-[7.75rem]" : "top-16"}`} aria-controls="details-selection-plan" aria-expanded={false} onClick={() => { setIsPlanFullscreen(false); setDetailsMobilesOuverts(true) }}>Détails de {nomSelection}</Button>}
               {tool !== 'select' && (
                 // En plein écran, le haut porte la barre de zoom : l'indication la
                 // recouvrait et prenait ses taps (FB-NB73H6). Elle passe en bas,
@@ -2767,11 +2939,11 @@ function JardinContent() {
                   Impossible de charger le plan du jardin.
                   <Button variant="outline" onClick={fetchPlanches}>Réessayer</Button>
                 </div>
-              ) : isLoading ? (
+              ) : isLoading || (planVide && couchesEnChargement) ? (
                 <div className="h-full flex items-center justify-center text-muted-foreground">
                   Chargement...
                 </div>
-              ) : planches.length === 0 && arbres.length === 0 && objets.length === 0 && !fond ? (
+              ) : planVide && couchesEnEchec.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-muted-foreground">
                   <MapIcon className="h-12 w-12 mb-4 opacity-50" />
                   <p>Aucun élément sur cette parcelle</p>
@@ -2818,6 +2990,7 @@ function JardinContent() {
                     onFondMove={decalerFond}
                     layers={layers}
                     liaisons={liaisons}
+                    eau={arrosage.etat === "pret" ? arrosage.bilan.planches : undefined}
                     backgroundImage={fond ? {
                       image: fond.image,
                       opacity: fond.opacity,
@@ -2837,6 +3010,21 @@ function JardinContent() {
                   replie, dépasse 10 rem et le second le recouvrait, boutons
                   compris. Empilés en flux, chacun prend sa hauteur. */}
               <div className={`pointer-events-none absolute left-1/2 z-20 flex w-[min(30rem,calc(100%-1.5rem))] -translate-x-1/2 flex-col gap-2 [&>*]:pointer-events-auto ${isPlanFullscreen ? "top-[4.5rem] xl:top-3" : "top-3"}`}>
+              {echecEnvoi && (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 shadow-lg">
+                  <p className="font-medium">{echecEnvoi.title}</p>
+                  <p>{echecEnvoi.description}</p>
+                </div>
+              )}
+              {isPlanFullscreen && tool === 'select' && pastilleArrosage("flottante", "mx-auto")}
+              {couchesEnEchec.length > 0 && !erreurPlanches && (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 shadow-lg">
+                  <p>Impossible de charger {new Intl.ListFormat("fr").format(couchesEnEchec)}. Le plan affiché peut être incomplet.</p>
+                  <Button variant="outline" size="sm" className="mt-2 min-h-11" onClick={reessayerCouches}>
+                    Réessayer
+                  </Button>
+                </div>
+              )}
               {/* Planches invisibles parce que non rattachées. Le plan filtré par
                   parcelle ne peut pas les montrer ; sans ce bandeau l'écran est
                   vide et muet — c'est ce qu'a vu un compte réel le 2026-08-17,
@@ -2903,43 +3091,44 @@ function JardinContent() {
               )}
               </div>
 
-              {/* Plan vivant : curseur temporel (masqué en plein écran) */}
-              {!isPlanFullscreen && !isLoading && (planches.length > 0 || arbres.length > 0) && (
-                <div className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border bg-white/95 px-3 py-1.5 shadow-lg backdrop-blur">
-                  <CalendarClock className={`h-4 w-4 shrink-0 ${dateVue ? "text-amber-600" : "text-emerald-700"}`} />
-                  <input
-                    type="range"
-                    min={0}
-                    max={rangJourAnnee(new Date(dateAffichee.getFullYear(), 11, 31))}
-                    value={rangJourAnnee(dateAffichee)}
-                    onChange={(e) => {
-                      setDateVue(new Date(dateAffichee.getFullYear(), 0, 1 + parseInt(e.target.value)))
-                    }}
-                    className="w-32 accent-emerald-600 sm:w-48"
-                    aria-label="Date affichée sur le plan"
-                  />
+              {/* Plan vivant : curseur temporel (masqué en plein écran). Reste en
+                  place pendant le chargement d'une autre saison. Au téléphone,
+                  le curseur a sa ligne et la barre tient dans le cadre (FB-I8X3IW). */}
+              {!isPlanFullscreen && (planches.length > 0 || arbres.length > 0) && (
+                <div className="absolute inset-x-2 bottom-3 z-20 mx-auto flex flex-wrap items-center justify-center gap-x-2 rounded-2xl border bg-white/95 px-2 py-1 shadow-lg backdrop-blur sm:w-fit sm:flex-nowrap sm:rounded-full sm:px-3">
+                  <div className="flex w-full min-w-0 items-center gap-2 px-1 sm:w-auto sm:px-0">
+                    <CalendarClock className={`h-4 w-4 shrink-0 ${estAujourdhui ? "text-emerald-700" : "text-amber-600"}`} />
+                    <input
+                      type="range"
+                      min={0}
+                      max={rangJourAnnee(new Date(dateAffichee.getFullYear(), 11, 31))}
+                      value={rangJourAnnee(dateAffichee)}
+                      onChange={(e) => {
+                        setDateVue(new Date(dateAffichee.getFullYear(), 0, 1 + parseInt(e.target.value)))
+                      }}
+                      className="h-11 min-w-0 flex-1 accent-emerald-600 sm:w-48 sm:flex-none"
+                      aria-label="Date affichée sur le plan"
+                    />
+                  </div>
                   <span className="w-[92px] text-center text-xs font-medium tabular-nums">
                     {dateAffichee.toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" })}
                   </span>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-6 px-1.5 text-xs"
-                    onClick={() => {
-                      const d = new Date(dateAffichee)
-                      d.setFullYear(d.getFullYear() + 1)
-                      setDateVue(d)
-                    }}
-                    title="Projeter le verger un an plus tard"
+                    className="min-h-11 min-w-11 px-1.5 text-xs"
+                    disabled={annee >= ANNEE_PLAN_MAX}
+                    onClick={() => setDateVue(dateDansAnnee(dateAffichee, annee + 1))}
+                    title="Afficher le plan un an plus tard"
                   >
                     +1 an
                   </Button>
-                  {dateVue && (
+                  {!estAujourdhui && (
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-6 px-1.5 text-xs text-emerald-700"
-                      onClick={() => setDateVue(null)}
+                      className="min-h-11 min-w-11 px-1.5 text-xs text-emerald-700"
+                      onClick={revenirAujourdhui}
                     >
                       Aujourd&apos;hui
                     </Button>
@@ -2987,10 +3176,14 @@ function JardinContent() {
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
+                  <FicheArrosage
+                    key={selectedPlancheData.id} etat={arrosage} plancheId={selectedPlancheData.id} peutEcrire={peutEcrire}
+                    className="border-b border-lin pb-3 pt-1"
+                  />
                   {selectedPlancheData.cultures.length > 0 ? (
                     <div>
                       <span className="text-sm text-muted-foreground">
-                        Culture{selectedPlancheData.cultures.length > 1 ? 's' : ''} ({selectedPlancheData.cultures.length}):
+                        Culture{selectedPlancheData.cultures.length > 1 ? 's' : ''} en {annee} ({selectedPlancheData.cultures.length}) :
                       </span>
                       <div className="space-y-1.5 mt-1">
                         {selectedPlancheData.cultures.map((culture) => {
@@ -3070,7 +3263,7 @@ function JardinContent() {
                     <div className="col-span-2">
                       <span className="text-muted-foreground">Surface:</span>
                       <span className="ml-1 font-medium">
-                        {((selectedPlancheData.largeur || 0) * (selectedPlancheData.longueur || 0)).toFixed(1)} m²
+                        {formatNombre((selectedPlancheData.largeur || 0) * (selectedPlancheData.longueur || 0), 1)} m²
                       </span>
                     </div>
                   </div>
@@ -3086,6 +3279,7 @@ function JardinContent() {
                     <PluviometriePlanche
                       plancheId={selectedPlancheData.id}
                       typePlanche={selectedPlancheData.type}
+                      sansCumul7j={arrosage.etat === "pret" && !!arrosage.bilan.planches.get(selectedPlancheData.id)?.pluie}
                     />
                   </div>
 
@@ -3196,6 +3390,32 @@ function JardinContent() {
                           placeholder="Ex: Allee principale"
                         />
                       </div>
+
+                      {/* Parcelle : seul moyen de rattacher un objet né sans elle */}
+                      {parcelles.length > 0 && (
+                        <div>
+                          <Label htmlFor="inspecteur-objet-parcelle" className="text-xs text-muted-foreground">Parcelle</Label>
+                          <Select
+                            value={selectedObjetData.parcelleGeoId || "__none__"}
+                            onValueChange={(v) => {
+                              setObjets(prev => prev.map(o =>
+                                o.id === selectedObjet ? { ...o, parcelleGeoId: v === "__none__" ? null : v } : o
+                              ))
+                              marquerChangement()
+                            }}
+                          >
+                            <SelectTrigger id="inspecteur-objet-parcelle" className="h-8 text-sm">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__none__">Sans parcelle</SelectItem>
+                              {parcelles.map(p => (
+                                <SelectItem key={p.id} value={p.id}>{p.nom}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
 
                       {/* Dimensions */}
                       <div className="grid grid-cols-2 gap-2">
@@ -3852,6 +4072,10 @@ function JardinContent() {
               </div>
             </div>
 
+            <AnnonceArrosage etat={arrosage} />
+            {/* Sous 1024 px, le bandeau en tête du plan dit la même chose. */}
+            {pastilleArrosage("colonne", "hidden lg:block")}
+
             {/* Légende */}
             <Card>
               <CardHeader className="pb-2">
@@ -3859,7 +4083,7 @@ function JardinContent() {
               </CardHeader>
               <CardContent>
                 {legendItems.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">Aucune culture active</p>
+                  <p className="text-sm text-muted-foreground">{isLoading ? "Chargement…" : "Aucune culture en place à cette date"}</p>
                 ) : (
                   <ul className="space-y-0.5">
                     {legendItems.map(item => {
@@ -3900,23 +4124,23 @@ function JardinContent() {
               <CardContent className="text-sm space-y-1">
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Planches</span>
-                  <span className="font-medium">{planches.length}</span>
+                  <span className="font-medium">{isLoading ? "–" : planches.length}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Cultivées</span>
-                  <span className="font-medium">{planches.filter(p => p.cultures.length > 0).length}</span>
+                  <span className="text-muted-foreground">Cultivées à cette date</span>
+                  <span className="font-medium">{isLoading ? "–" : planchesProjetees.filter(p => p.cultures.length > 0).length}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Surface planches</span>
                   <span className="font-medium">
-                    {planches.reduce((sum, p) => sum + (p.largeur || 0) * (p.longueur || 0), 0).toFixed(1)} m²
+                    {isLoading ? "–" : `${formatNombre(planches.reduce((sum, p) => sum + (p.largeur || 0) * (p.longueur || 0), 0), 1)} m²`}
                   </span>
                 </div>
                 {arbres.length > 0 && (
                   <>
                     <div className="flex justify-between pt-1 border-t">
                       <span className="text-muted-foreground">Arbres</span>
-                      <span className="font-medium">{arbres.length}</span>
+                      <span className="font-medium">{arbresAffiches.length}</span>
                     </div>
                     {/* Feedback Marc 2026-05-16 — Bug 06 : la tuile Surface
                         n'affichait que les planches et tombait à 0 quand le
@@ -3925,7 +4149,7 @@ function JardinContent() {
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Surface canopée</span>
                       <span className="font-medium">
-                        {arbres.reduce((sum, a) => sum + (a.envergure || 0) ** 2, 0).toFixed(1)} m²
+                        {formatNombre(arbresAffiches.reduce((sum, a) => sum + (a.envergure || 0) ** 2, 0), 1)} m²
                       </span>
                     </div>
                   </>
@@ -3939,7 +4163,7 @@ function JardinContent() {
                 <CardTitle className="text-sm">Aide</CardTitle>
               </CardHeader>
               <CardContent className="text-xs text-muted-foreground space-y-1">
-                <p>• Glissez un élément pour le déplacer</p>
+                <p>• Glissez un élément pour le déplacer (au doigt, touchez-le d&apos;abord)</p>
                 <p>• Glissez le fond pour déplacer la vue</p>
                 <p>• Shift+clic pour multi-sélection</p>
                 <p>• Maj+glissez pour sélectionner un groupe au rectangle</p>
@@ -4015,7 +4239,7 @@ function JardinContent() {
               </div>
             </div>
             <div className="text-sm text-muted-foreground">
-              Surface: {(newPlanche.largeur * newPlanche.longueur).toFixed(1)} m²
+              Surface : {formatNombre(newPlanche.largeur * newPlanche.longueur, 1)} m²
             </div>
             {parcelles.length > 0 && (
               <div>
@@ -4097,6 +4321,25 @@ function JardinContent() {
                 />
               </div>
             </div>
+            {parcelleObjetAChoisir && (
+              <div>
+                <Label htmlFor="objet-parcelle">Parcelle</Label>
+                <Select
+                  value={newObjet.parcelleGeoId || undefined}
+                  onValueChange={v => setNewObjet(o => ({ ...o, parcelleGeoId: v }))}
+                >
+                  <SelectTrigger id="objet-parcelle">
+                    <SelectValue placeholder="Choisir une parcelle…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {parcelles.map(p => (
+                      <SelectItem key={p.id} value={p.id}>{p.nom}</SelectItem>
+                    ))}
+                    <SelectItem value="none">Sans parcelle</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowNewObjetDialog(false)}>Annuler</Button>
@@ -4348,6 +4591,12 @@ function JardinContent() {
             </div>
           ) : (
             <div className="space-y-3 py-2">
+              {fondNonLu && (
+                <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                  L&apos;image déjà enregistrée n&apos;a pas pu être lue. Réessayez depuis le plan avant d&apos;en importer
+                  une autre : la nouvelle la remplacerait, échelle et décalage compris.
+                </p>
+              )}
               <div
                 onClick={() => fondFileInputRef.current?.click()}
                 className="cursor-pointer rounded-lg border-2 border-dashed border-slate-300 p-8 text-center transition-colors hover:border-green-500 hover:bg-green-50"
@@ -4413,6 +4662,7 @@ function JardinContent() {
           plancheId={selectedPlancheData.id}
           plancheNom={selectedPlancheData.nom || selectedPlancheData.id}
           plancheLongueur={selectedPlancheData.longueur}
+          annee={annee}
           onCreated={fetchPlanches}
         />
       )}

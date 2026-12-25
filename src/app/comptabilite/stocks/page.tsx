@@ -6,7 +6,8 @@
 
 import * as React from "react"
 import { useDevise } from "@/hooks/use-devise"
-import { formatMontantDevise } from "@/lib/format-utils"
+import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
+import { MODULE_COMPTA_LABELS, type ModuleCompta } from "@/lib/comptabilite/modules"
 import Link from "next/link"
 import { ArrowLeft, Package, RefreshCw, AlertTriangle, Sprout, TreeDeciduous, Bird, Filter } from "lucide-react"
 
@@ -40,6 +41,10 @@ const MODULE_ICONS: Record<string, React.ReactNode> = {
   elevage: <Bird className="h-4 w-4 text-amber-600" />,
 }
 
+const libelleModule = (m: string) => MODULE_COMPTA_LABELS[m as ModuleCompta] ?? m
+// Au gramme près : une somme de pesées s'affichait « 20.200000000000003 kg ».
+const formatQuantite = (n: number) => formatNombre(n, 3)
+
 // Pastilles de la tuile « Répartition », dans l'ordre et avec les libellés du filtre.
 const REPARTITION = [
   { cle: "potager", lettre: "M", libelle: "Maraîchage", couleur: "text-green-600" },
@@ -66,6 +71,8 @@ interface Reconciliation {
   parStatutTexte: Record<string, string>
 }
 
+const STATUTS_RECOLTE: Record<string, string> = { en_stock: 'En stock', vendu: 'Vendu', livre: 'Livré', consomme: 'Consommé', perte: 'Perdu' }
+
 export default function StocksPage() {
   const devise = useDevise()
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
@@ -77,6 +84,8 @@ export default function StocksPage() {
   const [reconciliation, setReconciliation] = React.useState<Reconciliation | null>(null)
   const [selectedModule, setSelectedModule] = React.useState<string>("all")
   const [alertesSeulement, setAlertesSeulement] = React.useState(false)
+  // Lecture refusée ou coupée : à distinguer d'une liste vide.
+  const [illisible, setIllisible] = React.useState(false)
 
   React.useEffect(() => {
     const lire = () => setAlertesSeulement(new URLSearchParams(window.location.search).get('alerte') === 'bas')
@@ -92,14 +101,16 @@ export default function StocksPage() {
     setIsLoading(true)
     try {
       const response = await fetch('/api/comptabilite/stocks')
-      if (response.ok) {
-        const result = await response.json()
-        setStocks(result.data)
-        setAlertes(result.alertes)
-        setStats(result.stats)
-        setReconciliation(result.reconciliationPotager ?? null)
-      }
+      if (!response.ok) throw new Error('Stocks illisibles')
+      const result = await response.json()
+      setStocks(result.data)
+      setAlertes(result.alertes)
+      setStats(result.stats)
+      setReconciliation(result.reconciliationPotager ?? null)
+      setIllisible(false)
     } catch {
+      setStocks([]); setAlertes([]); setStats(null); setReconciliation(null)
+      setIllisible(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
     } finally {
       setIsLoading(false)
@@ -185,7 +196,7 @@ export default function StocksPage() {
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm text-muted-foreground">
-                  Total articles{selectedModule && selectedModule !== "all" ? ` (${selectedModule})` : ""}
+                  Total articles{selectedModule && selectedModule !== "all" ? ` (${libelleModule(selectedModule)})` : ""}
                 </CardTitle>
               </CardHeader>
               <CardContent>
@@ -257,8 +268,8 @@ export default function StocksPage() {
                       </div>
                     </div>
                     <div className="text-right">
-                      <p className="font-bold text-orange-600">{a.stock} {a.unite}</p>
-                      <p className="text-xs text-muted-foreground">min: {a.stockMin}</p>
+                      <p className="font-bold text-orange-600">{formatQuantite(a.stock)} {a.unite}</p>
+                      <p className="text-xs text-muted-foreground">min : {a.stockMin === null ? '-' : formatQuantite(a.stockMin)}</p>
                     </div>
                   </div>
                 ))}
@@ -285,7 +296,7 @@ export default function StocksPage() {
                 </div>
                 {Object.entries(reconciliation.parStatutTexte).map(([statut, texte]) => (
                   <div key={statut}>
-                    <p className="text-xs text-muted-foreground capitalize">{statut.replace(/_/g, ' ')}</p>
+                    <p className="text-xs text-muted-foreground first-letter:uppercase">{STATUTS_RECOLTE[statut] ?? statut.replace(/_/g, ' ')}</p>
                     <p className="font-medium">{texte}</p>
                   </div>
                 ))}
@@ -293,13 +304,16 @@ export default function StocksPage() {
               <p className="text-xs text-violet-700 mt-2">
                 Le total récolté du tableau de bord inclut les récoltes en stock,
                 vendues, données ou perdues. La table « Récoltes en stock »
-                ci-dessous n&apos;affiche que celles avec statut <code className="bg-white px-1 rounded">en_stock</code>.
+                ci-dessous ne montre que celles qui sont encore en stock.
               </p>
             </CardContent>
           </Card>
         )}
 
         {stats && !isLoading && alertesSeulement && filteredStocks.length === 0 && <p className="rounded-lg border bg-white p-5 text-sm text-muted-foreground">Aucun article sous le seuil minimum pour ce filtre.</p>}
+        {illisible && !isLoading && (
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">Impossible de charger les stocks. Actualisez la page.</p>
+        )}
         {/* Stocks par categorie */}
         {isLoading ? (
           <div className="space-y-4">{[...Array(3)].map((_, i) => <Skeleton key={i} className="h-48 w-full" />)}</div>
@@ -328,15 +342,15 @@ export default function StocksPage() {
                           <TableCell>
                             <div className="flex items-center gap-1">
                               {MODULE_ICONS[item.module]}
-                              <span className="capitalize text-sm">{item.module}</span>
+                              <span className="text-sm">{libelleModule(item.module)}</span>
                             </div>
                           </TableCell>
                           <TableCell className="font-medium">{item.nom}</TableCell>
                           <TableCell className="text-right font-bold">
-                            {item.stock} {item.unite}
+                            {formatQuantite(item.stock)} {item.unite}
                           </TableCell>
                           <TableCell className="text-right text-muted-foreground">
-                            {item.stockMin !== null ? `${item.stockMin} ${item.unite}` : '-'}
+                            {item.stockMin !== null ? `${formatQuantite(item.stockMin)} ${item.unite}` : '-'}
                           </TableCell>
                           <TableCell className="text-right">
                             {item.valeur !== null ? formatMontant(item.valeur) : '-'}
@@ -349,7 +363,7 @@ export default function StocksPage() {
                           <TableCell>
                             {item.alerteBas ? (
                               <Badge className="bg-orange-100 text-orange-800">Bas</Badge>
-                            ) : (
+                            ) : item.stockMin === null ? '-' : (
                               <Badge className="bg-green-100 text-green-800">OK</Badge>
                             )}
                           </TableCell>
@@ -360,7 +374,7 @@ export default function StocksPage() {
                 </CardContent>
               </Card>
             ))}
-            {Object.keys(stocksByCategory).length === 0 && (
+            {!illisible && Object.keys(stocksByCategory).length === 0 && (
               <Card>
                 <CardContent className="py-8 text-center text-muted-foreground">
                   Aucun stock enregistré

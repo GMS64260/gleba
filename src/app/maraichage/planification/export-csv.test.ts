@@ -18,8 +18,9 @@ describe("export CSV des écrans de planification", () => {
     expect(csv).toContain(`"'+1"`)
   })
 
-  it("écrit un nombre tel quel et une valeur absente en cellule vide", () => {
-    expect(construireCsv([[12.5, null, undefined, -3]])).toBe('﻿12.5;"";"";-3\r\n')
+  it("écrit un nombre avec une virgule et une valeur absente en cellule vide", () => {
+    // « 12.5 » s'ouvre en date (12 mai) ou en texte dans un tableur français.
+    expect(construireCsv([[12.5, null, undefined, -3]])).toBe('﻿12,5;"";"";-3\r\n')
   })
 
   it("commence par le BOM UTF-8, pour les accents sous Excel", () => {

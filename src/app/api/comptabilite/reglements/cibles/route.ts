@@ -9,6 +9,7 @@ import {
   cleSourceReglement,
 } from '@/lib/comptabilite/cle-reglement'
 import { enCentimes, soldeReglement } from '@/lib/comptabilite/monnaie'
+import { chargerNetsCommandesAnnulees, netCommandeAnnulee } from '@/lib/comptabilite/commandes-annulees'
 import { deviseDuTerritoire } from '@/lib/territoires'
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -57,6 +58,8 @@ export async function GET(request: NextRequest) {
         NOT: [
           { auto: true, sourceType: 'vente_produit' },
           { auto: true, sourceType: 'reservation_elevage' },
+          // L'annulation d'une commande se règle sur la vente qu'elle annule.
+          { auto: true, sourceType: 'commande_boutique', sourceRef: { not: null } },
         ],
         // Le formulaire annonce une recherche par numéro, client ou libellé :
         // une recette manuelle se retrouve aussi par son client (saisi ou fiche
@@ -118,6 +121,7 @@ export async function GET(request: NextRequest) {
         (credits.get(a.factureOrigineId) || 0) + enCentimes(a.totalTTC),
       )
   const devise = deviseDuTerritoire(exploitation?.territoire)
+  const netsCommandes = await chargerNetsCommandesAnnulees(prisma, userId, ventes)
   const cibles = [
     ...factures.map((f) => ({
       type: 'Facture',
@@ -154,7 +158,7 @@ export async function GET(request: NextRequest) {
         .filter(Boolean)
         .join(' · '),
       sens: 'encaissement',
-      total: enCentimes(v.montant),
+      total: netCommandeAnnulee(netsCommandes, v) ?? enCentimes(v.montant),
       paye: v.paye,
     })),
     ...depenses.map((d) => ({

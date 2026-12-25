@@ -40,10 +40,13 @@ import {
   operationArbreDansAnnee,
   resumeCoutOperations,
 } from "@/lib/verger/annee-operation"
-import { symboleDevise, formatMontantDevise } from "@/lib/format-utils"
+import { symboleDevise, formatMontantDevise, todayLocalISO } from "@/lib/format-utils"
+import { MESSAGE_REALISEE_FUTURE } from "@/lib/interventions/date-realisee"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 import { lireArbreOuverture, operationsDeLArbre } from "@/lib/verger/lien-operations-arbre"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
+import { CoutOperationDialog } from "@/components/verger/CoutOperationDialog"
+import { lireCoutOperation } from "@/lib/verger/cout-operation"
 import { delaiTraitementASaisir, type OperationDelai } from "@/lib/verger/delai-traitement"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 
@@ -93,6 +96,7 @@ interface OperationArbre {
 function createColumns(
   onToggleFait: (op: OperationArbre) => void,
   onDelai: (op: OperationArbre) => void,
+  onCout: (op: OperationArbre) => void,
   devise: import("@/lib/territoires").Devise | null
 ): ColumnDef<OperationArbre>[] {
   return [
@@ -227,9 +231,24 @@ function createColumns(
     {
       accessorKey: "cout",
       header: "Coût",
-      cell: ({ getValue }) => {
-        const val = getValue() as number | null
-        return val ? (devise === null ? "—" : formatMontantDevise(val, devise)) : "-"
+      cell: ({ row }) => {
+        const op = row.original
+        const montant = op.cout ? (devise === null ? "—" : formatMontantDevise(op.cout, devise)) : null
+        return (
+          <Button
+            variant="link"
+            size="sm"
+            className="h-11 min-w-11 px-1"
+            aria-label={montant ? `Modifier le coût : ${montant}` : "Saisir le coût"}
+            title={montant ? "Modifier le coût" : "Saisir le coût"}
+            onClick={(e) => {
+              e.stopPropagation()
+              onCout(op)
+            }}
+          >
+            {montant ?? "Saisir"}
+          </Button>
+        )
       },
     },
   ]
@@ -339,6 +358,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
   const coutAnnee = resumeCoutOperations(dataArbre)
 
   const [delaiOp, setDelaiOp] = React.useState<OperationDelai | null>(null)
+  const [coutOp, setCoutOp] = React.useState<OperationArbre | null>(null)
 
   const handleToggleFait = React.useCallback(
     async (op: OperationArbre) => {
@@ -367,7 +387,8 @@ export function OperationsTab({ annee }: OperationsTabProps) {
           body: JSON.stringify({ fait: nextFait, ...(nextDate ? { date: nextDate } : {}) }),
         })
         if (!res.ok) {
-          toast({ variant: "destructive", title: "Erreur", description: "Mise à jour refusée" })
+          const refus = await res.json().catch(() => null)
+          toast({ variant: "destructive", title: "Mise à jour refusée", description: refus?.error })
           return
         }
         const updated = (await res.json().catch(() => null)) as OperationArbre | null
@@ -396,7 +417,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
     [toast, annee]
   )
 
-  const columns = React.useMemo(() => createColumns(handleToggleFait, setDelaiOp, devise), [handleToggleFait, devise])
+  const columns = React.useMemo(() => createColumns(handleToggleFait, setDelaiOp, setCoutOp, devise), [handleToggleFait, devise])
 
   const resetForm = () => {
     setNewOperation({
@@ -451,6 +472,15 @@ export function OperationsTab({ annee }: OperationsTabProps) {
       })
       return
     }
+    if (newOperation.fait && date > todayLocalISO()) {
+      toast({ title: "Date à corriger", description: MESSAGE_REALISEE_FUTURE, variant: "destructive" })
+      return
+    }
+    const lectureCout = lireCoutOperation(newOperation.cout)
+    if ("refus" in lectureCout) {
+      toast({ title: "Coût à corriger", description: lectureCout.refus, variant: "destructive" })
+      return
+    }
     setIsSubmitting(true)
     try {
       // Bug feedback testeur 2026-05-26 (cmpmqugqr) — un traitement phyto sans
@@ -480,7 +510,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
           dar: typeOperation === "traitement" && newOperation.dar.trim() !== "" ? parseInt(newOperation.dar, 10) : null,
           quantite: newOperation.quantite ? parseFloat(newOperation.quantite) : null,
           unite: newOperation.unite || null,
-          cout: newOperation.cout ? parseFloat(newOperation.cout) : null,
+          cout: lectureCout.cout ?? null,
           datePrevue: datePrevue || null,
           fait: newOperation.fait,
           notes:
@@ -539,6 +569,12 @@ export function OperationsTab({ annee }: OperationsTabProps) {
       <DelaiTraitementDialog
         operation={delaiOp}
         onClose={() => setDelaiOp(null)}
+        onSaved={(maj) => setData((prev) => prev.map((o) => (o.id === maj.id ? { ...o, ...maj } : o)))}
+      />
+      <CoutOperationDialog
+        operation={coutOp}
+        symbole={symbole}
+        onClose={() => setCoutOp(null)}
         onSaved={(maj) => setData((prev) => prev.map((o) => (o.id === maj.id ? { ...o, ...maj } : o)))}
       />
       {/* Stats cout de l'année (QA 2026-10-19 : suit le sélecteur d'année) */}
@@ -712,6 +748,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                 <Input
                   name="date"
                   type="date"
+                  max={newOperation.fait ? todayLocalISO() : undefined}
                   value={newOperation.date}
                   onChange={(e) => setNewOperation((prev) => ({ ...prev, date: e.target.value }))}
                   onBlur={(e) => {
@@ -801,9 +838,11 @@ export function OperationsTab({ annee }: OperationsTabProps) {
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Coût ({symbole})</Label>
+                <Label htmlFor="operation-cout">Coût ({symbole})</Label>
                 <ChampNombre
+                  id="operation-cout"
                   step="0.01"
+                  min="0"
                   value={newOperation.cout}
                   onChange={(e) => setNewOperation((prev) => ({ ...prev, cout: e.target.value }))}
                 />

@@ -10,7 +10,7 @@ import { useExploitation } from "@/hooks/use-exploitation"
 import Link from "next/link"
 import { useSession } from "next-auth/react"
 import { ColumnDef } from "@tanstack/react-table"
-import { Leaf, TreeDeciduous, Cherry, Grape, Loader2, ExternalLink, GitBranch, Bug, TreePine, Trees, Download } from "lucide-react"
+import { Leaf, TreeDeciduous, Cherry, Grape, Loader2, ExternalLink, GitBranch, Bug, TreePine, Trees, Download, Plus } from "lucide-react"
 
 import { DataTable } from "@/components/tables/DataTable"
 import { Badge } from "@/components/ui/badge"
@@ -24,6 +24,7 @@ import {
   type FiltreOrigineValue,
 } from "@/components/referentiel/catalogue-communaute"
 import { AjoutReferentielDialog } from "@/components/referentiel/AjoutReferentielDialog"
+import { PorteGreffeDialog } from "@/components/verger/PorteGreffeDialog"
 import {
   Sheet,
   SheetContent,
@@ -85,6 +86,12 @@ const SLUG_LABELS: Record<string, string> = {
   cuivre: "Cuivre",
   soufre: "Soufre",
 }
+
+/** Sensibilités proposées dans la fiche d'un porte-greffe (mots-clés du seed). */
+const SENSIBILITES_PORTE_GREFFE = [
+  "asphyxie", "secheresse", "calcaire", "carence_fer", "phytophthora",
+  "feu_bacterien", "pucerons", "gel", "excess_eau",
+]
 
 function humaniseSlug(s: string): string {
   if (SLUG_LABELS[s]) return SLUG_LABELS[s]
@@ -446,7 +453,7 @@ function EspecesReferentiel() {
               className="flex items-center gap-1"
             >
               <Icon className="h-4 w-4" />
-              <span className="hidden sm:inline">{label}</span>
+              <span>{label}</span>
             </TabsTrigger>
           ))}
         </TabsList>
@@ -629,6 +636,8 @@ type PorteGreffeRow = {
   sensibilites: string[]
   drageonnement: boolean
   especesCompatibles: string[]
+  /** Noms affichés, alignés sur `especesCompatibles` (clés du référentiel). */
+  especesCompatiblesLibelles?: string[]
   notes: string | null
   userId: string | null
   partageCommunaute: boolean
@@ -645,6 +654,8 @@ function PorteGreffesReferentiel() {
   const [isLoading, setIsLoading] = React.useState(true)
   const [filtreOrigine, setFiltreOrigine] = React.useState<FiltreOrigineValue>("tout")
   const [avisRef, setAvisRef] = React.useState<PorteGreffeRow | null>(null)
+  // Fiche ouverte : l'entrée à modifier, "nouveau" pour une création.
+  const [fiche, setFiche] = React.useState<PorteGreffeRow | "nouveau" | null>(null)
 
   const fetchData = React.useCallback(() => {
     setIsLoading(true)
@@ -659,7 +670,11 @@ function PorteGreffesReferentiel() {
     fetchData()
   }, [fetchData])
 
-  const actions = useReferentielActions("/api/verger/porte-greffes", fetchData, toast)
+  const actionsListe = useReferentielActions("/api/verger/porte-greffes", fetchData, toast)
+  const actions = {
+    ...actionsListe,
+    edit: (id: string) => setFiche(data.find((pg) => pg.id === id) ?? null),
+  }
 
   const columns: ColumnDef<PorteGreffeRow>[] = [
     { accessorKey: "nom", header: "Nom", cell: ({ getValue }) => <span className="font-medium">{getValue() as string}</span> },
@@ -668,8 +683,8 @@ function PorteGreffesReferentiel() {
     {
       accessorKey: "especesCompatibles",
       header: "Espèces compatibles",
-      cell: ({ getValue }) => {
-        const arr = (getValue() as string[]) ?? []
+      cell: ({ row }) => {
+        const arr = row.original.especesCompatiblesLibelles ?? row.original.especesCompatibles ?? []
         if (arr.length === 0) return <span className="text-muted-foreground">—</span>
         return <span className="text-xs">{arr.slice(0, 3).join(", ")}{arr.length > 3 ? ` +${arr.length - 3}` : ""}</span>
       },
@@ -705,13 +720,10 @@ function PorteGreffesReferentiel() {
     <>
       <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
         <FiltreOrigine value={filtreOrigine} onChange={setFiltreOrigine} labelPerso="Mes entrées" />
-        <AjoutReferentielDialog
-          titre="Ajouter un porte-greffe"
-          apiBase="/api/verger/porte-greffes"
-          champs={[{ key: "nom", label: "Nom", required: true }]}
-          onCreated={fetchData}
-          triggerLabel="Ajouter un porte-greffe"
-        />
+        <Button size="sm" variant="outline" onClick={() => setFiche("nouveau")}>
+          <Plus className="h-4 w-4 mr-1" />
+          Ajouter un porte-greffe
+        </Button>
       </div>
       <DataTable
         columns={columns}
@@ -720,6 +732,14 @@ function PorteGreffesReferentiel() {
         showPagination={false}
         searchPlaceholder="Rechercher un porte-greffe..."
         emptyMessage="Aucun porte-greffe en référentiel."
+      />
+      <PorteGreffeDialog
+        open={fiche !== null}
+        onOpenChange={(o) => !o && setFiche(null)}
+        porteGreffe={fiche === "nouveau" ? null : fiche}
+        sensibilitesProposees={SENSIBILITES_PORTE_GREFFE}
+        libelleSensibilite={humaniseSlug}
+        onSaved={fetchData}
       />
       <AvisDialog
         refType="PORTE_GREFFE"

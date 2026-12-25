@@ -22,6 +22,7 @@ export const LIBELLES_CHAMPS_FACTURATION: ReadonlyArray<readonly [string, string
   ["codePostal", "Code postal"],
   ["ville", "Ville"],
   ["regimeTva", "Régime TVA"],
+  ["regimeTvaDateEffet", "Date du régime de TVA"],
 ]
 
 /** Premier message par champ, depuis `details.fieldErrors` d'une réponse 400. */

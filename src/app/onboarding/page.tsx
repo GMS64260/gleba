@@ -47,6 +47,7 @@ import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useToast } from "@/hooks/use-toast"
 import { CODES_TERRITOIRES, TERRITOIRES, getTerritoire, LABELS_REGIME_TVA } from "@/lib/territoires"
+import { aujourdhuiParis } from "@/components/parametres/HistoriqueRegimeTva"
 import { ELEVAGE_MODES, ELEVAGE_MODE_IDS } from "@/lib/elevage-modes"
 import {
   ZONES_CLIMAT,
@@ -69,6 +70,7 @@ import {
   resumeErreurs,
   type ErreursFacturation,
 } from "@/lib/onboarding/erreurs-facturation"
+import { dejaEnregistres, MESSAGE_HORS_LIGNE, preparerProduction, refusCommune } from "@/lib/onboarding/saisie"
 
 const ETAPE_LABELS: Record<EtapeId, string> = {
   exploitation: "Exploitation",
@@ -164,6 +166,12 @@ const TERRITOIRE_PAR_PREFIXE: Record<string, string> = {
   "976": "MAYOTTE",
 }
 
+/** Territoire choisi, avec un régime de taxe qui y existe : l'actuel, sinon celui par défaut. */
+const avecTerritoire = (etat: OnboardingState, code: string): Pick<OnboardingState, "territoire" | "regimeTva"> => {
+  const t = getTerritoire(code)
+  return { territoire: code, regimeTva: t.regimesTva.includes(etat.regimeTva) ? etat.regimeTva : t.regimeTvaDefaut }
+}
+
 export default function OnboardingPage() {
   const router = useRouter()
   const { toast } = useToast()
@@ -171,9 +179,16 @@ export default function OnboardingPage() {
   const [saving, setSaving] = React.useState(false)
   // FRONT-01 : erreurs de l'identité de facturation, affichées sous leur champ.
   const [erreursFacturation, setErreursFacturation] = React.useState<ErreursFacturation>({})
+  // Changement de régime de TVA alors que des écritures existent : le serveur
+  // demande sa date, `null` tant qu'il ne l'a pas demandée.
+  const [regimeTvaDateEffet, setRegimeTvaDateEffet] = React.useState<string | null>(null)
   const [hydrating, setHydrating] = React.useState(true)
   const [suggestions, setSuggestions] = React.useState<CommuneApi[]>([])
   const [chercheCommune, setChercheCommune] = React.useState(false)
+  // Recherche sans résultat ou en panne, commune tapée sans être choisie : dit sous le champ.
+  const [messageCommune, setMessageCommune] = React.useState<string | null>(null)
+  // Ville déjà enregistrée, pour le récapitulatif après une reprise du parcours.
+  const [villeEnregistree, setVilleEnregistree] = React.useState<string | null>(null)
   // Récapitulatif de ce qui a réellement été créé (retours serveur).
   const [creations, setCreations] = React.useState<{
     parcelle?: string | null
@@ -197,9 +212,22 @@ export default function OnboardingPage() {
 
   // Reprise : relire l'étape atteinte et les choix persistés (invariant 2026-08-06).
   React.useEffect(() => {
-    fetch("/api/user/preferences")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((prefs) => {
+    const lire = (url: string) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    Promise.all([lire("/api/user/preferences"), lire("/api/exploitation")])
+      .then(([prefs, exploitation]) => {
+        // Fiche déjà remplie : ses choix, pas les valeurs par défaut. Refaire
+        // cette étape remettait sinon la ferme en franchise sans le demander.
+        const fiche = exploitation?.data
+        if (fiche) {
+          setVilleEnregistree(fiche.ville?.trim() || null)
+          setS((prev) => ({
+            ...prev,
+            territoire: fiche.territoire ?? prev.territoire,
+            formeJuridique: fiche.formeJuridique ?? prev.formeJuridique,
+            regimeFiscal: fiche.regimeFiscal ?? prev.regimeFiscal,
+            regimeTva: fiche.regimeTva ?? prev.regimeTva,
+          }))
+        }
         if (!prefs) return
         setS((prev) => {
           const suivant = { ...prev }
@@ -234,16 +262,28 @@ export default function OnboardingPage() {
   // Auto-complétion commune (geo.api.gouv.fr via /api/carte/communes), debounce.
   React.useEffect(() => {
     const q = s.rechercheCommune.trim()
+    setMessageCommune(null)
     if (q.length < 2 || (s.commune && q === s.commune.nom)) {
       setSuggestions([])
+      setChercheCommune(false)
       return
     }
     setChercheCommune(true)
     const t = setTimeout(() => {
       fetch(`/api/carte/communes?q=${encodeURIComponent(q)}`)
-        .then((r) => (r.ok ? r.json() : []))
-        .then((rows: CommuneApi[]) => setSuggestions(Array.isArray(rows) ? rows.slice(0, 6) : []))
-        .catch(() => setSuggestions([]))
+        .then((r) => {
+          if (!r.ok) throw new Error("recherche indisponible")
+          return r.json()
+        })
+        .then((rows: CommuneApi[]) => {
+          const trouvees = Array.isArray(rows) ? rows.slice(0, 6) : []
+          setSuggestions(trouvees)
+          if (trouvees.length === 0) setMessageCommune("Aucune commune trouvée : vérifiez l'orthographe.")
+        })
+        .catch(() => {
+          setSuggestions([])
+          setMessageCommune("Recherche de commune indisponible pour le moment. Réessayez, ou passez cette étape.")
+        })
         .finally(() => setChercheCommune(false))
     }, 300)
     return () => clearTimeout(t)
@@ -261,7 +301,7 @@ export default function OnboardingPage() {
       commune: { nom: c.nom, codePostal, lat, lng },
       rechercheCommune: c.nom,
       // Pré-sélection du territoire fiscal pour l'étape facturation (DROM).
-      territoire: (codePostal && TERRITOIRE_PAR_PREFIXE[codePostal.slice(0, 3)]) || prev.territoire,
+      ...avecTerritoire(prev, (codePostal && TERRITOIRE_PAR_PREFIXE[codePostal.slice(0, 3)]) || prev.territoire),
       codePostal: codePostal ?? prev.codePostal,
       ville: c.nom,
     }))
@@ -288,6 +328,10 @@ export default function OnboardingPage() {
   const suivante = () => allerA(etapes[Math.min(indexEtape + 1, etapes.length - 1)])
   const precedente = () => allerA(etapes[Math.max(indexEtape - 1, 0)])
 
+  // Sans ce message, une coupure réseau laissait le bouton sans effet visible.
+  const signalerCoupure = () =>
+    toast({ variant: "destructive", title: "Connexion interrompue", description: MESSAGE_HORS_LIGNE })
+
   // Sortie de secours : jamais de séquestration dans le wizard.
   const terminerPlusTard = async () => {
     setSaving(true)
@@ -299,6 +343,8 @@ export default function OnboardingPage() {
         return
       }
       router.push("/")
+    } catch {
+      signalerCoupure()
     } finally {
       setSaving(false)
     }
@@ -306,6 +352,12 @@ export default function OnboardingPage() {
 
   // --- Étape 1 : exploitation -----------------------------------------------
   const validerExploitation = async () => {
+    const refus = refusCommune(s.rechercheCommune, s.commune)
+    if (refus) {
+      setMessageCommune(refus)
+      document.getElementById("onboarding-commune")?.focus()
+      return
+    }
     setSaving(true)
     try {
       const res = await fetch("/api/onboarding/configurer", {
@@ -326,6 +378,8 @@ export default function OnboardingPage() {
       const j = await res.json()
       if (j.parcelle) setCreations((c) => ({ ...c, parcelle: j.parcelle.nom }))
       suivante()
+    } catch {
+      signalerCoupure()
     } finally {
       setSaving(false)
     }
@@ -373,33 +427,17 @@ export default function OnboardingPage() {
 
   // --- Étape 3 : production --------------------------------------------------
   const validerProduction = async () => {
+    const saisie = preparerProduction(s)
+    if ("erreur" in saisie) {
+      toast({ variant: "destructive", title: "Saisie à compléter", description: saisie.erreur })
+      return
+    }
     setSaving(true)
     try {
-      const nombre = (v: string) => {
-        const n = parseFloat(v.replace(",", "."))
-        return Number.isFinite(n) && n > 0 ? n : null
-      }
-      const cheptel = Object.entries(s.cheptel)
-        .map(([especeAnimaleId, effectif]) => ({ especeAnimaleId, effectif: parseInt(effectif, 10) }))
-        .filter((c) => Number.isInteger(c.effectif) && c.effectif >= 1)
       const res = await fetch("/api/onboarding/configurer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          etape: "production",
-          planche: s.modulesActifs.maraichage && s.plancheNom.trim()
-            ? {
-                nom: s.plancheNom.trim(),
-                longueur: nombre(s.plancheLongueur),
-                largeur: nombre(s.plancheLargeur),
-                typeSol: s.plancheSol,
-              }
-            : null,
-          arbre: s.modulesActifs.verger && s.arbreEspece.trim()
-            ? { espece: s.arbreEspece.trim(), nom: s.arbreNom.trim() || null }
-            : null,
-          cheptel: s.modulesActifs.elevage ? cheptel : null,
-        }),
+        body: JSON.stringify(saisie.corps),
       })
       if (!res.ok) {
         const j = await res.json().catch(() => null)
@@ -413,7 +451,13 @@ export default function OnboardingPage() {
         arbre: j.arbre?.nom ?? c.arbre,
         lots: j.lots?.length ? j.lots.map((l: { nom: string; effectif: number }) => `${l.nom} (${l.effectif})`) : c.lots,
       }))
+      const inchanges = dejaEnregistres(saisie.corps, j)
+      if (inchanges.length > 0) {
+        toast({ title: `Déjà créé : ${inchanges.join(", ")}`, description: "Pour corriger, ouvrez la fiche une fois le parcours terminé." })
+      }
       suivante()
+    } catch {
+      signalerCoupure()
     } finally {
       setSaving(false)
     }
@@ -422,16 +466,10 @@ export default function OnboardingPage() {
   // --- Étape 4 : facturation (identité légale) -------------------------------
   const terr = getTerritoire(s.territoire)
   const usesSiret = terr.typeIdentifiant === "SIRET"
-  const onTerritoireChange = (code: string) => {
-    const t = getTerritoire(code)
-    setS((prev) => ({
-      ...prev,
-      territoire: code,
-      regimeTva: t.regimesTva.includes(prev.regimeTva) ? prev.regimeTva : t.regimeTvaDefaut,
-    }))
-  }
+  const onTerritoireChange = (code: string) => setS((prev) => ({ ...prev, ...avecTerritoire(prev, code) }))
   const validerFacturation = async () => {
-    if (!s.siret && !s.identifiantLegal && !s.raisonSociale) {
+    // Code postal et ville sont préremplis : seuls les autres champs disent qu'une saisie a commencé.
+    if (![s.siret, s.identifiantLegal, s.raisonSociale, s.adresseSiege, s.emailContact].some((v) => v.trim())) {
       suivante()
       return
     }
@@ -453,23 +491,30 @@ export default function OnboardingPage() {
           emailContact: s.emailContact,
           regimeFiscal: s.regimeFiscal,
           regimeTva: s.regimeTva,
+          // Premier choix : la fiche créée à l'inscription ne portait qu'une valeur par défaut.
+          ...(regimeTvaDateEffet ? { regimeTvaDateEffet } : { regimeTvaDepuisOrigine: true }),
         }),
       })
       if (!res.ok) {
         const j = await res.json().catch(() => null)
-        const erreurs = erreursDepuisReponse(j)
+        const dateAPreciser = j?.champ === "regimeTvaDateEffet"
+        if (dateAPreciser) setRegimeTvaDateEffet((date) => date ?? "")
+        const erreurs = dateAPreciser ? { regimeTvaDateEffet: String(j.error) } : erreursDepuisReponse(j)
         setErreursFacturation(erreurs)
         toast({
           variant: "destructive",
-          title: "Identité de facturation à compléter",
-          description: resumeErreurs(erreurs) ?? j?.error ?? "Vérifiez la saisie",
+          title: dateAPreciser ? "Date du régime de TVA à préciser" : "Identité de facturation à compléter",
+          description: dateAPreciser ? j.error : resumeErreurs(erreurs) ?? j?.error ?? "Vérifiez la saisie",
         })
         const champ = premierChampEnErreur(erreurs)
         if (champ) requestAnimationFrame(() => document.getElementById(`facturation-${champ}`)?.focus())
         return
       }
       setErreursFacturation({})
+      setRegimeTvaDateEffet(null)
       suivante()
+    } catch {
+      signalerCoupure()
     } finally {
       setSaving(false)
     }
@@ -481,11 +526,20 @@ export default function OnboardingPage() {
     try {
       await persistModules()
       if (s.avecExemple) {
-        await fetch("/api/onboarding/configurer", {
+        const exemple = await fetch("/api/onboarding/configurer", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ etape: "exemple", avecExemple: true }),
-        }).catch(() => { /* non bloquant : l'exemple reste proposable plus tard */ })
+        })
+        // Un échec tu ouvrait une application vide après avoir demandé l'exemple.
+        if (!exemple.ok) {
+          toast({
+            variant: "destructive",
+            title: "Données d'exemple non créées",
+            description: "Réessayez, ou décochez la case pour démarrer sans.",
+          })
+          return
+        }
       }
       // Si le marquage échoue, ne pas rediriger (sinon boucle de redirection).
       const res = await fetch("/api/onboarding", { method: "POST" })
@@ -495,6 +549,8 @@ export default function OnboardingPage() {
       }
       const premier = modulesActifsList[0] || "maraichage"
       router.push(`/${premier}`)
+    } catch {
+      signalerCoupure()
     } finally {
       setSaving(false)
     }
@@ -602,6 +658,8 @@ export default function OnboardingPage() {
                         }}
                         placeholder="Commencez à taper : Périgueux, Saint-Denis…"
                         autoComplete="off"
+                        aria-invalid={messageCommune ? true : undefined}
+                        aria-describedby={messageCommune ? "onboarding-commune-erreur" : undefined}
                       />
                       {chercheCommune && <Loader2 className="absolute right-2.5 top-3 h-4 w-4 animate-spin text-muted-foreground" />}
                     </div>
@@ -620,6 +678,9 @@ export default function OnboardingPage() {
                         ))}
                       </div>
                     )}
+                    <div role="status">
+                      <ErreurChamp id="onboarding-commune-erreur" message={messageCommune ?? undefined} />
+                    </div>
                     <p className="mt-1 text-xs text-muted-foreground">
                       Communes de France (outre-mer inclus). Hors de France : passez la commune et
                       choisissez votre zone climatique ci-dessous, puis dessinez votre parcelle sur la carte.
@@ -842,6 +903,8 @@ export default function OnboardingPage() {
                         <option value="SCEA">SCEA</option>
                         <option value="SARL">SARL</option>
                         <option value="SAS">SAS</option>
+                        <option value="SASU">SASU</option>
+                        <option value="SCIC">SCIC</option>
                         <option value="autre">Autre</option>
                       </select>
                     </div>
@@ -947,6 +1010,20 @@ export default function OnboardingPage() {
                       </select>
                     </div>
                   </div>
+                  {regimeTvaDateEffet !== null && (
+                    <div className="rounded-md border border-amber-300 bg-amber-50 p-3">
+                      <Label htmlFor="facturation-regimeTvaDateEffet">Nouveau régime à partir du</Label>
+                      <Input
+                        id="facturation-regimeTvaDateEffet" type="date" required autoFocus max={aujourdhuiParis()} className="mt-1 min-h-11 bg-white"
+                        value={regimeTvaDateEffet}
+                        onChange={(e) => { setRegimeTvaDateEffet(e.target.value); setErreursFacturation((prev) => ({ ...prev, regimeTvaDateEffet: undefined })) }}
+                        aria-invalid={erreursFacturation.regimeTvaDateEffet ? true : undefined}
+                        aria-describedby="facturation-regimeTvaDateEffet-erreur facturation-regimeTvaDateEffet-aide"
+                      />
+                      <ErreurChamp id="facturation-regimeTvaDateEffet-erreur" message={erreursFacturation.regimeTvaDateEffet} />
+                      <p id="facturation-regimeTvaDateEffet-aide" className="mt-1 text-xs text-slate-600">Si ce régime est le vôtre depuis le début, indiquez la date de début de votre activité. Les exports déjà faits depuis cette date donneront un résultat différent si vous les refaites.</p>
+                    </div>
+                  )}
                 </CardContent>
                 {navigation({ onSuivant: validerFacturation, suivantLabel: "Enregistrer et continuer", passer: true })}
               </Card>
@@ -968,6 +1045,8 @@ export default function OnboardingPage() {
                       <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
                       {s.commune
                         ? <>Exploitation localisée à <strong>{s.commune.nom}</strong>{zoneEffective ? <> — climat {ZONE_CLIMAT_LABEL[zoneEffective]}</> : null}{creations.parcelle ? <> (parcelle « {creations.parcelle} » à affiner sur la carte)</> : null}</>
+                        : villeEnregistree
+                        ? <>Exploitation située à <strong>{villeEnregistree}</strong></>
                         : <>Localisation à définir — dessinez votre parcelle depuis la carte pour caler la météo</>}
                     </li>
                     <li className="flex items-center gap-2">
@@ -995,7 +1074,7 @@ export default function OnboardingPage() {
                       <span className="text-sm text-slate-700">
                         <span className="font-medium flex items-center gap-1"><Database className="h-4 w-4" /> Ajouter des données d&apos;exemple</span>
                         Quelques planches, cultures{s.modulesActifs.verger ? " et arbres" : ""} de démonstration pour explorer les écrans
-                        — géolocalisées sur votre exploitation, identifiables et supprimables.
+                        — {s.commune || villeEnregistree ? "géolocalisées sur votre exploitation" : "posées à Paris tant que votre commune n'est pas indiquée"}, identifiables et supprimables.
                       </span>
                     </label>
                   )}

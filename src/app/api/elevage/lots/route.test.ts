@@ -69,6 +69,15 @@ describe('PATCH /api/elevage/lots (édition complète + resync compta)', () => {
     expect(mocks.createDepenseFromLotAnimaux).toHaveBeenCalledTimes(1)
   })
 
+  it("rend l'espèce retirée du partage par son auteur sans ses notes ni son prix", async () => {
+    const especeAnimale = { id: 'chevre', nom: 'Chèvre', userId: 'autre', partageCommunaute: false, production: 'lait', description: 'Notes', prixAchat: 30 }
+    mocks.lotUpdate.mockResolvedValue({ id: 5, nom: 'Chèvres', prixAchatTotal: 0, dateArrivee: null, especeAnimale })
+
+    const { data } = await (await PATCH(request({ id: 5, nom: 'Chèvres' }))).json()
+
+    expect(data.especeAnimale).toEqual({ id: 'chevre', nom: 'Chèvre', userId: 'communaute', production: 'lait' })
+  })
+
   // Audit 2026-10-19 — le PATCH ne vérifiait que l'existence de l'espèce : la
   // fiche privée d'un autre compte passait.
   it('refuse une espèce animale invisible du compte en nommant le champ', async () => {
@@ -162,7 +171,7 @@ describe('PATCH /api/elevage/lots (clôture vs effectif restant)', () => {
     expect(res.status).toBe(409)
     expect(body.code).toBe('LOT_NON_SOLDE')
     expect(body.effectifRestant).toBe(3)
-    expect(body.error).toContain('3 tête(s)')
+    expect(body.error).toContain('3 têtes')
     expect(mocks.lotUpdate).not.toHaveBeenCalled()
   })
 

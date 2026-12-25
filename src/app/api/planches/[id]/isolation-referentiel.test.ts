@@ -82,4 +82,13 @@ describe('GET /api/planches/[id] — fiche', () => {
     expect(corps.userId).toBe(MOI)
     expect(JSON.stringify(corps)).not.toContain(AUTRE)
   })
+
+  it("l'itinéraire d'une étape repassé en privé par un autre membre ne se lit plus (revue du 2026-12-22)", async () => {
+    const ligne = planche()
+    ligne.rotation = { id: 'Rotation courte', active: true, details: [{ id: 3, annee: 1, itpId: 'i-cm-privee', itp: itps.privee }] }
+    mocks.db.planche = delegueMemoire([ligne])
+    const corps = await (await GET(requete('/api/planches/p1'), params('p1'))).json()
+    expect(corps.rotation.details).toEqual([{ id: 3, annee: 1, itpId: 'i-cm-privee', itp: null }])
+    expect(JSON.stringify(corps)).not.toContain(String(itps.privee.nom))
+  })
 })

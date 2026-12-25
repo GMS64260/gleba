@@ -18,8 +18,10 @@ import { indisponibiliteLotVerger } from './disponibilite-lot'
 import { quantiteBois } from '@/lib/commercial/stock-types'
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { ErreurVerger } from './erreur'
+import { controlerPromessesBoutique, lirePromessesBoutique } from '@/lib/boutique/stock-promis'
 import { prixFruitApi, dateRecolteApi } from './creation-recolte'
-import { montantVenteFruit } from './montant-vente'
+import { montantVenteFruit, tarifVenteFruit } from './montant-vente'
+import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 import { libellesVenteBois } from './production-bois'
 import { verdictDarFruit } from './dar'
 import { exigerVenteHorsDar } from '@/lib/phyto/refus-dar'
@@ -72,6 +74,8 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     const nouvelleVente = statut === 'vendu' && courant.statut !== 'vendu'
     const sourceType = fruit ? 'recolte_arbre' : 'production_bois'
     if (nouvelleVente && courant.statut !== 'en_stock') throw new ErreurVerger('Remettez ce lot en stock avant de le vendre.', 409)
+    // Vendre un lot promis à une commande de la boutique demande confirmation, comme pour un BL.
+    const promesses = nouvelleVente && saisie.confirmerStockPromis !== true ? await lirePromessesBoutique(tx, userId, [type]) : null
     if (nouvelleVente && await suiviReglementParCle(tx, userId, cleSourceReglement('vente', sourceType, id))) throw new ErreurVerger('Ce lot possède déjà un historique de vente et de règlements. Préparez un nouveau BL pour revendre le stock retourné avec son propre suivi.', 409)
     if (courant.statut === 'vendu' && saisie.paye !== undefined) throw new ErreurVerger('Corrigez les versements depuis Règlements pour conserver leur historique.', 409)
     if (courant.factureId && saisie.creerFacture) throw new ErreurVerger('Ce lot est déjà facturé.', 409)
@@ -100,7 +104,8 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     const montant = fruit
       ? totalSaisi ?? (prixKgSaisi !== undefined ? fruit.quantite * (prixKgSaisi ?? 0) : montantVenteFruit(fruit))
       : totalSaisi ?? bois!.prixVente ?? 0
-    const total = Math.round(montant * 100) / 100
+    const total = arrondiEuros(montant)
+    const tarifKg = fruit ? tarifVenteFruit(fruit.quantite, total, prixKgSaisi ?? fruit.prixKg) : null
     if (statut === 'vendu' && (!Number.isFinite(total) || total <= 0)) throw new ErreurVerger('Le montant de la vente doit être supérieur à zéro.', 400, 'prixTotal')
     const historique = courant.statut === 'vendu' ? await tx.venteManuelle.findFirst({
       where: { userId, auto: true, sourceType, sourceId: id }, select: { paye: true, modeReglement: true, montant: true },
@@ -119,9 +124,10 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
       const totalHT = total / (1 + tauxTVA / 100)
       const textes = bois ? libellesVenteBois({ ...bois, arbreNom: bois.arbre?.nom }) : null
       const description = fruit ? `${fruit.arbre.nom}${fruit.arbre.espece ? ` - ${fruit.arbre.espece}` : ''}` : textes!.ligneFacture
-      const f = await creerFacture(tx, { userId, type: 'facture', clientId, clientNom: clientNom ?? undefined, date: dateVente!,
+      const f = await creerFacture(tx, { userId, type: 'facture', neeDUneVente: true, clientId, clientNom: clientNom ?? undefined, date: dateVente!,
         objet: fruit ? `Vente de ${description}` : textes!.objetFacture,
         totalHT, totalTVA: total - totalHT, totalTTC: total, statut: historique?.paye ? 'payee' : 'emise',
+        datePaiement: historique?.paye ? dateVente! : null,
         modePaiement: historique ? modePaiementDepuisReglement(historique.modeReglement) : null,
         lignes: [{ description, quantite: q.quantite, unite: q.unite, prixUnitaire: totalHT / q.quantite, tauxTVA,
           montantHT: totalHT, montantTVA: total - totalHT, montantTTC: total }],
@@ -132,15 +138,16 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     const updated = fruit
       // Prix, notes et péremption figurent dans le formulaire de la récolte : sa version avance.
       ? await tx.recolteArbre.update({ where: { id, userId }, data: { ...commun, ...INCREMENT_VERSION,
-        ...(statut === 'vendu' ? { prixTotal: total, prixKg: total / fruit.quantite } : { prixTotal: totalSaisi, prixKg: prixKgSaisi }),
+        ...(statut === 'vendu' ? { prixTotal: total, prixKg: tarifKg } : { prixTotal: totalSaisi, prixKg: prixKgSaisi }),
         ...(saisie.datePeremption !== undefined ? { datePeremption: dateRecolteApi(saisie.datePeremption, 'datePeremption') } : {}),
       }, include: { arbre: { select: { id: true, nom: true, type: true, espece: true } } } })
       : await tx.productionBois.update({ where: { id, userId }, data: { ...commun, destination: statut === 'vendu' ? 'vente' : texte('destination'),
         prixVente: statut === 'vendu' ? total : totalSaisi }, include: { arbre: { select: { id: true, nom: true, type: true, espece: true } } } })
+    await controlerPromessesBoutique(tx, userId, promesses)
     let miroir: { id: number } | null = null
     if (updated.statut === 'vendu') {
       miroir = fruit
-        ? await createVenteFromRecolteArbre(userId, { ...fruit, ...commun, quantite: fruit.quantite, prixTotal: total, prixKg: total / fruit.quantite }, tx)
+        ? await createVenteFromRecolteArbre(userId, { ...fruit, ...commun, quantite: fruit.quantite, prixTotal: total, prixKg: tarifKg }, tx)
         : await createVenteFromProductionBois(userId, { ...bois!, ...commun, prixVente: total }, tx)
     } else if (courant.statut === 'vendu') await deleteAutoEntry(sourceType, id, 'vente', userId, tx)
     if (nouvelleVente && saisie.paye === true) {

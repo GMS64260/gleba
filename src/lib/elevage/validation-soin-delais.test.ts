@@ -36,7 +36,7 @@ vi.mock('@/lib/kpi', () => ({ invalidateKpi: vi.fn() }))
 vi.mock('@/lib/elevage/effectif-traite', () => ({ effectifTraiteAuJour: vi.fn(async () => null) }))
 vi.mock('@/lib/elevage/attente-lait', () => ({
   ciblesLaitAffectees: vi.fn(async () => ({ animalIds: [], lotIds: [] })),
-  resyncEcartementLait: vi.fn(async () => 0),
+  resyncEcartementLait: vi.fn(async () => ({ ecartees: [], reintegrees: [] })),
 }))
 
 import { PATCH as PATCH_SOIN } from '@/app/api/elevage/soins/route'

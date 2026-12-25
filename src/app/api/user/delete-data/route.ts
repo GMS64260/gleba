@@ -11,6 +11,16 @@ import { MESSAGES_REFUS_DEMO, refusSiCompteDemo } from '@/lib/demo-garde'
 import { supprimerMesuresBrutesDuCompte } from '@/lib/capteurs/agregats'
 import { refusConservationCaisse } from '@/lib/caisse/conservation'
 
+const RIEN_SUPPRIME = 'Rien n’a été supprimé.'
+
+/** Refus de la base que la personne peut comprendre ; `null` pour une vraie panne. */
+function refusDeLaBase(error: unknown): string | null {
+  const message = error instanceof Error ? error.message : ''
+  if (message.includes('SOURCE_RECOLTE_')) return `Des récoltes ont été mises en vente dans votre boutique en ligne : l’historique de leur stock doit être conservé. ${RIEN_SUPPRIME}`
+  if (message.includes('réservé à un marché')) return `Un marché ouvert réserve une partie de votre stock. Clôturez-le, puis recommencez. ${RIEN_SUPPRIME}`
+  return null
+}
+
 export async function DELETE() {
   const { error, session } = await requireAuthApi()
   if (error) return error
@@ -31,16 +41,17 @@ export async function DELETE() {
     const refusCaisse = await refusConservationCaisse(userId, 'donnees')
     if (refusCaisse) return refusCaisse
 
-    // Seules les livraisons (bons, factures) lient un lot à un document à
-    // conserver ; une perte ou un usage interne du verger part avec son lot.
-    if (await prisma.mouvementStockCommercial.count({ where: { userId, nature: 'livraison' } })) return NextResponse.json({ error: 'Ces lots sont liés à des bons ou factures. Ils doivent être conservés avec leurs documents commerciaux ; l’effacement partiel est impossible.' }, { status: 409 })
-
-    // Mesures brutes des capteurs d'abord, par lots validés chacun seul
-    // (revue du 2026-10-30) : 90 jours d'historique comptent des centaines de
-    // milliers de lignes, que la cascade faisait supprimer dans la transaction
-    // ci-dessous, au délai par défaut de 5 s. Les supprimer d'abord va dans le
-    // sens de la demande ; si la suite échoue, un nouvel essai la termine.
-    const mesuresCapteurs = await supprimerMesuresBrutesDuCompte(userId)
+    // Seules les livraisons lient un lot à une vente à conserver ; une perte ou
+    // un usage interne du verger part avec son lot. Une livraison d'œufs, de
+    // miel ou de fromage ne compte pas : l'élevage n'est pas effacé.
+    const livraisons = await prisma.mouvementStockCommercial.count({
+      where: {
+        userId,
+        nature: 'livraison',
+        OR: [{ recolteId: { not: null } }, { fruitId: { not: null } }, { boisId: { not: null } }, { lotTransformeId: { not: null } }],
+      },
+    })
+    if (livraisons) return NextResponse.json({ error: `Des récoltes, des fruits, du bois ou des produits transformés ont été livrés à des clients. Ces lots doivent être conservés avec leur vente. ${RIEN_SUPPRIME}` }, { status: 409 })
 
     // Supprimer toutes les données utilisateur
     // Ordre important pour respecter les contraintes de clés étrangères
@@ -97,21 +108,22 @@ export async function DELETE() {
         where: { userId },
       })
 
-      // 8. Arbres
+      // 8. Arbres. Leur bois est conservé, sans arbre : un lot entamé est figé
+      // par la base tant qu'il a un reliquat, il est donc détaché d'abord.
+      const boisEntames = await tx.productionBois.findMany({
+        where: { userId, arbreId: { not: null }, stockDisponibleCommercial: { not: null } },
+        select: { id: true, stockDisponibleCommercial: true },
+      })
+      for (const { id, stockDisponibleCommercial } of boisEntames) {
+        await tx.productionBois.update({ where: { id }, data: { stockDisponibleCommercial: null } })
+        await tx.productionBois.update({ where: { id }, data: { arbreId: null, stockDisponibleCommercial } })
+      }
       const arbres = await tx.arbre.deleteMany({
         where: { userId },
       })
 
       // 9. Notes
       const notes = await tx.note.deleteMany({
-        where: { userId },
-      })
-
-      // 10. Capteurs connectés (2026-10-23) : les connecteurs, et en cascade
-      // leurs capteurs, positions, agrégats journaliers et le brut arrivé
-      // depuis la suppression par lots. Leurs jetons cessent aussitôt de
-      // fonctionner : un webhook resté branché ne réécrit rien.
-      const connecteursCapteurs = await tx.connecteurCapteurs.deleteMany({
         where: { userId },
       })
 
@@ -126,12 +138,20 @@ export async function DELETE() {
         objets: objets.count,
         arbres: arbres.count,
         notes: notes.count,
-        connecteursCapteurs: connecteursCapteurs.count,
         lotsTransformes: lotsTransformes.count,
       }
     })
 
-    const details = { ...results, mesuresCapteurs }
+    // Capteurs après le reste : si la base refuse l'effacement ci-dessus, leurs
+    // mesures sont encore là. Le brut part par lots validés chacun seul (90
+    // jours comptent des centaines de milliers de lignes) ; un nouvel essai
+    // termine un effacement interrompu.
+    const mesuresCapteurs = await supprimerMesuresBrutesDuCompte(userId)
+    // Les connecteurs emportent capteurs, positions, agrégats et le brut arrivé
+    // entre-temps ; leurs jetons cessent aussitôt de fonctionner.
+    const connecteursCapteurs = await prisma.connecteurCapteurs.deleteMany({ where: { userId } })
+
+    const details = { ...results, connecteursCapteurs: connecteursCapteurs.count, mesuresCapteurs }
     const total = Object.values(details).reduce((sum, count) => sum + count, 0)
 
     return NextResponse.json({
@@ -140,6 +160,8 @@ export async function DELETE() {
       details,
     })
   } catch (error) {
+    const refusBase = refusDeLaBase(error)
+    if (refusBase) return NextResponse.json({ error: refusBase }, { status: 409 })
     console.error('DELETE /api/user/delete-data error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la suppression des données', details: "Erreur interne du serveur" },

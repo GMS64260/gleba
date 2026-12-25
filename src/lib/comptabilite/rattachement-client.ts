@@ -35,6 +35,72 @@ export function clientDesigneParNom<T extends { id: number; nom: string }>(clien
   return memes.length === 1 ? memes[0] : null
 }
 
+/** Ce qu'une liste de clients lit d'une fiche pour la nommer. */
+export interface FicheAChoisir {
+  id: number
+  nom: string
+  ville?: string | null
+  email?: string | null
+  telephone?: string | null
+}
+
+export interface OptionClient<T extends FicheAChoisir = FicheAChoisir> {
+  /** Texte montré ET renvoyé par la liste : unique pour chaque fiche. */
+  value: string
+  label: string
+  client: T
+}
+
+/**
+ * Fiches proposées par une liste de clients (vente de récolte, de fruits, de
+ * bois, devis, bon de livraison, facture, crédit en vente directe).
+ *
+ * Deux fiches peuvent porter le même nom : l'homonymie est admise à la création.
+ * Une liste qui montrait et renvoyait le nom seul prenait toujours la première
+ * fiche, et la facture partait au mauvais client. Un nom porté par plusieurs
+ * fiches est donc complété (ville, puis courriel ou téléphone, puis numéro de
+ * fiche) ; un nom unique reste tel quel.
+ */
+export function optionsClients<T extends FicheAChoisir>(clients: readonly T[]): OptionClient<T>[] {
+  // Comparés comme les noms : la liste ne distingue ni la casse ni les espaces.
+  const compter = (textes: string[]) => {
+    const n = new Map<string, number>()
+    for (const t of textes) n.set(normaliserNomClient(t), (n.get(normaliserNomClient(t)) ?? 0) + 1)
+    return (t: string) => n.get(normaliserNomClient(t)) ?? 0
+  }
+  const fichesDuNom = compter(clients.map((c) => c.nom))
+  const reperes = clients.map((c) => fichesDuNom(c.nom) > 1
+    ? [c.nom, c.ville, c.email?.trim() || c.telephone].map((v) => v?.trim()).filter(Boolean).join(' · ')
+    : c.nom)
+  const fichesDuRepere = compter(reperes)
+  return clients.map((client, i) => {
+    // Un homonyme sans ville ni contact garderait le nom nu, qu'une saisie libre désignerait par erreur.
+    const ambigu = fichesDuRepere(reperes[i]) > 1 || (fichesDuNom(client.nom) > 1 && normaliserNomClient(reperes[i]) === normaliserNomClient(client.nom))
+    const label = ambigu ? `${reperes[i]} · fiche n° ${client.id}` : reperes[i]
+    return { value: label, label, client }
+  })
+}
+
+/** Fiche choisie dans la liste, ou `null` pour un nom saisi librement. */
+export function clientChoisi<T extends FicheAChoisir>(options: readonly OptionClient<T>[], texte: string): T | null {
+  return options.find((o) => o.value === texte)?.client ?? null
+}
+
+/**
+ * Le nom saisi librement est-il celui de plusieurs fiches ? L'écran demande
+ * alors de choisir l'acheteur dans la liste : la vente n'en désignerait aucune.
+ * Un repère de la liste retouché (« Camille Martin · Lyon · camille@… ») se lit
+ * sur son nom : il partirait sinon tel quel, ville et courriel compris, comme
+ * nom de l'acheteur.
+ */
+export function nomDePlusieursFiches(clients: readonly FicheAChoisir[], texte: string): boolean {
+  const cible = normaliserNomClient(texte.split(' · ')[0])
+  return !!cible && clients.filter((c) => normaliserNomClient(c.nom) === cible).length > 1
+}
+
+/** Consigne affichée quand le nom saisi désigne plusieurs fiches. */
+export const CLIENT_HOMONYME_A_CHOISIR = 'Plusieurs fiches clients portent ce nom. Choisissez dans la liste celle de l’acheteur.'
+
 /** Adresse d'une fiche telle qu'imprimée sur la facture (voie, code postal, ville). */
 export function adresseDeFiche(client: { adresse?: string | null; codePostal?: string | null; ville?: string | null }): string {
   return [client.adresse, client.codePostal, client.ville].filter((p) => p && p.trim()).join(', ')

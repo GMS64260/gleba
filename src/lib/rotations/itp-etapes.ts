@@ -15,7 +15,8 @@
 
 import type { PrismaClient } from '@prisma/client'
 
-import { whereItpUtilisable } from '@/lib/itp-acces'
+import { especeDeLItineraire, whereItpUtilisable } from '@/lib/itp-acces'
+import { estVisibleReferentiel, type EntreeReferentiel } from '@/lib/referentiel-communaute'
 
 export interface EtapeRotation {
   annee: number
@@ -51,6 +52,21 @@ export async function etapesRotationInvalides(
   return etapes
     .filter((e) => e.itpId && !ok.has(e.itpId))
     .map((e) => ({ annee: e.annee, itpId: e.itpId as string }))
+}
+
+/**
+ * Étapes telles que ce lecteur les voit. La rotation est commune, mais l'auteur
+ * d'un itinéraire peut l'avoir repassé en privé depuis : il n'est alors ni montré
+ * ni proposé (revue du 2026-12-22). L'étape garde son `itpId`, ce n'est pas une
+ * jachère. Un itinéraire resté partagé dont l'espèce est privée se lit comme sur sa
+ * propre fiche : de quoi nommer l'espèce, pas plus.
+ */
+export function masquerItinerairesPrives<T extends { itp?: (EntreeReferentiel & { espece?: object | null }) | null }>(etapes: T[], userId: string): T[] {
+  return etapes.map((e) => {
+    if (!e.itp) return e
+    if (!estVisibleReferentiel(e.itp, userId)) return { ...e, itp: null }
+    return e.itp.espece ? { ...e, itp: { ...e.itp, espece: especeDeLItineraire(e.itp.espece as EntreeReferentiel, userId) } } : e
+  })
 }
 
 /** Message 400 unique pour la création et la modification d'une rotation. */

@@ -291,4 +291,81 @@ describe.skipIf(!active)('Fiabilité élevage sur PostgreSQL', () => {
       expect(comptes.some((c) => c.startsWith('411'))).toBe(!paye)
     }
   })
+
+  // Revue du 2026-12-19 : annuler la vente complète d'un lot en affinage le
+  // rendait « prêt », et la boutique proposait ses pièces.
+  it('annuler la vente complète d’un lot en affinage le rend en affinage', async () => {
+    const lot = await db.lotFromage.create({ data: { userId: auth.tenant, numeroLot: 'L-QA-' + randomUUID(), dateFabrication: new Date('2026-10-20'), typeFromage: 'Tomme', volumeLaitUtiliseL: 40, nbPieces: 4, poidsTotalKg: 4, etat: 'affinage' } })
+    const cave = () => db.lotFromage.findUniqueOrThrow({ where: { id: lot.id }, select: { etat: true, etatAvantEcoule: true, mouvements: { select: { nbPieces: true } } } })
+    const v = (await json(await ventes.POST(req('/api/elevage/ventes', 'POST', { date: '2026-10-28', type: 'fromage', lotFromageId: lot.id, quantite: 4, unite: 'pièce', prixUnitaire: 10, paye: false })), 201)).data
+    expect(await cave()).toEqual({ etat: 'ecoule', etatAvantEcoule: 'affinage', mouvements: [{ nbPieces: 4 }] })
+    const annulation = await json(await ventes.DELETE(req(`/api/elevage/ventes?id=${v.id}`, 'DELETE')), 200)
+    expect(annulation.info).toContain('en affinage')
+    expect(await cave()).toEqual({ etat: 'affinage', etatAvantEcoule: null, mouvements: [] })
+  })
+
+  describe('paie de lait et régime de TVA', () => {
+    const payer = async (prixBaseMille: number) => {
+      const paies = await import('@/app/api/elevage/paies-lait/route')
+      await json(await paies.POST(req('/api/elevage/paies-lait', 'POST', { annee: 2026, mois: 10, litres: 1000, prixBaseMille })), 201)
+    }
+    const recettes = () => db.venteManuelle.findMany({ where: { userId: auth.tenant, sourceType: 'paie_lait' }, select: { tauxTVA: true, montantHT: true, montantTVA: true, montant: true } })
+
+    // Revue du 2026-12-19 : la correction gardait l'ancien montant en recette et
+    // au FEC quand un changement de régime recalculait les paies au même moment.
+    it('une paie corrigée pendant un changement de régime garde son nouveau montant', async () => {
+      const { realignerMiroirsPaiesLait, upsertVenteFromPaieLait } = await import('@/lib/auto-compta')
+      await db.exploitation.update({ where: { userId: auth.tenant }, data: { regimeTva: 'franchise-293b' } })
+      await payer(500)
+      expect(await recettes()).toEqual([{ tauxTVA: 0, montantHT: 500, montantTVA: 0, montant: 500 }])
+      let verrouille!: () => void, liberer!: () => void
+      const verrou = new Promise<void>((r) => { verrouille = r })
+      const suite = new Promise<void>((r) => { liberer = r })
+      const correction = db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'gleba:reglements:' + auth.tenant}))`
+        verrouille()
+        await suite
+        await tx.paieLait.update({ where: { userId_annee_mois: { userId: auth.tenant, annee: 2026, mois: 10 } }, data: { prixBaseMille: 600, montantHT: 600 } })
+        await upsertVenteFromPaieLait(tx, auth.tenant, { annee: 2026, mois: 10, montantHT: 600, litres: 1000 })
+      }, { timeout: 10000 })
+      await verrou
+      const regime = db.$transaction(async (tx) => {
+        await tx.exploitation.update({ where: { userId: auth.tenant }, data: { regimeTva: 'reel-normal' } })
+        return realignerMiroirsPaiesLait(tx, auth.tenant)
+      }, { timeout: 10000 })
+      try {
+        let enAttente = false
+        for (let i = 0; i < 200 && !enAttente; i++) {
+          const lignes = await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*)::bigint AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'advisory'`
+          enAttente = Number(lignes[0].n) > 0
+          if (!enAttente) await new Promise((r) => setTimeout(r, 10))
+        }
+        expect(enAttente).toBe(true)
+      } finally { liberer() }
+      await correction
+      expect(await regime).toBe(1)
+      expect(await recettes()).toEqual([{ tauxTVA: 5.5, montantHT: 600, montantTVA: 33, montant: 633 }])
+    })
+
+    // Revue du 2026-12-19 : refaire les premiers pas en franchise ramenait à
+    // 500 € une paie passée de 527,50 €.
+    it('refaire les premiers pas demande la date du changement et garde les recettes passées', async () => {
+      const { PUT } = await import('@/app/api/exploitation/route')
+      // SIRET synthétique, clé de Luhn valide.
+      const premiersPas = (corps: object) => PUT(req('/api/exploitation', 'PUT', {
+        raisonSociale: 'Ferme synthétique QA', formeJuridique: 'EI', territoire: 'METROPOLE', siret: '73282932000074', regimeFiscal: 'micro-BA', regimeTva: 'franchise-293b',
+        adresseSiege: '1 voie QA', codePostal: '64000', ville: 'Commune QA', emailContact: 'qa@example.invalid', ...corps,
+      }))
+      await payer(500)
+      const avant = [{ tauxTVA: 5.5, montantHT: 500, montantTVA: 27.5, montant: 527.5 }]
+      expect(await recettes()).toEqual(avant)
+      const refus = await json(await premiersPas({ regimeTvaDepuisOrigine: true }), 409)
+      expect(refus.champ).toBe('regimeTvaDateEffet')
+      expect(await recettes()).toEqual(avant)
+      expect((await db.exploitation.findUniqueOrThrow({ where: { userId: auth.tenant } })).regimeTva).toBe('reel-normal')
+      await json(await premiersPas({ regimeTvaDateEffet: '2026-11-15' }), 200)
+      expect(await recettes()).toEqual(avant)
+      expect((await db.exploitation.findUniqueOrThrow({ where: { userId: auth.tenant } })).regimeTva).toBe('franchise-293b')
+    })
+  })
 })

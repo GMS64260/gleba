@@ -4,11 +4,12 @@
  * GET /api/stocks - Recupere tous les stocks per-user
  */
 
+import type { Prisma } from '@prisma/client'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { calculerStocksNet } from '@/lib/stocks-helpers'
-import { visibiliteReferentiel } from '@/lib/referentiel-communaute'
+import { estVisibleReferentiel, visibiliteReferentiel } from '@/lib/referentiel-communaute'
 import { enregistrerStockVariete, stockVarieteSchema } from '@/lib/stocks/stock-variete'
 import { enregistrerInventaireEspece, inventaireEspeceSchema, messageAjustementLots } from '@/lib/stocks/inventaire-espece'
 import { ESPECE_TYPES_MARAICHAGE, ESPECE_TYPES_VERGER } from '@/lib/validations/espece'
@@ -42,6 +43,39 @@ const especesAvecStock = (userId: string) => [
 const whereEspecesStock = (userId: string) => ({
   AND: [visibiliteReferentiel(userId), { OR: especesAvecStock(userId) }],
 })
+
+/**
+ * Variétés de l'onglet Semences : celles que le compte voit, espèce comprise
+ * (même règle que /api/varietes), les siennes, et celles dont il a une culture ou
+ * un stock. Quand leur auteur les retirait du partage, ou partait, la quantité
+ * saisie disparaissait de l'écran sans pouvoir être corrigée, et restait comptée
+ * en comptabilité (revue du 2026-12-22).
+ */
+const whereVarietesStock = (userId: string) => {
+  const visible = visibiliteReferentiel(userId)
+  const duCompte = { some: { userId } }
+  return { OR: [{ userId }, { AND: [visible, { espece: visible }] }, { userStocks: duCompte }, { cultures: duCompte }] }
+}
+
+const CHAMPS_VARIETE = {
+  id: true, nom: true, especeId: true, nbGrainesG: true, fournisseurId: true, userId: true, partageCommunaute: true,
+  espece: { select: { nom: true } },
+} satisfies Prisma.VarieteSelect
+
+/** Champs affichés d'une variété ; celle que son auteur a retirée ne donne plus que son nom. */
+function champsAffiches(v: Prisma.VarieteGetPayload<{ select: typeof CHAMPS_VARIETE }>, userId: string) {
+  const visible = estVisibleReferentiel(v, userId)
+  return {
+    id: v.id,
+    // Refactor clé technique : id = cuid opaque pour le perso ; on expose le
+    // nom lisible pour l'affichage (fallback sur l'id de l'officiel).
+    varieteNom: v.nom ?? v.id,
+    especeId: v.especeId,
+    especeNom: v.espece?.nom ?? v.especeId,
+    nbGrainesG: visible ? v.nbGrainesG : null,
+    fournisseurId: visible ? v.fournisseurId : null,
+  }
+}
 
 export async function PATCH(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -81,7 +115,9 @@ export async function PATCH(request: NextRequest) {
           { status: 400 },
         )
       }
-      const userStock = await enregistrerStockVariete(prisma, userId, String(id), saisie.data)
+      const variete = await prisma.variete.findFirst({ where: { AND: [{ id: String(id) }, whereVarietesStock(userId)] }, select: { id: true } })
+      if (!variete) return NextResponse.json({ error: 'Variété introuvable' }, { status: 404 })
+      const userStock = await enregistrerStockVariete(prisma, userId, variete.id, saisie.data)
       return NextResponse.json({ success: true, data: userStock })
     }
 
@@ -168,45 +204,17 @@ export async function GET(request: NextRequest) {
     // Helper: récupérer les stocks varietes per-user jointés avec la variete de reference
     const getVarieteStocks = async () => {
       const userStocks = await prisma.userStockVariete.findMany({
-        where: {
-          userId,
-          variete: {
-            AND: [
-              visibiliteReferentiel(userId),
-              ...(especeTypeFilter
-                ? [{ espece: { type: especeTypeFilter } }]
-                : []),
-            ],
-          },
-        },
-        include: {
-          variete: {
-            select: {
-              id: true,
-              nom: true,
-              especeId: true,
-              nbGrainesG: true,
-              fournisseurId: true,
-              espece: { select: { nom: true } },
-            },
-          },
-        },
+        where: { userId, ...(especeTypeFilter ? { variete: { espece: { type: especeTypeFilter } } } : {}) },
+        include: { variete: { select: CHAMPS_VARIETE } },
         orderBy: { variete: { especeId: 'asc' } },
       })
 
       return userStocks.map(us => ({
-        id: us.variete.id,
-        // Refactor clé technique : id = cuid opaque pour le perso ; on expose le
-        // nom lisible pour l'affichage (fallback sur l'id de l'officiel).
-        varieteNom: us.variete.nom ?? us.variete.id,
-        especeId: us.variete.especeId,
-        especeNom: us.variete.espece?.nom ?? us.variete.especeId,
+        ...champsAffiches(us.variete, userId),
         stockGraines: us.stockGraines,
         stockNbGraines: us.stockNbGraines,
         stockPlants: us.stockPlants,
         dateStock: us.dateStock,
-        nbGrainesG: us.variete.nbGrainesG,
-        fournisseurId: us.variete.fournisseurId,
       }))
     }
 
@@ -215,19 +223,14 @@ export async function GET(request: NextRequest) {
       const varietes = await prisma.variete.findMany({
         where: {
           AND: [
-            visibiliteReferentiel(userId),
+            whereVarietesStock(userId),
             ...(especeTypeFilter
               ? [{ espece: { type: especeTypeFilter } }]
               : []),
           ],
         },
         select: {
-          id: true,
-          nom: true,
-          especeId: true,
-          nbGrainesG: true,
-          fournisseurId: true,
-          espece: { select: { nom: true } },
+          ...CHAMPS_VARIETE,
           userStocks: {
             where: { userId },
             select: {
@@ -242,18 +245,11 @@ export async function GET(request: NextRequest) {
       })
 
       return varietes.map(v => ({
-        id: v.id,
-        // Refactor clé technique : id = cuid opaque pour le perso ; on expose le
-        // nom lisible pour l'affichage (fallback sur l'id de l'officiel).
-        varieteNom: v.nom ?? v.id,
-        especeId: v.especeId,
-        especeNom: v.espece?.nom ?? v.especeId,
+        ...champsAffiches(v, userId),
         stockGraines: v.userStocks[0]?.stockGraines ?? null,
         stockNbGraines: v.userStocks[0]?.stockNbGraines ?? null,
         stockPlants: v.userStocks[0]?.stockPlants ?? null,
         dateStock: v.userStocks[0]?.dateStock ?? null,
-        nbGrainesG: v.nbGrainesG,
-        fournisseurId: v.fournisseurId,
       }))
     }
 

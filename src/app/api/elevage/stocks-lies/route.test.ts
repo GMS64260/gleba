@@ -24,3 +24,9 @@ describe.each([['stocks', stocks, mocks.stocks], ['besoins', besoins, mocks.beso
     expect(await reponse.json()).toEqual([{ type: 'oeufs', ref: 'stock', disponible: 12 }])
   })
 })
+
+it('un membre qui n’a que l’élevage ne lit pas les fruits du verger', async () => {
+  mocks.auth.mockResolvedValue({ error: null, session: { user: { id: 'proprietaire', acteurId: 'membre', modulesExploitation: ['elevage'] } } })
+  mocks.stocks.mockResolvedValue([{ type: 'oeufs', ref: 'stock', disponible: 12 }, { type: 'fruit', ref: 'pomme', disponible: 30 }])
+  expect(await (await stocks()).json()).toEqual([{ type: 'oeufs', ref: 'stock', disponible: 12 }])
+})

@@ -123,7 +123,8 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
     const animauxActifs = lot.animaux.filter((a) => a.statut === 'actif').length
     const effectifs = await reconstituerEffectifsLots(session.user.id, [lot])
     const effectif = effectifs.get(lot.id)
-    const effectifReel = effectif?.effectifCalcule ?? lot.quantiteActuelle
+    // Un lot réformé ou terminé ne garde que ses fiches encore actives.
+    const effectifReel = lot.statut === 'actif' ? effectif?.effectifCalcule ?? lot.quantiteActuelle : animauxActifs
 
     return NextResponse.json({
       data: {
@@ -132,7 +133,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
         animauxNominatifsActifs: animauxActifs,
         // Part collective : même valeur que GET /api/elevage/lots et le plafond
         // d'abattage de lot (`effectifCollectif` du helper, 2026-10-20).
-        effectifCollectif: effectif?.effectifCollectif ?? Math.max(0, effectifReel - animauxActifs),
+        effectifCollectif: Math.max(0, effectifReel - animauxActifs),
         prixAchatParAnimal:
           lot.prixAchatTotal != null && lot.quantiteInitiale > 0
             ? lot.prixAchatTotal / lot.quantiteInitiale

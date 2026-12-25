@@ -13,7 +13,7 @@
  * Règle :
  *   1. un deep-link explicite (`?annee=`) fait toujours foi ;
  *   2. sinon on restaure l'année choisie dans le module (clé `localStorage`
- *      propre au module) ;
+ *      propre au module), tant que l'année civile n'a pas changé ;
  *   3. sinon l'année courante.
  *
  * La lecture de `localStorage` se fait dans un effet, jamais pendant le rendu
@@ -26,6 +26,7 @@ import * as React from "react"
 import { usePathname, useSearchParams } from "next/navigation"
 
 import { resolveDashboardYear } from "@/lib/dashboard-year"
+import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
 
 export interface AnneeModule {
   annee: number
@@ -54,7 +55,7 @@ export function useAnneeModule({
   const [restauree, setRestauree] = React.useState(false)
   React.useEffect(() => {
     try {
-      setAnneeMemorisee(localStorage.getItem(cleStockage))
+      setAnneeMemorisee(lireAnneeMemorisee(localStorage.getItem(cleStockage)))
     } catch {
       // localStorage indisponible (navigation privée, quota) : on garde le défaut
     } finally {
@@ -73,7 +74,7 @@ export function useAnneeModule({
   const definirAnnee = React.useCallback(
     (valeur: number) => {
       try {
-        localStorage.setItem(cleStockage, String(valeur))
+        localStorage.setItem(cleStockage, anneeAMemoriser(valeur))
       } catch {
         // ignore
       }

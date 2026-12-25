@@ -18,8 +18,9 @@ export type RecolteConciliee = {
  * Poste de conciliation d'une sortie du journal. Les natures d'un lot lié à un
  * document reprennent les statuts d'un lot libre ; celles de la caisse s'y
  * rangent. Toute autre nature (livraison, vente au marché) reste « livré ».
+ * Lu aussi par le cahier de culture, qui y prend les sorties hors vente.
  */
-const POSTE_PAR_NATURE: Record<string, string> = {
+export const POSTE_PAR_NATURE: Readonly<Record<string, string>> = {
   perte: 'perte',
   don: 'don',
   consomme: 'consomme',

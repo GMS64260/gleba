@@ -85,9 +85,10 @@ const columns: ColumnDef<BesoinPlant>[] = [
   {
     accessorKey: "nbPlants",
     header: "Nb plants",
-    cell: ({ getValue }) => (
-      <span className="font-medium">{(getValue() as number).toLocaleString()}</span>
-    ),
+    cell: ({ getValue }) => {
+      const val = getValue() as number
+      return val > 0 ? <span className="font-medium">{val.toLocaleString()}</span> : "-"
+    },
   },
   {
     accessorKey: "stockActuel",
@@ -102,6 +103,18 @@ const columns: ColumnDef<BesoinPlant>[] = [
     header: "À commander",
     cell: ({ row }) => {
       const val = row.original.aCommander
+      // Aucun plant calculé : dimensions ou quantité absentes, le besoin est inconnu, pas couvert.
+      if (row.original.nbPlants <= 0) {
+        return (
+          <Badge
+            variant="outline"
+            className="border-amber-400 text-amber-700"
+            title="Renseignez la planche, la longueur ou le nombre de plants de la culture"
+          >
+            À préciser
+          </Badge>
+        )
+      }
       if (val <= 0) {
         return <Badge variant="default" className="bg-green-600">OK</Badge>
       }
@@ -172,9 +185,9 @@ function PlantsContent() {
         b.especeNom ?? b.especeId,
         b.varieteNom ?? b.varieteId ?? "",
         b.semainePlantation?.toString() || "",
-        b.nbPlants,
+        b.nbPlants || "",
         b.stockActuel,
-        b.aCommander,
+        b.nbPlants > 0 ? b.aCommander : "à préciser",
         b.cultures.map((c) => c.plancheId || "sans planche").join(", "),
       ]),
     ])

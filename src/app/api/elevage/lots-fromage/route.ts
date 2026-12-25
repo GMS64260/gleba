@@ -4,10 +4,12 @@
  * GET   ?year=2026
  * POST  crée un lot : numéro auto L-YYYY-Www-NN, affecte des collectes
  *       et décrémente le volume disponible (les collectes affectées
- *       perdent leur statut "disponible").
+ *       perdent leur statut "disponible"). Date limite DLC ou DLUO, jamais
+ *       avant le jour de fabrication.
  */
 
 import { jourCivilStocke } from '@/lib/jour-civil'
+import { refusDatesLimitesFabrication } from '@/lib/elevage/date-limite-fromage'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -31,7 +33,7 @@ export async function GET(request: NextRequest) {
     where: { userId: session.user.id, dateFabrication: { gte: start, lte: end } },
     orderBy: { dateFabrication: 'desc' },
     include: {
-      collectes: { select: { id: true, date: true, quantiteLitres: true, animalId: true, lotId: true } },
+      collectes: { select: { id: true, date: true, quantiteLitres: true, animalId: true, lotId: true, ecarteAttente: true } },
       ventesProduit: { select: { id: true, date: true, quantite: true, prixTotal: true } },
     },
   })
@@ -50,17 +52,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Données invalides', details: parsed.error.flatten() }, { status: 400 })
     }
     const data = parsed.data
-    // Une date limite ne précède pas la fabrication : l'étiquette imprimait
-    // « à consommer de préférence avant le » une date antérieure (D247).
+    // Une date limite (DLC ou DLUO) ne précède pas la fabrication : l'étiquette
+    // imprimait une date antérieure (D247). La DLC n'était pas saisissable
+    // (revue du 2026-12-19) : elle était retirée sans erreur.
     const jourFabrication = jourCivilStocke(data.dateFabrication)
-    const jourLimite = jourCivilStocke(data.dluo)
-    if (jourFabrication && jourLimite && jourLimite < jourFabrication) {
-      const fr = (jour: string) => jour.split('-').reverse().join('/')
-      return NextResponse.json(
-        { error: `DLUO du ${fr(jourLimite)} : cette date précède la fabrication du ${fr(jourFabrication)}. Corrigez l'une des deux dates.`, champ: 'dluo' },
-        { status: 422 },
-      )
-    }
+    const refusDate = refusDatesLimitesFabrication(data.dateFabrication, { dlc: data.dlc, dluo: data.dluo })
+    if (refusDate) return NextResponse.json(refusDate, { status: 422 })
 
     const result = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session.user.id)
@@ -81,6 +78,23 @@ export async function POST(request: NextRequest) {
         const ecartees = collectes.filter((c) => c.ecarteAttente)
         if (ecartees.length > 0) {
           throw new Error(`${ecartees.length} collecte(s) sont écartées (temps d'attente vétérinaire) — non transformables.`)
+        }
+        // Revue du 2026-12-19 : une fabrication n'utilise pas le lait d'une
+        // traite postérieure. L'écran borne déjà sa sélection ; le serveur
+        // acceptait une fabrication du 3 avec le lait du 5. Jours civils
+        // comparés, le jour même est accepté.
+        if (jourFabrication) {
+          const posterieures = collectes
+            .map((c) => jourCivilStocke(c.date))
+            .filter((jour): jour is string => jour != null && jour > jourFabrication)
+            .sort()
+          if (posterieures.length > 0) {
+            const fr = (jour: string) => jour.split('-').reverse().join('/')
+            throw new ErreurElevage(
+              `Traite du ${fr(posterieures[0])} postérieure à la fabrication du ${fr(jourFabrication)} : un fromage ne peut pas contenir du lait trait après sa fabrication. Corrigez la date ou la sélection des collectes.`,
+              422,
+            )
+          }
         }
         // Revue du 2026-11-01 — une collecte est affectée entière à un seul lot :
         // le volume déclaré doit être celui des collectes choisies. L'API
@@ -117,6 +131,7 @@ export async function POST(request: NextRequest) {
           volumeLaitUtiliseL: data.volumeLaitUtiliseL,
           nbPieces: data.nbPieces,
           poidsTotalKg: data.poidsTotalKg,
+          dlc: data.dlc ?? null,
           dluo: data.dluo ?? null,
           statutBioSnapshot: data.statutBioSnapshot ?? null,
           traitementThermique: data.traitementThermique ?? 'cru',
@@ -162,13 +177,16 @@ export async function DELETE(request: NextRequest) {
       await verrouillerReglements(tx, session.user.id)
       const existing = await tx.lotFromage.findFirst({
         where: { id, userId: session.user.id },
-        include: { _count: { select: { ventesProduit: true, mouvements: true } } },
+        // Une sortie vide, acceptée avant le 2026-12-21, ne dit rien du stock.
+        include: { _count: { select: { ventesProduit: true, mouvements: { where: { NOT: { nbPieces: 0, poidsKg: 0 } } } } } },
       })
       if (!existing) throw new ErreurElevage('Lot non trouvé', 404)
       if (existing._count.ventesProduit || existing._count.mouvements) {
         throw new ErreurElevage('Ce lot possède des ventes ou des sorties de cave. Suppression refusée pour préserver la traçabilité.')
       }
       await tx.collecteLait.updateMany({ where: { lotFromageId: id, userId: session.user.id }, data: { lotFromageId: null } })
+      // Avant le lot : effacées en cascade, un contrôle du stock chercherait un lot déjà parti.
+      await tx.mouvementFromage.deleteMany({ where: { lotFromageId: id, userId: session.user.id, nbPieces: 0, poidsKg: 0 } })
       await tx.lotFromage.delete({ where: { id } })
     })
     return NextResponse.json({ success: true })

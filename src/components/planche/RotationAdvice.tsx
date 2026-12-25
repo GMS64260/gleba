@@ -242,12 +242,13 @@ export function RotationAdviceCompact({
         if (especeId) url.searchParams.set('especeId', especeId)
 
         const res = await fetch(url)
-        if (!res.ok) return
+        if (!res.ok) throw new Error(`Lecture impossible (${res.status})`)
         const data = await res.json()
         setAdvice(data)
         onAdviceLoaded?.(data)
       } catch {
-        // Silently fail
+        // Sans réponse, aucun conseil : celui de l'espèce choisie avant restait affiché.
+        setAdvice(null)
       } finally {
         setLoading(false)
       }

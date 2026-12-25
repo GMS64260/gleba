@@ -66,3 +66,14 @@ describe("computeLayout 3D", () => {
     })
   })
 })
+
+it("cadre l'emprise après rotation d'une planche et d'une clôture", () => {
+  const cadre = computeLayout({
+    planches: [{ id: "p", nom: "P", posX: 0, posY: 0, largeur: 2, longueur: 12, rotation2D: 90, cultures: [] }],
+    objets: [{ id: 3, nom: null, type: "cloture", posX: 6, posY: 0, largeur: 1, longueur: 11, rotation2D: 90, couleur: null }],
+    arbres: [],
+  })
+  expect(cadre.cx).toBeCloseTo(3.5)
+  expect(cadre.cz).toBeCloseTo(6)
+  expect(cadre.size).toBeCloseTo(17)
+})

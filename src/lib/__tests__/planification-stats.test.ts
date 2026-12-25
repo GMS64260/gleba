@@ -143,6 +143,10 @@ describe('getCulturesPrevues (inventaire annuel)', () => {
     mocked.planche.findMany.mockResolvedValue([
       plancheAvecCulture({ id: 460, recolteFaite: true }),
     ])
+    // Revue du 2026-12-19 : une culture créée sur une planche en rotation sort
+    // du mode 2, qui applique lui-même le filtre des projections restantes.
+    mocked.culture.findMany.mockImplementation(async ({ where }: { where: { recolteFaite?: boolean } }) =>
+      where?.recolteFaite === false ? [] : [{ ...cultureDirecte(460), annee: 2026, recolteFaite: true, terminee: null }])
 
     const inventaire = await getCulturesPrevues('u1', 2026, {
       includeAllCultures: true,
@@ -357,5 +361,58 @@ describe('getStatsPlanification (BUG-14 variétés DISTINCT)', () => {
         distinct: ['varieteId'],
       })
     )
+  })
+})
+
+// Revue du 2026-12-19 : sur une planche en rotation, une culture créée avec un
+// autre itinéraire que celui de l'étape prenait la dose, la durée, les
+// semaines et les rangs de l'étape ; une étape à deux itinéraires de la même
+// espèce la comptait deux fois.
+describe('culture créée sur une planche en rotation, avec son propre itinéraire', () => {
+  const itpCulture = { ...itpRotation, semaineSemis: 30, semainePlantation: null, semaineRecolte: 40, dureeCulture: 45, nbRangs: 4, espacement: 5 }
+  const planche = (details: Array<{ itpId: string; itp: typeof itpRotation }>) => ({
+    ...plancheAvecCulture({ id: 900 }),
+    rotation: { nbAnnees: 1, details: details.map((d) => ({ annee: 1, ...d })) },
+    cultures: [{ especeId: 'courge', espece: { nom: 'Courge' }, itpId: 'itp-courge-tardive' }],
+  })
+  const culture = { ...cultureDirecte(900), itpId: 'itp-courge-tardive', itp: itpCulture, nbRangs: null, espacement: null, annee: 2027 }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocked.espece.findMany.mockResolvedValue([])
+    terroirMocks.zoneEffectiveUser.mockResolvedValue(null)
+    mocked.culture.findMany.mockResolvedValue([culture])
+  })
+
+  it('la ligne de la culture porte son itinéraire, ses semaines, sa durée et ses rangs', async () => {
+    mocked.planche.findMany.mockResolvedValue([planche([{ itpId: 'itp-courge', itp: itpRotation }])])
+    const lignes = await getCulturesPrevues('u1', 2027, { includeAllCultures: true })
+    expect(lignes).toHaveLength(1)
+    expect(lignes[0]).toMatchObject({
+      cultureId: 900, existante: true, plancheId: 'A2', itpId: 'itp-courge-tardive',
+      semaineSemis: 30, semaineRecolte: 40, dureeCulture: 45, nbRangs: 4, espacement: 5,
+      rotationAnnee: 1, rotationNbAnnees: 1, rotationAncrage: 2027,
+    })
+  })
+
+  it('une étape à deux itinéraires de la même espèce ne compte la culture qu’une fois', async () => {
+    mocked.planche.findMany.mockResolvedValue([planche([
+      { itpId: 'itp-courge', itp: itpRotation },
+      { itpId: 'itp-courge-tardive', itp: itpCulture },
+    ])])
+    const lignes = await getCulturesPrevues('u1', 2027, { includeAllCultures: true })
+    expect(lignes.map((l) => l.cultureId)).toEqual([900])
+  })
+
+  it('une planche de la même rotation sans culture garde la suggestion de l’étape', async () => {
+    mocked.planche.findMany.mockResolvedValue([
+      planche([{ itpId: 'itp-courge', itp: itpRotation }]),
+      { ...plancheAvecCulture({ id: 0 }), id: 'planche-cuid-a3', nom: 'A3', cultures: [] },
+    ])
+    const lignes = await getCulturesPrevues('u1', 2027, { includeAllCultures: true })
+    expect(lignes.find((l) => l.plancheId === 'A3')).toMatchObject({
+      existante: false, cultureId: null, itpId: 'itp-courge', semaineSemis: 16, semaineRecolte: 36, dureeCulture: 120, varieteId: null,
+    })
+    expect(lignes.find((l) => l.plancheId === 'A2')).toMatchObject({ cultureId: 900, itpId: 'itp-courge-tardive' })
   })
 })

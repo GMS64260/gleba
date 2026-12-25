@@ -19,7 +19,9 @@ import prisma from '@/lib/prisma'
 import { modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { updateRecolteSchema, recoltePatchSchema } from '@/lib/validations'
 import { estSortieRecolte, STATUT_ECART_INVENTAIRE } from '@/lib/validations/recolte'
-import { jourSortie, preparerSortieLot } from '@/lib/recolte/sortie-lot'
+import { MESSAGE_PRECISION_LOT, instantSortie, jourSortie, lendemain, preparerSortieLot } from '@/lib/recolte/sortie-lot'
+import { estAuMillieme, retirerDuStock } from '@/lib/stocks/milliemes'
+import { dateIsoFacture } from '@/lib/facture-regles'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { createVenteFromRecolte, deleteAutoEntry } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
@@ -33,6 +35,7 @@ import {
   verrouillerCultures,
 } from '@/lib/cultures/execution'
 import { refusPeremptionAvantRecolte, refusRecolteAvantDebut } from '@/lib/recolte/date-coherente'
+import { CODE_RECOLTE_PERIMEE, refusVentePeremption } from '@/lib/recolte/peremption'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { cederLaLignee } from '@/lib/recolte/lignee'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
@@ -159,6 +162,10 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       if (data.quantite != null && (lot.unite ?? 'kg') !== 'kg' && !Number.isInteger(data.quantite)) {
         throw new ErreurCommerciale('Indiquez une quantité entière dans l’unité de ce lot.', 400)
       }
+      // Un ancien lot plus fin que le gramme reste corrigeable sur ses autres champs.
+      if (data.quantite != null && data.quantite !== lot.quantite && !(data.quantite > 0 && estAuMillieme(data.quantite))) {
+        throw new ErreurCommerciale(data.quantite > 0 ? MESSAGE_PRECISION_LOT : 'Indiquez une quantité supérieure à zéro.', 400)
+      }
       // Lot d'inventaire (né d'un comptage, sans culture) : il se corrige par un
       // nouveau comptage, jamais en le rattachant ou en le redatant ici. La fiche
       // renvoie toujours le jour : le même jour ne redate pas l'instant du lot.
@@ -185,6 +192,18 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       // Une ligne sortie (perte, consommation, don) ne se redate pas après son jour de sortie.
       if (data.date && lot.dateSortie && jourSortie(data.date) > jourSortie(lot.dateSortie)) {
         throw new ErreurCommerciale('Ce lot est sorti du stock avant cette date. Remettez-le en stock ou choisissez une date antérieure à sa sortie.', 400)
+      }
+      // Revue du 2026-12-19 : même règle pour un lot vendu. La vente efface le
+      // jour de sortie, si bien que la garde ci-dessus ne voyait jamais une
+      // récolte redatée APRÈS sa vente. Jugé seulement si le jour change : une
+      // fiche ancienne déjà incohérente reste modifiable sur ses autres champs.
+      if (
+        data.date && lot.statut === 'vendu' && lot.dateVente &&
+        jourSortie(data.date) !== jourSortie(lot.date) &&
+        jourSortie(data.date) > jourSortie(lot.dateVente)
+      ) {
+        const jourVente = jourSortie(lot.dateVente).split('-').reverse().join('/')
+        throw new ErreurCommerciale(`Ce lot a été vendu le ${jourVente} : la récolte ne peut pas être datée après ce jour. Corrigez la date, ou annulez d’abord sa vente.`, 400)
       }
       if (lot.statut === 'vendu' && (
         (data.quantite !== undefined && data.quantite !== lot.quantite) ||
@@ -255,7 +274,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       if (cultureCible != null && (cultureCible !== lot.cultureId || dateChange)) {
         const etat = await tx.culture.findFirst({
           where: { id: cultureCible, userId },
-          select: { recolteFaite: true, ...SELECT_ETAPES },
+          select: SELECT_ETAPES,
         })
         const recalage = etat?.recolteFaite ? ecrituresPassageAFait(etat, 'recolteFaite', dateCible) : {}
         if (Object.keys(recalage).length > 0) {
@@ -342,8 +361,13 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       if (statut === 'vendu' && (existing.unite ?? 'kg') !== 'kg' && !Number.isInteger(quantiteVendue)) {
         return refuser(`Un nombre entier de ${libelleUniteQuantite(existing.unite as UniteQuantite, 2)} est attendu.`, 400, { champ: 'quantiteVendue' })
       }
+      // Une part de lot se vend au gramme près, comme une sortie ; le lot entier
+      // part tel qu'il est, quelle que soit sa précision d'origine.
+      if (statut === 'vendu' && quantiteVendue !== existing.quantite && !estAuMillieme(quantiteVendue)) {
+        return refuser(MESSAGE_PRECISION_LOT, 400, { champ: 'quantiteVendue' })
+      }
       const reliquat = sortie?.ok ? sortie.reliquat
-        : statut === 'vendu' && existing.statut === 'en_stock' ? existing.quantite - quantiteVendue : 0
+        : statut === 'vendu' && existing.statut === 'en_stock' ? retirerDuStock(existing.quantite, quantiteVendue) : 0
       if (donnees.clientId != null && !await tx.client.findFirst({ where: { id: donnees.clientId, userId }, select: { id: true } })) {
         return refuser('Client introuvable', 400, { champ: 'clientId' })
       }
@@ -363,10 +387,40 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         const refusPeremption = refusPeremptionAvantRecolte(existing.date, donnees.datePeremption)
         if (refusPeremption) return refuser(refusPeremption, 400, { champ: 'datePeremption' })
       }
+      // Revue du 2026-12-19 : le jour de la vente se saisit (une vente de la
+      // veille saisie le 1er tombait dans le mois suivant) et se borne comme
+      // une sortie : pas avant la récolte du lot, pas dans le futur. Le jour
+      // même garde l'instant présent, un autre jour est stocké à minuit UTC.
+      // Jugé pour une vente nouvelle ou un jour changé seulement.
+      let dateVenteRetenue = donnees.dateVente ?? null
+      if (statut === 'vendu' && body.dateVente != null && donnees.dateVente) {
+        const jourVente = jourSortie(donnees.dateVente)
+        if (existing.statut === 'vendu' && existing.dateVente && jourSortie(existing.dateVente) === jourVente) {
+          dateVenteRetenue = existing.dateVente
+        } else {
+          if (jourVente < jourSortie(existing.date)) {
+            return refuser('La vente ne peut pas être antérieure à la récolte du lot.', 400, { champ: 'dateVente' })
+          }
+          if (jourVente > lendemain(dateIsoFacture(new Date()))) {
+            return refuser('Une vente réelle ne peut pas être datée dans le futur.', 400, { champ: 'dateVente' })
+          }
+          dateVenteRetenue = instantSortie(jourVente)
+        }
+      }
+      // Revue du 2026-12-24 : la publication refusait un lot périmé, la vente
+      // directe l'acceptait. Comparé au jour de la vente, pas à celui de la
+      // saisie. Comme le délai avant récolte, une vente déjà faite n'est pas
+      // rejugée quand on la corrige.
+      if (statut === 'vendu' && existing.statut !== 'vendu') {
+        const peremption = body.datePeremption !== undefined ? donnees.datePeremption : existing.datePeremption
+        const refusPerime = refusVentePeremption(peremption, dateVenteRetenue ?? new Date())
+        if (refusPerime) return refuser(refusPerime, 409, { champ: 'dateVente', code: CODE_RECOLTE_PERIMEE })
+      }
       const updateData: Record<string, unknown> = {}
       for (const champ of ['statut','dateVente','prixKg','prixTotal','clientId','clientNom','datePeremption','notes'] as const) {
         if (body[champ] !== undefined) updateData[champ] = donnees[champ]
       }
+      if (updateData.dateVente !== undefined && statut === 'vendu') updateData.dateVente = dateVenteRetenue
       let prixTotal: number | null = null
       let prixKg: number | null = null
       if (statut === 'vendu') {
@@ -388,7 +442,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         Object.assign(updateData, { prixTotal, prixKg })
         if (existing.factureId && (
           prixTotal !== existing.prixTotal || prixKg !== existing.prixKg ||
-          donnees.dateVente?.getTime() !== existing.dateVente?.getTime() ||
+          dateVenteRetenue?.getTime() !== existing.dateVente?.getTime() ||
           donnees.clientId !== existing.clientId || donnees.clientNom !== existing.clientNom
         )) return refuser('Cette vente est facturée : régularisez sa facture par un avoir avant de corriger les montants ou le client.', 409)
       }
@@ -407,10 +461,13 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           select: { paye: true, modeReglement: true },
         })
         const facture = await creerFacture(tx, {
-          userId, type: 'facture', clientId: donnees.clientId, clientNom: donnees.clientNom ?? undefined,
+          userId, type: 'facture', neeDUneVente: true, clientId: donnees.clientId, clientNom: donnees.clientNom ?? undefined,
           objet: `Vente de ${description}`, totalHT, totalTVA: prixTotal! - totalHT, totalTTC: prixTotal!,
           statut: suivi?.paye === false ? 'emise' : 'payee',
-          datePaiement: suivi?.paye === false ? null : donnees.dateVente,
+          datePaiement: suivi?.paye === false ? null : dateVenteRetenue,
+          // La facture garde sa date d'émission (aujourd'hui) ; le jour réel
+          // de la vente, s'il diffère, est sa date de livraison.
+          ...(dateVenteRetenue && jourSortie(dateVenteRetenue) !== dateIsoFacture(new Date()) ? { dateLivraison: dateVenteRetenue } : {}),
           modePaiement: modePaiementDepuisReglement(suivi?.modeReglement),
           lignes: [{ description, quantite: quantiteVendue,
             unite: libelleUniteQuantite((existing.unite ?? 'kg') as UniteQuantite, 1),
@@ -496,7 +553,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       if (recolte.cultureId === apercu?.cultureId) {
         const etat = await tx.culture.findFirst({
           where: { id: recolte.cultureId, userId },
-          select: { recolteFaite: true, ...SELECT_ETAPES },
+          select: SELECT_ETAPES,
         })
         if (etat?.recolteFaite && etat.dateRecolte && etat.dateRecoltePlan
           && jourCivilLocal(etat.dateRecolte) === jourCivilLocal(recolte.date)) {

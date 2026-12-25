@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
   findFirst: vi.fn(),
   count: vi.fn(),
+  update: vi.fn(),
+  updateMany: vi.fn(),
 }))
 
 vi.mock("@/lib/prisma", () => {
@@ -15,12 +17,15 @@ vi.mock("@/lib/prisma", () => {
       if (name === "$transaction") return (action: (tx: object) => Promise<unknown>) => action(client)
       if (name === "$executeRawUnsafe") return async () => 0
       if (name === "$executeRaw") return async () => 0
+      if (name === "$queryRaw") return async () => []
       return {
         findMany: (args: unknown) => mocks.findMany(name, args),
         findFirst: (args: unknown) => mocks.findFirst(name, args),
         count: (args: unknown) => mocks.count(name, args),
         create: (args: { data: Record<string, unknown> }) => mocks.create(name, args),
         createMany: (args: { data: Array<Record<string, unknown>>; skipDuplicates?: boolean }) => mocks.createMany(name, args),
+        update: async (args: unknown) => { mocks.update(name, args); return {} },
+        updateMany: async (args: unknown) => { mocks.updateMany(name, args); return { count: 0 } },
       }
     },
   })
@@ -42,7 +47,7 @@ describe("transfert des identifiants BigInt des capteurs", () => {
         { id: BigInt("9007199254740994"), capteurId: "cap-tiers", grandeur: "temperature_air", valeur: 30, unite: "°C" },
       ],
     }
-    mocks.findMany.mockImplementation(async (name: string) => mocks.rows[name] ?? [])
+    mocks.findMany.mockImplementation(async (name: string, args?: { where?: { userId?: string } }) => (args?.where?.userId === "cible" ? [] : mocks.rows[name] ?? []))
     mocks.count.mockImplementation(async (name: string) => (mocks.rows[name] ?? []).length)
     mocks.createMany.mockImplementation(async (_name: string, { data }: { data: unknown[] }) => ({ count: data.length }))
     mocks.create.mockImplementation(async (name: string, { data }: { data: Record<string, unknown> }) => ({
@@ -106,7 +111,7 @@ describe("sauvegarde restaurable des capteurs (revue du 2026-10-30)", () => {
       mesureCapteur: [{ id: BigInt(1), capteurId: "cap-1", grandeur: "temperature_air", valeur: 12, unite: "°C", mesureeA: new Date("2026-10-20T12:00:00Z") }],
       mesureCapteurJour: [{ id: 7, capteurId: "cap-1", grandeur: "temperature_air", jour: new Date("2026-07-01"), min: 1, max: 3, moyenne: 2, nombre: 96, unite: "°C" }],
     }
-    mocks.findMany.mockImplementation(async (name: string) => mocks.rows[name] ?? [])
+    mocks.findMany.mockImplementation(async (name: string, args?: { where?: { userId?: string } }) => (args?.where?.userId === "cible" ? [] : mocks.rows[name] ?? []))
     mocks.count.mockImplementation(async (name: string) => (mocks.rows[name] ?? []).length)
     mocks.create.mockImplementation(async (_name: string, { data }: { data: Record<string, unknown> }) => ({ ...data, id: data.id ?? 1 }))
     mocks.createMany.mockImplementation(async (_name: string, { data }: { data: unknown[] }) => ({ count: data.length }))
@@ -177,7 +182,7 @@ describe("connexion Stripe transférée (revue du 2026-10-30)", () => {
       }],
       compteBancaire: [{ id: "cb-source", userId: "source", nom: "Stripe · EUR", devise: "EUR", connexionStripeId: "cx-source" }],
     }
-    mocks.findMany.mockImplementation(async (name: string) => mocks.rows[name] ?? [])
+    mocks.findMany.mockImplementation(async (name: string, args?: { where?: { userId?: string } }) => (args?.where?.userId === "cible" ? [] : mocks.rows[name] ?? []))
     mocks.count.mockResolvedValue(0)
     mocks.create.mockImplementation(async (name: string, { data }: { data: Record<string, unknown> }) => ({
       ...data, id: data.id ?? (name === "connexionStripe" ? "cx-nouvelle" : 1),
@@ -221,7 +226,7 @@ describe("sauvegarde de compte : rien qui appartienne à l'instance ou aux autre
       fournisseur: [{ id: "Graines SA", email: "contact@graines.example", iban: "FR7630006000011234567890189", bic: "AGRIFRPP", ribCle: "89", banqueNom: "Banque" }],
       aliment: [{ id: "foin", nom: "Foin", ownerUserId: null }],
     }
-    mocks.findMany.mockImplementation(async (name: string) => mocks.rows[name] ?? [])
+    mocks.findMany.mockImplementation(async (name: string, args?: { where?: { userId?: string } }) => (args?.where?.userId === "cible" ? [] : mocks.rows[name] ?? []))
     mocks.count.mockImplementation(async (name: string) => (mocks.rows[name] ?? []).length)
   })
 
@@ -495,5 +500,118 @@ describe("la sauvegarde dit ce qu'elle ne contient pas (D77)", () => {
   it("ne dit rien pour un compte sans boutique", async () => {
     mocks.count.mockImplementation(async () => 0)
     expect((await exportAccount("source")).avertissements).toEqual([])
+  })
+})
+
+// Revue du 2026-12-19 : la clé d'une sortie de lot (« consommation:<id>:lot:<id> »)
+// gardait l'ancien numéro. Annuler la consommation restaurée ne rendait pas son
+// stock, et annuler celle qui avait pris ce numéro le rendait à tort.
+describe("sorties de lots liées à une consommation", () => {
+  it("la clé suit le nouveau numéro de la consommation, les autres clés restent", async () => {
+    vi.clearAllMocks()
+    const mouvement = (id: string, cleIdempotence: string | null) => ({
+      id, userId: "source", articleStockType: "recolte", articleStockId: "40", nature: "perte", cleIdempotence,
+      sourceNom: "Laitue", unite: "kg", quantite: 1, date: new Date("2026-12-01T10:00:00Z"),
+    })
+    const lignes: Record<string, Array<Record<string, unknown>>> = {
+      espece: [{ id: "laitue", nom: "Laitue", userId: null }],
+      consommation: [{ id: 9, userId: "source", especeId: "laitue", quantite: 1 }, { id: 12, userId: "source", especeId: "laitue", quantite: 2 }],
+      mouvementStockCommercial: [mouvement("m1", "consommation:12:lot:40"), mouvement("m2", "comptage:1700000000000:lot:40"), mouvement("m3", null)],
+    }
+    mocks.findMany.mockImplementation(async (name: string, args?: { where?: { userId?: string } }) => (args?.where?.userId === "cible" ? [] : lignes[name] ?? []))
+    mocks.count.mockResolvedValue(0)
+    mocks.createMany.mockImplementation(async (_name: string, { data }: { data: unknown[] }) => ({ count: data.length }))
+    let suivant = 12
+    mocks.create.mockImplementation(async (name: string, { data }: { data: Record<string, unknown> }) => ({ ...data, id: name === "consommation" ? suivant++ : data.id }))
+    await importAccount("cible", JSON.parse(JSON.stringify(await exportAccount("source"))))
+    const cles = mocks.create.mock.calls.filter(([name]) => name === "mouvementStockCommercial").map(([, args]) => (args as { data: { cleIdempotence: string | null } }).data.cleIdempotence)
+    expect(cles).toEqual(["consommation:13:lot:40", "comptage:1700000000000:lot:40", null])
+  })
+})
+
+// Revue du 2026-12-19 : une ancienne sauvegarde ne dit pas si une traite a été
+// écartée par un soin ou à la main ; sans reprise, le premier soin voisin la
+// remettait dans le lait utilisable.
+describe("traites écartées d'une ancienne sauvegarde", () => {
+  it("celle qu'aucun soin ne couvre est reprise comme écartée à la main, et c'est dit", async () => {
+    vi.clearAllMocks()
+    const traite = (id: string, jour: string, plus: object = {}) => ({ id, userId: "source", date: new Date(`${jour}T00:00:00Z`), traite: "Matin", animalId: null, lotId: 4, quantiteLitres: 8, ecarteAttente: true, lotFromageId: null, ...plus })
+    const lignes: Record<string, Array<Record<string, unknown>>> = {
+      especeAnimale: [{ id: "chevre", nom: "Chèvre", userId: null }],
+      lotAnimaux: [{ id: 4, userId: "source", especeAnimaleId: "chevre", nom: "Lot fictif", quantiteInitiale: 5, quantiteActuelle: 5 }],
+      soinAnimal: [{ id: 8, userId: "source", animalId: null, lotId: 4, date: new Date("2026-01-03T00:00:00Z"), finAttenteLait: new Date("2026-01-08T00:00:00Z"), type: "Traitement", fait: true }],
+      collecteLait: [traite("couverte", "2026-01-05"), traite("main", "2026-01-20"), traite("recente", "2026-01-21", { ecarteManuel: false })],
+    }
+    // Après la copie, la règle relit les traites et les soins restaurés.
+    const restaurees: Array<Record<string, unknown>> = []
+    mocks.findMany.mockImplementation(async (name: string, args: { where?: { userId?: string; id?: { in: string[] } } }) => {
+      if (args?.where?.userId !== "cible") return lignes[name] ?? []
+      if (name === "collecteLait") return restaurees.filter((t) => args.where!.id!.in.includes(t.id as string))
+      return name === "soinAnimal" ? lignes.soinAnimal.map((s) => ({ ...s, lotId: 104 })) : []
+    })
+    mocks.count.mockResolvedValue(0)
+    mocks.createMany.mockImplementation(async (_name: string, { data }: { data: unknown[] }) => ({ count: data.length }))
+    mocks.create.mockImplementation(async (name: string, { data }: { data: Record<string, unknown> }) => {
+      const creee = { ...data, id: name === "lotAnimaux" ? 104 : data.id ?? `nouvelle-${restaurees.length}` }
+      if (name === "collecteLait") restaurees.push(creee)
+      return creee
+    })
+    const sauvegarde = JSON.parse(JSON.stringify(await exportAccount("source")))
+    for (const t of sauvegarde.data.CollecteLait.slice(0, 2)) delete t.ecarteManuel
+    const { warnings } = await importAccount("cible", sauvegarde)
+    const idDe = (jour: string) => restaurees.find((t) => (t.date as Date).toISOString().startsWith(jour))!.id
+    expect(mocks.updateMany.mock.calls.filter(([name]) => name === "collecteLait").map(([, args]) => args))
+      .toEqual([{ where: { userId: "cible", id: { in: [idDe("2026-01-20")] } }, data: { ecarteManuel: true } }])
+    expect(warnings.join(" ")).toContain("1 traite écartée sans soin correspondant")
+  })
+})
+
+// Revue du 2026-12-19 : l'origine d'une facture manque aussi aux anciennes
+// sauvegardes ; sans elle, le FEC perdait l'encaissement une fois la vente effacée.
+describe("factures nées d'une vente dans une ancienne sauvegarde", () => {
+  it("celle qu'une vente portait est marquée, pas une facture saisie directement ni une origine déjà dite", async () => {
+    vi.clearAllMocks()
+    const facture = (id: number, plus: object = {}) => ({ id, userId: "source", numero: `F-2026-${id}`, type: "facture", clientNom: "Marché fictif", date: new Date("2026-12-05T00:00:00Z"), totalHT: 11.37, totalTVA: 0.63, totalTTC: 12, statut: "payee", modePaiement: "especes", mentionsSpecifiques: [], ...plus })
+    const lignes: Record<string, Array<Record<string, unknown>>> = {
+      facture: [facture(41), facture(42), facture(43, { neeDUneVente: false })],
+      venteProduit: [41, 43].map((factureId, i) => ({ id: 70 + i, userId: "source", date: new Date("2026-12-05T00:00:00Z"), type: "oeufs", quantite: 12, unite: "unite", prixUnitaire: 1, prixTotal: 12, factureId })),
+    }
+    mocks.findMany.mockImplementation(async (name: string, args: { where?: { userId?: string } }) => (args?.where?.userId === "cible" ? [] : lignes[name] ?? []))
+    mocks.count.mockResolvedValue(0)
+    mocks.createMany.mockImplementation(async (_name: string, { data }: { data: unknown[] }) => ({ count: data.length }))
+    mocks.create.mockImplementation(async (name: string, { data }: { data: Record<string, unknown> }) => ({ ...data, id: name === "facture" ? 100 + Number(String(data.numero).slice(-2)) : 900 }))
+    const sauvegarde = JSON.parse(JSON.stringify(await exportAccount("source")))
+    for (const f of sauvegarde.data.Facture.slice(0, 2)) delete f.neeDUneVente
+    await importAccount("cible", sauvegarde)
+    expect(mocks.updateMany.mock.calls.filter(([name]) => name === "facture").map(([, args]) => args))
+      .toEqual([{ where: { userId: "cible", id: { in: [141] } }, data: { neeDUneVente: true } }])
+  })
+
+  // Colonnes sans relation Prisma : recopiées telles quelles, elles désignaient la
+  // facture d'un autre rang, et le FEC lui prêtait l'encaissement de la récolte.
+  it("la récolte vendue désigne sa facture et son client sous leurs nouveaux numéros", async () => {
+    vi.clearAllMocks()
+    const jour = new Date("2026-12-05T00:00:00Z")
+    const lignes: Record<string, Array<Record<string, unknown>>> = {
+      espece: [{ id: "Radis", userId: null, partageCommunaute: true }],
+      client: [{ id: 5, userId: "source", nom: "Marché fictif" }],
+      facture: [{ id: 41, userId: "source", numero: "F-2026-41", type: "facture", clientNom: "Marché fictif", date: jour, totalHT: 11.37, totalTVA: 0.63, totalTTC: 12, statut: "payee", modePaiement: "especes", mentionsSpecifiques: [] }],
+      recolte: [
+        { id: 3, userId: "source", especeId: "Radis", date: jour, quantite: 5, unite: "kg", statut: "vendu", clientId: 5, factureId: 41 },
+        { id: 4, userId: "source", especeId: "Radis", date: jour, quantite: 2, unite: "kg", statut: "en_stock", clientId: null, factureId: null },
+      ],
+    }
+    mocks.findMany.mockImplementation(async (name: string, args: { where?: { userId?: string } }) => (args?.where?.userId === "cible" ? [] : lignes[name] ?? []))
+    mocks.count.mockResolvedValue(0)
+    mocks.createMany.mockImplementation(async (_name: string, { data }: { data: unknown[] }) => ({ count: data.length }))
+    const nouveaux: Record<string, number> = { client: 205, facture: 141, recolte: 303 }
+    mocks.create.mockImplementation(async (name: string, { data }: { data: Record<string, unknown> }) => ({ ...data, id: name === "recolte" ? nouveaux.recolte++ : nouveaux[name] ?? 900 }))
+    await importAccount("cible", JSON.parse(JSON.stringify(await exportAccount("source"))))
+
+    const restaurees = mocks.create.mock.calls.filter(([name]) => name === "recolte").map(([, { data }], i) => Object.assign(
+      { clientId: data.clientId, factureId: data.factureId },
+      ...mocks.update.mock.calls.filter(([name, args]) => name === "recolte" && args.where.id === 303 + i).map(([, args]) => args.data),
+    ))
+    expect(restaurees).toEqual([{ clientId: 205, factureId: 141 }, { clientId: null, factureId: null }])
   })
 })

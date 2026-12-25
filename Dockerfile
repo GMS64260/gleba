@@ -36,19 +36,23 @@ ENV NEXT_PUBLIC_FEATURE_BOUTIQUE=$NEXT_PUBLIC_FEATURE_BOUTIQUE
 
 # Mesure d'audience (docs/mesure-audience.md). Vides par défaut : aucune mesure,
 # aucune requête sortante. Lues au `next build`, comme toute variable NEXT_PUBLIC_*.
-ARG NEXT_PUBLIC_MATOMO_URL=
-ARG NEXT_PUBLIC_MATOMO_SITE_ID=
-ENV NEXT_PUBLIC_MATOMO_URL=$NEXT_PUBLIC_MATOMO_URL
-ENV NEXT_PUBLIC_MATOMO_SITE_ID=$NEXT_PUBLIC_MATOMO_SITE_ID
+ARG NEXT_PUBLIC_SYNALYSE_URL=
+ARG NEXT_PUBLIC_SYNALYSE_CLE=
+ARG NEXT_PUBLIC_SYNALYSE_CLE_ACCORD=
+ENV NEXT_PUBLIC_SYNALYSE_URL=$NEXT_PUBLIC_SYNALYSE_URL
+ENV NEXT_PUBLIC_SYNALYSE_CLE=$NEXT_PUBLIC_SYNALYSE_CLE
+ENV NEXT_PUBLIC_SYNALYSE_CLE_ACCORD=$NEXT_PUBLIC_SYNALYSE_CLE_ACCORD
 
 RUN npx prisma generate
 # Le contrôle TypeScript du référentiel dépasse le tas V8 implicite de 2 Go.
 # Ce plafond concerne le compilateur ; le builder garde ses limites Docker.
 ARG GLEBA_BUILD_NODE_HEAP_MB=3072
-# Exécuter le contrôle complet avant Turbopack : leurs mémoires ne se cumulent
-# plus. Un échec de typegen ou tsc interdit la compilation de l'image.
+# Exécuter le contrôle avant Turbopack : leurs mémoires ne se cumulent plus.
+# Un échec de typegen ou tsc interdit la compilation de l'image. Il porte sur
+# tout ce qui est livré, sans les fichiers de test (tsconfig.image.json) : avec
+# eux, le contrôle dépassait 3 Go et l'image ne se construisait plus.
 RUN NODE_OPTIONS="--max-old-space-size=${GLEBA_BUILD_NODE_HEAP_MB}" node node_modules/next/dist/bin/next typegen \
-    && NODE_OPTIONS="--max-old-space-size=${GLEBA_BUILD_NODE_HEAP_MB}" node node_modules/typescript/bin/tsc --noEmit
+    && NODE_OPTIONS="--max-old-space-size=${GLEBA_BUILD_NODE_HEAP_MB}" node node_modules/typescript/bin/tsc --noEmit -p tsconfig.image.json
 RUN GLEBA_TYPECHECK_PREALABLE=1 NODE_OPTIONS="--max-old-space-size=${GLEBA_BUILD_NODE_HEAP_MB}" node node_modules/next/dist/bin/next build
 
 # ==========================================
@@ -98,7 +102,10 @@ COPY --from=builder --chown=nextjs:nodejs /app/scripts ./scripts
 # Règle de la reprise BL-01 (scripts/reprise-recoltes-vendues-boutique.ts) : ces
 # modules (règle, verrous partagés) n'importent que les types de @prisma/client
 # et se référencent par chemins relatifs.
-COPY --from=builder --chown=nextjs:nodejs /app/src/lib/comptabilite/recoltes-vendues.ts /app/src/lib/comptabilite/reprise-recoltes-boutique.ts /app/src/lib/comptabilite/verrou-reglements.ts ./src/lib/comptabilite/
+# La règle de reprise et son script ne sont pas distribués : dans un clone
+# public, le motif [e] rend cette seule source facultative (BuildKit ignore un
+# motif sans correspondance). Les deux autres restent exigées. Issue #166.
+COPY --from=builder --chown=nextjs:nodejs /app/src/lib/comptabilite/recoltes-vendues.ts /app/src/lib/comptabilite/reprise-recoltes-boutiqu[e].ts /app/src/lib/comptabilite/verrou-reglements.ts ./src/lib/comptabilite/
 COPY --from=builder --chown=nextjs:nodejs /app/src/lib/stocks/verrou-commercial.ts ./src/lib/stocks/
 COPY --from=builder --chown=nextjs:nodejs /app/especes_enriched.csv /app/itps_enriched.csv /app/varietes_enriched.csv ./
 

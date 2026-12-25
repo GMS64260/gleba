@@ -11,15 +11,25 @@
  * ligne dans les inférences vs valeur stockée par auto-compta).
  *
  * Désormais les deux écrans appellent `computeTvaPeriode` → même
- * valeur affichée. L'arrondi se fait au moment de l'affichage
- * (chaque taux a sa propre somme arrondie à 2 décimales), pas par
- * ligne, ce qui élimine la dérive cumulée.
+ * valeur affichée.
+ *
+ * Revue du 2026-12-19 :
+ *  - arrondi PAR ÉCRITURE, comme le FEC (`ventilationEcritureFec`), puis
+ *    somme. Trois ventes de 1,00 € TTC à 5,5 % donnent 0,15 € ici comme au
+ *    compte 445700, et non plus 0,16 € ; Bilan et écran TVA restent égaux
+ *    entre eux puisqu'ils appellent cette fonction ;
+ *  - une opération sans contexte fiscal figé suit le régime de TVA en vigueur
+ *    À SA DATE (`regime-tva-historique`), pas celui de la fiche aujourd'hui.
  */
 
 import prisma from '@/lib/prisma'
 import { montantVenteFruit, periodeVenteVerger } from '@/lib/verger/montant-vente'
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
 import { collecteTvaFrancaise } from '@/lib/territoires'
+import { chargerHistoriqueRegimeTva, collecteTvaAu, periodesEntre, regimeTvaAu } from '@/lib/comptabilite/regime-tva-historique'
+import { chargerVentesExonerees } from '@/lib/comptabilite/tva-vente'
+import { cleSource } from '@/lib/comptabilite/suivi-ecriture'
+import { ventilationEcritureFec, ventilationSourceBruteFec } from '@/lib/comptabilite/fec'
 
 export interface TvaParTaux {
   base: number
@@ -91,10 +101,16 @@ export async function computeTvaPeriode(
     where: { userId },
     select: { regimeTva: true },
   })
-  const regimeTva = exploitation?.regimeTva ?? null
+  const regimeCourant = exploitation?.regimeTva ?? null
+  const historiqueTva = await chargerHistoriqueRegimeTva(prisma, userId)
+  // Régime de la fin de période : c'est lui qui explique une période hors champ.
+  const regimeTva = regimeTvaAu(historiqueTva, endDate, regimeCourant)
+  const collecteAu = (date: Date) => collecteTvaAu(historiqueTva, date, regimeCourant)
+  const regimesPeriode = new Set(periodesEntre(historiqueTva, startDate, endDate, regimeCourant).map((p) => p.regimeTva))
   // Hors champ CA3 : franchise 293 B, non-assujetti (DROM) et TGC (NC/Polynésie).
-  // Seuls les régimes réels collectent une TVA française déclarable.
-  const franchise = !collecteTvaFrancaise(regimeTva)
+  // Seuls les régimes réels collectent une TVA française déclarable. La période
+  // est hors champ quand AUCUN de ses jours n'est au réel.
+  const franchise = ![...regimesPeriode].some((r) => collecteTvaFrancaise(r))
 
   // ─── Sources collectées ─────────────────────────────────────────────
   const [
@@ -132,25 +148,27 @@ export async function computeTvaPeriode(
     }),
     prisma.venteProduit.findMany({
       where: { userId, date: { gte: startDate, lte: endDate }, factureId: null, annule: false },
-      select: { prixTotal: true, tauxTVA: true },
+      select: { prixTotal: true, tauxTVA: true, date: true },
     }),
     prisma.recolte.findMany({
       where: { userId, statut: 'vendu', dateVente: { gte: startDate, lte: endDate }, OR: [{ prixTotal: { not: null } }, { prixKg: { not: null } }], factureId: null },
-      select: { prixTotal: true, prixKg: true, quantite: true },
+      select: { id: true, prixTotal: true, prixKg: true, quantite: true, date: true, dateVente: true },
     }),
     prisma.recolteArbre.findMany({
       where: { userId, statut: 'vendu', ...periodeVenteVerger(startDate, endDate), factureId: null },
-      select: { quantite: true, prixKg: true, prixTotal: true },
+      select: { id: true, quantite: true, prixKg: true, prixTotal: true, date: true, dateVente: true },
     }),
     prisma.productionBois.findMany({
       where: { userId, statut: 'vendu', ...periodeVenteVerger(startDate, endDate), prixVente: { not: null }, factureId: null },
-      select: { prixVente: true },
+      select: { id: true, prixVente: true, date: true, dateVente: true },
     }),
     prisma.abattage.findMany({
       where: { userId, date: { gte: startDate, lte: endDate }, prixVente: { not: null }, factureId: null, annule: false, destination: 'vente' },
-      select: { prixVente: true },
+      select: { prixVente: true, date: true },
     }),
   ])
+  // Vente enregistrée pour un client exonéré : 0 %, comme au FEC et sur sa facture.
+  const exonerees = await chargerVentesExonerees(prisma, userId, { recolte: recoltesPotager, recolte_arbre: recoltesArbres, production_bois: venteBois })
 
   // ─── Sources déductibles ───────────────────────────────────────────
   // Audit compta 2026-06 (lot 5) : SSOT dépenses = Σ DepenseManuelle, AUTO
@@ -182,12 +200,15 @@ export async function computeTvaPeriode(
     fertilisations: 0,
   }
 
-  const addC = (taux: string, ht: number, tva: number) => {
+  // Chaque opération suit le régime en vigueur à sa date.
+  const addC = (taux: string, ht: number, tva: number, date: Date) => {
+    if (!collecteAu(date)) return
     if (!tvaCollectee[taux]) tvaCollectee[taux] = { base: 0, tva: 0 }
     tvaCollectee[taux].base += ht
     tvaCollectee[taux].tva += tva
   }
-  const addD = (taux: string, ht: number, tva: number) => {
+  const addD = (taux: string, ht: number, tva: number, date: Date) => {
+    if (!collecteAu(date)) return
     if (!tvaDeductible[taux]) tvaDeductible[taux] = { base: 0, tva: 0 }
     tvaDeductible[taux].base += ht
     tvaDeductible[taux].tva += tva
@@ -198,7 +219,8 @@ export async function computeTvaPeriode(
     const taux = String(v.tauxTVA ?? 5.5)
     const ht = v.montantHT ?? (v.montant / (1 + (v.tauxTVA ?? 5.5) / 100))
     const tva = v.montantTVA ?? (v.montant - ht)
-    addC(taux, ht, tva)
+    const ecrit = ventilationEcritureFec({ montant: v.montant, ht, tva }, 'vente')
+    addC(taux, ecrit.htCentimes / 100, ecrit.tvaCentimes / 100, v.date)
     if (v.tvaInferee) {
       nbInfereesCollectees++
       inferencesBreakdown.ventesManuelles++
@@ -211,29 +233,31 @@ export async function computeTvaPeriode(
     const totaux = f.totauxParTauxTva as Record<string, { ht: number; tva: number }> | null
     if (totaux && Object.keys(totaux).length > 0) {
       for (const [taux, t] of Object.entries(totaux)) {
-        addC(taux, sign * (t.ht || 0), sign * (t.tva || 0))
+        addC(taux, sign * (t.ht || 0), sign * (t.tva || 0), f.date)
       }
     } else {
-      addC('5.5', sign * f.totalHT, sign * f.totalTVA)
+      addC('5.5', sign * f.totalHT, sign * f.totalTVA, f.date)
       nbInfereesCollectees++
       inferencesBreakdown.facturesAnciennes++
     }
   }
 
-  // Sources brutes — TVA inférée
+  // Sources brutes — TVA inférée, ventilée et arrondie comme l'écriture du FEC.
+  const addBrute = (taux: number, ttc: number, date: Date) => {
+    const ecrit = ventilationEcritureFec({ montant: ttc, ...ventilationSourceBruteFec(ttc, taux) }, 'vente')
+    addC(String(taux), ecrit.htCentimes / 100, ecrit.tvaCentimes / 100, date)
+  }
   for (const v of ventesElevage) {
-    const ttc = v.prixTotal
-    const taux = v.tauxTVA ?? 5.5
-    const ht = ttc / (1 + taux / 100)
-    addC(String(taux), ht, ttc - ht)
+    // Comme le FEC : une vente à 0 € ou négative n'est pas une écriture.
+    if (!(v.prixTotal > 0)) continue
+    addBrute(v.tauxTVA ?? 5.5, v.prixTotal, v.date)
     nbInfereesCollectees++
     inferencesBreakdown.ventesElevage++
   }
   for (const r of recoltesPotager) {
     const ttc = r.prixTotal || r.quantite * (r.prixKg || 0)
     if (ttc > 0) {
-      const ht = ttc / 1.055
-      addC('5.5', ht, ttc - ht)
+      addBrute(exonerees.has(cleSource('recolte', r.id)) ? 0 : 5.5, ttc, r.dateVente ?? r.date)
       nbInfereesCollectees++
       inferencesBreakdown.recoltesPotager++
     }
@@ -241,8 +265,7 @@ export async function computeTvaPeriode(
   for (const r of recoltesArbres) {
     const ttc = montantVenteFruit(r)
     if (ttc > 0) {
-      const ht = ttc / 1.055
-      addC('5.5', ht, ttc - ht)
+      addBrute(exonerees.has(cleSource('recolte_arbre', r.id)) ? 0 : 5.5, ttc, r.dateVente ?? r.date)
       nbInfereesCollectees++
       inferencesBreakdown.recoltesArbres++
     }
@@ -250,8 +273,7 @@ export async function computeTvaPeriode(
   for (const b of venteBois) {
     const ttc = b.prixVente || 0
     if (ttc > 0) {
-      const ht = ttc / (1 + TAUX_TVA_BOIS_PAR_DEFAUT / 100)
-      addC(String(TAUX_TVA_BOIS_PAR_DEFAUT), ht, ttc - ht)
+      addBrute(exonerees.has(cleSource('production_bois', b.id)) ? 0 : TAUX_TVA_BOIS_PAR_DEFAUT, ttc, b.dateVente ?? b.date)
       nbInfereesCollectees++
       inferencesBreakdown.venteBois++
     }
@@ -259,8 +281,7 @@ export async function computeTvaPeriode(
   for (const a of venteAbattage) {
     const ttc = a.prixVente || 0
     if (ttc > 0) {
-      const ht = ttc / 1.055
-      addC('5.5', ht, ttc - ht)
+      addBrute(5.5, ttc, a.date)
       nbInfereesCollectees++
       inferencesBreakdown.venteAbattage++
     }
@@ -272,17 +293,18 @@ export async function computeTvaPeriode(
     const taux = String(d.tauxTVA ?? 20)
     const ht = d.montantHT ?? (d.montant / (1 + (d.tauxTVA ?? 20) / 100))
     const tva = d.montantTVA ?? (d.montant - ht)
-    addD(taux, ht, tva)
+    const ecrit = ventilationEcritureFec({ montant: d.montant, ht, tva }, 'depense')
+    addD(taux, ecrit.htCentimes / 100, ecrit.tvaCentimes / 100, d.date)
     // Case 19 CA3 : la TVA sur immobilisations (matériel) se déclare à part
-    if (d.categorie === 'materiel') deductibleImmobilisations += tva
+    if (collecteAu(d.date) && d.categorie === 'materiel') deductibleImmobilisations += ecrit.tvaCentimes / 100
     if (d.tvaInferee) {
       nbInfereesDeductibles++
       inferencesBreakdown.depensesManuelles++
     }
   }
 
-  // Totaux : arrondi GLOBAL par taux puis somme (pas d'arrondi par ligne).
-  // Cela élimine la dérive 0,91 € identifiée par l'audit comptable.
+  // Chaque écriture est déjà au centime (comme le FEC) : cet arrondi par taux
+  // ne fait qu'effacer le bruit binaire des sommes.
   for (const k of TAUX_KEYS) {
     tvaCollectee[k] = {
       base: Math.round(tvaCollectee[k].base * 100) / 100,

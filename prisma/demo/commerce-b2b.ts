@@ -188,14 +188,21 @@ export async function seedB2B(ctx: Contexte): Promise<{ documents: number; factu
   const notes: string[] = []
   let documents = 0, factures = 0
 
-  /** Choisit la première alternative servie dans la fenêtre, au plus tôt après `cible`. */
+  /**
+   * Choisit la première alternative servie dans la fenêtre, au plus tôt après
+   * `cible`. À défaut des `minimum` lignes voulues, une seule suffit : selon le
+   * jour du reseed, il ne reste parfois que des carottes en stock, et une
+   * facture courte vaut mieux qu'une facture et son virement absents.
+   */
   async function planifier(cible: string, max: string, alternatives: Voeu[][], minimum = 1) {
-    for (const voeux of alternatives) {
-      const j = await stock.premierJour(cible, max, voeux, minimum)
-      if (!j) continue
-      // Un jour ouvré : pas de livraison ni de facture le dimanche.
-      const ouvre = ouvreSuivant(j) <= max ? ouvreSuivant(j) : ouvrePrecedent(max) >= j ? ouvrePrecedent(max) : j
-      return { jour: ouvre, voeux }
+    for (const seuil of new Set([minimum, 1])) {
+      for (const voeux of alternatives) {
+        const j = await stock.premierJour(cible, max, voeux, seuil)
+        if (!j) continue
+        // Un jour ouvré : pas de livraison ni de facture le dimanche.
+        const ouvre = ouvreSuivant(j) <= max ? ouvreSuivant(j) : ouvrePrecedent(max) >= j ? ouvrePrecedent(max) : j
+        return { jour: ouvre, voeux }
+      }
     }
     return null
   }

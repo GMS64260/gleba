@@ -41,6 +41,7 @@ import { formatQuantite } from "@/lib/recolte/quantites"
 import { jourEnvoye } from "./corps-culture-semer"
 import { alerteSaisonCulture } from "@/lib/cultures/saison-culture"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { formatNombre } from "@/lib/format-utils"
 
 type DateMode = "calculated" | "manual"
 
@@ -778,7 +779,7 @@ export function AssistantStepDates({
                   <Ruler className="h-3 w-3" />
                   Surface
                 </div>
-                <div className="font-medium">{surface.toFixed(1)} m²</div>
+                <div className="font-medium">{formatNombre(surface, 1)} m²</div>
               </div>
               <div>
                 <div className="flex items-center justify-center gap-1 text-muted-foreground text-xs mb-1">
@@ -896,7 +897,7 @@ function PlancheValidationIndicator({
           </span>
         </div>
         <span className="text-xs text-muted-foreground">
-          {(usedByExisting + usedByNew).toFixed(2)}m / {totalUsable.toFixed(2)}m utilisé
+          {formatNombre(usedByExisting + usedByNew, 2)} m / {formatNombre(totalUsable, 2)} m utilisés
         </span>
       </div>
 
@@ -906,13 +907,13 @@ function PlancheValidationIndicator({
           <div
             className="h-full bg-slate-400 transition-all duration-300"
             style={{ width: `${existingPct}%` }}
-            title={`Cultures existantes: ${usedByExisting.toFixed(2)}m`}
+            title={`Cultures existantes : ${formatNombre(usedByExisting, 2)} m`}
           />
         )}
         <div
           className={`h-full ${usageColor} transition-all duration-300`}
           style={{ width: `${newPct}%` }}
-          title={`Cette culture: ${usedByNew.toFixed(2)}m`}
+          title={`Cette culture : ${formatNombre(usedByNew, 2)} m`}
         />
       </div>
 
@@ -921,12 +922,12 @@ function PlancheValidationIndicator({
         {usedByExisting > 0 && (
           <div className="flex items-center gap-1">
             <div className="w-2.5 h-2.5 rounded-sm bg-slate-400" />
-            Existant ({usedByExisting.toFixed(2)}m)
+            Existant ({formatNombre(usedByExisting, 2)} m)
           </div>
         )}
         <div className="flex items-center gap-1">
           <div className={`w-2.5 h-2.5 rounded-sm ${usageColor}`} />
-          Cette culture ({usedByNew.toFixed(2)}m)
+          Cette culture ({formatNombre(usedByNew, 2)} m)
         </div>
       </div>
 

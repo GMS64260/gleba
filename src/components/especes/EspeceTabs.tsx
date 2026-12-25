@@ -135,13 +135,35 @@ export function AssociationsEspeceTab({ especeId }: { especeId: string }) {
 
 export function BioagresseursEspeceTab({ especeId }: { especeId: string }) {
   const [items, setItems] = React.useState<BioagresseurItem[] | null>(null)
+  const [erreur, setErreur] = React.useState(false)
 
   React.useEffect(() => {
+    let annule = false
+    setErreur(false)
     fetch(`/api/maraichage/especes/${encodeURIComponent(especeId)}/bioagresseurs`)
-      .then((r) => (r.ok ? r.json() : { data: [] }))
-      .then((j) => setItems(j.data || []))
+      .then((r) => {
+        if (!r.ok) throw new Error("bioagresseurs")
+        return r.json()
+      })
+      .then((j) => {
+        if (!annule) setItems(j.data || [])
+      })
+      .catch(() => {
+        // Un échec ne doit pas se lire « Aucun bioagresseur référencé ».
+        if (!annule) setErreur(true)
+      })
+    return () => {
+      annule = true
+    }
   }, [especeId])
 
+  if (erreur) {
+    return (
+      <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+        Les bioagresseurs de cette espèce n&apos;ont pas pu être chargés. Rechargez la page pour réessayer.
+      </p>
+    )
+  }
   if (!items) return <Skeleton className="h-40 w-full" />
 
   return (

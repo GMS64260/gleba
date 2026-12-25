@@ -11,9 +11,13 @@ const mocks = vi.hoisted(() => ({
   lotFindFirst: vi.fn(),
   lotUpdate: vi.fn(),
   venteCreate: vi.fn(),
+  venteFindFirst: vi.fn(),
+  venteUpdate: vi.fn(),
   mouvementCreate: vi.fn(),
+  mouvementDeleteMany: vi.fn(),
   executeRaw: vi.fn(),
   createVente: vi.fn(),
+  collectesEcartees: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -28,19 +32,24 @@ vi.mock("@/lib/prisma", () => {
     caisseLot: { findMany: async () => [] },
     caisseAffectation: { findMany: vi.fn().mockResolvedValue([]) },
     $executeRaw: mocks.executeRaw,
+    $queryRaw: vi.fn(async () => []),
     lotFromage: { findFirst: mocks.lotFindFirst, update: mocks.lotUpdate },
-    venteProduit: { create: mocks.venteCreate },
-    mouvementFromage: { create: mocks.mouvementCreate },
+    venteProduit: { create: mocks.venteCreate, findFirst: mocks.venteFindFirst, update: mocks.venteUpdate },
+    mouvementFromage: { create: mocks.mouvementCreate, deleteMany: mocks.mouvementDeleteMany },
+    collecteLait: { findMany: mocks.collectesEcartees },
+    // Aucune commande de la boutique en cours : rien n'est promis.
+    ligneCommandeBoutique: { findMany: vi.fn().mockResolvedValue([]) },
   }
   return {
     default: {
       lotFromage: { findFirst: mocks.lotFindFirst },
+      venteProduit: { findFirst: mocks.venteFindFirst },
       $transaction: (fn: (t: typeof tx) => unknown) => fn(tx),
     },
   }
 })
 
-import { POST } from "./route"
+import { DELETE, POST } from "./route"
 
 const corpsCave = (surcharge: Record<string, unknown> = {}) => ({
   date: "2026-10-19",
@@ -71,6 +80,7 @@ describe("POST /api/elevage/ventes — fromage", () => {
     mouvements = []
     lotSurcharge = {}
     mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.collectesEcartees.mockResolvedValue([])
     mocks.lotFindFirst.mockImplementation(async () => ({
       id: "lot-1",
       userId: "user-1",
@@ -115,6 +125,13 @@ describe("POST /api/elevage/ventes — fromage", () => {
     expect(mocks.mouvementCreate.mock.calls[0][0].data).toMatchObject({ nbPieces: 2, poidsKg: 0, type: "sortie_vente" })
     // 2 pièces sur 4 : le lot n'est pas écoulé.
     expect(mocks.lotUpdate).not.toHaveBeenCalled()
+  })
+
+  it("FB-5WCAQ8 : 0,25 kg à 19,90 € vaut 4,98 € dans la vente et dans son écriture", async () => {
+    lotSurcharge = { nbPieces: 1, poidsTotalKg: 1.2 }
+    expect((await POST(requete(corpsCave({ quantite: 0.25, unite: "kg", prixUnitaire: 19.9 })))).status).toBe(201)
+    expect(mocks.venteCreate.mock.calls[0][0].data).toMatchObject({ prixTotal: 4.98 })
+    expect(mocks.createVente).toHaveBeenCalledWith("user-1", expect.objectContaining({ prixTotal: 4.98 }), expect.anything())
   })
 
   // Décision du 2026-10-30 : une vente démarre payée, sauf vente à crédit.
@@ -181,6 +198,63 @@ describe("POST /api/elevage/ventes — fromage", () => {
     mouvements = [{ nbPieces: 3, poidsKg: 0 }]
     const res = await POST(requete(corpsCave({ quantite: 1 })))
     expect(res.status).toBe(201)
-    expect(mocks.lotUpdate).toHaveBeenCalledWith({ where: { id: "lot-1" }, data: { etat: "ecoule" } })
+    expect(mocks.lotUpdate).toHaveBeenCalledWith({ where: { id: "lot-1" }, data: { etat: "ecoule", etatAvantEcoule: "pret" } })
+  })
+
+  // Revue du 2026-12-19 : un soin saisi après coup écarte une traite déjà
+  // transformée ; la vente du fromage passait sans rien signaler.
+  describe("lot fabriqué avec du lait écarté", () => {
+    beforeEach(() => {
+      mocks.collectesEcartees.mockResolvedValue([{ quantiteLitres: "10" }])
+    })
+
+    it("demande une confirmation (422 FROMAGE_LAIT_ECARTE) sans rien écrire", async () => {
+      const res = await POST(requete(corpsCave({ quantite: 1 })))
+
+      expect(res.status).toBe(422)
+      const corps = await res.json()
+      expect(corps.code).toBe("FROMAGE_LAIT_ECARTE")
+      expect(corps.error).toContain("une traite écartée (10 L)")
+      expect(corps.details).toEqual({ collectes: 1, litres: 10 })
+      expect(mocks.collectesEcartees).toHaveBeenCalledWith({
+        where: { userId: "user-1", lotFromageId: "lot-1", ecarteAttente: true },
+        select: { quantiteLitres: true },
+      })
+      expect(mocks.venteCreate).not.toHaveBeenCalled()
+      expect(mocks.mouvementCreate).not.toHaveBeenCalled()
+    })
+
+    it("enregistre la vente une fois confirmée, sans relire les collectes", async () => {
+      const res = await POST(requete(corpsCave({ quantite: 1, confirmerLaitEcarte: true })))
+
+      expect(res.status).toBe(201)
+      expect(mocks.collectesEcartees).not.toHaveBeenCalled()
+      expect(mocks.venteCreate).toHaveBeenCalledTimes(1)
+    })
+  })
+})
+
+// Revue du 2026-12-19 : annuler la vente complète d'un lot en affinage le
+// rendait « prêt », et la boutique proposait ses pièces sans fin d'affinage.
+describe("DELETE /api/elevage/ventes — vente de fromage annulée", () => {
+  it.each([
+    ["encore en affinage", "affinage", "affinage", true],
+    ["déjà prêt", "pret", "pret", false],
+    ["épuisé avant que l'état quitté soit noté", null, "affinage", true],
+  ])("rend à la cave un lot %s dans l'état qu'il avait", async (_cas, etatAvantEcoule, attendu, signale) => {
+    vi.clearAllMocks()
+    let mouvements = [{ nbPieces: 4, poidsKg: 0 }]
+    const lot = { id: "lot-1", userId: "user-1", nbPieces: 4, poidsTotalKg: 0.3, etat: "ecoule", etatAvantEcoule }
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.venteFindFirst.mockResolvedValue({ id: 7, userId: "user-1", type: "fromage", lotFromageId: "lot-1", factureId: null, animalId: null, annule: false })
+    mocks.lotFindFirst.mockImplementation(async () => ({ ...lot, mouvements }))
+    mocks.mouvementDeleteMany.mockImplementation(async () => { mouvements = [] })
+
+    const reponse = await DELETE(new NextRequest("http://localhost/api/elevage/ventes?id=7", { method: "DELETE" }))
+
+    expect(reponse.status).toBe(200)
+    expect(mocks.mouvementDeleteMany).toHaveBeenCalledWith({ where: { venteProduitId: 7, userId: "user-1" } })
+    expect(mocks.lotUpdate).toHaveBeenCalledWith({ where: { id: "lot-1" }, data: { etat: attendu, etatAvantEcoule: null } })
+    expect("info" in (await reponse.json())).toBe(signale)
   })
 })

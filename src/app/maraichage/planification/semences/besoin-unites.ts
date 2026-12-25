@@ -43,7 +43,7 @@ export function formatUnites(nombre: number, besoin: BesoinEnUnites): string {
  * pour une ligne pourtant « à commander ». Sous 0,1 g, la valeur garde ses
  * milligrammes, arrondie au-dessus pour ne jamais retomber à zéro.
  */
-export function grammesCsv(v: number): string {
-  if (v > 0 && v < 0.1) return String(Math.ceil(v * 1000) / 1000)
-  return v.toFixed(1)
+export function grammesCsv(v: number): number {
+  if (v > 0 && v < 0.1) return Math.ceil(v * 1000) / 1000
+  return Number(v.toFixed(1))
 }

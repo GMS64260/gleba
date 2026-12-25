@@ -22,6 +22,7 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('GET /api/jardin — année choi
   const annee = new Date().getFullYear()
   let db: PrismaClient
   let cultureCourante: number
+  let cultureHiver: number
   let cultureFuture: number
   let cultureVivace: number
 
@@ -44,6 +45,9 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('GET /api/jardin — année choi
       data: { userId: comptes[0], plancheId: planches[0], especeId, annee, terminee },
     })
     cultureCourante = (await creer(annee)).id
+    // Plantée à l'automne, récoltée l'été suivant : sur le plan des deux années.
+    cultureHiver = (await db.culture.create({ data: { userId: comptes[0], plancheId: planches[0], especeId: annuelle, annee,
+      datePlantation: new Date(Date.UTC(annee, 9, 20)), dateRecolte: new Date(Date.UTC(annee + 1, 5, 20)) } })).id
     cultureFuture = (await creer(annee + 1)).id
     cultureVivace = (await creer(annee - 3, vivace)).id
     await creer(annee + 1, annuelle, 'oui')
@@ -67,11 +71,11 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('GET /api/jardin — année choi
     return await res.json() as { id: string; cultures: { id: number; espece: { vivace: boolean } }[] }[]
   }
 
-  it('affiche N+1 seulement sur N+1 et garde les vivaces non terminées', async () => {
+  it('affiche N+1 seulement sur N+1, garde les vivaces non terminées et la culture d’hiver', async () => {
     const courant = await lire(`?annee=${annee}`)
     const futur = await lire(`?annee=${annee + 1}`)
-    expect(courant[0].cultures.map(c => c.id).sort()).toEqual([cultureCourante, cultureVivace].sort())
-    expect(futur[0].cultures.map(c => c.id).sort()).toEqual([cultureFuture, cultureVivace].sort())
+    expect(courant[0].cultures.map(c => c.id).sort()).toEqual([cultureCourante, cultureHiver, cultureVivace].sort())
+    expect(futur[0].cultures.map(c => c.id).sort()).toEqual([cultureFuture, cultureHiver, cultureVivace].sort())
     expect(futur[0].cultures.find(c => c.id === cultureVivace)?.espece.vivace).toBe(true)
     expect(await lire()).toEqual(courant)
   })

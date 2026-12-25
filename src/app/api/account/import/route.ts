@@ -17,6 +17,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { refusSiPasProprietaire } from "@/lib/exploitation/garde-session"
+import { messageCompteDejaRempli } from "@/lib/portabilite/compte-deja-rempli"
 import { ErreurCompteDejaRempli, importAccount, isValidExportPayload } from "@/lib/account-transfer"
 import { MESSAGES_REFUS_DEMO, refusSiCompteDemo } from "@/lib/demo-garde"
 
@@ -84,8 +85,7 @@ export async function POST(request: NextRequest) {
     if (e instanceof ErreurCompteDejaRempli) {
       return NextResponse.json(
         {
-          error:
-            "Ce compte contient déjà des données de ferme : la restauration est annulée et rien n'a été modifié. Restaurez la sauvegarde sur un compte vierge, ou videz d'abord ce compte (Paramètres > Zone de danger).",
+          error: messageCompteDejaRempli(e.existants),
           code: "COMPTE_DEJA_REMPLI",
           existants: e.existants,
         },

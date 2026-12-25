@@ -53,6 +53,12 @@ export const COMPTES_VENTES: Record<string, { num: string; lib: string }> = {
   // Autres produits (708 / 758)
   autre: { num: '708000', lib: 'Autres produits d\'activité annexe' },
   transformation: { num: '701500', lib: 'Ventes de produits transformés' },
+  // Revue du 2026-12-19 : clés de catégorie de la boutique en ligne. Sans ces
+  // alias, une tomme ou un pot de miel vendus en ligne sortaient au 708000
+  // (activité annexe) alors que la même vente depuis l'atelier sort au 701500
+  // ou au 701600. Correspondance à la lecture : aucune donnée n'est réécrite.
+  transformations: { num: '701500', lib: 'Ventes de produits transformés' },
+  miel: { num: '701600', lib: 'Ventes de produits de la ruche' },
 }
 
 /** Comptes de charges (classe 6) — achats. */

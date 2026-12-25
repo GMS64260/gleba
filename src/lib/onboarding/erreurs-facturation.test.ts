@@ -27,6 +27,12 @@ describe("erreurs de l'identité de facturation", () => {
     expect(resumeErreurs(erreurs)).toContain("Code postal : Code postal à 5 chiffres")
   })
 
+  it("la date du régime de TVA a son libellé et reçoit le focus", () => {
+    const erreurs = { regimeTvaDateEffet: "Indiquez à partir de quelle date ce régime s’applique." }
+    expect(premierChampEnErreur(erreurs)).toBe("regimeTvaDateEffet")
+    expect(resumeErreurs(erreurs)).toBe("Date du régime de TVA : Indiquez à partir de quelle date ce régime s’applique.")
+  })
+
   it("réponse sans détail exploitable : aucune erreur inventée", () => {
     expect(erreursDepuisReponse(null)).toEqual({})
     expect(erreursDepuisReponse({ error: "Erreur" })).toEqual({})

@@ -452,3 +452,55 @@ describe('Factures : actualisation des créances après mutation', () => {
     expect(lecturesEmises()).toBe(2)
   })
 })
+
+describe('Factures : listes des créances et des factures émises', () => {
+  const lignesVente = (nombre: number) => Array.from({ length: nombre }, (_, i) => ({
+    id: i + 1, date: `${new Date().getFullYear()}-01-05T00:00:00.000Z`, categorie: 'legumes',
+    description: `Panier fictif ${i + 1}`, montant: 20, monnaie: 'EUR', clientNom: `Restaurant fictif ${i + 1}`,
+  }))
+
+  it('nomme le client d’une vente à crédit saisie à la main', async () => {
+    // Champ réellement rendu par GET /api/comptabilite/ventes-manuelles : `clientNom`.
+    ventesManuelles = lignesVente(1) as never
+    await ouvrir()
+    expect((await montantDu('20,00')).getByRole('row', { name: /Restaurant fictif 1/ })).toBeTruthy()
+  })
+
+  it('compte toutes les ventes à crédit, au-delà des 100 premières', async () => {
+    const toutes = lignesVente(130)
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => {
+      const chemin = String(url)
+      if (!chemin.startsWith('/api/comptabilite/ventes-manuelles?')) return habituel(url, init)
+      // Comme la route : 100 lignes sans `limit`.
+      const limite = Number(new URL(chemin, 'http://localhost').searchParams.get('limit') ?? 100)
+      return Response.json({ data: toutes.slice(0, limite) })
+    })
+    await ouvrir()
+    await montantDu('2 600,00')
+  })
+
+  it.each([
+    ['/api/comptabilite/factures?year=all'], ['/api/comptabilite/ventes-manuelles'], ['/api/elevage/ventes'],
+  ])('ne dit pas « tout est payé » quand %s n’a pas répondu', async (panne) => {
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) =>
+      String(url).startsWith(panne) ? Response.json({ error: 'Panne fictive' }, { status: 500 }) : habituel(url, init))
+    render(createElement(FacturesPage))
+    expect(await screen.findByText('Impossible de charger les créances. Actualisez la page.')).toBeTruthy()
+    expect(screen.queryByText('Toutes les factures sont payées !')).toBeNull()
+    const carte = screen.getByText('Montant total dû').parentElement!.parentElement!
+    expect(carte.textContent).toContain('—')
+  })
+
+  it('ne dit pas « aucune facture » quand la liste de l’année n’a pas pu être lue', async () => {
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) =>
+      String(url) === `/api/comptabilite/factures?year=${new Date().getFullYear()}`
+        ? Response.json({ error: 'Panne fictive' }, { status: 500 }) : habituel(url, init))
+    await ouvrir()
+    const panneau = onglet('Factures émises')
+    expect(await panneau.findByText('Impossible de charger les factures. Actualisez la page.')).toBeTruthy()
+    expect(panneau.queryByText('Aucune facture émise cette année.')).toBeNull()
+  })
+})

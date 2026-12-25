@@ -17,6 +17,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import {
   categorieLunaire,
+  decalageDansLAnnee,
   decalageItpPourLecteur,
   CATEGORIE_LUNAIRE_LABEL,
   type CategorieLunaire,
@@ -118,7 +119,7 @@ export function SemisLunaireEncart({
   const semisParCat = React.useMemo(() => {
     const map = new Map<CategorieLunaire, Set<string>>()
     for (const itp of itps) {
-      const decalage = decalageItpPourLecteur(itp, zone, lecteurId ?? null) + reglageFin
+      const decalage = decalageDansLAnnee(itp, decalageItpPourLecteur(itp, zone, lecteurId ?? null) + reglageFin)
       if (itp.semaineSemis == null) continue
       const dist = distanceSemainesDecalee(semaineCourante, itp.semaineSemis, decalage, semainesAnnee)
       if (dist > horizonSemaines) continue

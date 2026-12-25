@@ -37,25 +37,19 @@ import { createPlancheSchema, type CreatePlancheInput } from "@/lib/validations"
 import { TYPES_PLANCHE, TYPES_IRRIGATION, PRESETS_DIMENSIONS_PLANCHE } from "@/lib/assistant-helpers"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { parcelleParDefautPlanche } from "@/lib/planches/parcelle-par-defaut"
+import { formatNombre } from "@/lib/format-utils"
+
+// Sentinelle Radix : un SelectItem ne peut pas porter une valeur vide.
+const AUCUNE_PARCELLE = "__aucune__"
 
 export default function NewPlanchePage() {
   const router = useRouter()
   const { toast } = useToast()
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const [ilotOptions, setIlotOptions] = React.useState<{value: string, label: string}[]>([])
-  const [parcelles, setParcelles] = React.useState<{id: string, nom: string, usage: string | null}[]>([])
-
-  React.useEffect(() => {
-    Promise.all([
-      fetch("/api/planches?pageSize=500").then(r => r.json()),
-      fetch("/api/carte").then(r => r.json()),
-    ]).then(([planchesData, parcellesData]) => {
-      const planches = planchesData.data || planchesData || []
-      const unique = [...new Set(planches.map((p: { ilot?: string | null }) => p.ilot).filter(Boolean))] as string[]
-      setIlotOptions(unique.sort().map(v => ({ value: v, label: v })))
-      setParcelles(Array.isArray(parcellesData) ? parcellesData : [])
-    }).catch(() => {})
-  }, [])
+  // `null` tant que la liste n'est pas lue (ou illisible) : ne pas annoncer « aucune parcelle ».
+  const [parcelles, setParcelles] = React.useState<{id: string, nom: string, usage: string | null, couches?: string[]}[] | null>(null)
 
   const form = useForm<CreatePlancheInput>({
     resolver: zodResolver(createPlancheSchema),
@@ -72,6 +66,21 @@ export default function NewPlanchePage() {
       parcelleGeoId: null,
     },
   })
+
+  React.useEffect(() => {
+    fetch("/api/planches?pageSize=500").then(r => r.json()).then(planchesData => {
+      const planches = planchesData.data || planchesData || []
+      const unique = [...new Set(planches.map((p: { ilot?: string | null }) => p.ilot).filter(Boolean))] as string[]
+      setIlotOptions(unique.sort().map(v => ({ value: v, label: v })))
+    }).catch(() => {})
+    fetch("/api/carte").then(r => (r.ok ? r.json() : null)).then(liste => {
+      if (!Array.isArray(liste)) return
+      setParcelles(liste)
+      // La seule parcelle possible est déjà choisie : laissée vide, la planche
+      // restait hors de la parcelle sans que rien ne le dise.
+      if (!form.getFieldState('parcelleGeoId').isDirty) form.setValue('parcelleGeoId', parcelleParDefautPlanche(liste))
+    }).catch(() => {})
+  }, [form])
 
   // Dimensions par défaut de Paramètres > Plan du jardin, comme l'ajout depuis
   // le plan : la liste partait toujours de 0,8 × 10 m. Les réglages se lisent
@@ -206,7 +215,14 @@ export default function NewPlanchePage() {
                   )}
                 />
 
-                {parcelles.length > 0 && (
+                {parcelles?.length === 0 && (
+                  <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                    Aucune parcelle enregistrée : la météo et l&apos;arrosage ne pourront pas suivre cette planche.{" "}
+                    <Link href="/parcelles" className="font-medium underline underline-offset-2">Créer une parcelle</Link>
+                  </p>
+                )}
+
+                {parcelles && parcelles.length > 0 && (
                   <FormField
                     control={form.control}
                     name="parcelleGeoId"
@@ -214,8 +230,8 @@ export default function NewPlanchePage() {
                       <FormItem>
                         <FormLabel>Parcelle</FormLabel>
                         <Select
-                          value={field.value || ""}
-                          onValueChange={(value) => field.onChange(value || null)}
+                          value={field.value || AUCUNE_PARCELLE}
+                          onValueChange={(value) => field.onChange(value === AUCUNE_PARCELLE ? null : value)}
                         >
                           <FormControl>
                             <SelectTrigger>
@@ -223,6 +239,7 @@ export default function NewPlanchePage() {
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
+                            <SelectItem value={AUCUNE_PARCELLE}>Aucune parcelle</SelectItem>
                             {parcelles.map((p) => (
                               <SelectItem key={p.id} value={p.id}>
                                 {p.nom}{p.usage ? ` (${p.usage})` : ''}
@@ -317,7 +334,7 @@ export default function NewPlanchePage() {
 
                 <div className="p-4 bg-slate-100 rounded-lg text-center">
                   <div className="text-sm text-muted-foreground">Surface calculée</div>
-                  <div className="text-2xl font-bold">{surface.toFixed(1)} m²</div>
+                  <div className="text-2xl font-bold">{formatNombre(surface, 1)} m²</div>
                 </div>
               </CardContent>
             </Card>

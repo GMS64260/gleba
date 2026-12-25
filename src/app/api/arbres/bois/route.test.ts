@@ -102,6 +102,14 @@ describe("POST /api/arbres/bois — type de production", () => {
     expect(mocks.productionCreate).not.toHaveBeenCalled()
   })
 
+  it("refuse une coupe datée après aujourd'hui, comme une récolte de fruits", async () => {
+    const res = await creer({ ...CORPS_ECRAN, date: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10) })
+
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({ champ: "date", error: expect.stringContaining("au plus tard aujourd’hui") })
+    expect(mocks.productionCreate).not.toHaveBeenCalled()
+  })
+
   it("accepte un lot mesuré au poids seul, virgule décimale comprise", async () => {
     const res = await creer({ ...CORPS_ECRAN, volumeM3: null, poidsKg: "12,5" })
 

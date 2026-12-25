@@ -24,6 +24,7 @@ vi.mock('@/lib/comptabilite/suivi-reglement-source', () => ({
   suiviReglementParCle: vi.fn(async () => mocks.dossier),
   suiviReglementActif: vi.fn(async () => (mocks.dossier?.actifs ? mocks.dossier : null)),
 }))
+vi.mock('@/lib/boutique/stock-promis', () => ({ lirePromessesBoutique: vi.fn(async () => null), controlerPromessesBoutique: vi.fn() }))
 vi.mock('@/lib/verger/dar', () => ({ verdictDarFruit: vi.fn(async () => ({ niveau: 'rien', avertissements: [], blocages: [], rappels: [], traitements: [] })) }))
 vi.mock('@/lib/prisma', () => {
   const tx = {
@@ -92,5 +93,21 @@ describe('péremption d’une récolte de fruits corrigée par le PATCH', () => 
 
   it('accepte une péremption le jour de la récolte', async () => {
     await expect(modifierVenteVerger('fruit', 'u1', 'u1', 3, { datePeremption: '2026-10-01' })).rejects.toBe(SUITE)
+  })
+})
+
+describe('prix d’une vente de fruits (FB-3G3DKR)', () => {
+  beforeEach(() => { mocks.lot = { ...mocks.lot!, statut: 'en_stock', quantite: 2.5, prixKg: 1.51 }; mocks.historique = null })
+  const ecrit = async (saisie: Record<string, unknown>) => {
+    await expect(modifierVenteVerger('fruit', 'u1', 'u1', 3, { statut: 'vendu', ...saisie })).rejects.toBe(SUITE)
+    return mocks.update.mock.calls[0][0].data
+  }
+
+  it('2,5 kg à 1,51 €/kg : 3,78 € et le tarif saisi est gardé', async () => {
+    expect(await ecrit({ prixKg: 1.51, prixTotal: 3.78 })).toMatchObject({ prixTotal: 3.78, prixKg: 1.51 })
+  })
+
+  it('un total saisi différent fait foi et donne son tarif', async () => {
+    expect(await ecrit({ prixKg: 1.51, prixTotal: 5 })).toMatchObject({ prixTotal: 5, prixKg: 2 })
   })
 })

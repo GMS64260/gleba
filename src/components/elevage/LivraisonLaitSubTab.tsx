@@ -60,6 +60,7 @@ export function LivraisonLaitSubTab() {
   const [paies, setPaies] = React.useState<Paie[]>([])
   const [paieStats, setPaieStats] = React.useState<{ montantTotal: number; litresTotal: number; prixMoyenMille: number | null } | null>(null)
   const [livStats, setLivStats] = React.useState<{ nb: number; litresTotal: number } | null>(null)
+  const [nonCharge, setNonCharge] = React.useState(false)
 
   const [livForm, setLivForm] = React.useState({ date: todayLocalISO(), litres: "", laiterie: "", tb: "", tp: "", cellules: "", germes: "" })
   const [paieForm, setPaieForm] = React.useState({ mois: new Date().getMonth() + 1, litres: "", prixBaseMille: "700", primeQualite: "0", penalite: "0", laiterie: "" })
@@ -79,6 +80,7 @@ export function LivraisonLaitSubTab() {
       return { livraisonsLues, paiesLues }
     },
     (reponse) => {
+      setNonCharge(reponse.etat === "erreur")
       if (reponse.etat === "pret") {
         setLivraisons(reponse.donnees.livraisonsLues.data || [])
         setLivStats(reponse.donnees.livraisonsLues.stats || null)
@@ -177,6 +179,10 @@ export function LivraisonLaitSubTab() {
     if (dejaSaisie && !(await confirmDialog(
       `Une paie est déjà enregistrée pour ${MOIS[paieForm.mois - 1]}${dejaSaisie.laiterie ? ` (${dejaSaisie.laiterie})` : ""}. L'enregistrer de nouveau la remplace, avec sa recette en comptabilité. Continuer ?`,
     ))) return
+    if (montantEstime < 0 && !(await confirmDialog(
+      `Cette paie est négative (${formatMontant(montantEstime)} hors taxe) : les pénalités dépassent le prix du lait. Elle sera enregistrée comme une baisse de vos ventes de lait, dans vos comptes et dans l’export comptable. Continuer ?`,
+      { title: "Paie négative", confirmLabel: "Enregistrer la paie", variant: "warning" },
+    ))) return
     const res = await fetch("/api/elevage/paies-lait", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ annee, mois: paieForm.mois, ...paieLue, laiterie: paieForm.laiterie || null }),
@@ -201,6 +207,12 @@ export function LivraisonLaitSubTab() {
           {[0, -1, -2, -3, -4, -5].map((d) => <option key={d} value={new Date().getFullYear() + d}>{new Date().getFullYear() + d}</option>)}
         </select>
       </div>
+
+      {nonCharge && (
+        <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          Les livraisons et les paies n’ont pas pu être chargées. Rechargez la page.
+        </p>
+      )}
 
       {/* Paie du lait */}
       <Card>
@@ -228,6 +240,7 @@ export function LivraisonLaitSubTab() {
               <Button size="sm" onClick={submitPaie} disabled={envoi !== null}>{formatMontant(montantEstime)}</Button>
             </div>
           </div>
+          {montantEstime < 0 && <p role="status" className="text-sm text-amber-800">Paie négative : les pénalités dépassent le prix du lait. Elle sera enregistrée comme une baisse de vos ventes de lait.</p>}
           {paies.length > 0 && (
             <div className="overflow-x-auto">
               <table className="min-w-full text-sm">

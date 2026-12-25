@@ -18,6 +18,7 @@
  */
 
 import { randomBytes } from "node:crypto"
+import { Prisma } from "@prisma/client"
 import { annulerCommandeBoutique, confirmCommandeBoutique, livrerCommandeBoutique } from "../../src/lib/commande-boutique"
 import { alea, graine, IDENTITE, journal, prisma, Y, type Contexte } from "./contexte"
 import {
@@ -38,6 +39,14 @@ const PRODUITS: Produit[] = [
   { cle: "jus", nom: "Jus de pomme bio (1 L)", description: "Pommes du verger pressées à l'automne, pasteurisé.", prix: 4, unite: "L", categorie: "transformations", stock: 24, stockFinal: 16, ordre: 8 },
   { cle: "confiture", nom: "Confiture de prunes (250 g)", description: "Reines-claudes et mirabelles du verger, 60 % de fruits.", prix: 4.5, unite: "bocal", categorie: "transformations", stock: 15, stockFinal: 9, ordre: 9 },
 ]
+
+/**
+ * Taux de taxe des produits, tous alimentaires (5,5 %). Sous le régime réel de la
+ * ferme, la commande publique refuse un produit sans taux : la boutique de
+ * démonstration ne prenait aucune commande (FB-MS8SDZ). La colonne n'existe pas
+ * dans le schéma public seul : elle n'est écrite que si le client Prisma la porte.
+ */
+const TAXE: object = "tauxTVA" in Prisma.ProduitBoutiqueScalarFieldEnum ? { tauxTVA: 5.5 } : {}
 
 /** Clients de la boutique ; les quatre premiers ont déjà leur fiche (identite.ts). */
 const CLIENTS: Array<{ nom: string; email: string; tel: string }> = [
@@ -115,7 +124,7 @@ export async function seedBoutique(ctx: Contexte): Promise<{ commandes: number; 
   const produits = new Map<string, { id: number; p: Produit }>()
   for (const p of PRODUITS) {
     const row = await prisma.produitBoutique.create({
-      data: { userId, boutiqueId: boutique.id, nom: p.nom, description: p.description, prix: p.prix, unite: p.unite, stockDispo: p.stock, categorie: p.categorie, ordre: p.ordre, actif: true, statutBio: "AB" },
+      data: { userId, boutiqueId: boutique.id, nom: p.nom, description: p.description, prix: p.prix, unite: p.unite, stockDispo: p.stock, categorie: p.categorie, ordre: p.ordre, actif: true, statutBio: "AB", ...TAXE },
     })
     produits.set(p.cle, { id: row.id, p })
   }

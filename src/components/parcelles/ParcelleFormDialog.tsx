@@ -44,6 +44,7 @@ export function ParcelleFormDialog({ open, parcelle, onClose }: ParcelleFormDial
   const solHerite =
     [typeSol, solEnregistre].find((v) => v && !TYPE_SOL_OPTIONS.some((opt) => opt.value === v)) ?? null
   const [geometry, setGeometry] = useState<string | null>(null)
+  const [contourEnCours, setContourEnCours] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
   const isEdit = !!parcelle
@@ -73,6 +74,12 @@ export function ParcelleFormDialog({ open, parcelle, onClose }: ParcelleFormDial
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+
+    // Sommets déplacés sans « Valider » : la fiche se fermait en perdant le nouveau contour sans un mot.
+    if (contourEnCours) {
+      toast({ variant: "destructive", title: "Contour non validé", description: "Terminez le contour sur la carte, ou touchez Annuler sous la carte, puis enregistrez." })
+      return
+    }
 
     const formData = { nom: nom.trim(), geometry: geometry || "", couches, typeSol: typeSol || null }
     const validation = createParcelleSchema.safeParse(formData)
@@ -207,7 +214,13 @@ export function ParcelleFormDialog({ open, parcelle, onClose }: ParcelleFormDial
             <ParcelleFormMap
               geometry={geometry}
               onGeometryChange={setGeometry}
+              onContourEnCours={setContourEnCours}
             />
+            {!geometry && (
+              <p className="text-xs text-muted-foreground">
+                Dessinez le contour sur la carte pour pouvoir enregistrer la parcelle.
+              </p>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

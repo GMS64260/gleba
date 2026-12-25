@@ -36,7 +36,7 @@ import {
   OPTIONS_TRANSACTION_CULTURE,
   verrouillerCultures,
 } from '@/lib/cultures/execution'
-import type { ChampDateEtape, ChampEtape, EtatDatesEtapes } from '@/lib/cultures/execution'
+import type { ChampDateEtape, ChampEtape, EtatDatesEtapes, EtatEtapes } from '@/lib/cultures/execution'
 import { refusAnnulationEtapes, refusCycleIncoherent } from '@/lib/cultures/annulation-etape'
 import { compterRecoltesSaisies } from '@/lib/recolte/lignee'
 import { whereItpUtilisable } from '@/lib/itp-acces'
@@ -276,6 +276,22 @@ export async function PUT(
         )
       }
       if (data.especeId && data.especeId !== existing.especeId) {
+        // Revue du 2026-12-19 : une récolte porte l'espèce de sa culture (règle
+        // imposée par la route des récoltes, et un lot vendu ne change plus
+        // d'espèce). Changer l'espèce de la culture laissait ses récoltes sur
+        // l'ancienne, et les coûts de production créditaient la nouvelle du
+        // chiffre d'affaires déjà vendu. La culture garde donc son espèce dès
+        // qu'elle porte une récolte.
+        if (existing._count.recoltes > 0) {
+          const recoltes = await compterRecoltesSaisies(tx, cultureId, session!.user.id)
+          return NextResponse.json(
+            {
+              error: `Cette culture porte déjà ${recoltes > 1 ? `${recoltes} récoltes` : 'une récolte'} : son espèce ne peut plus changer. Créez une nouvelle culture pour l'autre espèce.`,
+              champ: 'especeId',
+            },
+            { status: 409 },
+          )
+        }
         const espece = await tx.espece.findFirst({
           where: { AND: [{ id: data.especeId }, visibiliteReferentiel(session!.user.id)] },
           select: { id: true },
@@ -391,6 +407,14 @@ export async function PUT(
       if (refusCycle) return NextResponse.json(refusCycle, { status: 409 })
 
       const ecrituresEtapes: Record<string, Date | null> = {}
+      // La fiche enregistre les trois étapes ensemble : un semis coché avec sa
+      // plantation se compare à la plantation envoyée, pas à l'ancienne.
+      const etatSoumis: EtatEtapes = { ...existing }
+      for (const champEtape of ETAPES) {
+        etatSoumis[champEtape] = faitSoumis[champEtape] ?? existing[champEtape]
+        const soumise = dateSoumise[champEtape]
+        if (soumise !== undefined) etatSoumis[CHAMP_DATE_ETAPE[champEtape]] = soumise
+      }
       for (const champEtape of ETAPES) {
         const champDate = CHAMP_DATE_ETAPE[champEtape]
         const soumise = dateSoumise[champEtape]
@@ -406,7 +430,7 @@ export async function PUT(
         }
         if (faitSoumis[champEtape] === true && !existing[champEtape]) {
           const instant = await instantPassageAFait(tx, { userId: session!.user.id, cultureId, champEtape })
-          Object.assign(ecrituresEtapes, ecrituresPassageAFait(existing, champEtape, instant))
+          Object.assign(ecrituresEtapes, ecrituresPassageAFait(etatSoumis, champEtape, instant))
         } else if (faitSoumis[champEtape] === false && existing[champEtape]) {
           Object.assign(ecrituresEtapes, ecrituresRetourANonFait(existing, champEtape))
         }

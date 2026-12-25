@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   soinFindFirst: vi.fn(), soinUpdate: vi.fn(), queryRaw: vi.fn(), executeRaw: vi.fn(),
-  resync: vi.fn(), cibles: vi.fn(), annulationCreate: vi.fn(), stockUpdate: vi.fn(),
+  resync: vi.fn(async () => ({ ecartees: [], reintegrees: [] })), cibles: vi.fn(), annulationCreate: vi.fn(), stockUpdate: vi.fn(),
+  animalFindFirst: vi.fn(), produitFindUnique: vi.fn(),
 }))
 
 vi.mock('@/lib/prisma', () => {
@@ -10,6 +11,8 @@ vi.mock('@/lib/prisma', () => {
     soinAnimal: { update: mocks.soinUpdate, findFirst: mocks.soinFindFirst },
     stockMedicamentElevage: { updateMany: vi.fn(), update: mocks.stockUpdate, findFirst: vi.fn().mockResolvedValue({ quantite: 5, notes: null }) },
     annulationSoinAnimal: { create: mocks.annulationCreate },
+    animal: { findFirst: mocks.animalFindFirst },
+    produitVeterinaire: { findUnique: mocks.produitFindUnique },
     injectionSoin: { findMany: vi.fn().mockResolvedValue([]) },
     $queryRaw: mocks.queryRaw,
     $executeRaw: mocks.executeRaw,
@@ -50,6 +53,17 @@ describe('injections : calendrier et dates réelles (tickets vigie2cc83585 / cmu
     return valeurs[i]
   }
   const insertions = () => mocks.executeRaw.mock.calls.filter(([s]) => (s as string[]).join('').includes('INSERT INTO injections_soins'))
+
+  it('un délai trop court pour un médicament hors AMM est relevé au plancher', async () => {
+    mocks.soinFindFirst.mockResolvedValue({ ...soinUbrolexin, produitId: 'p1' })
+    mocks.queryRaw.mockResolvedValue([])
+    // Médicament autorisé chez les bovins seulement, donné à une chèvre.
+    mocks.animalFindFirst.mockResolvedValue({ especeAnimale: { id: 'chevre_alpine', nom: 'Chèvre alpine', type: 'mammifere_petit', production: 'lait', productions: [], categorieReglementaire: 'caprin' } })
+    mocks.produitFindUnique.mockResolvedValue({ id: 'p1', especesCibles: ['bovin'], tempsAttenteLaitJ: 5, tempsAttenteViandeJ: 10, tempsAttenteOeufsJ: 0, delaisParEspece: [] })
+    const res = await mettreAJourProtocoleSoin('u', 233, { tempsAttenteViandeJ: 6 })
+    expect(res.ok).toBe(true)
+    expect(mocks.soinUpdate.mock.calls[0][0].data).toMatchObject({ tempsAttenteLaitJ: 7, tempsAttenteViandeJ: 28 })
+  })
 
   it('un changement de calendrier recalcule date_prevue de toutes les injections et recale les réalisées', async () => {
     await synchroniserInjections({ $executeRaw: mocks.executeRaw } as never, 'u', 233,

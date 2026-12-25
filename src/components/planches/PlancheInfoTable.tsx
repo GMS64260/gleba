@@ -13,6 +13,7 @@ import { libelleIrrigation } from "@/lib/planches/libelle-irrigation"
 import { Droplets, Ruler, MapPin, Loader2, Satellite, Pencil, RotateCw } from "lucide-react"
 import { alertDialog } from "@/lib/global-dialog"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
+import { formatNombre } from "@/lib/format-utils"
 import { useExploitation } from "@/hooks/use-exploitation"
 
 interface Planche {
@@ -68,7 +69,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
   const [rotations, setRotations] = React.useState<{ id: string; nbAnnees?: number | null }[]>([])
   const [soilLoading, setSoilLoading] = React.useState(false)
   const [soilEstimate, setSoilEstimate] = React.useState<{
-    argile: number; limon: number; sable: number; ph: number; carboneOrg: number
+    argile: number; limon: number; sable: number; ph: number | null; carboneOrg: number | null
     typeSol: string; retentionEau: string
   } | null>(null)
 
@@ -111,9 +112,9 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
       const lat = planche.parcelleGeo!.centroidLat
       const lng = planche.parcelleGeo!.centroidLng
       const res = await fetch(`/api/sol/soilgrids?lat=${lat}&lng=${lng}`)
-      if (!res.ok) throw new Error("Données indisponibles")
       const json = await res.json()
       if (coordonneesAffichees.current !== demandePour) return
+      if (!res.ok) throw new Error(json.error)
       setSoilEstimate({
         argile: json.donnees.argile,
         limon: json.donnees.limon,
@@ -123,8 +124,8 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
         typeSol: json.calculs.typeSol,
         retentionEau: json.calculs.retentionEau,
       })
-    } catch {
-      await alertDialog("Impossible de récupérer les données sol pour ces coordonnées.")
+    } catch (e) {
+      await alertDialog((e instanceof Error && e.message) || "Impossible de récupérer les données sol pour ces coordonnées.")
     } finally {
       setSoilLoading(false)
     }
@@ -142,8 +143,9 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
           argile: soilEstimate.argile,
           limon: soilEstimate.limon,
           sable: soilEstimate.sable,
-          phSol: soilEstimate.ph,
-          carboneOrg: soilEstimate.carboneOrg,
+          // Non fournis par SoilGrids : la valeur saisie reste.
+          phSol: soilEstimate.ph ?? undefined,
+          carboneOrg: soilEstimate.carboneOrg ?? undefined,
         }),
       })
       if (!res.ok) throw new Error("Erreur")
@@ -251,7 +253,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                 <td className="py-2 text-muted-foreground">Surface</td>
                 <td className="py-2">
                   {planche.surface ? (
-                    <Badge variant="secondary">{planche.surface.toFixed(1)} m²</Badge>
+                    <Badge variant="secondary">{formatNombre(planche.surface, 1)} m²</Badge>
                   ) : (
                     <span className="text-muted-foreground">Auto-calculée</span>
                   )}
@@ -437,11 +439,11 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                 <span className="text-sm font-medium text-blue-800">Estimation SoilGrids (250m)</span>
               </div>
               <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs mb-2">
-                <span className="text-slate-600">Argile : <strong>{soilEstimate.argile}%</strong></span>
-                <span className="text-slate-600">pH : <strong>{soilEstimate.ph}</strong></span>
-                <span className="text-slate-600">Limon : <strong>{soilEstimate.limon}%</strong></span>
-                <span className="text-slate-600">C. organique : <strong>{soilEstimate.carboneOrg}%</strong></span>
-                <span className="text-slate-600">Sable : <strong>{soilEstimate.sable}%</strong></span>
+                <span className="text-slate-600">Argile : <strong>{formatNombre(soilEstimate.argile, 1)} %</strong></span>
+                <span className="text-slate-600">pH : <strong>{soilEstimate.ph === null ? "non fourni" : formatNombre(soilEstimate.ph, 1)}</strong></span>
+                <span className="text-slate-600">Limon : <strong>{formatNombre(soilEstimate.limon, 1)} %</strong></span>
+                <span className="text-slate-600">C. organique : <strong>{soilEstimate.carboneOrg === null ? "non fourni" : `${formatNombre(soilEstimate.carboneOrg, 1)} %`}</strong></span>
+                <span className="text-slate-600">Sable : <strong>{formatNombre(soilEstimate.sable, 1)} %</strong></span>
                 <span className="text-slate-600">Type : <strong>{soilEstimate.typeSol}</strong></span>
               </div>
               <div className="flex gap-2">
@@ -494,9 +496,9 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
 
           {planche.retentionEau && (
             <div className="mt-3 p-2 bg-blue-100 rounded text-xs text-blue-800">
-              {planche.retentionEau === 'Faible' && '💧 Sol léger → Arrosage fréquent (+50% fréquence, +20% quantité)'}
-              {planche.retentionEau === 'Moyenne' && '💦 Sol équilibré → Arrosage normal'}
-              {planche.retentionEau === 'Élevée' && '💙 Sol lourd → Arrosage espacé (-30% fréquence, -20% quantité)'}
+              {planche.retentionEau === 'Faible' && '💧 Sol léger : il garde peu d’eau. Arrosez plus souvent, par plus petites quantités.'}
+              {planche.retentionEau === 'Moyenne' && '💦 Sol équilibré : rythme d’arrosage habituel.'}
+              {planche.retentionEau === 'Élevée' && '💙 Sol lourd : il garde l’eau. Espacez les arrosages.'}
             </div>
           )}
         </CardContent>

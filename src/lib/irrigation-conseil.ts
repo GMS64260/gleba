@@ -33,6 +33,7 @@ import { cultureIrrigationDemarreeWhere } from '@/lib/irrigation-eligibility'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
 import { consommationHebdoTotale } from '@/lib/irrigation/consommation'
 import type { CauseSansMeteo } from '@/lib/irrigation/meteo-indisponible'
+import { lieuMeteo, parcelleDeRepli, sansLieu } from '@/lib/irrigation/parcelle-repli'
 
 // ── Types internes ──────────────────────────────────────────
 
@@ -45,8 +46,8 @@ interface MeteoParCoord {
   pluie7jPassees: number   // mm des 7 derniers jours, aujourd'hui exclu (définition de /meteo)
   et0_7j: number           // mm ET0 des 7 derniers jours, aujourd'hui exclu
   joursSansPluie: number   // jours consécutifs sans pluie significative reçue, aujourd'hui compris
-  pluiePrevue48h: number   // mm annoncés aujourd'hui (pas encore reçus), demain et après-demain, comme le moteur
-  pluiePrevue5j: number    // mm prévus dans les 5 prochains jours
+  pluiePrevue48h: number   // mm annoncés aujourd'hui (pas encore reçus) et demain, comme le moteur
+  pluiePrevue5j: number    // mm prévus sur 5 jours, aujourd'hui compris
   joursAvantPluie: number  // jours avant la prochaine pluie significative (0 = annoncée aujourd'hui, 99 = aucune)
 }
 
@@ -78,9 +79,10 @@ export function resumeMeteo(bilan: MeteoBilan): Omit<MeteoParCoord, 'lat' | 'lng
     et0_7j: derniers7.reduce((s, j) => s + j.et0, 0),
     joursSansPluie,
     // La pluie du jour n'est qu'annoncée (revue du 2026-10-28) : comptée ici,
-    // jamais dans les cumuls passés, comme dans `bilanReserveSol`.
-    pluiePrevue48h: [bilan.aujourdhui, ...bilan.previsions.slice(0, 2)].reduce((s, j) => s + j.pluie, 0),
-    pluiePrevue5j: bilan.previsions.slice(0, 5).reduce((s, j) => s + j.pluie, 0),
+    // jamais dans les cumuls passés, comme dans `bilanReserveSol`. Les 5 jours
+    // partent aussi d'aujourd'hui : ils contiennent toujours les 48 h.
+    pluiePrevue48h: [bilan.aujourdhui, ...bilan.previsions.slice(0, 1)].reduce((s, j) => s + j.pluie, 0),
+    pluiePrevue5j: [bilan.aujourdhui, ...bilan.previsions.slice(0, 4)].reduce((s, j) => s + j.pluie, 0),
     joursAvantPluie: idx >= 0 ? idx : 99,
   }
 }
@@ -233,39 +235,18 @@ export async function computeConseilIrrigation(userId: string, annee: number) {
   })
 
   // 2. Regrouper par coordonnées parcelle → fetch météo 1x par zone
-  //    Fallback : si une culture n'a pas de parcelle géo, utiliser la première
-  //    parcelle de l'utilisateur avec des coordonnées
+  //    Une planche sans parcelle localisée prend la météo et le sol de la
+  //    parcelle de repli (`parcelle-repli.ts`).
   const meteoParCoord = new Map<string, MeteoParCoord>()
   const coordsParZone = new Map<string, { lat: number; lng: number }>()
   const cultureCoordKey = new Map<number, string>() // cultureId → coordKey
 
-  // Fallback coords : première parcelle géo de l'utilisateur
-  let fallbackLat: number | null = null
-  let fallbackLng: number | null = null
-
-  const premiereParcelle = await prisma.parcelleGeo.findFirst({
-    where: { userId, centroidLat: { not: null }, centroidLng: { not: null } },
-    select: { centroidLat: true, centroidLng: true, typeSol: true },
-  })
-  if (premiereParcelle?.centroidLat && premiereParcelle?.centroidLng) {
-    fallbackLat = premiereParcelle.centroidLat
-    fallbackLng = premiereParcelle.centroidLng
-  }
-  // Une planche sans parcelle prend la météo de la première parcelle : elle
-  // en prend aussi le sol (revue du 2026-10-10).
-  const solParcelleRepli = premiereParcelle?.typeSol ?? null
+  const repli = cultures.some((c) => sansLieu(c.planche?.parcelleGeo)) ? await parcelleDeRepli(userId) : null
 
   for (const c of cultures) {
-    let lat = c.planche?.parcelleGeo?.centroidLat
-    let lng = c.planche?.parcelleGeo?.centroidLng
-
-    // Fallback si pas de coordonnées sur la planche
-    if ((!lat || !lng) && fallbackLat && fallbackLng) {
-      lat = fallbackLat
-      lng = fallbackLng
-    }
-
-    if (!lat || !lng) continue
+    const lieu = lieuMeteo(c.planche?.parcelleGeo, repli)
+    if (!lieu) continue
+    const { lat, lng } = lieu
 
     const key = `${Math.round(lat * 100)}_${Math.round(lng * 100)}`
     cultureCoordKey.set(c.id, key)
@@ -361,7 +342,7 @@ export async function computeConseilIrrigation(userId: string, annee: number) {
           {
             typeSol: c.planche?.typeSol ?? null,
             retentionEau: retentionEauSol,
-            typeSolParcelle: c.planche?.parcelleGeo ? c.planche.parcelleGeo.typeSol : solParcelleRepli,
+            typeSolParcelle: c.planche?.parcelleGeo ? c.planche.parcelleGeo.typeSol : repli?.typeSol ?? null,
             irrigation: c.planche?.irrigation ?? null,
           },
           { sousAbri: abri, arrosages },
@@ -374,7 +355,10 @@ export async function computeConseilIrrigation(userId: string, annee: number) {
       ? null
       : coordKeyCulture && zonesEnEchec.has(coordKeyCulture) ? 'meteo-indisponible' : 'sans-coordonnees'
     const { urgence, raison } = bilan
-      ? { urgence: bilan.urgence, raison: bilan.raison }
+      ? {
+          urgence: bilan.urgence,
+          raison: repli?.mention && sansLieu(c.planche?.parcelleGeo) ? `${bilan.raison} ${repli.mention}` : bilan.raison,
+        }
       : urgenceFallback(joursSansEau, besoinEau, retentionEauSol, sansMeteo ?? 'sans-coordonnees')
 
     // Besoin de la semaine : ETc potentielle moyenne des 7 derniers jours ×
@@ -480,15 +464,21 @@ export async function computeConseilIrrigation(userId: string, annee: number) {
     })),
   }
 
-  // 9. Résumé météo global (première zone trouvée)
-  const premiereZone = meteoParCoord.size > 0 ? meteoParCoord.values().next().value : null
-  const meteoGlobal = premiereZone ? {
-    pluie48h: Math.round((premiereZone as MeteoParCoord).pluie48hPassees * 10) / 10,
-    pluie7j: Math.round((premiereZone as MeteoParCoord).pluie7jPassees * 10) / 10,
-    pluiePrevue48h: Math.round((premiereZone as MeteoParCoord).pluiePrevue48h * 10) / 10,
-    pluiePrevue5j: Math.round((premiereZone as MeteoParCoord).pluiePrevue5j * 10) / 10,
-    joursSansPluie: (premiereZone as MeteoParCoord).joursSansPluie,
-    joursAvantPluie: (premiereZone as MeteoParCoord).joursAvantPluie < 99 ? (premiereZone as MeteoParCoord).joursAvantPluie : null,
+  // 9. Résumé météo global : la zone qui porte le plus de cultures (à égalité,
+  //    la première de la liste), pas celle dont la météo a répondu la première.
+  const culturesParZone = new Map<string, number>()
+  for (const key of cultureCoordKey.values()) {
+    if (meteoParCoord.has(key)) culturesParZone.set(key, (culturesParZone.get(key) ?? 0) + 1)
+  }
+  const [zonePrincipale] = Array.from(culturesParZone).sort((a, b) => b[1] - a[1])
+  const meteoZone = zonePrincipale ? meteoParCoord.get(zonePrincipale[0]) ?? null : null
+  const meteoGlobal = meteoZone ? {
+    pluie48h: Math.round(meteoZone.pluie48hPassees * 10) / 10,
+    pluie7j: Math.round(meteoZone.pluie7jPassees * 10) / 10,
+    pluiePrevue48h: Math.round(meteoZone.pluiePrevue48h * 10) / 10,
+    pluiePrevue5j: Math.round(meteoZone.pluiePrevue5j * 10) / 10,
+    joursSansPluie: meteoZone.joursSansPluie,
+    joursAvantPluie: meteoZone.joursAvantPluie < 99 ? meteoZone.joursAvantPluie : null,
   } : null
 
   return {

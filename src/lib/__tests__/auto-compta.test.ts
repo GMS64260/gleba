@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   fertilisantFindUnique: vi.fn(),
   campagneFindFirst: vi.fn(),
   exploitationFindUnique: vi.fn(),
+  regimeFindMany: vi.fn(),
+  clientFindFirst: vi.fn(),
 }))
 
 vi.mock('@/lib/prisma', () => {
@@ -30,7 +32,9 @@ vi.mock('@/lib/prisma', () => {
     aliment: { findUnique: mocks.alimentFindUnique },
     fertilisant: { findUnique: mocks.fertilisantFindUnique },
     campagnePlantation: { findFirst: mocks.campagneFindFirst },
+    regimeTvaPeriode: { findMany: mocks.regimeFindMany },
     exploitation: { findUnique: mocks.exploitationFindUnique },
+    client: { findFirst: mocks.clientFindFirst },
   }
   return {
     default: {
@@ -50,10 +54,12 @@ import {
   createDepenseFromSoinAnimal,
   createDepenseFromConsommationAliment,
   createDepenseFromFertilisation,
+  createVenteFromAbattage,
   createVenteFromProductionBois,
   createVenteFromRecolte,
   createVenteFromRecolteArbre,
   createVenteFromVenteProduit,
+  realignerMiroirsPaiesLait,
   upsertVenteFromPaieLait,
   upsertVenteFromReservationElevage,
 } from '@/lib/auto-compta'
@@ -66,6 +72,9 @@ describe('invariants auto-compta élevage', () => {
     mocks.venteFindFirst.mockResolvedValue(null)
     mocks.depenseFindFirst.mockResolvedValue(null)
     mocks.depenseCreate.mockImplementation(async ({ data }) => ({ id: 1, ...data }))
+    mocks.exploitationFindUnique.mockResolvedValue({ regimeTva: 'reel-simplifie' })
+    mocks.regimeFindMany.mockResolvedValue([])
+    mocks.clientFindFirst.mockResolvedValue(null)
     mocks.alimentFindUnique.mockResolvedValue({
       nom: 'Foin',
       prix: 0.2,
@@ -90,11 +99,120 @@ describe('invariants auto-compta élevage', () => {
       }
     })
 
+    it('arrondit la TVA et le total au centime, comme le FEC', async () => {
+      await upsertVenteFromPaieLait(tx, 'user-1', { ...paie, montantHT: 501 })
+      expect(mocks.venteCreate.mock.calls[0][0].data).toMatchObject({ montantHT: 501, montantTVA: 27.56, montant: 528.56 })
+    })
+
+    it('une paie négative baisse les ventes de lait ; seule une paie à 0 n’a pas d’écriture', async () => {
+      mocks.venteFindFirst.mockResolvedValue({ paye: false, modeReglement: 'Virement' })
+      await upsertVenteFromPaieLait(tx, 'user-1', { ...paie, montantHT: -10 })
+      expect(mocks.venteCreate.mock.calls[0][0].data).toMatchObject({ montantHT: -10, montantTVA: -0.55, montant: -10.55, paye: false, modeReglement: 'Virement' })
+
+      mocks.exploitationFindUnique.mockResolvedValue({ regimeTva: 'franchise-293b' })
+      await upsertVenteFromPaieLait(tx, 'user-1', { ...paie, montantHT: -10 })
+      expect(mocks.venteCreate.mock.calls[1][0].data).toMatchObject({ montantHT: -10, tauxTVA: 0, montant: -10 })
+
+      mocks.venteCreate.mockClear()
+      expect(await upsertVenteFromPaieLait(tx, 'user-1', { ...paie, montantHT: 0 })).toBeNull()
+      expect(mocks.venteCreate).not.toHaveBeenCalled()
+      expect(mocks.venteDeleteMany).toHaveBeenLastCalledWith({ where: { sourceType: 'paie_lait', sourceId: 202610, auto: true, userId: 'user-1' } })
+    })
+
+    // Revue du 2026-12-19 : lue avant le verrou, une paie corrigée à 600 € en parallèle
+    // gardait 500 € en recette et au FEC.
+    it('relit les paies une fois le verrou des règlements pris', async () => {
+      const ordre: string[] = []
+      const create = vi.fn(async ({ data }) => data)
+      const base = {
+        $executeRaw: async () => { ordre.push('verrou'); return 0 }, $queryRaw: async () => [],
+        paieLait: { findMany: async () => { ordre.push('paies'); return [{ annee: 2026, mois: 1, montantHT: 600, litres: 1000, laiterie: null }] } },
+        venteManuelle: { findMany: async () => [{ sourceId: 202601, date: new Date(2026, 0, 1), tauxTVA: 0 }], findFirst: async () => null, deleteMany: vi.fn(), create },
+        regimeTvaPeriode: { findMany: async () => [{ regimeTva: 'reel-normal', dateEffet: null }, { regimeTva: 'franchise-293b', dateEffet: new Date('2026-06-01T00:00:00Z') }] },
+        exploitation: { findUnique: async () => ({ regimeTva: 'franchise-293b' }) },
+      }
+      expect(await realignerMiroirsPaiesLait(base as never, 'user-1')).toBe(1)
+      expect(ordre.slice(0, 2)).toEqual(['verrou', 'paies'])
+      expect(create.mock.calls[0][0].data).toMatchObject({ montantHT: 600, montantTVA: 33, montant: 633, tauxTVA: 5.5 })
+    })
+
     it('conserve le pointage « à encaisser » saisi dans Transactions', async () => {
       mocks.exploitationFindUnique.mockResolvedValue({ regimeTva: 'reel-simplifie' })
       mocks.venteFindFirst.mockResolvedValue({ paye: false, modeReglement: 'Virement' })
       await upsertVenteFromPaieLait(tx, 'user-1', { ...paie, montantHT: 8900 })
       expect(mocks.venteCreate.mock.calls[0][0].data.paye).toBe(false)
+    })
+  })
+
+  // Revue du 2026-12-19 : 105,50 € vendus portaient 5,50 € de
+  // TVA quel que soit le régime de la ferme ou l'exonération du client.
+  describe('TVA des ventes automatiques', () => {
+    const date = new Date('2026-06-15T10:00:00Z')
+    const vendre: Record<string, () => Promise<unknown>> = {
+      récolte: () => createVenteFromRecolte('user-1', { id: 1, especeId: 'Radis', quantite: 10, prixKg: 10.55, dateVente: date }),
+      fruits: () => createVenteFromRecolteArbre('user-1', { id: 2, quantite: 10, prixKg: 10.55, statut: 'vendu', dateVente: date }),
+      bois: () => createVenteFromProductionBois('user-1', { id: 3, prixVente: 110, statut: 'vendu', dateVente: date }),
+      'vente d’élevage': () => createVenteFromVenteProduit('user-1', { id: 4, type: 'oeufs', prixTotal: 105.5, tauxTVA: 5.5, date }),
+      abattage: () => createVenteFromAbattage('user-1', { id: 5, prixVente: 105.5, destination: 'vente', date }),
+    }
+    const ecrite = () => mocks.venteCreate.mock.calls.at(-1)![0].data
+
+    it.each(Object.keys(vendre))('%s : taxe au réel, montant entier en hors taxe en franchise', async (source) => {
+      await vendre[source]()
+      const [ttc, taux, ht] = source === 'bois' ? [110, 10, 100] : [105.5, 5.5, 100]
+      expect(ecrite()).toMatchObject({ montant: ttc, tauxTVA: taux })
+      expect(ecrite().montantHT).toBeCloseTo(ht, 10)
+      expect(ecrite().montantTVA).toBeCloseTo(ttc - ht, 10)
+
+      mocks.exploitationFindUnique.mockResolvedValue({ regimeTva: 'franchise-293b' })
+      await vendre[source]()
+      expect(ecrite()).toMatchObject({ montant: ttc, tauxTVA: 0, montantHT: ttc, montantTVA: 0 })
+    })
+
+    it('suit le régime en vigueur à la date de la vente, pas celui d’aujourd’hui', async () => {
+      mocks.exploitationFindUnique.mockResolvedValue({ regimeTva: 'franchise-293b' })
+      mocks.regimeFindMany.mockResolvedValue([
+        { regimeTva: 'reel-simplifie', dateEffet: null }, { regimeTva: 'franchise-293b', dateEffet: new Date('2026-07-01T00:00:00Z') },
+      ])
+      const recolte = { id: 1, especeId: 'Radis', quantite: 10, prixKg: 10.55 }
+      await createVenteFromRecolte('user-1', { ...recolte, dateVente: '2026-06-30' })
+      expect(ecrite().tauxTVA).toBe(5.5)
+      await createVenteFromRecolte('user-1', { ...recolte, dateVente: '2026-07-01' })
+      expect(ecrite().tauxTVA).toBe(0)
+    })
+
+    it.each([
+      ['récolte', (clientId: number | null) => createVenteFromRecolte('user-1', { id: 1, especeId: 'Radis', quantite: 10, prixKg: 10.55, dateVente: date, clientId, clientNom: 'Cantine' })],
+      ['fruits', (clientId: number | null) => createVenteFromRecolteArbre('user-1', { id: 2, quantite: 10, prixKg: 10.55, statut: 'vendu', dateVente: date, clientId, clientNom: 'Cantine' })],
+      ['bois', (clientId: number | null) => createVenteFromProductionBois('user-1', { id: 3, prixVente: 105.5, statut: 'vendu', dateVente: date, clientId, clientNom: 'Cantine' })],
+    ] as const)('%s : la fiche d’un client exonéré, jamais son nom seul, met la vente à 0 %%', async (_source, vente) => {
+      mocks.clientFindFirst.mockResolvedValue({ exonererTVA: true })
+      await vente(901)
+      expect(ecrite()).toMatchObject({ clientExonere: true, tauxTVA: 0, montant: 105.5, montantHT: 105.5, montantTVA: 0 })
+      expect(mocks.clientFindFirst).toHaveBeenCalledWith({ where: { id: 901, userId: 'user-1' }, select: { exonererTVA: true } })
+
+      mocks.clientFindFirst.mockClear()
+      await vente(null)
+      expect(ecrite().clientExonere).toBe(false)
+      expect(ecrite().montantTVA).toBeGreaterThan(5)
+      expect(mocks.clientFindFirst).not.toHaveBeenCalled()
+    })
+
+    it('l’exonération reste celle de la vente tant que le client ne change pas', async () => {
+      const vente = (clientId: number) => createVenteFromRecolte('user-1', { id: 1, especeId: 'Radis', quantite: 10, prixKg: 10.55, dateVente: date, clientId })
+      // La case est décochée après la vente : corriger la vente ne la taxe pas.
+      mocks.clientFindFirst.mockResolvedValue({ exonererTVA: false })
+      mocks.venteFindFirst.mockResolvedValue({ clientId: 901, clientExonere: true })
+      await vente(901)
+      expect(ecrite()).toMatchObject({ clientExonere: true, tauxTVA: 0 })
+      // Vente enregistrée avant ce suivi : son calcul ne change pas.
+      mocks.clientFindFirst.mockResolvedValue({ exonererTVA: true })
+      mocks.venteFindFirst.mockResolvedValue({ clientId: 901, clientExonere: null })
+      await vente(901)
+      expect(ecrite()).toMatchObject({ clientExonere: null, tauxTVA: 5.5 })
+      // Autre acheteur : sa fiche décide.
+      await vente(902)
+      expect(ecrite()).toMatchObject({ clientExonere: true, tauxTVA: 0 })
     })
   })
 

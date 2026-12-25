@@ -69,6 +69,7 @@ vi.mock('@/lib/prisma', () => {
   return { default: { ...db, $transaction: (fn: (tx: unknown) => unknown) => fn({ ...db, $executeRaw: async () => 0 }) } }
 })
 
+import { soinCouvrantCollecte } from '@/lib/elevage/attente-lait'
 import { PATCH, POST } from './route'
 
 const requete = (methode: 'POST' | 'PATCH', corps: object) =>
@@ -164,5 +165,75 @@ describe('ELEV-01 : une traite par jour civil', () => {
     expect(res.status).toBe(200)
     expect(etat.table.find((l) => l.id === 'a')!.date.toISOString()).toBe('2026-11-01T00:00:00.000Z')
     expect(etat.table.find((l) => l.id === 'a')!.traite).toBe('Soir')
+  })
+})
+
+// Revue du 2026-12-19 : renvoyer la date inchangée d'une traite (l'écran
+// renvoie toute la fiche) effaçait son écartement manuel.
+describe('écartement d’une traite et date renvoyée', () => {
+  const ecartee = (ecarteManuel = false) => {
+    etat.table.push({ id: 'm', userId: 'u1', date: new Date('2026-11-01T00:00:00Z'), traite: 'Matin', animalId: 501, lotId: null, quantiteLitres: 2, ecarteAttente: true, ecarteManuel, lotFromageId: null })
+  }
+  const soin = { produit: 'Antibio', type: 'Traitement vétérinaire', finAttenteLait: new Date('2026-11-06T00:00:00Z') }
+
+  it('la même date, même avec une heure, garde l’écartement', async () => {
+    ecartee()
+    expect((await PATCH(requete('PATCH', { id: 'm', date: '2026-11-01', notes: 'Pis chaud' }))).status).toBe(200)
+    expect(etat.table[0].ecarteAttente).toBe(true)
+    expect((await PATCH(requete('PATCH', { id: 'm', date: '2026-11-01T09:30:00Z' }))).status).toBe(200)
+    expect(etat.table[0].ecarteAttente).toBe(true)
+  })
+
+  it('un vrai changement de jour hors attente lève l’écartement d’un soin', async () => {
+    ecartee()
+    expect((await PATCH(requete('PATCH', { id: 'm', date: '2026-11-04' }))).status).toBe(200)
+    expect(etat.table[0]).toMatchObject({ ecarteAttente: false })
+  })
+
+  it('un écartement demandé par l’éleveur survit au changement de jour', async () => {
+    ecartee()
+    expect((await PATCH(requete('PATCH', { id: 'm', date: '2026-11-03', ecarteAttente: true }))).status).toBe(200)
+    expect(etat.table[0]).toMatchObject({ ecarteAttente: true, ecarteManuel: true })
+    expect((await PATCH(requete('PATCH', { id: 'm', date: '2026-11-04' }))).status).toBe(200)
+    expect(etat.table[0]).toMatchObject({ ecarteAttente: true, ecarteManuel: true })
+  })
+
+  it('seul un choix explicite le lève, même sur une traite déjà transformée', async () => {
+    ecartee(true)
+    etat.table[0].lotFromageId = 'tomme'
+    const res = await PATCH(requete('PATCH', { id: 'm', ecarteAttente: false }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ info: null })
+    expect(etat.table[0]).toMatchObject({ ecarteAttente: false, ecarteManuel: false })
+  })
+
+  it('une traite qu’un soin couvre reste écartée, et la réponse le dit', async () => {
+    ecartee(true)
+    vi.mocked(soinCouvrantCollecte).mockResolvedValueOnce(soin)
+    const corps = await (await PATCH(requete('PATCH', { id: 'm', ecarteAttente: false }))).json()
+    expect(etat.table[0]).toMatchObject({ ecarteAttente: true, ecarteManuel: false })
+    expect(corps.info).toBe('Cette traite reste écartée : traitement « Antibio » en temps d\'attente lait jusqu\'au 06/11/2026.')
+  })
+
+  it('la saisie garde l’origine : choix explicite, sinon celle de la traite existante', async () => {
+    const saisie = { date: '2026-11-01', traite: 'Matin', animalId: 501, quantiteLitres: 2 }
+    expect((await POST(requete('POST', { ...saisie, ecarteAttente: true }))).status).toBe(201)
+    expect(etat.table[0]).toMatchObject({ ecarteAttente: true, ecarteManuel: true })
+    expect((await POST(requete('POST', { ...saisie, quantiteLitres: 2.5 }))).status).toBe(200)
+    expect(etat.table[0]).toMatchObject({ quantiteLitres: 2.5, ecarteAttente: true, ecarteManuel: true })
+    expect((await POST(requete('POST', { ...saisie, ecarteAttente: false }))).status).toBe(200)
+    expect(etat.table[0]).toMatchObject({ ecarteAttente: false, ecarteManuel: false })
+  })
+
+  it('un soin qui couvre la saisie n’en fait pas un choix de l’éleveur', async () => {
+    vi.mocked(soinCouvrantCollecte).mockResolvedValueOnce(soin)
+    expect((await POST(requete('POST', { date: '2026-11-01', traite: 'Matin', animalId: 501, quantiteLitres: 2 }))).status).toBe(201)
+    expect(etat.table[0]).toMatchObject({ ecarteAttente: true, ecarteManuel: false })
+  })
+
+  it('un `ecarteManuel` reçu est ignoré : seul `ecarteAttente` décide', async () => {
+    ecartee()
+    expect((await PATCH(requete('PATCH', { id: 'm', ecarteManuel: true, notes: 'x' }))).status).toBe(200)
+    expect(etat.table[0]).toMatchObject({ ecarteAttente: true, ecarteManuel: false })
   })
 })

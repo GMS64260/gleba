@@ -5,6 +5,10 @@
  * Réservé à l'auteur d'une entrée perso (ou à un admin) — 403 sinon. L'auteur
  * d'un perso peut basculer « proposer à la communauté » via partageCommunaute.
  * Harmonisé sur src/app/api/especes/[id]/route.ts.
+ *
+ * `especesCompatibles`, quand il est envoyé, REMPLACE la liste des espèces
+ * liées (liste vide = plus aucune). Absent, la liaison n'est pas touchée : la
+ * bascule de partage n'envoie que `partageCommunaute`.
  */
 
 import { NextRequest, NextResponse } from "next/server"
@@ -15,6 +19,13 @@ import {
   peutEditerReferentiel,
   whereReferentielCible,
 } from "@/lib/referentiel-communaute"
+import {
+  MESSAGE_ESPECE_DISPARUE,
+  estEspeceDisparue,
+  noteSurCinqValide,
+  resoudreEspecesCompatibles,
+  sensibilitesValides,
+} from "@/lib/verger/porte-greffe-referentiel"
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -61,12 +72,43 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         data.nom = nom
       }
     }
-    if (typeof body.vigueur === "number") data.vigueur = body.vigueur
-    if (typeof body.precocite === "number") data.precocite = body.precocite
-    if (Array.isArray(body.sensibilites)) data.sensibilites = body.sensibilites
+    for (const [champ, libelle] of [["vigueur", "La vigueur"], ["precocite", "La précocité"]] as const) {
+      if (body[champ] == null) continue
+      if (!noteSurCinqValide(body[champ])) {
+        return NextResponse.json(
+          { error: `${libelle} est une note entière de 1 à 5.` },
+          { status: 400 }
+        )
+      }
+      data[champ] = body[champ]
+    }
+    if (body.sensibilites != null) {
+      if (!sensibilitesValides(body.sensibilites)) {
+        return NextResponse.json(
+          { error: "Les sensibilités doivent être une liste de mots-clés." },
+          { status: 400 }
+        )
+      }
+      data.sensibilites = body.sensibilites
+    }
     if (body.drageonnement !== undefined) data.drageonnement = body.drageonnement === true
     if (body.notes !== undefined)
-      data.notes = typeof body.notes === "string" ? body.notes : null
+      data.notes = typeof body.notes === "string" && body.notes.trim() ? body.notes.trim() : null
+
+    let especeIds: string[] | null = null
+    if (body.especesCompatibles != null) {
+      const resolues = await resoudreEspecesCompatibles(prisma, session!.user.id, body.especesCompatibles)
+      if (!resolues.ok) {
+        return NextResponse.json({ error: resolues.erreur }, { status: 400 })
+      }
+      especeIds = resolues.especeIds
+      // Remplacement dans la même écriture que la fiche : pas d'état
+      // intermédiaire où le porte-greffe n'a plus aucune espèce.
+      data.especes = {
+        deleteMany: {},
+        create: especeIds.map((especeId) => ({ especeId })),
+      }
+    }
 
     // L'auteur d'un perso peut basculer « proposer à la communauté ».
     if (existing.userId && body.partageCommunaute !== undefined) {
@@ -74,8 +116,14 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     }
 
     const porteGreffe = await prisma.porteGreffe.update({ where: { id }, data })
-    return NextResponse.json(masquerEntree(porteGreffe, session!.user.id))
+    return NextResponse.json({
+      ...masquerEntree(porteGreffe, session!.user.id),
+      ...(especeIds ? { especesCompatibles: especeIds } : {}),
+    })
   } catch (err) {
+    if (estEspeceDisparue(err)) {
+      return NextResponse.json({ error: MESSAGE_ESPECE_DISPARUE }, { status: 409 })
+    }
     console.error("PUT /api/verger/porte-greffes/[id] error:", err)
     return NextResponse.json(
       { error: "Erreur lors de la mise à jour du porte-greffe" },

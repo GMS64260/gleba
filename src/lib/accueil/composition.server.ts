@@ -21,6 +21,8 @@ import { besoinsAProduire } from "@/lib/boutique/stock-lie-disponible"
 import prisma from "@/lib/prisma"
 import { chargerAccesService } from "@/lib/abonnement/serveur"
 import type { SessionExploitation } from "@/lib/auth-utils"
+import { moduleOuvert } from "@/lib/exploitation/modules-chemins"
+import { placerPlanches } from "@/lib/jardin/grille-planches"
 import { getActeurId, getUserId } from "@/lib/exploitation/garde-session"
 import { getTachesPotager } from "@/lib/taches-potager"
 import { getKpiCompta, getKpiMaraichage } from "@/lib/kpi"
@@ -47,17 +49,14 @@ import {
 } from "./classement"
 import { echeanceDuJour, etatEcheance, hrefEcheance } from "./elevage"
 import { recolteDominante } from "./reperes"
+import { estCultureDuPlan, SELECT_CULTURE_DU_PLAN, whereCulturesDuPlan } from "@/lib/cultures/cultures-du-plan"
+import { croissanceCulture } from "@/lib/plan-croissance"
 import { mutationEtapeCulture } from "./mutations"
 import { regrouperLotsVerger } from "./verger"
 import { projeterParcelles } from "./carte"
 import { TUILES_OPTIONNELLES, type IdTuile } from "./disposition"
 import { libelleTypeIntervention } from "@/lib/interventions/types"
-
-/** Une variété de repli (« Non spécifiée ») n'est pas une information à afficher. */
-function varieteAffichable(nom: string | null | undefined): string {
-  if (!nom) return ""
-  return /non sp[ée]cifi/i.test(nom) ? "" : nom
-}
+import { varieteAffichable } from "@/lib/cultures/label"
 import type {
   AccueilAujourdhui,
   ElementAujourdhui,
@@ -209,11 +208,13 @@ export async function composerAujourdhui(
           )
         : [],
       comptaActif ? lire("repères comptabilité", () => getKpiCompta(userId, annee, maintenant, { parDevise: true }), null) : null,
-      lire(
+      // Mêmes droits que /api/jardin et /api/arbres sur une exploitation partagée.
+      moduleOuvert(session.user.modulesExploitation, "maraichage") ? lire(
         "plan",
         () =>
           prisma.planche.findMany({
             where: { userId },
+            orderBy: { nom: "asc" },
             select: {
               id: true,
               nom: true,
@@ -222,27 +223,29 @@ export async function composerAujourdhui(
               largeur: true,
               longueur: true,
               rotation2D: true,
-              // Même définition de « culture en place » que GET /api/jardin :
-              // année courante non terminée, ou vivace non terminée.
+              // Mêmes cultures que le plan (GET /api/jardin).
               cultures: {
-                where: { terminee: null, OR: [{ annee }, { espece: { vivace: true } }] },
-                select: { id: true },
+                where: whereCulturesDuPlan(userId, annee),
+                select: SELECT_CULTURE_DU_PLAN,
               },
             },
           }),
         [],
-      ),
-      lire(
+      ) : [],
+      moduleOuvert(session.user.modulesExploitation, "verger") ? lire(
         "plan",
-        () => prisma.arbre.findMany({ where: filtreArbresVivants(userId), select: { id: true, posX: true, posY: true, envergure: true } }),
+        () => prisma.arbre.findMany({
+          where: filtreArbresVivants(userId),
+          select: { id: true, posX: true, posY: true, envergure: true, type: true, couleur: true },
+        }),
         [],
-      ),
+      ) : [],
       lire(
         "plan",
         () =>
           prisma.objetJardin.findMany({
             where: { userId },
-            select: { id: true, type: true, posX: true, posY: true, largeur: true, longueur: true, rotation2D: true },
+            select: { id: true, type: true, posX: true, posY: true, largeur: true, longueur: true, rotation2D: true, couleur: true },
           }),
         [],
       ),
@@ -298,9 +301,22 @@ export async function composerAujourdhui(
     pousser("haute", "attention")
   }
 
-  // ── Tâches du calendrier : du jour ou en retard ───────────────────────
+  // ── Tâches du calendrier : du jour, déjà passées ou en retard ─────────
+  // Une tâche prévue plus tôt dans la semaine, ou une récolte dont la fenêtre
+  // court encore, n'est pas « en retard » (`retardJours` à 0) mais reste à
+  // faire : sans elle, la liste annonçait « Rien d'urgent » dès le lendemain.
+  const joursDepuis = (date: string) => {
+    if (!date) return 0
+    const d = new Date(date)
+    return Math.round((debutJour.getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86_400_000)
+  }
   const estDuJourOuEnRetard = (t: { date: string; fait: boolean; retardJours: number }) =>
-    !t.fait && (t.retardJours > 0 || (t.date !== "" && jourLocalISO(new Date(t.date)) === aujourdhui))
+    !t.fait && (t.retardJours > 0 || (t.date !== "" && joursDepuis(t.date) >= 0))
+  const quand = (t: { date: string; retardJours: number }, prevu: string) => {
+    const jours = joursDepuis(t.date)
+    if (t.retardJours > 0 || jours <= 0) return libelleRetard(t.retardJours)
+    return jours === 1 ? `${prevu} hier` : `${prevu} il y a ${jours} j`
+  }
 
   if (taches) {
     for (const r of taches.recoltes.filter(estDuJourOuEnRetard)) {
@@ -311,7 +327,7 @@ export async function composerAujourdhui(
         module: "maraichage",
         etat: etatPourRetard(r.retardJours, { critiqueApres: 21 }),
         titre: `Récolter ${r.especeNom}${r.plancheId ? ` ${r.plancheId}` : ""}`,
-        meta: [r.retardJours > 0 ? `prête depuis ${r.retardJours} j` : "prête aujourd'hui", varieteAffichable(r.varieteNom)].filter(Boolean),
+        meta: [joursDepuis(r.date) > 0 ? `prête depuis ${joursDepuis(r.date)} j` : "prête aujourd'hui", varieteAffichable(r.varieteNom)].filter(Boolean),
         action: {
           libelle: "Récolter",
           href: "/maraichage/recoltes",
@@ -329,7 +345,7 @@ export async function composerAujourdhui(
         etat: etatPourRetard(s.retardJours),
         titre: `Semer ${s.especeNom}${s.plancheId ? ` ${s.plancheId}` : ""}`,
         // Hors de la fenêtre de l'ITP : dit sur la ligne, sans toucher au retard.
-        meta: [libelleRetard(s.retardJours), s.horsSaison ? "hors saison ITP" : "", varieteAffichable(s.varieteNom)].filter(Boolean),
+        meta: [quand(s, "prévu"), s.horsSaison ? "hors saison ITP" : "", varieteAffichable(s.varieteNom)].filter(Boolean),
         action: {
           libelle: "Fait",
           href: "/taches",
@@ -346,7 +362,7 @@ export async function composerAujourdhui(
         module: "maraichage",
         etat: etatPourRetard(p.retardJours),
         titre: `Planter ${p.especeNom}${p.plancheId ? ` ${p.plancheId}` : ""}`,
-        meta: [libelleRetard(p.retardJours), p.horsSaison ? "hors saison ITP" : "", varieteAffichable(p.varieteNom)].filter(Boolean),
+        meta: [quand(p, "prévue"), p.horsSaison ? "hors saison ITP" : "", varieteAffichable(p.varieteNom)].filter(Boolean),
         action: {
           libelle: "Fait",
           href: "/taches",
@@ -454,35 +470,30 @@ export async function composerAujourdhui(
   }
 
   // ── Vignette du plan : état du jour peint sur les planches ────────────
+  const positionnement = placerPlanches(planches)
   const plan: PlanVignetteDonnees = {
-    planches: planches
-      .filter((p) => p.posX !== null && p.posY !== null)
-      .map((p) => {
-        let etat: EtatPlanche = p.cultures.length > 0 ? "en-place" : "libre"
-        if (planchesAArroser.has(p.id)) etat = "arroser"
-        else if (planchesARecolter.has(p.id)) etat = "recolter"
-        return {
-          id: p.id,
-          nom: p.nom,
-          posX: p.posX as number,
-          posY: p.posY as number,
-          largeur: p.largeur ?? PLANCHE_LARGEUR_DEFAUT,
-          longueur: p.longueur ?? PLANCHE_LONGUEUR_DEFAUT,
-          rotation2D: p.rotation2D ?? 0,
-          etat,
-        }
-      }),
-    arbres: arbres.map((a) => ({ id: a.id, posX: a.posX, posY: a.posY, envergure: a.envergure })),
-    objets: objets.map((o) => ({
-      id: o.id,
-      type: o.type,
-      posX: o.posX,
-      posY: o.posY,
-      largeur: o.largeur,
-      longueur: o.longueur,
-      rotation2D: o.rotation2D,
-    })),
+    placementsAutomatiques: positionnement.placements.length,
+    planches: positionnement.planches.map((p) => {
+      // En place aujourd'hui, comme le plan la dessine : une culture seulement
+      // prévue pour le printemps n'occupe pas encore sa planche.
+      let etat: EtatPlanche = p.cultures.some((c) => estCultureDuPlan(c, annee) && croissanceCulture(c, maintenant) !== null) ? "en-place" : "libre"
+      if (planchesAArroser.has(p.id)) etat = "arroser"
+      else if (planchesARecolter.has(p.id)) etat = "recolter"
+      return {
+        id: p.id,
+        nom: p.nom,
+        posX: p.posX,
+        posY: p.posY,
+        largeur: p.largeur ?? PLANCHE_LARGEUR_DEFAUT,
+        longueur: p.longueur ?? PLANCHE_LONGUEUR_DEFAUT,
+        rotation2D: p.rotation2D ?? 0,
+        etat,
+      }
+    }),
+    arbres,
+    objets,
   }
+  const sansElements = !planches.length && !arbres.length && !objets.length && !sourcesEnErreur.has("plan")
 
   // ── Repères ───────────────────────────────────────────────────────────
   const tachesSemaine = taches
@@ -490,12 +501,13 @@ export async function composerAujourdhui(
         ...[...taches.semis, ...taches.plantations, ...taches.recoltes].filter((t) => !t.fait),
         ...taches.irrigation,
       ]
-    : []
+    : null
   const reperes: ReperesAccueil = {
     maraichage: kpiMaraichage
       ? {
           culturesActives: kpiMaraichage.culturesActives,
           culturesPlanifiees: kpiMaraichage.culturesPlanifiees,
+          culturesReportees: kpiMaraichage.culturesReportees,
           culturesTerminees: kpiMaraichage.culturesTerminees,
           surfaceCultiveeM2: Math.round(kpiMaraichage.surfaceCultiveeM2),
           planchesCount: kpiMaraichage.planchesCount,
@@ -507,14 +519,15 @@ export async function composerAujourdhui(
           beneficeYtd: totalArrondi(kpiCompta.beneficeYtdParDevise),
           beneficeYtdParDevise: kpiCompta.beneficeYtdParDevise,
           margePercentYtd: kpiCompta.margePercentYtd === null ? null : Math.round(kpiCompta.margePercentYtd),
-          nbRevenusNonPayes: kpiCompta.nbRevenusNonPayes,
+          // Toutes années, comme l'onglet Impayées : une créance de décembre reste due en janvier.
+          nbRevenusNonPayes: encours?.creances.items.length ?? kpiCompta.nbRevenusNonPayes,
           devise,
         }
       : null,
-    semaine: {
-      aFaire: tachesSemaine.length,
-      enRetard: taches?.stats.enRetard ?? 0,
-    },
+    // Tâches illisibles (source en erreur) : ni « 0 tâche » ni « rien en retard ».
+    semaine: taches && tachesSemaine
+      ? { aFaire: tachesSemaine.length, enRetard: taches.stats.enRetard }
+      : maraichageActif ? null : { aFaire: 0, enRetard: 0 },
   }
 
   // ── Tuiles optionnelles (catalogue) : composées seulement si demandées ──
@@ -537,7 +550,7 @@ export async function composerAujourdhui(
       }))
   }
 
-  const [tresorerie, verger, stocks, ventes, journal, carte] = await Promise.all([
+  const [tresorerie, verger, stocks, ventes, journal, carte, fond] = await Promise.all([
     demandees.has("tresorerie") && comptaActif
       ? lire(
           "trésorerie",
@@ -726,18 +739,25 @@ export async function composerAujourdhui(
           null,
         )
       : undefined,
-    demandees.has("carte")
+    demandees.has("carte") || sansElements
       ? lire(
           "carte",
           async () => {
+            const limite = 60
             const parcelles = await prisma.parcelleGeo.findMany({
               where: { userId },
               select: { id: true, nom: true, geometry: true, couleur: true, surface: true, usage: true },
-              take: 60,
+              orderBy: { id: "asc" },
+              take: limite,
             })
+            // Limiter la complexité du dessin, jamais le total annoncé.
+            const total = parcelles.length === limite
+              ? await prisma.parcelleGeo.aggregate({ where: { userId }, _count: true, _sum: { surface: true } })
+              : null
+            const surface = total ? (total._sum.surface ?? 0) : parcelles.reduce((s, p) => s + (p.surface ?? 0), 0)
             return {
-              nbParcelles: parcelles.length,
-              surfaceHa: Math.round(parcelles.reduce((s, p) => s + (p.surface ?? 0), 0) * 100) / 100,
+              nbParcelles: total?._count ?? parcelles.length,
+              surfaceHa: Math.round(surface * 100) / 100,
               vignette: projeterParcelles(
                 parcelles.map((p) => ({ id: p.id, nom: p.nom, geometry: p.geometry, couleur: p.couleur, surfaceHa: p.surface, usage: p.usage })),
               ),
@@ -746,13 +766,24 @@ export async function composerAujourdhui(
           null,
         )
       : undefined,
+    sansElements
+      ? lire("plan", () => prisma.fondPlan.findUnique({
+          where: { userId_parcelleKey: { userId, parcelleKey: "global" } },
+          select: { id: true },
+        }), null)
+      : null,
   ])
   if (tresorerie !== undefined) optionnelles.tresorerie = tresorerie
   if (verger !== undefined) optionnelles.verger = verger
   if (stocks !== undefined) optionnelles.stocks = stocks
   if (ventes !== undefined) optionnelles.ventes = ventes
   if (journal !== undefined) optionnelles.journal = journal
-  if (carte !== undefined) optionnelles.carte = carte
+  if (demandees.has("carte")) optionnelles.carte = carte
+  if (sansElements) {
+    if (fond) plan.fondGlobal = true
+    else if (carte?.nbParcelles) plan.carte = carte
+    else if (!carte) sourcesEnErreur.add("plan")
+  }
 
   return {
     date: aujourdhui,

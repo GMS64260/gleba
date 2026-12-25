@@ -37,6 +37,7 @@ import {
   Pencil,
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { EchecChargement } from "./EchecChargement"
 import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/hooks/use-version-fiche"
 import { ImageUploader } from "@/components/ui/image-uploader"
 import { METHODES_TRAITEMENT, labelMethode, methodeExigeCertiphyto } from "@/lib/phyto/methodes"
@@ -217,6 +218,7 @@ function ObservationsSubTab() {
   const [observations, setObservations] = React.useState<Observation[]>([])
   const [arbres, setArbres] = React.useState<Arbre[]>([])
   const [loading, setLoading] = React.useState(true)
+  const [echec, setEchec] = React.useState(false)
   const [filterType, setFilterType] = React.useState("all")
   const [filterGravite, setFilterGravite] = React.useState("all")
   // QA Hélène 2026-05-15 — Bug #6 : le défaut "false" cachait les
@@ -273,14 +275,15 @@ function ObservationsSubTab() {
       const observationsLues = obsRes.ok ? await obsRes.json() : null
       const arbresLus = arbresRes.ok ? await arbresRes.json() : null
       if (!estActuelle()) return
+      setEchec(!observationsLues)
       if (observationsLues) setObservations(observationsLues)
       if (arbresLus) setArbres(arbresLus)
     } catch {
-      if (estActuelle()) toast({ variant: "destructive", title: "Erreur" })
+      if (estActuelle()) setEchec(true)
     } finally {
       if (estActuelle()) setLoading(false)
     }
-  }, [filterType, filterGravite, filterResolu, toast])
+  }, [filterType, filterGravite, filterResolu])
   const fetchData = useDernierChargeur(charger)
 
   React.useEffect(() => {
@@ -505,6 +508,8 @@ function ObservationsSubTab() {
         <CardContent className="p-0">
           {loading ? (
             <p className="p-8 text-muted-foreground">Chargement...</p>
+          ) : echec ? (
+            <EchecChargement message="Les observations n’ont pas pu être chargées." onReessayer={() => void fetchData()} />
           ) : observations.length === 0 ? (
             <div className="p-8 text-center text-muted-foreground">
               <HeartPulse className="h-8 w-8 mx-auto mb-2 opacity-50" />
@@ -840,6 +845,7 @@ function RegistrePhytoSubTab() {
   const [observations, setObservations] = React.useState<Observation[]>([])
   const [arbres, setArbres] = React.useState<Arbre[]>([])
   const [loading, setLoading] = React.useState(true)
+  const [echec, setEchec] = React.useState(false)
   const [editingObs, setEditingObs] = React.useState<Observation | null>(null)
   const [showEditDialog, setShowEditDialog] = React.useState(false)
   const [showAddDialog, setShowAddDialog] = React.useState(false)
@@ -940,6 +946,9 @@ function RegistrePhytoSubTab() {
         // un traitement de l'an passé disparaissait au 1er janvier.
         fetch("/api/interventions?type=traitement_phyto&annee=all"),
       ])
+      // Une seule source manquante rendrait le registre incomplet sans le dire.
+      // 403 : interventions hors des ateliers ouverts à ce membre.
+      setEchec(!malRes.ok || !ravRes.ok || !opsRes.ok || (!interventionsRes.ok && interventionsRes.status !== 403))
       const allObs: Observation[] = []
       const ids = new Set<number>()
       const obsKey = (o: Observation) => `obs-${o.id}`
@@ -1081,7 +1090,7 @@ function RegistrePhytoSubTab() {
       setObservations(allObs)
       setArbres(arbresList)
     } catch {
-      // silent
+      setEchec(true)
     } finally {
       setLoading(false)
     }
@@ -1365,6 +1374,8 @@ function RegistrePhytoSubTab() {
         <CardContent className="p-0">
           {loading ? (
             <p className="p-8 text-muted-foreground">Chargement...</p>
+          ) : echec ? (
+            <EchecChargement message="Des traitements n’ont pas pu être chargés : la liste serait incomplète." onReessayer={fetchData} />
           ) : observations.length === 0 ? (
             <div className="p-8 text-center text-muted-foreground">
               <Shield className="h-8 w-8 mx-auto mb-2 opacity-50" />

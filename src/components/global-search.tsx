@@ -43,7 +43,8 @@ export function GlobalSearch() {
   const pathname = usePathname()
   const [open, setOpen] = React.useState(false)
   const [query, setQuery] = React.useState("")
-  const [items, setItems] = React.useState<SearchItem[]>([])
+  /** Dernière réponse, avec le texte cherché : une autre saisie est encore en attente. */
+  const [reponse, setReponse] = React.useState<{ q: string; items: SearchItem[]; echec: boolean } | null>(null)
   const [loading, setLoading] = React.useState(false)
   const gPressedAtRef = React.useRef(0)
   const focusAvantOuvertureRef = React.useRef<HTMLElement | null>(null)
@@ -158,7 +159,7 @@ export function GlobalSearch() {
     if (!open) return
     const q = query.trim()
     if (q.length < 2) {
-      setItems([])
+      setReponse(null)
       return
     }
     // Invalider dès la prochaine frappe (avant son debounce), même si le
@@ -166,13 +167,18 @@ export function GlobalSearch() {
     let active = true
     const handle = setTimeout(async () => {
       setLoading(true)
+      let items: SearchItem[] = []
+      let echec = false
       try {
         const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`)
-        const json = await res.json()
-        if (active) setItems(json.items || [])
-      } finally {
-        if (active) setLoading(false)
+        if (!res.ok) throw new Error(`Recherche refusée (${res.status})`)
+        items = (await res.json()).items || []
+      } catch {
+        echec = true
       }
+      if (!active) return
+      setReponse({ q, items, echec })
+      setLoading(false)
     }, 200)
     return () => {
       active = false
@@ -183,12 +189,12 @@ export function GlobalSearch() {
   // Groupage par type pour cmdk
   const groups: Group[] = React.useMemo(() => {
     const m = new Map<string, SearchItem[]>()
-    for (const it of items) {
+    for (const it of reponse?.items ?? []) {
       if (!m.has(it.type)) m.set(it.type, [])
       m.get(it.type)!.push(it)
     }
     return Array.from(m.entries()).map(([type, items]) => ({ type, items }))
-  }, [items])
+  }, [reponse])
 
   if (!open) return null
 
@@ -216,7 +222,7 @@ export function GlobalSearch() {
             <Search className="h-4 w-4 text-slate-400" />
             <Command.Input
               autoFocus
-              placeholder="Rechercher une culture, un animal, une facture, un client..."
+              placeholder="Rechercher une culture, une planche, un animal, une facture..."
               value={query}
               onValueChange={setQuery}
               className="flex-1 h-12 outline-none text-sm bg-transparent"
@@ -267,7 +273,9 @@ export function GlobalSearch() {
             ) : (
               <>
                 <Command.Empty className="p-6 text-sm text-slate-500 text-center">
-                  Aucun résultat pour « {query} ».
+                  {reponse?.q !== query.trim() ? "Recherche en cours…"
+                    : reponse.echec ? "La recherche n’a pas répondu. Réessayez dans un instant."
+                    : `Aucun résultat pour « ${query} ».`}
                 </Command.Empty>
                 {groups.map((g) => (
                   <Command.Group key={g.type} heading={g.type} className="text-xs text-slate-500 px-2 pt-2 pb-1">

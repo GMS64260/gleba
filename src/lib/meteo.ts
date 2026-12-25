@@ -42,13 +42,18 @@ export interface MeteoPrevision extends MeteoJournaliere {
   precipitationProba: number // %
 }
 
-/** Relevé d'une station personnelle, ramené à la forme d'un jour. */
+/**
+ * Relevé d'une station personnelle, ramené à la forme d'un jour. Cumuls et
+ * extrêmes ne portent que sur la partie déjà passée de la journée.
+ */
 export interface MesureStation extends MeteoJournaliere {
   /**
-   * Vrai quand la station n'a rendu qu'une température instantanée :
-   * `tempMin` et `tempMax` la répètent et ne sont pas les extrêmes du jour.
+   * Vrai quand la station ne mesure pas le vent ou l'humidité : la valeur
+   * rangée vaut 0 par défaut et ne doit pas remplacer celle d'Open-Meteo.
+   * Même sens que `precipitationInconnue` pour la pluie.
    */
-  extremesInconnus?: boolean
+  ventInconnu?: boolean
+  humiditeInconnue?: boolean
 }
 
 /** Prévisions d'un point, avec le décalage horaire du lieu quand il est connu. */
@@ -423,22 +428,26 @@ export async function fetchEcowittData(
     if (tempCurrent === null) return null
     const tempMin = nombreOuNull(outdoor.temperature?.min)
     const tempMax = nombreOuNull(outdoor.temperature?.max)
-    const humCurrent = nombreOuNull(outdoor.humidity?.value) ?? 0
+    const pluie = nombreOuNull(rainfall.daily?.value)
+    const vent = nombreOuNull(wind.wind_gust?.value)
+    const humidite = nombreOuNull(outdoor.humidity?.value)
 
     return {
       // Jour du serveur ; `getMeteoForParcelle` le remplace par le jour du lieu.
       date: jourCivilLocalISO(new Date()),
       tempMin: tempMin ?? tempCurrent,
       tempMax: tempMax ?? tempCurrent,
-      ...(tempMin === null || tempMax === null ? { extremesInconnus: true } : {}),
       tempMoy: tempCurrent,
-      precipitation: nombreOuNull(rainfall.daily?.value) ?? 0,
+      precipitation: pluie ?? 0,
+      ...(pluie === null ? { precipitationInconnue: true } : {}),
       et0: 0, // Non disponible sur Ecowitt
       radiation: nombreOuNull(solar.solar?.value) ?? 0,
       sunshine: 0, // Non disponible directement
-      humidityMin: nombreOuNull(outdoor.humidity?.min) ?? humCurrent,
-      humidityMax: nombreOuNull(outdoor.humidity?.max) ?? humCurrent,
-      windSpeedMax: nombreOuNull(wind.wind_gust?.value) ?? 0,
+      humidityMin: nombreOuNull(outdoor.humidity?.min) ?? humidite ?? 0,
+      humidityMax: nombreOuNull(outdoor.humidity?.max) ?? humidite ?? 0,
+      ...(humidite === null ? { humiditeInconnue: true } : {}),
+      windSpeedMax: vent ?? 0,
+      ...(vent === null ? { ventInconnu: true } : {}),
     }
   } catch {
     return null
@@ -472,22 +481,26 @@ export async function fetchWundergroundData(
     if (temp === null) return null
     const tempMin = nombreOuNull(metric.tempLow)
     const tempMax = nombreOuNull(metric.tempHigh)
-    const humidite = nombreOuNull(obs.humidity) ?? 0
+    const pluie = nombreOuNull(metric.precipTotal)
+    const vent = nombreOuNull(metric.windGust) ?? nombreOuNull(metric.windSpeed)
+    const humidite = nombreOuNull(obs.humidity)
 
     return {
       // Jour du serveur ; `getMeteoForParcelle` le remplace par le jour du lieu.
       date: jourCivilLocalISO(new Date()),
       tempMin: tempMin ?? temp,
       tempMax: tempMax ?? temp,
-      ...(tempMin === null || tempMax === null ? { extremesInconnus: true } : {}),
       tempMoy: temp,
-      precipitation: nombreOuNull(metric.precipTotal) ?? 0,
+      precipitation: pluie ?? 0,
+      ...(pluie === null ? { precipitationInconnue: true } : {}),
       et0: 0,
       radiation: nombreOuNull(metric.solarRadiation) ?? 0,
       sunshine: 0,
-      humidityMin: nombreOuNull(metric.humidityLow) ?? humidite,
-      humidityMax: nombreOuNull(metric.humidityHigh) ?? humidite,
-      windSpeedMax: nombreOuNull(metric.windGust) ?? nombreOuNull(metric.windSpeed) ?? 0,
+      humidityMin: nombreOuNull(metric.humidityLow) ?? humidite ?? 0,
+      humidityMax: nombreOuNull(metric.humidityHigh) ?? humidite ?? 0,
+      ...(humidite === null ? { humiditeInconnue: true } : {}),
+      windSpeedMax: vent ?? 0,
+      ...(vent === null ? { ventInconnu: true } : {}),
     }
   } catch {
     return null
@@ -729,31 +742,28 @@ export async function getMeteoForParcelle(
         current = {
           ...current,
           temperature: stationData.tempMoy,
-          humidity: stationData.humidityMax,
-          windSpeed: stationData.windSpeedMax,
-          precipitation: stationData.precipitation,
+          ...(stationData.humiditeInconnue ? {} : { humidity: stationData.humidityMax }),
+          ...(stationData.ventInconnu ? {} : { windSpeed: stationData.windSpeedMax }),
+          ...(stationData.precipitationInconnue ? {} : { precipitation: stationData.precipitation }),
         }
       }
       if (aRanger) await saveMeteoCache(lat, lng, { ...stationData, date: jourLieu }, 'station_perso')
       const todayIdx = daily.findIndex(d => d.date === jourLieu)
       if (todayIdx >= 0) {
         const prevu = daily[todayIdx]
-        // Une température instantanée n'est ni le minimum ni le maximum du
-        // jour : elle ne peut qu'élargir la fourchette prévue. Écrasée, la
-        // prévision perdait son gel du matin et sa pointe de l'après-midi.
-        const instantanee = stationData.extremesInconnus === true
-        const tempMin = instantanee && Number.isFinite(prevu.tempMin)
-          ? Math.min(prevu.tempMin, stationData.tempMin)
-          : stationData.tempMin ?? prevu.tempMin
-        const tempMax = instantanee && Number.isFinite(prevu.tempMax)
-          ? Math.max(prevu.tempMax, stationData.tempMax)
-          : stationData.tempMax ?? prevu.tempMax
+        // La station publique de référence donne une prévision de journée : elle
+        // remplace celle de la parcelle. Une station personnelle ne connaît que
+        // la journée déjà passée : elle ne peut qu'élargir la prévision. À 8 h,
+        // ses 0 mm effaçaient les 15 mm prévus pour l'après-midi.
+        const reference = station.provider === 'open-meteo-reference'
+        const retenir = (prevue: number, mesuree: number, garder: (...v: number[]) => number) =>
+          reference ? mesuree ?? prevue : Number.isFinite(prevue) ? garder(prevue, mesuree) : mesuree
         daily[todayIdx] = {
           ...prevu,
-          tempMin,
-          tempMax,
-          precipitation: stationData.precipitation ?? prevu.precipitation,
-          windSpeedMax: stationData.windSpeedMax ?? prevu.windSpeedMax,
+          tempMin: retenir(prevu.tempMin, stationData.tempMin, Math.min),
+          tempMax: retenir(prevu.tempMax, stationData.tempMax, Math.max),
+          ...(stationData.precipitationInconnue ? {} : { precipitation: retenir(prevu.precipitation, stationData.precipitation, Math.max) }),
+          ...(stationData.ventInconnu ? {} : { windSpeedMax: retenir(prevu.windSpeedMax, stationData.windSpeedMax, Math.max) }),
         }
       }
     }
@@ -866,7 +876,7 @@ export async function getPrecipitationsRecentes(
     )
 
     // Jours pas encore publiés ignorés : comptés à 0 mm, ils allongeaient les
-    // « jours sans pluie » (cf. `resumerPluie`).
+    // « jours sans pluie ».
     const details = data.filter(d => !d.precipitationInconnue).map(d => ({ date: d.date, mm: d.precipitation }))
     const total = details.reduce((sum, d) => sum + d.mm, 0)
 
@@ -884,23 +894,4 @@ export async function getPrecipitationsRecentes(
   } catch {
     return { total: 0, jours: 0, joursSansPluie: 0, details: [] }
   }
-}
-
-/**
- * Résumé de pluie d'un historique journalier, PUR.
- *
- * Les jours que l'archive n'a pas encore publiés sont ignorés : comptés à
- * 0 mm, ils gonflaient les « jours sans pluie » et minoraient le cumul, au
- * point de conseiller un arrosage au lendemain d'un orage.
- */
-export function resumerPluie(historique: Pick<MeteoJournaliere, 'precipitation' | 'precipitationInconnue'>[]): {
-  total7j: number
-  joursSansPluie: number
-  joursMesures: number
-} {
-  const mesures = historique.filter((jour) => !jour.precipitationInconnue)
-  let joursSansPluie = 0
-  for (let i = mesures.length - 1; i >= 0 && mesures[i].precipitation < 1; i--) joursSansPluie++
-  const total = mesures.reduce((somme, jour) => somme + jour.precipitation, 0)
-  return { total7j: Math.round(total * 10) / 10, joursSansPluie, joursMesures: mesures.length }
 }

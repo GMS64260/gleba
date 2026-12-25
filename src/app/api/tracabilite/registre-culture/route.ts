@@ -1,7 +1,11 @@
 /**
  * API Registre de Culture (Cahier de culture)
  * GET /api/tracabilite/registre-culture?annee=2026&cultureId=123
- * Compile le registre complet de chaque culture de l'annee
+ * Compile le registre complet de chaque culture de l'année : planifiée,
+ * semée, plantée ou récoltée dans l'année, ou portant une intervention
+ * réalisée de l'année. Les sorties hors vente d'un lot y figurent, qu'elles
+ * changent son statut (lot libre) ou passent par le journal des sorties (lot
+ * lié à un document, clôture de caisse).
  */
 
 import { NextRequest, NextResponse } from 'next/server'
@@ -20,6 +24,8 @@ import {
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { NOTE_SCISSION } from '@/lib/recolte/lignee'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
+import { debutOccupation, estVivaceEnPlace, finDeCycle } from '@/lib/cultures/fenetre-recolte'
+import { POSTE_PAR_NATURE } from '@/lib/comptabilite/conciliation-recoltes'
 
 /**
  * Dates du registre rendues en JOUR CIVIL « AAAA-MM-JJ », que l'écran affiche
@@ -37,6 +43,7 @@ const LIBELLES_SORTIE: Record<string, string> = {
   consomme: 'Consommation personnelle',
   don: 'Don',
   ecart: 'Écart d’inventaire',
+  transformé: 'Transformation',
 }
 
 /** Une ligne héritée sans unité compte des kilos (défaut du schéma). */
@@ -77,11 +84,24 @@ export async function GET(request: NextRequest) {
       cultureWhere.id = parseInt(cultureIdParam)
     }
 
+    // Revue du 2026-12-19 : une vivace binée dans l'année sans jalon ni pesée
+    // de l'année sortait du cahier avec ses interventions, même filtrée par
+    // son identifiant. Une culture qui porte une intervention réalisée de
+    // l'année figure au cahier de l'année. `Intervention.cultureId` n'a pas
+    // de relation Prisma : lecture préalable.
+    const avecIntervention = await prisma.intervention.findMany({
+      where: { userId, fait: true, date: { gte: startOfYear, lte: endOfYear }, cultureId: cultureWhere.id ?? { not: null } },
+      select: { cultureId: true },
+      distinct: ['cultureId'],
+    })
+    const idsAvecIntervention = [...new Set(avecIntervention.flatMap((i) => (i.cultureId != null ? [i.cultureId] : [])))]
+    if (idsAvecIntervention.length > 0) cultureWhere.OR.push({ id: { in: idsAvecIntervention } })
+
     // Recuperer toutes les cultures de l'annee avec leurs relations
     const cultures = await prisma.culture.findMany({
       where: cultureWhere,
       include: {
-        espece: { select: { id: true, nom: true, familleId: true, type: true } },
+        espece: { select: { id: true, nom: true, familleId: true, type: true, vivace: true } },
         variete: { select: { id: true, nom: true, bio: true } },
         itp: { select: { id: true, nbRangs: true, espacement: true } },
         planche: {
@@ -117,6 +137,24 @@ export async function GET(request: NextRequest) {
       orderBy: [{ especeId: 'asc' }, { dateSemis: 'asc' }],
     })
 
+    // Sorties hors vente inscrites au journal : un lot lié à un bon, une
+    // facture ou une publication garde son statut quand on en perd, donne ou
+    // consomme une part (L4.1), et la clôture de caisse sort ainsi tout lot
+    // emporté au marché. Le cahier ne lisait que le statut des lots.
+    const idsLots = cultures.flatMap((c) => c.recoltes.map((r) => r.id))
+    const mouvements = idsLots.length > 0
+      ? await prisma.mouvementStockCommercial.findMany({
+          where: { userId, recolteId: { in: idsLots }, nature: { in: Object.keys(POSTE_PAR_NATURE) }, quantite: { gt: 0 } },
+          orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+          select: { recolteId: true, nature: true, quantite: true, date: true },
+        })
+      : []
+    const sortiesParLot = new Map<number, typeof mouvements>()
+    for (const m of mouvements) {
+      if (m.recolteId == null) continue
+      sortiesParLot.set(m.recolteId, [...(sortiesParLot.get(m.recolteId) ?? []), m])
+    }
+
     // Pour chaque culture, compiler l'historique complet
     const registre = await Promise.all(
       cultures.map(async (culture) => {
@@ -127,7 +165,16 @@ export async function GET(request: NextRequest) {
         // culture, (b) les interventions au niveau planche SANS culture précise,
         // dans la fenêtre active de cette culture (semis/plantation → récolte).
         const cultureStart = culture.dateSemis || culture.datePlantation || startOfYear
-        const cultureEnd = culture.finRecolte || culture.dateRecolte || endOfYear
+        // La culture tient la planche jusqu'à sa dernière récolte saisie, même
+        // passée la date prévue ; une vivace en place ne la quitte pas.
+        const finPrevue = estVivaceEnPlace(culture) ? endOfYear : finDeCycle(culture) ?? endOfYear
+        const derniereRecolte = culture.recoltes[culture.recoltes.length - 1]?.date
+        const cultureEnd = derniereRecolte && derniereRecolte > finPrevue ? derniereRecolte : finPrevue
+        // Dernier jour compris, quelle que soit l'heure enregistrée.
+        const finPresence = cultureEnd < endOfYear
+          ? new Date(Date.parse(`${jour(cultureEnd)}T23:59:59.999Z`))
+          : endOfYear
+        const finApports = cultureEnd >= startOfYear ? finPresence : endOfYear
         const interventions = await prisma.intervention.findMany({
           where: {
             userId,
@@ -141,7 +188,10 @@ export async function GET(request: NextRequest) {
                 ? [{
                     plancheId: culture.plancheId,
                     cultureId: null,
-                    date: { gte: cultureStart, lte: cultureEnd },
+                    date: { gte: cultureStart, lte: finPresence },
+                    // Un traitement fait avant la plantation a visé la culture
+                    // précédente, pas un plant encore en pépinière.
+                    NOT: { type: 'traitement_phyto', date: { lt: debutOccupation(culture) ?? startOfYear } },
                   }]
                 : []),
             ],
@@ -181,7 +231,13 @@ export async function GET(request: NextRequest) {
             where: {
               userId,
               plancheId: culture.plancheId,
-              date: { gte: startOfYear, lte: endOfYear },
+              // Revue du 2026-12-19 : un apport de juin était attribué aussi
+              // à la culture finie en mars. Borne haute à la fin du jour de la
+              // fin de culture quand elle tombe dans l'année ; une vivace dont
+              // la récolte a fini une année antérieure garde ses apports de
+              // l'année, et un apport de fond antérieur au semis reste sur la
+              // culture.
+              date: { gte: startOfYear, lte: finApports },
             },
             orderBy: { date: 'asc' },
             select: {
@@ -342,6 +398,19 @@ export async function GET(request: NextRequest) {
             description: `${libelle} : ${formatQuantite(r.quantite, uniteRecolte(r.unite))}`,
             details: { quantite: r.quantite, unite: uniteRecolte(r.unite), statut: r.statut },
           })
+        }
+        // Puis celles du journal, à leur jour, dans l'unité du lot.
+        for (const r of culture.recoltes) {
+          const unite = uniteRecolte(r.unite)
+          for (const m of sortiesParLot.get(r.id) ?? []) {
+            const statut = POSTE_PAR_NATURE[m.nature]
+            chronologie.push({
+              date: jour(m.date),
+              type: 'sortie',
+              description: `${LIBELLES_SORTIE[statut] ?? 'Sortie'} : ${formatQuantite(m.quantite, unite)}`,
+              details: { quantite: m.quantite, unite, statut },
+            })
+          }
         }
 
         // Trier la chronologie par jour (« AAAA-MM-JJ » : l'ordre du texte est

@@ -91,4 +91,53 @@ describe('GET /api/interventions — heures et coût réalisés', () => {
       total: 4, heuresTravaillees: 0, heuresPlanifiees: 0, coutTotal: 12, planifiees: 2,
     })
   })
+
+  /** Lit la base simulée comme PostgreSQL : seules les cultures dont une date entre dans la période. */
+  type Bornes = { gte?: Date; lte?: Date }
+  type FiltreCultures = { annee?: number; OR?: Record<string, Bornes>[] }
+  const lireCultures = (cultures: Record<string, unknown>[]) =>
+    mocks.culture.findMany.mockImplementation(async ({ where }: { where: FiltreCultures }) =>
+      cultures.filter((c) =>
+        (where.annee === undefined || c.annee === where.annee) &&
+        (!where.OR || where.OR.some((branche) => Object.entries(branche).some(([champ, b]) => {
+          const date = c[champ] as Date | null
+          return date !== null && (!b.gte || date >= b.gte) && (!b.lte || date <= b.lte)
+        })))))
+  const ail = {
+    id: 7, annee: 2026, espece: { id: 'Ail', nom: 'Ail' }, variete: null, planche: null, plancheId: null,
+    dateSemis: null, datePlantation: new Date('2026-10-19T00:00:00Z'), plantationFaite: true,
+    dateRecolte: new Date('2027-07-05T00:00:00Z'), recolteFaite: false, semisFait: false,
+  }
+  const registre = async (requete: string) => {
+    const response = await GET(new NextRequest(`http://localhost/api/interventions?${requete}`))
+    const { data } = await response.json()
+    return data.map((e: { type: string; date: string }) => `${e.type} ${e.date.slice(0, 10)}`)
+  }
+
+  it('range chaque étape d’une culture à cheval dans l’année de sa date', async () => {
+    lireCultures([ail])
+
+    expect(await registre('annee=2026')).toEqual(['plantation 2026-10-19'])
+    expect(await registre('annee=2027')).toEqual(['recolte 2027-07-05'])
+  })
+
+  it('« du… au… » vaut pour toutes les sources, au-delà de l’année affichée', async () => {
+    lireCultures([ail])
+
+    expect(await registre('annee=2027&dateFrom=2026-10-01&dateTo=2026-12-31')).toEqual(['plantation 2026-10-19'])
+    const { date } = mocks.fertilisation.findMany.mock.calls[0][0].where
+    expect(date.gte.getFullYear()).toBe(2026)
+    expect(date.lte.getTime()).toBeGreaterThanOrEqual(new Date(2026, 11, 31).getTime())
+  })
+
+  it('nomme l’espèce personnelle d’un arrosage noté, sans son identifiant', async () => {
+    mocks.irrigationPlanifiee.findMany.mockResolvedValue([{
+      id: 3, cultureId: 7, datePrevue: new Date('2026-07-02T00:00:00Z'), dateEffective: null, fait: true, notes: null,
+      culture: { plancheId: null, planche: null, espece: { id: 'cmx0a1b2c3d4e5f6g7h8i9j0k', nom: 'Maracuja' } },
+    }])
+
+    const { data } = await lireStats()
+
+    expect(data[0]).toMatchObject({ description: 'Irrigation Maracuja', cultureNom: 'Maracuja' })
+  })
 })

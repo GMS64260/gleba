@@ -9,6 +9,7 @@ import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { moduleOuvert } from '@/lib/exploitation/modules-chemins'
 import { lireAnnee } from '@/lib/api/annee'
+import { estCultureDuPlan, whereCulturesDuPlan } from '@/lib/cultures/cultures-du-plan'
 
 // GET /api/jardin?annee=AAAA&parcelle=ID|all|none
 export async function GET(request: NextRequest) {
@@ -32,7 +33,8 @@ export async function GET(request: NextRequest) {
     const { annee } = lireAnnee(request.nextUrl.searchParams)
 
     // Filtre par parcelle (optionnel)
-    const where: Record<string, unknown> = { userId: session!.user.id }
+    const userId = session!.user.id
+    const where: Record<string, unknown> = { userId }
     if (parcelle && parcelle !== 'all') {
       if (parcelle === 'none') {
         where.parcelleGeoId = null
@@ -67,12 +69,15 @@ export async function GET(request: NextRequest) {
           // plantation — le filtre d'année ne la concerne pas. Constaté sur un
           // compte réel le 2026-08-25 : des fraisiers plantés en 2023 absents du
           // plan, trois questions à l'assistant, départ le jour même.
-          where: {
-            terminee: null,
-            OR: [{ annee }, { espece: { vivace: true } }],
-          },
+          // Une culture d'automne encore en terre en janvier reste aussi
+          // (`cultures-du-plan.ts`).
+          where: whereCulturesDuPlan(userId, annee),
           select: {
             id: true,
+            annee: true,
+            variete: {
+              select: { id: true, especeId: true, userId: true, isPlaceholder: true }
+            },
             nbRangs: true,
             espacement: true,
             // Dates réelles : servent au « plan vivant » (croissance interpolée)
@@ -109,7 +114,17 @@ export async function GET(request: NextRequest) {
       orderBy: { nom: 'asc' }
     })
 
-    return NextResponse.json(planches)
+    // Les modèles 3D sont indexés par la clé du catalogue officiel. Ne pas
+    // transmettre la relation ni les identifiants des variétés des membres.
+    return NextResponse.json(planches.map(planche => ({
+      ...planche,
+      cultures: planche.cultures.filter(culture => estCultureDuPlan(culture, annee)).map(({ variete, ...culture }) => ({
+        ...culture,
+        varieteId: variete?.userId === null && !variete.isPlaceholder && variete.especeId === culture.espece.id
+          ? variete.id
+          : null,
+      })),
+    })))
   } catch (error) {
     console.error('GET /api/jardin error:', error)
     return NextResponse.json(

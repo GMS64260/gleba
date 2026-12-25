@@ -11,8 +11,21 @@ import type { Prisma } from '@prisma/client'
 import { PRODUITS_RUCHE } from '@/lib/elevage/produits-ruche'
 import { stockEstDenombrable } from '@/lib/commercial/stock-types'
 
-/** Stocks que la boutique sait vendre aujourd'hui (FIFO natif). */
-export const TYPES_STOCK_LIE = ['oeufs', 'ruche'] as const
+/**
+ * Stocks que la boutique sait vendre aujourd'hui (FIFO natif). `fromage` :
+ * la référence est le type de fromage de la cave (« Tomme »), servi sur ses
+ * lots prêts du plus ancien au plus récent, à la pièce. `fruit` : l'espèce et
+ * la variété de l'arbre (`cleFruits`), servies au kilo sur les récoltes du
+ * verger, de la plus ancienne à la plus récente.
+ */
+export const TYPES_STOCK_LIE = ['oeufs', 'ruche', 'fromage', 'fruit'] as const
+/**
+ * Stocks qui se vendent aussi « à produire ». Les autres attendent un écran qui
+ * montre ces besoins : une commande sans stock n'apparaîtrait nulle part.
+ */
+export const TYPES_A_PRODUIRE: readonly string[] = ['oeufs', 'ruche']
+export const REF_FROMAGE_MAX = 100
+const REF_FRUITS_MAX = 120
 export type TypeStockLie = (typeof TYPES_STOCK_LIE)[number]
 export interface StockLie { type: TypeStockLie; ref: string; conditionnement: number }
 export interface ChampsStockLie { stockLieType: string | null; stockLieRef: string | null; stockLieConditionnement: number | null }
@@ -38,6 +51,23 @@ const MILLI = 1000
 
 export class ErreurStockLie extends Error {
   constructor(message: string, public champ = 'stockLie') { super(message); this.name = 'ErreurStockLie' }
+}
+
+/** Fruits d'un arbre tels qu'on les vend : espèce et variété, sinon le nom de l'arbre. */
+export function libelleFruits(arbre: { nom: string; espece?: string | null; variete?: string | null }): string {
+  const espece = arbre.espece?.trim(), variete = arbre.variete?.trim()
+  return espece ? (variete ? `${espece} · ${variete}` : espece) : arbre.nom.trim() || 'Fruits du verger'
+}
+/** Référence du stock de fruits : « pommier » et « Pommier » sont le même stock. */
+export function cleFruits(libelle: string): string {
+  return libelle.trim().replace(/\s+/g, ' ').toLocaleLowerCase('fr-FR').slice(0, REF_FRUITS_MAX)
+}
+/** Référence du stock que la boutique relie à cet article ; `null` si elle ne le relie pas. */
+export function refStockLie(a: { type: string; id: string; groupe?: string }): string | null {
+  if (!(TYPES_STOCK_LIE as readonly string[]).includes(a.type)) return null
+  if (a.type === 'fromage') return a.groupe || null
+  if (a.type === 'fruit') return a.groupe ? cleFruits(a.groupe) : null
+  return a.id
 }
 
 export function cleStockLie(lie: Pick<StockLie, 'type' | 'ref'>) { return `${lie.type}:${lie.ref}` }
@@ -68,17 +98,40 @@ export function validerStockLie(brut: unknown, uniteStock?: string): StockLie | 
   if (typeof brut !== 'object') throw new ErreurStockLie('Stock lié invalide.')
   const { type, ref, conditionnement } = brut as Record<string, unknown>
   if (typeof type !== 'string' || !(TYPES_STOCK_LIE as readonly string[]).includes(type))
-    throw new ErreurStockLie('Choisissez le stock à vendre : œufs ou produit de la ruche.')
-  const reference = type === 'oeufs' ? 'stock' : typeof ref === 'string' ? ref.trim() : ''
+    throw new ErreurStockLie('Choisissez le stock à vendre : œufs, produit de la ruche, fromage de la cave ou fruits du verger.')
+  const saisie = typeof ref === 'string' ? ref.trim() : ''
+  const reference = type === 'oeufs' ? 'stock' : type === 'fruit' ? cleFruits(saisie) : saisie
   if (type === 'ruche' && !(PRODUITS_RUCHE as readonly string[]).includes(reference))
     throw new ErreurStockLie('Choisissez le produit de la ruche à vendre.')
+  if (type === 'fromage' && (!reference || reference.length > REF_FROMAGE_MAX))
+    throw new ErreurStockLie('Choisissez le fromage de la cave à vendre.')
+  if (type === 'fruit' && !reference) throw new ErreurStockLie('Choisissez les fruits du verger à vendre.')
   const c = nombre(conditionnement)
   if (!Number.isFinite(c) || c <= 0 || c > CONDITIONNEMENT_MAX || Math.abs(c * MILLI - Math.round(c * MILLI)) > 1e-6)
     throw new ErreurStockLie('Conditionnement : indiquez la quantité de stock contenue dans une unité vendue (par exemple 12 pour une douzaine d’œufs, 0,5 pour un pot de 500 g).', 'stockLieConditionnement')
   const arrondi = Math.round(c * MILLI) / MILLI
-  if ((type === 'oeufs' || (uniteStock && stockEstDenombrable(uniteStock))) && !Number.isInteger(arrondi))
+  if ((type === 'oeufs' || type === 'fromage' || (uniteStock && stockEstDenombrable(uniteStock))) && !Number.isInteger(arrondi))
     throw new ErreurStockLie('Ce stock se compte en unités entières : le conditionnement doit être un nombre entier.', 'stockLieConditionnement')
   return { type: type as TypeStockLie, ref: reference, conditionnement: arrondi }
+}
+
+/**
+ * Répartit une quantité sur des lots, du premier au dernier (ordre du
+ * catalogue : le plus ancien d'abord). `null` si les lots ne la couvrent pas :
+ * une ligne ne sort jamais à moitié.
+ */
+export function repartirFifo(lots: Array<{ id: string; disponible: number }>, demande: number): Array<{ id: string; quantite: number }> | null {
+  let reste = Math.round(demande * MILLI)
+  if (!(reste > 0)) return null
+  const parts: Array<{ id: string; quantite: number }> = []
+  for (const lot of lots) {
+    if (reste <= 0) break
+    const pris = Math.min(reste, Math.max(0, Math.round(lot.disponible * MILLI)))
+    if (pris <= 0) continue
+    parts.push({ id: lot.id, quantite: pris / MILLI })
+    reste -= pris
+  }
+  return reste > 0 ? null : parts
 }
 
 /** Quantité à sortir du stock pour une quantité vendue, au millième. */
@@ -100,28 +153,64 @@ export function commandableStockLie(disponibleStock: number, retenu: number, con
 
 type DbLignes = Pick<Prisma.TransactionClient, 'ligneCommandeBoutique'>
 
+/** Lignes dont la quantité est promise au client et encore dans le stock. */
+const lignesQuiRetiennent = (userId: string) => ({
+  // Une vente « à produire » promet une production à venir, pas le stock
+  // présent : seules les lignes « stock réel » retiennent.
+  AND: [{ OR: [{ stockLieMode: null }, { stockLieMode: 'stock' }] }],
+  stockLieType: { not: null },
+  // Une commande livrée ne retient plus rien : si sa sortie n'a pas pu se
+  // faire (reprise sans stock), l'écart est au journal, pas dans la vitrine.
+  commande: { userId, statut: { notIn: ['annulee', 'livree'] } },
+  mouvementsStock: { none: { origineRetourId: null } },
+}) satisfies Prisma.LigneCommandeBoutiqueWhereInput
+
+/** Numéros des commandes en cours qui retiennent l'un de ces stocks (`type:ref`), de la plus ancienne à la plus récente. */
+export async function commandesRetenant(db: DbLignes, userId: string, cles: ReadonlySet<string>): Promise<string[]> {
+  if (!cles.size) return []
+  const lignes = await db.ligneCommandeBoutique.findMany({
+    where: lignesQuiRetiennent(userId),
+    select: { stockLieType: true, stockLieRef: true, stockLieConditionnement: true, commande: { select: { numero: true } } },
+    orderBy: [{ commande: { createdAt: 'asc' } }, { id: 'asc' }],
+  })
+  return [...new Set(lignes.flatMap((l) => {
+    const lie = lireStockLie(l)
+    return lie && cles.has(cleStockLie(lie)) ? [l.commande.numero] : []
+  }))]
+}
+
 /**
  * Stock retenu par les commandes en cours, par stock lié (unité du stock) :
  * lignes reliées de commandes ni annulées ni livrées dont la sortie n'a pas
  * encore eu lieu. Une commande payée restée sans stock continue de retenir sa quantité.
  */
 export async function stockLieRetenu(db: DbLignes, userId: string, avant?: { id: number; createdAt: Date }): Promise<Map<string, number>> {
+  return quantitesParStock(db, {
+    // `avant` : seulement les commandes passées avant celle-ci. La retenue
+    // suit l'ordre des commandes : quand le stock ne couvre plus toutes les
+    // retenues, la plus ancienne sort quand même, au lieu que chacune bloque
+    // sur la retenue des autres.
+    ...(avant ? { OR: [{ commande: { createdAt: { lt: avant.createdAt } } }, { commande: { createdAt: avant.createdAt, id: { lt: avant.id } } }] } : {}),
+    ...lignesQuiRetiennent(userId),
+  })
+}
+
+/**
+ * Stock que d'autres clients, déjà prévenus, viendront prendre : lignes « à
+ * produire » des commandes « prêtes », qui ne retiennent rien. Sans elles, deux
+ * clients étaient invités à retirer les mêmes œufs.
+ */
+export function stockLieAnnonce(db: DbLignes, userId: string, saufCommandeId: number): Promise<Map<string, number>> {
+  return quantitesParStock(db, {
+    stockLieMode: 'a_produire', stockLieType: { not: null },
+    commande: { userId, statut: 'prete', id: { not: saufCommandeId } },
+    mouvementsStock: { none: { origineRetourId: null } },
+  })
+}
+
+async function quantitesParStock(db: DbLignes, where: Prisma.LigneCommandeBoutiqueWhereInput): Promise<Map<string, number>> {
   const lignes = await db.ligneCommandeBoutique.findMany({
-    where: {
-      // `avant` : seulement les commandes passées avant celle-ci. La retenue
-      // suit l'ordre des commandes : quand le stock ne couvre plus toutes les
-      // retenues, la plus ancienne sort quand même, au lieu que chacune bloque
-      // sur la retenue des autres.
-      ...(avant ? { OR: [{ commande: { createdAt: { lt: avant.createdAt } } }, { commande: { createdAt: avant.createdAt, id: { lt: avant.id } } }] } : {}),
-      AND: [{ OR: [{ stockLieMode: null }, { stockLieMode: 'stock' }] }],
-      stockLieType: { not: null },
-      // (Une vente « à produire » promet une production à venir, pas le stock
-      // présent : seules les lignes « stock réel » retiennent.)
-      // Une commande livrée ne retient plus rien : si sa sortie n'a pas pu se
-      // faire (reprise sans stock), l'écart est au journal, pas dans la vitrine.
-      commande: { userId, statut: { notIn: ['annulee', 'livree'] } },
-      mouvementsStock: { none: { origineRetourId: null } },
-    },
+    where,
     select: { quantite: true, stockLieType: true, stockLieRef: true, stockLieConditionnement: true },
   })
   const retenu = new Map<string, number>()

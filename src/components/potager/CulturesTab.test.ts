@@ -7,13 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CulturesTab } from "./CulturesTab"
 import { Toaster } from "@/components/ui/toaster"
 
-const mocks = vi.hoisted(() => ({ push: vi.fn(), patch: vi.fn() }))
+const mocks = vi.hoisted(() => ({ push: vi.fn(), patch: vi.fn(), meteo: false, joursSansPluie: 0 }))
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push }),
   usePathname: () => "/maraichage",
 }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: null, status: "unauthenticated" }) }))
-vi.mock("@/hooks/use-acces-service", () => ({ useAccesService: () => ({ acces: { meteo: false } }) }))
+vi.mock("@/hooks/use-acces-service", () => ({ useAccesService: () => ({ acces: { meteo: mocks.meteo } }) }))
 
 const datesPrevues = {
   dateSemis: "2027-10-01T00:00:00.000Z",
@@ -50,14 +50,18 @@ const fetchMock = vi.fn((url: string, options?: RequestInit) => {
   if (/^\/api\/cultures\/\d+$/.test(url) && options?.method === "PATCH") {
     return mocks.patch(options) as Promise<Response>
   }
-  if (url === "/api/cultures?page=1&pageSize=50&annee=2027" && !options?.method) {
+  if (url === "/api/cultures?page=1&pageSize=50&annee=2027&reportees=1" && !options?.method) {
     return Promise.resolve(Response.json({ data: [cultureListe], totalPages: 1 }))
+  }
+  if (url === "/api/meteo/pluviometrie-bulk?ids=planche-test") {
+    return Promise.resolve(Response.json([{ plancheId: "planche-test", sousAbri: false, total7j: 18.4, joursSansPluie: mocks.joursSansPluie }]))
   }
   throw new Error(`Requête inattendue : ${url}`)
 })
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.meteo = false
   mocks.patch.mockReset()
   vi.stubGlobal("fetch", fetchMock)
 })
@@ -221,5 +225,19 @@ describe("CulturesTab : dates des actions rapides", () => {
     await waitFor(() => verifierLigne(ligne, ["01/10", "15/10", "12/11"], "Planifiée"))
     expect(JSON.parse(mocks.patch.mock.calls[1][0].body)).toEqual({ semisFait: false })
     expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe("CulturesTab : bandeau de pluie", () => {
+  it.each([
+    [1, null],
+    [4, "4 jours sans pluie significative"],
+  ])("compteur à %i : aujourd'hui compris, 1 veut dire qu'il a plu hier", async (jours, attendu) => {
+    mocks.meteo = true
+    mocks.joursSansPluie = jours
+    await afficherCulture()
+    const bandeau = (await screen.findByText("18.4 mm")).parentElement!
+    if (attendu) expect(bandeau.textContent).toContain(attendu)
+    else expect(bandeau.textContent).not.toContain("sans pluie")
   })
 })

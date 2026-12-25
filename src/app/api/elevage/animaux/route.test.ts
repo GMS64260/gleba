@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const mocks = vi.hoisted(() => ({
+  ecarterTraitesApresChangementLot: vi.fn(async (): Promise<{ ecartees: string[]; reintegrees: string[] }> => ({ ecartees: [], reintegrees: [] })),
   requireAuthApi: vi.fn(),
   isAssignableAnimalLot: vi.fn(),
   especeFindUnique: vi.fn(),
@@ -12,11 +13,17 @@ const mocks = vi.hoisted(() => ({
   animalCreate: vi.fn(),
   animalUpdate: vi.fn(),
   enregistrerChangementLot: vi.fn(),
-  redaterAffectationInitiale: vi.fn(),
+  redaterAffectationInitiale: vi.fn(async (): Promise<{ ecartees: string[]; reintegrees: string[] }> => ({ ecartees: [], reintegrees: [] })),
   exploitationFindUnique: vi.fn(),
   lotAnimauxFindFirst: vi.fn(),
 }))
 
+// Revue du 2026-12-19 : l'écartement du lait après un changement de lot est
+// éprouvé à part (attente-lait) ; ici, seul son appel compte.
+vi.mock('@/lib/elevage/attente-lait', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/elevage/attente-lait')>()),
+  ecarterTraitesApresChangementLot: mocks.ecarterTraitesApresChangementLot,
+}))
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/elevage/animal-lot', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/elevage/animal-lot')>()),
@@ -236,6 +243,16 @@ describe('affectation d’un lot via /api/elevage/animaux', () => {
         prixAchatInclusDansLot: false,
       }),
     }))
+  })
+
+  // Revue du 2026-12-19 : un changement de lot par la liste relit
+  // l'écartement du lait des traites déjà saisies.
+  it('PATCH d’un changement de lot relit l’écartement du lait, une fois', async () => {
+    mocks.isAssignableAnimalLot.mockResolvedValue(true)
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, especeAnimaleId: 'ovin', lotId: 58, prixAchat: null, prixAchatInclusDansLot: false, parcelleGeoId: null })
+    expect((await PATCH(request('PATCH', { id: 7, lotId: 42 }))).status).toBe(200)
+    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenCalledTimes(1)
+    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenCalledWith(expect.anything(), 'user-1', [{ animalId: 7, ancienLotId: 58, nouveauLotId: 42 }], expect.any(Date))
   })
 
   it('PATCH de « Modifier » conserve un prix d’achat à 0 au lieu de l’effacer', async () => {

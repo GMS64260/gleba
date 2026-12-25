@@ -11,13 +11,11 @@ import { calendrierInjections } from '@/lib/elevage/injections'
 import { lotMedicamentPerime, refusUnitePrelevement } from '@/lib/elevage/stock-medicament'
 import { randomUUID } from 'node:crypto'
 import { ciblesLaitAffectees, resyncEcartementLait } from '@/lib/elevage/attente-lait'
-import { estEspeceSansDelaiLait } from '@/lib/elevage/cibles-collecte-lait'
+import { champFromagesEcartes, fromagesTouchesParEcartement, type SignalementFromages } from '@/lib/elevage/fromages-lait-ecarte'
+import { AUCUN_DELAI_PRODUIT, retenirDelais } from '@/lib/elevage/delais-retenus'
 import { TYPES_SOIN_MEDICAMENTEUX as TYPES_MEDICAMENTEUX } from '@/lib/elevage/types-soin'
 import { refusDelaisSaisieLibre, type CibleDelaisSaisieLibre } from '@/lib/elevage/delais-saisie-libre'
-import {
-  PLANCHER_CASCADE_LAIT_J, PLANCHER_CASCADE_VIANDE_J, PLANCHER_CASCADE_OEUFS_J,
-  resoudreDelaisVeterinaires, type EspecePourDelai,
-} from '@/lib/elevage/delais-veterinaires'
+import { resoudreDelaisVeterinaires, type EspecePourDelai } from '@/lib/elevage/delais-veterinaires'
 
 function reponse<T>(body: T, options: { status: number }) {
   return { body, status: options.status }
@@ -102,12 +100,8 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
     }
 
     // Snapshot temps d'attente depuis le produit FK si renseigné
-    let tempsLait = 0
-    let tempsViande = 0
-    let tempsOeufs = 0
+    let delaisProduit = AUCUN_DELAI_PRODUIT
     let nomProduit = d.produit || null
-    let delaiAttenteSource: string | null = d.produitId ? 'referentiel_produit' : 'saisie_libre'
-    let produitHorsAmm = false
     if (d.produitId) {
       const p = await prisma.produitVeterinaire.findUnique({
         where: { id: d.produitId },
@@ -118,12 +112,7 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
         },
       })
       if (!p) return reponse({ error: 'Produit vétérinaire introuvable' }, { status: 400 })
-      const resolus = resoudreDelaisVeterinaires(p, cibleEspece)
-      tempsLait = resolus.tempsAttenteLaitJ
-      tempsViande = resolus.tempsAttenteViandeJ
-      tempsOeufs = resolus.tempsAttenteOeufsJ
-      delaiAttenteSource = resolus.source
-      produitHorsAmm = !resolus.couvertAmm
+      delaisProduit = resoudreDelaisVeterinaires(p, cibleEspece)
       if (!nomProduit) nomProduit = p.nom
     }
     const soinMedicamenteux = TYPES_MEDICAMENTEUX.has(d.type)
@@ -165,51 +154,11 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
       )
     }
     // QA caprin cms1v5j14 — délais surchargeables par soin : la valeur AMM du
-    // produit n'est qu'un défaut, l'ordonnance du vétérinaire prime (usage hors
-    // AMM/cascade : délais majorés). null = conserver la valeur du produit.
-    const defautLait = tempsLait
-    const defautViande = tempsViande
-    if (d.tempsAttenteLaitJ != null) {
-      tempsLait = produitHorsAmm
-        ? Math.max(PLANCHER_CASCADE_LAIT_J, d.tempsAttenteLaitJ)
-        : d.tempsAttenteLaitJ
-    }
-    if (d.tempsAttenteViandeJ != null) {
-      tempsViande = produitHorsAmm
-        ? Math.max(PLANCHER_CASCADE_VIANDE_J, d.tempsAttenteViandeJ)
-        : d.tempsAttenteViandeJ
-    }
-    if (d.tempsAttenteOeufsJ != null) {
-      tempsOeufs = produitHorsAmm
-        ? Math.max(PLANCHER_CASCADE_OEUFS_J, d.tempsAttenteOeufsJ)
-        : d.tempsAttenteOeufsJ
-    }
-    if (d.tempsAttenteLaitJ != null || d.tempsAttenteViandeJ != null) {
-      if (tempsLait !== defautLait || tempsViande !== defautViande) {
-        delaiAttenteSource = 'prescription'
-      }
-    }
-    // QA 2026-07-30 — Un traitement sur un lot de pondeuses affichait « LAIT
-    // 03/08 » : ni le formulaire ni cette route ne vérifiaient que l'espèce
-    // ciblée produit du lait, et la matrice AMM décline le délai lait sur
-    // toutes les espèces couvertes, volailles incluses. Un délai œufs n'existe
-    // pas encore au schéma : on neutralise donc le délai lait plutôt que
-    // d'afficher une date de retrait trompeuse.
-    if (tempsLait > 0 && estEspeceSansDelaiLait(cibleEspece)) {
-      // QA 2026-07-30 (2e passage) — Neutraliser le délai lait ne suffisait pas :
-      // l'éleveur saisissait 5 j pour ses pondeuses et ne voyait plus AUCUN
-      // délai. Sur une espèce avicole, un délai « lait » saisi ou hérité de la
-      // matrice AMM est en réalité un délai œufs : on le reporte au lieu de
-      // le perdre, sans jamais écraser une valeur œufs explicite.
-      if (tempsOeufs === 0) tempsOeufs = tempsLait
-      tempsLait = 0
-    }
-    // Un délai de 0 jour SAISI est une information (« aucun délai prescrit ») :
-    // il est conservé tel quel. L'écrire à null le faisait relire comme « non
-    // saisi », et la validation du soin planifié ou de son rappel était refusée
-    // (DELAIS_ATTENTE_REQUIS) alors que l'éleveur avait bien répondu.
-    const delaiStocke = (jours: number, saisi: number | null | undefined) =>
-      jours > 0 || saisi != null ? jours : null
+    // produit n'est qu'un défaut, l'ordonnance du vétérinaire prime. Planchers
+    // hors AMM, champ vide et volailles : règle partagée avec la correction.
+    const { jours, stockes: delaisStockes, source: delaiAttenteSource } =
+      retenirDelais({ produit: delaisProduit, espece: cibleEspece }, d)
+    const { lait: tempsLait, viande: tempsViande, oeufs: tempsOeufs } = jours
     // PROMPT 30 — un traitement peut compter plusieurs injections (ex. J0/J1/J2).
     // Le délai d'attente court depuis la DERNIÈRE injection.
     const nbInjections = d.nbInjections ?? 1
@@ -278,9 +227,7 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
           notes: d.notes ?? null,
           nbInjections,
           intervalleInjectionsHeures: intervalleH,
-          tempsAttenteLaitJ: delaiStocke(tempsLait, d.tempsAttenteLaitJ),
-          tempsAttenteViandeJ: delaiStocke(tempsViande, d.tempsAttenteViandeJ),
-          tempsAttenteOeufsJ: delaiStocke(tempsOeufs, d.tempsAttenteOeufsJ),
+          ...delaisStockes,
           delaiAttenteSource,
           finAttenteLait: finLait,
           finAttenteViande: finViande,
@@ -339,9 +286,7 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
             notes: `Rappel du soin du ${dateSoin.toLocaleDateString('fr-FR', { timeZone: 'UTC' })}`,
             nbInjections,
             intervalleInjectionsHeures: intervalleH,
-            tempsAttenteLaitJ: delaiStocke(tempsLait, d.tempsAttenteLaitJ),
-            tempsAttenteViandeJ: delaiStocke(tempsViande, d.tempsAttenteViandeJ),
-            tempsAttenteOeufsJ: delaiStocke(tempsOeufs, d.tempsAttenteOeufsJ),
+            ...delaisStockes,
             delaiAttenteSource,
             // fait=false : fenêtres d'attente nulles tant que non administré,
             // et aucun prélèvement de stock avant validation.
@@ -362,9 +307,12 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
 
       // Écartement des collectes (cross-granularité individu↔lot, recompute).
       let nbEcartees = 0
+      let fromagesEcartes: SignalementFromages | null = null
       if (finLait) {
         const cibles = await ciblesLaitAffectees(tx, userId, d.animalId ?? null, d.lotId ?? null)
-        nbEcartees = await resyncEcartementLait(tx, userId, cibles, dateSoin, finLait)
+        const { ecartees } = await resyncEcartementLait(tx, userId, cibles, dateSoin, finLait)
+        nbEcartees = ecartees.length
+        fromagesEcartes = await fromagesTouchesParEcartement(tx, userId, ecartees)
       }
       await createDepenseFromSoinAnimal(userId, {
         id: soin.id,
@@ -373,7 +321,7 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
         date: soin.date,
         fait: soin.fait,
       }, tx)
-      return { soin, nbEcartees, rappel }
+      return { soin, nbEcartees, fromagesEcartes, rappel }
     })
     invalidateKpi(userId)
 
@@ -390,6 +338,7 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
         data: result.soin,
         rappel: result.rappel,
         info: infos.length > 0 ? infos.join(' ') : null,
+        ...champFromagesEcartes(result.fromagesEcartes),
       },
       { status: 201 }
     )

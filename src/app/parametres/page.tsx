@@ -25,6 +25,7 @@ import { MODULES, MODULE_IDS, type ModuleId } from '@/lib/modules'
 import { useElevageModes } from '@/hooks/use-elevage-modes'
 import { ELEVAGE_MODES, ELEVAGE_MODE_IDS, type ElevageModeId } from '@/lib/elevage-modes'
 import { seDeconnecter } from '@/lib/deconnexion'
+import { messageErreurReponse } from '@/lib/api-erreur'
 import { confirmDialog } from '@/lib/global-dialog'
 import { todayLocalISO } from '@/lib/format-utils'
 import { useIsDemoAccount } from '@/hooks/use-is-demo'
@@ -208,6 +209,7 @@ function ParametresContent() {
   const fullFileInputRef = React.useRef<HTMLInputElement>(null)
   const [exportingFull, setExportingFull] = React.useState(false)
   const [importingFull, setImportingFull] = React.useState(false)
+  const [avertissementsRestauration, setAvertissementsRestauration] = React.useState<string[]>([])
 
   // Charger les paramètres au montage.
   // BUG #10 : on essaie d'abord le serveur (`/api/user/preferences`) ; si
@@ -286,7 +288,8 @@ function ParametresContent() {
     if (!(await confirmDialog('Révoquer le token ? Les connexions MCP existantes seront coupées.'))) return
     setMcpLoading(true)
     try {
-      await fetch('/api/user/api-token', { method: 'DELETE' })
+      const res = await fetch('/api/user/api-token', { method: 'DELETE' })
+      if (!res.ok) throw new Error(await messageErreurReponse(res))
       setMcpToken(null)
       setMcpMaskedToken(null)
       setMcpHasToken(false)
@@ -408,13 +411,33 @@ function ParametresContent() {
   }
 
   const handleReset = async () => {
-    if (await confirmDialog('Réinitialiser tous les paramètres aux valeurs par défaut ?')) {
+    if (!(await confirmDialog('Réinitialiser les réglages du plan aux valeurs par défaut ?'))) return
+    setSaving(true)
+    try {
+      // Sur le serveur aussi : effacés ici seulement, les anciens réglages
+      // revenaient à la visite suivante.
+      const res = await fetch('/api/user/preferences', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [SETTINGS_PREF_KEY]: defaultSettings }),
+      })
+      if (!res.ok) throw new Error(await messageErreurReponse(res))
       setSettings(defaultSettings)
       localStorage.removeItem(SETTINGS_KEY)
+      setServerSynced(true)
+      setLastSyncedAt(new Date())
       toast({
         title: 'Paramètres réinitialisés',
         description: 'Les valeurs par défaut ont été restaurées',
       })
+    } catch {
+      toast({
+        variant: 'destructive',
+        title: 'Réglages non réinitialisés',
+        description: 'L’enregistrement a échoué. Vos réglages n’ont pas changé.',
+      })
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -509,7 +532,7 @@ function ParametresContent() {
     setExportingFull(true)
     try {
       const response = await fetch('/api/account/export')
-      if (!response.ok) throw new Error('Erreur export')
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error)
       const blob = await response.blob()
       const url = window.URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -533,11 +556,11 @@ function ParametresContent() {
           ? `${avertissement} Conservez ce fichier précieusement.`
           : 'Conservez ce fichier précieusement. Il contient vos données de ferme.',
       })
-    } catch {
+    } catch (err) {
       toast({
         variant: 'destructive',
-        title: 'Erreur',
-        description: 'Impossible de générer la sauvegarde complète',
+        title: 'Sauvegarde non téléchargée',
+        description: (err instanceof Error && err.message) || 'Impossible de générer la sauvegarde complète',
       })
     } finally {
       setExportingFull(false)
@@ -556,7 +579,9 @@ function ParametresContent() {
       'Restaurer une sauvegarde complète ?\n\n' +
         'Recommandé sur un compte VIERGE (instance fraîchement installée). ' +
         "Sur un compte déjà rempli, l'import est annulé pour éviter tout conflit — " +
-        'aucune donnée existante ne sera modifiée.\n\nContinuer ?'
+        'aucune donnée existante ne sera modifiée.\n\n' +
+        'Après « Supprimer mes données de culture », ce qui a été gardé (parcelles, stocks, réglages…) ' +
+        'reprend les valeurs de la sauvegarde.\n\nContinuer ?'
     )
     if (!ok) {
       if (fullFileInputRef.current) fullFileInputRef.current.value = ''
@@ -564,6 +589,7 @@ function ParametresContent() {
     }
 
     setImportingFull(true)
+    setAvertissementsRestauration([])
     try {
       const formData = new FormData()
       formData.append('file', file)
@@ -571,15 +597,22 @@ function ParametresContent() {
         method: 'POST',
         body: formData,
       })
-      const result = await response.json()
+      // Page d'erreur du serveur au lieu d'une réponse : la restauration, longue,
+      // a pu aboutir quand même.
+      const result = await response.json().catch(() => null)
+      if (!result) throw new Error('Le serveur n’a pas confirmé la restauration. Rechargez la page et vérifiez vos données avant de recommencer.')
       if (!response.ok) throw new Error(result.error || 'Erreur import')
 
-      const warn = Array.isArray(result.warnings) && result.warnings.length
-        ? ` (${result.warnings.length} avertissement${result.warnings.length > 1 ? 's' : ''})`
-        : ''
+      const avertissements: string[] = Array.isArray(result.warnings) ? result.warnings : []
+      setAvertissementsRestauration(avertissements)
+      const aVerifier = avertissements.filter((texte) => texte.startsWith('À vérifier'))
       toast({
         title: 'Restauration réussie',
-        description: (result.message || 'Données restaurées') + warn,
+        description: [
+          String(result.message || 'Données restaurées').replace(/\.$/, ''),
+          ...aVerifier.map((texte) => texte.replace(/\.$/, '')),
+          ...(avertissements.length ? ['Lisez les points à savoir sous le bouton de restauration'] : []),
+        ].join('. ') + '.',
       })
     } catch (err) {
       toast({
@@ -653,25 +686,29 @@ function ParametresContent() {
         body: JSON.stringify(passwordRequis ? { password: deleteAccountPassword } : {}),
       })
 
-      const result = await response.json()
-      if (!response.ok) {
-        throw new Error(result.error || 'Erreur lors de la suppression du compte')
-      }
+      // 404 : une demande partie en même temps, d'un autre onglet ou de l'administration, a abouti.
+      if (!response.ok && response.status !== 404) throw new Error(await messageErreurReponse(response))
 
       setDeleteAccountDialogOpen(false)
       toast({
         title: 'Compte supprimé',
-        description: 'Vos données ont été effacées. Un email de confirmation vous a été envoyé.',
+        description: `Vos données ont été effacées.${response.ok ? ' Un email de confirmation vous a été envoyé.' : ''}`,
+        duration: 20000,
       })
 
       // Le compte n'existe plus : on ferme la session côté client pour éviter
-      // de naviguer avec un JWT qui ne référence plus aucun utilisateur.
-      await seDeconnecter({ callbackUrl: '/' })
+      // de naviguer avec un JWT qui ne référence plus aucun utilisateur. Si le
+      // réseau tombe ici, l'annonce reste : le compte, lui, est bien supprimé.
+      await seDeconnecter({ callbackUrl: '/' }).catch(() => setDeletingAccount(false))
     } catch (err) {
       toast({
         variant: 'destructive',
         title: 'Erreur',
-        description: err instanceof Error ? err.message : 'Impossible de supprimer le compte',
+        // `fetch` n'échoue ainsi que sans réponse : la suppression a pu aboutir.
+        description: err instanceof TypeError
+          ? 'La réponse n’est pas arrivée. Si vous recevez l’email de confirmation, votre compte est supprimé ; sinon, recommencez.'
+          : err instanceof Error ? err.message : 'Impossible de supprimer le compte',
+        duration: 20000,
       })
       setDeletingAccount(false)
     } finally {
@@ -1059,7 +1096,10 @@ function ParametresContent() {
                 <h4 className="text-sm font-medium text-slate-900">Restaurer / migrer</h4>
                 <p className="text-sm text-slate-500">
                   Importez une sauvegarde complète sur cette instance. À faire sur un
-                  compte <strong>vierge</strong> (ex. votre nouvelle installation).
+                  compte <strong>vierge</strong> (ex. votre nouvelle installation), ou
+                  après avoir supprimé vos données de culture. Un animal, un client, une
+                  facture, une vente ou une dépense, même créée par la vente d&apos;une
+                  récolte, empêche la restauration.
                 </p>
                 <input
                   ref={fullFileInputRef}
@@ -1081,6 +1121,15 @@ function ParametresContent() {
                 </Button>
               </div>
             </div>
+
+            {avertissementsRestauration.length > 0 && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                <p className="font-medium">À savoir sur cette restauration</p>
+                <ul className="mt-2 list-disc space-y-1 pl-5 [overflow-wrap:anywhere]">
+                  {avertissementsRestauration.map((texte) => <li key={texte}>{texte}</li>)}
+                </ul>
+              </div>
+            )}
 
             <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-lg">
               <p className="text-sm text-emerald-800">
@@ -1360,7 +1409,8 @@ function ParametresContent() {
                   <p className="text-sm text-slate-600">
                     Supprime définitivement votre compte, vos données et vos fichiers.
                     Les fiches de référentiel que vous avez partagées avec la communauté
-                    sont conservées sous le nom « Communauté Gleba ».{' '}
+                    sont conservées sous le nom « Communauté Gleba ». Une fiche privée qui sert
+                    encore à d&apos;autres reste aussi, sans votre nom.{' '}
                     <Link href="/suppression-compte" className="underline underline-offset-2">
                       En savoir plus
                     </Link>
@@ -1489,7 +1539,10 @@ function ParametresContent() {
             </ul>
             <p className="mt-3 text-xs">
               Vos fiches de référentiel partagées avec la communauté sont conservées,
-              réattribuées à « Communauté Gleba » et détachées de votre identité.
+              réattribuées à « Communauté Gleba » et détachées de votre identité. Une fiche
+              privée qui sert encore à d&apos;autres reste aussi, sans votre nom. Vos photos
+              publiées dans l&apos;encyclopédie restent sur les fiches visibles de tous, avec
+              le nom indiqué pour le crédit.
             </p>
           </div>
           <div className="space-y-2">
@@ -1765,6 +1818,7 @@ function NotificationsSection() {
   const { toast } = useToast()
   const [prefs, setPrefs] = React.useState<NotifPrefs>({ ...DEFAULT_NOTIF_PREFS })
   const [loading, setLoading] = React.useState(true)
+  const [illisibles, setIllisibles] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [pushEtat, setPushEtat] = React.useState<PushEtat>('chargement')
   const [pushLoading, setPushLoading] = React.useState(false)
@@ -1805,21 +1859,16 @@ function NotificationsSection() {
         const data = await response.json()
         if (!cancelled) setPrefs(parseNotifPrefs(data?.notifPrefs))
       } catch {
-        if (!cancelled) {
-          setPrefs({ ...DEFAULT_NOTIF_PREFS })
-          toast({
-            variant: 'destructive',
-            title: 'Préférences non chargées',
-            description: 'Les notifications restent activées par défaut.',
-          })
-        }
+        // Pas de cases sans les vrais réglages : elles enregistrent la liste
+        // entière, et la première cochée aurait éteint toutes les autres.
+        if (!cancelled) setIllisibles(true)
       } finally {
         if (!cancelled) setLoading(false)
       }
     }
     hydrate()
     return () => { cancelled = true }
-  }, [toast])
+  }, [])
 
   React.useEffect(() => {
     let cancelled = false
@@ -1958,6 +2007,10 @@ function NotificationsSection() {
               <div className="h-5 w-9 bg-slate-200 rounded-full" />
             </div>
           ))
+        ) : illisibles ? (
+          <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+            Vos réglages n’ont pas pu être lus. Ils n’ont pas changé. Rechargez la page pour les modifier.
+          </p>
         ) : notifPreferenceRows.map((row) => (
           <div
             key={row.key}
