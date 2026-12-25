@@ -36,7 +36,7 @@ export default function Page() {
           </p>
         </>
       }
-      screenshot={{ src: "/screenshots/vitrine-verger-bureau.webp", alt: "Calendrier d'entretien du verger dans Gleba : taille, traitement, fertilisation, récolte et greffe, mois par mois pour six espèces", caption: "Le calendrier d'entretien du verger de démonstration. Il ne montre que les espèces que vous avez plantées.", width: 1920, height: 1200 }}
+      screenshot={{ src: "/screenshots/vitrine-verger-bureau.webp", alt: "Calendrier d'entretien du verger dans Gleba : taille, traitement, fertilisation, récolte et greffe, mois par mois pour six espèces", caption: "Le calendrier d'entretien du verger de démonstration. Il s'ouvre sur les espèces que vous avez plantées ; un bouton montre les vingt-neuf du référentiel.", width: 1920, height: 1200 }}
       sections={[
         {
           titre: "Une campagne d'arboriculture, mois par mois",
