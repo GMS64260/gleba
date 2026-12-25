@@ -8,7 +8,7 @@ import nextConfig from '../../next.config.mjs'
 describe('next.config.mjs', () => {
   it('ne porte aucun réglage que la version installée de Next ignorerait', () => {
     const inconnus = (configSchema.safeParse(nextConfig).error?.issues ?? []).map(
-      (i) => `${i.path.join('.') || 'racine'} : ${i.message}`,
+      (i: { path: (string | number)[]; message: string }) => `${i.path.join('.') || 'racine'} : ${i.message}`,
     )
     expect(inconnus).toEqual([])
   })
