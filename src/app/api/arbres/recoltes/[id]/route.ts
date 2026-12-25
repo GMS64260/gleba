@@ -25,6 +25,7 @@ import prisma from "@/lib/prisma"
 import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVersionLue } from "@/lib/api/version-fiche"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { deleteAutoEntry } from "@/lib/auto-compta"
+import { invalidateKpi } from "@/lib/kpi/cache"
 import { annulerFactureLiee } from "@/lib/facture-utils"
 import { estNumeroLotAuto, genererNumeroLot } from "@/lib/recolte/lot"
 import { prochainNumeroLotVerger } from '@/lib/verger/numero-lot'
@@ -411,6 +412,8 @@ export async function DELETE(request: NextRequest, { params }: Params) {
       await deleteAutoEntry('recolte_arbre', recolteId, 'vente', session!.user.id, tx)
       await tx.recolteArbre.delete({ where: { id: recolteId, userId: session!.user.id } })
     })
+    // Sa vente est partie avec elle (FB-ZGMRAN).
+    invalidateKpi(session!.user.id)
 
     return NextResponse.json({ success: true })
   } catch (err) {

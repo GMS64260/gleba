@@ -5,6 +5,8 @@ import { InternalLinks } from "./InternalLinks";
 import { insecables } from "./typographie";
 
 export type SectionLibre = {
+  /** Ancre, pour un lien qui mène droit à cette section. */
+  id?: string;
   titre: string;
   chapeau?: React.ReactNode;
   contenu: React.ReactNode;
@@ -79,7 +81,7 @@ export function BusinessLanding({
       </section>
 
       {sections.map((s, i) => (
-        <Section key={s.titre} titre={s.titre} chapeau={s.chapeau} fond={i % 2 === 0 ? "craie" : "papier"}>
+        <Section key={s.titre} id={s.id} titre={s.titre} chapeau={s.chapeau} fond={i % 2 === 0 ? "craie" : "papier"}>
           {s.mise === "large" ? s.contenu : <Prose>{s.contenu}</Prose>}
         </Section>
       ))}

@@ -1,11 +1,15 @@
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
+import { chargerDevisesDossiers, monnaieParCle } from './devise-ecritures'
 import { deviseFactureReglement } from './devise-reglement'
-import { modePaiementDepuisReglement } from '@/lib/validations/reglement'
+import { monnaieVente } from './devise-vente'
+import { MODES_REGLEMENT, modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { Prisma } from '@prisma/client'
-import { deviseDuTerritoire } from '@/lib/territoires'
+import { deviseDuTerritoire, type Devise } from '@/lib/territoires'
 import type { CibleDeReglement } from '@/lib/validations/reglements'
-import { cleFacture, cleMiroirReglement, cleSourceReglement, commandeAnnuleePar, refAnnulationCommande } from './cle-reglement'
+import { cleFacture, cleMiroirReglement, cleSourceReglement, estAcompteReservation, numeroSansPiece, venteAnnuleePar } from './cle-reglement'
+import { chargerNetsVentesAnnulees, netVenteAnnulee } from './commandes-annulees'
 import { enCentimes, entierCentimes, ErreurReglement } from './monnaie'
+import { lireVersementsActifs, versementQuiSolde } from './versement-qui-solde'
 export type DbReglement = Prisma.TransactionClient
 export interface CibleResolue {
   type: CibleDeReglement['type']
@@ -21,12 +25,20 @@ export interface CibleResolue {
   piece: string
   date: Date
   historiquePaye: boolean
+  /** Jour et mode de paiement que porte la pièce : son pointage, tant qu'elle n'a pas de versement détaillé. */
+  pointage: { date: Date; mode: string | null }
   /** Vente d'une commande de boutique annulée : plus rien n'est dû par le client. */
   commandeAnnulee?: boolean
   miroir?: {
     nature: 'vente' | 'depense'
     where: { userId: string; id?: number; auto?: boolean; sourceType?: string; sourceId?: number }
   }
+}
+
+/** La pièce se règle dans sa devise figée. Illisible, elle ne se devine pas (FB-UNVER4). */
+function deviseConnue(devise: Devise | null, piece: 'vente' | 'dépense'): Devise {
+  if (!devise) throw new ErreurReglement(`La devise enregistrée sur cette ${piece} est inconnue. Faites vérifier la ${piece} avant de la régler.`)
+  return devise
 }
 
 export async function resoudreCibleReglement(
@@ -49,7 +61,8 @@ export async function resoudreCibleReglement(
     where: { userId },
     select: { territoire: true },
   })
-  const devise = deviseDuTerritoire(exploitation?.territoire)
+  // Devise du moment : seulement pour une pièce qui n'en a pas figé une.
+  const deviseCourante = deviseDuTerritoire(exploitation?.territoire)
   if (demande.type === 'Facture') {
     const f = await db.facture.findFirst({ where: { id: demande.id, userId } })
     if (!f) throw new ErreurReglement('Pièce introuvable.', 404)
@@ -72,12 +85,13 @@ export async function resoudreCibleReglement(
       sens: 'encaissement',
       total: Math.max(0, brut - enCentimes(avoirs._sum.totalTTC ?? 0)),
       brut,
-      devise: deviseFactureReglement(f.emetteurSnapshot, devise),
+      devise: deviseFactureReglement(f.emetteurSnapshot, deviseCourante),
       libelle: f.objet || 'Facture ' + f.numero,
       tiers: f.clientNom,
       piece: f.numero,
       date: f.date,
       historiquePaye: f.statut === 'payee',
+      pointage: { date: f.datePaiement ?? f.date, mode: f.modePaiement },
     }
   }
   if (demande.type === 'VenteProduit') {
@@ -87,6 +101,9 @@ export async function resoudreCibleReglement(
     if (v.factureId)
       return resoudreCibleReglement(db, userId, { type: 'Facture', id: v.factureId }, verrou)
     const cle = cleSourceReglement('vente', 'vente_produit', v.id)
+    const miroir = { userId, auto: true, sourceType: 'vente_produit', sourceId: v.id }
+    // Le mode de paiement et la devise d'une vente d'élevage vivent sur son écriture.
+    const ecriture = await db.venteManuelle.findFirst({ where: miroir })
     return {
       type: 'VenteProduit',
       id: v.id,
@@ -95,16 +112,14 @@ export async function resoudreCibleReglement(
       sens: 'encaissement',
       total: enCentimes(v.prixTotal),
       brut: enCentimes(v.prixTotal),
-      devise,
+      devise: deviseConnue(monnaieVente(ecriture ?? {}, deviseCourante), 'vente'),
       libelle: v.description || 'Vente ' + v.type,
       tiers: v.client,
       piece: 'ELEV-' + v.id,
       date: v.date,
       historiquePaye: v.paye,
-      miroir: {
-        nature: 'vente',
-        where: { userId, auto: true, sourceType: 'vente_produit', sourceId: v.id },
-      },
+      pointage: { date: v.date, mode: ecriture?.modeReglement ?? null },
+      miroir: { nature: 'vente', where: miroir },
     }
   }
   if (demande.type === 'VenteManuelle') {
@@ -112,19 +127,20 @@ export async function resoudreCibleReglement(
     if (!v) throw new ErreurReglement('Vente introuvable. Actualisez les transactions.', 404)
     if (v.auto && v.sourceType === 'vente_produit' && v.sourceId != null)
       return resoudreCibleReglement(db, userId, { type: 'VenteProduit', id: v.sourceId }, verrou)
-    if (v.auto && v.sourceType === 'reservation_elevage')
-      throw new ErreurReglement(
-        'Les acomptes de réservation se suivent dans Élevage, sur la réservation correspondante.',
-      )
-    const annulee = v.auto ? commandeAnnuleePar(v) : null
-    if (annulee != null) {
-      const origine = await db.venteManuelle.findFirst({ where: { userId, auto: true, sourceType: 'commande_boutique', sourceId: annulee }, select: { id: true } })
+    const annulee = v.auto ? venteAnnuleePar(v) : null
+    if (annulee) {
+      const origine = await db.venteManuelle.findFirst({ where: { userId, auto: true, ...annulee }, select: { id: true } })
       if (!origine) throw new ErreurReglement('La vente que cette écriture annule est introuvable.', 404)
       return resoudreCibleReglement(db, userId, { type: 'VenteManuelle', id: origine.id }, verrou)
     }
-    const annulation = v.auto && v.sourceType === 'commande_boutique' && v.sourceId != null
-      ? await db.venteManuelle.findFirst({ where: { userId, auto: true, sourceType: 'commande_boutique', sourceRef: refAnnulationCommande(v.sourceId) }, select: { montant: true } })
-      : null
+    // Ce que son annulation retire à la vente, moins la somme gardée ; `null` si elle n'est pas annulée.
+    const net = netVenteAnnulee(await chargerNetsVentesAnnulees(db, userId, [v]), v)
+    const annulation = net === undefined ? null : { montant: net / 100 - v.montant }
+    // Un acompte annulé se règle ici comme une autre vente annulée : il reste à rendre au client.
+    if (v.auto && estAcompteReservation(v) && !annulation)
+      throw new ErreurReglement(
+        'Les acomptes de réservation se suivent dans Élevage, sur la réservation correspondante.',
+      )
     const cle = cleMiroirReglement('vente', v)
     return {
       type: 'VenteManuelle',
@@ -134,13 +150,14 @@ export async function resoudreCibleReglement(
       sens: 'encaissement',
       total: Math.max(0, enCentimes(v.montant) + enCentimes(annulation?.montant ?? 0)),
       brut: enCentimes(v.montant),
-      devise,
+      devise: deviseConnue(monnaieVente(v, deviseCourante), 'vente'),
       libelle: v.description,
       tiers: v.clientNom,
-      piece: v.numeroPiece || 'V-' + v.id,
+      piece: v.numeroPiece || numeroSansPiece(cle, v.id),
       date: v.date,
       historiquePaye: v.paye,
-      ...(annulation ? { commandeAnnulee: true } : {}),
+      pointage: { date: v.date, mode: v.modeReglement },
+      ...(annulation && v.sourceType === 'commande_boutique' ? { commandeAnnulee: true } : {}),
       miroir: { nature: 'vente', where: { userId, id: v.id } },
     }
   }
@@ -159,12 +176,13 @@ export async function resoudreCibleReglement(
     sens: 'decaissement',
     total: enCentimes(d.montant),
     brut: enCentimes(d.montant),
-    devise,
+    devise: deviseConnue(monnaieParCle(cle, await chargerDevisesDossiers(userId, [cle], db), deviseCourante), 'dépense'),
     libelle: d.description,
     tiers: d.fournisseurNom,
-    piece: d.numeroPiece || 'D-' + d.id,
+    piece: d.numeroPiece || numeroSansPiece(cle, d.id),
     date: d.date,
     historiquePaye: d.paye,
+    pointage: { date: d.date, mode: d.modeReglement },
     miroir: { nature: 'depense', where: { userId, id: d.id } },
   }
 }
@@ -177,22 +195,72 @@ export async function montantRegleDossier(db: DbReglement, userId: string, dossi
   return entierCentimes(somme._sum.montantCentimes ?? BigInt(0))
 }
 
+/** Paiement à écrire sur la pièce. `mode` absent : elle garde le sien. */
+interface EtatPaiement {
+  paye: boolean
+  date: Date | null
+  mode?: string | null
+  /** Le journal a rendu au client tout ce qu'il avait reçu. */
+  rembourse?: boolean
+}
+
+/** État de la pièce d'après les versements actifs de son dossier : seul ce journal compte, pas l'ordre de saisie. */
 export async function projeterEtatReglement(
   db: DbReglement,
   userId: string,
   cible: CibleResolue,
-  regle: number,
-  dernierMode?: string,
-  datePaiement?: Date,
+  dossierId: string,
 ) {
-  const paye = regle >= cible.total
+  const versements = await lireVersementsActifs(db, userId, dossierId)
+  const regle = versements.reduce((n, v) => n + entierCentimes(v.montantCentimes), 0)
+  const solde = versementQuiSolde(versements, cible.total)
+  // Réglée en partie, la pièce montre le mode de la dernière somme reçue.
+  const affiche = solde ?? versements.filter((v) => v.montantCentimes > 0).at(-1)
+  await ecrireEtatPaiement(db, userId, cible, {
+    // Une facture créditée en entier sans rien avoir encaissé est soldée, pas payée.
+    paye: cible.type === 'Facture' ? !!solde : regle >= cible.total,
+    date: solde?.date ?? null,
+    mode: affiche?.modeReglement,
+    rembourse: regle === 0 && versements.length > 0,
+  })
+}
+
+/**
+ * Tout le détail d'une pièce déjà « payée » est annulé : elle retrouve le jour
+ * et le mode de son pointage (FB-URVLQZ). Un dossier ouvert avant que Gleba les
+ * garde ne les connaît pas : la pièce reste payée, telle qu'elle est écrite.
+ */
+export async function rendrePointage(
+  db: DbReglement,
+  userId: string,
+  cible: CibleResolue,
+  dossier: { datePaiementDeclaree: Date | null; modePaiementDeclare: string | null },
+) {
+  await ecrireEtatPaiement(db, userId, cible, {
+    paye: true,
+    ...(dossier.datePaiementDeclaree
+      ? { date: dossier.datePaiementDeclaree, mode: dossier.modePaiementDeclare }
+      : { date: cible.pointage.date }),
+  })
+}
+
+/** Une facture range son mode sous une autre clé que le journal et les écritures (« especes » pour « Espèces »). */
+const modeDeFacture = (mode: string | null) =>
+  (MODES_REGLEMENT as readonly (string | null)[]).includes(mode) ? modePaiementDepuisReglement(mode) : mode
+
+async function ecrireEtatPaiement(
+  db: DbReglement,
+  userId: string,
+  cible: CibleResolue,
+  { paye, date, mode, rembourse }: EtatPaiement,
+) {
   if (cible.type === 'Facture') {
     await db.facture.update({
       where: { id: cible.id, userId },
       data: {
         statut: paye ? 'payee' : 'emise',
-        datePaiement: paye ? (datePaiement ?? new Date()) : null,
-        ...(dernierMode ? { modePaiement: modePaiementDepuisReglement(dernierMode) } : {}),
+        datePaiement: paye ? date : null,
+        ...(mode === undefined ? {} : { modePaiement: modeDeFacture(mode) }),
       },
     })
     await db.venteProduit.updateMany({ where: { userId, factureId: cible.id }, data: { paye } })
@@ -208,18 +276,15 @@ export async function projeterEtatReglement(
     })
   }
   if (cible.miroir) {
-    const data = { paye, ...(dernierMode ? { modeReglement: dernierMode } : {}) }
+    const data = { paye, ...(mode === undefined ? {} : { modeReglement: mode }) }
     if (cible.miroir.nature === 'vente') {
       await db.venteManuelle.updateMany({ where: cible.miroir.where, data })
       if (cible.commandeAnnulee) {
         // Une commande annulée ne redevient ni « Confirmé » ni « En attente » :
         // son journal dit seulement si le client a été remboursé.
-        const remboursee = regle === 0 && await db.reglement.count({
-          where: { userId, annuleLe: null, montantCentimes: { lt: 0 }, dossier: { cibles: { some: { userId, cle: { in: cible.cles } } } } },
-        }) > 0
         await db.commandeBoutique.updateMany({
           where: { userId, venteManuelleId: cible.id, statut: 'annulee' },
-          data: { paiementStatut: remboursee ? 'Remboursé' : 'Annulé' },
+          data: { paiementStatut: rembourse ? 'Remboursé' : 'Annulé' },
         })
       } else if (cible.type === 'VenteManuelle')
         await db.commandeBoutique.updateMany({

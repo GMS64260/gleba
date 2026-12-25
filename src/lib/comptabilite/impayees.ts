@@ -1,4 +1,5 @@
 import type { Devise } from '@/lib/territoires'
+import { arrondiEuros } from './arrondi'
 
 /**
  * Créances impayées — source unique de l'onglet Comptabilité > Factures >
@@ -16,9 +17,9 @@ import type { Devise } from '@/lib/territoires'
  *      commentaire de `src/app/api/comptabilite/bilan/route.ts` : « Un avoir
  *      réduit la créance : on somme donc les factures avec leur signe ».
  *
- * La fonction est pure et testable : l'écran l'appelle avec ce que renvoient
- * les trois routes, et le total qu'elle produit doit être STRICTEMENT égal au
- * champ `creances` de GET /api/comptabilite/bilan.
+ * La fonction est pure et testable. Le bilan, le tableau de bord et l'onglet
+ * (GET /api/comptabilite/impayees) l'appellent tous par `chargerEncoursCompta` :
+ * l'écran n'additionne plus de listes plafonnées (FB-IBPVRH).
  */
 
 export interface Impayee {
@@ -85,14 +86,12 @@ export interface VenteManuelleImpayee {
   monnaie?: Devise | null
 }
 
-/** Arrondi au centime : les montants nets passent par une soustraction. */
-function centimes(n: number): number {
-  return Math.round(n * 100) / 100
-}
+/** Chaque pièce au centime avant toute somme, comme au FEC (FB-88N2JL) ; puis les montants nets, qui passent par une soustraction. */
+const centimes = arrondiEuros
 
 export function construireImpayees(sources: {
   factures?: FactureImpayee[]
-  /** `null` : élevage fermé à ce membre, ses ventes se lisent dans leur copie comptable. */
+  /** `null` : ventes d'élevage non lues, leur copie comptable porte alors la créance. */
   ventes?: VenteImpayee[] | null
   ventesManuelles?: VenteManuelleImpayee[]
 }): { items: Impayee[]; total: number } {
@@ -104,14 +103,18 @@ export function construireImpayees(sources: {
   const avoirsParOrigine = new Map<number, number>()
   for (const a of factures) {
     if (a.type !== 'avoir' || !['emise', 'payee'].includes(a.statut ?? '') || !a.factureOrigineId) continue
-    avoirsParOrigine.set(a.factureOrigineId, (avoirsParOrigine.get(a.factureOrigineId) ?? 0) + a.totalTTC)
+    avoirsParOrigine.set(a.factureOrigineId, (avoirsParOrigine.get(a.factureOrigineId) ?? 0) + centimes(a.totalTTC))
   }
 
   const items: Impayee[] = []
 
   for (const f of factures) {
-    if (f.statut !== 'emise' || f.type === 'avoir') continue
-    const net = centimes(f.totalTTC - (avoirsParOrigine.get(f.id) ?? 0) - (f.montantRegle ?? 0))
+    if (f.type === 'avoir') continue
+    // Un journal de règlements l'emporte sur l'état « payée », comme au bilan
+    // (`chargerEncoursCompta`) : un avoir remboursé puis annulé laisse un reste
+    // dû (FB-8ZO1CU). Sans journal, une facture pointée payée est soldée.
+    if (f.statut !== 'emise' && !(f.statut === 'payee' && f.montantRegle != null)) continue
+    const net = centimes(centimes(f.totalTTC) - (avoirsParOrigine.get(f.id) ?? 0) - (f.montantRegle ?? 0))
     // Une facture intégralement soldée par avoir n'est plus une créance.
     if (net <= 0.005) continue
     items.push({
@@ -130,7 +133,7 @@ export function construireImpayees(sources: {
   for (const v of ventes) {
     // Déjà portée par sa facture : ne pas compter la créance deux fois.
     if (v.factureId != null) continue
-    const restant = centimes(v.prixTotal - (v.montantRegle ?? 0))
+    const restant = centimes(centimes(v.prixTotal) - (v.montantRegle ?? 0))
     if (restant <= 0) continue
     items.push({
       id: v.id,
@@ -147,7 +150,7 @@ export function construireImpayees(sources: {
     // Les ventes d’atelier sont déjà lues ci-dessus depuis VenteProduit.
     const copieElevage = m.auto && m.sourceType === 'vente_produit'
     if (copieElevage && sources.ventes !== null) continue
-    const restant = centimes(m.resteAPayer??(m.montant - (m.montantRegle ?? 0)))
+    const restant = centimes(m.resteAPayer??(centimes(m.montant) - (m.montantRegle ?? 0)))
     if (restant <= 0) continue
     items.push({
       // La copie se règle sous l'identité de la vente qu'elle porte.

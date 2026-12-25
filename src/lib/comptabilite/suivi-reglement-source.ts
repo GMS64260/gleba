@@ -3,7 +3,9 @@ import { verrouillerReglements } from './verrou-reglements'
 /** Adaptateur utilisé par les générateurs de miroirs, dans leur transaction. */
 import type { Prisma } from '@prisma/client'
 import { cleFacture, cleSourceReglement } from './cle-reglement'
+import { resoudreCibleReglement } from './cibles-reglement'
 import { enCentimes, entierCentimes, ErreurReglement } from './monnaie'
+import { lireVersementsActifs, versementQuiSolde } from './versement-qui-solde'
 
 type Db = Prisma.TransactionClient
 export async function suiviReglementParCle(db: Db, userId: string, cle: string) {
@@ -90,10 +92,16 @@ export async function rattacherReglementsFacture(
   if (
     !dossier ||
     monnaieFacture(f.emetteurSnapshot, f.date) !== dossier.devise
-  )
+  ) {
+    // Tout y est annulé : ce journal d'une autre devise ne suit plus rien, il est détaché (FB-UNVER4).
+    if (dossier && !suivi.actifs) {
+      await db.cibleReglement.deleteMany({ where: { userId, dossierId: suivi.dossierId } })
+      return
+    }
     throw new ErreurReglement(
       'La devise de la facture ne correspond pas aux règlements déjà saisis. Conservez leurs montants dans leur devise d’origine.',
     )
+  }
   if (enCentimes(f.totalTTC) < suivi.regle)
     throw new ErreurReglement('La facture est inférieure aux règlements déjà reçus.')
   const cle = cleFacture(f.id)
@@ -111,18 +119,13 @@ export async function rattacherReglementsFacture(
       dossierId: suivi.dossierId,
     },
   })
-  const paye = suivi.regle >= enCentimes(f.totalTTC)
   // La facture naît « payée » au jour de la vente, faute de mieux. Quand des
   // versements détaillés existent, ils disent quand elle l'a été : une vente du
   // 1er réglée le 20 s'imprimait « Payée le 1er » et son Factur-X la déclarait
-  // déjà payée à l'émission (revue du 2026-12-19).
-  const dernier = paye && !deja
-    ? await db.reglement.findFirst({
-        where: { userId, dossierId: suivi.dossierId, annuleLe: null, montantCentimes: { gt: 0 } },
-        orderBy: [{ date: 'desc' }, { id: 'desc' }],
-        select: { date: true },
-      })
-    : null
+  // déjà payée à l'émission (revue du 2026-12-19). Déjà rattachée, elle garde sa
+  // date, et ses avoirs comptent dans ce qui reste dû.
+  const { total } = await resoudreCibleReglement(db, userId, { type: 'Facture', id: f.id })
+  const solde = versementQuiSolde(await lireVersementsActifs(db, userId, suivi.dossierId), total)
   await db.dossierReglement.update({
     where: { id: suivi.dossierId, userId },
     data: {
@@ -136,22 +139,32 @@ export async function rattacherReglementsFacture(
   await db.facture.update({
     where: { id: f.id, userId },
     data: {
-      statut: paye ? 'payee' : 'emise',
-      datePaiement: paye ? (dernier?.date ?? f.datePaiement ?? new Date()) : null,
+      statut: solde ? 'payee' : 'emise',
+      datePaiement: solde ? ((deja && f.datePaiement) || solde.date) : null,
     },
   })
 }
 
-/** Un ancien booléen ne peut pas écraser un journal de versements détaillés. */
+/**
+ * Un ancien booléen ne peut pas écraser un journal de versements détaillés, ni un
+ * mode changé sur la pièce contredire celui d'un versement : la banque et le FEC
+ * lisent le journal, l'écran montrait l'autre.
+ */
 export async function verifierPointageDetaille(
   db: Db,
   userId: string,
   cle: string,
   montant: number,
   paye?: boolean,
+  mode?: { voulu: string | null | undefined; actuel: string | null | undefined },
 ) {
   const suivi = await suiviReglementParCle(db, userId, cle)
   if (!suivi) return {}
+  if (mode?.voulu && mode.voulu !== 'À crédit' && mode.voulu !== mode.actuel
+    && (await lireVersementsActifs(db, userId, suivi.dossierId)).some((v) => v.modeReglement !== mode.voulu))
+    throw new ErreurReglement(
+      'Ce paiement est détaillé dans Règlements, avec son mode. Pour le changer, annulez ce versement, puis notez-le de nouveau.',
+    )
   const total = enCentimes(montant)
   if (typeof paye === 'boolean' && paye !== suivi.regle >= total)
     throw new ErreurReglement(

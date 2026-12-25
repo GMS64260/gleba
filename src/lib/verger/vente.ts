@@ -13,7 +13,7 @@ import { modeReglementSchema, modePaiementDepuisReglement } from '@/lib/validati
 import { nouveauReglementSchema } from '@/lib/validations/reglements'
 import { suiviReglementActif, suiviReglementParCle } from '@/lib/comptabilite/suivi-reglement-source'
 import { cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
-import { finJourLivraison } from '@/lib/commercial/dates-stock'
+import { finDuJourEnCours } from '@/lib/commercial/dates-stock'
 import { indisponibiliteLotVerger } from './disponibilite-lot'
 import { quantiteBois } from '@/lib/commercial/stock-types'
 import { invalidateKpi } from '@/lib/kpi/cache'
@@ -22,6 +22,7 @@ import { controlerPromessesBoutique, lirePromessesBoutique } from '@/lib/boutiqu
 import { prixFruitApi, dateRecolteApi } from './creation-recolte'
 import { montantVenteFruit, tarifVenteFruit } from './montant-vente'
 import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { libellesVenteBois } from './production-bois'
 import { verdictDarFruit } from './dar'
 import { exigerVenteHorsDar } from '@/lib/phyto/refus-dar'
@@ -97,7 +98,7 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     const dateVente = statut === 'vendu'
       ? saisie.dateVente !== undefined ? dateRecolteApi(saisie.dateVente, 'dateVente', new Date())! : nouvelleVente ? new Date() : courant.dateVente ?? new Date()
       : courant.dateVente
-    if (statut === 'vendu' && dateVente! > finJourLivraison(new Date())) throw new ErreurVerger('Une vente réelle ne peut pas être datée dans le futur.', 400, 'dateVente')
+    if (statut === 'vendu' && dateVente! > finDuJourEnCours()) throw new ErreurVerger('Une vente réelle ne peut pas être datée dans le futur.', 400, 'dateVente')
     const indisponible = statut === 'vendu' ? indisponibiliteLotVerger(courant, dateVente!) : null
     if (indisponible === 'avant_production') throw new ErreurVerger('Ce lot n’existait pas à la date de vente. Corrigez la date ou attendez sa production.', 409, 'dateVente')
     if (indisponible === 'perime') throw new ErreurVerger('Ce lot est périmé à la date de vente. Vérifiez sa date ou enregistrez sa perte.', 409)
@@ -121,16 +122,17 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     if (statut === 'vendu' && q.quantite <= 0) throw new ErreurVerger('Le lot ne contient aucune quantité vendable.')
     if (saisie.creerFacture) {
       const tauxTVA = fruit ? 5.5 : TAUX_TVA_BOIS_PAR_DEFAUT
-      const totalHT = total / (1 + tauxTVA / 100)
+      // Même ventilation que la vente directe, l'aide CA3 et le FEC (FB-E1G6DS).
+      const { montantHT: totalHT, montantTVA: totalTVA } = ventilerTTC(total, tauxTVA)
       const textes = bois ? libellesVenteBois({ ...bois, arbreNom: bois.arbre?.nom }) : null
       const description = fruit ? `${fruit.arbre.nom}${fruit.arbre.espece ? ` - ${fruit.arbre.espece}` : ''}` : textes!.ligneFacture
       const f = await creerFacture(tx, { userId, type: 'facture', neeDUneVente: true, clientId, clientNom: clientNom ?? undefined, date: dateVente!,
         objet: fruit ? `Vente de ${description}` : textes!.objetFacture,
-        totalHT, totalTVA: total - totalHT, totalTTC: total, statut: historique?.paye ? 'payee' : 'emise',
+        totalHT, totalTVA, totalTTC: total, statut: historique?.paye ? 'payee' : 'emise',
         datePaiement: historique?.paye ? dateVente! : null,
         modePaiement: historique ? modePaiementDepuisReglement(historique.modeReglement) : null,
-        lignes: [{ description, quantite: q.quantite, unite: q.unite, prixUnitaire: totalHT / q.quantite, tauxTVA,
-          montantHT: totalHT, montantTVA: total - totalHT, montantTTC: total }],
+        lignes: [{ description, quantite: q.quantite, unite: q.unite, prixUnitaire: total / (1 + tauxTVA / 100) / q.quantite, tauxTVA,
+          montantHT: totalHT, montantTVA: totalTVA, montantTTC: total }],
       })
       factureId = f.id
     }

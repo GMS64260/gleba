@@ -29,6 +29,8 @@ import { collecteTvaFrancaise } from '@/lib/territoires'
 import { chargerHistoriqueRegimeTva, collecteTvaAu, periodesEntre, regimeTvaAu } from '@/lib/comptabilite/regime-tva-historique'
 import { chargerVentesExonerees } from '@/lib/comptabilite/tva-vente'
 import { cleSource } from '@/lib/comptabilite/suivi-ecriture'
+import { tauxDepensePresume } from '@/lib/comptabilite/ecriture-derivee'
+import { estMaterielImmobilise } from '@/lib/comptabilite/plan-comptable-agricole'
 import { ventilationEcritureFec, ventilationSourceBruteFec } from '@/lib/comptabilite/fec'
 
 export interface TvaParTaux {
@@ -86,6 +88,8 @@ export interface TvaPeriode {
     nbFertilisations: number
     nbInfereesCollectees: number
     nbInfereesDeductibles: number
+    /** TVA de ces dépenses, comprise dans le total déductible. */
+    tvaInfereeDeductible: number
     inferencesBreakdown: InferencesBreakdown
   }
 }
@@ -187,6 +191,7 @@ export async function computeTvaPeriode(
 
   let nbInfereesCollectees = 0
   let nbInfereesDeductibles = 0
+  let tvaInfereeDeductible = 0
   const inferencesBreakdown: InferencesBreakdown = {
     ventesManuelles: 0,
     facturesAnciennes: 0,
@@ -230,13 +235,16 @@ export async function computeTvaPeriode(
   // Factures : totaux par taux si présent, sinon fallback 5,5 %
   for (const f of factures) {
     const sign = f.type === 'avoir' ? -1 : 1
-    const totaux = f.totauxParTauxTva as Record<string, { ht: number; tva: number }> | null
-    if (totaux && Object.keys(totaux).length > 0) {
-      for (const [taux, t] of Object.entries(totaux)) {
-        addC(taux, sign * (t.ht || 0), sign * (t.tva || 0), f.date)
-      }
-    } else {
-      addC('5.5', sign * f.totalHT, sign * f.totalTVA, f.date)
+    const totaux = f.totauxParTauxTva as Record<string, { ht: number; tva: number; ttc?: number }> | null
+    const ventilee = totaux !== null && Object.keys(totaux).length > 0
+    for (const [taux, t] of ventilee ? Object.entries(totaux) : [['5.5', { ht: f.totalHT, tva: f.totalTVA, ttc: f.totalTTC }] as const]) {
+      // Lue comme au FEC : sur une ancienne facture d'atelier, arrondie HT et TVA
+      // chacun de son côté, le centime en trop revient à la TVA (FB-E1G6DS).
+      const [ht, tva] = [t.ht || 0, t.tva || 0]
+      const ecrit = ventilationEcritureFec({ montant: t.ttc ?? ht + tva, ht, tva }, 'vente')
+      addC(taux, sign * ecrit.htCentimes / 100, sign * ecrit.tvaCentimes / 100, f.date)
+    }
+    if (!ventilee) {
       nbInfereesCollectees++
       inferencesBreakdown.facturesAnciennes++
     }
@@ -296,9 +304,11 @@ export async function computeTvaPeriode(
     const ecrit = ventilationEcritureFec({ montant: d.montant, ht, tva }, 'depense')
     addD(taux, ecrit.htCentimes / 100, ecrit.tvaCentimes / 100, d.date)
     // Case 19 CA3 : la TVA sur immobilisations (matériel) se déclare à part
-    if (collecteAu(d.date) && d.categorie === 'materiel') deductibleImmobilisations += ecrit.tvaCentimes / 100
-    if (d.tvaInferee) {
+    if (collecteAu(d.date) && estMaterielImmobilise(d.categorie)) deductibleImmobilisations += ecrit.tvaCentimes / 100
+    // Rien à vérifier sur une ligne dont aucune TVA n'est déduite.
+    if (tauxDepensePresume(d) && ecrit.tvaCentimes && collecteAu(d.date)) {
       nbInfereesDeductibles++
+      tvaInfereeDeductible += ecrit.tvaCentimes / 100
       inferencesBreakdown.depensesManuelles++
     }
   }
@@ -345,6 +355,7 @@ export async function computeTvaPeriode(
         nbFertilisations: 0,
         nbInfereesCollectees: 0,
         nbInfereesDeductibles: 0,
+        tvaInfereeDeductible: 0,
         inferencesBreakdown,
       },
     }
@@ -383,6 +394,7 @@ export async function computeTvaPeriode(
       nbFertilisations: 0,
       nbInfereesCollectees,
       nbInfereesDeductibles,
+      tvaInfereeDeductible: Math.round(tvaInfereeDeductible * 100) / 100,
       inferencesBreakdown,
     },
   }

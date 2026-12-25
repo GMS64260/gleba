@@ -339,7 +339,7 @@ describe('invariants auto-compta élevage', () => {
 
   it('ventile une cession livrée entre acompte payé et solde impayé sans double compte', async () => {
     const tx = {
-      $executeRaw: async () => 0,
+      $executeRaw: async () => 0, $queryRaw: async () => [],
       venteManuelle: {
         deleteMany: mocks.venteDeleteMany,
         create: mocks.venteCreate,
@@ -371,7 +371,7 @@ describe('invariants auto-compta élevage', () => {
         ? { paye: true, date: new Date('2026-08-01'), modeReglement: 'Virement', numeroPiece: null, journal: 'VE', pjUrl: null, notes: null }
         : null)
     const tx = {
-      $executeRaw: async () => 0,
+      $executeRaw: async () => 0, $queryRaw: async () => [],
       venteManuelle: { deleteMany: mocks.venteDeleteMany, create: mocks.venteCreate, findFirst: mocks.venteFindFirst },
     } as unknown as Parameters<typeof upsertVenteFromReservationElevage>[0]
 
@@ -429,7 +429,7 @@ describe('invariants auto-compta élevage', () => {
       where.sourceRef === 'reservation-1:acompte' ? { numeroPiece: 'VIR-7', notes: null } : null,
     )
     const tx = {
-      $executeRaw: async () => 0,
+      $executeRaw: async () => 0, $queryRaw: async () => [],
       venteManuelle: {
         deleteMany: mocks.venteDeleteMany,
         create: mocks.venteCreate,
@@ -528,7 +528,7 @@ describe('correction du coût d’un miroir de dépense payé', () => {
   })
 
   it('accepte la correction d’une intervention payée par défaut et garde son pointage', async () => {
-    await expect(createDepenseFromIntervention('user-1', { id: 82, type: 'amendement', coutTotal: 80, intrantCout: 80 })).resolves.toMatchObject({ montant: 80, paye: true, numeroPiece: 'PIECE-QA' })
+    await expect(createDepenseFromIntervention('user-1', { id: 82, type: 'amendement', coutTotal: 80, intrantCout: 80 })).resolves.toMatchObject([{ montant: 80, paye: true, numeroPiece: 'PIECE-QA' }])
   })
 
   it('accepte la correction d’une opération d’arbre payée et garde son pointage', async () => {

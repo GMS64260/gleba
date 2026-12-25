@@ -14,14 +14,18 @@
  * taux. Le contrôle porte sur le TTC et non sur le HT et la TVA : ceux-ci
  * sont arrondis ligne par ligne sur la facture et au centime sur un avoir
  * partiel, et un plafond sur leur cumul refuserait un avoir total légitime
- * dès qu'un taux regroupe plusieurs lignes. La cohérence de chaque ligne
- * (HT + TVA = TTC, TVA = HT × taux) reste contrôlée par le schéma des lignes.
+ * dès qu'un taux regroupe plusieurs lignes. Leur répartition n'est donc pas
+ * refusée mais tenue dans ce qui reste à créditer (`htAvoir`), si bien que le
+ * dernier avoir solde le HT et la TVA de la facture (FB-X59O1W).
  *
  * Ne sont pas contrôlés : les taux que le nouvel avoir ne touche pas (un
  * ancien avoir saisi au mauvais taux ne doit pas interdire d'en créer un
  * juste), ni une facture d'origine sans ligne (factures historiques).
  */
+import { ErreurCommerciale } from '@/lib/commercial/regles'
+import { tvaAuTaux } from '@/lib/validations/facture'
 import { versCentimes } from './fec'
+import { ventilerTTC } from './ventilation-ttc'
 
 export interface LigneMontants {
   description?: string
@@ -72,4 +76,71 @@ export function refusPlafondsAvoir(
     }
   }
   return null
+}
+
+/** Ce qu'il reste à créditer à un taux : la facture moins ses avoirs, en centimes. */
+export interface ResteTaux { ht: number; ttc: number }
+
+/** Le HT proposé, sans prendre plus de HT ni plus de TVA qu'il n'en reste. */
+function htDansLeReste(ht: number, ttc: number, reste: ResteTaux): number {
+  const minimum = reste.ht - (reste.ttc - ttc)
+  const tenu = Math.min(Math.max(ht, minimum), reste.ht)
+  // D'anciens avoirs mal répartis peuvent laisser un reste impossible à solder.
+  return Math.min(Math.max(tenu, 0), ttc)
+}
+
+/**
+ * HT d'un avoir de `ttc` à un taux, en centimes (TVA = TTC − HT) : la
+ * répartition usuelle, tenue dans le reste à créditer. Un avoir qui solde le
+ * taux n'a qu'un HT possible, celui de la facture moins ses avoirs. Seul
+ * calcul de l'écran et du serveur. Au-delà du reste, l'avoir sera refusé.
+ */
+export function htAvoir(ttc: number, taux: number, reste: ResteTaux): number {
+  const usuel = versCentimes(ventilerTTC(ttc / 100, taux).montantHT)
+  return ttc <= reste.ttc ? htDansLeReste(usuel, ttc, reste) : usuel
+}
+
+const nommer = (l: LigneMontants) => `Ligne « ${l.description ?? ''} »`
+
+/**
+ * Lignes d'un avoir telles qu'elles s'enregistrent, face à sa facture et à ses
+ * autres avoirs. Une ligne fausse est refusée en la nommant (FB-P2ZHOB) ; une
+ * répartition qui déborde de ce qui reste est corrigée, à TTC égal.
+ */
+export function controlerLignesAvoir<L extends LigneMontants & { quantite: number; prixUnitaire: number }>(
+  origine: readonly LigneMontants[],
+  avoirsExistants: readonly LigneMontants[],
+  lignes: readonly L[],
+): L[] {
+  for (const l of lignes) {
+    const [ht, tva, ttc] = [l.montantHT, l.montantTVA, l.montantTTC].map(versCentimes)
+    if (ht + tva !== ttc) throw new ErreurCommerciale(`${nommer(l)} : ${montant(ht)} HT et ${montant(tva)} de TVA font ${montant(ht + tva)} TTC, pas ${montant(ttc)}.`, 400)
+  }
+  const refus = refusPlafondsAvoir(origine, avoirsExistants, lignes)
+  if (refus) throw new ErreurCommerciale(refus)
+
+  const facture = ventilationParTaux(origine)
+  const dejaEmis = ventilationParTaux(avoirsExistants)
+  const retenues = lignes.map((l) => ({ ...l }))
+  for (const [cle, n] of ventilationParTaux(lignes)) {
+    const duTaux = retenues.filter((l) => cleTaux(l.tauxTVA) === cle)
+    const deja = dejaEmis.get(cle)
+    const f = facture.get(cle)
+    // Facture ancienne sans ligne : aucun reste à quoi se tenir.
+    const reste = f && { ht: f.ht - (deja?.ht ?? 0), ttc: f.ttc - (deja?.ttc ?? 0) }
+    const fausse = duTaux.find((l) => !tvaAuTaux(l))
+    if (fausse && !(reste && n.ht === htAvoir(n.ttc, n.taux, reste)))
+      throw new ErreurCommerciale(`${nommer(fausse)} : ${montant(versCentimes(fausse.montantTVA))} de TVA pour ${montant(versCentimes(fausse.montantHT))} HT ne correspond pas au taux de ${String(fausse.tauxTVA).replace('.', ',')} %.`, 400)
+    let ecart = reste ? htDansLeReste(n.ht, n.ttc, reste) - n.ht : 0
+    for (const l of duTaux.sort((a, b) => b.montantTTC - a.montantTTC)) {
+      const [ht, ttc] = [versCentimes(l.montantHT), versCentimes(l.montantTTC)]
+      const retenu = Math.min(Math.max(ht + ecart, 0), ttc)
+      ecart -= retenu - ht
+      if (retenu !== ht) l.prixUnitaire = retenu / 100 / l.quantite
+      l.montantHT = retenu / 100
+      l.montantTVA = (ttc - retenu) / 100
+      l.montantTTC = ttc / 100
+    }
+  }
+  return retenues
 }

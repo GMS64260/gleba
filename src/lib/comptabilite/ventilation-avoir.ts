@@ -10,10 +10,11 @@
  * (huit lignes de 3,50 € HT à 5,5 % : 1,52 € de TVA, et non 1,54 €). Une
  * seule ligne au cumul serait refusée par le contrôle des lignes, et une
  * ligne recalculée depuis le TTC laisserait un solde de TVA de deux centimes.
- * Un montant partiel est ventilé au centime (HT + TVA = TTC).
+ * Un montant partiel est ventilé au centime (HT + TVA = TTC), dans ce que les
+ * avoirs précédents ont laissé (`htAvoir`).
  */
 import { versCentimes } from './fec'
-import { ventilerTTC } from './ventilation-ttc'
+import { htAvoir } from './plafonds-avoir'
 
 export interface TauxOrigine {
   taux: number
@@ -22,6 +23,8 @@ export interface TauxOrigine {
   ttc: number
   /** Lignes de l'origine à ce taux, reprises telles quelles par un avoir total. */
   lignes: Array<{ montantHT: number; montantTVA: number; montantTTC: number }>
+  /** Ce que les avoirs précédents ont déjà crédité à ce taux ; absent sans avoir. */
+  credite?: { ht: number; ttc: number }
 }
 
 export interface LigneAvoir {
@@ -35,10 +38,18 @@ export interface LigneAvoir {
   montantTTC: number
 }
 
-/** Ventilation de la facture d'origine par taux, du plus fort au plus faible. */
+type LigneAuTaux = { tauxTVA: number; montantHT: number; montantTVA: number; montantTTC: number }
+
+/**
+ * Ventilation de la facture d'origine par taux, du plus fort au plus faible.
+ * `lignesDesAvoirs` : celles de ses avoirs non annulés, brouillons compris.
+ */
 export function ventilationOrigine(
-  lignes: ReadonlyArray<{ tauxTVA: number; montantHT: number; montantTVA: number; montantTTC: number }> | undefined,
+  lignes: ReadonlyArray<LigneAuTaux> | undefined,
+  lignesDesAvoirs: ReadonlyArray<LigneAuTaux> = [],
 ): TauxOrigine[] {
+  const credits = new Map<number, { ht: number; ttc: number }>()
+  if (lignesDesAvoirs.length) for (const a of ventilationOrigine(lignesDesAvoirs)) credits.set(a.taux, { ht: a.ht, ttc: a.ttc })
   const parTaux = new Map<number, { ht: number; tva: number; ttc: number; lignes: TauxOrigine['lignes'] }>()
   for (const l of lignes ?? []) {
     const taux = Math.round(Number(l.tauxTVA) * 1000) / 1000
@@ -50,9 +61,16 @@ export function ventilationOrigine(
     parTaux.set(taux, c)
   }
   return [...parTaux.entries()]
-    .map(([taux, c]) => ({ taux, ht: c.ht / 100, tva: c.tva / 100, ttc: c.ttc / 100, lignes: c.lignes }))
+    .map(([taux, c]) => ({
+      taux, ht: c.ht / 100, tva: c.tva / 100, ttc: c.ttc / 100, lignes: c.lignes,
+      ...(credits.has(taux) ? { credite: credits.get(taux) } : {}),
+    }))
     .sort((a, b) => b.taux - a.taux)
 }
+
+/** TTC encore à créditer à ce taux, avoirs précédents déduits. */
+export const resteACrediter = (t: TauxOrigine): number =>
+  Math.max(0, versCentimes(t.ttc) - versCentimes(t.credite?.ttc ?? 0)) / 100
 
 /**
  * Lignes de l'avoir pour les montants TTC saisis par taux (taux absents ou
@@ -69,20 +87,26 @@ export function lignesAvoirVentile(
   for (const t of origine) {
     const ttc = versCentimes(ttcParTaux[String(t.taux)] ?? 0)
     if (ttc <= 0) continue
-    const montants = ttc === versCentimes(t.ttc)
+    const reste = {
+      ht: versCentimes(t.ht) - versCentimes(t.credite?.ht ?? 0),
+      ttc: versCentimes(t.ttc) - versCentimes(t.credite?.ttc ?? 0),
+    }
+    const montants = ttc === reste.ttc && !t.credite
       ? t.lignes
-      : [{ ...ventilerTTC(ttc / 100, t.taux), montantTTC: ttc / 100 }]
+      : [{ montantHT: htAvoir(ttc, t.taux, reste) / 100, montantTTC: ttc / 100 }]
     for (const m of montants) {
-      if (versCentimes(m.montantTTC) <= 0) continue
+      const [htLigne, ttcLigne] = [versCentimes(m.montantHT), versCentimes(m.montantTTC)]
+      if (ttcLigne <= 0) continue
       lignes.push({
         description: rappelTaux ? `${motif} (TVA ${t.taux} %)` : motif,
         quantite: 1,
         unite: 'lot',
-        prixUnitaire: m.montantHT,
+        prixUnitaire: htLigne / 100,
         tauxTVA: t.taux,
-        montantHT: m.montantHT,
-        montantTVA: m.montantTVA,
-        montantTTC: m.montantTTC,
+        montantHT: htLigne / 100,
+        // Par différence : une ancienne ligne peut s'écarter d'un centime de son TTC.
+        montantTVA: (ttcLigne - htLigne) / 100,
+        montantTTC: ttcLigne / 100,
       })
     }
   }

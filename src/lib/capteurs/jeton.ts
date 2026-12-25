@@ -1,8 +1,8 @@
 /**
  * Jeton d'ingestion d'un connecteur : `glc_` + 48 caractères hexadécimaux
  * (192 bits). Montré une seule fois à sa création ; la base n'en garde que
- * l'empreinte SHA-256 et le début, pour le reconnaître à l'écran. À la
- * différence de `User.apiToken`, resté en clair (vault Gleba-technique).
+ * l'empreinte SHA-256 et le début, pour le reconnaître à l'écran. Même règle
+ * que les jetons des applications connectées (`src/lib/oauth/connexions.ts`).
  */
 import { createHash, randomBytes } from "crypto"
 

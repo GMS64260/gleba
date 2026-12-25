@@ -44,7 +44,10 @@ describe.skipIf(!active)('chaîne naissance → calculs élevage → comptabilit
   })
   afterAll(async () => {
     if (db) {
-      for (const id of comptes) await db.user.delete({ where: { id } })
+      // Comme la route de suppression : le schéma n'efface les sorties de lots
+      // d'un compte que sous sa variable de purge (FB-NNO6JU).
+      const { supprimerCompteEnBase } = await import('@/lib/suppression-compte')
+      for (const id of comptes) expect(await supprimerCompteEnBase(id)).toEqual({ reprises: 0, photos: [] })
       await db.$disconnect()
     }
     vi.useRealTimers()

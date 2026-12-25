@@ -14,7 +14,7 @@ import { useSession } from "next-auth/react"
 
 // « /invitation » : un invité qui accepte un lien n'a pas à configurer une
 // exploitation avant d'entrer dans celle qui l'invite (D417).
-const EXEMPTS = ["/login", "/onboarding", "/feedback", "/raccourcis", "/aide", "/parametres", "/tarifs", "/conditions-service", "/invitation"]
+const EXEMPTS = ["/login", "/onboarding", "/feedback", "/raccourcis", "/aide", "/parametres", "/tarifs", "/conditions-service", "/invitation", "/oauth"]
 
 export function OnboardingRedirect() {
   const router = useRouter()

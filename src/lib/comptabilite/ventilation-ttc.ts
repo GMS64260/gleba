@@ -13,17 +13,21 @@
  * égale au TTC au centime, TVA égale au HT × taux à un centime près (l'autre
  * sens d'arrondi d'une pièce calculée depuis le HT).
  */
-import { versCentimes } from './fec'
+import { arrondiCentimes as versCentimes } from './arrondi'
 
 export interface Ventilation {
   montantHT: number
   montantTVA: number
 }
 
-/** HT et TVA canoniques d'un TTC à un taux donné (en euros, exacts au centime). */
+/**
+ * HT et TVA canoniques d'un TTC à un taux donné (en euros, exacts au centime).
+ * Seule ventilation d'une vente : directe, facturée, à la TVA et au FEC (FB-E1G6DS).
+ */
 export function ventilerTTC(montantTTC: number, tauxTVA: number): Ventilation {
   const ttc = versCentimes(montantTTC)
-  const ht = Math.round(ttc / (1 + tauxTVA / 100))
+  // Une annulation se ventile comme la vente qu'elle annule, au signe près.
+  const ht = Math.sign(ttc) * Math.round(Math.abs(ttc) / (1 + tauxTVA / 100))
   return { montantHT: ht / 100, montantTVA: (ttc - ht) / 100 }
 }
 

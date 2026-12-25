@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { chargerFacturesRevenus, whereVentesRevenus } from '@/lib/kpi/compta'
-import { ateliersDeVente, ventilerRevenusParDevise, type PartAtelier } from '@/lib/comptabilite/ventilation-revenus'
+import { atelierPrincipal, ateliersDeFacture, ateliersDeVente, ventilerRevenusParDevise, type PartAtelier } from '@/lib/comptabilite/ventilation-revenus'
+import { LIGNES_DETAIL } from '@/lib/comptabilite/detail-vente'
 import { repartirVentesEnLigne } from '@/lib/comptabilite/ventes-en-ligne'
 import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
 import { monnaieVente } from '@/lib/comptabilite/devise-vente'
@@ -12,7 +13,7 @@ import { sommerParDevise, totalSiUneDevise } from '@/lib/comptabilite/totaux-dev
 import { chargerSuiviDesLignes } from '@/lib/comptabilite/suivi-ecriture'
 import { enrichirLignesReglements } from '@/lib/comptabilite/projection-reglements'
 import { MODELES_STOCK_COMMERCIAL } from '@/lib/commercial/stock-types'
-import { bucketModuleCompta } from '@/lib/comptabilite/modules'
+import { bucketModuleCompta, type ModuleCompta } from '@/lib/comptabilite/modules'
 
 // Les miroirs gardent l'accès à leur atelier ; leur montant et leur date font foi.
 const SOURCES: Record<string, { source: string; prefixe: string; categorie: string }> = {
@@ -28,7 +29,7 @@ const CATEGORIES: Record<string, string> = {
   fromage: 'Fromage', produits_ruche: 'Produits de la ruche', transformation: 'Transformation',
   // Catégories des produits de la boutique.
   transformations: 'Transformation', miel: 'Miel', fleurs: 'Fleurs',
-  animal_vivant: 'Animaux vivants', service: 'Services', epicerie: 'Épicerie', autre: 'Autre',
+  animal_vivant: 'Animaux vivants', service: 'Services', epicerie: 'Épicerie', indemnite: 'Indemnités', autre: 'Autre',
 }
 interface Revenu {
   id: string; source: string; sourceId: number; corrigeable: boolean; module: string; date: string;
@@ -38,10 +39,18 @@ interface Revenu {
   factureId?: number | null; reglementsDisponibles?: boolean;
   /** Devise figée de la pièce ; `null` : devise historique inconnue. */
   monnaie: Devise | null;
-  /** Panier en ligne venu de plusieurs ateliers : la part de chacun (`module` : le plus fort). */
+  /** Vente ou facture de plusieurs ateliers : la part de chacun (`module` : le plus fort). */
   ateliers?: readonly PartAtelier[];
-  /** Sous un filtre d'atelier : la part de cette vente qui lui revient, si ce n'est pas tout son montant. */
+  /** Sous un filtre d'atelier : la part de cette ligne qui lui revient, si ce n'est pas tout son montant. */
   montantAtelier?: number;
+}
+/** Atelier affiché sur une ligne et, si elle en mêle plusieurs, la part de chacun (FB-K0MBA3, FB-T6US3I). */
+function rangerParAtelier(ateliers: readonly PartAtelier[], filtre: ModuleCompta | null): Pick<Revenu, 'module' | 'ateliers' | 'montantAtelier'> {
+  const part = filtre ? ateliers.find(a => a.module === filtre) : undefined
+  return {
+    module: part?.module ?? atelierPrincipal(ateliers) ?? 'autre',
+    ...(ateliers.length > 1 ? { ateliers, ...(part ? { montantAtelier: part.montant } : {}) } : {}),
+  }
 }
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -57,7 +66,7 @@ export async function GET(request: NextRequest) {
     // « maintenant » faisait disparaître une vente datée de demain (revue du 2026-10-29).
     const fin = new Date(year, 11, 31, 23, 59, 59, 999)
     const [lues, factures, exploitation] = await Promise.all([
-      prisma.venteManuelle.findMany({ where: whereVentesRevenus(userId, debut, fin), orderBy: { date: 'desc' } }),
+      prisma.venteManuelle.findMany({ where: whereVentesRevenus(userId, debut, fin), orderBy: { date: 'desc' }, include: { lignes: LIGNES_DETAIL } }),
       chargerFacturesRevenus(userId, debut, fin),
       prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
     ])
@@ -83,14 +92,11 @@ export async function GET(request: NextRequest) {
     const deviseVente = (v: (typeof ventes)[number]) => monnaieVente(v, deviseCourante)
     const lignes: Revenu[] = ventesRetenues.map(v => {
       const origine = v.auto && v.sourceId != null && v.sourceType ? SOURCES[v.sourceType] : null
-      const ateliers = ateliersDeVente(v)
-      const partFiltree = moduleFiltre ? ateliers.find(a => a.module === moduleFiltre) : undefined
       return {
         id: origine ? `${origine.prefixe}-${v.sourceId}` : `manuel-${v.id}`,
         source: origine?.source ?? 'VenteManuelle', sourceId: origine ? v.sourceId! : v.id,
         corrigeable: !v.auto, date: v.date.toISOString(),
-        module: (partFiltree ?? [...ateliers].sort((a, b) => Math.abs(b.montant) - Math.abs(a.montant))[0]).module,
-        ...(ateliers.length > 1 ? { ateliers, ...(partFiltree ? { montantAtelier: partFiltree.montant } : {}) } : {}),
+        ...rangerParAtelier(ateliersDeVente(v), moduleFiltre),
         description: v.description, quantite: v.quantite, unite: v.unite, prixUnitaire: v.prixUnitaire,
         montant: v.montant, client: v.clientNom || (v.sourceType === 'commande_boutique' && v.sourceId != null ? clientsCommandes.get(v.sourceId) ?? null : null), paye: v.paye,
         categorie: CATEGORIES[v.categorie] ?? origine?.categorie ?? v.categorie, modeReglement: v.modeReglement,
@@ -100,7 +106,7 @@ export async function GET(request: NextRequest) {
     })
     for (const f of facturesRetenues) lignes.push({
       id: `facture-${f.id}`, source: 'Facture', sourceId: f.id, factureId: f.id,
-      corrigeable: false, module: f.moduleSource ?? 'autre', date: f.date.toISOString(),
+      corrigeable: false, ...rangerParAtelier(ateliersDeFacture(f), moduleFiltre), date: f.date.toISOString(),
       description: `${f.type === 'avoir' ? 'Avoir' : 'Facture'} ${f.numero}${f.objet ? ` · ${f.objet}` : ''}`,
       quantite: null, unite: null, prixUnitaire: null, montant: (f.type === 'avoir' ? -1 : 1) * f.totalTTC,
       client: f.clientNom, paye: f.type === 'avoir' ? null : f.statut === 'payee',
@@ -117,13 +123,16 @@ export async function GET(request: NextRequest) {
     const data = await enrichirLignesReglements(userId, 'vente', page.map(l => ({ ...l, ...suivi.get(l.id) })), ventes)
     // Totaux par devise sur tout le périmètre (avant pagination) : une pièce
     // garde sa devise figée, jamais celle, courante, de la ferme.
-    // Sous un filtre d'atelier, un panier mixte n'y compte que pour sa part.
+    // Sous un filtre d'atelier, un panier ou une facture mixte n'y compte que pour sa part.
     const ventesDuPerimetre = moduleFiltre
       ? ventesRetenues.flatMap(v => ateliersDeVente(v).filter(a => a.module === moduleFiltre).map(a => ({ ...v, montant: a.montant, ateliers: [a] })))
       : ventesRetenues
+    const facturesDuPerimetre = moduleFiltre
+      ? facturesRetenues.flatMap(f => ateliersDeFacture(f).filter(a => a.module === moduleFiltre).map(a => ({ ...f, totalTTC: (f.type === 'avoir' ? -1 : 1) * a.montant, ateliers: [a] })))
+      : facturesRetenues
     const parDevise = ventilerRevenusParDevise(
       ventesDuPerimetre,
-      moduleFiltre ? facturesRetenues.filter(f => (f.moduleSource ?? 'autre') === moduleFiltre) : facturesRetenues,
+      facturesDuPerimetre,
       deviseVente,
       f => monnaieFacture(f.emetteurSnapshot, f.date),
       deviseCourante,

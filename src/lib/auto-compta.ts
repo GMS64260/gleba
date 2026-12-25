@@ -1,6 +1,8 @@
 import { chargerHistoriqueRegimeTva, collecteTvaAu, datePaieLait } from '@/lib/comptabilite/regime-tva-historique'
 import { clientExonereDeLaVente, tauxTvaVente } from '@/lib/comptabilite/tva-vente'
 import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { accorderCredit } from '@/lib/comptabilite/encaissement-vente'
+import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { montantsPaieTtc } from '@/lib/elevage/paie-lait'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
@@ -23,7 +25,9 @@ import { libellesVenteBois } from '@/lib/verger/production-bois'
 import { montantVenteFruit } from '@/lib/verger/montant-vente'
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
 import { cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
-import { synchroniserReglementSource, verifierSuppressionSourceReglee, rattacherReglementsFacture } from '@/lib/comptabilite/suivi-reglement-source'
+import { suiviReglementActif, synchroniserReglementSource, verifierSuppressionSourceReglee, rattacherReglementsFacture } from '@/lib/comptabilite/suivi-reglement-source'
+import { selectPrixFertilisant, valeurFertilisation } from '@/lib/comptabilite/valorisation-fertilisation'
+import { depensesIntervention, libelleDepenseIntervention, SOURCES_DEPENSE_INTERVENTION, type CoutsIntervention, type DepenseIntervention } from '@/lib/interventions/couts'
 
 // ============================================================
 // HELPERS
@@ -127,14 +131,11 @@ export async function deleteAutoEntry(
 }
 
 /**
- * Calcul TVA : retourne { montantHT, montantTVA, montantTTC }
- * taux: 5.5 pour produits alimentaires, 10 pour services, 20 pour materiel
+ * HT et TVA d'une écriture automatique, au centime : la ventilation de sa
+ * facture, de l'aide CA3 et du FEC (FB-E1G6DS). Son TTC est arrondi une fois,
+ * dans chaque fonction ci-dessous (FB-88N2JL).
  */
-function calculTVA(montantTTC: number, taux: number = 5.5) {
-  const montantHT = montantTTC / (1 + taux / 100)
-  const montantTVA = montantTTC - montantHT
-  return { montantHT, montantTVA, montantTTC }
-}
+const calculTVA = ventilerTTC
 
 // ============================================================
 // VENTES AUTOMATIQUES
@@ -240,7 +241,7 @@ export async function createDepenseFromLotAnimaux(
   },
   tx?: AutoComptaTx,
 ) {
-  const montantTTC = lot.prixAchatTotal || 0
+  const montantTTC = arrondiEuros(lot.prixAchatTotal || 0)
   return inAutoComptaTransaction(tx, async (db) => {
     const suivi = await suiviDuMiroirDepense(db, { userId, sourceType: 'achat_animal', sourceId: lot.id, auto: true }, montantTTC)
     const dateSansSource = await dateMiroirDepenseSansSource(db, { userId, sourceType: 'achat_animal', sourceId: lot.id, auto: true })
@@ -375,7 +376,7 @@ export async function createVenteFromVenteProduit(
     })
   }
 
-  const montantTTC = venteProduit.prixTotal
+  const montantTTC = arrondiEuros(venteProduit.prixTotal)
   if (montantTTC <= 0) {
     // Revue élevage 2026-07-21 — purge de l'écriture auto précédente : une vente
     // éditée à 0 € (don) laissait sinon un revenu fantôme en compta (le
@@ -403,6 +404,9 @@ export async function createVenteFromVenteProduit(
     const suivi = await suiviDuMiroirVente(db, { userId, sourceType: 'vente_produit', sourceId: venteProduit.id, auto: true }, montantTTC)
     const tauxTVA = await tauxTvaVente(db, userId, { date, taux: venteProduit.tauxTVA ?? 5.5 })
     const { montantHT, montantTVA } = calculTVA(montantTTC, tauxTVA)
+    // Vente présumée payée sans statut explicite (décision du 2026-10-30).
+    const paye = suivi.paye ?? venteProduit.paye ?? true
+    const modeReglement = venteProduit.modeReglement !== undefined ? venteProduit.modeReglement : suivi.modeReglement ?? null
     await db.venteManuelle.deleteMany({
       where: { userId, sourceType: 'vente_produit', sourceId: venteProduit.id, auto: true },
     })
@@ -422,13 +426,12 @@ export async function createVenteFromVenteProduit(
         montant: montantTTC,
         clientNom: venteProduit.client || null,
         module: 'elevage',
-        // Vente présumée payée sans statut explicite (décision du 2026-10-30).
-        paye: venteProduit.paye ?? true,
         sourceType: 'vente_produit',
         sourceId: venteProduit.id,
         auto: true,
         ...suivi,
-        ...(venteProduit.modeReglement !== undefined ? { modeReglement: venteProduit.modeReglement } : {}),
+        modeReglement,
+        ...accorderCredit({ paye }, { paye, modeReglement }),
       },
     })
   })
@@ -606,7 +609,7 @@ export async function createVenteFromAbattage(
     return null
   }
 
-  const montantTTC = abattage.prixVente
+  const montantTTC = arrondiEuros(abattage.prixVente)
   const date = abattage.date ? new Date(abattage.date) : new Date()
 
   const animalInfo = abattage.animal?.nom || abattage.lot?.nom || 'Abattage'
@@ -670,7 +673,7 @@ export async function createVenteFromProductionBois(
     })
   }
 
-  const montantTTC = productionBois.prixVente || 0
+  const montantTTC = arrondiEuros(productionBois.prixVente || 0)
   if (montantTTC <= 0) { await deleteAutoEntry('production_bois', productionBois.id, 'vente', userId, tx); return null }
 
   const date = productionBois.dateVente ? new Date(productionBois.dateVente) : new Date()
@@ -742,7 +745,7 @@ export async function createDepenseFromAchatArbre(userId: string, arbre: {
   id: number; nom: string; prixAchat: number | null; fournisseur: string | null;
   dateAchat: Date | null; datePlantation: Date | null; createdAt: Date
 }, tx?: AutoComptaTx) {
-  const montant = arbre.prixAchat ?? 0
+  const montant = arrondiEuros(arbre.prixAchat ?? 0)
   if (!Number.isFinite(montant) || montant < 0) throw new ErreurReglement('Le prix d’achat doit être positif ou nul.', 400)
   return inAutoComptaTransaction(tx, async db => {
     const where = { userId, sourceType: 'achat_arbre', sourceId: arbre.id, auto: true as const }
@@ -762,8 +765,9 @@ export async function createDepenseFromAchatArbre(userId: string, arbre: {
 }
 
 /**
- * Cree une DepenseManuelle quand une OperationArbre a un coût (taille,
- * traitement, greffe...). TVA : 20 % traitement (intrants), 10 % sinon (service).
+ * Cree une DepenseManuelle quand une OperationArbre a un coût. Un traitement est
+ * un achat présumé à 20 %. Le reste (taille, greffe…) est du travail : sans
+ * facture, aucune TVA ne se déduit, comme pour le travail d'une intervention.
  * Présumée réglée comme les soins et les interventions (2026-10-30).
  */
 export async function createDepenseFromOperationArbre(
@@ -779,20 +783,21 @@ export async function createDepenseFromOperationArbre(
   tx?: AutoComptaTx,
 ) {
   // Une opération planifiée (fait=false) n'est pas une dépense réelle.
-  const montantTTC = operation.fait === false ? 0 : operation.cout || 0
+  const montantTTC = arrondiEuros(operation.fait === false ? 0 : operation.cout || 0)
   return inAutoComptaTransaction(tx, async (tx) => {
     const suivi = await suiviDuMiroirDepense(tx, { userId, sourceType: 'operation_arbre', sourceId: operation.id, auto: true }, montantTTC)
     await tx.depenseManuelle.deleteMany({
       where: { userId, sourceType: 'operation_arbre', sourceId: operation.id, auto: true },
     })
     if (montantTTC <= 0) return null
-    const tauxTVA = operation.type === 'traitement' ? 20 : 10
+    const achat = operation.type === 'traitement'
+    const tauxTVA = achat ? 20 : 0
     const { montantHT, montantTVA } = calculTVA(montantTTC, tauxTVA)
     return tx.depenseManuelle.create({
       data: {
         userId,
         date: operation.date ? new Date(operation.date) : new Date(),
-        categorie: operation.type === 'traitement' ? 'intrants' : 'main_oeuvre',
+        categorie: achat ? 'intrants' : 'main_oeuvre',
         description: operation.description || `Opération verger - ${operation.type}`,
         tauxTVA,
         montantHT,
@@ -801,6 +806,7 @@ export async function createDepenseFromOperationArbre(
         journal: 'AC',
         module: 'verger',
         paye: true,
+        tvaInferee: achat, // aucun taux saisi sur une opération (FB-OPPCS1)
         sourceType: 'operation_arbre',
         sourceId: operation.id,
         auto: true,
@@ -827,7 +833,7 @@ export async function createDepenseFromCampagnePlantation(
   },
   tx?: AutoComptaTx,
 ) {
-  const montantTTC = campagne.coutReel || 0
+  const montantTTC = arrondiEuros(campagne.coutReel || 0)
   return inAutoComptaTransaction(tx, async (tx) => {
     const suivi = await suiviDuMiroirDepense(tx, { userId, sourceType: 'campagne_plantation', sourceId: campagne.id, auto: true }, montantTTC)
     await tx.depenseManuelle.deleteMany({
@@ -856,6 +862,7 @@ export async function createDepenseFromCampagnePlantation(
         journal: 'AC',
         module: 'verger',
         paye: true,
+        tvaInferee: true, // aucun taux saisi sur une campagne (FB-OPPCS1)
         sourceType: 'campagne_plantation',
         sourceId: campagne.id,
         auto: true,
@@ -891,7 +898,7 @@ export async function createDepenseFromConsommationAliment(
     })
     const prixUnitaire =
       aliment?.userStocks?.[0]?.coutUnitaire ?? aliment?.userStocks?.[0]?.prix ?? aliment?.prix ?? 0
-    const montantTTC = consommation.quantite * prixUnitaire
+    const montantTTC = arrondiEuros(consommation.quantite * prixUnitaire)
 
     const suivi = await suiviDuMiroirDepense(db, { userId, sourceType: 'consommation_aliment', sourceId: consommation.id, auto: true }, montantTTC)
     await db.depenseManuelle.deleteMany({
@@ -939,7 +946,7 @@ export async function createDepenseFromSoinAnimal(
   tx?: AutoComptaTx,
 ) {
   // Un soin planifié (fait=false) n'est pas une dépense réelle.
-  const montantTTC = soin.fait === false ? 0 : soin.cout || 0
+  const montantTTC = arrondiEuros(soin.fait === false ? 0 : soin.cout || 0)
   return inAutoComptaTransaction(tx, async (db) => {
     const suivi = await suiviDuMiroirDepense(db, { userId, sourceType: 'soin_animal', sourceId: soin.id, auto: true }, montantTTC)
     await db.depenseManuelle.deleteMany({
@@ -988,7 +995,7 @@ export async function createDepenseFromAchatAnimal(
   },
   tx?: AutoComptaTx,
 ) {
-  const montantTTC = animal.prixAchatInclusDansLot ? 0 : animal.prixAchat || 0
+  const montantTTC = arrondiEuros(animal.prixAchatInclusDansLot ? 0 : animal.prixAchat || 0)
   return inAutoComptaTransaction(tx, async (db) => {
     const suivi = await suiviDuMiroirDepense(db, { userId, sourceType: 'achat_animal_individuel', sourceId: animal.id, auto: true }, montantTTC)
     const dateSansSource = await dateMiroirDepenseSansSource(db, { userId, sourceType: 'achat_animal_individuel', sourceId: animal.id, auto: true })
@@ -1032,31 +1039,39 @@ type ReservationComptaInput = {
 }
 
 /**
- * Une réservation porte une seule écriture évolutive :
- * - avant livraison : acompte encaissé ;
- * - à la livraison : prix total de cession, acompte compris ;
- * - annulation : aucune recette.
+ * Une réservation porte au plus deux recettes : son acompte encaissé puis, à la
+ * livraison, le solde du prix. Annulée, elle ne touche plus à celles qu'elle a :
+ * `annulerRecettesReservation` les compense à la date du jour (FB-IPJG9E).
  */
 export async function upsertVenteFromReservationElevage(
   tx: AutoComptaTx,
   userId: string,
   reservation: ReservationComptaInput,
 ) {
+  if (reservation.statut === 'annulee') return null
+  const acompte = Number(reservation.acompte || 0)
+  const total = Number(reservation.montant || 0)
+  const livree = reservation.statut === 'livree'
+  const taux = 5.5
+  const encaisse = livree && total > 0 ? Math.min(acompte, total) : acompte
+  const solde = livree && total > 0 ? Math.max(total - encaisse, 0) : 0
   const refs = [`${reservation.id}:acompte`, `${reservation.id}:solde`]
   const suiviParRef = new Map<string, SuiviVente>()
   for (const sourceRef of refs) {
-    suiviParRef.set(
-      sourceRef,
-      // Le solde naît impayé puis s'encaisse dans la comptabilité : son
-      // pointage est conservé. Recréé « impayé » à chaque modification de la
-      // réservation, un solde déjà encaissé revenait dans les impayés.
-      await suiviDuMiroirVente(
-        tx,
-        { userId, sourceType: 'reservation_elevage', sourceRef, auto: true },
-        undefined,
-        sourceRef.endsWith(':solde'),
-      ),
+    const estSolde = sourceRef.endsWith(':solde')
+    // Le solde naît impayé puis s'encaisse dans la comptabilité : son
+    // pointage est conservé. Recréé « impayé » à chaque modification de la
+    // réservation, un solde déjà encaissé revenait dans les impayés. Son
+    // montant suit ses versements : jamais ramené sous ce qui est payé (FB-4CN36I).
+    const suivi = await suiviDuMiroirVente(
+      tx,
+      { userId, sourceType: 'reservation_elevage', sourceRef, auto: true },
+      estSolde ? solde : undefined,
+      estSolde,
     )
+    // Un acompte est reçu : « À crédit », permis autrefois, ne se recopie pas.
+    if (!estSolde && suivi.modeReglement === 'À crédit') suivi.modeReglement = undefined
+    suiviParRef.set(sourceRef, suivi)
   }
   // Solde d'une réservation livrée sans date de remise : la date du miroir
   // existant est gardée (cf. `dateMiroirDepenseSansSource`), sinon chaque
@@ -1074,13 +1089,6 @@ export async function upsertVenteFromReservationElevage(
     },
   })
 
-  if (reservation.statut === 'annulee') return null
-  const acompte = Number(reservation.acompte || 0)
-  const total = Number(reservation.montant || 0)
-  const livree = reservation.statut === 'livree'
-  const taux = 5.5
-  const encaisse = livree && total > 0 ? Math.min(acompte, total) : acompte
-  const solde = livree && total > 0 ? Math.max(total - encaisse, 0) : 0
   const rows: Array<{
     sourceRef: string
     montant: number
@@ -1137,7 +1145,7 @@ export async function upsertVenteFromReservationElevage(
 
 /**
  * Cree une DepenseManuelle quand une Fertilisation est enregistrée.
- * Valorisation : coutUnitaire per-user ?? prix per-user ?? prix global.
+ * Valorisation : `valeurFertilisation`, comme les autres lectures de cet apport.
  * TVA 20 % inférée (`tvaInferee`), jamais lue sur une facture. Valorisation
  * interne, comme une consommation d'aliment : ni rapports, ni FEC, ni TVA.
  */
@@ -1153,14 +1161,9 @@ export async function createDepenseFromFertilisation(
   // NB : sur Fertilisant, l'id EST le nom (pas de champ nom, contrairement à Aliment)
   const fertilisant = await prisma.fertilisant.findUnique({
     where: { id: fertilisation.fertilisantId },
-    select: {
-      prix: true,
-      userStocks: { where: { userId }, select: { prix: true, coutUnitaire: true }, take: 1 },
-    },
+    select: selectPrixFertilisant(userId),
   })
-  const prixUnitaire =
-    fertilisant?.userStocks?.[0]?.coutUnitaire ?? fertilisant?.userStocks?.[0]?.prix ?? fertilisant?.prix ?? 0
-  const montantTTC = fertilisation.quantite * prixUnitaire
+  const montantTTC = arrondiEuros(valeurFertilisation({ quantite: fertilisation.quantite, fertilisant }) ?? 0)
 
   return prisma.$transaction(async (tx) => {
     const suivi = await suiviDuMiroirDepense(tx, { userId, sourceType: 'fertilisation', sourceId: fertilisation.id, auto: true }, montantTTC)
@@ -1197,79 +1200,70 @@ export async function createDepenseFromFertilisation(
 }
 
 /**
- * Cree une DepenseManuelle quand une Intervention a des couts (intrants, main d'oeuvre)
+ * Dépenses d'une intervention : ses intrants (TVA présumée à 20 %) et son temps
+ * de travail (aucune facture, donc aucune TVA), chacun son écriture, au même
+ * `sourceId` (FB-XACPCX). Une intervention planifiée n'est pas une dépense.
+ *
+ * `avant` : l'intervention telle qu'elle était avant une modification. Elle dit
+ * si l'écriture existante, d'avant cette séparation, porte aussi le travail.
  */
 export async function createDepenseFromIntervention(
   userId: string,
-  intervention: {
+  intervention: CoutsIntervention & {
     id: number
     type: string
     description?: string | null
-    coutTotal?: number | null
-    coutMainOeuvre?: number | null
-    intrantCout?: number | null
     intrantNom?: string | null
     date?: Date | string | null
-    cultureId?: number | null
-    plancheId?: string | null
     arbreId?: number | null
     fait?: boolean | null
   },
   tx?: AutoComptaTx,
+  avant?: CoutsIntervention,
 ) {
-  // Audit compta 2026-06 (#9) : une intervention planifiée (fait=false)
-  // n'est pas une dépense réelle — elle faussait dépenses et TVA déductible.
-  const montantTTC = intervention.fait === false ? 0 : intervention.coutTotal || 0
-  if (montantTTC <= 0) {
-    await deleteAutoEntry('intervention', intervention.id, 'depense', userId, tx)
-    return null
-  }
-
-  // Determiner la categorie et le taux TVA
-  let categorie = 'intrants'
-  let tauxTVA = 20 // Taux par defaut pour intrants/materiel
-  if (intervention.coutMainOeuvre && intervention.coutMainOeuvre > 0 && !intervention.intrantCout) {
-    categorie = 'main_oeuvre'
-    tauxTVA = 10 // Services
-  } else if (intervention.type === 'traitement_phyto') {
-    categorie = 'intrants'
-    tauxTVA = 20
-  }
-
-  // Determiner le module selon le contexte
-  let moduleCible = 'potager'
-  if (intervention.arbreId) {
-    moduleCible = 'verger'
-  }
-
-  const { montantHT, montantTVA } = calculTVA(montantTTC, tauxTVA)
-
-  const desc = intervention.description
-    || `${intervention.type}${intervention.intrantNom ? ` - ${intervention.intrantNom}` : ''}`
+  let depenses = intervention.fait === false ? [] : depensesIntervention(intervention)
 
   return inAutoComptaTransaction(tx, async (tx) => {
-    const suivi = await suiviDuMiroirDepense(tx, { userId, sourceType: 'intervention', sourceId: intervention.id, auto: true }, montantTTC)
-    await tx.depenseManuelle.deleteMany({
-      where: { userId, sourceType: 'intervention', sourceId: intervention.id, auto: true },
-    })
+    const miroir = (sourceType: DepenseIntervention['sourceType']) => ({ userId, sourceType, sourceId: intervention.id, auto: true as const })
+    // Ligne unique d'une ancienne saisie : elle porte plus que les intrants.
+    const seule = avant && (avant.coutMainOeuvre || !avant.intrantCout) && !await tx.depenseManuelle.findFirst({ where: miroir('intervention_travail'), select: { id: true } })
+      ? await tx.depenseManuelle.findFirst({ where: miroir('intervention'), select: { categorie: true, tauxTVA: true } })
+      : null
+    // Son suivi passe aux deux écritures. Payée en détail au journal, elle reste
+    // unique : ses versements couvrent aussi le travail.
+    const suiviSeule = seule ? await suiviDuMiroirDepense(tx, miroir('intervention')) : {}
+    if (seule && depenses.length && await suiviReglementActif(tx, userId, cleSourceReglement('depense', 'intervention', intervention.id))) {
+      depenses = [{ sourceType: 'intervention', categorie: seule.categorie, tauxTVA: seule.tauxTVA, montant: arrondiEuros(intervention.coutTotal ?? 0) }]
+    }
 
-    return tx.depenseManuelle.create({
-      data: {
-        userId,
-        date: intervention.date ? new Date(intervention.date) : new Date(),
-        categorie,
-        description: desc,
-        tauxTVA,
-        montantHT,
-        montantTVA,
-        montant: montantTTC,
-        module: moduleCible,
-        paye: true,
-        sourceType: 'intervention',
-        sourceId: intervention.id,
-        auto: true,
-        ...suivi,
-      },
-    })
+    const creees = []
+    for (const sourceType of SOURCES_DEPENSE_INTERVENTION) {
+      const depense = depenses.find((d) => d.sourceType === sourceType)
+      if (!depense) {
+        await deleteAutoEntry(sourceType, intervention.id, 'depense', userId, tx)
+        continue
+      }
+      const suivi = { ...suiviSeule, ...await suiviDuMiroirDepense(tx, miroir(sourceType), depense.montant) }
+      await tx.depenseManuelle.deleteMany({ where: miroir(sourceType) })
+      const montantHT = arrondiEuros(depense.montant / (1 + depense.tauxTVA / 100))
+      creees.push(await tx.depenseManuelle.create({
+        data: {
+          ...depense,
+          userId,
+          date: intervention.date ? new Date(intervention.date) : new Date(),
+          description: libelleDepenseIntervention(intervention, sourceType),
+          montantHT,
+          montantTVA: arrondiEuros(depense.montant - montantHT),
+          module: intervention.arbreId ? 'verger' : 'potager',
+          paye: true,
+          sourceId: intervention.id,
+          auto: true,
+          // Aucune facture pour le travail : son taux nul n'est pas une supposition.
+          tvaInferee: sourceType === 'intervention',
+          ...suivi,
+        },
+      }))
+    }
+    return creees
   })
 }

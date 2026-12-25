@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { useToast } from "@/hooks/use-toast"
+import { AIDE_COUT_TRAVAIL } from "@/lib/interventions/couts"
 import { libelleOperationArbre } from "@/lib/verger/operation-label"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
 
@@ -27,11 +28,16 @@ export function CoutOperationDialog({ operation, symbole, onClose, onSaved }: Pr
   const [cout, setCout] = React.useState("")
   const [envoi, setEnvoi] = React.useState(false)
   const [erreur, setErreur] = React.useState<string | null>(null)
+  // Fenêtre sans déclencheur : au clavier, la place revient au bouton de la ligne.
+  const origine = React.useRef<HTMLElement | null>(null)
 
   React.useEffect(() => {
     setCout(operation?.cout != null ? String(operation.cout) : "")
     setErreur(null)
   }, [operation])
+
+  // Un traitement est un achat ; toute autre opération est du travail.
+  const travail = operation !== null && operation.type !== "traitement"
 
   const enregistrer = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -66,7 +72,11 @@ export function CoutOperationDialog({ operation, symbole, onClose, onSaved }: Pr
 
   return (
     <Dialog open={operation !== null} onOpenChange={(ouvert) => !ouvert && onClose()}>
-      <DialogContent className="max-w-md">
+      <DialogContent
+        className="max-w-md"
+        onOpenAutoFocus={() => { origine.current = document.activeElement as HTMLElement | null }}
+        onCloseAutoFocus={(e) => { e.preventDefault(); origine.current?.focus() }}
+      >
         <DialogHeader>
           <DialogTitle>Coût de l’opération</DialogTitle>
           <DialogDescription>
@@ -84,8 +94,9 @@ export function CoutOperationDialog({ operation, symbole, onClose, onSaved }: Pr
               min="0"
               value={cout}
               onChange={(e) => setCout(e.target.value)}
-              aria-describedby={erreur ? "cout-operation-erreur" : undefined}
+              aria-describedby={[erreur && "cout-operation-erreur", travail && "cout-operation-aide"].filter(Boolean).join(" ") || undefined}
             />
+            {travail && <p id="cout-operation-aide" className="mt-1.5 text-xs text-muted-foreground">{AIDE_COUT_TRAVAIL}</p>}
           </div>
           {erreur && <p id="cout-operation-erreur" role="alert" className="text-sm text-destructive">{erreur}</p>}
           <DialogFooter className="gap-2">

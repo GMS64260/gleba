@@ -29,7 +29,7 @@ import {
   type QuantiteParUnite,
 } from './recolte/quantites'
 import { chargerSurchargesRendement, rendementEffectif } from './recolte/rendement-effectif'
-import { quantiteEntiereAvecMarge, type BesoinSemenceInput, type StatutSemence } from './semences/calcul'
+import { doseDeSemis, quantiteEntiereAvecMarge, type BesoinSemenceInput, type StatutSemence } from './semences/calcul'
 import { zoneEffectiveUser } from './terroir'
 import { etapeCycleRotation } from './rotation/etape-cycle'
 import { evaluerOccupationPlanche } from './planche-validation'
@@ -1152,7 +1152,7 @@ export type MesureCulture = {
 }
 
 export function mesurerCulture(
-  culture: CulturePrevue,
+  culture: Pick<CulturePrevue, 'especeId' | 'surface' | 'cultureLongueur' | 'cultureQuantite' | 'nbRangs' | 'espacement' | 'plancheLargeur' | 'plancheLongueur'>,
   refs: {
     /** Part de la planche qui lui revient (m²), cf. `chargerSurfacesRetenues`. */
     surfaceRetenue: number
@@ -1200,6 +1200,30 @@ export function mesurerCulture(
   }
 
   return { surfaceM2, nbPlants: Math.round(nbPlantsBrut * facteurPlanche) }
+}
+
+/**
+ * Rangs et espacement prêtés par l'itinéraire le plus long de l'espèce à une
+ * culture qui ne porte pas les siens. Itinéraires visibles du compte seulement :
+ * le privé d'un autre compte ne prête pas ses rangs (revue 2026-10-20).
+ */
+export async function chargerRangsDeRepli(userId: string, especeIds: string[]): Promise<Map<string, { nbRangs: number; espacement: number }>> {
+  const itps = await prisma.iTP.findMany({
+    where: {
+      especeId: { in: especeIds },
+      nbRangs: { not: null },
+      espacement: { not: null },
+      AND: [visibiliteReferentiel(userId)],
+    },
+    select: { especeId: true, nbRangs: true, espacement: true },
+    orderBy: { dureeCulture: 'desc' },
+  })
+  const parEspece = new Map<string, { nbRangs: number; espacement: number }>()
+  for (const itp of itps) {
+    if (!itp.especeId || parEspece.has(itp.especeId)) continue
+    if (itp.nbRangs && itp.espacement) parEspece.set(itp.especeId, { nbRangs: itp.nbRangs, espacement: itp.espacement })
+  }
+  return parEspece
 }
 
 /**
@@ -1251,7 +1275,7 @@ export async function getBesoinsSemences(
   const itpIdsRattaches = [
     ...new Set(culturesPrevues.map(c => c.itpId).filter((v): v is string => !!v)),
   ]
-  const [especes, varietes, userStocks, itpsForFallback, itpsRattaches] = await Promise.all([
+  const [especes, varietes, userStocks, itpFallbackSemences, itpsRattaches] = await Promise.all([
     prisma.espece.findMany({
       where: { id: { in: especeIdsPrevues } },
       select: {
@@ -1283,21 +1307,7 @@ export async function getBesoinsSemences(
         dateStock: true,
       },
     }),
-    // Feedback Marc 2026-05-16 — Bug 12 : fallback ITP référentiel quand
-    // la culture n'a ni nbRangs ni espacement (cas le plus courant
-    // tant qu'aucun ITP n'est rattaché).
-    // Revue 2026-10-20 — ITP visibles du compte seulement : l'itinéraire privé
-    // d'un autre compte ne prête pas ses rangs à ce calcul.
-    prisma.iTP.findMany({
-      where: {
-        especeId: { in: especeIdsPrevues },
-        nbRangs: { not: null },
-        espacement: { not: null },
-        AND: [visibiliteReferentiel(userId)],
-      },
-      select: { especeId: true, nbRangs: true, espacement: true },
-      orderBy: { dureeCulture: 'desc' },
-    }),
+    chargerRangsDeRepli(userId, especeIdsPrevues),
     itpIdsRattaches.length
       ? prisma.iTP.findMany({
           where: { id: { in: itpIdsRattaches } },
@@ -1309,13 +1319,6 @@ export async function getBesoinsSemences(
   const varieteMap = new Map(varietes.map(v => [v.id, v]))
   const userStockMap = new Map(userStocks.map(us => [us.varieteId, us]))
 
-  const itpFallbackSemences = new Map<string, { nbRangs: number; espacement: number }>()
-  for (const itp of itpsForFallback) {
-    if (!itp.especeId || itpFallbackSemences.has(itp.especeId)) continue
-    if (itp.nbRangs && itp.espacement) {
-      itpFallbackSemences.set(itp.especeId, { nbRangs: itp.nbRangs, espacement: itp.espacement })
-    }
-  }
   const itpDoseMap = new Map(itpsRattaches.map(i => [i.id, i]))
 
   // Accumulation par couple espèce + variété.
@@ -1373,15 +1376,9 @@ export async function getBesoinsSemences(
     // fois, sans dépendre de l'ordre des cultures d'une même variété.
     const espece = especeMap.get(culture.especeId)
     const unite = (espece?.uniteDose ?? null) as UniteDoseSemence
-    const dosesItp = culture.itpId ? itpDoseMap.get(culture.itpId) : undefined
-    const doseItp = unite === 'graines_plant'
-      ? dosesItp?.nbGrainesPlant
-      : unite === null || unite === 'g_m2' ? dosesItp?.doseSemis : null
-    const dose = doseItp ?? espece?.doseSemis ?? (
-      espece?.modeSemis === 'plant_repique' && unite === 'graines_plant' ? 1 : null
-    )
+    const { dose, deLItineraire } = doseDeSemis(espece, culture.itpId ? itpDoseMap.get(culture.itpId) : null)
     const poids = unite === 'graines_plant' ? mesure.nbPlants : mesure.surfaceM2
-    cur.aDoseItp ||= doseItp != null
+    cur.aDoseItp ||= deLItineraire
     if (dose != null) cur.doses.add(dose)
     if (poids > 0) {
       if (dose == null || dose <= 0) cur.doseManquante = true
@@ -1546,32 +1543,14 @@ export async function getBesoinsPlants(
   const varieteIds = [
     ...new Set(culturesAvecPlantation.map(c => c.varieteId).filter((v): v is string => !!v)),
   ]
-  const [itpsParEspece, userStocks] = await Promise.all([
-    prisma.iTP.findMany({
-      where: {
-        especeId: { in: especeIds },
-        nbRangs: { not: null },
-        espacement: { not: null },
-        // ITP visibles du compte seulement (revue 2026-10-20).
-        AND: [visibiliteReferentiel(userId)],
-      },
-      select: { especeId: true, nbRangs: true, espacement: true },
-      orderBy: { dureeCulture: 'desc' }, // ITP le plus long = plus représentatif
-    }),
+  const [itpFallback, userStocks] = await Promise.all([
+    chargerRangsDeRepli(userId, especeIds),
     // Stocks du compte, pour les seules variétés affichées.
     prisma.userStockVariete.findMany({
       where: { userId, varieteId: { in: varieteIds } },
       select: { varieteId: true, stockGraines: true, stockPlants: true },
     }),
   ])
-  const itpFallback = new Map<string, { nbRangs: number; espacement: number }>()
-  for (const itp of itpsParEspece) {
-    if (!itp.especeId || itpFallback.has(itp.especeId)) continue
-    if (itp.nbRangs && itp.espacement) {
-      itpFallback.set(itp.especeId, { nbRangs: itp.nbRangs, espacement: itp.espacement })
-    }
-  }
-
   // Feedback Marc 2026-05-16 — Bug 12 : fallback densite (plants/m²)
   // quand ni la culture ni l'ITP ne fournissent nbRangs/espacement.
   const densiteFallback = new Map<string, number>()

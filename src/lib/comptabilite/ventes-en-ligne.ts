@@ -10,23 +10,28 @@
  *   sa culture (0 € et 0 kg vendus, marge sous-estimée).
  *
  * L'écriture reste la seule recette : son montant se répartit au centime sur
- * les lignes de la commande, au prorata de leur total. L'annulation d'une
- * commande retire à chaque atelier et à chaque culture ce que sa vente leur
- * avait donné, à sa propre date (`vente-commande.ts`).
+ * ses lignes. Le détail gardé à la vente fait foi (`detail-vente.ts`), pour une
+ * commande comme pour une vente au marché. Une vente plus ancienne, sans
+ * détail, se lit encore sur les lignes de sa commande et le catalogue actuel.
+ * L'annulation d'une commande retire à chaque atelier et à chaque culture ce
+ * que sa vente leur avait donné, à sa propre date (`vente-commande.ts`).
  */
 import type { Prisma, PrismaClient } from '@prisma/client'
-import { repartirAuProrata } from './categorie-fec'
+import type { ReferenceArticleStock, TypeStockCommercial } from '@/lib/commercial/stock-types'
+import { arrondiCentimes, lignesAuCentime } from './arrondi'
+import { categorieProduitBoutique, repartirAuProrata } from './categorie-fec'
 import { commandeDeLEcriture } from './cle-reglement'
-import { MODULES_COMPTA, type ModuleCompta } from './modules'
+import { LIGNES_DETAIL, montantsDepuisTtc, type LigneDetail } from './detail-vente'
+import { bucketModuleCompta, MODULES_COMPTA, type ModuleCompta } from './modules'
 import type { PartAtelier, VenteAVentiler } from './ventilation-revenus'
 
 type Lecteur = Prisma.TransactionClient | PrismaClient
 
-/** Ce qu'il faut lire d'une vente pour retrouver la commande qui la porte. */
-export const SELECT_VENTE_EN_LIGNE = { id: true, montant: true, categorie: true, auto: true, sourceType: true, sourceId: true, sourceRef: true } as const
-export type VenteEnLigne = { id: number; montant: number; categorie: string | null; auto: boolean; sourceType: string | null; sourceId: number | null; sourceRef: string | null }
+/** Ce qu'il faut lire d'une vente pour la répartir : son détail, sinon la commande qui la porte. */
+export const SELECT_VENTE_EN_LIGNE = { id: true, montant: true, categorie: true, auto: true, sourceType: true, sourceId: true, sourceRef: true, lignes: LIGNES_DETAIL } as const
+export type VenteEnLigne = { id: number; montant: number; categorie: string | null; auto: boolean; sourceType: string | null; sourceId: number | null; sourceRef: string | null; lignes: readonly LigneDetail[] }
 
-/** Part d'une ligne de commande dans sa vente ; négative pour une annulation, la quantité aussi. */
+/** Part d'une ligne vendue dans sa vente ; négative pour une annulation, la quantité aussi. */
 export interface PartLigneEnLigne { module: ModuleCompta; montant: number; recolteId: number | null; quantite: number; unite: string }
 
 /**
@@ -47,13 +52,92 @@ export function atelierProduitBoutique(p: { recolteId?: number | null; stockLieT
   }
 }
 
-/** Parts des lignes de commande, par identifiant de vente ; rien pour une vente d'un autre canal ou une commande offerte. */
+/** Atelier d'où sort chaque type de stock ; celui de la boutique dépend du produit. */
+const ATELIER_PAR_TYPE_STOCK = {
+  recolte: 'potager', fruit: 'verger', bois: 'verger', transforme: 'verger',
+  oeufs: 'elevage', ruche: 'elevage', fromage: 'elevage', boutique: null,
+} as const satisfies Record<TypeStockCommercial, ModuleCompta | null>
+
+/** Atelier d'une ligne reliée à un stock, `null` sans lien. Celui gardé à l'émission d'une facture passe avant la fiche. */
+export function atelierLienStock(
+  ligne: ReferenceArticleStock & { atelier?: string | null },
+  produits: ReadonlyMap<string, Parameters<typeof atelierProduitBoutique>[0]>,
+): ModuleCompta | null {
+  if (!ligne.articleStockType) return null
+  if (ligne.atelier) return bucketModuleCompta(ligne.atelier)
+  if (ligne.articleStockType === 'boutique') return atelierProduitBoutique(produits.get(ligne.articleStockId ?? '') ?? {})
+  return ATELIER_PAR_TYPE_STOCK[ligne.articleStockType as TypeStockCommercial] ?? 'autre'
+}
+
+/** Ligne d'une commande au moment de sa vente : ce que la commande a figé, et la fiche du produit si elle existe encore. */
+interface LigneCommandee {
+  id: number
+  produitId: number | null
+  nom: string
+  quantite: number
+  unite: string
+  total: number
+  stockLieType: string | null
+  laitCruLitres: number | null
+  produit: { categorie: string | null; recolteId: number | null } | null
+}
+
+/**
+ * Détail de la vente d'une commande : une ligne par produit vendu, classée au
+ * jour de la vente. Vide quand les lignes ne refont pas le montant de la vente
+ * (commande offerte, ancienne commande incohérente) : elle se lit comme avant.
+ *
+ * `figees` : taux et catégorie que la commande avait gardés pour chaque ligne ;
+ * sans eux, le taux de la vente et la fiche actuelle. `gardees` : détail déjà
+ * écrit d'une vente dont seuls les taux changent, son classement reste.
+ */
+export function detailVenteCommande(
+  vente: { montant: number; tauxTVA: number; categorie: string },
+  lignes: readonly LigneCommandee[],
+  figees: ReadonlyArray<{ ligneId?: number; produitId: number | null; categorie: string | null; tauxBp: number }> = [],
+  gardees: readonly LigneDetail[] = [],
+): LigneDetail[] {
+  const vendues = lignes.filter((l) => l.total > 0).sort((a, b) => a.id - b.id)
+  const totaux = vendues.map((l) => arrondiCentimes(l.total))
+  if (totaux.reduce((s, t) => s + t, 0) !== arrondiCentimes(vente.montant)) return []
+  return vendues.map((l, ordre) => {
+    const figee = figees.find((f) => (f.ligneId !== undefined ? f.ligneId === l.id : f.produitId === l.produitId))
+    const fiche = { stockLieType: l.stockLieType, laitCruLitres: l.laitCruLitres, recolteId: l.produit?.recolteId ?? null, categorie: figee?.categorie ?? l.produit?.categorie ?? null }
+    // Produit supprimé depuis la commande : reste la catégorie de la vente.
+    const repli = l.produit ? null : vente.categorie
+    const { atelier, categorie, recolteId } = gardees.length === vendues.length ? gardees[ordre] : {
+      atelier: atelierProduitBoutique({ ...fiche, categorie: fiche.categorie ?? repli }),
+      categorie: categorieProduitBoutique(fiche) ?? repli ?? 'autre',
+      recolteId: fiche.recolteId,
+    }
+    return {
+      ordre, libelle: l.nom, atelier, categorie, recolteId, quantite: l.quantite, unite: l.unite,
+      ...montantsDepuisTtc(totaux[ordre], figee ? figee.tauxBp / 100 : vente.tauxTVA),
+    }
+  })
+}
+
+/** Parts d'une vente d'après son détail, `null` sans détail. Des lignes qui ne la referaient plus se répartissent son montant au prorata : le total de la ferme ne bouge pas. */
+export function partsDuDetail(v: Pick<VenteEnLigne, 'montant'> & { lignes?: readonly LigneDetail[] }): Array<PartLigneEnLigne & { categorie: string }> | null {
+  if (!v.lignes?.some((l) => l.montantTTC !== 0)) return null
+  const exact = v.lignes.reduce((s, l) => s + arrondiCentimes(l.montantTTC), 0) === arrondiCentimes(v.montant)
+  const signe = v.montant < 0 ? -1 : 1
+  const montants = exact ? v.lignes.map((l) => l.montantTTC)
+    : repartirAuProrata(Math.abs(v.montant), v.lignes.map((l) => Math.abs(l.montantTTC))).map((part) => signe * part)
+  return v.lignes.map((l, i) => ({ module: bucketModuleCompta(l.atelier), categorie: l.categorie, montant: montants[i], recolteId: l.recolteId, quantite: l.quantite, unite: l.unite }))
+}
+
+/** Parts des lignes vendues, par identifiant de vente ; rien pour une vente d'un autre canal ou une commande offerte. */
 export async function chargerPartsVentesEnLigne(db: Lecteur, userId: string, ventes: readonly VenteEnLigne[]): Promise<Map<number, PartLigneEnLigne[]>> {
+  const parts = new Map<number, PartLigneEnLigne[]>()
+  for (const v of ventes) {
+    const detail = partsDuDetail(v)
+    if (detail) parts.set(v.id, detail)
+  }
   const commandeDe = new Map(ventes.flatMap((v) => {
-    const commande = v.auto ? commandeDeLEcriture(v) : null
+    const commande = v.auto && !parts.has(v.id) ? commandeDeLEcriture(v) : null
     return commande == null ? [] : [[v.id, commande] as const]
   }))
-  const parts = new Map<number, PartLigneEnLigne[]>()
   if (!commandeDe.size) return parts
   const commandes = await db.commandeBoutique.findMany({
     where: { userId, id: { in: [...new Set(commandeDe.values())] } },
@@ -85,10 +169,10 @@ export function regrouperParAtelier(parts: readonly PartAtelier[]): PartAtelier[
   })
 }
 
-/** Les mêmes ventes, celles de la boutique portant en plus la part de chaque atelier. */
+/** Les mêmes ventes au centime, celles de la boutique portant en plus la part de chaque atelier. */
 export async function repartirVentesEnLigne<V extends VenteEnLigne>(db: Lecteur, userId: string, ventes: readonly V[]): Promise<Array<V & Pick<VenteAVentiler, 'ateliers'>>> {
   const parts = await chargerPartsVentesEnLigne(db, userId, ventes)
-  return ventes.map((v) => {
+  return lignesAuCentime(ventes, 'montant').map((v) => {
     const lignes = parts.get(v.id)
     return lignes ? { ...v, ateliers: regrouperParAtelier(lignes) } : v
   })

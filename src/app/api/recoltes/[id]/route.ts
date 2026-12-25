@@ -2,6 +2,7 @@ import { CHAMPS_HORS_FICHE, FicheModifieeAilleurs, INCREMENT_VERSION, avecVersio
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { arrondiCentimes, arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { apresDemain, MESSAGE_RECOLTE_FUTURE } from '@/lib/interventions/date-realisee'
 import { verrouillerRecolteLibre } from '@/lib/commercial/verrou-lot'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
@@ -452,7 +453,8 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         updateData.factureId = null
       }
       if (statut === 'vendu' && donnees.creerFacture) {
-        const totalHT = prixTotal! / 1.055
+        // Même ventilation que la vente directe, l'aide CA3 et le FEC (FB-E1G6DS).
+        const { montantHT: totalHT, montantTVA: totalTVA } = ventilerTTC(prixTotal!, 5.5)
         const espece = existing.espece.nom ?? existing.espece.id
         const variete = existing.culture?.variete
         const description = `${espece}${variete ? ` - ${variete.nom ?? variete.id}` : ''}`
@@ -462,7 +464,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         })
         const facture = await creerFacture(tx, {
           userId, type: 'facture', neeDUneVente: true, clientId: donnees.clientId, clientNom: donnees.clientNom ?? undefined,
-          objet: `Vente de ${description}`, totalHT, totalTVA: prixTotal! - totalHT, totalTTC: prixTotal!,
+          objet: `Vente de ${description}`, totalHT, totalTVA, totalTTC: prixTotal!,
           statut: suivi?.paye === false ? 'emise' : 'payee',
           datePaiement: suivi?.paye === false ? null : dateVenteRetenue,
           // La facture garde sa date d'émission (aujourd'hui) ; le jour réel
@@ -472,7 +474,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           lignes: [{ description, quantite: quantiteVendue,
             unite: libelleUniteQuantite((existing.unite ?? 'kg') as UniteQuantite, 1),
             prixUnitaire: prixKg! / 1.055, tauxTVA: 5.5,
-            montantHT: totalHT, montantTVA: prixTotal! - totalHT, montantTTC: prixTotal!,
+            montantHT: totalHT, montantTVA: totalTVA, montantTTC: prixTotal!,
             statutBio: existing.statutBioSnapshot,
           }],
         })

@@ -1,6 +1,6 @@
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { tauxEtrangerALaFacture } from '@/lib/comptabilite/taux-avoir'
-import { refusPlafondsAvoir } from '@/lib/comptabilite/plafonds-avoir'
+import { controlerLignesAvoir, type LigneMontants } from '@/lib/comptabilite/plafonds-avoir'
 import { ErreurCommerciale, arrondir, montantsLigne } from '@/lib/commercial/regles'
 import { verifierLignesStock, verrouillerStocksDesLignes, sortirStockCommercial } from '@/lib/commercial/stock'
 import { corpsRefusFromage } from '@/lib/commercial/refus-fromage'
@@ -20,23 +20,41 @@ import { creerFacture, montantAvoirsEmis } from '@/lib/facture-utils'
 import { invalidateKpi } from '@/lib/kpi'
 import { clientDesigneParNom } from '@/lib/comptabilite/rattachement-client'
 import { noteLibreDeFacture } from '@/lib/facture-structuree'
+import { refusDateAvoir } from '@/lib/facture-regles'
 import { cleFacture } from '@/lib/comptabilite/cle-reglement'
 import { suiviReglementActif, suiviReglementParCle } from '@/lib/comptabilite/suivi-reglement-source'
+import { projeterFactureCorrigee } from '@/lib/comptabilite/facture-corrigee'
 import { enCentimes } from '@/lib/comptabilite/monnaie'
+import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
+import { formatMontantDevise } from '@/lib/format-utils'
+import { sommerParDevise, totalSiUneDevise } from '@/lib/comptabilite/totaux-devise'
 import { refusFiscaliteChangee } from '@/lib/comptabilite/fiscalite-emission'
-import { categoriesAGarder } from '@/lib/comptabilite/categorie-fec-lecture'
+import { classementsAGarder } from '@/lib/comptabilite/categorie-fec-lecture'
 
+/** Ventes que porte la facture. En élevage, une vente ou un abattage annulés gardent leur lien : ils ne comptent plus. */
 async function nombreVentesLiees(db: Pick<Prisma.TransactionClient, 'facture' | 'recolte'>, userId: string, id: number) {
   const lien = await db.facture.findUnique({
     where: { id, userId },
-    select: { _count: { select: { ventesProduits: true, abattages: true, recoltesArbres: true, productionsBois: true, commandesBoutique: true } } },
+    select: { _count: { select: { ventesProduits: { where: { annule: false } }, abattages: { where: { annule: false } }, recoltesArbres: true, productionsBois: true, commandesBoutique: true } } },
   })
   const recoltes = await db.recolte.count({ where: { userId, factureId: id } })
   const compte = lien?._count
   return recoltes + (compte ? compte.ventesProduits + compte.abattages + compte.recoltesArbres + compte.productionsBois + compte.commandesBoutique : 0)
 }
 
-async function verifierAnnulationFacture(db: Prisma.TransactionClient, userId: string, facture: { id: number; statut: string }) {
+/**
+ * Une vente ne se supprime qu'une fois sa facture créditée en entier : sans
+ * l'avoir, la facture serait de nouveau due alors que la vente n'existe plus.
+ */
+async function garderAvoirSansVente(db: Prisma.TransactionClient, userId: string, factureId: number) {
+  await db.$queryRaw`SELECT id FROM factures WHERE id = ${factureId} AND user_id = ${userId} FOR UPDATE`
+  const origine = await db.facture.findFirst({ where: { id: factureId, userId, neeDUneVente: true }, select: { numero: true, totalTTC: true } })
+  if (!origine || await nombreVentesLiees(db, userId, factureId)) return
+  if (await montantAvoirsEmis(db, userId, factureId) < origine.totalTTC - 0.005) return
+  throw new ErreurCommerciale(`La vente de la facture ${origine.numero} n’existe plus : gardez cet avoir. Si la vente a bien eu lieu, enregistrez-la de nouveau.`)
+}
+
+async function verifierAnnulationFacture(db: Prisma.TransactionClient, userId: string, facture: { id: number; statut: string; type: string; factureOrigineId: number | null }) {
   // Un dossier dont tous les versements sont annulés ne bloque plus l'annulation.
   const reglements = await suiviReglementActif(db, userId, cleFacture(facture.id))
   if (reglements) throw new ErreurCommerciale('Cette facture a des règlements. Régularisez son journal avant de l’annuler.')
@@ -44,13 +62,49 @@ async function verifierAnnulationFacture(db: Prisma.TransactionClient, userId: s
   if (await montantAvoirsEmis(db, userId, facture.id) > 0) throw new ErreurCommerciale('Cette facture est déjà corrigée par un avoir émis. Conservez la facture et ses avoirs pour préserver leur revenu net.')
   if (await nombreVentesLiees(db, userId, facture.id)) throw new ErreurCommerciale('Cette facture porte une vente. Annulez la vente depuis son atelier ou émettez un avoir pour conserver les revenus et les stocks cohérents.')
   if (await db.mouvementStockCommercial.count({ where: { userId, factureId: facture.id } })) throw new ErreurCommerciale('Cette facture correspond à une livraison de stock. Conservez-la et émettez un avoir pour la régulariser. Le retour physique se déclare avec Retour en stock.')
+  if (facture.type === 'avoir' && facture.factureOrigineId) await garderAvoirSansVente(db, userId, facture.factureOrigineId)
 }
 
 async function verrouillerOrigineAvoir(tx: Prisma.TransactionClient, userId: string, id: number) {
-  const lignes = await tx.$queryRaw<Array<{ id: number; total_ttc: number; statut: string; type: string }>>`SELECT id, total_ttc, statut, type FROM factures WHERE id = ${id} AND user_id = ${userId} FOR UPDATE`
+  const lignes = await tx.$queryRaw<Array<{ id: number; numero: string; date: Date; total_ttc: number; statut: string; type: string }>>`SELECT id, numero, date, total_ttc, statut, type FROM factures WHERE id = ${id} AND user_id = ${userId} FOR UPDATE`
   const origine = lignes[0]
   if (!origine || origine.type === 'avoir' || !['emise', 'payee'].includes(origine.statut)) throw new ErreurCommerciale('Facture d’origine introuvable, annulée ou invalide pour un avoir.')
   return origine
+}
+
+/** Totaux d'une pièce : ceux de ses lignes. Les totaux reçus ne font pas foi (D341, FB-P2ZHOB). */
+function totauxDesLignes(lignes: ReadonlyArray<Pick<LigneMontants, 'montantHT' | 'montantTVA' | 'montantTTC'>>) {
+  const somme = (cle: 'montantHT' | 'montantTVA' | 'montantTTC') => arrondir(lignes.reduce((s, l) => s + l[cle], 0))
+  return { totalHT: somme('montantHT'), totalTVA: somme('montantTVA'), totalTTC: somme('montantTTC') }
+}
+
+/**
+ * Lignes d'un avoir telles qu'elles s'enregistrent, contrôlées sous le verrou
+ * de sa facture : à la création (`id` absent) et à l'émission d'un brouillon.
+ */
+async function lignesAvoirControlees<L extends LigneMontants & { quantite: number; prixUnitaire: number }>(
+  tx: Prisma.TransactionClient, userId: string,
+  avoir: { id?: number; factureOrigineId: number; date: Date; lignes: readonly L[] },
+): Promise<L[]> {
+  const origine = await verrouillerOrigineAvoir(tx, userId, avoir.factureOrigineId)
+  const refusDate = refusDateAvoir(origine, avoir.date)
+  if (refusDate) throw new ErreurCommerciale(refusDate, 400)
+  const autresAvoirs: Prisma.FactureWhereInput = {
+    userId, type: 'avoir', factureOrigineId: avoir.factureOrigineId, statut: { not: 'annulee' },
+    ...(avoir.id ? { id: { not: avoir.id } } : {}),
+  }
+  const cumul = await tx.facture.aggregate({ where: autresAvoirs, _sum: { totalTTC: true } })
+  if ((cumul._sum.totalTTC ?? 0) + totauxDesLignes(avoir.lignes).totalTTC > Number(origine.total_ttc) + 0.01) {
+    throw new ErreurCommerciale('Le total des avoirs dépasserait le montant de la facture d’origine')
+  }
+  // COM-04 (revue Codex du 2026-11-12) : plafonds par taux. Un avoir total au
+  // seul premier taux d'une facture multi-taux retirait trop de TVA collectée.
+  const montants = { tauxTVA: true, montantHT: true, montantTVA: true, montantTTC: true, description: true } as const
+  const [lignesOrigine, lignesAvoirs] = await Promise.all([
+    tx.ligneFacture.findMany({ where: { factureId: avoir.factureOrigineId }, select: montants }),
+    tx.ligneFacture.findMany({ where: { facture: autresAvoirs }, select: montants }),
+  ])
+  return controlerLignesAvoir(lignesOrigine, lignesAvoirs, avoir.lignes)
 }
 
 export async function GET(request: NextRequest) {
@@ -114,11 +168,25 @@ export async function GET(request: NextRequest) {
         : f,
     ))
 
-    // Stats
+    // Totaux des ventes, comme `getKpiCompta` (FB-V0HJFA) : pièces émises ou
+    // payées, un avoir en moins, chacune dans sa devise figée. Deux devises :
+    // pas de total unique, seulement `…ParDevise`.
+    const exploitation = await prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } })
+    const comptees = factures.filter((f) => ['emise', 'payee'].includes(f.statut))
+    const parDevise = (cle: 'totalHT' | 'totalTTC') => sommerParDevise(
+      comptees,
+      (f) => monnaieFacture(f.emetteurSnapshot, f.date),
+      (f) => (f.type === 'avoir' ? -1 : 1) * f[cle],
+      deviseCouranteExploitation(exploitation),
+    )
+    const totalHTParDevise = parDevise('totalHT')
+    const totalTTCParDevise = parDevise('totalTTC')
     const stats = {
       total: factures.length,
-      totalHT: factures.reduce((sum, f) => sum + f.totalHT, 0),
-      totalTTC: factures.reduce((sum, f) => sum + f.totalTTC, 0),
+      totalHT: totalSiUneDevise(totalHTParDevise),
+      totalTTC: totalSiUneDevise(totalTTCParDevise),
+      totalHTParDevise,
+      totalTTCParDevise,
       parStatut: {
         brouillon: factures.filter(f => f.statut === 'brouillon').length,
         emise: factures.filter(f => f.statut === 'emise').length,
@@ -173,7 +241,7 @@ export async function POST(request: NextRequest) {
       }
       const origine = await prisma.facture.findFirst({
         where: { id: d.factureOrigineId, userId },
-        select: { id: true, numero: true, type: true, statut: true, totalTTC: true, categorieOperation: true, lignes: { select: { tauxTVA: true } } },
+        select: { id: true, numero: true, type: true, statut: true, date: true, emetteurSnapshot: true, totalTTC: true, categorieOperation: true, lignes: { select: { tauxTVA: true } } },
       })
       if (!origine || origine.type === 'avoir' || !['emise', 'payee'].includes(origine.statut)) {
         return NextResponse.json(
@@ -186,10 +254,13 @@ export async function POST(request: NextRequest) {
         _sum: { totalTTC: true },
       })
       const dejaAvoir = avoirsExistants._sum.totalTTC ?? 0
-      if (dejaAvoir + d.totalTTC > origine.totalTTC + 0.01) {
+      const { totalTTC } = totauxDesLignes(d.lignes)
+      if (dejaAvoir + totalTTC > origine.totalTTC + 0.01) {
+        const monnaie = monnaieFacture(origine.emetteurSnapshot, origine.date)
+        const enDevise = (n: number) => (monnaie ? formatMontantDevise(n, monnaie) : n.toFixed(2).replace('.', ','))
         return NextResponse.json(
           {
-            error: `Le total des avoirs (${(dejaAvoir + d.totalTTC).toFixed(2)} €) dépasserait le montant de la facture ${origine.numero} (${origine.totalTTC.toFixed(2)} €)`,
+            error: `Le total des avoirs (${enDevise(dejaAvoir + totalTTC)}) dépasserait le montant de la facture ${origine.numero} (${enDevise(origine.totalTTC)})`,
           },
           { status: 400 }
         )
@@ -267,43 +338,12 @@ export async function POST(request: NextRequest) {
       await verrouillerStocksDesLignes(tx, userId, d.lignes)
       const lignesRecues = await verifierLignesStock(tx, userId, d.lignes, d.dateLivraison ?? d.date ?? new Date())
       // D341 — les montants reçus de l'écran ne font pas foi : la pièce est
-      // recalculée ici, avec l'arrondi des devis et des bons. Un avoir garde
-      // ses montants, saisis en TTC puis ventilés par taux.
-      const recalcule = d.type !== 'avoir'
-      const lignesValidees = recalcule
-        ? lignesRecues.map((l) => ({ ...l, ...montantsLigne(l.quantite, l.prixUnitaire, l.tauxTVA) }))
-        : lignesRecues
-      const totaux = recalcule
-        ? {
-            totalHT: arrondir(lignesValidees.reduce((s, l) => s + l.montantHT, 0)),
-            totalTVA: arrondir(lignesValidees.reduce((s, l) => s + l.montantTVA, 0)),
-            totalTTC: arrondir(lignesValidees.reduce((s, l) => s + l.montantTTC, 0)),
-          }
-        : { totalHT: d.totalHT, totalTVA: d.totalTVA, totalTTC: d.totalTTC }
-
-      if (d.type === 'avoir' && d.factureOrigineId) {
-        const origine = await verrouillerOrigineAvoir(tx, userId, d.factureOrigineId)
-        const cumul = await tx.facture.aggregate({
-          where: { userId, type: 'avoir', factureOrigineId: d.factureOrigineId, statut: { not: 'annulee' } },
-          _sum: { totalTTC: true },
-        })
-        if ((cumul._sum.totalTTC ?? 0) + d.totalTTC > Number(origine.total_ttc) + 0.01) {
-          throw new Error('AVOIR_INVALIDE:Le total des avoirs dépasserait le montant de la facture d’origine')
-        }
-        // COM-04 (revue Codex du 2026-11-12) : plafonds par taux, sous le
-        // verrou de l'origine. Un avoir total au seul premier taux d'une
-        // facture multi-taux retirait trop de TVA collectée (solde négatif).
-        const montants = { tauxTVA: true, montantHT: true, montantTVA: true, montantTTC: true, description: true } as const
-        const [lignesOrigine, lignesAvoirs] = await Promise.all([
-          tx.ligneFacture.findMany({ where: { factureId: d.factureOrigineId }, select: montants }),
-          tx.ligneFacture.findMany({
-            where: { facture: { userId, type: 'avoir', factureOrigineId: d.factureOrigineId, statut: { not: 'annulee' } } },
-            select: montants,
-          }),
-        ])
-        const refusPlafond = refusPlafondsAvoir(lignesOrigine, lignesAvoirs, lignesValidees)
-        if (refusPlafond) throw new Error(`AVOIR_INVALIDE:${refusPlafond}`)
-      }
+      // recalculée ici, avec l'arrondi des devis et des bons. Un avoir, saisi
+      // en TTC puis ventilé par taux, garde les siens une fois contrôlés.
+      const factureOrigineId = d.type === 'avoir' ? d.factureOrigineId : null
+      const lignesValidees = factureOrigineId
+        ? await lignesAvoirControlees(tx, userId, { factureOrigineId, date: d.date ?? new Date(), lignes: lignesRecues })
+        : lignesRecues.map((l) => ({ ...l, ...montantsLigne(l.quantite, l.prixUnitaire, l.tauxTVA) }))
       const creee = await creerFacture(tx, {
         cleCreationStock: d.cleCreationStock,
         userId,
@@ -314,7 +354,7 @@ export async function POST(request: NextRequest) {
         date: d.date ?? new Date(),
         dateEcheance: d.dateEcheance ?? null,
         objet: d.objet,
-        ...totaux,
+        ...totauxDesLignes(lignesValidees),
         statut: d.statut,
         modePaiement: d.modePaiement ?? null,
         factureOrigineId: d.factureOrigineId ?? null,
@@ -340,6 +380,7 @@ export async function POST(request: NextRequest) {
         })),
       })
       if (d.type === 'facture' && ['emise', 'payee'].includes(d.statut)) await sortirStockCommercial(tx, userId, creee.lignes, { factureId: creee.id, numero: creee.numero, date: d.dateLivraison ?? creee.date, confirmerLaitEcarte: d.confirmerLaitEcarte === true, confirmerStockPromis: d.confirmerStockPromis === true })
+      if (factureOrigineId && ['emise', 'payee'].includes(d.statut)) await projeterFactureCorrigee(tx, userId, factureOrigineId)
       return creee
     }, { timeout: 30_000 })
 
@@ -350,9 +391,6 @@ export async function POST(request: NextRequest) {
     const refusFromage = corpsRefusFromage(error) ?? corpsRefusStockPromis(error)
     if (refusFromage) return NextResponse.json(refusFromage.corps, { status: refusFromage.status })
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
-    if (error instanceof Error && error.message.startsWith('AVOIR_INVALIDE:')) {
-      return NextResponse.json({ error: error.message.slice('AVOIR_INVALIDE:'.length) }, { status: 409 })
-    }
     console.error('POST /api/comptabilite/factures error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la création', details: "Erreur interne du serveur" },
@@ -502,7 +540,13 @@ export async function PATCH(request: NextRequest) {
       if (updateData.notes !== undefined && existing.statut === 'brouillon') data.notes = updateData.notes
 
       if (isEmission) {
-        if (courante.type === 'avoir' && courante.factureOrigineId) await verrouillerOrigineAvoir(tx, session.user.id, courante.factureOrigineId)
+        const dateEmission = new Date()
+        if (courante.type === 'avoir' && courante.factureOrigineId) {
+          const lignes = await lignesAvoirControlees(tx, session.user.id, { id: courante.id, factureOrigineId: courante.factureOrigineId, date: dateEmission, lignes: courante.lignes })
+          for (const l of lignes) await tx.ligneFacture.update({ where: { id: l.id }, data: { prixUnitaire: l.prixUnitaire, montantHT: l.montantHT, montantTVA: l.montantTVA, montantTTC: l.montantTTC } })
+          const { totauxParTaux } = await import('@/lib/facture-utils')
+          Object.assign(data, totauxDesLignes(lignes), { totauxParTauxTva: totauxParTaux(lignes) })
+        }
         // Import dynamique pour rester compatible avec les autres branches PATCH
         const { reserverProchainNumeroForEmission, snapshotEmetteurPiece } = await import('@/lib/facture-utils')
         // Instantanés de l'émetteur et de l'acheteur pris AVANT de réserver un
@@ -521,17 +565,17 @@ export async function PATCH(request: NextRequest) {
         const refusFiscal = refusFiscaliteChangee(courante, emetteur, acheteur.exonere)
         if (refusFiscal) throw new ErreurCommerciale(refusFiscal)
         await verrouillerStocksDesLignes(tx, session.user.id, courante.lignes)
-        const dateEmission = new Date()
         const exercice = dateEmission.getFullYear()
         const typeSeq = existing.type === 'avoir' ? 'AVOIR' : 'FACTURE'
         const { numero } = await reserverProchainNumeroForEmission(tx, session.user.id, exercice, typeSeq)
         data.numero = numero
         if (courante.type === 'facture') await sortirStockCommercial(tx, session.user.id, courante.lignes, { factureId: courante.id, numero, date: courante.dateLivraison ?? dateEmission, confirmerLaitEcarte: updateData.confirmerLaitEcarte === true, confirmerStockPromis: updateData.confirmerStockPromis === true })
         data.date = dateEmission
-        // Le compte de chaque ligne se fige à l'émission, comme à la création directe.
-        const categories = await categoriesAGarder(tx, session.user.id, courante.lignes)
+        // Le compte et l'atelier de chaque ligne se figent à l'émission, comme à la création directe.
+        const classements = await classementsAGarder(tx, session.user.id, courante.lignes)
         for (const [i, ligne] of courante.lignes.entries()) {
-          if (categories[i]) await tx.ligneFacture.update({ where: { id: ligne.id }, data: { categorieComptable: categories[i] } })
+          const garde = classements[i]
+          if (garde) await tx.ligneFacture.update({ where: { id: ligne.id }, data: garde })
         }
         // La garde partagée a validé l'émission (ou repris l'origine de l'avoir).
         data.emetteurSnapshot = emetteur as unknown as Prisma.InputJsonValue
@@ -552,11 +596,14 @@ export async function PATCH(request: NextRequest) {
         })
       }
 
-      return tx.facture.update({
+      const modifiee = await tx.facture.update({
         where: { id: parseInt(id) },
         data,
         include: { lignes: true, client: true },
       })
+      if (courante.type === 'avoir' && courante.factureOrigineId && (isEmission || updateData.statut === 'annulee'))
+        await projeterFactureCorrigee(tx, session.user.id, courante.factureOrigineId)
+      return modifiee
     })
 
     invalidateKpi(session.user.id)
@@ -594,6 +641,7 @@ export async function DELETE(request: NextRequest) {
       }
       await verifierAnnulationFacture(tx, userId, existing)
       await tx.facture.update({ where: { id: existing.id, userId }, data: { statut: 'annulee' } })
+      if (existing.type === 'avoir' && existing.factureOrigineId) await projeterFactureCorrigee(tx, userId, existing.factureOrigineId)
       return 'cancelled'
     })
     invalidateKpi(userId)

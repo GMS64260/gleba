@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   arbreFindFirst: vi.fn(),
   operationCreate: vi.fn(),
   operationFindMany: vi.fn(),
+  operationFindUnique: vi.fn(),
   createDepense: vi.fn(),
   membreFindFirst: vi.fn(),
 }))
@@ -15,7 +16,7 @@ vi.mock("@/lib/prisma", () => {
   const db = {
     $executeRaw: vi.fn(),
     arbre: { findFirst: mocks.arbreFindFirst },
-    operationArbre: { create: mocks.operationCreate, findMany: mocks.operationFindMany },
+    operationArbre: { create: mocks.operationCreate, findMany: mocks.operationFindMany, findUnique: mocks.operationFindUnique },
     membreExploitation: { findFirst: mocks.membreFindFirst },
   }
   return { default: { ...db, $transaction: (callback: (tx: typeof db) => unknown) => callback(db) } }
@@ -26,6 +27,8 @@ vi.mock("@/lib/auto-compta", () => ({
 }))
 
 import { GET, POST } from "./route"
+import { GET as LIRE_UNE } from "./[id]/route"
+import { clearKpiCache, getCached, setCached } from "@/lib/kpi/cache"
 import { filtreArbresVivants, filtreOperationsArbresVisibles } from "@/lib/verger/arbres-vivants"
 import { whereOperationsArbreAnnee } from "@/lib/verger/annee-operation"
 
@@ -172,5 +175,24 @@ describe("GET /api/arbres/operations — année (QA 2026-10-19)", () => {
     expect(mocks.operationFindMany.mock.calls[0][0].where).toEqual({ userId: "user-1", fait: false, arbre: filtreArbresVivants("user-1"), AND: [filtreOperationsArbresVisibles("user-1")] })
     await get("?annee=all")
     expect(mocks.operationFindMany.mock.calls[1][0].where).toEqual({ userId: "user-1", AND: [filtreOperationsArbresVisibles("user-1")] })
+  })
+})
+
+describe("une lecture laisse les indicateurs en mémoire", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    clearKpiCache()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.operationFindMany.mockResolvedValue([])
+    mocks.operationFindUnique.mockResolvedValue({ id: 7 })
+  })
+
+  it.each([
+    ["la liste", () => GET(new NextRequest("http://localhost/api/arbres/operations?annee=2026"))],
+    ["une opération", () => LIRE_UNE(new NextRequest("http://localhost/api/arbres/operations/7"), { params: Promise.resolve({ id: "7" }) })],
+  ])("%s", async (_cas, lire) => {
+    setCached("compta:user-1:2026:2026-7-1", 42)
+    expect((await lire()).status).toBe(200)
+    expect(getCached("compta:user-1:2026:2026-7-1")).toBe(42)
   })
 })
