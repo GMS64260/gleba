@@ -62,6 +62,7 @@ import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 
 import { useFiliereSelection, capacitesSelection } from "@/lib/elevage/filiere-context"
 import { formatRemisesEnVente } from "@/lib/elevage/remise-vente-label"
+import { nomAnimal, nomLot } from "@/lib/elevage/cible"
 import {
   attentesSanitairesPrioritaires,
   soinsSanitairesPrioritaires,
@@ -306,21 +307,26 @@ export function DashboardTab({ year }: DashboardTabProps) {
 
   // Charger stats dashboard
   React.useEffect(() => {
+    // La réponse d'une année quittée ne remplace pas celle affichée.
+    let actuelle = true
     async function fetchStats() {
       setIsLoading(true)
       setStatsError(null)
       try {
         const response = await fetch(`/api/elevage/stats?annee=${year}`)
         if (!response.ok) throw new Error("Réponse statistiques invalide")
-        setData(await response.json())
+        const stats = await response.json()
+        if (actuelle) setData(stats)
       } catch {
+        if (!actuelle) return
         setData(null)
         setStatsError("Impossible de charger les statistiques de l’élevage. Réessayez dans quelques instants.")
       } finally {
-        setIsLoading(false)
+        if (actuelle) setIsLoading(false)
       }
     }
     fetchStats()
+    return () => { actuelle = false }
   }, [year])
 
   // Charger soins a faire
@@ -386,7 +392,8 @@ export function DashboardTab({ year }: DashboardTabProps) {
   // la liste montre aussi les 30 jours à venir (revue du 2026-11-04).
   const soinsDus = soins.filter((soin) => soinDu(soin, todayLocalISO()))
   const { validerSoin, dialogue: dialogueDelais } = useSaisieDelaisAttente()
-  const libelleSoin = (soin: SoinItem) => [soin.type, soin.produit].filter(Boolean).join(' · ')
+  // La question des délais d'attente porte sur un soin précis : dire lequel.
+  const libelleSoin = (soin: SoinItem) => [soin.type, soin.produit, soin.animal ? nomAnimal(soin.animal) : soin.lot ? nomLot(soin.lot) : null].filter(Boolean).join(' · ')
   const bulkSoinsDone = async () => {
     if (soinsDus.length === 0) return
     const valides = new Set(soinsDus)
@@ -438,8 +445,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
   // annonçait « reporté » alors que l'injection restait à sa date. Elles sont
   // écartées du report, et le message le dit.
   const reporterSoins = async (corps: { days: number } | { date: string }, libelle: string) => {
-    const reportables = soins.filter((s) => !s.injectionId && ('date' in corps || s.datePrevue))
-    const ids = [...new Set(reportables.map((s) => s.id))]
+    const ids = [...new Set(soins.filter((s) => !s.injectionId).map((s) => s.id))]
     const nbInjections = soins.filter((s) => s.injectionId).length
     const noteInjections = nbInjections > 0
       ? `${nbInjections} injection(s) de protocole en cours ne se reportent pas ici : redatez-les depuis leur soin.`
@@ -577,7 +583,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                           Personnaliser
                         </Button>
                       </DialogTrigger>
-                      <DialogContent className="max-w-md">
+                      <DialogContent lecture className="max-w-md">
                         <DialogHeader>
                           <DialogTitle>Personnaliser le dashboard</DialogTitle>
                           <DialogDescription>Priorisez le travail quotidien et masquez les ateliers inutiles sur cet appareil.</DialogDescription>
@@ -975,14 +981,14 @@ export function DashboardTab({ year }: DashboardTabProps) {
                     Taux de ponte (7 derniers jours)
                   </CardDescription>
                   <CardTitle className={`text-2xl ${data.stats.tauxPonte >= 70 ? 'text-green-600' : data.stats.tauxPonte >= 50 ? 'text-amber-600' : 'text-red-600'}`}>
-                    {data.stats.tauxPonte}%
+                    {formatNombre(data.stats.tauxPonte, 3)}%
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="pb-3 px-4">
                   <p className="text-xs text-muted-foreground">
                     {data.stats.nbPondeuses} pondeuses
                     {data.stats.tauxPonteSaisonAttendu != null && (
-                      <> — attendu période ≈ {data.stats.tauxPonteSaisonAttendu}%</>
+                      <> — attendu période ≈ {formatNombre(data.stats.tauxPonteSaisonAttendu, 3)}%</>
                     )}
                   </p>
                 </CardContent>
@@ -996,7 +1002,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                     🥛 Production lait (30 j)
                   </CardDescription>
                   <CardTitle className="text-2xl text-blue-700">
-                    {data.stats.laitMoyenJourJ30} L/j
+                    {formatNombre(data.stats.laitMoyenJourJ30, 2)} L/j
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="pb-3 px-4">
@@ -1094,7 +1100,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                 </CardHeader>
                 <CardContent className="pb-3 px-4">
                   <p className="text-xs text-muted-foreground">
-                    taux : {data.stats.tauxMortalite}% · hors pertes néonatales (voir Reproduction)
+                    taux : {formatNombre(data.stats.tauxMortalite, 3)}% · hors pertes néonatales (voir Reproduction)
                   </p>
                 </CardContent>
               </Card>
@@ -1106,7 +1112,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                     <Package className="h-3 w-3" />
                     Indice conso. (FCR)
                   </CardDescription>
-                  <CardTitle className="text-2xl">{data.stats.fcr}</CardTitle>
+                  <CardTitle className="text-2xl">{formatNombre(data.stats.fcr, 2)}</CardTitle>
                 </CardHeader>
                 <CardContent className="pb-3 px-4">
                   <p className="text-xs text-muted-foreground">kg aliment / kg carcasse</p>
@@ -1119,7 +1125,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                   <Package className="h-3 w-3" />
                   Alimentation {year}
                 </CardDescription>
-                <CardTitle className="text-2xl">{data.stats.consoAlimentsKg} kg</CardTitle>
+                <CardTitle className="text-2xl">{formatNombre(data.stats.consoAlimentsKg, 3)} kg</CardTitle>
               </CardHeader>
               <CardContent className="pb-3 px-4">
                 <p className="text-xs text-muted-foreground">total distribué</p>
@@ -1243,7 +1249,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={data.ventesParCategorie.mois} margin={{ left: 4, right: 8 }}>
                         <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                        <YAxis tick={{ fontSize: 11 }} tickFormatter={(value) => `${value} €`} />
+                        <YAxis tick={{ fontSize: 11 }} tickFormatter={(value) => `${formatNombre(Number(value))} €`} />
                         <ChartTooltip
                           content={<ChartTooltipContent formatter={(value) => `${Number(value).toLocaleString("fr-FR")} €`} />}
                         />

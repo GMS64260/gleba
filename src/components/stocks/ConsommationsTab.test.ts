@@ -50,3 +50,18 @@ describe("Sorties de stock", () => {
     await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ description: raison })))
   })
 })
+
+describe("Sorties de stock : l'inventaire affiché ailleurs se relit (FB-Q00ECF)", () => {
+  it("prévient la page après une annulation réussie, pas après un refus", async () => {
+    const onStockModifie = vi.fn()
+    m.confirmDialog.mockResolvedValue(true)
+    annuler = () => Response.json({ error: "Refus." }, { status: 409 })
+    render(React.createElement(ConsommationsTab as React.FC<{ onStockModifie: () => void }>, { onStockModifie }))
+    fireEvent.click(await screen.findByRole("button", { name: "Annuler la sortie" }))
+    await waitFor(() => expect(m.toast).toHaveBeenCalled())
+    expect(onStockModifie).not.toHaveBeenCalled()
+    annuler = () => Response.json({ success: true })
+    fireEvent.click(screen.getByRole("button", { name: "Annuler la sortie" }))
+    await waitFor(() => expect(onStockModifie).toHaveBeenCalledTimes(1))
+  })
+})

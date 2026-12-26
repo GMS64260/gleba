@@ -12,6 +12,7 @@ vi.mock("next-auth/react", () => ({ useSession: () => ({ data: session }) }))
 vi.mock("@/hooks/use-devise", () => ({ useDevise: () => "EUR" }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }))
 vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => null }))
+vi.mock("@/lib/global-dialog", () => ({ confirmDialog: async () => true }))
 
 const intervention = {
   id: 41, date: "2026-01-02T00:00:00.000Z", type: "semis", fait: false,
@@ -298,5 +299,46 @@ describe("Intervention : décimales à la virgule (D362)", () => {
     await enregistrer(dialogue)
     expect(corps()).toMatchObject({ doseAppliquee: "2.5", surfaceTraitee: "20", coutMainOeuvre: 1.25 })
     expect(corps()).not.toHaveProperty("coutTotal")
+  })
+})
+
+describe("Interventions : période, année et détail au clavier", () => {
+  const lectures = () => fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith("/api/interventions?")).map((u) => new URL(u, "http://localhost").searchParams)
+
+  it("choisir une année remplace la période saisie (FB-VCOODJ)", async () => {
+    render(createElement(InterventionsPage))
+    fireEvent.change(await screen.findByLabelText("Du"), { target: { value: "2026-12-19" } })
+    fireEvent.change(screen.getByLabelText("Au"), { target: { value: "2026-12-31" } })
+    await waitFor(() => expect(lectures().at(-1)!.get("dateTo")).toBe("2026-12-31"))
+    expect(screen.getByText(/Dates saisies : elles remplacent l'année/)).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText("Année affichée"), { target: { value: "2025" } })
+    await waitFor(() => expect(lectures().at(-1)!.get("annee") ?? lectures().at(-1)!.get("year")).toBe("2025"))
+    expect(lectures().at(-1)!.get("dateFrom")).toBeNull()
+    expect(screen.getByLabelText<HTMLInputElement>("Du").value).toBe("")
+    expect(screen.queryByText(/Dates saisies/)).toBeNull()
+  })
+
+  it("le détail s'ouvre par un bouton nommé, atteint au clavier (FB-Y82UNE)", async () => {
+    lignes = [{ ...intervention, id: 77, type: "irrigation", fait: true, notes: "Note fictive", description: null, cultureId: null, cultureNom: "Carotte", plancheNom: null, produitPhyto: null }]
+    render(createElement(InterventionsPage))
+    const bouton = await screen.findByRole("button", { name: /^Détail : .*Carotte/ })
+    expect(bouton.getAttribute("aria-expanded")).toBe("false")
+    expect(screen.queryByText("Note fictive")).toBeNull()
+    fireEvent.click(bouton)
+    expect(bouton.getAttribute("aria-expanded")).toBe("true")
+    expect(await screen.findByText("Note fictive")).toBeTruthy()
+    fireEvent.click(bouton)
+    expect(bouton.getAttribute("aria-expanded")).toBe("false")
+  })
+
+  it("un refus de supprimer dit pourquoi, et nomme la ligne", async () => {
+    lignes = [{ ...intervention, id: 77, fait: true }]
+    render(createElement(InterventionsPage))
+    const suppression = await screen.findByRole("button", { name: /^Supprimer : .*02\/01\/2026/ })
+    const autres = fetchMock.getMockImplementation()!
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => (init?.method === "DELETE" ? Response.json({ error: "Cette intervention a consommé un lot." }, { status: 409 }) : autres(url, init))))
+    fireEvent.click(suppression)
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Suppression impossible", description: "Cette intervention a consommé un lot." })))
   })
 })

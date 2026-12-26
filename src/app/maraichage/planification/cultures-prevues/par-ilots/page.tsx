@@ -15,6 +15,7 @@ import { DataTable } from "@/components/tables/DataTable"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
+import { lienPlanche } from "@/lib/planches/lien"
 import { useAnneePlanification, useChargementPlanification } from "@/hooks/use-annee-planification"
 import {
   ErreurChargementPlanification,
@@ -25,6 +26,7 @@ import { formatNombre } from "@/lib/format-utils"
 
 interface CulturePrevue {
   plancheId: string
+  plancheRef?: string | null
   ilot: string | null
   especeId: string | null
   especeNom?: string | null
@@ -62,7 +64,7 @@ const columns: ColumnDef<CulturePrevue>[] = [
     // lien vers une fiche planche inexistante.
     cell: ({ row }) =>
       row.original.plancheId ? (
-        <Link href={`/maraichage/planches/${encodeURIComponent(row.original.plancheId)}`}>
+        <Link href={lienPlanche(row.original)}>
           <Badge variant="secondary" className="cursor-pointer hover:bg-slate-200">
             {row.original.plancheId}
           </Badge>
@@ -145,10 +147,10 @@ function CulturesPrevuesParIlotsContent() {
   const data = resultat?.data ?? AUCUNE_CULTURE
   const stats = resultat?.stats ?? STATS_VIDES
 
-  const handleExport = () => {
+  const handleExport = (lignes: CulturePrevue[]) => {
     telechargerCsv(`cultures-prevues-ilots-${annee}.csv`, [
       ["Îlot", "Planche", "Espèce", "S.Semis", "S.Plantation", "S.Récolte", "Surface (m2)", "Statut"],
-      ...data.map((c) => [
+      ...lignes.map((c) => [
         c.ilot || "Sans îlot",
         c.plancheId,
         c.especeNom ?? c.especeId ?? "",

@@ -22,11 +22,14 @@ let reponsesCulture: Response[]
 const corps: { url: string; corps: Record<string, unknown> }[] = []
 const envois = (url: string) => corps.filter((c) => c.url === url)
 
+const onCreation = vi.fn()
+const brouillon = () => JSON.parse(localStorage.getItem("gleba-assistant-state:ferme-1") ?? "null")
+
 function ouvrir(surcharge: object = {}, compte = "ferme-1") {
   localStorage.setItem(`gleba-assistant-state:${compte}`, JSON.stringify({ ...etat, ...surcharge }))
   // Comme à l'écran : la fenêtre existe fermée, puis s'ouvre au clic.
-  const vue = render(React.createElement(AssistantDialog, { open: false, onOpenChange: vi.fn() }))
-  vue.rerender(React.createElement(AssistantDialog, { open: true, onOpenChange: vi.fn() }))
+  const vue = render(React.createElement(AssistantDialog, { open: false, onOpenChange: vi.fn(), onCreation }))
+  vue.rerender(React.createElement(AssistantDialog, { open: true, onOpenChange: vi.fn(), onCreation }))
 }
 const creer = async () => fireEvent.click(await screen.findByRole("button", { name: "Créer la culture" }))
 
@@ -46,7 +49,40 @@ beforeEach(() => {
     return reponsesCulture.shift()!
   }))
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/") })
+
+describe("Assistant Semer : saison et changement de plante", () => {
+  const plante = { step: 2, itp: null, dateMode: "calculated", culture: { annee: 2026, especeId: "radis", espece: radis } }
+
+  it("ouvert depuis la saison 2027, propose 2027 (FB-019PAN)", async () => {
+    window.history.replaceState(null, "", "/maraichage/cultures?annee=2027")
+    ouvrir(plante)
+    fireEvent.click(await screen.findByRole("button", { name: /Suivant/ }))
+    expect((await screen.findByLabelText<HTMLInputElement>("Année de culture")).value).toBe("2027")
+  })
+
+  it("une année choisie à la main n'est pas remplacée, et un champ vidé garde la dernière", async () => {
+    window.history.replaceState(null, "", "/maraichage/cultures?annee=2027")
+    ouvrir({ ...plante, step: 3 })
+    const annee = await screen.findByLabelText<HTMLInputElement>("Année de culture")
+    fireEvent.change(annee, { target: { value: "2028" } })
+    fireEvent.change(annee, { target: { value: "" } })
+    await waitFor(() => expect(brouillon()).toMatchObject({ anneeChoisie: true, culture: { annee: 2028 } }))
+  })
+
+  it("changer de plante oublie les dates et les rangs posés par l'itinéraire d'avant", async () => {
+    const lire = vi.mocked(fetch).getMockImplementation()!
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => (String(url).startsWith("/api/especes?") ? Response.json({ data: [radis, { id: "courge", nom: "Courge" }] }) : lire(url, init))))
+    ouvrir({ ...plante, itp: { id: "itp-radis", nbRangs: 6, espacement: 5 }, culture: { ...etat.culture, itpId: "itp-radis" } })
+    const courge = await screen.findByRole("option", { name: /Courge/ })
+    // Au clavier : la carte se choisit avec Entrée (FB-37MBXB).
+    fireEvent.keyDown(courge, { key: "Enter" })
+    await waitFor(() => expect(brouillon().espece.id).toBe("courge"))
+    expect(brouillon().culture.dateSemis).toBeUndefined()
+    expect(brouillon().culture.nbRangs).toBeUndefined()
+    expect(brouillon().culture.espacement).toBeUndefined()
+  })
+})
 
 describe("Assistant Semer : création de la culture", () => {
   const horsRotation = () => Response.json({
@@ -62,6 +98,8 @@ describe("Assistant Semer : création de la culture", () => {
     await screen.findByText("Culture créée avec succès !")
     expect(m.confirmDialog.mock.calls[0][0]).toContain("La rotation prévoit une légumineuse.")
     expect(envois("/api/cultures").map((e) => e.corps.confirmRotation)).toEqual([false, true])
+    // L'écran resté derrière relit ses cultures, une seule fois.
+    expect(onCreation).toHaveBeenCalledTimes(1)
   })
 
   it("hors rotation sans accord : rien n'est créé, aucune erreur affichée", async () => {
@@ -74,6 +112,7 @@ describe("Assistant Semer : création de la culture", () => {
     await screen.findByRole("button", { name: "Créer la culture" })
     expect(envois("/api/cultures")).toHaveLength(1)
     expect(m.toast).not.toHaveBeenCalled()
+    expect(onCreation).not.toHaveBeenCalled()
   })
 
   it("culture refusée sur une planche neuve : le second essai garde la planche créée", async () => {

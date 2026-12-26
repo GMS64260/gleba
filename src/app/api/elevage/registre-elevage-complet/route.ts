@@ -39,6 +39,7 @@ import {
   type TypeJustificatifEquarrissage,
 } from "@/lib/elevage/justificatifs-equarrissage"
 import { identifiantLegalAffichage } from "@/lib/territoires"
+import { formatNombrePdf } from "@/lib/format-utils"
 
 const currentYear = () => new Date().getUTCFullYear()
 const yearSchema = z.coerce.number().int().min(1990).max(currentYear() + 1)
@@ -66,7 +67,7 @@ function resumeInstantaneSoin(instantane: unknown): string {
   const cible = animal
     ? animal.identifiant || animal.nom || "animal"
     : lot ? lot.nom || `Lot #${lot.id}` : "cible non renseignée"
-  const quantite = soin.quantite != null ? ` · ${soin.quantite} ${soin.unite ?? ""}`.trimEnd() : ""
+  const quantite = soin.quantite != null ? ` · ${formatNombrePdf(Number(soin.quantite), 3)} ${soin.unite ?? ""}`.trimEnd() : ""
   return `original : ${formatDate(soin.date as string | undefined)} · ${soin.type ?? "type ?"} · ${cible} · ${produit}${quantite}`
 }
 
@@ -792,7 +793,7 @@ export async function GET(request: NextRequest) {
         ? consommation.animal.identifiant || consommation.animal.nom || `Animal #${consommation.animal.id}`
         : consommation.lot?.nom || (consommation.lot ? `Lot #${consommation.lot.id}` : "Cheptel non précisé")
       ligne(
-        `${formatDate(consommation.date)} · ${consommation.aliment.nom} · ${consommation.quantite} kg · ${cible}${consommation.notes ? ` · ${consommation.notes}` : ""}`,
+        `${formatDate(consommation.date)} · ${consommation.aliment.nom} · ${formatNombrePdf(consommation.quantite, 3)} kg · ${cible}${consommation.notes ? ` · ${consommation.notes}` : ""}`,
       )
     }
     if (!consommationsAliments.length) vide("Aucune distribution d’aliment enregistrée sur la période.")
@@ -812,7 +813,7 @@ export async function GET(request: NextRequest) {
     nouvellePage("7. Pharmacie d’élevage")
     for (const stock of pharmacie) {
       ligne(
-        `${stock.produit?.nom || stock.produitId}${stock.produit?.amm ? ` · ${stock.produit.amm}` : ""} · lot ${stock.numeroLot} · ${stock.quantite} ${stock.unite} · péremption ${formatDate(stock.datePeremption)} · fournisseur ${stock.fournisseur || "—"} · ordonnance ${stock.ordonnanceUrl ? "référencée" : "non référencée"}`,
+        `${stock.produit?.nom || stock.produitId}${stock.produit?.amm ? ` · ${stock.produit.amm}` : ""} · lot ${stock.numeroLot} · ${formatNombrePdf(Number(stock.quantite), 3)} ${stock.unite} · péremption ${formatDate(stock.datePeremption)} · fournisseur ${stock.fournisseur || "—"} · ordonnance ${stock.ordonnanceUrl ? "référencée" : "non référencée"}`,
       )
     }
     if (!pharmacie.length) vide("Aucun stock de médicament enregistré.")

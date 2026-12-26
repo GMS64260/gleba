@@ -27,6 +27,7 @@ import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-charge
 import { useDevise } from "@/hooks/use-devise"
 import { formatMontantDevise, symboleDevise } from "@/lib/format-utils"
 import { argentInitial, ChampsRendu, corpsArgent, manqueArgent, manqueRendu, QuestionArgentReservation, type SommeRecue } from "./ArgentReservation"
+import { jourCivilStocke } from "@/lib/jour-civil"
 
 type Reservation = {
   id: string
@@ -147,7 +148,7 @@ export function ReservationsSubTab() {
       id: r.id, acquereurNom: r.acquereurNom, acquereurEmail: r.acquereurEmail ?? "", acquereurTel: r.acquereurTel ?? "",
       naissanceId: r.naissanceId != null ? String(r.naissanceId) : "", statut: vueOuverte === "annulation" ? "annulee" : r.statut,
       acompte: r.acompte != null ? String(r.acompte) : "", montant: r.montant != null ? String(r.montant) : "",
-      dateLivraison: r.dateLivraison ? r.dateLivraison.split("T")[0] : "", notes: r.notes ?? "",
+      dateLivraison: jourCivilStocke(r.dateLivraison) ?? "", notes: r.notes ?? "",
     })
     setOpen(true)
   }

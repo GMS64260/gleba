@@ -7,7 +7,7 @@
  */
 
 import { confirmDialog } from "@/lib/global-dialog"
-import { useState, useEffect, useCallback, useRef, Suspense } from "react"
+import { useState, useEffect, useCallback, useMemo, useRef, Suspense } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import dynamic from "next/dynamic"
@@ -27,6 +27,7 @@ import BandeauLocalisationExemple, {
   type LocalisationExempleInfo,
 } from "@/components/carte/BandeauLocalisationExemple"
 import ParcellePanel from "@/components/carte/ParcellePanel"
+import { NOUVELLE_PARCELLE, saisieModifiee, type BrouillonParcelle, type ChampsParcelle } from "@/components/carte/brouillon-parcelle"
 import MapToolbar from "@/components/carte/MapToolbar"
 
 // Composants Leaflet : imports dynamiques (pas de SSR)
@@ -76,7 +77,13 @@ function CartePageContent() {
   // Parcelle d'exemple restée à Paris alors que le compte a saisi du réel.
   const [localisationExemple, setLocalisationExemple] =
     useState<LocalisationExempleInfo | null>(null)
-  const [selectedParcelle, setSelectedParcelle] = useState<ParcelleGeoData | null>(null)
+  // La parcelle choisie est relue dans la liste : la fiche restée ouverte suit chaque relecture.
+  const [selectionId, setSelectionId] = useState<string | null>(null)
+  const selectedParcelle = useMemo(() => parcelles.find((p) => p.id === selectionId) ?? null, [parcelles, selectionId])
+  // Saisies de fiche pas encore enregistrées, par parcelle. Valider un tracé, choisir
+  // une autre parcelle ou fermer la fiche effaçait la note en cours (FB-OWE64H).
+  const [brouillons, setBrouillons] = useState<Record<string, BrouillonParcelle>>({})
+  const [enregistrement, setEnregistrement] = useState(false)
   const [isDrawing, setIsDrawing] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
   const [newGeometry, setNewGeometry] = useState<string | null>(null)
@@ -116,6 +123,25 @@ function CartePageContent() {
   useEffect(() => {
     fetchParcelles()
   }, [fetchParcelles])
+
+  // -- Saisies en attente --
+  const cleFiche = selectedParcelle?.id ?? NOUVELLE_PARCELLE
+  const noterSaisie = useCallback((champs: Partial<ChampsParcelle>) => {
+    setBrouillons((tous) => ({
+      ...tous,
+      [cleFiche]: {
+        version: tous[cleFiche]?.version ?? versionDe(selectedParcelle ?? undefined),
+        champs: { ...tous[cleFiche]?.champs, ...champs },
+      },
+    }))
+  }, [cleFiche, selectedParcelle])
+  const oublierSaisie = useCallback((id: string) => {
+    setBrouillons((tous) => Object.fromEntries(Object.entries(tous).filter(([cle]) => cle !== id)))
+  }, [])
+  const aEnregistrer = useMemo(
+    () => parcelles.filter((p) => saisieModifiee(p, brouillons[p.id]?.champs)).map((p) => p.id),
+    [parcelles, brouillons],
+  )
 
   // Rappel de recalage : la parcelle d'exemple est géolocalisée à Paris et
   // pilote météo, pluie et nappe. Un échec ici n'empêche pas la carte de
@@ -158,30 +184,43 @@ function CartePageContent() {
       const bounds = (window as unknown as { L: typeof L }).L.latLngBounds(latlngs)
       // fitBounds et non flyToBounds : voir handleFlyTo (QA cmv2ek8t6).
       mapRef.fitBounds(bounds, { padding: [50, 50], maxZoom: 18 })
-      setSelectedParcelle(target)
+      setSelectionId(target.id)
     } catch {
       console.warn("Impossible de parser la geometrie pour auto-focus")
     }
   }, [usageFilter, parcelleIdParam, mapRef, parcelles, didAutoFocus])
 
   // -- Selection --
-  const handleSelect = useCallback((parcelle: ParcelleGeoData) => {
-    // Fermer le mode creation si actif
-    setIsCreating(false)
-    setNewGeometry(null)
-    setSelectedParcelle(parcelle)
+  // Une parcelle dessinée mais pas créée n'a pas d'identité où garder sa saisie :
+  // on demande avant de la remplacer.
+  const quitterCreation = useCallback((ensuite: () => void) => {
+    const quitter = () => {
+      setIsCreating(false)
+      setNewGeometry(null)
+      oublierSaisie(NOUVELLE_PARCELLE)
+      ensuite()
+    }
+    if (!isCreating || !newGeometry) return quitter()
+    void confirmDialog(
+      "La parcelle que vous venez de dessiner n'est pas enregistrée. L'abandonner ?",
+      { confirmLabel: "Abandonner", cancelLabel: "Continuer la saisie" },
+    ).then((abandon) => { if (abandon) quitter() })
+  }, [isCreating, newGeometry, oublierSaisie])
+
+  const handleSelect = useCallback((parcelle: ParcelleGeoData) => quitterCreation(() => {
+    setSelectionId(parcelle.id)
     if (window.matchMedia('(max-width: 767px)').matches) setShowList(false)
-  }, [])
+  }), [quitterCreation])
 
   // -- Dessin --
   const handleDrawStart = useCallback(() => {
     // Fermer le panel et le cadastre avant de dessiner
-    setSelectedParcelle(null)
-    setIsCreating(false)
-    setNewGeometry(null)
-    setShowCadastre(false)
-    setIsDrawing(true)
-  }, [])
+    quitterCreation(() => {
+      setSelectionId(null)
+      setShowCadastre(false)
+      setIsDrawing(true)
+    })
+  }, [quitterCreation])
 
   const handleDrawComplete = useCallback((geojson: string) => {
     setNewGeometry(geojson)
@@ -194,7 +233,12 @@ function CartePageContent() {
   }, [])
 
   // -- Sauvegarde (creation et edition) --
+  // Un seul envoi à la fois : un double clic créait deux parcelles.
+  const envoiEnCours = useRef(false)
   const handleSave = useCallback(async (data: Partial<ParcelleGeoData>) => {
+    if (envoiEnCours.current) return
+    envoiEnCours.current = true
+    setEnregistrement(true)
     try {
       if (isCreating && newGeometry) {
         // Creation
@@ -211,8 +255,8 @@ function CartePageContent() {
         toast({ title: "Parcelle créée", description: `"${data.nom}" a été ajoutée.` })
       } else if (selectedParcelle) {
         // Edition
-        // Version de la parcelle telle que le panneau l'a ouverte : refus si elle a changé ailleurs.
-        let versionLue = versionDe(selectedParcelle)
+        // Version de la parcelle telle que la saisie l'a commencée : refus si elle a changé ailleurs.
+        let versionLue = brouillons[selectedParcelle.id]?.version ?? versionDe(selectedParcelle)
         const res = await envoyerFiche(
           { joindre: (corps: typeof data) => joindreVersion(corps, versionLue), adopter: (actuelle) => { versionLue = actuelle } },
           data,
@@ -233,14 +277,18 @@ function CartePageContent() {
 
       // Recharger et fermer le panel
       await fetchParcelles()
-      setSelectedParcelle(null)
+      oublierSaisie(cleFiche)
+      setSelectionId(null)
       setIsCreating(false)
       setNewGeometry(null)
     } catch (err) {
       const message = err instanceof Error ? err.message : "Erreur inconnue"
       toast({ title: "Erreur", description: message, variant: "destructive" })
+    } finally {
+      envoiEnCours.current = false
+      setEnregistrement(false)
     }
-  }, [isCreating, newGeometry, selectedParcelle, fetchParcelles, toast])
+  }, [isCreating, newGeometry, selectedParcelle, brouillons, cleFiche, fetchParcelles, oublierSaisie, toast])
 
   // -- Suppression --
   const handleDelete = useCallback(async (id: string) => {
@@ -264,7 +312,8 @@ function CartePageContent() {
       toast({ title: "Parcelle supprimée", description: "La parcelle a été supprimée." })
 
       await fetchParcelles()
-      setSelectedParcelle(null)
+      oublierSaisie(id)
+      setSelectionId(null)
     } catch {
       toast({
         title: "Erreur",
@@ -272,7 +321,7 @@ function CartePageContent() {
         variant: "destructive",
       })
     }
-  }, [fetchParcelles, parcelles, toast])
+  }, [fetchParcelles, oublierSaisie, parcelles, toast])
 
   // -- Duplication (vigie5388, 2026-09-18) --
   // Même tracé posé juste à l'est de l'original, sans référence cadastrale
@@ -310,7 +359,7 @@ function CartePageContent() {
       await fetchParcelles()
       setIsCreating(false)
       setNewGeometry(null)
-      setSelectedParcelle(copie)
+      setSelectionId(copie.id)
     } catch (err) {
       const message = err instanceof Error ? err.message : "Erreur inconnue"
       toast({ title: "Erreur", description: message, variant: "destructive" })
@@ -418,7 +467,8 @@ function CartePageContent() {
       await fetchParcelles()
       setIsEditing(false)
       setEditingParcelle(null)
-      setSelectedParcelle(null)
+      // Une saisie en attente dans la fiche : elle reste ouverte, à enregistrer.
+      if (!aEnregistrer.includes(editingParcelle.id)) setSelectionId(null)
     } catch (err) {
       // Le tracé corrigé reste affiché : refermer ici obligeait à le refaire.
       const message = err instanceof Error ? err.message : "Erreur inconnue"
@@ -428,7 +478,7 @@ function CartePageContent() {
         variant: "destructive",
       })
     }
-  }, [editingParcelle, fetchParcelles, toast])
+  }, [aEnregistrer, editingParcelle, fetchParcelles, toast])
 
   const handleEditCancel = useCallback(() => {
     setIsEditing(false)
@@ -474,18 +524,17 @@ function CartePageContent() {
 
   const handleMovementComplete = useCallback(async (destinationId: string) => {
     await fetchParcelles()
-    setSelectedParcelle(null)
-    const destination = parcelles.find((p) => p.id === destinationId)
-    if (destination) handleFlyTo(destination)
+    // La fiche en cours de saisie reste ouverte : la carte ne la quitte pas.
+    if (!selectionId || !aEnregistrer.includes(selectionId)) {
+      setSelectionId(null)
+      const destination = parcelles.find((p) => p.id === destinationId)
+      if (destination) handleFlyTo(destination)
+    }
     toast({ title: 'Lot déplacé', description: 'Le nouvel emplacement est enregistré.' })
-  }, [fetchParcelles, handleFlyTo, parcelles, toast])
+  }, [aEnregistrer, fetchParcelles, handleFlyTo, parcelles, selectionId, toast])
 
   // -- Fermer le panel --
-  const handleClosePanel = useCallback(() => {
-    setSelectedParcelle(null)
-    setIsCreating(false)
-    setNewGeometry(null)
-  }, [])
+  const handleClosePanel = useCallback(() => quitterCreation(() => setSelectionId(null)), [quitterCreation])
 
   // -- Ouverture/fermeture du cadastre --
   const handleCadastreOpen = useCallback(() => {
@@ -524,15 +573,12 @@ function CartePageContent() {
               variant="outline"
               size="sm"
               className="min-h-11 min-w-11 shrink-0"
-              onClick={() => setShowList((prev) => {
-                const next = !prev
-                if (next && window.matchMedia('(max-width: 767px)').matches) {
-                  setSelectedParcelle(null)
-                  setIsCreating(false)
-                  setNewGeometry(null)
-                }
-                return next
-              })}
+              onClick={() => {
+                // Au téléphone, la liste prend la place de la fiche.
+                if (!showList && window.matchMedia('(max-width: 767px)').matches) {
+                  quitterCreation(() => { setSelectionId(null); setShowList(true) })
+                } else setShowList(!showList)
+              }}
               title={showList ? "Masquer la liste" : "Afficher la liste"}
             >
               {showList ? (
@@ -575,6 +621,7 @@ function CartePageContent() {
               selectedId={selectedParcelle?.id ?? null}
               onSelect={handleSelect}
               onFlyTo={handleFlyTo}
+              aEnregistrer={aEnregistrer}
               className="w-full md:w-64"
             />
             )}
@@ -650,6 +697,10 @@ function CartePageContent() {
               parcelle={selectedParcelle}
               isCreating={isCreating}
               newGeometry={newGeometry}
+              saisie={brouillons[cleFiche]?.champs}
+              onSaisie={noterSaisie}
+              onAnnulerSaisie={() => oublierSaisie(cleFiche)}
+              enregistrement={enregistrement}
               onSave={handleSave}
               onDelete={handleDelete}
               onDuplicate={handleDuplicate}

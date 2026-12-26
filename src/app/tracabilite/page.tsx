@@ -159,6 +159,7 @@ interface CultureEntry {
     date: string
     type: string
     description: string
+    precision?: string
     details?: Record<string, unknown>
   }[]
   notes: string | null
@@ -818,6 +819,9 @@ function PhytoTab({
                     ) : (
                       <ChampAbsent requis={entry.champsManquants.includes("produitPhyto")} />
                     )}
+                    {entry.intrantNumLot && (
+                      <p className="text-xs text-muted-foreground">Lot {entry.intrantNumLot}</p>
+                    )}
                   </td>
                   <td className="p-2">
                     {entry.numAMM ? (
@@ -829,7 +833,7 @@ function PhytoTab({
                   <td className="p-2 whitespace-nowrap">
                     {entry.doseAppliquee ? (
                       <>
-                        {entry.doseAppliquee}{" "}
+                        {formatNombre(entry.doseAppliquee, 6)}{" "}
                         {entry.uniteDose || <ChampAbsent requis={entry.champsManquants.includes("uniteDose")} />}
                       </>
                     ) : (
@@ -872,7 +876,7 @@ function PhytoTab({
                   <td className="p-2 whitespace-nowrap">
                     {entry.zntDistanceM !== null ? (
                       <span title={entry.zntRespectee === false ? "ZNT non respectée" : entry.zntRespectee ? "ZNT respectée" : undefined}>
-                        {entry.zntDistanceM} m
+                        {formatNombre(entry.zntDistanceM, 2)} m
                         {entry.zntRespectee === false && (
                           <AlertCircle className="inline h-3 w-3 ml-0.5 text-red-500" />
                         )}
@@ -1016,6 +1020,8 @@ function CultureTab({
                   <div key={culture.id} className="border rounded-lg">
                     {/* Culture header (clickable) */}
                     <button
+                      type="button"
+                      aria-expanded={isExpanded}
                       onClick={() => toggleCulture(culture.id)}
                       className="w-full flex items-center justify-between p-3 hover:bg-slate-50 transition-colors text-left"
                     >
@@ -1092,6 +1098,9 @@ function CultureTab({
                                       <p className="text-xs text-slate-600 mt-0.5">
                                         {event.description}
                                       </p>
+                                      {event.precision && (
+                                        <p className="mt-0.5 break-words text-xs text-slate-600">{event.precision}</p>
+                                      )}
                                     </div>
                                   </div>
                                 )
@@ -1143,7 +1152,7 @@ const DOSSIER_SANITAIRE_COMPLET = {
  * durée, ordonnances, fournisseurs et preuves d'achat), réuni par le registre
  * d'élevage complet et son archive.
  */
-function AvertissementResumeSanitaire({ meta }: { meta?: SanitaireData["meta"] }) {
+function AvertissementResumeSanitaire({ meta, annee }: { meta?: SanitaireData["meta"]; annee: number }) {
   const dossier = meta?.dossierComplet ?? DOSSIER_SANITAIRE_COMPLET
   return (
     <div role="note" className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-left text-sm text-amber-900">
@@ -1151,7 +1160,8 @@ function AvertissementResumeSanitaire({ meta }: { meta?: SanitaireData["meta"] }
       <p>
         {meta?.avertissement ??
           "Résumé des soins réalisés. Ce n'est pas le dossier de contrôle : délais d'attente, durée du traitement, ordonnances, fournisseurs et preuves d'achat figurent dans le registre d'élevage complet et son archive."}{" "}
-        <a href={dossier.url} className="font-medium underline underline-offset-2 no-print">
+        {/* L'exercice suit : le dossier et ses trois PDF s'ouvraient sur l'année en cours (FB-OJUGYA). */}
+        <a href={`${dossier.url}&annee=${annee}`} className="font-medium underline underline-offset-2 no-print">
           Ouvrir le {dossier.libelle}
         </a>
       </p>
@@ -1186,7 +1196,7 @@ function SanitaireTab({
     return (
       <Card>
         <CardContent className="py-12 text-center">
-          <AvertissementResumeSanitaire meta={data?.meta} />
+          <AvertissementResumeSanitaire meta={data?.meta} annee={year} />
           <Bird className="h-12 w-12 mx-auto text-slate-300 mb-4 mt-6" />
           <p className="text-muted-foreground text-lg">
             Aucun soin animal enregistré pour {year}
@@ -1212,7 +1222,7 @@ function SanitaireTab({
 
   return (
     <div className="space-y-4">
-      <AvertissementResumeSanitaire meta={data.meta} />
+      <AvertissementResumeSanitaire meta={data.meta} annee={year} />
       {/* Stats summary */}
       <div className="grid grid-cols-2 gap-3 md:gap-4 max-md:[&>*>*]:px-3 max-md:[&>*>*:first-child]:pt-3 max-md:[&>*>*:last-child]:pb-3 max-md:[&_.text-2xl]:text-xl md:grid-cols-4">
         <Card className="bg-gradient-to-br from-indigo-500 to-indigo-600 text-white">
@@ -1331,7 +1341,7 @@ function SanitaireTab({
                   </td>
                   <td className="p-2">{entry.produit || "-"}</td>
                   <td className="p-2 whitespace-nowrap">
-                    {entry.quantite ? `${entry.quantite} ${entry.unite || ""}` : "-"}
+                    {entry.quantite ? `${formatNombre(entry.quantite, 3)} ${entry.unite || ""}` : "-"}
                   </td>
                   <td className="p-2">{entry.veterinaire || "-"}</td>
                   <td className="p-2 text-xs max-w-[150px] truncate" title={entry.notes || ""}>

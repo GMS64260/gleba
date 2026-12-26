@@ -187,6 +187,7 @@ export default function OnboardingPage() {
   const [chercheCommune, setChercheCommune] = React.useState(false)
   // Recherche sans résultat ou en panne, commune tapée sans être choisie : dit sous le champ.
   const [messageCommune, setMessageCommune] = React.useState<string | null>(null)
+  const territoireDeduit = React.useRef<string | null>(null)
   // Ville déjà enregistrée, pour le récapitulatif après une reprise du parcours.
   const [villeEnregistree, setVilleEnregistree] = React.useState<string | null>(null)
   // Récapitulatif de ce qui a réellement été créé (retours serveur).
@@ -269,6 +270,8 @@ export default function OnboardingPage() {
       return
     }
     setChercheCommune(true)
+    // Réponse d'une recherche dépassée : elle remplaçait la liste de la nouvelle.
+    let actuelle = true
     const t = setTimeout(() => {
       fetch(`/api/carte/communes?q=${encodeURIComponent(q)}`)
         .then((r) => {
@@ -276,17 +279,19 @@ export default function OnboardingPage() {
           return r.json()
         })
         .then((rows: CommuneApi[]) => {
+          if (!actuelle) return
           const trouvees = Array.isArray(rows) ? rows.slice(0, 6) : []
           setSuggestions(trouvees)
           if (trouvees.length === 0) setMessageCommune("Aucune commune trouvée : vérifiez l'orthographe.")
         })
         .catch(() => {
+          if (!actuelle) return
           setSuggestions([])
           setMessageCommune("Recherche de commune indisponible pour le moment. Réessayez, ou passez cette étape.")
         })
-        .finally(() => setChercheCommune(false))
+        .finally(() => { if (actuelle) setChercheCommune(false) })
     }, 300)
-    return () => clearTimeout(t)
+    return () => { actuelle = false; clearTimeout(t) }
   }, [s.rechercheCommune, s.commune])
 
   const choisirCommune = (c: CommuneApi) => {
@@ -296,12 +301,16 @@ export default function OnboardingPage() {
       return
     }
     const codePostal = c.codesPostaux?.[0] ?? null
+    // Pré-sélection du territoire fiscal pour l'étape facturation (DROM). Une
+    // commune corrigée reprend le sien ; un territoire choisi à la main reste.
+    const deduit = (codePostal && TERRITOIRE_PAR_PREFIXE[codePostal.slice(0, 3)]) || null
+    const deduitAvant = territoireDeduit.current
+    territoireDeduit.current = deduit
     setS((prev) => ({
       ...prev,
       commune: { nom: c.nom, codePostal, lat, lng },
       rechercheCommune: c.nom,
-      // Pré-sélection du territoire fiscal pour l'étape facturation (DROM).
-      ...avecTerritoire(prev, (codePostal && TERRITOIRE_PAR_PREFIXE[codePostal.slice(0, 3)]) || prev.territoire),
+      ...avecTerritoire(prev, deduit ?? (prev.territoire === deduitAvant ? "METROPOLE" : prev.territoire)),
       codePostal: codePostal ?? prev.codePostal,
       ville: c.nom,
     }))
@@ -836,6 +845,7 @@ export default function OnboardingPage() {
                             <div key={c.especeAnimaleId} className={`flex items-center gap-2 rounded-md border px-2 py-1.5 ${actif ? "border-amber-300 bg-amber-50" : "border-slate-200"}`}>
                               <button
                                 type="button"
+                                aria-pressed={actif}
                                 onClick={() => {
                                   const suivant = { ...s.cheptel }
                                   if (actif) delete suivant[c.especeAnimaleId]

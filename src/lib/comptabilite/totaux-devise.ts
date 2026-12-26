@@ -126,14 +126,17 @@ export function deviseCommuneDesSeries(
   return { monnaie: devises.size === 1 ? [...devises][0] : vide }
 }
 
-/** Une marge exige des montants dans une seule devise connue. */
+/**
+ * Une marge exige des montants dans une seule devise connue, et une recette :
+ * sans elle, `null` comme `tauxMarge` (FB-9IVY7V).
+ */
 export function margeParDevise(revenus: readonly TotalDevise[], depenses: readonly TotalDevise[]): number | null {
   const presentes = [...revenus, ...depenses].filter(estPresent)
   const devises = new Set(presentes.map(t => t.monnaie))
   if (devises.size > 1 || devises.has(null)) return null
   const recettes = revenus.reduce((s, t) => s + t.total, 0)
   const charges = depenses.reduce((s, t) => s + t.total, 0)
-  return recettes > 0 ? auCentime((recettes - charges) / recettes * 100) : 0
+  return recettes > 0 ? auCentime((recettes - charges) / recettes * 100) : null
 }
 
 export class ErreurDevisesIncompatibles extends Error {

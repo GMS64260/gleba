@@ -14,6 +14,7 @@ import type { PluviometriePlancheResponse } from "@/app/api/meteo/pluviometrie/r
 import { SourceOpenMeteo } from "@/components/meteo/SourceOpenMeteo"
 import { ecartJoursCivils } from "@/lib/dates/jours-civils"
 import { jourEnLettres, jourLocalISO } from "@/lib/jour-civil"
+import { formatNombre } from "@/lib/format-utils"
 
 interface Props {
   plancheId: string
@@ -109,7 +110,7 @@ function PluieBarChart({
                   fontSize={8}
                   fill="#374151"
                 >
-                  {d.mm >= 10 ? Math.round(d.mm) : d.mm}
+                  {formatNombre(d.mm, d.mm >= 10 ? 0 : 1)}
                 </text>
               )}
               {(i === 0 || i === 7 || i === all.length - 1 || d.mm >= 5) && (
@@ -323,7 +324,7 @@ function PluviometriePlancheInterne({ plancheId, sansCumul7j = false, jour }: Pr
         <div className="flex items-center gap-1.5 text-xs text-blue-700 bg-blue-50 border border-blue-100 rounded-md px-2.5 py-1.5">
           <CalendarDays className="h-3.5 w-3.5 flex-shrink-0" />
           <span>
-            Prochaine pluie : <strong>{formatDate(prochainePluie)}</strong> — {prochaineQuantite} mm prévus
+            Prochaine pluie : <strong>{formatDate(prochainePluie)}</strong> — {formatNombre(prochaineQuantite, 3)} mm prévus
           </span>
         </div>
       ) : (

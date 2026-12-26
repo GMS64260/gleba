@@ -39,6 +39,10 @@ import { cocherApresSaisieManuelle, etapeDejaRealisable } from "@/lib/cultures/d
 import { nbPlantsCulture } from "@/lib/cultures/quantite-plants"
 import { AIDE_QUANTITE_PLANTS, libelleQuantitePlants, useQuantiteManuelle } from "@/hooks/use-quantite-manuelle"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { apresChangementDeChoix } from "@/lib/saisie/changement-de-choix"
+
+/** Avant tout itinéraire : aucune date, aucun rang posé dans le formulaire. */
+const RIEN_DE_POSE = { dateSemis: "", datePlantation: "", dateRecolte: "", nbRangs: null as number | null, espacement: null as number | null }
 
 interface ITPData {
   id: string
@@ -111,6 +115,8 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
   // Dernier début de cycle appliqué : le recalage de la récolte ne suit que
   // les CHANGEMENTS de début, jamais le remplissage initial de l'ITP.
   const debutCycleRef = React.useRef<string | null>(null)
+  // Ce que l'itinéraire choisi a posé : retiré avec lui, une saisie manuelle reste.
+  const poseParItpRef = React.useRef(RIEN_DE_POSE)
 
   // Reset quand on ouvre
   React.useEffect(() => {
@@ -124,6 +130,7 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
       setSemisDejaFait(false)
       setPlantationDejaFaite(false)
       debutCycleRef.current = null
+      poseParItpRef.current = RIEN_DE_POSE
       setNbRangs(null)
       setLongueur(plancheLongueur)
       setEspacement(null)
@@ -238,21 +245,42 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
 
   // Remplir dates et quantites depuis ITP
   React.useEffect(() => {
-    if (!itpId) return
+    if (!itpId) {
+      // Plante changée ou itinéraire retiré : ses dates et ses rangs partent avec lui.
+      const pose = poseParItpRef.current
+      poseParItpRef.current = RIEN_DE_POSE
+      setDateSemis(v => apresChangementDeChoix(v, pose.dateSemis, ""))
+      setDatePlantation(v => apresChangementDeChoix(v, pose.datePlantation, ""))
+      setDateRecolte(v => apresChangementDeChoix(v, pose.dateRecolte, ""))
+      setNbRangs(v => apresChangementDeChoix(v, pose.nbRangs, null))
+      setEspacement(v => apresChangementDeChoix(v, pose.espacement, null))
+      return
+    }
     const itp = itps.find(i => i.id === itpId)
     if (!itp) return
     // Chronologie garantie croissante par datesDepuisItp : un ITP à cheval sur
     // deux années ne peut plus produire une récolte antérieure à la plantation.
     const cycle = datesDepuisItp(annee, itp)
-    if (cycle.dateSemis) setDateSemis(format(cycle.dateSemis, "yyyy-MM-dd"))
-    if (cycle.datePlantation) setDatePlantation(format(cycle.datePlantation, "yyyy-MM-dd"))
-    if (cycle.dateRecolte) setDateRecolte(format(cycle.dateRecolte, "yyyy-MM-dd"))
+    const jour = (date: Date | null | undefined) => (date ? format(date, "yyyy-MM-dd") : "")
+    const avant = poseParItpRef.current
+    const pose = {
+      dateSemis: jour(cycle.dateSemis), datePlantation: jour(cycle.datePlantation), dateRecolte: jour(cycle.dateRecolte),
+      nbRangs: itp.nbRangs || null, espacement: itp.espacement ? Math.round(itp.espacement) : null,
+    }
+    poseParItpRef.current = pose
+    // Dates posées en bloc, absentes comprises : un semis direct ne garde pas la
+    // plantation de l'itinéraire précédent. Sans aucune date, il ne dit rien du calendrier.
+    if (pose.dateSemis || pose.datePlantation || pose.dateRecolte) {
+      setDateSemis(pose.dateSemis)
+      setDatePlantation(pose.datePlantation)
+      setDateRecolte(pose.dateRecolte)
+    }
     // Le cycle vient d'être posé en bloc : mémoriser son début pour que le
     // recalage de la récolte ne réécrive pas celle de datesDepuisItp.
     const debutCycle = cycle.datePlantation ?? cycle.dateSemis
     if (debutCycle) debutCycleRef.current = format(debutCycle, "yyyy-MM-dd")
-    if (itp.nbRangs) setNbRangs(itp.nbRangs)
-    if (itp.espacement) setEspacement(Math.round(itp.espacement))
+    setNbRangs(v => pose.nbRangs ?? apresChangementDeChoix(v, avant.nbRangs, null))
+    setEspacement(v => pose.espacement ?? apresChangementDeChoix(v, avant.espacement, null))
   }, [itpId, itps, annee])
 
   // Friction 2026-08-14 — la date de récolte SUIT le début de cycle saisi
@@ -285,7 +313,10 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
     })
     if (!nouvelleRecolte) return
     const nouvelleStr = format(nouvelleRecolte, "yyyy-MM-dd")
-    if (nouvelleStr !== dateRecolte) setDateRecolte(nouvelleStr)
+    if (nouvelleStr !== dateRecolte) {
+      poseParItpRef.current = { ...poseParItpRef.current, dateRecolte: nouvelleStr }
+      setDateRecolte(nouvelleStr)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dateSemis, datePlantation, itpId, itps])
 
@@ -293,8 +324,7 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
   // sauf si elle a été saisie à la main.
   React.useEffect(() => {
     if (quantiteEstManuelle()) return
-    const auto = nbPlantsCulture(longueur, nbRangs, espacement)
-    if (auto != null) setQuantite(auto)
+    setQuantite(nbPlantsCulture(longueur, nbRangs, espacement) ?? null)
   }, [nbRangs, longueur, espacement, quantiteEstManuelle])
 
   // La case « déjà fait » ne survit pas à une date devenue future ou vidée,

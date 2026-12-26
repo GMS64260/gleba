@@ -81,6 +81,7 @@ import {
 import { ChampNombre } from '@/components/ui/champ-decimal'
 import { signalerFromagesEcartes } from '@/lib/elevage/signalement-fromages'
 import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-chargee"
+import { jourCivilStocke } from "@/lib/jour-civil"
 
 // ============================================================
 // Types
@@ -214,7 +215,8 @@ function nomLigneLot(lot: Pick<Lot, "id" | "nom">): string {
 // Composant principal
 // ============================================================
 
-export function AnimauxTab() {
+/** `year` : année choisie en tête de page, celle du registre d'élevage (FB-BT79N3). */
+export function AnimauxTab({ year = new Date().getFullYear() }: { year?: number } = {}) {
   // QA caprin cms1vps0c / cms1vc12t — sous-onglet Animaux/Lots piloté par
   // l'URL (?sub=lots). Lecture DANS un effet (jamais au render, cf. pattern
   // AlimentationTab), avec useSearchParams en dépendance pour resynchroniser
@@ -254,7 +256,7 @@ export function AnimauxTab() {
       </TabsList>
 
       <TabsContent value="animaux">
-        <AnimauxSubTab />
+        <AnimauxSubTab year={year} />
       </TabsContent>
       <TabsContent value="lots">
         <LotsSubTab />
@@ -267,7 +269,7 @@ export function AnimauxTab() {
 // Animaux individuels
 // ============================================================
 
-function AnimauxSubTab() {
+function AnimauxSubTab({ year }: { year: number }) {
   const { toast } = useToast()
   const searchInputRef = React.useRef<HTMLInputElement>(null)
   const [isLoading, setIsLoading] = React.useState(true)
@@ -362,11 +364,11 @@ function AnimauxSubTab() {
       // Une valeur héritée non canonique (`'f'`) ne correspondait à aucune
       // option : le champ paraissait vide et l'enregistrement la réécrivait.
       sexe: sexeAffichable(a.sexe),
-      dateNaissance: a.dateNaissance ? a.dateNaissance.split('T')[0] : "",
+      dateNaissance: jourCivilStocke(a.dateNaissance) ?? "",
       // Une date d'arrivée absente reste vide en modification : préremplie avec
       // aujourd'hui, le premier enregistrement (d'une note, d'un poids) écrivait
       // une arrivée ce jour-là, donc une entrée au registre et un achat redaté.
-      dateArrivee: a.dateArrivee ? a.dateArrivee.split('T')[0] : "",
+      dateArrivee: jourCivilStocke(a.dateArrivee) ?? "",
       provenance: a.provenance ?? "",
       nExploitationOrigine: a.nExploitationOrigine ?? "",
       causeSortie: a.causeSortie ?? "",
@@ -604,11 +606,11 @@ function AnimauxSubTab() {
           .map((value) => value.trim())
           .filter(Boolean),
         prixAchat: toNum(formData.prixAchat as unknown as string),
-        // Ticket éleveur 2026-07-21 (résidu) — quand le prix repasse à 0/vide, la
-        // case « inclus dans le lot » disparaît de l'UI mais sa valeur résiduelle
-        // `true` partait quand même : l'API répondait 400 sans issue possible.
+        // Sans prix, ou sans lot, la case « inclus dans le lot » n'est plus à
+        // l'écran : sa valeur cochée partait quand même, et le serveur refusait
+        // l'animal sans que rien ne permette de la décocher.
         prixAchatInclusDansLot:
-          (toNum(formData.prixAchat as unknown as string) ?? 0) > 0
+          formData.lotId && (toNum(formData.prixAchat as unknown as string) ?? 0) > 0
             ? formData.prixAchatInclusDansLot
             : false,
         poidsActuel: toNum(formData.poidsActuel as unknown as string),
@@ -1039,18 +1041,18 @@ function AnimauxSubTab() {
         </a>
         <a
           href={urlApercu(
-            `/api/elevage/registre-elevage?year=${new Date().getFullYear()}`,
-            `Registre d'élevage ${new Date().getFullYear()}`,
+            `/api/elevage/registre-elevage?year=${year}`,
+            `Registre d'élevage ${year}`,
           )}
           target="_blank"
           rel="noreferrer"
         >
-          <Button variant="outline" size="sm" title="Registre d'élevage PDF (arrêté 5 juin 2000)">
+          <Button variant="outline" size="sm" title={`Registre d'élevage ${year} en PDF (arrêté 5 juin 2000)`}>
             <FileText className="h-4 w-4 mr-1" />
-            Registre
+            Registre {year}
           </Button>
         </a>
-        <Button variant="outline" size="sm" onClick={fetchData}>
+        <Button variant="outline" size="sm" onClick={fetchData} aria-label="Actualiser" title="Actualiser">
           <RefreshCw className="h-4 w-4" />
         </Button>
         <ImportAnimauxCsv
@@ -1075,10 +1077,24 @@ function AnimauxSubTab() {
               <DialogTitle>{editingAnimalId ? "Modifier l'animal" : "Nouvel animal"}</DialogTitle>
               <DialogDescription>{editingAnimalId ? `Édition de l'animal #${editingAnimalId}` : "Ajouter un animal individuel"}</DialogDescription>
             </DialogHeader>
-            <form onSubmit={handleSubmit} noValidate className="space-y-4">
+            <form onSubmit={handleSubmit} noValidate onChange={() => setAnimalSubmitError(null)} className="space-y-4">
               <div className="space-y-2">
                 <Label>Profil d&apos;élevage *</Label>
-                <Select value={formData.especeAnimaleId} onValueChange={(v) => setFormData(f => ({ ...f, especeAnimaleId: v, raceAnimaleId: "" }))}>
+                <Select
+                  value={formData.especeAnimaleId}
+                  onValueChange={(v) => {
+                    // Mère, père et lot sont proposés par espèce : d'une autre espèce que le
+                    // nouveau profil, ils ne sont plus affichés mais partaient encore.
+                    const garder = (id: string, espece?: string) => (espece && especeBaseId(espece) !== especeBaseId(v) ? "" : id)
+                    const especeDe = (id: string) => cheptelComplet.find((a) => String(a.id) === id)?.especeAnimale.id
+                    setFormData(f => ({
+                      ...f, especeAnimaleId: v, raceAnimaleId: "",
+                      mereId: garder(f.mereId, especeDe(f.mereId)),
+                      pereId: garder(f.pereId, especeDe(f.pereId)),
+                      lotId: garder(f.lotId, lotsActifs.find((l) => String(l.id) === f.lotId)?.especeAnimaleId),
+                    }))
+                  }}
+                >
                   <SelectTrigger><SelectValue placeholder="— Sélectionner une espèce —" /></SelectTrigger>
                   <SelectContent>
                     {especesProposables.map(e => (
@@ -1200,8 +1216,9 @@ function AnimauxSubTab() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label>Prix achat</Label>
+                  <Label htmlFor="animal-prix-achat">Prix achat</Label>
                   <ChampNombre
+                    id="animal-prix-achat"
                     min="0"
                     step="0.01"
                     value={formData.prixAchat}
@@ -1226,8 +1243,8 @@ function AnimauxSubTab() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label>Poids (kg)</Label>
-                  <ChampNombre step="0.1" value={formData.poidsActuel} onChange={(e) => setFormData(f => ({ ...f, poidsActuel: e.target.value }))} />
+                  <Label htmlFor="animal-poids">Poids (kg)</Label>
+                  <ChampNombre id="animal-poids" step="0.1" value={formData.poidsActuel} onChange={(e) => setFormData(f => ({ ...f, poidsActuel: e.target.value }))} />
                 </div>
               </div>
               <div className="space-y-3 rounded-md border p-3">
@@ -1481,9 +1498,9 @@ function AnimauxSubTab() {
                       <dt className="text-xs text-muted-foreground">Poids</dt>
                       <dd className="font-medium">
                         {animal.poidsActuel
-                          ? `${animal.poidsActuel} kg`
+                          ? `${formatNombre(animal.poidsActuel, 3)} kg`
                           : animal.especeAnimale.poidsAdulte
-                            ? `≈ ${animal.especeAnimale.poidsAdulte} kg (adulte)`
+                            ? `≈ ${formatNombre(animal.especeAnimale.poidsAdulte, 3)} kg (adulte)`
                             : "Non renseigné"}
                       </dd>
                     </div>
@@ -1681,9 +1698,9 @@ function AnimauxSubTab() {
                           adulte de l'espèce comme référence avec une mise en
                           forme atténuée. */}
                       {animal.poidsActuel
-                        ? `${animal.poidsActuel} kg`
+                        ? `${formatNombre(animal.poidsActuel, 3)} kg`
                         : animal.especeAnimale.poidsAdulte
-                          ? <span className="text-muted-foreground italic">≈{animal.especeAnimale.poidsAdulte} kg</span>
+                          ? <span className="text-muted-foreground italic">≈{formatNombre(animal.especeAnimale.poidsAdulte, 3)} kg</span>
                           : '-'}
                     </TableCell>
                     <TableCell>
@@ -1837,7 +1854,7 @@ function AnimauxSubTab() {
             </div>
             {abattageForm.poidsVif && abattageForm.poidsCarcasse && (
               <div className="text-center py-1 bg-slate-50 rounded text-sm text-muted-foreground">
-                Rendement : {((parseFloat(abattageForm.poidsCarcasse) / parseFloat(abattageForm.poidsVif)) * 100).toFixed(1)}%
+                Rendement : {formatNombre((parseFloat(abattageForm.poidsCarcasse) / parseFloat(abattageForm.poidsVif)) * 100, 1)} %
               </div>
             )}
             {abattageForm.destination === 'vente' && (
@@ -1943,7 +1960,7 @@ function AnimauxSubTab() {
           <form onSubmit={handleMortSubmit} className="space-y-4">
             <div className="space-y-2">
               <Label>Date</Label>
-              <Input type="date" value={mortForm.date} onChange={(e) => setMortForm(f => ({ ...f, date: e.target.value }))} />
+              <Input type="date" max={todayLocalISO()} value={mortForm.date} onChange={(e) => setMortForm(f => ({ ...f, date: e.target.value }))} />
             </div>
             <div className="space-y-2">
               <Label>Cause du décès</Label>
@@ -2048,7 +2065,7 @@ function LotsSubTab() {
     setFormData({
       especeAnimaleId: lot.especeAnimale.id,
       nom: lot.nom ?? "",
-      dateArrivee: lot.dateArrivee ? lot.dateArrivee.split('T')[0] : "",
+      dateArrivee: jourCivilStocke(lot.dateArrivee) ?? "",
       quantiteInitiale: lot.quantiteInitiale.toString(),
       provenance: lot.provenance ?? "",
       prixAchatTotal: versChampNombre(lot.prixAchatTotal),
@@ -2351,7 +2368,7 @@ function LotsSubTab() {
           {lots.length} lot(s) &bull; {lots.reduce((sum, l) => sum + tetesPresentes(l), 0)} animaux présents
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={fetchData}>
+          <Button variant="outline" size="sm" onClick={fetchData} aria-label="Actualiser" title="Actualiser">
             <RefreshCw className="h-4 w-4" />
           </Button>
           <Dialog open={isDialogOpen} onOpenChange={(open) => { setIsDialogOpen(open); if (!open) resetLotForm() }}>

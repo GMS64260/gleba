@@ -106,6 +106,20 @@ export function adresseDeFiche(client: { adresse?: string | null; codePostal?: s
   return [client.adresse, client.codePostal, client.ville].filter((p) => p && p.trim()).join(', ')
 }
 
+/**
+ * Adresse à montrer quand une fiche est choisie sur la facture : celle de la
+ * fiche. Une fiche sans adresse ne garde l'adresse déjà saisie que si celle-ci
+ * l'a été pour ce même client (fiche proposée pour le nom tapé, ou la même
+ * choisie à nouveau). FB-T3HXAO : en passant du client A au client B, sans
+ * adresse, la facture émise à B portait l'adresse de A.
+ */
+export function adresseApresChoix(
+  fiche: { id: number; adresse?: string | null; codePostal?: string | null; ville?: string | null },
+  avant: { ficheId: number | null | undefined; adresse: string },
+): string {
+  return adresseDeFiche(fiche) || (avant.ficheId === fiche.id ? avant.adresse : '')
+}
+
 export interface IdentiteAcheteur {
   clientSiret: string | null
   /** SIREN de l'acheteur (BT-47), dérivé du SIRET à défaut. */

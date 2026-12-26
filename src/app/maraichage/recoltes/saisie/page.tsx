@@ -40,6 +40,7 @@ import { libelleUniteRendement } from "@/lib/validations/espece"
 import { surfaceCultureM2 } from "@/lib/culture-surface"
 import { useJourNavigateur } from "@/hooks/use-jour-navigateur"
 import { BoutonPartagerRecolte } from "@/components/avis/PartagerRecolte"
+import { formatNombre } from "@/lib/format-utils"
 
 interface Culture {
   id: number
@@ -373,7 +374,7 @@ export default function SaisieRecoltePage() {
 
       toast({
         title: "Récolte enregistrée",
-        description: `${quantite} ${libelleUniteQuantite(uniteEnregistree, quantiteLue)} de ${especeNom}`,
+        description: `${formatNombre(quantiteLue, 3)} ${libelleUniteQuantite(uniteEnregistree, quantiteLue)} de ${especeNom}`,
       })
 
       // Délai avant récolte d'un traitement encore en cours : la récolte est
@@ -425,7 +426,7 @@ export default function SaisieRecoltePage() {
           Feedback) recouvraient le bouton « Enregistrer la récolte » en bas
           de page sur mobile. Même pattern que /taches (pb-20). */}
       <main className="container mx-auto px-4 py-6 pb-24 max-w-lg">
-        <form onSubmit={handleSubmit} className="space-y-6">
+        <form onSubmit={handleSubmit} onChange={() => setSubmitError(null)} className="space-y-6">
           <Card>
             <CardHeader>
               <CardTitle>Nouvelle récolte</CardTitle>
@@ -481,6 +482,8 @@ export default function SaisieRecoltePage() {
                     type="search"
                     value={rechercheCultures}
                     onChange={(event) => {
+                      // Chercher n'est pas corriger la saisie : le refus reste lisible.
+                      event.stopPropagation()
                       setRechercheCultures(event.target.value)
                       setPageCultures(1)
                     }}
@@ -592,20 +595,20 @@ export default function SaisieRecoltePage() {
                     {estimation && (
                       <div className="text-xs bg-blue-50 border border-blue-200 rounded-md px-3 py-2 space-y-0.5">
                         <p className="font-medium text-blue-700">
-                          Estimation : {estimation.rendementTotal} {libelleUnite}
+                          Estimation : {formatNombre(estimation.rendementTotal, 3)} {libelleUnite}
                           <span className="font-normal text-blue-600">
-                            {" "}({estimation.rendementM2}{" "}
+                            {" "}({formatNombre(estimation.rendementM2, 3)}{" "}
                             {libelleUniteRendement(selectedCultureData?.espece.uniteRendement)} x{" "}
-                            {estimation.surface} m²)
+                            {formatNombre(estimation.surface, 3)} m²)
                           </span>
                         </p>
                         {estimation.dejaRecolte > 0 && (
                           <p className="text-blue-600">
-                            Déjà récolté : {estimation.dejaRecolte} {libelleUnite}
+                            Déjà récolté : {formatNombre(estimation.dejaRecolte, 3)} {libelleUnite}
                           </p>
                         )}
                         <p className="text-blue-700 font-medium">
-                          Restant estimé : {estimation.restant} {libelleUnite}
+                          Restant estimé : {formatNombre(estimation.restant, 3)} {libelleUnite}
                         </p>
                       </div>
                     )}
@@ -658,7 +661,7 @@ export default function SaisieRecoltePage() {
                       size="sm"
                       onClick={() => setQuantite(q.toString())}
                     >
-                      {q} {libelleUnite}
+                      {formatNombre(q, 1)} {libelleUnite}
                     </Button>
                   ))}
                 </div>
@@ -706,7 +709,7 @@ export default function SaisieRecoltePage() {
                   <li key={r.id ?? i} className="flex flex-wrap items-center justify-between gap-2 text-sm">
                     <span>{r.especeNom ?? r.especeId}</span>
                     <span className="font-medium text-green-600">
-                      {r.quantite} {libelleUniteQuantite(r.unite, r.quantite)}
+                      {formatNombre(r.quantite, 3)} {libelleUniteQuantite(r.unite, r.quantite)}
                     </span>
                     {r.id !== null && <BoutonPartagerRecolte recolteId={r.id} />}
                   </li>

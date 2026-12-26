@@ -27,7 +27,7 @@ import { cleMiroirReglement, cleSourceReglement, refAnnulationCommande, refIndem
 import { montantRegleDossier, projeterEtatReglement, resoudreCibleReglement } from './cibles-reglement'
 import { detailInverse, LIGNES_DETAIL, oppose } from './detail-vente'
 import { chargerSoldesReglements } from './lecture-reglements'
-import { enCentimes, ErreurReglement } from './monnaie'
+import { enCentimes, ErreurReglement, soldeReglement } from './monnaie'
 import { ajouterReglementTx, assurerDossier, chercherDossier } from './reglements'
 import { suiviReglementParCle } from './suivi-reglement-source'
 
@@ -146,7 +146,7 @@ export async function annulerVente(db: Db, acteurId: string, source: SourceVendu
   const dossier = await assurerDossier(db, source.userId, cible)
   // Le journal dit seul, désormais, ce qui a été reçu : retirer ses saisies ne
   // doit plus rendre à la vente son ancien pointage « payée sans détail ».
-  await db.dossierReglement.update({ where: { id: dossier.id, userId: source.userId }, data: { historiqueDeclarePaye: false } })
+  await db.dossierReglement.update({ where: { id: dossier.id, userId: source.userId }, data: { historiqueDeclarePaye: false, datePaiementDeclaree: null, modePaiementDeclare: null } })
   if (remboursement) await rembourserVente(db, acteurId, source, vente, remboursement)
   else await projeterEtatReglement(db, source.userId, cible, dossier.id)
 }
@@ -179,23 +179,36 @@ export async function rembourserVente(db: Db, acteurId: string, source: SourceVe
 export const rembourserVenteCommande = (db: Db, acteurId: string, commande: Commande, vente: { id: number }, remboursement: MouvementCommande) =>
   rembourserVente(db, acteurId, sourceCommande(commande), vente, remboursement)
 
-export type EncaissementCommande = { montantRecu: number; modeRecu: string | null; aRembourser: number }
+export type EncaissementCommande = {
+  montantRecu: number; modeRecu: string | null; aRembourser: number
+  /** Ce que le client doit encore : zéro dès que son paiement est confirmé, même sans mode précisé. */
+  resteARegler: number
+  /** Ses versements sont au journal des règlements : c'est là que le suivant se saisit. */
+  detaille: boolean
+}
 
 /**
  * Ce que la banque et la caisse ont reçu pour chaque commande, remboursements
- * déduits, et ce qui reste dû au client d'une commande annulée. Un paiement
- * confirmé sans mode précisé compte pour zéro : aucun compte ne l'a reçu.
+ * déduits, ce qu'il reste à régler, et ce qui reste dû au client d'une commande
+ * annulée. Un paiement confirmé sans mode précisé compte pour zéro dans la somme
+ * reçue : aucun compte ne l'a reçu.
  */
 export async function encaissementsCommandes(
   db: Db, userId: string,
-  commandes: readonly { id: number; statut: string; venteManuelle: { montant: number; paye: boolean; modeReglement: string | null } | null }[],
+  commandes: readonly { id: number; statut: string; total: number; paiementStatut: string | null; venteManuelle: { montant: number; paye: boolean; modeReglement: string | null } | null }[],
 ): Promise<Map<number, EncaissementCommande>> {
   const cle = (id: number) => cleSourceReglement('vente', 'commande_boutique', id)
   const soldes = await chargerSoldesReglements(userId, commandes.filter((c) => c.venteManuelle).map((c) => cle(c.id)), db)
   return new Map(commandes.map((c) => {
     const vente = c.venteManuelle, solde = soldes.get(cle(c.id))
     const montantRecu = !vente ? 0 : solde ? solde.regleCentimes / 100 : vente.paye && modeEncaisse(vente.modeReglement) ? vente.montant : 0
-    // Une vente sans dossier n'a jamais été annulée avec de l'argent au journal.
-    return [c.id, { montantRecu, modeRecu: montantRecu > 0 ? modeEncaisse(vente?.modeReglement) : null, aRembourser: c.statut === 'annulee' && solde ? montantRecu : 0 }]
+    const reglee = c.statut === 'annulee' || c.paiementStatut === 'Confirmé'
+    return [c.id, {
+      montantRecu, modeRecu: montantRecu > 0 ? modeEncaisse(vente?.modeReglement) : null,
+      // Une vente sans dossier n'a jamais été annulée avec de l'argent au journal.
+      aRembourser: c.statut === 'annulee' && solde ? montantRecu : 0,
+      resteARegler: reglee ? 0 : soldeReglement(enCentimes(c.total), enCentimes(montantRecu)).resteAPayer,
+      detaille: !!solde,
+    }]
   }))
 }

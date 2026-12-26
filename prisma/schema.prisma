@@ -5468,7 +5468,7 @@ model DossierReglement {
   datePiece DateTime @map("date_piece")
   montantReferenceCentimes BigInt @map("montant_reference_centimes")
   historiqueDeclarePaye Boolean @default(false) @map("historique_declare_paye")
-  /// Jour et mode du pointage « payé » d'avant la saisie détaillée, rendus à la pièce si tout le détail est annulé. Nuls : non connus.
+  /// Jour et mode que la pièce portait avant la saisie détaillée (pointage « payé », ou mode prévu d'une pièce due), rendus si tout le détail est annulé. Nuls : non connus.
   datePaiementDeclaree DateTime? @map("date_paiement_declaree")
   modePaiementDeclare String? @map("mode_paiement_declare")
   createdAt DateTime @default(now()) @map("created_at")

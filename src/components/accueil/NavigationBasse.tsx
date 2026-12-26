@@ -12,6 +12,7 @@ import { ENTREES_NAVIGATION, entreeNavigationVisible, estEntreeNavigationActive,
 import { cn } from "@/lib/utils"
 import { GuideNavigationNotice, useGuidageNavigation } from "@/components/shell/GuidageNavigation"
 import { LienNoter } from "@/components/shell/LienNoter"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 const CLASSE_ENTREE = "flex min-h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg text-[10.5px] font-medium text-ardoise focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sauge"
 
@@ -23,6 +24,7 @@ export function NavigationBasse({ className }: { className?: string }) {
   const boutique = process.env.NEXT_PUBLIC_FEATURE_BOUTIQUE === "true"
   const [ouvert, setOuvert] = React.useState(false)
   const { cible } = useGuidageNavigation()
+  const peutEcrire = usePeutEcrire()
   React.useEffect(() => {
     const mobile = window.matchMedia("(max-width: 1023px)")
     if (cible?.menu && mobile.matches) setOuvert(true)
@@ -68,7 +70,7 @@ export function NavigationBasse({ className }: { className?: string }) {
   }
 
   return (
-    <nav ref={ref} data-navigation-basse className={cn("fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-lin bg-craie/95 px-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 font-ui backdrop-blur-sm", className)} aria-label="Navigation">
+    <nav ref={ref} data-navigation-basse className={cn("fixed inset-x-0 bottom-0 z-50 grid border-t border-lin bg-craie/95 px-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 font-ui backdrop-blur-sm", peutEcrire ? "grid-cols-5" : "grid-cols-4", className)} aria-label="Navigation">
       {cible && !ouvert && <div className="absolute inset-x-2 bottom-[calc(100%+0.5rem)]"><GuideNavigationNotice /></div>}
       {entree(directes[0])}
       {entree(directes[1], "Plan")}

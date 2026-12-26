@@ -5,6 +5,7 @@
  * Analyse de la rentabilité par espece et par culture
  */
 
+import { comparerTexte } from "@/lib/recherche/texte"
 import * as React from "react"
 import { useDevise } from "@/hooks/use-devise"
 import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
@@ -74,7 +75,7 @@ interface EspeceData {
   coutMainOeuvre: number
   coutTotal: number
   margeBrute: number
-  margePercent: number
+  margePercent: number | null
   /** Unité des quantités et des ratios (kg, tige, pièce, botte). */
   unite?: UniteQuantite
   /** `null` : récoltée dans deux unités, le coût d'une seule serait faux. */
@@ -105,7 +106,7 @@ interface CultureData {
   coutMainOeuvre: number
   coutTotal: number
   margeBrute: number
-  margePercent: number
+  margePercent: number | null
   /** Unité des quantités et des ratios (kg, tige, pièce, botte). */
   unite?: UniteQuantite
   /** `null` : récoltée dans deux unités, le coût d'une seule serait faux. */
@@ -125,7 +126,7 @@ interface Totaux extends Partial<CoutsParPoste> {
   // Optionnel pour tolérer une réponse d'une version antérieure de l'API.
   depensesComptables?: number
   margeBrute: number
-  margePercent: number
+  margePercent: number | null
   /** Part en kilos seulement : afficher `productionParUnite` (QA cmvge3bqj). */
   production: number
   productionParUnite?: QuantiteParUnite
@@ -167,7 +168,7 @@ interface CoutsData {
     revenus: number
     coutTotal: number
     margeBrute: number
-    margePercent: number
+    margePercent: number | null
     production: number
     productionParUnite?: QuantiteParUnite
     surface: number
@@ -189,7 +190,11 @@ interface CoutsData {
 const formatNumber = (value: number, decimals = 1) =>
   new Intl.NumberFormat("fr-FR", { maximumFractionDigits: decimals }).format(value)
 
-const getMargeColorBg = (percent: number) => {
+/** Sans recette, le taux ne se calcule pas : « — », sans couleur d'alerte (FB-9IVY7V). */
+const formatTaux = (percent: number | null) => percent === null ? "—" : `${formatNumber(percent)} %`
+
+const getMargeColorBg = (percent: number | null) => {
+  if (percent === null) return "bg-slate-100 text-slate-600"
   if (percent > 30) return "bg-green-100 text-green-700"
   if (percent >= 10) return "bg-amber-100 text-amber-700"
   return "bg-red-100 text-red-700"
@@ -204,6 +209,34 @@ const resumeSemences = (cultures: CultureData[]) =>
 
 type SortKey = keyof EspeceData
 type SortDir = "asc" | "desc"
+
+/**
+ * En-tête de colonne triable. Déclaré hors de la page : recréé à chaque rendu, le
+ * bouton était remonté au clic et le clavier perdait sa place.
+ */
+function SortHeader({ label, field, tri, className = "" }: {
+  label: string
+  field: SortKey
+  tri: { cle: SortKey; sens: SortDir; changer: (cle: SortKey) => void }
+  className?: string
+}) {
+  const actif = tri.cle === field
+  return (
+    <TableHead
+      className={`select-none hover:bg-slate-50 ${className}`}
+      aria-sort={actif ? (tri.sens === "asc" ? "ascending" : "descending") : undefined}
+    >
+      <button
+        type="button"
+        onClick={() => tri.changer(field)}
+        className="flex w-full items-center gap-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {label}
+        <ArrowUpDown className={`h-3 w-3 ${actif ? "text-blue-600" : "text-slate-400"}`} aria-hidden="true" />
+      </button>
+    </TableHead>
+  )
+}
 
 // ============================================================
 // Component
@@ -281,16 +314,21 @@ export default function CoutsProductionPage() {
       setSortDir(sortDir === "asc" ? "desc" : "asc")
     } else {
       setSortKey(key)
-      setSortDir("desc")
+      setSortDir(key === "especeId" ? "asc" : "desc")
     }
   }
 
   const sortedEspeces = React.useMemo(() => {
     if (!data?.parEspece) return []
+    const sens = sortDir === "asc" ? 1 : -1
     return [...data.parEspece].sort((a, b) => {
-      const aVal = (a[sortKey] ?? 0) as number
-      const bVal = (b[sortKey] ?? 0) as number
-      return sortDir === "asc" ? aVal - bVal : bVal - aVal
+      // Le nom affiché : l'identifiant d'une espèce personnelle est un code (FB-MOTQG6).
+      if (sortKey === "especeId") return sens * comparerTexte(a.especeNom ?? a.especeId, b.especeNom ?? b.especeId)
+      const x = a[sortKey] as number | null | undefined
+      const y = b[sortKey] as number | null | undefined
+      // Une valeur qui ne se calcule pas reste en bas, dans les deux sens.
+      if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1
+      return sens * (x - y)
     })
   }, [data?.parEspece, sortKey, sortDir])
 
@@ -347,18 +385,7 @@ export default function CoutsProductionPage() {
     ? `${uniteAccordee(v.unite, 1)} : prix indisponible`
     : `${formatMontant(v.prixMoyen)}/${uniteAccordee(v.unite, 1)}`
 
-  // Sortable column header
-  const SortHeader = ({ label, field, className = "" }: { label: string; field: SortKey; className?: string }) => (
-    <TableHead
-      className={`cursor-pointer select-none hover:bg-slate-50 ${className}`}
-      onClick={() => handleSort(field)}
-    >
-      <div className="flex items-center gap-1">
-        {label}
-        <ArrowUpDown className={`h-3 w-3 ${sortKey === field ? "text-blue-600" : "text-slate-400"}`} />
-      </div>
-    </TableHead>
-  )
+  const tri = { cle: sortKey, sens: sortDir, changer: handleSort }
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 via-slate-50 to-slate-50">
@@ -459,6 +486,7 @@ export default function CoutsProductionPage() {
               </Card>
 
               <Card className={`bg-gradient-to-br ${
+                data.totaux.margePercent === null ? "from-slate-500 to-slate-600" :
                 data.totaux.margePercent > 30 ? "from-teal-500 to-teal-600" :
                 data.totaux.margePercent >= 10 ? "from-amber-500 to-amber-600" :
                 "from-red-500 to-red-600"
@@ -469,9 +497,10 @@ export default function CoutsProductionPage() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <p className="text-3xl font-bold">{formatNumber(data.totaux.margePercent)}%</p>
+                  <p className="text-3xl font-bold">{formatTaux(data.totaux.margePercent)}</p>
                   <p className="text-sm text-white/80 mt-1">
-                    {data.totaux.margePercent > 30 ? "Bonne rentabilité" :
+                    {data.totaux.margePercent === null ? "Sans recette, le taux ne se calcule pas" :
+                     data.totaux.margePercent > 30 ? "Bonne rentabilité" :
                      data.totaux.margePercent >= 10 ? "Rentabilité moyenne" :
                      "Rentabilité faible"}
                   </p>
@@ -568,20 +597,20 @@ export default function CoutsProductionPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-8" />
-                    <SortHeader label="Espèce" field="especeId" />
-                    <SortHeader label="Surface (m²)" field="surface" className="text-right" />
-                    <SortHeader label="Production" field="production" className="text-right" />
-                    <SortHeader label="Rdt /m²" field="rendement" className="text-right" />
-                    <SortHeader label="Revenus" field="revenus" className="text-right" />
-                    <SortHeader label="Coûts" field="coutTotal" className="text-right" />
-                    <SortHeader label="Marge" field="margeBrute" className="text-right" />
-                    <SortHeader label="Marge %" field="margePercent" className="text-right" />
+                    <SortHeader tri={tri} label="Espèce" field="especeId" />
+                    <SortHeader tri={tri} label="Surface (m²)" field="surface" className="text-right" />
+                    <SortHeader tri={tri} label="Production" field="production" className="text-right" />
+                    <SortHeader tri={tri} label="Rdt /m²" field="rendement" className="text-right" />
+                    <SortHeader tri={tri} label="Revenus" field="revenus" className="text-right" />
+                    <SortHeader tri={tri} label="Coûts" field="coutTotal" className="text-right" />
+                    <SortHeader tri={tri} label="Marge" field="margeBrute" className="text-right" />
+                    <SortHeader tri={tri} label="Marge %" field="margePercent" className="text-right" />
                     {/* « /kg » était faux dès qu'une espèce se compte en
                         tiges, en pièces ou en bottes : l'unité est écrite sur
                         chaque ligne (2026-08-20). */}
-                    <SortHeader label="Coût/unité" field="coutUnitaire" className="text-right" />
-                    <SortHeader label="Prix/unité" field="prixMoyenUnitaire" className="text-right" />
-                    <SortHeader label="Heures" field="heuresTravaillees" className="text-right" />
+                    <SortHeader tri={tri} label="Coût/unité" field="coutUnitaire" className="text-right" />
+                    <SortHeader tri={tri} label="Prix/unité" field="prixMoyenUnitaire" className="text-right" />
+                    <SortHeader tri={tri} label="Heures" field="heuresTravaillees" className="text-right" />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -624,7 +653,7 @@ export default function CoutsProductionPage() {
                         </TableCell>
                         <TableCell className="text-right">
                           <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${getMargeColorBg(espece.margePercent)}`}>
-                            {formatNumber(espece.margePercent)}%
+                            {formatTaux(espece.margePercent)}
                           </span>
                         </TableCell>
                         <TableCell className="text-right">
@@ -655,6 +684,7 @@ export default function CoutsProductionPage() {
                                 <Button
                                   variant="ghost"
                                   size="sm"
+                                  aria-label={`Fermer le détail de ${espece.especeNom ?? espece.especeId}`}
                                   onClick={(e) => { e.stopPropagation(); setExpandedEspece(null) }}
                                 >
                                   <X className="h-4 w-4" />
@@ -727,7 +757,7 @@ export default function CoutsProductionPage() {
                                         </TableCell>
                                         <TableCell className="text-right">
                                           <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${getMargeColorBg(culture.margePercent)}`}>
-                                            {formatNumber(culture.margePercent)}%
+                                            {formatTaux(culture.margePercent)}
                                           </span>
                                         </TableCell>
                                       </TableRow>
@@ -775,7 +805,7 @@ export default function CoutsProductionPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${getMargeColorBg(data.totauxEspeces.margePercent)}`}>
-                          {formatNumber(data.totauxEspeces.margePercent)}%
+                          {formatTaux(data.totauxEspeces.margePercent)}
                         </span>
                       </TableCell>
                       <TableCell className="text-right">-</TableCell>
@@ -850,7 +880,7 @@ export default function CoutsProductionPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${getMargeColorBg(data.totaux.margePercent)}`}>
-                          {formatNumber(data.totaux.margePercent)}%
+                          {formatTaux(data.totaux.margePercent)}
                         </span>
                       </TableCell>
                       <TableCell className="text-right">-</TableCell>

@@ -14,7 +14,7 @@ describe("entités rattachées à une parcelle", () => {
 describe("surface d'une parcelle", () => {
   it("s'écrit en m² sous un hectare (D405)", () => {
     expect(formatSurface(0.04)).toBe("400 m²")
-    expect(formatSurface(1.5)).toBe("1.50 ha")
+    expect(formatSurface(1.5)).toBe("1,50 ha")
     expect(formatSurface(null)).toBe("-")
   })
 })

@@ -15,6 +15,7 @@
  */
 
 import { contientLitteral } from '@/lib/recherche/like'
+import { idsSansAccent } from '@/lib/recherche/sans-accent.server'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
@@ -26,6 +27,9 @@ import { normalizeReferentielKey } from '@/lib/normalize'
 import { formatSurface } from '@/components/parcelles/parcelle-constants'
 import { formatQuantite } from '@/lib/recolte/quantites'
 import { UNITES_QUANTITE, type UniteQuantite } from '@/lib/recolte/projection'
+import { nomAnimal, nomLot } from '@/lib/elevage/cible'
+import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
+import { formatMontantDevise } from '@/lib/format-utils'
 
 const TAKE = 8
 const SELECT_NOM_VISIBLE = { nom: true, userId: true, partageCommunaute: true } as const
@@ -70,7 +74,11 @@ export async function GET(request: NextRequest) {
   const varieteVisible = { AND: [visible, { espece: visible }] }
   const varieteRecherchee = { AND: [varieteVisible, noms] }
 
-  const [cultures, planches, varietes, arbres, animaux, lots, clients, factures, documents, parcelles, soins, recoltes, produitsBout] = await Promise.all([
+  // Noms sans colonne normalisée (arbres, animaux, clients…), retrouvés sans accents.
+  const trouves = await idsSansAccent(userId, q, ['planche', 'arbre', 'animal', 'lot', 'client', 'parcelle', 'facture', 'document', 'soin', 'produit'], TAKE)
+  const dans = (ids: string[]) => ({ id: { in: ids.map(Number) } })
+
+  const [cultures, planches, varietes, arbres, animaux, lots, clients, factures, documents, parcelles, soins, recoltes, produitsBout, exploitation] = await Promise.all([
     prisma.culture.findMany({
       where: { userId, OR: [
         // Compatibilité des identifiants historiques, en complément des noms visibles.
@@ -82,7 +90,7 @@ export async function GET(request: NextRequest) {
       select: { id: true, especeId: true, varieteId: true, plancheId: true, annee: true, planche: { select: { nom: true } }, espece: { select: SELECT_NOM_VISIBLE }, variete: { select: { ...SELECT_NOM_VISIBLE, espece: { select: SELECT_NOM_VISIBLE } } } },
     }),
     prisma.planche.findMany({
-      where: { userId, nom: like },
+      where: { userId, OR: [{ nom: like }, { id: { in: trouves.planche } }] },
       take: TAKE,
       orderBy: { nom: 'asc' },
       select: { id: true, nom: true, ilot: true },
@@ -101,52 +109,52 @@ export async function GET(request: NextRequest) {
       select: { id: true, nom: true, nomNormalise: true, especeId: true },
     }),
     prisma.arbre.findMany({
-      where: { userId, OR: [{ nom: like }, { espece: like }, { variete: like }] },
+      where: { userId, OR: [{ nom: like }, { espece: like }, { variete: like }, dans(trouves.arbre)] },
       take: TAKE,
       orderBy: { nom: 'asc' },
       select: { id: true, nom: true, espece: true, variete: true },
     }),
     prisma.animal.findMany({
-      where: { userId, OR: [{ nom: like }, { identifiant: like }, { race: like }] },
+      where: { userId, OR: [{ nom: like }, { identifiant: like }, { race: like }, dans(trouves.animal)] },
       take: TAKE,
       orderBy: { nom: 'asc' },
       select: { id: true, nom: true, identifiant: true, race: true, especeAnimale: { select: { nom: true } } },
     }),
     prisma.lotAnimaux.findMany({
-      where: { userId, nom: like },
+      where: { userId, OR: [{ nom: like }, dans(trouves.lot)] },
       take: TAKE,
       orderBy: { nom: 'asc' },
       select: { id: true, nom: true, especeAnimale: { select: { nom: true } } },
     }),
     prisma.client.findMany({
-      where: { userId, OR: [{ nom: like }, { email: like }, { siret: like }] },
+      where: { userId, OR: [{ nom: like }, { email: like }, { siret: like }, dans(trouves.client)] },
       take: TAKE,
       orderBy: { nom: 'asc' },
       select: { id: true, nom: true, email: true, ville: true },
     }),
     prisma.facture.findMany({
-      where: { userId, OR: [{ numero: like }, { clientNom: like }, { objet: like }] },
+      where: { userId, OR: [{ numero: like }, { clientNom: like }, { objet: like }, dans(trouves.facture)] },
       take: TAKE,
       orderBy: { date: 'desc' },
-      select: { id: true, numero: true, clientNom: true, totalTTC: true, statut: true, date: true },
+      select: { id: true, numero: true, clientNom: true, totalTTC: true, statut: true, date: true, emetteurSnapshot: true },
     }),
     prisma.documentCommercial.findMany({
-      where: { userId, OR: [{ numero: like }, { clientNom: like }, { objet: like }] },
+      where: { userId, OR: [{ numero: like }, { clientNom: like }, { objet: like }, { id: { in: trouves.document } }] },
       take: TAKE,
       orderBy: { date: 'desc' },
       select: { id: true, numero: true, clientNom: true, type: true, statut: true },
     }),
     prisma.parcelleGeo.findMany({
-      where: { userId, nom: like },
+      where: { userId, OR: [{ nom: like }, { id: { in: trouves.parcelle } }] },
       take: TAKE,
       orderBy: { nom: 'asc' },
       select: { id: true, nom: true, surface: true },
     }),
     prisma.soinAnimal.findMany({
-      where: { userId, OR: [{ type: like }, { produit: like }, { description: like }] },
+      where: { userId, OR: [{ type: like }, { produit: like }, { description: like }, dans(trouves.soin)] },
       take: TAKE,
       orderBy: { date: 'desc' },
-      select: { id: true, type: true, produit: true, date: true, animal: { select: { nom: true } }, lot: { select: { nom: true } } },
+      select: { id: true, type: true, produit: true, date: true, animal: { select: { id: true, nom: true, identifiant: true } }, lot: { select: { id: true, nom: true } } },
     }),
     prisma.recolte.findMany({
       where: { userId, OR: [
@@ -158,12 +166,20 @@ export async function GET(request: NextRequest) {
       select: { id: true, especeId: true, notes: true, quantite: true, unite: true, date: true, espece: { select: SELECT_NOM_VISIBLE } },
     }),
     prisma.produitBoutique.findMany({
-      where: { userId, nom: like },
+      where: { userId, OR: [{ nom: like }, dans(trouves.produit)] },
       take: TAKE,
       orderBy: { nom: 'asc' },
       select: { id: true, nom: true, prix: true },
     }),
+    prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
   ])
+  const montant = (valeur: number) => formatMontantDevise(valeur, deviseCouranteExploitation(exploitation))
+  // Une facture émise garde la monnaie de son émission, un brouillon suit celle
+  // de la ferme : comme dans Comptabilité > Factures.
+  const montantFacture = (f: { totalTTC: number; statut: string; emetteurSnapshot: unknown; date: Date }) => {
+    const monnaie = f.statut === 'brouillon' ? deviseCouranteExploitation(exploitation) : monnaieFacture(f.emetteurSnapshot, f.date)
+    return monnaie ? formatMontantDevise(f.totalTTC, monnaie) : '—'
+  }
 
   const items: SearchItem[] = [
     ...cultures.map((c): SearchItem => ({
@@ -219,7 +235,7 @@ export async function GET(request: NextRequest) {
     ...factures.map((f): SearchItem => ({
       id: `facture-${f.id}`,
       label: f.numero,
-      sub: `${f.clientNom || ''} · ${f.totalTTC.toFixed(2)} €${f.statut ? ` · ${f.statut}` : ''}`,
+      sub: `${f.clientNom || ''} · ${montantFacture(f)}${f.statut ? ` · ${f.statut}` : ''}`,
       type: 'Facture',
       // D419 — sans onglet, la page s'ouvre sur les impayés, où une facture
       // soldée n'est pas ; l'exercice est celui de la facture.
@@ -245,7 +261,8 @@ export async function GET(request: NextRequest) {
     ...soins.map((s): SearchItem => ({
       id: `soin-${s.id}`,
       label: `${s.type}${s.produit ? ` — ${s.produit}` : ''}`,
-      sub: `${s.animal?.nom || s.lot?.nom || ''} · ${new Date(s.date).toLocaleDateString('fr-FR')}`,
+      // Un animal suivi par sa seule boucle n'avait aucun nom ici.
+      sub: [s.animal ? nomAnimal(s.animal) : s.lot ? nomLot(s.lot) : null, new Date(s.date).toLocaleDateString('fr-FR')].filter(Boolean).join(' · '),
       type: 'Soin',
       // D420 — sans `sub`, l'onglet s'ouvre sur les stocks d'aliments.
       href: `/elevage?tab=alimentation&sub=soins`,
@@ -260,7 +277,7 @@ export async function GET(request: NextRequest) {
     ...produitsBout.map((p): SearchItem => ({
       id: `produit-bout-${p.id}`,
       label: p.nom,
-      sub: `Boutique · ${p.prix.toFixed(2)} €`,
+      sub: `Boutique · ${montant(p.prix)}`,
       type: 'Produit boutique',
       href: `/boutique?tab=produits`,
     })),

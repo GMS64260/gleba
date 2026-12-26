@@ -7,10 +7,13 @@ import { ArbresTab } from "./ArbresTab"
 import { Toaster } from "@/components/ui/toaster"
 
 const navigation = vi.hoisted(() => ({ push: vi.fn() }))
+const releve = vi.hoisted(() => ({ noms: [] as string[] }))
 vi.mock("next/navigation", () => ({ useRouter: () => navigation, usePathname: () => "/verger" }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: null, status: "unauthenticated" }) }))
 vi.mock("@/components/gps/GpsMapPickerDialog", () => ({ GpsMapPickerDialog: () => null }))
-vi.mock("@/components/verger/ReleveGpsDialog", () => ({ ReleveGpsDialog: () => null }))
+vi.mock("@/components/verger/ReleveGpsDialog", () => ({
+  ReleveGpsDialog: ({ arbres }: { arbres: { nom: string }[] }) => { releve.noms = arbres.map((a) => a.nom); return null },
+}))
 
 const arbre = {
   id: 71, nom: "Pommier témoin", type: "fruitier", espece: "Pommier", variete: "Variété témoin",
@@ -166,6 +169,34 @@ describe("ArbresTab : la planche d'étiquettes suit la recherche", () => {
     await waitFor(() => expect(idsPlanche()).toBeNull())
     expect(screen.getByText(/Planche QR codes/).closest("a")!.getAttribute("aria-disabled")).toBe("true")
   })
+})
+
+// Le relevé partait de tout l'onglet : une position pouvait aller à un arbre que la recherche avait écarté.
+it("le relevé GPS en série suit la recherche, comme la planche d'étiquettes (FB-ERMKU2)", async () => {
+  const cerisier = { ...arbre, id: 72, nom: "Cerisier du fond", espece: "Cerisier", variete: "Burlat" }
+  const releveDeja = { ...arbre, id: 73, nom: "Prunier relevé", espece: "Prunier", gpsLat: 43.3, gpsLng: -0.4 }
+  fetchMock.mockImplementation(async (url) => {
+    if (String(url).startsWith("/api/arbres?")) return Response.json([arbre, cerisier, releveDeja])
+    if (String(url).startsWith("/api/arbres/lots")) return Response.json([])
+    if (String(url) === "/api/carte") return Response.json([])
+    return Response.json({ data: [] })
+  })
+  await afficher()
+  const bouton = () => screen.getByRole("button", { name: /Relevé GPS en série/ }) as HTMLButtonElement
+  await waitFor(() => expect(releve.noms).toEqual(["Cerisier du fond", "Pommier témoin"]))
+  expect(bouton().textContent).toContain("(2)")
+
+  const recherche = screen.getByPlaceholderText("Rechercher un arbre...")
+  fireEvent.change(recherche, { target: { value: "burlat" } })
+  await waitFor(() => expect(releve.noms).toEqual(["Cerisier du fond"]))
+  expect(bouton().disabled).toBe(false)
+  fireEvent.change(recherche, { target: { value: "introuvable" } })
+  await waitFor(() => expect(bouton().disabled).toBe(true))
+  expect(bouton().title).toBe("Aucun arbre affiché : effacez la recherche ou les filtres")
+  fireEvent.change(recherche, { target: { value: "relevé" } })
+  await waitFor(() => expect(bouton().title).toBe("Tous les arbres affichés ont déjà des coordonnées GPS"))
+  fireEvent.change(recherche, { target: { value: "" } })
+  await waitFor(() => expect(releve.noms).toHaveLength(2))
 })
 
 // Une espèce personnelle a un identifiant technique : la liste proposait ce code au lieu de son nom.

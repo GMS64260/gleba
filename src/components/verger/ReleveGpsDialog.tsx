@@ -132,14 +132,15 @@ export function ReleveGpsDialog({ open, onOpenChange, arbres, onSaved }: ReleveG
             Relevé GPS en série
           </DialogTitle>
           <DialogDescription>
-            Placez-vous au pied de chaque arbre, attendez une bonne précision, puis
-            enregistrez. Les positions déjà enregistrées sont conservées si vous fermez.
+            Le relevé suit les arbres affichés dans la liste, sans coordonnées. Placez-vous
+            au pied de chaque arbre, attendez une bonne précision, puis enregistrez. Les
+            positions déjà enregistrées sont conservées si vous fermez.
           </DialogDescription>
         </DialogHeader>
 
         {queue.length === 0 ? (
           <p className="text-sm text-muted-foreground py-4">
-            Tous vos arbres ont déjà des coordonnées GPS. 🎉
+            Tous les arbres affichés ont déjà des coordonnées GPS.
           </p>
         ) : done ? (
           <div className="space-y-4 py-2">

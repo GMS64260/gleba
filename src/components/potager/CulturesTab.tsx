@@ -27,6 +27,7 @@ import { useAccesService } from "@/hooks/use-acces-service"
 import { etatCulture } from "@/lib/cultures/etat"
 import type { PluviometrieBulkItem } from "@/app/api/meteo/pluviometrie-bulk/route"
 import { SourceOpenMeteo } from "@/components/meteo/SourceOpenMeteo"
+import { formatNombre } from "@/lib/format-utils"
 
 const CULTURE_ETATS = [
   { value: "all", label: "Toutes", icon: Leaf },
@@ -149,7 +150,10 @@ function createColumns(
       ),
     },
     {
-      accessorKey: "espece.id",
+      // La recherche et le tri portent sur le nom affiché : une espèce créée par
+      // la ferme a un identifiant illisible (même cause que FB-MOTQG6).
+      id: "espece",
+      accessorFn: (culture) => culture.espece?.nom ?? culture.espece?.id ?? "",
       header: "Espèce",
       cell: ({ row }) => {
         const espece = row.original.espece
@@ -163,7 +167,8 @@ function createColumns(
       },
     },
     {
-      accessorKey: "variete.id",
+      id: "variete",
+      accessorFn: ({ variete: v }) => (!v || v.isPlaceholder ? "À renseigner" : v.nom ?? v.id),
       header: "Variété",
       cell: ({ row }) => {
         const v = row.original.variete
@@ -566,7 +571,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
           )}
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
             <span>
-              <strong>{pluieResume.total7j} mm</strong> de pluie cumulée sur 7 j
+              <strong>{formatNombre(pluieResume.total7j, 3)} mm</strong> de pluie cumulée sur 7 j
               {/* Aujourd'hui compris : 1 veut dire qu'il a plu hier. */}
               {pluieResume.joursSansPluie > 1 && (
                 <> · {pluieResume.joursSansPluie} jours sans pluie significative</>

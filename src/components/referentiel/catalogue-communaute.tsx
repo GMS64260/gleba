@@ -151,7 +151,7 @@ function SignalerButton({ refType, refId, nom }: { refType: AvisRefType; refId: 
         <Flag className="h-4 w-4" />
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-md" onClick={(ev) => ev.stopPropagation()}>
+        <DialogContent lecture className="max-w-md" onClick={(ev) => ev.stopPropagation()}>
           <DialogHeader>
             <DialogTitle>Signaler «&nbsp;{nom}&nbsp;»</DialogTitle>
             <DialogDescription>

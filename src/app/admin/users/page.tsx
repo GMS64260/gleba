@@ -42,7 +42,7 @@ export default async function UsersPage() {
         <div className="container mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-4">
             <Link href="/admin">
-              <Button variant="ghost" size="sm">
+              <Button variant="ghost" size="sm" aria-label="Retour à l'administration">
                 <ArrowLeft className="h-4 w-4" />
               </Button>
             </Link>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { jourSortie, preparerSortieLot } from '@/lib/recolte/sortie-lot'
+import { jourSortie, preparerSortieLot, quantiteDuLot } from '@/lib/recolte/sortie-lot'
 
 const maintenant = new Date('2026-11-24T10:00:00Z')
 const lot = { quantite: 10, unite: 'kg' as string | null, date: new Date('2026-11-20T06:00:00Z') }
@@ -59,5 +59,14 @@ describe('preparerSortieLot', () => {
     const recolteDuJour = { ...lot, date: jour('2026-11-25') }
     expect(preparerSortieLot(recolteDuJour, { dateSortie: jour('2026-11-25') }, noumea)).toMatchObject({ ok: true, date: jour('2026-11-25') })
     expect(preparerSortieLot(recolteDuJour, {}, noumea)).toMatchObject({ ok: true, date: jour('2026-11-25') })
+  })
+})
+
+describe('quantiteDuLot (FB-SG53WS)', () => {
+  it('le poids lu à l’écran vide le lot, même si la base garde une trace plus fine', () => {
+    expect(quantiteDuLot(9.715, 9.7150000001)).toBe(9.7150000001)
+    expect(quantiteDuLot(2, 2.00049)).toBe(2.00049)
+    expect(quantiteDuLot(9.714, 9.715)).toBe(9.714)
+    expect(preparerSortieLot({ ...lot, quantite: 2.00049 }, { quantiteSortie: 2 }, maintenant)).toMatchObject({ ok: true, reliquat: 0 })
   })
 })

@@ -5,6 +5,7 @@ import { controlerPromessesBoutique, lirePromessesBoutique, type PromessesBoutiq
 import { chargerCatalogueStock } from './catalogue-stock'
 import { cleArticle, stockEstDenombrable, type ReferenceArticleStock } from './stock-types'
 import { ErreurCommerciale } from './regles'
+import { formatNombre } from '@/lib/format-utils'
 import { livraisonFuture, finJourLivraison, dateEffetStockCommercial } from './dates-stock'
 import { computeStockOeufsParLots } from '@/lib/elevage/stock-oeufs-lots'
 import { sortirStockRuche, verrouillerStockRuche } from '@/lib/elevage/stock-ruche'
@@ -113,7 +114,7 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
     const a = catalogue.get(`${l.articleStockType}:${l.articleStockId}`)
     if (!a) throw new ErreurCommerciale(`Stock indisponible pour « ${l.description} ». Actualisez les produits du document.`)
     if (l.unite !== a.unite || !Number.isFinite(l.quantite) || l.quantite <= 0 || (stockEstDenombrable(a.unite) && !Number.isInteger(l.quantite))) throw new ErreurCommerciale(`Quantité ou unité invalide pour « ${a.nom} ».`, 400)
-    if (a.disponible != null && l.quantite > a.disponible + 1e-6) throw new ErreurCommerciale(`Stock insuffisant : ${a.nom}, ${a.disponible} ${a.unite} disponible(s), ${l.quantite} demandé(s).`)
+    if (a.disponible != null && l.quantite > a.disponible + 1e-6) throw new ErreurCommerciale(`Stock insuffisant : ${a.nom}, ${formatNombre(a.disponible, 3)} ${a.unite} disponible(s), ${formatNombre(l.quantite, 3)} demandé(s).`)
     const instantSortie = new Date()
     const dateEffet = dateEffetStockCommercial({ date: origine.date, createdAt: instantSortie })
     const trace: Prisma.MouvementStockCommercialUncheckedCreateInput = {
@@ -133,7 +134,7 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
         const lot = await tx.recolte.findFirstOrThrow({ where: { id: Number(a.id), userId } })
         const net = (await calculerStocksNet(userId, lot.especeId, tx))[lot.especeId]
         const disponibleNet = net?.unite === a.unite ? net.stockNet : net?.autresUnites[a.unite as keyof typeof net.autresUnites]
-        if (disponibleNet != null && l.quantite > disponibleNet + 1e-6) throw new ErreurCommerciale(`Le stock de ${a.nom} est de ${disponibleNet} ${a.unite} (somme de ses lots en stock) : cette livraison le dépasse. Recomptez le stock de l’espèce s’il est plus grand.`)
+        if (disponibleNet != null && l.quantite > disponibleNet + 1e-6) throw new ErreurCommerciale(`Le stock de ${a.nom} est de ${formatNombre(disponibleNet, 3)} ${a.unite} (somme de ses lots en stock) : cette livraison le dépasse. Recomptez le stock de l’espèce s’il est plus grand.`)
         modifie = await tx.$executeRaw`UPDATE recoltes SET stock_disponible_commercial = COALESCE(stock_disponible_commercial, quantite) - ${l.quantite} WHERE id = ${Number(a.id)} AND user_id = ${userId} AND statut = 'en_stock' AND date <= ${dateLimite} AND NOT EXISTS (SELECT 1 FROM produits_boutique p WHERE p.user_id = ${userId} AND p.recolte_id = ${Number(a.id)}) AND COALESCE(stock_disponible_commercial, quantite) >= ${l.quantite}`
         trace.recolteId = Number(a.id)
       } else if (a.type === 'fruit') {

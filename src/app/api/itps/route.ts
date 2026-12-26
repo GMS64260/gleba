@@ -157,7 +157,7 @@ export async function GET(request: NextRequest) {
       where.OR = [
         { id: { contains: search, mode: 'insensitive' } },
         { nom: { contains: search, mode: 'insensitive' } },
-        ...(cleNormalisee ? [{ nomNormalise: { contains: cleNormalisee } }] : []),
+        ...(cleNormalisee ? [{ nomNormalise: { contains: cleNormalisee } }, { espece: { nomNormalise: { contains: cleNormalisee } } }] : []),
         { notes: { contains: search, mode: 'insensitive' } },
         { sourceReference: { contains: search, mode: 'insensitive' } },
         { contexteClimatique: { contains: search, mode: 'insensitive' } },

@@ -47,6 +47,7 @@ import {
 import { useElevageModes } from "@/hooks/use-elevage-modes"
 import { type Filiere } from "@/lib/elevage/filiere"
 import { useFiliereSelection, filiereMatch } from "@/lib/elevage/filiere-context"
+import { choixValable } from "@/lib/saisie/choix-valable"
 
 interface EspeceAnimale {
   id: string
@@ -64,6 +65,8 @@ interface Race {
   partageCommunaute: boolean
 }
 
+const RACE_VIDE = { nom: "", especeAnimaleId: "", partageCommunaute: false }
+
 export function RacesTab() {
   const { toast } = useToast()
   const { data: session } = useSession()
@@ -75,12 +78,12 @@ export function RacesTab() {
   const filiereSel = useFiliereSelection()
   const [especes, setEspeces] = React.useState<EspeceAnimale[]>([])
   const [races, setRaces] = React.useState<Race[]>([])
-  const [filtre, setFiltre] = React.useState("all")
+  const [filtreChoisi, setFiltre] = React.useState("all")
   const [filtreOrigine, setFiltreOrigine] = React.useState<FiltreOrigineValue>("tout")
   const [loading, setLoading] = React.useState(true)
   const [avisRace, setAvisRace] = React.useState<Race | null>(null)
   const [showAdd, setShowAdd] = React.useState(false)
-  const [form, setForm] = React.useState({ nom: "", especeAnimaleId: "", partageCommunaute: false })
+  const [form, setForm] = React.useState(RACE_VIDE)
 
   const reload = React.useCallback(async () => {
     setLoading(true)
@@ -113,6 +116,8 @@ export function RacesTab() {
     (e) => filieres.includes((e.filiere || "rente") as Filiere) && filiereMatch(filiereSel, e.filiere)
   )
   const especeIdsVisibles = new Set(especesVisibles.map((e) => e.id))
+  // L'espèce filtrée n'est plus proposée dans l'atelier affiché : toutes les siennes.
+  const filtre = choixValable(especesVisibles, filtreChoisi) || "all"
   const racesVisibles = races.filter((r) => especeIdsVisibles.has(r.especeAnimaleId))
   const parEspece = filtre === "all" ? racesVisibles : racesVisibles.filter((r) => r.especeAnimaleId === filtre)
   const filtered = filtrerParOrigine(parEspece, filtreOrigine, proprietaireId)
@@ -142,7 +147,6 @@ export function RacesTab() {
       }
       toast({ title: "Race ajoutée" })
       setShowAdd(false)
-      setForm({ nom: "", especeAnimaleId: "", partageCommunaute: false })
       reload()
     } catch (e) {
       toast({ variant: "destructive", title: "Erreur", description: e instanceof Error ? e.message : "Erreur" })
@@ -169,7 +173,7 @@ export function RacesTab() {
               ))}
             </SelectContent>
           </Select>
-          <Button type="button" size="sm" onClick={() => setShowAdd(true)}>
+          <Button type="button" size="sm" onClick={() => { setForm(RACE_VIDE); setShowAdd(true) }}>
             <Plus className="mr-1 h-4 w-4" /> Ajouter
           </Button>
         </div>

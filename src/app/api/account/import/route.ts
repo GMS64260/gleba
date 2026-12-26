@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Fichier non reconnu. Utilisez une sauvegarde complète générée par Gleba (bouton « Sauvegarde complète »).",
+            "Fichier non reconnu. Utilisez une sauvegarde complète générée par Gleba (bouton « Télécharger ma sauvegarde »).",
         },
         { status: 400 },
       )

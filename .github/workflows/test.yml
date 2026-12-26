@@ -90,12 +90,14 @@ jobs:
         run: |
           npx prisma migrate deploy
           npx tsx prisma/seed.ts
+          npx tsx prisma/seed-races.ts
           npx tsx scripts/verify-bootstrap.ts
           npx tsx scripts/qa/verifier-double-demarrage.ts memoriser
           # Second démarrage : le conteneur rejoue migrations et seed à chaque
           # redémarrage, ils doivent repasser sans erreur ni doublon.
           npx prisma migrate deploy
           npx tsx prisma/seed.ts
+          npx tsx prisma/seed-races.ts
           npx tsx scripts/verify-bootstrap.ts
           npx tsx scripts/qa/verifier-double-demarrage.ts comparer
         env:

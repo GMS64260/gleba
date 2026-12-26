@@ -15,6 +15,7 @@ import {
   ToggleRight,
 } from "lucide-react"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 // ============================================================
 // TYPES
@@ -41,6 +42,7 @@ export function StationMeteoConfig(props: { onStationsChanged?: () => void } = {
   return acces.meteo ? <StationMeteoConfigInterne {...props} /> : <p className="text-sm leading-6 text-ardoise">Les stations et services météo sont compris dans l’offre Complet.</p>
 }
 function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: () => void }) {
+  const peutEcrire = usePeutEcrire()
   const [stations, setStations] = React.useState<StationMeteo[]>([])
   const [loading, setLoading] = React.useState(true)
   const [showForm, setShowForm] = React.useState(false)
@@ -179,10 +181,10 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
             Connectez votre station pour des données ultra-locales
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={() => setShowForm(!showForm)}>
+        {peutEcrire && <Button variant="outline" size="sm" onClick={() => setShowForm(!showForm)}>
           <Plus className="h-3 w-3 mr-1" />
           Ajouter
-        </Button>
+        </Button>}
       </div>
 
       {/* Erreur visible en vue liste (le formulaire a son propre rendu) */}
@@ -206,12 +208,13 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-1">
+              {peutEcrire && <div className="flex items-center gap-1">
                 <Button
                   variant="ghost"
                   size="sm"
                   onClick={() => handleToggle(station.id, station.active)}
                   title={station.active ? "Désactiver" : "Activer"}
+                  aria-label={`${station.active ? "Désactiver" : "Activer"} la station ${station.nom}`}
                 >
                   {station.active ? (
                     <ToggleRight className="h-4 w-4 text-green-500" />
@@ -229,7 +232,7 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
                 >
                   <Trash2 className="h-4 w-4" aria-hidden="true" />
                 </Button>
-              </div>
+              </div>}
             </div>
           ))}
         </div>

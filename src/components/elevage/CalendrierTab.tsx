@@ -45,7 +45,8 @@ import { PastilleEtat } from "@/components/accueil/PastilleEtat"
 import { etatEcheance } from "@/lib/accueil/elevage"
 import type { EcheanceElevage } from "@/lib/elevage/agenda.server"
 import { libelleDatePrevue, libelleRetard } from "@/lib/accueil/etat-tache"
-import { jourLocalISO } from "@/lib/jour-civil"
+import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
+import { formatNombre } from "@/lib/format-utils"
 
 // ============================================================
 // Types
@@ -605,7 +606,7 @@ export function CalendrierTab() {
             )}
             <div className="bg-orange-50 rounded-lg p-3 text-center">
               <Package className="h-5 w-5 mx-auto text-orange-600 mb-1" />
-              <p className="text-2xl font-bold text-orange-700">{data.stats.totalConsoKg} kg</p>
+              <p className="text-2xl font-bold text-orange-700">{formatNombre(data.stats.totalConsoKg, 3)} kg</p>
               <p className="text-xs text-orange-600">Aliments distribués</p>
             </div>
             {hasPonte && (() => {
@@ -625,7 +626,7 @@ export function CalendrierTab() {
               const total = data.stats.totalOeufs
               const attenduJour = data.stats.estimationOeufsJour
               const joursAvecSaisie = new Set(
-                (data.productions ?? []).map((p) => p.date.slice(0, 10))
+                (data.productions ?? []).map((p) => jourCivilStocke(p.date))
               ).size
               const denominateurJours = Math.max(1, Math.min(7, joursAvecSaisie))
               const attenduSem = attenduJour * denominateurJours
@@ -809,7 +810,7 @@ export function CalendrierTab() {
                       >
                         <div className="flex items-center gap-1">
                           <Package className="h-3 w-3 text-orange-500 flex-shrink-0" />
-                          <span>{conso.quantite} kg</span>
+                          <span>{formatNombre(conso.quantite, 3)} kg</span>
                         </div>
                         <p className="text-[10px] opacity-70 ml-4">{conso.aliment.nom}</p>
                       </div>

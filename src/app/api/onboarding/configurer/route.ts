@@ -20,6 +20,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
+import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { refusSiLectureSeule } from '@/lib/exploitation/garde-session'
@@ -27,10 +28,10 @@ import { ZONES_CLIMAT, type ZoneClimat } from '@/lib/terroir'
 import { estCentroidExemple } from '@/lib/localisation-exemple'
 import { normaliserLibelle } from '@/lib/libelle-libre'
 import { sanitizeModulesActifs } from '@/lib/modules'
+import { visibiliteReferentiel } from '@/lib/referentiel-communaute'
 import {
   CHEPTEL_ONBOARDING,
   coordonneesValides,
-  libelleCheptel,
   parcelleCarreeAutour,
   TYPES_SOL_ONBOARDING,
 } from '@/lib/onboarding-config'
@@ -115,6 +116,9 @@ export async function POST(request: NextRequest) {
     }
     return NextResponse.json(await etapeExemple(userId, d.avecExemple))
   } catch (err) {
+    if (err instanceof RefusConfiguration) {
+      return NextResponse.json({ error: err.message, champ: err.champ }, { status: 409 })
+    }
     console.error('POST /api/onboarding/configurer error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
   }
@@ -268,15 +272,64 @@ async function etapeExploitation(
 // Étape « production » : planche / arbre / cheptel réellement créés
 // ---------------------------------------------------------------------------
 
-async function etapeProduction(userId: string, d: z.infer<typeof productionSchema>) {
+/** Refus dit à l'utilisateur, avec le champ en cause ; rien n'a été écrit. */
+class RefusConfiguration extends Error {
+  constructor(message: string, readonly champ: string) {
+    super(message)
+  }
+}
+
+/**
+ * Tout ou rien (FB-3XVMZ7) : un cheptel refusé laissait derrière lui la planche
+ * et l'arbre de la même saisie. Le verrou sérialise deux envois rapprochés, qui
+ * passeraient sinon ensemble les gardes « aucun encore créé ».
+ */
+function etapeProduction(userId: string, d: z.infer<typeof productionSchema>) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:onboarding-production:${userId}`}))`
+    return creerProduction(tx, userId, d)
+  })
+}
+
+/** Espèces cochées, après avoir vérifié que cette installation les connaît. */
+async function especesDuCheptel(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  cheptel: z.infer<typeof productionSchema>['cheptel'],
+) {
+  // Hors catalogue express : ignoré, pas d'erreur.
+  const demandes = (cheptel ?? []).flatMap((entree) => {
+    const catalogue = CHEPTEL_ONBOARDING.find((c) => c.especeAnimaleId === entree.especeAnimaleId)
+    return catalogue ? [{ ...catalogue, effectif: entree.effectif }] : []
+  })
+  if (demandes.length === 0) return []
+  const connues = await tx.especeAnimale.findMany({
+    where: { AND: [{ id: { in: demandes.map((c) => c.especeAnimaleId) } }, visibiliteReferentiel(userId)] },
+    select: { id: true },
+  })
+  const absentes = demandes.filter((c) => !connues.some((e) => e.id === c.especeAnimaleId))
+  if (absentes.length > 0) {
+    const noms = absentes.map((c) => `« ${c.libelle} »`).join(', ')
+    throw new RefusConfiguration(
+      `${noms} : ${absentes.length > 1 ? 'espèces absentes' : 'espèce absente'} du catalogue de cette installation. Décochez ${absentes.length > 1 ? 'ces animaux' : 'cet animal'} pour continuer, puis ajoutez-${absentes.length > 1 ? 'les' : 'le'} depuis Élevage, onglet Animaux. Rien n'a été enregistré.`,
+      'cheptel',
+    )
+  }
+  return demandes
+}
+
+async function creerProduction(tx: Prisma.TransactionClient, userId: string, d: z.infer<typeof productionSchema>) {
   const resultat = {
     planche: null as null | { id: string; nom: string },
     arbre: null as null | { id: number; nom: string },
     lots: [] as { id: number; nom: string; effectif: number }[],
   }
 
+  // Avant toute écriture : le refus dit quelle espèce manque.
+  const cheptel = await especesDuCheptel(tx, userId, d.cheptel)
+
   // Parcelle d'ancrage (créée à l'étape exploitation, s'il y en a une).
-  const parcelle = await prisma.parcelleGeo.findFirst({
+  const parcelle = await tx.parcelleGeo.findFirst({
     where: { userId },
     orderBy: { id: 'asc' },
     select: { id: true },
@@ -285,11 +338,11 @@ async function etapeProduction(userId: string, d: z.infer<typeof productionSchem
   // Planche — seulement si le compte n'en a encore aucune (garde de reprise).
   if (d.planche) {
     const nomPlanche = normaliserLibelle(d.planche.nom)
-    const dejaUnePlanche = await prisma.planche.count({ where: { userId } })
+    const dejaUnePlanche = await tx.planche.count({ where: { userId } })
     if (nomPlanche && dejaUnePlanche === 0) {
       const longueur = d.planche.longueur ?? null
       const largeur = d.planche.largeur ?? null
-      const creee = await prisma.planche.create({
+      const creee = await tx.planche.create({
         data: {
           userId,
           nom: nomPlanche,
@@ -307,14 +360,14 @@ async function etapeProduction(userId: string, d: z.infer<typeof productionSchem
   // Arbre — l'ancien wizard collectait l'espèce puis la jetait.
   if (d.arbre) {
     const espece = normaliserLibelle(d.arbre.espece)
-    const dejaUnArbre = await prisma.arbre.count({ where: { userId } })
+    const dejaUnArbre = await tx.arbre.count({ where: { userId } })
     if (espece && dejaUnArbre === 0) {
       // Rattacher au référentiel officiel quand l'espèce y figure (id = nom).
-      const officielle = await prisma.espece.findFirst({
+      const officielle = await tx.espece.findFirst({
         where: { id: espece, userId: null },
         select: { id: true },
       })
-      const creee = await prisma.arbre.create({
+      const creee = await tx.arbre.create({
         data: {
           userId,
           nom: normaliserLibelle(d.arbre.nom) || espece,
@@ -335,28 +388,22 @@ async function etapeProduction(userId: string, d: z.infer<typeof productionSchem
   }
 
   // Cheptel — un lot par espèce cochée, avec effectif. Garde par espèce.
-  for (const entree of d.cheptel ?? []) {
-    const catalogue = CHEPTEL_ONBOARDING.find(
-      (c) => c.especeAnimaleId === entree.especeAnimaleId,
-    )
-    if (!catalogue) continue // hors catalogue express : ignoré, pas d'erreur
-    const dejaUnLot = await prisma.lotAnimaux.count({
-      where: { userId, especeAnimaleId: catalogue.especeAnimaleId },
-    })
+  for (const { especeAnimaleId, libelle, effectif } of cheptel) {
+    const dejaUnLot = await tx.lotAnimaux.count({ where: { userId, especeAnimaleId } })
     if (dejaUnLot > 0) continue
-    const lot = await prisma.lotAnimaux.create({
+    const lot = await tx.lotAnimaux.create({
       data: {
         userId,
-        especeAnimaleId: catalogue.especeAnimaleId,
-        nom: catalogue.libelle,
-        quantiteInitiale: entree.effectif,
-        quantiteActuelle: entree.effectif,
+        especeAnimaleId,
+        nom: libelle,
+        quantiteInitiale: effectif,
+        quantiteActuelle: effectif,
         statut: 'actif',
         dateArrivee: new Date(),
-        notes: `Créé à la configuration initiale (${libelleCheptel(catalogue.especeAnimaleId)}). Affinez la race depuis la fiche du lot.`,
+        notes: `Créé à la configuration initiale (${libelle}). Affinez la race depuis la fiche du lot.`,
       },
     })
-    resultat.lots.push({ id: lot.id, nom: lot.nom ?? catalogue.libelle, effectif: entree.effectif })
+    resultat.lots.push({ id: lot.id, nom: lot.nom ?? libelle, effectif })
   }
 
   return resultat

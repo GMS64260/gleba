@@ -48,6 +48,10 @@ beforeEach(() => {
   acces.ouvert = false
   mocks.requireAuthApi.mockResolvedValue(sessionDe(MOI))
   const vide = { findMany: vi.fn(async () => []) }
+  mocks.db.exploitation = { findUnique: vi.fn(async () => null) }
+  // Recherche sans accent des textes libres : prouvée sur une vraie base
+  // (`route.postgres.integration.test.ts`).
+  mocks.db.$queryRaw = vi.fn(async () => [])
   for (const modele of ['culture', 'arbre', 'animal', 'lotAnimaux', 'client', 'facture', 'documentCommercial', 'planche', 'parcelleGeo', 'soinAnimal', 'recolte', 'produitBoutique']) {
     mocks.db[modele] = vide
   }
@@ -97,7 +101,7 @@ describe('GET /api/search?q=', () => {
     const { items } = await (await GET(new NextRequest('http://localhost/api/search?q=debug'))).json()
     const parSub = Object.fromEntries(items.filter((i: { type: string }) => i.type === 'Parcelle').map((i: { label: string; sub: string }) => [i.label, i.sub]))
     expect(parSub['Ferme debug']).toBe('2500 m\u00B2')
-    expect(parSub['Debug grande']).toBe('1.50 ha')
+    expect(parSub['Debug grande']).toBe('1,50 ha')
   })
 
   it('retrouve une planche par son nom et ouvre la fiche de l’enregistrement trouvé', async () => {
@@ -206,8 +210,27 @@ describe('B4/B5 — noms de cultures et récoltes', () => {
     mocks.db.produitBoutique = { findMany: vi.fn(async () => [{ id: 12, nom: 'Persil fictif', prix: 4.25 }]) }
     const { items } = await (await GET(new NextRequest('http://localhost/api/search?q=persil'))).json()
     expect(items.find((i: { type: string }) => i.type === 'Produit boutique')).toEqual(
-      expect.objectContaining({ id: 'produit-bout-12', href: '/boutique?tab=produits' }),
+      expect.objectContaining({ id: 'produit-bout-12', href: '/boutique?tab=produits', sub: 'Boutique · 4,25\u00a0€' }),
     )
+  })
+
+  it("écrit un prix et un brouillon dans la devise de la ferme, une facture dans celle de son émission", async () => {
+    acces.ouvert = true
+    mocks.db.exploitation = { findUnique: vi.fn(async () => ({ devise: 'XPF', territoire: 'NC' })) }
+    mocks.db.produitBoutique = { findMany: vi.fn(async () => [{ id: 12, nom: 'Persil fictif', prix: 1200 }]) }
+    const facture = (id: string, emetteurSnapshot: unknown, date: string, statut = 'emise') => ({ id, numero: id, clientNom: 'Client fictif', totalTTC: 1200, statut, date: new Date(date), emetteurSnapshot })
+    mocks.db.facture = { findMany: vi.fn(async () => [
+      facture('en-francs', { devise: 'XPF' }, '2026-10-01'),
+      facture('en-euros', { devise: 'EUR' }, '2026-10-01'),
+      // Avant les francs CFP dans Gleba, une pièce sans devise était en euros.
+      facture('ancienne', null, '2026-06-01'),
+      facture('inconnue', null, '2026-10-01'),
+      facture('brouillon', null, '2026-10-01', 'brouillon'),
+    ]) }
+    const { items } = await (await GET(new NextRequest('http://localhost/api/search?q=fictif'))).json()
+    const sous = (type: string) => items.filter((i: { type: string }) => i.type === type).map((i: { sub: string }) => i.sub.replace(/\s/g, ' '))
+    expect(sous('Produit boutique')).toEqual(['Boutique · 1 200 F'])
+    expect(sous('Facture')).toEqual([...['1 200 F', '1 200,00 €', '1 200,00 €', '—'].map((montant) => `Client fictif · ${montant} · emise`), 'Client fictif · 1 200 F · brouillon'])
   })
 
   it('conserve le refus sans session', async () => {

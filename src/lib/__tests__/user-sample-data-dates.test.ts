@@ -16,15 +16,18 @@ const mocks = vi.hoisted(() => ({
   arbreCreate: vi.fn(),
 }))
 
-vi.mock("@/lib/prisma", () => ({
-  default: {
+vi.mock("@/lib/prisma", () => {
+  const db = {
     parcelleGeo: { create: mocks.parcelleGeoCreate },
     planche: { create: mocks.plancheCreate },
     culture: { create: mocks.cultureCreate },
     recolte: { create: mocks.recolteCreate },
     arbre: { create: mocks.arbreCreate },
-  },
-}))
+    // Installation neuve : le catalogue n'a pas le cerisier.
+    espece: { findMany: async () => [{ id: "Pommier" }] },
+  }
+  return { default: { ...db, $transaction: async (creer: (tx: typeof db) => Promise<unknown>) => creer(db) } }
+})
 
 import { createSampleDataForUser } from "../user-sample-data"
 
@@ -71,5 +74,10 @@ describe("données d'exemple : dates au jour seul", () => {
     await createSampleDataForUser("u-neuf", { parcelleGeoId: "parcelle-1" })
     const parcelles = [mocks.plancheCreate, mocks.arbreCreate].map((m) => m.mock.calls.map(([{ data }]) => data.parcelleGeoId))
     expect(parcelles).toEqual([["parcelle-1", "parcelle-1"], ["parcelle-1", "parcelle-1"]])
+  })
+
+  it("une espèce absente du catalogue laisse l'arbre sans fiche, au lieu d'échouer", async () => {
+    await createSampleDataForUser("u-neuf", { parcelleGeoId: "parcelle-1" })
+    expect(mocks.arbreCreate.mock.calls.map(([{ data }]) => [data.espece, data.especeId])).toEqual([["Pommier", "Pommier"], ["Cerisier", null]])
   })
 })

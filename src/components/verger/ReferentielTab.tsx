@@ -40,6 +40,7 @@ import { libelleForesterie } from "@/lib/verger/libelles-foresterie"
 // Bug #cmp8e4qut puis ticket cmsx5wjsb : les libellés de catégorie vivent
 // désormais dans la SSOT du référentiel espèces, jamais recopiés par écran.
 import { estTypeVerger, formatRendement, libelleCategorieEspece, libelleTypeEspece, libelleUniteRendement } from "@/lib/validations/espece"
+import { formatNombre } from "@/lib/format-utils"
 
 const ESPECE_TYPES = [
   { value: "all", label: "Tous", icon: Leaf },
@@ -884,7 +885,7 @@ function EssencesReferentiel() {
         </div>
       ),
     },
-    { accessorKey: "hauteurM", header: "Hauteur (m)", cell: ({ getValue }) => `${getValue()} m` },
+    { accessorKey: "hauteurM", header: "Hauteur (m)", cell: ({ getValue }) => `${formatNombre(Number(getValue()), 2)} m` },
     { accessorKey: "croissance", header: "Croissance" },
     {
       accessorKey: "roles",

@@ -33,6 +33,11 @@ export const TYPES_INTERVENTION = [
 
 const LIBELLES = new Map<string, string>(TYPES_INTERVENTION.map((t) => [t.value, t.label]))
 
+/** Unité d'un intrant telle qu'elle s'écrit : le formulaire enregistre « unites » et « m3 ». */
+export function libelleUniteIntrant(unite: string | null | undefined): string {
+  return unite === "unites" ? "unités" : unite === "m3" ? "m³" : unite ?? ""
+}
+
 /** Libellé affiché d'un type d'intervention, accentué ; repli lisible sinon. */
 export function libelleTypeIntervention(type: string | null | undefined): string {
   if (!type) return "Intervention"

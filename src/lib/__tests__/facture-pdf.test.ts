@@ -236,6 +236,15 @@ describe("PDF de facture : caractères imprimables en police standard (revue du 
     expect(tout).not.toMatch(/[  ]/)
   })
 
+  it("un prix unitaire et son rappel TTC de plus de mille s'impriment sans espace fine", async () => {
+    const tout = textes(await dessiner(facture({
+      lignes: [{ id: 1, factureId: 1, ordre: 0, description: "Broyeur", quantite: 1, unite: "forfait", prixUnitaire: 1300 / 1.055, tauxTVA: 5.5, montantHT: 1232.23, montantTVA: 67.77, montantTTC: 1300, statutBio: null }],
+    }))).join("\n")
+    expect(tout).toContain("1\u00a0232,2275")
+    expect(tout).toContain("soit 1\u00a0300,00 € TTC")
+    expect(tout).not.toMatch(/[\u202f\u2009]/)
+  })
+
   it("« Payée » et « annulée » s'impriment sans coche ni croix hors police", async () => {
     const payee = textes(await dessiner(facture({ statut: "payee", datePaiement: new Date("2026-10-20T10:00:00Z") }))).join("\n")
     const annulee = textes(await dessiner(facture({ statut: "annulee" }))).join("\n")

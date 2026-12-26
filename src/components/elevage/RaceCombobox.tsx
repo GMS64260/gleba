@@ -15,6 +15,7 @@
 import * as React from "react"
 import { Check, ChevronsUpDown } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { contientTexte } from "@/lib/recherche/texte"
 import { Button } from "@/components/ui/button"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -67,7 +68,7 @@ export function RaceCombobox({ races, value, onChange, raceHistorique, disabled,
       <PopoverContent className="p-0" style={{ width: "var(--radix-popover-trigger-width)" }} align="start">
         <Command
           filter={(itemValue, search) =>
-            itemValue.toLowerCase().includes(search.toLowerCase()) ? 1 : 0
+            contientTexte(itemValue, search) ? 1 : 0
           }
         >
           <CommandInput placeholder="Race, origine, aptitude…" className="h-9 text-sm" />

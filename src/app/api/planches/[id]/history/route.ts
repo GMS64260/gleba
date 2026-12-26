@@ -8,6 +8,7 @@ import prisma from '@/lib/prisma'
 import { resoudreIdPlanche } from '@/lib/planches/resolution'
 import { PlancheHistory, CultureHistory, FertilisationHistory } from '@/lib/rotation'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { decoderSegment } from '@/lib/segment-adresse'
 import { etatCultureHistorique } from '@/lib/cultures/etat'
 import type { UniteQuantite } from '@/lib/recolte/projection'
 import { ajouterQuantite, formatQuantiteParUnite, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
@@ -23,7 +24,7 @@ export async function GET(request: NextRequest, { params }: Params) {
 
   try {
     const { id } = await params
-    const plancheId = decodeURIComponent(id)
+    const plancheId = decoderSegment(id)
 
     const { searchParams } = new URL(request.url)
     const years = parseInt(searchParams.get('years') || '10', 10)

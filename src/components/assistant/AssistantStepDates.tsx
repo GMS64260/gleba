@@ -37,13 +37,16 @@ import {
 import { evaluerOccupationPlanche, type VerdictOccupation } from "@/lib/planche-validation"
 import { nbPlantsCulture } from "@/lib/cultures/quantite-plants"
 import type { CultureData, PlancheData, EspeceData, ITPData } from "./AssistantDialog"
-import { formatQuantite } from "@/lib/recolte/quantites"
+import { formatQuantiteParUnite } from "@/lib/recolte/quantites"
 import { jourEnvoye } from "./corps-culture-semer"
 import { alerteSaisonCulture } from "@/lib/cultures/saison-culture"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { formatNombre } from "@/lib/format-utils"
 
 type DateMode = "calculated" | "manual"
+
+const ANNEE_MIN = 2020
+const ANNEE_MAX = 2100
 
 interface PlancheValidation {
   possible: boolean
@@ -157,6 +160,13 @@ export function AssistantStepDates({
     () => alerteSaisonCulture({ itp, dateSemis: culture.dateSemis, datePlantation: culture.datePlantation }),
     [itp, culture.dateSemis, culture.datePlantation]
   )
+
+  // Champ vidé ou saisie en cours (« 20 ») : l'année d'avant reste. Vider le
+  // champ d'une saison 2027 pour taper 2028 y remettait l'année courante.
+  const changerAnnee = (saisie: string) => {
+    const lue = parseInt(saisie, 10)
+    if (lue >= ANNEE_MIN && lue <= ANNEE_MAX) onCultureChange({ annee: lue })
+  }
 
   // --- Date mode toggle ---
   const handleDateModeChange = (newMode: DateMode) => {
@@ -450,14 +460,15 @@ export function AssistantStepDates({
           <>
             {/* Année */}
             <div className="space-y-2">
-              <Label>Année de culture</Label>
+              <Label htmlFor="annee-culture">Année de culture</Label>
               <div className="flex items-center gap-2">
                 <ChampNombre entier
+                  id="annee-culture"
                   value={annee}
-                  onChange={(e) => onCultureChange({ annee: parseInt(e.target.value) })}
+                  onChange={(e) => changerAnnee(e.target.value)}
                   className="w-24"
-                  min={2020}
-                  max={2100}
+                  min={ANNEE_MIN}
+                  max={ANNEE_MAX}
                 />
                 <span className="text-sm text-muted-foreground">
                   Semaine actuelle: S{getISOWeek(new Date())}
@@ -472,7 +483,7 @@ export function AssistantStepDates({
                   <div className="flex items-center gap-2">
                     <Label>Décalage par rapport à l&apos;ITP</Label>
                     <Tooltip>
-                      <TooltipTrigger>
+                      <TooltipTrigger type="button" aria-label="Aide : Décalage par rapport à l'ITP">
                         <HelpCircle className="h-4 w-4 text-muted-foreground" />
                       </TooltipTrigger>
                       <TooltipContent>
@@ -565,14 +576,15 @@ export function AssistantStepDates({
           <>
             {/* Année (also shown in manual for context) */}
             <div className="space-y-2">
-              <Label>Année de culture</Label>
+              <Label htmlFor="annee-culture">Année de culture</Label>
               <div className="flex items-center gap-2">
                 <ChampNombre entier
+                  id="annee-culture"
                   value={annee}
-                  onChange={(e) => onCultureChange({ annee: parseInt(e.target.value) })}
+                  onChange={(e) => changerAnnee(e.target.value)}
                   className="w-24"
-                  min={2020}
-                  max={2100}
+                  min={ANNEE_MIN}
+                  max={ANNEE_MAX}
                 />
                 <span className="text-sm text-muted-foreground">
                   Semaine actuelle: S{getISOWeek(new Date())}
@@ -666,7 +678,7 @@ export function AssistantStepDates({
                 <span className="text-red-500">*</span>
               </Label>
               <Tooltip>
-                <TooltipTrigger>
+                <TooltipTrigger type="button" aria-label="Aide : Nombre de rangs">
                   <HelpCircle className="h-4 w-4 text-muted-foreground" />
                 </TooltipTrigger>
                 <TooltipContent>
@@ -699,7 +711,7 @@ export function AssistantStepDates({
                 <span className="text-red-500">*</span>
               </Label>
               <Tooltip>
-                <TooltipTrigger>
+                <TooltipTrigger type="button" aria-label="Aide : Longueur cultivée (m)">
                   <HelpCircle className="h-4 w-4 text-muted-foreground" />
                 </TooltipTrigger>
                 <TooltipContent>
@@ -711,7 +723,7 @@ export function AssistantStepDates({
             </div>
             <ChampNombre
               id="longueur"
-              step="0.5"
+              step="any"
               min={0.5}
               value={culture.longueur || ''}
               onChange={(e) => onCultureChange({ longueur: parseFloat(e.target.value) || undefined })}
@@ -728,7 +740,7 @@ export function AssistantStepDates({
               <span className="text-red-500">*</span>
             </Label>
             <Tooltip>
-              <TooltipTrigger>
+              <TooltipTrigger type="button" aria-label="Aide : Espacement entre plants (cm)">
                 <HelpCircle className="h-4 w-4 text-muted-foreground" />
               </TooltipTrigger>
               <TooltipContent>
@@ -794,7 +806,7 @@ export function AssistantStepDates({
                   Rendement
                 </div>
                 <div className="font-medium">
-                  {rendement.quantite > 0 ? `~${formatQuantite(rendement.quantite, rendement.unite)}` : '-'}
+                  {rendement.quantite > 0 ? `~${formatQuantiteParUnite({ [rendement.unite]: rendement.quantite })}` : '-'}
                 </div>
               </div>
             </div>

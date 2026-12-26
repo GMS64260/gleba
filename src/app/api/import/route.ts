@@ -13,7 +13,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { nomItpDepuisSaisie } from '@/lib/itp-nom'
 import { requireAuthApi } from '@/lib/auth-utils'
-import { normalizeVarieteName } from '@/lib/normalize'
+import { nomEtCleReferentiel, normalizeVarieteName } from '@/lib/normalize'
 import { invalidateKpi } from '@/lib/kpi'
 import { rendementEffectif } from '@/lib/recolte/rendement-effectif'
 import { uniteQuantiteRecolte, type UniteQuantite } from '@/lib/recolte/projection'
@@ -21,7 +21,18 @@ import { lireUnitePrixGraine } from '@/lib/semences/cout-semis'
 import { enregistrerStockVariete } from '@/lib/stocks/stock-variete'
 import { MESSAGES_REFUS_DEMO, refusSiCompteDemo } from '@/lib/demo-garde'
 import { refusSiPasProprietaire } from '@/lib/exploitation/garde-session'
-import { whereReferentielCible } from '@/lib/referentiel-communaute'
+import { visibiliteReferentiel, whereReferentielCible } from '@/lib/referentiel-communaute'
+import { aucunEcart, compter, contenuDuFichier, pointsASavoir, refusFichierPartiel } from '@/lib/import/listes-partielles'
+import { champsDuFichier, dejaIdentique, dejaPresentes, lieuDesigne, referencesCitees } from '@/lib/import/lignes-partielles'
+import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
+import { verifierSuiviIndividuel } from '@/lib/verger/suivi-individuel'
+import { ErreurVerger } from '@/lib/verger/erreur'
+import { productifParDefaut } from '@/lib/tree-care-calendar'
+import { messageErreurCoordonnees } from '@/lib/geolocation'
+import { STATUTS_BIO } from '@/lib/statut-bio'
+import { statutRecolteEnum } from '@/lib/validations/recolte'
+import { achatsArbresImportes } from '@/lib/import/achats-arbres.server'
+import type { Prisma } from '@prisma/client'
 
 interface ImportData {
   version?: string
@@ -150,6 +161,9 @@ interface ImportData {
     annee?: number | null
     typeSol?: string | null
     retentionEau?: string | null
+    /** Nom de la parcelle, depuis l'export 1.3 : elle se retrouve par son nom dans un autre compte. */
+    parcelleNom?: string | null
+    [colonne: string]: unknown
   }>
   cultures?: Array<{
     id: number
@@ -188,6 +202,7 @@ interface ImportData {
     notes?: string | null
     /** Récolte saisie dont cette ligne est une part (scission), identifiant de l'export. */
     recolteOrigineId?: number | null
+    [colonne: string]: unknown
   }>
   fertilisations?: Array<{
     id: number
@@ -218,6 +233,8 @@ interface ImportData {
     rotation2D?: number
     couleur?: string | null
     notes?: string | null
+    parcelleNom?: string | null
+    [colonne: string]: unknown
   }>
   arbres?: Array<{
     id: number
@@ -239,6 +256,9 @@ interface ImportData {
     pollinisateur?: string | null
     couleur?: string | null
     notes?: string | null
+    parcelleNom?: string | null
+    zoneNom?: string | null
+    [colonne: string]: unknown
   }>
   associations?: Array<{
     id: string
@@ -269,6 +289,20 @@ interface ImportData {
   }>
 }
 
+/** Aperçu : l'import a tourné en entier, la transaction s'annule et seul son bilan reste. */
+class ApercuImport extends Error {
+  constructor(readonly bilan: unknown) { super('aperçu') }
+}
+
+const LISTES_REFERENTIEL = [
+  'familles', 'fournisseurs', 'especes', 'varietes', 'itps', 'rotations',
+  'rotationDetails', 'fertilisants', 'associations', 'associationDetails',
+] as const
+
+/**
+ * `?apercu=1` : ce que l'import ferait, sans rien écrire. L'écran l'affiche avant
+ * de demander confirmation (FB-RFW8YY, FB-IYNLL0).
+ */
 export async function POST(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
@@ -308,6 +342,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Format JSON invalide' }, { status: 400 })
     }
 
+    const refusFichier = refusFichierPartiel(data, LISTES_REFERENTIEL)
+    if (refusFichier) return NextResponse.json({ error: refusFichier }, { status: 400 })
+
     // Avant toute écriture : une dimension négative n'entre pas par l'import (D264).
     const refusNombres = refusNombresImportes(data)
     if (refusNombres) return NextResponse.json({ error: refusNombres }, { status: 400 })
@@ -331,8 +368,13 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    const apercu = request.nextUrl.searchParams.get('apercu') === '1'
+
     // Wrap all database operations in a transaction for atomicity
-    const result = await prisma.$transaction(async (tx) => {
+    const importer = async (tx: Prisma.TransactionClient) => {
+    // Deux envois du même fichier passent l'un après l'autre : le second
+    // reconnaît les lignes du premier.
+    await verrouillerStockCommercial(tx, userId)
     // Statistiques d'import
     const stats = {
       familles: 0,
@@ -453,6 +495,8 @@ export async function POST(request: NextRequest) {
           },
           create: {
             id: item.id,
+            // Sans cette clé, l'espèce reste introuvable « sans accent » (FB-8V5XOQ).
+            ...nomEtCleReferentiel(item.id),
             type: item.type ?? 'legume',
             familleId: item.familleId,
             nomLatin: item.nomLatin,
@@ -814,6 +858,21 @@ export async function POST(request: NextRequest) {
     // DONNÉES UTILISATEUR
     // ========================================
 
+    // Les colonnes suivent le schéma (`champsDuFichier`) : ce que l'export écrit
+    // revient. Les liens (parcelle, zone, planche, espèce…) sont vérifiés ici un
+    // à un ; introuvables, la ligne revient sans eux et le bilan le dit.
+    const ecarts = aucunEcart()
+    // Lignes du fichier que le compte porte déjà : ni recréées, ni modifiées.
+    let dejaPresents = 0
+    const [parcelles, zones, rotationsConnues, porteGreffes] = await Promise.all([
+      tx.parcelleGeo.findMany({ where: { userId }, select: { id: true, nom: true } }),
+      tx.zoneVerger.findMany({ where: { userId }, select: { id: true, nom: true } }),
+      tx.rotation.findMany({ where: { id: { in: referencesCitees(data.planches, 'rotationId') } }, select: { id: true } })
+        .then((lues) => new Set(lues.map((r) => r.id))),
+      tx.porteGreffe.findMany({ where: { id: { in: referencesCitees(data.arbres, 'porteGreffeId') }, AND: [visibiliteReferentiel(userId)] }, select: { id: true } })
+        .then((lus) => new Set(lus.map((p) => p.id))),
+    ])
+
     // 11. Planches (per-user unique by nom)
     // Incoming item.id is the planche name (from old exports or nom field)
     //
@@ -825,9 +884,30 @@ export async function POST(request: NextRequest) {
     // la fertilisation était sautée et la culture revenait sans planche (équipe
     // debug, D171).
     const plancheNameToIdMap = new Map<string, string>() // nom ou ancien id → cuid
+    /** Planches et cultures créées par cet import, sous leur ancien numéro. */
+    const revenues = { planches: [] as string[], cultures: [] as number[], arbres: [] as number[] }
     if (data.planches?.length) {
       for (const item of data.planches) {
         const plancheName = (item as { nom?: string | null }).nom || item.id // support both old (id) and new (nom) export formats
+        if (typeof plancheName !== 'string') continue
+        const { champs, illisibles } = champsDuFichier('Planche', item)
+        // La base refuse un statut bio inconnu, et tout l'import avec.
+        if (champs.statutBio !== undefined && !(STATUTS_BIO as readonly unknown[]).includes(champs.statutBio)) {
+          delete champs.statutBio
+          illisibles.push('statutBio')
+        }
+        const parcelleGeoId = lieuDesigne(parcelles, item.parcelleGeoId, item.parcelleNom)
+        const rotationId = item.rotationId && rotationsConnues.has(item.rotationId) ? item.rotationId : null
+        const donnees = {
+          ...champs,
+          nom: plancheName,
+          // Recalculée depuis les dimensions, comme à la création à l'écran :
+          // la surface du fichier était recopiée telle quelle, 400 m² pour 1 × 4 m (D204).
+          surface: surfaceRetenue(item.largeur, item.longueur, item.surface),
+          // Un lien absent du fichier, ou introuvable ici, laisse celui de la planche.
+          ...(parcelleGeoId || item.parcelleGeoId === null ? { parcelleGeoId } : {}),
+          ...(rotationId || item.rotationId === null ? { rotationId } : {}),
+        }
         const existing = await tx.planche.findUnique({
           where: {
             nom_userId: {
@@ -836,66 +916,45 @@ export async function POST(request: NextRequest) {
             },
           },
         })
+        const garder = (id: string) => {
+          plancheNameToIdMap.set(plancheName, id)
+          if (item.id) plancheNameToIdMap.set(item.id, id)
+        }
 
+        // Renommée depuis l'export : cherchée par son seul nom, elle revenait
+        // vide à côté d'elle-même. Son identifiant est unique partout.
+        const renommee = typeof item.id === 'string' && existing?.id !== item.id
+          ? await tx.planche.findFirst({ where: { id: item.id, userId }, select: { id: true } }) : null
+        if (renommee) {
+          garder(renommee.id)
+          dejaPresents++
+          continue
+        }
+
+        if (existing && dejaIdentique(existing, donnees)) {
+          garder(existing.id)
+          dejaPresents++
+          continue
+        }
         if (existing) {
           // Mettre à jour (appartient à l'utilisateur)
-          await tx.planche.update({
-            where: { id: existing.id },
-            data: {
-              rotationId: item.rotationId,
-              ilot: item.ilot,
-              // Recalculée depuis les dimensions, comme à la création à l'écran :
-              // la surface du fichier était recopiée telle quelle, 400 m² pour 1 × 4 m (D204).
-              surface: surfaceRetenue(item.largeur, item.longueur, item.surface),
-              largeur: item.largeur,
-              longueur: item.longueur,
-              posX: item.posX,
-              posY: item.posY,
-              rotation2D: item.rotation2D,
-              planchesInfluencees: item.planchesInfluencees,
-              notes: item.notes,
-              type: item.type,
-              irrigation: item.irrigation,
-              annee: item.annee,
-              typeSol: item.typeSol,
-              retentionEau: item.retentionEau,
-            },
-          })
-          plancheNameToIdMap.set(plancheName, existing.id)
-          if (item.id) plancheNameToIdMap.set(item.id, existing.id)
+          await tx.planche.update({ where: { id: existing.id }, data: donnees })
+          garder(existing.id)
+          ecarts.planchesRemplacees++
         } else {
           // Créer nouvelle planche (id auto-generated)
-          const created = await tx.planche.create({
-            data: {
-              nom: plancheName,
-              userId,
-              rotationId: item.rotationId,
-              ilot: item.ilot,
-              // Recalculée depuis les dimensions, comme à la création à l'écran :
-              // la surface du fichier était recopiée telle quelle, 400 m² pour 1 × 4 m (D204).
-              surface: surfaceRetenue(item.largeur, item.longueur, item.surface),
-              largeur: item.largeur,
-              longueur: item.longueur,
-              posX: item.posX,
-              posY: item.posY,
-              rotation2D: item.rotation2D,
-              planchesInfluencees: item.planchesInfluencees,
-              notes: item.notes,
-              type: item.type,
-              irrigation: item.irrigation,
-              annee: item.annee,
-              typeSol: item.typeSol,
-              retentionEau: item.retentionEau,
-            },
-          })
-          plancheNameToIdMap.set(plancheName, created.id)
-          if (item.id) plancheNameToIdMap.set(item.id, created.id)
+          const created = await tx.planche.create({ data: { ...donnees, userId } })
+          garder(created.id)
+          if (typeof item.id === 'string') revenues.planches.push(item.id)
+          if (item.parcelleGeoId && !parcelleGeoId) ecarts.sansParcelle++
+          if (item.rotationId && !rotationId) ecarts.sansRotation++
         }
+        ecarts.illisibles += illisibles.length
         stats.planches++
       }
     }
 
-    // 12. Cultures (ID auto-généré - toujours créer de nouvelles)
+    // 12. Cultures (ID auto-généré : créées, sauf celles que le compte porte déjà)
     //
     // Revue de sécurité du 2026-11-11 : une référence du fichier (espèce,
     // itinéraire, variété) ne rattache une ligne du compte qu'à une entrée qu'il
@@ -904,33 +963,20 @@ export async function POST(request: NextRequest) {
     // contenu sortait ensuite embarqué dans les lectures. L'entrée privée
     // d'autrui est traitée comme absente. Un administrateur atteint tout.
     if (data.cultures?.length) {
+      const pretes = []
       for (const item of data.cultures) {
         const especeExists = await tx.espece.findFirst({ where: whereReferentielCible(item.especeId, userId, isAdmin), select: { id: true } })
         if (!especeExists) continue
 
         // Resolve planche name → cuid (support old exports with name-based plancheId)
+        let plancheId: string | null = null
         if (item.plancheId) {
-          // First check if it's already a cuid in the map values
-          const resolvedId = plancheNameToIdMap.get(item.plancheId)
-          if (resolvedId) {
-            item.plancheId = resolvedId
-          } else {
+          plancheId = plancheNameToIdMap.get(item.plancheId)
             // Try to find by cuid directly (new export format)
-            const plancheExists = await tx.planche.findFirst({
-              where: { id: item.plancheId, userId },
-            })
-            if (!plancheExists) {
-              // Try to find by nom (old export format)
-              const plancheByNom = await tx.planche.findUnique({
-                where: { nom_userId: { nom: item.plancheId, userId } },
-              })
-              if (plancheByNom) {
-                item.plancheId = plancheByNom.id
-              } else {
-                item.plancheId = null
-              }
-            }
-          }
+            ?? (await tx.planche.findFirst({ where: { id: item.plancheId, userId } }))?.id
+            // Try to find by nom (old export format)
+            ?? (await tx.planche.findUnique({ where: { nom_userId: { nom: item.plancheId, userId } } }))?.id
+            ?? null
         }
 
         // Références de référentiel absentes de l'instance cible : les dégrader,
@@ -943,59 +989,40 @@ export async function POST(request: NextRequest) {
         // voyait « Impossible d'importer les données » — ni planches, ni cultures,
         // ni récoltes, aucune ligne écrite. Le traitement appliqué à `plancheId`
         // juste au-dessus manquait ici.
-        if (item.itpId) {
-          const itpExists = await tx.iTP.findFirst({ where: whereReferentielCible(item.itpId, userId, isAdmin), select: { id: true } })
-          if (!itpExists) {
-            item.itpId = null
-            stats.culturesItpIgnore += 1
-          }
-        }
-        if (item.varieteId) {
-          const varieteExists = await tx.variete.findFirst({
-            where: whereReferentielCible(item.varieteId, userId, isAdmin),
-            select: { id: true },
-          })
-          if (!varieteExists) {
-            item.varieteId = null
-            stats.culturesVarieteIgnore += 1
-          }
-        }
-
-        // Créer une nouvelle culture (ne pas écraser les existantes)
-        const created = await tx.culture.create({
-          data: {
-            userId,
-            especeId: item.especeId,
-            varieteId: item.varieteId,
-            itpId: item.itpId,
-            plancheId: item.plancheId,
-            annee: item.annee,
-            dateSemis: item.dateSemis ? new Date(item.dateSemis) : null,
-            datePlantation: item.datePlantation ? new Date(item.datePlantation) : null,
-            dateRecolte: item.dateRecolte ? new Date(item.dateRecolte) : null,
-            semisFait: item.semisFait ?? false,
-            plantationFaite: item.plantationFaite ?? false,
-            recolteFaite: item.recolteFaite ?? false,
-            terminee: item.terminee,
-            quantite: item.quantite,
-            nbRangs: item.nbRangs,
-            longueur: item.longueur,
-            espacement: item.espacement,
-            finRecolte: item.finRecolte ? new Date(item.finRecolte) : null,
-            aFaire: item.aFaire,
-            dPlanif: item.dPlanif,
-            aIrriguer: item.aIrriguer,
-            derniereIrrigation: item.derniereIrrigation ? new Date(item.derniereIrrigation) : null,
-            notes: item.notes,
-          },
+        const itp = item.itpId
+          ? await tx.iTP.findFirst({ where: whereReferentielCible(item.itpId, userId, isAdmin), select: { id: true } })
+          : null
+        const variete = item.varieteId
+          ? await tx.variete.findFirst({ where: whereReferentielCible(item.varieteId, userId, isAdmin), select: { id: true } })
+          : null
+        const { champs, illisibles } = champsDuFichier('Culture', item)
+        pretes.push({
+          item, illisibles,
+          donnees: { ...champs, especeId: item.especeId, varieteId: variete ? item.varieteId : null, itpId: itp ? item.itpId : null, plancheId },
         })
+      }
+      const duCompte = await tx.culture.findMany({ where: { userId } })
+      const presentes = dejaPresentes('Culture', duCompte, pretes.map((p) => p.donnees))
+      for (const [rang, { item, illisibles, donnees }] of pretes.entries()) {
+        const presente = presentes.get(rang)
+        if (presente !== undefined) {
+          // Ses récoltes nouvelles se rattachent à elle.
+          cultureIdMap.set(item.id, presente)
+          dejaPresents++
+          continue
+        }
+        const created = await tx.culture.create({ data: { ...donnees, userId } })
         // Garder le mapping ancien ID -> nouveau ID pour les recoltes
         cultureIdMap.set(item.id, created.id)
+        if (Number.isInteger(item.id) && !duCompte.some((culture) => culture.id === item.id)) revenues.cultures.push(item.id)
+        if (item.itpId && !donnees.itpId) stats.culturesItpIgnore += 1
+        if (item.varieteId && !donnees.varieteId) stats.culturesVarieteIgnore += 1
+        ecarts.illisibles += illisibles.length
         stats.cultures++
       }
     }
 
-    // 13. Récoltes (ID auto-généré - créer de nouvelles avec le bon cultureId)
+    // 13. Récoltes (ID auto-généré, avec le bon cultureId)
     if (data.recoltes?.length) {
       // L'unité d'une récolte est figée à la saisie : l'export l'emporte, et
       // l'import la perdait (relue en kilos). On reprend celle du fichier quand
@@ -1012,6 +1039,7 @@ export async function POST(request: NextRequest) {
       const surchargeParEspece = new Map(
         surchargesRendement.map((l) => [l.especeId, { rendement: l.rendement, uniteRendement: l.uniteRendement }]),
       )
+      const pretes = []
       for (const item of data.recoltes) {
         // Trouver le nouvel ID de la culture
         // Un lot d'inventaire n'a pas de culture ; un lot de culture non importée est écarté.
@@ -1024,29 +1052,56 @@ export async function POST(request: NextRequest) {
         })
         if (!especeExists) continue
 
+        // eslint-disable-next-line no-restricted-syntax -- noms de modèles Prisma, sans accent par construction
+        const { champs, illisibles } = champsDuFichier('Recolte', item)
+        const { date, quantite } = champs
+        // Sans date ni quantité lisibles, ce n'est pas une récolte : datée du jour, elle fausserait l'année.
+        if (!(date instanceof Date) || typeof quantite !== 'number') continue
+        // Réservé aux bons de livraison et à la boutique, qui ne sont pas dans le fichier.
+        delete champs.stockDisponibleCommercial
+        delete champs.sourceStockOrigine
+        const statut = statutRecolteEnum.safeParse(champs.statut)
+        const bio = champs.statutBioSnapshot
         const unite: UniteQuantite =
           item.unite && UNITES_QUANTITE.has(item.unite)
             ? (item.unite as UniteQuantite)
             : uniteQuantiteRecolte(
                 rendementEffectif(especeExists, surchargeParEspece.get(item.especeId)).uniteRendement,
               )
-
-        const cree = await tx.recolte.create({
-          data: {
-            userId,
+        pretes.push({
+          item, illisibles,
+          partielle: typeof item.stockDisponibleCommercial === 'number' && item.stockDisponibleCommercial < quantite,
+          donnees: {
+            ...champs,
+            date, quantite, unite,
             especeId: item.especeId,
-            cultureId: newCultureId,
-            date: new Date(item.date),
+            cultureId: newCultureId ?? null,
+            // Un lot vendu, perdu ou consommé revenait en stock.
+            statut: statut.success ? statut.data : 'en_stock',
+            // Le prix d'une vente sans son écriture compterait à la TVA et au
+            // fichier des écritures, pas au chiffre d'affaires.
+            ...(statut.data === 'vendu' ? { prixKg: null, prixTotal: null } : {}),
+            statutBioSnapshot: (STATUTS_BIO as readonly unknown[]).includes(bio) ? (bio as string) : null,
             // Lot d'inventaire : saisi à sa date, comme à sa création par le comptage.
-            ...(newCultureId == null ? { createdAt: new Date(item.date) } : {}),
-            quantite: item.quantite,
-            unite,
-            notes: item.notes,
+            ...(newCultureId == null && champs.createdAt === undefined ? { createdAt: date } : {}),
           },
-          select: { id: true },
         })
+      }
+      // eslint-disable-next-line no-restricted-syntax -- noms de modèles Prisma, sans accent par construction
+      const presentes = dejaPresentes('Recolte', await tx.recolte.findMany({ where: { userId } }), pretes.map((p) => p.donnees))
+      for (const [rang, { item, illisibles, partielle, donnees }] of pretes.entries()) {
+        const presente = presentes.get(rang)
+        if (presente !== undefined) {
+          if (typeof item.id === 'number') recolteIdMap.set(item.id, presente)
+          dejaPresents++
+          continue
+        }
+        const cree = await tx.recolte.create({ data: { ...donnees, userId }, select: { id: true } })
         if (typeof item.id === 'number') recolteIdMap.set(item.id, cree.id)
         if (item.recolteOrigineId != null) partsARelier.push({ id: cree.id, origine: item.recolteOrigineId })
+        if (donnees.statut === 'vendu') ecarts.vendues++
+        if (partielle && donnees.statut === 'en_stock') ecarts.partielles++
+        ecarts.illisibles += illisibles.length
         stats.recoltes++
       }
       // Lignée, en seconde passe : dans le fichier, une part peut précéder la
@@ -1060,29 +1115,23 @@ export async function POST(request: NextRequest) {
 
     // 14. Fertilisations
     if (data.fertilisations?.length) {
+      const pretes = []
       for (const item of data.fertilisations) {
         // Resolve planche name → cuid
-        let resolvedPlancheId = item.plancheId
-        const mappedId = plancheNameToIdMap.get(item.plancheId)
-        if (mappedId) {
-          resolvedPlancheId = mappedId
-        } else {
-          const plancheExists = await tx.planche.findFirst({
-            where: { id: item.plancheId, userId },
-          })
-          if (!plancheExists) {
-            const plancheByNom = await tx.planche.findUnique({
-              where: { nom_userId: { nom: item.plancheId, userId } },
-            })
-            if (plancheByNom) {
-              resolvedPlancheId = plancheByNom.id
-            } else {
-              continue
-            }
-          }
-        }
+        const plancheId = plancheNameToIdMap.get(item.plancheId)
+          ?? (await tx.planche.findFirst({ where: { id: item.plancheId, userId } }))?.id
+          ?? (await tx.planche.findUnique({ where: { nom_userId: { nom: item.plancheId, userId } } }))?.id
+        if (!plancheId) continue
         const fertilisantExists = await tx.fertilisant.findUnique({ where: { id: item.fertilisantId } })
         if (!fertilisantExists) continue
+        const { champs, illisibles } = champsDuFichier('Fertilisation', item)
+        const { date, quantite } = champs
+        if (!(date instanceof Date) || typeof quantite !== 'number') continue
+        pretes.push({ illisibles, donnees: { ...champs, date, quantite, plancheId, fertilisantId: item.fertilisantId } })
+      }
+      const presentes = dejaPresentes('Fertilisation', await tx.fertilisation.findMany({ where: { userId } }), pretes.map((p) => p.donnees))
+      for (const [rang, { illisibles, donnees }] of pretes.entries()) {
+        if (presentes.has(rang)) { dejaPresents++; continue }
 
         // TODO auto-compta : seul point de création de Fertilisation (pas de
         // route CRUD dédiée). Création en masse dans une transaction d'import :
@@ -1090,16 +1139,8 @@ export async function POST(request: NextRequest) {
         // (le helper ouvre sa propre transaction et créerait des écritures même
         // en cas de rollback de l'import). À brancher quand une route CRUD
         // fertilisation existera, ou en post-traitement après commit.
-        await tx.fertilisation.create({
-          data: {
-            userId,
-            plancheId: resolvedPlancheId,
-            fertilisantId: item.fertilisantId,
-            date: new Date(item.date),
-            quantite: item.quantite,
-            notes: item.notes,
-          },
-        })
+        await tx.fertilisation.create({ data: { ...donnees, userId } })
+        ecarts.illisibles += illisibles.length
         stats.fertilisations++
       }
     }
@@ -1138,69 +1179,119 @@ export async function POST(request: NextRequest) {
           notes: typeof item.notes === 'string' ? item.notes : null,
           ...mesures,
         }
+        const presente = await tx.analyseSol.findUnique({ where: { nom_userId: { nom, userId } } })
+        if (presente && dejaIdentique(presente, champs)) { dejaPresents++; continue }
         await tx.analyseSol.upsert({
           where: { nom_userId: { nom, userId } },
           create: { nom, userId, ...champs },
           update: champs,
         })
+        if (presente) ecarts.analysesRemplacees++
         stats.analyses++
       }
     }
 
     // 15. Objets jardin
     if (data.objetsJardin?.length) {
+      const pretes = []
       for (const item of data.objetsJardin) {
-        await tx.objetJardin.create({
-          data: {
-            userId,
-            nom: item.nom,
-            type: item.type,
-            largeur: item.largeur,
-            longueur: item.longueur,
-            posX: item.posX,
-            posY: item.posY,
-            rotation2D: item.rotation2D ?? 0,
-            couleur: item.couleur,
-            notes: item.notes,
-          },
+        const { champs, illisibles } = champsDuFichier('ObjetJardin', item)
+        const { type, largeur, longueur, posX, posY } = champs
+        if (typeof type !== 'string' || typeof largeur !== 'number' || typeof longueur !== 'number' || typeof posX !== 'number' || typeof posY !== 'number') continue
+        const parcelleGeoId = lieuDesigne(parcelles, item.parcelleGeoId, item.parcelleNom)
+        pretes.push({
+          illisibles, sansParcelle: Boolean(item.parcelleGeoId) && !parcelleGeoId,
+          donnees: { ...champs, type, largeur, longueur, posX, posY, parcelleGeoId },
         })
+      }
+      const presentes = dejaPresentes('ObjetJardin', await tx.objetJardin.findMany({ where: { userId } }), pretes.map((p) => p.donnees))
+      for (const [rang, { illisibles, sansParcelle, donnees }] of pretes.entries()) {
+        if (presentes.has(rang)) { dejaPresents++; continue }
+        await tx.objetJardin.create({ data: { ...donnees, userId } })
+        if (sansParcelle) ecarts.sansParcelle++
+        ecarts.illisibles += illisibles.length
         stats.objetsJardin++
       }
     }
 
     // 16. Arbres
     if (data.arbres?.length) {
+      const pretes = []
       for (const item of data.arbres) {
+        const { champs, illisibles } = champsDuFichier('Arbre', item)
+        const { nom, type } = champs
+        if (typeof nom !== 'string' || typeof type !== 'string') continue
         // Même règle que les cultures : l'espèce de référence doit être visible
         // par le compte, sinon l'arbre est créé sans elle (le nom saisi reste).
         const especeArbreVisible = item.especeId
           ? await tx.espece.findFirst({ where: whereReferentielCible(item.especeId, userId, isAdmin), select: { id: true } })
           : null
-        await tx.arbre.create({
-          data: {
-            userId,
-            nom: item.nom,
-            type: item.type,
+        const espece = typeof champs.espece === 'string' ? champs.espece : null
+        const datePlantation = champs.datePlantation instanceof Date ? champs.datePlantation : null
+        // Une position à moitié remplie ou hors du globe rendait la fiche impossible à enregistrer.
+        const gpsRefuse = messageErreurCoordonnees((champs.gpsLat as number | null | undefined) ?? null, (champs.gpsLng as number | null | undefined) ?? null) !== null
+        let parcelleGeoId = lieuDesigne(parcelles, item.parcelleGeoId, item.parcelleNom)
+        const sansParcelle = Boolean(item.parcelleGeoId) && !parcelleGeoId
+        let suiviEnLot = false
+        if (parcelleGeoId && espece) {
+          try {
+            await verifierSuiviIndividuel(tx, userId, parcelleGeoId, [espece])
+          } catch (erreur) {
+            if (!(erreur instanceof ErreurVerger)) throw erreur
+            parcelleGeoId = null
+            suiviEnLot = true
+          }
+        }
+        const zoneId = lieuDesigne(zones, item.zoneId, item.zoneNom)
+        const porteGreffeId = typeof item.porteGreffeId === 'string' && porteGreffes.has(item.porteGreffeId) ? item.porteGreffeId : null
+        pretes.push({
+          ancienId: item.id, illisibles, gpsRefuse, sansParcelle, suiviEnLot,
+          sansZone: item.zoneId != null && zoneId === null,
+          sansPorteGreffe: Boolean(item.porteGreffeId) && !porteGreffeId,
+          donnees: {
+            ...champs,
+            nom, type,
+            // Position du plan obligatoire en base : l'origine, comme un arbre créé hors du plan.
+            posX: typeof champs.posX === 'number' ? champs.posX : 0,
+            posY: typeof champs.posY === 'number' ? champs.posY : 0,
+            // Le défaut de la base est « productif » : un arbre de l'année le devenait.
+            productif: typeof champs.productif === 'boolean' ? champs.productif : productifParDefaut(espece, datePlantation),
+            ...(gpsRefuse ? { gpsLat: null, gpsLng: null } : {}),
             especeId: especeArbreVisible?.id ?? null,
-            espece: item.espece,
-            variete: item.variete,
-            portGreffe: item.portGreffe,
-            fournisseur: item.fournisseur,
-            dateAchat: item.dateAchat ? new Date(item.dateAchat) : null,
-            datePlantation: item.datePlantation ? new Date(item.datePlantation) : null,
-            age: item.age,
-            posX: item.posX,
-            posY: item.posY,
-            envergure: item.envergure ?? 2,
-            hauteur: item.hauteur,
-            etat: item.etat,
-            pollinisateur: item.pollinisateur,
-            couleur: item.couleur,
-            notes: item.notes,
+            parcelleGeoId, zoneId, porteGreffeId,
           },
         })
+      }
+      const duCompte = await tx.arbre.findMany({ where: { userId } })
+      const presentes = dejaPresentes('Arbre', duCompte, pretes.map((p) => p.donnees))
+      const ecrireAchat = await achatsArbresImportes(tx, userId, new Set(duCompte.map((arbre) => arbre.id)))
+      for (const [rang, { ancienId, illisibles, gpsRefuse, sansParcelle, suiviEnLot, sansZone, sansPorteGreffe, donnees }] of pretes.entries()) {
+        if (presentes.has(rang)) { dejaPresents++; continue }
+        const arbre = await tx.arbre.create({ data: { ...donnees, userId } })
+        if (Number.isInteger(ancienId) && !duCompte.some((a) => a.id === ancienId)) revenues.arbres.push(ancienId)
+        if (await ecrireAchat(arbre)) ecarts.depenses++
+        if (sansParcelle) ecarts.sansParcelle++
+        if (suiviEnLot) ecarts.suivisEnLot++
+        if (sansZone) ecarts.sansZone++
+        if (sansPorteGreffe) ecarts.sansPorteGreffe++
+        if (gpsRefuse) ecarts.gps++
+        ecarts.illisibles += illisibles.length
         stats.arbres++
       }
+    }
+
+    // Un traitement survit à la suppression des cultures et des arbres (registre),
+    // et vise leur ancien numéro : son délai avant récolte ne bloque plus ceux qui
+    // reviennent.
+    if (revenues.cultures.length + revenues.planches.length + revenues.arbres.length > 0) {
+      ecarts.traitements = await tx.intervention.count({ where: {
+        userId, type: 'traitement_phyto', fait: true,
+        OR: [
+          { cultureId: { in: revenues.cultures } },
+          { cultureId: null, plancheId: { in: revenues.planches } },
+          { arbreId: { in: revenues.arbres } },
+        ],
+      } })
     }
 
     // Une référence retirée n'est pas un enregistrement importé. Garder ces
@@ -1211,29 +1302,53 @@ export async function POST(request: NextRequest) {
     // Pour tout autre compte ce ne sont pas des lignes « ignorées » : comptées,
     // elles noyaient les vraies pertes (« 1 importé, 2271 ignorés » pour une
     // seule fertilisation perdue, D171).
-    const clesReferentiel = new Set<string>([
-      'familles', 'fournisseurs', 'especes', 'varietes', 'itps', 'rotations',
-      'rotationDetails', 'fertilisants', 'associations', 'associationDetails',
-    ])
+    const clesReferentiel = new Set<string>(LISTES_REFERENTIEL)
     const totalPropose = (Object.keys(enregistrements) as Array<keyof typeof enregistrements>)
       .filter((cle) => isAdmin || !clesReferentiel.has(cle))
       .reduce((total, cle) => total + (data[cle]?.length ?? 0), 0)
       + (isAdmin ? (data.associations ?? []).reduce((total, association) => total + (association.details?.length ?? 0), 0) : 0)
-    const ignores = totalPropose - totalImported
+    const ignores = totalPropose - totalImported - dejaPresents
     const referencesRetirees = culturesItpIgnore + culturesVarieteIgnore
 
     // Plus de plan d'arrosage généré à l'import (refonte du 2026-10-10) : le
     // besoin du jour se calcule depuis le bilan hydrique (src/lib/irrigation/a-arroser.ts).
     const irrigationsCreated = 0
 
-    return {
+    const bilan = {
       totalImported,
       ignores,
+      dejaPresents,
       referencesRetirees,
+      avertissements: pointsASavoir(ecarts),
       irrigationsCreated,
       stats,
     }
-    }, { timeout: 60000 }) // 60 second timeout for bulk import
+    if (apercu) throw new ApercuImport(bilan)
+    return bilan
+    }
+    const result = await prisma.$transaction(importer, { timeout: 60000 }) // 60 second timeout for bulk import
+      .catch((erreur) => {
+        if (erreur instanceof ApercuImport) return erreur.bilan as Awaited<ReturnType<typeof importer>>
+        throw erreur
+      })
+    const pluriel = (nombre: number) => (nombre > 1 ? 's' : '')
+    const references = result.referencesRetirees > 1 ? `${result.referencesRetirees} itinéraires ou variétés absents de ce compte ont été retirés des cultures importées.`
+      : result.referencesRetirees === 1 ? 'Un itinéraire ou une variété absent de ce compte a été retiré d’une culture importée.' : ''
+    const reponse = {
+      success: true,
+      crees: result.totalImported,
+      ignores: result.ignores,
+      dejaPresents: result.dejaPresents,
+      referencesRetirees: result.referencesRetirees,
+      avertissements: result.avertissements,
+      stats: {
+        ...result.stats,
+        irrigations: result.irrigationsCreated,
+      },
+    }
+    if (apercu) {
+      return NextResponse.json({ ...reponse, apercu: true, contenu: contenuDuFichier(data), avertissements: [...result.avertissements, ...(references ? [references] : [])] })
+    }
 
     // Auto-compta (post-commit) : les fertilisations n'ont pas de route CRUD,
     // l'import est leur seul point de création. On génère ici les écritures
@@ -1266,18 +1381,11 @@ export async function POST(request: NextRequest) {
     invalidateKpi(userId)
 
     return NextResponse.json({
-      success: true,
-      message: `${result.totalImported} enregistrement${result.totalImported > 1 ? 's' : ''} importé${result.totalImported > 1 ? 's' : ''}`
-        + (result.ignores > 0 ? `, ${result.ignores} ignoré${result.ignores > 1 ? 's' : ''}` : '')
-        + (result.referencesRetirees > 1 ? `. ${result.referencesRetirees} itinéraires ou variétés absents de ce compte ont été retirés des cultures importées.`
-          : result.referencesRetirees === 1 ? '. Un itinéraire ou une variété absent de ce compte a été retiré d’une culture importée.' : ''),
-      crees: result.totalImported,
-      ignores: result.ignores,
-      referencesRetirees: result.referencesRetirees,
-      stats: {
-        ...result.stats,
-        irrigations: result.irrigationsCreated,
-      },
+      ...reponse,
+      message: `${compter(result.totalImported, ['enregistrement importé', 'enregistrements importés'])}`
+        + (result.dejaPresents > 0 ? `, ${result.dejaPresents} déjà présent${pluriel(result.dejaPresents)} et laissé${pluriel(result.dejaPresents)} tel${pluriel(result.dejaPresents)} quel${pluriel(result.dejaPresents)}` : '')
+        + (result.ignores > 0 ? `, ${result.ignores} ignoré${pluriel(result.ignores)}` : '')
+        + (references ? `. ${references}` : ''),
     })
   } catch (error) {
     console.error('Erreur import:', error)

@@ -41,11 +41,18 @@ export interface AnneeModule {
 export function useAnneeModule({
   cleStockage,
   annees,
+  memoriserLien = false,
 }: {
   /** Clé `localStorage` de la préférence du module. */
   cleStockage: string
   /** Années admises (une valeur hors plage, dans l'URL ou mémorisée, est ignorée). */
   annees: number[]
+  /**
+   * Un lien qui porte l'année devient la préférence du module (élevage, D342) :
+   * ses onglets reconstruisent leur adresse sans elle, l'année se perdait au
+   * premier changement d'onglet.
+   */
+  memoriserLien?: boolean
 }): AnneeModule {
   const searchParams = useSearchParams()
   const pathname = usePathname()
@@ -62,6 +69,17 @@ export function useAnneeModule({
       setRestauree(true)
     }
   }, [cleStockage])
+
+  const anneeDuLien = memoriserLien && anneeUrl && annees.some((a) => String(a) === anneeUrl) ? anneeUrl : null
+  React.useEffect(() => {
+    if (!anneeDuLien) return
+    try {
+      localStorage.setItem(cleStockage, anneeAMemoriser(Number(anneeDuLien)))
+    } catch {
+      // ignore
+    }
+    setAnneeMemorisee(anneeDuLien)
+  }, [anneeDuLien, cleStockage])
 
   const annee = resolveDashboardYear({
     queryValue: anneeUrl,

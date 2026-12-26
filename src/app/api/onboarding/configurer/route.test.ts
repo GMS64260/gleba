@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   arbreCount: vi.fn(),
   arbreCreate: vi.fn(),
   especeFindFirst: vi.fn(),
+  especeAnimaleFindMany: vi.fn(),
   lotCount: vi.fn(),
   lotCreate: vi.fn(),
   cultureCount: vi.fn(),
@@ -44,9 +45,11 @@ vi.mock("@/lib/prisma", () => {
     planche: { count: mocks.plancheCount, create: mocks.plancheCreate },
     arbre: { count: mocks.arbreCount, create: mocks.arbreCreate },
     espece: { findFirst: mocks.especeFindFirst },
+    especeAnimale: { findMany: mocks.especeAnimaleFindMany },
     lotAnimaux: { count: mocks.lotCount, create: mocks.lotCreate },
     culture: { count: mocks.cultureCount },
     userPreference: { findUnique: mocks.prefFindUnique },
+    $executeRaw: async () => 1,
     $transaction: (cb: (tx: unknown) => Promise<unknown>) => cb(client),
   }
   return { default: client }
@@ -76,6 +79,9 @@ describe("POST /api/onboarding/configurer", () => {
     mocks.plancheCreate.mockImplementation(async ({ data }: { data: { nom: string } }) => ({ id: "pl-1", nom: data.nom }))
     mocks.arbreCount.mockResolvedValue(0)
     mocks.especeFindFirst.mockResolvedValue(null)
+    // Le catalogue connaît par défaut toutes les espèces demandées.
+    mocks.especeAnimaleFindMany.mockImplementation(async ({ where }: { where: { AND: [{ id: { in: string[] } }] } }) =>
+      where.AND[0].id.in.map((id) => ({ id })))
     mocks.arbreCreate.mockImplementation(async ({ data }: { data: { nom: string } }) => ({ id: 7, nom: data.nom }))
     mocks.lotCount.mockResolvedValue(0)
     mocks.lotCreate.mockImplementation(async ({ data }: { data: { nom: string } }) => ({ id: 3, nom: data.nom }))
@@ -225,6 +231,30 @@ describe("POST /api/onboarding/configurer", () => {
     expect(mocks.plancheCreate.mock.calls[0][0].data.surface).toBe(12)
     expect(mocks.arbreCreate.mock.calls[0][0].data.productif).toBe(false)
     expect(mocks.lotCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it("espèce absente du catalogue de l'installation : refus nommé, rien n'est créé (FB-3XVMZ7)", async () => {
+    mocks.especeAnimaleFindMany.mockResolvedValue([{ id: "brebis" }])
+    const res = await POST(
+      request({
+        etape: "production",
+        planche: { nom: "Planche 1" },
+        arbre: { espece: "Pommier" },
+        cheptel: [
+          { especeAnimaleId: "poule_pondeuse", effectif: 12 },
+          { especeAnimaleId: "brebis", effectif: 4 },
+        ],
+      }),
+    )
+    expect(res.status).toBe(409)
+    const j = await res.json()
+    expect(j.champ).toBe("cheptel")
+    expect(j.error).toContain("« Poules pondeuses » : espèce absente du catalogue de cette installation. Décochez cet animal")
+    expect(j.error).toContain("Rien n'a été enregistré.")
+    expect(j.error).not.toContain("Brebis")
+    expect(mocks.plancheCreate).not.toHaveBeenCalled()
+    expect(mocks.arbreCreate).not.toHaveBeenCalled()
+    expect(mocks.lotCreate).not.toHaveBeenCalled()
   })
 
   it("est idempotente : ne duplique rien au rejeu d'une étape reprise", async () => {

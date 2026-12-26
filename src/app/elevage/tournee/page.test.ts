@@ -7,7 +7,8 @@ import TourneePage from "./page"
 import type { TacheTournee } from "@/lib/elevage/offline-tournee"
 
 vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => null }))
-vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }))
+const toast = vi.hoisted(() => vi.fn())
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: "u1" } }, status: "authenticated" }) }))
 vi.mock("@/lib/elevage/offline-tournee", () => ({
   ajouterOperation: vi.fn(),
@@ -95,7 +96,7 @@ describe("Tournée : formulaire accessible et libellés français", () => {
     expect(formulaire.queryByRole("combobox", { name: "Lot" })).toBeNull()
     expect(formulaire.getByRole("combobox", { name: "Animal" })).toBeTruthy()
     expect((formulaire.getByRole("button", { name: "Créer" }) as HTMLButtonElement).disabled).toBe(true)
-    await choisir("Animal", "Animal fictif")
+    await choisir("Animal", "Animal fictif · TEST-42")
     fireEvent.change(formulaire.getByLabelText("Titre"), { target: { value: "Contrôle fictif" } })
     const corps = await enregistrer(dialogue)
     expect(corps).toMatchObject({ animalId: 42, lotId: null, categorie: "controle", priorite: "normale" })
@@ -160,7 +161,68 @@ describe("Tournée : formulaire accessible et libellés français", () => {
     expect(screen.getByLabelText("N° de boucle / RFID")).toBe(champ)
     fireEvent.change(champ, { target: { value: "TEST-42" } })
     fireEvent.click(screen.getByRole("button", { name: "Rechercher l’animal" }))
-    expect(await screen.findByRole("link", { name: "Animal fictif · Ovin" })).toBeTruthy()
+    expect(await screen.findByRole("link", { name: "Animal fictif · TEST-42 · Ovin" })).toBeTruthy()
     expect(fetchMock).toHaveBeenCalledWith("/api/elevage/scan?code=TEST-42")
+  })
+})
+
+describe("Tournée : l'animal visé et l'animal cherché", () => {
+  const champ = () => screen.getByRole<HTMLInputElement>("textbox", { name: "N° de boucle / RFID" })
+  const chercher = (numero: string) => {
+    fireEvent.change(champ(), { target: { value: numero } })
+    fireEvent.click(screen.getByRole("button", { name: "Rechercher l’animal" }))
+  }
+  const surScan = (repondre: (url: string) => Promise<Response>) => {
+    const autres = fetchMock.getMockImplementation()!
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>((url, init) => (String(url).startsWith("/api/elevage/scan?") ? repondre(String(url)) : autres(url, init))))
+  }
+  const trouve = (nom: string) => Response.json({ data: { id: 42, nom, identifiant: null, especeAnimale: { nom: "Ovin" } } })
+
+  it("après une coupure, le numéro saisi n'ouvre plus la fiche de l'animal d'avant (FB-9Z6PIX)", async () => {
+    let coupure = false
+    surScan(async () => { if (coupure) throw new TypeError("réseau"); return trouve("Première") })
+    render(createElement(TourneePage))
+    chercher("TEST-1")
+    expect(await screen.findByRole("link", { name: /Première/ })).toBeTruthy()
+    coupure = true
+    chercher("TEST-2")
+    expect(await screen.findByText(/Recherche impossible pour le moment/)).toBeTruthy()
+    expect(screen.queryByRole("link", { name: /Première/ })).toBeNull()
+  })
+
+  it("une réponse en retard ne remplace pas la recherche suivante, et un numéro inconnu le dit", async () => {
+    let premiere: (r: Response) => void = () => {}
+    surScan(async (url) => (url.endsWith("LENT") ? new Promise<Response>((r) => { premiere = r }) : Response.json({ error: "introuvable" }, { status: 404 })))
+    render(createElement(TourneePage))
+    chercher("LENT")
+    chercher("INCONNU")
+    expect(await screen.findByText("Aucun animal ne porte le numéro INCONNU.")).toBeTruthy()
+    premiere(trouve("Trop tard"))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByText(/Trop tard/)).toBeNull()
+  })
+
+  it("deux tâches de même titre se distinguent par leur animal, bouton compris (FB-06KCK4)", async () => {
+    const tache = (id: string, plus: object) => ({ id, titre: "Vérifier l'abreuvoir", description: null, categorie: "controle", priorite: "normale", animalId: null, lotId: null, prochaineEcheance: "2026-12-26T09:00:00Z", recurrenceJours: null, ...plus })
+    taches = [tache("a", { animalId: 1, cible: "Brune · FR-0001" }), tache("b", { animalId: 2 }), tache("c", {})]
+    render(createElement(TourneePage))
+    expect(await screen.findByRole("button", { name: "Fait : Vérifier l'abreuvoir, Brune · FR-0001" })).toBeTruthy()
+    // Gardée hors connexion par une version plus ancienne : au moins le numéro.
+    expect(screen.getByRole("button", { name: "Fait : Vérifier l'abreuvoir, Animal #2" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Fait : Vérifier l'abreuvoir, Toute l’exploitation" })).toBeTruthy()
+  })
+
+  it("une création coupée le dit et garde la saisie ; les listes se relisent au retour du réseau", async () => {
+    const dialogue = await ouvrir()
+    fireEvent.change(within(dialogue).getByLabelText("Titre"), { target: { value: "Contrôle fictif" } })
+    const autres = fetchMock.getMockImplementation()!
+    const appels: string[] = []
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => { appels.push(String(url)); if (init?.method === "POST") throw new TypeError("réseau"); return autres(url, init) }))
+    fireEvent.click(within(dialogue).getByRole("button", { name: "Créer" }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Connexion interrompue" })))
+    expect(within(dialogue).getByLabelText<HTMLInputElement>("Titre").value).toBe("Contrôle fictif")
+    appels.length = 0
+    window.dispatchEvent(new Event("online"))
+    await waitFor(() => expect(appels).toContain("/api/elevage/lots"))
   })
 })

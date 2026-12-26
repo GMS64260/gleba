@@ -1,6 +1,7 @@
 /**
  * API Export des données
- * GET /api/export?format=json — potager + référentiels (format relu par l'import partiel)
+ * GET /api/export?format=json — potager, objets du plan, arbres du verger et référentiels
+ *   (format relu par l'import partiel ; listes nommées à l'écran par src/lib/import/listes-partielles.ts)
  * GET /api/export?format=csv  — archive ZIP, un CSV par table de toutes les données du compte
  */
 
@@ -13,6 +14,8 @@ import { MESSAGE_MODULE_REFUSE, moduleOuvert } from '@/lib/exploitation/modules-
 import { exporterDonneesTabulaires } from '@/lib/export-tabulaire'
 import { sansChamps } from '@/lib/sans-champs'
 import { SELECT_FOURNISSEUR_SANS_BANQUE } from '@/lib/comptabilite/fournisseur-public'
+
+const NOM_SEUL = { select: { nom: true } } as const
 
 export async function GET(request: NextRequest) {
   const { error, session } = await requireAuthApi()
@@ -93,27 +96,32 @@ export async function GET(request: NextRequest) {
       prisma.association.findMany({ orderBy: { nom: 'asc' } }),
       prisma.associationDetail.findMany({ orderBy: { id: 'asc' } }),
       // Données utilisateur
-      prisma.planche.findMany({ where: { userId }, orderBy: { nom: 'asc' } }),
+      prisma.planche.findMany({ where: { userId }, orderBy: { nom: 'asc' }, include: { parcelleGeo: NOM_SEUL } }),
       prisma.culture.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
       prisma.recolte.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
       prisma.fertilisation.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
       prisma.analyseSol.findMany({ where: { userId }, orderBy: { nom: 'asc' } }),
-      prisma.objetJardin.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
-      prisma.arbre.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
+      prisma.objetJardin.findMany({ where: { userId }, orderBy: { id: 'asc' }, include: { parcelleGeo: NOM_SEUL } }),
+      prisma.arbre.findMany({ where: { userId }, orderBy: { id: 'asc' }, include: { parcelleGeo: NOM_SEUL, zone: NOM_SEUL } }),
     ])
 
-    // Nettoyer les données utilisateur (supprimer le champ userId pour l'export)
-    const cleanPlanches = planches.map((p) => sansChamps(p, 'userId'))
-    const cleanCultures = cultures.map((c) => sansChamps(c, 'userId', 'createdAt', 'updatedAt', 'version'))
-    const cleanRecoltes = recoltes.map((r) => sansChamps(r, 'userId', 'createdAt', 'version'))
-    const cleanFertilisations = fertilisations.map((f) => sansChamps(f, 'userId', 'createdAt'))
+    // Nettoyer les données utilisateur (supprimer le champ userId pour l'export).
+    // La date de création reste : l'import la recopie et reconnaît par elle une
+    // ligne déjà là, au lieu de la créer en double (FB-RFW8YY). Une parcelle ou
+    // une zone part avec son nom, seul repère dans un autre compte.
+    const cleanPlanches = planches.map(({ parcelleGeo, ...p }) => ({ ...sansChamps(p, 'userId'), parcelleNom: parcelleGeo?.nom ?? null }))
+    const cleanCultures = cultures.map((c) => sansChamps(c, 'userId', 'updatedAt', 'version'))
+    const cleanRecoltes = recoltes.map((r) => sansChamps(r, 'userId', 'version'))
+    const cleanFertilisations = fertilisations.map((f) => sansChamps(f, 'userId'))
     const cleanAnalyses = analyses.map((a) => sansChamps(a, 'userId'))
-    const cleanObjetsJardin = objetsJardin.map((o) => sansChamps(o, 'userId', 'createdAt'))
-    const cleanArbres = arbres.map((a) => sansChamps(a, 'userId', 'createdAt', 'updatedAt'))
+    const cleanObjetsJardin = objetsJardin.map(({ parcelleGeo, ...o }) => ({ ...sansChamps(o, 'userId', 'version'), parcelleNom: parcelleGeo?.nom ?? null }))
+    const cleanArbres = arbres.map(({ parcelleGeo, zone, ...a }) => ({
+      ...sansChamps(a, 'userId', 'updatedAt', 'version'), parcelleNom: parcelleGeo?.nom ?? null, zoneNom: zone?.nom ?? null,
+    }))
 
     const data = {
       exportDate: new Date().toISOString(),
-      version: '1.2',
+      version: '1.3',
       // Référentiels globaux
       familles,
       fournisseurs,

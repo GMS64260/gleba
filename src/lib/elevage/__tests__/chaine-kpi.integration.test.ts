@@ -68,7 +68,7 @@ describe.skipIf(!active)('chaîne naissance → calculs élevage → comptabilit
     const zero = (await resultat(await dashboard.GET(request('/api/elevage/stats?annee=2026')))).stats
     expect(zero).toMatchObject({ animauxActifs: 0, animauxHorsLot: 0, animauxRattachesLots: 0, animauxTotal: 0, animauxEnLots: 0, lotsActifs: 0, productionOeufsAnnee: 0, ventesAnnee: 0, stockOeufs: 0, stockOeufsCommercialisables: 0, nbPondeuses: 0, nbOeufsPeriode7j: 0, tauxPonte: null, tauxPonteRatio: null, mortaliteAnnee: 0, tauxMortalite: 0, consoAlimentsKg: 0, fcr: null, laitTotalAnnee: 0 })
     const { getKpiCompta } = await import('@/lib/kpi/compta')
-    expect(await getKpiCompta(user.id, 2026)).toMatchObject({ revenusYtd: 0, depensesYtd: 0, beneficeYtd: 0, margePercentYtd: 0 })
+    expect(await getKpiCompta(user.id, 2026)).toMatchObject({ revenusYtd: 0, depensesYtd: 0, beneficeYtd: 0, margePercentYtd: null })
     const economie = await import('@/app/api/elevage/economie-lait/route')
     expect((await resultat(await economie.GET(request('/api/elevage/economie-lait?annee=2026')))).indicateurs).toMatchObject({ valorisation: 0, coutTotal: 0, marge: 0, mca: 0, mcaPour1000L: null, coutAlimentaireLitre: null, coutRevientLitre: null, prixMoyenLitreValorise: null, rendementFromager: null, litresParKgFromage: null, coutRevientKgFromage: null })
   })

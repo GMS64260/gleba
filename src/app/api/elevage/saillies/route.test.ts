@@ -14,19 +14,23 @@ const mocks = vi.hoisted(() => ({
   saillieFindFirst: vi.fn(),
   saillieUpdate: vi.fn(),
   campagneFindFirst: vi.fn(),
+  animalFindFirst: vi.fn(),
+  duree: vi.fn(),
 }))
 
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/reproduction', () => ({
-  dateMiseBasAttendue: vi.fn(),
+  dateMiseBasAttendue: (date: Date, jours: number) => new Date(date.getTime() + jours * 86_400_000),
   dateTarissementPrevue: vi.fn(),
+  estVolaille: (e: { type?: string }) => e.type === 'volaille',
   detecterConsanguinite: vi.fn(),
-  dureeGestationEspece: vi.fn(),
+  dureeGestationEspece: mocks.duree,
 }))
 vi.mock('@/lib/prisma', () => ({
   default: {
     saillie: { findFirst: mocks.saillieFindFirst, update: mocks.saillieUpdate },
     campagneReproduction: { findFirst: mocks.campagneFindFirst },
+    animal: { findFirst: mocks.animalFindFirst },
   },
 }))
 
@@ -130,3 +134,53 @@ describe('PATCH /api/elevage/saillies — date et naissance des reproducteurs (D
   })
 })
 
+// Le formulaire proposait déjà la femelle, le mâle et le type : la modification
+// répondait « enregistré » sans les écrire.
+describe('PATCH /api/elevage/saillies : femelle ou mâle corrigé', () => {
+  const espece = (id: string) => ({ id, nom: id, categorie: 'mammifere' })
+  const existante = (plus: object = {}) => ({
+    id: 's1', statut: 'En attente', date: new Date('2026-06-10T00:00:00.000Z'), miseBas: null, campagneId: null,
+    femelleId: 1, maleId: 2,
+    femelle: { especeAnimaleId: 'chevre', especeAnimale: espece('chevre'), dateNaissance: null },
+    male: { dateNaissance: null },
+    ...plus,
+  })
+  const ecrit = () => mocks.saillieUpdate.mock.calls[0][0].data
+
+  beforeEach(() => {
+    mocks.saillieFindFirst.mockResolvedValue(existante())
+    mocks.duree.mockImplementation((e: { id: string }) => (e.id === 'chevre' ? 150 : e.id === 'jument' ? 340 : null))
+  })
+
+  it('écrit la femelle et recalcule la mise-bas attendue avec la durée de son espèce', async () => {
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, sexe: 'femelle', especeAnimaleId: 'jument', especeAnimale: espece('jument'), dateNaissance: null })
+    const res = await patch({ id: 's1', femelleId: 7, type: 'IA' })
+    expect(res.status).toBe(200)
+    expect(ecrit()).toMatchObject({ femelleId: 7, type: 'IA', dateMiseBasAttendue: new Date('2027-05-16T00:00:00.000Z') })
+  })
+
+  it('refuse un mâle à la place de la femelle, un animal d’un autre compte et une espèce sans durée', async () => {
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, sexe: 'male', especeAnimale: espece('chevre') })
+    expect((await patch({ id: 's1', femelleId: 7 })).status).toBe(400)
+    mocks.animalFindFirst.mockResolvedValue(null)
+    expect(await (await patch({ id: 's1', maleId: 9 })).json()).toEqual({ error: 'Mâle introuvable', champ: 'maleId' })
+    expect(mocks.animalFindFirst).toHaveBeenLastCalledWith(expect.objectContaining({ where: { id: 9, userId: 'user-1' } }))
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, sexe: 'femelle', especeAnimaleId: 'lama', especeAnimale: espece('lama') })
+    expect((await patch({ id: 's1', femelleId: 7 })).status).toBe(400)
+    expect(mocks.saillieUpdate).not.toHaveBeenCalled()
+  })
+
+  it('ne change pas la femelle d’une saillie dont la mise-bas est enregistrée', async () => {
+    mocks.saillieFindFirst.mockResolvedValue(existante({ miseBas: { id: 'mb' } }))
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, sexe: 'femelle', especeAnimale: espece('chevre') })
+    const res = await patch({ id: 's1', femelleId: 7 })
+    expect(res.status).toBe(409)
+    expect((await res.json()).champ).toBe('femelleId')
+  })
+
+  it('une fiche ancienne dont la femelle est partie garde ses notes corrigeables', async () => {
+    const res = await patch({ id: 's1', femelleId: 1, maleId: 2, notes: 'Relue' })
+    expect(res.status).toBe(200)
+    expect(mocks.animalFindFirst).not.toHaveBeenCalled()
+  })
+})

@@ -310,7 +310,7 @@ export function PlantationsTab() {
                   <div className="grid grid-cols-3 gap-2 text-xs pt-1">
                     <div>
                       <p className="text-muted-foreground">Surface</p>
-                      <p className="font-medium">{c.surfaceHa != null ? `${c.surfaceHa} ha` : "—"}</p>
+                      <p className="font-medium">{c.surfaceHa != null ? `${formatNombre(c.surfaceHa, 4)} ha` : "—"}</p>
                     </div>
                     <div>
                       <p className="text-muted-foreground">Plants</p>
@@ -342,6 +342,7 @@ export function PlantationsTab() {
                       <Button
                         variant="ghost"
                         size="sm"
+                        aria-label={`Ouvrir la campagne ${c.nom}`}
                         onClick={(e) => {
                           e.stopPropagation()
                           setSelectedId(c.id)
@@ -352,6 +353,7 @@ export function PlantationsTab() {
                       <Button
                         variant="ghost"
                         size="sm"
+                        aria-label={`Supprimer la campagne ${c.nom}`}
                         onClick={(e) => {
                           e.stopPropagation()
                           setCampagneToDelete(c)

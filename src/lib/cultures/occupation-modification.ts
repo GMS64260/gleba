@@ -7,6 +7,7 @@ import { evaluerModificationOccupation } from '@/lib/planche-validation'
 import { selectCulturesOccupation } from '@/lib/planches/occupation'
 import { debutOccupation, estVivaceEnPlace, finDeCycle } from '@/lib/cultures/fenetre-recolte'
 import { jourCivilStocke } from '@/lib/jour-civil'
+import { formatNombre } from '@/lib/format-utils'
 
 type Etat = Pick<Culture, 'id' | 'terminee' | 'plancheId' | 'itpId' | 'especeId' | 'longueur' | 'nbRangs'
   | 'dateSemis' | 'datePlantation' | 'dateRecolte' | 'finRecolte'>
@@ -60,7 +61,7 @@ export async function controlerOccupationModification(
     },
   })
   if (planche?.longueur && apres.longueur && apres.longueur > planche.longueur) {
-    warnings.push(`Longueur de la culture (${apres.longueur} m) supérieure à la longueur de la planche ${planche.nom} (${planche.longueur} m).`)
+    warnings.push(`Longueur de la culture (${formatNombre(apres.longueur, 2)} m) supérieure à la longueur de la planche ${planche.nom} (${formatNombre(planche.longueur, 2)} m).`)
   }
   if (!planche || !occupationTouchee) return { warnings, refus: null }
   const espacement = async (id: string | null) => id

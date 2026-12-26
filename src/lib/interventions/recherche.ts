@@ -28,7 +28,12 @@ export interface InterventionRecherchable {
   /** Identifiant de planche ou, pour d'anciennes saisies, son nom. */
   plancheId: string | null
   intrantNom: string | null
+  /** Un rappel de lot cherche la planche par ce numéro (FB-8Q32AD). */
+  intrantNumLot: string | null
+  numAMM: string | null
   produitPhyto: string | null
+  /** « Mildiou » retrouve les traitements faits contre lui. */
+  cibleTraitement: string | null
   notes: string | null
 }
 
@@ -70,7 +75,10 @@ export function texteRechercheIntervention(
       intervention.plancheId,
       intervention.description,
       intervention.intrantNom,
+      intervention.intrantNumLot,
       intervention.produitPhyto,
+      intervention.numAMM,
+      intervention.cibleTraitement,
       intervention.notes,
     ]
       .filter((v): v is string => Boolean(v))

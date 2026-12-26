@@ -45,6 +45,7 @@ import { todayLocalISO } from "@/lib/format-utils"
 import { rangeeAilleurs } from "@/lib/rangement-annee"
 import { confirmDialog } from "@/lib/global-dialog"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { jourCivilStocke } from "@/lib/jour-civil"
 
 interface ProductionRuche {
   /** Version de fiche, renvoyée à la modification. */
@@ -204,7 +205,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
     setEditingId(production.id)
     versionLigne.retenir(production)
     setFormData({
-      date: production.date.slice(0, 10),
+      date: jourCivilStocke(production.date) ?? "",
       produit: production.produit,
       quantite: String(production.quantite),
       unite: production.unite,
@@ -445,6 +446,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                   <Input
                     id="sortie-ruche-date"
                     type="date"
+                    max={todayLocalISO()}
                     required
                     value={sortieData.date}
                     onChange={(event) => setSortieData((current) => ({

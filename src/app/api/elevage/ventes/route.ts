@@ -59,7 +59,9 @@ import {
   tauxTvaVenteProduitParDefaut,
 } from '@/lib/elevage/produits-ruche'
 import { libelleTypeVente } from '@/lib/elevage/types-vente'
+import { formatNombre } from '@/lib/format-utils'
 import { avertissementAttenteLaitVente } from '@/lib/elevage/avertissement-lait-vente'
+import { STATUT_ACTIF, effacementSortieSiActif } from '@/lib/elevage/sortie-animal'
 
 // Plafond d'une vente unitaire, à la saisie comme à la correction.
 const SEUIL_VENTE_PRODUIT = 100_000
@@ -291,7 +293,7 @@ export async function POST(request: NextRequest) {
     if (prixTotal > SEUIL_VENTE_PRODUIT) {
       return NextResponse.json(
         {
-          error: `Saisie aberrante : ${quantite} ${unite ?? 'unités'} × ${prixUnitaire} € = ${prixTotal.toFixed(2)} €. Au-dessus de ${SEUIL_VENTE_PRODUIT} €, contactez l'administrateur ou découpez la saisie.`,
+          error: `Saisie aberrante : ${formatNombre(quantite, 3)} ${unite ?? 'unités'} × ${formatNombre(prixUnitaire, 2)} € = ${formatNombre(prixTotal, 2)} €. Au-dessus de ${formatNombre(SEUIL_VENTE_PRODUIT)} €, contactez l'administrateur ou découpez la saisie.`,
         },
         { status: 400 }
       )
@@ -548,7 +550,7 @@ export async function DELETE(request: NextRequest) {
         if (!autreVente) {
           await tx.animal.updateMany({
             where: { id: courante.animalId, userId: session.user.id, statut: 'vendu' },
-            data: { statut: 'actif', dateSortie: null, causeSortie: null },
+            data: { statut: STATUT_ACTIF, ...effacementSortieSiActif(STATUT_ACTIF) },
           })
         }
       }
@@ -715,7 +717,7 @@ export async function PATCH(request: NextRequest) {
     }
     if (updateData.prixTotal !== undefined && updateData.prixTotal > SEUIL_VENTE_PRODUIT) {
       return NextResponse.json(
-        { error: `Saisie aberrante : le total de ${updateData.prixTotal.toFixed(2)} € dépasse ${SEUIL_VENTE_PRODUIT} €. Découpez la saisie.` },
+        { error: `Saisie aberrante : le total de ${formatNombre(updateData.prixTotal, 2)} € dépasse ${formatNombre(SEUIL_VENTE_PRODUIT)} €. Découpez la saisie.` },
         { status: 400 },
       )
     }

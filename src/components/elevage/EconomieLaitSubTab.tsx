@@ -9,6 +9,7 @@
  */
 
 import * as React from "react"
+import { useAnneeSousOnglet } from "@/hooks/use-annee-sous-onglet"
 import { Euro, TrendingUp, Milk, FileText, Info } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -58,15 +59,11 @@ const eur = (v: number | null | undefined, digits = 0) =>
   v == null ? "—" : `${v.toLocaleString("fr-FR", { minimumFractionDigits: digits, maximumFractionDigits: digits })} €`
 
 export function EconomieLaitSubTab({ year }: { year?: number } = {}) {
-  const [annee, setAnnee] = React.useState(year ?? new Date().getFullYear())
+  const { annee, setAnnee, annees } = useAnneeSousOnglet(year)
   const [data, setData] = React.useState<Economie | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [erreur, setErreur] = React.useState<string | null>(null)
   const [tentative, setTentative] = React.useState(0)
-
-  React.useEffect(() => {
-    if (year) setAnnee(year)
-  }, [year])
 
   React.useEffect(() => {
     setLoading(true)
@@ -123,15 +120,12 @@ export function EconomieLaitSubTab({ year }: { year?: number } = {}) {
               </CardDescription>
             </div>
             <select
+              aria-label="Année du bilan"
               className="h-9 rounded-md border border-slate-300 px-2 bg-white text-sm"
               value={annee}
               onChange={(e) => setAnnee(parseInt(e.target.value, 10))}
             >
-              {[0, -1, -2, -3].map((d) => (
-                <option key={d} value={new Date().getFullYear() + d}>
-                  {new Date().getFullYear() + d}
-                </option>
-              ))}
+              {annees.map((a) => <option key={a} value={a}>{a}</option>)}
             </select>
           </div>
         </CardHeader>
@@ -197,7 +191,7 @@ export function EconomieLaitSubTab({ year }: { year?: number } = {}) {
                   <Ligne label="Litres produits" value={`${data.production.litresProduits.toLocaleString("fr-FR")} L`} />
                   <Ligne label="Transformés en fromage" value={`${data.production.litresTransformes.toLocaleString("fr-FR")} L`} />
                   <Ligne label="Vendus en lait cru" value={`${data.production.litresVendusCru.toLocaleString("fr-FR")} L`} />
-                  <Ligne label="Livrés (laiterie)" value={`${data.production.litresLivres.toLocaleString("fr-FR")} L`} />
+                  <Ligne label="Payés (laiterie)" value={`${data.production.litresLivres.toLocaleString("fr-FR")} L`} />
                   <Ligne label="Écartés (attente véto)" value={`${data.production.litresEcartes.toLocaleString("fr-FR")} L`} />
                   <Ligne label="Fromage fabriqué" value={`${data.production.kgFromage.toLocaleString("fr-FR")} kg`} strong />
                 </div>
@@ -252,7 +246,7 @@ export function EconomieLaitSubTab({ year }: { year?: number } = {}) {
                             <td className="p-2 text-right">
                               {f.rendementKgParL != null ? `${formatNombre(f.rendementKgParL * 100, 1)} %` : "—"}
                             </td>
-                            <td className="p-2 text-right text-slate-600">{f.litresParKg ?? "—"}</td>
+                            <td className="p-2 text-right text-slate-600">{f.litresParKg != null ? formatNombre(f.litresParKg, 2) : "—"}</td>
                             <td className="p-2 text-right">{eur(f.ca)}</td>
                             <td className="p-2 text-right font-semibold">
                               {f.prixMoyenKg != null ? eur(f.prixMoyenKg, 2) : "—"}
@@ -269,7 +263,7 @@ export function EconomieLaitSubTab({ year }: { year?: number } = {}) {
                     Coût de revient moyen du kg de fromage (coûts alloués au prorata des litres transformés) :{" "}
                     <span className="font-semibold text-slate-700">{eur(i.coutRevientKgFromage, 2)}/kg</span>
                     {i.rendementFromager != null && (
-                      <> · rendement global {formatNombre(i.rendementFromager * 100, 1)} % ({i.litresParKgFromage} L/kg)</>
+                      <> · rendement global {formatNombre(i.rendementFromager * 100, 1)} %{i.litresParKgFromage != null && ` (${formatNombre(i.litresParKgFromage, 3)} L/kg)`}</>
                     )}
                   </p>
                 )}

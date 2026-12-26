@@ -265,7 +265,7 @@ describe('Avoir : répartition annoncée et date', () => {
     const panneau = await commencerAvoir()
     fireEvent.click(panneau.getByRole('button', { name: 'Reprendre la facture entière' }))
     expect(panneau.getByLabelText<HTMLInputElement>('TVA 20 % (origine 120,00 EUR TTC)').value).toBe('120.00')
-    expect(panneau.getByLabelText<HTMLInputElement>('TVA 5.5 % (origine 105,50 EUR TTC)').value).toBe('105.50')
+    expect(panneau.getByLabelText<HTMLInputElement>('TVA 5,5 % (origine 105,50 EUR TTC)').value).toBe('105.50')
     // Un taux illisible valait zéro : l'avoir partait sans lui.
     const creer = panneau.getByRole<HTMLButtonElement>('button', { name: "Créer l'avoir" })
     expect(creer.disabled).toBe(false)
@@ -283,7 +283,7 @@ describe('Avoir : répartition annoncée et date', () => {
     const panneau = await commencerAvoir()
     fireEvent.click(panneau.getByRole('button', { name: 'Reprendre tout ce qui reste' }))
     const reste20 = panneau.getByLabelText<HTMLInputElement>('TVA 20 % (reste 60,00 EUR TTC)')
-    expect([reste20.value, panneau.getByLabelText<HTMLInputElement>('TVA 5.5 % (origine 105,50 EUR TTC)').value]).toEqual(['60.00', '105.50'])
+    expect([reste20.value, panneau.getByLabelText<HTMLInputElement>('TVA 5,5 % (origine 105,50 EUR TTC)').value]).toEqual(['60.00', '105.50'])
 
     fireEvent.click(panneau.getByRole('button', { name: "Créer l'avoir" }))
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Avoir créé' })))
@@ -523,7 +523,7 @@ describe('Factures : actualisation des créances après mutation', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     // Fenêtre fermée, la relecture d'après règlement toujours en route,
     // l'utilisateur actualise la page : lecture avec squelette.
-    fireEvent.click(document.querySelector('svg.lucide-refresh-cw')!.closest('button')!)
+    fireEvent.click(screen.getByRole('button', { name: 'Actualiser' }))
     await waitFor(() => expect(retenues).toHaveLength(2))
     const squelette = () => screen.getByRole('tabpanel').querySelectorAll('.animate-pulse').length > 0
     expect(squelette()).toBe(true)
@@ -636,5 +636,50 @@ describe('Factures : listes des créances et des factures émises', () => {
     const panneau = onglet('Factures émises')
     expect(await panneau.findByText('Impossible de charger les factures. Actualisez la page.')).toBeTruthy()
     expect(panneau.queryByText('Aucune facture émise cette année.')).toBeNull()
+  })
+
+  it('d’un client à l’autre, l’adresse et la livraison du premier ne suivent pas (FB-T3HXAO)', async () => {
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => String(url).startsWith('/api/comptabilite/clients')
+      ? Response.json({ data: [
+          { id: 1, nom: 'Auberge fictive', type: 'particulier', adresse: '1 rue des Tests', codePostal: '64000', ville: 'Pau' },
+          { id: 2, nom: 'Bistrot fictif', type: 'particulier', adresse: null, codePostal: null, ville: null },
+        ] })
+      : habituel(url, init))
+    await ouvrir()
+    const panneau = onglet('Nouvelle facture')
+    const fiche = await panneau.findByLabelText<HTMLSelectElement>('Fiche client')
+    const adresse = () => panneau.getByLabelText<HTMLInputElement>('Adresse')
+    await waitFor(() => expect(fiche.options.length).toBe(3))
+    fireEvent.change(fiche, { target: { value: '1' } })
+    expect(adresse().value).toBe('1 rue des Tests, 64000, Pau')
+    fireEvent.click(panneau.getByLabelText('Adresse de livraison différente de celle du client'))
+    fireEvent.change(fiche, { target: { value: '2' } })
+    expect(adresse().value).toBe('')
+    expect(panneau.getByLabelText<HTMLInputElement>('Adresse de livraison différente de celle du client').checked).toBe(false)
+    // Saisie pour ce client-ci : elle reste s'il est choisi à nouveau, et part avec « Sans fiche » seulement si elle vient de la fiche.
+    fireEvent.change(adresse(), { target: { value: '2 chemin saisi' } })
+    fireEvent.change(fiche, { target: { value: '2' } })
+    expect(adresse().value).toBe('2 chemin saisi')
+    fireEvent.change(fiche, { target: { value: '' } })
+    expect(adresse().value).toBe('2 chemin saisi')
+    fireEvent.change(fiche, { target: { value: '1' } })
+    fireEvent.change(fiche, { target: { value: '' } })
+    expect(adresse().value).toBe('')
+  })
+
+  it('un lien vers une facture l’affiche, même réglée et d’un autre exercice (FB-T3HXAO)', async () => {
+    const passee = new Date().getFullYear() - 1
+    factures = [{ ...facture(), id: 41, numero: 'TEST-F-041', date: `${passee}-03-10`, montantRegle: 100 }]
+    window.history.replaceState(null, '', '/comptabilite/factures?id=41')
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => String(url) === '/api/comptabilite/factures?id=41'
+      ? Response.json({ data: factures }) : habituel(url, init))
+    render(createElement(FacturesPage))
+    const ligne = (await screen.findByText('TEST-F-041')).closest('tr')!
+    expect(ligne.className).toContain('bg-amber-50')
+    expect(screen.getByRole('tab', { name: /^Factures émises/ }).getAttribute('aria-selected')).toBe('true')
+    // Rechargée, la page montre la même liste ; le lien n'agit qu'une fois.
+    expect(window.location.search).toBe(`?tab=emises&annee=${passee}`)
   })
 })

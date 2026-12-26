@@ -27,6 +27,7 @@ import {
   normaliseParcelleKey,
   resolveFond,
 } from "@/lib/fond-plan"
+import { formatNombre } from "@/lib/format-utils"
 
 export const dynamic = "force-dynamic"
 
@@ -127,7 +128,7 @@ export async function POST(request: NextRequest) {
   }
   if ((file as Blob).size > FOND_MAX_BYTES) {
     return NextResponse.json(
-      { error: `Image trop volumineuse : ${((file as Blob).size / 1024 / 1024).toFixed(1)} Mo (max 10 Mo).` },
+      { error: `Image trop volumineuse : ${formatNombre((file as Blob).size / 1024 / 1024, 1)} Mo (max 10 Mo).` },
       { status: 400 }
     )
   }

@@ -492,7 +492,6 @@ describe('soins planifies et temps attente lait', () => {
       where: expect.objectContaining({
         userId: 'user-1',
         fait: false,
-        datePrevue: { not: null },
         OR: [
           { animal: { especeAnimale: { filiere: 'compagnie' } } },
           { lot: { especeAnimale: { filiere: 'compagnie' } } },
@@ -501,6 +500,8 @@ describe('soins planifies et temps attente lait', () => {
     }))
     const query = mocks.soinFindMany.mock.calls[0][0]
     expect(query.where).not.toHaveProperty('date')
+    // Un soin à faire sans rappel est dû à sa propre date : il compte aussi.
+    expect(query.where).not.toHaveProperty('datePrevue')
     expect(query).not.toHaveProperty('take')
   })
 

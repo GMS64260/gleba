@@ -25,6 +25,7 @@ import path from "node:path"
 import { createHash, randomUUID } from "node:crypto"
 import { dossierEnvoi, extensionReelle, refusEnvoiFichier } from "@/lib/upload-garde"
 import { PREFIXE_JUSTIFICATIF } from "@/lib/comptabilite/justificatif"
+import { formatNombre } from "@/lib/format-utils"
 
 const MAX_BYTES = 10 * 1024 * 1024
 const ALLOWED_MIME: Record<string, string> = {
@@ -62,7 +63,7 @@ export async function POST(request: NextRequest) {
   const size = (file as Blob).size
   if (size > MAX_BYTES) {
     return NextResponse.json(
-      { error: `Fichier trop volumineux : ${(size / 1024 / 1024).toFixed(1)} Mo (max 10 Mo).` },
+      { error: `Fichier trop volumineux : ${formatNombre(size / 1024 / 1024, 1)} Mo (max 10 Mo).` },
       { status: 400 }
     )
   }

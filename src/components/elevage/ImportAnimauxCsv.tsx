@@ -135,7 +135,7 @@ export function ImportAnimauxCsv({ especes, animauxExistants, onImported }: {
     // race;sexe;date_naissance;date_arrivee;provenance;orientation;prix_achat;poids_kg;notes
     const exemples = [
       ["brebis", "FR64123412345", "IPG ovin", "", "Mérinos", "femelle", "2022", "16/01/2026", "GAEC du Causse", "laine", "180", "60", ""],
-      ["chevre_alpine", "FR123456789012", "IPG caprin", "Neige", "Alpine", "femelle", "2023-02-15", "2023-05-20", "Ferme voisine", "lait", "350", "55", ""],
+      ["chevre_laitiere", "FR123456789012", "IPG caprin", "Neige", "Alpine", "femelle", "2023-02-15", "2023-05-20", "Ferme voisine", "lait", "350", "55", ""],
     ]
     const contenu = [ANIMAUX_CSV_COLUMNS.join(";"), ...exemples.map((l) => l.join(";"))]
     const blob = new Blob([`${contenu.join("\n")}\n`], { type: "text/csv;charset=utf-8" })

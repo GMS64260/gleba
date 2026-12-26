@@ -39,6 +39,10 @@ describe("detecterAlertesMeteo", () => {
     expect(severes[0].niveau).toBe("danger")
   })
 
+  it("température absente de la prévision : aucun gel annoncé à 0 °C", () => {
+    expect(detecterAlertesMeteo([jour({ date: "2026-08-10", tempMin: null as unknown as number })])).toEqual([])
+  })
+
   it("signale une canicule (tempMax >= 35), danger si >= 40", () => {
     const alertes = detecterAlertesMeteo([jour({ date: "2026-08-10", tempMax: 36 })])
     expect(alertes).toHaveLength(1)

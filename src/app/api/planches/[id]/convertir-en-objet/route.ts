@@ -16,6 +16,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { decoderSegment } from '@/lib/segment-adresse'
 import { invalidateKpi } from '@/lib/kpi'
 import { resoudreIdPlanche } from '@/lib/planches/resolution'
 import { compterTracesPlanches } from '@/lib/planches/traces'
@@ -34,7 +35,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
   try {
     const { id } = await params
-    const reference = decodeURIComponent(id)
+    const reference = decoderSegment(id)
 
     const body = await request.json().catch(() => ({}))
     const typeDemande = typeof body?.type === 'string' ? body.type : ''

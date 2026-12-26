@@ -215,6 +215,16 @@ function ContenuCommunaute() {
     return items.filter((e) => e.categorie === categorieFiltre)
   }, [items, categorieFiltre])
 
+  // Une demande publiée hors de la catégorie affichée semblait perdue, sous
+  // « Soyez le premier à proposer » (FB-ADYXIS) : le filtre qui la cache est levé.
+  const apresPublication = (categorie: string) => {
+    setCategorieFiltre((courante) => (courante === categorie ? courante : "ALL"))
+    if (onglet !== "propositions") changerOnglet("propositions")
+    fetchItems()
+  }
+  const sansFiltre = categorieFiltre === "ALL" ? undefined : () => setCategorieFiltre("ALL")
+  const nomCategorie = CATEGORIES[categorieFiltre]?.label
+
   // Propositions ouvertes au vote (PROPOSEE), triées
   const propositions = React.useMemo(() => {
     const list = filtered.filter((e) => e.statut === "PROPOSEE")
@@ -275,7 +285,7 @@ function ContenuCommunaute() {
           <h2 id="titre-communaute" className="font-display text-xl font-medium leading-tight sm:text-2xl">{INTRODUCTIONS[onglet].titre}</h2>
           <p className="mt-3 max-w-3xl text-sm leading-6 text-ardoise sm:text-base">{INTRODUCTIONS[onglet].description}</p>
           {estSuiviProduit && <div className="mt-5">
-            {isAuthenticated ? <NewEvolutionDialog onCreated={fetchItems} /> : <Button asChild className="min-h-11"><Link href={urlConnexion(retour)} rel="nofollow">Se connecter pour proposer et voter</Link></Button>}
+            {isAuthenticated ? <NewEvolutionDialog onCreated={apresPublication} /> : <Button asChild className="min-h-11"><Link href={urlConnexion(retour)} rel="nofollow">Se connecter pour proposer et voter</Link></Button>}
           </div>}
         </section>
 
@@ -333,7 +343,10 @@ function ContenuCommunaute() {
             {erreurEvolutions ? <div role="alert" className="rounded-xl border border-lin bg-craie p-6"><p>{erreurEvolutions}</p><Button variant="outline" className="mt-3 min-h-11" onClick={fetchItems}>Réessayer</Button></div> : loading ? (
               <Loader />
             ) : propositions.length === 0 ? (
-              <EmptyState message="Aucune proposition pour le moment. Soyez le premier à proposer une évolution !" />
+              <EmptyState
+                message={sansFiltre ? `Aucune proposition dans la catégorie « ${nomCategorie} ».` : "Aucune proposition pour le moment. Soyez le premier à proposer une évolution !"}
+                toutVoir={sansFiltre}
+              />
             ) : (
               <div className="space-y-3">
                 {propositions.map((e) => (
@@ -355,7 +368,10 @@ function ContenuCommunaute() {
             {erreurEvolutions ? <div role="alert" className="rounded-xl border border-lin bg-craie p-6"><p>{erreurEvolutions}</p><Button variant="outline" className="mt-3 min-h-11" onClick={fetchItems}>Réessayer</Button></div> : loading ? (
               <Loader />
             ) : roadmap.every((g) => g.items.length === 0) ? (
-              <EmptyState message="La roadmap se remplira au fur et à mesure que les propositions seront retenues." />
+              <EmptyState
+                message={sansFiltre ? `Aucune évolution retenue dans la catégorie « ${nomCategorie} ».` : "La roadmap se remplira au fur et à mesure que les propositions seront retenues."}
+                toutVoir={sansFiltre}
+              />
             ) : (
               roadmap.map((group) =>
                 group.items.length === 0 ? null : (
@@ -513,7 +529,7 @@ function EvolutionCard({
   )
 }
 
-function NewEvolutionDialog({ onCreated }: { onCreated: () => void }) {
+function NewEvolutionDialog({ onCreated }: { onCreated: (categorie: string) => void }) {
   const { toast } = useToast()
   const [open, setOpen] = React.useState(false)
   const [titre, setTitre] = React.useState("")
@@ -544,7 +560,7 @@ function NewEvolutionDialog({ onCreated }: { onCreated: () => void }) {
       toast({ title: "Merci !", description: "Votre demande a été publiée.", duration: 3000 })
       reset()
       setOpen(false)
-      onCreated()
+      onCreated(categorie)
     } catch {
       toast({ title: "Erreur", description: "Envoi impossible.", variant: "destructive" })
     } finally {
@@ -558,7 +574,7 @@ function NewEvolutionDialog({ onCreated }: { onCreated: () => void }) {
         <Plus className="mr-2 h-4 w-4" />
         Proposer une évolution
       </Button>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent lecture className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Proposer une évolution</DialogTitle>
           <DialogDescription>
@@ -578,9 +594,9 @@ function NewEvolutionDialog({ onCreated }: { onCreated: () => void }) {
             />
           </div>
           <div className="space-y-1.5">
-            <label className="text-sm font-medium">Catégorie</label>
+            <label htmlFor="evolution-categorie" className="text-sm font-medium">Catégorie</label>
             <Select value={categorie} onValueChange={setCategorie}>
-              <SelectTrigger>
+              <SelectTrigger id="evolution-categorie">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -646,10 +662,13 @@ function Loader() {
   )
 }
 
-function EmptyState({ message }: { message: string }) {
+function EmptyState({ message, toutVoir }: { message: string; toutVoir?: () => void }) {
   return (
     <Card>
-      <CardContent className="py-12 text-center text-muted-foreground">{message}</CardContent>
+      <CardContent className="py-12 text-center text-muted-foreground">
+        <p>{message}</p>
+        {toutVoir && <Button variant="outline" className="mt-3 min-h-11" onClick={toutVoir}>Voir toutes les catégories</Button>}
+      </CardContent>
     </Card>
   )
 }

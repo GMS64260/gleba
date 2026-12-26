@@ -40,8 +40,8 @@ describe('intégrité du catalogue arboricole', () => {
   const sql = fs.readFileSync(FICHIER, 'utf-8')
 
   it('découpe le fichier en instructions exécutables', () => {
-    // 1 familles + 1 espèces + 15 blocs de variétés.
-    expect(decouperSql(sql)).toHaveLength(17)
+    // 1 familles + 1 espèces + 15 blocs de variétés + 1 nom et clé des espèces.
+    expect(decouperSql(sql)).toHaveLength(18)
   })
 
   it('n’emploie que des noms de familles latins (APG IV)', () => {

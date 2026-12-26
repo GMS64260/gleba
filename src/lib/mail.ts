@@ -4,7 +4,7 @@
 
 import nodemailer from "nodemailer"
 import type { Devise } from "@/lib/territoires"
-import { formatMontantDevise } from "@/lib/format-utils"
+import { formatNombre, formatMontantDevise } from "@/lib/format-utils"
 import { libelleJourCivil } from "@/lib/jour-civil"
 
 /**
@@ -274,7 +274,7 @@ export function commandeBoutiqueEmail(args: CommandeBoutiqueEmailArgs) {
       (l) => `
       <tr>
         <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;">${escapeHtml(l.nom)}</td>
-        <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:right;">${l.quantite} ${escapeHtml(l.unite)}</td>
+        <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:right;">${formatNombre(l.quantite, 3)} ${escapeHtml(l.unite)}</td>
         <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:right;">${args.devise == null ? "—" : formatMontantDevise(l.prixUnitaire, args.devise)}</td>
         <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:600;">${args.devise == null ? "—" : formatMontantDevise(l.total, args.devise)}</td>
       </tr>`
@@ -616,7 +616,7 @@ export function commandeClientConfirmationEmail(args: CommandeClientEmailArgs) {
       (l) => `
       <tr>
         <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;">${escapeHtml(l.nom)}</td>
-        <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:right;">${l.quantite} ${escapeHtml(l.unite)}</td>
+        <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:right;">${formatNombre(l.quantite, 3)} ${escapeHtml(l.unite)}</td>
         <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:600;">${args.devise == null ? "—" : formatMontantDevise(l.total, args.devise)}</td>
       </tr>`
     )
@@ -734,15 +734,20 @@ interface CommandeStatutEmailArgs {
   devise: Devise | null
   total: number
   modesPaiement: string | null
+  /** Reste à régler et somme déjà reçue. Absents : rien n'a encore été reçu. */
+  resteARegler?: number
+  montantRecu?: number
 }
 
 /** Email envoyé AU CLIENT à chaque changement de statut significatif. */
 export function commandeStatutClientEmail(args: CommandeStatutEmailArgs) {
   const conf = STATUT_CLIENT[args.statut] ?? STATUT_CLIENT.confirmee
   const suiviUrl = commandeSuiviUrl(args.slug, args.numero, args.suiviToken)
+  // Une commande payée d'avance, ou en partie, réclamait encore la totalité (FB-3C4DPH).
+  const aRegler = args.resteARegler ?? args.total
   const rappelPaiement =
-    args.statut === "prete"
-      ? `<div style="background:#fffbeb;border-radius:10px;padding:14px 16px;border-left:3px solid #f59e0b;margin:16px 0;"><p style="margin:0;font-size:13px;color:#78350f;line-height:1.6;"><strong>${args.devise == null ? "—" : formatMontantDevise(args.total, args.devise)}</strong> à régler au retrait${args.modesPaiement ? `, par&nbsp;: ${escapeHtml(args.modesPaiement)}` : ""}.</p></div>`
+    args.statut === "prete" && aRegler > 0
+      ? `<div style="background:#fffbeb;border-radius:10px;padding:14px 16px;border-left:3px solid #f59e0b;margin:16px 0;"><p style="margin:0;font-size:13px;color:#78350f;line-height:1.6;"><strong>${args.devise == null ? "—" : formatMontantDevise(aRegler, args.devise)}</strong> à régler au retrait${args.montantRecu && args.devise != null ? ` (${formatMontantDevise(args.montantRecu, args.devise)} déjà reçus)` : ""}${args.modesPaiement ? `, par&nbsp;: ${escapeHtml(args.modesPaiement)}` : ""}.</p></div>`
       : ""
 
   return {

@@ -104,7 +104,7 @@ describe('creerCulturesBatch — occupation de la planche', () => {
 
     expect(r.created).toBe(0)
     expect(mocks.cultureCreate).not.toHaveBeenCalled()
-    expect(r.ignorees[0].motif).toMatch(/Largeur insuffisante : besoin de 0\.75m, disponible 0\.50m/)
+    expect(r.ignorees[0].motif).toMatch(/Largeur insuffisante : besoin de 0,75 m, disponible 0,5 m/)
     // 3 rangs × 25 cm = 0,50 m : un ajustement exact tient (pas d'arrondi flottant).
     expect(r.ignorees[0].motif).toMatch(/en réduisant à 3 rangs$/)
   })

@@ -130,6 +130,41 @@ describe('Fiabilité des abattages', () => {
     expect(courante.annule).toBe(true)
   })
 
+  // Contre-revue du 2026-12-26 : l'animal rendu gardait le numéro de l'abattoir,
+  // repris ensuite dans la déclaration de sa vraie sortie.
+  it('un animal rendu au cheptel ne garde aucun champ de sortie', async () => {
+    const res = await DELETE(new NextRequest('http://local.test/api/elevage/abattages?id=31', { method: 'DELETE' }))
+    expect(res.status).toBe(200)
+    expect(tx.animal.updateMany).toHaveBeenCalledWith({
+      where: { id: 501, userId: 'review', statut: 'abattu' },
+      data: { statut: 'actif', dateSortie: null, causeSortie: null, motifSortie: null, nExploitationDestination: null },
+    })
+  })
+
+  it('un lot clôturé puis rouvert par l’annulation perd sa date de clôture, un lot réformé le reste', async () => {
+    Object.assign(courante, { animalId: null, lotId: 71, quantite: 2 })
+    Object.assign(lot, { statut: 'termine', quantiteActuelle: 1, dateReforme: new Date('2026-11-02') })
+    const req = () => new NextRequest('http://local.test/api/elevage/abattages?id=31', { method: 'DELETE' })
+    expect((await DELETE(req())).status).toBe(200)
+    expect(lot).toMatchObject({ statut: 'actif', quantiteActuelle: 3, dateReforme: null })
+
+    courante.annule = false
+    lot.statut = 'reforme'
+    expect((await DELETE(req())).status).toBe(200)
+    expect(m.lotUpdate).toHaveBeenLastCalledWith({ where: { id: 71 }, data: { quantiteActuelle: 5, statut: 'reforme' } })
+  })
+
+  it('corriger la quantité d’un lot clôturé ne le rouvre que si des têtes lui reviennent', async () => {
+    Object.assign(courante, { animalId: null, lotId: 71, quantite: 3, destination: 'don', prixVente: null })
+    const cloture = new Date('2026-11-02')
+    Object.assign(lot, { statut: 'termine', quantiteActuelle: 2, dateReforme: cloture })
+    expect((await PATCH(request('PATCH', { id: 31, quantite: 4 }))).status).toBe(200)
+    expect(lot).toMatchObject({ statut: 'termine', quantiteActuelle: 1, dateReforme: cloture })
+    delete courante.version // écrite « { increment: 1 } » par la route, que cette base simulée ne calcule pas
+    expect((await PATCH(request('PATCH', { id: 31, quantite: 1 }))).status).toBe(200)
+    expect(lot).toMatchObject({ statut: 'actif', quantiteActuelle: 4, dateReforme: null })
+  })
+
   it('une facture reprend le statut non encaissé et ne suppose aucun paiement en espèces', async () => {
     tx.venteManuelle.findFirst.mockResolvedValue({ paye: false, modeReglement: null })
     m.facture.mockResolvedValue({ id: 77 })

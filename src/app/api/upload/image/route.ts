@@ -29,6 +29,7 @@ import path from "node:path"
 import { randomUUID } from "node:crypto"
 import { formatsPhotoSansMetadonnees } from "@/lib/upload-image"
 import { dossierEnvoi, refusEnvoiFichier } from "@/lib/upload-garde"
+import { formatNombre } from "@/lib/format-utils"
 
 const MAX_BYTES = 5 * 1024 * 1024
 const ALLOWED_MIME = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"])
@@ -51,7 +52,7 @@ export async function POST(request: NextRequest) {
 
   if (file.size > MAX_BYTES) {
     return NextResponse.json(
-      { error: `Image trop volumineuse (${(file.size / 1024 / 1024).toFixed(1)} MB > 5 MB)` },
+      { error: `Image trop volumineuse : ${formatNombre(file.size / 1024 / 1024, 1)} Mo (max 5 Mo).` },
       { status: 413 }
     )
   }

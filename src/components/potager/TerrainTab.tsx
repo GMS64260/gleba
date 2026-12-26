@@ -209,7 +209,7 @@ function PlanchesSubTab() {
         header: "Sol",
         cell: ({ row }) => (
           <EditableSelectCell
-            plancheId={row.original.nom}
+            plancheId={row.original.id}
             field="typeSol"
             value={row.original.typeSol}
             options={TYPES_SOL}
@@ -223,7 +223,7 @@ function PlanchesSubTab() {
         header: "Rétention",
         cell: ({ row }) => (
           <EditableSelectCell
-            plancheId={row.original.nom}
+            plancheId={row.original.id}
             field="retentionEau"
             value={row.original.retentionEau}
             options={RETENTION_EAU}

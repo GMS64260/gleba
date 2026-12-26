@@ -8,7 +8,7 @@ import { LIEN_CALENDRIER_LUNAIRE } from "@/components/lunaire/lecture"
 import { ouvrirAssistant } from "@/lib/accueil/evenements"
 import type { CarteAccueil, JournalAccueil, StocksAccueil, TresorerieAccueil, VentesAccueil } from "@/lib/accueil/types"
 import type { VergerAccueil } from "@/lib/accueil/verger"
-import { formatMontantDevise } from "@/lib/format-utils"
+import { formatNombre, formatMontantDevise } from "@/lib/format-utils"
 import { libellesTotauxParDevise, type TotalDevise } from "@/lib/comptabilite/totaux-devise"
 import type { ModuleId } from "@/lib/modules"
 import { cn } from "@/lib/utils"
@@ -18,6 +18,7 @@ import { LigneRegistre } from "./LigneRegistre"
 import { PastilleEtat, type EtatRegistre } from "./PastilleEtat"
 import { Tuile } from "./Tuile"
 import { ParcellesVignette } from "./ParcellesVignette"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 /**
  * Tuiles du catalogue (2026-10-10, « chacun construit sa page en fonction de
@@ -72,7 +73,7 @@ export function TuileTresorerie({ tresorerie, chargement, rang }: PropsCommunes 
       titre="Résultat et créances"
       sousTitre={
         t
-          ? `résultat ${totalEnDevises(t.beneficeYtdParDevise, t.devise)}${t.margePercentYtd === null ? "" : ` · marge ${t.margePercentYtd} %`}`
+          ? `résultat ${totalEnDevises(t.beneficeYtdParDevise, t.devise)}${t.margePercentYtd === null ? "" : ` · marge ${formatNombre(t.margePercentYtd, 1)} %`}`
           : chargement
             ? "lecture en cours"
             : undefined
@@ -89,7 +90,7 @@ export function TuileTresorerie({ tresorerie, chargement, rang }: PropsCommunes 
       messageVide={t ? "Aucune facture en attente d'encaissement." : "Comptabilité indisponible pour le moment."}
       actionVide={
         t && t.nbDepensesNonPayees > 0 ? (
-          <Link href="/comptabilite/transactions" className={CLASSES_LIEN_DISCRET}>
+          <Link href="/comptabilite/transactions?tab=depenses" className={CLASSES_LIEN_DISCRET}>
             {t.nbDepensesNonPayees} dépense{t.nbDepensesNonPayees > 1 ? "s" : ""} à régler · {totalEnDevises(t.depensesNonPayeesParDevise, t.devise)}
           </Link>
         ) : undefined
@@ -102,7 +103,7 @@ export function TuileTresorerie({ tresorerie, chargement, rang }: PropsCommunes 
           {t.creances.length === 0 && (
             <p className="px-4 py-3 text-sm text-ardoise">
               Aucune facture en attente : ce montant vient de ventes à encaisser sans facture.{" "}
-              <Link href="/comptabilite/transactions" className={CLASSES_LIEN_DISCRET}>
+              <Link href="/comptabilite/transactions?tab=revenus" className={CLASSES_LIEN_DISCRET}>
                 Voir les transactions
               </Link>
             </p>
@@ -116,7 +117,7 @@ export function TuileTresorerie({ tresorerie, chargement, rang }: PropsCommunes 
                 titre={c.client}
                 meta={[c.numero, c.retardJours > 0 ? `échue depuis ${c.retardJours} j` : c.echeance ? `échéance le ${DATE_COURTE.format(new Date(c.echeance))}` : "", montantPiece(c.montant, c.monnaie, t.devise)]}
                 pastille={<PastilleEtat etat={etatCreance(c.retardJours)} libelle={c.retardJours > 0 ? "À relancer" : "À encaisser"} className="hidden sm:inline-flex" />}
-                action={{ libelle: "Ouvrir", href: "/comptabilite/factures" }}
+                action={{ libelle: "Ouvrir", href: "/comptabilite/factures?tab=impayees" }}
               />
             ))}
           </div>
@@ -125,7 +126,7 @@ export function TuileTresorerie({ tresorerie, chargement, rang }: PropsCommunes 
               À encaisser : <b className="font-semibold text-encre">{totalEnDevises(t.totalCreancesParDevise, t.devise)}</b>
             </span>
             {t.nbDepensesNonPayees > 0 && (
-              <Link href="/comptabilite/transactions" className="hover:underline">
+              <Link href="/comptabilite/transactions?tab=depenses" className="hover:underline">
                 {t.nbDepensesNonPayees} dépense{t.nbDepensesNonPayees > 1 ? "s" : ""} à régler · {totalEnDevises(t.depensesNonPayeesParDevise, t.devise)}
               </Link>
             )}
@@ -253,14 +254,14 @@ export function TuileVentes({ ventes, chargement, rang }: PropsCommunes & { vent
       sousTitre={v ? `${totalEnDevises(v.totalMoisParDevise, v.devise)} ce mois · ${v.nbMois} vente${v.nbMois > 1 ? "s" : ""}` : chargement ? "lecture en cours" : undefined}
       rang={rang}
       actions={
-        <Link href="/comptabilite/transactions" className={CLASSES_LIEN_DISCRET}>
+        <Link href="/comptabilite/transactions?tab=revenus" className={CLASSES_LIEN_DISCRET}>
           Transactions
         </Link>
       }
       vide={!chargement && (!v || v.dernieres.length === 0)}
       messageVide={v ? "Aucune vente enregistrée pour l'instant." : "Ventes indisponibles pour le moment."}
       actionVide={
-        <Link href="/comptabilite/transactions" className={CLASSES_LIEN_DISCRET}>
+        <Link href="/comptabilite/transactions?tab=saisie&type=vente" className={CLASSES_LIEN_DISCRET}>
           Saisir une vente
         </Link>
       }
@@ -289,6 +290,7 @@ export function TuileVentes({ ventes, chargement, rang }: PropsCommunes & { vent
 
 export function TuileJournal({ journal, chargement, rang }: PropsCommunes & { journal: JournalAccueil | null | undefined }) {
   const j = journal ?? null
+  const peutEcrire = usePeutEcrire()
   return (
     <Tuile
       idTuile="journal"
@@ -303,7 +305,7 @@ export function TuileJournal({ journal, chargement, rang }: PropsCommunes & { jo
       vide={!chargement && (!j || j.entrees.length === 0)}
       messageVide={j ? "Rien dans le journal. Une intervention notée ici garde la trace de votre travail." : "Journal indisponible pour le moment."}
       actionVide={
-        <Link href="/interventions" className={CLASSES_LIEN_DISCRET}>
+        peutEcrire && <Link href="/interventions?nouvelle=1" className={CLASSES_LIEN_DISCRET}>
           Noter une intervention
         </Link>
       }
@@ -337,13 +339,15 @@ interface Raccourci {
   href?: string
   onClick?: () => void
   module?: ModuleId
+  /** Mène à une saisie : retiré à un accès en consultation. */
+  saisie?: true
 }
 
 const RACCOURCIS: Raccourci[] = [
-  { libelle: "Noter une récolte", detail: "quantité, planche, date", icone: Package, href: "/maraichage/recoltes", module: "maraichage" },
-  { libelle: "Arrosage et tâches", detail: "la semaine au champ", icone: Drop, href: "/taches", module: "maraichage" },
-  { libelle: "Soin", detail: "vaccin, vermifuge, traitement", icone: Stethoscope, href: "/elevage?tab=alimentation&sub=soins", module: "elevage" },
-  { libelle: "Vente ou dépense", detail: "saisie comptable", icone: Coins, href: "/comptabilite/transactions", module: "comptabilite" },
+  { libelle: "Noter une récolte", detail: "quantité, planche, date", icone: Package, href: "/maraichage/recoltes", module: "maraichage", saisie: true },
+  { libelle: "Arrosage et tâches", detail: "la semaine au champ", icone: Drop, href: "/taches", module: "maraichage", saisie: true },
+  { libelle: "Soin", detail: "vaccin, vermifuge, traitement", icone: Stethoscope, href: "/elevage?tab=alimentation&sub=soins&action=nouveau-soin", module: "elevage", saisie: true },
+  { libelle: "Vente ou dépense", detail: "saisie comptable", icone: Coins, href: "/comptabilite/transactions?tab=saisie", module: "comptabilite", saisie: true },
   { libelle: "Plan de la ferme", detail: "planches, arbres, objets", icone: Plant, href: "/jardin" },
   { libelle: "Carte", detail: "parcelles et cadastre", icone: MapTrifold, href: "/parcelles" },
   { libelle: "Météo", detail: "prévisions à la parcelle", icone: CloudSun, href: "/meteo" },
@@ -356,7 +360,8 @@ const CLASSES_RACCOURCI =
   "flex min-h-11 items-center gap-2.5 rounded-lg border border-lin bg-craie px-3 py-2 text-left text-sm text-encre transition-colors duration-fast hover:border-sauge hover:bg-sauge-doux focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sauge"
 
 export function TuileRaccourcis({ modules, rang }: { modules: readonly ModuleId[]; rang?: number }) {
-  const visibles = RACCOURCIS.filter((r) => !r.module || modules.includes(r.module))
+  const peutEcrire = usePeutEcrire()
+  const visibles = RACCOURCIS.filter((r) => (!r.module || modules.includes(r.module)) && (peutEcrire || !r.saisie))
   return (
     <Tuile idTuile="raccourcis" titre="Raccourcis" sousTitre="en un geste" rang={rang}>
       <ul className="grid gap-2 p-3 sm:grid-cols-2">

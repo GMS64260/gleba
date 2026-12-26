@@ -50,6 +50,7 @@ import { FILIERE_LABELS, type Filiere } from "@/lib/elevage/filiere"
 import { capacites } from "@/lib/elevage/filiere-ui"
 import { rendementCarcasseDepuisSaisie, rendementCarcassePourSaisie } from "@/lib/elevage/rendement-carcasse"
 import { useFiliereSelection, filiereMatch } from "@/lib/elevage/filiere-context"
+import { formatNombre } from "@/lib/format-utils"
 
 interface EspeceAnimale {
   id: string
@@ -367,7 +368,7 @@ export function EspecesTab() {
           </TabsList>
         </Tabs>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={fetchData}>
+          <Button variant="outline" size="sm" onClick={fetchData} aria-label="Actualiser" title="Actualiser">
             <RefreshCw className="h-4 w-4" />
           </Button>
           <Button size="sm" onClick={openCreate}>
@@ -415,10 +416,10 @@ export function EspecesTab() {
                       </Badge>
                     </TableCell>
                     <TableCell>{esp.filiere && esp.filiere !== 'rente' ? <span className="text-muted-foreground">—</span> : (PRODUCTION_LABELS[esp.production] || esp.production)}</TableCell>
-                    <TableCell className="text-right">{esp.poidsAdulte ? `${esp.poidsAdulte} kg` : '-'}</TableCell>
-                    <TableCell className="text-right">{esp.consommationJour ? `${esp.consommationJour} kg` : '-'}</TableCell>
+                    <TableCell className="text-right">{esp.poidsAdulte ? `${formatNombre(esp.poidsAdulte, 3)} kg` : '-'}</TableCell>
+                    <TableCell className="text-right">{esp.consommationJour ? `${formatNombre(esp.consommationJour, 3)} kg` : '-'}</TableCell>
                     <TableCell className="text-right">{esp.ponteAnnuelle || '-'}</TableCell>
-                    <TableCell className="text-right">{esp.prixAchat ? `${esp.prixAchat} \u20ac` : '-'}</TableCell>
+                    <TableCell className="text-right">{esp.prixAchat ? `${formatNombre(esp.prixAchat, 2)} \u20ac` : '-'}</TableCell>
                     <TableCell className="text-right">
                       {esp._count.animaux + esp._count.lots > 0 ? (
                         <Badge variant="outline">
@@ -442,10 +443,10 @@ export function EspecesTab() {
                     <TableCell className="text-right">
                       {(isAdmin || esp.userId === currentUserId) && (
                         <div className="flex justify-end gap-1">
-                          <Button variant="ghost" size="sm" onClick={() => openEdit(esp)}>
+                          <Button variant="ghost" size="sm" onClick={() => openEdit(esp)} aria-label={`Modifier ${esp.nom}`}>
                             <Pencil className="h-4 w-4" />
                           </Button>
-                          <Button variant="ghost" size="sm" onClick={() => referentielActions.remove(esp.id, esp.nom)} className="text-red-600 hover:text-red-700">
+                          <Button variant="ghost" size="sm" onClick={() => referentielActions.remove(esp.id, esp.nom)} aria-label={`Supprimer ${esp.nom}`} className="text-red-600 hover:text-red-700">
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </div>
@@ -490,7 +491,7 @@ export function EspecesTab() {
               soumission de 0,25 kg sans message perceptible (bulle native
               masquée dans ce dialogue défilant) — QA cmsp5omse. Les contrôles
               sont refaits explicitement dans handleSubmit. */}
-          <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          <form onSubmit={handleSubmit} noValidate onChange={() => setEspeceSubmitError(null)} className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Nom *</Label>

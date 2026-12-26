@@ -9,10 +9,13 @@ vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams()
 // de tracé est représenté, par un bouton qui rend le tracé corrigé.
 const TRACE_CORRIGE = JSON.stringify({ type: "Polygon", coordinates: [[[2.44, 44.93], [2.46, 44.93], [2.46, 44.95], [2.44, 44.93]]] })
 vi.mock("next/dynamic", () => ({
-  default: () => ({ children, isEditing, onEditComplete }: { children?: ReactNode; isEditing?: boolean; onEditComplete?: (g: string) => void }) =>
-    createElement(Fragment, null, children, isEditing && onEditComplete
-      ? createElement("button", { type: "button", onClick: () => onEditComplete(TRACE_CORRIGE) }, "Rendre le tracé corrigé") : null),
+  default: () => ({ children, isEditing, onEditComplete, isDrawing, onDrawComplete }: { children?: ReactNode; isEditing?: boolean; onEditComplete?: (g: string) => void; isDrawing?: boolean; onDrawComplete?: (g: string) => void }) =>
+    createElement(Fragment, null, children,
+      isEditing && onEditComplete ? createElement("button", { type: "button", onClick: () => onEditComplete(TRACE_CORRIGE) }, "Rendre le tracé corrigé") : null,
+      isDrawing && onDrawComplete ? createElement("button", { type: "button", onClick: () => onDrawComplete(TRACE_CORRIGE) }, "Rendre le dessin") : null),
 }))
+const confirmer = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/global-dialog", () => ({ confirmDialog: confirmer }))
 // `toast` doit garder son identité : le chargement des parcelles en dépend.
 const toast = vi.hoisted(() => vi.fn())
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }))
@@ -98,5 +101,110 @@ describe("carte des parcelles : échecs dits", () => {
     refuser = false
     fireEvent.click(screen.getByRole("button", { name: "Rendre le tracé corrigé" }))
     await waitFor(() => expect(screen.queryByRole("button", { name: /Valider/ })).toBeNull())
+  })
+})
+
+/** FB-OWE64H : la saisie de la fiche ne se perd plus quand on agit sur la carte. */
+describe("carte des parcelles : saisie de la fiche", () => {
+  const autre = { ...parcelle, id: "autre-parcelle", nom: "Autre parcelle", notes: "Note de l'autre" }
+  let enregistrees: Array<{ id: string; corps: Record<string, unknown> }>
+  let serveur: Array<typeof parcelle & { notes?: string; version?: number }>
+
+  beforeEach(() => {
+    // Ordinateur : la liste reste affichée à côté de la fiche.
+    window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })
+    confirmer.mockReset().mockResolvedValue(true)
+    enregistrees = []
+    serveur = [{ ...parcelle, notes: "Note enregistrée", version: 3 }, { ...autre, version: 1 }]
+    vi.mocked(fetch).mockImplementation(async (url, options) => {
+      const id = String(url).match(/^\/api\/carte\/([\w-]+)$/)?.[1]
+      if (id && options?.method === "PUT") {
+        const corps = JSON.parse(String(options.body))
+        enregistrees.push({ id, corps })
+        serveur = serveur.map((p) => (p.id === id ? { ...p, ...corps } : p))
+        return Response.json(serveur.find((p) => p.id === id))
+      }
+      if (String(url) === "/api/carte" && options?.method === "POST") {
+        enregistrees.push({ id: "nouvelle", corps: JSON.parse(String(options.body)) })
+        return Response.json({ id: "creee" }, { status: 201 })
+      }
+      return String(url) === "/api/carte" ? Response.json(serveur) : new Response(null, { status: 404 })
+    })
+  })
+
+  const note = () => screen.getByLabelText("Notes") as HTMLTextAreaElement
+  const ouvrir = async (nom: string) => fireEvent.click(await screen.findByRole("button", { name: nom }))
+
+  it("valider un déplacement garde la fiche ouverte et la note en cours, puis l'enregistre", async () => {
+    render(createElement(CartePage))
+    await ouvrir("Parcelle témoin")
+    fireEvent.change(note(), { target: { value: "Nouveau relevé" } })
+    fireEvent.click(screen.getByRole("button", { name: /^Déplacer$/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Rendre le tracé corrigé" }))
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Valider/ })).toBeNull())
+    expect(enregistrees).toEqual([{ id: parcelle.id, corps: { geometry: TRACE_CORRIGE } }])
+    expect(note().value).toBe("Nouveau relevé")
+    expect(screen.getByText("Modifications non enregistrées.")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }))
+    await waitFor(() => expect(screen.queryByLabelText("Notes")).toBeNull())
+    expect(enregistrees[1]).toEqual({ id: parcelle.id, corps: expect.objectContaining({ notes: "Nouveau relevé", versionLue: 3 }) })
+  })
+
+  it("sans saisie en cours, valider un déplacement ferme la fiche comme avant", async () => {
+    render(createElement(CartePage))
+    await ouvrir("Parcelle témoin")
+    fireEvent.click(screen.getByRole("button", { name: /^Déplacer$/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Rendre le tracé corrigé" }))
+    await waitFor(() => expect(screen.queryByLabelText("Notes")).toBeNull())
+  })
+
+  it("choisir une autre parcelle garde la note de la première, signalée dans la liste", async () => {
+    render(createElement(CartePage))
+    await ouvrir("Parcelle témoin")
+    fireEvent.change(note(), { target: { value: "Nouveau relevé" } })
+    await ouvrir("Autre parcelle")
+    await waitFor(() => expect(note().value).toBe("Note de l'autre"))
+    expect(screen.queryByText("Modifications non enregistrées.")).toBeNull()
+    expect(screen.getAllByText("Fiche à enregistrer")).toHaveLength(1)
+    await ouvrir("Parcelle témoin")
+    await waitFor(() => expect(note().value).toBe("Nouveau relevé"))
+    fireEvent.click(screen.getByRole("button", { name: "Les annuler" }))
+    expect(note().value).toBe("Note enregistrée")
+    expect(screen.queryByText("Fiche à enregistrer")).toBeNull()
+    expect(enregistrees).toEqual([])
+  })
+
+  it("une parcelle dessinée ne se perd pas sans question, et ne se crée qu'une fois", async () => {
+    confirmer.mockResolvedValue(false)
+    render(createElement(CartePage))
+    await screen.findByRole("button", { name: "Parcelle témoin" })
+    fireEvent.click(screen.getByRole("button", { name: /Dessiner/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Rendre le dessin" }))
+    fireEvent.change(screen.getByLabelText("Nom *"), { target: { value: "Pré neuf" } })
+    await ouvrir("Autre parcelle")
+    await waitFor(() => expect(confirmer).toHaveBeenCalledTimes(1))
+    expect((screen.getByLabelText("Nom *") as HTMLInputElement).value).toBe("Pré neuf")
+    const enregistrer = screen.getByRole("button", { name: "Enregistrer" })
+    fireEvent.click(enregistrer)
+    fireEvent.click(enregistrer)
+    await waitFor(() => expect(screen.queryByLabelText("Nom *")).toBeNull())
+    expect(enregistrees).toEqual([{ id: "nouvelle", corps: expect.objectContaining({ nom: "Pré neuf", geometry: TRACE_CORRIGE }) }])
+  })
+
+  it("redessiner alors qu'une parcelle attend sa création demande d'abord", async () => {
+    confirmer.mockResolvedValueOnce(false)
+    render(createElement(CartePage))
+    await screen.findByRole("button", { name: "Parcelle témoin" })
+    fireEvent.click(screen.getByRole("button", { name: /Dessiner/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Rendre le dessin" }))
+    fireEvent.change(screen.getByLabelText("Nom *"), { target: { value: "Pré neuf" } })
+    fireEvent.click(screen.getByRole("button", { name: /Dessiner/ }))
+    await waitFor(() => expect(confirmer).toHaveBeenCalledTimes(1))
+    // Refusé : le nom saisi est toujours là, aucun nouveau tracé n'est lancé.
+    expect((screen.getByLabelText("Nom *") as HTMLInputElement).value).toBe("Pré neuf")
+    expect(screen.queryByRole("button", { name: "Rendre le dessin" })).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: /Dessiner/ }))
+    await screen.findByRole("button", { name: "Rendre le dessin" })
+    expect(screen.queryByLabelText("Nom *")).toBeNull()
   })
 })

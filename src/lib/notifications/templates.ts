@@ -18,6 +18,7 @@ import type {
   ResumeQuotidien,
   TacheItpSemaine,
 } from "./types"
+import { formatNombre } from "@/lib/format-utils"
 
 /**
  * Écran d'atterrissage des rappels de tâches.
@@ -87,7 +88,7 @@ function tacheLigne(tache: ResumeQuotidien["taches"][number]): string {
   const variete = tache.varieteNom ? ` <span style="color:#64748b">(${escapeHtml(tache.varieteNom)})</span>` : ""
   const irrigationInfo =
     tache.type === "irrigation" && tache.probablementInutile
-      ? `<span style="color:#b45309;font-size:12px;"> — probablement inutile${tache.pluiePrevue != null ? ` (${tache.pluiePrevue} mm prévus)` : ""}</span>`
+      ? `<span style="color:#b45309;font-size:12px;"> — probablement inutile${tache.pluiePrevue != null ? ` (${formatNombre(tache.pluiePrevue, 1)} mm prévus)` : ""}</span>`
       : ""
   const badge = tache.fait
     ? `<span style="color:#059669;font-weight:600;">✓ fait</span>`

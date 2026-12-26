@@ -18,7 +18,19 @@ import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { useToast } from "@/hooks/use-toast"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
-import { besoinsMonogastrique, besoinsRuminant, bilanRation, bilanRationMonogastrique, type ProfilEspeceRation, type StadeGestation, type LigneRation } from "@/lib/elevage/ration"
+import {
+  POIDS_VIF_EXEMPLE,
+  alimentUtilePourProfil,
+  besoinsMonogastrique,
+  besoinsRuminant,
+  bilanRation,
+  bilanRationMonogastrique,
+  estProfilRuminant,
+  tauxButyreuxReference,
+  type ProfilEspeceRation,
+  type StadeGestation,
+  type LigneRation,
+} from "@/lib/elevage/ration"
 import { symboleDevise, formatMontantDevise, formatNombre } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 
@@ -57,13 +69,40 @@ const STADES = [
   { v: "entretien", l: "Entretien" },
 ]
 
+const nombreOuTiret = (valeur: number | null, decimales = 0) => (valeur == null ? "—" : formatNombre(valeur, decimales))
+
+const PROFILS: ProfilEspeceRation[] = ["caprin", "ovin", "bovin", "porcin", "volaille", "lapin"]
+
+/** Un apport de la ration. Une valeur inconnue se dit : le total n'est alors qu'un minimum, sans pourcentage. */
+function Apport({ titre, valeur, inconnu, couverture, classe, detail }: {
+  titre: string
+  valeur: string
+  /** Au moins un aliment n'a pas cette valeur. */
+  inconnu?: boolean
+  couverture?: number | null
+  classe?: string
+  detail?: React.ReactNode
+}) {
+  return (
+    <div className="rounded-lg border p-3">
+      <div className="text-xs text-slate-500">{titre}</div>
+      <div className="text-lg font-semibold">{inconnu ? `${valeur} ou plus` : valeur}</div>
+      {inconnu
+        ? <div className="text-xs font-medium text-amber-700">Incomplet</div>
+        : couverture !== undefined && <div className={`text-xs font-medium ${classe ?? ""}`}>{couverture != null ? `${couverture} % des besoins` : "—"}</div>}
+      {detail && <div className="text-xs text-slate-500">{detail}</div>}
+    </div>
+  )
+}
+
 export function RationSubTab() {
   const devise = useDevise()
   const symbole = devise === null ? "—" : symboleDevise(devise)
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
   const [aliments, setAliments] = React.useState<Aliment[]>([])
   const [loading, setLoading] = React.useState(true)
-  const [poids, setPoids] = React.useState(60)
+  // `null` : poids à saisir. Le champ est affiché pour tous les profils.
+  const [poids, setPoids] = React.useState<number | null>(60)
   const [lait, setLait] = React.useState(3)
   const [tb, setTb] = React.useState(35)
   const [gestation, setGestation] = React.useState<StadeGestation>("aucune")
@@ -114,8 +153,22 @@ export function RationSubTab() {
     toast({ title: "Ration chargée", description: r.nom })
   }
 
+  // Le poids d'une chèvre ne vaut pas pour une poule : gardé et masqué, il
+  // donnait 3 kg d'aliment par jour à une volaille (FB-0U3KFS). Le nouveau
+  // profil demande le sien, et repart de son taux butyreux de référence.
+  const changerProfil = (profil: ProfilEspeceRation) => {
+    if (profil === profilEspece) return
+    setProfilEspece(profil)
+    setPoids(null)
+    if (estProfilRuminant(profil)) setTb(tauxButyreuxReference(profil))
+  }
+
   const enregistrerRation = async () => {
     if (!nom.trim()) { toast({ variant: "destructive", title: "Nom requis", description: "Donnez un nom au plan (ex. « Laitières en production »)." }); return }
+    if (!(poids !== null && poids > 0)) {
+      toast({ variant: "destructive", title: "Poids vif requis", description: "Indiquez le poids vif d'un animal : les besoins en dépendent." })
+      return
+    }
     // Une quantité négative ou illisible est refusée ici : filtrée comme une
     // quantité nulle, elle retirait l'aliment du plan et l'écran annonçait
     // « Ration mise à jour » (équipe debug, D191).
@@ -179,25 +232,32 @@ export function RationSubTab() {
     setEditingId(null); versionLigne.oublier(); setNom(""); setLotId(""); setStade("lactation"); setQuantites({})
   }
 
-  const estRuminant = profilEspece === 'caprin' || profilEspece === 'ovin' || profilEspece === 'bovin'
-  const besoins = React.useMemo(() => estRuminant
-    ? besoinsRuminant(profilEspece as 'caprin' | 'ovin' | 'bovin', { poidsVif: poids, litresLait: lait, tauxButyreux: tb, stadeGestation: gestation })
-    : null, [estRuminant, profilEspece, poids, lait, tb, gestation])
-  const besoinsMono = React.useMemo(() => !estRuminant
-    ? besoinsMonogastrique(profilEspece as 'porcin' | 'volaille' | 'lapin', poids)
-    : null, [estRuminant, profilEspece, poids])
+  const estRuminant = estProfilRuminant(profilEspece)
+  const poidsConnu = poids !== null && poids > 0 ? poids : null
+  const besoins = React.useMemo(() => estProfilRuminant(profilEspece) && poidsConnu !== null
+    ? besoinsRuminant(profilEspece, { poidsVif: poidsConnu, litresLait: lait, tauxButyreux: tb, stadeGestation: gestation })
+    : null, [profilEspece, poidsConnu, lait, tb, gestation])
+  const besoinsMono = React.useMemo(() => !estProfilRuminant(profilEspece) && poidsConnu !== null
+    ? besoinsMonogastrique(profilEspece, poidsConnu)
+    : null, [profilEspece, poidsConnu])
 
   const lignes: LigneRation[] = React.useMemo(
     () =>
       aliments
         .filter((a) => (quantites[a.id] || 0) > 0)
-        .map((a) => ({ ufl: a.ufl, pdin: a.pdin, pdie: a.pdie, uel: a.uel, prix: a.prix, energie: a.energie, proteines: a.proteines, quantiteKg: quantites[a.id] })),
+        .map((a) => ({ nom: a.nom, ufl: a.ufl, pdin: a.pdin, pdie: a.pdie, uel: a.uel, prix: a.prix, energie: a.energie, proteines: a.proteines, quantiteKg: quantites[a.id] })),
     [aliments, quantites]
   )
   const bilan = React.useMemo(() => besoins ? bilanRation(lignes, besoins) : null, [lignes, besoins])
   const bilanMono = React.useMemo(() => besoinsMono ? bilanRationMonogastrique(lignes, besoinsMono) : null, [lignes, besoinsMono])
 
-  const alimentsRenseignes = aliments.filter((a) => a.ufl != null || a.pdin != null)
+  // Les aliments que ce profil sait lire, et ceux qui sont déjà dans la ration :
+  // masqués après un changement de profil, ils comptaient encore dans le total.
+  const alimentsRenseignes = aliments.filter((a) => alimentUtilePourProfil(a, profilEspece) || quantites[a.id] != null)
+  const inconnus = [
+    ...(bilan ? [{ quoi: "UFL", noms: bilan.inconnus.ufl }, { quoi: "PDI", noms: bilan.inconnus.pdi }, { quoi: "prix", noms: bilan.inconnus.prix }] : []),
+    ...(bilanMono ? [{ quoi: "énergie", noms: bilanMono.inconnus.energie }, { quoi: "protéines", noms: bilanMono.inconnus.proteines }, { quoi: "prix", noms: bilanMono.inconnus.prix }] : []),
+  ].filter((manque) => manque.noms.length > 0)
 
   const couvClass = (v: number | null) =>
     v == null ? "" : v >= 95 && v <= 115 ? "text-emerald-700" : v < 95 ? "text-red-700" : "text-amber-700"
@@ -247,22 +307,35 @@ export function RationSubTab() {
 
         {/* Profil animal */}
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-          <div><Label className="text-xs">Catégorie nutritionnelle</Label><select className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white text-sm" value={profilEspece} onChange={e => setProfilEspece(e.target.value as ProfilEspeceRation)}>{['caprin','ovin','bovin','porcin','volaille','lapin'].map(p => <option value={p} key={p}>{p}</option>)}</select></div>
-          {estRuminant && <div>
-            <Label className="text-xs">Poids vif (kg)</Label>
-            <ChampNombre min="10" value={poids} onChange={(e) => setPoids(parseFloat(e.target.value) || 0)} />
-          </div>}
-          {estRuminant && <div>
-            <Label className="text-xs">Lait (L/j)</Label>
-            <ChampNombre min="0" step="0.1" value={lait} onChange={(e) => setLait(parseFloat(e.target.value) || 0)} />
-          </div>}
           <div>
-            <Label className="text-xs">TB (g/L)</Label>
-            <ChampNombre min="20" step="0.5" value={tb} onChange={(e) => setTb(parseFloat(e.target.value) || 0)} />
+            <Label className="text-xs" htmlFor="ration-profil">Catégorie nutritionnelle</Label>
+            <select id="ration-profil" className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white text-sm" value={profilEspece} onChange={(e) => changerProfil(e.target.value as ProfilEspeceRation)}>
+              {PROFILS.map((p) => <option value={p} key={p}>{p}</option>)}
+            </select>
           </div>
           <div>
-            <Label className="text-xs">Gestation</Label>
+            <Label className="text-xs" htmlFor="ration-poids">Poids vif (kg)</Label>
+            <ChampNombre
+              id="ration-poids"
+              min="0"
+              step="any"
+              value={poids ?? ""}
+              placeholder={`ex. ${POIDS_VIF_EXEMPLE[profilEspece]}`}
+              onChange={(e) => setPoids(e.target.value === "" ? null : Number(e.target.value))}
+            />
+          </div>
+          {estRuminant && <div>
+            <Label className="text-xs" htmlFor="ration-lait">Lait (L/j)</Label>
+            <ChampNombre id="ration-lait" min="0" step="any" value={lait} onChange={(e) => setLait(parseFloat(e.target.value) || 0)} />
+          </div>}
+          {estRuminant && <div>
+            <Label className="text-xs" htmlFor="ration-tb">TB (g/L)</Label>
+            <ChampNombre id="ration-tb" min="20" step="any" value={tb} onChange={(e) => setTb(parseFloat(e.target.value) || 0)} />
+          </div>}
+          {estRuminant && <div>
+            <Label className="text-xs" htmlFor="ration-gestation">Gestation</Label>
             <select
+              id="ration-gestation"
               className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white text-sm"
               value={gestation}
               onChange={(e) => setGestation(e.target.value as StadeGestation)}
@@ -271,22 +344,35 @@ export function RationSubTab() {
               <option value="gestation_moyenne">Moyenne (~4e mois)</option>
               <option value="gestation_finale">Finale (dernier mois)</option>
             </select>
-          </div>
+          </div>}
         </div>
 
         {/* Besoins */}
+        {poidsConnu === null && (
+          <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            Indiquez le poids vif d&apos;un animal pour calculer ses besoins.
+          </p>
+        )}
         {besoins && <div className="rounded-lg border p-3 bg-slate-50">
-          <div className="text-xs font-semibold text-slate-500 uppercase mb-1">Besoins journaliers</div>
+          <div className="text-xs font-semibold text-slate-500 uppercase mb-1">Besoins journaliers d&apos;un animal</div>
           <div className="flex flex-wrap gap-4 text-sm">
-            <span><b>{besoins.ufl}</b> UFL</span>
-            <span><b>{besoins.pdi}</b> g PDI</span>
-            <span className="text-slate-400">
-              (entretien {besoins.detail.entretien.ufl} UFL · lait {besoins.detail.lait.ufl} UFL
-              {besoins.detail.gestation.ufl > 0 ? ` · gestation ${besoins.detail.gestation.ufl} UFL` : ""})
+            <span><b>{formatNombre(besoins.ufl, 2)}</b> UFL</span>
+            <span><b>{formatNombre(besoins.pdi)}</b> g PDI</span>
+            <span className="text-slate-500">
+              (entretien {formatNombre(besoins.detail.entretien.ufl, 2)} UFL · lait {formatNombre(besoins.detail.lait.ufl, 2)} UFL
+              {besoins.detail.gestation.ufl > 0 ? ` · gestation ${formatNombre(besoins.detail.gestation.ufl, 2)} UFL` : ""})
             </span>
           </div>
         </div>}
-        {besoinsMono && <div className="rounded-lg border p-3 bg-slate-50"><div className="text-xs font-semibold text-slate-500 uppercase mb-1">Repères journaliers</div><div className="flex flex-wrap gap-4 text-sm"><span><b>{besoinsMono.ingestionKg}</b> kg d’aliment</span><span><b>{besoinsMono.energieKcal}</b> kcal</span><span><b>{besoinsMono.proteinesG}</b> g protéines</span></div><p className="text-xs text-muted-foreground mt-2">Repère de formulation à confirmer selon âge, souche, objectif de croissance et aliment utilisé.</p></div>}
+        {besoinsMono && <div className="rounded-lg border p-3 bg-slate-50">
+          <div className="text-xs font-semibold text-slate-500 uppercase mb-1">Repères journaliers d&apos;un animal</div>
+          <div className="flex flex-wrap gap-4 text-sm">
+            <span><b>{formatNombre(besoinsMono.ingestionKg, 2)}</b> kg d’aliment</span>
+            <span><b>{formatNombre(besoinsMono.energieKcal)}</b> kcal</span>
+            <span><b>{formatNombre(besoinsMono.proteinesG)}</b> g protéines</span>
+          </div>
+          <p className="text-xs text-muted-foreground mt-2">Repère de formulation à confirmer selon âge, souche, objectif de croissance et aliment utilisé.</p>
+        </div>}
 
         {/* Composition de la ration */}
         {loading ? (
@@ -294,8 +380,10 @@ export function RationSubTab() {
         ) : alimentsRenseignes.length === 0 ? (
           <div className="text-sm text-slate-500 bg-amber-50 border border-amber-200 p-3 rounded flex gap-2">
             <Info className="h-4 w-4 flex-shrink-0 mt-0.5" />
-            Aucun aliment ne porte de valeurs INRA (UFL/PDI). Ajoutez-les sur vos aliments (onglet Stocks → Ajouter) pour
-            composer une ration.
+            {estRuminant
+              ? "Aucun aliment ne porte de valeurs INRA (UFL/PDI)."
+              : "Aucun aliment ne porte d'énergie ni de protéines."}{" "}
+            Créez les vôtres avec ces valeurs (onglet Stocks, bouton Ajouter) pour composer une ration.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -303,8 +391,8 @@ export function RationSubTab() {
               <thead className="border-b">
                 <tr>
                   <th className="p-2 text-left">Aliment</th>
-                  <th className="p-2 text-right">UFL/kg</th>
-                  <th className="p-2 text-right">PDIN/PDIE</th>
+                  <th className="p-2 text-right">{estRuminant ? "UFL/kg" : "kcal/kg"}</th>
+                  <th className="p-2 text-right">{estRuminant ? "PDIN/PDIE" : "Protéines (%)"}</th>
                   <th className="p-2 text-right">{symbole}/kg</th>
                   <th className="p-2 text-right w-28">Quantité (kg)</th>
                 </tr>
@@ -313,13 +401,13 @@ export function RationSubTab() {
                 {alimentsRenseignes.map((a) => (
                   <tr key={a.id} className="border-b hover:bg-slate-50">
                     <td className="p-2 font-medium">{a.nom}</td>
-                    <td className="p-2 text-right text-slate-600">{a.ufl ?? "—"}</td>
-                    <td className="p-2 text-right text-slate-600">{a.pdin ?? "—"} / {a.pdie ?? "—"}</td>
+                    <td className="p-2 text-right text-slate-600">{estRuminant ? nombreOuTiret(a.ufl, 2) : nombreOuTiret(a.energie)}</td>
+                    <td className="p-2 text-right text-slate-600">{estRuminant ? `${nombreOuTiret(a.pdin)} / ${nombreOuTiret(a.pdie)}` : nombreOuTiret(a.proteines, 1)}</td>
                     <td className="p-2 text-right text-slate-600">{a.prix != null ? formatNombre(a.prix, 2) : "—"}</td>
                     <td className="p-2 text-right">
                       <ChampNombre
                         min="0"
-                        step="0.1"
+                        step="any"
                         value={quantites[a.id] ?? ""}
                         onChange={(e) => {
                           const saisie = e.target.value === "" ? 0 : Number(e.target.value)
@@ -340,34 +428,29 @@ export function RationSubTab() {
 
         {/* Bilan */}
         {bilan && <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-slate-500">Apport UFL</div>
-            <div className="text-lg font-semibold">{bilan.ufl}</div>
-            <div className={`text-xs font-medium ${couvClass(bilan.couvertureUFL)}`}>
-              {bilan.couvertureUFL != null ? `${bilan.couvertureUFL} % des besoins` : "—"}
-            </div>
-          </div>
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-slate-500">Apport PDI</div>
-            <div className="text-lg font-semibold">{bilan.pdi} g</div>
-            <div className={`text-xs font-medium ${couvClass(bilan.couverturePDI)}`}>
-              {bilan.couverturePDI != null ? `${bilan.couverturePDI} % des besoins` : "—"}
-            </div>
-          </div>
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-slate-500">Équilibre PDIN/PDIE</div>
-            <div className="text-lg font-semibold">{bilan.pdin} / {bilan.pdie}</div>
-            <div className="text-xs text-slate-400">
-              {bilan.equilibrePDIN_PDIE === "équilibré" ? "équilibré" : `limité par ${bilan.equilibrePDIN_PDIE}`}
-            </div>
-          </div>
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-slate-500">Coût ration / jour</div>
-            <div className="text-lg font-semibold">{formatMontant(bilan.cout)}</div>
-            <div className="text-xs text-slate-400">{bilan.uel > 0 ? `${bilan.uel} UEL` : ""}</div>
-          </div>
+          <Apport titre="Apport UFL" valeur={formatNombre(bilan.ufl, 2)} inconnu={bilan.inconnus.ufl.length > 0} couverture={bilan.couvertureUFL} classe={couvClass(bilan.couvertureUFL)} />
+          <Apport titre="Apport PDI" valeur={`${formatNombre(bilan.pdi)} g`} inconnu={bilan.inconnus.pdi.length > 0} couverture={bilan.couverturePDI} classe={couvClass(bilan.couverturePDI)} />
+          <Apport
+            titre="Équilibre PDIN/PDIE"
+            valeur={bilan.inconnus.pdi.length > 0 ? "—" : `${formatNombre(bilan.pdin)} / ${formatNombre(bilan.pdie)}`}
+            detail={bilan.inconnus.pdi.length > 0 ? "valeurs incomplètes" : bilan.equilibrePDIN_PDIE === "équilibré" ? "équilibré" : `limité par ${bilan.equilibrePDIN_PDIE}`}
+          />
+          <Apport titre="Coût ration / jour" valeur={formatMontant(bilan.cout)} inconnu={bilan.inconnus.prix.length > 0} detail={bilan.uel > 0 ? `${formatNombre(bilan.uel, 2)} UEL` : undefined} />
         </div>}
-        {bilanMono && <div className="grid grid-cols-2 md:grid-cols-4 gap-3"><div className="rounded-lg border p-3"><div className="text-xs text-slate-500">Ingestion</div><div className="text-lg font-semibold">{bilanMono.ingestionKg} kg</div></div><div className="rounded-lg border p-3"><div className="text-xs text-slate-500">Énergie</div><div className="text-lg font-semibold">{bilanMono.energieKcal} kcal</div><div className={couvClass(bilanMono.couvertureEnergie)}>{bilanMono.couvertureEnergie}%</div></div><div className="rounded-lg border p-3"><div className="text-xs text-slate-500">Protéines</div><div className="text-lg font-semibold">{bilanMono.proteinesG} g</div><div className={couvClass(bilanMono.couvertureProteines)}>{bilanMono.couvertureProteines}%</div></div><div className="rounded-lg border p-3"><div className="text-xs text-slate-500">Coût/jour</div><div className="text-lg font-semibold">{formatMontant(bilanMono.cout)}</div></div></div>}
+        {bilanMono && <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <Apport titre="Ingestion" valeur={`${formatNombre(bilanMono.ingestionKg, 2)} kg`} />
+          <Apport titre="Énergie" valeur={`${formatNombre(bilanMono.energieKcal)} kcal`} inconnu={bilanMono.inconnus.energie.length > 0} couverture={bilanMono.couvertureEnergie} classe={couvClass(bilanMono.couvertureEnergie)} />
+          <Apport titre="Protéines" valeur={`${formatNombre(bilanMono.proteinesG)} g`} inconnu={bilanMono.inconnus.proteines.length > 0} couverture={bilanMono.couvertureProteines} classe={couvClass(bilanMono.couvertureProteines)} />
+          <Apport titre="Coût ration / jour" valeur={formatMontant(bilanMono.cout)} inconnu={bilanMono.inconnus.prix.length > 0} />
+        </div>}
+        {inconnus.length > 0 && (
+          <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <p className="font-medium">Bilan incomplet : des valeurs manquent.</p>
+            <ul className="mt-1 list-disc pl-5">
+              {inconnus.map(({ quoi, noms }) => <li key={quoi}>{quoi} : {noms.join(", ")}</li>)}
+            </ul>
+          </div>
+        )}
 
         {/* Enregistrer le plan */}
         <div className="rounded-lg border p-3 space-y-2">
@@ -394,10 +477,10 @@ export function RationSubTab() {
           </div>
         </div>
 
-        <p className="text-xs text-slate-400">
-          Repères INRA caprin indicatifs (entretien 0,033 UFL/kg PV<sup>0,75</sup>, lait 0,44 UFL + 48 g PDI/L à 35 g TB).
+        {estRuminant && <p className="text-xs text-slate-500">
+          {profilEspece === "caprin" && <>Repères INRA caprin indicatifs (entretien 0,033 UFL/kg PV<sup>0,75</sup>, lait 0,44 UFL + 48 g PDI/L à 35 g TB). </>}
           L&apos;apport PDI d&apos;une ration = min(PDIN, PDIE). À ajuster au troupeau et à la qualité réelle des fourrages.
-        </p>
+        </p>}
       </CardContent>
     </Card>
   )

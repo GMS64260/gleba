@@ -71,6 +71,7 @@ import {
   ClipboardList,
   X,
 } from "lucide-react"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 // ============================================================
 // Types
@@ -277,6 +278,7 @@ function formatDuration(minutes: number | null) {
 // ============================================================
 
 export default function InterventionsPage() {
+  const peutEcrire = usePeutEcrire()
   const devise = useDevise()
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
   const { data: session } = useSession()
@@ -302,6 +304,10 @@ export default function InterventionsPage() {
   const [anneeRestauree, setAnneeRestauree] = React.useState(false)
   const changerAnnee = React.useCallback((annee: number) => {
     setSelectedYear(annee)
+    // La période Du / Au prime sur l'année : gardée, « 2025 » affichait encore
+    // décembre 2026 (FB-VCOODJ). Choisir une année la remplace.
+    setFilterDateFrom("")
+    setFilterDateTo("")
     const sp = new URLSearchParams(window.location.search)
     sp.set("annee", String(annee))
     // Un filtre n'encombre pas l'historique (replace) ; l'API History suffit,
@@ -786,10 +792,11 @@ export default function InterventionsPage() {
         toast({ title: "Supprimé", description: "Intervention supprimée" })
         fetchInterventions()
       } else {
-        throw new Error()
+        const corps = await res.json().catch(() => null)
+        throw new Error(corps?.error || "Impossible de supprimer l'intervention.")
       }
-    } catch {
-      toast({ variant: "destructive", title: "Erreur", description: "Impossible de supprimer" })
+    } catch (e) {
+      toast({ variant: "destructive", title: "Suppression impossible", description: e instanceof TypeError || !(e instanceof Error) ? "Vérifiez votre connexion, puis réessayez." : e.message })
     }
   }
 
@@ -913,7 +920,7 @@ export default function InterventionsPage() {
   }, [interventions, lignesRecherche, searchText])
   // Liste longue (près de 300 lignes sur la démo) : 50 lignes, puis à la demande.
   const interventionsAffichees = useAffichageProgressif(
-    filteredInterventions, `${selectedYear}:${filterType}:${filterFait}:${searchText}`)
+    filteredInterventions, `${selectedYear}:${filterType}:${filterDateFrom}:${filterDateTo}:${filterFait}:${searchText}`)
 
   // ============================================================
   // Render
@@ -952,7 +959,7 @@ export default function InterventionsPage() {
                 setForm(emptyForm)
               }
             }}>
-              <DialogTrigger asChild>
+              {peutEcrire && <DialogTrigger asChild>
                 <Button
                   className="bg-orange-600 hover:bg-orange-700 text-white"
                   onClick={handleOpenNew}
@@ -960,7 +967,7 @@ export default function InterventionsPage() {
                   <Plus className="h-4 w-4 mr-1" />
                   Nouvelle intervention
                 </Button>
-              </DialogTrigger>
+              </DialogTrigger>}
               <DialogContent className="max-w-2xl max-h-[90dvh] overflow-y-auto">
                 <DialogHeader>
                   <DialogTitle>
@@ -1693,6 +1700,7 @@ export default function InterventionsPage() {
               </div>
               <div>
                 <select
+                  aria-label="Type d'intervention"
                   value={filterType}
                   onChange={(e) => setFilterType(e.target.value)}
                   className="h-9 rounded-md border border-input bg-background px-3 text-sm"
@@ -1708,6 +1716,7 @@ export default function InterventionsPage() {
               <div>
                 <Input
                   type="date"
+                  aria-label="Du"
                   value={filterDateFrom}
                   onChange={(e) => setFilterDateFrom(e.target.value)}
                   className="h-9 w-[150px]"
@@ -1717,6 +1726,7 @@ export default function InterventionsPage() {
               <div>
                 <Input
                   type="date"
+                  aria-label="Au"
                   value={filterDateTo}
                   onChange={(e) => setFilterDateTo(e.target.value)}
                   className="h-9 w-[150px]"
@@ -1725,6 +1735,7 @@ export default function InterventionsPage() {
               </div>
               <div>
                 <select
+                  aria-label="Planifiées ou réalisées"
                   value={filterFait}
                   onChange={(e) => setFilterFait(e.target.value)}
                   className="h-9 rounded-md border border-input bg-background px-3 text-sm"
@@ -1737,6 +1748,7 @@ export default function InterventionsPage() {
               <div className="relative">
                 <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                 <Input
+                  aria-label="Rechercher une intervention"
                   value={searchText}
                   onChange={(e) => setSearchText(e.target.value)}
                   placeholder="Rechercher..."
@@ -1748,6 +1760,11 @@ export default function InterventionsPage() {
                   <X className="h-4 w-4 mr-1" />
                   Effacer
                 </Button>
+              )}
+              {(filterDateFrom || filterDateTo) && (
+                <p role="status" className="basis-full text-sm text-muted-foreground">
+                  Dates saisies : elles remplacent l&apos;année {selectedYear}.
+                </p>
               )}
             </div>
           </CardContent>
@@ -1761,7 +1778,7 @@ export default function InterventionsPage() {
             </CardTitle>
             {/* QA cmswueqe1 — le registre réglementaire complet (AMM, dose,
                 DAR, ZNT en colonnes) vit sur /tracabilite : lien explicite. */}
-            <Link href="/tracabilite" className="text-xs text-primary underline underline-offset-2 whitespace-nowrap">
+            <Link href={`/tracabilite?registre=phyto&annee=${selectedYear}`} className="text-xs text-primary underline underline-offset-2 whitespace-nowrap">
               Registre phyto complet
             </Link>
           </CardHeader>
@@ -1776,7 +1793,7 @@ export default function InterventionsPage() {
               <div className="text-center py-12 text-muted-foreground">
                 <Hammer className="h-12 w-12 mx-auto mb-3 text-slate-300" />
                 <p>Aucune intervention trouvée</p>
-                <Button
+                {peutEcrire && <Button
                   variant="outline"
                   size="sm"
                   className="mt-4"
@@ -1784,7 +1801,7 @@ export default function InterventionsPage() {
                 >
                   <Plus className="h-4 w-4 mr-1" />
                   Ajouter une intervention
-                </Button>
+                </Button>}
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -1816,6 +1833,9 @@ export default function InterventionsPage() {
                       // Mêmes libellés que la recherche (`libellesEmplacement`).
                       const { culture: cultureLabel, planche: plancheLabel } =
                         libellesEmplacement(intervention, culture)
+                      // Nom de la ligne pour ses boutons-icônes : « Arrosage du 12/02/2026, Carotte ».
+                      const nomLigne = [`${typeLabel} du ${formatDate(intervention.date)}`, cultureLabel || plancheLabel]
+                        .filter(Boolean).join(", ")
 
                       return (
                         <React.Fragment key={intervention.id}>
@@ -1826,11 +1846,19 @@ export default function InterventionsPage() {
                             }
                           >
                             <TableCell className="px-2">
-                              {isExpanded ? (
-                                <ChevronUp className="h-4 w-4 text-muted-foreground" />
-                              ) : (
-                                <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                              )}
+                              {/* Pour le clavier : son clic remonte à la ligne, qui ouvre le détail (FB-Y82UNE). */}
+                              <button
+                                type="button"
+                                aria-expanded={isExpanded}
+                                aria-label={`Détail : ${nomLigne}`}
+                                className="flex h-6 w-6 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              >
+                                {isExpanded ? (
+                                  <ChevronUp className="h-4 w-4 text-muted-foreground" />
+                                ) : (
+                                  <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                                )}
+                              </button>
                             </TableCell>
                             <TableCell className="whitespace-nowrap">
                               {formatDate(intervention.date)}
@@ -1879,7 +1907,7 @@ export default function InterventionsPage() {
                                 className="flex items-center justify-end gap-1"
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                {intervention.source === 'irrigation' && intervention.irrigationId ? (
+                                {!peutEcrire && !isVirtual ? null : peutEcrire && intervention.source === 'irrigation' && intervention.irrigationId ? (
                                   <>
                                     <Button
                                       variant="ghost"
@@ -1887,6 +1915,7 @@ export default function InterventionsPage() {
                                       className="h-7 px-2 text-blue-700 hover:text-blue-800 hover:bg-blue-50"
                                       onClick={() => handleCompleterArrosage(intervention)}
                                       title="Compléter (volume, durée, méthode)"
+                                      aria-label={`Compléter : ${nomLigne}`}
                                     >
                                       <Pencil className="h-4 w-4" />
                                     </Button>
@@ -1896,6 +1925,7 @@ export default function InterventionsPage() {
                                       className="h-7 px-2 text-red-700 hover:text-red-800 hover:bg-red-50"
                                       onClick={() => handleSupprimerArrosage(intervention)}
                                       title="Supprimer l'arrosage noté"
+                                      aria-label={`Supprimer : ${nomLigne}`}
                                     >
                                       <Trash2 className="h-4 w-4" />
                                     </Button>
@@ -1913,6 +1943,7 @@ export default function InterventionsPage() {
                                         className="h-7 px-2 text-green-700 hover:text-green-800 hover:bg-green-50"
                                         onClick={() => handleMarkDone(intervention)}
                                         title="Marquer comme fait"
+                                        aria-label={`Marquer comme fait : ${nomLigne}`}
                                       >
                                         <CheckCircle className="h-4 w-4" />
                                       </Button>
@@ -1923,6 +1954,7 @@ export default function InterventionsPage() {
                                       className="h-7 px-2 text-blue-700 hover:text-blue-800 hover:bg-blue-50"
                                       onClick={() => handleEdit(intervention)}
                                       title="Modifier"
+                                      aria-label={`Modifier : ${nomLigne}`}
                                     >
                                       <Pencil className="h-4 w-4" />
                                     </Button>
@@ -1932,6 +1964,7 @@ export default function InterventionsPage() {
                                       className="h-7 px-2 text-red-700 hover:text-red-800 hover:bg-red-50"
                                       onClick={() => handleDelete(intervention.id)}
                                       title="Supprimer"
+                                      aria-label={`Supprimer : ${nomLigne}`}
                                     >
                                       <Trash2 className="h-4 w-4" />
                                     </Button>
@@ -1974,17 +2007,19 @@ export default function InterventionsPage() {
                                   </div>
 
                                   {/* Intrant info */}
-                                  {intervention.intrantNom && (
+                                  {(intervention.intrantNom || intervention.intrantNumLot) && (
                                     <div className="space-y-1">
                                       <p className="font-medium text-slate-700">Intrant</p>
-                                      <p>
-                                        <span className="text-muted-foreground">Nom :</span>{" "}
-                                        {intervention.intrantNom}
-                                      </p>
+                                      {intervention.intrantNom && (
+                                        <p>
+                                          <span className="text-muted-foreground">Nom :</span>{" "}
+                                          {intervention.intrantNom}
+                                        </p>
+                                      )}
                                       {intervention.intrantQuantite !== null && (
                                         <p>
                                           <span className="text-muted-foreground">Quantité :</span>{" "}
-                                          {intervention.intrantQuantite} {intervention.intrantUnite}
+                                          {formatNombre(intervention.intrantQuantite, 6)} {intervention.intrantUnite}
                                         </p>
                                       )}
                                       {intervention.intrantCout !== null && (
@@ -2036,13 +2071,13 @@ export default function InterventionsPage() {
                                       {intervention.doseAppliquee !== null && (
                                         <p>
                                           <span className="text-muted-foreground">Dose :</span>{" "}
-                                          {intervention.doseAppliquee} {intervention.uniteDose}
+                                          {formatNombre(intervention.doseAppliquee, 6)} {intervention.uniteDose}
                                         </p>
                                       )}
                                       {intervention.surfaceTraitee !== null && (
                                         <p>
                                           <span className="text-muted-foreground">Surface :</span>{" "}
-                                          {intervention.surfaceTraitee} m2
+                                          {formatNombre(intervention.surfaceTraitee, 3)} m2
                                         </p>
                                       )}
                                       {intervention.dar !== null && (
@@ -2060,7 +2095,7 @@ export default function InterventionsPage() {
                                       {(intervention.zntDistanceM != null || intervention.zntRespectee != null) && (
                                         <p>
                                           <span className="text-muted-foreground">ZNT cours d&apos;eau :</span>{" "}
-                                          {intervention.zntDistanceM != null ? `${intervention.zntDistanceM} m` : "—"}
+                                          {intervention.zntDistanceM != null ? `${formatNombre(intervention.zntDistanceM, 2)} m` : "—"}
                                           {intervention.zntRespectee != null && (
                                             <Badge
                                               variant="outline"

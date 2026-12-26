@@ -18,6 +18,7 @@ import {
   type ProduitRuche,
 } from "@/lib/elevage/produits-ruche"
 import { sortieStockRucheSchema } from "@/lib/validations/elevage-stock-ruche"
+import { apresDemain, MESSAGE_SORTIE_STOCK_FUTURE } from "@/lib/interventions/date-realisee"
 
 export async function POST(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -30,6 +31,10 @@ export async function POST(request: NextRequest) {
         { error: "Données invalides", details: parsed.error.flatten() },
         { status: 400 },
       )
+    }
+
+    if (parsed.data.date && apresDemain(parsed.data.date)) {
+      return NextResponse.json({ error: MESSAGE_SORTIE_STOCK_FUTURE, champ: "date" }, { status: 422 })
     }
 
     const operationId = await prisma.$transaction(async (tx) => {

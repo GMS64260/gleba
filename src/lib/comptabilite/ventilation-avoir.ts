@@ -13,6 +13,7 @@
  * Un montant partiel est ventilé au centime (HT + TVA = TTC), dans ce que les
  * avoirs précédents ont laissé (`htAvoir`).
  */
+import { formatNombre } from '@/lib/format-utils'
 import { versCentimes } from './fec'
 import { htAvoir } from './plafonds-avoir'
 
@@ -98,7 +99,7 @@ export function lignesAvoirVentile(
       const [htLigne, ttcLigne] = [versCentimes(m.montantHT), versCentimes(m.montantTTC)]
       if (ttcLigne <= 0) continue
       lignes.push({
-        description: rappelTaux ? `${motif} (TVA ${t.taux} %)` : motif,
+        description: rappelTaux ? `${motif} (TVA ${formatNombre(t.taux, 2)} %)` : motif,
         quantite: 1,
         unite: 'lot',
         prixUnitaire: htLigne / 100,

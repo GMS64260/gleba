@@ -18,6 +18,8 @@ vi.mock("@/components/dashboard/ItpCalendarView", () => ({ ItpCalendarView: () =
 const annee = new Date().getFullYear()
 const tachesVides = { semis: [], plantations: [], recoltes: [], irrigation: [], stats: { enRetard: 0 } }
 const chiffres = { culturesActives: 7, culturesTotal: 7, planches: 3, surfaceTotale: 42, recoltesAnnee: 0, recoltesAnneePrecedente: 0 }
+let taches: Record<string, unknown> = tachesVides
+let evenements: unknown[] = []
 let enPanne = ""
 let demandes: Array<{ url: string; corps?: unknown }> = []
 let refus: { status: number; error: string } | null = null
@@ -27,6 +29,7 @@ beforeAll(() => {
   Element.prototype.scrollIntoView ??= () => {}
 })
 beforeEach(() => {
+  taches = tachesVides; evenements = []
   enPanne = ""; demandes = []; refus = null; warnings = []; toast.mockReset()
   vi.spyOn(console, "error").mockImplementation(() => {})
   vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
@@ -34,8 +37,8 @@ beforeEach(() => {
     if (enPanne && url.startsWith(enPanne)) return Response.json({ error: "Indisponible" }, { status: 500 })
     if (options?.method === "PATCH" && refus) return Response.json({ error: refus.error }, { status: refus.status })
     if (url.startsWith("/api/dashboard")) return Response.json({ stats: chiffres })
-    if (url.startsWith("/api/taches")) return Response.json(tachesVides)
-    if (url.startsWith("/api/calendrier")) return Response.json({ events: [] })
+    if (url.startsWith("/api/taches")) return Response.json(taches)
+    if (url.startsWith("/api/calendrier")) return Response.json({ events: evenements })
     return Response.json({ id: 1, unite: "kg", ...(url === "/api/recoltes" ? { warnings } : {}) })
   }))
 })
@@ -73,6 +76,38 @@ const noterDeuxKilos = () => {
   fireEvent.change(screen.getByLabelText("Quantité récoltée"), { target: { value: "2" } })
   fireEvent.click(screen.getByRole("button", { name: "Enregistrer la récolte" }))
 }
+
+/** Lectures d'une adresse depuis le début du test. */
+const lectures = (debut: string) => demandes.filter((d) => d.url.startsWith(debut) && !d.corps).length
+
+it("une tâche cochée dans la semaine relit le mois et les chiffres affichés avec elle (FB-21SQQS)", async () => {
+  taches = { ...tachesVides, semis: [{ id: 12, especeId: "poireau", especeNom: "Poireau", varieteId: null, plancheId: "P1", couleur: null, date: new Date().toISOString(), fait: false, retardJours: 0 }] }
+  render(createElement(CalendrierTab, { year: annee }))
+  await screen.findByText("Poireau")
+  fireEvent.click(screen.getByRole("button", { name: /^Fait/ }))
+  await waitFor(() => expect(demandes.some((d) => d.url === "/api/cultures/12")).toBe(true))
+  await waitFor(() => expect([lectures("/api/calendrier"), lectures("/api/dashboard")]).toEqual([2, 2]))
+})
+
+it("un arrosage noté ou annulé ailleurs se relit dans la semaine et dans le mois", async () => {
+  render(createElement(CalendrierTab, { year: annee }))
+  await screen.findByText("Lun")
+  await waitFor(() => expect([lectures("/api/taches"), lectures("/api/calendrier")]).toEqual([1, 1]))
+  window.dispatchEvent(new CustomEvent("gleba:irrigation-updated"))
+  await waitFor(() => expect([lectures("/api/taches"), lectures("/api/calendrier")]).toEqual([2, 2]))
+})
+
+it("une saisie faite dans le mois prévient la semaine et les chiffres", async () => {
+  const prevenir = vi.fn()
+  evenements = [{ ...evenement, type: "semis", fait: false }]
+  render(createElement(CalendarView, { year: annee, onModifie: prevenir }))
+  // Le jour, puis sa ligne (bouton d'ordinateur, en tête des deux).
+  fireEvent.click((await screen.findAllByRole("button", { name: /semis/ }))[0])
+  fireEvent.click(await screen.findByRole("button", { name: /Poireau/ }))
+  fireEvent.click(await screen.findByRole("button", { name: "Marquer comme fait" }))
+  await waitFor(() => expect(prevenir).toHaveBeenCalledTimes(1))
+  await waitFor(() => expect(lectures("/api/calendrier")).toBe(2))
+})
 
 it("un semis fait se décoche par un bouton qui le dit, pas par « Annuler »", async () => {
   ouvrir("semis", true)

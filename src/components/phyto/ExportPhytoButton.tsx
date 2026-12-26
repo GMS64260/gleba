@@ -115,7 +115,7 @@ export function ExportPhytoButton({ format }: ExportPhytoButtonProps) {
           {label}…
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-md">
+      <DialogContent lecture className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Icon className="h-4 w-4" />

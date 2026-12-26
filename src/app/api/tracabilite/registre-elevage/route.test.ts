@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   reconstituerEffectifsLots: vi.fn(),
   animalFindMany: vi.fn(),
   abattageFindMany: vi.fn(),
+  exploitationFindUnique: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -25,6 +26,7 @@ vi.mock("@/lib/prisma", () => ({
     lotAnimaux: { findMany: mocks.lotFindMany },
     abattage: { findMany: mocks.abattageFindMany },
     user: { findUnique: vi.fn().mockResolvedValue({ name: "Ferme démo" }) },
+    exploitation: { findUnique: mocks.exploitationFindUnique },
   },
 }))
 
@@ -117,5 +119,15 @@ describe("GET /api/tracabilite/registre-elevage — un événement, une ligne", 
     expect(de("Cabri")).toEqual(["naissance"])
     expect(de("Achetée")).toEqual(["entree"])
     expect(de("Morte")).toEqual(["deces"])
+  })
+
+  it("écrit les montants dans la devise de la ferme et les poids à la française", async () => {
+    mocks.exploitationFindUnique.mockResolvedValue({ devise: "XPF", territoire: "NC" })
+    mocks.animalFindMany.mockResolvedValue([fiche({ id: 4, nom: "Achetée", dateArrivee: jour("2026-05-01"), provenance: "Ferme voisine", prixAchat: 12500 })])
+    mocks.abattageFindMany.mockResolvedValue([
+      { id: 9, animalId: 1, lotId: null, date: jour("2026-06-10"), quantite: 1, destination: "vente", poidsCarcasse: 18.4, animal: { nom: "Blanchette", identifiant: "FR1", especeAnimale: brebis }, lot: null },
+    ])
+    const { entries } = await (await GET(new NextRequest("http://localhost/api/tracabilite/registre-elevage?annee=2026"))).json()
+    expect(entries.map((e: { detail: string }) => e.detail.replace(/\s/g, " "))).toEqual(["Provenance : Ferme voisine - 12 500 F", "Abattage - vente - 18,4 kg carcasse"])
   })
 })

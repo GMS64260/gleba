@@ -9,6 +9,7 @@ import { Suspense } from "react"
 import Link from "next/link"
 import { formatSemaine } from "@/lib/assistant-helpers"
 import { Skeleton } from "@/components/ui/skeleton"
+import { lienPlanche } from "@/lib/planches/lien"
 import { ColumnDef } from "@tanstack/react-table"
 import { ArrowLeft, Leaf, CheckCircle2, XCircle, Info } from "lucide-react"
 
@@ -25,6 +26,7 @@ import { formatNombre } from "@/lib/format-utils"
 
 interface CulturePrevue {
   plancheId: string
+  plancheRef?: string | null
   ilot: string | null
   especeId: string | null
   especeNom?: string | null
@@ -75,7 +77,7 @@ const columns: ColumnDef<CulturePrevue>[] = [
     // lien vers une fiche planche inexistante dans ce cas.
     cell: ({ row }) =>
       row.original.plancheId ? (
-        <Link href={`/maraichage/planches/${encodeURIComponent(row.original.plancheId)}`}>
+        <Link href={lienPlanche(row.original)}>
           <Badge variant="outline" className="cursor-pointer hover:bg-slate-100">
             {row.original.plancheId}
           </Badge>
@@ -161,10 +163,10 @@ function CulturesPrevuesContent() {
   const data = resultat?.data ?? AUCUNE_CULTURE
   const stats = resultat?.stats ?? STATS_VIDES
 
-  const handleExport = () => {
+  const handleExport = (lignes: CulturePrevue[]) => {
     telechargerCsv(`cultures-prevues-${annee}.csv`, [
       ["Espèce", "ITP", "Planche", "Îlot", "S.Semis", "S.Plantation", "S.Récolte", "Surface (m²)", "Statut"],
-      ...data.map((c) => [
+      ...lignes.map((c) => [
         c.especeNom ?? c.especeId ?? "",
         c.itpNom ?? c.itpId ?? "",
         c.plancheId,

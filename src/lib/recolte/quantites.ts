@@ -57,8 +57,8 @@ export function fusionnerQuantites(
 }
 
 /**
- * Décimales d'une unité. Un kilo se pèse au dixième, une tige se compte : « 359,4
- * tiges » n'est pas une précision, c'est une erreur de lecture.
+ * Décimales d'un TOTAL ou d'une estimation, par unité. Une tige se compte :
+ * « 359,4 tiges » n'est pas une précision, c'est une erreur de lecture.
  */
 function decimales(unite: UniteQuantite): number {
   return unite === 'kg' ? 2 : 0
@@ -90,13 +90,28 @@ export function quantitesNonNulles(
   return entrees
 }
 
-/** Une quantité et son unité, accordées et formatées en français. */
+/**
+ * Une quantité et son unité, accordées et formatées en français.
+ *
+ * Un poids se lit au gramme, comme le stock le tient : au centième, un reste de
+ * 9,715 kg s'annonçait « 9,72 kg », et vendre ce maximum affiché était refusé
+ * (FB-SG53WS). Un total passe par `formatQuantiteParUnite`, au centième.
+ */
 export function formatQuantite(quantite: number, unite: UniteQuantite): string {
   const nombre = quantite.toLocaleString('fr-FR', {
     minimumFractionDigits: 0,
-    maximumFractionDigits: decimales(unite),
+    maximumFractionDigits: unite === 'kg' ? 3 : 0,
   })
   return `${nombre} ${libelleUniteQuantite(unite, quantite)}`
+}
+
+/**
+ * Bornes d'un champ de quantité récoltée, vendue ou sortie, à étaler sur un
+ * `ChampNombre` : le gramme pour un poids, l'entier pour ce qui se compte. Ce
+ * sont celles des routes ; un pas plus gros refusait un don de 1,25 kg.
+ */
+export function saisieQuantite(unite: UniteQuantite): { min: string; step?: string; entier?: boolean } {
+  return unite === 'kg' ? { min: '0', step: '0.001' } : { min: '0', entier: true }
 }
 
 /** Une saisie doit se vérifier avant arrondi : 1 g ne peut pas se confirmer

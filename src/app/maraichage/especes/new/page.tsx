@@ -78,6 +78,14 @@ export default function NewEspecePage() {
     },
   })
 
+  // Le type affiché dans la liste arrive par l'adresse (« Ajouter » depuis Fleurs) :
+  // non lu, la nouvelle fleur naissait légume, en kg/m².
+  React.useEffect(() => {
+    const type = new URLSearchParams(window.location.search).get("type")
+    const connu = ESPECE_TYPES.find((t) => t === type)
+    if (connu) form.setValue("type", connu)
+  }, [form])
+
   // Type courant : pilote l'unité de rendement affichée ET enregistrée.
   const typeChoisi = form.watch("type")
   // L'unité de rendement est un CHOIX, le type n'en donne que le défaut. Une

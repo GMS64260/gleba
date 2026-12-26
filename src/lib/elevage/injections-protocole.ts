@@ -159,6 +159,8 @@ import { fenetreSoin, restituerPrelevement } from './suppression-soin'
 import { debutJourCivilSoin } from './stock-medicament'
 import { invalidateKpi } from '@/lib/kpi'
 import { controlerAnnulation, journaliserAnnulationSoin, RefusSousVerrou } from './annulation-soin'
+import { jourChange } from './chronologie'
+import { apresDemain, MESSAGE_INJECTION_FUTURE, MESSAGE_SOIN_FAIT_FUTUR } from '@/lib/interventions/date-realisee'
 import { effectifTraiteAuJour } from './effectif-traite'
 import type { DelaiAttente, RefusDelaisAttente } from './delais-saisie-libre'
 import { delaisFinaux, refusDelaisInvalides, refusDelaisValidationSoin, RefusDelaisSousVerrou } from './delais-validation-soin'
@@ -237,6 +239,10 @@ export async function daterInjection(
     : null
   if (dateRealisee && Number.isNaN(dateRealisee.getTime())) {
     return { ok: false, status: 400, error: 'Date réelle invalide.' }
+  }
+  // Une date déjà enregistrée ainsi n'empêche pas de corriger le reste.
+  if (dateRealisee && apresDemain(dateRealisee) && jourChange(dateRealisee, cible.dateRealisee)) {
+    return { ok: false, status: 422, error: MESSAGE_INJECTION_FUTURE }
   }
 
   // C9 (revue réglementaire du 2026-11-12) : « Rouvrir » une injection
@@ -426,6 +432,7 @@ export async function mettreAJourProtocoleSoin(
   }
 
   const dateChangee = debut.getTime() !== existing.date.getTime()
+  if (existing.fait && apresDemain(debut) && jourChange(debut, existing.date)) return { ok: false, status: 422, error: MESSAGE_SOIN_FAIT_FUTUR }
   const calendrierChange = dateChangee
     || nombre !== (existing.nbInjections ?? 1)
     || (nombre > 1 && intervalle !== existing.intervalleInjectionsHeures)
