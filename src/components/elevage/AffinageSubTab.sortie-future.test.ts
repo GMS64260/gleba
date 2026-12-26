@@ -12,7 +12,7 @@ const toast = vi.hoisted(() => vi.fn())
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
 import { AffinageSubTab } from './AffinageSubTab'
 import { ContexteDroitEcriture } from '@/components/exploitation/ZoneSaisie'
-import { MESSAGE_SORTIE_STOCK_FUTURE } from '@/lib/interventions/date-realisee'
+import { MESSAGE_SORTIE_STOCK_FUTURE, MESSAGE_VENTE_FUTURE } from '@/lib/interventions/date-realisee'
 import { jourLocalISO } from '@/lib/accueil/classement'
 
 const lot = {
@@ -27,12 +27,13 @@ const jour = (decalage: number) => { const d = new Date(); d.setDate(d.getDate()
 beforeEach(() => { fetchMock.mockClear(); toast.mockClear(); vi.stubGlobal('fetch', fetchMock) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-async function sortir(type: string, date: string) {
+async function sortir(type: string, date: string, prix?: string) {
   render(createElement(AffinageSubTab))
   fireEvent.click(await screen.findByRole('button', { name: 'Sortie' }))
   fireEvent.change(screen.getByLabelText('Type'), { target: { value: type } })
   fireEvent.change(screen.getByLabelText('Date'), { target: { value: date } })
   fireEvent.change(screen.getByLabelText('Pièces'), { target: { value: '1' } })
+  if (prix) fireEvent.change(screen.getByLabelText(/^Prix/), { target: { value: prix } })
   fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
 }
 
@@ -45,6 +46,15 @@ it("une perte datée de demain ne part pas, et l'écran dit pourquoi", async () 
 it("une perte datée d'aujourd'hui part", async () => {
   await sortir('sortie_perte', jour(0))
   await waitFor(() => expect(envois()).toEqual([['/api/elevage/mouvements-fromage', expect.objectContaining({ date: jour(0), nbPieces: 1 })]]))
+})
+
+it('une vente se prépare la veille, pas plus tôt', async () => {
+  await sortir('sortie_vente', jour(2), '6')
+  expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', description: MESSAGE_VENTE_FUTURE }))
+  expect(envois()).toEqual([])
+  fireEvent.change(screen.getByLabelText('Date'), { target: { value: jour(1) } })
+  fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+  await waitFor(() => expect(envois()).toEqual([['/api/elevage/ventes', expect.objectContaining({ date: jour(1), quantite: 1 })]]))
 })
 
 it("en consultation, l'état du lot se lit sans pouvoir le changer (FB-MEN7W7)", async () => {

@@ -94,6 +94,8 @@ describe('Fiabilité des abattages', () => {
 
   it('P1 : refuse d’antidater un abattage dans une attente viande', async () => {
     m.soins.mockResolvedValue([{ id: 80, animalId: 501, lotId: null, date: new Date('2026-10-25'), type: 'traitement', finAttenteViande: new Date('2026-10-30') }])
+    const loin = new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10)
+    expect((await PATCH(request('PATCH', { id: 31, date: loin }))).status).toBe(422)
     const res = await PATCH(request('PATCH', { id: 31, date: '2026-10-28' }))
     expect(res.status).toBe(409)
     expect(new Date(courante.date as Date).toISOString()).toBe('2026-10-31T12:00:00.000Z')

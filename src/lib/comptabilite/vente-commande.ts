@@ -181,6 +181,10 @@ export const rembourserVenteCommande = (db: Db, acteurId: string, commande: Comm
 
 export type EncaissementCommande = {
   montantRecu: number; modeRecu: string | null; aRembourser: number
+  /** Déjà rendu au client d'une commande annulée. */
+  rembourse: number
+  /** Annulée alors que son paiement était confirmé sans mode : aucun compte ne l'a reçu, mais le client a payé. */
+  payeeSansMode: boolean
   /** Ce que le client doit encore : zéro dès que son paiement est confirmé, même sans mode précisé. */
   resteARegler: number
   /** Ses versements sont au journal des règlements : c'est là que le suivant se saisit. */
@@ -207,6 +211,8 @@ export async function encaissementsCommandes(
       montantRecu, modeRecu: montantRecu > 0 ? modeEncaisse(vente?.modeReglement) : null,
       // Une vente sans dossier n'a jamais été annulée avec de l'argent au journal.
       aRembourser: c.statut === 'annulee' && solde ? montantRecu : 0,
+      rembourse: c.statut === 'annulee' && solde ? solde.rendusCentimes / 100 : 0,
+      payeeSansMode: c.statut === 'annulee' && !solde && !!vente?.paye && vente.montant > 0,
       resteARegler: reglee ? 0 : soldeReglement(enCentimes(c.total), enCentimes(montantRecu)).resteAPayer,
       detaille: !!solde,
     }]

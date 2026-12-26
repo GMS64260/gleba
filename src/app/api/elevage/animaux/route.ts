@@ -1,4 +1,5 @@
 import { jourChange, motifArriveeAvantNaissance, motifSortieAvantEntree } from '@/lib/elevage/chronologie'
+import { refusSortieAnimalFuture } from '@/lib/interventions/date-realisee'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -533,7 +534,13 @@ export async function PATCH(request: NextRequest) {
     if (poidsActuel !== undefined) updateData.poidsActuel = poidsActuel ? parseFloat(poidsActuel) : null
     if (couleur !== undefined) updateData.couleur = couleur
     if (notes !== undefined) updateData.notes = notes
-    if (dateSortie !== undefined) updateData.dateSortie = dateSortie ? new Date(dateSortie) : null
+    if (dateSortie !== undefined) {
+      const sortie = dateSortie ? new Date(dateSortie) : null
+      // Même refus que sur la fiche de l'animal, seulement si le jour change.
+      const refusFutur = sortie && jourChange(sortie, existing.dateSortie) ? refusSortieAnimalFuture(statut ?? existing.statut, sortie) : null
+      if (refusFutur) return NextResponse.json({ error: refusFutur, champ: 'dateSortie' }, { status: 422 })
+      updateData.dateSortie = sortie
+    }
     if (causeSortie !== undefined) updateData.causeSortie = causeSortie
     const mereIdModifie = mereId === undefined ? undefined : (mereId ? Number(mereId) : null)
     const pereIdModifie = pereId === undefined ? undefined : (pereId ? Number(pereId) : null)

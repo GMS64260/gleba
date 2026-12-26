@@ -106,6 +106,13 @@ describe("POST /api/elevage/abattages — plafond d'un abattage de lot", () => {
     expect(mocks.abattageCreate).not.toHaveBeenCalled()
   })
 
+  it("refuse un abattage daté d'avance : les animaux quitteraient le cheptel avant", async () => {
+    const res = await post({ ...corpsEcranLot(71, 1), date: new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10) })
+    expect(res.status).toBe(422)
+    expect(await res.json()).toMatchObject({ champ: "date", error: expect.stringContaining("au plus tard aujourd'hui") })
+    expect(mocks.abattageCreate).not.toHaveBeenCalled()
+  })
+
   it("accepte d'abattre les 4 têtes collectives et décrémente le compteur stocké", async () => {
     const res = await post(corpsEcranLot(71, 4))
 

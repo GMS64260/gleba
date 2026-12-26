@@ -1,5 +1,5 @@
 import { jourChange, motifArriveeAvantNaissance, refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
-import { apresDemain, MESSAGE_DECES_FUTUR } from '@/lib/interventions/date-realisee'
+import { refusSortieAnimalFuture } from '@/lib/interventions/date-realisee'
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
@@ -210,8 +210,8 @@ export async function PATCH(
       // le registre l'inscrivait mort avant son entrée (équipe debug, D278).
       // Seulement quand le jour change, pour qu'une fiche ancienne reste modifiable.
       if (data.dateSortie instanceof Date && jourChange(data.dateSortie, avant.dateSortie)) {
-        // Un décès ne s'annonce pas ; une vente ou un abattage peut être daté d'avance.
-        if (body.statut === 'mort' && apresDemain(data.dateSortie)) throw new ErreurElevage(MESSAGE_DECES_FUTUR, 422)
+        const refusFutur = refusSortieAnimalFuture(body.statut, data.dateSortie)
+        if (refusFutur) throw new ErreurElevage(refusFutur, 422)
         refuserSortieAvantEntree(data.dateSortie, avant, {
           evenement: body.statut === 'mort' ? 'Décès' : 'Sortie',
           sujet: "de l'animal",

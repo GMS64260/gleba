@@ -72,7 +72,7 @@ import {
 import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { lireConflitVersion, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
-import { formatNombre, todayLocalISO } from '@/lib/format-utils'
+import { formatNombre, demainLocalISO, todayLocalISO } from '@/lib/format-utils'
 import { ImportAnimauxCsv } from './ImportAnimauxCsv'
 import {
   isValidIdentifiant,
@@ -1830,7 +1830,7 @@ function AnimauxSubTab({ year }: { year: number }) {
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Date</Label>
-                <Input type="date" value={abattageForm.date} onChange={(e) => setAbattageForm(f => ({ ...f, date: e.target.value }))} />
+                <Input type="date" max={todayLocalISO()} value={abattageForm.date} onChange={(e) => setAbattageForm(f => ({ ...f, date: e.target.value }))} />
               </div>
               <div className="space-y-2">
                 <Label>Destination *</Label>
@@ -1905,7 +1905,7 @@ function AnimauxSubTab({ year }: { year: number }) {
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Date</Label>
-                <Input type="date" value={venteForm.date} onChange={(e) => setVenteForm(f => ({ ...f, date: e.target.value }))} />
+                <Input type="date" max={demainLocalISO()} value={venteForm.date} onChange={(e) => setVenteForm(f => ({ ...f, date: e.target.value }))} />
               </div>
               <div className="space-y-2">
                 <Label>Prix de vente (€) *</Label>
@@ -2431,8 +2431,8 @@ function LotsSubTab() {
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label>Date d&apos;arrivée</Label>
-                    <Input type="date" value={formData.dateArrivee} onChange={(e) => setFormData(f => ({ ...f, dateArrivee: e.target.value }))} />
+                    <Label htmlFor="lot-date-arrivee">Date d&apos;arrivée</Label>
+                    <Input id="lot-date-arrivee" type="date" max={editingLotId === null ? todayLocalISO() : undefined} value={formData.dateArrivee} onChange={(e) => setFormData(f => ({ ...f, dateArrivee: e.target.value }))} />
                   </div>
                   <div className="space-y-2">
                     <Label>Prix total</Label>
@@ -2800,7 +2800,7 @@ function LotsSubTab() {
             <div className="grid grid-cols-3 gap-4">
               <div className="space-y-2">
                 <Label>Date</Label>
-                <Input type="date" value={abatLotForm.date} onChange={(e) => setAbatLotForm(f => ({ ...f, date: e.target.value }))} />
+                <Input type="date" max={todayLocalISO()} value={abatLotForm.date} onChange={(e) => setAbatLotForm(f => ({ ...f, date: e.target.value }))} />
               </div>
               <div className="space-y-2">
                 <Label>Quantité *</Label>

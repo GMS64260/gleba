@@ -71,3 +71,9 @@ export function todayLocalISO(): string {
   const day = String(d.getDate()).padStart(2, "0")
   return `${y}-${m}-${day}`
 }
+
+/** Jour civil de demain, au même format : limite d'une vente préparée la veille. */
+export function demainLocalISO(): string {
+  const d = new Date()
+  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate() + 1)).toISOString().slice(0, 10)
+}

@@ -23,9 +23,10 @@ import { abattageSchema } from '@/lib/validations/elevage-abattage'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { Prisma } from '@prisma/client'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
-import { refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
+import { jourChange, refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
 import { verifierAttenteViande } from '@/lib/elevage/attente-viande'
 import { JOUR_SEUL } from '@/lib/elevage/date-soin'
+import { apresDemain, MESSAGE_ABATTAGE_FUTUR } from '@/lib/interventions/date-realisee'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { STATUT_ACTIF, effacementSortieSiActif } from '@/lib/elevage/sortie-animal'
@@ -223,6 +224,7 @@ export async function POST(request: NextRequest) {
 
     const { animalId, lotId, date, quantite, poidsVif, poidsCarcasse, destination, prixVente, lieu, nEtablissementDestination, notes } = parsed.data
     const dateAbattage = date || new Date()
+    if (apresDemain(dateAbattage)) return NextResponse.json({ error: MESSAGE_ABATTAGE_FUTUR, champ: 'date' }, { status: 422 })
     const overrideCoherence = (body as { overrideCoherence?: boolean })?.overrideCoherence === true
 
     // Transaction pour mettre à jour l'animal/lot
@@ -401,6 +403,7 @@ export async function PATCH(request: NextRequest) {
       // Le formulaire renvoie le jour seul affiché : le jour civil de l'abattage
       // n'est pas une nouvelle date (heure d'un abattage horodaté conservée).
       const memeJour = typeof date === 'string' && JOUR_SEUL.test(date.trim()) && date.trim() === jourCivilStocke(existing.date)
+      if (!memeJour && apresDemain(d) && jourChange(d, existing.date)) return NextResponse.json({ error: MESSAGE_ABATTAGE_FUTUR, champ: 'date' }, { status: 422 })
       if (!memeJour) updateData.date = d
     }
     if (quantite !== undefined) {

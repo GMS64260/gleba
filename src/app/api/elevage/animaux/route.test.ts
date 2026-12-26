@@ -295,6 +295,23 @@ describe('affectation d’un lot via /api/elevage/animaux', () => {
     expect((await PATCH(request('PATCH', { id: 7, dateNaissance: '2026-11-21', dateArrivee: '2026-11-19' }))).status).toBe(400)
   })
 
+  it.each([
+    ['vendu', 3, 1], ['abattu', 2, 1], ['mort', 2, 1],
+  ])('PATCH refuse une sortie « %s » datée trop loin (J+%i), et laisse passer J+%i', async (statut, loin, permis) => {
+    const jour = (k: number) => { const d = new Date(); d.setDate(d.getDate() + k); return d.toLocaleDateString('sv') }
+    const fiche = { id: 7, especeAnimaleId: 'brebis_solognote', lotId: null, prixAchat: null, prixAchatInclusDansLot: false, parcelleGeoId: null, statut: 'actif', dateSortie: null as Date | null }
+    mocks.animalFindFirst.mockResolvedValue(fiche)
+    const refus = await PATCH(request('PATCH', { id: 7, statut, dateSortie: jour(loin) }))
+    expect(refus.status).toBe(422)
+    expect(await refus.json()).toMatchObject({ champ: 'dateSortie' })
+    expect(mocks.animalUpdate).not.toHaveBeenCalled()
+    expect((await PATCH(request('PATCH', { id: 7, statut, dateSortie: jour(permis) }))).status).toBe(200)
+
+    // Une fiche déjà datée plus loin reste modifiable tant que son jour ne change pas.
+    mocks.animalFindFirst.mockResolvedValue({ ...fiche, statut, dateSortie: new Date(`${jour(loin)}T00:00:00Z`) })
+    expect((await PATCH(request('PATCH', { id: 7, notes: 'Relue', statut, dateSortie: jour(loin) }))).status).toBe(200)
+  })
+
   it('PATCH accepte un lot assignable et permet le détachement', async () => {
     mocks.isAssignableAnimalLot.mockResolvedValue(true)
     await PATCH(request('PATCH', { id: 7, lotId: 42 }))

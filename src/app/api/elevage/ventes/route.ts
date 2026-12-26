@@ -42,6 +42,8 @@ import { verifierPointageDetaille } from '@/lib/comptabilite/suivi-reglement-sou
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { invalidateKpi } from '@/lib/kpi'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { jourChange } from '@/lib/elevage/chronologie'
+import { MESSAGE_VENTE_FUTURE, venteTropEnAvance } from '@/lib/interventions/date-realisee'
 import { corpsLaitIndisponible, estVenteEnLitres, jourParis, LaitIndisponibleError, verifierDisponibiliteLait } from '@/lib/elevage/bilan-lait'
 import { CODE_FROMAGE_LAIT_ECARTE } from '@/lib/elevage/lait-indisponible'
 import {
@@ -169,6 +171,7 @@ export async function POST(request: NextRequest) {
     }
 
     const { date, type, description, quantite, unite, prixUnitaire, client, destinationId, paye, tauxTVA, cessionGratuite } = parsed.data
+    if (date && venteTropEnAvance(date)) return NextResponse.json({ error: MESSAGE_VENTE_FUTURE, champ: 'date' }, { status: 422 })
     const tauxTVAFinal = tauxTVA ?? tauxTvaVenteProduitParDefaut(type)
     let notes = parsed.data.notes ?? null
     // Au centime : 0,347 kg × 24,90 € donnait 8,6403 €, repris tel quel par le
@@ -665,6 +668,8 @@ export async function PATCH(request: NextRequest) {
     if (body.date !== undefined) {
       const date = new Date(body.date)
       if (!Number.isFinite(date.getTime())) return NextResponse.json({ error: 'Date invalide' }, { status: 400 })
+      // Seulement si le jour change : une vente déjà datée d'avance reste modifiable.
+      if (venteTropEnAvance(date) && jourChange(date, existing.date)) return NextResponse.json({ error: MESSAGE_VENTE_FUTURE, champ: 'date' }, { status: 422 })
       updateData.date = date
     }
     if (body.type !== undefined) {
