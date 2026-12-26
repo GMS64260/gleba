@@ -16,7 +16,7 @@
 
 | Méthode | Path | Description |
 |---------|------|-------------|
-| GET | `/api/jardin` | Planches avec positions et cultures actives (filtre parcelle) |
+| GET | `/api/jardin` | Planches avec positions et cultures actives (filtres `annee` et `parcelle`). `terminees=1`, réservé au plan 3D, ajoute les cultures terminées, leur dernier jour en place (`sortie`) et le dernier où elles ont pu y être (`jusque`) |
 | GET | `/api/objets-jardin` | Liste des objets jardin (allées, serres, etc.) |
 | POST | `/api/objets-jardin` | Créer un objet jardin |
 | PUT | `/api/objets-jardin/[id]` | Modifier un objet jardin |

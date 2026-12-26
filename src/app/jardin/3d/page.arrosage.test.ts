@@ -13,6 +13,7 @@ vi.mock("@/lib/irrigation-conseil", () => ({ computeConseilIrrigation: vi.fn() }
 vi.mock("next/navigation", () => ({ useSearchParams: () => etat.recherche }))
 vi.mock("@/hooks/use-exploitation", () => ({ useExploitation: () => ({ contexte: { tenantId: "ferme" }, peutEcrire: etat.peutEcrire }) }))
 vi.mock("@/hooks/use-fond-plan", () => ({ useFondPlan: () => etat.fond }))
+vi.mock("@/hooks/use-acces-service", () => ({ useAccesService: () => ({ acces: { meteo: true } }) }))
 vi.mock("@/components/meteo/PluviometriePlanche", () => ({
   PluviometriePlanche: ({ sansCumul7j }: { sansCumul7j?: boolean }) => createElement("p", null, sansCumul7j ? "sans cumul" : "avec cumul"),
 }))
@@ -55,6 +56,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 const bouton = () => screen.findByRole("button", { name: "Arrosage" })
 const scene = () => screen.getByTestId("scene").dataset.eau
+const annonces = () => screen.getAllByRole("status").map(zone => zone.textContent)
 const memorise = () => JSON.parse(localStorage.getItem("gleba_jardin_calques:ferme") ?? "{}").arrosage
 
 describe("vue 3D : manque d'arrosage", () => {
@@ -84,7 +86,7 @@ describe("vue 3D : manque d'arrosage", () => {
     fireEvent.click(await bouton())
     fireEvent.click(await bouton())
     const resume = await screen.findByRole("button", { name: /1 planche à arroser\s· 200\sL/ })
-    expect(screen.getByRole("status").textContent).toBe("1 planche à arroser\u00a0· 200\u00a0L")
+    expect(annonces()).toContain("1 planche à arroser\u00a0· 200\u00a0L")
     expect(screen.getByRole("link", { name: "Plan 2D" }).getAttribute("href")).toMatch(/&arrosage=1$/)
     await waitFor(() => expect(window.location.search).toBe("?parcelle=all&annee=2027&arrosage=1"))
     expect(memorise()).toBe(true)
@@ -138,7 +140,7 @@ describe("vue 3D : manque d'arrosage", () => {
     fireEvent.change(screen.getByLabelText("Choisir la date du plan"), { target: { value: "2027-08-14" } })
     expect(scene()).toBe("")
     expect(screen.queryByRole("region", { name: "Arrosage de la planche" })).toBeNull()
-    expect(screen.getByRole("status").textContent).toBe("L'arrosage est calculé pour aujourd'hui seulement.")
+    expect(annonces()).toContain("L'arrosage est calculé pour aujourd'hui seulement.")
     expect(screen.getByText("avec cumul")).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: "Revenir à aujourd'hui" }))
     await waitFor(() => expect(scene()).toBe("critique,bien,sans-culture"))

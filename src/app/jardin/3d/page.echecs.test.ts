@@ -12,6 +12,7 @@ vi.mock("next/navigation", () => ({ useSearchParams: () => etat.recherche }))
 vi.mock("@/hooks/use-fond-plan", () => ({ useFondPlan: () => etat.fond }))
 vi.mock("@/hooks/use-exploitation", () => ({ useExploitation: () => ({ contexte: { tenantId: "ferme" }, peutEcrire: true }) }))
 vi.mock("@/components/meteo/PluviometriePlanche", () => ({ PluviometriePlanche: () => null }))
+vi.mock("@/hooks/use-acces-service", () => ({ useAccesService: () => ({ acces: { meteo: true } }) }))
 vi.mock("@/components/garden/garden3d", async () => {
   const React = await import("react")
   return {
@@ -50,6 +51,19 @@ beforeEach(() => {
   }))
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+describe("vue 3D : première lecture des cultures en panne", () => {
+  it("« Réessayer » disparaît sans perdre le focus, même sans planche à choisir", async () => {
+    enPanne = ["/api/jardin"]
+    render(createElement(Jardin3DPage))
+    const reessayer = await screen.findByRole("button", { name: "Réessayer" })
+    enPanne = []
+    reessayer.focus()
+    fireEvent.click(reessayer)
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Outils" }))
+    expect(await screen.findByRole("combobox", { name: /Choisir une planche/ })).toBeTruthy()
+  })
+})
 
 describe("vue 3D : ce qui manque est nommé", () => {
   it("nomme les couches en échec et ne relit qu'elles (FB-3A28HK)", async () => {
@@ -118,15 +132,34 @@ describe("vue 3D : commandes", () => {
     expect(document.activeElement).toBe(choix)
   })
 
-  it("replie les curseurs en faible hauteur, derrière une commande (FB-0RLSF0)", async () => {
+  it("en faible hauteur, replie les réglages et les outils du haut derrière deux commandes (FB-0RLSF0)", async () => {
     render(createElement(Jardin3DPage))
-    const bouton = await screen.findByLabelText("Curseurs de date et d'heure")
-    const reglages = document.getElementById(bouton.getAttribute("aria-controls")!)!
-    expect(reglages.contains(screen.getByLabelText("Faire défiler le temps"))).toBe(true)
-    expect(reglages.className).toBe("[@media(max-height:500px)]:hidden")
-    fireEvent.click(bouton)
-    expect(bouton.getAttribute("aria-expanded")).toBe("true")
-    expect(reglages.className).toBe("")
+    await screen.findByRole("combobox", { name: /Choisir une planche/ })
+    const commandees = (bouton: HTMLElement) => bouton.getAttribute("aria-controls")!.split(" ").map(id => document.getElementById(id)!)
+    const repliees = (bouton: HTMLElement) => commandees(bouton).map(zone => zone.className.split(" ").includes("[@media(max-height:500px)]:hidden"))
+    const reglages = screen.getByRole("button", { name: "Mois, année et heure" })
+    expect(repliees(reglages)).toEqual([true, true, true])
+    const outils = screen.getByRole("button", { name: "Outils" })
+    expect(repliees(outils)).toEqual([true, true])
+    const noms = ["Arrosage", "Étiquettes", "Rotation"].map(name => screen.getByRole("button", { name }))
+    expect(noms.every(bouton => commandees(outils)[1].contains(bouton))).toBe(true)
+
+    for (const bouton of [reglages, outils]) {
+      fireEvent.click(bouton)
+      expect(bouton.getAttribute("aria-expanded")).toBe("true")
+      expect(repliees(bouton)).not.toContain(true)
+    }
+
+    // Échap ferme d'abord la liste des planches, puis replie les outils.
+    const choix = screen.getByRole("combobox", { name: /Choisir une planche/ })
+    await waitFor(() => expect((choix as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.keyDown(choix, { key: "Enter" })
+    fireEvent.keyDown((await screen.findAllByRole("option"))[0], { key: "Escape" })
+    await waitFor(() => expect(screen.queryByRole("option")).toBeNull())
+    expect(outils.getAttribute("aria-expanded")).toBe("true")
+    fireEvent.keyDown(screen.getByRole("button", { name: "Étiquettes" }), { key: "Escape" })
+    expect(outils.getAttribute("aria-expanded")).toBe("false")
+    expect(document.activeElement).toBe(outils)
   })
 })
 

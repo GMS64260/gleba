@@ -1,4 +1,5 @@
 import { jourCivilLocal } from '@/lib/cultures/execution'
+import { jourLocalISO } from '@/lib/jour-civil'
 
 /** Écart signé entre deux jours locaux, indépendant de l'heure et du changement d'heure. */
 export function ecartJoursCivils(debut: Date, fin: Date): number {
@@ -26,14 +27,7 @@ export function decalerJoursCivils(date: Date, jours: number): Date {
   return decalee
 }
 
-/**
- * Décalage, en jours civils depuis `ancre`, du même jour un an après
- * `ancre + jours`. Même règle que le « +1 an » du plan 2D (`setFullYear`) :
- * 366 jours quand l'année traverse un 29 février, et le 29 février mène au
- * 1er mars (D376 : la vue 3D comptait 365 jours fixes).
- */
-export function decalageUnAnPlusTard(ancre: Date, jours: number): number {
-  const cible = decalerJoursCivils(ancre, jours)
-  cible.setFullYear(cible.getFullYear() + 1)
-  return ecartJoursCivils(ancre, cible)
+/** Veille d'un jour « AAAA-MM-JJ ». */
+export function veille(jour: string): string {
+  return jourLocalISO(decalerJoursCivils(new Date(`${jour}T12:00:00`), -1))
 }

@@ -1,5 +1,5 @@
 import * as React from "react"
-import { useLoader } from "@react-three/fiber"
+import { useLoader, useThree } from "@react-three/fiber"
 import * as THREE from "three"
 import { Ressource } from "./Ressource"
 import { METRES_TERRE, TEINTE_PLANCHE, terreUnie, useTerreEau, type AspectTerre } from "./TerreEau"
@@ -84,43 +84,61 @@ interface TerreProps {
   aspect?: AspectTerre | null
 }
 
-/** Terre bombée aux bords irréguliers. Occlusion diffuse au pied de chaque plant. */
-export function Terre({ l, p, graine, plants, aspect }: TerreProps) {
-  const geo = React.useMemo(() => {
-    const nx = Math.min(64, Math.max(8, Math.ceil(l * 20)))
-    const nz = Math.min(240, Math.max(8, Math.ceil(p * 18)))
-    const g = metrique(new THREE.PlaneGeometry(l, p, nx, nz), l, p, rnd(graine))
-    g.rotateX(-Math.PI / 2)
-    const pos = g.attributes.position
-    const tons = new Float32Array(pos.count * 3)
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), z = pos.getZ(i)
-      const bruit = rnd(graine + i)
-      const bord = Math.min(l / 2 - Math.abs(x), p / 2 - Math.abs(z))
-      const talus = Math.max(0, 1 - bord / Math.min(0.155, l * 0.22, p * 0.22))
-      const y = SOL - 0.115 * talus ** 2 + (bruit - 0.5) * 0.017
-      pos.setXYZ(i, x + (bruit - 0.5) * Math.min(0.045, l / nx), y, z + (rnd(i) - 0.5) * Math.min(0.045, p / nz))
-      const v = (0.84 + 0.27 * bruit) * (1 - 0.47 * talus)
-      tons.fill(v, i * 3, i * 3 + 3)
-    }
-    // Ne visiter que les sommets proches, même sur une planche très longue.
-    for (const { x, z, size } of plants) {
-      const r = Math.max(0.085, size * 0.6)
-      const col = (v: number) => Math.round((v / l + 0.5) * nx)
-      const row = (v: number) => Math.round((v / p + 0.5) * nz)
-      for (let j = Math.max(0, row(z - r)); j <= Math.min(nz, row(z + r)); j++) {
-        for (let k = Math.max(0, col(x - r)); k <= Math.min(nx, col(x + r)); k++) {
-          const i = j * (nx + 1) + k
-          const d = ((pos.getX(i) - x) ** 2 + (pos.getZ(i) - z) ** 2) / (r * r)
-          const v = 1 - 0.62 * Math.max(0, 1 - d) ** 2
-          for (let c = 0; c < 3; c++) tons[i * 3 + c] *= v
-        }
+/** Terre bombée aux bords irréguliers, sans ses plants. */
+export function terreNue(l: number, p: number, graine: number) {
+  const nx = Math.min(64, Math.max(8, Math.ceil(l * 20)))
+  const nz = Math.min(240, Math.max(8, Math.ceil(p * 18)))
+  const geo = metrique(new THREE.PlaneGeometry(l, p, nx, nz), l, p, rnd(graine))
+  geo.rotateX(-Math.PI / 2)
+  const pos = geo.attributes.position
+  const tons = new Float32Array(pos.count * 3)
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i)
+    const bruit = rnd(graine + i)
+    const bord = Math.min(l / 2 - Math.abs(x), p / 2 - Math.abs(z))
+    const talus = Math.max(0, 1 - bord / Math.min(0.155, l * 0.22, p * 0.22))
+    const y = SOL - 0.115 * talus ** 2 + (bruit - 0.5) * 0.017
+    pos.setXYZ(i, x + (bruit - 0.5) * Math.min(0.045, l / nx), y, z + (rnd(i) - 0.5) * Math.min(0.045, p / nz))
+    const v = (0.84 + 0.27 * bruit) * (1 - 0.47 * talus)
+    tons.fill(v, i * 3, i * 3 + 3)
+  }
+  geo.setAttribute("color", new THREE.BufferAttribute(tons.slice(), 3))
+  geo.computeVertexNormals()
+  return { geo, tons, l, p, nx, nz }
+}
+
+/** Occlusion diffuse au pied de chaque plant, reprise des tons nus. */
+export function ombrerPieds({ geo, tons: nus, l, p, nx, nz }: ReturnType<typeof terreNue>, plants: readonly GltfInstance[]) {
+  const pos = geo.attributes.position
+  const couleur = geo.attributes.color
+  const tons = couleur.array
+  tons.set(nus)
+  // Ne visiter que les sommets proches, même sur une planche très longue.
+  for (const { x, z, size } of plants) {
+    const r = Math.max(0.085, size * 0.6)
+    const col = (v: number) => Math.round((v / l + 0.5) * nx)
+    const row = (v: number) => Math.round((v / p + 0.5) * nz)
+    for (let j = Math.max(0, row(z - r)); j <= Math.min(nz, row(z + r)); j++) {
+      for (let k = Math.max(0, col(x - r)); k <= Math.min(nx, col(x + r)); k++) {
+        const i = j * (nx + 1) + k
+        const d = ((pos.getX(i) - x) ** 2 + (pos.getZ(i) - z) ** 2) / (r * r)
+        const v = 1 - 0.62 * Math.max(0, 1 - d) ** 2
+        for (let c = 0; c < 3; c++) tons[i * 3 + c] *= v
       }
     }
-    g.setAttribute("color", new THREE.BufferAttribute(tons, 3))
-    g.computeVertexNormals()
-    return g
-  }, [l, p, graine, plants])
+  }
+  couleur.needsUpdate = true
+}
+
+/** À une autre date, seules les teintes au pied des plants changent : le relief, long à calculer, reste. */
+export function Terre({ l, p, graine, plants, aspect }: TerreProps) {
+  const invalidate = useThree(s => s.invalidate)
+  const nue = React.useMemo(() => terreNue(l, p, graine), [l, p, graine])
+  React.useLayoutEffect(() => {
+    ombrerPieds(nue, plants)
+    invalidate()
+  }, [nue, plants, invalidate])
+  const { geo } = nue
   React.useEffect(() => () => geo.dispose(), [geo])
   if (aspect) return <TerreVivante geometrie={geo} aspect={aspect} />
   return <mesh geometry={geo} castShadow receiveShadow><Surface nom="terre" couleur={TEINTE_PLANCHE} nuances /></mesh>

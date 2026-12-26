@@ -11,6 +11,7 @@ import { Goutte } from "../arrosage/GoutteEau"
 import { etatGoutte } from "../arrosage/tons"
 import type { Planche3D } from "./types"
 import { COTE_GOUTTE, etiquettesLisibles, type BoiteEtiquette, type FormeEtiquette } from "./chevauchements"
+import { nomCulture } from "./detail"
 import { SOL } from "./Sol"
 
 const HAUTEUR = SOL + 0.6
@@ -44,11 +45,12 @@ const URGENT = new Set(["arroser", "critique"])
  * Avec l'arrosage, la goutte et le volume s'y ajoutent ; noms masqués, restent
  * le volume des planches à arroser et la goutte de celles qui ne sont pas
  * calculées. De loin, faute de place, le volume puis le nom s'effacent et la
- * goutte reste seule.
+ * goutte reste seule. Une planche repérée porte toujours son propre nom.
  */
-export function Etiquettes({ planches, eau, noms: avecNoms, cx, cz, survolId, selectionId }: {
+export function Etiquettes({ planches, eau, reperees, noms: avecNoms, cx, cz, survolId, selectionId }: {
   planches: Planche3D[]
   eau?: ReadonlyMap<string, EauPlanche>
+  reperees?: ReadonlySet<string>
   noms: boolean
   cx: number
   cz: number
@@ -64,13 +66,16 @@ export function Etiquettes({ planches, eau, noms: avecNoms, cx, cz, survolId, se
   const vue = React.useRef({ camera: new THREE.Matrix4(), projection: new THREE.Matrix4(), largeur: 0, hauteur: 0 })
 
   const etiquettes = React.useMemo(() => planches.flatMap(p => {
-    const noms = [...new Set(p.cultures.filter(c => c.croissance > 0).map(c => c.espece?.nom).filter(Boolean))]
+    const noms = [...new Set(p.cultures.filter(c => c.croissance > 0).map(nomCulture))]
     const lu = eau?.get(p.id)
     const etat = lu?.inconnu === "sans-culture" ? undefined : lu
     const goutte = etat && etatGoutte(etat)
-    const prioritaire = !!goutte && URGENT.has(goutte)
-    const nom = avecNoms ? noms.slice(0, 2).join(" · ") + (noms.length > 2 ? ` +${noms.length - 2}` : "") : ""
-    const volume = etat && (avecNoms || prioritaire) ? mentionEau(etat) : ""
+    const aArroser = !!goutte && URGENT.has(goutte)
+    const repere = !!reperees?.has(p.id)
+    const cultures = avecNoms ? noms.slice(0, 2).join(" · ") + (noms.length > 2 ? ` +${noms.length - 2}` : "") : ""
+    const nom = [repere && p.nom, cultures].filter(Boolean).join(" · ")
+    const prioritaire = aArroser || repere
+    const volume = etat && (avecNoms || aArroser) ? mentionEau(etat) : ""
     if (!nom && !volume && etat?.niveau !== null) return []
     return [{
       id: p.id, nom, mention: nom && volume ? ` · ${volume}` : volume, goutte, prioritaire,
@@ -78,7 +83,7 @@ export function Etiquettes({ planches, eau, noms: avecNoms, cx, cz, survolId, se
       x: (p.posX ?? 0) + Math.max(0.01, p.largeur ?? 1) / 2,
       z: (p.posY ?? 0) + Math.max(0.01, p.longueur ?? 1) / 2,
     }]
-  }), [planches, eau, avecNoms])
+  }), [planches, eau, reperees, avecNoms])
   // Le détail au survol remplace l'étiquette, sauf celle de la planche sélectionnée.
   const affichees = etiquettes.filter(e => e.id !== survolId || e.id === selectionId)
 
