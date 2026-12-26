@@ -326,7 +326,7 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
   return (
     // Zoom à 400 % (320 × 256) : la scène garde 20 rem et la page défile, sinon la frise couvrirait les outils ;
     // les marges de défilement gardent le focus hors des barres. -mb-4 : la réserve du bas de page, inutile ici.
-    <div ref={cadre} className="relative flex min-h-0 min-w-0 w-full flex-col overflow-hidden bg-gradient-to-b from-sky-100 to-emerald-50 [&:fullscreen]:!h-[100dvh] [@media(max-width:1023px)]:-mb-4 [@media(max-width:479px)_and_(max-height:300px)]:min-h-[20rem] [&_:is(a,button,input,select)]:scroll-mb-[calc(var(--navigation-basse-h,0px)+4px)] [&_:is(a,button,input,select)]:scroll-mt-[calc(max(3.25rem,var(--app-header-visible-h,0px))+4px)]" style={{ height: "calc(100dvh - var(--app-header-h, 0px) - var(--navigation-basse-h, 0px))" }}>
+    <div ref={cadre} className="relative flex min-h-0 min-w-0 w-full flex-col overflow-hidden bg-gradient-to-b from-sky-100 to-emerald-50 [&:fullscreen]:!h-[100dvh] [@media(max-width:1023px)]:-mb-4 [@media(max-width:479px)_and_(max-height:300px)]:min-h-[20rem] [@media(max-width:479px)_and_(max-height:300px)]:[&_:is(a,button,input,select)]:scroll-mb-[calc(var(--navigation-basse-h,0px)+4px)] [&_:is(a,button,input,select)]:scroll-mt-[calc(max(3.25rem,var(--app-header-visible-h,0px))+4px)]" style={{ height: "calc(100dvh - var(--app-header-h, 0px) - var(--navigation-basse-h, 0px))" }}>
       {/* Outils et messages du haut, à côté de la fiche ouverte. */}
       <div
         onKeyDown={event => {
