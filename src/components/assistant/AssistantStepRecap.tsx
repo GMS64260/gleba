@@ -29,6 +29,9 @@ import { fr } from "date-fns/locale"
 import { necesiteIrrigation } from "@/lib/assistant-helpers"
 import { corpsCultureSemer, libelleDonneesManquantes, plantsSemer } from "./corps-culture-semer"
 import type { AssistantState } from "./AssistantDialog"
+import { verifierStock, type VerificationStock } from "./stock-assistant"
+import { libelleStockEstime } from "@/lib/semences/stock-effectif"
+import { accorderGraines } from "@/lib/stocks/affichage-stock-variete"
 import { useToast } from "@/hooks/use-toast"
 import { nomAffichableItp } from "@/lib/itp-label"
 import { avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
@@ -52,12 +55,7 @@ export function AssistantStepRecap({ state, onPlancheCreee, onSuccess }: Assista
   const { toast } = useToast()
   const [loading, setLoading] = React.useState(false)
   const [associations, setAssociations] = React.useState<AssociationReco[]>([])
-  const [stockCheck, setStockCheck] = React.useState<{
-    suffisant: boolean
-    stockActuel: number
-    besoin: number
-    unite: string // 'g' | 'plants' | 'graines-non-converti'
-  } | null>(null)
+  const [stockCheck, setStockCheck] = React.useState<VerificationStock | null>(null)
 
   const { planche, culture, espece, itp, variete } = state
 
@@ -65,7 +63,6 @@ export function AssistantStepRecap({ state, onPlancheCreee, onSuccess }: Assista
   // calculé sur les valeurs envoyées (`corps-culture-semer.ts`).
   const plants = plantsSemer(state)
   const quantitePlants = plants.quantite
-  const nbPlants = quantitePlants ?? 0
 
   // Verifier le stock (graines OU plants selon la variete)
   React.useEffect(() => {
@@ -74,9 +71,6 @@ export function AssistantStepRecap({ state, onPlancheCreee, onSuccess }: Assista
       return
     }
 
-    // Stock de l'utilisateur seulement (ticket cmv29j6q7).
-    const stockGraines = variete.userStockGraines ?? 0
-    const stockPlants = variete.userStockPlants ?? 0
     const grainesParPlant = itp?.nbGrainesPlant || culture.itp?.nbGrainesPlant || 0
 
     // Semis direct dosé à la surface (radis, carotte, mâche…) : le besoin est
@@ -93,82 +87,14 @@ export function AssistantStepRecap({ state, onPlancheCreee, onSuccess }: Assista
           doseEspece: espece?.doseSemis,
           surfaceM2: largeur * longueur,
         })
-    if (besoinDirect !== null) {
-      setStockCheck({
-        suffisant: stockGraines + 1e-9 >= besoinDirect,
-        stockActuel: stockGraines,
-        besoin: besoinDirect,
-        unite: 'g',
-      })
-      return
-    }
-
-    // Sans rangs ni espacement, le besoin en plants n'est pas connu : rien à comparer.
-    if (quantitePlants == null) {
-      setStockCheck(null)
-      return
-    }
-
-    // Determiner si on est en mode "plants" ou "graines"
-    // Mode plants: pas de graines/g defini, ou stock plants > 0 et pas de graines
-    const modeGraines = grainesParPlant > 0 && stockGraines > 0
-
-    if (modeGraines) {
-      // Le stock est en GRAMMES, le besoin en NOMBRE DE GRAINES : les comparer
-      // directement annonçait « Stock actuel: 40g - Besoin estime: 1600g » pour
-      // 800 plants à 2 graines, soit un manque imaginaire (1 600 graines de chou
-      // à 300 graines/g pèsent 5,3 g). On convertit quand la variété donne son
-      // nombre de graines par gramme ; sinon on compte en graines et on le dit,
-      // plutôt que d'afficher une unité fausse.
-      const grainesNecessaires = nbPlants * grainesParPlant
-      const grainesParGramme = variete.nbGrainesG ?? null
-      if (grainesParGramme && grainesParGramme > 0) {
-        const besoin = grainesNecessaires / grainesParGramme
-        setStockCheck({
-          suffisant: stockGraines >= besoin,
-          stockActuel: stockGraines,
-          besoin,
-          unite: 'g',
-        })
-      } else {
-        setStockCheck({
-          suffisant: false,
-          stockActuel: stockGraines,
-          besoin: grainesNecessaires,
-          unite: 'graines-non-converti',
-        })
-      }
-    } else if (stockPlants > 0 || stockGraines === 0) {
-      // Verif en nombre de plants/caieux/bulbes
-      setStockCheck({
-        suffisant: stockPlants >= nbPlants,
-        stockActuel: stockPlants,
-        besoin: nbPlants,
-        unite: 'plants',
-      })
-    } else {
-      // Repli sans graines/plant connu : une graine par plant, donc un NOMBRE de
-      // graines — pas des grammes.
-      const grainesParGramme = variete.nbGrainesG ?? null
-      setStockCheck(
-        grainesParGramme && grainesParGramme > 0
-          ? {
-              suffisant: stockGraines >= nbPlants / grainesParGramme,
-              stockActuel: stockGraines,
-              besoin: nbPlants / grainesParGramme,
-              unite: 'g',
-            }
-          : {
-              suffisant: false,
-              stockActuel: stockGraines,
-              besoin: nbPlants,
-              unite: 'graines-non-converti',
-            }
-      )
-    }
+    setStockCheck(
+      verifierStock({
+        variete, grainesParPlant, besoinDirectG: besoinDirect, quantitePlants, especeNom: espece?.nom,
+      }),
+    )
   }, [
-    variete, nbPlants, quantitePlants, itp?.nbGrainesPlant, culture.itp?.nbGrainesPlant,
-    itp?.doseSemis, culture.itp?.doseSemis, espece?.modeSemis, espece?.uniteDose, espece?.doseSemis,
+    variete, quantitePlants, itp?.nbGrainesPlant, culture.itp?.nbGrainesPlant,
+    itp?.doseSemis, culture.itp?.doseSemis, espece?.nom, espece?.modeSemis, espece?.uniteDose, espece?.doseSemis,
     planche.largeur, planche.longueur, culture.longueur,
   ])
 
@@ -428,10 +354,10 @@ export function AssistantStepRecap({ state, onPlancheCreee, onSuccess }: Assista
 
       {/* Alerte stock insuffisant */}
       {stockCheck && !stockCheck.suffisant && (
-        <Alert variant={stockCheck.unite === 'graines-non-converti' ? 'default' : 'destructive'}>
+        <Alert variant={stockCheck.unite.endsWith('-non-converti') ? 'default' : 'destructive'}>
           <AlertTriangle className="h-4 w-4" />
           <AlertTitle>
-            {stockCheck.unite === 'graines-non-converti'
+            {stockCheck.unite.endsWith('-non-converti')
               ? 'Stock non vérifiable'
               : 'Stock insuffisant'}
           </AlertTitle>
@@ -442,6 +368,22 @@ export function AssistantStepRecap({ state, onPlancheCreee, onSuccess }: Assista
                 {stockCheck.besoin.toFixed(0)} graines — le nombre de graines par gramme
                 n&apos;est pas renseigné sur cette variété, la comparaison n&apos;est donc pas
                 possible.
+              </>
+            ) : stockCheck.unite === 'poids-non-converti' ? (
+              <>
+                Stock actuel : {stockCheck.stockActuel} {accorderGraines(stockCheck.stockActuel)}. Besoin estimé :{" "}
+                {stockCheck.besoin.toFixed(stockCheck.besoin < 10 ? 1 : 0)} g. Le nombre de graines par gramme
+                n&apos;est pas renseigné sur cette variété, la comparaison n&apos;est donc pas possible.
+              </>
+            ) : stockCheck.unite === 'graines' ? (
+              <>
+                Stock actuel : {stockCheck.stockActuel} {accorderGraines(stockCheck.stockActuel)}. Besoin estimé :{" "}
+                {Math.ceil(stockCheck.besoin)} {accorderGraines(Math.ceil(stockCheck.besoin))}.
+              </>
+            ) : stockCheck.nbGrainesEstime ? (
+              <>
+                Stock actuel : {libelleStockEstime(stockCheck.stockActuel, stockCheck.nbGrainesEstime)}. Besoin estimé :{" "}
+                {stockCheck.besoin.toFixed(stockCheck.besoin < 10 ? 1 : 0)} g.
               </>
             ) : (
               <>

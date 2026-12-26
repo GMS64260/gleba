@@ -7,9 +7,9 @@
 import * as React from "react"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
+import { ChampsStockVariete } from "./champsStockVariete"
 import { useDevise } from "@/hooks/use-devise"
 import { useExploitation } from "@/hooks/use-exploitation"
-import { symboleDevise } from "@/lib/format-utils"
 import Link from "next/link"
 import { useRouter, useParams } from "next/navigation"
 import { useSession } from "next-auth/react"
@@ -65,6 +65,7 @@ import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import {
   ANCRE_CHEZ_MOI,
   estOngletFicheEspece,
+  PARAM_VARIETE,
   type OngletFicheEspece,
 } from "@/lib/especes/fiche-url"
 import {
@@ -90,7 +91,7 @@ import {
   type UniteQuantite,
 } from "@/lib/recolte/projection"
 import { formatQuantite, formatQuantiteParUnite } from "@/lib/recolte/quantites"
-import { LIBELLE_UNITE_PRIX_GRAINE, UNITES_PRIX_GRAINE, valeurGraines } from "@/lib/semences/cout-semis"
+import { formaterStockGrainesVariete } from "@/lib/stocks/affichage-stock-variete"
 import { StarRating } from "@/components/avis/StarRating"
 import { AvisDialog } from "@/components/avis/AvisDialog"
 import { ErreurChargementPlanification } from "@/components/maraichage/SelecteurAnneePlanification"
@@ -139,6 +140,7 @@ interface Variete {
   // Stock de l'utilisateur connecté (`UserStockVariete`), le même que
   // Planification > Stocks ; la variété n'a pas de stock propre (cmv29j6q7).
   userStockGraines: number | null
+  userStockNbGraines: number | null
   userStockPlants: number | null
   bio: boolean
   description: string | null
@@ -160,6 +162,7 @@ const EMPTY_VARIETE_FORM = {
   prixGraine: "",
   unitePrixGraine: "",
   stockGraines: "",
+  stockNbGraines: "",
   stockPlants: "",
   description: "",
 }
@@ -196,6 +199,13 @@ export default function EditEspecePage() {
       document.getElementById(ANCRE_CHEZ_MOI)?.scrollIntoView({ block: "start" })
     })
   }, [isLoading, onglet])
+  // `?variete=<id>` (lien depuis Stocks) : défilement jusqu'à la ligne de la
+  // variété, surlignée quelques secondes. L'onglet vient de `?tab=varietes`.
+  const [varieteSurlignee, setVarieteSurlignee] = React.useState<string | null>(null)
+  const varieteDemandee = React.useRef<string | null>(null)
+  React.useEffect(() => {
+    varieteDemandee.current = new URLSearchParams(window.location.search).get(PARAM_VARIETE)
+  }, [])
   const changerOnglet = (valeur: string) => {
     if (!estOngletFicheEspece(valeur)) return
     setOnglet(valeur)
@@ -253,6 +263,17 @@ export default function EditEspecePage() {
   }, [especeId])
 
   const actions = useReferentielActions("/api/varietes", reloadVarietes, toast)
+
+  React.useEffect(() => {
+    const id = varieteDemandee.current
+    if (!id || onglet !== "varietes" || !varietes.some((v) => v.id === id)) return
+    varieteDemandee.current = null
+    setVarieteSurlignee(id)
+    requestAnimationFrame(() => {
+      document.getElementById(`variete-${id}`)?.scrollIntoView({ block: "center" })
+    })
+    setTimeout(() => setVarieteSurlignee(null), 4000)
+  }, [varietes, onglet])
 
   const varietesAffichees = React.useMemo(() => {
     const filtrees = filtrerParOrigine(varietes, filtreOrigine, proprietaireId)
@@ -598,6 +619,7 @@ export default function EditEspecePage() {
       prixGraine: v.prixGraine?.toString() || "",
       unitePrixGraine: v.unitePrixGraine ?? "",
       stockGraines: v.userStockGraines?.toString() || "",
+      stockNbGraines: v.userStockNbGraines?.toString() || "",
       stockPlants: v.userStockPlants?.toString() || "",
       description: valeurRenseignee(v.description) ?? "",
     })
@@ -623,6 +645,7 @@ export default function EditEspecePage() {
         type: "variete",
         id: varieteId,
         stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
+        stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
         stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
       }),
     })
@@ -632,12 +655,6 @@ export default function EditEspecePage() {
     }
   }
   const catalogueVerrouille = !!editingVariete && !peutModifierCatalogue(editingVariete)
-  // Même lecture du prix que les coûts de production et le stock (FB-X7RLIX).
-  const prixAPreciser = catalogueVerrouille ? null : valeurGraines(1, {
-    prixGraine: lireNombreSaisi(varieteForm.prixGraine),
-    unitePrixGraine: varieteForm.unitePrixGraine || null,
-    nbGrainesG: lireNombreSaisi(varieteForm.nbGrainesG),
-  }).aPreciser
 
   const handleVarieteSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -669,6 +686,7 @@ export default function EditEspecePage() {
             prixGraine: varieteForm.prixGraine ? parseFloat(varieteForm.prixGraine) : null,
             unitePrixGraine: varieteForm.unitePrixGraine || null,
             stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
+            stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
             stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
             description: varieteForm.description || null,
             // Version de la variété ouverte : le serveur refuse si elle a été modifiée ailleurs.
@@ -707,6 +725,7 @@ export default function EditEspecePage() {
             prixGraine: varieteForm.prixGraine ? parseFloat(varieteForm.prixGraine) : null,
             unitePrixGraine: varieteForm.unitePrixGraine || null,
             stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
+            stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
             stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
             description: varieteForm.description || null,
           }),
@@ -1757,7 +1776,7 @@ export default function EditEspecePage() {
                             <TableHead>Périodes</TableHead>
                             <TableHead>Avis</TableHead>
                             <TableHead>Origine</TableHead>
-                            <TableHead className="text-right" title="Votre stock, le même que Planification > Stocks">Mon stock graines (g)</TableHead>
+                            <TableHead className="text-right" title="Votre stock, le même que Planification > Stocks">Mon stock graines</TableHead>
                             <TableHead className="text-right" title="Votre stock, le même que Planification > Stocks">Mes plants</TableHead>
                             <TableHead className="text-right">Actions</TableHead>
                           </TableRow>
@@ -1771,7 +1790,11 @@ export default function EditEspecePage() {
                             </TableRow>
                           )}
                           {varietesAffichees.map((v) => (
-                            <TableRow key={v.id}>
+                            <TableRow
+                              key={v.id}
+                              id={`variete-${v.id}`}
+                              className={v.id === varieteSurlignee ? "bg-amber-100 transition-colors" : undefined}
+                            >
                               <TableCell className="font-medium">{v.nom ?? v.id}</TableCell>
                               <TableCell>{v.fournisseur?.id || "-"}</TableCell>
                               <TableCell>{v.bio ? "Oui" : "-"}</TableCell>
@@ -1820,7 +1843,7 @@ export default function EditEspecePage() {
                                   signalerRefType="VARIETE"
                                 />
                               </TableCell>
-                              <TableCell className="text-right">{v.userStockGraines ?? "-"}</TableCell>
+                              <TableCell className="text-right">{formaterStockGrainesVariete(v.userStockGraines, v.userStockNbGraines)}</TableCell>
                               <TableCell className="text-right">{v.userStockPlants ?? "-"}</TableCell>
                               <TableCell className="text-right">
                                 <div className="flex justify-end gap-1">
@@ -1976,78 +1999,15 @@ export default function EditEspecePage() {
                 />
               )}
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <Label htmlFor="variete-graines-gramme">Graines/gramme</Label>
-                  <ChampNombre
-                    id="variete-graines-gramme"
-                    step="0.1"
-                    min="0"
-                    value={varieteForm.nbGrainesG}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, nbGrainesG: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="variete-prix-graines">Prix des graines{devise && ` (${symboleDevise(devise)})`}</Label>
-                  <ChampNombre
-                    id="variete-prix-graines"
-                    step="0.01"
-                    min="0"
-                    value={varieteForm.prixGraine}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, prixGraine: e.target.value })}
-                  />
-                </div>
-                <div className="col-span-2">
-                  <Label htmlFor="variete-unite-prix">Unité du prix</Label>
-                  <Select
-                    value={varieteForm.unitePrixGraine || "__none__"}
-                    onValueChange={(v) => setVarieteForm({ ...varieteForm, unitePrixGraine: v === "__none__" ? "" : v })}
-                  >
-                    <SelectTrigger id="variete-unite-prix" aria-describedby={prixAPreciser ? "variete-unite-prix-aide" : undefined}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__none__">Non précisée</SelectItem>
-                      {UNITES_PRIX_GRAINE.map((u) => (
-                        <SelectItem key={u} value={u}>{LIBELLE_UNITE_PRIX_GRAINE[u]}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {prixAPreciser && (
-                    <p id="variete-unite-prix-aide" className="mt-1 text-xs text-muted-foreground">
-                      {prixAPreciser.raison === "unite_prix"
-                        ? "Sans unité, le prix est lu au kilo et le coût des semences reste une estimation."
-                        : "Indiquez aussi les graines par gramme pour connaître le coût d’un semis au poids."}
-                    </p>
-                  )}
-                </div>
-              </div>
               </fieldset>
 
-              {catalogueVerrouille && (
-                <p className="text-xs text-muted-foreground">
-                  Variété du catalogue : ses caractéristiques ne sont modifiables que par son auteur. Seuls vos stocks sont enregistrés ici.
-                </p>
-              )}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <Label>Mon stock de graines (g)</Label>
-                  <ChampNombre
-                    step="0.1"
-                    min="0"
-                    value={varieteForm.stockGraines}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, stockGraines: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <Label>Mes plants</Label>
-                  <ChampNombre entier
-                    min="0"
-                    value={varieteForm.stockPlants}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, stockPlants: e.target.value })}
-                  />
-                </div>
-              </div>
+              <ChampsStockVariete
+                valeurs={varieteForm}
+                onChange={(champ, valeur) => setVarieteForm({ ...varieteForm, [champ]: valeur })}
+                catalogueVerrouille={catalogueVerrouille}
+                especeNom={especeNom}
+                devise={devise}
+              />
 
               <div>
                 <Label>Description</Label>

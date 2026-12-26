@@ -19,6 +19,8 @@ import { z } from 'zod'
 /** Quantités reçues d'un client : nombre positif, entier pour les plants. */
 export const stockVarieteSchema = z.object({
   stockGraines: z.number().min(0).nullable().optional(),
+  // Nombre de graines comptées : entier, indépendant du poids en grammes.
+  stockNbGraines: z.number().int().min(0).max(2147483647, 'Le nombre de graines ne peut pas dépasser 2 147 483 647').nullable().optional(),
   stockPlants: z.number().int().min(0).nullable().optional(),
   dateStock: z.coerce.date().nullable().optional(),
 })
@@ -31,6 +33,7 @@ type Db = PrismaClient | Prisma.TransactionClient
 export function porteUnStockVariete(saisie: StockVarieteSaisi): boolean {
   return (
     saisie.stockGraines !== undefined ||
+    saisie.stockNbGraines !== undefined ||
     saisie.stockPlants !== undefined ||
     (saisie.dateStock !== undefined && saisie.dateStock !== null)
   )
@@ -42,9 +45,9 @@ export function porteUnStockVariete(saisie: StockVarieteSaisi): boolean {
  */
 export function separerStockVariete<T extends StockVarieteSaisi>(
   donnees: T,
-): { catalogue: Omit<T, 'stockGraines' | 'stockPlants' | 'dateStock'>; stock: StockVarieteSaisi } {
-  const { stockGraines, stockPlants, dateStock, ...catalogue } = donnees
-  return { catalogue, stock: { stockGraines, stockPlants, dateStock } }
+): { catalogue: Omit<T, 'stockGraines' | 'stockNbGraines' | 'stockPlants' | 'dateStock'>; stock: StockVarieteSaisi } {
+  const { stockGraines, stockNbGraines, stockPlants, dateStock, ...catalogue } = donnees
+  return { catalogue, stock: { stockGraines, stockNbGraines, stockPlants, dateStock } }
 }
 
 /**
@@ -67,8 +70,10 @@ export async function enregistrerStockVariete(
   const existant = await db.userStockVariete.findUnique({ where })
   if (!porteUnStockVariete(saisie)) return existant
   const graines = saisie.stockGraines
+  const nbGraines = saisie.stockNbGraines
   const plants = saisie.stockPlants
-  const toutVide = (graines ?? null) === null && (plants ?? null) === null
+  const toutVide =
+    (graines ?? null) === null && (nbGraines ?? null) === null && (plants ?? null) === null
   if (!existant) {
     if (toutVide) return null
     return db.userStockVariete.create({
@@ -76,6 +81,7 @@ export async function enregistrerStockVariete(
         userId,
         varieteId,
         stockGraines: graines ?? null,
+        stockNbGraines: nbGraines ?? null,
         stockPlants: plants ?? null,
         dateStock: saisie.dateStock ?? new Date(),
       },
@@ -85,6 +91,7 @@ export async function enregistrerStockVariete(
     where,
     data: {
       ...(graines !== undefined ? { stockGraines: graines } : {}),
+      ...(nbGraines !== undefined ? { stockNbGraines: nbGraines } : {}),
       ...(plants !== undefined ? { stockPlants: plants } : {}),
       dateStock: saisie.dateStock ?? new Date(),
     },
@@ -93,12 +100,14 @@ export async function enregistrerStockVariete(
 
 type ColonnesStockHistoriques = {
   stockGraines?: number | null
+  stockNbGraines?: number | null
   stockPlants?: number | null
   dateStock?: Date | null
 }
 
 type StockUtilisateur = {
   stockGraines: number | null
+  stockNbGraines: number | null
   stockPlants: number | null
   dateStock: Date | null
 } | null | undefined
@@ -113,14 +122,16 @@ export function serialiserVariete<T extends ColonnesStockHistoriques>(
   userStock: StockUtilisateur,
 ): Omit<T, keyof ColonnesStockHistoriques> & {
   userStockGraines: number | null
+  userStockNbGraines: number | null
   userStockPlants: number | null
   userStockDate: Date | null
 } {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- omission des colonnes historiques
-  const { stockGraines, stockPlants, dateStock, ...reste } = variete
+  const { stockGraines, stockNbGraines, stockPlants, dateStock, ...reste } = variete
   return {
     ...reste,
     userStockGraines: userStock?.stockGraines ?? null,
+    userStockNbGraines: userStock?.stockNbGraines ?? null,
     userStockPlants: userStock?.stockPlants ?? null,
     userStockDate: userStock?.dateStock ?? null,
   }

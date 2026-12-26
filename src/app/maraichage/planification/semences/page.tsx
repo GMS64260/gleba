@@ -41,6 +41,7 @@ import {
   totalGrainesACommander,
 } from "@/lib/semences/calcul"
 import { computeManquantsBreakdown } from "@/lib/semences/manquants"
+import { libelleStockEstime, type SourceStockSemences } from "@/lib/semences/stock-effectif"
 import { formatNombre } from "@/lib/format-utils"
 
 interface BesoinSemence {
@@ -56,6 +57,9 @@ interface BesoinSemence {
   besoinCaieux: number
   margeSecuritePct: number
   stockActuel: number
+  stockSource?: SourceStockSemences
+  stockNbGraines?: number | null
+  stockMessage?: string | null
   stockUnites: number
   nbGrainesG: number | null
   nbGrainesGEstime?: boolean
@@ -227,6 +231,29 @@ function formatGrammes(v: number): string {
   return `${formatNombre(v, 1)} g`
 }
 
+// Stock en g : la valeur estimée à partir du nombre de graines et l'avertissement
+// « graines/g manquant » restent visibles sous la quantité.
+function CelluleStockGraines({ b, texte }: { b: BesoinSemence; texte: string }) {
+  if (b.stockSource === "estime" && b.stockNbGraines) {
+    return (
+      <div>
+        <div className="text-xs text-muted-foreground">
+          {libelleStockEstime(b.stockActuel, b.stockNbGraines)}
+        </div>
+      </div>
+    )
+  }
+  if (b.stockSource === "non_convertible" && b.stockMessage) {
+    return (
+      <div>
+        <div>{texte}</div>
+        <div className="text-xs text-amber-600">{b.stockMessage}</div>
+      </div>
+    )
+  }
+  return <>{texte}</>
+}
+
 // Besoin compté en unités (cf. `besoinEnUnites`) : le nombre, marge comprise,
 // à la place d'un « 0 g » qui laissait croire qu'il n'y avait rien à prévoir.
 function CelluleUnites({ texte }: { texte: string }) {
@@ -311,7 +338,7 @@ function makeGrainesColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[]
       cell: ({ row }) =>
         besoinEnUnites(row.original)
           ? formatStockPlants(row.original.stockUnites)
-          : formatGrammes(row.original.stockActuel),
+          : <CelluleStockGraines b={row.original} texte={formatGrammes(row.original.stockActuel)} />,
     },
     {
       accessorKey: "aCommander",
@@ -363,7 +390,7 @@ function makePlantsColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
       cell: ({ row }) =>
         besoinEnUnites(row.original)
           ? formatStockPlants(row.original.stockUnites)
-          : formatGrammes(row.original.stockActuel),
+          : <CelluleStockGraines b={row.original} texte={formatGrammes(row.original.stockActuel)} />,
     },
     {
       accessorKey: "aCommander",

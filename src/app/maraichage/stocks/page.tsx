@@ -21,6 +21,7 @@ import {
   Sprout,
   Leaf,
   Apple,
+  Plus,
   RefreshCw,
   Search,
   TrendingDown,
@@ -47,6 +48,8 @@ import { AlertTriangle } from "lucide-react"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
+import { lienFicheEspece, lienVarieteFicheEspece } from "@/lib/especes/fiche-url"
+import { accorderGraines, estEnStockSemences } from "@/lib/stocks/affichage-stock-variete"
 import { formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
 
 interface VarieteStock {
@@ -55,6 +58,7 @@ interface VarieteStock {
   especeId: string
   especeNom?: string
   stockGraines: number | null
+  stockNbGraines: number | null
   stockPlants: number | null
   dateStock: string | null
   nbGrainesG: number | null
@@ -571,7 +575,7 @@ function StocksPageContent() {
               <CardContent>
                 {/* QA 2026-09-28 — « 375 variétés en stock » comptait les lignes du
                     référentiel, dont 374 « Cliquer pour ajouter ». */}
-                <p className="text-2xl font-bold">{data.graines.filter((g) => (g.stockGraines ?? 0) > 0).length}</p>
+                <p className="text-2xl font-bold">{data.graines.filter(estEnStockSemences).length}</p>
                 <p className="text-sm text-muted-foreground">variétés en stock sur {data.graines.length} au référentiel</p>
               </CardContent>
             </Card>
@@ -650,10 +654,25 @@ function StocksPageContent() {
           <TabsContent value="graines">
             <Card>
               <CardHeader>
-                <CardTitle>Stock de semences</CardTitle>
-                <CardDescription>
-                  Cliquez sur une valeur pour la modifier. Les modifications sont sauvegardées automatiquement.
-                </CardDescription>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-1.5">
+                    <CardTitle>Stock de semences</CardTitle>
+                    <CardDescription>
+                      Cliquez sur une valeur pour la modifier. Les modifications sont sauvegardées automatiquement.
+                    </CardDescription>
+                  </div>
+                  <div className="flex flex-col items-end gap-1">
+                    <Button size="sm" asChild>
+                      <Link href="/maraichage/especes">
+                        <Plus className="h-4 w-4 mr-2" />
+                        Ajouter une variété
+                      </Link>
+                    </Button>
+                    <p className="text-xs text-muted-foreground">
+                      Les variétés se créent depuis la fiche de leur espèce
+                    </p>
+                  </div>
+                </div>
               </CardHeader>
               <CardContent>
                 <StockSearchInput
@@ -668,6 +687,7 @@ function StocksPageContent() {
                       <TableHead>Espèce</TableHead>
                       <TableHead>Graines/g</TableHead>
                       <TableHead>Stock (g)</TableHead>
+                      <TableHead>Nombre de graines</TableHead>
                       <TableHead>Fournisseur</TableHead>
                       <TableHead>Date MAJ</TableHead>
                     </TableRow>
@@ -675,8 +695,16 @@ function StocksPageContent() {
                   <TableBody>
                     {grainesAffichees.visibles.map((v) => (
                       <TableRow key={v.id}>
-                        <TableCell className="font-medium">{v.varieteNom ?? v.id}</TableCell>
-                        <TableCell>{v.especeNom ?? v.especeId}</TableCell>
+                        <TableCell className="font-medium">
+                          <Link href={lienVarieteFicheEspece(v.especeId, v.id)} className="hover:underline" title="Ouvrir la fiche de la variété">
+                            {v.varieteNom ?? v.id}
+                          </Link>
+                        </TableCell>
+                        <TableCell>
+                          <Link href={lienFicheEspece(v.especeId)} className="hover:underline">
+                            {v.especeNom ?? v.especeId}
+                          </Link>
+                        </TableCell>
                         <TableCell>{v.nbGrainesG || "-"}</TableCell>
                         <TableCell>
                           <StockInput
@@ -684,6 +712,15 @@ function StocksPageContent() {
                             onChange={(val) => updateLocalStock("graines", v.id, "stockGraines", val)}
                             onSave={(val) => saveStock("graines", v.id, val)}
                             unit="g"
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <StockInput
+                            value={v.stockNbGraines}
+                            onChange={(val) => updateLocalStock("graines", v.id, "stockNbGraines", val)}
+                            onSave={(val) => saveStock("nbGraines", v.id, val)}
+                            isInteger
+                            unit={accorderGraines(v.stockNbGraines)}
                           />
                         </TableCell>
                         <TableCell>{v.fournisseurId || "-"}</TableCell>
@@ -697,7 +734,7 @@ function StocksPageContent() {
                     ))}
                     {filteredGraines.length === 0 && (
                       <TableRow>
-                        <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
+                        <TableCell colSpan={7} className="text-center text-muted-foreground py-8">
                           Aucune semence en stock
                         </TableCell>
                       </TableRow>

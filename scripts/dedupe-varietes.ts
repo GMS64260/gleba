@@ -19,6 +19,7 @@
 
 import { PrismaClient } from "@prisma/client"
 import { normalizeVarieteName } from "../src/lib/normalize"
+import { fusionnerStocksVariete } from "../src/lib/stocks/fusion-stock-variete"
 
 const prisma = new PrismaClient()
 const APPLY = process.argv.includes("--apply")
@@ -129,34 +130,7 @@ async function main() {
       totalReassignedCultures += Number(r1)
 
       // 2) user_stock_varietes : fusion si déjà un stock canonique pour ce user
-      const stocksDuplicate = (await prisma.$queryRaw<
-        { id: number; user_id: string; stock_graines: number | null; stock_plants: number | null }[]
-      >`
-        SELECT id, user_id, stock_graines, stock_plants
-        FROM user_stock_varietes
-        WHERE variete_id = ${d.id}
-      `) as { id: number; user_id: string; stock_graines: number | null; stock_plants: number | null }[]
-
-      for (const s of stocksDuplicate) {
-        const target = (await prisma.$queryRaw<{ id: number }[]>`
-          SELECT id FROM user_stock_varietes
-          WHERE user_id = ${s.user_id} AND variete_id = ${canonical.id}
-          LIMIT 1
-        `) as { id: number }[]
-
-        if (target.length > 0) {
-          await prisma.$executeRaw`
-            UPDATE user_stock_varietes
-            SET stock_graines = COALESCE(stock_graines, 0) + ${s.stock_graines ?? 0},
-                stock_plants = COALESCE(stock_plants, 0) + ${s.stock_plants ?? 0}
-            WHERE id = ${target[0].id}
-          `
-          await prisma.$executeRaw`DELETE FROM user_stock_varietes WHERE id = ${s.id}`
-        } else {
-          await prisma.$executeRaw`UPDATE user_stock_varietes SET variete_id = ${canonical.id} WHERE id = ${s.id}`
-        }
-        totalReassignedStocks += 1
-      }
+      totalReassignedStocks += await fusionnerStocksVariete(prisma, d.id, canonical.id)
 
       // 3) suppression du doublon
       await prisma.$executeRaw`DELETE FROM varietes WHERE variete = ${d.id}`

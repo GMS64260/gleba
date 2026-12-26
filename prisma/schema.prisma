@@ -4089,6 +4089,8 @@ model UserStockVariete {
   varieteId    String    @map("variete_id")
   variete      Variete   @relation(fields: [varieteId], references: [id], onDelete: Cascade)
   stockGraines Float?    @map("stock_graines") // g
+  // Nombre de graines comptées, indépendant de stockGraines (poids en g) : pas de conversion
+  stockNbGraines Int?    @map("stock_nb_graines")
   stockPlants  Int?      @map("stock_plants")
   // Audit Marc — l'ail se compte en caïeux pas en graines. Cette unité
   // sert à afficher la bonne unité dans l'UI (graines/caieux/bulbes/...)

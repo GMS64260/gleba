@@ -195,6 +195,14 @@ export function defaultGrainesParGramme(especeNom: string | null | undefined): n
   return null
 }
 
+/** Graines/g de la variété, à défaut la valeur indicative de son espèce : règle du besoin comme du stock. */
+export function grainesParGrammeRetenues(
+  nbGrainesG: number | null | undefined,
+  especeNom: string | null | undefined,
+): number | null {
+  return nbGrainesG ?? defaultGrainesParGramme(especeNom)
+}
+
 /**
  * Dose de semis d'une culture et son unité : la même pour les besoins de
  * semences et pour leur coût. L'itinéraire rattaché prime sur l'espèce, mais il
