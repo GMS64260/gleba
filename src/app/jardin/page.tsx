@@ -2820,10 +2820,11 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" className="h-10 flex-1 sm:flex-none">
-                  <Plus className="mr-2 h-4 w-4" />
-                  Ajouter
-                  <ChevronDown className="ml-2 h-4 w-4" />
+                {/* Prend la place qui reste sur la ligne, 64 px au moins. Trop court pour le mot : « + ▾ », et le mot reste lu. */}
+                <Button variant="outline" className="h-10 flex-[1_1_64px] px-2 [container-type:inline-size] sm:flex-none sm:px-4 sm:[container-type:normal]">
+                  <Plus className="h-4 w-4" />
+                  <span className="mx-2 [@container(max-width:112px)]:sr-only">Ajouter</span>
+                  <ChevronDown className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
