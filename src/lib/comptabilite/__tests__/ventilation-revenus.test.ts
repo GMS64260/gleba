@@ -13,6 +13,7 @@ import { MODULES_COMPTA } from '../modules'
 import {
   moduleDesVentesPortees,
   moduleDeVente,
+  partsFacture,
   ventilerRevenus,
   ventilerRevenusParDevise,
   type FactureAVentiler,
@@ -49,6 +50,29 @@ describe('moduleDesVentesPortees', () => {
   it("rend null pour une facture saisie sans vente métier", () => {
     expect(moduleDesVentesPortees({})).toBeNull()
     expect(moduleDesVentesPortees({ ventesProduits: 0, recoltes: 0 })).toBeNull()
+  })
+})
+
+describe('partsFacture (FB-T6US3I)', () => {
+  const ligne = (atelier: 'potager' | 'verger' | 'elevage' | 'autre', montantTTC: number, tauxTVA = 5.5) => ({ atelier, montantTTC, tauxTVA })
+  const lignes = [ligne('verger', 21.1), ligne('potager', 10.55)]
+
+  it('partage la pièce ligne par ligne, sans perdre un centime de son total', () => {
+    expect(partsFacture({ type: 'facture', totalTTC: 31.65, lignes: [] }, lignes)).toEqual([{ module: 'potager', montant: 10.55 }, { module: 'verger', montant: 21.1 }])
+    // Pied de pièce arrondi un centime plus haut que ses lignes : la plus grosse part le prend.
+    expect(partsFacture({ type: 'facture', totalTTC: 31.66, lignes: [] }, lignes)).toEqual([{ module: 'potager', montant: 10.55 }, { module: 'verger', montant: 21.11 }])
+  })
+
+  it('un avoir rend sa part à chaque atelier, au même taux que la facture corrigée', () => {
+    const origine = [...lignes, ligne('autre', 12, 20)]
+    const avoir = (montantTTC: number, tauxTVA: number) => partsFacture({ type: 'avoir', totalTTC: montantTTC, lignes: [{ tauxTVA, montantTTC }] }, origine)
+    expect(avoir(12, 20)).toEqual([{ module: 'autre', montant: -12 }])
+    expect(avoir(10, 5.5)).toEqual([{ module: 'potager', montant: -3.33 }, { module: 'verger', montant: -6.67 }])
+  })
+
+  it('ne partage pas une pièce d’un seul atelier, ni une pièce offerte', () => {
+    expect(partsFacture({ type: 'facture', totalTTC: 21.1, lignes: [] }, [ligne('verger', 21.1)])).toEqual([])
+    expect(partsFacture({ type: 'facture', totalTTC: 0, lignes: [] }, [ligne('verger', 0), ligne('potager', 0)])).toEqual([])
   })
 })
 

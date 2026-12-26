@@ -221,9 +221,9 @@ Voir `docs/deployment-guide.md` et la section « Mise à jour » du `README.md` 
 - Les **soft deletes** s'appliquent aux factures et clients (jamais de vraie suppression)
 
 #### Sécurité
-- Middleware protège toutes les routes sauf `/login`, `/register`, `/api/auth/*`, `/api/mcp/*`
+- Middleware protège toutes les routes sauf `/login`, `/register`, `/api/auth/*` et celles qui portent leur propre jeton (`/mcp`, `/api/mcp`, `/api/oauth/{token,register,revoke}`)
 - Les routes admin vérifient `role === "ADMIN"` dans le middleware
-- L'API MCP utilise un bearer token séparé (`/api/mcp/*`)
+- Une application connectée (`/mcp`) présente un jeton issu d'un accord OAuth ou un jeton personnel, jamais une session. Aucun jeton n'est gardé en base, seulement l'empreinte des jetons personnels
 - Mots de passe hashés avec `bcryptjs` — ne jamais stocker en clair
 - Sessions JWT (pas de table session en BDD) — la durée de vie est gérée par NextAuth
 

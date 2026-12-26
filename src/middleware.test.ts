@@ -169,3 +169,22 @@ describe("middleware : adresse inexistante sans session (audit SEO du 2026-11-09
     expect(res.status).toBe(200)
   })
 })
+
+describe("page d'accord d'une application", () => {
+  const demande = "/oauth/autoriser?client_id=https%3A%2F%2Fclaude.ai%2Fclient&state=a%26b"
+
+  it("jamais dans le cadre d'un autre site, ni gardée, ni citée en référent", () => {
+    session.courante = { user: { id: "compte-a", role: "USER" } }
+    const { headers } = visiter(`https://gleba.fr${demande}`)
+    expect(headers.get("content-security-policy")).toBe("frame-ancestors 'none'")
+    expect(headers.get("x-frame-options")).toBe("DENY")
+    expect(headers.get("referrer-policy")).toBe("no-referrer")
+    expect(headers.get("cache-control")).toBe("no-store")
+  })
+
+  it("sans session, la connexion ramène à la demande entière", () => {
+    session.courante = null
+    const vers = new URL(visiter(`https://gleba.fr${demande}`).headers.get("location")!)
+    expect(vers.searchParams.get("callbackUrl")).toBe(demande)
+  })
+})

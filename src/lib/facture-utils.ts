@@ -16,7 +16,7 @@ import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { acheteurPiece } from '@/lib/comptabilite/acheteur-piece'
 import { factureSansTaxe, REGIMES_TVA_TOUS } from '@/lib/territoires'
 import { mentionDeRegime } from '@/lib/comptabilite/fiscalite-emission'
-import { categoriesAGarder } from '@/lib/comptabilite/categorie-fec-lecture'
+import { classementsAGarder } from '@/lib/comptabilite/categorie-fec-lecture'
 import { suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
 import { cleFacture } from '@/lib/comptabilite/cle-reglement'
 import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
@@ -402,10 +402,23 @@ export async function montantAvoirsEmis(db: Pick<PrismaTx, 'facture'>, userId: s
   return avoirs._sum.totalTTC ?? 0
 }
 
+/** Parmi ces factures, celles dont la vente s'annule sans rien émettre de plus : annulées, ou couvertes en entier par leurs avoirs (même règle qu'`annulerFactureLiee`). */
+export async function facturesCouvertes(db: Pick<PrismaTx, 'facture'>, userId: string, factureIds: ReadonlyArray<number | null | undefined>): Promise<Set<number>> {
+  const ids = [...new Set(factureIds.filter((id) => id != null))]
+  if (ids.length === 0) return new Set()
+  const factures = await db.facture.findMany({
+    where: { userId, id: { in: ids } },
+    select: { id: true, statut: true, totalTTC: true, avoirsLies: { where: { userId, type: 'avoir', statut: { in: ['emise', 'payee'] } }, select: { totalTTC: true } } },
+  })
+  return new Set(factures.filter((f) => f.statut === 'annulee' || f.avoirsLies.reduce((somme, a) => somme + a.totalTTC, 0) >= f.totalTTC - 0.005).map((f) => f.id))
+}
+
+/** `prudent` : une application annule sa saisie sans voir l'écran. Une facture émise entre-temps n'est jamais annulée avec elle. */
 export async function annulerFactureLiee(
   db: PrismaTx,
   userId: string,
-  factureId: number
+  factureId: number,
+  prudent = false,
 ): Promise<{ ok: true } | { ok: false; raison: string }> {
   await db.$queryRaw`SELECT id FROM factures WHERE id = ${factureId} AND user_id = ${userId} FOR UPDATE`
   const facture = await db.facture.findFirst({
@@ -428,6 +441,7 @@ export async function annulerFactureLiee(
     return { ok: true }
   }
 
+  if (prudent) return { ok: false, raison: `Cette vente a été facturée depuis (${facture.numero}). Faites un avoir du montant total, dans Comptabilité > Factures, puis redemandez l’annulation.` }
   await db.facture.update({
     where: { id: facture.id },
     data: { statut: 'annulee' },
@@ -497,8 +511,8 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
 
   const totaux = totauxParTaux(lignes)
   const mentions = params.mentionsSpecifiques ?? mentionsParDefaut(emetteur, lignes)
-  // Un brouillon prend la sienne à son émission (PATCH /factures).
-  const categories = statut === 'brouillon' ? [] : await categoriesAGarder(tx, params.userId, lignes)
+  // Compte et atelier gardés à l'émission ; un brouillon prend les siens au PATCH /factures.
+  const classements = statut === 'brouillon' ? [] : await classementsAGarder(tx, params.userId, lignes)
 
   return tx.facture.create({
     data: {
@@ -548,7 +562,8 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
           statutBio: l.statutBio ?? null,
           articleStockType: l.articleStockType ?? null,
           articleStockId: l.articleStockId ?? null,
-          categorieComptable: categories[index] ?? null,
+          categorieComptable: classements[index]?.categorieComptable ?? null,
+          atelier: classements[index]?.atelier ?? null,
         })),
       },
     },

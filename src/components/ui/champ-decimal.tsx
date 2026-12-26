@@ -46,6 +46,27 @@ export const ChampDecimal = React.forwardRef<HTMLInputElement, Props>(
 )
 ChampDecimal.displayName = "ChampDecimal"
 
+/**
+ * Une saisie illisible (« 52,50. ») se transmet vide au code appelant. Dans un
+ * formulaire en `noValidate`, l'envoi effaçait alors la valeur enregistrée et
+ * l'écran annonçait « Enregistré » : le champ arrête lui-même l'envoi et dit pourquoi.
+ */
+function useRefusSaisieIllisible(champ: React.RefObject<HTMLInputElement | null>, saisie: string) {
+  const illisible = Number.isNaN(lireNombreSaisi(saisie))
+  React.useEffect(() => {
+    const formulaire = champ.current?.form
+    if (!illisible || !formulaire) return
+    const refuser = (envoi: Event) => {
+      if (!champ.current || champ.current.disabled) return
+      envoi.preventDefault()
+      envoi.stopImmediatePropagation()
+      champ.current.reportValidity()
+    }
+    formulaire.addEventListener("submit", refuser, true)
+    return () => formulaire.removeEventListener("submit", refuser, true)
+  }, [champ, illisible])
+}
+
 type PropsNombre = Omit<Props, "value" | "onValeur"> & {
   value: number | null | undefined
   /** Reçoit le nombre lu, ou `null` pour un champ vide ou une saisie incomplète. */
@@ -146,6 +167,7 @@ export const ChampNombre = React.forwardRef<HTMLInputElement, PropsChampNombre>(
     React.useEffect(() => {
       interne.current?.setCustomValidity?.(refus)
     }, [refus])
+    useRefusSaisieIllisible(interne, saisie)
 
     const Balise = brut ? "input" : Input
     return (

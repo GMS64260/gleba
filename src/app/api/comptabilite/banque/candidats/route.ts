@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { pieceDuDossier } from '@/lib/comptabilite/cle-reglement'
 import { entierCentimes, ErreurReglement } from '@/lib/comptabilite/monnaie'
 
 const rechercheSchema = z.object({
@@ -71,6 +72,8 @@ export async function GET(request: NextRequest) {
                           OR: [
                             { libelle: { contains: q, mode: 'insensitive' as const } },
                             { referencePiece: { contains: q, mode: 'insensitive' as const } },
+                            // Une pièce lue « VM-12 » a pu être enregistrée « V-12 » (`pieceDuDossier`).
+                            { referencePiece: { contains: q.replace(/^([vd])m-/i, '$1-'), mode: 'insensitive' as const } },
                             { tiers: { contains: q, mode: 'insensitive' as const } },
                           ],
                         },
@@ -84,7 +87,7 @@ export async function GET(request: NextRequest) {
         ...page,
         include: {
           dossier: {
-            select: { libelle: true, sens: true, devise: true, referencePiece: true },
+            select: { libelle: true, sens: true, devise: true, referencePiece: true, cibles: { where: { userId }, select: { cle: true, type: true, reference: true } } },
           },
         },
       })
@@ -100,7 +103,7 @@ export async function GET(request: NextRequest) {
               sens: r.dossier.sens,
               devise: r.dossier.devise,
               reference: r.reference,
-              piece: r.dossier.referencePiece,
+              piece: pieceDuDossier(r.dossier),
             })),
           curseurSuivant: lignes.length > 50 ? lignes[49].id : null,
         },

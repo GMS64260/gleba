@@ -26,13 +26,16 @@ import prisma from '@/lib/prisma'
 import { chargerEncoursCompta } from '@/lib/comptabilite/encours'
 import type { ModuleCompta } from '@/lib/comptabilite/modules'
 import {
+  atelierPrincipal,
   moduleDesVentesPortees,
+  partsFacture,
   ventilerRevenusParDevise,
   type VentilationRevenus,
 } from '@/lib/comptabilite/ventilation-revenus'
+import { arrondiEuros, lignesAuCentime } from '@/lib/comptabilite/arrondi'
 import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
 import { monnaieVente, SELECT_CONTEXTE_FISCAL_VENTE } from '@/lib/comptabilite/devise-vente'
-import { atelierProduitBoutique, repartirVentesEnLigne, SELECT_VENTE_EN_LIGNE } from '@/lib/comptabilite/ventes-en-ligne'
+import { atelierLienStock, repartirVentesEnLigne, SELECT_VENTE_EN_LIGNE } from '@/lib/comptabilite/ventes-en-ligne'
 import { monnaieImpayee } from '@/lib/comptabilite/ventilation-impayees'
 import { sommerParDevise, soustraireParDevise, totalSiUneDevise, margeParDevise, verifierDeviseCalcul, ErreurDevisesIncompatibles, type TotalDevise } from '@/lib/comptabilite/totaux-devise'
 import { chargerMonnaiesDepenses, SELECT_IDENTITE_DEPENSE } from '@/lib/comptabilite/devise-ecritures'
@@ -197,14 +200,14 @@ async function computeKpiCompta(
 interface LigneRevenuDevise { date: Date; montant: number; monnaie: Devise | null }
 
 /**
- * Revenus d'une période, ligne à ligne, avec leur devise : mêmes ventes et
- * mêmes factures (avoirs soustraits) que le total des revenus.
+ * Revenus d'une période, ligne à ligne et au centime, avec leur devise : mêmes
+ * ventes et mêmes factures (avoirs soustraits) que le total des revenus.
  */
 async function chargerLignesRevenusDevise(
   userId: string,
   debut: Date,
   fin: Date,
-  deviseCourante: Devise,
+  deviseCourante: Devise | null,
 ): Promise<LigneRevenuDevise[]> {
   const [ventes, factures] = await Promise.all([
     prisma.venteManuelle.findMany({
@@ -217,10 +220,10 @@ async function chargerLignesRevenusDevise(
     }),
   ])
   return [
-    ...ventes.map((v) => ({ date: v.date, montant: v.montant, monnaie: monnaieVente(v, deviseCourante) })),
+    ...ventes.map((v) => ({ date: v.date, montant: arrondiEuros(v.montant), monnaie: monnaieVente(v, deviseCourante) })),
     ...factures.map((f) => ({
       date: f.date,
-      montant: (f.type === 'avoir' ? -1 : 1) * f.totalTTC,
+      montant: (f.type === 'avoir' ? -1 : 1) * arrondiEuros(f.totalTTC),
       monnaie: monnaieFacture(f.emetteurSnapshot, f.date),
     })),
   ]
@@ -235,8 +238,8 @@ function plusTardive(a: Date, b: Date): Date {
 }
 
 /**
- * Dépenses comptables d'une période, ligne à ligne, avec leur devise : même
- * périmètre que le total (`whereDepensesComptables`).
+ * Dépenses comptables d'une période, ligne à ligne et au centime, avec leur
+ * devise : même périmètre que le total (`whereDepensesComptables`).
  */
 export async function chargerLignesDepensesDevise(
   userId: string,
@@ -250,7 +253,7 @@ export async function chargerLignesDepensesDevise(
   })
   const monnaies = await chargerMonnaiesDepenses(userId, depenses, deviseCourante)
   return depenses.map((d) => ({
-    id: d.id, date: d.date, montant: d.montant, categorie: d.categorie, module: d.module,
+    id: d.id, date: d.date, montant: arrondiEuros(d.montant), categorie: d.categorie, module: d.module,
     monnaie: monnaies.has(d.id) ? monnaies.get(d.id)! : deviseCourante,
   }))
 }
@@ -291,16 +294,12 @@ export async function chargerMensuelComptaParDevise(
   deviseCourante: Devise | null,
 ): Promise<Array<{ revenus: number | null; depenses: number | null; revenusParDevise: TotalDevise[]; depensesParDevise: TotalDevise[] }>> {
   const { debut, fin } = bornesExerciceKpi(year, asOf)
-  const [ventes, factures, depenses] = await Promise.all([
-    prisma.venteManuelle.findMany({ where: whereVentesRevenus(userId, debut, fin), select: { date: true, montant: true, ...SELECT_CONTEXTE_FISCAL_VENTE } }),
-    prisma.facture.findMany({ where: whereFacturesRevenus(userId, debut, fin), select: { date: true, type: true, totalTTC: true, emetteurSnapshot: true } }),
+  const [revenus, depenses] = await Promise.all([
+    chargerLignesRevenusDevise(userId, debut, fin, deviseCourante),
     chargerLignesDepensesDevise(userId, debut, fin, deviseCourante),
   ])
   const mois = Array.from({ length: 12 }, () => ({ revenus: [] as LigneRevenuDevise[], depenses: [] as LigneDepenseDevise[] }))
-  for (const v of ventes) mois[v.date.getMonth()].revenus.push({ date: v.date, montant: v.montant, monnaie: monnaieVente(v, deviseCourante) })
-  for (const f of factures) mois[f.date.getMonth()].revenus.push({
-    date: f.date, montant: (f.type === 'avoir' ? -1 : 1) * f.totalTTC, monnaie: monnaieFacture(f.emetteurSnapshot, f.date),
-  })
+  for (const r of revenus) mois[r.date.getMonth()].revenus.push(r)
   for (const d of depenses) mois[d.date.getMonth()].depenses.push(d)
   return mois.map((m) => {
     const revenusParDevise = sommerParDevise(m.revenus, l => l.monnaie, l => l.montant, deviseCourante)
@@ -318,20 +317,25 @@ const VENTES_PORTEES = {
   commandesBoutique: true,
 } as const
 
+/** Ce qui range chaque ligne d'une facture dans son atelier, et sa part ; dans l'ordre de la pièce, qui départage un centime. */
+const LIGNES_PAR_ATELIER = {
+  select: { articleStockType: true, articleStockId: true, atelier: true, tauxTVA: true, montantTTC: true },
+  orderBy: [{ ordre: 'asc' as const }, { id: 'asc' as const }],
+}
+
 /**
- * Revenus de la période, ligne à ligne, ventilés par module : mêmes ventes et
- * mêmes factures que le total des revenus de `getKpiCompta`. Une facture prend
- * le module de la vente métier qu'elle porte, un avoir celui de sa facture
- * d'origine, une facture saisie sans vente va en « Autre ».
+ * Factures du périmètre comptable, rangées par atelier. Une facture se partage
+ * ligne par ligne (FB-T6US3I) : une ligne prise dans un stock revient à son
+ * atelier, une ligne libre à la vente métier que porte la pièce, sinon à
+ * « Autre ». Un avoir suit sa facture d'origine.
  */
-/** Factures du périmètre comptable, avec leur module et celui de l'origine des avoirs. */
 export async function chargerFacturesRevenus(userId: string, debut: Date, fin: Date) {
-  const factures = await prisma.facture.findMany({
+  const factures = lignesAuCentime(await prisma.facture.findMany({
     where: whereFacturesRevenus(userId, debut, fin),
     select: { id: true, numero: true, type: true, statut: true, date: true, clientNom: true, objet: true,
       totalTTC: true, factureOrigineId: true, modePaiement: true, emetteurSnapshot: true,
-      lignes: { select: { articleStockType: true, articleStockId: true } }, _count: { select: VENTES_PORTEES } },
-  })
+      lignes: LIGNES_PAR_ATELIER, _count: { select: VENTES_PORTEES } },
+  }), 'totalTTC')
   // Un avoir suit sa facture d'origine, qui peut dater d'un exercice antérieur.
   const chargees = new Set(factures.map((f) => f.id))
   const originesManquantes = [
@@ -344,7 +348,7 @@ export async function chargerFacturesRevenus(userId: string, debut: Date, fin: D
   const origines = originesManquantes.length
     ? await prisma.facture.findMany({
         where: { userId, id: { in: originesManquantes } },
-        select: { id: true, lignes: { select: { articleStockType: true, articleStockId: true } }, _count: { select: VENTES_PORTEES } },
+        select: { id: true, lignes: LIGNES_PAR_ATELIER, _count: { select: VENTES_PORTEES } },
       })
     : []
 
@@ -358,41 +362,42 @@ export async function chargerFacturesRevenus(userId: string, debut: Date, fin: D
     if (r.factureId != null) recoltesParFacture.set(r.factureId, (recoltesParFacture.get(r.factureId) ?? 0) + 1)
   }
 
-  // Ligne prise dans le stock de la boutique : l'atelier de son produit, comme
-  // au stock et pour une commande en ligne (FB-K0MBA3).
-  const idsBoutique = [...new Set([...factures, ...origines].flatMap((f) => f.lignes).filter((l) => l.articleStockType === 'boutique').map((l) => Number(l.articleStockId)).filter(Number.isSafeInteger))]
-  const ateliersBoutique = new Map(idsBoutique.length
-    ? (await prisma.produitBoutique.findMany({ where: { userId, id: { in: idsBoutique } }, select: { id: true, recolteId: true, stockLieType: true, laitCruLitres: true, categorie: true } })).map((p) => [String(p.id), atelierProduitBoutique(p)] as const)
+  // Ligne prise dans la boutique sans atelier gardé (facture d'avant le
+  // 2026-12-25) : celui de son produit, comme au stock (FB-K0MBA3).
+  const idsBoutique = [...new Set([...factures, ...origines].flatMap((f) => f.lignes).filter((l) => l.articleStockType === 'boutique' && !l.atelier).map((l) => Number(l.articleStockId)).filter(Number.isSafeInteger))]
+  const produitsBoutique = new Map(idsBoutique.length
+    ? (await prisma.produitBoutique.findMany({ where: { userId, id: { in: idsBoutique } }, select: { id: true, recolteId: true, stockLieType: true, laitCruLitres: true, categorie: true } })).map((p) => [String(p.id), p] as const)
     : [])
-  const atelierLigne = (l: { articleStockType: string | null; articleStockId: string | null }): ModuleCompta =>
-    l.articleStockType === 'recolte' ? 'potager'
-      : ['fruit', 'bois', 'transforme'].includes(l.articleStockType!) ? 'verger'
-        : ['oeufs', 'ruche', 'fromage'].includes(l.articleStockType!) ? 'elevage'
-          : ateliersBoutique.get(l.articleStockId ?? '') ?? 'autre'
 
-  const moduleParFacture = new Map<number, ModuleCompta | null>()
-  // Facture à ligne de stock qui ne porte aucune vente d'atelier : son revenu
-  // n'existe dans aucune table de ventes (la sortie de stock ne crée ni vente
-  // ni lot « vendu »). Le graphique des revenus la range par ce type (D395).
-  const stockSansVenteParFacture = new Map<number, string | null>()
-  for (const f of [...factures, ...origines]) {
+  const rangements = new Map([...factures, ...origines].map((f) => {
     const typesStock = [...new Set(f.lignes.map((l) => l.articleStockType).filter((t): t is string => !!t))]
-    const ventePortee = moduleDesVentesPortees({ ...f._count, recoltes: recoltesParFacture.get(f.id) ?? 0 }) != null
-    stockSansVenteParFacture.set(f.id, typesStock.length && !ventePortee ? (typesStock.length === 1 ? typesStock[0] : 'mixte') : null)
-    const modulesStock = [...new Set(f.lignes.filter((l) => l.articleStockType).map(atelierLigne))]
-    if (modulesStock.length) { moduleParFacture.set(f.id, modulesStock.length === 1 ? modulesStock[0] : 'autre'); continue }
-    moduleParFacture.set(f.id, moduleDesVentesPortees({ ...f._count, recoltes: recoltesParFacture.get(f.id) ?? 0 }))
-  }
+    const ventePortee = moduleDesVentesPortees({ ...f._count, recoltes: recoltesParFacture.get(f.id) ?? 0 })
+    const lignes = f.lignes.map((l) => {
+      const atelier: ModuleCompta = atelierLienStock(l, produitsBoutique) ?? ventePortee ?? 'autre'
+      return { atelier, tauxTVA: l.tauxTVA, montantTTC: l.montantTTC }
+    })
+    // Atelier de toute la pièce quand ses lignes n'en mêlent pas plusieurs.
+    const unique: ModuleCompta | null = new Set(lignes.map((l) => l.atelier)).size > 1 ? 'autre' : lignes[0]?.atelier ?? ventePortee
+    return [f.id, {
+      lignes,
+      module: typesStock.length || ventePortee ? unique : null,
+      // Facture à ligne de stock qui ne porte aucune vente d'atelier : son revenu
+      // n'existe dans aucune table de ventes (la sortie de stock ne crée ni vente
+      // ni lot « vendu »). Le graphique des revenus la range par ce type (D395).
+      stockSansVente: typesStock.length && !ventePortee ? (typesStock.length === 1 ? typesStock[0] : 'mixte') : null,
+    }] as const
+  }))
 
-  // Un avoir suit sa facture d'origine, pour le module comme pour le type de stock.
-  const idDeReference = (f: { id: number; type: string; factureOrigineId: number | null }) =>
-    f.type === 'avoir' ? f.factureOrigineId : f.id
+  // Un avoir suit sa facture d'origine, pour les ateliers comme pour le type de stock.
   return factures.map(f => {
-    const reference = idDeReference(f)
+    const reference = f.type === 'avoir' ? f.factureOrigineId : f.id
+    const rangement = reference != null ? rangements.get(reference) : undefined
+    const ateliers = rangement ? partsFacture(f, rangement.lignes) : []
     return {
       ...f,
-      moduleSource: reference != null ? moduleParFacture.get(reference) ?? null : null,
-      stockSansVente: reference != null ? stockSansVenteParFacture.get(reference) ?? null : null,
+      ateliers,
+      moduleSource: atelierPrincipal(ateliers) ?? rangement?.module ?? null,
+      stockSansVente: rangement?.stockSansVente ?? null,
     }
   })
 }

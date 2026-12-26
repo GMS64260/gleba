@@ -31,7 +31,8 @@ describe('lignée des lots de récolte', () => {
 describe('cederLaLignee', () => {
   const client = (parts: Array<{ id: number }>) => {
     const recolte = { findMany: vi.fn(async () => parts), updateMany: vi.fn(async () => ({ count: 1 })) }
-    return { recolte, tx: { recolte } as never }
+    const actionApplication = { findMany: vi.fn(async () => [] as Array<{ id: string; cibles: unknown }>), update: vi.fn() }
+    return { recolte, actionApplication, tx: { recolte, actionApplication } as never }
   }
 
   it('sans part, n’écrit rien', async () => {
@@ -54,5 +55,18 @@ describe('cederLaLignee', () => {
       { where: { userId: 'u1', recolteOrigineId: 10, id: { not: 11 } }, data: { recolteOrigineId: 11 } },
       { where: { userId: 'u1', id: 11 }, data: { recolteOrigineId: null } },
     ])
+  })
+
+  // `[genre, id, nom, avant?]` : ce que l'annulation d'une saisie d'application retrouve.
+  it.each([
+    ['disparaît : la part qui hérite prend sa place dans la saisie', true, [['recolte', '11', '10 kg', { chiffre: '10 kg' }]]],
+    ['est rattachée ailleurs : la saisie suit les deux', false, [['recolte', '10', '10 kg', { chiffre: '10 kg' }], ['recolte', '11', '10 kg', { chiffre: '10 kg' }]]],
+  ])('la récolte notée par une application %s', async (_, supprimee, attendu) => {
+    const { actionApplication, tx } = client([{ id: 11 }])
+    const planche = ['planche', '10', 'P1']
+    actionApplication.findMany.mockResolvedValue([{ id: 's1', cibles: [planche, ['recolte', '10', '10 kg', { chiffre: '10 kg' }]] }])
+    await cederLaLignee(tx, 'u1', 10, supprimee)
+    expect(actionApplication.findMany).toHaveBeenCalledWith({ where: { userId: 'u1', annuleeLe: null, cibles: { array_contains: [['recolte', '10']] } }, select: { id: true, cibles: true } })
+    expect(actionApplication.update).toHaveBeenCalledWith({ where: { id: 's1' }, data: { cibles: [planche, ...attendu] } })
   })
 })

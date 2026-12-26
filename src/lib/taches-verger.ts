@@ -24,7 +24,8 @@ export async function getTachesVerger(
       // Les réalisations restent visibles dans la période historique. Les
       // abandons d'un arbre mort se consultent dans l'historique Opérations,
       // sans redevenir des tâches prévues si leur échéance est encore future.
-      OR: [{ fait: true }, { arbre: filtreArbresVivants(userId) }],
+      // Soldée, elle ne sera pas faite cette saison : ce n'est plus une tâche.
+      OR: [{ fait: true }, { arbre: filtreArbresVivants(userId), abandonneeLe: null }],
       datePrevue: { gte: start, lte: end },
     },
     include: {

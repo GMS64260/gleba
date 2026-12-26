@@ -89,6 +89,7 @@ describe("compte pré-créé non vérifié rejoint par Google", () => {
       resetPasswordToken: null,
       resetPasswordExpires: null,
       apiToken: null,
+      sessionVersion: { increment: 1 },
     })
   })
 

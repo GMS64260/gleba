@@ -46,6 +46,7 @@ import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 import { lireArbreOuverture, operationsDeLArbre } from "@/lib/verger/lien-operations-arbre"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
 import { CoutOperationDialog } from "@/components/verger/CoutOperationDialog"
+import { AIDE_COUT_TRAVAIL } from "@/lib/interventions/couts"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
 import { delaiTraitementASaisir, type OperationDelai } from "@/lib/verger/delai-traitement"
 import { ChampNombre } from "@/components/ui/champ-decimal"
@@ -845,6 +846,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                   min="0"
                   value={newOperation.cout}
                   onChange={(e) => setNewOperation((prev) => ({ ...prev, cout: e.target.value }))}
+                  aria-describedby={newOperation.type === "traitement" ? undefined : "operation-cout-aide"}
                 />
               </div>
               <div className="flex items-end pb-2">
@@ -860,6 +862,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                 </div>
               </div>
             </div>
+            {newOperation.type !== "traitement" && <p id="operation-cout-aide" className="!mt-1.5 text-xs text-muted-foreground">{AIDE_COUT_TRAVAIL}</p>}
             {/* DEV3 #6 — Opérateur + temps de travail (audit Marc 2026-05-14) */}
             <div className="grid grid-cols-2 gap-4">
               <div>

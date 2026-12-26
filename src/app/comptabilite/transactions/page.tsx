@@ -37,6 +37,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
 import { SelectNatif } from "@/components/ui/select-natif"
 import { useToast } from "@/hooks/use-toast"
+import { changerEncaissement, type Encaissement } from "@/lib/comptabilite/encaissement-vente"
 import { MODULE_COMPTA_LABELS } from "@/lib/comptabilite/modules"
 import { CHAMPS_DE_SUIVI_SAISIS_VENTE, type ChampSuiviSaisiVente } from "@/lib/comptabilite/ecriture-derivee"
 import {
@@ -45,7 +46,7 @@ import {
   JOURNAUX,
   categorieDeLAutreSens,
 } from "@/lib/comptabilite/plan-comptable-agricole"
-import { formatMontantDevise, todayLocalISO } from '@/lib/format-utils'
+import { formatMontantDevise, formatNombre, todayLocalISO } from '@/lib/format-utils'
 import { getAvailableYears } from "@/components/year-selector"
 import { libellesTotauxParDevise, type SousTotalDevise } from "@/lib/comptabilite/totaux-devise"
 import type { Devise } from "@/lib/territoires"
@@ -114,9 +115,9 @@ interface Transaction {
   unite: string | null
   prixUnitaire: number | null
   montant: number
-  /** Panier en ligne venu de plusieurs ateliers : la part de chacun. */
+  /** Vente ou facture de plusieurs ateliers : la part de chacun. */
   ateliers?: Array<{ module: string; montant: number }>
-  /** Sous un filtre d'atelier : la seule part de cette vente qui lui revient. */
+  /** Sous un filtre d'atelier : la seule part de cette ligne qui lui revient. */
   montantAtelier?: number
   client?: string | null
   fournisseur?: string | null
@@ -124,6 +125,8 @@ interface Transaction {
   modeReglement?: string | null
   numeroPiece?: string | null
   tauxTVA?: number | null
+  /** Taux de TVA que Gleba a supposé, faute de facture lue (dépenses). */
+  tauxSuppose?: number
   /** Pièce justificative enregistrée avec l'écriture (D260). */
   pjUrl?: string | null
   categorie: string
@@ -183,6 +186,7 @@ const ECRAN_SOURCE: Record<string, string> = {
   ConsommationAliment: "la consommation, dans Élevage > Alimentation & Soins",
   Fertilisation: "l'intervention, dans Interventions",
   Intervention: "l'intervention, dans Interventions",
+  InterventionTravail: "l'intervention, dans Interventions",
   OperationArbre: "l'opération, dans Verger > Opérations",
   LotAnimaux: "le prix d'achat du lot, dans Élevage > Animaux & Lots",
   Animal: "le prix d'achat de l'animal, sur sa fiche",
@@ -190,6 +194,11 @@ const ECRAN_SOURCE: Record<string, string> = {
   CampagnePlantation: "la campagne, dans Verger > Plantations",
 }
 
+/** Ventes dont l'écriture porte elle-même le règlement. */
+const VENTES_A_POINTER = { VenteProduit: 1, Abattage: 1, Recolte: 1, RecolteArbre: 1, ProductionBois: 1, PaieLait: 1 }
+
+// Mêmes choix à la saisie et à la correction : deux clés pour les engrais
+// envoyaient une dépense corrigée en charges diverses (FB-AGGHEX).
 const CATEGORIES_VENTE = [
   ["legumes", "Légumes"], ["fruits", "Fruits"], ["oeufs", "Œufs"], ["viande", "Viande"],
   ["transformation", "Transformation"], ["service", "Service / prestation"],
@@ -197,7 +206,7 @@ const CATEGORIES_VENTE = [
 ] as const
 
 const CATEGORIES_DEPENSE = [
-  ["semences", "Semences et plants"], ["aliments", "Aliments animaux"], ["engrais", "Engrais et amendements"],
+  ["semences", "Semences et plants"], ["aliments", "Aliments animaux"], ["fertilisants", "Engrais et amendements"],
   ["phyto", "Produits phytosanitaires"], ["carburant", "Carburant"],
   ["energie", "Énergie (eau, élec, gaz)"], ["materiel", "Matériel agricole"],
   ["petit_outillage", "Petit outillage"], ["prestation", "Prestation / sous-traitance"],
@@ -359,7 +368,10 @@ function TransactionsPageInner() {
   )
   // Listes longues (200 lignes sur la démo) : 50 lignes, puis à la demande.
   const revenusAffiches = useAffichageProgressif(revenus, `revenus:${selectedYear}:${selectedModule}`)
-  const depensesAffichees = useAffichageProgressif(depenses, `depenses:${selectedYear}:${selectedModule}`)
+  // Rapports > TVA envoie ici pour vérifier les taux que Gleba a supposés.
+  const tauxSupposes = searchParams.get("taux") === "suppose"
+  const depensesListees = React.useMemo(() => tauxSupposes ? depenses.filter((d) => d.tauxSuppose !== undefined) : depenses, [depenses, tauxSupposes])
+  const depensesAffichees = useAffichageProgressif(depensesListees, `depenses:${selectedYear}:${selectedModule}:${tauxSupposes}`)
 
   // Form states for manual entry (DEV1 #3 — refonte conforme)
   const [formType, setFormType] = React.useState<ManualTransactionType>(
@@ -435,11 +447,14 @@ function TransactionsPageInner() {
   const [erreurSuivi, setErreurSuivi] = React.useState<string | null>(null)
   const [isSavingSuivi, setIsSavingSuivi] = React.useState(false)
   const [suiviPaye, setSuiviPaye] = React.useState(false)
+  // Un acompte de réservation est une somme reçue : jamais « À crédit » (refusé aussi par le serveur).
+  const modesDuSuivi = MODES_REGLEMENT.filter((m) => m.value !== "À crédit" || suivant?.reglementsDisponibles !== false)
   // Listes que le serveur n'a pas rendues : à distinguer d'une liste vide.
   const [nonLus, setNonLus] = React.useState({ revenus: false, depenses: false, sources: false })
-  // Un abattage n'a pas de pointage à la source : son miroir le porte et le
-  // conserve. Le décocher ici en fait une vente à crédit (décision du 2026-10-30).
-  const peutPointer = (t: Transaction) => t.source === 'VenteProduit' || t.source === 'Abattage' || (t.source !== 'VenteManuelle' && t.comptable === true)
+  // Le règlement d'une vente d'atelier se pointe ici : décocher en fait une vente
+  // à crédit (décision du 2026-10-30), cocher la rend encaissée. Une commande se
+  // règle dans la boutique, un acompte est déjà reçu.
+  const peutPointer = (t: Transaction) => t.source in VENTES_A_POINTER || (t.source !== 'VenteManuelle' && t.comptable === true)
 
   const endpointFor = (t: Transaction) =>
     t.source === "VenteManuelle"
@@ -469,6 +484,12 @@ function TransactionsPageInner() {
     editInitial.current = initial
     setEditing(t)
   }
+
+  // « À crédit » et « payé » s'excluent : choisir l'un défait l'autre (comme à la vente d'élevage).
+  const changerReglementEdite = (choix: Partial<Encaissement>) => setEditForm((f) => {
+    const { paye, ...mode } = changerEncaissement({ paye: f.paye === "true", modeReglement: f.modeReglement }, choix)
+    return { ...f, ...mode, ...(paye === undefined ? {} : { paye: String(paye) }) }
+  })
 
   const saveEdit = async () => {
     if (!editing || isSavingEdit) return
@@ -567,6 +588,13 @@ function TransactionsPageInner() {
     // Un message d'erreur appartient à un essai : il s'efface à la modification.
     setErreurSuivi(null)
     setSuiviForm((prev) => ({ ...prev, [champ]: valeur }))
+  }
+
+  const changerReglementSuivi = (choix: Partial<Encaissement>) => {
+    const { paye, modeReglement } = changerEncaissement({ paye: suiviPaye, modeReglement: suiviForm.modeReglement }, choix)
+    setErreurSuivi(null)
+    if (paye !== undefined) setSuiviPaye(paye)
+    if (modeReglement !== undefined) setSuiviForm((prev) => ({ ...prev, modeReglement }))
   }
 
   const saveSuivi = async () => {
@@ -701,6 +729,7 @@ function TransactionsPageInner() {
     const params = new URLSearchParams(searchQuery)
     params.set("tab", value)
     if (value !== "saisie") params.delete("type")
+    if (value !== "depenses") params.delete("taux")
     router.replace(`/comptabilite/transactions?${params.toString()}`, { scroll: false })
   }, [router, searchQuery])
 
@@ -716,6 +745,12 @@ function TransactionsPageInner() {
     const qs = params.toString()
     router.replace(qs ? `/comptabilite/transactions?${qs}` : "/comptabilite/transactions", { scroll: false })
   }, [router, searchQuery])
+
+  const voirToutesDepenses = () => {
+    const params = new URLSearchParams(searchQuery)
+    params.delete("taux")
+    router.replace(`/comptabilite/transactions?${params.toString()}`, { scroll: false })
+  }
 
   const handleFormTypeChange = React.useCallback((value: ManualTransactionType) => {
     setFormType(value)
@@ -1124,8 +1159,9 @@ function TransactionsPageInner() {
                           {sourcesBreakdown.length > 0 && (
                             <TableRow className="bg-slate-50 font-semibold">
                               <TableCell colSpan={2}>Total</TableCell>
+                              {/* Une pièce partagée entre deux ateliers a une ligne pour chacun : elle ne compte qu'une fois ici. */}
                               <TableCell className="text-right">
-                                {sourcesBreakdown.reduce((s, x) => s + x.count, 0)}
+                                {statsRevenus?.count ?? sourcesBreakdown.reduce((s, x) => s + x.count, 0)}
                               </TableCell>
                               <TableCell className="text-right text-blue-700">
                                 {totauxSources()}
@@ -1288,7 +1324,15 @@ function TransactionsPageInner() {
               </div>
             )}
             <Card>
-              <CardHeader><CardTitle>Dépenses{nonLus.depenses ? "" : ` (${depenses.length})`}</CardTitle></CardHeader>
+              <CardHeader>
+                <CardTitle>{tauxSupposes ? "Dépenses au taux de TVA supposé" : "Dépenses"}{nonLus.depenses ? "" : ` (${depensesListees.length})`}</CardTitle>
+                {tauxSupposes && (
+                  <p className="text-sm text-muted-foreground">
+                    Comparez chaque ligne avec sa facture d’achat.{" "}
+                    <button type="button" className="underline underline-offset-2" onClick={voirToutesDepenses}>Voir toutes les dépenses</button>
+                  </p>
+                )}
+              </CardHeader>
               <CardContent className="p-0">
                 {isLoading ? (
                   <div className="p-8 space-y-4">{[...Array(5)].map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
@@ -1319,7 +1363,10 @@ function TransactionsPageInner() {
                                 <span className="capitalize text-sm">{moduleLabel(d.module)}</span>
                               </div>
                             </TableCell>
-                            <TableCell className="max-w-[250px] truncate">{d.description}</TableCell>
+                            <TableCell className="max-w-[250px]">
+                              <div className="truncate">{d.description}</div>
+                              {d.tauxSuppose !== undefined && <div className="text-xs text-amber-800">TVA {formatNombre(d.tauxSuppose, 1)} % supposée</div>}
+                            </TableCell>
                             <TableCell className="text-right font-bold text-red-600">{formatTransaction(d.montant, d)}</TableCell>
                             <TableCell>{d.fournisseur || '-'}</TableCell>
                             <TableCell className="whitespace-nowrap">{d.comptable === false ? 'Coût interne' : d.modeReglement || d.ecriture?.suivi.modeReglement || 'Non renseigné'}</TableCell>
@@ -1339,7 +1386,7 @@ function TransactionsPageInner() {
                             <TableCell className="text-right">{cellulActions(d, 'depense')}</TableCell>
                           </TableRow>
                         ))}
-                        {depenses.length === 0 && (
+                        {depensesListees.length === 0 && (
                           <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">Aucune dépense</TableCell></TableRow>
                         )}
                       </TableBody>
@@ -1410,35 +1457,9 @@ function TransactionsPageInner() {
                       <Select value={formData.categorie} onValueChange={(v) => setFormData({ ...formData, categorie: v })}>
                         <SelectTrigger><SelectValue placeholder="— Choisir une catégorie —" /></SelectTrigger>
                         <SelectContent>
-                          {formType === "vente" ? (
-                            <>
-                              <SelectItem value="legumes">Légumes</SelectItem>
-                              <SelectItem value="fruits">Fruits</SelectItem>
-                              <SelectItem value="oeufs">Œufs</SelectItem>
-                              <SelectItem value="viande">Viande</SelectItem>
-                              <SelectItem value="transformation">Transformation</SelectItem>
-                              <SelectItem value="service">Service / prestation</SelectItem>
-                              <SelectItem value="bois">Bois et produits forestiers</SelectItem>
-                              <SelectItem value="autre">Autre</SelectItem>
-                            </>
-                          ) : (
-                            <>
-                              <SelectItem value="semences">Semences / Plants</SelectItem>
-                              <SelectItem value="aliments">Aliments animaux</SelectItem>
-                              <SelectItem value="fertilisants">Fertilisants / engrais</SelectItem>
-                              <SelectItem value="phyto">Produits phytosanitaires</SelectItem>
-                              <SelectItem value="carburant">Carburant</SelectItem>
-                              <SelectItem value="energie">Énergie (eau, élec, gaz)</SelectItem>
-                              <SelectItem value="materiel">Matériel agricole</SelectItem>
-                              <SelectItem value="petit_outillage">Petit outillage</SelectItem>
-                              <SelectItem value="prestation">Prestation / sous-traitance</SelectItem>
-                              <SelectItem value="veterinaire">Vétérinaire</SelectItem>
-                              <SelectItem value="msa">Cotisations MSA</SelectItem>
-                              <SelectItem value="main_oeuvre">Main d&apos;œuvre</SelectItem>
-                              <SelectItem value="abonnement">Abonnement / services</SelectItem>
-                              <SelectItem value="autre">Autre</SelectItem>
-                            </>
-                          )}
+                          {(formType === "vente" ? CATEGORIES_VENTE : CATEGORIES_DEPENSE).map(([valeur, libelle]) => (
+                            <SelectItem key={valeur} value={valeur}>{libelle}</SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                       {/* DEV1 #3 — Compte PCA dérivé affiché en temps réel */}
@@ -1472,7 +1493,7 @@ function TransactionsPageInner() {
                       <Label>Mode de règlement</Label>
                       <Select
                         value={formData.modeReglement}
-                        onValueChange={(v) => setFormData({ ...formData, modeReglement: v })}
+                        onValueChange={(v) => setFormData({ ...formData, ...changerEncaissement(formData, { modeReglement: v }) })}
                       >
                         <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
                         <SelectContent>
@@ -1610,7 +1631,7 @@ function TransactionsPageInner() {
                       <input
                         type="checkbox"
                         checked={formData.paye}
-                        onChange={(e) => setFormData({ ...formData, paye: e.target.checked })}
+                        onChange={(e) => setFormData({ ...formData, ...changerEncaissement(formData, { paye: e.target.checked }) })}
                         className="rounded"
                       />
                       <span className="text-sm">Payé</span>
@@ -1720,7 +1741,7 @@ function TransactionsPageInner() {
             </div>
             <div>
               <Label htmlFor="edit-mode">Mode de règlement</Label>
-              <SelectNatif id="edit-mode" name="modeReglement" value={editForm.modeReglement} onChange={(e) => setEditForm({ ...editForm, modeReglement: e.target.value })}>
+              <SelectNatif id="edit-mode" name="modeReglement" value={editForm.modeReglement} onChange={(e) => changerReglementEdite({ modeReglement: e.target.value })}>
                   <option value="">Non renseigné</option>
                   {MODES_REGLEMENT.map((m) => (
                     <option key={m.value} value={m.value}>{m.label}</option>
@@ -1729,7 +1750,7 @@ function TransactionsPageInner() {
             </div>
             <div>
               <Label htmlFor="edit-paye">Règlement</Label>
-              <Select value={editForm.paye} onValueChange={(v) => setEditForm({ ...editForm, paye: v })}>
+              <Select value={editForm.paye} onValueChange={(v) => changerReglementEdite({ paye: v === "true" })}>
                 <SelectTrigger id="edit-paye" name="paye"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="true">{editing?.source === 'VenteManuelle' ? 'Encaissé' : 'Payé'}</SelectItem>
@@ -1779,7 +1800,7 @@ function TransactionsPageInner() {
               {peutPointer(suivant) && (
                 <div>
                   <label htmlFor="suivi-paye" className="flex items-center gap-2 text-sm font-medium">
-                    <input id="suivi-paye" type="checkbox" checked={suiviPaye} onChange={(e) => setSuiviPaye(e.target.checked)} />
+                    <input id="suivi-paye" type="checkbox" checked={suiviPaye} onChange={(e) => changerReglementSuivi({ paye: e.target.checked })} />
                     {suivant.comptable === true ? 'Paiement confirmé' : 'Encaissement confirmé'}
                   </label>
                   <p className="mt-1 text-xs text-muted-foreground">Pointage manuel à vérifier sur votre compte ou en caisse.{suivant.source === 'VenteProduit' && ' Le statut sera aussi mis à jour dans l’atelier d’élevage.'}</p>
@@ -1793,14 +1814,14 @@ function TransactionsPageInner() {
                       id={`suivi-${champ}`}
                       name={champ}
                       value={suiviForm[champ]}
-                      onChange={(e) => changerSuivi(champ, e.target.value)}
+                      onChange={(e) => changerReglementSuivi({ modeReglement: e.target.value })}
                     >
                       <option value="">Non renseigné</option>
-                      {MODES_REGLEMENT.map((m) => (
+                      {modesDuSuivi.map((m) => (
                         <option key={m.value} value={m.value}>{m.label}</option>
                       ))}
                       {/* Valeur ancienne hors liste : affichée telle quelle, jamais renvoyée sans changement. */}
-                      {suiviForm[champ] && !MODES_REGLEMENT.some((m) => m.value === suiviForm[champ]) && (
+                      {suiviForm[champ] && !modesDuSuivi.some((m) => m.value === suiviForm[champ]) && (
                         <option value={suiviForm[champ]}>{suiviForm[champ]}</option>
                       )}
                     </SelectNatif>

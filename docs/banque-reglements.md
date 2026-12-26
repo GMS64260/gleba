@@ -64,6 +64,11 @@ une ligne par sa date, son libellé, son montant et son rang parmi les lignes
 identiques : vérifier les doublons possibles entre relevés qui se recouvrent.
 Une même référence avec un contenu différent fait refuser l’import entier.
 
+La devise se lit dans l’en-tête du montant (« Montant (USD) », « Débit XPF »),
+dans une colonne **Devise** ou à côté du montant. Différente de celle du compte,
+elle fait refuser l’import entier, avec les lignes concernées. Un relevé qui
+n’écrit aucune devise est lu dans celle du compte.
+
 Le rapprochement permet soit de relier un règlement déjà saisi, soit d’en créer
 un sur la pièce choisie. Un mouvement peut être réparti entre plusieurs pièces.
 Le montant, le sens, la devise et le reste disponible sont vérifiés dans une
@@ -92,26 +97,44 @@ des versements actifs. Un remboursement réellement effectué se saisit sur la
 pièce d’origine. Une erreur de saisie s’annule avec un motif : sa trace est
 conservée, sans effectuer de remboursement bancaire.
 
+Une pièce est payée le jour où ses versements, dans l’ordre de leurs dates et
+non de leur saisie, atteignent le montant dû.
+
 Les anciens statuts payés restent inchangés. Leur journal n’est initialisé que
-par une saisie explicite, sans inventer de date ni de mode. En cas d’avoir sur
-une pièce historiquement payée, cocher la régularisation historique pour
-détailler le montant initial reçu puis le remboursement éventuel.
+par une saisie explicite, sans inventer de date ni de mode. Si toutes ses saisies
+sont annulées, la pièce retrouve la date et le mode qu’elle avait avant. En cas
+d’avoir sur une pièce historiquement payée, cocher la régularisation historique
+pour détailler le montant initial reçu puis le remboursement éventuel.
 
 Une vente automatiquement recopiée en comptabilité conserve son journal lorsque
 son miroir est régénéré. Si une facture la remplace, le même journal est rattaché
 à cette facture. Une pièce suivie ne peut être supprimée en effaçant sa trace.
-Les acomptes de réservation d’élevage restent gérés dans leur réservation.
+L’acompte d’une réservation d’élevage reste géré dans sa réservation ; le solde
+d’une réservation livrée se règle comme une autre vente. Annuler la réservation
+garde ses recettes à leur date et les compense au jour de l’annulation, jamais
+avant leur propre date. La somme reçue est alors remboursée, due au client ou
+gardée par l’élevage. Gardée, une somme qui portait de la TVA et reste sous le
+prix convenu devient une indemnité sans TVA, au compte 758000, le jour de
+l’annulation.
+
+Une vente facturée et payée ne se supprime qu’après des avoirs couvrant toute sa
+facture. Ces avoirs se gardent ensuite : les annuler rendrait la facture de
+nouveau due alors que la vente n’existe plus.
 
 Le chiffre d’affaires et la TVA restent portés par la vente ou la facture.
 Au FEC, un versement détaillé solde le compte client 411 ou fournisseur 401 avec
 la banque 512, la caisse 531 ou les encaissements Stripe 5115. Les virements
 internes passent par 580, et une annulation de saisie produit une extourne à la
 date de correction. Les impayés et créances/dettes utilisent le reste à payer,
-y compris à la clôture de l’exercice consulté. Les soldes disponibles Stripe
-affichés dans Banque ne constituent pas un bilan bancaire complet : ils
-n’initialisent pas les soldes d’ouverture des comptes de relevés.
+y compris à la clôture de l’exercice consulté. L’onglet **Impayées** compte toutes
+les créances ; au-delà de 5 000 lignes, il montre les plus anciennes et le dit.
+Les soldes disponibles Stripe affichés dans Banque ne constituent pas un bilan
+bancaire complet : ils n’initialisent pas les soldes d’ouverture des comptes de
+relevés.
 
-La devise d’une facture reste celle figée lors de son émission. Le FEC refuse
-les versements et mouvements dans une autre devise que celle de l’exploitation,
-ainsi que les mouvements signalés à vérifier : Gleba ne les convertit pas
-silencieusement et n’invente aucun taux de change.
+La devise d’une facture reste celle figée lors de son émission. Une vente qui
+porte sa devise et une dépense déjà réglée en partie gardent la leur quand
+l’exploitation change de territoire ; une vente sans devise suit celle du moment.
+Le FEC refuse les versements non annulés et les mouvements dans une autre devise
+que celle de l’exploitation, ainsi que les mouvements signalés à vérifier : Gleba
+ne les convertit pas silencieusement et n’invente aucun taux de change.

@@ -42,7 +42,10 @@ beforeEach(() => {
       if (init?.method === 'PUT') Object.assign(preferences, JSON.parse(String(init.body)))
       return Response.json(preferences)
     }
-    if (url === '/api/user/api-token') return Response.json({ hasToken: true, maskedToken: 'glb_1234...5678' })
+    if (url === '/api/user/applications') return Response.json({
+      adresse: 'https://gleba.test/mcp', comprise: true, actions: [],
+      applications: [{ id: 'a1', genre: 'accord', nom: 'Claude', hote: 'claude.ai', hoteRetour: 'claude.ai', ecriture: true, jetonApercu: null, connecteeLe: '2026-12-25T10:00:00.000Z', derniereUtilisation: null }],
+    })
     return Response.json({})
   }))
 })
@@ -77,14 +80,13 @@ describe('Paramètres : plan du jardin', () => {
   })
 })
 
-describe('Paramètres : jeton de connexion', () => {
-  it('révocation refusée par le serveur : le jeton reste annoncé actif', async () => {
+describe('Paramètres : connexions', () => {
+  it('déconnexion refusée par le serveur : l’application reste affichée, et le refus est dit', async () => {
     repondre = (_, init) => (init?.method === 'DELETE' ? Response.json({ error: 'Panne' }, { status: 500 }) : undefined)
     ouvrir('connexions')
-    fireEvent.click(await screen.findByRole('button', { name: 'Révoquer' }))
-    await waitFor(() => expect(toast).toHaveBeenCalled())
-    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }))
-    expect(screen.getByText(/Token actif/)).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: 'Déconnecter « Claude »' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Panne')
+    expect(screen.getByRole('button', { name: 'Déconnecter « Claude »' })).toBeTruthy()
   })
 })
 

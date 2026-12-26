@@ -38,7 +38,18 @@ const avecSession = auth((req) => {
   enTetesTransmises.set(ENTETE_CHEMIN, pathname)
   enTetesTransmises.set(ENTETE_METHODE, req.method)
   enTetesTransmises.set(EN_TETE_MUTATION, valeurEnteteMutation(req.method, pathname))
-  const suite = () => NextResponse.next({ request: { headers: enTetesTransmises } })
+  const suite = () => {
+    const reponse = NextResponse.next({ request: { headers: enTetesTransmises } })
+    // Page où l'on donne son accord à une application : jamais dans le cadre d'un
+    // autre site, qui ferait cliquer à l'aveugle, ni gardée, ni citée en référent.
+    if (pathname.startsWith("/oauth/")) {
+      reponse.headers.set("Content-Security-Policy", "frame-ancestors 'none'")
+      reponse.headers.set("X-Frame-Options", "DENY")
+      reponse.headers.set("Referrer-Policy", "no-referrer")
+      reponse.headers.set("Cache-Control", "no-store")
+    }
+    return reponse
+  }
   // La requête réécrite ne repasse pas par ce middleware : les en-têtes de
   // contexte doivent déjà décrire la route de DESTINATION. Avec le chemin
   // d'origine `/uploads/…`, inconnu de la garde d'abonnement, la route
@@ -113,6 +124,10 @@ const avecSession = auth((req) => {
     "/.well-known/assetlinks.json", "/feedback",
     "/1c943f7c7006d54211c7143b25a23aa8.txt",
     "/desabonnement",
+    // Connexion directe d'une application (Claude, ChatGPT…) : l'adresse à coller,
+    // authentifiée par son propre jeton, et les documents qui disent où l'obtenir.
+    // La page d'accord `/oauth/autoriser`, elle, demande une session.
+    "/mcp", "/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server",
     // Consultation admin : la page qui consomme le jeton d'impersonation doit
     // être atteignable SANS session (elle EST le point d'entrée qui connecte,
     // typiquement dans une fenêtre de navigation privée).
@@ -143,6 +158,8 @@ const avecSession = auth((req) => {
   // Mesures des capteurs : authentifiées par le jeton du connecteur, pas par une session.
   const isCapteursIngestionApi = pathname === "/api/capteurs/ingestion"
   const isAbonnementWebhook = pathname === "/api/abonnement/webhook"
+  // Échange et rendu des jetons d'une application : elle n'a pas de session, son code ou son jeton fait foi.
+  const isJetonApplicationApi = /^\/api\/oauth\/(token|register|revoke)$/.test(pathname)
 
   // Boutiques publiques : /boutique/[slug] (pas /boutique seul qui est admin)
   // et /api/boutique/public/*
@@ -168,7 +185,7 @@ const avecSession = auth((req) => {
   }
 
   // Si route publique ou API auth/MCP/feedback, laisser passer
-  if (isPublicRoute || isAuthApi || isMcpApi || isFeedbackTokenApi || isUnsubscribeApi || isCookieConsentApi || isPushVapidApi || isCapteursIngestionApi || isAbonnementWebhook || isPublicBoutiquePage || isPublicBoutiqueApi || isPublicApi) {
+  if (isPublicRoute || isAuthApi || isMcpApi || isFeedbackTokenApi || isUnsubscribeApi || isCookieConsentApi || isPushVapidApi || isCapteursIngestionApi || isAbonnementWebhook || isJetonApplicationApi || isPublicBoutiquePage || isPublicBoutiqueApi || isPublicApi) {
     // Si connecté et sur login, rediriger vers home
     if (isLoggedIn && (pathname === "/login" || pathname === "/register")) {
       return NextResponse.redirect(new URL("/", req.nextUrl))

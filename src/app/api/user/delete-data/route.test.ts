@@ -63,6 +63,7 @@ function transactionComplete() {
     productionBois: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn() },
     mouvementStockCommercial: compteur(),
     lotTransforme: compteur(),
+    actionApplication: compteur(),
   }
 }
 
@@ -103,7 +104,7 @@ describe("DELETE /api/user/delete-data — compte réel", () => {
     expect(res.status).toBe(200)
     const json = await res.json()
     expect(json.success).toBe(true)
-    expect(json.message).toBe("24 enregistrements supprimés")
+    expect(json.message).toBe("26 enregistrements supprimés")
     expect(mocks.transaction).toHaveBeenCalledTimes(1)
   })
 
@@ -117,6 +118,8 @@ describe("DELETE /api/user/delete-data — compte réel", () => {
     expect(mocks.connecteursDelete).toHaveBeenCalledWith({ where: { userId: "u1" } })
     // Sorties de stock effacées, comptages remis à zéro sans toucher aux réglages de l'espèce.
     expect(tx.consommation.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } })
+    // Ce que les applications connectées ont noté cite ces données.
+    expect(tx.actionApplication.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } })
     expect(tx.userStockEspece.updateMany).toHaveBeenCalledWith({
       where: { userId: "u1", OR: [{ inventaire: { not: null } }, { dateInventaire: { not: null } }] },
       data: { inventaire: null, dateInventaire: null },
@@ -137,7 +140,7 @@ describe("DELETE /api/user/delete-data — compte réel", () => {
     expect(mocks.executeRaw.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.connecteursDelete.mock.invocationCallOrder[0])
     const json = await res.json()
     expect(json.details.mesuresCapteurs).toBe(LOT_SUPPRESSION_MESURES + 7)
-    expect(json.message).toBe(`${24 + LOT_SUPPRESSION_MESURES + 7} enregistrements supprimés`)
+    expect(json.message).toBe(`${26 + LOT_SUPPRESSION_MESURES + 7} enregistrements supprimés`)
   })
 
   it("une panne de la base laisse les capteurs et leurs mesures en place", async () => {

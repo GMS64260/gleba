@@ -18,8 +18,10 @@ vi.mock('@/lib/auth-utils', () => ({
 }))
 
 import prisma from '@/lib/prisma'
+import { POST as reglerRoute } from '@/app/api/comptabilite/reglements/route'
 import { GET as revenusRoute } from '@/app/api/comptabilite/revenus/route'
 import { GET as sourcesRoute } from '@/app/api/comptabilite/sources/route'
+import { PATCH as corrigerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
 import { annulerCommandeBoutique, livrerCommandeBoutique } from '@/lib/commande-boutique'
 import { computeCoutsProduction } from '@/lib/comptabilite/couts-production'
 import { chargerRevenusCultures } from '@/lib/comptabilite/revenus-cultures'
@@ -127,6 +129,21 @@ describe.skipIf(!active)('vente en ligne : ateliers et cultures', () => {
     expect(vendu.get(f.radis.id)).toEqual({ revenus: 8, quantiteVendueParUnite: { kg: 2 } })
     expect(rendu.get(f.radis.id)).toEqual({ revenus: -8, quantiteVendueParUnite: { kg: -2 } })
     expect((await f.lire(revenusRoute, 'revenus?year=2027')).stats.parModule).toEqual({ potager: -12.5, verger: -7, elevage: -2.4, autre: -10 })
+  })
+
+  it('commande réglée : son mode suit le versement, que lisent la caisse et le FEC', async () => {
+    const f = await ferme()
+    await f.livrer([{ produit: await f.produit('Pommes', 3.5, 'kg', 'fruits'), quantite: 2 }])
+    const { id } = await prisma.venteManuelle.findFirstOrThrow({ where: { userId: f.userId } })
+    const envoyer = async (route: unknown, method: string, corps: object) => {
+      const r = await (route as (r: NextRequest) => Promise<Response>)(new NextRequest('http://localhost/api/comptabilite/essai', { method, body: JSON.stringify(corps) }))
+      return [r.status, (await r.json()).error] as const
+    }
+    const versement = { type: 'VenteManuelle', id, montant: '7', date: '2026-12-24', modeReglement: 'Espèces', reference: '', notes: '', remboursement: false, regularisationHistorique: false, cleIdempotence: randomUUID() }
+    expect((await envoyer(reglerRoute, 'POST', versement))[0]).toBe(201)
+    expect(await envoyer(corrigerVente, 'PATCH', { id, modeReglement: 'Chèque' })).toEqual([409, expect.stringMatching(/^Ce paiement est détaillé dans Règlements, avec son mode\./)])
+    expect((await envoyer(corrigerVente, 'PATCH', { id, modeReglement: 'Espèces', notes: 'Remis au stand' }))[0]).toBe(200)
+    expect(await prisma.venteManuelle.findUniqueOrThrow({ where: { id } })).toMatchObject({ paye: true, modeReglement: 'Espèces', notes: 'Remis au stand' })
   })
 
   it('un seul atelier : pommes au verger, œufs à l’élevage, sans détail de répartition', async () => {

@@ -40,6 +40,14 @@ describe('Transactions et périmètre comptable commun',()=>{
   expect(tous.stats.parDevise[0]).toMatchObject({boutique:42,parModule:{potager:42,verger:0,elevage:0,autre:26}})
   expect(j.stats.parDevise[0].boutique).toBe(42)
  })
+ it('une facture payée dit comment, un avoir ou une facture due non',async()=>{
+  const f=(id:number,type:string,statut:string,modePaiement:string|null)=>({id,numero:`F-${id}`,date,type,statut,modePaiement,clientNom:null,objet:null,totalTTC:9,
+   factureOrigineId:null,emetteurSnapshot:{devise:'EUR'},lignes:[],_count:{}})
+  mocks.ventes.mockResolvedValue([])
+  mocks.factures.mockResolvedValue([f(1,'facture','payee','virement'),f(2,'facture','emise','virement'),f(3,'avoir','payee','virement'),f(4,'facture','payee',null)])
+  const j=await (await GET(new NextRequest('http://localhost/api/comptabilite/revenus?year=2026'))).json()
+  expect(j.data.map((l:{id:string;modeReglement:string|null})=>[l.id,l.modeReglement])).toEqual([['facture-1','Virement'],['facture-2',null],['facture-3',null],['facture-4',null]])
+ })
  it.each(['boutique',' BoUtIqUe '])('inclut les ventes manuelles historiques de module %s',async module=>{
   mocks.ventes.mockResolvedValue([{...miroirs[0],id:104,auto:false,sourceType:null,sourceId:null,module,categorie:'legumes',montant:21}])
   const j=await (await GET(new NextRequest('http://localhost/api/comptabilite/revenus?year=2026&module=boutique'))).json()

@@ -55,6 +55,18 @@ async function enregistrer(dialogue: HTMLElement) {
   await waitFor(() => expect(mutations().length).toBeGreaterThan(0))
 }
 
+it("le coût de main d’œuvre dit ce qu’il attend, erreur comprise", async () => {
+  const dialogue = await ouvrir()
+  const textes = () => (document.getElementsByName("coutMainOeuvre")[0].getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent)
+  const aide = "Salaires versés. Votre propre temps n’est pas une dépense : la durée suffit. Facture d’un prestataire : saisissez-la dans Comptabilité, avec sa TVA."
+  expect(textes()).toEqual([aide])
+  changer("dureeMinutes", "15")
+  fetchMock.mockResolvedValueOnce(Response.json({ error: "Montant refusé.", champ: "coutMainOeuvre" }, { status: 400 }))
+  await enregistrer(dialogue)
+  await within(dialogue).findByRole("alert")
+  expect(textes()).toEqual(["Montant refusé.", aide])
+})
+
 describe("Intervention : saisie des semences et plants traités C/D", () => {
   it("choisit C puis D, envoie les deux corps POST conformes au contrat et change le type", async () => {
     let dialogue = await ouvrir()
@@ -275,7 +287,7 @@ describe("Intervention : planche déduite de la culture (D351)", () => {
 })
 
 describe("Intervention : décimales à la virgule (D362)", () => {
-  it("envoie 2.5 pour une dose saisie « 2,50 », et additionne les coûts saisis à la virgule", async () => {
+  it("envoie 2.5 pour une dose saisie « 2,50 », lit le coût à la virgule et laisse le total au serveur", async () => {
     const dialogue = await ouvrir()
     const dose = document.getElementsByName("doseAppliquee")[0] as HTMLInputElement
     expect(dose.type).toBe("text")
@@ -285,5 +297,6 @@ describe("Intervention : décimales à la virgule (D362)", () => {
     changer("coutMainOeuvre", "1,25")
     await enregistrer(dialogue)
     expect(corps()).toMatchObject({ doseAppliquee: "2.5", surfaceTraitee: "20", coutMainOeuvre: 1.25 })
+    expect(corps()).not.toHaveProperty("coutTotal")
   })
 })

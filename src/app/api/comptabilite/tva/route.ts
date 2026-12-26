@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { computeTvaPeriode } from '@/lib/kpi/tva'
+import { bornesPeriodeTva } from '@/lib/comptabilite/periode-tva'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -23,16 +24,7 @@ export async function GET(request: NextRequest) {
 
     const userId = session.user.id
 
-    let startDate: Date
-    let endDate: Date
-    if (trimestre) {
-      const t = parseInt(trimestre)
-      startDate = new Date(year, (t - 1) * 3, 1)
-      endDate = new Date(year, t * 3, 0, 23, 59, 59)
-    } else {
-      startDate = new Date(year, 0, 1)
-      endDate = new Date(year, 11, 31, 23, 59, 59)
-    }
+    const { debut: startDate, fin: endDate } = bornesPeriodeTva(year, trimestre ? parseInt(trimestre) : null)
 
     const tva = await computeTvaPeriode(userId, startDate, endDate)
 

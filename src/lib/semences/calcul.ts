@@ -196,6 +196,26 @@ export function defaultGrainesParGramme(especeNom: string | null | undefined): n
 }
 
 /**
+ * Dose de semis d'une culture et son unité : la même pour les besoins de
+ * semences et pour leur coût. L'itinéraire rattaché prime sur l'espèce, mais il
+ * n'exprime que des g/m² et des graines par plant : il ne la supplée que dans
+ * ces unités, sinon des g/m² prendraient la place de pièces/m².
+ */
+export function doseDeSemis(
+  espece: { modeSemis?: string | null; doseSemis?: number | null; uniteDose?: string | null } | null | undefined,
+  itp: { doseSemis?: number | null; nbGrainesPlant?: number | null } | null | undefined,
+): { dose: number | null; uniteDose: UniteDose | null; deLItineraire: boolean } {
+  const uniteEspece = (espece?.uniteDose ?? null) as UniteDose | null
+  const doseItp = (uniteEspece === 'graines_plant'
+    ? itp?.nbGrainesPlant
+    : uniteEspece === null || uniteEspece === 'g_m2' ? itp?.doseSemis : null) ?? null
+  const dose = doseItp ?? espece?.doseSemis ?? (
+    espece?.modeSemis === 'plant_repique' && uniteEspece === 'graines_plant' ? 1 : null
+  )
+  return { dose, uniteDose: doseItp !== null && uniteEspece === null ? 'g_m2' : uniteEspece, deLItineraire: doseItp !== null }
+}
+
+/**
  * Grammes de semences d'un SEMIS DIRECT dosé à la surface : surface × dose
  * (g/m²) de l'itinéraire, à défaut celle de l'espèce. Sans marge de sécurité.
  *

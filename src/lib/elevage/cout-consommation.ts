@@ -9,6 +9,7 @@
  * saisie, donnée antérieure aux écritures).
  */
 import type { Prisma } from '@prisma/client'
+import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 
 type Db = Pick<Prisma.TransactionClient, 'depenseManuelle'>
 
@@ -40,7 +41,7 @@ export async function chargerMontantsFigesConsommations(db: Db, userId: string, 
     select: { sourceId: true, montant: true },
   })
   for (const e of ecritures) {
-    if (e.sourceId != null) montants.set(e.sourceId, (montants.get(e.sourceId) ?? 0) + Number(e.montant))
+    if (e.sourceId != null) montants.set(e.sourceId, (montants.get(e.sourceId) ?? 0) + arrondiEuros(Number(e.montant)))
   }
   return montants
 }

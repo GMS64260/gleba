@@ -185,6 +185,7 @@ describe.skipIf(!process.env.GLEBA_VERGER_QA_DATABASE_URL)('Contre-vérification
     expect((await db.recolteArbre.findUniqueOrThrow({ where: { id: lot.id } })).stockDisponibleCommercial).toBe(7)
     await db.facture.create({ data: { userId: auth.id, numero: 'A-QA-' + randomUUID(), type: 'avoir',
       factureOrigineId: facture.id, clientNom: 'Client fictif', date: maintenant, statut: 'emise',
+      emetteurSnapshot: facture.emetteurSnapshot ?? undefined, // la devise figée, comme tout avoir réel
       totalHT: 12, totalTVA: 0, totalTTC: 12,
       lignes: { create: { description: 'Retour du premier BL', quantite: 4, unite: 'kg', prixUnitaire: 3, tauxTVA: 0,
         montantHT: 12, montantTVA: 0, montantTTC: 12, articleStockType: 'fruit', articleStockId: String(lot.id) } } } })

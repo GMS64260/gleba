@@ -70,6 +70,18 @@ it('revenus : montants à virgule, atelier en clair, avoir sans « non payé »'
   ])
 })
 
+it('revenus : une facture de plusieurs ateliers donne sa part à chacun, comme à l’écran (FB-T6US3I)', async () => {
+  const mixte = { id: 'f1', date: '2026-10-15', module: 'verger', categorie: 'Factures', description: 'Facture F-1', montant: 31.65, monnaie: 'EUR', client: 'Épicerie fictive', paye: false,
+    ateliers: [{ module: 'potager', montant: 10.55 }, { module: 'verger', montant: 21.1 }] }
+  const habituel = vi.mocked(fetch).getMockImplementation()!
+  vi.mocked(fetch).mockImplementation(async (url, init) =>
+    String(url).startsWith('/api/comptabilite/revenus?') ? Response.json({ data: [mixte], stats: { count: 1 } }) : habituel(url, init))
+  expect((await exporter(1)).slice(1)).toEqual([
+    '15/10/2026;"Maraîchage";"Factures";"Facture F-1";10,55;EUR;"Épicerie fictive";Non',
+    '15/10/2026;"Verger";"Factures";"Facture F-1";21,10;EUR;"Épicerie fictive";Non',
+  ])
+})
+
 it('dépenses : un coût interne se distingue d’une charge comptable', async () => {
   expect(await exporter(2)).toEqual([
     'Date;Module;Catégorie;Description;Montant;Devise;Fournisseur;Payé;Charge comptable',
@@ -95,4 +107,15 @@ it('écran : une lecture en échec est dite, pas « aucune donnée »', async ()
   render(createElement(Rapports))
   expect(await screen.findByText('Impossible de charger le compte de résultat. Actualisez la page.')).toBeTruthy()
   expect(screen.queryByText('Aucune donnée disponible')).toBeNull()
+})
+
+it('écran TVA : la taxe déduite d’un taux supposé est chiffrée, avec quoi vérifier et où (FB-OPPCS1)', async () => {
+  const zero = { total: 0, baseTotal: 0, parTaux: {} }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.startsWith('/api/comptabilite/tva?')
+    ? Response.json({ collectee: zero, deductible: { total: 40, baseTotal: 230, parTaux: {} }, solde: { tvaAPayer: 0, creditTVA: 40 }, details: { nbInfereesCollectees: 0, nbInfereesDeductibles: 2, tvaInfereeDeductible: 30 } })
+    : Response.json({ error: 'Non utilisé ici' }, { status: 409 })))
+  render(createElement(Rapports))
+  fireEvent.mouseDown(await screen.findByRole('tab', { name: /TVA/ }), { button: 0, ctrlKey: false })
+  expect((await screen.findByText(/À vérifier : 30,00 € de TVA déductible, sur 2 dépenses/)).textContent).toContain('Comparez avec vos factures d’achat (Comptabilité > Transactions)')
+  expect(screen.getByRole('link', { name: 'Voir ces dépenses' }).getAttribute('href')).toBe('/comptabilite/transactions?tab=depenses&taux=suppose')
 })

@@ -6,6 +6,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
+import { facturesCouvertes } from "@/lib/facture-utils"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { creerRecolteFruit } from "@/lib/verger/creation-recolte"
 import { ErreurVerger } from "@/lib/verger/erreur"
@@ -67,9 +68,11 @@ export async function GET(request: NextRequest) {
     const warnings = await chargerAvertissementsDarFruits(prisma, userId, recoltes)
     const suivi = await chargerSuiviDesLignes(userId, recoltes.filter(r => r.statut === 'vendu').map(r => ({ id: String(r.id), source: 'RecolteArbre', sourceId: r.id, factureId: r.factureId })))
     const commercial = await chargerSuiviCommercialVerger(userId, 'fruit', recoltes.filter(r => r.stockDisponibleCommercial != null).map(r => r.id))
+    const couvertes = await facturesCouvertes(prisma, userId, recoltes.map(r => r.factureId))
     // `figeCommercial` : seul un BL ou une facture interdit de corriger ou de
     // supprimer le lot ; ses pertes et usages internes s'annulent un à un.
-    return NextResponse.json(recoltes.map(r => ({ ...r, warnings: warnings.get(r.id), ecriture: suivi.get(String(r.id))?.ecriture,
+    // `factureCouverte` : facture annulée ou couverte par des avoirs, la vente peut s'annuler.
+    return NextResponse.json(recoltes.map(r => ({ ...r, factureCouverte: couvertes.has(r.factureId!), warnings: warnings.get(r.id), ecriture: suivi.get(String(r.id))?.ecriture,
       ventesCommerciales: commercial.get(r.id) ?? [],
       figeCommercial: lotVergerFige({ quantite: r.quantite, unite: 'kg' }, r.stockDisponibleCommercial, r.mouvementsCommerciaux, r._count.mouvementsCommerciaux) })))
   } catch (err) {

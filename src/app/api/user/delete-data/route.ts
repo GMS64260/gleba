@@ -127,6 +127,10 @@ export async function DELETE() {
         where: { userId },
       })
 
+      // 10. Trace des saisies faites par une application connectée : elle cite
+      // ces données. Les connexions elles-mêmes suivent le compte.
+      const saisiesApplications = await tx.actionApplication.deleteMany({ where: { userId } })
+
       return {
         irrigations: irrigations.count,
         recoltes: recoltes.count,
@@ -138,6 +142,7 @@ export async function DELETE() {
         objets: objets.count,
         arbres: arbres.count,
         notes: notes.count,
+        saisiesApplications: saisiesApplications.count,
         lotsTransformes: lotsTransformes.count,
       }
     })

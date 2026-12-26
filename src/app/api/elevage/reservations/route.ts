@@ -12,7 +12,13 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVersionLue } from '@/lib/api/version-fiche'
 import { upsertVenteFromReservationElevage } from '@/lib/auto-compta'
+import { ErreurReglement } from '@/lib/comptabilite/monnaie'
+import {
+  annulerRecettesReservation, ErreurArgentRecu, etatsRecettesReservations, rembourserReservation, SANS_RECETTE,
+  supprimerRecettesReservation, verifierRetourLivraison, type SortArgentRecu,
+} from '@/lib/comptabilite/vente-reservation'
 import { invalidateKpi } from '@/lib/kpi'
+import { modeMouvementSchema, mouvementClientSchema } from '@/lib/validations/mouvement-client'
 
 const STATUTS = ['attente', 'confirmee', 'livree', 'annulee']
 
@@ -46,6 +52,31 @@ function dateOptionnelle(value: unknown): Date | null {
   const date = new Date(String(value))
   if (Number.isNaN(date.getTime())) throw new ReservationValidationError('Date de livraison invalide')
   return date
+}
+
+/** Ce que devient l'argent reçu d'une réservation annulée ; `undefined` si l'appelant ne l'a pas dit. */
+function argentRecuLu(value: unknown): SortArgentRecu | undefined {
+  if (value === undefined || value === 'plus_tard' || value === 'garde') return value
+  const lu = mouvementClientSchema.safeParse(value)
+  if (!lu.success) throw new ReservationValidationError(lu.error.issues[0].message)
+  return lu.data
+}
+
+function modeRecuLu(value: unknown): string | undefined {
+  if (value == null || value === '') return undefined
+  const lu = modeMouvementSchema('Mode de règlement de la somme reçue invalide.').safeParse(value)
+  if (!lu.success) throw new ReservationValidationError(lu.error.issues[0].message)
+  return lu.data
+}
+
+/** Refus à montrer tel quel au producteur ; `null` pour une panne. */
+function reponseRefus(e: unknown): NextResponse | null {
+  if (e instanceof FicheModifieeAilleurs) return e.reponse()
+  if (e instanceof ReservationValidationError) return NextResponse.json({ error: e.message }, { status: 400 })
+  // L'écran pose alors la question, avec la somme que les comptes connaissent.
+  if (e instanceof ErreurArgentRecu) return NextResponse.json({ error: e.message, code: e.code, montant: e.montant, modeRecuInconnu: e.modeRecuInconnu, gardeEnIndemnite: e.gardeEnIndemnite }, { status: e.status })
+  if (e instanceof ErreurReglement) return NextResponse.json({ error: e.message }, { status: e.status })
+  return null
 }
 
 function estPorteeCompagnie(portee: {
@@ -128,11 +159,14 @@ export async function GET(request: NextRequest) {
     const statut = new URL(request.url).searchParams.get('statut')
     const where: { userId: string; statut?: string } = { userId }
     if (statut && STATUTS.includes(statut)) where.statut = statut
-    const data = await prisma.reservationElevage.findMany({
-      where,
-      orderBy: [{ statut: 'asc' }, { dateReservation: 'desc' }],
-    })
-    return NextResponse.json({ data })
+    const [reservations, etats] = await Promise.all([
+      prisma.reservationElevage.findMany({
+        where,
+        orderBy: [{ statut: 'asc' }, { dateReservation: 'desc' }],
+      }),
+      etatsRecettesReservations(prisma, userId),
+    ])
+    return NextResponse.json({ data: reservations.map((r) => ({ ...r, ...(etats.get(r.id) ?? SANS_RECETTE) })) })
   } catch (e) {
     console.error('GET /api/elevage/reservations', e)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
@@ -154,6 +188,9 @@ export async function POST(request: NextRequest) {
     const montant = montantOptionnel(b.montant, 'Montant')
     if (acompte != null && montant != null && acompte > montant) {
       throw new ReservationValidationError("L'acompte ne peut pas dépasser le montant de la cession")
+    }
+    if (b.statut === 'annulee' && acompte) {
+      throw new ReservationValidationError('Enregistrez d’abord la réservation, puis annulez-la : Gleba demandera ce que devient l’acompte.')
     }
     const data = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
@@ -177,9 +214,8 @@ export async function POST(request: NextRequest) {
     invalidateKpi(userId)
     return NextResponse.json({ data }, { status: 201 })
   } catch (e) {
-    if (e instanceof ReservationValidationError) {
-      return NextResponse.json({ error: e.message }, { status: 400 })
-    }
+    const refus = reponseRefus(e)
+    if (refus) return refus
     console.error('POST /api/elevage/reservations', e)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
   }
@@ -242,6 +278,8 @@ export async function PATCH(request: NextRequest) {
       await exigerRemiseApresNaissance(userId, porteeFinale, dateFinale)
     }
     if (b.notes !== undefined) data.notes = b.notes || null
+    const argentRecu = argentRecuLu(b.remboursement)
+    const modeRecu = modeRecuLu(b.modeRecu)
     const acompteFinal = b.acompte !== undefined
       ? (data.acompte as number | null)
       : existing.acompte
@@ -254,17 +292,40 @@ export async function PATCH(request: NextRequest) {
     const updated = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
       await controlerVersionFiche(tx, 'reservations_elevage', b.id, lecture.version, 'Réservation')
-      const saved = await tx.reservationElevage.update({ where: { id: b.id }, data: { ...data, ...INCREMENT_VERSION } })
-      await upsertVenteFromReservationElevage(tx, userId, saved)
-      return saved
-    })
+      // Décidé sur l'état relu sous verrou : une annulation a pu passer depuis la première lecture.
+      const courante = await tx.reservationElevage.findFirst({ where: { id: b.id, userId } })
+      if (!courante) throw new ErreurReglement('Réservation introuvable', 404)
+      const annulee = courante.statut === 'annulee'
+      const annulation = !annulee && data.statut === 'annulee'
+      const enCompta = (annulee || annulation) && (await etatsRecettesReservations(tx, userId, b.id)).has(b.id)
+      // Annulée avec des écritures, une réservation est close : ses comptes ne bougent plus (FB-IPJG9E).
+      const close = annulee && enCompta
+      if (close && data.statut !== undefined && data.statut !== 'annulee') {
+        throw new ErreurReglement('Cette réservation est annulée dans vos comptes : elle ne se rouvre pas. Enregistrez une nouvelle réservation.')
+      }
+      if (courante.statut === 'livree' && (data.statut === 'attente' || data.statut === 'confirmee')) await verifierRetourLivraison(tx, userId, b.id)
+      const montantsChanges = (['acompte', 'montant'] as const).some((champ) => data[champ] !== undefined && (data[champ] ?? 0) !== (courante[champ] ?? 0))
+      if (close && montantsChanges) throw new ErreurReglement('Cette réservation est annulée dans vos comptes : ses montants ne se modifient plus.')
+      if (annulation && montantsChanges && (enCompta || data.acompte)) {
+        throw new ReservationValidationError('Enregistrez d’abord les montants, puis annulez la réservation.')
+      }
+      if (argentRecu !== undefined && !annulee && !annulation) {
+        throw new ReservationValidationError('Un remboursement s’enregistre en annulant la réservation.')
+      }
+      const saved = Object.keys(data).length > 0
+        ? await tx.reservationElevage.update({ where: { id: b.id }, data: { ...data, ...INCREMENT_VERSION } })
+        : courante
+      const acteurId = session!.user.acteurId ?? userId
+      if (annulation) await annulerRecettesReservation(tx, acteurId, userId, b.id, argentRecu, modeRecu)
+      else if (typeof argentRecu === 'object') await rembourserReservation(tx, acteurId, userId, b.id, argentRecu)
+      else if (!close) await upsertVenteFromReservationElevage(tx, userId, saved)
+      return { ...saved, ...((await etatsRecettesReservations(tx, userId, b.id)).get(b.id) ?? SANS_RECETTE) }
+    }, { timeout: 30000 })
     invalidateKpi(userId)
     return NextResponse.json({ data: updated })
   } catch (e) {
-    if (e instanceof FicheModifieeAilleurs) return e.reponse()
-    if (e instanceof ReservationValidationError) {
-      return NextResponse.json({ error: e.message }, { status: 400 })
-    }
+    const refus = reponseRefus(e)
+    if (refus) return refus
     console.error('PATCH /api/elevage/reservations', e)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
   }
@@ -277,23 +338,18 @@ export async function DELETE(request: NextRequest) {
   try {
     const id = new URL(request.url).searchParams.get('id')
     if (!id) return NextResponse.json({ error: 'id requis' }, { status: 400 })
-    const existing = await prisma.reservationElevage.findFirst({ where: { id, userId }, select: { id: true } })
+    const existing = await prisma.reservationElevage.findFirst({ where: { id, userId }, select: { id: true, statut: true } })
     if (!existing) return NextResponse.json({ error: 'Réservation introuvable' }, { status: 404 })
     await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
-      await tx.venteManuelle.deleteMany({
-        where: {
-          userId,
-          sourceType: 'reservation_elevage',
-          sourceRef: { in: [`${id}:acompte`, `${id}:solde`] },
-          auto: true,
-        },
-      })
+      await supprimerRecettesReservation(tx, userId, existing)
       await tx.reservationElevage.delete({ where: { id } })
     })
     invalidateKpi(userId)
     return NextResponse.json({ success: true })
   } catch (e) {
+    const refus = reponseRefus(e)
+    if (refus) return refus
     console.error('DELETE /api/elevage/reservations', e)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
   }

@@ -43,6 +43,7 @@ import { sansCoordonneesBancaires } from "@/lib/comptabilite/fournisseur-public"
 import { FUSEAU_PAR_DEFAUT, FUSEAUX_PROPOSES, RETENTION_MESURES_JOURS, SEUIL_MESURES_BRUTES_EXPORT } from "@/lib/capteurs/connecteurs"
 import { marquerAgregatsSansBrut } from "@/lib/capteurs/agregats"
 import { marquerEcartementsManuels } from "@/lib/elevage/attente-lait"
+import { numeroSansPiece, pieceDuDossier } from "@/lib/comptabilite/cle-reglement"
 import { facturesNeesDUneVente } from "@/lib/comptabilite/facture-nee-d-une-vente"
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -107,6 +108,14 @@ const EXCLUDED = new Set<string>([
   // Adhésion à l'exploitation d'un AUTRE compte : un droit d'accès, pas une
   // donnée de ferme. Une sauvegarde ne doit ni le transporter ni le recréer.
   "MembreExploitation",
+  // Abonnement aux notifications d'un navigateur : propre à l'appareil
+  // (`endpoint` unique sur l'instance). Restauré dans un autre compte, il
+  // enverrait à ce navigateur les notifications du compte cible (B12).
+  "PushSubscription",
+  // Accès donnés à des applications extérieures et trace de leurs saisies : une
+  // sauvegarde ne doit ni transporter un accès ni le recréer ailleurs.
+  "ConnexionApplication",
+  "ActionApplication",
 ])
 
 /** Référentiels partagés à PK string : ré-importés en upsert par id (préservé).
@@ -1238,6 +1247,7 @@ export async function importAccount(
       production_bois: 'ProductionBois', abattage: 'Abattage', achat_animal: 'LotAnimaux',
       achat_animal_individuel: 'Animal', consommation_aliment: 'ConsommationAliment',
       soin_animal: 'SoinAnimal', fertilisation: 'Fertilisation', intervention: 'Intervention',
+      intervention_travail: 'Intervention',
       campagne_plantation: 'CampagnePlantation', operation_arbre: 'OperationArbre',
     }
     const miroirsRemappes: { delegate: string; pk: unknown; sourceId: unknown }[] = []
@@ -1252,6 +1262,7 @@ export async function importAccount(
     // Libérer les anciennes clés avant d'appliquer une permutation d'IDs.
     for (const m of miroirsRemappes) await delegue(tx, m.delegate).update({ where: { id: m.pk }, data: { sourceId: null } })
     for (const m of miroirsRemappes) await delegue(tx, m.delegate).update({ where: { id: m.pk }, data: { sourceId: m.sourceId } })
+    const piecesDossiers = new Map((data.DossierReglement ?? []).map((d) => [d.id, String(d.referencePiece)]))
     for (const row of data.CibleReglement ?? []) {
       const pk = idMap.get('CibleReglement')?.get(row.id)
       if (pk === undefined) continue
@@ -1270,6 +1281,10 @@ export async function importAccount(
         cle = type === 'Facture' ? 'facture:' + reference : (type === 'VenteManuelle' ? 'vente' : 'depense') + ':manuel:' + reference
       }
       await delegue(tx, 'cibleReglement').update({ where: { id: pk }, data: { cle, ...(reference !== undefined ? { reference: String(reference) } : {}) } })
+      // Sans pièce saisie, le dossier porte le numéro de sa vente ou de sa dépense : il suit le nouveau.
+      const ancienne = { cle: ancienneCle, type, reference: String(row.reference) }
+      if (reference !== undefined && pieceDuDossier({ referencePiece: piecesDossiers.get(row.dossierId) ?? "", cibles: [ancienne] }) === numeroSansPiece(ancienneCle, ancienne.reference))
+        await tx.dossierReglement.updateMany({ where: { userId, cibles: { some: { id: String(pk) } } }, data: { referencePiece: numeroSansPiece(cle, String(reference)) } })
     }
     // Lignes gardées avec leurs propres valeurs : la culture ou la planche qu'elles
     // citent est revenue sous un nouveau numéro.

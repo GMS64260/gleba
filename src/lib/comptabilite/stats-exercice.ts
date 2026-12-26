@@ -6,8 +6,11 @@
 import prisma from '@/lib/prisma'
 import { bucketModuleCompta } from '@/lib/comptabilite/modules'
 import { getKpiCompta } from '@/lib/kpi'
-import { bornesExerciceKpi, chargerFacturesRevenus, chargerLignesDepensesDevise, chargerMensuelComptaParDevise } from '@/lib/kpi/compta'
+import { bornesExerciceKpi, chargerFacturesRevenus, chargerLignesDepensesDevise, chargerMensuelComptaParDevise, whereVentesRevenus } from '@/lib/kpi/compta'
+import { arrondiEuros, lignesAuCentime } from './arrondi'
+import { LIGNES_DETAIL } from './detail-vente'
 import { partsFacturesSansVente } from './parts-factures-sans-vente'
+import { partsDuDetail } from './ventes-en-ligne'
 import { chargerCategoriesVendues } from './categories-vendues.server'
 import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
 import { monnaieImpayee, ventilerImpayeesParDevise } from '@/lib/comptabilite/ventilation-impayees'
@@ -27,8 +30,11 @@ import { estPresent, soustraireParDevise, sommerParDevise, totalSiUneDevise, typ
 import { collecteTvaFrancaise, getTerritoire, type Devise } from '@/lib/territoires'
 import { chargerAvoirsBois } from '@/lib/comptabilite/avoirs-bois.server'
 import { chargerEncoursCompta } from '@/lib/comptabilite/encours'
+import { selectPrixFertilisant, valeurFertilisation } from '@/lib/comptabilite/valorisation-fertilisation'
+import { atelierIntervention, depensesIntervention, SOURCES_DEPENSE_INTERVENTION } from '@/lib/interventions/couts'
 import { montantVenteFruit, periodeVenteVerger } from '@/lib/verger/montant-vente'
 import { STATUTS_COMMANDES_EN_ATTENTE } from '@/lib/comptabilite/alertes'
+import { cleSource } from '@/lib/comptabilite/suivi-ecriture'
 
 const MOIS_LABELS = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Jun', 'Jul', 'Aoû', 'Sep', 'Oct', 'Nov', 'Déc']
 
@@ -93,17 +99,6 @@ export function libelleCategorieDepense(categorie: string | null | undefined): s
     cle.charAt(0).toUpperCase() + cle.slice(1).replace(/_/g, ' ')
 }
 
-/** Ventes automatiques reprises au graphique par catégorie (aucune table brute ne les porte). */
-export const SOURCES_AUTO_CATEGORIE = ['commande_boutique', 'paie_lait', 'abattage', 'reservation_elevage'] as const
-
-export interface OptionsStatsExercice {
-  /**
-   * `sourceType` des ventes automatiques comptées au graphique par catégorie.
-   * La zone privée y ajoute les ventes de caisse.
-   */
-  sourcesAutoCategorie?: readonly string[]
-}
-
 type Modules = { elevage: number; verger: number; potager: number; autre: number }
 const CLES_MODULES = ['elevage', 'verger', 'potager', 'autre'] as const
 const auCentime = (n: number) => Math.round(n * 100) / 100
@@ -142,9 +137,10 @@ function devisesPresentes(...listes: ReadonlyArray<readonly TotalDevise[]>): Set
  * zone privée, figée à sa version de main dans le dépôt public. Ce calcul est
  * PUBLIC : la route privée et la route publique `stats/devises` l'appellent.
  */
-export async function calculerStatsExercice(userId: string, year: number, asOf: Date = new Date(), options: OptionsStatsExercice = {}) {
-  const sourcesAuto = [...(options.sourcesAutoCategorie ?? SOURCES_AUTO_CATEGORIE)]
-  const startOfYear = new Date(year, 0, 1)
+export async function calculerStatsExercice(userId: string, year: number, asOf: Date = new Date()) {
+  // Séries, catégories et modules s'arrêtent au même jour que les totaux : une
+  // vente datée de la semaine prochaine n'est encore nulle part (FB-02YDYI).
+  const { debut: startOfYear, fin } = bornesExerciceKpi(year, asOf)
   const endOfYear = new Date(year, 11, 31, 23, 59, 59, 999)
   // Ce qui reste à encaisser ou à livrer n'a pas d'exercice : bornées à l'année
   // en cours, une facture impayée et une commande à livrer de décembre
@@ -158,7 +154,6 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   // proviennent de `getKpiCompta`, alignant la page d'accueil Compta, le
   // module Rapports et le module Coûts de production.
   const kpiCompta = await getKpiCompta(userId, year, asOf, { parDevise: true })
-  const bornesComptables = bornesExerciceKpi(year, asOf)
   const exploitation = await prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true, regimeTva: true } })
   const devise = deviseCouranteExploitation(exploitation)
 
@@ -173,7 +168,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     recoltesArbresPrix,
     venteBois,
     recoltesPotagerVendues,
-    ventesManuellesParCategorie,
+    ecrituresVentes,
     // DÉPENSES
     depensesSoins,
     depensesOperations,
@@ -194,14 +189,14 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     // Ventes élevage (audit compta 2026-06 : exclure les annulées). Lues une
     // à une : chacune garde la devise de sa facture ou de son miroir.
     prisma.venteProduit.findMany({
-      where: { userId, date: { gte: startOfYear, lte: endOfYear }, annule: false },
+      where: { userId, date: { gte: startOfYear, lte: fin }, annule: false },
       select: { id: true, type: true, prixTotal: true, factureId: true },
     }),
 
     // Récoltes d'arbres vendues, à la date de vente comme leur écriture : des
     // pommes d'octobre vendues en janvier comptent dans l'année de la vente.
     prisma.recolteArbre.findMany({
-      where: { userId, ...periodeVenteVerger(startOfYear, endOfYear), statut: 'vendu' },
+      where: { userId, ...periodeVenteVerger(startOfYear, fin), statut: 'vendu' },
       select: { id: true, quantite: true, prixKg: true, prixTotal: true, date: true, factureId: true },
     }),
 
@@ -212,7 +207,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
         userId,
         prixVente: { not: null },
         AND: [
-          periodeVenteVerger(startOfYear, endOfYear),
+          periodeVenteVerger(startOfYear, fin),
           { OR: [{ statut: 'vendu' }, { destination: { in: ['vente', 'Vente'] } }] },
         ],
       },
@@ -221,38 +216,32 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
 
     // Récoltes potager vendues
     prisma.recolte.findMany({
-      where: { userId, statut: 'vendu', dateVente: { gte: startOfYear, lte: endOfYear }, prixTotal: { not: null } },
+      where: { userId, statut: 'vendu', dateVente: { gte: startOfYear, lte: fin }, prixTotal: { not: null } },
       select: { id: true, quantite: true, prixKg: true, prixTotal: true, dateVente: true, factureId: true },
     }),
 
-    // Ventes manuelles par catégorie. Miroirs auto exclus (leur source brute
-    // est lue plus haut), sauf les ventes sans table brute (boutique, paie du
-    // lait, abattages, réservations ; caisse côté zone privée).
+    // Toutes les ventes écrites en comptabilité, saisies ou automatiques.
     prisma.venteManuelle.findMany({
-      where: {
-        userId,
-        date: { gte: startOfYear, lte: endOfYear },
-        OR: [{ auto: { not: true } }, { auto: true, sourceType: { in: sourcesAuto } }],
-      },
-      select: { categorie: true, montant: true, ...SELECT_CONTEXTE_FISCAL_VENTE },
+      where: whereVentesRevenus(userId, startOfYear, fin),
+      select: { categorie: true, montant: true, auto: true, sourceType: true, sourceId: true, lignes: LIGNES_DETAIL, ...SELECT_CONTEXTE_FISCAL_VENTE },
     }),
 
     // Soins animaux (coût analytique)
-    prisma.soinAnimal.aggregate({
-      where: { userId, date: { gte: startOfYear, lte: endOfYear }, cout: { not: null }, fait: true },
-      _sum: { cout: true },
+    prisma.soinAnimal.findMany({
+      where: { userId, date: { gte: startOfYear, lte: fin }, cout: { not: null }, fait: true },
+      select: { cout: true },
     }),
 
     // Opérations arbres réalisées : une opération planifiée n'est pas une
     // dépense (même règle que son miroir et que Transactions).
     prisma.operationArbre.findMany({
-      where: { userId, date: { gte: startOfYear, lte: endOfYear }, cout: { not: null }, NOT: { fait: false } },
+      where: { userId, date: { gte: startOfYear, lte: fin }, cout: { not: null }, NOT: { fait: false } },
       select: { id: true, cout: true },
     }),
 
     // Consommation aliments (avec prix)
     prisma.consommationAliment.findMany({
-      where: { userId, date: { gte: startOfYear, lte: endOfYear } },
+      where: { userId, date: { gte: startOfYear, lte: fin } },
       include: {
         aliment: {
           select: {
@@ -265,19 +254,19 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
 
     // Fertilisation (avec prix)
     prisma.fertilisation.findMany({
-      where: { userId, date: { gte: startOfYear, lte: endOfYear } },
-      include: { fertilisant: { select: { prix: true } } },
+      where: { userId, date: { gte: startOfYear, lte: fin } },
+      include: { fertilisant: { select: selectPrixFertilisant(userId) } },
     }),
 
     // Achats lots animaux
     prisma.lotAnimaux.findMany({
-      where: { userId, dateArrivee: { gte: startOfYear, lte: endOfYear }, prixAchatTotal: { not: null } },
+      where: { userId, dateArrivee: { gte: startOfYear, lte: fin }, prixAchatTotal: { not: null } },
       select: { id: true, prixAchatTotal: true },
     }),
 
     // Achats animaux individuels
     prisma.animal.findMany({
-      where: { userId, dateArrivee: { gte: startOfYear, lte: endOfYear }, prixAchat: { not: null }, prixAchatInclusDansLot: false },
+      where: { userId, dateArrivee: { gte: startOfYear, lte: fin }, prixAchat: { not: null }, prixAchatInclusDansLot: false },
       select: { id: true, prixAchat: true },
     }),
 
@@ -288,9 +277,9 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
         userId,
         prixAchat: { not: null },
         OR: [
-          { dateAchat: { gte: startOfYear, lte: endOfYear } },
-          { datePlantation: { gte: startOfYear, lte: endOfYear }, dateAchat: null },
-          { dateAchat: null, datePlantation: null, createdAt: { gte: startOfYear, lte: endOfYear } },
+          { dateAchat: { gte: startOfYear, lte: fin } },
+          { datePlantation: { gte: startOfYear, lte: fin }, dateAchat: null },
+          { dateAchat: null, datePlantation: null, createdAt: { gte: startOfYear, lte: fin } },
         ],
       },
       select: { id: true, prixAchat: true },
@@ -300,9 +289,9 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     // date que la liste et le miroir ; le miroir auto est exclu plus bas.
     prisma.campagnePlantation.findMany({
       where: { userId, coutReel: { gt: 0 }, OR: [
-        { datePlantationReelle: { gte: startOfYear, lte: endOfYear } },
-        { datePlantationReelle: null, datePlantationPrevue: { gte: startOfYear, lte: endOfYear } },
-        { datePlantationReelle: null, datePlantationPrevue: null, createdAt: { gte: startOfYear, lte: endOfYear } },
+        { datePlantationReelle: { gte: startOfYear, lte: fin } },
+        { datePlantationReelle: null, datePlantationPrevue: { gte: startOfYear, lte: fin } },
+        { datePlantationReelle: null, datePlantationPrevue: null, createdAt: { gte: startOfYear, lte: fin } },
       ] },
       select: { id: true, coutReel: true },
     }),
@@ -310,20 +299,20 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     // Charges comptables de l'exercice, une à une avec leur devise (dossier
     // de règlement figé, sinon devise courante) : le camembert par catégorie
     // suit le total comptable (revue du 2026-11-01).
-    chargerLignesDepensesDevise(userId, bornesComptables.debut, bornesComptables.fin, devise),
+    chargerLignesDepensesDevise(userId, startOfYear, fin, devise),
 
     // Dépenses manuelles par MODULE d'imputation (exclure auto=true).
     // Ticket cmsx69cuc — chaque charge manuelle sur SON module.
     prisma.depenseManuelle.findMany({
-      where: { userId, date: { gte: startOfYear, lte: endOfYear }, auto: { not: true } },
+      where: { userId, date: { gte: startOfYear, lte: fin }, auto: { not: true } },
       select: { ...SELECT_IDENTITE_DEPENSE, module: true, montant: true },
     }),
 
     // Interventions culturales réalisées avec un coût (leur miroir est exclu
     // ci-dessus comme tous les miroirs).
     prisma.intervention.findMany({
-      where: { userId, date: { gte: startOfYear, lte: endOfYear }, coutTotal: { not: null }, NOT: { fait: false } },
-      select: { id: true, coutTotal: true, arbreId: true },
+      where: { userId, date: { gte: startOfYear, lte: fin }, coutTotal: { not: null }, NOT: { fait: false } },
+      select: { id: true, coutTotal: true, coutMainOeuvre: true, arbreId: true },
     }),
 
     // Stocks bas aliments (per-user)
@@ -351,7 +340,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   // Ventes d'atelier : facture liée, sinon miroir, sinon devise courante.
   // Dépenses : dossier de règlement figé, sinon devise courante. Les coûts
   // analytiques (soins, aliments, fertilisations) n'ont jamais de règlement.
-  const [monnaiesVentes, devisesDossiers] = await Promise.all([
+  const [monnaiesVentes, devisesDossiers, ecrituresInterventions] = await Promise.all([
     chargerMonnaiesVentesBrutes(userId, [
       ...ventesElevage.map((v) => ({ sourceType: 'vente_produit' as const, id: v.id, factureId: v.factureId })),
       ...recoltesArbresPrix.map((r) => ({ sourceType: 'recolte_arbre' as const, id: r.id, factureId: r.factureId })),
@@ -363,12 +352,18 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
       ...achatsLots.map((l) => cleDossierDepenseSource('achat_animal', l.id)),
       ...achatsAnimaux.map((a) => cleDossierDepenseSource('achat_animal_individuel', a.id)),
       ...depensesOperations.map((o) => cleDossierDepenseSource('operation_arbre', o.id)),
-      ...interventionsAvecCout.map((i) => cleDossierDepenseSource('intervention', i.id)),
+      ...interventionsAvecCout.flatMap((i) => SOURCES_DEPENSE_INTERVENTION.map((source) => cleDossierDepenseSource(source, i.id))),
       ...achatsArbres.map((a) => cleDossierDepenseSource('achat_arbre', a.id)),
       ...campagnesPlantation.map((c) => cleDossierDepenseSource('campagne_plantation', c.id)),
     ]),
+    prisma.depenseManuelle.findMany({
+      where: { userId, date: { gte: startOfYear, lte: fin }, auto: true, sourceType: { in: [...SOURCES_DEPENSE_INTERVENTION] } },
+      select: { sourceId: true, sourceType: true, module: true },
+    }),
   ])
   const monnaieDossier = (cle: string) => monnaieParCle(cle, devisesDossiers, devise)
+  const travailAPart = new Set(ecrituresInterventions.filter((e) => e.sourceType === 'intervention_travail').map((e) => e.sourceId))
+  const ecritureIntervention = new Map(ecrituresInterventions.map((e) => [e.sourceId, e]))
 
   // Impayés : mêmes règles que l'écran Factures. La table
   // Facture porte les avoirs et les factures manuelles sans source métier ;
@@ -382,12 +377,13 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   // CALCULS AGRÉGÉS
   // ========================================
 
-  // Dépenses aliments et fertilisation (coûts analytiques calculés)
+  // Coûts analytiques : chacun au centime avant la somme, comme leur ligne dans Transactions.
+  const coutSoins = depensesSoins.reduce((sum, s) => sum + arrondiEuros(s.cout ?? 0), 0)
   const depensesAliments = consommationsAliments.reduce((sum, c) => {
     const prix = c.aliment.userStocks[0]?.coutUnitaire ?? c.aliment.userStocks[0]?.prix ?? c.aliment.prix ?? 0
-    return sum + c.quantite * prix
+    return sum + arrondiEuros(c.quantite * prix)
   }, 0)
-  const depensesFertilisation = fertilisations.reduce((sum, f) => sum + (f.quantite * (f.fertilisant.prix || 0)), 0)
+  const depensesFertilisation = fertilisations.reduce((sum, f) => sum + arrondiEuros(valeurFertilisation(f) ?? 0), 0)
 
   // Ticket cmvflua2x — revenus par module = ventilation de la SSOT, sur les
   // mêmes ventes et factures que la carte Revenus (src/lib/kpi/compta.ts).
@@ -399,8 +395,8 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   // d'imputation (les valeurs hors liste tombant en « Autre »), et les
   // interventions culturales rejoignent leur module. Chaque ligne garde sa
   // devise (lot devise-totaux-api, tour 2).
-  const lignesDepensesModules: Array<{ module: keyof Modules; montant: number; monnaie: Devise | null }> = [
-    { module: 'elevage' as const, montant: depensesSoins._sum.cout || 0, monnaie: devise },
+  const lignesDepensesModules: Array<{ module: keyof Modules; montant: number; monnaie: Devise | null }> = lignesAuCentime([
+    { module: 'elevage' as const, montant: coutSoins, monnaie: devise },
     { module: 'elevage' as const, montant: depensesAliments, monnaie: devise },
     ...achatsLots.map((l) => ({ module: 'elevage' as const, montant: l.prixAchatTotal || 0, monnaie: monnaieDossier(cleDossierDepenseSource('achat_animal', l.id)) })),
     ...achatsAnimaux.map((a) => ({ module: 'elevage' as const, montant: a.prixAchat || 0, monnaie: monnaieDossier(cleDossierDepenseSource('achat_animal_individuel', a.id)) })),
@@ -409,12 +405,14 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     ...campagnesPlantation.map((c) => ({ module: 'verger' as const, montant: c.coutReel || 0, monnaie: monnaieDossier(cleDossierDepenseSource('campagne_plantation', c.id)) })),
     { module: 'potager' as const, montant: depensesFertilisation, monnaie: devise },
     ...depensesManuellesParModule.map((d) => ({ module: bucketModuleCompta(d.module), montant: d.montant || 0, monnaie: monnaieDossier(cleDossierDepense(d)) })),
-    ...interventionsAvecCout.map((i) => ({
-      module: (i.arbreId ? 'verger' : 'potager') as keyof Modules,
-      montant: i.coutTotal || 0,
-      monnaie: monnaieDossier(cleDossierDepenseSource('intervention', i.id)),
-    })),
-  ].filter((l) => l.montant !== 0)
+    // Le travail suit sa propre écriture ; sans elle, l'écriture unique d'avant la
+    // séparation porte les deux et donne leur devise (FB-XACPCX).
+    ...interventionsAvecCout.flatMap((i) => depensesIntervention(i).map((d) => ({
+      module: atelierIntervention(i, ecritureIntervention.get(i.id)),
+      montant: d.montant,
+      monnaie: monnaieDossier(cleDossierDepenseSource(travailAPart.has(i.id) ? d.sourceType : 'intervention', i.id)),
+    }))),
+  ], 'montant').filter((l) => l.montant !== 0)
   const depenses: Modules = { elevage: 0, verger: 0, potager: 0, autre: 0 }
   const depensesParModuleParDevise = grouperParModule(lignesDepensesModules, devise)
   if (depensesParModuleParDevise.length === 1) Object.assign(depenses, depensesParModuleParDevise[0].parModule)
@@ -458,11 +456,13 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   // n'additionne jamais deux devises.
   const libelleCategorieVente = (categorie: string) =>
     categorie === 'legumes' ? 'Légumes' :
-    categorie === 'animal_vivant' ? 'Animaux' :
+    categorie === 'animal_vivant' || categorie === 'animaux_vivants' ? 'Animaux' :
     categorie === 'service' ? 'Services' :
+    categorie === 'indemnite' ? 'Indemnités' :
     categorie === 'produits_ruche' ? 'Produits de la ruche' :
-    // Catégorie de la boutique : une seule part avec les ventes saisies à la main.
-    categorie === 'transformations' ? 'Transformation' :
+    // Clés de la boutique et du détail des ventes : une seule part avec les ventes saisies à la main.
+    categorie === 'transformations' || categorie === 'produits_transformes' ? 'Transformation' :
+    categorie.startsWith('bois_') ? 'Bois' :
     categorie.charAt(0).toUpperCase() + categorie.slice(1)
   const libelleTypeElevage = (type: string) =>
     type === 'oeufs' ? 'Oeufs' :
@@ -476,10 +476,10 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     type === 'autre_ruche' ? 'Autre produit de la ruche' : type
   // Avoirs de l'exercice sur une facture qui porte du bois : la part « Bois »
   // suit le total et le module Verger, qui les déduisent déjà (FB-8Y5FFX).
-  const partsAvoirsBois = (await chargerAvoirsBois(userId, { date: { gte: startOfYear, lte: endOfYear } }))
+  const partsAvoirsBois = (await chargerAvoirsBois(userId, { date: { gte: startOfYear, lte: fin } }))
     .map((a) => ({ categorie: 'Bois', couleur: COLORS.bois, montant: -a.montant, monnaie: a.monnaie }))
   // D395 — factures saisies sans vente d'atelier : absentes des sources ci-dessous.
-  const facturesExercice = await chargerFacturesRevenus(userId, startOfYear, endOfYear)
+  const facturesExercice = await chargerFacturesRevenus(userId, startOfYear, fin)
   const partsFactures = partsFacturesSansVente(
     facturesExercice,
     (f) => monnaieFacture(f.emetteurSnapshot, f.date),
@@ -499,7 +499,16 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
       monnaie: monnaieFacture(f.emetteurSnapshot, f.date),
     }]
   })
-  const partsCategorie: Array<{ categorie: string; montant: number; couleur: string; monnaie: Devise | null }> = [
+  // Une vente écrite par un atelier est déjà lue dans cet atelier. Si sa source
+  // a disparu (récolte supprimée), il ne reste que l'écriture, et le total la compte.
+  const ventesLues = new Set([
+    ...ventesElevage.map((v) => cleSource('vente_produit', v.id)),
+    ...recoltesArbresPrix.map((r) => cleSource('recolte_arbre', r.id)),
+    ...recoltesPotagerVendues.map((r) => cleSource('recolte', r.id)),
+    ...venteBois.map((b) => cleSource('production_bois', b.id)),
+  ])
+  const ventesSansAutreLigne = ecrituresVentes.filter((v) => !v.auto || !v.sourceType || v.sourceId === null || !ventesLues.has(cleSource(v.sourceType, v.sourceId)))
+  const partsCategorie: Array<{ categorie: string; montant: number; couleur: string; monnaie: Devise | null }> = lignesAuCentime([
     ...ventesElevage.map((v) => ({
       categorie: libelleTypeElevage(v.type),
       montant: v.prixTotal || 0,
@@ -521,13 +530,17 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     ...partsAvoirsBois,
     ...partsAvoirsVentes,
     ...partsFactures,
-    ...ventesManuellesParCategorie.map((v) => ({
-      categorie: libelleCategorieVente(v.categorie),
-      montant: v.montant || 0,
-      couleur: COLORS[v.categorie as keyof typeof COLORS] || COLORS.autre,
-      monnaie: monnaieVente(v, devise),
-    })),
-  ]
+    // Un panier se partage entre ses produits (`detail-vente.ts`), comme ses ateliers.
+    ...ventesSansAutreLigne.flatMap((v) => {
+      const parts: ReadonlyArray<{ categorie: string; montant: number }> = partsDuDetail(v) ?? [v]
+      return parts.map((part) => ({
+        categorie: libelleCategorieVente(part.categorie),
+        montant: part.montant || 0,
+        couleur: COLORS[part.categorie as keyof typeof COLORS] || COLORS.autre,
+        monnaie: monnaieVente(v, devise),
+      }))
+    }),
+  ], 'montant')
   // Une catégorie, une part : la viande vendue en direct et celle des
   // abattages, ou les animaux vendus et réservés, ne font pas deux parts.
   // Son montant est `null` dès que le graphique compte deux devises.
@@ -617,7 +630,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     chargerMonnaiesDepenses(userId, dernieresDepenses, devise),
   ])
 
-  const dernieresTransactions = [
+  const dernieresTransactions = lignesAuCentime([
     ...dernieresVentes.map((v) => ({
       id: v.id,
       type: 'revenu' as const,
@@ -651,7 +664,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
       paye: true,
       source: 'depense_manuelle',
     })),
-  ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 10)
+  ], 'montant').sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 10)
 
   // Factures impayées détail — même source que la carte (helper partagé).
   const facturesImpayees = impayeesExercice.items.slice(0, 10).map((i) => ({
@@ -681,7 +694,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   // fertilisations : coûts analytiques, jamais des charges comptables).
   // Lot devise-totaux-api : chaque montant a son voisin par devise ; les
   // totaux toutes devises confondues valent `null` en multi-devise.
-  const depensesAnalytiques = auCentime((depensesSoins._sum.cout || 0) + depensesAliments + depensesFertilisation)
+  const depensesAnalytiques = auCentime(coutSoins + depensesAliments + depensesFertilisation)
   const revenusSommeModulesParDevise: TotalDevise[] = revenusParModuleParDevise.map((g) => ({
     monnaie: g.monnaie, total: auCentime(CLES_MODULES.reduce((s, k) => s + g.parModule[k], 0)),
   }))

@@ -122,6 +122,20 @@ export function aujourdhuiPiece(maintenant: Date = new Date()): string {
   return dateIsoFacture(maintenant)
 }
 
+/**
+ * Refus d'un avoir daté d'un jour antérieur à sa facture, ou `null`
+ * (FB-0L823C) : il diminuerait les recettes d'un exercice où elle n'existe pas.
+ * Même texte à l'écran et au serveur.
+ */
+export function refusDateAvoir(origine: { numero: string; date: Date | string }, date: Date | string): string | null {
+  // « 26 » saisi pour 2026 donne l'an 26 : complété à quatre chiffres, il se compare.
+  const jour = (d: Date | string) => dateIsoFacture(d).padStart(10, "0")
+  // Une date illisible (année trop longue en cours de frappe) est refusée à l'envoi.
+  return formatJourPiece(date) && jour(date) < jour(origine.date)
+    ? `La facture ${origine.numero} est datée du ${formatJourPiece(origine.date)} : son avoir ne peut pas porter une date antérieure.`
+    : null
+}
+
 /** AAAAMMJJ (CII, format 102). */
 export function date102Facture(d: Date | string): string {
   const j = jourFacture(d)
