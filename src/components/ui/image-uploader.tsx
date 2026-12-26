@@ -25,6 +25,7 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { ImagePlus, X, Loader2 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { useVerrouille } from "@/components/exploitation/ZoneSaisie"
 import { actionnable, FOCUS_INTERIEUR } from "@/lib/clavier"
 
 interface Props {
@@ -43,9 +44,11 @@ export function ImageUploader({
   onChange,
   placeholder = "Glisser une image ici ou cliquer pour choisir",
   heightClass = "h-48",
-  disabled = false,
+  disabled: desactive = false,
 }: Props) {
   const { toast } = useToast()
+  // Une photo se dépose aussi en la glissant : la zone verrouillée ne retient que le clic.
+  const disabled = useVerrouille() || desactive
   const [uploading, setUploading] = React.useState(false)
   const [dragOver, setDragOver] = React.useState(false)
   const inputRef = React.useRef<HTMLInputElement | null>(null)
