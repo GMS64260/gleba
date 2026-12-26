@@ -783,7 +783,8 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
       // La route /api/arbres filtre via `?parcelle=<id>` (et accepte
       // `parcelle=none` pour les arbres sans rattachement parcellaire).
       const params = selectedParcelleId ? `?parcelle=${selectedParcelleId}` : ''
-      const response = await fetch(`/api/arbres${params}`)
+      // Membre sans accès au verger : rien à relire.
+      const response = await fetch(`/api/arbres${params}`).then(r => r.status === 403 ? new Response("[]") : r)
       if (!response.ok) throw new Error("Erreur chargement")
       const data = await response.json()
       if (!estActuelle()) return

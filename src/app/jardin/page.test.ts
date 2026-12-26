@@ -375,8 +375,8 @@ const planchesFictives = [
 ]
 const arbresFictifs = [{ id: 1, nom: "Pommier fictif", type: "fruitier", posX: 1, posY: 1, envergure: 2, gpsLat: null, gpsLng: null, parcelleGeoId: "a" }]
 const objetsFictifs = [{ id: 7, nom: "Cabanon fictif", type: "cabanon", posX: 1, posY: 1, largeur: 2, longueur: 2, rotation2D: 0, couleur: null, parcelleGeoId: "a" }]
-/** `panne` : parcelles dont les couches arbres et objets répondent 503. */
-function serveur(panne: string[] = []) {
+/** `panne` : parcelles dont les couches arbres et objets répondent `status`. */
+function serveur(panne: string[] = [], status = 503) {
   fetchMock.mockImplementation(async (url, options) => {
     const u = new URL(String(url), "http://localhost")
     const parcelle = u.searchParams.get("parcelle") ?? "all"
@@ -384,7 +384,7 @@ function serveur(panne: string[] = []) {
     if (options?.method || u.pathname === "/api/carte") return repondre(url, options)
     if (u.pathname === "/api/jardin") return filtrer(planchesFictives)
     if (u.pathname === "/api/arbres" || u.pathname === "/api/objets-jardin") {
-      if (panne.includes(parcelle)) return Response.json({ error: "Panne fictive" }, { status: 503 })
+      if (panne.includes(parcelle)) return Response.json({ error: "Panne fictive" }, { status })
       return u.pathname === "/api/arbres" ? filtrer(arbresFictifs) : filtrer(objetsFictifs)
     }
     return Response.json([])
@@ -449,6 +449,15 @@ describe("Plan 2D : couches arbres et objets par parcelle (FB-UVVOEE)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Réessayer" }))
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
     expect(fetchMock.mock.calls.every(([, options]) => !options?.method)).toBe(true)
+  })
+
+  it("un membre sans accès au verger n'a pas d'arbres à relire", async () => {
+    serveur(["a"], 403)
+    render(React.createElement(JardinPage))
+    await screen.findByTestId("plan")
+    const alerte = await screen.findByRole("alert")
+    expect(alerte.textContent).toContain("les objets")
+    expect(alerte.textContent).not.toContain("les arbres")
   })
 
   it("enregistre le seul arbre déplacé quand sa couche est vidée puis en échec", async () => {

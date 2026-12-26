@@ -18,6 +18,20 @@ export interface Culture3D {
   datePlantation?: string | null
   dateRecolte?: string | null
   finRecolte?: string | null
+  /** Étapes cochées, lues avec les cultures terminées (`urlPlan3D`). */
+  semisFait?: boolean
+  plantationFaite?: boolean
+  recolteFaite?: boolean
+  /** Close, ou finie l'année d'avant : montrée dans le passé seulement, de sa mise en place à sa `sortie`. */
+  terminee?: boolean
+  /** Dernier jour en place d'une culture close, AAAA-MM-JJ ; `null` si rien ne le dit. */
+  sortie?: string | null
+  /** `sortie` calculée, ou qu'aucune récolte ne confirme. */
+  sortieEstimee?: boolean
+  /** Dernier jour où une culture close a pu être en place ; `null` si elle y est peut-être encore. */
+  jusque?: string | null
+  /** Close « Vivace (continue) » : la plante est restée, mais le plan du jour ne la montre plus. */
+  vivaceContinue?: boolean
   itp: {
     espacementRangs: number | null
     espacement: number | null
@@ -26,6 +40,8 @@ export interface Culture3D {
   } | null
   espece: {
     id?: string
+    /** Lu avec les cultures terminées : « engrais_vert » se fauche, il ne se récolte pas. */
+    type?: string
     vivace?: boolean | null
     nom: string | null
     couleur: string | null

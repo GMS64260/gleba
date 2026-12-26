@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
-import { createElement } from "react"
-import { cleanup, render, screen, within } from "@testing-library/react"
+import { createElement, useState } from "react"
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@/lib/irrigation-conseil", () => ({ computeConseilIrrigation: vi.fn() }))
 
 import { conseil, culture, JOUR, plan, reserve } from "@/lib/__tests__/fixtures/conseil-arrosage"
 import { bilanArrosage, type CultureConseilPlan } from "@/lib/jardin/arrosage-plan"
-import { ResumeArrosage } from "./ResumeArrosage"
+import { PastilleArrosage, ResumeArrosage } from "./ResumeArrosage"
 
 afterEach(cleanup)
 
@@ -45,5 +45,25 @@ describe("résumé de l'arrosage du jour", () => {
     const contenu = afficher([culture("b1", reserve(3)), sansDimensions("s1")])
     expect(contenu.textContent).toContain("Arrosage inconnu : 1 planche sans dimensions")
     expect(pointillee(contenu)).toBe(true)
+  })
+
+  it("au clavier, « Voir les autres » mène à la suite de la liste, et Échap au bouton qui déplie", () => {
+    const cultures = ["a1", "a2", "a3", "a4", "a5", "a6", "a7"].map(id => culture(id, reserve(24)))
+    const bilan = bilanArrosage(conseil(cultures), cultures.map(c => plan(c.planche!.id, [c])), JOUR)
+    function Pastille() {
+      const [ouverte, onOuvrir] = useState(true)
+      return createElement(PastilleArrosage, { etat: { etat: "pret", bilan }, ouverte, onOuvrir, onAujourdhui: () => {}, avecArbres: false })
+    }
+    render(createElement(Pastille))
+    const plus = screen.getByRole("button", { name: "Voir les 2 autres" })
+    plus.focus()
+    fireEvent.click(plus)
+    const lignes = within(screen.getByRole("list", { name: "Planches à arroser" })).getAllByRole("listitem")
+    expect(lignes).toHaveLength(7)
+    expect(document.activeElement).toBe(lignes[5])
+
+    fireEvent.keyDown(lignes[5], { key: "Escape" })
+    const bouton = screen.getByRole("button", { expanded: false })
+    expect(document.activeElement).toBe(bouton)
   })
 })
