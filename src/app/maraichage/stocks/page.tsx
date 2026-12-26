@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/table"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { ConsommationsTab } from "@/components/stocks/ConsommationsTab"
 import { AlertTriangle } from "lucide-react"
@@ -158,6 +159,7 @@ function StockInput({
   isInteger?: boolean
 }) {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const [editing, setEditing] = React.useState(false)
   const [localValue, setLocalValue] = React.useState(versChampNombre(value))
   const inputRef = React.useRef<HTMLInputElement>(null)
@@ -220,6 +222,7 @@ function StockInput({
   }
 
   const isNegative = value !== null && value < 0
+  if (!peutEcrire) return <span className={isNegative ? "text-red-600 font-bold" : ""}>{value !== null ? `${formatNombre(value, 3)} ${unit}` : "-"}</span>
 
   return (
     <button

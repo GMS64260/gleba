@@ -34,8 +34,15 @@ export default function MapToolbar({
   onEditCancel,
 }: MapToolbarProps) {
   const peutEcrire = usePeutEcrire()
+  // Une parcelle choisie ajoute deux boutons : la barre sortait alors de l'écran
+  // des deux côtés. Les largeurs sont celles de la carte (le conteneur), que la
+  // liste et la fiche réduisent aussi sur tablette. Un libellé masqué reste lu.
+  const second = hasSelection ? "sr-only [@container_(min-width:660px)]:not-sr-only" : undefined
+  const suite = "sr-only [@container_(min-width:400px)]:not-sr-only"
+  const premier = "sr-only [@container_(min-width:320px)]:not-sr-only"
+  const iconePremier = "h-4 w-4 [@container_(min-width:320px)_and_(max-width:659px)]:hidden"
   return (
-    <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[1000] bg-white shadow-md rounded-lg flex items-center gap-2 p-2">
+    <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[1000] w-max max-w-[calc(100%-0.5rem)] bg-white shadow-md rounded-lg flex flex-wrap items-center justify-center gap-1 p-2 [@container_(max-width:319px)]:[&_button]:px-2 [@container_(min-width:660px)]:gap-2">
       {isEditing ? (
         <>
           <span className="text-sm text-blue-600 font-medium px-2">
@@ -86,8 +93,8 @@ export default function MapToolbar({
                 onClick={onEditVertices}
                 className="flex items-center gap-2 border-blue-300 text-blue-700 hover:bg-blue-50"
               >
-                <Pencil className="h-4 w-4" />
-                Modifier le tracé
+                <Pencil className={iconePremier} />
+                <span className={premier}>Modifier le tracé</span>
               </Button>
               <Button
                 variant="outline"
@@ -95,8 +102,8 @@ export default function MapToolbar({
                 onClick={onEditMove}
                 className="flex items-center gap-2 border-blue-300 text-blue-700 hover:bg-blue-50"
               >
-                <Move className="h-4 w-4" />
-                Déplacer
+                <Move className={iconePremier} />
+                <span className={premier}>Déplacer</span>
               </Button>
               <div className="w-px h-6 bg-slate-200" />
             </>
@@ -110,7 +117,7 @@ export default function MapToolbar({
                 className="flex items-center gap-2"
               >
                 <PenTool className="h-4 w-4" />
-                Dessiner une parcelle
+                <span className={second}>Dessiner<span className={suite}> une parcelle</span></span>
               </Button>
               <Button
                 variant="outline"
@@ -119,7 +126,7 @@ export default function MapToolbar({
                 className="flex items-center gap-2"
               >
                 <FileDown className="h-4 w-4" />
-                Importer du cadastre
+                <span className={second}>Importer<span className={suite}> du cadastre</span></span>
               </Button>
             </>
           )}

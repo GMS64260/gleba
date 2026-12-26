@@ -433,7 +433,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
         </CardHeader>
         <CardContent>
           {/* Panneau estimation SoilGrids */}
-          {soilEstimate && (
+          {soilEstimate && !lectureSeule && (
             <div className="mb-3 p-3 bg-blue-50 border border-blue-200 rounded-lg">
               <div className="flex items-center gap-2 mb-2">
                 <Satellite className="h-4 w-4 text-blue-600" />

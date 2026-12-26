@@ -43,6 +43,7 @@ import {
 import { EventDialog } from "./EventDialog"
 import { YearView } from "./YearView"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useDernierChargeur } from "@/hooks/use-chargement"
 import { ErreurChargementPlanification } from "@/components/maraichage/SelecteurAnneePlanification"
 import { actionnable, FOCUS_INTERIEUR } from "@/lib/clavier"
@@ -79,6 +80,7 @@ interface CalendarViewProps {
 
 export function CalendarView({ year, version = 0, onModifie }: CalendarViewProps) {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const [viewMode, setViewMode] = React.useState<'month' | 'year'>('month')
   const [currentMonth, setCurrentMonth] = React.useState(() => {
     const now = new Date()
@@ -404,7 +406,7 @@ export function CalendarView({ year, version = 0, onModifie }: CalendarViewProps
                     `}
                     onDragOver={(e) => handleDragOver(dateKey, e)}
                     onDragLeave={handleDragLeave}
-                    onDrop={(e) => handleDrop(dateKey, e)}
+                    onDrop={peutEcrire ? (e) => handleDrop(dateKey, e) : undefined}
                   >
                     {/* Numéro du jour */}
                     <span
@@ -502,7 +504,7 @@ export function CalendarView({ year, version = 0, onModifie }: CalendarViewProps
                                       key={`${event.id}-${event.type}`}
                                       // Un arrosage affiché est un arrosage NOTÉ (refonte du
                                       // 2026-10-10) : il ne se déplace pas dans le temps.
-                                      draggable={event.type !== "irrigation"}
+                                      draggable={peutEcrire && event.type !== "irrigation"}
                                       onDragStart={(e) => handleDragStart(event, e)}
                                       onDragEnd={handleDragEnd}
                                       {...actionnable(() => {
@@ -510,14 +512,14 @@ export function CalendarView({ year, version = 0, onModifie }: CalendarViewProps
                                         setSelectedEvent(event)
                                         setEventDialogOpen(true)
                                       })}
-                                      className={`flex ${FOCUS_INTERIEUR} items-center gap-1.5 text-xs hover:bg-accent rounded px-1.5 py-1 w-full cursor-grab active:cursor-grabbing transition-colors ${inutile ? "opacity-60" : ""}`}
+                                      className={`flex ${FOCUS_INTERIEUR} items-center gap-1.5 text-xs hover:bg-accent rounded px-1.5 py-1 w-full ${peutEcrire ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} transition-colors ${inutile ? "opacity-60" : ""}`}
                                       title={abandonne
                                         ? "Passage manqué depuis plus d'un cycle : abandonné, il ne sera pas rattrapé"
                                         : pluie
                                           ? libelleIrrigationInutile(event)
                                           : event.type === "irrigation"
                                             ? "Arrosage noté, cliquer pour détails"
-                                            : "Glisser pour déplacer, cliquer pour détails"}
+                                            : peutEcrire ? "Glisser pour déplacer, cliquer pour détails" : "Cliquer pour détails"}
                                     >
                                       <EventIcon className={`h-4 w-4 ${iconColor} flex-shrink-0`} />
                                       <span className={`truncate ${event.fait ? "line-through opacity-60" : ""} ${inutile ? "line-through text-muted-foreground" : ""}`}>

@@ -120,7 +120,7 @@ describe("les quatre fermetures abandonnent toute saisie", () => {
       await fermer(mode)
       modifier(origine === "édition animal" ? 1 : 0)
       const ligne = lignes[origine === "édition animal" ? 1 : 0]
-      expect(quantite().value).toBe(String(ligne.quantite))
+      expect(quantite().value).toBe(String(ligne.quantite).replace(".", ","))
       expect(notes().value).toBe(ligne.notes)
       expect(date().value).toBe(ligne.date.split("T")[0])
       expect(within(dialogue()).getAllByRole("combobox")[0].textContent).toBe("Foin fictif")

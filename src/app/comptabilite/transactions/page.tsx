@@ -1084,7 +1084,7 @@ function TransactionsPageInner() {
                 <CardContent id="sources-revenus-detail" className="space-y-4 text-sm">
                   <p className="text-muted-foreground">
                     Ce total agrège toutes vos ventes, qu&apos;elles proviennent du potager,
-                    du verger, de l&apos;elevage, de la boutique en ligne ou de saisies manuelles.
+                    du verger, de l&apos;élevage, de la boutique en ligne ou de saisies manuelles.
                   </p>
 
                   <div className="grid gap-2 md:grid-cols-2">

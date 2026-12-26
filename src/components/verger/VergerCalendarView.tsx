@@ -48,6 +48,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { dateReferenceOperationArbre } from "@/lib/verger/annee-operation"
 import { libelleOperationArbre, nomOperationArbre } from "@/lib/verger/operation-label"
 import { actionnable, FOCUS_INTERIEUR } from "@/lib/clavier"
@@ -90,6 +91,7 @@ const TYPE_CONFIG: Record<string, { icon: React.ComponentType<{ className?: stri
 const WEEK_DAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
 
 export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewProps) {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [currentMonth, setCurrentMonth] = React.useState(() => {
     const now = new Date()
@@ -375,6 +377,7 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
                                       className="flex items-center gap-1.5 text-xs hover:bg-accent rounded px-1.5 py-1 w-full transition-colors"
                                     >
                                       <button
+                                        disabled={!peutEcrire}
                                         onClick={() => handleToggleFait(op)}
                                         aria-pressed={op.fait}
                                         aria-label={`Fait : ${nomOperationArbre(op)}`}
@@ -508,6 +511,7 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
                         className={`flex items-center gap-3 p-3 rounded-lg ${config.bg}`}
                       >
                         <button
+                          disabled={!peutEcrire}
                           onClick={() => handleToggleFait(op)}
                           aria-pressed={op.fait}
                           aria-label={`Fait : ${nomOperationArbre(op)}`}

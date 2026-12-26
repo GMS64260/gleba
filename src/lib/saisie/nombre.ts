@@ -118,13 +118,19 @@ export function motifRefusNombre(
 }
 
 /**
- * Texte d'un champ pour une valeur venue de l'état (nombre ou chaîne), telle
- * quelle : même affichage que `versChampNombre`, 0 reste « 0 ».
+ * Nombre à point venu de l'état (« 9.715 ») montré avec la virgule française :
+ * prérempli tel quel, il se lisait neuf mille sept cent quinze (vu le
+ * 2026-12-26 dans « Vendre une récolte »). Tout autre texte reste inchangé.
  */
+export function enVirgule(texte: string): string {
+  return /^-?\d+\.\d+$/.test(texte) ? texte.replace('.', ',') : texte
+}
+
+/** Texte d'un champ pour une valeur venue de l'état (nombre ou chaîne) ; 0 reste « 0 ». */
 export function versSaisieNombre(valeur: string | number | null | undefined): string {
   if (valeur === null || valeur === undefined) return ''
-  if (typeof valeur === 'number') return Number.isFinite(valeur) ? String(valeur) : ''
-  return valeur
+  if (typeof valeur === 'number') return Number.isFinite(valeur) ? enVirgule(String(valeur)) : ''
+  return enVirgule(valeur)
 }
 
 /**

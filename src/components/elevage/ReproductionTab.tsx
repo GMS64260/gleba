@@ -42,11 +42,12 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { confirmDialog } from "@/lib/global-dialog"
 import { AnimalCombobox } from "./AnimalCombobox"
 import { useFiliereSelection, capacitesSelection, filiereMatch } from "@/lib/elevage/filiere-context"
-import { especeBaseId, libellePetit, naitParEclosion } from "@/lib/elevage/espece-base"
+import { especeBaseId, libellePetit, naitParEclosion, peuventSeReproduire } from "@/lib/elevage/espece-base"
 import { ReservationsSubTab } from "./ReservationsSubTab"
 import { SelectionSubTab } from "./SelectionSubTab"
 import { normaliserSousOnglet } from "@/lib/elevage/filiere-ui"
@@ -350,6 +351,7 @@ function nouveauFormulaireCampagne() {
 }
 
 function CampagnesSubTab() {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const filiereSel = useFiliereSelection()
   const [campagnes, setCampagnes] = React.useState<Campagne[]>([])
@@ -491,7 +493,7 @@ function CampagnesSubTab() {
                       ) : "—"}
                     </td>
                     <td className="p-2 text-right">
-                      <Button variant="ghost" size="sm" onClick={() => supprimer(c)} title="Supprimer">
+                      <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => supprimer(c)} title="Supprimer">
                         <Trash2 className="h-4 w-4" />
                       </Button>
                     </td>
@@ -797,6 +799,7 @@ function ReproTile({
 // ============================================================
 
 function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen?: boolean; onOpened?: () => void; year?: number }) {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [isLoading, setIsLoading] = React.useState(true)
   const filiereSel = useFiliereSelection()
@@ -1795,7 +1798,7 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
                             variant="ghost"
                             size="sm"
                             onClick={() => handleCreerFiches(n)}
-                            disabled={creationFiches === n.id}
+                            disabled={!peutEcrire || creationFiches === n.id}
                             title={`Créer ${petitsSansFiche(n)} fiche(s) animale(s) et les retrouver dans Animaux & Lots`}
                             aria-label={`Créer ${petitsSansFiche(n)} fiche(s) animale(s) pour les petits de cette naissance`}
                             className="text-emerald-700 hover:text-emerald-900"
@@ -1807,7 +1810,7 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
                         <Button variant="ghost" size="sm" onClick={() => handleEditNaiss(n)} title="Modifier" className="text-slate-600 hover:text-slate-900">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
-                        <Button variant="ghost" size="sm" onClick={() => handleDelete(n.id)} className="text-red-600 hover:text-red-700" title="Supprimer">
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => handleDelete(n.id)} className="text-red-600 hover:text-red-700" title="Supprimer">
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       </div>
@@ -1954,6 +1957,7 @@ interface SaillieRow {
 }
 
 function SailliesSubTab({ year }: { year?: number } = {}) {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const caps = capacitesSelection(useFiliereSelection())
   const filiereSel = useFiliereSelection()
@@ -2178,8 +2182,10 @@ function SailliesSubTab({ year }: { year?: number } = {}) {
                             "bg-amber-50 border-amber-200 text-amber-800"
                           }`}
                           value={s.statut}
+                          disabled={!peutEcrire}
                           onChange={(e) => changerStatut(s, e.target.value)}
                           title="Confirmer l'issue de la saillie"
+                          aria-label={`Issue de la saillie de ${s.femelle.nom || s.femelle.identifiant || `#${s.femelle.id}`} du ${new Date(s.date).toLocaleDateString("fr-FR")}`}
                         >
                           {STATUTS.map((st) => <option key={st} value={st}>{st}</option>)}
                         </select>
@@ -2198,6 +2204,7 @@ function SailliesSubTab({ year }: { year?: number } = {}) {
                           <Button
                             variant="ghost"
                             size="sm"
+                            disabled={!peutEcrire}
                             aria-label={`Supprimer la saillie de ${s.femelle.nom || s.femelle.identifiant || `#${s.femelle.id}`} du ${new Date(s.date).toLocaleDateString("fr-FR")}`}
                             onClick={async () => {
                               if (!(await confirmDialog("Supprimer cette saillie ?"))) return
@@ -2318,7 +2325,8 @@ function DialogSaillie(props: {
   const [saving, setSaving] = React.useState(false)
 
   const femelles = props.animaux.filter((a) => a.sexe === "femelle")
-  const males = props.animaux.filter((a) => a.sexe === "male")
+  // Le mâle d'une saillie déjà enregistrée reste affiché, même mal choisi.
+  const males = props.animaux.filter((a) => a.sexe === "male" && (peuventSeReproduire(especeFemelle, especeDe(a)) || a.id === props.editingSaillie?.male?.id))
 
   // Détection consanguinité à la volée
   // D346 — hors monte naturelle le mâle est masqué et n'est pas envoyé : son
@@ -2444,7 +2452,8 @@ function DialogSaillie(props: {
                 // plus. En modification, son retrait est envoyé ; en création, l'offre d'office reprend.
                 const autreEspece = !!espece && !!especeCampagne && especeCampagne !== espece
                 if (autreEspece) campagneChoisie.current = isEdit
-                setForm({ ...form, femelleId, campagneId: autreEspece ? "" : form.campagneId })
+                const maleCompatible = peuventSeReproduire(espece, especeDe(props.animaux.find((a) => a.id === form.maleId)))
+                setForm({ ...form, femelleId, maleId: maleCompatible ? form.maleId : 0, campagneId: autreEspece ? "" : form.campagneId })
               }}
               placeholder="N° de boucle ou nom…"
               emptyLabel="— Sélectionner —"

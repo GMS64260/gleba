@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { FlaskConical, Plus, Trash2, RotateCcw } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { EchecChargement } from "./EchecChargement"
@@ -257,6 +258,7 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
 }
 
 export function ProduitsTransformesSubTab() {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [lots, setLots] = React.useState<LotTransforme[]>([])
   const [loading, setLoading] = React.useState(true)
@@ -351,7 +353,7 @@ export function ProduitsTransformesSubTab() {
                         <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=transforme:${lot.id}`}>Préparer un BL</Link>
                       )}
                       {lot.annulable ? (
-                        <Button disabled={annulation} variant="ghost" size="sm" onClick={() => annuler(lot)} title="Annuler la transformation : les fruits reviennent en stock">
+                        <Button disabled={!peutEcrire || annulation} variant="ghost" size="sm" onClick={() => annuler(lot)} title="Annuler la transformation : les fruits reviennent en stock">
                           <RotateCcw className="h-4 w-4 mr-1" />
                           Annuler
                         </Button>

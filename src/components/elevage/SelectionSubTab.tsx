@@ -26,10 +26,10 @@ import { AnimalCombobox } from "./AnimalCombobox"
 import { confirmDialog } from "@/lib/global-dialog"
 import { useFiliereSelection, filiereMatch } from "@/lib/elevage/filiere-context"
 import { type Filiere } from "@/lib/elevage/filiere"
-import { especeBaseId } from "@/lib/elevage/espece-base"
+import { peuventSeReproduire } from "@/lib/elevage/espece-base"
 import { choixValable } from "@/lib/saisie/choix-valable"
 import type { TypeTestSante } from "@/lib/elevage/tests-sante"
-import { AvisConsultation, usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { jourCivilStocke } from "@/lib/jour-civil"
 
 type Animal = { id: number; nom: string | null; identifiant: string | null; sexe: string | null; race: string | null; especeAnimale?: { id: string; nom?: string | null; filiere: string | null } | null }
@@ -122,10 +122,9 @@ export function SelectionSubTab() {
   const [maleChoisi, setMaleId] = React.useState("")
   const femelles = animauxF.filter((a) => a.sexe === "femelle")
   const femelleId = choixValable(femelles, femelleChoisie)
-  // Le mâle est restreint à la même espèce de base que la femelle choisie.
+  // Seuls les mâles compatibles avec la femelle choisie sont proposés.
   const femelleSel = femelles.find((a) => String(a.id) === femelleId)
-  const baseFem = femelleSel ? especeBaseId(femelleSel.especeAnimale?.id ?? "") : null
-  const males = animauxF.filter((a) => a.sexe === "male" && (!baseFem || especeBaseId(a.especeAnimale?.id ?? "") === baseFem))
+  const males = animauxF.filter((a) => a.sexe === "male" && peuventSeReproduire(femelleSel?.especeAnimale?.id, a.especeAnimale?.id))
   const maleId = choixValable(males, maleChoisi)
   const [coi, setCoi] = React.useState<ReponseConsanguinite | null>(null)
   const [coiLoading, setCoiLoading] = React.useState(false)
@@ -299,7 +298,7 @@ export function SelectionSubTab() {
           <CardDescription>{cfg.testsDescription}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {!peutEcrire && <AvisConsultation />}
+          <ZoneSaisie espace="space-y-4">
           <form onSubmit={ajouterTest} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6 items-end">
             <div className="space-y-1 lg:col-span-2">
               <Label className="text-xs">Animal</Label>
@@ -317,6 +316,7 @@ export function SelectionSubTab() {
             <div className="space-y-1"><Label className="text-xs">Date</Label><Input className="h-9" type="date" value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
             <div className="lg:col-span-6"><Button type="submit" size="sm" disabled={!peutEcrire || isSubmittingTest || !animalTest}><Plus className="h-4 w-4 mr-1" />{isSubmittingTest ? "Enregistrement..." : "Ajouter le test"}</Button></div>
           </form>
+          </ZoneSaisie>
 
           <div className="space-y-2">
             <div className="flex items-center gap-2 flex-wrap">
@@ -331,10 +331,13 @@ export function SelectionSubTab() {
                 <div className="divide-y border rounded-lg">
                   {tests.map((t) => (
                     <div key={t.id} className="flex items-center gap-2 p-2 text-sm">
-                      <Badge variant="outline" className="text-xs">{typeLabel(t.type)}</Badge>
-                      <span className="font-medium">{t.resultat || "—"}</span>
-                      <span className="text-xs text-muted-foreground flex-1">{[t.laboratoire, t.reference, t.date ? new Date(t.date).toLocaleDateString("fr-FR") : null].filter(Boolean).join(" · ")}</span>
-                      {peutEcrire && <Button variant="ghost" size="sm" className="text-red-600" onClick={() => supprimerTest(t)} aria-label={`Supprimer le test ${typeLabel(t.type)}`}><Trash2 className="h-4 w-4" /></Button>}
+                      {/* Au téléphone, le texte passe à la ligne : la corbeille sortait de l'écran. */}
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                        <Badge variant="outline" className="text-xs">{typeLabel(t.type)}</Badge>
+                        <span className="font-medium break-words">{t.resultat || "—"}</span>
+                        <span className="min-w-0 break-words text-xs text-muted-foreground">{[t.laboratoire, t.reference, t.date ? new Date(t.date).toLocaleDateString("fr-FR") : null].filter(Boolean).join(" · ")}</span>
+                      </div>
+                      {peutEcrire && <Button variant="ghost" size="sm" className="shrink-0 text-red-600" onClick={() => supprimerTest(t)} aria-label={`Supprimer le test ${typeLabel(t.type)}`}><Trash2 className="h-4 w-4" /></Button>}
                     </div>
                   ))}
                 </div>

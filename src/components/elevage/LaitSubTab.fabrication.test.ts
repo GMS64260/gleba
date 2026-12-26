@@ -14,6 +14,8 @@ const stables = vi.hoisted(() => ({ toast: vi.fn() }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: stables.toast }) }))
 
 import { DialogCreationLot } from "./LaitSubTab"
+import { jourLocalISO } from "@/lib/accueil/classement"
+import { MESSAGE_FABRICATION_FUTURE } from "@/lib/interventions/date-realisee"
 
 // Revue du 2026-12-19 : la fabrication ne proposait que la DLUO ; un fromage
 // frais sortait en « à consommer de préférence » et sa vente n'était jamais bornée.
@@ -43,6 +45,17 @@ const corpsCreation = () => {
   const appel = fetchMock.mock.calls.find(([url, init]) => url === "/api/elevage/lots-fromage" && init?.method === "POST")
   return appel ? JSON.parse(String(appel[1]?.body)) : null
 }
+
+it("une fabrication datée de demain n'est pas envoyée, et l'écran dit pourquoi (FB-KY5BSB)", () => {
+  stables.toast.mockClear()
+  ouvrir()
+  const demain = new Date()
+  demain.setDate(demain.getDate() + 1)
+  fireEvent.change(screen.getByLabelText("Date de fabrication"), { target: { value: jourLocalISO(demain) } })
+  fireEvent.click(creer())
+  expect(stables.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "destructive", description: MESSAGE_FABRICATION_FUTURE }))
+  expect(corpsCreation()).toBeNull()
+})
 
 describe("date limite d'une nouvelle fabrication", () => {
   it("envoie la DLC d'un fromage frais", async () => {

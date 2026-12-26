@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   count: vi.fn(),
   zoneEffectiveUser: vi.fn(),
   statsAvisPourRefs: vi.fn(),
+  idsItpTexteSansAccent: vi.fn(async (): Promise<string[]> => []),
 }))
 
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -23,6 +24,7 @@ vi.mock('@/lib/terroir', async (importOriginal) => {
   return { ...actual, zoneEffectiveUser: mocks.zoneEffectiveUser }
 })
 vi.mock('@/lib/avis/stats-liste', () => ({ statsAvisPourRefs: mocks.statsAvisPourRefs }))
+vi.mock('@/lib/recherche/sans-accent.server', () => ({ idsItpTexteSansAccent: mocks.idsItpTexteSansAccent }))
 
 import { ZONES_METROPOLE } from '@/lib/calendrier-climat'
 
@@ -52,6 +54,21 @@ function contientClause(where: unknown, attendu: Record<string, unknown>): boole
   const cible = JSON.stringify(attendu)
   return feuilles(where).some((f) => JSON.stringify(f) === cible)
 }
+
+describe('GET /api/itps — mot trouvé dans une note', () => {
+  it('ajoute les itinéraires trouvés sans accents, toujours sous la règle de visibilité', async () => {
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: 'user-1' } } })
+    mocks.findMany.mockResolvedValue([])
+    mocks.count.mockResolvedValue(0)
+    mocks.idsItpTexteSansAccent.mockResolvedValueOnce(['itp-note'])
+    await GET(new NextRequest('http://localhost/api/itps?search=eleve'))
+    expect(mocks.idsItpTexteSansAccent).toHaveBeenCalledWith('eleve')
+    const where = mocks.findMany.mock.calls.at(-1)![0].where
+    expect(contientClause(where, { id: { in: ['itp-note'] } })).toBe(true)
+    // Le critère de texte et la visibilité se cumulent : un itinéraire privé d'un autre ne sort pas.
+    expect(where.AND).toHaveLength(2)
+  })
+})
 
 describe('GET /api/itps', () => {
   beforeEach(() => {

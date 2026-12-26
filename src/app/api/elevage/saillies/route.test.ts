@@ -34,7 +34,7 @@ vi.mock('@/lib/prisma', () => ({
   },
 }))
 
-import { PATCH } from './route'
+import { PATCH, POST } from './route'
 
 const patch = (body: object) => PATCH(new NextRequest('http://localhost/api/elevage/saillies', {
   method: 'PATCH',
@@ -167,6 +167,20 @@ describe('PATCH /api/elevage/saillies : femelle ou mâle corrigé', () => {
     expect(mocks.animalFindFirst).toHaveBeenLastCalledWith(expect.objectContaining({ where: { id: 9, userId: 'user-1' } }))
     mocks.animalFindFirst.mockResolvedValue({ id: 7, sexe: 'femelle', especeAnimaleId: 'lama', especeAnimale: espece('lama') })
     expect((await patch({ id: 's1', femelleId: 7 })).status).toBe(400)
+    expect(mocks.saillieUpdate).not.toHaveBeenCalled()
+  })
+
+  it('refuse un mâle d’une autre espèce, à la création comme à la correction', async () => {
+    const refus = { error: "Ce mâle n'est pas de la même espèce que la femelle : choisissez-en un autre.", champ: 'maleId' }
+    const bete = (id: number, sexe: string, id_espece: string) => ({ id, sexe, especeAnimaleId: id_espece, especeAnimale: espece(id_espece), dateNaissance: null })
+    mocks.animalFindFirst.mockImplementation(async ({ where }: { where: { id: number } }) => (where.id === 9 ? bete(9, 'male', 'chien') : bete(where.id, 'femelle', 'chat')))
+    const creation = await POST(new NextRequest('http://localhost/api/elevage/saillies', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ date: '2026-12-26', femelleId: 7, maleId: 9, type: 'Monte naturelle' }),
+    }))
+    expect([creation.status, await creation.json()]).toEqual([422, refus])
+    // La chèvre du dossier garde son bouc : seul le nouveau mâle est jugé.
+    const correction = await patch({ id: 's1', maleId: 9 })
+    expect([correction.status, await correction.json()]).toEqual([422, refus])
     expect(mocks.saillieUpdate).not.toHaveBeenCalled()
   })
 

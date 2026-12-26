@@ -35,7 +35,7 @@ import type { Impayee } from '@/lib/comptabilite/impayees'
 import { ancienneteImpayee } from '@/lib/comptabilite/anciennete-impayees'
 import type { DetailImpayees } from '@/lib/comptabilite/ventilation-impayees'
 import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
-import { adresseApresChoix, adresseDeFiche, clientDesigneParNom, optionsClients } from '@/lib/comptabilite/rattachement-client'
+import { adresseApresChoix, adresseDeFiche, clientDesigneParNom, normaliserNomClient, optionsClients } from '@/lib/comptabilite/rattachement-client'
 import { apresChangementDeChoix } from '@/lib/saisie/changement-de-choix'
 import { formatSiren, formatSiret } from '@/lib/siret'
 import { ChoisirStock, prixHTDuStock } from '@/components/commercial/ChoisirStock'
@@ -141,6 +141,8 @@ function objetAffiche(f: FactureEmise): string {
   return `Avoir sur facture ${f.factureOrigine.numero}${motif ? ` — ${motif}` : ""}`
 }
 
+const SANS_LIVRAISON = { livraisonDifferente: false, adresseLivraison: "", codePostalLivraison: "", villeLivraison: "", paysLivraison: "France" }
+
 export default function FacturesPage() {
   const devise = useDevise()
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
@@ -224,6 +226,25 @@ export default function FacturesPage() {
   const ficheDuNom = !ficheChoisie && !factureData.sansFiche ? clientDesigneParNom(clientsFiches, factureData.client) : null
   const ficheRattachee = ficheChoisie ?? ficheDuNom
 
+  // L'adresse et la livraison valent pour la fiche affichée quand elles ont été
+  // saisies. Un nom tapé passe par des états sans fiche entre deux clients : la
+  // comparaison se fait en quittant le champ (suites de FB-T3HXAO : le nom de A
+  // remplacé par celui de B, avec ou sans fiche, envoyait l'adresse de A).
+  const ficheDesSaisies = React.useRef<Pick<ClientFiche, "id" | "nom"> | null>(null)
+  const saisirPourClient = (champs: Partial<typeof factureData>) => {
+    ficheDesSaisies.current = ficheRattachee
+    setFactureData({ ...factureData, ...champs })
+  }
+  const quitterNom = () => {
+    if (ficheChoisie || !factureData.client.trim()) return
+    const avant = ficheDesSaisies.current
+    const memeClient = !avant || (ficheDuNom
+      ? avant.id === ficheDuNom.id
+      : normaliserNomClient(avant.nom) === normaliserNomClient(factureData.client))
+    ficheDesSaisies.current = ficheDuNom ?? (memeClient ? avant : null)
+    if (!memeClient) setFactureData({ ...factureData, adresse: "", ...SANS_LIVRAISON })
+  }
+
   // « Sans fiche » : aucun rattachement, même si le nom saisi désigne une fiche
   // (la route reçoit clientId null). L'adresse venue de la fiche part avec elle.
   const detacherFiche = () => setFactureData({
@@ -236,13 +257,13 @@ export default function FacturesPage() {
       detacherFiche()
       return
     }
+    const precedente = ficheRattachee?.id ?? ficheDesSaisies.current?.id ?? null
+    ficheDesSaisies.current = fiche
     setFactureData({
       ...factureData, clientId: String(fiche.id), sansFiche: false, client: fiche.nom,
       adresse: adresseApresChoix(fiche, { ficheId: ficheRattachee?.id, adresse: factureData.adresse }),
       // La livraison saisie pour un autre client ne part pas chez celui-ci.
-      ...(ficheRattachee && ficheRattachee.id !== fiche.id
-        ? { livraisonDifferente: false, adresseLivraison: "", codePostalLivraison: "", villeLivraison: "", paysLivraison: "France" }
-        : {}),
+      ...(precedente !== null && precedente !== fiche.id ? SANS_LIVRAISON : {}),
     })
   }
   const [regimeTva, setRegimeTva] = React.useState<string | null>(null)
@@ -662,8 +683,9 @@ export default function FacturesPage() {
       setFactureData({
         ...factureData,
         client: '', adresse: '', clientId: '', sansFiche: false, objet: '', notes: '',
-        dateLivraison: '', livraisonDifferente: false, adresseLivraison: '', codePostalLivraison: '', villeLivraison: '', paysLivraison: 'France',
+        dateLivraison: '', ...SANS_LIVRAISON,
       })
+      ficheDesSaisies.current = null
       // Actualise les factures et les créances, puis ouvre le PDF.
       void rafraichirFactures()
       ouvrirApercu(`/api/comptabilite/factures/${json.data.id}/pdf`, `Facture ${json.data.numero ?? ''}`.trim())
@@ -1062,6 +1084,7 @@ export default function FacturesPage() {
                                     variant="ghost"
                                     size="sm"
                                     title="Annuler la facture"
+                                    disabled={!peutEcrire}
                                     onClick={() => annulerFacture(f)}
                                   >
                                     <AlertCircle className="h-4 w-4 text-red-600" />
@@ -1178,6 +1201,7 @@ export default function FacturesPage() {
                       list="facture-clients-fiches"
                       value={factureData.client}
                       onChange={(e) => setFactureData({ ...factureData, client: e.target.value, sansFiche: false })}
+                      onBlur={quitterNom}
                       placeholder="Nom du client"
                       readOnly={!!ficheChoisie}
                       required
@@ -1193,7 +1217,7 @@ export default function FacturesPage() {
                     <Input
                       id="facture-client-adresse"
                       value={factureData.adresse}
-                      onChange={(e) => setFactureData({ ...factureData, adresse: e.target.value })}
+                      onChange={(e) => saisirPourClient({ adresse: e.target.value })}
                       placeholder={ficheChoisie ? "Fiche sans adresse : saisissez-la ou complétez la fiche" : "Adresse complète"}
                       readOnly={!!ficheChoisie && !!adresseDeFiche(ficheChoisie)}
                     />
@@ -1287,7 +1311,7 @@ export default function FacturesPage() {
                       type="checkbox"
                       className="mt-1 h-4 w-4"
                       checked={factureData.livraisonDifferente}
-                      onChange={(e) => setFactureData({ ...factureData, livraisonDifferente: e.target.checked })}
+                      onChange={(e) => saisirPourClient({ livraisonDifferente: e.target.checked })}
                     />
                     <Label htmlFor="livraison-differente" className="font-normal">Adresse de livraison différente de celle du client</Label>
                   </div>
@@ -1298,7 +1322,7 @@ export default function FacturesPage() {
                       <Label>Adresse de livraison</Label>
                       <Input
                         value={factureData.adresseLivraison}
-                        onChange={(e) => setFactureData({ ...factureData, adresseLivraison: e.target.value })}
+                        onChange={(e) => saisirPourClient({ adresseLivraison: e.target.value })}
                         placeholder="Voie, lieu-dit"
                       />
                     </div>
@@ -1306,7 +1330,7 @@ export default function FacturesPage() {
                       <Label>Code postal</Label>
                       <Input
                         value={factureData.codePostalLivraison}
-                        onChange={(e) => setFactureData({ ...factureData, codePostalLivraison: e.target.value })}
+                        onChange={(e) => saisirPourClient({ codePostalLivraison: e.target.value })}
                         placeholder="64000"
                       />
                     </div>
@@ -1314,7 +1338,7 @@ export default function FacturesPage() {
                       <Label>Ville</Label>
                       <Input
                         value={factureData.villeLivraison}
-                        onChange={(e) => setFactureData({ ...factureData, villeLivraison: e.target.value })}
+                        onChange={(e) => saisirPourClient({ villeLivraison: e.target.value })}
                         placeholder="Pau"
                       />
                     </div>

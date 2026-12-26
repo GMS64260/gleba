@@ -59,7 +59,7 @@ import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { cleFiltreEspece, especeBaseId, libelleEspeceAnimale, listEspecesBasePresentes } from "@/lib/elevage/espece-base"
+import { cleFiltreEspece, especeBaseId, libelleEspeceAnimale, listEspecesBasePresentes, peuventSeReproduire } from "@/lib/elevage/espece-base"
 import { useFiliereSelection, filiereMatch } from "@/lib/elevage/filiere-context"
 import { coerceFiliere, type Filiere } from "@/lib/elevage/filiere"
 import { capacites } from "@/lib/elevage/filiere-ui"
@@ -70,6 +70,7 @@ import {
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { lireConflitVersion, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { formatNombre, todayLocalISO } from '@/lib/format-utils'
 import { ImportAnimauxCsv } from './ImportAnimauxCsv'
@@ -1086,11 +1087,12 @@ function AnimauxSubTab({ year }: { year: number }) {
                     // Mère, père et lot sont proposés par espèce : d'une autre espèce que le
                     // nouveau profil, ils ne sont plus affichés mais partaient encore.
                     const garder = (id: string, espece?: string) => (espece && especeBaseId(espece) !== especeBaseId(v) ? "" : id)
+                    const garderParent = (id: string) => (peuventSeReproduire(especeDe(id), v) ? id : "")
                     const especeDe = (id: string) => cheptelComplet.find((a) => String(a.id) === id)?.especeAnimale.id
                     setFormData(f => ({
                       ...f, especeAnimaleId: v, raceAnimaleId: "",
-                      mereId: garder(f.mereId, especeDe(f.mereId)),
-                      pereId: garder(f.pereId, especeDe(f.pereId)),
+                      mereId: garderParent(f.mereId),
+                      pereId: garderParent(f.pereId),
                       lotId: garder(f.lotId, lotsActifs.find((l) => String(l.id) === f.lotId)?.especeAnimaleId),
                     }))
                   }}
@@ -1262,7 +1264,7 @@ function AnimauxSubTab({ year }: { year: number }) {
                         formulaire de naissance, sans ce filtre, listait bien
                         les mêmes animaux. */}
                     <AnimalCombobox
-                      animaux={cheptelComplet.filter(a => !exclusParenteEdition.has(a.id) && a.sexe === "femelle" && (!formData.especeAnimaleId || especeBaseId(a.especeAnimale.id) === especeBaseId(formData.especeAnimaleId)) && (String(a.id) === formData.mereId || merePresenteALaNaissance(a, formData.dateNaissance || null)))}
+                      animaux={cheptelComplet.filter(a => !exclusParenteEdition.has(a.id) && a.sexe === "femelle" && peuventSeReproduire(a.especeAnimale.id, formData.especeAnimaleId) && (String(a.id) === formData.mereId || merePresenteALaNaissance(a, formData.dateNaissance || null)))}
                       value={formData.mereId}
                       onChange={(v) => setFormData(f => ({ ...f, mereId: v }))}
                       emptyLabel="Non renseignée"
@@ -1271,7 +1273,7 @@ function AnimauxSubTab({ year }: { year: number }) {
                   <div className="space-y-2">
                     <Label>{estRente ? "Père dans le cheptel" : "Père (dans l’élevage)"}</Label>
                     <AnimalCombobox
-                      animaux={cheptelComplet.filter(a => !exclusParenteEdition.has(a.id) && a.sexe === "male" && (!formData.especeAnimaleId || especeBaseId(a.especeAnimale.id) === especeBaseId(formData.especeAnimaleId)))}
+                      animaux={cheptelComplet.filter(a => !exclusParenteEdition.has(a.id) && a.sexe === "male" && peuventSeReproduire(a.especeAnimale.id, formData.especeAnimaleId))}
                       value={formData.pereId}
                       onChange={(v) => setFormData(f => ({ ...f, pereId: v }))}
                       emptyLabel="Non renseigné"
@@ -2015,6 +2017,7 @@ function AnimauxSubTab({ year }: { year: number }) {
 // ============================================================
 
 function LotsSubTab() {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [isLoading, setIsLoading] = React.useState(true)
   const [lots, setLots] = React.useState<Lot[]>([])
@@ -2521,23 +2524,23 @@ function LotsSubTab() {
                           pas y être clôturé (équipe debug, D301). */}
                       {lot.statut === "actif" ? (
                         <>
-                          <Button className="min-h-11" variant="outline" onClick={() => handleReformerLot(lot)}>
+                          <Button className="min-h-11" variant="outline" disabled={!peutEcrire} onClick={() => handleReformerLot(lot)}>
                             <Archive className="mr-2 h-4 w-4" aria-hidden="true" />
                             Réformer
                           </Button>
-                          <Button className="min-h-11" variant="outline" onClick={() => handleCloturerLot(lot)}>
+                          <Button className="min-h-11" variant="outline" disabled={!peutEcrire} onClick={() => handleCloturerLot(lot)}>
                             <CheckCircle2 className="mr-2 h-4 w-4" aria-hidden="true" />
                             Clôturer
                           </Button>
                         </>
                       ) : (
-                        <Button className="col-span-2 min-h-11" variant="outline" onClick={() => handleReactiverLot(lot)}>
+                        <Button className="col-span-2 min-h-11" variant="outline" disabled={!peutEcrire} onClick={() => handleReactiverLot(lot)}>
                           <RotateCcw className="mr-2 h-4 w-4" aria-hidden="true" />
                           Réactiver le lot
                         </Button>
                       )}
                       {/* La suppression n'existait que dans le tableau, masqué sur téléphone (D176). */}
-                      <Button className="col-span-2 min-h-11 text-red-700" variant="outline" onClick={() => handleSupprimerLot(lot)}>
+                      <Button className="col-span-2 min-h-11 text-red-700" variant="outline" disabled={!peutEcrire} onClick={() => handleSupprimerLot(lot)}>
                         <Trash2 className="mr-2 h-4 w-4" />
                         Supprimer le lot
                       </Button>
@@ -2694,6 +2697,7 @@ function LotsSubTab() {
                                   <button
                                     type="button"
                                     aria-label={`Réformer le lot ${nomLigneLot(lot)}`}
+                                    disabled={!peutEcrire}
                                     onClick={() => handleReformerLot(lot)}
                                     className="p-1.5 rounded-md transition-colors bg-slate-100 text-slate-400 hover:bg-orange-100 hover:text-orange-700"
                                   >
@@ -2707,6 +2711,7 @@ function LotsSubTab() {
                                   <button
                                     type="button"
                                     aria-label={`Clôturer le lot ${nomLigneLot(lot)}`}
+                                    disabled={!peutEcrire}
                                     onClick={() => handleCloturerLot(lot)}
                                     className="p-1.5 rounded-md transition-colors bg-slate-100 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
                                   >
@@ -2723,6 +2728,7 @@ function LotsSubTab() {
                                 <button
                                   type="button"
                                   aria-label={`Réactiver le lot ${nomLigneLot(lot)}`}
+                                  disabled={!peutEcrire}
                                   onClick={() => handleReactiverLot(lot)}
                                   className="p-1.5 rounded-md transition-colors bg-slate-100 text-slate-400 hover:bg-green-100 hover:text-green-700"
                                 >
@@ -2737,6 +2743,7 @@ function LotsSubTab() {
                               <button
                                 type="button"
                                 aria-label={`Supprimer le lot ${nomLigneLot(lot)}`}
+                                disabled={!peutEcrire}
                                 onClick={() => handleSupprimerLot(lot)}
                                 className="p-1.5 rounded-md transition-colors bg-slate-100 text-slate-400 hover:bg-red-100 hover:text-red-700"
                               >
@@ -2858,9 +2865,10 @@ function LotsSubTab() {
 
 function ParcelleAssignButton({ lotId, parcelles, onAssigned }: { lotId: number; parcelles: Parcelle[]; onAssigned: () => void }) {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const [open, setOpen] = React.useState(false)
 
-  if (parcelles.length === 0) return <span className="text-muted-foreground text-xs">-</span>
+  if (parcelles.length === 0 || !peutEcrire) return <span className="text-muted-foreground text-xs">-</span>
 
   const handleAssign = async (parcelleGeoId: string) => {
     try {
@@ -2870,7 +2878,7 @@ function ParcelleAssignButton({ lotId, parcelles, onAssigned }: { lotId: number;
         body: JSON.stringify({ id: lotId, parcelleGeoId }),
       })
       if (!res.ok) throw new Error()
-      toast({ title: "Parcelle assignee" })
+      toast({ title: "Parcelle assignée" })
       setOpen(false)
       onAssigned()
     } catch {

@@ -264,8 +264,8 @@ describe('Avoir : répartition annoncée et date', () => {
     await ouvrir()
     const panneau = await commencerAvoir()
     fireEvent.click(panneau.getByRole('button', { name: 'Reprendre la facture entière' }))
-    expect(panneau.getByLabelText<HTMLInputElement>('TVA 20 % (origine 120,00 EUR TTC)').value).toBe('120.00')
-    expect(panneau.getByLabelText<HTMLInputElement>('TVA 5,5 % (origine 105,50 EUR TTC)').value).toBe('105.50')
+    expect(panneau.getByLabelText<HTMLInputElement>('TVA 20 % (origine 120,00 EUR TTC)').value).toBe('120,00')
+    expect(panneau.getByLabelText<HTMLInputElement>('TVA 5,5 % (origine 105,50 EUR TTC)').value).toBe('105,50')
     // Un taux illisible valait zéro : l'avoir partait sans lui.
     const creer = panneau.getByRole<HTMLButtonElement>('button', { name: "Créer l'avoir" })
     expect(creer.disabled).toBe(false)
@@ -283,7 +283,7 @@ describe('Avoir : répartition annoncée et date', () => {
     const panneau = await commencerAvoir()
     fireEvent.click(panneau.getByRole('button', { name: 'Reprendre tout ce qui reste' }))
     const reste20 = panneau.getByLabelText<HTMLInputElement>('TVA 20 % (reste 60,00 EUR TTC)')
-    expect([reste20.value, panneau.getByLabelText<HTMLInputElement>('TVA 5,5 % (origine 105,50 EUR TTC)').value]).toEqual(['60.00', '105.50'])
+    expect([reste20.value, panneau.getByLabelText<HTMLInputElement>('TVA 5,5 % (origine 105,50 EUR TTC)').value]).toEqual(['60,00', '105,50'])
 
     fireEvent.click(panneau.getByRole('button', { name: "Créer l'avoir" }))
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Avoir créé' })))
@@ -666,6 +666,54 @@ describe('Factures : listes des créances et des factures émises', () => {
     fireEvent.change(fiche, { target: { value: '1' } })
     fireEvent.change(fiche, { target: { value: '' } })
     expect(adresse().value).toBe('')
+  })
+
+  it('le nom d’un autre client tapé à la main retire aussi l’adresse et la livraison du premier (suites de FB-T3HXAO)', async () => {
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => String(url).startsWith('/api/comptabilite/clients')
+      ? Response.json({ data: [
+          { id: 1, nom: 'Auberge fictive', type: 'particulier', adresse: null, codePostal: null, ville: null },
+          { id: 2, nom: 'Bistrot fictif', type: 'particulier', adresse: null, codePostal: null, ville: null },
+        ] })
+      : habituel(url, init))
+    await ouvrir()
+    const panneau = onglet('Nouvelle facture')
+    await waitFor(() => expect(panneau.getByLabelText<HTMLSelectElement>('Fiche client').options.length).toBe(3))
+    const adresse = panneau.getByLabelText<HTMLInputElement>('Adresse')
+    const livraison = panneau.getByLabelText<HTMLInputElement>('Adresse de livraison différente de celle du client')
+    /** Le nom se tape lettre à lettre : entre deux clients, aucune fiche ne correspond. */
+    const taper = (nom: string) => {
+      const champ = panneau.getByLabelText('Nom du client *')
+      for (const saisie of ['', nom.slice(0, 4), nom]) fireEvent.change(champ, { target: { value: saisie } })
+      fireEvent.blur(champ)
+    }
+    taper('Auberge fictive')
+    fireEvent.change(adresse, { target: { value: '1 rue des Tests' } })
+    fireEvent.click(livraison)
+    // Le même nom retapé garde la saisie, un autre client la retire.
+    taper('auberge fictive')
+    expect(adresse.value).toBe('1 rue des Tests')
+    taper('Bistrot fictif')
+    expect(adresse.value).toBe('')
+    expect(livraison.checked).toBe(false)
+    // Une adresse tapée sans fiche affichée est celle du client qui vient.
+    taper('Client de passage')
+    fireEvent.change(adresse, { target: { value: '3 chemin saisi' } })
+    taper('Auberge fictive')
+    expect(adresse.value).toBe('3 chemin saisi')
+    // Un nom sans fiche est aussi un autre client.
+    fireEvent.click(livraison)
+    taper('Autre passant')
+    expect(adresse.value).toBe('')
+    expect(livraison.checked).toBe(false)
+    // « Sans fiche » garde le client, donc sa livraison ; un autre nom la retire.
+    taper('Bistrot fictif')
+    fireEvent.click(livraison)
+    fireEvent.change(panneau.getByLabelText('Fiche client'), { target: { value: '' } })
+    fireEvent.blur(panneau.getByLabelText('Nom du client *'))
+    expect(livraison.checked).toBe(true)
+    taper('Troisième passant')
+    expect(livraison.checked).toBe(false)
   })
 
   it('un lien vers une facture l’affiche, même réglée et d’un autre exercice (FB-T3HXAO)', async () => {

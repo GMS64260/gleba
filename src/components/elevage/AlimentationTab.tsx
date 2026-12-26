@@ -56,10 +56,12 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { confirmDialog } from "@/lib/global-dialog"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useDernierChargeur } from "@/hooks/use-chargement"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { verifierPrixAliment, type CategorieAliment } from "@/lib/elevage/prix-aliment-seuils"
 import { symboleDevise, formatMontantDevise, todayLocalISO, formatNombre } from '@/lib/format-utils'
+import { BORNES_FILTRE, jourDeFiltre } from "@/lib/saisie/jour-de-filtre"
 import { MESSAGE_SOIN_FAIT_FUTUR } from '@/lib/interventions/date-realisee'
 import { MESSAGE_REOUVERTURE_PAR_INJECTION, reouvertureParInjection } from '@/lib/elevage/injections'
 import { dateSoinARenvoyer, jourSoin } from '@/lib/elevage/date-soin'
@@ -233,6 +235,7 @@ function labelType(code: string | null | undefined): string {
 }
 
 function StocksSubTab() {
+  const peutEcrire = usePeutEcrire()
   const devise = useDevise()
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
   const { toast } = useToast()
@@ -338,7 +341,7 @@ function StocksSubTab() {
         body: JSON.stringify({ id, stock: parseFloat(newStock) }),
       })
       if (!response.ok) throw new Error('Erreur')
-      toast({ title: "Stock mis a jour" })
+      toast({ title: "Stock mis à jour" })
       setEditingStock(null)
       setNewStock("")
       fetchData()
@@ -482,7 +485,7 @@ function StocksSubTab() {
                           <div className="flex items-center gap-1 justify-end">
                             <ChampNombre step="0.01" min="0" aria-label={`Prix au kilo : ${a.nom}`} value={newPrix} onChange={(e) => setNewPrix(e.target.value)} className="w-24 h-8" autoFocus />
                             <span className="text-xs text-muted-foreground">{"\u20ac"}/kg</span>
-                            <Button size="sm" variant="ghost" aria-label={`Enregistrer le prix : ${a.nom}`} onClick={() => updatePrix(a.id)}>&#10003;</Button>
+                            <Button size="sm" variant="ghost" aria-label={`Enregistrer le prix : ${a.nom}`} disabled={!peutEcrire} onClick={() => updatePrix(a.id)}>&#10003;</Button>
                             <Button size="sm" variant="ghost" aria-label="Annuler" onClick={() => { setEditingPrix(null); setNewPrix("") }}>&times;</Button>
                           </div>
                         ) : (
@@ -491,6 +494,7 @@ function StocksSubTab() {
                           {prixHorsNorme && (
                             <button
                               type="button"
+                              disabled={!peutEcrire}
                               onClick={() => { setEditingPrix(a.id); setNewPrix(a.prix?.toString() || "") }}
                               title={`${prixCheck.message} — cliquez pour corriger`}
                               className="inline-flex items-center rounded-md border border-amber-400 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 hover:bg-amber-100 transition-colors cursor-pointer"
@@ -505,11 +509,12 @@ function StocksSubTab() {
                         {editingStock === a.id ? (
                           <div className="flex items-center gap-1 justify-end">
                             <ChampNombre step="0.1" aria-label={`Stock en kilos : ${a.nom}`} value={newStock} onChange={(e) => setNewStock(e.target.value)} className="w-20 h-8" autoFocus />
-                            <Button size="sm" variant="ghost" aria-label={`Enregistrer le stock : ${a.nom}`} onClick={() => updateStock(a.id)}>&#10003;</Button>
+                            <Button size="sm" variant="ghost" aria-label={`Enregistrer le stock : ${a.nom}`} disabled={!peutEcrire} onClick={() => updateStock(a.id)}>&#10003;</Button>
                             <Button size="sm" variant="ghost" aria-label="Annuler" onClick={() => { setEditingStock(null); setNewStock("") }}>&times;</Button>
                           </div>
                         ) : (
                           <button
+                            disabled={!peutEcrire}
                             onClick={() => { setEditingStock(a.id); setNewStock(stockAffiche !== null ? stockAffiche.toString() : "") }}
                             className={`font-bold hover:underline ${stockNonInitialise ? 'text-orange-600' : stockBas ? 'text-orange-600' : ''}`}
                             title={stockNonInitialise ? "Stock non initialisé — cliquez pour le renseigner" : undefined}
@@ -606,6 +611,7 @@ interface ConsoStats {
 }
 
 export function ConsommationsSubTab({ year }: { year?: number } = {}) {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const filiereSel = useFiliereSelection()
   const [isLoading, setIsLoading] = React.useState(true)
@@ -652,6 +658,9 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
     dispatchConsoForm({ type: "modifier", consommation: c })
   }
 
+  // Une date en cours de frappe n'est pas encore un filtre.
+  const dateDebut = jourDeFiltre(filterDateDebut)
+  const dateFin = jourDeFiltre(filterDateFin)
   const nouvelleLecture = useDerniereDemande()
   const fetchData = React.useCallback(async () => {
     // Changer d'exercice efface les dates : deux lectures partent, seule la dernière compte.
@@ -659,8 +668,8 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
     setIsLoading(true)
     try {
       let url = `/api/elevage/consommations-aliments?limit=500&${parametreAnnee(periode, anneeExercice)}`
-      if (filterDateDebut) url += `&dateDebut=${filterDateDebut}`
-      if (filterDateFin) url += `&dateFin=${filterDateFin}`
+      if (dateDebut) url += `&dateDebut=${dateDebut}`
+      if (dateFin) url += `&dateFin=${dateFin}`
 
       const [consRes, alimRes, lotsRes, animauxRes] = await Promise.all([
         fetch(url),
@@ -687,7 +696,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
     } finally {
       if (estActuelle()) setIsLoading(false)
     }
-  }, [toast, filterDateDebut, filterDateFin, periode, anneeExercice, nouvelleLecture])
+  }, [toast, dateDebut, dateFin, periode, anneeExercice, nouvelleLecture])
 
   React.useEffect(() => { fetchData() }, [fetchData])
 
@@ -853,9 +862,9 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
         )}
         <div className="flex flex-wrap items-center gap-2">
           <Calendar className="h-4 w-4 text-muted-foreground" />
-          <Input type="date" aria-label="Consommations du" value={filterDateDebut} onChange={(e) => setFilterDateDebut(e.target.value)} className="w-[150px]" />
+          <Input type="date" {...BORNES_FILTRE} aria-label="Consommations du" value={filterDateDebut} onChange={(e) => setFilterDateDebut(e.target.value)} className="w-[150px]" />
           <span className="text-muted-foreground">au</span>
-          <Input type="date" aria-label="Consommations jusqu'au" value={filterDateFin} onChange={(e) => setFilterDateFin(e.target.value)} className="w-[150px]" />
+          <Input type="date" {...BORNES_FILTRE} aria-label="Consommations jusqu'au" value={filterDateFin} onChange={(e) => setFilterDateFin(e.target.value)} className="w-[150px]" />
           {(filterDateDebut || filterDateFin) && (
             <Button variant="ghost" size="sm" onClick={() => { setFilterDateDebut(""); setFilterDateFin("") }}>Effacer</Button>
           )}
@@ -963,7 +972,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
                         <Button variant="ghost" size="sm" onClick={() => handleEditConso(c)} title="Modifier" className="text-slate-600 hover:text-slate-900">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
-                        <Button variant="ghost" size="sm" onClick={() => setDeletingConsoId(c.id)} className="text-red-600 hover:text-red-700" title="Supprimer">
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => setDeletingConsoId(c.id)} className="text-red-600 hover:text-red-700" title="Supprimer">
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       </div>
@@ -1161,6 +1170,7 @@ function lotPharmacieFormVide() {
 }
 
 function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, year }: { initialAnimalId?: string | null; initialOpen?: boolean; onOpened?: () => void; year?: number }) {
+  const peutEcrire = usePeutEcrire()
   const devise = useDevise()
   const symbole = devise === null ? "—" : symboleDevise(devise)
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
@@ -2481,7 +2491,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
                   <TableRow key={soin.id} className={!soin.fait ? (enRetard ? "bg-red-50" : "bg-blue-50") : ""}>
                     <TableCell>
                       <div className="flex items-center gap-0.5">
-                        <Button variant="ghost" size="sm" onClick={() => toggleFait(soin.id, soin.fait)} title={titreCoche(etatProtocole(soin), soin)} className={classeCoche(etatProtocole(soin))}>
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => toggleFait(soin.id, soin.fait)} title={titreCoche(etatProtocole(soin), soin)} className={classeCoche(etatProtocole(soin))}>
                           <Check className="h-4 w-4" />
                         </Button>
                         <Button variant="ghost" size="sm" onClick={() => handleEditSoin(soin)} title="Modifier" className="text-slate-600 hover:text-slate-900">
@@ -2524,15 +2534,15 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
                               </span>
                               {injection.statut === "a_faire" ? (
                                 <>
-                                  <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[11px]" onClick={() => changerInjection(soin.id, injection, "realisee")}>Faite</Button>
-                                  <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[11px]" onClick={() => changerInjection(soin.id, injection, "annulee")}>Annuler</Button>
+                                  <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[11px]" disabled={!peutEcrire} onClick={() => changerInjection(soin.id, injection, "realisee")}>Faite</Button>
+                                  <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[11px]" disabled={!peutEcrire} onClick={() => changerInjection(soin.id, injection, "annulee")}>Annuler</Button>
                                 </>
                               ) : (
                                 <>
                                   {injection.statut === "realisee" && (
                                     <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[11px]" onClick={() => ouvrirDatation(soin.id, injection)} title={`Corriger la date réelle de l'injection n°${injection.numero}`}>Corriger la date</Button>
                                   )}
-                                  <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[11px]" onClick={() => changerInjection(soin.id, injection, "a_faire")}>Rouvrir</Button>
+                                  <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[11px]" disabled={!peutEcrire} onClick={() => changerInjection(soin.id, injection, "a_faire")}>Rouvrir</Button>
                                 </>
                               )}
                             </div>
@@ -2612,7 +2622,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
                         </div>
                       </div>
                       <div className="flex items-center gap-0.5 shrink-0">
-                        <Button variant="ghost" size="sm" onClick={() => toggleFait(soin.id, soin.fait)} title={titreCoche(etatProtocole(soin), soin)} className={classeCoche(etatProtocole(soin))}>
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => toggleFait(soin.id, soin.fait)} title={titreCoche(etatProtocole(soin), soin)} className={classeCoche(etatProtocole(soin))}>
                           <Check className="h-4 w-4" />
                         </Button>
                         <Button variant="ghost" size="sm" onClick={() => handleEditSoin(soin)} title="Modifier" className="text-slate-600">
@@ -2640,15 +2650,15 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
                             </span>
                             {injection.statut === "a_faire" ? (
                               <div className="flex gap-1 shrink-0">
-                                <Button type="button" variant="outline" size="sm" className="h-8 px-2 text-xs" onClick={() => changerInjection(soin.id, injection, "realisee")}>Injection faite</Button>
-                                <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => changerInjection(soin.id, injection, "annulee")}>Annuler</Button>
+                                <Button type="button" variant="outline" size="sm" className="h-8 px-2 text-xs" disabled={!peutEcrire} onClick={() => changerInjection(soin.id, injection, "realisee")}>Injection faite</Button>
+                                <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" disabled={!peutEcrire} onClick={() => changerInjection(soin.id, injection, "annulee")}>Annuler</Button>
                               </div>
                             ) : (
                               <div className="flex gap-1 shrink-0">
                                 {injection.statut === "realisee" && (
                                   <Button type="button" variant="outline" size="sm" className="h-8 px-2 text-xs" onClick={() => ouvrirDatation(soin.id, injection)} title={`Corriger la date réelle de l'injection n°${injection.numero}`}>Corriger la date</Button>
                                 )}
-                                <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => changerInjection(soin.id, injection, "a_faire")}>Rouvrir</Button>
+                                <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" disabled={!peutEcrire} onClick={() => changerInjection(soin.id, injection, "a_faire")}>Rouvrir</Button>
                               </div>
                             )}
                           </div>

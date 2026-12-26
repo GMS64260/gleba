@@ -204,6 +204,13 @@ describe('B4/B5 — noms de cultures et récoltes', () => {
     )
   })
 
+  it("à dates égales, l'ordre des récoltes, factures, devis et soins ne change pas d'une recherche à l'autre", async () => {
+    const lire = vi.fn<(demande: { orderBy: unknown }) => Promise<unknown[]>>(async () => [])
+    for (const modele of ['recolte', 'facture', 'documentCommercial', 'soinAnimal']) mocks.db[modele] = { findMany: lire }
+    await GET(new NextRequest('http://localhost/api/search?q=fictif'))
+    expect(lire.mock.calls.map(([demande]) => demande.orderBy)).toEqual(Array(4).fill([{ date: 'desc' }, { id: 'desc' }]))
+  })
+
   // Équipe debug : le résultat ouvrait le tableau de bord de la boutique, où le produit n'est pas.
   it("ouvre un produit de la boutique sur l'onglet Produits", async () => {
     acces.ouvert = true

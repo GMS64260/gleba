@@ -799,6 +799,7 @@ function CulturesIrriguerContent() {
                             <div className="flex items-start sm:items-center gap-3 flex-1 min-w-0">
                               <Checkbox
                                 checked={culture.aIrriguer || false}
+                                disabled={!peutEcrire}
                                 onCheckedChange={() => toggleIrrigation(culture.id, culture.aIrriguer)}
                                 className="mt-1 sm:mt-0"
                                 aria-label={libelleCoche}

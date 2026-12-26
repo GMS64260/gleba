@@ -106,6 +106,24 @@ describe('Paramètres : plan du jardin', () => {
     expect(screen.queryByText(/pas encore enregistrés/)).toBeNull()
   })
 
+  it('un texte qui n’est pas une couleur n’est pas enregistré, et l’écran dit lequel', async () => {
+    ouvrir('jardin')
+    fireEvent.change(screen.getByLabelText('Planches, code de la couleur'), { target: { value: 'vert' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Enregistrer' }).find((b) => b.parentElement!.textContent!.includes('Réinitialiser'))!)
+    expect(toast).toHaveBeenCalledWith({
+      variant: 'destructive', title: 'Réglages non enregistrés',
+      description: 'La couleur des planches n’est pas reconnue. Choisissez-la dans la pastille, ou écrivez un code comme #8B5A2B.',
+    })
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PUT')).toEqual([])
+  })
+
+  it.each(['couleur des planches', 'la couleur d’une planche', 'Image de fond'])('la recherche « %s » mène au plan du jardin', (saisie) => {
+    ouvrir('carnet')
+    fireEvent.change(screen.getByLabelText('Rechercher un réglage'), { target: { value: saisie } })
+    expect(screen.queryByText(/Aucun réglage trouvé/)).toBeNull()
+    expect(screen.getByRole('navigation', { name: 'Rubriques des paramètres' }).textContent).toBe('Plan du jardin')
+  })
+
   it('une couleur choisie avant la réponse du serveur n’est pas effacée par elle', async () => {
     let arriver = () => {}
     const attente = new Promise<void>((r) => { arriver = r })

@@ -16,6 +16,7 @@ vi.mock('@/lib/auth-utils', () => ({
 import prisma from '@/lib/prisma'
 import { listerForum } from '@/lib/encyclopedie/forum'
 import { GET as listerCultures } from '@/app/api/cultures/route'
+import { GET as listerItps } from '@/app/api/itps/route'
 import { idsSansAccent, type TypeTexte } from './sans-accent.server'
 
 const TOUS: TypeTexte[] = [
@@ -70,6 +71,16 @@ describe.skipIf(!active)('textes du compte cherchés sans accent', () => {
     await prisma.client.createMany({ data: [1, 2, 3].map((n) => ({ userId: moi, nom: `Élise ${n}` })) })
     expect((await idsSansAccent(moi, 'elise', ['client'], 2)).client).toHaveLength(2)
     expect((await idsSansAccent(moi, 'elise', ['client'])).client).toHaveLength(3)
+  })
+
+  it('les notes d’un itinéraire se cherchent sans accents, celles d’un autre compte ne sortent pas', async () => {
+    const note = (userId: string) => ({ userId, nom: `Essai ${userId}`, nomNormalise: `essai ${userId}`, notes: 'Semis serré, rendement élevé en année tempérée' })
+    const mien = await prisma.iTP.create({ data: note(moi) })
+    await prisma.iTP.create({ data: note(autre) })
+    for (const saisie of ['rendement eleve', 'ANNÉE TEMPÉRÉE']) {
+      const { data } = await (await listerItps(new NextRequest(`http://localhost/api/itps?search=${encodeURIComponent(saisie)}`))).json()
+      expect(data.map((i: { id: string }) => i.id)).toEqual([mien.id])
+    }
   })
 
   it('le forum et la liste des cultures s’en servent', async () => {

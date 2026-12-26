@@ -3077,7 +3077,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                     <Button
                       size="sm"
                       onClick={rattacherPlanchesSansParcelle}
-                      disabled={rattachementEnCours}
+                      disabled={!peutEcrire || rattachementEnCours}
                     >
                       {rattachementEnCours
                         ? "Rattachement…"
@@ -3106,7 +3106,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                       Sans parcelle, ils n&apos;apparaissent sur le plan d&apos;aucune parcelle et leurs lots de récolte sont numérotés sans parcelle.
                     </p>
                     <div className="mt-2 flex flex-wrap gap-2">
-                      <Button size="sm" onClick={rattacherArbresSansParcelle} disabled={rattachementArbresEnCours}>
+                      <Button size="sm" onClick={rattacherArbresSansParcelle} disabled={!peutEcrire || rattachementArbresEnCours}>
                         {rattachementArbresEnCours ? "Rattachement…" : `Rattacher à ${parcelleCibleArbres.nom}`}
                       </Button>
                       {/* D348 — le bandeau recouvre le haut du plan : au téléphone,
@@ -4559,6 +4559,8 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                   <span>{Math.round(fond.opacity * 100)}%</span>
                 </Label>
                 <Slider
+                  aria-label="Opacité du fond de plan"
+                  aria-valuetext={`${Math.round(fond.opacity * 100)} %`}
                   value={[fond.opacity]}
                   onValueChange={([v]) => majReglages({ opacity: v })}
                   min={0.1}
@@ -4572,6 +4574,8 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                   <span>{Math.round(fond.rotation)}°</span>
                 </Label>
                 <Slider
+                  aria-label="Rotation du fond de plan"
+                  aria-valuetext={`${Math.round(fond.rotation)} degrés`}
                   value={[fond.rotation]}
                   onValueChange={([v]) => majReglages({ rotation: v })}
                   min={-180}

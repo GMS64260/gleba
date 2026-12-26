@@ -32,7 +32,7 @@ import { confirmDialog } from '@/lib/global-dialog'
 import { todayLocalISO } from '@/lib/format-utils'
 import { useIsDemoAccount } from '@/hooks/use-is-demo'
 import { MESSAGES_REFUS_DEMO } from '@/lib/demo'
-import { refusReglagesPlan } from '@/lib/jardin/reglages-plan'
+import { refusReglagesPlan, type CleCouleurPlan } from '@/lib/jardin/reglages-plan'
 import { DEFAULT_NOTIF_PREFS, parseNotifPrefs, type NotifPrefs } from '@/lib/notifications/prefs'
 import {
   BRIEFING_AUTO_PAR_DEFAUT,
@@ -54,6 +54,9 @@ const RUBRIQUES_PARAMETRES = [
 
 type RubriqueParametres = typeof RUBRIQUES_PARAMETRES[number]['id']
 
+/** Mots de liaison, sans accents : « couleur des planches » cherche « couleur » et « planches ». */
+const PETITS_MOTS = new Set(['a', 'au', 'aux', 'd', 'de', 'des', 'du', 'en', 'et', 'l', 'la', 'le', 'les', 'ma', 'mes', 'mon', 'pour', 'sur', 'un', 'une'])
+
 function texteRechercheReglages(texte: string) {
   return texte.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('fr-FR')
 }
@@ -69,6 +72,19 @@ function rubriqueDepuisCible(cible: string | null): RubriqueParametres | null {
   if (['mcp', 'api'].includes(id)) return 'connexions'
   if (id === 'plan') return 'jardin'
   return null
+}
+
+/** Pastille et code d'une couleur du plan : deux champs pour une même valeur, chacun avec son nom. */
+function ChampCouleur({ libelle, cle, valeur, onChange }: { libelle: string; cle: CleCouleurPlan; valeur: string; onChange: (valeurs: Partial<GardenSettings>) => void }) {
+  return (
+    <div>
+      <label htmlFor={`jardin-${cle}`} className="block text-sm text-slate-600 mb-1">{libelle}</label>
+      <div className="flex gap-2">
+        <input id={`jardin-${cle}`} type="color" name={cle} value={valeur} onChange={(e) => onChange({ [cle]: e.target.value })} className="h-10 w-14 rounded border border-slate-300 cursor-pointer" />
+        <input type="text" aria-label={`${libelle}, code de la couleur`} value={valeur} onChange={(e) => onChange({ [cle]: e.target.value.trim() })} className="flex-1 min-w-0 rounded-md border border-slate-300 px-3 py-2 text-sm" />
+      </div>
+    </div>
+  )
 }
 
 function PanneauParametres({ id, active, children }: { id: RubriqueParametres; active: RubriqueParametres; children: React.ReactNode }) {
@@ -105,7 +121,7 @@ function ParametresContent() {
   const queryParametres = useSearchParams().toString()
   const [rubrique, setRubrique] = React.useState<RubriqueParametres>('carnet')
   const [rechercheReglages, setRechercheReglages] = React.useState('')
-  const termesReglages = texteRechercheReglages(rechercheReglages).trim().split(/\s+/).filter(Boolean)
+  const termesReglages = texteRechercheReglages(rechercheReglages).split(/[\s'’]+/).filter(mot => mot && !PETITS_MOTS.has(mot))
   const rubriquesFiltrees = RUBRIQUES_PARAMETRES.filter(item => {
     const texte = texteRechercheReglages(`${item.titre} ${item.description} ${item.mots}`)
     return termesReglages.every(terme => texte.includes(terme))
@@ -770,66 +786,9 @@ function ParametresContent() {
             <div>
               <h4 className="text-sm font-medium text-slate-900 mb-3">Couleurs</h4>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-sm text-slate-600 mb-1">Planches</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="color"
-                      name="plancheColor"
-                      value={settings.plancheColor}
-                      onChange={handleChange}
-                      className="h-10 w-14 rounded border border-slate-300 cursor-pointer"
-                    />
-                    <input
-                      type="text"
-                      value={settings.plancheColor}
-                      onChange={(e) =>
-                        changer({ plancheColor: e.target.value })
-                      }
-                      className="flex-1 min-w-0 rounded-md border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-sm text-slate-600 mb-1">Sélection</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="color"
-                      name="plancheSelectedColor"
-                      value={settings.plancheSelectedColor}
-                      onChange={handleChange}
-                      className="h-10 w-14 rounded border border-slate-300 cursor-pointer"
-                    />
-                    <input
-                      type="text"
-                      value={settings.plancheSelectedColor}
-                      onChange={(e) =>
-                        changer({ plancheSelectedColor: e.target.value })
-                      }
-                      className="flex-1 min-w-0 rounded-md border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-sm text-slate-600 mb-1">Grille</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="color"
-                      name="gridColor"
-                      value={settings.gridColor}
-                      onChange={handleChange}
-                      className="h-10 w-14 rounded border border-slate-300 cursor-pointer"
-                    />
-                    <input
-                      type="text"
-                      value={settings.gridColor}
-                      onChange={(e) =>
-                        changer({ gridColor: e.target.value })
-                      }
-                      className="flex-1 min-w-0 rounded-md border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  </div>
-                </div>
+                <ChampCouleur libelle="Planches" cle="plancheColor" valeur={settings.plancheColor} onChange={changer} />
+                <ChampCouleur libelle="Sélection" cle="plancheSelectedColor" valeur={settings.plancheSelectedColor} onChange={changer} />
+                <ChampCouleur libelle="Grille" cle="gridColor" valeur={settings.gridColor} onChange={changer} />
               </div>
             </div>
 

@@ -17,6 +17,7 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import { statsAvisPourRefs } from '@/lib/avis/stats-liste'
 import { visibiliteReferentiel, attributionCreation, masquerEntree, originePourBadge } from '@/lib/referentiel-communaute'
 import { normalizeReferentielKey } from '@/lib/normalize'
+import { idsItpTexteSansAccent } from '@/lib/recherche/sans-accent.server'
 import {
   conflitNomItp,
   doublonVisibleItp,
@@ -161,6 +162,7 @@ export async function GET(request: NextRequest) {
         { notes: { contains: search, mode: 'insensitive' } },
         { sourceReference: { contains: search, mode: 'insensitive' } },
         { contexteClimatique: { contains: search, mode: 'insensitive' } },
+        { id: { in: await idsItpTexteSansAccent(search) } },
         { espece: { id: { contains: search, mode: 'insensitive' } } },
         { espece: { nom: { contains: search, mode: 'insensitive' } } },
       ]

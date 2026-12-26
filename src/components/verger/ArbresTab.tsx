@@ -31,6 +31,7 @@ import { DataTable } from "@/components/tables/DataTable"
 import { Combobox } from "@/components/ui/combobox"
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { GpsPositionButton } from "@/components/gps/GpsPositionButton"
 import { GpsMapPickerDialog } from "@/components/gps/GpsMapPickerDialog"
 import { ReleveGpsDialog } from "@/components/verger/ReleveGpsDialog"
@@ -167,7 +168,9 @@ function ActionsArbre({ arbre, onGenererCalendrier, onDupliquer, mobile = false 
   onDupliquer: (arbre: Arbre, nombre: number, recopierAchat: boolean) => void
   mobile?: boolean
 }) {
+  const peutEcrire = usePeutEcrire()
   const [open, setOpen] = React.useState(false)
+  if (!peutEcrire) return null
   const actions = (
     <div className={mobile ? "grid gap-1" : "flex items-center gap-1"}>
       <MenuDuplicationArbre arbre={arbre} onDupliquer={(nombre, recopierAchat) => {
@@ -351,6 +354,7 @@ function makeColumns(
 }
 
 export function ArbresTab() {
+  const peutEcrire = usePeutEcrire()
   const router = useRouter()
   const { toast } = useToast()
   const { data: session } = useSession()
@@ -1023,7 +1027,7 @@ export function ArbresTab() {
           variant="outline"
           size="sm"
           onClick={() => setReleveGpsOpen(true)}
-          disabled={isLoading || arbresSansGps.length === 0}
+          disabled={!peutEcrire || isLoading || arbresSansGps.length === 0}
           className="text-lime-700 border-lime-300 hover:bg-lime-50 hover:text-lime-800"
           title={
             arbresSansGps.length > 0
@@ -1112,7 +1116,7 @@ export function ArbresTab() {
             </Select>
             <Button
               size="sm"
-              disabled={!bulkParcelleId || bulkSaving}
+              disabled={!peutEcrire || !bulkParcelleId || bulkSaving}
               onClick={() => handleBulkParcelle(rows, clearSelection)}
             >
               {bulkSaving ? "Rattachement…" : "Rattacher"}
@@ -1134,14 +1138,14 @@ export function ArbresTab() {
                 <p className="font-medium">{lot.nom} · {lot.espece}{lot.variete ? ` ${lot.variete}` : ""}</p>
                 {lot.notes && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{lot.notes}</p>}
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <ChampNombre entier aria-label={`Effectif ${lot.nom}`} min="1" step="1" value={draft.effectif} onChange={(e) => noter({ effectif: e.target.value })} />
-                  <Select value={draft.parcelleGeoId} onValueChange={(value) => noter({ parcelleGeoId: value })}>
+                  <ChampNombre entier aria-label={`Effectif ${lot.nom}`} disabled={!peutEcrire} min="1" step="1" value={draft.effectif} onChange={(e) => noter({ effectif: e.target.value })} />
+                  <Select value={draft.parcelleGeoId} disabled={!peutEcrire} onValueChange={(value) => noter({ parcelleGeoId: value })}>
                     <SelectTrigger aria-label={`Parcelle de ${lot.nom}`}><SelectValue /></SelectTrigger>
                     <SelectContent>{parcelles.filter(estParcelleVerger).map((p) => <SelectItem key={p.id} value={p.id}>{p.nom}</SelectItem>)}</SelectContent>
                   </Select>
                 </div>
                 {modifie && <p className="text-xs text-amber-800">Modifications non enregistrées.</p>}
-                <Button size="sm" variant="outline" aria-label={`Enregistrer le lot ${lot.nom}`} disabled={lotEnCours !== null} onClick={async () => {
+                <Button size="sm" variant="outline" aria-label={`Enregistrer le lot ${lot.nom}`} disabled={!peutEcrire || lotEnCours !== null} onClick={async () => {
                   setLotEnCours(lot.id)
                   try {
                     // Seuls les champs changés partent : l'autre garde sa valeur en base,

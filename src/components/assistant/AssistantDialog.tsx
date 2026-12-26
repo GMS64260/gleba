@@ -536,6 +536,7 @@ export function AssistantDialog({ open, onOpenChange, onCreation }: AssistantDia
                     key={stepDef.label}
                     type="button"
                     disabled={!isClickable}
+                    aria-current={isCurrent ? "step" : undefined}
                     onClick={() => isClickable && goToStep(stepNum)}
                     className={`flex flex-col items-center gap-1 text-xs transition-colors ${
                       isClickable ? 'cursor-pointer' : 'cursor-default'
@@ -562,7 +563,8 @@ export function AssistantDialog({ open, onOpenChange, onCreation }: AssistantDia
                         <stepDef.icon className="h-3 w-3" />
                       )}
                     </div>
-                    <span className="hidden sm:inline">{stepDef.label}</span>
+                    {/* Masqué au téléphone pour la place, mais toujours lu. */}
+                    <span className="sr-only sm:not-sr-only">{stepDef.label}</span>
                   </button>
                 )
               })}

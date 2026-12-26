@@ -15,8 +15,9 @@ import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useSession } from "next-auth/react"
-import { ajouterOperation, lireFile, lireTachesCachees, oublierAutreActeur, sansTachesEnFile, sauverTaches, synchroniserOperations, type PorteeTournee, type TacheTournee } from "@/lib/elevage/offline-tournee"
+import { ajouterOperation, lireFile, lireTachesCachees, oublierAutreActeur, sansTachesEnFile, sauverTaches, synchroniserOperations, type BilanSynchronisation, type PorteeTournee, type RefusTournee, type TacheTournee } from "@/lib/elevage/offline-tournee"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { CATEGORIES_TACHE, CIBLE_EXPLOITATION, cibleTache, nomAnimal, nomLot } from "@/lib/elevage/cible"
 
@@ -25,6 +26,14 @@ const PRIORITES: Record<string, string> = {
   normale: 'Normale',
   haute: 'Haute',
   urgente: 'Urgente',
+}
+
+/** Pourquoi une tâche reste en file alors que le réseau est là. */
+function raisonAttente(attente: BilanSynchronisation['attente']): string {
+  if (!attente) return 'Le serveur n’a pas répondu. Touchez « Actualiser » pour réessayer.'
+  if (attente.statut === 401) return 'Votre session a expiré. Reconnectez-vous, puis rouvrez la tournée : la tâche partira.'
+  if (attente.statut === 403 && attente.message) return attente.message
+  return 'Le serveur ne l’a pas enregistrée. Touchez « Actualiser » pour réessayer.'
 }
 
 const localDateTime = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16) }
@@ -47,6 +56,7 @@ const KINDS_TOURNEE = new Set(['soin_retard', 'soin_planifie', 'mise_bas', 'fene
 
 export default function TourneePage() {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const id = React.useId()
   const [tasks, setTasks] = React.useState<TacheTournee[]>([])
   const [echeances, setEcheances] = React.useState<EcheanceAgenda[]>([])
@@ -96,11 +106,17 @@ export default function TourneePage() {
   // ne relance pas le chargement de la tournée.
   const toastRef = React.useRef(toast)
   toastRef.current = toast
-  const annoncerRejets = React.useCallback((n: number) => {
+  // Un envoi emporte toute la file : le refus d'une tâche peut revenir à l'appui
+  // suivant. Celui de la tâche refusée ne doit pas alors annoncer un succès.
+  const refusees = React.useRef(new Set<string>())
+  const annoncerRejets = React.useCallback((refus: RefusTournee[]) => {
+    refus.forEach((r) => refusees.current.add(r.clientOperationId))
+    const n = refus.length
+    const raisons = [...new Set(refus.map((r) => r.message))]
     toastRef.current({
       variant: 'destructive',
-      title: n > 1 ? `${n} acquittements refusés` : 'Un acquittement refusé',
-      description: 'La tâche a été supprimée ou modifiée entre-temps. Vérifiez la tournée.',
+      title: n > 1 ? `${n} tâches non enregistrées` : 'Tâche non enregistrée',
+      description: (raisons.length === 1 && raisons[0]) || 'La tâche a été supprimée ou modifiée entre-temps. Vérifiez la tournée.',
     })
   }, [])
 
@@ -111,9 +127,9 @@ export default function TourneePage() {
     await refresh()
     if (!navigator.onLine) return
     try {
-      const { envoyees, rejetees } = await synchroniserOperations()
-      if (rejetees > 0) annoncerRejets(rejetees)
-      if (envoyees > 0 || rejetees > 0) await refresh()
+      const { envoyees, refus = [] } = await synchroniserOperations()
+      if (refus.length > 0) annoncerRejets(refus)
+      if (envoyees > 0 || refus.length > 0) await refresh()
     } catch { /* base locale illisible : la file reste pour la prochaine fois */ }
   }, [refresh, annoncerRejets])
 
@@ -181,12 +197,16 @@ export default function TourneePage() {
       return
     }
     setTasks(current => current.filter(t => t.id !== task.id))
-    if (online) {
-      const { rejetees } = await synchroniserOperations()
-      if (rejetees > 0) annoncerRejets(rejetees)
-    }
-    setQueued((await lireFile(acteurRef.current)).length)
-    toast({ title: online ? 'Tâche acquittée' : 'Tâche conservée hors connexion', description: online ? undefined : 'Elle sera synchronisée au retour du réseau.' })
+    const { refus = [], attente } = online ? await synchroniserOperations() : {}
+    if (refus.length > 0) annoncerRejets(refus)
+    const file = await lireFile(acteurRef.current)
+    setQueued(file.length)
+    // Le succès se lit dans la file : « Tâche acquittée » s'affichait aussi quand
+    // le serveur l'avait refusée ou n'avait pas répondu (FB-MEN7W7).
+    if (refus.length > 0 || refusees.current.has(op.clientOperationId)) { /* refus déjà annoncé */ }
+    else if (!online) toast({ title: 'Tâche conservée hors connexion', description: 'Elle sera synchronisée au retour du réseau.' })
+    else if (file.some((o) => o.clientOperationId === op.clientOperationId)) toast({ title: 'Tâche conservée, pas encore envoyée', description: raisonAttente(attente) })
+    else toast({ title: 'Tâche acquittée' })
     if (online) await refresh()
   }
 
@@ -348,7 +368,7 @@ export default function TourneePage() {
               </Badge>
             </div>
           </CardHeader>
-          {e.action?.soinId && (
+          {peutEcrire && e.action?.soinId && (
             <CardContent className="pt-0">
               <Button className="w-full min-h-12" variant="outline" aria-label={`${e.action.injectionId ? 'Injection faite' : 'Soin fait'} : ${e.titre}`} onClick={() => validerEcheance(e)}>
                 <Check aria-hidden="true" className="h-5 w-5 mr-2" />{e.action.injectionId ? 'Injection faite' : 'Soin fait'}
@@ -360,6 +380,6 @@ export default function TourneePage() {
     </div>}
     <div className="space-y-3">
     <h2 className="text-lg font-semibold">Tâches terrain</h2>
-    {tasks.map(task => <Card key={task.id} className={task.priorite === 'urgente' ? 'border-red-400' : ''}><CardHeader className="pb-2"><div className="flex justify-between gap-3"><div className="min-w-0"><CardTitle className="break-words text-lg">{task.titre}</CardTitle><p className="break-words font-medium">{cibleTache(task)}</p><CardDescription>{new Date(task.prochaineEcheance).toLocaleString('fr-FR')} · {CATEGORIES_TACHE[task.categorie] ?? task.categorie}{task.recurrenceJours ? ` · tous les ${task.recurrenceJours} j` : ''}</CardDescription></div><Badge variant={task.priorite === 'urgente' ? 'destructive' : 'outline'}>{PRIORITES[task.priorite] ?? task.priorite}</Badge></div></CardHeader><CardContent><p className="mb-3 text-sm">{task.description}</p><Button className="w-full min-h-12" aria-label={`Fait : ${task.titre}, ${cibleTache(task)}`} onClick={() => terminer(task)}><Check aria-hidden="true" className="h-5 w-5 mr-2" />Fait</Button></CardContent></Card>)}{!tasks.length && <Card><CardContent className="py-12 text-center text-muted-foreground">{echeances.length > 0 ? 'Aucune tâche terrain planifiée — voir les échéances ci-dessus.' : echeancesNonChargees ? 'Aucune tâche terrain planifiée.' : 'Aucune tâche à réaliser dans les sept prochains jours.'}</CardContent></Card>}</div>
+    {tasks.map(task => <Card key={task.id} className={task.priorite === 'urgente' ? 'border-red-400' : ''}><CardHeader className="pb-2"><div className="flex justify-between gap-3"><div className="min-w-0"><CardTitle className="break-words text-lg">{task.titre}</CardTitle><p className="break-words font-medium">{cibleTache(task)}</p><CardDescription>{new Date(task.prochaineEcheance).toLocaleString('fr-FR')} · {CATEGORIES_TACHE[task.categorie] ?? task.categorie}{task.recurrenceJours ? ` · tous les ${task.recurrenceJours} j` : ''}</CardDescription></div><Badge variant={task.priorite === 'urgente' ? 'destructive' : 'outline'}>{PRIORITES[task.priorite] ?? task.priorite}</Badge></div></CardHeader><CardContent><p className="mb-3 text-sm">{task.description}</p>{peutEcrire && <Button className="w-full min-h-12" aria-label={`Fait : ${task.titre}, ${cibleTache(task)}`} onClick={() => terminer(task)}><Check aria-hidden="true" className="h-5 w-5 mr-2" />Fait</Button>}</CardContent></Card>)}{!tasks.length && <Card><CardContent className="py-12 text-center text-muted-foreground">{echeances.length > 0 ? 'Aucune tâche terrain planifiée — voir les échéances ci-dessus.' : echeancesNonChargees ? 'Aucune tâche terrain planifiée.' : 'Aucune tâche à réaliser dans les sept prochains jours.'}</CardContent></Card>}</div>
   </main></div>
 }

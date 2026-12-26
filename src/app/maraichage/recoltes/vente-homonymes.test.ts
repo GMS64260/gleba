@@ -63,6 +63,16 @@ describe("vendre une récolte à un client homonyme", () => {
     expect(envois[0]).toMatchObject({ url: "/api/recoltes/31", statut: "vendu", clientId: 902, clientNom: "Camille Martin", prixTotal: 30 })
   })
 
+  it("la quantité préremplie se lit avec la virgule, et la corbeille dit ce qu'elle supprime", async () => {
+    recolte.quantite = 9.715
+    try {
+      render(createElement(RecoltesPage))
+      expect(await screen.findByRole("button", { name: "Supprimer la récolte : Carotte fictive, 01/12/2026" })).toBeTruthy()
+      fireEvent.click(screen.getByRole("button", { name: "Vendre" }))
+      expect(screen.getByLabelText<HTMLInputElement>(/^Quantité vendue/).value).toBe("9,715")
+    } finally { recolte.quantite = 10 }
+  })
+
   it("le nom seul, porté par deux fiches, n'envoie rien et demande de choisir", async () => {
     fireEvent.change(await ouvrirVente(), { target: { value: "camille martin" } })
     fireEvent.click(screen.getByRole("button", { name: "Confirmer la vente" }))

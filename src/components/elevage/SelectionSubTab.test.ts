@@ -18,6 +18,7 @@ const animal = (id: number, nom: string, sexe: string, espece: string, filiere: 
 const ANIMAUX = [
   animal(1, "Chienne", "femelle", "chien", "compagnie"), animal(2, "Chien", "male", "chien", "compagnie"),
   animal(3, "Chatte", "femelle", "chat", "compagnie"), animal(4, "Jument", "femelle", "cheval", "equin"),
+  animal(5, "Étalon poney", "male", "poney_shetland", "equin"),
 ]
 const fetchMock = vi.fn<typeof fetch>()
 let repondreCoi: ((r: Response) => void) | null = null
@@ -69,6 +70,15 @@ describe("Sélection : un animal sorti de la liste n'est plus choisi", () => {
     choisir("Choisir la femelle…", "3")
     expect(liste("Choisir le mâle…").value).toBe("")
     expect((screen.getByRole("button", { name: "Vérifier la compatibilité" }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it("un étalon poney se propose à une jument", async () => {
+    etat.filiere = "equin"
+    render(createElement(SelectionSubTab))
+    await screen.findAllByRole("option", { name: "Jument" })
+    choisir("Choisir la femelle…", "4")
+    choisir("Choisir le mâle…", "5")
+    expect(liste("Choisir le mâle…").value).toBe("5")
   })
 
   it("une réponse arrivée après un changement d'animal ne s'affiche pas", async () => {

@@ -130,6 +130,13 @@ describe('GET /api/interventions — heures et coût réalisés', () => {
     expect(date.lte.getTime()).toBeGreaterThanOrEqual(new Date(2026, 11, 31).getTime())
   })
 
+  it.each(['dateFrom=20266-12-19', 'dateTo=2026-02-31', 'dateFrom=2026-12-19&dateTo=demain'])('refuse une date illisible sans interroger la base (%s)', async (periode) => {
+    const reponse = await GET(new NextRequest(`http://localhost/api/interventions?annee=2026&${periode}`))
+    expect(reponse.status).toBe(400)
+    expect((await reponse.json()).error).toContain('année à quatre chiffres')
+    expect(mocks.intervention.findMany).not.toHaveBeenCalled()
+  })
+
   it('nomme l’espèce personnelle d’un arrosage noté, sans son identifiant', async () => {
     mocks.irrigationPlanifiee.findMany.mockResolvedValue([{
       id: 3, cultureId: 7, datePrevue: new Date('2026-07-02T00:00:00Z'), dateEffective: null, fait: true, notes: null,

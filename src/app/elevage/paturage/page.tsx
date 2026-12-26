@@ -4,6 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 import { ArrowLeft, Droplets, Fence, Leaf, MoveRight } from "lucide-react"
 import { AppHeader } from "@/components/shell/AppHeader"
+import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -160,6 +161,6 @@ export default function PaturagePage() {
   return <div className="min-h-screen bg-slate-50"><AppHeader current="elevage" /><main className="mx-auto max-w-6xl p-3 sm:p-6 space-y-4">
     <div className="flex flex-wrap justify-between gap-3"><div><Button asChild variant="ghost" size="sm"><Link href="/elevage"><ArrowLeft className="h-4 w-4 mr-1" />Élevage</Link></Button><h1 className="text-2xl font-bold">Pâturage & rotations</h1><p className="text-sm text-muted-foreground">Chargement, occupation, repos, fourrage, eau et clôtures.</p></div><Dialog open={moveOpen} onOpenChange={setMoveOpen}><DialogTrigger asChild><Button><MoveRight className="h-4 w-4 mr-2" />Déplacer un lot</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>Rotation de pâturage</DialogTitle></DialogHeader><form onSubmit={deplacer} className="space-y-3"><div><Label>Lot</Label><Select value={lotId} onValueChange={setLotId}><SelectTrigger><SelectValue placeholder="Choisir" /></SelectTrigger><SelectContent>{allLots.map(l => <SelectItem key={l.id} value={String(l.id)}>{l.nom || `Lot #${l.id}`} · {l.quantiteActuelle} têtes</SelectItem>)}</SelectContent></Select></div><div><Label>Destination</Label><Select value={destination} onValueChange={setDestination}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">Sortie de parcelle</SelectItem>{parcelles.map(p => <SelectItem key={p.id} value={p.id}>{p.nom}</SelectItem>)}</SelectContent></Select></div><Button type="submit" disabled={!lotId || isSubmitting}>{isSubmitting ? "Enregistrement..." : "Enregistrer le mouvement"}</Button></form></DialogContent></Dialog></div>
     {nonCharge && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Les pâtures n&apos;ont pas pu être relues.<Button variant="outline" size="sm" onClick={() => void reload()}>Réessayer</Button></div>}
-    <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">{parcelles.map(p => <CartePaddock key={p.id} p={p} onEnregistre={reload} />)}</div>
+    <ZoneSaisie espace="space-y-4"><div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">{parcelles.map(p => <CartePaddock key={p.id} p={p} onEnregistre={reload} />)}</div></ZoneSaisie>
   </main></div>
 }

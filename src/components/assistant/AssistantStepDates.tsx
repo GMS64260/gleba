@@ -499,6 +499,8 @@ export function AssistantStepDates({
                   </Badge>
                 </div>
                 <Slider
+                  aria-label="Décalage par rapport à l'ITP"
+                  aria-valuetext={`${culture.decalage || 0} semaine(s)`}
                   value={[culture.decalage || 0]}
                   onValueChange={([v]) => onCultureChange({ decalage: v })}
                   min={-decalageMax}

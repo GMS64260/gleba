@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dialog"
 import { confirmDialog } from "@/lib/global-dialog"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import type { AvisRefType } from "@/lib/avis/types"
 import {
   badgeOrigine,
@@ -214,6 +215,7 @@ function OrigineControlsResolus({
   showRemove = true,
   signalerRefType,
 }: OrigineControlsProps) {
+  const peutEcrire = usePeutEcrire()
   const mine = !!currentUserId && entree.userId === currentUserId
   const badge = proprietaireId ? badgeOrigine(entree, proprietaireId) : null
   // Signalable : entrée d'un AUTRE membre, proposée à la communauté (pas l'officiel Gleba, pas la mienne).
@@ -244,6 +246,7 @@ function OrigineControlsResolus({
             size="sm"
             className="h-8 w-8 p-0 hover:bg-emerald-100 hover:text-emerald-700"
             title={entree.partageCommunaute ? "Rendre privé (retirer de la communauté)" : "Proposer à la communauté"}
+            disabled={!peutEcrire}
             onClick={() => actions.togglePartage(entree.id, nom, entree.partageCommunaute)}
           >
             {entree.partageCommunaute ? <Lock className="h-4 w-4" /> : <Share2 className="h-4 w-4" />}
@@ -254,6 +257,7 @@ function OrigineControlsResolus({
               size="sm"
               className="h-8 w-8 p-0 hover:bg-red-100 hover:text-red-600"
               title="Supprimer"
+              disabled={!peutEcrire}
               onClick={() => actions.remove(entree.id, nom)}
             >
               <Trash2 className="h-4 w-4" />

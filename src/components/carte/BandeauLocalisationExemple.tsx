@@ -30,6 +30,7 @@ import { Loader2, MapPin, Search, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 export interface LocalisationExempleInfo {
   aRecaler: boolean
@@ -61,6 +62,7 @@ export default function BandeauLocalisationExemple({
   onOuvrirSurCarte,
 }: BandeauLocalisationExempleProps) {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const [masque, setMasque] = React.useState(false)
   // « Masquer pour cette session » tient jusqu'à la fermeture de l'onglet : gardé
   // en état React seul, le rappel revenait à chaque rechargement, et sur la
@@ -154,7 +156,7 @@ export default function BandeauLocalisationExemple({
   }
 
   const visible = info?.surDecorExemple ?? info?.aRecaler
-  if (!visible || !info?.parcelleId || masque) return null
+  if (!visible || !info?.parcelleId || masque || !peutEcrire) return null
 
   const nom = info.parcelleNom || "Potager"
   const volumes = [

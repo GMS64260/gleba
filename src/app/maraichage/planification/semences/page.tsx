@@ -238,11 +238,11 @@ function brutGraines(b: BesoinSemence): number {
 
 // Bug feedback testeur 2026-05-25 (cmplkcdec) — Pour les très petites
 // quantités (ex. 3 plants tomate à 325 graines/g = 0.009 g), un toFixed(1)
-// affichait "0.0 g" et faisait croire à 0 graines. On affiche "<0.1 g"
+// affichait "0.0 g" et faisait croire à 0 graines. On affiche « < 0,1 g »
 // quand v > 0 et v < 0.1 ; sinon arrondi à 1 décimale.
 function formatGrammes(v: number): string {
   if (v <= 0) return "0 g"
-  if (v < 0.1) return "<0.1 g"
+  if (v < 0.1) return "< 0,1 g"
   return `${formatNombre(v, 1)} g`
 }
 

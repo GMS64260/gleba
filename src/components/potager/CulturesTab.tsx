@@ -23,6 +23,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useAccesService } from "@/hooks/use-acces-service"
 import { etatCulture } from "@/lib/cultures/etat"
 import type { PluviometrieBulkItem } from "@/app/api/meteo/pluviometrie-bulk/route"
@@ -139,7 +140,8 @@ const etatColors: Record<string, string> = {
 function createColumns(
   onQuickUpdate: (id: number, field: string, value: boolean) => void,
   onReport: (culture: CultureWithRelations, etape: EtapeReportable) => void,
-  updatingIds: ReadonlySet<number>
+  updatingIds: ReadonlySet<number>,
+  peutEcrire: boolean,
 ): ColumnDef<CultureWithRelations>[] {
   return [
     {
@@ -240,7 +242,7 @@ function createColumns(
                     <TooltipTrigger asChild>
                       <button
                         aria-label={action}
-                        disabled={updatingIds.has(culture.id)}
+                        disabled={!peutEcrire || updatingIds.has(culture.id)}
                         onClick={(e) => {
                           e.stopPropagation()
                           onQuickUpdate(culture.id, champ, !faite)
@@ -258,7 +260,7 @@ function createColumns(
               })}
               {(() => {
                 const reportable = prochaineEtapeReportable(culture)
-                if (!reportable) return null
+                if (!reportable || !peutEcrire) return null
                 const libelle = `Reporter ${LIBELLE_ETAPE_REPORT[reportable.etape]}…`
                 return (
                   <Tooltip>
@@ -340,6 +342,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
   const { acces } = useAccesService()
   const router = useRouter()
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const [data, setData] = React.useState<CultureWithRelations[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
   const updatesInFlight = React.useRef(new Set<number>())
@@ -450,8 +453,8 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
   }, [])
 
   const columns = React.useMemo(
-    () => createColumns(handleQuickUpdate, handleReport, updatingIds),
-    [handleQuickUpdate, handleReport, updatingIds]
+    () => createColumns(handleQuickUpdate, handleReport, updatingIds, peutEcrire),
+    [handleQuickUpdate, handleReport, updatingIds, peutEcrire]
   )
 
   // Bug 32 — Résumé pluie global (au lieu de la colonne dupliquée 19×).

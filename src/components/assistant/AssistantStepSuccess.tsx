@@ -4,7 +4,7 @@
  * Etape 5 : Confirmation de succes
  * - Message de succes
  * - Lien vers la culture
- * - Action "Marquer comme semee"
+ * - Action « Marquer comme semée »
  * - Boutons pour ajouter une autre culture ou fermer
  */
 
@@ -89,7 +89,7 @@ export function AssistantStepSuccess({
           <Link href={`/maraichage/cultures/${cultureId}`} className="block">
             <Button variant="outline" className="w-full border-green-300 text-green-700 hover:bg-green-50">
               <Sprout className="h-4 w-4 mr-2" />
-              Marquer comme semee
+              Marquer comme semée
             </Button>
           </Link>
         )}

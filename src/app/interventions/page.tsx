@@ -6,6 +6,8 @@
  */
 
 import { useAffichageProgressif } from "@/hooks/use-affichage-progressif"
+import { lireJson, useChargement } from "@/hooks/use-chargement"
+import { BORNES_FILTRE, jourDeFiltre } from "@/lib/saisie/jour-de-filtre"
 import { AfficherPlus } from "@/components/ui/afficher-plus"
 import * as React from "react"
 import { useDevise } from "@/hooks/use-devise"
@@ -277,6 +279,8 @@ function formatDuration(minutes: number | null) {
 // Main component
 // ============================================================
 
+const AUCUNE_INTERVENTION: Intervention[] = []
+
 export default function InterventionsPage() {
   const peutEcrire = usePeutEcrire()
   const devise = useDevise()
@@ -284,9 +288,6 @@ export default function InterventionsPage() {
   const { data: session } = useSession()
   const { toast } = useToast()
   // Data state
-  const [interventions, setInterventions] = React.useState<Intervention[]>([])
-  const [stats, setStats] = React.useState<StatsInterventions | null>(null)
-  const [isLoading, setIsLoading] = React.useState(true)
   const [cultures, setCultures] = React.useState<Culture[]>([])
   const [planches, setPlanches] = React.useState<Planche[]>([])
   // D366 : arbres du verger, chargés seulement quand une fiche porte un arbre
@@ -318,6 +319,24 @@ export default function InterventionsPage() {
     window.history.replaceState(null, "", `${window.location.pathname}?${sp.toString()}`)
   }, [])
   const [searchText, setSearchText] = React.useState("")
+
+  // La dernière demande gagne : une réponse lente pour d'autres dates
+  // remplaçait la liste des dates affichées (suites de FB-VCOODJ).
+  const demande = new URLSearchParams({ annee: String(selectedYear) })
+  if (filterType) demande.set("type", filterType)
+  if (jourDeFiltre(filterDateFrom)) demande.set("dateFrom", filterDateFrom)
+  if (jourDeFiltre(filterDateTo)) demande.set("dateTo", filterDateTo)
+  if (filterFait !== "all") demande.set("fait", filterFait)
+  const urlListe = `/api/interventions?${demande}`
+  const { donnees, erreur: erreurListe, enChargement: isLoading, recharger: fetchInterventions } = useChargement(
+    session?.user && anneeRestauree ? urlListe : null,
+    (signal) => lireJson<{ data: Intervention[]; stats: StatsInterventions | null }>(urlListe, signal),
+  )
+  const interventions = donnees?.data ?? AUCUNE_INTERVENTION
+  const stats = donnees?.stats ?? null
+  React.useEffect(() => {
+    if (erreurListe) toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les interventions" })
+  }, [erreurListe, toast])
 
   // UI state
   const [expandedRow, setExpandedRow] = React.useState<number | null>(null)
@@ -476,30 +495,6 @@ export default function InterventionsPage() {
   // Data fetching
   // ============================================================
 
-  const fetchInterventions = React.useCallback(async () => {
-    setIsLoading(true)
-    try {
-      const params = new URLSearchParams({ annee: selectedYear.toString() })
-      if (filterType) params.set("type", filterType)
-      if (filterDateFrom) params.set("dateFrom", filterDateFrom)
-      if (filterDateTo) params.set("dateTo", filterDateTo)
-      if (filterFait !== "all") params.set("fait", filterFait)
-
-      const res = await fetch(`/api/interventions?${params}`)
-      if (res.ok) {
-        const result = await res.json()
-        setInterventions(result.data)
-        setStats(result.stats)
-      } else {
-        toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les interventions" })
-      }
-    } catch {
-      toast({ variant: "destructive", title: "Erreur", description: "Erreur de connexion" })
-    } finally {
-      setIsLoading(false)
-    }
-  }, [selectedYear, filterType, filterDateFrom, filterDateTo, filterFait, toast])
-
   const fetchReferenceData = React.useCallback(async () => {
     try {
       const [cultRes, plRes] = await Promise.all([
@@ -518,12 +513,6 @@ export default function InterventionsPage() {
       // Non-blocking - reference data is optional
     }
   }, [])
-
-  React.useEffect(() => {
-    if (session?.user && anneeRestauree) {
-      fetchInterventions()
-    }
-  }, [session?.user, fetchInterventions, anneeRestauree])
 
   React.useEffect(() => {
     if (session?.user) {
@@ -1716,6 +1705,7 @@ export default function InterventionsPage() {
               <div>
                 <Input
                   type="date"
+                  {...BORNES_FILTRE}
                   aria-label="Du"
                   value={filterDateFrom}
                   onChange={(e) => setFilterDateFrom(e.target.value)}
@@ -1726,6 +1716,7 @@ export default function InterventionsPage() {
               <div>
                 <Input
                   type="date"
+                  {...BORNES_FILTRE}
                   aria-label="Au"
                   value={filterDateTo}
                   onChange={(e) => setFilterDateTo(e.target.value)}
@@ -1761,7 +1752,7 @@ export default function InterventionsPage() {
                   Effacer
                 </Button>
               )}
-              {(filterDateFrom || filterDateTo) && (
+              {(jourDeFiltre(filterDateFrom) || jourDeFiltre(filterDateTo)) && (
                 <p role="status" className="basis-full text-sm text-muted-foreground">
                   Dates saisies : elles remplacent l&apos;année {selectedYear}.
                 </p>
@@ -1789,6 +1780,10 @@ export default function InterventionsPage() {
                   <Skeleton key={i} className="h-12 w-full" />
                 ))}
               </div>
+            ) : erreurListe ? (
+              <p role="alert" className="py-12 text-center text-muted-foreground">
+                Impossible de charger les interventions. Actualisez la page.
+              </p>
             ) : filteredInterventions.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground">
                 <Hammer className="h-12 w-12 mx-auto mb-3 text-slate-300" />
@@ -1870,7 +1865,7 @@ export default function InterventionsPage() {
                                 </Badge>
                                 {isVirtual && (
                                   <Badge variant="outline" className="text-[10px] px-1 py-0 text-muted-foreground border-dashed">
-                                    {intervention.source === 'culture' ? 'Culture' : intervention.source === 'irrigation' ? 'Irrig.' : intervention.source === 'fertilisation' ? 'Fertil.' : intervention.source === 'operation_arbre' ? 'Arbre' : intervention.source === 'soin_animal' ? 'Elevage' : ''}
+                                    {intervention.source === 'culture' ? 'Culture' : intervention.source === 'irrigation' ? 'Irrig.' : intervention.source === 'fertilisation' ? 'Fertil.' : intervention.source === 'operation_arbre' ? 'Arbre' : intervention.source === 'soin_animal' ? 'Élevage' : ''}
                                   </Badge>
                                 )}
                               </div>
@@ -1932,7 +1927,7 @@ export default function InterventionsPage() {
                                   </>
                                 ) : isVirtual ? (
                                   <span className="text-xs text-muted-foreground italic">
-                                    {intervention.source === 'culture' ? 'via Cultures' : intervention.source === 'irrigation' ? 'via Irrigations' : intervention.source === 'fertilisation' ? 'via Fertilisations' : intervention.source === 'operation_arbre' ? 'via Verger' : intervention.source === 'soin_animal' ? 'via Elevage' : ''}
+                                    {intervention.source === 'culture' ? 'via Cultures' : intervention.source === 'irrigation' ? 'via Irrigations' : intervention.source === 'fertilisation' ? 'via Fertilisations' : intervention.source === 'operation_arbre' ? 'via Verger' : intervention.source === 'soin_animal' ? 'via Élevage' : ''}
                                   </span>
                                 ) : (
                                   <>

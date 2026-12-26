@@ -41,6 +41,7 @@ import {
   ChevronRight,
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { EchecChargement } from "./EchecChargement"
 import { VergerCalendarView } from "./VergerCalendarView"
 import { TreeCareGantt, type EspeceArbreGantt } from "./TreeCareGantt"
@@ -181,6 +182,7 @@ function LotCard({
   onMarquerFait,
 }: LotCardProps) {
   const nb = lot.operations.length
+  const peutEcrire = usePeutEcrire()
   const occupe = enCours !== null
   // P4 « une liste est un registre » (2026-10-09) : le lot est une ligne de
   // registre (liseré, verbe, une action « Fait sur les N »), la liste des
@@ -214,7 +216,7 @@ function LotCard({
         ]}
         pastille={<PastilleEtat etat={etat} libelle={libelle} className="hidden sm:inline-flex" />}
         secondaire={
-          variante === "depassee" ? (
+          peutEcrire && variante === "depassee" ? (
             <button
               type="button"
               disabled={occupe}
@@ -244,7 +246,7 @@ function LotCard({
                 >
                   {operation.arbre.nom}
                 </Link>
-                <button
+                {peutEcrire && <button
                   type="button"
                   className={CLASSES_FAIT_ARBRE}
                   disabled={occupe}
@@ -253,7 +255,7 @@ function LotCard({
                   onClick={(e) => { if (e.detail > 1) return; onMarquerFait(operation) }}
                 >
                   <Check className="h-4 w-4" aria-hidden />
-                </button>
+                </button>}
               </li>
             ))}
           </ul>
@@ -312,6 +314,7 @@ function regrouperOperations(operations: OperationArbre[]): LotOperations[] {
 }
 
 export function CalendrierTab({ year }: CalendrierTabProps) {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [data, setData] = React.useState<DashboardArbresData | null>(null)
   const [loading, setLoading] = React.useState(true)
@@ -1051,7 +1054,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={enCours !== null}
+                  disabled={!peutEcrire || enCours !== null}
                   onClick={solderToutesFenetresDepassees}
                 >
                   <Archive className="h-4 w-4 mr-1" />
