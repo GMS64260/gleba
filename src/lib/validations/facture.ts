@@ -26,6 +26,12 @@ export const mentionsFactureSchema = z.object({
   paysLivraison: texteCourt(100),
 })
 
+const proche = (a: number, b: number) => Math.abs(a - b) <= 0.02
+
+/** TVA d'une ligne au taux qu'elle porte, à deux centimes près (arrondis). */
+export const tvaAuTaux = (l: { montantHT: number; montantTVA: number; tauxTVA: number }) =>
+  proche(l.montantHT * l.tauxTVA / 100, l.montantTVA)
+
 const ligneSchema = z
   .object({
     ...champsArticleStock,
@@ -44,15 +50,8 @@ const ligneSchema = z
     statutBio: z.string().optional().nullable(),
   })
   .superRefine((l, ctx) => {
-    const close = (a: number, b: number, tolerance = 0.02) => Math.abs(a - b) <= tolerance
-    if (!close(l.quantite * l.prixUnitaire, l.montantHT)) {
+    if (!proche(l.quantite * l.prixUnitaire, l.montantHT)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Quantité × prix unitaire doit être égal au montant HT", path: ["montantHT"] })
-    }
-    if (!close(l.montantHT * l.tauxTVA / 100, l.montantTVA)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Le montant de TVA ne correspond pas au taux appliqué", path: ["montantTVA"] })
-    }
-    if (!close(l.montantHT + l.montantTVA, l.montantTTC)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Cohérence HT + TVA = TTC violée", path: ["montantTTC"] })
     }
   })
 
@@ -101,3 +100,16 @@ export const createFactureSchema = z
     },
     { message: "Totaux facture incohérents avec la somme des lignes", path: ["totalTTC"] }
   )
+  .superRefine((f, ctx) => {
+    // Les lignes d'un avoir se jugent face à sa facture (`controlerLignesAvoir`) :
+    // celui qui la solde porte la TVA qui reste, au centime.
+    if (f.type === "avoir") return
+    f.lignes.forEach((l, i) => {
+      if (!tvaAuTaux(l)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Le montant de TVA ne correspond pas au taux appliqué", path: ["lignes", i, "montantTVA"] })
+      }
+      if (!proche(l.montantHT + l.montantTVA, l.montantTTC)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Cohérence HT + TVA = TTC violée", path: ["lignes", i, "montantTTC"] })
+      }
+    })
+  })

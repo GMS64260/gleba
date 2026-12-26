@@ -27,8 +27,9 @@ interface Commandes {
   avecArbres: boolean
 }
 
-function nommer(planches: EauPlanche[]) {
-  const noms = planches.slice(0, 4).map(eau => eau.nom)
+/** « A1, A2, B1, B2 et 3 autres » */
+export function nommer(planches: readonly { nom: string }[]) {
+  const noms = planches.slice(0, 4).map(({ nom }) => nom)
   const reste = planches.length - noms.length
   return noms.join(", ") + (reste ? ` et ${reste} autre${reste > 1 ? "s" : ""}` : "")
 }
@@ -120,6 +121,9 @@ function CeQuOnNeSaitPas({ bilan, avecArbres }: { bilan: BilanArrosage; avecArbr
 
 function Detail({ bilan, onChoisir, avecArbres }: { bilan: BilanArrosage } & Pick<Commandes, "onChoisir" | "avecArbres">) {
   const [tout, setTout] = React.useState(false)
+  // Le bouton « Voir les autres » disparaît : la suite de la liste prend son focus.
+  const suite = React.useRef<HTMLLIElement>(null)
+  React.useEffect(() => { if (tout) suite.current?.focus() }, [tout])
   const { aArroser, comptes, inconnues, pluie } = bilan
   const lignes = tout ? aArroser : aArroser.slice(0, LIGNES_VISIBLES)
   const reste = aArroser.length - lignes.length
@@ -137,7 +141,11 @@ function Detail({ bilan, onChoisir, avecArbres }: { bilan: BilanArrosage } & Pic
       {aArroser.length > 0 && (
         <div>
           <ul aria-label="Planches à arroser" className="divide-y divide-lin">
-            {lignes.map(eau => <li key={eau.plancheId}><LigneAArroser eau={eau} onChoisir={onChoisir} /></li>)}
+            {lignes.map((eau, i) => (
+              <li key={eau.plancheId} {...(i === LIGNES_VISIBLES && { ref: suite, tabIndex: -1 })}>
+                <LigneAArroser eau={eau} onChoisir={onChoisir} />
+              </li>
+            ))}
           </ul>
           {reste > 0 && (
             <button type="button" onClick={() => setTout(true)} className={LIEN}>
@@ -220,6 +228,7 @@ export function PastilleArrosage({ etat, onAujourdhui, onChoisir, avecArbres, ou
   className?: string
 } & Commandes) {
   const id = React.useId()
+  const bouton = React.useRef<HTMLButtonElement>(null)
   const detail = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => {
     if (!ouverte || pose !== "bandeau") return
@@ -240,10 +249,11 @@ export function PastilleArrosage({ etat, onAujourdhui, onChoisir, avecArbres, ou
         // Replier le résumé, sans quitter le plein écran derrière lui.
         event.stopPropagation()
         onOuvrir(false)
+        bouton.current?.focus()
       }}
     >
       <button
-        type="button" aria-expanded={ouverte} aria-controls={id} onClick={() => onOuvrir(!ouverte)}
+        ref={bouton} type="button" aria-expanded={ouverte} aria-controls={id} onClick={() => onOuvrir(!ouverte)}
         className={cn("flex min-h-11 w-full items-center gap-2 px-3 text-left text-sm font-semibold text-encre transition-colors hover:bg-papier", ouverte ? "rounded-t-[inherit]" : "rounded-[inherit]")}
       >
         <GoutteDuBilan bilan={etat.bilan} />

@@ -92,7 +92,7 @@ export function ConfirmDialog({
             >
               <AlertTriangle className="h-5 w-5" />
             </div>
-            <div>
+            <div className="min-w-0 [overflow-wrap:anywhere]">
               <DialogTitle>{title}</DialogTitle>
               {description && (
                 <DialogDescription className="mt-1">{description}</DialogDescription>

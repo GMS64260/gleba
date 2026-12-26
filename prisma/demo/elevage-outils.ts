@@ -13,6 +13,7 @@ import {
   createVenteFromAbattage,
   createVenteFromVenteProduit,
 } from "../../src/lib/auto-compta"
+import { arrondiEuros } from "../../src/lib/comptabilite/arrondi"
 import { verrouillerReglements } from "../../src/lib/comptabilite/verrou-reglements"
 import { enregistrerChangementLot } from "../../src/lib/elevage/animal-lot"
 import { ciblesAffectees, resyncEcartementLait } from "../../src/lib/elevage/attente-lait"
@@ -132,7 +133,8 @@ export type Vente = {
 
 export async function enregistrerVente(ctx: Contexte, v: Vente) {
   const userId = ctx.userId
-  const prixTotal = v.quantite * v.prixUnitaire
+  // Au centime dès l'enregistrement, comme l'écran : sinon le versement laisse un centime dû.
+  const prixTotal = arrondiEuros(v.quantite * v.prixUnitaire)
   const tauxTVA = tauxTvaVenteProduitParDefaut(v.type)
   let fromageSortie: { lotFromageId: string; nbPieces: number; poidsKg: number } | null = null
   if (v.type === "fromage") {

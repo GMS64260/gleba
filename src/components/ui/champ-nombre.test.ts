@@ -55,6 +55,18 @@ describe("ChampNombre : remplaçant d'un champ numérique natif", () => {
     expect(champ(container).validity.valid).toBe(false)
   })
 
+  it("arrête l'envoi d'une saisie illisible, même dans un formulaire en noValidate, et laisse passer le reste", () => {
+    const envoye = vi.fn((e: { preventDefault: () => void }) => e.preventDefault())
+    const { container } = render(createElement("form", { noValidate: true, onSubmit: envoye },
+      createElement(Temoin, { recu: vi.fn(), initiale: "48.2", max: "50" })))
+    const formulaire = container.querySelector("form")!
+    for (const [saisie, envois] of [["52,50.", 0], ["-", 0], ["12,5", 1], ["", 2], ["60", 3]] as const) {
+      fireEvent.change(champ(container), { target: { value: saisie } })
+      fireEvent.submit(formulaire)
+      expect(envoye, saisie).toHaveBeenCalledTimes(envois)
+    }
+  })
+
   it("affiche la valeur de l'état et se réaligne quand elle change d'ailleurs", () => {
     const { container, rerender } = render(createElement(ChampNombre, { value: 7, onChange: vi.fn() }))
     expect(champ(container).value).toBe("7")

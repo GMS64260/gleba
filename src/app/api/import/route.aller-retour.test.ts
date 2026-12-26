@@ -11,7 +11,7 @@ import { NextRequest } from 'next/server'
 type Ligne = Record<string, unknown>
 const base = vi.hoisted(() => ({
   planches: [] as Array<Record<string, unknown>>,
-  creations: [] as Array<{ modele: string; data: Record<string, unknown> }>,
+  creations: [] as Array<{ modele: string; data: Record<string, unknown>; maj?: Record<string, unknown> }>,
   role: 'USER' as string,
 }))
 
@@ -45,8 +45,8 @@ vi.mock('@/lib/prisma', () => {
         findFirst: chercher,
         findMany: async () => [],
         update: async ({ data }: { data: Ligne }) => data,
-        upsert: async ({ create }: { create: Ligne }) => {
-          base.creations.push({ modele, data: create })
+        upsert: async ({ create, update }: { create: Ligne; update: Ligne }) => {
+          base.creations.push({ modele, data: create, maj: update })
           return create
         },
         create: async ({ data }: { data: Ligne }) => {
@@ -120,6 +120,24 @@ describe('POST /api/import, aller-retour de l’export partiel', () => {
     expect(creees('analyseSol')[0]).not.toHaveProperty('id')
     expect(corps.stats.analyses).toBe(2)
     expect(corps.message).toBe('5 enregistrements importés')
+  })
+
+  it('le prix des graines d’une variété arrive avec son unité, jamais avec celle d’un prix précédent (FB-X7RLIX)', async () => {
+    base.role = 'ADMIN'
+    await importer({
+      varietes: [
+        { id: 'Merveille', especeId: 'laitue', prixGraine: 3, unitePrixGraine: 'mille_graines' },
+        // Ancien export (sans unité) et valeur inconnue : le prix se lira au kilo, en estimation.
+        { id: 'Brune', especeId: 'laitue', prixGraine: 90 },
+        { id: 'Batavia', especeId: 'laitue', prixGraine: 90, unitePrixGraine: 'sachet' },
+        // Fichier qui ne parle pas du prix : la fiche garde le sien et son unité.
+        { id: 'Romaine', especeId: 'laitue', bio: true },
+      ],
+    })
+
+    const unites = ['mille_graines', null, null, undefined]
+    expect(creees('variete').map((v) => v.unitePrixGraine)).toEqual(unites)
+    expect(base.creations.filter((c) => c.modele === 'variete').map((c) => c.maj!.unitePrixGraine)).toEqual(unites)
   })
 
   it('relit toujours l’ancien format, où la planche est désignée par son nom', async () => {

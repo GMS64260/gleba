@@ -6,6 +6,11 @@ export function urlPlanJardin(annee: number, parcelle: string | null): string {
   return `/api/jardin?${params}`
 }
 
+/** Lecture du plan 3D : les cultures terminées en plus, pour montrer le passé. */
+export function urlPlan3D(annee: number, parcelle: string | null): string {
+  return `${urlPlanJardin(annee, parcelle)}&terminees=1`
+}
+
 // FB-USFJJD : les plans 2D et 3D portent « annee », « parcelle » et
 // « date=AAAA-MM-JJ » dans l'adresse ; la saison est l'année de la date affichée.
 // « arrosage=1 » y porte aussi le réglage du manque d'eau quand il est allumé.

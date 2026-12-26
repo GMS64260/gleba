@@ -69,6 +69,58 @@
   border-radius: 8px;
 }
 
+/* Frise de l'année (plan 3D) : la piste colorée est dessinée derrière le
+   curseur. Le diamètre du bouton, --curseur, place aussi les mois, les saisons
+   et le repère du jour : il se règle sur la carte, jamais ici. */
+.frise-curseur {
+  cursor: pointer;
+  appearance: none;
+  background: transparent;
+}
+.frise-curseur::-webkit-slider-runnable-track {
+  height: var(--curseur);
+}
+.frise-curseur::-moz-range-track {
+  height: var(--curseur);
+  background: transparent;
+}
+.frise-curseur::-webkit-slider-thumb {
+  width: var(--curseur);
+  height: var(--curseur);
+  box-sizing: border-box;
+  appearance: none;
+  border: 3px solid var(--craie);
+  border-radius: 50%;
+  background: var(--foret);
+  box-shadow: 0 1px 4px rgba(31, 42, 36, 0.5);
+}
+.frise-curseur::-moz-range-thumb {
+  width: var(--curseur);
+  height: var(--curseur);
+  box-sizing: border-box;
+  border: 3px solid var(--craie);
+  border-radius: 50%;
+  background: var(--foret);
+  box-shadow: 0 1px 4px rgba(31, 42, 36, 0.5);
+}
+.frise-curseur:focus-visible {
+  outline: 2px solid var(--encre);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+@media (forced-colors: active) {
+  .frise-curseur::-webkit-slider-thumb {
+    border-color: Canvas;
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+  .frise-curseur::-moz-range-thumb {
+    border-color: Canvas;
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+}
+
 /* ============================================================ */
 /* LANDING PAGE — Animations & effets                          */
 /* ============================================================ */

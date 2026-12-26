@@ -48,6 +48,32 @@ describe("adresse du plan pendant que la date change", () => {
     expect(remplacer).toHaveBeenCalledTimes(1)
   })
 
+  // La page passe `null` tant que le plan est en lecture.
+  it("se tait pendant la lecture d'une année, puis écrit la bonne date dès la pause", () => {
+    const page = renderHook(({ rang, lecture }) =>
+      useAdressePlan(lecture ? null : { jour: jour(rang), aujourdhui: false, arrosage: false }), { initialProps: { rang: 0, lecture: false } })
+    vi.advanceTimersByTime(PAUSE_ADRESSE_MS)
+    remplacer.mockClear()
+    for (let rang = 0; rang <= 364; rang += 7) {
+      page.rerender({ rang, lecture: true })
+      vi.advanceTimersByTime(640)
+    }
+    expect(remplacer).not.toHaveBeenCalled()
+    page.rerender({ rang: 364, lecture: false })
+    expect(window.location.search).toBe(`?annee=2027&parcelle=p1&date=${jour(364)}`)
+    page.rerender({ rang: 365, lecture: false })
+    expect(remplacer).toHaveBeenCalledTimes(1)
+  })
+
+  it("attend, comme avant, quand la première vue arrive après l'ouverture", () => {
+    const page = renderHook(({ pret }) => useAdressePlan(pret ? { jour: jour(9), aujourdhui: false, arrosage: false } : null),
+      { initialProps: { pret: false } })
+    page.rerender({ pret: true })
+    expect(remplacer).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(PAUSE_ADRESSE_MS)
+    expect(window.location.search).toBe(`?annee=2027&parcelle=p1&date=${jour(9)}`)
+  })
+
   it("n'écrit rien après avoir quitté le plan", () => {
     suivre(5).unmount()
     vi.advanceTimersByTime(2 * PAUSE_ADRESSE_MS)

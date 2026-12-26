@@ -90,7 +90,6 @@ export async function GET(request: NextRequest) {
       ],
     })
 
-    invalidateKpi(session!.user.id)
     return NextResponse.json(operations)
   } catch (err) {
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })

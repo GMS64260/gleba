@@ -18,7 +18,7 @@ const Garden3DScene = dynamic(() => import("./Garden3DScene"), {
   loading: () => (
     <div className="flex h-full w-full items-center justify-center bg-gradient-to-b from-sky-100 to-emerald-50">
       <div className="flex flex-col items-center gap-3 text-emerald-700">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-emerald-300 border-t-emerald-600" />
+        <div className="h-8 w-8 rounded-full border-2 border-emerald-300 border-t-emerald-600 motion-safe:animate-spin" />
         <p className="text-sm font-medium">Chargement de la vue 3D…</p>
       </div>
     </div>
@@ -35,6 +35,10 @@ export interface Garden3DViewProps {
   voirContacts?: boolean
   showLabels?: boolean
   selectedPlancheId?: string | null
+  /** Planches à montrer d'un contour, même de loin. */
+  reperees?: ReadonlySet<string>
+  /** Survol d'une planche nue : ce que la date affichée permet d'en dire. */
+  direPlancheNue?: (plancheId: string) => string
   onSelectPlanche?: (planche: Planche3D) => void
   bandeaux?: number
   /** Appelé quand l'appareil ne peut pas dessiner la scène (FB-RDWXH6). */

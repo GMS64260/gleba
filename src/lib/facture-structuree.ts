@@ -1,13 +1,18 @@
 import type { Prisma } from "@prisma/client"
 
 import prisma from "@/lib/prisma"
+import { cleFacture } from "@/lib/comptabilite/cle-reglement"
 import { monnaieFacture } from "@/lib/comptabilite/devise-reglement"
+import { enCentimes } from "@/lib/comptabilite/monnaie"
 import { acheteurDeFacture, AVERTISSEMENT_ACHETEUR_NON_FIGE } from "@/lib/comptabilite/rattachement-client"
+import { suiviReglementActif } from "@/lib/comptabilite/suivi-reglement-source"
+import { lireVersementsActifs, versementQuiSolde, type VersementActif } from "@/lib/comptabilite/versement-qui-solde"
 import { cadreFacturation, dateIsoFacture, mentionsCodifiees, traitementFacture, type CategorieOperation, type MentionCodifiee } from "@/lib/facture-regles"
 import { snapshotDepuisExploitation, type EmetteurSnapshot } from "@/lib/facture-utils"
 import type { UblAddress, UblInvoiceData } from "@/lib/facture-ubl"
 import { sirenFromSiret } from "@/lib/siret"
 import { mentionFiscale } from "@/lib/territoires"
+import { tvaAuTaux } from "@/lib/validations/facture"
 
 /**
  * Données structurées d'une facture, communes aux exports UBL 2.1 et Factur-X
@@ -112,6 +117,8 @@ export function donneesFactureStructuree(
   facture: FacturePourExport,
   emetteur: EmetteurSnapshot,
   factureOrigine: { numero: string; date: Date } | null = null,
+  /** Journal des versements de la facture ; null si elle n'est que pointée « payée ». */
+  versements: VersementActif[] | null = null,
 ): DonneesFactureStructuree {
   const typeCode = TYPE_CODES_FACTURE[facture.type as keyof typeof TYPE_CODES_FACTURE] ?? TYPE_CODES_FACTURE.facture
   const devise = deviseEditionFacture(facture, emetteur)
@@ -125,8 +132,14 @@ export function donneesFactureStructuree(
   // seulement si le paiement date du jour de l'émission ou d'avant (vente
   // comptant). Une facture émise puis encaissée reste en cadre x1, sinon son
   // export changerait après coup sous le même numéro. Jamais pour un avoir.
-  const datePaiement = facture.datePaiement || facture.date
-  const payeeALEmission = facture.statut === "payee" && typeCode !== "381" && dateIsoFacture(datePaiement) <= dateIsoFacture(facture.date)
+  // Le journal, s'il existe, dit seul ce qui était reçu ce jour-là : un avoir
+  // émis plus tard peut solder la facture sans qu'elle ait été payée en entier
+  // à son émission (FB-D8GC95).
+  const jourEmission = dateIsoFacture(facture.date)
+  const datePaiement = versements
+    ? versementQuiSolde(versements.filter((v) => dateIsoFacture(v.date) <= jourEmission), enCentimes(facture.totalTTC))?.date
+    : facture.datePaiement || facture.date
+  const payeeALEmission = facture.statut === "payee" && typeCode !== "381" && !!datePaiement && dateIsoFacture(datePaiement) <= jourEmission
   const paiement = payeeALEmission ? { date: datePaiement, montant: facture.totalTTC } : null
 
   return {
@@ -163,6 +176,8 @@ export function donneesFactureStructuree(
       unitPrice: line.prixUnitaire,
       netAmount: line.montantHT,
       vatRate: line.tauxTVA,
+      // Une vente saisie TTC porte sa TVA par différence, à un centime du taux (FB-E1G6DS).
+      vatAmount: typeCode === "381" || tvaAuTaux(line) ? line.montantTVA : undefined,
     })),
     totalNet: facture.totalHT,
     totalVat: facture.totalTVA,
@@ -234,6 +249,8 @@ export async function preparerExportFacture(facture: FacturePourExport, userId: 
   if (facture.type === "avoir" && facture.factureOrigineId) {
     origine = await prisma.facture.findFirst({ where: { id: facture.factureOrigineId, userId }, select: { numero: true, date: true } })
   }
+  const suivi = facture.statut === "payee" ? await suiviReglementActif(prisma, userId, cleFacture(facture.id)) : null
+  const versements = suivi ? await lireVersementsActifs(prisma, userId, suivi.dossierId) : null
   const avertissements = acheteurDeFacture(facture).fige ? [] : [AVERTISSEMENT_ACHETEUR_NON_FIGE]
-  return { ok: true, donnees: donneesFactureStructuree(facture, emetteur, origine), emetteur, avertissements }
+  return { ok: true, donnees: donneesFactureStructuree(facture, emetteur, origine, versements), emetteur, avertissements }
 }

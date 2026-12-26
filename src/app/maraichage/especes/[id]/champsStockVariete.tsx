@@ -12,12 +12,18 @@
 import { useId } from "react"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { symboleDevise } from "@/lib/format-utils"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { grainesParGrammeRetenues } from "@/lib/semences/calcul"
+import { LIBELLE_UNITE_PRIX_GRAINE, UNITES_PRIX_GRAINE, valeurGraines } from "@/lib/semences/cout-semis"
 import { stockSemencesEffectifG } from "@/lib/semences/stock-effectif"
+import type { Devise } from "@/lib/territoires"
 
 export interface ValeursStockVariete {
   nbGrainesG: string
   prixGraine: string
+  unitePrixGraine: string
   stockGraines: string
   stockNbGraines: string
   stockPlants: string
@@ -28,6 +34,7 @@ interface PropsChampsStockVariete {
   onChange: (champ: keyof ValeursStockVariete, valeur: string) => void
   catalogueVerrouille?: boolean
   especeNom?: string
+  devise?: Devise | null
 }
 
 /** « Repère : environ 0,11 g (35 graines à 325 graines/g), non enregistré. » ou null. */
@@ -45,9 +52,15 @@ function reperePoids(nbGrainesG: string, nbGraines: string, especeNom?: string):
   return `Repère : environ ${g} g (${n} graine${stockNbGraines > 1 ? "s" : ""} à ${gg} graines/g${origine}), non enregistré.`
 }
 
-export function ChampsStockVariete({ valeurs, onChange, catalogueVerrouille = false, especeNom }: PropsChampsStockVariete) {
+export function ChampsStockVariete({ valeurs, onChange, catalogueVerrouille = false, especeNom, devise }: PropsChampsStockVariete) {
   const id = useId()
   const repere = reperePoids(valeurs.nbGrainesG, valeurs.stockNbGraines, especeNom)
+  // Même lecture du prix que les coûts de production et le stock (FB-X7RLIX).
+  const prixAPreciser = catalogueVerrouille ? null : valeurGraines(1, {
+    prixGraine: lireNombreSaisi(valeurs.prixGraine),
+    unitePrixGraine: valeurs.unitePrixGraine || null,
+    nbGrainesG: lireNombreSaisi(valeurs.nbGrainesG),
+  }).aPreciser
   return (
     <fieldset className="space-y-4">
       <legend className="text-sm font-medium">Graines et plants</legend>
@@ -66,7 +79,7 @@ export function ChampsStockVariete({ valeurs, onChange, catalogueVerrouille = fa
             />
           </div>
           <div>
-            <Label htmlFor={`${id}-prixGraine`}>Prix graines (euro)</Label>
+            <Label htmlFor={`${id}-prixGraine`}>Prix des graines{devise && ` (${symboleDevise(devise)})`}</Label>
             <ChampNombre
               id={`${id}-prixGraine`}
               step="0.01"
@@ -74,6 +87,30 @@ export function ChampsStockVariete({ valeurs, onChange, catalogueVerrouille = fa
               value={valeurs.prixGraine}
               onChange={(e) => onChange("prixGraine", e.target.value)}
             />
+          </div>
+          <div className="col-span-2">
+            <Label htmlFor="variete-unite-prix">Unité du prix</Label>
+            <Select
+              value={valeurs.unitePrixGraine || "__none__"}
+              onValueChange={(v) => onChange("unitePrixGraine", v === "__none__" ? "" : v)}
+            >
+              <SelectTrigger id="variete-unite-prix" aria-describedby={prixAPreciser ? "variete-unite-prix-aide" : undefined}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">Non précisée</SelectItem>
+                {UNITES_PRIX_GRAINE.map((u) => (
+                  <SelectItem key={u} value={u}>{LIBELLE_UNITE_PRIX_GRAINE[u]}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {prixAPreciser && (
+              <p id="variete-unite-prix-aide" className="mt-1 text-xs text-muted-foreground">
+                {prixAPreciser.raison === "unite_prix"
+                  ? "Sans unité, le prix est lu au kilo et le coût des semences reste une estimation."
+                  : "Indiquez aussi les graines par gramme pour connaître le coût d’un semis au poids."}
+              </p>
+            )}
           </div>
         </fieldset>
         <p className="text-xs text-muted-foreground">

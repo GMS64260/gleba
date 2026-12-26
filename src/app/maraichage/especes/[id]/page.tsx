@@ -8,6 +8,7 @@ import * as React from "react"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { ChampsStockVariete } from "./champsStockVariete"
+import { useDevise } from "@/hooks/use-devise"
 import { useExploitation } from "@/hooks/use-exploitation"
 import Link from "next/link"
 import { useRouter, useParams } from "next/navigation"
@@ -135,6 +136,7 @@ interface Variete {
   dureeFloraison: number | null
   nbGrainesG: number | null
   prixGraine: number | null
+  unitePrixGraine: string | null
   // Stock de l'utilisateur connecté (`UserStockVariete`), le même que
   // Planification > Stocks ; la variété n'a pas de stock propre (cmv29j6q7).
   userStockGraines: number | null
@@ -158,6 +160,7 @@ const EMPTY_VARIETE_FORM = {
   dureeFloraison: "",
   nbGrainesG: "",
   prixGraine: "",
+  unitePrixGraine: "",
   stockGraines: "",
   stockNbGraines: "",
   stockPlants: "",
@@ -172,6 +175,7 @@ export default function EditEspecePage() {
   const { data: session } = useSession()
   const currentUserId = (session?.user as { id?: string } | undefined)?.id
   const { contexte } = useExploitation()
+  const devise = useDevise()
   const proprietaireId = contexte?.tenantId
   const [familles, setFamilles] = React.useState<{ id: string }[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
@@ -613,6 +617,7 @@ export default function EditEspecePage() {
       dureeFloraison: v.dureeFloraison?.toString() || "",
       nbGrainesG: v.nbGrainesG?.toString() || "",
       prixGraine: v.prixGraine?.toString() || "",
+      unitePrixGraine: v.unitePrixGraine ?? "",
       stockGraines: v.userStockGraines?.toString() || "",
       stockNbGraines: v.userStockNbGraines?.toString() || "",
       stockPlants: v.userStockPlants?.toString() || "",
@@ -679,6 +684,7 @@ export default function EditEspecePage() {
             dureeFloraison: varieteForm.dureeFloraison ? parseInt(varieteForm.dureeFloraison) : null,
             nbGrainesG: varieteForm.nbGrainesG ? parseFloat(varieteForm.nbGrainesG) : null,
             prixGraine: varieteForm.prixGraine ? parseFloat(varieteForm.prixGraine) : null,
+            unitePrixGraine: varieteForm.unitePrixGraine || null,
             stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
             stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
             stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
@@ -717,6 +723,7 @@ export default function EditEspecePage() {
             dureeFloraison: varieteForm.dureeFloraison ? parseInt(varieteForm.dureeFloraison) : null,
             nbGrainesG: varieteForm.nbGrainesG ? parseFloat(varieteForm.nbGrainesG) : null,
             prixGraine: varieteForm.prixGraine ? parseFloat(varieteForm.prixGraine) : null,
+            unitePrixGraine: varieteForm.unitePrixGraine || null,
             stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
             stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
             stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
@@ -1999,6 +2006,7 @@ export default function EditEspecePage() {
                 onChange={(champ, valeur) => setVarieteForm({ ...varieteForm, [champ]: valeur })}
                 catalogueVerrouille={catalogueVerrouille}
                 especeNom={especeNom}
+                devise={devise}
               />
 
               <div>

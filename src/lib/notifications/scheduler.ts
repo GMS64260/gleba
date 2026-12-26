@@ -113,9 +113,9 @@ export async function initNotifScheduler(): Promise<void> {
     // fiches privées d'anciens membres dont plus personne ne se sert.
     cron.schedule("27 3 * * *", () => {
       purgerDonneesExpirees()
-        .then(({ connexions, consentements, fiches }) => {
-          if (connexions > 0 || consentements > 0 || fiches > 0) {
-            console.log(`[conservation] ${connexions} connexion(s) et ${consentements} consentement(s) au-delà de leur durée, ${fiches} fiche(s) sans usage purgés`)
+        .then(({ connexions, consentements, fiches, applications }) => {
+          if (connexions > 0 || consentements > 0 || fiches > 0 || applications > 0) {
+            console.log(`[conservation] ${connexions} connexion(s) et ${consentements} consentement(s) au-delà de leur durée, ${fiches} fiche(s) sans usage, ${applications} ligne(s) d'applications connectées purgés`)
           }
         })
         .catch((error) => console.error("[conservation] Purge des données expirées en échec:", error))

@@ -12,6 +12,7 @@
  */
 
 import * as React from "react"
+import { usePathname } from "next/navigation"
 import { Cookie, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
@@ -67,6 +68,7 @@ async function persistConsent(choice: Omit<ConsentChoice, "date" | "essentiel" |
 }
 
 export function CookieBanner() {
+  const pathname = usePathname()
   const [open, setOpen] = React.useState(false)
   const [detail, setDetail] = React.useState(false)
   const [analytics, setAnalytics] = React.useState(false)
@@ -125,7 +127,8 @@ export function CookieBanner() {
     setOpen(false)
   }
 
-  if (!open) return null
+  // Sur la page d’accord d’une application, il couvrirait « Autoriser » et « Refuser » : il attend la page suivante.
+  if (!open || pathname?.startsWith("/oauth/")) return null
 
   return (
     <div

@@ -28,7 +28,7 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('GET /api/jardin — année choi
 
   beforeAll(async () => {
     const url = process.env.TEST_DATABASE_URL
-    if (!url || new URL(url).pathname !== '/gleba_tests' || !['localhost', '127.0.0.1'].includes(new URL(url).hostname)) {
+    if (!url || !new URL(url).pathname.startsWith('/gleba_tests') || !['localhost', '127.0.0.1'].includes(new URL(url).hostname)) {
       throw new Error('Base locale jetable gleba_tests obligatoire')
     }
     db = new PrismaClient({ datasources: { db: { url } } })

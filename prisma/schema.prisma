@@ -221,6 +221,10 @@ model User {
   connecteursCapteurs ConnecteurCapteurs[]
   capteurs            Capteur[]
 
+  // Applications extérieures connectées (Claude, ChatGPT…) et ce qu'elles ont écrit
+  connexionsApplications ConnexionApplication[]
+  actionsApplications    ActionApplication[]
+
   // Logs de connexion
   loginLogs LoginLog[]
 
@@ -962,7 +966,8 @@ model Variete {
   semaineFloraison Int? @map("s_floraison")
   dureeFloraison   Int? @map("d_floraison")
   nbGrainesG     Float?       @map("nb_graines_g") // Nombre graines/gramme
-  prixGraine     Float?       @map("prix_graine") // €/kg ou €/1000 graines
+  prixGraine     Float?       @map("prix_graine") // dans l'unité ci-dessous
+  unitePrixGraine String?     @map("unite_prix_graine") // kg | mille_graines ; null = non précisée
   stockGraines   Float?       @map("stock_graines") // Quantité graines en stock (g)
   stockPlants    Int?         @map("stock_plants") // Quantité plants en stock
   dateStock      DateTime?    @map("date_stock")
@@ -1513,6 +1518,7 @@ model Recolte {
 
   // Produits boutique issus de cette récolte (bouton "Mettre en vente").
   produitsBoutique ProduitBoutique[]
+  lignesVentes     LigneVenteManuelle[]
 
   /// Version de fiche (`src/lib/api/version-fiche.ts`).
   version Int @default(0)
@@ -3840,6 +3846,8 @@ model LigneFacture {
   articleStockId String? @map("article_stock_id")
   /// Compte de vente d'un produit de la boutique ou d'un lot de bois, gardé à l'émission (FEC). Nul : relu sur la fiche.
   categorieComptable String? @map("categorie_comptable")
+  /// Atelier d'un produit de la boutique (potager, verger, elevage, autre), gardé à l'émission. Nul : lu sur le lien de stock.
+  atelier String? @map("atelier")
   mouvementsCommerciaux MouvementStockCommercial[]
 
 }
@@ -3984,6 +3992,7 @@ model VenteManuelle {
   createdAt     DateTime @default(now()) @map("created_at")
 
   commandesBoutique CommandeBoutique[] @relation("CommandeVente")
+  lignes            LigneVenteManuelle[]
 
   @@unique([userId, sourceType, sourceId])
   @@unique([userId, sourceType, sourceRef])
@@ -3994,6 +4003,30 @@ model VenteManuelle {
   @@index([sourceType, sourceId])
   @@index([sourceType, sourceRef])
   @@map("ventes_manuelles")
+}
+
+/// Détail d'une vente qui regroupe plusieurs produits (commande en ligne, ticket de caisse), gardé à la vente : un changement du
+/// catalogue ne déplace plus ses recettes. Montants et quantités signés comme la vente ; leur somme refait ses montants au centime.
+model LigneVenteManuelle {
+  id         Int           @id @default(autoincrement())
+  venteId    Int           @map("vente_id")
+  vente      VenteManuelle @relation(fields: [venteId], references: [id], onDelete: Cascade)
+  ordre      Int           @default(0) @map("ordre")
+  libelle    String        @map("libelle")
+  atelier    String        @map("atelier") // potager | verger | elevage | autre (`ModuleCompta`)
+  categorie  String        @map("categorie") // clé de `COMPTES_VENTES`, comme celle de la vente
+  recolteId  Int?          @map("recolte_id") // récolte publiée d'où vient le produit : revenus de sa culture
+  recolte    Recolte?      @relation(fields: [recolteId], references: [id], onDelete: SetNull)
+  quantite   Float         @map("quantite")
+  unite      String        @map("unite")
+  tauxTVA    Float         @map("taux_tva")
+  montantHT  Float         @map("montant_ht")
+  montantTVA Float         @map("montant_tva")
+  montantTTC Float         @map("montant_ttc")
+
+  @@index([venteId])
+  @@index([recolteId])
+  @@map("lignes_ventes_manuelles")
 }
 
 /// Dépenses manuelles (matériel, carburant, etc. - non trackées ailleurs)
@@ -5437,6 +5470,9 @@ model DossierReglement {
   datePiece DateTime @map("date_piece")
   montantReferenceCentimes BigInt @map("montant_reference_centimes")
   historiqueDeclarePaye Boolean @default(false) @map("historique_declare_paye")
+  /// Jour et mode du pointage « payé » d'avant la saisie détaillée, rendus à la pièce si tout le détail est annulé. Nuls : non connus.
+  datePaiementDeclaree DateTime? @map("date_paiement_declaree")
+  modePaiementDeclare String? @map("mode_paiement_declare")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
   cibles CibleReglement[]
@@ -5652,4 +5688,77 @@ model EvenementAbonnement {
   recuLe DateTime @default(now()) @map("recu_le")
   @@index([traiteLe, recuLe])
   @@map("evenements_abonnement")
+}
+
+// ============================================================
+// APPLICATIONS CONNECTÉES (protocole MCP : Claude, ChatGPT…)
+// ============================================================
+
+/// Accès donné à une application extérieure par une personne. Aucun secret n'est
+/// gardé : les jetons remis à l'application sont signés par le serveur et cette
+/// ligne dit s'ils valent encore ; un jeton personnel n'a que son empreinte.
+model ConnexionApplication {
+  id                  String    @id @default(cuid())
+  /// PERSONNE qui a donné l'accès, propriétaire ou membre (pas l'exploitation).
+  userId              String    @map("user_id")
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Exploitation ouverte le jour de l'accord : si la personne en change, la
+  /// connexion ne vaut plus rien. Nulle sur les jetons personnels d'avant le
+  /// 2026-12-25, qui suivent la personne.
+  exploitationId      String?   @map("exploitation_id")
+  /// Version de session au jour de l'accord : un mot de passe changé la coupe.
+  sessionVersion      Int       @map("session_version")
+  /// « accord » (page d'autorisation, OAuth) ou « jeton » (jeton personnel glb_…).
+  genre               String
+  nom                 String
+  /// Site vérifié de l'application, nul quand elle s'est seulement déclarée.
+  hote                String?
+  ecriture            Boolean   @default(false)
+  clientId            String?   @map("client_id")
+  redirection         String?
+  /// Empreinte S256 du secret que l'application présentera avec le code (PKCE).
+  defi                String?
+  codeExpireLe        DateTime? @map("code_expire_le") @db.Timestamptz(3)
+  codeUtiliseLe       DateTime? @map("code_utilise_le") @db.Timestamptz(3)
+  /// Numéro du jeton de renouvellement en cours, puis dernier numéro vu en usage.
+  generation          Int       @default(0)
+  generationVue       Int       @default(0) @map("generation_vue")
+  renouveleLe         DateTime? @map("renouvele_le") @db.Timestamptz(3)
+  jetonHash           String?   @unique @map("jeton_hash")
+  /// Début du jeton personnel, pour le reconnaître à l'écran.
+  jetonApercu         String?   @map("jeton_apercu")
+  expireLe            DateTime? @map("expire_le") @db.Timestamptz(3)
+  derniereUtilisation DateTime? @map("derniere_utilisation") @db.Timestamptz(3)
+  revoqueLe           DateTime? @map("revoque_le") @db.Timestamptz(3)
+  motifRevocation     String?   @map("motif_revocation")
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  actions ActionApplication[]
+
+  @@index([userId])
+  @@map("connexions_applications")
+}
+
+/// Ce qu'une application connectée a écrit dans une exploitation : la personne
+/// voit ce qui a été fait en son nom. Gardé douze mois.
+model ActionApplication {
+  id          String               @id @default(cuid())
+  /// Exploitation (tenant) dont les données ont changé.
+  userId      String               @map("user_id")
+  user        User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connexionId String               @map("connexion_id")
+  connexion   ConnexionApplication @relation(fields: [connexionId], references: [id], onDelete: Cascade)
+  outil       String
+  resume      String
+  reussie     Boolean
+  /// Fiches créées, `[genre, id, nom, avant?][]` : ce que l'annulation supprimera, ou rendra comme avant.
+  cibles      Json?
+  /// SHA-256 de l'outil et de ses arguments : le même appel renvoyé dans la foulée est reconnu.
+  empreinte   String?
+  annuleeLe   DateTime?            @map("annulee_le") @db.Timestamptz(3)
+  createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([connexionId, createdAt])
+  @@index([userId])
+  @@map("actions_applications")
 }

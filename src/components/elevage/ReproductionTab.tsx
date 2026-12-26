@@ -60,6 +60,7 @@ import { ResponsiveContainer } from "@/components/ui/responsive-container"
 import { todayLocalISO } from '@/lib/format-utils'
 import { termePrevu } from '@/lib/elevage/terme-gestation'
 import { merePresenteALaNaissance } from "@/lib/elevage/sortie-animal"
+import { saillieDeLaMiseBas, sailliesParTerme } from "@/lib/elevage/saillie-mise-bas"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
@@ -856,23 +857,15 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
   const sailliesProposables = React.useMemo(() => {
     const mereId = parseInt(formData.mereId, 10)
     if (!Number.isFinite(mereId)) return []
-    const ref = formData.date ? new Date(formData.date).getTime() : Date.now()
-    return sailliesOuvertes
-      .filter((s) => s.femelleId === mereId)
-      .sort((a, b) =>
-        Math.abs(new Date(a.dateMiseBasAttendue).getTime() - ref) -
-        Math.abs(new Date(b.dateMiseBasAttendue).getTime() - ref))
+    return sailliesParTerme(sailliesOuvertes.filter((s) => s.femelleId === mereId), formData.date ? new Date(formData.date) : new Date())
   }, [sailliesOuvertes, formData.mereId, formData.date])
 
   // Pré-sélection automatique : saillie dont la mise-bas attendue est à ±15 j
   // de la date saisie (création uniquement).
   React.useEffect(() => {
     if (editingNaissId !== null || formData.saillieId || sailliesProposables.length === 0) return
-    const ref = formData.date ? new Date(formData.date).getTime() : Date.now()
-    const best = sailliesProposables[0]
-    if (Math.abs(new Date(best.dateMiseBasAttendue).getTime() - ref) <= 15 * 86_400_000) {
-      setFormData((f) => (f.saillieId ? f : { ...f, saillieId: best.id }))
-    }
+    const best = saillieDeLaMiseBas(sailliesProposables, formData.date ? new Date(formData.date) : new Date())
+    if (best) setFormData((f) => (f.saillieId ? f : { ...f, saillieId: best.id }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sailliesProposables, editingNaissId])
 

@@ -147,6 +147,7 @@ export function ReglementsDialog({
         body: JSON.stringify({
           ...suivi.cible,
           montant,
+          devise: suivi.devise,
           date,
           modeReglement: mode,
           reference,

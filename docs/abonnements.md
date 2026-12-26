@@ -9,7 +9,7 @@ menus organisent l'affichage ; elles n'accordent aucun droit commercial.
 - Carnet gratuit, sans limite de durée : tous les ateliers (`maraichage`,
   `verger`, `elevage`), outils communs du terrain, stocks, traçabilité et
   facturation (capacité `facturation` : `comptabilite/{clients,documents,envois,
-  factures,fournisseurs,reglements,ventes-manuelles}`).
+  factures,fournisseurs,impayees,reglements,ventes-manuelles}`).
 - Complet : 12 € HT/mois/exploitation. Ajoute `ia` (chat, MCP), `meteo`,
   `boutique` et `gestion` (tout le reste de `comptabilite` : tableau de bord,
   dépenses, banque, TVA, bilan, coûts de production, stocks valorisés).

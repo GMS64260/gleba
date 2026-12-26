@@ -4,14 +4,16 @@ import prisma from '@/lib/prisma'
 import type { z } from 'zod'
 import type { CibleDeReglement, corrigerReglementSchema, nouveauReglementSchema } from '@/lib/validations/reglements'
 import { invalidateKpi } from '@/lib/kpi'
-import { finJourLivraison } from '@/lib/commercial/dates-stock'
+import { finDuJourEnCours } from '@/lib/commercial/dates-stock'
 import {
   resoudreCibleReglement,
   montantRegleDossier,
   projeterEtatReglement,
+  rendrePointage,
   type DbReglement,
   type CibleResolue,
 } from './cibles-reglement'
+import { nomDevise } from './devise-reglement'
 import { entierCentimes, ErreurReglement, lireMontant, soldeReglement } from './monnaie'
 
 type EntreeReglement = z.infer<typeof nouveauReglementSchema>
@@ -35,13 +37,25 @@ export async function chercherDossier(db: DbReglement, userId: string, cible: Ci
     where: { userId, cibles: { some: { userId, cle: { in: cible.cles } } } },
   })
 }
+/**
+ * Journal tenu dans une autre devise que sa pièce (FB-UNVER4) : ses versements
+ * s'annulent d'abord. Vide, il est détaché avec ses saisies annulées, et la
+ * pièce en ouvre un neuf dans sa devise.
+ */
+async function detacherAutreDevise(db: DbReglement, userId: string, cible: CibleResolue, dossier: { id: string; devise: string }) {
+  const attendue = nomDevise(cible.devise)
+  if (await db.reglement.count({ where: { userId, dossierId: dossier.id, annuleLe: null } }))
+    throw new ErreurReglement(
+      `Cette pièce est en ${attendue}, ses règlements sont enregistrés en ${nomDevise(dossier.devise)}. Annulez ces saisies, puis enregistrez les sommes reçues en ${attendue}.`,
+    )
+  await db.cibleReglement.deleteMany({ where: { userId, dossierId: dossier.id } })
+}
 export async function assurerDossier(db: DbReglement, userId: string, cible: CibleResolue) {
   const existant = await chercherDossier(db, userId, cible)
-  if (existant) {
-    if (existant.devise !== cible.devise || existant.sens !== cible.sens)
-      throw new ErreurReglement(
-        'La devise ou le sens de cette pièce a changé. Régularisez son journal de règlements.',
-      )
+  if (existant && existant.devise !== cible.devise) await detacherAutreDevise(db, userId, cible, existant)
+  else if (existant) {
+    if (existant.sens !== cible.sens)
+      throw new ErreurReglement('Le sens de cette pièce a changé. Régularisez son journal de règlements.')
     return db.dossierReglement.update({
       where: { id: existant.id, userId },
       data: metadataDossier(cible),
@@ -51,6 +65,10 @@ export async function assurerDossier(db: DbReglement, userId: string, cible: Cib
     data: {
       userId,
       historiqueDeclarePaye: cible.historiquePaye,
+      // Rendus à la pièce si tout son détail est annulé (FB-URVLQZ).
+      ...(cible.historiquePaye
+        ? { datePaiementDeclaree: cible.pointage.date, modePaiementDeclare: cible.pointage.mode }
+        : {}),
       ...metadataDossier(cible),
       cibles: { create: { cle: cible.cle, type: cible.type, reference: String(cible.id) } },
     },
@@ -90,7 +108,8 @@ export async function lireReglements(
   return {
     cible: { type: cible.type, id: cible.id },
     dossierId: dossier?.id ?? null,
-    devise: dossier?.devise ?? cible.devise,
+    // Le journal a sa devise ; vide, la pièce reprend la sienne (`assurerDossier`).
+    devise: dossier && reglements.some((r) => !r.annuleLe) ? dossier.devise : cible.devise,
     libelle: cible.libelle,
     montantPieceAvantAvoirs: cible.brut / 100,
     historiqueDeclarePaye: dossier?.historiqueDeclarePaye ?? cible.historiquePaye,
@@ -144,7 +163,9 @@ export async function verifierAllocationBancaire(
   if (op.statut !== 'comptabilisee' || op.aVerifier)
     throw new ErreurReglement('Cette opération est en attente, exclue ou à vérifier.')
   if (op.compte.devise !== devise)
-    throw new ErreurReglement('Les devises de la pièce et du compte doivent correspondre.')
+    throw new ErreurReglement(
+      `Cette pièce est en ${nomDevise(devise)} et ce compte bancaire en ${nomDevise(op.compte.devise)} : ils ne se rapprochent pas. Le règlement se saisit depuis la pièce, en ${nomDevise(devise)}.`,
+    )
   const budgetSigne = entierCentimes(lien.partie === 'frais' ? -op.fraisCentimes : op.brutCentimes)
   const flux = sens === 'encaissement' ? montant : -montant
   if (!budgetSigne || Math.sign(flux) !== Math.sign(budgetSigne))
@@ -167,11 +188,15 @@ export async function ajouterReglementTx(
 ) {
   const montantSaisi = lireMontant(entree.montant)
   if (montantSaisi <= 0) throw new ErreurReglement('Le montant doit être strictement positif.', 400)
-  if (!Number.isFinite(entree.date.getTime()) || entree.date > finJourLivraison(new Date()))
+  if (!Number.isFinite(entree.date.getTime()) || entree.date > finDuJourEnCours())
     throw new ErreurReglement('Un encaissement ne peut pas être daté dans le futur.', 400)
   const montant = entree.remboursement ? -montantSaisi : montantSaisi
   const cible = await resoudreCibleReglement(db, userId, entree, true)
   const dossier = await assurerDossier(db, userId, cible)
+  if (entree.devise && entree.devise !== dossier.devise)
+    throw new ErreurReglement(
+      `Cette pièce se règle en ${nomDevise(dossier.devise)}, pas en ${nomDevise(entree.devise)}. Rouvrez la fenêtre Règlements avant de saisir le montant.`,
+    )
   const precedent = await db.reglement.findUnique({
     where: { userId_cleIdempotence: { userId, cleIdempotence: entree.cleIdempotence } },
   })
@@ -212,14 +237,7 @@ export async function ajouterReglementTx(
       partieBancaire: lien?.partie ?? 'principal',
     },
   })
-  await projeterEtatReglement(
-    db,
-    userId,
-    cible,
-    dejaRegle + montant,
-    entree.modeReglement,
-    entree.date,
-  )
+  await projeterEtatReglement(db, userId, cible, dossier.id)
   return cree
 }
 export async function enregistrerReglement(
@@ -294,24 +312,20 @@ export async function annulerReglement(
       data: { annuleLe: new Date(), annulePar: acteurId, motifAnnulation: motif },
     })
     // Le dossier ne servait qu'à détailler un paiement déjà déclaré payé : sans
-    // saisie active, la pièce retrouve son état d'avant (« payée sans détail »)
-    // au lieu de redevenir due. Le dossier est alors détaché de la pièce, une
-    // fois pour toutes : elle se lit partout comme une pièce sans dossier
-    // (listes, modification, FEC), et une nouvelle saisie ouvrira un dossier
-    // neuf, jugé sur l'état de la pièce à ce moment-là. Les saisies annulées
-    // restent en base, hors journal (`chargerFecReglements`).
+    // saisie active, la pièce retrouve son état d'avant (« payée sans détail »,
+    // à son jour et dans son mode) au lieu de redevenir due. Le dossier est
+    // alors détaché de la pièce, une fois pour toutes : elle se lit partout
+    // comme une pièce sans dossier (listes, modification, FEC), et une nouvelle
+    // saisie ouvrira un dossier neuf, jugé sur l'état de la pièce à ce
+    // moment-là. Les saisies annulées restent en base, hors journal
+    // (`chargerFecReglements`).
     const actifsRestants = await db.reglement.count({
       where: { userId, dossierId: r.dossierId, annuleLe: null },
     })
     if (r.dossier.historiqueDeclarePaye && actifsRestants === 0) {
-      const datePaiement =
-        cible.type === 'Facture'
-          ? ((await db.facture.findFirst({ where: { id: cible.id, userId }, select: { datePaiement: true } }))
-              ?.datePaiement ?? r.dossier.datePiece)
-          : undefined
-      await projeterEtatReglement(db, userId, cible, cible.total, undefined, datePaiement)
+      await rendrePointage(db, userId, cible, r.dossier)
       await db.cibleReglement.deleteMany({ where: { userId, dossierId: r.dossierId } })
-    } else await projeterEtatReglement(db, userId, cible, apres)
+    } else await projeterEtatReglement(db, userId, cible, r.dossierId)
   })
   invalidateKpi(userId)
 }

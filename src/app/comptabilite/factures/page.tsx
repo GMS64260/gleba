@@ -23,16 +23,16 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SelectNatif } from "@/components/ui/select-natif"
-import { CATEGORIES_OPERATION, LABELS_CATEGORIE_OPERATION, formatJourPiece } from "@/lib/facture-regles"
+import { CATEGORIES_OPERATION, LABELS_CATEGORIE_OPERATION, dateIsoFacture, formatJourPiece, refusDateAvoir } from "@/lib/facture-regles"
 import { getAvailableYears } from "@/components/year-selector"
 import { useExploitation } from '@/hooks/use-exploitation'
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
 import { formatMontantDevise, todayLocalISO } from '@/lib/format-utils'
 import { factureSansTaxe } from '@/lib/territoires'
-import { construireImpayees, type FactureImpayee, type Impayee } from '@/lib/comptabilite/impayees'
+import type { Impayee } from '@/lib/comptabilite/impayees'
 import { ancienneteImpayee } from '@/lib/comptabilite/anciennete-impayees'
-import { projeterDevisesImpayees, ventilerImpayeesParDevise, type ImpayeeEnDevise } from '@/lib/comptabilite/ventilation-impayees'
+import type { DetailImpayees } from '@/lib/comptabilite/ventilation-impayees'
 import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
 import { adresseDeFiche, clientDesigneParNom, optionsClients } from '@/lib/comptabilite/rattachement-client'
 import { formatSiren, formatSiret } from '@/lib/siret'
@@ -42,9 +42,10 @@ import { DocumentsCommerciaux } from '@/components/commercial/DocumentsCommercia
 import { envoyerAvecConfirmationLait } from '@/lib/elevage/confirmation-lait'
 import { EnvoyerDocument } from '@/components/commercial/EnvoyerDocument'
 import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
-import { lignesAvoirVentile, ventilationOrigine } from '@/lib/comptabilite/ventilation-avoir'
+import { lignesAvoirVentile, resteACrediter, ventilationOrigine } from '@/lib/comptabilite/ventilation-avoir'
 import { arrondir, montantsLigne } from '@/lib/commercial/regles'
-import { ChampDecimal, ChampDecimalNombre, ChampNombre } from '@/components/ui/champ-decimal'
+import { ChampDecimal, ChampDecimalNombre } from '@/components/ui/champ-decimal'
+import { lireNombreSaisi, motifRefusNombre } from '@/lib/saisie/nombre'
 
 interface LigneFacture {
   articleStockType?: string | null
@@ -162,15 +163,11 @@ export default function FacturesPage() {
     updateDashboardSearchParams(q, 'push')
   }
   const [isLoading, setIsLoading] = React.useState(true)
-  const [impayees, setImpayees] = React.useState<Array<Impayee & ImpayeeEnDevise>>([])
+  // Nombre, totaux par devise et lignes viennent du serveur, comme au bilan ;
+  // `null` : pas encore lus, ou lecture refusée ou coupée.
+  const [impayees, setImpayees] = React.useState<DetailImpayees<Impayee> | null>(null)
+  const nombreImpayees = impayees?.nombre ?? 0
   const [facturesEmises, setFacturesEmises] = React.useState<FactureEmise[]>([])
-
-  // Les factures conservent leur devise d'émission ; seules les ventes sans
-  // facture utilisent celle de l'exploitation. Aucun taux de conversion implicite.
-  const totauxImpayees = React.useMemo(
-    () => ventilerImpayeesParDevise(impayees, devise),
-    [impayees, devise],
-  )
 
   // État formulaire facture
   const [factureData, setFactureData] = React.useState({
@@ -271,7 +268,6 @@ export default function FacturesPage() {
   const [savingAvoir, setSavingAvoir] = React.useState(false)
   // Lecture refusée ou coupée : à distinguer d'une liste vide.
   const [emisesIllisibles, setEmisesIllisibles] = React.useState(false)
-  const [impayeesIllisibles, setImpayeesIllisibles] = React.useState(false)
   const origineAvoir = facturesEmises.find((f) => String(f.id) === avoirData.factureOrigineId)
   // Une note de crédit suit la devise figée de la pièce qu'elle corrige,
   // même si l'exploitation a changé de territoire depuis son émission.
@@ -283,17 +279,35 @@ export default function FacturesPage() {
   const erreurDeviseAvoir = origineAvoir && deviseAvoir === null
     ? "La devise historique de cette facture est inconnue. Faites vérifier la facture avant de créer un avoir."
     : null
-  const montantAvoirTTC = parseFloat(avoirData.montant)
-  const tauxAvoirTVA = parseFloat(avoirData.tauxTVA)
-  const montantAvoirHT = Math.round((montantAvoirTTC / (1 + tauxAvoirTVA / 100)) * 100) / 100
-  const montantAvoirTVA = Math.round((montantAvoirTTC - montantAvoirHT) * 100) / 100
+  const erreurDateAvoir = origineAvoir && avoirData.date ? refusDateAvoir(origineAvoir, avoirData.date) : null
+  // Avoirs non annulés de tous les exercices : ce qu'ils ont déjà crédité
+  // décide du HT et de la TVA de celui qui solde la facture (FB-X59O1W).
+  const [avoirsConnus, setAvoirsConnus] = React.useState<FactureEmise[]>([])
   // COM-04 : taux de la facture d'origine choisie (plusieurs taux = saisie par taux).
   const tauxOrigineAvoir = React.useMemo(
-    () => ventilationOrigine(origineAvoir?.lignes),
-    [origineAvoir],
+    () => ventilationOrigine(
+      origineAvoir?.lignes,
+      avoirsConnus.filter((a) => a.factureOrigineId === origineAvoir?.id).flatMap((a) => a.lignes ?? []),
+    ),
+    [origineAvoir, avoirsConnus],
   )
   const avoirMultiTaux = tauxOrigineAvoir.length > 1
-  const avoirVentileSaisi = Object.values(avoirData.ventilation).some((v) => (parseFloat(v) || 0) > 0)
+  // Les lignes annoncées à l'écran sont celles envoyées. Un avoir total reprend
+  // les lignes de l'origine (TVA arrondie ligne par ligne).
+  const lignesAvoir = React.useMemo(() => {
+    if (avoirMultiTaux) {
+      const ttcParTaux = Object.fromEntries(Object.entries(avoirData.ventilation).map(([t, v]) => [t, lireNombreSaisi(v) || 0]))
+      return lignesAvoirVentile(tauxOrigineAvoir, ttcParTaux, avoirData.motif)
+    }
+    // Facture ancienne sans lignes, ou autre taux choisi : rien à quoi se tenir.
+    const taux = parseFloat(avoirData.tauxTVA)
+    const origine = tauxOrigineAvoir.find((t) => t.taux === taux) ?? { taux, ht: 0, tva: 0, ttc: 0, lignes: [] }
+    return lignesAvoirVentile([origine], { [String(taux)]: lireNombreSaisi(avoirData.montant) || 0 }, avoirData.motif, false)
+  }, [avoirMultiTaux, tauxOrigineAvoir, avoirData])
+  // « 52,50. » vaudrait zéro : l'avoir partirait sans ce montant.
+  const avoirIllisible = (avoirMultiTaux ? Object.values(avoirData.ventilation) : [avoirData.montant]).some((s) => Number.isNaN(lireNombreSaisi(s)))
+  const totalAvoir = (cle: "montantHT" | "montantTVA" | "montantTTC") =>
+    lignesAvoir.reduce((s, l) => s + Math.round(l[cle] * 100), 0) / 100
 
   // `squelette` à faux : relecture après un règlement (D374, onglet Impayées).
   // La liste reste montée derrière la fenêtre des règlements : l'utilisateur
@@ -306,44 +320,22 @@ export default function FacturesPage() {
     const numero = ++demandeImpayees.current
     if (squelette) setIsLoading(true)
     try {
-      const [ventesRes, manuellesRes, facturesRes] = await Promise.all([
-        // Une vente d'élevage à crédit est un impayé quel que soit son exercice,
-        // comme les factures ci-dessous : sans `annee=all`, la route se borne à
-        // l'année civile courante (et à 100 lignes) et la vente de décembre
-        // quittait cet onglet au 1er janvier alors que le bilan la garde en 411.
-        fetch('/api/elevage/ventes?paye=false&annee=all&limit=1000'),
-        fetch('/api/comptabilite/ventes-manuelles?paye=false&limit=5000'),
-        // QA cmsjilhre — l'onglet Impayées n'interrogeait jamais la table
-        // Facture : deux factures « Émise » non réglées ressortaient « 0 € dû ».
-        // Une facture au statut « emise » (hors avoir) est un impayé.
-        // Revue 2026-09-28 — un impayé de décembre disparaissait au 1er janvier
-        // (année civile courante imposée) : les impayés se lisent sur tous les
-        // exercices.
-        fetch(`/api/comptabilite/factures?year=all`),
+      const [impayeesRes, avoirsRes] = await Promise.all([
+        fetch('/api/comptabilite/impayees'),
+        // Tous les exercices, pour l'onglet Avoir : un avoir de janvier peut
+        // corriger une facture de décembre.
+        fetch('/api/comptabilite/factures?year=all&type=avoir'),
       ])
-
-      // Une source illisible rend le total faux : l'écran le dit, au lieu
-      // d'annoncer que tout est payé.
-      if (!ventesRes.ok || !manuellesRes.ok || !facturesRes.ok) throw new Error('Créances illisibles')
-      const facturesData = await facturesRes.json()
-      const factures: FactureImpayee[] = Array.isArray(facturesData)
-        ? facturesData
-        : (facturesData.data || facturesData.factures || [])
-      const ventes = (await ventesRes.json()).data || []
-      const ventesManuelles = (await manuellesRes.json()).data || []
-
-      // QA cmsqlqcuq / cmsqmbfxs — l'agrégation vit dans une fonction partagée :
-      // elle impute les avoirs sur leur facture d'origine (comme le Bilan) et
-      // écarte les ventes déjà portées par une facture (double comptage).
+      // Une source illisible n'annonce pas que tout est payé : l'écran le dit.
+      if (!impayeesRes.ok || !avoirsRes.ok) throw new Error('Créances illisibles')
+      const creances: DetailImpayees<Impayee> = await impayeesRes.json()
+      const avoirs: FactureEmise[] = (await avoirsRes.json()).data
       if (numero !== demandeImpayees.current) return
-      const { items } = construireImpayees({ factures, ventes, ventesManuelles })
-      // Devise figée de chaque créance, lue dans ses pièces sources.
-      setImpayees(projeterDevisesImpayees(items, { factures, ventesManuelles }))
-      setImpayeesIllisibles(false)
+      setAvoirsConnus(avoirs.filter((f) => f.statut !== "annulee"))
+      setImpayees(creances)
     } catch {
       if (numero !== demandeImpayees.current) return
-      setImpayees([])
-      setImpayeesIllisibles(true)
+      setImpayees(null)
     } finally {
       if (numero === demandeImpayees.current) setIsLoading(false)
     }
@@ -657,55 +649,13 @@ export default function FacturesPage() {
       toast({ variant: "destructive", title: "Avoir non créé", description: erreurDeviseAvoir })
       return
     }
-    // COM-04 (revue Codex du 2026-11-12) : sur une facture à plusieurs taux,
-    // l'avoir se ventile par taux ; tout mettre au premier taux faussait la TVA.
-    const tauxOrigine = ventilationOrigine(origine.lignes)
-    const multiTaux = tauxOrigine.length > 1
-    const lignesVentilees = multiTaux
-      ? lignesAvoirVentile(
-          tauxOrigine,
-          Object.fromEntries(Object.entries(avoirData.ventilation).map(([t, v]) => [t, parseFloat(v) || 0])),
-          avoirData.motif,
-        )
-      : []
-    if (!avoirData.motif || (multiTaux ? lignesVentilees.length === 0 : !avoirData.montant)) {
+    if (!avoirData.motif || lignesAvoir.length === 0) {
       toast({ variant: "destructive", title: "Motif et montant requis" })
       return
     }
 
     setSavingAvoir(true)
     try {
-      const tauxTVA = parseFloat(avoirData.tauxTVA)
-      const montantSaisi = parseFloat(avoirData.montant)
-      const htSaisi = Math.round((montantSaisi / (1 + tauxTVA / 100)) * 100) / 100
-      // Facture à un seul taux : même construction, pour qu'un avoir total
-      // reprenne les lignes de l'origine (TVA arrondie ligne par ligne).
-      const origineUnTaux = tauxOrigine.length === 1 && tauxOrigine[0].taux === tauxTVA
-      const lignesAvoir = multiTaux
-        ? lignesVentilees
-        : origineUnTaux
-        ? lignesAvoirVentile(tauxOrigine, { [String(tauxTVA)]: montantSaisi }, avoirData.motif, false)
-        : [
-            {
-              description: avoirData.motif,
-              quantite: 1,
-              unite: "lot",
-              prixUnitaire: htSaisi,
-              tauxTVA,
-              montantHT: htSaisi,
-              montantTVA: Math.round((montantSaisi - htSaisi) * 100) / 100,
-              montantTTC: montantSaisi,
-            },
-          ]
-      const somme = (cle: "montantHT" | "montantTVA" | "montantTTC") =>
-        lignesAvoir.reduce((s, l) => s + Math.round(l[cle] * 100), 0) / 100
-      const montantHT = somme("montantHT")
-      const montantTVA = somme("montantTVA")
-      const montantTTC = somme("montantTTC")
-      const totauxParTauxTva = Object.fromEntries(
-        lignesAvoir.map((l) => [String(l.tauxTVA), { ht: l.montantHT, tva: l.montantTVA, ttc: l.montantTTC }]),
-      )
-
       const res = await fetch("/api/comptabilite/factures", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -720,10 +670,9 @@ export default function FacturesPage() {
           clientAdresse: origine.clientAdresse ?? null,
           objet: `Avoir sur facture ${origine.numero} — ${avoirData.motif}`,
           notes: avoirData.motif,
-          totalHT: montantHT,
-          totalTVA: montantTVA,
-          totalTTC: montantTTC,
-          totauxParTauxTva,
+          totalHT: totalAvoir("montantHT"),
+          totalTVA: totalAvoir("montantTVA"),
+          totalTTC: totalAvoir("montantTTC"),
           lignes: lignesAvoir,
         }),
       })
@@ -735,7 +684,7 @@ export default function FacturesPage() {
       const created = json.data ?? json
       toast({
         title: "Avoir créé",
-        description: `${created.numero} — ${formatPiece(montantTTC, created.emetteurSnapshot, created.date)}`,
+        description: `${created.numero} — ${formatPiece(created.totalTTC, created.emetteurSnapshot, created.date)}`,
       })
       // Reset form
       setAvoirData({
@@ -790,8 +739,8 @@ export default function FacturesPage() {
             <TabsTrigger value="impayees" className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4" />
               Impayées
-              {impayees.length > 0 && (
-                <Badge className="ml-1 bg-amber-500">{impayees.length}</Badge>
+              {nombreImpayees > 0 && (
+                <Badge className="ml-1 bg-amber-500">{nombreImpayees.toLocaleString('fr-FR')}</Badge>
               )}
             </TabsTrigger>
             <TabsTrigger value="emises" className="flex items-center gap-2">
@@ -817,27 +766,27 @@ export default function FacturesPage() {
           {/* Onglet Impayées */}
           <TabsContent value="impayees" ref={ongletImpayees}>
             <div className="grid gap-4 md:grid-cols-2 mb-6">
-              <Card className={impayees.length > 0 ? "border-amber-200 bg-amber-50" : ""}>
+              <Card className={nombreImpayees > 0 ? "border-amber-200 bg-amber-50" : ""}>
                 <CardHeader className="pb-2">
                   <CardTitle className="text-sm text-muted-foreground">Créances en attente</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  {impayeesIllisibles ? <p className="text-3xl font-bold">—</p> : (
-                    <p className={`text-3xl font-bold ${impayees.length > 0 ? 'text-amber-600' : 'text-green-600'}`}>
-                      {impayees.length}
+                  {!impayees ? <p className="text-3xl font-bold">—</p> : (
+                    <p className={`text-3xl font-bold ${nombreImpayees > 0 ? 'text-amber-600' : 'text-green-600'}`}>
+                      {nombreImpayees.toLocaleString('fr-FR')}
                     </p>
                   )}
                 </CardContent>
               </Card>
-              <Card className={impayees.length > 0 ? "border-amber-200 bg-amber-50" : ""}>
+              <Card className={nombreImpayees > 0 ? "border-amber-200 bg-amber-50" : ""}>
                 <CardHeader className="pb-2">
                   <CardTitle className="text-sm text-muted-foreground">Montant total dû</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-1">
-                    {impayeesIllisibles ? <p className="text-3xl font-bold">—</p> : totauxImpayees.map(({ monnaie, montant }) => (
+                    {!impayees ? <p className="text-3xl font-bold">—</p> : impayees.totaux.map(({ monnaie, montant }) => (
                       monnaie === 'EUR' || monnaie === 'XPF' || monnaie === null ? (
-                        <p key={monnaie ?? 'chargement'} className={`break-words text-3xl font-bold ${impayees.length > 0 ? 'text-amber-600' : 'text-green-600'}`}>
+                        <p key={monnaie ?? 'chargement'} className={`break-words text-3xl font-bold ${nombreImpayees > 0 ? 'text-amber-600' : 'text-green-600'}`}>
                           {monnaie === null ? '—' : formatMontantDevise(montant, monnaie)}
                         </p>
                       ) : (
@@ -856,13 +805,18 @@ export default function FacturesPage() {
                 {/* QA cmswu9r5x — l'onglet liste des créances clients
                     (factures, ventes, commandes boutique). */}
                 <CardTitle>Créances en attente de paiement</CardTitle>
+                {impayees && impayees.data.length < nombreImpayees && (
+                  <CardDescription>
+                    {impayees.data.length.toLocaleString('fr-FR')} lignes affichées sur {nombreImpayees.toLocaleString('fr-FR')}, les plus anciennes d’abord. Le total compte toutes les créances.
+                  </CardDescription>
+                )}
               </CardHeader>
               <CardContent className="p-0">
                 {isLoading ? (
                   <div className="p-8 space-y-4">{[...Array(3)].map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
-                ) : impayeesIllisibles ? (
+                ) : !impayees ? (
                   <p role="alert" className="p-8 text-center text-red-700">Impossible de charger les créances. Actualisez la page.</p>
-                ) : impayees.length === 0 ? (
+                ) : nombreImpayees === 0 ? (
                   <div className="p-8 text-center">
                     <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-green-100 flex items-center justify-center">
                       <Check className="h-8 w-8 text-green-600" />
@@ -883,7 +837,7 @@ export default function FacturesPage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {impayees.map((item) => {
+                      {impayees.data.map((item) => {
                         const days = ancienneteImpayee(item.date, new Date())
                         return (
                           <TableRow key={`${item.source}-${item.id}`} className={days > 30 ? "bg-red-50" : days > 14 ? "bg-orange-50" : ""}>
@@ -903,7 +857,7 @@ export default function FacturesPage() {
                             <TableCell className="max-w-[200px] truncate">{item.description}</TableCell>
                             <TableCell>{item.client || '-'}</TableCell>
                             <TableCell className="text-right font-bold text-amber-600">
-                              {item.monnaie !== undefined ? (item.monnaie === null ? "—" : formatMontantDevise(item.montant, item.monnaie)) : item.source === 'Facture' ? formatPiece(item.montant, item.emetteurSnapshot, item.date) : formatMontant(item.montant)}
+                              {item.monnaie === null ? "—" : formatMontantDevise(item.montant, item.monnaie)}
                             </TableCell>
                             <TableCell>
                               <Button
@@ -1477,9 +1431,16 @@ export default function FacturesPage() {
                     onValueChange={(v) => {
                       // Le taux de l'avoir est celui de la facture choisie (son
                       // premier taux si elle en porte plusieurs), plus 5,5 % d'office.
-                      const origine = facturesEmises.find((f: { id: number }) => String(f.id) === v) as { lignes?: Array<{ tauxTVA: number }> } | undefined
+                      const origine = facturesEmises.find((f: { id: number }) => String(f.id) === v) as { numero: string; date: string; lignes?: Array<{ tauxTVA: number }> } | undefined
                       const taux = origine?.lignes?.[0]?.tauxTVA
-                      setAvoirData({ ...avoirData, factureOrigineId: v, ventilation: {}, ...(taux !== undefined ? { tauxTVA: String(taux) } : {}) })
+                      // Émise le soir en Martinique, une facture porte déjà le lendemain (jour
+                      // de Paris) : son avoir part de cette date, et non d'un jour refusé.
+                      const tropTot = !!origine && !!avoirData.date && !!refusDateAvoir(origine, avoirData.date)
+                      setAvoirData({
+                        ...avoirData, factureOrigineId: v, ventilation: {},
+                        ...(taux !== undefined ? { tauxTVA: String(taux) } : {}),
+                        ...(tropTot ? { date: dateIsoFacture(origine.date) } : {}),
+                      })
                     }}
                   >
                     <SelectTrigger>
@@ -1511,22 +1472,28 @@ export default function FacturesPage() {
 
                 <div className="grid gap-4 md:grid-cols-3">
                   <div>
-                    <Label>Date</Label>
+                    <Label htmlFor="avoir-date">Date</Label>
                     <Input
+                      id="avoir-date"
                       type="date"
+                      min={origineAvoir ? dateIsoFacture(origineAvoir.date) : undefined}
                       value={avoirData.date}
                       onChange={(e) => setAvoirData({ ...avoirData, date: e.target.value })}
+                      aria-invalid={!!erreurDateAvoir}
+                      aria-describedby={erreurDateAvoir ? "avoir-date-erreur" : undefined}
                     />
+                    {erreurDateAvoir && <p id="avoir-date-erreur" role="alert" className="mt-1 text-sm text-destructive">{erreurDateAvoir}</p>}
                   </div>
                   {!avoirMultiTaux && (
                     <>
                       <div>
                         <Label>Montant TTC ({deviseAvoir ?? "…"}) *</Label>
-                        {/* D416 — la saisie est gardée avec un point, lue telle quelle à
-                            l'envoi ; en francs Pacifique, sans décimales. */}
+                        {/* D416 — la saisie est gardée telle quelle, « 1 500,50 » compris ;
+                            en francs Pacifique, sans décimales. */}
                         <ChampDecimal
                           value={avoirData.montant}
-                          onValeur={(v) => setAvoirData({ ...avoirData, montant: deviseAvoir === "XPF" ? v.replace(/[.,].*$/, '') : v.replace(',', '.') })}
+                          onValeur={(v) => setAvoirData({ ...avoirData, montant: deviseAvoir === "XPF" ? v.replace(/[.,].*$/, '') : v })}
+                          aria-invalid={Number.isNaN(lireNombreSaisi(avoirData.montant)) || undefined}
                           placeholder={deviseAvoir === "XPF" ? "0" : "0.00"}
                           required
                         />
@@ -1549,14 +1516,6 @@ export default function FacturesPage() {
                   )}
                 </div>
 
-                {!avoirMultiTaux && Number.isFinite(montantAvoirTTC) && Number.isFinite(montantAvoirHT) && (
-                  <div aria-label="Aperçu de l'avoir" className="rounded-lg border p-3 text-sm space-y-1">
-                    <p>Total HT : <span className="font-medium">{formatPiece(montantAvoirHT, origineAvoir?.emetteurSnapshot, origineAvoir?.date)}</span></p>
-                    <p>TVA : <span className="font-medium">{formatPiece(montantAvoirTVA, origineAvoir?.emetteurSnapshot, origineAvoir?.date)}</span></p>
-                    <p>Total TTC de l&apos;avoir : <span className="font-semibold">{formatPiece(montantAvoirTTC, origineAvoir?.emetteurSnapshot, origineAvoir?.date)}</span></p>
-                  </div>
-                )}
-
                 {avoirMultiTaux && (
                   <fieldset className="space-y-3 rounded-md border p-3">
                     <legend className="px-1 text-sm font-medium">Montant TTC par taux de TVA *</legend>
@@ -1567,33 +1526,20 @@ export default function FacturesPage() {
                       {tauxOrigineAvoir.map((t) => (
                         <div key={t.taux}>
                           <Label htmlFor={`avoir-taux-${t.taux}`}>
-                            TVA {t.taux} % <span className="font-normal text-muted-foreground">(origine {t.ttc.toFixed(2).replace(".", ",")}{deviseAvoir ? ` ${deviseAvoir}` : ""} TTC)</span>
+                            TVA {t.taux} % <span className="font-normal text-muted-foreground">({t.credite ? "reste" : "origine"} {resteACrediter(t).toFixed(2).replace(".", ",")}{deviseAvoir ? ` ${deviseAvoir}` : ""} TTC)</span>
                           </Label>
-                          <ChampNombre
+                          <ChampDecimal
                             id={`avoir-taux-${t.taux}`}
-                            inputMode="decimal"
-                            step="0.01"
-                            min="0"
-                            max={t.ttc}
+                            aria-invalid={!!motifRefusNombre(avoirData.ventilation[String(t.taux)] ?? "", { min: 0, max: resteACrediter(t) }) || undefined}
                             value={avoirData.ventilation[String(t.taux)] ?? ""}
-                            onChange={(e) =>
-                              setAvoirData({ ...avoirData, ventilation: { ...avoirData.ventilation, [String(t.taux)]: e.target.value } })
+                            onValeur={(v) =>
+                              setAvoirData({ ...avoirData, ventilation: { ...avoirData.ventilation, [String(t.taux)]: v } })
                             }
                             placeholder="0.00"
                           />
                         </div>
                       ))}
                     </div>
-                    <p className="text-sm">
-                      Total TTC de l&apos;avoir :{" "}
-                      <span className="font-semibold">
-                        {formatPiece(
-                          Object.values(avoirData.ventilation).reduce((s, v) => s + Math.round((parseFloat(v) || 0) * 100), 0) / 100,
-                          origineAvoir?.emetteurSnapshot,
-                          origineAvoir?.date,
-                        )}
-                      </span>
-                    </p>
                     <Button
                       type="button"
                       variant="outline"
@@ -1601,13 +1547,21 @@ export default function FacturesPage() {
                       onClick={() =>
                         setAvoirData({
                           ...avoirData,
-                          ventilation: Object.fromEntries(tauxOrigineAvoir.map((t) => [String(t.taux), t.ttc.toFixed(2)])),
+                          ventilation: Object.fromEntries(tauxOrigineAvoir.map((t) => [String(t.taux), resteACrediter(t).toFixed(2)])),
                         })
                       }
                     >
-                      Reprendre la facture entière
+                      {tauxOrigineAvoir.some((t) => t.credite) ? "Reprendre tout ce qui reste" : "Reprendre la facture entière"}
                     </Button>
                   </fieldset>
+                )}
+
+                {lignesAvoir.length > 0 && (
+                  <div aria-label="Aperçu de l'avoir" className="rounded-lg border p-3 text-sm space-y-1">
+                    <p>Total HT : <span className="font-medium">{formatPiece(totalAvoir("montantHT"), origineAvoir?.emetteurSnapshot, origineAvoir?.date)}</span></p>
+                    <p>TVA : <span className="font-medium">{formatPiece(totalAvoir("montantTVA"), origineAvoir?.emetteurSnapshot, origineAvoir?.date)}</span></p>
+                    <p>Total TTC de l&apos;avoir : <span className="font-semibold">{formatPiece(totalAvoir("montantTTC"), origineAvoir?.emetteurSnapshot, origineAvoir?.date)}</span></p>
+                  </div>
                 )}
 
                 <div>
@@ -1628,13 +1582,14 @@ export default function FacturesPage() {
 
                 <Button
                   onClick={createAvoir}
-                  disabled={savingAvoir || !!erreurDeviseAvoir || !avoirData.factureOrigineId || !avoirData.motif || (avoirMultiTaux ? !avoirVentileSaisi : !avoirData.montant)}
+                  disabled={savingAvoir || avoirIllisible || !!erreurDeviseAvoir || !!erreurDateAvoir || !avoirData.factureOrigineId || !avoirData.motif || lignesAvoir.length === 0}
                   className="bg-red-600 hover:bg-red-700"
                 >
                   <Printer className="h-4 w-4 mr-2" />
                   {savingAvoir ? "Création…" : "Créer l'avoir"}
                 </Button>
                 {erreurDeviseAvoir && <p role="alert" className="text-sm text-destructive">{erreurDeviseAvoir}</p>}
+                {avoirIllisible && <p role="alert" className="text-sm text-destructive">Un montant ne se lit pas. Exemple : 1500,50.</p>}
               </CardContent>
             </Card>
           </TabsContent>

@@ -15,6 +15,8 @@ import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { lireAnnee } from '@/lib/api/annee'
 import { createVenteFromAbattage, deleteAutoEntry } from '@/lib/auto-compta'
+import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { invalidateKpi } from '@/lib/kpi'
 import { creerFacture, annulerFactureLiee } from '@/lib/facture-utils'
 import { abattageSchema } from '@/lib/validations/elevage-abattage'
@@ -472,12 +474,12 @@ export async function PATCH(request: NextRequest) {
         await verifierAttenteViande(tx, userId, { animalId: courante.animalId, lotId: courante.lotId, date: updateData.date })
       }
       // Créer une facture si demandé et si prixVente existe
-      const prixTotalTTC = updateData.prixVente !== undefined ? updateData.prixVente : existing.prixVente
+      const prixTotalTTC = arrondiEuros((updateData.prixVente !== undefined ? updateData.prixVente : existing.prixVente) ?? 0)
       if (body.creerFacture && prixTotalTTC) {
         const tva = body.tauxTVA !== undefined ? Number(body.tauxTVA) : 5.5
         if (!Number.isFinite(tva) || tva < 0 || tva > 100) throw new ErreurElevage('TVA invalide', 400)
-        const totalHT = prixTotalTTC / (1 + tva / 100)
-        const totalTVA = prixTotalTTC - totalHT
+        // Même ventilation que la vente directe, l'aide CA3 et le FEC (FB-E1G6DS).
+        const { montantHT: totalHT, montantTVA: totalTVA } = ventilerTTC(prixTotalTTC, tva)
         // La facture suit le pointage du miroir. Sans pointage contraire, la
         // vente d'abattage est présumée réglée, comme avant le 2026-10-28
         // (décision du 2026-10-30) ; aucun mode n'est inventé.
@@ -504,7 +506,7 @@ export async function PATCH(request: NextRequest) {
             description: animalInfo,
             quantite: quantiteAbattue,
             unite: 'animal',
-            prixUnitaire: totalHT / quantiteAbattue,
+            prixUnitaire: prixTotalTTC / (1 + tva / 100) / quantiteAbattue,
             tauxTVA: tva,
             montantHT: totalHT,
             montantTVA: totalTVA,

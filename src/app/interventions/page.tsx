@@ -45,6 +45,7 @@ import { DarField } from "@/components/phyto/DarField"
 import { MotifRectificationField } from "@/components/phyto/MotifRectificationField"
 import { interventionAuRegistre } from "@/lib/tracabilite/historique-phyto"
 import { formatMontantDevise, todayLocalISO, formatNombre } from '@/lib/format-utils'
+import { AIDE_COUT_TRAVAIL } from "@/lib/interventions/couts"
 import { TYPES_INTERVENTION, libelleTypeIntervention } from "@/lib/interventions/types"
 import type { StatsInterventions } from "@/lib/interventions/stats"
 import {
@@ -568,9 +569,7 @@ export default function InterventionsPage() {
 
     // D362 — « 2,50 » se lit comme « 2.50 » : le champ numérique du navigateur
     // avalait la virgule et la dose partait à 250.
-    const intrantCout = lireNombreSaisi(form.intrantCout) || 0
     const coutMainOeuvre = lireNombreSaisi(form.coutMainOeuvre) || 0
-    const coutTotal = coutMainOeuvre + intrantCout
 
     const body = {
       date: form.date,
@@ -580,8 +579,9 @@ export default function InterventionsPage() {
       description: form.description,
       dureeMinutes: dureeMinutes || null,
       nbPersonnes: form.nbPersonnes ? parseInt(form.nbPersonnes) : 1,
+      // Le total se calcule au serveur : l'envoyer d'ici effacerait un montant
+      // global enregistré sans détail (FB-9TU9GV).
       coutMainOeuvre: coutMainOeuvre || null,
-      coutTotal: coutTotal || null,
       fait: form.fait,
       // Phyto : les chaînes numériques sont normalisées par le schéma de l’API.
       utilisationPhyto: form.utilisationPhyto || null,
@@ -1190,7 +1190,7 @@ export default function InterventionsPage() {
                       <ChampDecimal
                         name="coutMainOeuvre"
                         aria-invalid={erreurSaisie?.champ === "coutMainOeuvre" || undefined}
-                        aria-describedby={erreurSaisie?.champ === "coutMainOeuvre" ? "erreur-intervention-coutMainOeuvre" : undefined}
+                        aria-describedby={`${erreurSaisie?.champ === "coutMainOeuvre" ? "erreur-intervention-coutMainOeuvre " : ""}aide-cout-main-oeuvre`}
                         value={form.coutMainOeuvre}
                         onValeur={(v) => setForm({ ...form, coutMainOeuvre: v })}
                         placeholder="0.00"
@@ -1198,6 +1198,8 @@ export default function InterventionsPage() {
                       {erreurChamp("coutMainOeuvre")}
                     </div>
                   </div>
+                  {/* Sous la grille : ses colonnes sont trop étroites pour ce texte. */}
+                  <p id="aide-cout-main-oeuvre" className="!mt-1.5 text-xs text-muted-foreground sm:text-right">{AIDE_COUT_TRAVAIL}</p>
 
                   {["traitement_phyto", "semis", "plantation"].includes(form.type) && (
                     <UtilisationPhytoFields

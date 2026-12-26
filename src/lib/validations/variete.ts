@@ -3,6 +3,7 @@
  */
 
 import { z } from 'zod'
+import { UNITES_PRIX_GRAINE } from '@/lib/semences/cout-semis'
 import { partielSansDefauts } from './partiel'
 
 export const varieteSchema = z.object({
@@ -16,6 +17,8 @@ export const varieteSchema = z.object({
   dureeFloraison: z.number().int().min(1).max(52).nullable().optional(),
   nbGrainesG: z.number().min(0).nullable().optional(),
   prixGraine: z.number().min(0).nullable().optional(),
+  // Nulle : non précisée. Le prix se lit alors au kilo et le coût est dit estimé (FB-X7RLIX).
+  unitePrixGraine: z.enum(UNITES_PRIX_GRAINE).nullable().optional(),
   // Stock de l'APPELANT (`UserStockVariete`), jamais une colonne de la variété :
   // les routes les séparent du catalogue (`separerStockVariete`). Ticket cmv29j6q7.
   stockGraines: z.number().min(0).nullable().optional(),

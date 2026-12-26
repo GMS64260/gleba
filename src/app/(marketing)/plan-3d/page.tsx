@@ -25,7 +25,7 @@ export const metadata: Metadata = {
 const USAGES = [
   ["Où planter les tomates pour ne pas faire d'ombre aux salades ?", "Avancez jusqu'en juillet et réglez l'heure solaire, de 9 h à 15 h : l'ombre se dessine au sol. Elle est indicative, calculée pour le centre de la France, le nord en haut du plan."],
   ["Que restera-t-il sur les planches en novembre ?", "Placez le curseur sur novembre. Les planches vides se voient tout de suite, il est temps d'y prévoir un engrais vert."],
-  ["Ces pommiers seront-ils trop serrés ?", "Dans l'application, appuyez sur « +1 an » : chaque arbre s'élargit vers son envergure adulte."],
+  ["Ces pommiers seront-ils trop serrés ?", "Dans l'application, avancez d'une année, puis d'une autre : chaque arbre s'élargit vers son envergure adulte."],
   ["Comment expliquer mon projet au banquier, au propriétaire, à la famille ?", "Montrez-leur la ferme en été, vue de la serre ou du verger. Un plan à plat demande de l'imagination, pas celui-ci."],
 ].map((cellules) => ({ cle: cellules[0], cellules }));
 
@@ -99,7 +99,7 @@ export default function Page() {
       <Section titre="Ce que la vue 3D sait montrer">
         <Faits
           items={[
-            { title: "N'importe quelle date", description: "Une barre de temps parcourt l'année, un bouton avance d'un an. Les cultures apparaissent, poussent et disparaissent. Une culture déjà clôturée n'est plus dessinée." },
+            { title: "N'importe quelle date", description: "Dans l'application, une frise aux couleurs des saisons parcourt l'année : touchez un mois, ou lancez la lecture, semaine par semaine. Les cultures apparaissent, poussent et disparaissent. En remontant le temps, vous retrouvez aussi les cultures terminées dont les dates sont notées." },
             { title: "Le soleil et les ombres", description: "Réglez l'heure : la hauteur du soleil dépend du jour de l'année. On voit ce que la serre ou la haie cache à dix heures." },
             { title: "Près de deux cents espèces", description: "Du radis au châtaignier, avec la couleur du feuillage, le port et les fruits de chacune." },
             { title: "Toute l'installation", description: "Serres, tunnels, haies, mares, chemins et bâtiments prennent leur volume à l'endroit où vous les avez dessinés." },

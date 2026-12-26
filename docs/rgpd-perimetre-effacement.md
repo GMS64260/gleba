@@ -14,7 +14,7 @@
 
 ## Résumé
 
-184 modèles Prisma classés : 69 à effacer, 94 à conserver, 0 à anonymiser, 21 hors périmètre. 45 modèles portent un point à valider par Guillaume.
+187 modèles Prisma classés : 70 à effacer, 96 à conserver, 0 à anonymiser, 21 hors périmètre. 45 modèles portent un point à valider par Guillaume.
 
 Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la reprise des référentiels partagés par « Communauté Gleba » et la signature « Ancien membre » des versions publiées s’appliquent à la suppression du compte (`reprendreReferentielCommunaute`, `src/lib/account-lifecycle.ts`).
 
@@ -43,6 +43,7 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 | `User` | Conserver | proprietaire | Le compte lui-même : ce geste le garde. Champs d’exploitation éventuels sur la ligne (aucun identifié) à revoir en phase 2. | Tant que le compte existe ; effacé à la suppression du compte. | [Règlement (UE) 2016/679 (RGPD), art. 6, 1, b](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | — |
 | `MembreExploitation` | Conserver | proprietaire | Accès des membres invités à l’exploitation. | Tant que le compte existe ; effacé à la suppression du compte. | [Règlement (UE) 2016/679 (RGPD), art. 6, 1, b](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | Oui |
 | `PushSubscription` | Conserver | proprietaire | Abonnement aux notifications du navigateur. | Tant que le compte existe ; effacé à la suppression du compte. | [Règlement (UE) 2016/679 (RGPD), art. 6, 1, b](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | — |
+| `ConnexionApplication` | Conserver | proprietaire | Accord donné par la personne à une application extérieure (Claude, ChatGPT…) et sa preuve, sans aucun secret. | Tant que l’application est connectée, puis douze mois au plus après son retrait ; effacé à la suppression du compte. | [Règlement (UE) 2016/679 (RGPD), art. 7, 1](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | — |
 | `CookieConsent` | Conserver | proprietaire | Preuve du consentement aux cookies. | Trois ans au plus (politique de confidentialité, § 6). | [Règlement (UE) 2016/679 (RGPD), art. 7, 1](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | — |
 | `LoginLog` | Conserver | proprietaire | Journal de connexion (sécurité). | Douze mois (politique de confidentialité, § 6). | [Règlement (UE) 2016/679 (RGPD), art. 6, 1, f](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | Oui |
 | `ImpersonationGrant` | Conserver | proprietaire | Audit des accès administrateur au compte (`targetId`, sans clé étrangère). | Proposée : tant que l’accès est en cours, puis douze mois après sa fin, comme le journal de connexion (même finalité de sécurité, intérêt légitime) ; effacé à la suppression du compte. | [Règlement (UE) 2016/679 (RGPD), art. 6, 1, f](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | Oui |
@@ -216,6 +217,7 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 | `LigneFacture` | Conserver | parent : `Facture` | Lignes de facture. | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | — | — |
 | `SequenceFacture` | Conserver | proprietaire | Numérotation continue des pièces (absence de saut). | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | — | — |
 | `VenteManuelle` | Conserver | proprietaire | Recettes et miroirs de vente (source du FEC). | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | Pièce jointe `pjUrl` sous `storage/justificatifs/<userId>/`. | — |
+| `LigneVenteManuelle` | Conserver | parent : `VenteManuelle` | Produits d’une vente en ligne ou au marché (comptes de vente au FEC). | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | — | — |
 | `DepenseManuelle` | Conserver | proprietaire | Dépenses et miroirs de dépense (source du FEC). | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | Pièce jointe `pjUrl` sous `storage/justificatifs/<userId>/`. | — |
 | `DossierReglement` | Conserver | proprietaire | Journal des règlements (justification des encaissements). | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | — | — |
 | `CibleReglement` | Conserver | proprietaire | Pièces visées par un règlement. | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | — | — |
@@ -268,6 +270,7 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 |---|---|---|---|---|---|---|---|
 | `Conversation` | Effacer | proprietaire | Conversations avec l’assistant (contiennent des données de l’exploitation). Les sessions du moteur externe ont leur propre purge à trente jours. | — | — | — | — |
 | `ChatMessage` | Effacer | parent : `Conversation` | Messages d’une conversation. | — | — | — | — |
+| `ActionApplication` | Effacer | proprietaire | Trace de ce qu’une application connectée a écrit (contient des données de l’exploitation). Purgée au bout de douze mois. | — | — | — | — |
 
 ### Capteurs et météo
 
@@ -361,6 +364,7 @@ Relations d’un modèle conservé vers un modèle effacé, lues dans le schéma
 | `JustificatifAlimentElevage.aliment` | `Aliment` | SetNull | la référence serait mise à nul |
 | `LigneCommandeBoutique.produit` | `ProduitBoutique` | SetNull | la référence serait mise à nul |
 | `LigneCommandeBoutique.produitUnite` | `ProduitBoutique` | NoAction | l’effacement serait refusé par la base |
+| `LigneVenteManuelle.recolte` | `Recolte` | SetNull | la référence serait mise à nul |
 | `LotAnimaux.parcelleGeo` | `ParcelleGeo` | SetNull | la référence serait mise à nul |
 | `MouvementStockCommercial.bois` | `ProductionBois` | NoAction | l’effacement serait refusé par la base |
 | `MouvementStockCommercial.fromage` | `LotFromage` | NoAction | l’effacement serait refusé par la base |

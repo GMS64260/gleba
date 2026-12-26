@@ -61,5 +61,7 @@ export function neutralisationComptePreCree(utilisateur: { emailVerified: boolea
     resetPasswordToken: null,
     resetPasswordExpires: null,
     apiToken: null,
+    // Coupe aussi ses sessions et les applications qu'il aurait connectées.
+    sessionVersion: { increment: 1 },
   }
 }

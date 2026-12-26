@@ -1,5 +1,8 @@
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
+import PageAssistant from "@/app/(marketing)/assistant-ia-agricole/page"
 import { FORMULES, GRATUIT, MOIS_ESSAI } from "@/lib/abonnement/catalogue"
 import { estPageMesuree } from "@/lib/mesure-audience/pages"
 
@@ -22,6 +25,14 @@ describe("présentation de Gleba pour les assistants (/llms.txt)", () => {
     expect(texte).toContain(`${MOIS_ESSAI} mois d'essai`)
     for (const ligne of [...GRATUIT.inclus, ...FORMULES.complet.inclus]) expect(texte).toContain(ligne)
     expect(texte).not.toMatch(/undefined|null|NaN/)
+  })
+
+  it("mène à la section de la page qui dit comment connecter une application", () => {
+    const page = renderToStaticMarkup(createElement(PageAssistant))
+    // Même ancre pour qui ouvre l'adresse /mcp dans un navigateur.
+    expect(texte).toContain("(https://gleba.fr/assistant-ia-agricole#connecter-une-application)")
+    expect(page.split('id="connecter-une-application"')).toHaveLength(2)
+    for (const source of [texte, page]) expect(source).toContain("https://gleba.fr/mcp")
   })
 
   it("ne promet pas la gratuité à vie du service hébergé", () => {

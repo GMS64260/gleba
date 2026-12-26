@@ -37,6 +37,7 @@ import { chargerSuiviDesSources, cleSource } from '@/lib/comptabilite/suivi-ecri
 import { ReglementVenteError } from '@/lib/comptabilite/reglement-vente'
 import { cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
 import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { verifierPointageDetaille } from '@/lib/comptabilite/suivi-reglement-source'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { invalidateKpi } from '@/lib/kpi'
@@ -516,7 +517,7 @@ export async function DELETE(request: NextRequest) {
       if (!courante || courante.annule) throw new ErreurElevage('Vente déjà annulée ou introuvable. Rechargez la liste.')
       // Symétrie annulation ↔ facture + miroir dans la même transaction.
       if (courante.factureId) {
-        const liee = await annulerFactureLiee(tx, session.user.id, courante.factureId)
+        const liee = await annulerFactureLiee(tx, session.user.id, courante.factureId, searchParams.get('prudent') === '1')
         if (!liee.ok) return liee
       }
       await deleteAutoEntry('vente_produit', existing.id, 'vente', session.user.id, tx)
@@ -830,13 +831,14 @@ export async function PATCH(request: NextRequest) {
         if (refusDate) throw new StockFromageError(refusDate)
       }
       if (!courante.factureId) {
-        const projection = await verifierPointageDetaille(tx, userId, cleSourceReglement('vente', 'vente_produit', courante.id), updateData.prixTotal ?? courante.prixTotal, typeof updateData.paye === 'boolean' ? updateData.paye : undefined)
+        const recette = mode.data ? await tx.venteManuelle.findFirst({ where: { userId, auto: true, sourceType: 'vente_produit', sourceId: courante.id }, select: { modeReglement: true } }) : null
+        const projection = await verifierPointageDetaille(tx, userId, cleSourceReglement('vente', 'vente_produit', courante.id), updateData.prixTotal ?? courante.prixTotal, typeof updateData.paye === 'boolean' ? updateData.paye : undefined, { voulu: mode.data, actuel: recette?.modeReglement })
         Object.assign(updateData, projection)
       }
       // Revue élevage 2026-07-21 — la facture était construite sur les ANCIENNES
       // valeurs (existing.*) même quand le même PATCH modifiait prix/quantité →
       // document légal ≠ vente ≠ compta. On facture sur les valeurs FINALES.
-      const totalFinal = updateData.prixTotal ?? existing.prixTotal
+      const totalFinal = arrondiEuros(updateData.prixTotal ?? existing.prixTotal)
       if (body.creerFacture && totalFinal) {
         const typeF = updateData.type ?? existing.type
         const descF = updateData.description ?? existing.description
@@ -847,8 +849,8 @@ export async function PATCH(request: NextRequest) {
         // Audit #25 : `|| 5.5` transformait un taux 0 % explicite (exonéré) en
         // 5,5 %. On ne retombe sur 5,5 que si le taux est réellement absent.
         const tva = updateData.tauxTVA ?? existing.tauxTVA ?? 5.5
-        const totalHT = totalFinal / (1 + tva / 100)
-        const totalTVA = totalFinal - totalHT
+        // Même ventilation que la vente directe, l'aide CA3 et le FEC (FB-E1G6DS).
+        const { montantHT: totalHT, montantTVA: totalTVA } = ventilerTTC(totalFinal, tva)
 
         const facture = await creerFacture(tx, {
           userId,

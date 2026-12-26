@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { finJourLivraison, livraisonFuture, dateEffetStockCommercial } from './dates-stock'
+import { finDuJourEnCours, finJourLivraison, livraisonFuture, dateEffetStockCommercial } from './dates-stock'
 
 describe('jour civil des sorties commerciales', () => {
   it.each([
@@ -20,6 +20,13 @@ describe('jour civil des sorties commerciales', () => {
     ['2026-10-25', '2026-10-25T22:59:59.999Z'],
   ])('borne les lots à la fin du jour Paris, transition d’heure comprise (%s)', (jour, fin) => {
     expect(finJourLivraison(new Date(`${jour}T12:00:00Z`)).toISOString()).toBe(fin)
+  })
+  it.each([
+    ['le 26 à 8 h à Nouméa, le 25 à 22 h à Paris', '2026-12-25T21:00:00Z', '2026-12-26'],
+    ['le 25 à 20 h à Nouméa, le 25 à 10 h à Paris', '2026-12-25T09:00:00Z', '2026-12-25'],
+    ['le 1er juillet à 0 h 30 à Nouméa, le 30 juin à 15 h 30 à Paris', '2026-06-30T13:30:00Z', '2026-07-01'],
+  ])('le jour en cours va jusqu’à celui de Nouméa : %s', (_, maintenant, jour) => {
+    expect(finDuJourEnCours(new Date(maintenant))).toEqual(finJourLivraison(new Date(`${jour}T12:00:00Z`)))
   })
 })
 

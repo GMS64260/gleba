@@ -85,3 +85,15 @@ describe("libelleJourCivil (D331)", () => {
     expect(libelleJourCivil("", options)).toBeNull()
   })
 })
+
+describe("jourEnLettres", () => {
+  it("écrit « 1er », et seulement pour le premier du mois", async () => {
+    const { jourEnLettres } = await import("./jour-civil")
+    const mois = { day: "numeric", month: "long" } as const
+    expect(jourEnLettres("2027-01-01")).toBe("1er janvier 2027")
+    expect(jourEnLettres("2027-01-11")).toBe("11 janvier 2027")
+    expect(jourEnLettres("2027-05-01", mois)).toBe("1er mai")
+    expect(jourEnLettres("2027-05-01", { day: "numeric" })).toBe("1er")
+    expect(jourEnLettres(null)).toBeNull()
+  })
+})

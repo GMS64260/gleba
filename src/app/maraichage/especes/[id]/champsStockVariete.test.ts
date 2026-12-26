@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { ChampsStockVariete, type ValeursStockVariete } from "./champsStockVariete"
 
-const vide: ValeursStockVariete = { nbGrainesG: "", prixGraine: "", stockGraines: "", stockNbGraines: "", stockPlants: "" }
+const vide: ValeursStockVariete = { nbGrainesG: "", prixGraine: "", unitePrixGraine: "", stockGraines: "", stockNbGraines: "", stockPlants: "" }
 
 function rendre(valeurs: Partial<ValeursStockVariete> = {}, catalogueVerrouille = false, especeNom?: string) {
   return renderToStaticMarkup(
@@ -28,13 +28,21 @@ describe("section « Graines et plants » du dialogue de variété", () => {
   it("aide sous le bloc variété : usage de graines/gramme et du prix, sans unité", () => {
     const aide = "Graines/gramme : sert aux calculs de quantité de semences. Prix : valeur de référence des graines, utilisée pour valoriser le stock au poids et estimer le coût des semences."
     expect(html).toContain(aide)
-    expect(html.indexOf(aide)).toBeGreaterThan(html.indexOf(">Prix graines (euro)<"))
+    expect(html.indexOf(aide)).toBeGreaterThan(html.indexOf(">Prix des graines<"))
     expect(html.indexOf(aide)).toBeLessThan(html.indexOf(">Mon stock<"))
     expect(aide).not.toMatch(/€|\/kg|\/1000|par kilo|vente/)
   })
   it("bloc variété : graines/gramme et prix inchangés", () => {
     expect(html).toContain(">Graines/gramme<")
-    expect(html).toContain(">Prix graines (euro)<")
+    expect(html).toContain(">Prix des graines<")
+  })
+  it("prix : devise de l'exploitation, unité et avertissement", () => {
+    const h = renderToStaticMarkup(
+      createElement(ChampsStockVariete, { valeurs: { ...vide, prixGraine: "3" }, onChange: () => {}, devise: "XPF" }),
+    )
+    expect(h).toContain(">Prix des graines (F)<")
+    expect(h).toContain(">Unité du prix<")
+    expect(h).toContain("Sans unité, le prix est lu au kilo")
   })
   it("bloc stock : Nombre de graines avant Poids (g) puis Plants, sur une grille alignée en bas", () => {
     const i1 = html.indexOf(">Nombre de graines<")
@@ -86,7 +94,7 @@ describe("section « Graines et plants » du dialogue de variété", () => {
     const cibles = [...deux.matchAll(/<label[^>]* for="([^"]+)"/g)].map((m) => m[1])
     expect(ids).toHaveLength(10)
     expect(new Set(ids).size).toBe(10)
-    expect(cibles).toEqual(ids)
+    expect(cibles.filter((c) => c !== "variete-unite-prix")).toEqual(ids)
   })
   it("catalogue verrouillé : champs de la variété désactivés et message conservé, stock non désactivé", () => {
     const h = rendre({}, true)

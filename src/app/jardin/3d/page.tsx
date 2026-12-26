@@ -4,7 +4,7 @@
  * Vue 3D du jardin (vue seule). Réutilise le pipeline de données de l'éditeur
  * 2D : /api/jardin, /api/objets-jardin, /api/arbres, et le moteur pur
  * `plan-croissance` pour la taille des cultures/arbres à la date affichée
- * (barre de temps). Fond de plan partagé avec la 2D (useFondPlan). L'édition
+ * (frise du bas). Fond de plan partagé avec la 2D (useFondPlan). L'édition
  * reste dans /jardin.
  */
 
@@ -12,196 +12,45 @@ import * as React from "react"
 import Link from "next/link"
 import { getISOWeek } from "date-fns"
 import { useSearchParams } from "next/navigation"
-import { ArrowLeft, CalendarClock, ChevronsRight, Droplets, ExternalLink, RotateCcw, RotateCw, SlidersHorizontal, Tags, X } from "lucide-react"
+import { ArrowLeft, Droplets, RotateCw, SlidersHorizontal, Tags } from "lucide-react"
 
 import { envergureArbreADate } from "@/lib/plan-croissance"
-import { Garden3DView, type Culture3D, type Garden3DData, type Garden3DFond, type Planche3D } from "@/components/garden/garden3d"
+import { Garden3DView, type Garden3DData, type Planche3D } from "@/components/garden/garden3d"
 import { FicheArrosage } from "@/components/garden/arrosage/FicheArrosage"
-import { AnnonceArrosage, PastilleArrosage, ResumeArrosage } from "@/components/garden/arrosage/ResumeArrosage"
-import { PluviometriePlanche } from "@/components/meteo/PluviometriePlanche"
+import { AnnonceArrosage, nommer, PastilleArrosage, ResumeArrosage } from "@/components/garden/arrosage/ResumeArrosage"
+import { FriseTemps } from "@/components/garden/frise/FriseTemps"
+import { ProchainEvenement } from "@/components/garden/frise/ProchainEvenement"
+import { FichePlanche } from "@/components/garden/garden3d/FichePlanche"
+import { GardeFocus } from "@/components/garden/garden3d/GardeFocus"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { budgetPlants } from "@/components/garden/garden3d/implantation"
 import { projeterPlanche, premierContact } from "@/components/garden/garden3d/projection"
-import { cultureSelectionnee } from "@/components/garden/garden3d/detail"
 import { useChargementPlanification } from "@/hooks/use-annee-planification"
 import { useAdressePlan } from "@/hooks/use-adresse-plan"
-import { arrosageEnfonce, useArrosagePlan } from "@/hooks/use-arrosage-plan"
+import { arrosageEnfonce, useArrosagePlan, type EtatArrosage } from "@/hooks/use-arrosage-plan"
+import { useCouchesPlan } from "@/hooks/use-couches-plan"
 import { useExploitation } from "@/hooks/use-exploitation"
-import { useFondPlan } from "@/hooks/use-fond-plan"
+import { useFond3D } from "@/hooks/use-fond-3d"
 import { useGardenLayers } from "@/hooks/use-garden-layers"
+import { useLecturePlan } from "@/hooks/use-lecture-plan"
 import { projeterGpsSurPlan } from "@/lib/gps-plan-utils"
+import { evenementContact, evenementsDeLaCampagne, type JourPlan } from "@/lib/jardin/evenements-plan"
+import { decalageSemaines } from "@/lib/jardin/frise"
 import { placerPlanches } from "@/lib/jardin/grille-planches"
+import { culturesIncertaines, direSansCulture } from "@/lib/jardin/occupation-planche"
 import { phraseEtatEau } from "@/lib/jardin/phrases-eau"
-import { lienPlan2D, lireArrosagePlan, lireDatePlan, urlPlanJardin } from "@/lib/jardin/url-plan"
-import { jourCivilStocke, jourLocalISO, libelleJourCivil } from "@/lib/jour-civil"
-import { decalageUnAnPlusTard, decalerJoursCivils, ecartJoursCivils, rangJourAnnee } from "@/lib/dates/jours-civils"
+import { ANNEE_PLAN_MAX, lienPlan2D, lireArrosagePlan, lireDatePlan, urlPlan3D } from "@/lib/jardin/url-plan"
+import { jourLocalISO } from "@/lib/jour-civil"
+import { decalerJoursCivils, ecartJoursCivils, rangJourAnnee } from "@/lib/dates/jours-civils"
 
-function formatDate(value?: string | null) {
-  return libelleJourCivil(value, { day: "numeric", month: "long", year: "numeric" }) ?? "Non renseignée"
-}
-
-const etapes = [
-  ["dateSemis", "Semis"],
-  ["datePlantation", "Plantation"],
-  ["dateRecolte", "Récolte prévue"],
-] as const
-
-const COUCHES = { objets: "objets et bâtiments", arbres: "arbres", contours: "contour de la parcelle" } as const
-type Couche = keyof typeof COUCHES
-const TOUTES_COUCHES: Couche[] = ["objets", "arbres", "contours"]
-
-interface CouchesPlan {
-  objets: Record<string, unknown>[]
-  arbres: Record<string, unknown>[]
-  geometryParcelle: string | null
-  echecs?: Couche[]
-}
-
-/** Un échec de lecture n'est pas une liste vide : il est rendu à part (FB-3A28HK). */
-async function lireCouche(couche: Couche, parcelleId: string | null): Promise<Record<string, unknown>[] | "echec" | "session"> {
-  const suffixe = `?parcelle=${parcelleId ? encodeURIComponent(parcelleId) : "all"}`
-  const url = { objets: `/api/objets-jardin${suffixe}`, arbres: `/api/arbres${suffixe}`, contours: "/api/carte" }[couche]
-  try {
-    const reponse = await fetch(url)
-    if (reponse.status === 401) return "session"
-    const liste = reponse.ok ? await reponse.json() : null
-    return Array.isArray(liste) ? liste : "echec"
-  } catch {
-    return "echec"
-  }
-}
-
-/** Hauteur (px) des bandeaux haut et bas de la scène quand le panneau de date est replié. */
+/** Hauteur (px) des bandeaux haut et bas de la scène quand tout est replié. */
 const BANDEAUX_PLAN = 116
 
-function CulturePanel({ planche, titreRef, culturesCampagne, contact, jour, voirJour, onClose, arrosage, sansCumul7j }: {
-  planche: Planche3D
-  /** Fiche « Arrosage », en tête quand le calque est allumé. */
-  arrosage: React.ReactNode
-  sansCumul7j: boolean
-  titreRef: React.Ref<HTMLHeadingElement>
-  contact: ReturnType<typeof premierContact>
-  culturesCampagne: Culture3D[]
-  jour: string
-  voirJour: (jour: string) => void
-  onClose: () => void
-}) {
-  const [replie, setReplie] = React.useState(false)
-  const [cultureId, setCultureId] = React.useState<number | null>(planche.cultures[0]?.id ?? null)
-  const culture: Culture3D | undefined = cultureSelectionnee(planche, cultureId)
-  const parcelleNom = planche.parcelleGeo?.nom || "Parcelle non renseignée"
-
-  // La projection ne contient que les cultures présentes à la date affichée.
-  // Chercher les étapes suivantes dans la campagne entière de cette planche.
-  const calendrier = React.useMemo(() => culturesCampagne.flatMap(c =>
-    etapes.flatMap(([champ, titre]) => {
-      const date = jourCivilStocke(c[champ])
-      return date ? [{ date, titre, id: c.id, nom: c.espece?.nom || "Culture" }] : []
-    })
-  ).sort((a, b) => a.date.localeCompare(b.date)), [culturesCampagne])
-  const prochaines = calendrier.filter(e => e.date > jour)
-  const reperes = prochaines.length || culture ? prochaines : calendrier.slice(-3)
-
-  function afficher(date: string, id: number) {
-    setCultureId(id)
-    voirJour(date)
-    setReplie(true)
-  }
-
-  return (
-    <aside aria-label="Fiche de la planche" onKeyDown={event => { if (event.key === "Escape") onClose() }} className="pointer-events-auto mx-3 min-h-0 max-h-[40%] overflow-y-auto overflow-x-hidden rounded-2xl bg-white shadow-2xl md:absolute md:inset-y-0 md:right-0 md:mx-0 md:max-h-none md:w-[24rem] md:rounded-none md:border-l">
-      <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b bg-white/95 px-3 py-1 backdrop-blur md:px-5 md:py-4">
-        <div className="min-w-0 flex-1">
-          <p className="hidden text-xs font-semibold uppercase tracking-wide text-emerald-700 md:block">Détail de la planche</p>
-          <h2 ref={titreRef} tabIndex={-1} className="truncate rounded font-bold text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-700 md:text-lg">{planche.nom || "Planche"}</h2>
-          <p className="hidden truncate text-sm text-gray-500 md:block">Parcelle : {parcelleNom}</p>
-        </div>
-        <button type="button" aria-expanded={!replie} aria-controls="detail-planche-3d"
-          onClick={() => setReplie(v => !v)} className="min-h-10 px-2 text-sm font-medium text-emerald-800 md:hidden">
-          {replie ? "Détails" : "Réduire"}
-        </button>
-        <button type="button" onClick={onClose} aria-label="Fermer le détail" className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-gray-600 hover:bg-gray-100">
-          <X className="h-5 w-5" />
-        </button>
-      </div>
-
-      <div id="detail-planche-3d" className={`space-y-3 px-3 py-3 md:space-y-5 md:px-5 md:py-5 ${replie ? "hidden md:block" : ""}`}>
-        {arrosage}
-        {contact && (
-          <button type="button" className="w-full rounded-lg bg-amber-50 p-3 text-left text-sm text-amber-900 hover:bg-amber-100"
-            onClick={() => afficher(contact.date, contact.id)}>
-            <span className="block font-semibold">{contact.noms}</span>
-            <span className="underline">Premier contact estimé le {formatDate(contact.date)}</span>
-          </button>
-        )}
-        {reperes.length > 0 && (
-          <section aria-label="Calendrier de la planche">
-            <h3 className="text-sm font-semibold text-gray-800">{prochaines.length ? "Prochaines étapes" : "Dernières étapes"}</h3>
-            <ul className="max-h-32 divide-y overflow-y-auto">
-              {reperes.map(e => (
-                <li key={`${e.id}-${e.titre}`}>
-                  <button type="button" onClick={() => afficher(e.date, e.id)}
-                    className="flex min-h-10 w-full items-center justify-between gap-2 text-left text-sm text-emerald-800 hover:bg-emerald-50">
-                    <span>{e.titre} · {e.nom}</span>
-                    <span className="shrink-0 font-medium underline">{libelleJourCivil(e.date, { day: "numeric", month: "short", year: "numeric" })}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {planche.cultures.length > 1 && (
-          <div>
-            <label htmlFor="culture-3d" className="mb-1.5 block text-sm font-medium text-gray-700">Culture affichée</label>
-            <select id="culture-3d" value={culture?.id ?? ""} onChange={(event) => setCultureId(Number(event.target.value))} className="min-h-11 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm">
-              {planche.cultures.map((item) => <option key={item.id} value={item.id}>{item.espece?.nom || "Culture"}</option>)}
-            </select>
-            <p className="mt-2 text-sm text-amber-900">Les hachures orange indiquent où les feuillages risquent de se toucher.</p>
-          </div>
-        )}
-
-        {culture ? (
-          <section className="space-y-3" aria-label="Culture sélectionnée">
-            <div className="flex items-center gap-3">
-              <span className="h-3 w-3 rounded-full" style={{ background: culture.espece?.couleur || "#5c9134" }} />
-              <div>
-                <h3 className="font-semibold text-gray-900">{culture.espece?.nom || "Culture"}</h3>
-                <p className="text-sm font-medium text-emerald-700">Croissance : {Math.round(culture.croissance * 100)} %</p>
-              </div>
-            </div>
-            <dl className="grid grid-cols-2 gap-2 text-sm">
-              {etapes.map(([champ, titre]) => {
-                const date = jourCivilStocke(culture[champ])
-                return (
-                  <div key={champ} className="rounded-lg bg-gray-50 p-3">
-                    <dt className="text-gray-500">{titre}</dt>
-                    <dd className="mt-1 font-medium text-gray-800">
-                      {date ? (
-                        <button type="button" onClick={() => afficher(date, culture.id)}
-                          className="min-h-10 text-left text-emerald-800 underline hover:text-emerald-950">
-                          {formatDate(date)}
-                        </button>
-                      ) : "Non renseignée"}
-                    </dd>
-                  </div>
-                )
-              })}
-              <div className="rounded-lg bg-gray-50 p-3"><dt className="text-gray-500">Rangs</dt><dd className="mt-1 font-medium text-gray-800">{culture.nbRangs ?? "Non renseigné"}</dd></div>
-            </dl>
-            <Link href={`/maraichage/cultures/${culture.id}`} className="inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold text-emerald-700 hover:bg-emerald-50">
-              Ouvrir la fiche culture <ExternalLink className="h-4 w-4" />
-            </Link>
-          </section>
-        ) : <p className="rounded-lg bg-gray-50 p-3 text-sm italic text-gray-500">Aucune culture en cours sur cette planche.</p>}
-
-        <section className="border-t pt-5" aria-label="Pluviométrie de la parcelle">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Pluviométrie de la parcelle · mm</p>
-          <p className="mb-3 text-sm text-gray-700">{parcelleNom}</p>
-          <PluviometriePlanche plancheId={planche.id} typePlanche={planche.type} sansCumul7j={sansCumul7j} />
-        </section>
-      </div>
-    </aside>
-  )
+/** Aujourd'hui à midi. Rend `avant` tel quel tant que le jour n'a pas changé. */
+function relireJour(avant?: Date): Date {
+  const jour = new Date()
+  jour.setHours(12, 0, 0, 0)
+  return avant && ecartJoursCivils(avant, jour) === 0 ? avant : jour
 }
 
 export default function Jardin3DPage() {
@@ -221,49 +70,59 @@ function Jardin3DContent() {
 }
 
 function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: string | null; dateInitiale: string | null; arrosageAdresse: boolean }) {
-  const [raw, setRaw] = React.useState<CouchesPlan | null>(null)
-  const [error, setError] = React.useState<string | null>(null)
+  const { couches, sessionExpiree, nonChargees, enLecture: couchesEnLecture, relireEchecs } = useCouchesPlan(parcelleId)
+  const { fond, fond3D, pret: fondPret, echec: fondEnEchec, enLecture: fondEnLecture, recharger: rechargerFond } = useFond3D(parcelleId)
   const [autoRotate, setAutoRotate] = React.useState(false)
   const [showLabels, setShowLabels] = React.useState(false)
   const [heureSolaire, setHeureSolaire] = React.useState(14)
-  const [offsetDays, setOffsetDays] = React.useState(() => {
+  /** Jour choisi, AAAA-MM-JJ ; `null` : aujourd'hui, même quand la page est retrouvée le lendemain. */
+  const [jourChoisi, setJourChoisi] = React.useState(() => {
     const date = lireDatePlan(dateInitiale)
-    return date ? ecartJoursCivils(new Date(), date) : 0
+    return date && ecartJoursCivils(new Date(), date) !== 0 ? jourLocalISO(date) : null
   })
   const [selectedPlancheId, setSelectedPlancheId] = React.useState<string | null>(null)
-
-  const { fond, loading: fondLoading, erreur: fondNonLu, recharger: rechargerFond } = useFondPlan(parcelleId)
-  const [fond3D, setFond3D] = React.useState<Garden3DFond | null>(null)
-  const [fondIndechiffrable, setFondIndechiffrable] = React.useState(false)
-  const [couchesEnLecture, setCouchesEnLecture] = React.useState(false)
+  const [ficheReduite, setFicheReduite] = React.useState(false)
   const [sans3D, setSans3D] = React.useState(false)
-  // Panneau de date replié par défaut, en faible hauteur seulement (FB-0RLSF0).
+  // Outils du haut repliés par défaut, en faible hauteur seulement.
+  const [outilsOuverts, setOutilsOuverts] = React.useState(false)
+  /** « Mois, année et heure » de la frise, repliés sur les petits écrans. */
   const [reglagesOuverts, setReglagesOuverts] = React.useState(false)
+  /** Jour rejoint par « Prochain événement » : ses planches sont repérées sur le plan. */
+  const [repere, setRepere] = React.useState<JourPlan | null>(null)
+  const [historiqueRepere, setHistoriqueRepere] = React.useState(false)
+  const cadre = React.useRef<HTMLDivElement>(null)
+  const retourRef = React.useRef<HTMLAnchorElement>(null)
+  const outilsRef = React.useRef<HTMLButtonElement>(null)
   const choixPlancheRef = React.useRef<HTMLButtonElement>(null)
   const titreFicheRef = React.useRef<HTMLHeadingElement>(null)
   const plancheChoisie = React.useRef(false)
 
-  // Date d'ancrage stable (aujourd'hui) + date affichée (barre de temps)
-  const today = React.useMemo(() => {
-    const jour = new Date()
-    jour.setHours(12, 0, 0, 0)
-    return jour
+  // Date d'ancrage (aujourd'hui) + date affichée (frise)
+  const [today, setToday] = React.useState(relireJour)
+  React.useEffect(() => {
+    const retour = () => setToday(relireJour)
+    window.addEventListener("focus", retour)
+    document.addEventListener("visibilitychange", retour)
+    return () => {
+      window.removeEventListener("focus", retour)
+      document.removeEventListener("visibilitychange", retour)
+    }
   }, [])
   const dateAffichee = React.useMemo(
-    () => decalerJoursCivils(today, offsetDays),
-    [today, offsetDays]
+    () => jourChoisi ? new Date(`${jourChoisi}T12:00:00`) : today,
+    [today, jourChoisi]
   )
+  const offsetDays = ecartJoursCivils(today, dateAffichee)
+  const setOffsetDays = (jours: number) => setJourChoisi(jours ? jourLocalISO(decalerJoursCivils(today, jours)) : null)
   const estAujourdhui = offsetDays === 0
   const jourAffiche = jourLocalISO(dateAffichee)
   const [, , reglageArrosage] = useGardenLayers(arrosageAdresse)
   // Seul un réglage demandé passe dans l'adresse et les liens, pas celui allumé d'office.
   const arrosageDemande = reglageArrosage.allume && reglageArrosage.choisi
   const { peutEcrire } = useExploitation()
-  useAdressePlan({ jour: jourAffiche, aujourdhui: estAujourdhui, arrosage: arrosageDemande })
   const annee = dateAffichee.getFullYear()
-  const saison = ["Hiver", "Printemps", "Été", "Automne"][Math.floor(((dateAffichee.getMonth() + 1) % 12) / 3)]
-  const libelleDate = dateAffichee.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })
-  const campagne = useChargementPlanification<Planche3D[]>(urlPlanJardin(annee, parcelleId), null)
+  const campagne = useChargementPlanification<Planche3D[]>(urlPlan3D(annee, parcelleId), null)
+  const etatCampagne = campagne.chargement ? "chargement" : Array.isArray(campagne.resultat) ? "prete" : "echec"
 
   // En changeant d'année, conserver le cadrage et les planches nues pendant
   // la requête. Seule la réponse correspondant à l'année choisie est visible.
@@ -279,89 +138,20 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
     const lues = Array.isArray(campagne.resultat) ? campagne.resultat : planchesNues
     return lues && placerPlanches(lues).planches
   }, [campagne.resultat, planchesNues])
-  const echecAnnee = !campagne.chargement && !Array.isArray(campagne.resultat)
 
-  React.useEffect(() => {
-    setFondIndechiffrable(false)
-    if (!fond) {
-      setFond3D(null)
-      return
-    }
-    let active = true
-    const image = new Image()
-    image.onload = () => {
-      if (active) setFond3D({ ...fond, imageWidth: image.naturalWidth, imageHeight: image.naturalHeight })
-    }
-    image.onerror = () => {
-      if (!active) return
-      setFond3D(null)
-      setFondIndechiffrable(true)
-    }
-    image.src = fond.image
-    return () => {
-      active = false
-    }
-  }, [fond])
-
-  // Un fond illisible n'empêche pas la scène de s'ouvrir (FB-CFQ9I9), et une
-  // nouvelle tentative ne referme pas une scène déjà ouverte.
-  const attenteFond = fondLoading || (!!fond && !fond3D && !fondIndechiffrable)
-  const [fondTraite, setFondTraite] = React.useState(false)
-  React.useEffect(() => {
-    if (!attenteFond) setFondTraite(true)
-  }, [attenteFond])
-
-  // Les objets, arbres et contours ne dépendent pas de la campagne.
-  const demonte = React.useRef(false)
-  const chargerCouches = React.useCallback(async (couches: Couche[]) => {
-    setCouchesEnLecture(true)
-    const lectures = await Promise.all(couches.map(couche => lireCouche(couche, parcelleId)))
-    if (demonte.current) return
-    setCouchesEnLecture(false)
-    if (lectures.includes("session")) {
-      setError("Session expirée — reconnectez-vous.")
-      return
-    }
-    setRaw(precedent => {
-      const echecs: Couche[] = []
-      const suivant: CouchesPlan = { objets: [], arbres: [], geometryParcelle: null, ...precedent, echecs }
-      couches.forEach((couche, i) => {
-        const liste = lectures[i]
-        if (typeof liste === "string") {
-          // Le contour ne sert qu'au plan d'une parcelle précise.
-          if (couche !== "contours" || parcelleId) echecs.push(couche)
-        } else if (couche === "contours") {
-          const geometry = liste.find(item => item.id === parcelleId)?.geometry
-          suivant.geometryParcelle = typeof geometry === "string" ? geometry : null
-        } else {
-          suivant[couche] = liste
-        }
-      })
-      return suivant
-    })
-  }, [parcelleId])
-  React.useEffect(() => {
-    demonte.current = false
-    void chargerCouches(TOUTES_COUCHES)
-    return () => {
-      demonte.current = true
-    }
-  }, [chargerCouches])
-
-  const couchesEnEchec = raw?.echecs ?? []
-  const fondEnEchec = !!fondNonLu || fondIndechiffrable
-  const nonCharges = [...couchesEnEchec.map(couche => COUCHES[couche]), ...(fondEnEchec ? ["fond de plan"] : [])]
-  const relectureEnCours = couchesEnLecture || fondLoading
+  const nonCharges = [...nonChargees, ...(fondEnEchec ? ["fond de plan"] : [])]
+  const relectureEnCours = couchesEnLecture || fondEnLecture
   function reessayer() {
-    if (couchesEnEchec.length) void chargerCouches(couchesEnEchec)
+    rendreFocus()
+    relireEchecs()
     if (fondEnEchec) void rechargerFond()
   }
 
   // Données dérivées à la date affichée (croissance des cultures + envergure des arbres)
   const data: Garden3DData | null = React.useMemo(() => {
-    if (!raw) return null
-    const planches = (planchesAnnee ?? []).map(p => projeterPlanche(p, dateAffichee))
-    const arbres = raw.arbres.map((a) => {
+    if (!couches) return null
+    const planches = (planchesAnnee ?? []).map(p => projeterPlanche(p, dateAffichee, today))
+    const arbres = couches.arbres.map((a) => {
       const arbre = a as {
         gpsLat?: unknown
         gpsLng?: unknown
@@ -369,7 +159,7 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
         posY?: unknown
       }
       const position =
-        raw.geometryParcelle &&
+        couches.geometryParcelle &&
         fond &&
         fond3D &&
         fond.source === "parcelle" &&
@@ -380,7 +170,7 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
           ? projeterGpsSurPlan({
               gpsLat: arbre.gpsLat,
               gpsLng: arbre.gpsLng,
-              geometryGeoJson: raw.geometryParcelle,
+              geometryGeoJson: couches.geometryParcelle,
               contour: fond.contour,
               fond,
               imageWidth: fond3D.imageWidth,
@@ -401,37 +191,81 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
         const plantation = (a as { datePlantation?: string | Date | null }).datePlantation
         return !(plantation && new Date(plantation).getTime() > dateAffichee.getTime())
       })
-    return { jourAnnee: rangJourAnnee(dateAffichee) + 1, semaine: getISOWeek(dateAffichee), planches, objets: raw.objets as never, arbres: arbres as never }
-  }, [raw, planchesAnnee, dateAffichee, today, fond, fond3D, parcelleId])
+    // Le soleil et les feuillages de la scène suivent le nord : une demi-année plus loin pour le sud.
+    const dateScene = couches.hemisphere === "sud" ? decalerJoursCivils(dateAffichee, 182) : dateAffichee
+    return { jourAnnee: rangJourAnnee(dateScene) + 1, semaine: getISOWeek(dateScene), planches, objets: couches.objets as never, arbres: arbres as never }
+  }, [couches, planchesAnnee, dateAffichee, today, fond, fond3D, parcelleId])
 
   // Conserver seulement l'identifiant : la planche sélectionnée doit toujours
-  // provenir des données recalculées par la barre temporelle.
+  // provenir des données recalculées par la frise.
   const selectedPlanche = React.useMemo(
-    () => campagne.chargement || echecAnnee ? null : data?.planches.find((planche) => planche.id === selectedPlancheId) ?? null,
-    [data, selectedPlancheId, campagne.chargement, echecAnnee]
-  )
+    () => data?.planches.find((planche) => planche.id === selectedPlancheId) ?? null, [data, selectedPlancheId])
+  /** La même, avec les cultures de toute la campagne. */
+  const plancheSource = React.useMemo(
+    () => planchesAnnee?.find(p => p.id === selectedPlancheId) ?? null, [planchesAnnee, selectedPlancheId])
+
+  // Vide = rien dans le jardin, à aucune date. Un jardin dont le seul arbre
+  // n'est pas encore planté à la date choisie garde sa scène et sa frise :
+  // sans elle, impossible de revenir à aujourd'hui sans recharger.
+  const isEmpty =
+    etatCampagne === "prete" && data && couches && data.planches.length === 0 && data.objets.length === 0 && couches.arbres.length === 0 && !nonChargees.length && !fond3D
+  const rienACetteDate =
+    etatCampagne === "prete" && !isEmpty && !!data && data.planches.length === 0 && data.objets.length === 0 && data.arbres.length === 0 && !nonChargees.length && !fond3D
+  const sceneOuverte = !sessionExpiree && !!data && fondPret && !isEmpty && !sans3D
+
+  const lecture = useLecturePlan({
+    pret: sceneOuverte && etatCampagne === "prete",
+    echec: etatCampagne === "echec",
+    toile: () => cadre.current?.querySelector("canvas"),
+    avancer: () => {
+      const suivant = decalageSemaines(today, offsetDays, 1)
+      if (suivant !== null) setOffsetDays(suivant)
+      return suivant !== null
+    },
+  })
+  // Pendant la lecture, une étape sur cinq : une page rechargée reprend à quelques semaines près.
+  const adresseAEcrire = !lecture.active || Math.floor(offsetDays / 7) % 5 === 0
+  useAdressePlan(adresseAEcrire ? { jour: jourAffiche, aujourdhui: estAujourdhui, arrosage: arrosageDemande } : null)
 
   const arrosage = useArrosagePlan({
-    reglage: reglageArrosage, jour: jourAffiche, aujourdhui: estAujourdhui,
-    planches: campagne.chargement || echecAnnee ? null : data?.planches ?? null,
+    // La lecture traverse la date du jour sans s'y arrêter : ni conseil demandé, ni gouttes le temps d'une étape.
+    reglage: reglageArrosage, jour: jourAffiche, aujourdhui: estAujourdhui && !lecture.active,
+    planches: etatCampagne === "prete" ? data?.planches ?? null : null,
   })
   const arrosageAllume = arrosageEnfonce(reglageArrosage, arrosage)
+  /** Rien à en dire pendant la lecture : « Revenir à aujourd'hui » paraîtrait dès l'appui. */
+  const arrosageMontre: EtatArrosage = lecture.active ? { etat: "inactif" } : arrosage
   const eau = arrosage.etat === "pret" ? arrosage.bilan.planches : undefined
   const [arrosageOuvert, setArrosageOuvert] = React.useState(false)
   const etatEau = (id: string) => {
     const planche = eau?.get(id)
     return planche ? phraseEtatEau(planche) : ""
   }
-  function choisirPlancheAArroser(id: string) {
-    setSelectedPlancheId(id)
-    requestAnimationFrame(() => titreFicheRef.current?.focus())
-  }
 
-  const budget = data ? budgetPlants(data.planches) : 0
-  const contact = React.useMemo(() => {
-    const p = planchesAnnee?.find(p => p.id === selectedPlancheId)
-    return p && budget ? premierContact(p, annee, budget) : null
-  }, [planchesAnnee, selectedPlancheId, annee, budget])
+  // Budget de la campagne en cours, sans les cultures terminées : le contact
+  // annoncé ne change pas selon la date affichée.
+  const contact = React.useMemo(() => plancheSource && planchesAnnee
+    ? premierContact(plancheSource, annee, budgetPlants(planchesAnnee.map(p => projeterPlanche(p, today))), today)
+    : null, [planchesAnnee, plancheSource, annee, today])
+  const jours = React.useMemo(() => etatCampagne === "prete" && planchesAnnee
+    ? evenementsDeLaCampagne(planchesAnnee, annee, jourLocalISO(today), plancheSource && contact ? [evenementContact(plancheSource, contact)] : [])
+    : null, [etatCampagne, planchesAnnee, annee, today, plancheSource, contact])
+
+  /** Une culture terminée a pu y être en place ce jour-là, sans que rien ne le dise. */
+  const incompletes = React.useMemo(
+    () => planchesAnnee?.filter(p => culturesIncertaines(p, dateAffichee, today).length > 0) ?? [], [planchesAnnee, dateAffichee, today])
+  const historique = offsetDays < 0 && incompletes.length > 0
+    ? `Historique incomplet sur ${incompletes.length} planche${incompletes.length > 1 ? "s" : ""}` : ""
+  const historiqueMontre = historiqueRepere && !repere && offsetDays < 0
+  const reperees = React.useMemo(() => {
+    const ids = repere ? repere.plancheIds : historiqueMontre ? incompletes.map(p => p.id) : []
+    return ids.length ? new Set(ids) : undefined
+  }, [repere, historiqueMontre, incompletes])
+  const direPlancheNue = (id: string) =>
+    etatCampagne === "chargement" ? `Chargement des cultures de ${annee}…`
+      : etatCampagne === "echec" ? `Cultures de ${annee} non lues`
+      : incompletes.some(p => p.id === id) ? "Historique incomplet"
+      : direSansCulture(dateAffichee, today)
 
   const planchesAuChoix = React.useMemo(() => [...(planchesAnnee ?? [])]
     .sort((a, b) => (a.nom || "").localeCompare(b.nom || "", "fr", { numeric: true })), [planchesAnnee])
@@ -439,50 +273,103 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
   const nommerPlanche = (p: { nom?: string | null; parcelleGeo?: { nom: string | null } | null }) =>
     (p.nom || "Planche") + (!parcelleId && p.parcelleGeo?.nom ? ` · ${p.parcelleGeo.nom}` : "")
 
-  function fermerFiche() {
-    setSelectedPlancheId(null)
-    choixPlancheRef.current?.focus()
+  /** Tout geste sur la frise : la lecture s'arrête, et « Aujourd'hui » suit une page ouverte depuis la veille. */
+  function interrompre() {
+    lecture.arreter()
+    setToday(relireJour)
+  }
+  /** Toute date choisie à la main passe ici : les repères d'un autre jour s'effacent. */
+  function allerAu(decalage: number) {
+    interrompre()
+    setRepere(null)
+    setOffsetDays(decalage)
+  }
+  const allerAuJour = (jour: string) => allerAu(ecartJoursCivils(today, new Date(jour + "T12:00:00")))
+  function basculerLecture() {
+    if (lecture.active) return lecture.arreter()
+    setRepere(null)
+    setHistoriqueRepere(false)
+    // Une animation à la fois : sans carte graphique, les images de la rotation passent avant l'étape attendue.
+    setAutoRotate(false)
+    lecture.lire()
+  }
+  function choisirPlanche(id: string, reduite = false) {
+    lecture.arreter()
+    setSelectedPlancheId(id)
+    setFicheReduite(reduite)
+    // Sur un petit écran, la fiche prend leur place.
+    setOutilsOuverts(false)
+    setReglagesOuverts(false)
+  }
+  /** Depuis une liste : le focus va à la fiche ouverte. */
+  function ouvrirFiche(id: string, reduite?: boolean) {
+    choisirPlanche(id, reduite)
+    requestAnimationFrame(() => titreFicheRef.current?.focus())
+  }
+  /** Quand l'élément utilisé disparaît, le focus revient au premier outil du haut qui peut le prendre. */
+  function rendreFocus() {
+    for (const { current } of [choixPlancheRef, outilsRef, retourRef]) {
+      current?.focus()
+      if (current && document.activeElement === current) return
+    }
   }
 
-  // Vide = rien dans le jardin, à aucune date. Un jardin dont le seul arbre
-  // n'est pas encore planté à la date choisie garde sa scène et sa barre de
-  // temps : sans elle, impossible de revenir à aujourd'hui sans recharger.
-  const isEmpty =
-    !campagne.chargement && !echecAnnee && data && raw && data.planches.length === 0 && data.objets.length === 0 && raw.arbres.length === 0 && !couchesEnEchec.length && !fond3D
-  const rienACetteDate =
-    !campagne.chargement && !echecAnnee && !isEmpty && !!data && data.planches.length === 0 && data.objets.length === 0 && data.arbres.length === 0 && !couchesEnEchec.length && !fond3D
-
-  const sceneOuverte = !error && !!data && (!attenteFond || fondTraite) && !isEmpty && !sans3D
-
-  const btn = "inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium shadow-sm sm:px-3 sm:text-sm backdrop-blur transition"
+  const btn = "inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium shadow-sm sm:px-3 sm:text-sm backdrop-blur transition motion-reduce:transition-none"
+  const eteint = "bg-white/90 text-gray-700 hover:bg-white"
+  const allume = "bg-emerald-600 text-white forced-colors:underline"
+  const repli = outilsOuverts ? "" : "[@media(max-height:500px)]:hidden"
+  // En paysage au téléphone, les messages se rangent à côté des outils : centrés, ils cacheraient le jardin.
+  const message = "flex justify-center [&:not(:empty)]:mt-2 [@media(max-height:500px)]:!mt-0"
+  const pastille = "pointer-events-auto flex min-h-11 items-center gap-3 rounded-xl bg-white/95 px-4 text-sm font-medium text-gray-800 shadow [&>span]:py-1"
+  const lien = "min-h-11 shrink-0 rounded text-emerald-800 underline disabled:text-gray-600 disabled:no-underline"
 
   return (
-    <div className="relative flex min-h-0 min-w-0 w-full flex-col overflow-hidden bg-gradient-to-b from-sky-100 to-emerald-50 [&:fullscreen]:!h-[100dvh]" style={{ height: "calc(100dvh - var(--app-header-h, 0px) - var(--navigation-basse-h, 0px))" }}>
-      {/* Barre flottante haute */}
-      <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-col gap-2 [&>*]:relative [&>*]:z-10">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="pointer-events-auto flex flex-wrap items-center gap-2">
-          <Link href={lienPlan2D(parcelleId, dateAffichee, arrosageDemande)} className={`${btn} bg-white/90 text-gray-700 hover:bg-white`}>
+    // Zoom à 400 % (320 × 256) : la scène garde 20 rem et la page défile, sinon la frise couvrirait les outils ;
+    // les marges de défilement gardent le focus hors des barres. -mb-4 : la réserve du bas de page, inutile ici.
+    <div ref={cadre} className="relative flex min-h-0 min-w-0 w-full flex-col overflow-hidden bg-gradient-to-b from-sky-100 to-emerald-50 [&:fullscreen]:!h-[100dvh] [@media(max-width:1023px)]:-mb-4 [@media(max-width:479px)_and_(max-height:300px)]:min-h-[20rem] [@media(max-width:479px)_and_(max-height:300px)]:[&_:is(a,button,input,select)]:scroll-mb-[calc(var(--navigation-basse-h,0px)+4px)] [&_:is(a,button,input,select)]:scroll-mt-[calc(max(3.25rem,var(--app-header-visible-h,0px))+4px)]" style={{ height: "calc(100dvh - var(--app-header-h, 0px) - var(--navigation-basse-h, 0px))" }}>
+      {/* Outils et messages du haut, à côté de la fiche ouverte. */}
+      <div
+        onKeyDown={event => {
+          // La liste des planches, ouverte, se ferme d'abord elle-même.
+          if (event.key !== "Escape" || event.defaultPrevented || !outilsOuverts) return
+          setOutilsOuverts(false)
+          outilsRef.current?.focus()
+        }}
+        className={`pointer-events-none absolute inset-x-3 top-3 flex flex-col [&>*]:relative [&>*]:z-10 [@media(max-height:500px)]:inset-x-1 [@media(max-height:500px)]:top-1 [@media(max-height:500px)]:flex-row [@media(max-height:500px)]:flex-wrap [@media(max-height:500px)]:items-start [@media(max-height:500px)]:gap-1 ${selectedPlanche ? `md:mr-[min(24rem,50%)] ${reglagesOuverts ? "[@media(max-height:500px)]:mr-0" : "[@media(max-height:500px)]:mr-[min(24rem,50%)]"}` : ""}`}
+      >
+      <div className="flex flex-wrap items-center justify-between gap-2 [@media(max-height:500px)]:gap-1">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2 [@media(max-height:500px)]:gap-1">
+          <Link ref={retourRef} href={lienPlan2D(parcelleId, dateAffichee, arrosageDemande)} className={`${btn} ${eteint}`}>
             <ArrowLeft className="h-4 w-4" />
             Plan 2D
           </Link>
-          <span className="hidden rounded-lg bg-emerald-600/90 sm:inline-flex px-3 py-2 text-sm font-semibold text-white shadow-sm backdrop-blur">
+          <span className="hidden rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white shadow-sm sm:inline-flex [@media(max-height:500px)]:hidden">
             Vue 3D
           </span>
+          <button
+            ref={outilsRef}
+            type="button"
+            onClick={() => setOutilsOuverts((v) => !v)}
+            aria-expanded={outilsOuverts} aria-controls="choix-planche-3d outils-plan-3d"
+            className={`${btn} hidden [@media(max-height:500px)]:inline-flex ${outilsOuverts ? allume : eteint}`}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            Outils
+          </button>
           {sceneOuverte && planchesAuChoix.length > 0 && (
-            <Select value={selectedPlanche?.id ?? ""} disabled={campagne.chargement || echecAnnee}
+            <Select value={selectedPlanche?.id ?? ""}
               onValueChange={id => {
                 if (!id) return
                 plancheChoisie.current = true
-                setSelectedPlancheId(id)
+                choisirPlanche(id)
               }}>
-              <SelectTrigger ref={choixPlancheRef} aria-label="Choisir une planche pour ouvrir sa fiche"
-                className={`${btn} h-11 w-auto max-w-[11rem] gap-1.5 border-0 bg-white/90 text-gray-700 hover:bg-white focus:ring-2 focus:ring-emerald-700 data-[placeholder]:text-gray-700`}>
+              <SelectTrigger ref={choixPlancheRef} id="choix-planche-3d" aria-label="Choisir une planche pour ouvrir sa fiche"
+                className={`${btn} h-11 w-auto max-w-[12rem] border-0 ${eteint} focus:ring-2 focus:ring-emerald-700 data-[placeholder]:text-gray-700 ${repli}`}>
                 <SelectValue placeholder="Choisir une planche">
                   {selectedPlanche && nommerPlanche(selectedPlanche)}
                 </SelectValue>
               </SelectTrigger>
-              <SelectContent onCloseAutoFocus={event => {
+              <SelectContent className="motion-reduce:!animate-none" onCloseAutoFocus={event => {
                 // Après un choix, le focus va à la fiche ouverte et non au sélecteur (FB-XB5GV5).
                 if (plancheChoisie.current && titreFicheRef.current) {
                   event.preventDefault()
@@ -500,13 +387,13 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
             </Select>
           )}
         </div>
-        <div className="pointer-events-auto ml-auto flex flex-wrap items-center justify-end gap-2">
+        <div id="outils-plan-3d" className={`pointer-events-auto ml-auto flex flex-wrap items-center justify-end gap-2 [@media(max-height:500px)]:gap-1 ${repli}`}>
           <button
             type="button"
             onClick={() => reglageArrosage.choisir(!arrosageAllume)}
             aria-pressed={arrosageAllume}
             title="Montrer les planches qui manquent d'eau"
-            className={`${btn} ${arrosageAllume ? "bg-emerald-600 text-white" : "bg-white/90 text-gray-700 hover:bg-white"}`}
+            className={`${btn} ${arrosageAllume ? allume : eteint}`}
           >
             <Droplets className="h-4 w-4" />
             Arrosage
@@ -516,40 +403,73 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
             type="button"
             onClick={() => setShowLabels((v) => !v)}
             aria-pressed={showLabels}
-            className={`${btn} ${showLabels ? "bg-emerald-600 text-white" : "bg-white/90 text-gray-700 hover:bg-white"}`}
+            className={`${btn} ${showLabels ? allume : eteint}`}
           >
             <Tags className="h-4 w-4" />
             Étiquettes
           </button>
+          {/* Animations réduites : la rotation ne se propose pas, mais s'arrête toujours. */}
           <button
             type="button"
-            onClick={() => setAutoRotate((v) => !v)}
+            onClick={() => {
+              lecture.arreter()
+              setAutoRotate((v) => !v)
+            }}
             aria-pressed={autoRotate}
-            className={`${btn} ${autoRotate ? "bg-emerald-600 text-white" : "bg-white/90 text-gray-700 hover:bg-white"}`}
+            className={`${btn} ${autoRotate ? allume : `${eteint} motion-reduce:hidden`}`}
           >
-            <RotateCw className={`h-4 w-4 ${autoRotate ? "animate-spin" : ""}`} />
+            <RotateCw className={`h-4 w-4 ${autoRotate ? "motion-safe:animate-spin" : ""}`} />
             Rotation
           </button>
           </>}
         </div>
       </div>
-      <AnnonceArrosage etat={arrosage} />
-      {sceneOuverte && !echecAnnee && (
-        // En paysage au téléphone, à gauche : centrée, elle cacherait le jardin.
-        // Dépliée, au-dessus de la fiche et de la barre de date.
-        <div className={`flex justify-center [@media(max-height:500px)]:justify-start ${selectedPlanche ? "md:mr-[24rem]" : ""} ${arrosageOuvert && eau ? "!z-30" : ""}`}>
+      <AnnonceArrosage etat={arrosageMontre} />
+      <div role="status" className={message}>
+        {sceneOuverte && etatCampagne !== "prete" && (
+          <p className={pastille}>
+            {etatCampagne === "echec" ? (
+              <>
+                <span>Impossible de charger les cultures de {annee}.</span>
+                <button type="button" className={lien} onClick={() => campagne.recharger()}>Réessayer</button>
+              </>
+            ) : `Chargement des cultures de ${annee}…`}
+          </p>
+        )}
+      </div>
+      {sceneOuverte && etatCampagne !== "echec" && (
+        // Dépliée, au-dessus de la fiche et de la frise. Au téléphone, « Revenir à aujourd'hui » passerait sous la fiche.
+        <div className={`${message} ${arrosageOuvert && eau ? "!z-30" : ""} ${selectedPlanche && arrosageMontre.etat === "autre-jour" ? "hidden md:flex [@media(max-height:500px)]:flex" : ""}`}>
           <PastilleArrosage
-            etat={arrosage} ouverte={arrosageOuvert} onOuvrir={setArrosageOuvert}
-            onChoisir={choisirPlancheAArroser} onAujourdhui={() => setOffsetDays(0)} avecArbres={data.arbres.length > 0}
+            etat={arrosageMontre} ouverte={arrosageOuvert} onOuvrir={setArrosageOuvert}
+            onChoisir={id => ouvrirFiche(id)} onAujourdhui={() => allerAu(0)} avecArbres={data.arbres.length > 0}
           />
         </div>
       )}
-      {!error && data && (!attenteFond || fondTraite) && !sans3D && nonCharges.length > 0 && (
-        <div role="status" className={`flex justify-center ${selectedPlanche ? "md:mr-[24rem]" : ""}`}>
-          <p className="pointer-events-auto rounded-xl bg-white/95 px-4 py-1 text-sm font-medium text-gray-800 shadow">
-            Plan incomplet. Éléments non chargés : {nonCharges.join(", ")}.
-            <button type="button" disabled={relectureEnCours} onClick={reessayer}
-              className="ml-2 min-h-11 rounded text-emerald-800 underline disabled:text-gray-600 disabled:no-underline">
+      {sceneOuverte && historique && (
+        // Sur un petit écran, la fiche ouverte le dit pour sa planche.
+        <div className={`${message} ${selectedPlanche ? "hidden md:flex [@media(max-height:500px)]:hidden" : ""}`}>
+          <p className={pastille}>
+            <span>
+              {historique}
+              <span role="status">{historiqueMontre && ` : ${nommer(incompletes)}`}</span>
+            </span>
+            <button type="button" className={lien} aria-label={historiqueMontre ? "Masquer les repères" : undefined}
+              onClick={() => {
+                lecture.arreter()
+                setRepere(null)
+                setHistoriqueRepere(!historiqueMontre)
+              }}>
+              {historiqueMontre ? "Masquer" : "Repérer"}
+            </button>
+          </p>
+        </div>
+      )}
+      {sceneOuverte && nonCharges.length > 0 && (
+        <div role="status" className={message}>
+          <p className={pastille}>
+            <span>Plan incomplet. Éléments non chargés : {nonCharges.join(", ")}.</span>
+            <button type="button" disabled={relectureEnCours} onClick={reessayer} className={lien}>
               {relectureEnCours ? "Chargement…" : "Réessayer"}
             </button>
           </p>
@@ -558,19 +478,19 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
       </div>
 
       {/* Contenu */}
-      {error ? (
+      {sessionExpiree ? (
         <div className="flex h-full items-center justify-center">
           <div className="rounded-xl bg-white/90 px-6 py-4 text-center shadow">
-            <p className="text-sm font-medium text-gray-700">{error}</p>
+            <p className="text-sm font-medium text-gray-700">Session expirée. Reconnectez-vous.</p>
             <Link href="/login" className="mt-2 inline-block text-sm text-emerald-700 underline">
               Se connecter
             </Link>
           </div>
         </div>
-      ) : !data || (attenteFond && !fondTraite) ? (
+      ) : !data || !fondPret ? (
         <div className="flex h-full items-center justify-center">
           <div className="flex flex-col items-center gap-3 text-emerald-700">
-            <div className="h-8 w-8 animate-spin rounded-full border-2 border-emerald-300 border-t-emerald-600" />
+            <div className="h-8 w-8 rounded-full border-2 border-emerald-300 border-t-emerald-600 motion-safe:animate-spin" />
             <p className="text-sm font-medium">Chargement du jardin…</p>
           </div>
         </div>
@@ -600,9 +520,9 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
               </button>
             </div>
           </div>
-          {arrosage.etat !== "inactif" && (
+          {arrosageMontre.etat !== "inactif" && (
             <section aria-label="Arrosage du jour" className="rounded-xl bg-white/95 px-6 py-4 shadow">
-              <ResumeArrosage etat={arrosage} onAujourdhui={() => setOffsetDays(0)} avecArbres={data.arbres.length > 0} />
+              <ResumeArrosage etat={arrosageMontre} onAujourdhui={() => allerAu(0)} avecArbres={data.arbres.length > 0} />
             </section>
           )}
           </div>
@@ -613,21 +533,10 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
             <Garden3DView
               data={data} fond={fond3D} autoRotate={autoRotate} showLabels={showLabels}
               heureSolaire={heureSolaire} voirContacts={(selectedPlanche?.cultures.length ?? 0) > 1}
-              selectedPlancheId={selectedPlancheId} onSelectPlanche={(planche) => setSelectedPlancheId(planche.id)}
+              selectedPlancheId={selectedPlancheId} onSelectPlanche={planche => choisirPlanche(planche.id)}
+              reperees={reperees} direPlancheNue={direPlancheNue}
               eau={eau} bandeaux={BANDEAUX_PLAN} onIndisponible={() => setSans3D(true)}
             />
-          )}
-          {(campagne.chargement || echecAnnee) && (
-            <div className="absolute inset-x-0 top-1/3 z-10 flex justify-center px-3 [@media(max-height:500px)]:top-[7.5rem]" role="status">
-              <div className="rounded-xl bg-white/95 px-4 py-2 text-sm font-medium text-gray-800 shadow">
-                {echecAnnee ? (
-                  <>
-                    Impossible de charger les cultures de {annee}.
-                    <button type="button" className="ml-2 min-h-10 text-emerald-800 underline" onClick={campagne.recharger}>Réessayer</button>
-                  </>
-                ) : `Chargement des cultures de ${annee}…`}
-              </div>
-            </div>
           )}
 
           {rienACetteDate && (
@@ -638,91 +547,42 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
             </div>
           )}
 
-          {/* Sur mobile, laisser à droite la place de la bulle d'assistance. */}
           <div className="pointer-events-none absolute inset-0 z-20 flex flex-col-reverse gap-2 pb-3 [@media(max-height:500px)]:pb-1">
-            <div className={`pointer-events-none flex shrink-0 justify-center px-3 pr-20 sm:pr-3 ${selectedPlanche ? "md:mr-[24rem]" : ""}`}>
-              <div className="pointer-events-auto w-full max-w-xl rounded-2xl bg-white/95 px-2 py-1.5 shadow-lg backdrop-blur sm:px-4">
-                <div className="flex flex-wrap items-center justify-between gap-x-0.5 sm:gap-x-2">
-                  <label className="relative flex min-h-11 cursor-pointer items-center gap-2 rounded-md focus-within:ring-2 focus-within:ring-emerald-700">
-                    <CalendarClock className={`hidden h-5 w-5 sm:block [@media(max-height:500px)]:!hidden ${estAujourdhui ? "text-emerald-700" : "text-amber-700"}`} />
-                    <span className="flex flex-col">
-                      <span className="text-xs font-semibold text-emerald-800 max-[350px]:text-[11px] sm:text-sm underline decoration-emerald-700/40 underline-offset-2">{libelleDate}</span>
-                      <span className="text-xs text-gray-600">{saison} · semaine {data.semaine}</span>
-                    </span>
-                    <input
-                      type="date"
-                      aria-label="Choisir la date du plan"
-                      min="2000-01-01"
-                      max="2200-12-31"
-                      value={jourAffiche}
-                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0 focus-visible:bg-white focus-visible:opacity-100 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:w-full"
-                      onChange={event => {
-                        if (event.target.value && event.target.validity.valid) {
-                          setOffsetDays(ecartJoursCivils(today, new Date(event.target.value + "T12:00:00")))
-                        }
-                      }}
-                    />
-                  </label>
-                  <div className="flex items-center gap-0 sm:gap-1">
-                    <button type="button" disabled={annee >= 2200}
-                      onClick={() => setOffsetDays(d => decalageUnAnPlusTard(today, d))}
-                      className="inline-flex min-h-10 min-w-10 items-center justify-center gap-1 rounded-lg px-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 sm:px-2"
-                      title="Avancer d'un an">
-                      <ChevronsRight className="hidden h-4 w-4 sm:block" />
-                      +1 an
-                    </button>
-                    <button type="button" disabled={estAujourdhui} onClick={() => setOffsetDays(0)}
-                      className="inline-flex min-h-10 min-w-10 items-center justify-center gap-1 rounded-lg px-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:text-gray-500 sm:px-2"
-                      title="Revenir à aujourd'hui">
-                      <RotateCcw aria-hidden="true" className="h-4 w-4" />
-                      <span className="sr-only sm:not-sr-only">Aujourd&apos;hui</span>
-                    </button>
-                    <button type="button" aria-expanded={reglagesOuverts} aria-controls="reglages-temps-3d"
-                      aria-label="Curseurs de date et d'heure" title="Curseurs de date et d'heure"
-                      onClick={() => setReglagesOuverts(v => !v)}
-                      className={`hidden min-h-11 min-w-11 items-center justify-center rounded-lg text-emerald-800 hover:bg-emerald-50 [@media(max-height:500px)]:inline-flex ${reglagesOuverts ? "bg-emerald-50" : ""}`}>
-                      <SlidersHorizontal aria-hidden="true" className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-                <div id="reglages-temps-3d" className={reglagesOuverts ? undefined : "[@media(max-height:500px)]:hidden"}>
-                <input
-                  type="range"
-                  min={0}
-                  max={rangJourAnnee(new Date(annee, 11, 31))}
-                  step={1}
-                  value={rangJourAnnee(dateAffichee)}
-                  onChange={e => setOffsetDays(ecartJoursCivils(today, new Date(annee, 0, Number(e.target.value) + 1)))}
-                  aria-label="Faire défiler le temps"
-                  aria-valuetext={libelleDate}
-                  className="block h-7 w-full cursor-pointer accent-emerald-700"
-                />
-                <div aria-hidden="true" className="flex justify-between px-1 text-[11px] leading-3 text-gray-600">
-                  {["Janv.", "Avr.", "Juil.", "Oct.", "Déc."].map(mois => <span key={mois}>{mois}</span>)}
-                </div>
-                <label className="mt-1 flex items-center gap-2 text-xs font-medium text-gray-800">
-                  <span>Heure solaire</span>
-                  <input type="range" min={9} max={15} step={1} value={heureSolaire}
-                    aria-label="Heure solaire" aria-valuetext={`${heureSolaire} heures`}
-                    onChange={e => setHeureSolaire(Number(e.target.value))}
-                    className="h-8 min-w-0 flex-1 cursor-pointer accent-amber-700" />
-                  <span className="w-9 shrink-0 whitespace-nowrap text-right font-semibold tabular-nums">{heureSolaire} h</span>
-                </label>
-                <p className="text-[11px] leading-4 text-gray-600"><span className="hidden min-[380px]:inline">Heure solaire </span><span className="max-[379px]:capitalize">indicative</span> · 46,5° N · nord en haut</p>
-                </div>
-              </div>
+            {/* Laisser à droite la place de la bulle d'assistance, à gauche celle de l'avis sur grand écran. */}
+            <div className={`pointer-events-none flex shrink-0 justify-center pl-3 pr-[80px] lg:pl-[76px] ${selectedPlanche ? `${reglagesOuverts ? "" : "max-md:[--place-haut:8rem]"} md:mr-[min(24rem,50%)] md:pr-3 [@media(max-height:500px)]:mr-0 [@media(max-height:500px)]:pr-[80px]` : ""}`}>
+              <FriseTemps
+                date={dateAffichee} aujourdhui={today} hemisphere={couches?.saisons ?? null}
+                lecture={lecture} campagne={etatCampagne} remarque={historique}
+                heureSolaire={heureSolaire} onHeureSolaire={setHeureSolaire}
+                onDecalage={allerAu} onLecture={basculerLecture} onInteraction={interrompre}
+                ouvert={reglagesOuverts} onOuvrir={setReglagesOuverts}
+                evenement={planchesAnnee?.length !== 0 && (
+                  <ProchainEvenement
+                    jours={jours} echec={etatCampagne === "echec"} annee={annee}
+                    jour={jourAffiche} aujourdhui={jourLocalISO(today)}
+                    planche={selectedPlanche && { id: selectedPlanche.id, nom: selectedPlanche.nom || "Planche" }}
+                    repere={repere}
+                    onAller={jour => {
+                      allerAuJour(jour.jour)
+                      setHistoriqueRepere(false)
+                      setRepere(jour)
+                    }}
+                    onAnneeSuivante={annee < ANNEE_PLAN_MAX ? () => allerAu(ecartJoursCivils(today, new Date(annee + 1, 0, 1))) : null}
+                    // Réduite au téléphone : entière, elle cacherait les planches qui viennent d'être repérées.
+                    onChoisirPlanche={id => ouvrirFiche(id, true)}
+                    onEffacer={() => setRepere(null)}
+                  />
+                )}
+              />
             </div>
-            {selectedPlanche && (
-              <CulturePanel
-                key={selectedPlanche.id} planche={selectedPlanche} titreRef={titreFicheRef}
-                contact={contact}
-                culturesCampagne={planchesAnnee?.find(p => p.id === selectedPlanche.id)?.cultures ?? []}
-                jour={jourAffiche}
-                voirJour={date => setOffsetDays(ecartJoursCivils(today, new Date(date + "T12:00:00")))}
-                onClose={fermerFiche}
+            {selectedPlanche && plancheSource && (
+              <FichePlanche
+                key={selectedPlanche.id} planche={selectedPlanche} source={plancheSource} titreRef={titreFicheRef}
+                campagne={etatCampagne} annee={annee} date={dateAffichee} aujourdhui={today}
+                contact={contact} onDate={allerAuJour} onFermer={() => setSelectedPlancheId(null)} effacee={reglagesOuverts} reduite={ficheReduite}
                 arrosage={
                   <FicheArrosage
-                    etat={arrosage} plancheId={selectedPlanche.id} peutEcrire={peutEcrire}
+                    etat={arrosageMontre} plancheId={selectedPlanche.id} peutEcrire={peutEcrire}
                     className="border-b border-lin pb-3 md:pb-5"
                   />
                 }
@@ -732,6 +592,7 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
           </div>
         </>
       )}
+      <GardeFocus zone={cadre} rendre={rendreFocus} />
     </div>
   )
 }

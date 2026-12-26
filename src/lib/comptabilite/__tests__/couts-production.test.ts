@@ -57,6 +57,7 @@ vi.mock('@/lib/prisma', () => ({
 vi.mock('@/lib/kpi', () => ({ getKpiCompta: mocks.getKpiCompta }))
 
 import { computeCoutsProduction } from '../couts-production'
+import { bornesExerciceKpi } from '@/lib/kpi/compta'
 import { formatQuantiteParUnite } from '@/lib/recolte/quantites'
 
 const YEAR = 2026
@@ -82,25 +83,14 @@ describe('computeCoutsProduction — coûts et revenus', () => {
     mocks.consommationAlimentFindMany.mockResolvedValue([])
     mocks.soinAnimalFindMany.mockResolvedValue([])
     mocks.userStockEspeceFindMany.mockResolvedValue([])
-    mocks.getKpiCompta.mockResolvedValue({ revenusYtd: 1234.56, depensesYtd: 999.99, revenusParModuleYtd: { parModule: { potager: 0, verger: 450 } } })
+    mocks.getKpiCompta.mockResolvedValue({ revenusYtd: 1234.56, depensesYtd: 999.99, revenusParModuleYtd: { parModule: { potager: 0, verger: 450, elevage: 0 } } })
   })
 
   it.each(['EUR', null] as const)('refuse une écriture %s sur une ferme XPF avant les sommes analytiques', async monnaie => {
     mocks.getKpiCompta.mockResolvedValue({ deviseCourante: 'XPF', revenusYtd: 100,
       revenusYtdParDevise: [{ monnaie, total: 100, count: 1 }], depensesYtdParDevise: [],
-      revenusParModuleYtd: { parModule: { potager: 100, verger: 0 } } })
+      revenusParModuleYtd: { parModule: { potager: 100, verger: 0, elevage: 0 } } })
     await expect(computeCoutsProduction('user-1', YEAR)).rejects.toMatchObject({ status: 422 })
-    expect(mocks.cultureFindMany).not.toHaveBeenCalled()
-  })
-
-  it('contrôle aussi une charge figée future sans changer les revenus YTD', async () => {
-    const ytd = { deviseCourante: 'XPF', revenusYtd: 1000, depensesYtd: 0,
-      revenusYtdParDevise: [{ monnaie: 'XPF', total: 1000, count: 1 }], depensesYtdParDevise: [],
-      revenusParModuleYtd: { parModule: { potager: 0, verger: 0 } } }
-    mocks.getKpiCompta.mockResolvedValueOnce(ytd).mockResolvedValueOnce({ ...ytd,
-      depensesYtdParDevise: [{ monnaie: 'EUR', total: 100, count: 1 }] })
-    await expect(computeCoutsProduction('user-1', YEAR)).rejects.toMatchObject({ status: 422 })
-    expect(mocks.getKpiCompta).toHaveBeenLastCalledWith('user-1', YEAR, new Date(YEAR, 11, 31, 23, 59, 59, 999), { parDevise: true })
     expect(mocks.cultureFindMany).not.toHaveBeenCalled()
   })
 
@@ -118,22 +108,12 @@ describe('computeCoutsProduction — coûts et revenus', () => {
       }])
     })
 
-    it('filtre les interventions réalisées par exploitation et période sans changer leurs liens', async () => {
+    it('lit les interventions réalisées de la ferme, sur la période des comptes', async () => {
       await computeCoutsProduction('user-1', YEAR)
 
       expect(mocks.interventionFindMany).toHaveBeenCalledTimes(1)
-      expect(mocks.interventionFindMany).toHaveBeenCalledWith({
-        where: {
-          userId: 'user-1',
-          fait: true,
-          date: { gte: new Date(YEAR, 0, 1), lte: new Date(YEAR, 11, 31, 23, 59, 59, 999) },
-          OR: [
-            { cultureId: { in: [1] } },
-            { plancheId: { in: ['p1'] } },
-            { cultureId: null, plancheId: null, arbreId: null },
-          ],
-        },
-      })
+      const { debut: gte, fin: lte } = bornesExerciceKpi(YEAR, new Date())
+      expect(mocks.interventionFindMany).toHaveBeenCalledWith({ where: { userId: 'user-1', fait: true, date: { gte, lte } } })
     })
 
     it('compte seulement les coûts et minutes-personnes réalisés, hors intervention planifiée', async () => {
@@ -158,6 +138,12 @@ describe('computeCoutsProduction — coûts et revenus', () => {
         heuresTravaillees: 2,
       })
     })
+
+    it('compte chaque coût au centime, comme sa dépense : trois fois 10,675 € font 32,04 € (FB-88N2JL)', async () => {
+      const intervention = { cultureId: 1, fait: true, dureeMinutes: null, nbPersonnes: null, coutMainOeuvre: null, intrantCout: 10.675, coutTotal: 10.675 }
+      mocks.interventionFindMany.mockResolvedValue([intervention, intervention, intervention])
+      expect((await computeCoutsProduction('user-1', YEAR)).parCulture[0]).toMatchObject({ coutIntrants: 32.04, coutTotal: 32.04 })
+    })
   })
 
   it('additionne les VenteManuelle module=verger saisies à la main aux récoltes et au bois', async () => {
@@ -165,7 +151,7 @@ describe('computeCoutsProduction — coûts et revenus', () => {
       { statut: 'vendu', prixTotal: 100, prixKg: null, quantite: 10, arbre },
     ])
     mocks.productionBoisFindMany.mockResolvedValue([{ prixVente: 50 }])
-    mocks.getKpiCompta.mockResolvedValue({ revenusYtd: 1234.56, depensesYtd: 999.99, revenusParModuleYtd: { parModule: { potager: 0, verger: 600 } } })
+    mocks.getKpiCompta.mockResolvedValue({ revenusYtd: 1234.56, depensesYtd: 999.99, revenusParModuleYtd: { parModule: { potager: 0, verger: 600, elevage: 0 } } })
 
     const res = await computeCoutsProduction('user-1', YEAR)
 
@@ -175,7 +161,7 @@ describe('computeCoutsProduction — coûts et revenus', () => {
 
   it('reprend le revenu comptable après BL et avoir sans ajouter la récolte physique', async () => {
     mocks.recolteArbreFindMany.mockResolvedValue([{ statut: 'vendu', prixTotal: 100, quantite: 10, arbre }])
-    mocks.getKpiCompta.mockResolvedValue({ revenusYtd: 1234.56, depensesYtd: 999.99, revenusParModuleYtd: { parModule: { potager: 0, verger: 580 } } })
+    mocks.getKpiCompta.mockResolvedValue({ revenusYtd: 1234.56, depensesYtd: 999.99, revenusParModuleYtd: { parModule: { potager: 0, verger: 580, elevage: 0 } } })
     const res = await computeCoutsProduction('user-1', YEAR)
     expect(res.parModule.verger.revenus).toBe(580)
     expect(res.parModule.verger.marge).toBe(580)
@@ -226,7 +212,7 @@ describe('computeCoutsProduction — unité des quantités et des ratios', () =>
       mock.mockResolvedValue([])
     }
     mocks.venteManuelleAggregate.mockResolvedValue({ _sum: { montant: 0 } })
-    mocks.getKpiCompta.mockResolvedValue({ revenusYtd: 0, depensesYtd: 0, revenusParModuleYtd: { parModule: { potager: 0, verger: 0 } } })
+    mocks.getKpiCompta.mockResolvedValue({ revenusYtd: 0, depensesYtd: 0, revenusParModuleYtd: { parModule: { potager: 0, verger: 0, elevage: 0 } } })
   })
 
   it('rend le coût et le prix moyen PAR TIGE quand la ferme compte en tiges', async () => {

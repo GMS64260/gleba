@@ -12,6 +12,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { lignesAuCentime } from '@/lib/comptabilite/arrondi'
 import prisma from '@/lib/prisma'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 
@@ -75,7 +76,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
     const soinIds = soins.map((item) => item.id)
     const consommationIds = consommations.map((item) => item.id)
     const abattageIds = abattages.map((item) => item.id)
-    const [depenses, recettes] = await Promise.all([
+    const [depensesLues, recettesLues] = await Promise.all([
       prisma.depenseManuelle.findMany({
         where: {
           userId: session.user.id,
@@ -100,6 +101,8 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
           })
         : Promise.resolve([]),
     ])
+    const depenses = lignesAuCentime(depensesLues, 'montant')
+    const recettes = lignesAuCentime(recettesLues, 'montant')
     const mouvementsEconomiques = [
       ...depenses.map((item) => ({
         id: `depense-${item.id}`,
