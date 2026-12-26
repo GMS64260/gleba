@@ -62,6 +62,7 @@ import {
   type FiltreUrgence,
 } from '@/lib/irrigation/page-irriguer'
 import { SourceOpenMeteo } from "@/components/meteo/SourceOpenMeteo"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 interface MeteoResume {
   pluie48h: number
@@ -159,6 +160,7 @@ interface ErreurChargement {
 const ERREUR_CHARGEMENT = "Les cultures à irriguer n'ont pas pu être chargées."
 
 function CulturesIrriguerContent() {
+  const peutEcrire = usePeutEcrire()
   const searchParams = useSearchParams()
   const { toast } = useToast()
 
@@ -709,7 +711,7 @@ function CulturesIrriguerContent() {
                 <CardTitle className="text-sm text-muted-foreground">Consommation</CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-2xl font-bold text-cyan-600">{stats.consommationTotaleEstimee}L</p>
+                <p className="text-2xl font-bold text-cyan-600">{formatNombre(stats.consommationTotaleEstimee, 3)}L</p>
                 <p className="text-xs text-muted-foreground mt-1">par semaine (estimé)</p>
               </CardContent>
             </Card>
@@ -749,7 +751,7 @@ function CulturesIrriguerContent() {
                           Tout OK
                         </Badge>
                       ) : (
-                        groupBy === 'ilot' && (
+                        groupBy === 'ilot' && peutEcrire && (
                           <Button
                             size="sm"
                             variant="outline"

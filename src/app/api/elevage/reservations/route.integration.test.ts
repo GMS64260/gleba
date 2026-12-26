@@ -157,7 +157,7 @@ describe.skipIf(!active)('réservation d’un animal : annulation et solde en co
       // La TVA de 2025 reste déclarée ; elle est reprise en 2026, sans changer le total de l'année ni le compte du client.
       expect([await f.tva(2025), await f.tva(2026)]).toEqual([[100, 5.5], [5.5, -5.5]])
       const ca3 = await (await ca3Route(requete('GET', '/api/comptabilite/tva/ca3?year=2026&format=csv'))).text()
-      expect(ca3).toMatch(/"Base HT 5\.5 %";-100\.00\n[^]*"TVA collectée totale";-5\.50\n/)
+      expect(ca3).toMatch(/"Base HT 5,5 %";-100\.00\n[^]*"TVA collectée totale";-5\.50\n/)
       expect(await soldesFec(2025, COMPTES_INDEMNITE)).toEqual([10550, 0, -10000, -550, 0])
       expect(await soldesFec(2026, COMPTES_INDEMNITE)).toEqual([0, 0, 10000, 550, -10550])
       const { stats, charts } = (await lire(await statsRoute(requete('GET', '/api/comptabilite/stats?year=2026')))).corps

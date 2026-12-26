@@ -107,8 +107,10 @@ export function motifRefusNombre(
   if (pas !== undefined && pas > 0 && min !== undefined) {
     const rang = (n - min) / pas
     if (Math.abs(rang - Math.round(rang)) > 1e-7) {
-      return pas === 1 && Number.isInteger(min)
-        ? 'Indiquez un nombre entier.'
+      if (pas === 1 && Number.isInteger(min)) return 'Indiquez un nombre entier.'
+      const decimales = -Math.log10(pas)
+      return Number.isInteger(decimales) && decimales > 0 && Number.isInteger(min)
+        ? `Indiquez ${decimales === 1 ? 'une décimale' : `${['deux', 'trois'][decimales - 2] ?? decimales} décimales`} au plus.`
         : `Valeur non admise : le pas est de ${enFrancais(pas)}.`
     }
   }

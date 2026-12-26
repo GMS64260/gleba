@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { alerteSaisonCulture, etapeImplantation, TOLERANCE_SEMAINES_IMPLANTATION } from '../saison-culture'
+import { alerteSaisonCulture, etapeImplantation, saisonParDefaut, TOLERANCE_SEMAINES_IMPLANTATION } from '../saison-culture'
+import { datesDepuisItp } from '../dates-itp'
+import { validateCultureDates } from '@/lib/validations/date-validation'
 
 /**
  * Constat du 2026-10-25 sur un compte réel : deux cultures créées le même
@@ -147,5 +149,47 @@ describe('alerteSaisonCulture', () => {
   it('date absente ou illisible : aucune alerte', () => {
     expect(alerteSaisonCulture({ itp: AUBERGINE_0020, datePlantation: null })).toBeNull()
     expect(alerteSaisonCulture({ itp: AUBERGINE_0020, datePlantation: 'pas une date' })).toBeNull()
+  })
+})
+
+const OIGNON_HIVER = { semaineSemis: 49, semainePlantation: 1, semaineRecolte: 10 }
+
+describe('saisonParDefaut : culture créée sans dire sa saison', () => {
+  const decembre = new Date('2026-12-26T10:00:00Z')
+  it("suit la date donnée, pas l'année en cours", () => {
+    expect(saisonParDefaut({ dateSemis: '2027-03-10' }, null, decembre)).toBe(2027)
+    // Semis en pépinière en décembre, plantation en mars : la saison de la planche.
+    expect(saisonParDefaut({ dateSemis: '2026-12-20', datePlantation: '2027-03-10' }, null, decembre)).toBe(2027)
+    expect(saisonParDefaut({ datePlantation: new Date('2026-11-02T00:00:00Z'), dateRecolte: '2027-06-20' }, null, decembre)).toBe(2026)
+    expect(saisonParDefaut({ dateRecolte: '2027-06-20' }, null, decembre)).toBe(2027)
+  })
+  it("sans date lisible, garde l'année en cours", () => {
+    expect(saisonParDefaut({}, null, decembre)).toBe(2026)
+    expect(saisonParDefaut({ dateSemis: null, datePlantation: 'bientôt' }, null, decembre)).toBe(2026)
+    expect(saisonParDefaut({}, OIGNON_HIVER, decembre)).toBe(2026)
+  })
+
+  // Contre-revue du 2026-12-26 : semis S49, plantation S01, récolte S10. L'écran
+  // range ce cycle dans l'année du semis ; l'assistant prenait celle de la
+  // plantation et annonçait trois dates « hors fenêtre » justes.
+  it("un cycle d'hiver garde la saison où il commence", () => {
+    const cycle = datesDepuisItp(2026, OIGNON_HIVER)
+    expect(saisonParDefaut(cycle, OIGNON_HIVER, decembre)).toBe(2026)
+    expect(validateCultureDates({ ...cycle, itp: OIGNON_HIVER, annee: saisonParDefaut(cycle, OIGNON_HIVER, decembre) }).warnings).toEqual([])
+    // La plantation seule, un peu en retard, reste dans ce cycle.
+    expect(saisonParDefaut({ datePlantation: '2027-02-01' }, OIGNON_HIVER, decembre)).toBe(2026)
+    // Ail planté à l'automne, dont on ne donne que la récolte.
+    expect(saisonParDefaut({ dateRecolte: '2027-06-20' }, { semainePlantation: 42, semaineRecolte: 25 }, decembre)).toBe(2026)
+  })
+  it("loin de tout cycle de l'itinéraire, garde l'année de la mise en place", () => {
+    // Fève d'automne (S44) semée en février : la saison où on la cherche.
+    expect(saisonParDefaut({ dateSemis: '2027-02-15' }, { semaineSemis: 44, semaineRecolte: 22 }, decembre)).toBe(2027)
+    // Semis précoce de décembre pour un itinéraire de février : pas la saison suivante.
+    expect(saisonParDefaut({ dateSemis: '2026-12-20' }, { semaineSemis: 6, semaineRecolte: 22 }, decembre)).toBe(2026)
+  })
+  it("la semaine 1 commence parfois fin décembre", () => {
+    const itp = { semaineSemis: 1, semaineRecolte: 20 }
+    expect(datesDepuisItp(2026, itp).dateSemis?.getFullYear()).toBe(2025)
+    expect(saisonParDefaut({ dateSemis: '2025-12-29' }, itp, decembre)).toBe(2026)
   })
 })

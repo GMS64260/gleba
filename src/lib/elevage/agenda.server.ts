@@ -20,6 +20,11 @@ import { chargerFenetresMiseBas } from '@/lib/elevage/fenetre-mise-bas'
 import { remiseVente } from '@/lib/elevage/attentes'
 import { injectionsHorsSoinsListes, sqlSoinAnimalPresent, whereSoinAnimalPresent } from '@/lib/elevage/soins-a-faire'
 import { classerEcheanceSoin, jourCivil, joursAvantEcheance } from '@/lib/elevage/echeances-soins'
+import { CATEGORIES_TACHE, nomAnimal, nomLot } from '@/lib/elevage/cible'
+import { nommerCibles } from '@/lib/elevage/cible.server'
+import { libelleTypeSoin } from '@/lib/elevage/types-soin'
+import { libelleRetard } from '@/lib/accueil/classement'
+import { formatNombre } from '@/lib/format-utils'
 
 export type GraviteEcheance = 'info' | 'attention' | 'urgent'
 export type EcheanceElevage = {
@@ -55,13 +60,6 @@ const DELAI_DIAGNOSTIC_J = 35 // une saillie « En attente » au-delà → diagn
 // jour UTC est encore la veille et chaque échéance paraissait un jour plus
 // loin (mise bas à J-4 au lieu de J-3, donc pas encore « urgent »).
 const jours = (from: Date, to: Date) => Math.round(ecartJoursCivils(from, to))
-// QA caprin cms1vbkl4 — afficher nom ET boucle (« Cannelle · FR0041… ») :
-// en bâtiment on reconnaît l'animal par son nom, on vérifie par la boucle.
-const nomAnimal = (a: { nom: string | null; identifiant: string | null; id: number } | null | undefined) => {
-  if (!a) return '—'
-  if (a.nom && a.identifiant) return `${a.nom} · ${a.identifiant}`
-  return a.nom || a.identifiant || `#${a.id}`
-}
 
 export interface OptionsAgendaElevage {
   /** Horizon en jours (1 à 90), 21 par défaut. */
@@ -165,8 +163,8 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
     }),
     prisma.tacheTerrainElevage.findMany({
       where: { userId, actif: true, prochaineEcheance: { lte: horizon } },
-      select: { id: true, titre: true, prochaineEcheance: true, priorite: true, categorie: true },
-    }),
+      select: { id: true, titre: true, prochaineEcheance: true, priorite: true, categorie: true, animalId: true, lotId: true },
+    }).then((taches) => nommerCibles(userId, taches)),
     prisma.echeanceAdministrativeElevage.findMany({
       where: { userId, statut: 'a_faire', dateEcheance: { lte: horizon } },
       select: { id: true, libelle: true, categorie: true, dateEcheance: true },
@@ -244,7 +242,7 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
           titre: jr < 0 ? `Mise-bas dépassée — ${nomAnimal(s.femelle)}` : `Mise-bas — ${nomAnimal(s.femelle)}`,
           detail: jr < 0
             ? `attendue il y a ${-jr} j : enregistrer la naissance ou corriger la saillie (Reproduction)`
-            : `dans ${jr} j`,
+            : libelleRetard(-jr),
           gravite: jr <= 3 ? 'urgent' : 'attention',
         })
       }
@@ -258,7 +256,7 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
           date: s.dateTarissementPrevue.toISOString(),
           joursRestants: jr,
           titre: `Tarissement — ${nomAnimal(s.femelle)}`,
-          detail: jr < 0 ? 'à programmer (dépassé)' : `dans ${jr} j`,
+          detail: jr < 0 ? 'à programmer (dépassé)' : libelleRetard(-jr),
           gravite: jr <= 7 ? 'attention' : 'info',
         })
       }
@@ -363,15 +361,15 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
     // Même jour civil que les comptes du dashboard et la grille du calendrier.
     const jr = joursAvantEcheance(s.datePrevue, aujourdhui)
     if (jr == null) continue
-    const cible = s.animal ? nomAnimal(s.animal) : s.lot ? (s.lot.nom || `Lot #${s.lot.id}`) : '—'
+    const cible = s.animal ? nomAnimal(s.animal) : s.lot ? nomLot(s.lot) : '—'
     const retard = classerEcheanceSoin(s.datePrevue, aujourdhui, horizonJours) === 'en_retard'
     echeances.push({
       id: `soin-${s.id}`,
       kind: retard ? 'soin_retard' : 'soin_planifie',
       date: s.datePrevue.toISOString(),
       joursRestants: jr,
-      titre: `${s.type} — ${cible}`,
-      detail: retard ? `en retard de ${-jr} j` : `dans ${jr} j`,
+      titre: `${libelleTypeSoin(s.type)} — ${cible}`,
+      detail: libelleRetard(-jr),
       gravite: retard ? 'urgent' : 'info',
       action: { soinId: s.id },
     })
@@ -386,12 +384,16 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
     if (jr == null) continue
     const retard = classerEcheanceSoin(injection.datePrevue, aujourdhui, horizonJours) === 'en_retard'
     const cible = injection.animalId
-      ? (injection.animalNom && injection.animalIdentifiant
-          ? `${injection.animalNom} · ${injection.animalIdentifiant}`
-          : injection.animalIdentifiant || injection.animalNom || `#${injection.animalId}`)
-      : injection.lotNom || (injection.lotId ? `Lot #${injection.lotId}` : 'Troupeau')
+      ? nomAnimal({ id: injection.animalId, nom: injection.animalNom, identifiant: injection.animalIdentifiant })
+      : injection.lotId ? nomLot({ id: injection.lotId, nom: injection.lotNom }) : 'Troupeau'
+    // Hors protocole, l'unique ligne d'injection EST le soin (parage, tonte,
+    // vaccin…) : elle en porte le nom et se valide comme lui, avec les mêmes
+    // mots que le tableau de bord (FB-Q6K7A6 : un parage s'annonçait
+    // « Injection 1/1 », avec un bouton « Injection faite »). La suite d'un
+    // protocole dont la première injection est annulée reste une injection.
+    const protocole = injection.nombreInjections > 1 || injection.numero > 1
     const details = [
-      injection.produit || injection.type,
+      injection.produit || (protocole ? libelleTypeSoin(injection.type) : null),
       injection.dose ? `dose ${injection.dose}` : null,
       injection.voie ? `voie ${injection.voie}` : null,
       injection.finAttenteLait
@@ -405,14 +407,14 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
         : null,
     ].filter(Boolean)
     echeances.push({
-      id: `injection-${injection.id}`,
+      id: protocole ? `injection-${injection.id}` : `soin-${injection.soinId}`,
       kind: retard ? 'soin_retard' : 'soin_planifie',
       date: injection.datePrevue.toISOString(),
       joursRestants: jr,
-      titre: `Injection ${injection.numero}/${injection.nombreInjections} — ${cible}`,
-      detail: details.join(' · '),
+      titre: `${protocole ? `Injection ${injection.numero}/${Math.max(injection.numero, injection.nombreInjections)}` : libelleTypeSoin(injection.type)} — ${cible}`,
+      detail: details.join(' · ') || libelleRetard(-jr),
       gravite: retard ? 'urgent' : jr <= 1 ? 'attention' : 'info',
-      action: { soinId: injection.soinId, injectionId: injection.id },
+      action: { soinId: injection.soinId, ...(protocole ? { injectionId: injection.id } : {}) },
     })
   }
 
@@ -425,7 +427,7 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
         date: null,
         joursRestants: null,
         titre: `Réapprovisionner — ${st.aliment?.nom || st.alimentId}`,
-        detail: `stock ${Math.round(Number(st.stock) * 10) / 10} ≤ seuil ${st.stockMin}`,
+        detail: `stock ${formatNombre(Number(st.stock), 1)} kg, seuil ${formatNombre(Number(st.stockMin), 1)} kg`,
         gravite: 'attention',
       })
     }
@@ -440,7 +442,7 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
       id: `med-${med.id}`, kind: 'medicament_peremption',
       date: med.datePeremption.toISOString(), joursRestants: jr,
       titre: `Médicament à contrôler — ${med.produit?.nom ?? med.produitId}, lot ${med.numeroLot}`,
-      detail: `${Number(med.quantite)} ${med.unite} en stock${jr < 0 ? ` · périmé depuis ${-jr} j` : jr === 0 ? ' · périme aujourd’hui' : ` · péremption dans ${jr} j`} · registre sanitaire & pharmacie : corriger la date ou mettre au rebut`,
+      detail: `${formatNombre(Number(med.quantite), 3)} ${med.unite} en stock${jr < 0 ? ` · périmé depuis ${-jr} j` : jr === 0 ? ' · périme aujourd’hui' : ` · péremption dans ${jr} j`} · registre sanitaire & pharmacie : corriger la date ou mettre au rebut`,
       gravite: jr <= 0 ? 'urgent' : 'attention',
       action: { stockMedicamentId: med.id, href: '/elevage?tab=alimentation&sub=registre' },
     })
@@ -450,7 +452,7 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
     echeances.push({
       id: `pro-${p.id}`, kind: 'prophylaxie', date: p.datePrevue.toISOString(), joursRestants: jr,
       titre: `Prophylaxie — ${p.type}`,
-      detail: `${p.organisme || 'organisme à préciser'}${jr < 0 ? ` · retard ${-jr} j` : ` · dans ${jr} j`}`,
+      detail: `${p.organisme || 'organisme à préciser'} · ${libelleRetard(-jr)}`,
       gravite: jr < 0 ? 'urgent' : 'attention',
     })
   }
@@ -458,7 +460,7 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
     const jr = jours(now, t.prochaineEcheance)
     echeances.push({
       id: `terrain-${t.id}`, kind: 'tache_terrain', date: t.prochaineEcheance.toISOString(), joursRestants: jr,
-      titre: `Tournée — ${t.titre}`, detail: t.categorie,
+      titre: `Tournée — ${t.titre}${t.cible ? ` — ${t.cible}` : ''}`, detail: CATEGORIES_TACHE[t.categorie] ?? t.categorie,
       gravite: t.priorite === 'urgente' || jr < 0 ? 'urgent' : t.priorite === 'haute' ? 'attention' : 'info',
     })
   }
@@ -467,7 +469,7 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
     echeances.push({
       id: `admin-${admin.id}`, kind: 'administratif', date: admin.dateEcheance.toISOString(), joursRestants: jr,
       titre: `${admin.categorie} — ${admin.libelle}`,
-      detail: jr < 0 ? `en retard de ${-jr} j` : `dans ${jr} j`,
+      detail: libelleRetard(-jr),
       gravite: jr < 0 ? 'urgent' : jr <= 7 ? 'attention' : 'info',
     })
   }

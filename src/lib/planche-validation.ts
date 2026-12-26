@@ -11,6 +11,7 @@ import {
   finDeCycle,
   type CycleCulture,
 } from '@/lib/cultures/fenetre-recolte'
+import { formatNombre } from '@/lib/format-utils'
 
 interface CultureOccupation {
   nbRangs: number
@@ -126,7 +127,7 @@ export function peutAjouterCulture(
       largeurDisponible: 0,
       largeurNecessaire: 0,
       largeurOccupee: 0,
-      message: `Longueur de culture (${nouvelleCulture.longueur}m) supérieure à la longueur de la planche (${longueurPlanche}m)`,
+      message: `Longueur de culture (${formatNombre(nouvelleCulture.longueur, 2)} m) supérieure à la longueur de la planche (${formatNombre(longueurPlanche, 2)} m)`,
     }
   }
 
@@ -146,7 +147,7 @@ export function peutAjouterCulture(
   let message
   if (!possible) {
     const deficit = largeurNecessaire - largeurDisponible
-    message = `Largeur insuffisante : besoin de ${largeurNecessaire.toFixed(2)}m, disponible ${largeurDisponible.toFixed(2)}m (manque ${deficit.toFixed(2)}m)`
+    message = `Largeur insuffisante : besoin de ${formatNombre(largeurNecessaire, 2)} m, disponible ${formatNombre(largeurDisponible, 2)} m (manque ${formatNombre(deficit, 2)} m)`
   }
 
   return {
@@ -389,7 +390,7 @@ function evaluerParTranches(args: ArgsOccupation): {
       // culture d'une planche dont la longueur n'est pas saisie.
       longueurExcedentaire:
         args.longueur && args.planche.longueur && args.longueur > args.planche.longueur
-          ? `Longueur de culture (${args.longueur}m) supérieure à la longueur de la planche (${args.planche.longueur}m)`
+          ? `Longueur de culture (${formatNombre(args.longueur, 2)} m) supérieure à la longueur de la planche (${formatNombre(args.planche.longueur, 2)} m)`
           : null,
       largeurPlanche: dimensions.largeur,
     }

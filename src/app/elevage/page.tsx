@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { AppHeader } from "@/components/shell/AppHeader"
 import { ModuleTabBar } from "@/components/shell/ModuleTabBar"
-import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
+import { useAnneeModule } from "@/hooks/use-annee-module"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import {
@@ -80,7 +80,6 @@ const TAB_ALIASES: Record<string, TabId> = {
 const VALID_TABS: string[] = TABS.map((tab) => tab.id)
 
 // QA Camille 2026-05-15 — bonus : plage factorisée [N+1 … N-4]
-const currentYearNow = new Date().getFullYear()
 const availableYears = getAvailableYears()
 
 export default function ElevageDashboard() {
@@ -94,40 +93,18 @@ export default function ElevageDashboard() {
 function ElevageDashboardInner() {
   const { data: session } = useSession()
   const searchParams = useSearchParams()
-  const [selectedYear, setSelectedYear] = React.useState(currentYearNow)
-  // QA cmsob8lon — l'année choisie revenait à l'année courante après F5.
-  // Même motif que le dashboard maraîchage : lecture au montage (client-only),
-  // et les vues dépendantes de l'année ne sont montées qu'après restauration
-  // pour qu'une réponse « année par défaut » ne puisse pas écraser la bonne.
-  const [yearReady, setYearReady] = React.useState(false)
-  React.useEffect(() => {
-    try {
-      // D342 — un lien qui porte l'année (« Ouvrir la source » d'une écriture)
-      // fait foi et devient l'année mémorisée du module.
-      const demandee = new URLSearchParams(window.location.search).get("annee")
-      if (demandee && /^\d{4}$/.test(demandee) && availableYears.includes(parseInt(demandee, 10))) {
-        localStorage.setItem("gleba_elevage_year", anneeAMemoriser(parseInt(demandee, 10)))
-      }
-      const stored = lireAnneeMemorisee(localStorage.getItem("gleba_elevage_year"))
-      if (stored) {
-        const y = parseInt(stored, 10)
-        if (availableYears.includes(y)) setSelectedYear(y)
-      }
-    } catch {
-      // localStorage indisponible (mode privé, quota) — on garde le défaut
-    } finally {
-      setYearReady(true)
-    }
-  }, [])
-  const handleYearChange = React.useCallback((value: string) => {
-    const y = parseInt(value, 10)
-    setSelectedYear(y)
-    try {
-      localStorage.setItem("gleba_elevage_year", anneeAMemoriser(y))
-    } catch {
-      // ignore
-    }
-  }, [])
+  // QA cmsob8lon — l'année choisie survit à F5, et les vues qui en dépendent ne
+  // se montent qu'une fois l'année restaurée (`yearReady`).
+  // D342 — un lien qui porte l'année (« Ouvrir la source » d'une écriture) fait
+  // foi et devient l'année mémorisée du module.
+  // FB-QACFSI : même règle que le verger et le maraîchage. Le choix ne changeait
+  // pas l'adresse : ouvert avec `annee=2025` puis passé à 2026, l'écran
+  // revenait à 2025 au rechargement.
+  const { annee: selectedYear, definirAnnee, pret: yearReady } = useAnneeModule({
+    cleStockage: "gleba_elevage_year",
+    annees: availableYears,
+    memoriserLien: true,
+  })
   const [showChat, setShowChat] = React.useState(false)
   const [isChatExpanded, setIsChatExpanded] = React.useState(false)
   // Modes d'élevage → sélecteur de filière en tête de module (Phase 0).
@@ -277,7 +254,7 @@ function ElevageDashboardInner() {
               </DropdownMenu>
               <Select
                 value={selectedYear.toString()}
-                onValueChange={handleYearChange}
+                onValueChange={(value) => definirAnnee(parseInt(value, 10))}
               >
                 <SelectTrigger className="w-[100px] h-8" aria-label="Année affichée">
                   <Calendar className="h-3.5 w-3.5 mr-1 text-muted-foreground" />
@@ -346,7 +323,7 @@ function ElevageDashboardInner() {
         {activeTab === "dashboard" && yearReady && (dashboardCompagnie
           ? <DashboardCompagnie year={selectedYear} />
           : <DashboardTab year={selectedYear} />)}
-        {activeTab === "animaux" && <AnimauxTab />}
+        {activeTab === "animaux" && <AnimauxTab year={selectedYear} />}
         {/* DEV2 Ticket #3 — passer l'année pour que Dashboard et Production
             voient la même fenêtre temporelle (1269 vs Aucune = filtres
             désynchronisés) */}

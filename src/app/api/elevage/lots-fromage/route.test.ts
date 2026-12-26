@@ -221,3 +221,12 @@ describe('DELETE /api/elevage/lots-fromage', () => {
     expect((await supprimer()).status).toBe(404)
   })
 })
+
+describe('POST /api/elevage/lots-fromage : fabrication future (FB-52QCNC)', () => {
+  it('refuse une fabrication datée de la semaine suivante, sans créer le lot', async () => {
+    const res = await fabrication({ volumeLaitUtiliseL: 10, dateFabrication: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10) })
+    expect(res.status).toBe(422)
+    expect(await res.json()).toMatchObject({ champ: 'dateFabrication' })
+    expect(mocks.lotCreate).not.toHaveBeenCalled()
+  })
+})

@@ -6,7 +6,7 @@ import { attacherFacturX, creerDocumentPdfA3, terminerPdf, type ProfilFacturX } 
 import { LABELS_CATEGORIE_OPERATION, MENTION_OPTION_DEBITS, mentionsCodifiees, type CategorieOperation } from "@/lib/facture-regles"
 import { formatPrixUnitaire, mentionPrixUnitaireTTC } from "@/lib/comptabilite/prix-unitaire"
 import { uniteAccordee } from "@/lib/comptabilite/unites-facture"
-import { symboleDevise } from "@/lib/format-utils"
+import { sansEspaceFine, symboleDevise } from "@/lib/format-utils"
 import { formatSiren, formatSiret } from "@/lib/siret"
 import { acheteurDeFacture } from "@/lib/comptabilite/rattachement-client"
 import { labelMentionAB, mentionABFacture } from "@/lib/statut-bio"
@@ -113,7 +113,7 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
       y += 12
     }
   } else {
-    doc.fillColor("#dc2626").text("⚠ Identité légale non configurée — /parametres/exploitation", 50, y, { width: 280 })
+    doc.fillColor("#dc2626").text("Identité légale non configurée — /parametres/exploitation", 50, y, { width: 280 })
     y += 24
   }
 
@@ -206,7 +206,7 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
     const descHeight = doc.heightOfString(desc, { width: 230 })
     // Ticket cmvnuxvax — vente saisie TTC : le PU HT exact (1,20 / 1,055)
     // est suivi du PU TTC saisi, sur une seconde ligne de la colonne.
-    const mentionTtc = mentionPrixUnitaireTTC(ligne, devise)
+    const mentionTtc = sansEspaceFine(mentionPrixUnitaireTTC(ligne, devise) ?? "")
     const quantite = `${formatNumber(ligne.quantite)} ${uniteAccordee(ligne.unite, ligne.quantite)}`.trim()
     // « 120 barquettes » passe sur deux lignes dans sa colonne.
     const rowH = Math.max(mentionTtc ? 22 : 18, descHeight + 4, doc.heightOfString(quantite, { width: 45 }) + 4)
@@ -228,7 +228,7 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
     // « 1,14 ») : toujours un arrondi, la référence exacte d'une vente saisie
     // TTC est la mention TTC (quantité × PU TTC = total TTC). Les totaux
     // restent ceux stockés, calculés sur la valeur exacte.
-    doc.text(formatPrixUnitaire(ligne.prixUnitaire, devise), cols.pu, ly, { width: 55, align: "right" })
+    doc.text(sansEspaceFine(formatPrixUnitaire(ligne.prixUnitaire, devise)), cols.pu, ly, { width: 55, align: "right" })
     doc.text(`${formatNumber(ligne.tauxTVA)} %`, cols.tva, ly, { width: 40, align: "right" })
     doc.fillColor("#1e293b")
     doc.text(formatMontant(ligne.montantHT, devise), cols.ht, ly, { width: 55, align: "right" })
@@ -455,18 +455,6 @@ export function genererPdfFacture(facture: FacturePourExport, emetteur: Emetteur
 
 function formatDate(d: Date | string): string {
   return new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" })
-}
-
-/**
- * Les polices standard de pdfkit (Helvetica, codage WinAnsi) n'ont pas
- * l'espace fine insécable (U+202F) que `toLocaleString("fr-FR")` met entre les
- * milliers : pdfkit l'écrivait « espace + / », et une facture de 1 234,56 €
- * s'imprimait « 1 /234,56 € » (revue du 2026-11-04). L'espace insécable
- * classique (U+00A0) existe en WinAnsi et garde le nombre sur une ligne. Pour
- * la même raison, ni « ✓ » ni « ✗ » n'apparaissent dans ce document.
- */
-function sansEspaceFine(texte: string): string {
-  return texte.replace(/[\u202f\u2009]/g, "\u00a0")
 }
 
 function formatMontant(n: number, devise: string = "EUR"): string {

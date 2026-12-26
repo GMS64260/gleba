@@ -3,6 +3,7 @@
  */
 
 import { z } from 'zod'
+import { formatNombre } from '@/lib/format-utils'
 
 // Types d'especes valides. Convention DB = snake_case ; label FR mappé via
 // ESPECE_TYPE_LABELS pour l'affichage (cf. docs/conventions.md).
@@ -302,7 +303,7 @@ function bornerRendement(
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['rendement'],
-      message: `Rendement invraisemblable : maximum ${maximum} ${UNITE_RENDEMENT_LABELS[unite]}`,
+      message: `Rendement invraisemblable : maximum ${formatNombre(maximum)} ${UNITE_RENDEMENT_LABELS[unite]}`,
     })
   }
 }

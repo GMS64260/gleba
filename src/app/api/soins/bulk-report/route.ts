@@ -45,15 +45,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ updated: r.count, mode: 'absolute' })
     }
 
-    // Décalage relatif : on lit pour chaque soin sa datePrevue actuelle puis ajoute days
+    // Décalage relatif : depuis l'échéance de chaque soin, son rappel ou sa
+    // propre date. Un soin à faire sans rappel n'était jamais reporté.
     const soins = await prisma.soinAnimal.findMany({
-      where: { id: { in: ids }, userId: session.user.id, datePrevue: { not: null } },
-      select: { id: true, datePrevue: true },
+      where: { id: { in: ids }, userId: session.user.id, OR: [{ datePrevue: { not: null } }, { fait: false }] },
+      select: { id: true, date: true, datePrevue: true },
     })
 
     await prisma.$transaction(
       soins.map((s) => {
-        const next = new Date(s.datePrevue!)
+        const next = new Date(s.datePrevue ?? s.date)
         next.setUTCDate(next.getUTCDate() + (days ?? 0))
         return prisma.soinAnimal.update({ where: { id: s.id }, data: { datePrevue: next, ...INCREMENT_VERSION } })
       })

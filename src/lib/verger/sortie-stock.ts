@@ -9,6 +9,7 @@ import { invalidateKpi } from '@/lib/kpi/cache'
 import { dateRecolteApi } from './creation-recolte'
 import { ErreurVerger } from './erreur'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
+import { formatNombre } from '@/lib/format-utils'
 
 type Lot = RecolteArbre | ProductionBois
 type TypeLot = 'fruit' | 'bois'
@@ -75,7 +76,7 @@ export function reliquatApresCorrection(etat: Awaited<ReturnType<typeof etatSort
     throw new ErreurVerger(`Les sorties de ce lot sont comptées en ${etat.production.unite}. Conservez cette mesure ou annulez d’abord ses sorties.`, 409)
   }
   if (nouvelle.quantite + EPSILON < etat.total) {
-    throw new ErreurVerger(`La quantité doit couvrir les sorties déjà enregistrées (${Math.round(etat.total * 1000) / 1000} ${etat.production.unite}). Annulez d’abord une sortie depuis l’historique.`, 409, 'quantite')
+    throw new ErreurVerger(`La quantité doit couvrir les sorties déjà enregistrées (${formatNombre(etat.total, 3)} ${etat.production.unite}). Annulez d’abord une sortie depuis l’historique.`, 409, 'quantite')
   }
   const premiere = etat.sorties.reduce<Date | null>((min, s) => (!min || s.date < min ? s.date : min), null)
   if (premiere && dateIsoFacture(nouvelle.date) > dateIsoFacture(premiere)) {

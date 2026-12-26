@@ -9,7 +9,7 @@ import Link from "next/link"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { useDevise } from "@/hooks/use-devise"
-import { formatMontantDevise } from "@/lib/format-utils"
+import { formatNombre, formatMontantDevise } from "@/lib/format-utils"
 import {
   Euro,
   ShoppingBag,
@@ -127,7 +127,7 @@ export function BoutiqueDashboardTab() {
                   <p className="text-2xl font-bold text-blue-700">{montant(stats.kpi.panierMoyen)}</p>
                   <p className="text-xs text-muted-foreground">{montant(stats.kpi.ca.annee)} vendus sur l&apos;année</p>
                   <Link
-                    href="/comptabilite/transactions?module=boutique"
+                    href="/comptabilite/transactions?tab=revenus&module=boutique"
                     className="text-[11px] text-blue-600 hover:text-blue-800 underline inline-flex items-center gap-0.5 mt-1"
                   >
                     Voir dans la comptabilité <ArrowRight className="h-3 w-3" />
@@ -296,7 +296,7 @@ export function BoutiqueDashboardTab() {
                       <div key={p.id} className="flex items-center justify-between text-amber-800">
                         <span>{p.nom}</span>
                         <Badge variant="outline" className="text-[10px] bg-white">
-                          {p.stockDispo} {p.unite}
+                          {formatNombre(p.stockDispo, 3)} {p.unite}
                         </Badge>
                       </div>
                     ))}

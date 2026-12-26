@@ -47,8 +47,7 @@ describe("détail d'une campagne", () => {
 
   it("prévient la liste après une suppression (FB-MVU5EI)", async () => {
     await ouvrir(/^Étapes/)
-    const poubelles = [...document.querySelectorAll<HTMLElement>("button:has(svg.lucide-trash-2)")]
-    fireEvent.click(poubelles[0])
+    fireEvent.click(screen.getAllByRole("button", { name: /^Supprimer l'étape/ })[0])
     await screen.findByRole("tab", { name: "Étapes (1)" })
     expect(onUpdate).toHaveBeenCalledOnce()
   })
@@ -56,7 +55,7 @@ describe("détail d'une campagne", () => {
   it("ne propose pas de supprimer l'unique étape de plantation (FB-BA8KU8)", async () => {
     await ouvrir(/^Étapes/)
     expect(screen.getByText("Mise en terre")).toBeTruthy()
-    expect(document.querySelectorAll("button:has(svg.lucide-trash-2)")).toHaveLength(1)
+    expect(screen.getAllByRole("button", { name: /^Supprimer l'étape/ })).toHaveLength(1)
   })
 
   it("rétablit l'étape manquante et enregistre la date réelle depuis le suivi (FB-BA8KU8)", async () => {

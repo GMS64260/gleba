@@ -49,6 +49,7 @@ import { getAidesByType, NIVEAU_LIBELLE } from "@/data/aides-plantation"
 import { libelleForesterie } from "@/lib/verger/libelles-foresterie"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { formatNombre } from "@/lib/format-utils"
+import { apresChangementDeChoix } from "@/lib/saisie/changement-de-choix"
 
 const TYPES_PROJET: Array<{ value: TypeFormation; label: string; icon: React.ComponentType<{ className?: string }>; description: string }> = [
   { value: "forestier_futaie", label: "Futaie forestière", icon: Trees, description: "Bois d'œuvre, cycle long (50-150 ans). Ex : chêne, hêtre, douglas." },
@@ -349,13 +350,13 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
         nom: state.nom.trim(),
         typeFormation: state.typeFormation,
         nature: state.nature,
-        cause: state.cause || null,
-        peuplementPrecedent: state.peuplementPrecedent || null,
-        essencePrecedente: state.essencePrecedente || null,
         // Champs masqués hors replantation : une saisie abandonnée ne part pas.
+        cause: (estReplantation && state.cause) || null,
+        peuplementPrecedent: (estReplantation && state.peuplementPrecedent) || null,
+        essencePrecedente: (estReplantation && state.essencePrecedente) || null,
         ageAvantCoupe: (estReplantation && state.ageAvantCoupe) || null,
         surfacePrecedenteHa: (estReplantation && state.surfacePrecedenteHa) || null,
-        productionBoisId: state.productionBoisId || null,
+        productionBoisId: (estReplantation && state.productionBoisId) || null,
         parcelleGeoId: state.parcelleGeoId || null,
         zoneVergerId: state.zoneVergerId || null,
         surfaceHa: state.surfaceHa || null,
@@ -624,11 +625,11 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                       <div>
                         <Label>Lier à une coupe / abattage déjà enregistré (optionnel)</Label>
                         <Select value={state.productionBoisId || "_none"} onValueChange={(v) => {
-                          const coupe = coupes.find((c) => String(c.id) === v)
-                          // Lier une coupe renseigne l'essence précédente quand elle est connue et encore vide.
+                          // Lier une coupe renseigne l'essence précédente, sauf si elle a été saisie à la main.
+                          const essenceDe = (id: string) => coupes.find((c) => String(c.id) === id)?.arbre?.espece ?? ""
                           update({
                             productionBoisId: v === "_none" ? "" : v,
-                            ...(!state.essencePrecedente.trim() && coupe?.arbre?.espece ? { essencePrecedente: coupe.arbre.espece } : {}),
+                            essencePrecedente: apresChangementDeChoix(state.essencePrecedente.trim(), essenceDe(state.productionBoisId), essenceDe(v)),
                           })
                         }}>
                           <SelectTrigger><SelectValue placeholder="Aucune coupe liée" /></SelectTrigger>
@@ -638,7 +639,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                               <SelectItem key={c.id} value={String(c.id)}>
                                 {new Date(c.date).toLocaleDateString("fr-FR")}
                                 {c.arbre?.nom ? ` — ${c.arbre.nom}` : ""}
-                                {c.volumeM3 ? ` (${c.volumeM3} m³)` : ""}
+                                {c.volumeM3 ? ` (${formatNombre(c.volumeM3, 3)} m³)` : ""}
                               </SelectItem>
                             ))}
                           </SelectContent>
@@ -908,9 +909,9 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                   />
                   {state.typeFormation && DENSITES_DEFAUT[state.typeFormation as TypeFormation] && (
                     <p className="text-xs text-muted-foreground mt-1">
-                      Recommandé : {DENSITES_DEFAUT[state.typeFormation as TypeFormation].min * facteurDensite} - {DENSITES_DEFAUT[state.typeFormation as TypeFormation].max * facteurDensite} plants/ha
+                      Recommandé : {formatNombre(DENSITES_DEFAUT[state.typeFormation as TypeFormation].min * facteurDensite)} à {formatNombre(DENSITES_DEFAUT[state.typeFormation as TypeFormation].max * facteurDensite)} plants/ha
                       {state.typeFormation === "haie" && (
-                        <> (soit {DENSITES_DEFAUT.haie.min} - {DENSITES_DEFAUT.haie.max} {DENSITES_DEFAUT.haie.unite})</>
+                        <> (soit {formatNombre(DENSITES_DEFAUT.haie.min, 1)} à {formatNombre(DENSITES_DEFAUT.haie.max, 1)} {DENSITES_DEFAUT.haie.unite})</>
                       )}
                     </p>
                   )}
@@ -1060,7 +1061,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                       <Recap label="Essence précédente" value={state.essencePrecedente || "—"} />
                     </>
                   )}
-                  <Recap label="Surface" value={state.surfaceHa ? `${state.surfaceHa} ha` : "—"} />
+                  <Recap label="Surface" value={state.surfaceHa ? `${formatNombre(Number(state.surfaceHa), 4)} ha` : "—"} />
                   <Recap label="Essence" value={essenceItemSelectionnee?.nom || state.essenceLibre || "—"} />
                   <Recap label="Variété/Provenance" value={state.varieteOuProvenance || "—"} />
                   {showPorteGreffe && (
@@ -1072,9 +1073,9 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                   )}
                   <Recap label="Label de provenance" value={state.labelProvenance || "—"} />
                   <Recap label="Nombre de plants" value={state.nombrePlants ? Number(state.nombrePlants).toLocaleString("fr-FR") : "—"} />
-                  <Recap label="Densité" value={state.densitePlantsParHa ? `${state.densitePlantsParHa}/ha` : "—"} />
+                  <Recap label="Densité" value={state.densitePlantsParHa ? `${formatNombre(Number(state.densitePlantsParHa))}/ha` : "—"} />
                   <Recap label="Date plantation" value={state.datePlantationPrevue ? new Date(state.datePlantationPrevue).toLocaleDateString("fr-FR") : "—"} />
-                  <Recap label="Budget" value={state.budgetPrevu ? `${state.budgetPrevu} €` : "—"} />
+                  <Recap label="Budget" value={state.budgetPrevu ? `${formatNombre(Number(state.budgetPrevu), 2)} €` : "—"} />
                 </CardContent>
               </Card>
 

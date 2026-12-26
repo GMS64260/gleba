@@ -18,6 +18,7 @@ import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
 
 import { lienSource } from "@/lib/comptabilite/lien-source"
 import * as React from "react"
+import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { useDevise } from "@/hooks/use-devise"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -47,6 +48,7 @@ import {
   categorieDeLAutreSens,
 } from "@/lib/comptabilite/plan-comptable-agricole"
 import { formatMontantDevise, formatNombre, todayLocalISO } from '@/lib/format-utils'
+import { jourCivilStocke } from '@/lib/jour-civil'
 import { getAvailableYears } from "@/components/year-selector"
 import { libellesTotauxParDevise, type SousTotalDevise } from "@/lib/comptabilite/totaux-devise"
 import type { Devise } from "@/lib/territoires"
@@ -416,7 +418,8 @@ function TransactionsPageInner() {
   // Ticket cmsx5xjhn — la correction ne portait que sur cinq champs : une
   // erreur de taux de TVA ou d'imputation obligeait à supprimer puis ressaisir
   // l'écriture. Les champs ajoutés ici sont ceux que le PATCH accepte
-  // réellement ; laissés vides, ils ne sont pas envoyés (donc inchangés).
+  // réellement. Seuls les champs changés partent ; vider le tiers, le n° de
+  // pièce ou le mode de règlement les efface.
   const editFormVide = {
     date: "",
     description: "",
@@ -464,7 +467,7 @@ function TransactionsPageInner() {
   const openEdit = (t: Transaction) => {
     const initial = {
       ...editFormVide,
-      date: new Date(t.date).toISOString().slice(0, 10),
+      date: jourCivilStocke(t.date) ?? "",
       description: t.description ?? "",
       montant: String(t.montant ?? ""),
       // La liste affiche un libellé ; la valeur canonique n'est pas rendue, on
@@ -498,6 +501,10 @@ function TransactionsPageInner() {
     const montant = lireNombreSaisi(editForm.montant) ?? NaN
     if (change("montant") && (!Number.isFinite(montant) || montant < 0)) {
       toast({ variant: "destructive", title: "Montant invalide", description: "Saisissez un montant, par exemple 2,50." })
+      return
+    }
+    if (!editForm.description.trim()) {
+      toast({ variant: "destructive", title: "Description manquante", description: "Dites en quelques mots ce que cette écriture enregistre." })
       return
     }
     if (change("date") && Number.isNaN(new Date(editForm.date).getTime())) {
@@ -679,7 +686,7 @@ function TransactionsPageInner() {
         >
           {t.facture.numero}
         </a>
-        {" "}: règlement dans <Link href="/comptabilite/factures" className="underline">Factures</Link>
+        {" "}: règlement dans <Link href={`/comptabilite/factures?id=${t.facture.id}`} className="underline">Factures</Link>
       </span>
     ) : t.sourceAbsente ? (
       <span className="text-xs text-muted-foreground" title="Écriture générée par Gleba dont l'élément d'origine a été supprimé ou est daté d'un autre exercice. Elle reste comptée dans cet exercice.">
@@ -1024,7 +1031,7 @@ function TransactionsPageInner() {
                 <SelectItem value="autre">Autre</SelectItem>
               </SelectContent>
             </Select>
-            <Button variant="outline" size="sm" onClick={fetchData}><RefreshCw className="h-4 w-4" /></Button>
+            <Button variant="outline" size="sm" onClick={fetchData} aria-label="Actualiser" title="Actualiser"><RefreshCw className="h-4 w-4" /></Button>
           </div>
         </div>
       </header>
@@ -1400,6 +1407,7 @@ function TransactionsPageInner() {
 
           {/* Onglet Saisie */}
           <TabsContent value="saisie">
+            <ZoneSaisie espace="space-y-4">
             <Card>
               <CardHeader>
                 <div className="flex items-center justify-between">
@@ -1520,7 +1528,7 @@ function TransactionsPageInner() {
                         <SelectTrigger><SelectValue /></SelectTrigger>
                         <SelectContent>
                           {TAUX_TVA.map((t) => (
-                            <SelectItem key={t} value={t}>{t} %</SelectItem>
+                            <SelectItem key={t} value={t}>{t.replace(".", ",")} %</SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
@@ -1645,6 +1653,7 @@ function TransactionsPageInner() {
                 </form>
               </CardContent>
             </Card>
+            </ZoneSaisie>
           </TabsContent>
         </Tabs>
       </div>
@@ -1657,9 +1666,12 @@ function TransactionsPageInner() {
           <DialogHeader>
             <DialogTitle>Corriger l&apos;écriture</DialogTitle>
             <DialogDescription>
+              {/* FB-J0K81H : « un champ laissé vide reste inchangé » était faux pour
+                  le tiers et le n° de pièce, que l'enregistrement efface. */}
               {editing?.source === "VenteManuelle" ? "Vente" : "Dépense"} saisie à la main.
-              Un champ laissé vide reste inchangé. Le HT et la TVA sont recalculés
-              dès que le montant ou le taux change.
+              Vider {editing?.source === "VenteManuelle" ? "le client" : "le fournisseur"} ou le
+              n° de pièce l&apos;efface. Une liste laissée sur « Inchangé » garde sa valeur. Le HT
+              et la TVA sont recalculés dès que le montant ou le taux change.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -1713,7 +1725,7 @@ function TransactionsPageInner() {
                   </SelectTrigger>
                   <SelectContent>
                     {TAUX_TVA.map((t) => (
-                      <SelectItem key={t} value={t}>{t} %</SelectItem>
+                      <SelectItem key={t} value={t}>{t.replace(".", ",")} %</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -1722,7 +1734,7 @@ function TransactionsPageInner() {
                 <Label htmlFor="edit-piece">N° de pièce</Label>
                 <Input
                   id="edit-piece"
-                  placeholder="Inchangé"
+                  placeholder="Aucun"
                   value={editForm.numeroPiece}
                   onChange={(e) => setEditForm({ ...editForm, numeroPiece: e.target.value })}
                 />

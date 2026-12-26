@@ -3,6 +3,7 @@ import { createElement } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import TransactionsPage from './page'
+import { ContexteDroitEcriture, PHRASE_CONSULTATION } from '@/components/exploitation/ZoneSaisie'
 
 // Objets stables : un objet neuf à chaque rendu relancerait les chargements.
 const m = vi.hoisted(() => ({
@@ -220,6 +221,43 @@ describe('transactions — correction et chargement', () => {
     const modes = within(await screen.findByRole('dialog')).getByLabelText<HTMLSelectElement>('Mode de règlement')
     expect(modes.value).toBe('Chèque')
     expect([...modes.options].some((o) => o.value === 'À crédit')).toBe(propose)
+  })
+
+  it('corriger une écriture : le client et le n° de pièce vidés sont effacés, une description vide est refusée (FB-J0K81H)', async () => {
+    const corps: Array<Record<string, unknown>> = []
+    const habituel = fetchMock.getMockImplementation()!
+    const ligne = { ...vente(), reglementsDisponibles: false, numeroPiece: 'P-12' }
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === 'PATCH') { corps.push(JSON.parse(init.body as string)); return Response.json({ data: {} }) }
+      return String(url).startsWith('/api/comptabilite/revenus?')
+        ? Response.json({ data: [ligne], stats: { total: TOTAL, count: 1, parModule: { potager: TOTAL }, parCategorie: [] } })
+        : habituel(url, init)
+    })
+    render(createElement(TransactionsPage))
+    fireEvent.click(await screen.findByTitle('Corriger cette écriture'))
+    const dialogue = within(await screen.findByRole('dialog'))
+    expect(dialogue.getByText(/Vider le client ou le\s+n° de pièce l'efface/)).toBeTruthy()
+    expect(dialogue.queryByText(/champ laissé vide reste inchangé/)).toBeNull()
+    fireEvent.change(document.getElementById('edit-tiers')!, { target: { value: '' } })
+    fireEvent.change(document.getElementById('edit-piece')!, { target: { value: '' } })
+    fireEvent.change(dialogue.getByLabelText('Description'), { target: { value: '  ' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Description manquante' })))
+    expect(corps).toEqual([])
+    fireEvent.change(dialogue.getByLabelText('Description'), { target: { value: 'Vente de légumes fictive' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(corps).toHaveLength(1))
+    expect(corps[0]).toMatchObject({ clientNom: null, numeroPiece: null })
+    expect(corps[0]).not.toHaveProperty('description')
+  })
+
+  it('en consultation, la saisie est verrouillée et le dit avant qu’on la remplisse (FB-MEN7W7)', async () => {
+    m.recherche.valeur = new URLSearchParams('tab=saisie')
+    window.history.replaceState(null, '', '/comptabilite/transactions?tab=saisie')
+    render(createElement(ContexteDroitEcriture.Provider, { value: false }, createElement(TransactionsPage)))
+    const bouton = await screen.findByRole('button', { name: /^Enregistrer la/ })
+    expect(bouton.matches(':disabled')).toBe(true)
+    expect(screen.getByText(PHRASE_CONSULTATION)).toBeTruthy()
   })
 
   it('une récolte vendue, mise « À crédit » par erreur, redevient encaissée', async () => {

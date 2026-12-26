@@ -25,6 +25,8 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { ImagePlus, X, Loader2 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { useVerrouille } from "@/components/exploitation/ZoneSaisie"
+import { actionnable, FOCUS_INTERIEUR } from "@/lib/clavier"
 
 interface Props {
   value?: string | null
@@ -42,9 +44,11 @@ export function ImageUploader({
   onChange,
   placeholder = "Glisser une image ici ou cliquer pour choisir",
   heightClass = "h-48",
-  disabled = false,
+  disabled: desactive = false,
 }: Props) {
   const { toast } = useToast()
+  // Une photo se dépose aussi en la glissant : la zone verrouillée ne retient que le clic.
+  const disabled = useVerrouille() || desactive
   const [uploading, setUploading] = React.useState(false)
   const [dragOver, setDragOver] = React.useState(false)
   const inputRef = React.useRef<HTMLInputElement | null>(null)
@@ -122,14 +126,15 @@ export function ImageUploader({
       ) : (
         // ── Zone drag & drop ──
         <div
-          onClick={() => !disabled && !uploading && inputRef.current?.click()}
+          {...actionnable(() => { if (!disabled && !uploading) inputRef.current?.click() })}
+          aria-disabled={disabled || uploading || undefined}
           onDragOver={(e) => {
             e.preventDefault()
             if (!disabled && !uploading) setDragOver(true)
           }}
           onDragLeave={() => setDragOver(false)}
           onDrop={onDrop}
-          className={`flex ${heightClass} w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed transition-colors ${
+          className={`flex ${FOCUS_INTERIEUR} ${heightClass} w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed transition-colors ${
             dragOver
               ? "border-blue-400 bg-blue-50"
               : "border-slate-300 bg-slate-50/50 hover:border-slate-400"
@@ -144,7 +149,7 @@ export function ImageUploader({
             <>
               <ImagePlus className="h-7 w-7 text-slate-400" />
               <p className="text-center text-sm text-slate-600 px-4">{placeholder}</p>
-              <p className="text-xs text-slate-400">JPG / PNG / WebP — max 5 MB</p>
+              <p className="text-xs text-slate-400">JPG, PNG ou WebP, 5 Mo au maximum</p>
             </>
           )}
         </div>

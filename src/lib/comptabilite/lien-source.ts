@@ -9,8 +9,8 @@
 const LIENS: Record<string, { href: string; parAnnee?: boolean }> = {
   CampagnePlantation: { href: "/verger?tab=plantations" },
   Recolte: { href: "/maraichage/recoltes" },
-  RecolteArbre: { href: "/verger?tab=productions", parAnnee: true },
-  ProductionBois: { href: "/verger?tab=productions", parAnnee: true },
+  RecolteArbre: { href: "/verger?tab=productions&sub=recoltes", parAnnee: true },
+  ProductionBois: { href: "/verger?tab=productions&sub=bois", parAnnee: true },
   // Sous-onglet de la source : sans `sub`, la vente ouvrait le dernier onglet
   // de Production mémorisé, et l'abattage la liste des animaux, où il n'est pas.
   VenteProduit: { href: "/elevage?tab=production&sub=ventes", parAnnee: true },

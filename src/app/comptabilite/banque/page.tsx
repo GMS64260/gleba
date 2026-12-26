@@ -4,7 +4,6 @@ import * as React from 'react'
 import Link from 'next/link'
 import { FAMILLES_VIREMENT as VIREMENTS } from '@/lib/comptabilite/banque/familles-virement'
 import { octetsEnBase64 } from '@/lib/comptabilite/banque/decodage-releve'
-import { useSession } from 'next-auth/react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -21,6 +20,7 @@ import { MODES_REGLEMENT } from '@/lib/validations/reglement'
 import { ReglementsDialog } from '@/components/comptabilite/ReglementsDialog'
 import { useCandidatsBancaires } from '@/components/comptabilite/use-candidats-bancaires'
 import type { TypeCibleReglement } from '@/lib/comptabilite/cle-reglement'
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 interface Compte {
   id: string
   nom: string
@@ -98,9 +98,8 @@ interface Donnees {
 const argent = (n: number, devise = 'EUR') =>
   new Intl.NumberFormat('fr-FR', { style: 'currency', currency: devise }).format(n)
 export default function BanquePage() {
-  const { data: session } = useSession(),
-    lectureSeule =
-      session?.user.peutEcrireExploitation === false || Boolean(session?.user.impersonatedBy)
+  // La session du navigateur ne porte pas le droit d'écrire : la garde ne servait à rien.
+  const lectureSeule = !usePeutEcrire()
   const [donnees, setDonnees] = React.useState<Donnees | null>(null),
     [compteId, setCompteId] = React.useState(''),
     [charge, setCharge] = React.useState(false),
@@ -356,7 +355,8 @@ export default function BanquePage() {
           </Button>
         </div>
       </header>
-      {erreur && (
+      {/* Une fenêtre ouverte montre elle-même son refus. */}
+      {erreur && !dialogStripe && !operation && !virement && !exclusion && (
         <p
           role="alert"
           className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800"
@@ -545,7 +545,7 @@ export default function BanquePage() {
                     <Button
                       variant="outline"
                       disabled={!donnees.configuration.chiffrementDisponible || enCours}
-                      onClick={() => setDialogStripe(true)}
+                      onClick={() => { setErreur(null); setDialogStripe(true) }}
                     >
                       Connecter avec une clé restreinte
                     </Button>
@@ -767,6 +767,7 @@ export default function BanquePage() {
                                           variant="outline"
                                           disabled={enCours || charge}
                                           onClick={() => {
+                                            setErreur(null)
                                             setVirement(o)
                                             setRechercheVirement('')
                                             setContrepartie('')
@@ -786,6 +787,7 @@ export default function BanquePage() {
                                           variant="ghost"
                                           disabled={enCours || charge}
                                           onClick={() => {
+                                            setErreur(null)
                                             setExclusion(o)
                                             setMotif(
                                               VIREMENTS.includes(o.famille)
@@ -837,7 +839,7 @@ export default function BanquePage() {
         open={dialogStripe}
         onOpenChange={(ouvert) => {
           setDialogStripe(ouvert)
-          if (!ouvert) setCleStripe('')
+          if (!ouvert) { setCleStripe(''); setErreur(null) }
         }}
       >
         <DialogContent>
@@ -866,10 +868,11 @@ export default function BanquePage() {
               type="password"
               autoComplete="off"
               value={cleStripe}
-              onChange={(e) => setCleStripe(e.target.value)}
+              onChange={(e) => { setErreur(null); setCleStripe(e.target.value) }}
               placeholder="rk_live_…"
               required
             />
+            {erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}
             <Button disabled={enCours} type="submit">
               Connecter en lecture
             </Button>
@@ -879,7 +882,7 @@ export default function BanquePage() {
       <Dialog
         open={Boolean(operation)}
         onOpenChange={(v) => {
-          if (!v) setOperation(null)
+          if (!v) { setOperation(null); setErreur(null) }
         }}
       >
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
@@ -977,7 +980,7 @@ export default function BanquePage() {
                 id="banque-montant"
                 inputMode="decimal"
                 value={montant}
-                onChange={(e) => setMontant(e.target.value)}
+                onChange={(e) => { setErreur(null); setMontant(e.target.value) }}
               />
               <Label htmlFor="banque-mode">Mode réellement utilisé</Label>
               <SelectNatif
@@ -1022,14 +1025,17 @@ export default function BanquePage() {
             Confirmer le rapprochement
           </Button>
           <Button variant="outline" asChild>
-            <Link href="/comptabilite/transactions">Saisir une dépense ou une recette</Link>
+            {/* Le sens vient de l'opération : un débit se saisit en dépense (FB-M9ATGE). */}
+            <Link href={`/comptabilite/transactions?tab=saisie&type=${flux < 0 ? 'depense' : 'vente'}`}>
+              {flux < 0 ? 'Saisir la dépense' : 'Saisir la recette'}
+            </Link>
           </Button>
         </DialogContent>
       </Dialog>
       <Dialog
         open={Boolean(virement)}
         onOpenChange={(v) => {
-          if (!v) setVirement(null)
+          if (!v) { setVirement(null); setErreur(null) }
         }}
       >
         <DialogContent>
@@ -1129,7 +1135,7 @@ export default function BanquePage() {
       <Dialog
         open={Boolean(exclusion)}
         onOpenChange={(v) => {
-          if (!v) setExclusion(null)
+          if (!v) { setExclusion(null); setErreur(null) }
         }}
       >
         <DialogContent>
@@ -1144,9 +1150,10 @@ export default function BanquePage() {
           <Input
             id="banque-motif"
             value={motif}
-            onChange={(e) => setMotif(e.target.value)}
+            onChange={(e) => { setErreur(null); setMotif(e.target.value) }}
             maxLength={500}
           />
+          {erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}
           <Button
             disabled={enCours || charge || motif.trim().length < 3}
             onClick={() =>

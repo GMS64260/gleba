@@ -10,6 +10,21 @@ export function formatNombre(valeur: number, decimales = 0): string {
   return new Intl.NumberFormat("fr-FR", { maximumFractionDigits: decimales }).format(valeur)
 }
 
+/**
+ * Texte prêt pour un PDF. Les polices standard de pdfkit (Helvetica, codage
+ * WinAnsi) n'ont pas l'espace fine insécable que le français met entre les
+ * milliers : 1 200 kg s'imprimait « 1 /200 kg ». L'espace insécable classique
+ * existe en WinAnsi et garde le nombre sur une ligne.
+ */
+export function sansEspaceFine(texte: string): string {
+  return texte.replace(/[\u202f\u2009]/g, "\u00a0")
+}
+
+/** `formatNombre` dans un PDF. */
+export function formatNombrePdf(valeur: number, decimales = 0): string {
+  return sansEspaceFine(formatNombre(valeur, decimales))
+}
+
 const euroFormatter = new Intl.NumberFormat("fr-FR", {
   style: "currency",
   currency: "EUR",
@@ -33,6 +48,11 @@ export function formatMontantDevise(montant: number, devise: Devise, decimales =
     return `${xpfFormatter.format(Math.round(safe))} F`
   }
   return decimales === 2 ? euroFormatter.format(safe) : new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: decimales }).format(safe)
+}
+
+/** `formatMontantDevise` dans un PDF. */
+export function formatMontantPdf(montant: number, devise: Devise): string {
+  return sansEspaceFine(formatMontantDevise(montant, devise))
 }
 
 /**

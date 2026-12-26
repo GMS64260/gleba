@@ -16,6 +16,7 @@ import {
   fusionnerQuantites,
   partKg,
   quantitesNonNulles,
+  saisieQuantite,
 } from '../quantites'
 
 describe('ajouterQuantite', () => {
@@ -105,5 +106,25 @@ describe('partKg et contientHorsKg', () => {
       { unite: 'kg', quantite: 2 },
       { unite: 'tige', quantite: 5 },
     ])
+  })
+})
+
+describe('poids lu et saisi au gramme (FB-SG53WS)', () => {
+  const espace = (texte: string) => texte.replace(/\s/g, ' ')
+
+  it('le poids affiché est celui qu’on peut vendre', () => {
+    // 12,34 kg récoltés, 2,5 vendus puis 0,125 donnés : « 9,72 kg » était refusé.
+    expect(espace(formatQuantite(9.715, 'kg'))).toBe('9,715 kg')
+    expect(espace(formatQuantite(12, 'kg'))).toBe('12 kg')
+    expect(espace(formatQuantite(359.4, 'tige'))).toBe('359 tiges')
+  })
+
+  it('un total reste au centième', () => {
+    expect(espace(formatQuantiteParUnite({ kg: 9.715 }))).toBe('9,72 kg')
+  })
+
+  it('un champ accepte le gramme pour un poids, l’entier pour ce qui se compte', () => {
+    expect(saisieQuantite('kg')).toEqual({ min: '0', step: '0.001' })
+    expect(saisieQuantite('botte')).toEqual({ min: '0', entier: true })
   })
 })

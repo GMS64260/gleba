@@ -1,4 +1,5 @@
 import { libelleTypeVente } from "@/lib/elevage/types-vente"
+import { formatNombre } from "@/lib/format-utils"
 
 export interface DashboardProduction {
   type: "oeufs" | "lait" | "fromage" | "viande"
@@ -156,7 +157,7 @@ export function construireProductionsDashboard(
       label: "Fromages fabriqués",
       quantite: fromagePieces > 0 ? fromagePieces : fromageKg,
       unite: fromagePieces > 0 ? "pièces" : "kg",
-      detail: fromagePieces > 0 && fromageKg > 0 ? `${fromageKg} kg au total` : undefined,
+      detail: fromagePieces > 0 && fromageKg > 0 ? `${formatNombre(fromageKg, 3)} kg au total` : undefined,
     })
   }
   if (totaux.viandeKg > 0) {

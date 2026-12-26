@@ -15,6 +15,7 @@ import { aujourdhuiPiece, dateIsoFacture } from '@/lib/facture-regles'
 import { getAvailableYears } from '@/components/year-selector'
 import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
 import { useExploitation } from '@/hooks/use-exploitation'
+import { AvisConsultation } from '@/components/exploitation/ZoneSaisie'
 import type { DocumentComplet } from '@/lib/commercial/service'
 import type { EmetteurSnapshot } from '@/lib/facture-utils'
 import { FormulaireDocument } from './FormulaireDocument'
@@ -150,7 +151,8 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
       {peutEcrire && <Button disabled={actionEnCours} onClick={() => setEditeur({ cle: crypto.randomUUID() })}>{type === 'devis' ? 'Nouveau devis' : 'Nouveau bon de livraison'}</Button>}
     </div>
     <p className="rounded-lg border bg-white p-3 text-sm text-muted-foreground">{type === 'devis' ? 'Le devis et son acceptation ne créent aucun revenu. Le chiffre d’affaires apparaît à l’émission de la facture.' : 'Choisissez vos produits dans les stocks : leurs quantités sont déduites à la confirmation de livraison. La facture reprend le bon sans nouvelle sortie de stock.'}</p>
-    {editeur && <FormulaireDocument key={editeur.cle} type={type} initial={editeur.document} preselection={!editeur.document ? preselection : undefined} copie={editeur.copie} onFermer={fermerEditeur} onSauver={async (contenu) => {
+    {editeur && !peutEcrire && <AvisConsultation />}
+    {editeur && peutEcrire && <FormulaireDocument key={editeur.cle} type={type} initial={editeur.document} preselection={!editeur.document ? preselection : undefined} copie={editeur.copie} onFermer={fermerEditeur} onSauver={async (contenu) => {
       if (editeur.document && !editeur.copie) {
         const document = editeur.document
         const versionLue = (document as { version?: unknown }).version

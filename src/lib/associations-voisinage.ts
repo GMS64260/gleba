@@ -30,6 +30,8 @@ export type PlancheGeo = {
 export type CultureVoisinage = {
   /** NOM de la planche (convention de la planification). */
   plancheId: string
+  /** Identifiant de la planche, pour le lien vers sa fiche. */
+  plancheRef?: string | null
   ilot: string | null
   especeId: string | null
   semaineSemis: number | null
@@ -252,11 +254,16 @@ export function assemblerAssociations(
     const aFavorable = culturesVoisines.some((cv) => cv.eval === "favorable")
     lignes.push({
       plancheId: culture.plancheId,
+      plancheRef: culture.plancheRef ?? planche.id,
       ilot: culture.ilot,
       cultureEspeceId: culture.especeId,
       cultureEspeceNom: nom(culture.especeId),
       cultureSemaine: culture.semainePlantation || culture.semaineSemis,
       planchesVoisines,
+      refsVoisines: Object.fromEntries(planchesVoisines.flatMap((nomVoisine) => {
+        const voisine = plancheParNom.get(nomVoisine)
+        return voisine ? [[nomVoisine, voisine.id]] : []
+      })),
       culturesVoisines,
       scoreAssociation:
         aDefavorable && aFavorable ? "mixte" : aDefavorable ? "defavorable" : aFavorable ? "favorable" : "neutre",

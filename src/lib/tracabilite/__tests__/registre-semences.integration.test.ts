@@ -625,7 +625,7 @@ describe.skipIf(!active)('registre phyto : semences et plants traités (tableaux
       'Conduite biologique': 'Non',
     })
     const pdfC = await exportPdfTexte(A, '2026-03-12', '2026-03-12')
-    for (const attendu of ['Traitement de semences ou de plants', '1.8 t', 'PLANT-2026-07', '43.30123']) {
+    for (const attendu of ['Traitement de semences ou de plants', '1,8 t', 'PLANT-2026-07', '43.30123']) {
       expect(pdfC, `PDF sans « ${attendu} »`).toContain(compact(attendu))
     }
   })

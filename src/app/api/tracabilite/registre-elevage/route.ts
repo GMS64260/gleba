@@ -11,6 +11,8 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { animalNeSurExploitation } from '@/lib/elevage/declarations-reglementaires'
+import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
+import { formatMontantDevise, formatNombre } from '@/lib/format-utils'
 
 interface RegistreEntry {
   date: string
@@ -33,7 +35,7 @@ export async function GET(request: NextRequest) {
     const startOfYear = new Date(annee, 0, 1)
     const endOfYear = new Date(annee, 11, 31, 23, 59, 59)
 
-    const [animaux, naissances, soins, lots, lotsReformes, abattages] = await Promise.all([
+    const [animaux, naissances, soins, lots, lotsReformes, abattages, exploitation] = await Promise.all([
       // Tous les animaux avec mouvements dans l'annee
       prisma.animal.findMany({
         where: {
@@ -121,7 +123,9 @@ export async function GET(request: NextRequest) {
         },
         orderBy: { date: 'asc' },
       }),
+      prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
     ])
+    const montant = (valeur: number) => formatMontantDevise(valeur, deviseCouranteExploitation(exploitation))
 
     // Construire les entrees du registre chronologiquement
     const entries: RegistreEntry[] = []
@@ -147,7 +151,7 @@ export async function GET(request: NextRequest) {
           identifiant: a.identifiant || '-',
           detail: neIci
             ? "Né sur l'exploitation"
-            : `Provenance : ${a.provenance || 'inconnue'}${a.prixAchat ? ` - ${a.prixAchat}\u20ac` : ''}`,
+            : `Provenance : ${a.provenance || 'inconnue'}${a.prixAchat ? ` - ${montant(a.prixAchat)}` : ''}`,
           lot: a.lot?.nom || '-',
         })
       }
@@ -175,7 +179,7 @@ export async function GET(request: NextRequest) {
           animal: l.nom || `Lot #${l.id}`,
           espece: l.especeAnimale.nom,
           identifiant: `Lot ${l.quantiteInitiale} tête${l.quantiteInitiale > 1 ? 's' : ''}`,
-          detail: `Provenance : ${l.provenance || 'inconnue'}${l.prixAchatTotal ? ` - ${l.prixAchatTotal}\u20ac` : ''}`,
+          detail: `Provenance : ${l.provenance || 'inconnue'}${l.prixAchatTotal ? ` - ${montant(l.prixAchatTotal)}` : ''}`,
           lot: l.nom || `Lot #${l.id}`,
         })
       }
@@ -221,7 +225,7 @@ export async function GET(request: NextRequest) {
         animal: nom,
         espece,
         identifiant: ab.animal?.identifiant || (ab.lot ? `Lot (${ab.quantite} tête${ab.quantite > 1 ? 's' : ''})` : '-'),
-        detail: `Abattage${ab.quantite > 1 ? ` (${ab.quantite} têtes)` : ''} - ${ab.destination}${ab.poidsCarcasse ? ` - ${ab.poidsCarcasse} kg carcasse` : ''}`,
+        detail: `Abattage${ab.quantite > 1 ? ` (${ab.quantite} têtes)` : ''} - ${ab.destination}${ab.poidsCarcasse ? ` - ${formatNombre(ab.poidsCarcasse, 3)} kg carcasse` : ''}`,
         lot: ab.lot?.nom || '-',
       })
     })

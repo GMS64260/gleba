@@ -75,6 +75,8 @@ describe("composerAujourdhui — créances et cheptel", () => {
     const creances = accueil.elements.filter((e) => e.source === "creance")
     expect(creances.map((e) => e.id)).toEqual(["creance:2"])
     expect(creances[0].meta.join(" ")).toMatch(/200,00/)
+    // Le lien ouvre CETTE facture, même d'un autre exercice, et non les impayées de l'année en cours.
+    expect(creances[0].action).toMatchObject({ href: "/comptabilite/factures?id=2" })
     expect(accueil.optionnelles.tresorerie?.creances).toEqual([
       expect.objectContaining({ id: 2, montant: 200, monnaie: "EUR" }),
     ])

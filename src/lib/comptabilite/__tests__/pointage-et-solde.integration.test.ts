@@ -155,6 +155,20 @@ describe.skipIf(!active)('jour et mode de paiement d’une pièce', () => {
       expect(await tresorerie()).toMatchObject(comptes)
     })
 
+    // Une vente à encaisser porte son mode prévu ; annuler son seul versement
+    // l'effaçait : la vente revenait « Mode non renseigné » (FB-2XUJ87).
+    it('vente à encaisser « Virement » : le seul versement annulé lui rend son mode', async () => {
+      const userId = await ferme()
+      const vente = await vendre(userId, { paye: false, mode: 'Virement' })
+      const cible: Cible = { type: 'VenteProduit', id: vente.id }
+      const versement = await regler(cible, '29.52', '2026-06-20', 'Espèces')
+      expect(await miroir(userId, vente.id)).toMatchObject({ paye: true, modeReglement: 'Espèces' })
+
+      await annuler(versement)
+      expect(await miroir(userId, vente.id)).toMatchObject({ paye: false, modeReglement: 'Virement' })
+      expect(await prisma.venteProduit.findUniqueOrThrow({ where: { id: vente.id } })).toMatchObject({ paye: false })
+    })
+
     it('dépense payée en espèces : la caisse la porte de nouveau', async () => {
       const userId = await ferme()
       const depense = await prisma.depenseManuelle.create({ data: { userId, date: new Date('2026-06-01'), categorie: 'materiel', description: 'Outil fictif', montant: 29.52, paye: true, modeReglement: 'Espèces' } })

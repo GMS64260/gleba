@@ -28,6 +28,7 @@ import { verifierAttenteViande } from '@/lib/elevage/attente-viande'
 import { JOUR_SEUL } from '@/lib/elevage/date-soin'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { modePaiementDepuisReglement } from '@/lib/validations/reglement'
+import { STATUT_ACTIF, effacementSortieSiActif } from '@/lib/elevage/sortie-animal'
 
 const LOT_ABATTAGE_SELECT = {
   id: true,
@@ -116,18 +117,23 @@ function refusAbattageHorsEffectif(
  * - Le compteur à zéro ne clôt le lot que s'il n'y reste aucune fiche active :
  *   abattre les 8 têtes collectives d'un lot de 10 dont 2 en fiches le passait
  *   « terminé » avec 2 brebis dedans, et ses pontes étaient ensuite refusées.
- * - Des têtes rendues à un lot terminé le rouvrent.
+ * - Des têtes rendues à un lot terminé le rouvrent, et effacent sa date de
+ *   clôture comme « Réactiver » : elle le laissait sorti dans l'inventaire et le
+ *   registre. Un abattage saisi après une clôture forcée, lui, ne rouvre rien.
  */
-async function statutLotApresAbattage(
+async function lotApresAbattage(
   tx: Prisma.TransactionClient,
   userId: string,
-  lot: { id: number; statut: string },
+  lot: { id: number; statut: string; quantiteActuelle: number },
   nouvelleQuantite: number,
-): Promise<string> {
-  if (lot.statut === 'reforme') return 'reforme'
-  if (nouvelleQuantite > 0) return 'actif'
+): Promise<{ statut: string; dateReforme?: null }> {
+  if (lot.statut === 'reforme') return { statut: 'reforme' }
+  if (nouvelleQuantite > 0) {
+    if (lot.statut !== 'termine') return { statut: 'actif' }
+    return nouvelleQuantite > lot.quantiteActuelle ? { statut: 'actif', dateReforme: null } : { statut: 'termine' }
+  }
   const fichesActives = await tx.animal.count({ where: { userId, lotId: lot.id, statut: 'actif' } })
-  return fichesActives > 0 ? 'actif' : 'termine'
+  return { statut: fichesActives > 0 ? 'actif' : 'termine' }
 }
 
 export async function GET(request: NextRequest) {
@@ -298,7 +304,7 @@ export async function POST(request: NextRequest) {
             where: { id: lot.id },
             data: {
               quantiteActuelle: nouvelleQuantite,
-              statut: await statutLotApresAbattage(tx, session.user.id, lot, nouvelleQuantite),
+              ...await lotApresAbattage(tx, session.user.id, lot, nouvelleQuantite),
             },
           })
         }
@@ -358,6 +364,24 @@ export async function PATCH(request: NextRequest) {
 
     if (!existing) {
       return NextResponse.json({ error: 'Abattage non trouvé' }, { status: 404 })
+    }
+
+    // Le lot et l'animal d'un abattage portent l'effectif et la sortie du
+    // cheptel : ils ne se corrigent pas ici. Un autre lot envoyé était ignoré,
+    // et l'écran annonçait « Abattage mis à jour » sans rien changer.
+    for (const [champ, actuel, libelle] of [
+      ['lotId', existing.lotId, 'le lot'],
+      ['animalId', existing.animalId, "l'animal"],
+    ] as const) {
+      const brut = (body as Record<string, unknown>)[champ]
+      if (brut === undefined) continue
+      const demande = brut === null || brut === '' ? null : Number(brut)
+      if (demande !== actuel) {
+        return NextResponse.json(
+          { error: `Pour changer ${libelle}, annulez cet abattage puis saisissez-le de nouveau.`, champ },
+          { status: 400 },
+        )
+      }
     }
 
     // Un abattage annulé ne se modifie plus : un PATCH recréait l'écriture
@@ -535,7 +559,7 @@ export async function PATCH(request: NextRequest) {
               where: { id: lot.id },
               data: {
                 quantiteActuelle: nouvelleQuantite,
-                statut: await statutLotApresAbattage(tx, userId, lot, nouvelleQuantite),
+                ...await lotApresAbattage(tx, userId, lot, nouvelleQuantite),
               },
             })
           }
@@ -645,7 +669,7 @@ export async function DELETE(request: NextRequest) {
       if (courante.animalId) {
         await tx.animal.updateMany({
           where: { id: courante.animalId, userId: session.user.id, statut: 'abattu' },
-          data: { statut: 'actif', dateSortie: null, causeSortie: null },
+          data: { statut: STATUT_ACTIF, ...effacementSortieSiActif(STATUT_ACTIF) },
         })
       }
 
@@ -662,7 +686,7 @@ export async function DELETE(request: NextRequest) {
             where: { id: lot.id },
             data: {
               quantiteActuelle: nouvelleQuantite,
-              statut: lot.statut === 'termine' && nouvelleQuantite > 0 ? 'actif' : lot.statut,
+              ...await lotApresAbattage(tx, session.user.id, lot, nouvelleQuantite),
             },
           })
         }

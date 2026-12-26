@@ -2,6 +2,7 @@
 
 import { PenTool, FileDown, X, Pencil, Move, Check } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 interface MapToolbarProps {
   onDrawStart: () => void
@@ -32,6 +33,7 @@ export default function MapToolbar({
   onEditConfirm,
   onEditCancel,
 }: MapToolbarProps) {
+  const peutEcrire = usePeutEcrire()
   return (
     <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[1000] bg-white shadow-md rounded-lg flex items-center gap-2 p-2">
       {isEditing ? (
@@ -76,7 +78,7 @@ export default function MapToolbar({
         </>
       ) : (
         <>
-          {hasSelection && (
+          {hasSelection && peutEcrire && (
             <>
               <Button
                 variant="outline"
@@ -99,24 +101,28 @@ export default function MapToolbar({
               <div className="w-px h-6 bg-slate-200" />
             </>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onDrawStart}
-            className="flex items-center gap-2"
-          >
-            <PenTool className="h-4 w-4" />
-            Dessiner une parcelle
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onCadastreOpen}
-            className="flex items-center gap-2"
-          >
-            <FileDown className="h-4 w-4" />
-            Importer du cadastre
-          </Button>
+          {peutEcrire && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onDrawStart}
+                className="flex items-center gap-2"
+              >
+                <PenTool className="h-4 w-4" />
+                Dessiner une parcelle
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onCadastreOpen}
+                className="flex items-center gap-2"
+              >
+                <FileDown className="h-4 w-4" />
+                Importer du cadastre
+              </Button>
+            </>
+          )}
         </>
       )}
     </div>

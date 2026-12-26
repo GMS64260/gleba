@@ -85,8 +85,12 @@ export function whereFacturesRevenus(userId: string, debut: Date, fin: Date): Pr
   return { userId, date: { gte: debut, lte: fin }, statut: { notIn: STATUTS_FACTURE_HORS_VENTES } }
 }
 
-/** Lecteurs historiques : contrat numérique, refus explicite si les devises sont incompatibles. */
-type KPIComptaMonoDevise = { [K in keyof KPICompta]: NonNullable<KPICompta[K]> }
+/**
+ * Lecteurs historiques : contrat numérique, refus explicite si les devises sont
+ * incompatibles. Seul le taux de marge peut manquer : sans recette, il ne se
+ * calcule pas (FB-9IVY7V), et ce n'est pas une affaire de devise.
+ */
+type KPIComptaMonoDevise = { [K in keyof KPICompta]: K extends 'margePercentYtd' ? KPICompta[K] : NonNullable<KPICompta[K]> }
 export function getKpiCompta(userId: string, year: number, asOf: Date, options: { parDevise: true }): Promise<KPICompta>
 export function getKpiCompta(userId: string, year: number, asOf?: Date): Promise<KPIComptaMonoDevise>
 export async function getKpiCompta(
@@ -104,7 +108,7 @@ export async function getKpiCompta(
     verifierDeviseCalcul(kpi.deviseCourante,
       kpi.revenusYtdParDevise, kpi.depensesYtdParDevise, kpi.revenusN1YtdParDevise, kpi.revenusN1TotalParDevise,
       kpi.depensesN1YtdParDevise, kpi.depensesN1TotalParDevise, kpi.revenusNonPayesYtdParDevise, kpi.depensesNonPayeesYtdParDevise)
-    if (Object.values(kpi).some(v => v === null)) throw new ErreurDevisesIncompatibles()
+    if (Object.entries(kpi).some(([cle, v]) => v === null && cle !== 'margePercentYtd')) throw new ErreurDevisesIncompatibles()
   }
   return kpi
 }

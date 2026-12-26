@@ -142,7 +142,8 @@ function BesoinsNPK({ n, p, k }: { n: number | null; p: number | null; k: number
 // Colonnes du tableau
 const columns: ColumnDef<EspeceWithRelations>[] = [
   {
-    accessorKey: "id",
+    id: "espece",
+    accessorFn: (espece) => espece.nom ?? espece.id,
     header: "Espèce",
     cell: ({ row }) => {
       const espece = row.original
@@ -401,8 +402,8 @@ function EspecesPageContent() {
   // Handlers
   const handleAdd = () => {
     const url = selectedType && selectedType !== 'all'
-      ? `/especes/new?type=${selectedType}`
-      : "/especes/new"
+      ? `/maraichage/especes/new?type=${selectedType}`
+      : "/maraichage/especes/new"
     router.push(url)
   }
 

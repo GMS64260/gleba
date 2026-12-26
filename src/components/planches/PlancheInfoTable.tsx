@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { InlineEditField } from "./InlineEditField"
 import { libelleIrrigation } from "@/lib/planches/libelle-irrigation"
+import { comparerTexte } from "@/lib/recherche/texte"
 import { Droplets, Ruler, MapPin, Loader2, Satellite, Pencil, RotateCw } from "lucide-react"
 import { alertDialog } from "@/lib/global-dialog"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
@@ -77,7 +78,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
     fetch("/api/planches?pageSize=500").then(r => r.json()).then(data => {
       const planches = (data.data || data || []) as { ilot?: string | null }[]
       const unique = [...new Set(planches.map((p) => p.ilot).filter(Boolean))] as string[]
-      setIlotOptions(unique.sort().map(v => ({ value: v, label: v })))
+      setIlotOptions(unique.sort(comparerTexte).map(v => ({ value: v, label: v })))
     }).catch(() => {})
 
     fetch("/api/carte").then(r => r.json()).then(data => {

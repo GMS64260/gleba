@@ -91,7 +91,8 @@ const formatItpLabel = (itp: ITPWithRelations): string => nomAffichableItp(itp)
 function colonnes(zoneUser: ZoneClimat | null): ColumnDef<ITPWithRelations>[] {
   return [
   {
-    accessorKey: "id",
+    id: "itp",
+    accessorFn: formatItpLabel,
     header: "ITP",
     cell: ({ row }) => {
       const itp = row.original
@@ -123,7 +124,8 @@ function colonnes(zoneUser: ZoneClimat | null): ColumnDef<ITPWithRelations>[] {
     },
   },
   {
-    accessorKey: "espece.id",
+    id: "espece",
+    accessorFn: (itp) => itp.espece?.nom ?? itp.espece?.id ?? "",
     header: "Espèce",
     cell: ({ row }) => row.original.espece?.nom ?? row.original.espece?.id ?? "-",
   },

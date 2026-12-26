@@ -50,6 +50,7 @@ import { jourCivilStocke } from "@/lib/jour-civil"
 import { datesApresChangementItp, datesCalculeesEnJoursSeuls, valeurChampDate } from "@/lib/cultures/champ-date"
 import { compterLignees } from "@/lib/recolte/lignee"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { formatNombre } from "@/lib/format-utils"
 
 /** Valeur du menu « Terminée » pour une culture en cours (Radix refuse la chaîne vide). */
 const NON_TERMINEE = "en-cours"
@@ -1088,7 +1089,7 @@ export default function EditCulturePage() {
                             l'impression d'une valeur figée. */}
                         {watchedLongueur && watchedNbRangs && watchedEspacement && watchedEspacement > 0 && (
                           <p className="text-xs text-slate-500">
-                            = {watchedNbRangs} rang(s) × ⌊{watchedLongueur} m ÷ {watchedEspacement} cm⌋
+                            = {watchedNbRangs} rang(s) × ⌊{formatNombre(watchedLongueur, 2)} m ÷ {formatNombre(watchedEspacement, 2)} cm⌋
                             = {estimerNombrePlantsStrict(watchedLongueur, watchedNbRangs, watchedEspacement)}
                           </p>
                         )}

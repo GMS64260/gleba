@@ -279,7 +279,7 @@ export default function ClientsPage() {
                 <DialogHeader>
                   <DialogTitle>{editingClient ? "Modifier le client" : "Nouveau client"}</DialogTitle>
                 </DialogHeader>
-                <form onSubmit={handleSubmit} className="space-y-4">
+                <form onSubmit={handleSubmit} onChange={() => setFormError(null)} className="space-y-4">
                   <div className="grid gap-4 md:grid-cols-2">
                     <div>
                       <Label htmlFor={`${formId}-nom`}>Nom *</Label>
@@ -593,7 +593,7 @@ export default function ClientsPage() {
                   {clients.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
-                        Aucun client
+                        {search.trim() ? "Aucun client ne correspond à cette recherche" : "Aucun client"}
                       </TableCell>
                     </TableRow>
                   )}

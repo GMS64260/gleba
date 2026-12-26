@@ -34,7 +34,9 @@ import {
   type UniteQuantite,
 } from "@/lib/recolte/projection"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { saisieQuantite } from "@/lib/recolte/quantites"
 import { Input } from "@/components/ui/input"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 /** Unité servie par la route ; une valeur absente ou inconnue compte des kilos. */
 function uniteConnue(valeur: unknown): UniteQuantite | null {
@@ -75,6 +77,7 @@ interface EventDialogProps {
 }
 
 export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialogProps) {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [loading, setLoading] = React.useState(false)
   const [completionMode, setCompletionMode] = React.useState(false)
@@ -242,7 +245,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-w-[425px]">
+      <DialogContent lecture className="max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-w-[425px]">
         <DialogHeader>
           <div className="flex items-center gap-2 mb-2">
             <div className={`p-2 rounded-lg ${config.bg}`}>
@@ -319,9 +322,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
                 <div className="relative">
                   <ChampNombre
                     id="event-recolte-quantite"
-                    inputMode="decimal"
-                    min="0.01"
-                    step="0.01"
+                    {...saisieQuantite(uniteConnue(event.unite) ?? "kg")}
                     autoFocus
                     value={quantite}
                     onChange={(e) => setQuantite(e.target.value)}
@@ -382,7 +383,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
             </div>
           ) : (
           <div className="flex flex-col-reverse gap-2 sm:flex-row">
-            <Button
+            {peutEcrire && <Button
               onClick={handleToggle}
               disabled={loading}
               className="flex-1"
@@ -400,10 +401,10 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
               ) : (
                 <>Marquer comme {event.type === "semis" ? "fait" : "faite"}</>
               )}
-            </Button>
+            </Button>}
             <Link href={`/maraichage/cultures/${event.id}`} className="flex-1">
               <Button variant="outline" className="w-full">
-                Modifier
+                {peutEcrire ? "Modifier" : "Voir la culture"}
               </Button>
             </Link>
           </div>

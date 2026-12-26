@@ -593,7 +593,7 @@ export default function NewITPPage() {
                         <ChampNombre
                           min={1}
                           max={200}
-                          step={0.5}
+                          step="any"
                           placeholder="Entre plants"
                           {...field}
                           value={field.value ?? ""}

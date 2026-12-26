@@ -84,7 +84,7 @@ export function ConfirmDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !loading && onOpenChange(o)}>
-      <DialogContent className="sm:max-w-[440px]">
+      <DialogContent lecture className="sm:max-w-[440px]">
         <DialogHeader>
           <div className="flex items-center gap-3">
             <div

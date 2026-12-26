@@ -65,10 +65,10 @@ export async function assurerDossier(db: DbReglement, userId: string, cible: Cib
     data: {
       userId,
       historiqueDeclarePaye: cible.historiquePaye,
-      // Rendus à la pièce si tout son détail est annulé (FB-URVLQZ).
-      ...(cible.historiquePaye
-        ? { datePaiementDeclaree: cible.pointage.date, modePaiementDeclare: cible.pointage.mode }
-        : {}),
+      // Rendus à la pièce si tout son détail est annulé (FB-URVLQZ) : le mode
+      // prévu d'une pièce due compris (FB-2XUJ87).
+      modePaiementDeclare: cible.pointage.mode,
+      ...(cible.historiquePaye ? { datePaiementDeclaree: cible.pointage.date } : {}),
       ...metadataDossier(cible),
       cibles: { create: { cle: cible.cle, type: cible.type, reference: String(cible.id) } },
     },
@@ -325,7 +325,7 @@ export async function annulerReglement(
     if (r.dossier.historiqueDeclarePaye && actifsRestants === 0) {
       await rendrePointage(db, userId, cible, r.dossier)
       await db.cibleReglement.deleteMany({ where: { userId, dossierId: r.dossierId } })
-    } else await projeterEtatReglement(db, userId, cible, r.dossierId)
+    } else await projeterEtatReglement(db, userId, cible, r.dossierId, r.dossier.modePaiementDeclare)
   })
   invalidateKpi(userId)
 }

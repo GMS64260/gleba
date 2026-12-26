@@ -129,7 +129,7 @@ export function GpsMapPickerDialog({
           carte prend l'espace restant (flex-1) et les boutons restent
           toujours visibles. Pas de scroll de modale — impossible de toute
           façon, le doigt sur la carte panne la carte, pas la page. */}
-      <DialogContent className="flex flex-col overflow-hidden gap-3 p-3 sm:p-6 h-[calc(100dvh-1rem)] sm:h-[min(85dvh,46rem)] sm:max-w-[720px]">
+      <DialogContent lecture className="flex flex-col overflow-hidden gap-3 p-3 sm:p-6 h-[calc(100dvh-1rem)] sm:h-[min(85dvh,46rem)] sm:max-w-[720px]">
         <DialogHeader>
           <DialogTitle className="pr-8">{title}</DialogTitle>
           <DialogDescription>

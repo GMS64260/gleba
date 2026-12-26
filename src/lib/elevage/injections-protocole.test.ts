@@ -161,6 +161,22 @@ describe('injections : calendrier et dates réelles (tickets vigie2cc83585 / cmu
     expect(mocks.resync).toHaveBeenCalled()
   })
 
+  it('une injection faite ne se date pas dans le futur (FB-Z6ZX12)', async () => {
+    mocks.soinFindFirst.mockResolvedValue(soinUbrolexin)
+    mocks.queryRaw.mockResolvedValue([{ id: 'i1', soinId: 233, numero: 1, datePrevue: J('2026-09-28T00:00:00Z'), dateRealisee: null, statut: 'a_faire' }])
+    const demain = new Date(Date.now() + 3 * 86_400_000)
+    const res = await daterInjection('u', 233, { injectionId: 'i1', statut: 'realisee', dateRealisee: demain })
+    expect(res).toMatchObject({ ok: false, status: 422, error: expect.stringContaining('Laissez-la planifiée') })
+    expect(mocks.executeRaw).not.toHaveBeenCalled()
+  })
+
+  it('un soin fait ne se redate pas dans le futur', async () => {
+    mocks.soinFindFirst.mockResolvedValue(soinUbrolexin)
+    const res = await mettreAJourProtocoleSoin('u', 233, { date: new Date(Date.now() + 3 * 86_400_000) })
+    expect(res).toMatchObject({ ok: false, status: 422, error: expect.stringContaining('au plus tard aujourd') })
+    expect(mocks.soinUpdate).not.toHaveBeenCalled()
+  })
+
   it('une date réelle sur une injection non réalisée est refusée', async () => {
     mocks.soinFindFirst.mockResolvedValue(soinUbrolexin)
     mocks.queryRaw.mockResolvedValueOnce([{ id: 'i2', numero: 2, statut: 'a_faire', datePrevue: J('2026-07-11T00:00:00Z'), dateRealisee: null }])

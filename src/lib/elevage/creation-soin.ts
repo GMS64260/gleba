@@ -16,6 +16,7 @@ import { AUCUN_DELAI_PRODUIT, retenirDelais } from '@/lib/elevage/delais-retenus
 import { TYPES_SOIN_MEDICAMENTEUX as TYPES_MEDICAMENTEUX } from '@/lib/elevage/types-soin'
 import { refusDelaisSaisieLibre, type CibleDelaisSaisieLibre } from '@/lib/elevage/delais-saisie-libre'
 import { resoudreDelaisVeterinaires, type EspecePourDelai } from '@/lib/elevage/delais-veterinaires'
+import { formatNombre } from '@/lib/format-utils'
 
 function reponse<T>(body: T, options: { status: number }) {
   return { body, status: options.status }
@@ -348,7 +349,7 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
     if (err instanceof Error && err.message.startsWith('STOCK_MEDICAMENT_INSUFFISANT:')) {
       const disponible = err.message.split(':')[1]
       return reponse(
-        { error: `Stock insuffisant : ${disponible} disponible(s).`, code: 'STOCK_MEDICAMENT_INSUFFISANT' },
+        { error: `Stock insuffisant : ${formatNombre(Number(disponible), 3)} disponible(s).`, code: 'STOCK_MEDICAMENT_INSUFFISANT' },
         { status: 422 },
       )
     }

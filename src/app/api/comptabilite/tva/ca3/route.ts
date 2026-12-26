@@ -58,20 +58,20 @@ export async function GET(request: NextRequest) {
   // Montants de la période, sans numéro de case (voir l'en-tête).
   const cases: Array<{ libelle: string; valeur: number }> = [
     { libelle: 'Base HT 20 %', valeur: collectee['20']?.base || 0 },
-    { libelle: 'Base HT 5.5 %', valeur: collectee['5.5']?.base || 0 },
+    { libelle: 'Base HT 5,5 %', valeur: collectee['5.5']?.base || 0 },
     { libelle: 'Base HT 10 %', valeur: collectee['10']?.base || 0 },
-    { libelle: 'Base HT 2.1 %', valeur: collectee['2.1']?.base || 0 },
+    { libelle: 'Base HT 2,1 %', valeur: collectee['2.1']?.base || 0 },
     ...autresTaux.map(([taux, t]) => ({
-      libelle: `Base HT ${taux} % (taux particulier, à ventiler manuellement)`,
+      libelle: `Base HT ${taux.replace('.', ',')} % (taux particulier, à ventiler manuellement)`,
       valeur: t.base,
     })),
     { libelle: 'TVA collectée 20 %', valeur: collectee['20']?.tva || 0 },
-    { libelle: 'TVA collectée 5.5 %', valeur: collectee['5.5']?.tva || 0 },
+    { libelle: 'TVA collectée 5,5 %', valeur: collectee['5.5']?.tva || 0 },
     { libelle: 'TVA collectée 10 %', valeur: collectee['10']?.tva || 0 },
     // La base à 2,1 % avait sa ligne, pas sa TVA : elle ne sortait que dans le total (D129).
-    { libelle: 'TVA collectée 2.1 %', valeur: collectee['2.1']?.tva || 0 },
+    { libelle: 'TVA collectée 2,1 %', valeur: collectee['2.1']?.tva || 0 },
     ...autresTaux.map(([taux, t]) => ({
-      libelle: `TVA collectée ${taux} % (taux particulier)`,
+      libelle: `TVA collectée ${taux.replace('.', ',')} % (taux particulier)`,
       valeur: t.tva,
     })),
     { libelle: 'TVA collectée totale', valeur: tva.collectee.total },
@@ -134,8 +134,8 @@ export async function GET(request: NextRequest) {
       .fillColor('#dc2626')
       .text(
         tva.franchise
-          ? `⚠ ${motifHorsChampCa3(tva.regimeTva) ?? 'Votre exploitation est hors champ de la CA3.'} Tous les montants sont à zéro.`
-          : '⚠ Aide à la déclaration — montants de la période, sans numéro de case : reportez chaque montant dans la ligne correspondante du formulaire 3310-CA3 en vigueur sur impots.gouv.fr. La conformité reste de la responsabilité de l\'expert-comptable.',
+          ? `${motifHorsChampCa3(tva.regimeTva) ?? 'Votre exploitation est hors champ de la CA3.'} Tous les montants sont à zéro.`
+          : 'Aide à la déclaration — montants de la période, sans numéro de case : reportez chaque montant dans la ligne correspondante du formulaire 3310-CA3 en vigueur sur impots.gouv.fr. La conformité reste de la responsabilité de l\'expert-comptable.',
         50,
         128,
         { width: 495 }

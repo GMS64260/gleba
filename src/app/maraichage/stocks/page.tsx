@@ -47,6 +47,7 @@ import { AlertTriangle } from "lucide-react"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
+import { formatNombre } from "@/lib/format-utils"
 import { formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
 
 interface VarieteStock {
@@ -108,6 +109,9 @@ function matchesSearch(query: string, values: Array<string | null | undefined>) 
     value => value != null && normalizeSearchValue(value).includes(normalizedQuery)
   )
 }
+
+/** Un mot mal tapé ne doit pas faire croire le stock vide, et racheter. */
+const RECHERCHE_SANS_RESULTAT = "Aucune ligne ne correspond à cette recherche"
 
 function StockSearchInput({
   label,
@@ -233,7 +237,7 @@ function StockInput({
         }
       >
         {isNegative && "⚠️ "}
-        {value !== null ? `${value} ${unit}` : "Cliquer pour ajouter"}
+        {value !== null ? `${formatNombre(value, 3)} ${unit}` : "Cliquer pour ajouter"}
       </span>
       <span className="absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity">
         ✏️
@@ -607,8 +611,12 @@ function StocksPageContent() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-2xl font-bold">{data.recoltes.length}</p>
-                <p className="text-sm text-muted-foreground">espèces en stock</p>
+                {/* Même règle que Semences et Plants (FB-7Y03R1) : une ligne « Cliquer
+                    pour ajouter » n'est pas un stock. Les lots d'une ancienne unité comptent. */}
+                <p className="text-2xl font-bold">
+                  {data.recoltes.filter((e) => (e.inventaire ?? 0) > 0 || Object.values(e.autresUnites ?? {}).some((q) => (q ?? 0) > 0)).length}
+                </p>
+                <p className="text-sm text-muted-foreground">espèces en stock sur {data.recoltes.length} listées</p>
               </CardContent>
             </Card>
           </div>
@@ -677,7 +685,7 @@ function StocksPageContent() {
                       <TableRow key={v.id}>
                         <TableCell className="font-medium">{v.varieteNom ?? v.id}</TableCell>
                         <TableCell>{v.especeNom ?? v.especeId}</TableCell>
-                        <TableCell>{v.nbGrainesG || "-"}</TableCell>
+                        <TableCell>{v.nbGrainesG ? formatNombre(v.nbGrainesG, 2) : "-"}</TableCell>
                         <TableCell>
                           <StockInput
                             value={v.stockGraines}
@@ -698,7 +706,7 @@ function StocksPageContent() {
                     {filteredGraines.length === 0 && (
                       <TableRow>
                         <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
-                          Aucune semence en stock
+                          {searches.graines.trim() && data.graines.length ? RECHERCHE_SANS_RESULTAT : "Aucune semence en stock"}
                         </TableCell>
                       </TableRow>
                     )}
@@ -759,7 +767,7 @@ function StocksPageContent() {
                     {filteredPlants.length === 0 && (
                       <TableRow>
                         <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
-                          Aucun plant en stock
+                          {searches.plants.trim() && data.plants.length ? RECHERCHE_SANS_RESULTAT : "Aucun plant en stock"}
                         </TableCell>
                       </TableRow>
                     )}
@@ -808,7 +816,7 @@ function StocksPageContent() {
                             unit="kg"
                           />
                         </TableCell>
-                        <TableCell>{f.prix ? `${f.prix} euro` : "-"}</TableCell>
+                        <TableCell>{f.prix ? `${formatNombre(f.prix, 2)} euro${f.prix >= 2 ? "s" : ""}` : "-"}</TableCell>
                         <TableCell>
                           {f.dateStock
                             ? new Date(f.dateStock).toLocaleDateString("fr-FR")
@@ -820,7 +828,7 @@ function StocksPageContent() {
                     {filteredFertilisants.length === 0 && (
                       <TableRow>
                         <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
-                          Aucun fertilisant enregistré
+                          {searches.fertilisants.trim() && data.fertilisants.length ? RECHERCHE_SANS_RESULTAT : "Aucun fertilisant enregistré"}
                         </TableCell>
                       </TableRow>
                     )}
@@ -903,7 +911,7 @@ function StocksPageContent() {
                     {filteredRecoltes.length === 0 && (
                       <TableRow>
                         <TableCell colSpan={4} className="text-center text-muted-foreground py-8">
-                          Aucune récolte en stock
+                          {searches.recoltes.trim() && data.recoltes.length ? RECHERCHE_SANS_RESULTAT : "Aucune récolte en stock"}
                         </TableCell>
                       </TableRow>
                     )}
@@ -915,7 +923,8 @@ function StocksPageContent() {
 
           {/* Consommations */}
           <TabsContent value="consommations">
-            <ConsommationsTab />
+            {/* FB-Q00ECF : l'onglet Récoltes gardait l'inventaire d'avant la sortie. */}
+            <ConsommationsTab onStockModifie={() => void fetchData(true)} />
           </TabsContent>
         </Tabs>
       </main>

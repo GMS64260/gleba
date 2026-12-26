@@ -62,12 +62,12 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
   for (const r of fruits) {
     const dispo = disponibleCommercial(r)
     if (dispo <= 0 || indisponibiliteLotVerger(r, maintenant)) continue
-    articles.push({ type: 'fruit', id: String(r.id), nom: `${r.arbre.espece || 'Fruits'} · ${r.arbre.nom || `Arbre ${r.arbreId}`}`, categorie: 'Récoltes du verger', disponible: dispo, unite: 'kg', prixTTC: r.prixKg, tauxTVA: 5.5, statutBio: r.statutBioSnapshot, dateLot: dateIsoFacture(r.date), href: `/verger/${r.arbreId}`, groupe: libelleFruits(r.arbre), avertissements: avertissementsFruits.get(r.id) })
+    articles.push({ type: 'fruit', id: String(r.id), nom: `${r.arbre.espece || 'Fruits'} · ${r.arbre.nom || `Arbre ${r.arbreId}`}`, categorie: 'Récoltes du verger', disponible: dispo, unite: 'kg', prixTTC: r.prixKg, tauxTVA: 5.5, statutBio: r.statutBioSnapshot, dateLot: dateIsoFacture(r.date), ...(r.numLot ? { numLot: r.numLot } : {}), href: `/verger/${r.arbreId}`, groupe: libelleFruits(r.arbre), avertissements: avertissementsFruits.get(r.id) })
   }
   for (const b of bois) {
     const q = quantiteBois(b); const dispo = b.stockDisponibleCommercial ?? q.quantite
     if (dispo <= 0 || indisponibiliteLotVerger(b, maintenant)) continue
-    articles.push({ type: 'bois', id: String(b.id), nom: `${b.qualiteBois || 'Bois'}${b.numLot ? ` · ${b.numLot}` : ''}`, categorie: 'Bois', disponible: dispo, unite: q.unite, prixTTC: b.prixVente && q.quantite > 0 ? b.prixVente / q.quantite : null, tauxTVA: TAUX_TVA_BOIS_PAR_DEFAUT, statutBio: null, dateLot: dateIsoFacture(b.date), href: '/verger?tab=productions' })
+    articles.push({ type: 'bois', id: String(b.id), nom: `${b.qualiteBois || 'Bois'}${b.numLot ? ` · ${b.numLot}` : ''}`, categorie: 'Bois', disponible: dispo, unite: q.unite, prixTTC: b.prixVente && q.quantite > 0 ? b.prixVente / q.quantite : null, tauxTVA: TAUX_TVA_BOIS_PAR_DEFAUT, statutBio: null, dateLot: dateIsoFacture(b.date), href: '/verger?tab=productions&sub=bois' })
   }
   // Le disponible d'un produit de la boutique est net des commandes en cours :
   // un bon de livraison ou une facture ne sort pas ce qu'un client a commandé
@@ -100,7 +100,7 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
   }
   for (const t of transformes) {
     if (!frais(t.datePeremption)) continue
-    articles.push({ type: 'transforme', id: String(t.id), nom: `${t.produit} · ${t.numLot}`, categorie: 'Produits transformés', disponible: t.stockDisponibleCommercial, unite: t.unite, prixTTC: t.prixUnitaire, tauxTVA: t.tauxTVA, statutBio: t.statutBioSnapshot, dateLot: dateIsoFacture(t.date), href: '/verger?tab=productions' })
+    articles.push({ type: 'transforme', id: String(t.id), nom: `${t.produit} · ${t.numLot}`, categorie: 'Produits transformés', disponible: t.stockDisponibleCommercial, unite: t.unite, prixTTC: t.prixUnitaire, tauxTVA: t.tauxTVA, statutBio: t.statutBioSnapshot, dateLot: dateIsoFacture(t.date), href: '/verger?tab=productions&sub=transformes' })
   }
   return articles
 }

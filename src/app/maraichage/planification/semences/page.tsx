@@ -103,6 +103,25 @@ interface Stats {
   derniereMajStockISO: string | null
 }
 
+const LIBELLE_MODE: Record<BesoinSemence["mode"], string> = {
+  graine_directe: "Semis direct",
+  plant_repique: "Plant à repiquer",
+  bulbe_caieu: "Bulbe ou caïeu",
+  bouture: "Bouture",
+}
+
+/** Statut en clair : le badge du tableau et l'export disent la même chose, besoin partiel compris. */
+function libelleStatut(statut: BesoinSemence["statut"], partiel = false): string {
+  switch (statut) {
+    case "OK": return "OK"
+    case "LOW": return "Insuffisant"
+    case "MISSING": return "Manquant"
+    case "DONNEE_MANQUANTE": return partiel ? "Besoin partiel" : "Dose manquante"
+    case "SURFACE_MANQUANTE": return "Surface manquante"
+    default: return "—"
+  }
+}
+
 function StatutBadge({ statut, partiel = false }: { statut: BesoinSemence["statut"]; partiel?: boolean }) {
   switch (statut) {
     case "OK":
@@ -111,14 +130,14 @@ function StatutBadge({ statut, partiel = false }: { statut: BesoinSemence["statu
       return (
         <Badge className="bg-amber-500 hover:bg-amber-600 flex items-center gap-1">
           <AlertTriangle className="h-3 w-3" />
-          Insuffisant
+          {libelleStatut(statut)}
         </Badge>
       )
     case "MISSING":
       return (
         <Badge variant="destructive" className="flex items-center gap-1">
           <AlertTriangle className="h-3 w-3" />
-          Manquant
+          {libelleStatut(statut)}
         </Badge>
       )
     case "DONNEE_MANQUANTE":
@@ -133,7 +152,7 @@ function StatutBadge({ statut, partiel = false }: { statut: BesoinSemence["statu
           title={partiel ? "Besoin partiel : compléter les doses manquantes au référentiel" : undefined}
         >
           <AlertTriangle className="h-3 w-3" />
-          {partiel ? "Besoin partiel" : "Dose manquante"}
+          {libelleStatut(statut, partiel)}
         </Badge>
       )
     case "SURFACE_MANQUANTE":
@@ -146,7 +165,7 @@ function StatutBadge({ statut, partiel = false }: { statut: BesoinSemence["statu
           title="Culture sans planche ou sans dimensions : renseignez sa planche ou sa longueur"
         >
           <AlertTriangle className="h-3 w-3" />
-          Surface manquante
+          {libelleStatut(statut)}
         </Badge>
       )
     default:
@@ -259,7 +278,7 @@ function GrainesTooltip({ b, appliquerMarge }: { b: BesoinSemence; appliquerMarg
           <div>
             Dose × surface : <strong>{formatGrammes(brut)}</strong>
             {b.doseSemis !== null && (
-              <span className="text-slate-300"> ({b.doseMoyenne ? 'dose moyenne : ' : ''}{b.doseSemis} {uniteLabel(b.uniteDose)} × {formatNombre(b.surfaceTotale, 1)} m²)</span>
+              <span className="text-slate-300"> ({b.doseMoyenne ? 'dose moyenne : ' : ''}{formatNombre(b.doseSemis, 6)} {uniteLabel(b.uniteDose)} × {formatNombre(b.surfaceTotale, 1)} m²)</span>
             )}
           </div>
           {b.margeSecuritePct > 0 && (
@@ -275,7 +294,7 @@ function GrainesTooltip({ b, appliquerMarge }: { b: BesoinSemence; appliquerMarg
           )}
           {b.tauxGerminationPct !== null && (
             <div className="mt-2 text-slate-300">
-              Marge dimensionnée sur le taux de germination réaliste de l&apos;espèce&nbsp;: <strong>{b.tauxGerminationPct}%</strong>.
+              Marge dimensionnée sur le taux de germination réaliste de l&apos;espèce&nbsp;: <strong>{formatNombre(b.tauxGerminationPct, 3)}%</strong>.
             </div>
           )}
         </TooltipContent>
@@ -293,7 +312,7 @@ function makeGrainesColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[]
       cell: ({ row }) => {
         const v = row.original.doseSemis
         if (v === null || v === undefined) return "-"
-        return `${v} ${uniteLabel(row.original.uniteDose)}`
+        return `${formatNombre(v, 6)} ${uniteLabel(row.original.uniteDose)}`
       },
     },
     {
@@ -492,8 +511,10 @@ function SemencesContent() {
   const caieuxColumns = React.useMemo(() => makeCaieuxColumns(appliquerMarge), [appliquerMarge])
 
 
-  const handleExport = () => {
-    telechargerCsv(`semences-necessaires-${annee}.csv`, [
+  // Le fichier porte l'onglet affiché et sa recherche (FB-R7VW9Y) : il mêlait
+  // graines, plants à repiquer et bulbilles, quoi que montre l'écran.
+  const exporter = (onglet: "graines" | "plants" | "bulbilles") => (lignes: BesoinSemence[]) => {
+    telechargerCsv(`semences-necessaires-${annee}-${onglet}.csv`, [
       [
         "Espèce",
         "Variété",
@@ -510,10 +531,10 @@ function SemencesContent() {
       ],
       // FB-Z16HNP : le fichier suit le réglage « Marge sécurité » de l'écran.
       // Un besoin compté en unités (caïeux, plants) n'a pas de marge à retirer.
-      ...data.map((b) => ({ b, graines: appliquerMarge || besoinEnUnites(b) ? b.grainesNecessaires : brutGraines(b) })).map(({ b, graines }) => [
+      ...lignes.map((b) => ({ b, graines: appliquerMarge || besoinEnUnites(b) ? b.grainesNecessaires : brutGraines(b) })).map(({ b, graines }) => [
         b.especeNom ?? b.especeId,
         b.varieteNom ?? b.varieteId ?? "",
-        b.mode,
+        LIBELLE_MODE[b.mode] ?? b.mode,
         uneDecimale(b.surfaceTotale),
         b.nbPlants,
         grammesCsv(graines),
@@ -522,7 +543,7 @@ function SemencesContent() {
         b.stockUnites,
         grammesCsv(appliquerMarge || besoinEnUnites(b) ? b.aCommander : Math.max(0, graines - b.stockActuel)),
         b.mode === "bulbe_caieu" ? caieuxACommanderAffiches(b, appliquerMarge) : b.caieuxACommander,
-        b.mode === "bulbe_caieu" ? statutCaieuxAffiche(b, appliquerMarge) : statutAffiche(b, appliquerMarge),
+        libelleStatut(b.mode === "bulbe_caieu" ? statutCaieuxAffiche(b, appliquerMarge) : statutAffiche(b, appliquerMarge), b.besoinPartiel),
       ]),
     ])
   }
@@ -891,7 +912,7 @@ function SemencesContent() {
               pageSize={graineDirecte.length || 50}
               onPaginationChange={() => {}}
               onRefresh={recharger}
-              onExport={handleExport}
+              onExport={exporter("graines")}
               searchPlaceholder="Rechercher..."
               emptyMessage={erreur ? "Chargement impossible." : "Aucune culture en semis direct planifiée."}
             />
@@ -907,7 +928,7 @@ function SemencesContent() {
               pageSize={plantRepique.length || 50}
               onPaginationChange={() => {}}
               onRefresh={recharger}
-              onExport={handleExport}
+              onExport={exporter("plants")}
               searchPlaceholder="Rechercher..."
               emptyMessage={erreur ? "Chargement impossible." : "Aucune culture à repiquer planifiée."}
             />
@@ -923,7 +944,7 @@ function SemencesContent() {
               pageSize={bulbeCaieu.length || 50}
               onPaginationChange={() => {}}
               onRefresh={recharger}
-              onExport={handleExport}
+              onExport={exporter("bulbilles")}
               searchPlaceholder="Rechercher..."
               emptyMessage={erreur ? "Chargement impossible." : "Aucune culture en caïeux/bulbes planifiée."}
             />

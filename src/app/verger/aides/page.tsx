@@ -25,6 +25,7 @@ import {
 } from "lucide-react"
 import { AIDES_PLANTATION, NIVEAU_LIBELLE, type DispositifAide } from "@/data/aides-plantation"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
+import { comparerTexte, contientTexte } from "@/lib/recherche/texte"
 
 const TYPES_LABEL: Record<string, string> = {
   forestier_futaie: "Futaie forestière",
@@ -63,7 +64,7 @@ export default function AidesPage() {
   const regionsDispo = React.useMemo(() => {
     const set = new Set<string>()
     for (const a of AIDES_PLANTATION) for (const r of a.regions ?? []) set.add(r)
-    return [...set].sort()
+    return [...set].sort(comparerTexte)
   }, [])
 
   const aidesFiltrees = AIDES_PLANTATION.filter((a) => {
@@ -77,15 +78,7 @@ export default function AidesPage() {
       // → toujours affichée. Sinon on filtre par région exacte.
       if (a.regions && a.regions.length > 0 && !a.regions.includes(filterRegion)) return false
     }
-    if (search) {
-      const s = search.toLowerCase()
-      if (
-        !a.nom.toLowerCase().includes(s) &&
-        !a.organisme.toLowerCase().includes(s) &&
-        !a.description.toLowerCase().includes(s)
-      )
-        return false
-    }
+    if (search && ![a.nom, a.organisme, a.description].some((texte) => contientTexte(texte, search))) return false
     return true
   })
 

@@ -7,6 +7,7 @@
 import { useDernierChargeur } from "@/hooks/use-chargement"
 import * as React from "react"
 import { urlApercu } from "@/lib/apercu-document"
+import { comparerTexte } from "@/lib/recherche/texte"
 import { useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { ColumnDef } from "@tanstack/react-table"
@@ -49,6 +50,7 @@ import { choisirEspeceArbre, nomEspeceArbre } from "@/lib/verger/espece-arbre"
 import type { ZoneClimat } from "@/lib/terroir"
 import { Snowflake } from "lucide-react"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { formatNombre } from "@/lib/format-utils"
 
 // Ticket cmvnopnsu (2026-10-25) : le calendrier d'entretien est généré à la
 // création (`genererCalendrierEntretien`), ce que le formulaire ne disait pas.
@@ -364,7 +366,10 @@ export function ArbresTab() {
   const [fournisseursRef, setFournisseursRef] = React.useState<string[]>([])
   const [parcelles, setParcelles] = React.useState<ParcelleVerger[]>([])
   const [lotsArbres, setLotsArbres] = React.useState<LotArbres[]>([])
-  const [lotDrafts, setLotDrafts] = React.useState<Record<number, { effectif: string; parcelleGeoId: string }>>({})
+  // Seuls les champs touchés, par lot : la relecture de la liste (après tout
+  // enregistrement) laissait repartir la saisie en cours sur les autres lots.
+  const [lotDrafts, setLotDrafts] = React.useState<Record<number, { effectif?: string; parcelleGeoId?: string }>>({})
+  const [lotEnCours, setLotEnCours] = React.useState<number | null>(null)
   // Zone climatique de l'utilisateur (référentiel géographique) : sert à
   // avertir quand on plante un fruitier à besoin de froid en climat tropical.
   const [userZone, setUserZone] = React.useState<ZoneClimat | null>(null)
@@ -477,15 +482,9 @@ export function ArbresTab() {
       setData(arbresResult.value)
 
       if (lotsResult.status === "fulfilled" && Array.isArray(lotsResult.value)) {
-        const lots = lotsResult.value as LotArbres[]
-        setLotsArbres(lots)
-        setLotDrafts(Object.fromEntries(lots.map((lot) => [
-          lot.id,
-          { effectif: String(lot.effectif), parcelleGeoId: lot.parcelleGeoId },
-        ])))
+        setLotsArbres(lotsResult.value as LotArbres[])
       } else {
         setLotsArbres([])
-        setLotDrafts({})
       }
     } catch {
       if (!estActuelle()) return
@@ -676,7 +675,7 @@ export function ArbresTab() {
       : especesRef.map(nomEspeceArbre)
     const userEspeces = data.map(a => a.espece).filter(Boolean) as string[]
     const unique = [...new Set([...refEspeces, ...userEspeces])]
-    return unique.sort().map(v => ({ value: v, label: v }))
+    return unique.sort(comparerTexte).map(v => ({ value: v, label: v }))
   }, [data, especesRef, newArbre.type])
 
   const varieteOptions = React.useMemo(() => {
@@ -688,7 +687,7 @@ export function ArbresTab() {
       : varietesRef.map(v => v.libelle)
     const userVarietes = data.map(a => a.variete).filter(Boolean) as string[]
     const unique = [...new Set([...refVarietes, ...userVarietes])]
-    return unique.sort().map(v => ({ value: v, label: v }))
+    return unique.sort(comparerTexte).map(v => ({ value: v, label: v }))
   }, [data, varietesRef, especeCle])
 
   // Avertissement d'adéquation : l'espèce sélectionnée est-elle peu adaptée à la
@@ -722,7 +721,7 @@ export function ArbresTab() {
   const fournisseurOptions = React.useMemo(() => {
     const userFournisseurs = data.map((a) => a.fournisseur).filter(Boolean) as string[]
     const unique = [...new Set([...fournisseursRef, ...userFournisseurs])]
-    return unique.sort().map(v => ({ value: v, label: v }))
+    return unique.sort(comparerTexte).map(v => ({ value: v, label: v }))
   }, [data, fournisseursRef])
 
   // Feedback LVBB40430 — arbres déjà géolocalisés : repères bleus du sélecteur carte
@@ -734,14 +733,14 @@ export function ArbresTab() {
     [data]
   )
 
-  // File du relevé en série : arbres sans coordonnées (filtre type courant respecté)
-  const arbresSansGps = React.useMemo(() => {
-    let list = data.filter((a) => a.gpsLat == null || a.gpsLng == null)
-    if (selectedType !== "all") list = list.filter((a) => a.type === selectedType)
-    return [...list]
-      .sort((a, b) => a.nom.localeCompare(b.nom, "fr"))
-      .map((a) => ({ id: a.id, nom: a.nom, espece: a.espece, variete: a.variete }))
-  }, [data, selectedType])
+  // File du relevé en série : arbres sans coordonnées parmi ceux que le tableau
+  // AFFICHE, recherche et filtres compris, comme la planche d'étiquettes. Elle
+  // partait de tout l'onglet : une position pouvait aller au mauvais arbre (FB-ERMKU2).
+  const arbresSansGps = React.useMemo(() => (arbresAffiches ?? filteredData)
+    .filter((a) => a.gpsLat == null || a.gpsLng == null)
+    .sort((a, b) => a.nom.localeCompare(b.nom, "fr"))
+    .map((a) => ({ id: a.id, nom: a.nom, espece: a.espece, variete: a.variete })),
+  [arbresAffiches, filteredData])
 
   const handleGpsSaved = React.useCallback((arbreId: number, lat: number, lng: number) => {
     setData((prev) => prev.map((a) => (a.id === arbreId ? { ...a, gpsLat: lat, gpsLng: lng } : a)))
@@ -776,16 +775,22 @@ export function ArbresTab() {
     setNewArbreGpsAccuracy(null)
   }
 
+  // Porte-greffe, conduite et pollinisateur ne se saisissent que pour un fruitier,
+  // et le porte-greffe est celui de l'espèce choisie : une saisie que le
+  // formulaire n'affiche plus (type ou espèce corrigés) ne part pas.
+  const estFruitier = estTypeArbreFruitier(newArbre.type)
+  const porteGreffeChoisi = estFruitier ? portesGreffeOptions.find((pg) => pg.id === newArbre.porteGreffeId) : undefined
+  const conduiteChoisie = estFruitier ? newArbre.conduite : ""
+
   // Un lot n'a pas de colonnes pour le porte-greffe ni l'achat : ce qui a été
   // saisi est gardé dans sa note, au lieu d'être perdu sans message.
   const notesDuLot = (): string | null => {
-    const porteGreffe = portesGreffeOptions.find((pg) => pg.id === newArbre.porteGreffeId)
     const lignes = [
-      porteGreffe ? `Porte-greffe : ${porteGreffe.nom}` : null,
-      newArbre.conduite ? `Conduite : ${newArbre.conduite}` : null,
+      porteGreffeChoisi ? `Porte-greffe : ${porteGreffeChoisi.nom}` : null,
+      conduiteChoisie ? `Conduite : ${conduiteChoisie}` : null,
       newArbre.fournisseur ? `Fournisseur : ${newArbre.fournisseur}` : null,
       newArbre.dateAchat ? `Acheté le ${new Date(`${newArbre.dateAchat}T12:00:00`).toLocaleDateString("fr-FR")}` : null,
-      newArbre.prixAchat ? `Prix d'achat : ${newArbre.prixAchat}` : null,
+      newArbre.prixAchat ? `Prix d'achat : ${formatNombre(Number(newArbre.prixAchat), 2)}` : null,
     ].filter(Boolean)
     return lignes.length > 0 ? lignes.join(" · ") : null
   }
@@ -801,13 +806,13 @@ export function ArbresTab() {
     datePlantation: overrideDatePlantation || newArbre.datePlantation || null,
     etat: newArbre.etat,
     // PROMPT 10
-    porteGreffeId: newArbre.porteGreffeId || null,
+    porteGreffeId: porteGreffeChoisi?.id ?? null,
     envergure: newArbre.envergure ? parseFloat(newArbre.envergure) : null,
     hauteur: newArbre.hauteur ? parseFloat(newArbre.hauteur) : null,
-    formeTaille: newArbre.conduite || null,
+    formeTaille: conduiteChoisie || null,
     anneeProduction: newArbre.anneeProduction ? parseInt(newArbre.anneeProduction) : null,
     rendementMoyen: newArbre.rendementMoyen ? parseFloat(newArbre.rendementMoyen) : null,
-    pollinisateur: newArbre.pollinisateur || null,
+    pollinisateur: (estFruitier && newArbre.pollinisateur) || null,
     circonferenceCm: newArbre.circonferenceCm ? parseFloat(newArbre.circonferenceCm) : null,
     gpsLat: newArbre.gpsLat ? parseFloat(newArbre.gpsLat) : null,
     gpsLng: newArbre.gpsLng ? parseFloat(newArbre.gpsLng) : null,
@@ -1018,12 +1023,14 @@ export function ArbresTab() {
           variant="outline"
           size="sm"
           onClick={() => setReleveGpsOpen(true)}
-          disabled={arbresSansGps.length === 0}
+          disabled={isLoading || arbresSansGps.length === 0}
           className="text-lime-700 border-lime-300 hover:bg-lime-50 hover:text-lime-800"
           title={
-            arbresSansGps.length === 0
-              ? "Tous les arbres affichés ont déjà des coordonnées GPS"
-              : "Enchaîner la géolocalisation des arbres sans coordonnées, arbre par arbre"
+            arbresSansGps.length > 0
+              ? "Enchaîner la géolocalisation des arbres affichés sans coordonnées, arbre par arbre"
+              : arbresEtiquettes.length === 0
+                ? "Aucun arbre affiché : effacez la recherche ou les filtres"
+                : "Tous les arbres affichés ont déjà des coordonnées GPS"
           }
         >
           <MapPin className="h-4 w-4 mr-1" />
@@ -1119,23 +1126,42 @@ export function ArbresTab() {
           <div><h3 className="font-semibold text-emerald-950">Lots agrégés</h3><p className="text-xs text-emerald-800">Effectifs suivis sans créer de fiches individuelles.</p></div>
           <div className="grid gap-3 md:grid-cols-2">
             {lotsArbres.map((lot) => {
-              const draft = lotDrafts[lot.id] ?? { effectif: String(lot.effectif), parcelleGeoId: lot.parcelleGeoId }
+              const saisie = lotDrafts[lot.id] ?? {}
+              const draft = { effectif: saisie.effectif ?? String(lot.effectif), parcelleGeoId: saisie.parcelleGeoId ?? lot.parcelleGeoId }
+              const noter = (champs: { effectif?: string; parcelleGeoId?: string }) => setLotDrafts((all) => ({ ...all, [lot.id]: { ...all[lot.id], ...champs } }))
+              const modifie = draft.effectif !== String(lot.effectif) || draft.parcelleGeoId !== lot.parcelleGeoId
               return <div key={lot.id} className="space-y-2 rounded-lg border bg-white p-3">
                 <p className="font-medium">{lot.nom} · {lot.espece}{lot.variete ? ` ${lot.variete}` : ""}</p>
                 {lot.notes && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{lot.notes}</p>}
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <ChampNombre entier aria-label={`Effectif ${lot.nom}`} min="1" step="1" value={draft.effectif} onChange={(e) => setLotDrafts((all) => ({ ...all, [lot.id]: { ...draft, effectif: e.target.value } }))} />
-                  <Select value={draft.parcelleGeoId} onValueChange={(value) => setLotDrafts((all) => ({ ...all, [lot.id]: { ...draft, parcelleGeoId: value } }))}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
+                  <ChampNombre entier aria-label={`Effectif ${lot.nom}`} min="1" step="1" value={draft.effectif} onChange={(e) => noter({ effectif: e.target.value })} />
+                  <Select value={draft.parcelleGeoId} onValueChange={(value) => noter({ parcelleGeoId: value })}>
+                    <SelectTrigger aria-label={`Parcelle de ${lot.nom}`}><SelectValue /></SelectTrigger>
                     <SelectContent>{parcelles.filter(estParcelleVerger).map((p) => <SelectItem key={p.id} value={p.id}>{p.nom}</SelectItem>)}</SelectContent>
                   </Select>
                 </div>
-                <Button size="sm" variant="outline" onClick={async () => {
-                  const res = await fetch("/api/arbres/lots", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: lot.id, effectif: Number(draft.effectif), parcelleGeoId: draft.parcelleGeoId }) })
-                  const payload = await res.json().catch(() => ({}))
-                  if (!res.ok) return toast({ title: "Modification impossible", description: payload.error, variant: "destructive" })
-                  toast({ title: "Lot mis à jour" }); fetchData()
-                }}>Enregistrer le lot</Button>
+                {modifie && <p className="text-xs text-amber-800">Modifications non enregistrées.</p>}
+                <Button size="sm" variant="outline" aria-label={`Enregistrer le lot ${lot.nom}`} disabled={lotEnCours !== null} onClick={async () => {
+                  setLotEnCours(lot.id)
+                  try {
+                    // Seuls les champs changés partent : l'autre garde sa valeur en base,
+                    // même modifiée ailleurs entre-temps.
+                    const corps = {
+                      id: lot.id,
+                      ...(draft.effectif !== String(lot.effectif) ? { effectif: Number(draft.effectif) } : {}),
+                      ...(draft.parcelleGeoId !== lot.parcelleGeoId ? { parcelleGeoId: draft.parcelleGeoId } : {}),
+                    }
+                    if (Object.keys(corps).length === 1) { toast({ title: "Aucune modification à enregistrer" }); return }
+                    const res = await fetch("/api/arbres/lots", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) })
+                    const payload = await res.json().catch(() => ({}))
+                    if (!res.ok) { toast({ title: "Modification impossible", description: payload.error, variant: "destructive" }); return }
+                    await fetchData()
+                    setLotDrafts((all) => Object.fromEntries(Object.entries(all).filter(([id]) => Number(id) !== lot.id)))
+                    toast({ title: "Lot mis à jour" })
+                  } catch {
+                    toast({ title: "Modification impossible", description: "Vérifiez votre connexion puis réessayez. Votre saisie est conservée.", variant: "destructive" })
+                  } finally { setLotEnCours(null) }
+                }}>{lotEnCours === lot.id ? "Enregistrement…" : "Enregistrer le lot"}</Button>
               </div>
             })}
           </div>
@@ -1206,7 +1232,7 @@ export function ArbresTab() {
               visible (bulle hors écran dans le dialog scrollable), rendant
               « Ajouter l'arbre » muet (QA cmsp5gx9u). handleSubmit valide et
               affiche l'erreur. Même traitement qu'AnimauxTab. */}
-          <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          <form onSubmit={handleSubmit} noValidate onChange={() => setSubmitError(null)} className="space-y-4">
             <div>
               <Label>Nom *</Label>
               <Input
@@ -1369,7 +1395,7 @@ export function ArbresTab() {
                     // Radix Select contrôlé : une valeur "" ne correspond à aucun
                     // SelectItem et empêche la sélection de s'afficher. On utilise
                     // le sentinel "_none" (même pattern que la fiche détail arbre).
-                    value={newArbre.porteGreffeId || "_none"}
+                    value={porteGreffeChoisi?.id ?? "_none"}
                     onValueChange={(v) => setNewArbre((current) => ({ ...current, porteGreffeId: v === "_none" ? "" : v }))}
                   >
                     <SelectTrigger>
@@ -1419,7 +1445,7 @@ export function ArbresTab() {
               <div>
                 <Label>Envergure (m)</Label>
                 <ChampNombre
-                  step="0.1" min="0"
+                  step="any" min="0"
                   value={newArbre.envergure}
                   onChange={(e) => setNewArbre((current) => ({ ...current, envergure: e.target.value }))}
                   placeholder="2.5"
@@ -1428,7 +1454,7 @@ export function ArbresTab() {
               <div>
                 <Label>Hauteur (m)</Label>
                 <ChampNombre
-                  step="0.1" min="0"
+                  step="any" min="0"
                   value={newArbre.hauteur}
                   onChange={(e) => setNewArbre((current) => ({ ...current, hauteur: e.target.value }))}
                   placeholder="3"
@@ -1437,7 +1463,7 @@ export function ArbresTab() {
               <div>
                 <Label>Circonférence tronc (cm)</Label>
                 <ChampNombre
-                  step="0.1" min="0"
+                  step="any" min="0"
                   value={newArbre.circonferenceCm}
                   onChange={(e) => setNewArbre((current) => ({ ...current, circonferenceCm: e.target.value }))}
                   placeholder="ex: 15 (utile PCAE/HVE)"
@@ -1455,7 +1481,7 @@ export function ArbresTab() {
               <div className="col-span-2">
                 <Label>Rendement moyen attendu (kg/an)</Label>
                 <ChampNombre
-                  step="0.5" min="0"
+                  step="any" min="0"
                   value={newArbre.rendementMoyen}
                   onChange={(e) => setNewArbre((current) => ({ ...current, rendementMoyen: e.target.value }))}
                   placeholder="ex: 50"

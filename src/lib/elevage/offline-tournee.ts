@@ -20,6 +20,8 @@
 export type TacheTournee = {
   id: string; titre: string; description: string | null; categorie: string; priorite: string
   animalId: number | null; lotId: number | null; prochaineEcheance: string; recurrenceJours: number | null
+  /** Nom de l'animal ou du lot visé ; absent d'un cache antérieur (lire par `cibleTache`). */
+  cible?: string | null
 }
 export type OperationTournee = {
   tacheId: string; dateEcheance: string; dateRealisation: string; notes: string | null; clientOperationId: string

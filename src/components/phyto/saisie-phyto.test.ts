@@ -26,6 +26,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => null }))
 // useDevise() appelle useState : sans ce mock, il décale les index du banc de hooks ci-dessus (B1, PR #85).
 vi.mock("@/hooks/use-devise", () => ({ useDevise: () => "EUR" }))
+vi.mock("@/components/exploitation/ZoneSaisie", async (importOriginal) => ({ ...(await importOriginal<object>()), usePeutEcrire: () => true }))
 
 import InterventionsPage from "@/app/interventions/page"
 import { SanteTab } from "@/components/verger/SanteTab"

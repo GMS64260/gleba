@@ -20,13 +20,13 @@ export function ImpersonationBanner() {
     <div className="w-full bg-amber-500 text-amber-950 shadow-md">
       <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2 text-sm">
         <Eye className="h-4 w-4 flex-shrink-0" />
-        <span className="font-medium truncate">
-          Consultation admin — {cible}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium sm:inline">Consultation admin : {cible}</span>{" "}
+          <span className="block text-amber-900/80 sm:inline">Lecture seule, aucune modification possible</span>
         </span>
-        <span className="hidden sm:inline text-amber-900/80">· lecture seule (aucune modification possible)</span>
         <button
           onClick={() => void seDeconnecter({ callbackUrl: "/login" })}
-          className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-amber-950/10 px-2.5 py-1 font-medium hover:bg-amber-950/20"
+          className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-md bg-amber-950/10 px-2.5 py-1 font-medium hover:bg-amber-950/20"
         >
           <LogOut className="h-3.5 w-3.5" />
           Quitter

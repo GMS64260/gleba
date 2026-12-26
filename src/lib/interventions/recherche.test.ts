@@ -16,7 +16,10 @@ const ligne = (champs: Partial<InterventionRecherchable> = {}): InterventionRech
   plancheNom: null,
   plancheId: null,
   intrantNom: null,
+  intrantNumLot: null,
+  numAMM: null,
   produitPhyto: null,
+  cibleTraitement: null,
   notes: null,
   ...champs,
 })
@@ -46,6 +49,17 @@ describe("recherche du registre des interventions (ticket QA du 2026-10-19)", ()
     expect(interventionCorrespond(ARROSAGE_COURGE, "Arrosage")).toBe(true)
     expect(interventionCorrespond(ligne({ notes: "Paillage refait" }), "paillage")).toBe(true)
     expect(interventionCorrespond(ligne({ type: "traitement_phyto", produitPhyto: "Bouillie bordelaise" }), "bordelaise")).toBe(true)
+  })
+
+  it("retrouve un traitement par son numéro de lot, son AMM ou sa cible (FB-8Q32AD)", () => {
+    const traitement = ligne({
+      type: "traitement_phyto", produitPhyto: "Produit fictif", numAMM: "9999999",
+      cibleTraitement: "Mildiou", intrantNumLot: "LOT-2026-07",
+    })
+    expect(interventionCorrespond(traitement, "lot-2026-07")).toBe(true)
+    expect(interventionCorrespond(traitement, "9999999")).toBe(true)
+    expect(interventionCorrespond(traitement, "mildiou")).toBe(true)
+    expect(interventionCorrespond(traitement, "oïdium")).toBe(false)
   })
 
   it("ignore la casse, les accents et les tirets", () => {

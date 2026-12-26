@@ -48,3 +48,14 @@ describe(`abandon des consommations — graine 0x${GRAINE.toString(16)}`, () => 
     }
   })
 })
+
+describe("modifier une consommation", () => {
+  // Contre-revue du 2026-12-26 : une ancienne date (minuit à Paris) reculait d'un jour.
+  it("reprend le jour affiché dans la liste", () => {
+    const jour = (date: string) => reduireFormulaireConsommation(formulaireConsommationVierge("2026-12-26"), {
+      type: "modifier", consommation: { id: 1, aliment: { id: "foin" }, lot: null, animal: null, date, quantite: 2, notes: null },
+    }).formData.date
+    expect(jour("2026-06-11T22:00:00.000Z")).toBe("2026-06-12")
+    expect(jour("2026-06-12T00:00:00.000Z")).toBe("2026-06-12")
+  })
+})

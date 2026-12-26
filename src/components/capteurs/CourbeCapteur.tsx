@@ -11,6 +11,7 @@ import { CartesianGrid, Line, LineChart, Tooltip, XAxis, YAxis } from "recharts"
 import { Loader2 } from "lucide-react"
 import { ResponsiveContainer } from "@/components/ui/responsive-container"
 import { fuseauAffichable } from "@/lib/capteurs/connecteurs"
+import { formatNombre } from "@/lib/format-utils"
 
 type Serie =
   | { type: "brut"; unite: string; tronque: boolean; points: Array<{ t: string; v: number }> }
@@ -66,7 +67,7 @@ export function CourbeCapteur({ capteurId, grandeur, jours, fuseau: fuseauStocke
             <CartesianGrid strokeDasharray="3 3" />
             <XAxis dataKey="x" minTickGap={40} fontSize={11} />
             <YAxis fontSize={11} unit={` ${serie.unite}`} width={70} />
-            <Tooltip formatter={(v) => [`${v} ${serie.unite}`, ""]} />
+            <Tooltip formatter={(v) => [`${formatNombre(Number(v), 2)} ${serie.unite}`, ""]} />
             <Line type="monotone" dataKey="v" stroke="#16a34a" dot={false} isAnimationActive={false} />
           </LineChart>
         ) : (
@@ -74,7 +75,7 @@ export function CourbeCapteur({ capteurId, grandeur, jours, fuseau: fuseauStocke
             <CartesianGrid strokeDasharray="3 3" />
             <XAxis dataKey="x" minTickGap={30} fontSize={11} />
             <YAxis fontSize={11} unit={` ${serie.unite}`} width={70} />
-            <Tooltip formatter={(v, nom) => [`${v} ${serie.unite}`, String(nom)]} />
+            <Tooltip formatter={(v, nom) => [`${formatNombre(Number(v), 2)} ${serie.unite}`, String(nom)]} />
             <Line type="monotone" dataKey="max" name="Maximum" stroke="#dc2626" dot={false} isAnimationActive={false} />
             <Line type="monotone" dataKey="moyenne" name="Moyenne" stroke="#16a34a" dot={false} isAnimationActive={false} />
             <Line type="monotone" dataKey="min" name="Minimum" stroke="#2563eb" dot={false} isAnimationActive={false} />

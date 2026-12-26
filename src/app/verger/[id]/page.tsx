@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ArrowLeft, TreeDeciduous, Save, Trash2, AlertTriangle, Map as MapIcon } from "lucide-react"
 import { checkProductifCoherence } from "@/lib/tree-care-calendar"
+import { comparerTexte } from "@/lib/recherche/texte"
 import { Combobox } from "@/components/ui/combobox"
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
 import { useToast } from "@/hooks/use-toast"
@@ -30,6 +31,8 @@ import { libelleVarieteOption } from "@/lib/verger/variete-arbre"
 import { lienOperationsArbre } from "@/lib/verger/lien-operations-arbre"
 import { ChampPorteGreffe } from "@/components/verger/ChampPorteGreffe"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
+import { jourCivilStocke } from "@/lib/jour-civil"
 
 interface Arbre {
   id: number
@@ -112,6 +115,7 @@ function optionsTypesArbre(typeCourant: string | null | undefined) {
 const CHAMPS_LECTURE_ARBRE = new Set(["id", "userId", "createdAt", "updatedAt", "_count", "porteGreffeRef", "zone", "parcelleGeo"])
 
 export default function DetailArbrePage() {
+  const peutEcrire = usePeutEcrire()
   const { id } = useParams()
   const router = useRouter()
   const { data: session } = useSession()
@@ -144,10 +148,10 @@ export default function DetailArbrePage() {
           >
         >
         setSuggestions({
-          especes: [...new Set(arbres.map((a) => a.espece).filter(Boolean))].sort() as string[],
-          varietes: [...new Set(arbres.map((a) => a.variete).filter(Boolean))].sort() as string[],
-          fournisseurs: [...new Set(arbres.map((a) => a.fournisseur).filter(Boolean))].sort() as string[],
-          portGreffes: [...new Set(arbres.map((a) => a.portGreffe).filter(Boolean))].sort() as string[],
+          especes: ([...new Set(arbres.map((a) => a.espece).filter(Boolean))] as string[]).sort(comparerTexte),
+          varietes: ([...new Set(arbres.map((a) => a.variete).filter(Boolean))] as string[]).sort(comparerTexte),
+          fournisseurs: ([...new Set(arbres.map((a) => a.fournisseur).filter(Boolean))] as string[]).sort(comparerTexte),
+          portGreffes: ([...new Set(arbres.map((a) => a.portGreffe).filter(Boolean))] as string[]).sort(comparerTexte),
         })
         // Feedback LVBB40430 — les autres arbres géolocalisés servent de
         // repères sur le sélecteur carte.
@@ -200,7 +204,7 @@ export default function DetailArbrePage() {
       ? especesRef.filter(e => refTypes.includes(e.type)).map(nomEspeceArbre)
       : especesRef.map(nomEspeceArbre)
     return [...new Set([...refEspeces, ...suggestions.especes])]
-      .sort()
+      .sort(comparerTexte)
       .map(v => ({ value: v, label: v }))
   }, [especesRef, suggestions.especes, arbre])
 
@@ -215,13 +219,13 @@ export default function DetailArbrePage() {
       ? varietesRef.filter(v => v.especeId === especeId).map(libelleVarieteOption)
       : varietesRef.map(libelleVarieteOption)
     return [...new Set([...refVarietes, ...suggestions.varietes])]
-      .sort()
+      .sort(comparerTexte)
       .map(v => ({ value: v, label: v }))
   }, [varietesRef, especesRef, suggestions.varietes, arbre?.espece, session?.user?.id])
 
   const fournisseurOptions = React.useMemo(() => {
     return [...new Set([...fournisseursRef, ...suggestions.fournisseurs])]
-      .sort()
+      .sort(comparerTexte)
       .map(v => ({ value: v, label: v }))
   }, [fournisseursRef, suggestions.fournisseurs])
 
@@ -390,7 +394,7 @@ export default function DetailArbrePage() {
               <h1 className="text-xl font-semibold">{arbre.nom}</h1>
             </div>
           </div>
-          <div className="flex gap-2">
+          {peutEcrire && <div className="flex gap-2">
             <Button
               variant="outline"
               onClick={handleDelete}
@@ -403,7 +407,7 @@ export default function DetailArbrePage() {
               <Save className="h-4 w-4 mr-1" />
               {saving ? "Sauvegarde..." : "Sauvegarder"}
             </Button>
-          </div>
+          </div>}
         </div>
 
         {/* Contenu */}
@@ -414,7 +418,8 @@ export default function DetailArbrePage() {
             <TabsTrigger value="operations">Opérations</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="fiche">
+          <TabsContent value="fiche" className="space-y-4">
+            <ZoneSaisie espace="space-y-4">
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">Informations générales</CardTitle>
@@ -552,7 +557,7 @@ export default function DetailArbrePage() {
                   <div>
                     <Label>Circonférence tronc (cm)</Label>
                     <ChampNombre
-                      step="0.1"
+                      step="any"
                       min="0"
                       value={arbre.circonferenceCm ?? ""}
                       onChange={(e) =>
@@ -633,7 +638,7 @@ export default function DetailArbrePage() {
                     <Label>Date plantation</Label>
                     <Input
                       type="date"
-                      value={arbre.datePlantation?.split("T")[0] || ""}
+                      value={jourCivilStocke(arbre.datePlantation) ?? ""}
                       onChange={(e) => setArbre({ ...arbre, datePlantation: e.target.value })}
                     />
                   </div>
@@ -662,7 +667,7 @@ export default function DetailArbrePage() {
                     <Label>Date d’achat</Label>
                     <Input
                       type="date"
-                      value={arbre.dateAchat?.split("T")[0] || ""}
+                      value={jourCivilStocke(arbre.dateAchat) ?? ""}
                       onChange={(e) => setArbre({ ...arbre, dateAchat: e.target.value })}
                     />
                   </div>
@@ -687,7 +692,7 @@ export default function DetailArbrePage() {
                   <div>
                     <Label>Envergure (m)</Label>
                     <ChampNombre
-                      step="0.1"
+                      step="any"
                       min="0"
                       value={arbre.envergure}
                       onChange={(e) =>
@@ -698,7 +703,7 @@ export default function DetailArbrePage() {
                   <div>
                     <Label>Hauteur (m)</Label>
                     <ChampNombre
-                      step="0.1"
+                      step="any"
                       min="0"
                       value={arbre.hauteur ?? ""}
                       onChange={(e) =>
@@ -774,7 +779,7 @@ export default function DetailArbrePage() {
                   <div>
                     <Label>Rendement moyen (kg/an)</Label>
                     <ChampNombre
-                      step="0.1"
+                      step="any"
                       min="0"
                       value={arbre.rendementMoyen ?? ""}
                       onChange={(e) =>
@@ -809,6 +814,7 @@ export default function DetailArbrePage() {
                 </div>
               </CardContent>
             </Card>
+            </ZoneSaisie>
           </TabsContent>
 
           <TabsContent value="recoltes">
@@ -818,7 +824,7 @@ export default function DetailArbrePage() {
                   <span>Récoltes de cet arbre</span>
                   {recoltesArbre.length > 0 && (
                     <span className="text-sm font-normal text-muted-foreground">
-                      Total {Math.round(recoltesArbre.reduce((s, r) => s + (r.quantite || 0), 0) * 100) / 100} kg
+                      Total {formatNombre(recoltesArbre.reduce((s, r) => s + (r.quantite || 0), 0), 2)} kg
                       {" · "}
                       {recoltesArbre.length} récolte{recoltesArbre.length > 1 ? "s" : ""}
                       {" · "}
@@ -872,7 +878,7 @@ export default function DetailArbrePage() {
                     </table>
                   </div>
                 )}
-                <Link href="/verger?tab=productions">
+                <Link href="/verger?tab=productions&sub=recoltes">
                   <Button variant="outline" size="sm">Voir toutes les récoltes</Button>
                 </Link>
               </CardContent>

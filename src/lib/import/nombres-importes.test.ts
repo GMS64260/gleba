@@ -19,4 +19,10 @@ describe("contrôle des nombres d'un fichier d'import (D264)", () => {
     })).toBeNull()
     expect(refusNombresImportes(null)).toBeNull()
   })
+
+  it("contrôle aussi les arbres et les récoltes, jamais leur position (FB-9HDSM6)", () => {
+    expect(refusNombresImportes({ arbres: [{ nom: "Pommier", prixAchat: -3 }] })).toContain("Arbre « Pommier » : prix d’achat invalide")
+    expect(refusNombresImportes({ recoltes: [{ id: 4, quantite: -1 }] })).toContain("Récolte « 4 » : quantité invalide")
+    expect(refusNombresImportes({ arbres: [{ nom: "Pommier", posX: -2, posY: -4, gpsLat: -21.1, gpsLng: -0.6, prixAchat: 0 }] })).toBeNull()
+  })
 })

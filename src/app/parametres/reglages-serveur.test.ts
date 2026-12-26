@@ -65,7 +65,7 @@ describe('Paramètres : plan du jardin', () => {
     cleanup()
 
     ouvrir('jardin')
-    await screen.findByText(/Synchronisé sur le serveur/)
+    await screen.findByText(/À jour avec votre compte/)
     expect((screen.getByLabelText('Hauteur (m)') as HTMLInputElement).value).toBe('30')
   })
 
@@ -77,6 +77,45 @@ describe('Paramètres : plan du jardin', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Réinitialiser' }))
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' })))
     expect((screen.getByLabelText('Hauteur (m)') as HTMLInputElement).value).toBe('80')
+  })
+
+  const couleur = () => document.querySelector<HTMLInputElement>('input[name="plancheColor"]')!
+  const garde = () => JSON.parse(localStorage.getItem('gleba_settings') ?? '{}').plancheColor
+
+  it.each([
+    ['hors connexion', () => { throw new TypeError('Failed to fetch') }, 'Pas de réponse du serveur. Vérifiez la connexion, puis enregistrez de nouveau.'],
+    ['refus du serveur', () => Response.json({ error: 'Panne' }, { status: 500 }), 'Panne'],
+  ])('« Enregistrer » %s : rien n’est dit enregistré, et la saisie reste à l’écran (FB-PXDTUH)', async (_, panne, description) => {
+    preferences = { gardenSettings: { plancheColor: '#111111' } }
+    ouvrir('jardin')
+    await screen.findByText(/À jour avec votre compte/)
+    fireEvent.change(couleur(), { target: { value: '#00aa00' } })
+    repondre = (_url, init) => (init?.method === 'PUT' ? panne() : undefined)
+    const enregistrer = () => fireEvent.click(screen.getAllByRole('button', { name: 'Enregistrer' }).find((b) => b.parentElement!.textContent!.includes('Réinitialiser'))!)
+    enregistrer()
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ variant: 'destructive', title: 'Réglages non enregistrés', description }))
+    expect(screen.getByText(/pas encore enregistrés/)).toBeTruthy()
+    expect(couleur().value).toBe('#00aa00')
+    // Gardée ici, la couleur aurait été effacée par celle du compte à la visite suivante.
+    expect(garde()).toBe('#111111')
+
+    repondre = () => undefined
+    enregistrer()
+    await waitFor(() => expect(garde()).toBe('#00aa00'))
+    expect(preferences).toMatchObject({ gardenSettings: { plancheColor: '#00aa00' } })
+    expect(screen.queryByText(/pas encore enregistrés/)).toBeNull()
+  })
+
+  it('une couleur choisie avant la réponse du serveur n’est pas effacée par elle', async () => {
+    let arriver = () => {}
+    const attente = new Promise<void>((r) => { arriver = r })
+    const lecture = () => attente.then(() => Response.json({ gardenSettings: { plancheColor: '#333333', gridColor: '#444444' } }))
+    repondre = (url) => (url === '/api/user/preferences' ? lecture() as unknown as Response : undefined)
+    ouvrir('jardin')
+    fireEvent.change(couleur(), { target: { value: '#00aa00' } })
+    arriver()
+    await waitFor(() => expect(document.querySelector<HTMLInputElement>('input[name="gridColor"]')!.value).toBe('#444444'))
+    expect(couleur().value).toBe('#00aa00')
   })
 })
 

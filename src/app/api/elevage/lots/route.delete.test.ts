@@ -131,6 +131,8 @@ describe('DELETE /api/elevage/lots — lot dont tous les animaux sont sortis', (
     const res = await supprimer()
 
     expect(res.status).toBe(200)
+    // Un abattage annulé ne retient plus le lot : il n'est ni dans la liste ni au registre.
+    expect(mocks.lotFindFirst.mock.calls[0][0].include._count.select.abattages).toEqual({ where: { annule: false } })
     expect(mocks.animalCount).not.toHaveBeenCalled()
     expect(mocks.animalUpdateMany).not.toHaveBeenCalled()
     expect(mocks.lotDelete).toHaveBeenCalled()

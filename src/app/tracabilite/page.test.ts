@@ -20,7 +20,7 @@ const culture = {
   dates: { semis: "2026-03-02", plantation: "2026-05-04", premiereRecolte: "2026-07-20", derniereRecolte: null },
   avancement: { semisFait: true, plantationFaite: true, recolteFaite: true, terminee: null },
   recoltes: [], totalRecolte: 12, totalRecolteTexte: "12 kg", interventions: [], fertilisations: [], traitementsPhyto: [],
-  chronologie: [{ date: "2026-05-02", type: "fertilisation", description: "Compost : 30 kg" }],
+  chronologie: [{ date: "2026-05-02", type: "fertilisation", description: "Compost : 30 kg", precision: "Compost forestier, 30 kg, lot LOT-FICTIF" }],
   notes: null,
 }
 const registreCulture = {
@@ -95,8 +95,23 @@ describe("Traçabilité : registre de culture imprimé", () => {
 
     act(() => { window.dispatchEvent(new Event("beforeprint")) })
     expect(document.body.textContent).toContain("Compost : 30 kg")
+    // Produit, quantité et lot sous la description (FB-ZXSYC3).
+    expect(document.body.textContent).toContain("Compost forestier, 30 kg, lot LOT-FICTIF")
 
     act(() => { window.dispatchEvent(new Event("afterprint")) })
     expect(document.body.textContent).not.toContain("Compost : 30 kg")
+  })
+})
+
+describe("Traçabilité : l'exercice suit jusqu'au dossier de contrôle (FB-OJUGYA)", () => {
+  it.each([
+    ["sans aucun soin", { carnet: [], stats: {} }],
+    ["avec l'adresse donnée par le serveur", { carnet: [], stats: {}, meta: { avertissement: "Résumé.", dossierComplet: { url: "/elevage?tab=alimentation&sub=registre", libelle: "dossier complet" } } }],
+  ])("le résumé de 2025 ouvre le dossier de 2025, %s", async (_, corps) => {
+    reponse = async () => Response.json(corps)
+    ouvrir("sanitaire&annee=2025")
+    const lien = await screen.findByRole("link", { name: /Ouvrir le/ })
+    expect(new URL(lien.getAttribute("href")!, "http://localhost").searchParams.get("annee")).toBe("2025")
+    expect(lien.getAttribute("href")).toContain("sub=registre")
   })
 })

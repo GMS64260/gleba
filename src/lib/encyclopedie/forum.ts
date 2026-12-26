@@ -1,6 +1,7 @@
 import type { Prisma, DiscussionEncyclopedie } from "@prisma/client"
 import prisma from "@/lib/prisma"
 import { visibiliteReferentielPublic, nomPublic } from "@/lib/referentiel-public"
+import { motifSansAccent } from "@/lib/recherche/sans-accent.server"
 import { CATEGORIES_FORUM, type SujetForumVue, type FilForumVue, type CategorieForum } from "./types"
 import { ErreurEncyclopedie } from "./service"
 
@@ -24,10 +25,14 @@ export async function listerForum(params: URLSearchParams, acteurId: string, adm
     (categorie && !(CATEGORIES_FORUM as readonly string[]).includes(categorie)) || !["recent", "sans-reponse"].includes(tri)) {
     throw new ErreurEncyclopedie(400, "Filtres du forum invalides.")
   }
+  // « epinard » tapé au téléphone retrouve le sujet écrit avec accents (FB-8V5XOQ).
+  const motif = motifSansAccent(q)
+  const sansAccent = motif ? await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM discussions_encyclopedie WHERE gleba_cle_referentiel(concat_ws(' ', titre, contenu)) LIKE ${motif}` : []
   const where: Prisma.DiscussionEncyclopedieWhereInput = {
     AND: [visibiliteForum],
     ...(categorie ? { categorie } : {}),
-    ...(q ? { OR: [{ titre: { contains: q, mode: "insensitive" } }, { contenu: { contains: q, mode: "insensitive" } }] } : {}),
+    ...(q ? { OR: [{ titre: { contains: q, mode: "insensitive" } }, { contenu: { contains: q, mode: "insensitive" } }, { id: { in: sansAccent.map((s) => s.id) } }] } : {}),
     ...(tri === "sans-reponse" ? { reponses: { none: {} } } : {}),
   }
   const total = await prisma.discussionEncyclopedie.count({ where })

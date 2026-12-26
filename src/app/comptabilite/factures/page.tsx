@@ -6,6 +6,7 @@
  */
 
 import * as React from "react"
+import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { useDevise } from "@/hooks/use-devise"
 import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
 import { ouvrirApercu } from "@/lib/apercu-document"
@@ -28,13 +29,14 @@ import { getAvailableYears } from "@/components/year-selector"
 import { useExploitation } from '@/hooks/use-exploitation'
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
-import { formatMontantDevise, todayLocalISO } from '@/lib/format-utils'
+import { formatNombre, formatMontantDevise, todayLocalISO } from '@/lib/format-utils'
 import { factureSansTaxe } from '@/lib/territoires'
 import type { Impayee } from '@/lib/comptabilite/impayees'
 import { ancienneteImpayee } from '@/lib/comptabilite/anciennete-impayees'
 import type { DetailImpayees } from '@/lib/comptabilite/ventilation-impayees'
 import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
-import { adresseDeFiche, clientDesigneParNom, optionsClients } from '@/lib/comptabilite/rattachement-client'
+import { adresseApresChoix, adresseDeFiche, clientDesigneParNom, optionsClients } from '@/lib/comptabilite/rattachement-client'
+import { apresChangementDeChoix } from '@/lib/saisie/changement-de-choix'
 import { formatSiren, formatSiret } from '@/lib/siret'
 import { ChoisirStock, prixHTDuStock } from '@/components/commercial/ChoisirStock'
 import type { ArticleStockCommercial } from '@/lib/commercial/stock-types'
@@ -46,6 +48,7 @@ import { lignesAvoirVentile, resteACrediter, ventilationOrigine } from '@/lib/co
 import { arrondir, montantsLigne } from '@/lib/commercial/regles'
 import { ChampDecimal, ChampDecimalNombre } from '@/components/ui/champ-decimal'
 import { lireNombreSaisi, motifRefusNombre } from '@/lib/saisie/nombre'
+import { jourLocalISO } from '@/lib/jour-civil'
 
 interface LigneFacture {
   articleStockType?: string | null
@@ -177,7 +180,7 @@ export default function FacturesPage() {
     // au moment de l'enregistrement, et rendu par la réponse.
     numero: "",
     date: todayLocalISO(),
-    echeance: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    echeance: jourLocalISO(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)),
     client: "",
     adresse: "",
     // Ticket cmvfljaru (2026-10-19) — fiche client choisie (id) ; `sansFiche`
@@ -221,15 +224,26 @@ export default function FacturesPage() {
   const ficheDuNom = !ficheChoisie && !factureData.sansFiche ? clientDesigneParNom(clientsFiches, factureData.client) : null
   const ficheRattachee = ficheChoisie ?? ficheDuNom
 
+  // « Sans fiche » : aucun rattachement, même si le nom saisi désigne une fiche
+  // (la route reçoit clientId null). L'adresse venue de la fiche part avec elle.
+  const detacherFiche = () => setFactureData({
+    ...factureData, clientId: "", sansFiche: true,
+    adresse: apresChangementDeChoix(factureData.adresse, ficheRattachee ? adresseDeFiche(ficheRattachee) : "", ""),
+  })
   const choisirFiche = (id: string) => {
     const fiche = clientsFiches.find((c) => String(c.id) === id)
     if (!fiche) {
-      // « Sans fiche » choisi au sélecteur : aucun rattachement, même si le
-      // nom saisi désigne une fiche (la route reçoit clientId null).
-      setFactureData({ ...factureData, clientId: "", sansFiche: true })
+      detacherFiche()
       return
     }
-    setFactureData({ ...factureData, clientId: String(fiche.id), sansFiche: false, client: fiche.nom, adresse: adresseDeFiche(fiche) || factureData.adresse })
+    setFactureData({
+      ...factureData, clientId: String(fiche.id), sansFiche: false, client: fiche.nom,
+      adresse: adresseApresChoix(fiche, { ficheId: ficheRattachee?.id, adresse: factureData.adresse }),
+      // La livraison saisie pour un autre client ne part pas chez celui-ci.
+      ...(ficheRattachee && ficheRattachee.id !== fiche.id
+        ? { livraisonDifferente: false, adresseLivraison: "", codePostalLivraison: "", villeLivraison: "", paysLivraison: "France" }
+        : {}),
+    })
   }
   const [regimeTva, setRegimeTva] = React.useState<string | null>(null)
 
@@ -346,12 +360,44 @@ export default function FacturesPage() {
   // avoirs, encaissements) sortaient du seul écran qui les gère.
   const [selectedYear, setSelectedYear] = React.useState(new Date().getFullYear())
   const years = React.useMemo(() => getAvailableYears(), [])
+  const anneesProposees = years.includes(selectedYear) ? years : [...years, selectedYear].sort((a, b) => b - a)
   // D419 — un lien de la recherche globale porte l'exercice de la facture
   // (`?annee=`) : sans lui, une facture de l'an passé restait hors de la liste.
   React.useEffect(() => {
     const annee = Number(new URLSearchParams(window.location.search).get('annee'))
     if (Number.isInteger(annee) && years.includes(annee)) setSelectedYear(annee)
   }, [years])
+  // Une récolte, un bois ou une vente pointe SA facture (`?id=`). Le lien
+  // n'était pas lu : la page s'ouvrait sur les impayées de l'année en cours,
+  // sans la facture demandée dès qu'elle était réglée ou d'un autre exercice.
+  const [factureDemandee, setFactureDemandee] = React.useState<number | null>(null)
+  const montrerLigne = React.useCallback((ligne: HTMLTableRowElement | null) => ligne?.scrollIntoView({ block: 'center' }), [])
+  React.useEffect(() => {
+    const q = new URLSearchParams(window.location.search)
+    const id = q.get('id')
+    if (!id) return
+    let annule = false
+    fetch(`/api/comptabilite/factures?id=${encodeURIComponent(id)}`)
+      .then(async (res) => {
+        if (!res.ok) throw new Error('Facture illisible')
+        const [trouvee] = ((await res.json()).data ?? []) as FactureEmise[]
+        if (annule) return
+        if (!trouvee) {
+          toast({ variant: 'destructive', title: 'Facture introuvable', description: 'Elle n’existe plus.' })
+          return
+        }
+        const annee = Number(dateIsoFacture(trouvee.date).slice(0, 4))
+        setSelectedYear(annee)
+        setActiveTab('emises')
+        setFactureDemandee(trouvee.id)
+        q.delete('id'); q.set('tab', 'emises'); q.set('annee', String(annee))
+        updateDashboardSearchParams(q, 'replace')
+      })
+      .catch(() => {
+        if (!annule) toast({ variant: 'destructive', title: 'Facture non ouverte', description: 'Vérifiez votre connexion puis actualisez la page.' })
+      })
+    return () => { annule = true }
+  }, [toast])
   // Numéro de la dernière demande : la réponse d'un exercice quitté entre-temps
   // ne remplace pas la liste de l'exercice affiché (équipe debug, D165).
   const demandeEmises = React.useRef(0)
@@ -721,7 +767,7 @@ export default function FacturesPage() {
               <h1 className="text-xl font-bold">Devis et facturation</h1>
             </div>
           </div>
-          <Button variant="outline" size="sm" onClick={rafraichirFactures}><RefreshCw className="h-4 w-4" /></Button>
+          <Button variant="outline" size="sm" onClick={rafraichirFactures} aria-label="Actualiser" title="Actualiser"><RefreshCw className="h-4 w-4" /></Button>
         </div>
       </header>
 
@@ -915,9 +961,13 @@ export default function FacturesPage() {
                       // Aucune ligne de l'exercice quitté ne reste cliquable pendant le chargement.
                       setFacturesEmises([])
                       setSelectedYear(parseInt(e.target.value, 10))
+                      // L'adresse suit : recharger ramenait l'exercice du lien d'arrivée.
+                      const q = new URLSearchParams(window.location.search)
+                      q.set('annee', e.target.value)
+                      updateDashboardSearchParams(q, 'replace')
                     }}
                   >
-                    {years.map((y) => (
+                    {anneesProposees.map((y) => (
                       <option key={y} value={y}>{y}</option>
                     ))}
                   </SelectNatif>
@@ -951,7 +1001,11 @@ export default function FacturesPage() {
                     </TableHeader>
                     <TableBody>
                       {facturesEmises.map((f) => (
-                        <TableRow key={f.id}>
+                        <TableRow
+                          key={f.id}
+                          ref={f.id === factureDemandee ? montrerLigne : undefined}
+                          className={f.id === factureDemandee ? 'bg-amber-50' : undefined}
+                        >
                           <TableCell className="font-medium">{f.numero}</TableCell>
                           <TableCell>{formatJourPiece(f.date)}</TableCell>
                           <TableCell className="capitalize">{f.type}</TableCell>
@@ -1058,6 +1112,7 @@ export default function FacturesPage() {
 
           {/* Onglet Générer facture */}
           <TabsContent value="generer">
+            <ZoneSaisie espace="space-y-4">
             <Card>
               <CardHeader>
                 <CardTitle>Nouvelle facture</CardTitle>
@@ -1174,7 +1229,7 @@ export default function FacturesPage() {
                         type="button"
                         size="sm"
                         variant="ghost"
-                        onClick={() => setFactureData({ ...factureData, clientId: "", sansFiche: true })}
+                        onClick={detacherFiche}
                       >
                         Facturer sans la fiche
                       </Button>
@@ -1291,10 +1346,11 @@ export default function FacturesPage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {lignes.map((ligne) => (
+                      {lignes.map((ligne, rang) => (
                         <TableRow key={ligne.id}>
                           <TableCell>
                             <Input
+                              aria-label="Description"
                               value={ligne.description}
                               onChange={(e) => updateLigne(ligne.id, 'description', e.target.value)}
                               placeholder="Description"
@@ -1312,6 +1368,7 @@ export default function FacturesPage() {
                           </TableCell>
                           <TableCell>
                             <select
+                              aria-label="Unité"
                               className="h-9 rounded-md border border-slate-300 px-2 bg-white"
                               value={ligne.unite}
                               disabled={!!ligne.articleStockId}
@@ -1338,6 +1395,7 @@ export default function FacturesPage() {
                           </TableCell>
                           <TableCell>
                             <select
+                              aria-label="Taux de TVA"
                               className="h-9 rounded-md border border-slate-300 px-2 bg-white"
                               value={ligne.tauxTVA}
                               onChange={(e) => updateLigne(ligne.id, 'tauxTVA', parseFloat(e.target.value))}
@@ -1352,7 +1410,7 @@ export default function FacturesPage() {
                           <TableCell className="text-sm">{formatMontant(ligne.montantHT)}</TableCell>
                           <TableCell className="font-bold text-sm">{formatMontant(ligne.montantTTC)}</TableCell>
                           <TableCell>
-                            <Button variant="ghost" size="sm" onClick={() => removeLigne(ligne.id)} disabled={lignes.length === 1}>
+                            <Button variant="ghost" size="sm" aria-label={`Retirer la ligne ${rang + 1}`} onClick={() => removeLigne(ligne.id)} disabled={lignes.length === 1}>
                               ×
                             </Button>
                           </TableCell>
@@ -1367,7 +1425,7 @@ export default function FacturesPage() {
                       <p className="font-semibold text-slate-700 mb-2">Récapitulatif TVA</p>
                       {Object.entries(totauxParTaux).sort((a,b) => Number(a[0]) - Number(b[0])).map(([taux, t]) => (
                         <div key={taux} className="flex justify-between text-slate-600 max-w-xs">
-                          <span>Base {taux}%</span>
+                          <span>Base {formatNombre(Number(taux), 3)} %</span>
                           <span>{formatMontant(t.ht)} → TVA {formatMontant(t.tva)}</span>
                         </div>
                       ))}
@@ -1413,10 +1471,12 @@ export default function FacturesPage() {
                 </div>
               </CardContent>
             </Card>
+            </ZoneSaisie>
           </TabsContent>
 
           {/* Onglet Avoir */}
           <TabsContent value="avoir">
+            <ZoneSaisie espace="space-y-4">
             <Card>
               <CardHeader>
                 <CardTitle>Nouvel avoir</CardTitle>
@@ -1507,7 +1567,7 @@ export default function FacturesPage() {
                           <SelectTrigger><SelectValue /></SelectTrigger>
                           <SelectContent>
                             {["0", "2.1", "5.5", "10", "20"].map((t) => (
-                              <SelectItem key={t} value={t}>{t} %</SelectItem>
+                              <SelectItem key={t} value={t}>{t.replace(".", ",")} %</SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
@@ -1526,7 +1586,7 @@ export default function FacturesPage() {
                       {tauxOrigineAvoir.map((t) => (
                         <div key={t.taux}>
                           <Label htmlFor={`avoir-taux-${t.taux}`}>
-                            TVA {t.taux} % <span className="font-normal text-muted-foreground">({t.credite ? "reste" : "origine"} {resteACrediter(t).toFixed(2).replace(".", ",")}{deviseAvoir ? ` ${deviseAvoir}` : ""} TTC)</span>
+                            TVA {formatNombre(t.taux, 3)} % <span className="font-normal text-muted-foreground">({t.credite ? "reste" : "origine"} {resteACrediter(t).toFixed(2).replace(".", ",")}{deviseAvoir ? ` ${deviseAvoir}` : ""} TTC)</span>
                           </Label>
                           <ChampDecimal
                             id={`avoir-taux-${t.taux}`}
@@ -1592,6 +1652,7 @@ export default function FacturesPage() {
                 {avoirIllisible && <p role="alert" className="text-sm text-destructive">Un montant ne se lit pas. Exemple : 1500,50.</p>}
               </CardContent>
             </Card>
+            </ZoneSaisie>
           </TabsContent>
         </Tabs>
       </div>

@@ -22,6 +22,7 @@ import { ConteneurPage, PageEntete } from '@/components/shell/PageEntete'
 import { StationMeteoConfig } from '@/components/meteo'
 import { useToast } from '@/hooks/use-toast'
 import { useModules } from '@/hooks/use-modules'
+import { SETTINGS_KEY, SETTINGS_PREF_KEY, defaultSettings, garderDansCeNavigateur, reglagesDuCompte, reglagesDuNavigateur, type GardenSettings } from '@/hooks/use-settings'
 import { MODULES, MODULE_IDS, type ModuleId } from '@/lib/modules'
 import { useElevageModes } from '@/hooks/use-elevage-modes'
 import { ELEVAGE_MODES, ELEVAGE_MODE_IDS, type ElevageModeId } from '@/lib/elevage-modes'
@@ -31,7 +32,7 @@ import { confirmDialog } from '@/lib/global-dialog'
 import { todayLocalISO } from '@/lib/format-utils'
 import { useIsDemoAccount } from '@/hooks/use-is-demo'
 import { MESSAGES_REFUS_DEMO } from '@/lib/demo'
-import { nettoyerReglagesPlan, refusReglagesPlan } from '@/lib/jardin/reglages-plan'
+import { refusReglagesPlan } from '@/lib/jardin/reglages-plan'
 import { DEFAULT_NOTIF_PREFS, parseNotifPrefs, type NotifPrefs } from '@/lib/notifications/prefs'
 import {
   BRIEFING_AUTO_PAR_DEFAUT,
@@ -83,48 +84,16 @@ function PanneauParametres({ id, active, children }: { id: RubriqueParametres; a
   )
 }
 
-// Clé localStorage pour les parametres
-const SETTINGS_KEY = 'gleba_settings'
-// BUG #10 (QA Camille 2026-05-15) — la clé serveur où on persiste les
-// settings du plan jardin via /api/user/preferences (UserPreference).
-const SETTINGS_PREF_KEY = 'gardenSettings'
-
-interface GardenSettings {
-  // Dimensions du plan
-  planWidth: number
-  planHeight: number
-  gridSize: number
-  // Dimensions par défaut des planches
-  defaultPlancheLargeur: number
-  defaultPlancheLongueur: number
-  // Couleurs
-  plancheColor: string
-  plancheSelectedColor: string
-  gridColor: string
-  // Image de fond (satellite)
-  backgroundImage: string | null
-  backgroundOpacity: number
-  backgroundScale: number
-  backgroundOffsetX: number
-  backgroundOffsetY: number
-  backgroundRotation: number
-}
-
-const defaultSettings: GardenSettings = {
-  planWidth: 50,
-  planHeight: 30,
-  gridSize: 1,
-  defaultPlancheLargeur: 0.8,
-  defaultPlancheLongueur: 10,
-  plancheColor: '#8B5A2B',
-  plancheSelectedColor: '#22c55e',
-  gridColor: '#e5e7eb',
-  backgroundImage: null,
-  backgroundOpacity: 0.5,
-  backgroundScale: 0.1,
-  backgroundOffsetX: 0,
-  backgroundOffsetY: 0,
-  backgroundRotation: 0,
+/** Réponse de POST /api/import, aperçu (`?apercu=1`) ou import. */
+interface ReponseImport {
+  error?: string
+  message?: string
+  /** Aperçu : ce que contient le fichier, liste par liste. */
+  contenu?: string[]
+  crees?: number
+  dejaPresents?: number
+  ignores?: number
+  avertissements?: string[]
 }
 
 export default function ParametresPage() {
@@ -180,11 +149,10 @@ function ParametresContent() {
   const isDemo = useIsDemoAccount()
   const [settings, setSettings] = React.useState<GardenSettings>(defaultSettings)
   const [saving, setSaving] = React.useState(false)
-  // BUG #10 : indicateur de synchronisation serveur. `null` = pas encore
-  // tenté, `true` = dernière save serveur OK, `false` = échec serveur
-  // (localStorage seul). `lastSyncedAt` = horodatage dernier OK.
-  const [serverSynced, setServerSynced] = React.useState<boolean | null>(null)
-  const [lastSyncedAt, setLastSyncedAt] = React.useState<Date | null>(null)
+  /** Où en sont les réglages du plan par rapport à ceux du compte ; une date : à jour depuis cet instant. */
+  const [etatReglages, setEtatReglages] = React.useState<Date | 'non-lus' | 'non-enregistres' | null>(null)
+  /** Champs déjà modifiés : la réponse du serveur, arrivée après, ne les efface pas. */
+  const saisis = React.useRef<Partial<GardenSettings>>({})
   const [exporting, setExporting] = React.useState(false)
   const [importing, setImporting] = React.useState(false)
   const [deleting, setDeleting] = React.useState(false)
@@ -205,41 +173,25 @@ function ParametresContent() {
   const [exportingFull, setExportingFull] = React.useState(false)
   const [importingFull, setImportingFull] = React.useState(false)
   const [avertissementsRestauration, setAvertissementsRestauration] = React.useState<string[]>([])
+  const [avertissementsImport, setAvertissementsImport] = React.useState<string[]>([])
 
-  // Charger les paramètres au montage.
-  // BUG #10 : on essaie d'abord le serveur (`/api/user/preferences`) ; si
-  // une préférence `gardenSettings` y est présente, on l'utilise et on
-  // synchronise localStorage. Sinon fallback sur localStorage (offline /
-  // user qui n'a jamais sauvegardé).
+  // Réglages au montage : la copie de ce navigateur, puis ceux du compte, qui
+  // font foi. La copie seule reste quand le serveur ne répond pas.
   React.useEffect(() => {
     let cancelled = false
     const hydrate = async () => {
-      // 1. fallback immédiat localStorage pour ne pas afficher les defaults
-      const stored = localStorage.getItem(SETTINGS_KEY)
-      if (stored) {
-        try {
-          const parsed = JSON.parse(stored)
-          setSettings(nettoyerReglagesPlan({ ...defaultSettings, ...parsed }, defaultSettings))
-        } catch {
-          // ignore
-        }
-      }
-      // 2. tentative serveur
+      // 1. la copie de ce navigateur, pour ne pas montrer les valeurs par défaut
+      const local = reglagesDuNavigateur()
+      if (local) setSettings(local)
+      // 2. les réglages du compte
       try {
-        const res = await fetch('/api/user/preferences')
-        if (!res.ok) return
-        const prefs = await res.json()
-        const remote = prefs?.[SETTINGS_PREF_KEY]
-        if (remote && typeof remote === 'object' && !cancelled) {
-          const merged = nettoyerReglagesPlan({ ...defaultSettings, ...remote }, defaultSettings)
-          setSettings(merged)
-          localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged))
-          setServerSynced(true)
-          setLastSyncedAt(new Date())
+        const compte = await reglagesDuCompte()
+        if (compte && !cancelled) {
+          setSettings({ ...compte, ...saisis.current })
+          setEtatReglages(new Date())
         }
       } catch {
-        // offline : on garde localStorage
-        if (!cancelled) setServerSynced(false)
+        if (!cancelled) setEtatReglages('non-lus')
       }
     }
     hydrate()
@@ -248,10 +200,11 @@ function ParametresContent() {
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value, type } = e.target
-    setSettings((prev) => ({
-      ...prev,
-      [name]: type === 'number' ? parseFloat(value) || 0 : value,
-    }))
+    changer({ [name]: type === 'number' ? parseFloat(value) || 0 : value })
+  }
+  const changer = (valeurs: Partial<GardenSettings>) => {
+    saisis.current = { ...saisis.current, ...valeurs }
+    setSettings((prev) => ({ ...prev, ...valeurs }))
   }
 
   const handleSave = async () => {
@@ -263,49 +216,29 @@ function ParametresContent() {
       return
     }
     setSaving(true)
-    // BUG #10 : on écrit localStorage SYNCHRONIQUEMENT (UX immédiate) puis
-    // on POST au serveur. Si le POST échoue, on prévient l'utilisateur que
-    // la valeur n'est que locale (perdue au changement de navigateur).
-    let localOk = false
-    try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
-      localOk = true
-    } catch {
-      toast({
-        variant: 'destructive',
-        title: 'Erreur localStorage',
-        description: "Impossible d'écrire dans le stockage local (mode privé ?)",
-      })
-    }
+    // Le compte d'abord : gardés dans ce seul navigateur quand l'envoi échoue,
+    // ces réglages étaient effacés par ceux du compte à l'ouverture suivante du
+    // plan, alors que l'écran les disait sauvegardés ici.
     try {
       const res = await fetch('/api/user/preferences', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ [SETTINGS_PREF_KEY]: settings }),
       })
-      if (res.ok) {
-        setServerSynced(true)
-        setLastSyncedAt(new Date())
-        toast({
-          title: 'Paramètres enregistrés',
-          description: 'Vos préférences ont été sauvegardées sur le serveur.',
-        })
-      } else {
-        setServerSynced(false)
-        toast({
-          variant: 'destructive',
-          title: localOk ? 'Sauvegarde locale seule' : 'Erreur',
-          description: `Le serveur a refusé (HTTP ${res.status}). ${localOk ? 'Les préférences restent dans ce navigateur uniquement.' : ''}`,
-        })
-      }
+      if (!res.ok) throw new Error(await messageErreurReponse(res))
+      garderDansCeNavigateur(settings)
+      saisis.current = {}
+      setEtatReglages(new Date())
+      toast({
+        title: 'Paramètres enregistrés',
+        description: 'Ces réglages valent sur tous vos appareils.',
+      })
     } catch (err) {
-      setServerSynced(false)
+      setEtatReglages('non-enregistres')
       toast({
         variant: 'destructive',
-        title: localOk ? 'Sauvegarde locale seule' : 'Erreur',
-        description: localOk
-          ? 'Sauvegarde serveur indisponible (offline ?). Préférences locales uniquement.'
-          : err instanceof Error ? err.message : 'Erreur réseau',
+        title: 'Réglages non enregistrés',
+        description: err instanceof Error && !(err instanceof TypeError) ? err.message : 'Pas de réponse du serveur. Vérifiez la connexion, puis enregistrez de nouveau.',
       })
     } finally {
       setSaving(false)
@@ -325,9 +258,9 @@ function ParametresContent() {
       })
       if (!res.ok) throw new Error(await messageErreurReponse(res))
       setSettings(defaultSettings)
+      saisis.current = {}
       localStorage.removeItem(SETTINGS_KEY)
-      setServerSynced(true)
-      setLastSyncedAt(new Date())
+      setEtatReglages(new Date())
       toast({
         title: 'Paramètres réinitialisés',
         description: 'Les valeurs par défaut ont été restaurées',
@@ -370,7 +303,7 @@ function ParametresContent() {
       toast({
         title: 'Export réussi',
         description: format === 'json'
-          ? 'Données du potager exportées en JSON'
+          ? 'Potager, objets du plan et arbres du verger exportés en JSON, positions GPS comprises'
           : 'Archive ZIP téléchargée : un fichier CSV par table',
       })
     } catch (err) {
@@ -396,21 +329,48 @@ function ParametresContent() {
     if (!file) return
 
     setImporting(true)
+    setAvertissementsImport([])
     try {
-      const formData = new FormData()
-      formData.append('file', file)
-
-      const response = await fetch('/api/import', {
-        method: 'POST',
-        body: formData,
-      })
-
-      if (!response.ok) {
-        const error = await response.json()
-        throw new Error(error.error || 'Erreur import')
+      const envoyer = async (adresse: string) => {
+        const formData = new FormData()
+        formData.append('file', file)
+        const response = await fetch(adresse, { method: 'POST', body: formData })
+        return { ok: response.ok, corps: await response.json().catch(() => null) as ReponseImport | null }
       }
 
-      const result = await response.json()
+      // Le fichier partait dès qu'il était choisi : on apprenait après coup ce
+      // qu'il avait changé. L'aperçu fait le même travail sans rien écrire.
+      const apercu = await envoyer('/api/import?apercu=1')
+      if (!apercu.ok || !apercu.corps) throw new Error(apercu.corps?.error || 'Le fichier n’a pas pu être vérifié. Réessayez dans un instant. Rien n’a été importé.')
+      const { contenu = [], crees = 0, dejaPresents = 0, ignores = 0, avertissements = [] } = apercu.corps
+      const liste = (lignes: string[]) => lignes.map((ligne) => `• ${ligne}`).join('\n')
+      const ecartees = ignores > 1 ? `${ignores} lignes ne peuvent pas être reprises (espèce, planche ou culture absente de votre compte).`
+        : ignores === 1 ? '1 ligne ne peut pas être reprise (espèce, planche ou culture absente de votre compte).' : ''
+      if (crees === 0) {
+        toast({
+          title: 'Rien à importer',
+          description: dejaPresents === 0 ? 'Ce fichier ne contient aucune ligne que votre compte puisse reprendre.'
+            : ecartees ? `Le reste est déjà dans votre compte. ${ecartees}` : 'Tout ce que contient ce fichier est déjà dans votre compte.',
+        })
+        return
+      }
+      const ok = await confirmDialog(
+        [
+          `Ce fichier contient :\n${liste(contenu)}`,
+          dejaPresents > 1 ? `${dejaPresents} lignes sont déjà dans votre compte : elles restent telles quelles.`
+            : dejaPresents === 1 ? '1 ligne est déjà dans votre compte : elle reste telle quelle.' : '',
+          ecartees,
+          avertissements.length ? `À savoir :\n${liste(avertissements)}` : '',
+        ].filter(Boolean).join('\n\n'),
+        { title: 'Importer ces données ?', confirmLabel: 'Importer', variant: 'default' },
+      )
+      if (!ok) return
+
+      const { ok: importe, corps: result } = await envoyer('/api/import')
+      // Page d'erreur du serveur au lieu d'une réponse : l'import a pu aboutir.
+      if (!result) throw new Error('Le serveur n’a pas confirmé l’import. Rechargez la page et vérifiez vos données avant de recommencer.')
+      if (!importe) throw new Error(result.error || "Impossible d'importer les données")
+      setAvertissementsImport(result.avertissements ?? [])
       toast({
         title: 'Import réussi',
         description: result.message || 'Données importées avec succès',
@@ -418,7 +378,7 @@ function ParametresContent() {
     } catch (err) {
       toast({
         variant: 'destructive',
-        title: 'Erreur',
+        title: 'Import impossible',
         description: err instanceof Error ? err.message : "Impossible d'importer les données",
       })
     } finally {
@@ -770,7 +730,7 @@ function ParametresContent() {
                     onChange={handleChange}
                     min="0.5"
                     max="5"
-                    step="0.5"
+                    step="any"
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -788,7 +748,7 @@ function ParametresContent() {
                   <ChampDecimalNombre id="jardin-defaultPlancheLargeur"
                     name="defaultPlancheLargeur"
                     value={settings.defaultPlancheLargeur}
-                    onNombre={(n) => setSettings((prev) => ({ ...prev, defaultPlancheLargeur: n ?? 0 }))}
+                    onNombre={(n) => changer({ defaultPlancheLargeur: n ?? 0 })}
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -797,7 +757,7 @@ function ParametresContent() {
                   <ChampDecimalNombre id="jardin-defaultPlancheLongueur"
                     name="defaultPlancheLongueur"
                     value={settings.defaultPlancheLongueur}
-                    onNombre={(n) => setSettings((prev) => ({ ...prev, defaultPlancheLongueur: n ?? 0 }))}
+                    onNombre={(n) => changer({ defaultPlancheLongueur: n ?? 0 })}
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -824,7 +784,7 @@ function ParametresContent() {
                       type="text"
                       value={settings.plancheColor}
                       onChange={(e) =>
-                        setSettings((prev) => ({ ...prev, plancheColor: e.target.value }))
+                        changer({ plancheColor: e.target.value })
                       }
                       className="flex-1 min-w-0 rounded-md border border-slate-300 px-3 py-2 text-sm"
                     />
@@ -844,7 +804,7 @@ function ParametresContent() {
                       type="text"
                       value={settings.plancheSelectedColor}
                       onChange={(e) =>
-                        setSettings((prev) => ({ ...prev, plancheSelectedColor: e.target.value }))
+                        changer({ plancheSelectedColor: e.target.value })
                       }
                       className="flex-1 min-w-0 rounded-md border border-slate-300 px-3 py-2 text-sm"
                     />
@@ -864,7 +824,7 @@ function ParametresContent() {
                       type="text"
                       value={settings.gridColor}
                       onChange={(e) =>
-                        setSettings((prev) => ({ ...prev, gridColor: e.target.value }))
+                        changer({ gridColor: e.target.value })
                       }
                       className="flex-1 min-w-0 rounded-md border border-slate-300 px-3 py-2 text-sm"
                     />
@@ -884,15 +844,19 @@ function ParametresContent() {
                   {saving ? 'Enregistrement...' : 'Enregistrer'}
                 </Button>
               </div>
-              {/* BUG #10 : indicateur de synchronisation serveur */}
-              {serverSynced === true && lastSyncedAt && (
-                <p className="text-xs text-emerald-600 text-right">
-                  ✓ Synchronisé sur le serveur ({lastSyncedAt.toLocaleTimeString('fr-FR')})
+              {etatReglages instanceof Date && (
+                <p className="text-xs text-emerald-700 text-right">
+                  ✓ À jour avec votre compte ({etatReglages.toLocaleTimeString('fr-FR')})
                 </p>
               )}
-              {serverSynced === false && (
-                <p className="text-xs text-amber-600 text-right">
-                  ⚠️ Préférences locales uniquement (perdues si vous changez de navigateur)
+              {etatReglages === 'non-lus' && (
+                <p className="text-xs text-amber-800 text-right">
+                  Les réglages de votre compte n’ont pas pu être relus. Ceux de ce navigateur sont affichés.
+                </p>
+              )}
+              {etatReglages === 'non-enregistres' && (
+                <p className="text-xs text-amber-800 text-right">
+                  Réglages pas encore enregistrés. Enregistrez de nouveau quand la connexion revient.
                 </p>
               )}
             </div>
@@ -1051,28 +1015,41 @@ function ParametresContent() {
           <CardHeader>
             <CardTitle>Export tabulaire (avancé)</CardTitle>
             <CardDescription>
-              Pour tableur ou analyse. Le CSV est une archive ZIP avec un fichier par table
-              (potager, verger, élevage, gestion…). Le JSON et l&apos;import partiel ne couvrent que
-              le potager : pour une vraie sauvegarde, utilisez « Sauvegarde complète » ci-dessus.
+              Pour un tableur, une analyse, ou pour reprendre une partie de vos données. Pour une
+              vraie sauvegarde, utilisez « Sauvegarde complète » ci-dessus.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
               <div className="space-y-3">
-                <h4 className="text-sm font-medium text-slate-900">Exporter (partiel)</h4>
+                <h4 className="text-sm font-medium text-slate-900">Exporter</h4>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" onClick={() => handleExport('json')} disabled={exporting}>
+                  <Button variant="outline" onClick={() => handleExport('json')} disabled={exporting} aria-describedby="contenu-export-json">
                     {exporting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
                     JSON
                   </Button>
-                  <Button variant="outline" onClick={() => handleExport('csv')} disabled={exporting}>
+                  <Button variant="outline" onClick={() => handleExport('csv')} disabled={exporting} aria-describedby="contenu-export-csv">
                     {exporting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
                     CSV (ZIP)
                   </Button>
                 </div>
+                <p id="contenu-export-json" className="text-sm text-slate-500">
+                  <strong className="font-medium text-slate-700">JSON</strong> : planches, cultures, récoltes avec leurs prix et
+                  le nom des clients, fertilisations, analyses de sol, objets du plan, et arbres du
+                  verger avec leur position GPS et leur prix d&apos;achat. Ni récoltes de fruits, ni
+                  élevage, ni comptabilité.
+                </p>
+                <p id="contenu-export-csv" className="text-sm text-slate-500">
+                  <strong className="font-medium text-slate-700">CSV (ZIP)</strong> : toutes vos données de ferme, un fichier par
+                  table. Il se lit dans un tableur et ne se réimporte pas.
+                </p>
               </div>
               <div className="space-y-3">
-                <h4 className="text-sm font-medium text-slate-900">Importer (partiel)</h4>
+                <h4 className="text-sm font-medium text-slate-900">Importer</h4>
+                <p className="text-sm text-slate-500">
+                  Relit un fichier exporté par le bouton « JSON ». Gleba vous montre ce qu&apos;il
+                  contient avant d&apos;importer. Ce que votre compte a déjà n&apos;est pas ajouté deux fois.
+                </p>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1089,6 +1066,14 @@ function ParametresContent() {
                 </Button>
               </div>
             </div>
+            {avertissementsImport.length > 0 && (
+              <div className="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                <p className="font-medium">À savoir sur cet import</p>
+                <ul className="mt-2 list-disc space-y-1 pl-5 [overflow-wrap:anywhere]">
+                  {avertissementsImport.map((texte) => <li key={texte}>{texte}</li>)}
+                </ul>
+              </div>
+            )}
           </CardContent>
         </Card>
             </PanneauParametres>
@@ -1148,10 +1133,22 @@ function ParametresContent() {
                   )}
                 </Button>
               </div>
-              <div className="p-3 bg-white border border-red-300 rounded-lg">
-                <p className="text-xs text-red-700">
-                  ⚠️ Cette action est <strong>irréversible</strong>. Exportez vos données avant si vous souhaitez les conserver.
+              <div className="p-3 bg-white border border-red-300 rounded-lg text-xs text-red-700">
+                <p>
+                  ⚠️ Cette action est <strong>irréversible</strong>. Avant, téléchargez ces deux fichiers dans
+                  « Sauvegardes et données » :
                 </p>
+                <ul className="mt-1 list-disc space-y-1 pl-5">
+                  <li>
+                    La sauvegarde complète garde tout ce qui est supprimé ici. Elle ne se restaure pas dans un
+                    compte qui a des animaux, des clients, des factures, des ventes ou des dépenses.
+                  </li>
+                  <li>
+                    L&apos;export « JSON » remet dans ce compte vos planches, cultures, récoltes du potager, objets
+                    du plan et arbres. Les récoltes de fruits, les opérations et les observations du verger, les
+                    produits transformés, les notes et les capteurs n&apos;y sont pas.
+                  </li>
+                </ul>
               </div>
 
               <div className="flex flex-col items-start justify-between gap-4 border-t border-red-200 pt-3 sm:flex-row">
@@ -1214,6 +1211,7 @@ function ParametresContent() {
         if (!deleting) setDeleteDialogOpen(nextOpen)
       }}>
         <DialogContent
+          lecture
           className="max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-w-[460px]"
           onCloseAutoFocus={(event) => {
             event.preventDefault()
@@ -1267,6 +1265,7 @@ function ParametresContent() {
         if (!deletingAccount) setDeleteAccountDialogOpen(nextOpen)
       }}>
         <DialogContent
+          lecture
           className="max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-w-[460px]"
           onCloseAutoFocus={(event) => {
             event.preventDefault()

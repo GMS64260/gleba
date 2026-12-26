@@ -112,7 +112,7 @@ describe('evaluerOccupationPlanche', () => {
       ...periode,
     })
     expect(verdict.verifie === false && verdict.longueurExcedentaire).toBe(
-      'Longueur de culture (30m) supérieure à la longueur de la planche (24m)'
+      'Longueur de culture (30 m) supérieure à la longueur de la planche (24 m)'
     )
   })
 })

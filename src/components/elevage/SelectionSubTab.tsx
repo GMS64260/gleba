@@ -27,7 +27,10 @@ import { confirmDialog } from "@/lib/global-dialog"
 import { useFiliereSelection, filiereMatch } from "@/lib/elevage/filiere-context"
 import { type Filiere } from "@/lib/elevage/filiere"
 import { especeBaseId } from "@/lib/elevage/espece-base"
+import { choixValable } from "@/lib/saisie/choix-valable"
 import type { TypeTestSante } from "@/lib/elevage/tests-sante"
+import { AvisConsultation, usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { jourCivilStocke } from "@/lib/jour-civil"
 
 type Animal = { id: number; nom: string | null; identifiant: string | null; sexe: string | null; race: string | null; especeAnimale?: { id: string; nom?: string | null; filiere: string | null } | null }
 type TestSante = { id: string; animalId: number; type: string; resultat: string | null; laboratoire: string | null; reference: string | null; date: string | null; notes: string | null }
@@ -107,19 +110,31 @@ function selConfig(filiere: Filiere): SelConfig {
 }
 
 export function SelectionSubTab() {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const filiereSel = useFiliereSelection()
   const cfg = selConfig(filiereSel === "equin" ? "equin" : filiereSel === "nac" ? "nac" : "compagnie")
   const [animaux, setAnimaux] = React.useState<Animal[]>([])
+  // Scope par filière d'atelier (ne mélange pas cheptel / compagnie / équin / NAC).
+  const animauxF = animaux.filter((a) => filiereMatch(filiereSel, a.especeAnimale?.filiere))
   // COI
-  const [femelleId, setFemelleId] = React.useState("")
-  const [maleId, setMaleId] = React.useState("")
+  const [femelleChoisie, setFemelleId] = React.useState("")
+  const [maleChoisi, setMaleId] = React.useState("")
+  const femelles = animauxF.filter((a) => a.sexe === "femelle")
+  const femelleId = choixValable(femelles, femelleChoisie)
+  // Le mâle est restreint à la même espèce de base que la femelle choisie.
+  const femelleSel = femelles.find((a) => String(a.id) === femelleId)
+  const baseFem = femelleSel ? especeBaseId(femelleSel.especeAnimale?.id ?? "") : null
+  const males = animauxF.filter((a) => a.sexe === "male" && (!baseFem || especeBaseId(a.especeAnimale?.id ?? "") === baseFem))
+  const maleId = choixValable(males, maleChoisi)
   const [coi, setCoi] = React.useState<ReponseConsanguinite | null>(null)
   const [coiLoading, setCoiLoading] = React.useState(false)
   // Tests
-  const [testAnimalId, setTestAnimalId] = React.useState("")
+  const [animalVu, setTestAnimalId] = React.useState("")
+  const testAnimalId = choixValable(animauxF, animalVu)
   const [tests, setTests] = React.useState<TestSante[]>([])
   const [form, setForm] = React.useState(EMPTY_TEST)
+  const animalTest = choixValable(animauxF, form.animalId)
   const [isSubmittingTest, setIsSubmittingTest] = React.useState(false)
   const [ped, setPed] = React.useState(EMPTY_PED)
   // Animal auquel appartient le pedigree affiché. Tant qu'il diffère de
@@ -170,7 +185,7 @@ export function SelectionSubTab() {
         versionPed.retenir(d ?? null)
         setPed(d ? {
           numeroLof: d.numeroLof ?? "", cotation: d.cotation != null ? String(d.cotation) : "",
-          confirmationLof: !!d.confirmationLof, dateConfirmation: d.dateConfirmation ? d.dateConfirmation.split("T")[0] : "", titres: d.titres ?? "",
+          confirmationLof: !!d.confirmationLof, dateConfirmation: jourCivilStocke(d.dateConfirmation) ?? "", titres: d.titres ?? "",
         } : EMPTY_PED)
         setPedPour(testAnimalId)
       })
@@ -179,35 +194,41 @@ export function SelectionSubTab() {
       .catch(() => {})
     return () => { annule = true }
   }, [testAnimalId, versionPed])
-  // Un résultat de compatibilité ne vaut que pour le couple qui l'a produit.
-  React.useEffect(() => { setCoi(null) }, [femelleId, maleId])
+  // Un résultat de compatibilité ne vaut que pour le couple qui l'a produit :
+  // une réponse arrivée après un changement d'animal ne s'affiche plus.
+  const demandeCoi = React.useRef(0)
+  React.useEffect(() => { demandeCoi.current++; setCoi(null); setCoiLoading(false) }, [femelleId, maleId])
 
   const lancerCoi = async () => {
     if (!femelleId || !maleId) { toast({ variant: "destructive", title: "Choisissez la femelle et le mâle" }); return }
+    const n = ++demandeCoi.current
     setCoiLoading(true); setCoi(null)
     try {
       const r = await fetch(`/api/elevage/consanguinite?femelleId=${femelleId}&maleId=${maleId}&generations=4`)
-      const j = await r.json()
-      if (!r.ok) { toast({ variant: "destructive", title: "Erreur", description: j?.error }); return }
+      const j = await r.json().catch(() => null)
+      if (n !== demandeCoi.current) return
+      if (!r.ok || !j) { toast({ variant: "destructive", title: "Vérification impossible", description: j?.error ?? "Réessayez dans un instant." }); return }
       setCoi(j)
-    } finally { setCoiLoading(false) }
+    } catch {
+      if (n === demandeCoi.current) toast({ variant: "destructive", title: "Vérification impossible", description: "Connexion interrompue, réessayez." })
+    } finally { if (n === demandeCoi.current) setCoiLoading(false) }
   }
 
   const ajouterTest = async (e: React.FormEvent) => {
     e.preventDefault()
     if (isSubmittingTest) return
-    if (!form.animalId || !form.type) { toast({ variant: "destructive", title: "Animal et type requis" }); return }
+    if (!animalTest || !form.type) { toast({ variant: "destructive", title: "Animal et type requis" }); return }
     setIsSubmittingTest(true)
     try {
       const res = await fetch("/api/elevage/tests-sante", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, animalId: Number(form.animalId) }),
+        body: JSON.stringify({ ...form, animalId: Number(animalTest) }),
       })
       if (!res.ok) { const j = await res.json().catch(() => null); toast({ variant: "destructive", title: "Erreur", description: j?.error }); return }
       toast({ title: "Test enregistré" })
       setForm((f) => ({ ...EMPTY_TEST, animalId: f.animalId, type: f.type }))
-      if (String(form.animalId) === testAnimalId) chargerTests(testAnimalId)
-      else setTestAnimalId(String(form.animalId))
+      if (animalTest === testAnimalId) chargerTests(testAnimalId)
+      else setTestAnimalId(animalTest)
     } finally {
       setIsSubmittingTest(false)
     }
@@ -245,13 +266,6 @@ export function SelectionSubTab() {
     }
   }
 
-  // Scope par filière d'atelier (ne mélange pas cheptel / compagnie / équin / NAC).
-  const animauxF = animaux.filter((a) => filiereMatch(filiereSel, a.especeAnimale?.filiere))
-  // Pour le COI : le mâle est restreint à la même espèce de base que la femelle choisie.
-  const femelleSel = animauxF.find((a) => String(a.id) === femelleId)
-  const baseFem = femelleSel ? especeBaseId(femelleSel.especeAnimale?.id ?? "") : null
-  const femelles = animauxF.filter((a) => a.sexe === "femelle")
-  const males = animauxF.filter((a) => a.sexe === "male" && (!baseFem || especeBaseId(a.especeAnimale?.id ?? "") === baseFem))
   const hint = cfg.testTypes.find((t) => t.v === form.type)?.hint
 
   return (
@@ -285,10 +299,11 @@ export function SelectionSubTab() {
           <CardDescription>{cfg.testsDescription}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          {!peutEcrire && <AvisConsultation />}
           <form onSubmit={ajouterTest} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6 items-end">
             <div className="space-y-1 lg:col-span-2">
               <Label className="text-xs">Animal</Label>
-              <AnimalCombobox animaux={animauxF} value={form.animalId} onChange={(v) => setForm((f) => ({ ...f, animalId: v }))} placeholder="N° ou nom…" emptyLabel="Choisir…" />
+              <AnimalCombobox animaux={animauxF} value={animalTest} onChange={(v) => setForm((f) => ({ ...f, animalId: v }))} placeholder="N° ou nom…" emptyLabel="Choisir…" />
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Type</Label>
@@ -300,7 +315,7 @@ export function SelectionSubTab() {
             <div className="space-y-1"><Label className="text-xs">Résultat</Label><Input className="h-9" value={form.resultat} onChange={(e) => setForm((f) => ({ ...f, resultat: e.target.value }))} placeholder={hint} /></div>
             <div className="space-y-1"><Label className="text-xs">Labo</Label><Input className="h-9" value={form.laboratoire} onChange={(e) => setForm((f) => ({ ...f, laboratoire: e.target.value }))} /></div>
             <div className="space-y-1"><Label className="text-xs">Date</Label><Input className="h-9" type="date" value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
-            <div className="lg:col-span-6"><Button type="submit" size="sm" disabled={isSubmittingTest || !form.animalId}><Plus className="h-4 w-4 mr-1" />{isSubmittingTest ? "Enregistrement..." : "Ajouter le test"}</Button></div>
+            <div className="lg:col-span-6"><Button type="submit" size="sm" disabled={!peutEcrire || isSubmittingTest || !animalTest}><Plus className="h-4 w-4 mr-1" />{isSubmittingTest ? "Enregistrement..." : "Ajouter le test"}</Button></div>
           </form>
 
           <div className="space-y-2">
@@ -319,7 +334,7 @@ export function SelectionSubTab() {
                       <Badge variant="outline" className="text-xs">{typeLabel(t.type)}</Badge>
                       <span className="font-medium">{t.resultat || "—"}</span>
                       <span className="text-xs text-muted-foreground flex-1">{[t.laboratoire, t.reference, t.date ? new Date(t.date).toLocaleDateString("fr-FR") : null].filter(Boolean).join(" · ")}</span>
-                      <Button variant="ghost" size="sm" className="text-red-600" onClick={() => supprimerTest(t)}><Trash2 className="h-4 w-4" /></Button>
+                      {peutEcrire && <Button variant="ghost" size="sm" className="text-red-600" onClick={() => supprimerTest(t)} aria-label={`Supprimer le test ${typeLabel(t.type)}`}><Trash2 className="h-4 w-4" /></Button>}
                     </div>
                   ))}
                 </div>
@@ -334,11 +349,11 @@ export function SelectionSubTab() {
                 {/* Champs fermés tant que la fiche n'est pas chargée : sur connexion lente,
                     la réponse remplaçait le numéro en cours de saisie (D188). */}
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end" aria-busy={pedPour !== testAnimalId}>
-                  <div className="space-y-1"><Label className="text-xs">{cfg.registreLabel}</Label><Input className="h-9" disabled={pedPour !== testAnimalId} value={ped.numeroLof} onChange={(e) => setPed((p) => ({ ...p, numeroLof: e.target.value }))} /></div>
+                  <div className="space-y-1"><Label className="text-xs">{cfg.registreLabel}</Label><Input className="h-9" disabled={!peutEcrire || pedPour !== testAnimalId} value={ped.numeroLof} onChange={(e) => setPed((p) => ({ ...p, numeroLof: e.target.value }))} /></div>
                   {cfg.showCotation && (
                     <div className="space-y-1">
                       <Label className="text-xs">Cotation (1-6)</Label>
-                      <Select disabled={pedPour !== testAnimalId} value={ped.cotation || "__none__"} onValueChange={(v) => setPed((p) => ({ ...p, cotation: v === "__none__" ? "" : v }))}>
+                      <Select disabled={!peutEcrire || pedPour !== testAnimalId} value={ped.cotation || "__none__"} onValueChange={(v) => setPed((p) => ({ ...p, cotation: v === "__none__" ? "" : v }))}>
                         <SelectTrigger className="h-9"><SelectValue placeholder="—" /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="__none__">—</SelectItem>
@@ -347,10 +362,10 @@ export function SelectionSubTab() {
                       </Select>
                     </div>
                   )}
-                  <div className="space-y-1"><Label className="text-xs">Confirmation</Label><label className="flex h-9 items-center gap-2 text-sm"><input type="checkbox" disabled={pedPour !== testAnimalId} checked={ped.confirmationLof} onChange={(e) => setPed((p) => ({ ...p, confirmationLof: e.target.checked }))} />{cfg.confirmationLabel}</label></div>
-                  <div className="space-y-1"><Label className="text-xs">Date confirmation</Label><Input className="h-9" type="date" disabled={pedPour !== testAnimalId} value={ped.dateConfirmation} onChange={(e) => setPed((p) => ({ ...p, dateConfirmation: e.target.value }))} /></div>
-                  <div className="space-y-1 lg:col-span-3"><Label className="text-xs">{cfg.titresLabel}</Label><Input className="h-9" disabled={pedPour !== testAnimalId} value={ped.titres} onChange={(e) => setPed((p) => ({ ...p, titres: e.target.value }))} placeholder={cfg.titresPlaceholder} /></div>
-                  <div><Button size="sm" onClick={savePed} disabled={isSavingPed || pedPour !== testAnimalId}>{isSavingPed ? "Enregistrement…" : pedPour !== testAnimalId ? "Chargement…" : "Enregistrer"}</Button></div>
+                  <div className="space-y-1"><Label className="text-xs">Confirmation</Label><label className="flex h-9 items-center gap-2 text-sm"><input type="checkbox" disabled={!peutEcrire || pedPour !== testAnimalId} checked={ped.confirmationLof} onChange={(e) => setPed((p) => ({ ...p, confirmationLof: e.target.checked }))} />{cfg.confirmationLabel}</label></div>
+                  <div className="space-y-1"><Label className="text-xs">Date confirmation</Label><Input className="h-9" type="date" disabled={!peutEcrire || pedPour !== testAnimalId} value={ped.dateConfirmation} onChange={(e) => setPed((p) => ({ ...p, dateConfirmation: e.target.value }))} /></div>
+                  <div className="space-y-1 lg:col-span-3"><Label className="text-xs">{cfg.titresLabel}</Label><Input className="h-9" disabled={!peutEcrire || pedPour !== testAnimalId} value={ped.titres} onChange={(e) => setPed((p) => ({ ...p, titres: e.target.value }))} placeholder={cfg.titresPlaceholder} /></div>
+                  <div><Button size="sm" onClick={savePed} disabled={!peutEcrire || isSavingPed || pedPour !== testAnimalId}>{isSavingPed ? "Enregistrement…" : pedPour !== testAnimalId ? "Chargement…" : "Enregistrer"}</Button></div>
                 </div>
               </div>
             )}

@@ -6,6 +6,7 @@
 
 import { arrondiCentimes, arrondiEuros } from "@/lib/comptabilite/arrondi"
 import * as React from "react"
+import { useSearchParams } from "next/navigation"
 import { ReglementVente, paiementVenteInitial } from "./ReglementVente"
 import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
 import { EchecChargement } from './EchecChargement'
@@ -56,6 +57,8 @@ import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
 import { labelStatutRecolteArbre, recolteArbreAVenir, resteLotRecolteArbre } from '@/lib/verger/statut-recolte-arbre'
 import { refusProductionBoisFuture, refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
 import { estTypeArbreFruitier } from '@/lib/verger/types-arbre'
+import { apresChangementDeChoix } from '@/lib/saisie/changement-de-choix'
+import { jourCivilStocke } from '@/lib/jour-civil'
 // QA cmsjhmi58 puis cmvnp0dm9 — type et volume d'un lot de bois affichés par
 // la source partagée avec la facture (« Élagage », « 0,2 m³ »), jamais par la
 // valeur technique.
@@ -198,9 +201,26 @@ function labelDestinationBois(destination: string | null): string {
 // Main component
 // ============================================================
 
+const SOUS_ONGLETS: readonly string[] = ["recoltes", "bois", "transformes"]
+
 export function ProductionsTab() {
+  // Sous-onglet porté par l'adresse (`?sub=bois`) : le lien du guide vers le
+  // bois ouvrait les récoltes de fruits (FB-I21D3Q). Sans lui, le dernier
+  // sous-onglet consulté revient (mémoire de `Tabs`).
+  const demande = useSearchParams()?.get("sub") ?? ""
+  const [onglet, setOnglet] = React.useState(SOUS_ONGLETS.includes(demande) ? demande : "recoltes")
+  React.useEffect(() => {
+    if (SOUS_ONGLETS.includes(demande)) setOnglet(demande)
+  }, [demande])
+  const choisirOnglet = (choix: string) => {
+    setOnglet(choix)
+    const params = new URLSearchParams(window.location.search)
+    params.set("sub", choix)
+    updateDashboardSearchParams(params, "replace")
+  }
+
   return (
-    <Tabs defaultValue="recoltes" className="space-y-4">
+    <Tabs value={onglet} onValueChange={choisirOnglet} className="space-y-4">
       {/* Trois onglets dépassent 390 px : ils passent à la ligne plutôt que
           d'élargir la page (sonde de production du 2026-10-30). */}
       <TabsList className="flex-wrap h-auto gap-y-1">
@@ -415,7 +435,7 @@ function RecoltesFruitsSubTab() {
       return
     }
     // Même contrôle qu'au serveur, si la date ou l'arbre change (FB-EFZIYD, FB-LSBHGO).
-    const dateChange = !editingRecolte || editingRecolte.date.slice(0, 10) !== dateSoumise
+    const dateChange = !editingRecolte || jourCivilStocke(editingRecolte.date) !== dateSoumise
     const arbreChange = !editingRecolte || editingRecolte.arbreId.toString() !== newRecolte.arbreId
     const refusDate = (dateChange && dateSoumise > todayLocalISO() ? refusRecolteArbreFuture(dateSoumise) ?? "Datez la récolte au plus tard aujourd’hui." : null)
       ?? (dateSoumise && (dateChange || arbreChange) ? refusRecolteAvantPlantation(dateSoumise, arbres.find((a) => a.id.toString() === newRecolte.arbreId)?.datePlantation) : null)
@@ -518,11 +538,11 @@ function RecoltesFruitsSubTab() {
     setEditingRecolte(r)
     setNewRecolte({
       arbreId: r.arbreId.toString(),
-      date: r.date ? r.date.slice(0, 10) : todayLocalISO(),
+      date: jourCivilStocke(r.date) ?? todayLocalISO(),
       quantite: String(r.quantite),
       qualite: r.qualite ?? "",
       prixKg: r.prixKg != null ? String(r.prixKg) : "",
-      datePeremption: r.datePeremption ? r.datePeremption.slice(0, 10) : "",
+      datePeremption: jourCivilStocke(r.datePeremption) ?? "",
       notes: retirerMarqueSaison(r.notes) ?? "",
       statutBioSnapshot: r.statutBioSnapshot ?? "",
       parcelleId: r.parcelleId ?? "",
@@ -534,15 +554,15 @@ function RecoltesFruitsSubTab() {
     setShowDialog(true)
   }
 
-  // Sélection d'un arbre : la parcelle d'origine suit celle de l'arbre, sauf
-  // si l'utilisateur en a déjà choisi une autre à la main.
+  // Sélection d'un arbre : la parcelle d'origine est la sienne. S'il n'en a pas,
+  // seule une parcelle choisie à la main reste : celle de l'arbre précédent
+  // donnait au lot un autre numéro et un autre statut bio.
   const choisirArbre = (arbreId: string) => {
-    const arbre = arbresFruitiers.find((a) => a.id.toString() === arbreId)
-    const parcelleArbre = arbre?.parcelleGeo?.id ?? ""
+    const parcelleDe = (id: string) => arbresFruitiers.find((a) => a.id.toString() === id)?.parcelleGeo?.id ?? ""
     setNewRecolte((courant) => ({
       ...courant,
       arbreId,
-      parcelleId: parcelleArbre || courant.parcelleId,
+      parcelleId: parcelleDe(arbreId) || apresChangementDeChoix(courant.parcelleId, parcelleDe(courant.arbreId), ""),
     }))
   }
 
@@ -639,7 +659,7 @@ function RecoltesFruitsSubTab() {
     if (sortieEnCours) return
     setSortieEnCours(true)
     try {
-      if (!(await confirmDialog(`Annuler ${sortie.statut === 'perte' ? 'cette perte' : 'cet usage interne'} de ${sortie.quantite} kg ? La quantité revient en stock.`))) return
+      if (!(await confirmDialog(`Annuler ${sortie.statut === 'perte' ? 'cette perte' : 'cet usage interne'} de ${formatNombre(sortie.quantite, 3)} kg ? La quantité revient en stock.`))) return
       const res = await fetch(`/api/arbres/recoltes/${lotId}/sorties/${encodeURIComponent(sortie.id)}`, { method: 'DELETE' })
       if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.error || `Erreur ${res.status}`) }
       toast({ title: 'Sortie annulée', description: 'La quantité est revenue en stock.' })
@@ -653,7 +673,7 @@ function RecoltesFruitsSubTab() {
     setSortieEnCours(true)
     try {
       const lot = stockRecoltes.find(r => r.id === id)
-      if (!lot || !(await confirmDialog(`Enregistrer ${lot.quantite} kg ${statut === 'perte' ? 'en perte' : 'en usage interne'} ? Cette sortie sera conservée dans l’historique.`))) return
+      if (!lot || !(await confirmDialog(`Enregistrer ${formatNombre(lot.quantite, 3)} kg ${statut === 'perte' ? 'en perte' : 'en usage interne'} ? Cette sortie sera conservée dans l’historique.`))) return
       const res = await fetch(`/api/arbres/recoltes/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ statut, quantite: lot.quantite, cleIdempotence: crypto.randomUUID() }) })
       if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.error || `Erreur ${res.status}`) }
@@ -797,7 +817,7 @@ function RecoltesFruitsSubTab() {
                     <TableRow key={r.id} className={r.datePeremption && joursAvantPeremptionLot(r.datePeremption, now) < 0 ? "bg-red-50" : ""}>
                       <TableCell>{celluleDate(r)}{recolteArbreAVenir(r) && <Badge variant="outline" className="ml-1 border-amber-300 bg-amber-50 text-xs text-amber-800">Date à venir</Badge>}</TableCell>
                       <TableCell className="font-medium">{r.arbre.nom}{r.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}</TableCell>
-                      <TableCell className="text-right">{r.quantite} kg</TableCell>
+                      <TableCell className="text-right">{formatNombre(r.quantite, 3)} kg</TableCell>
                       <TableCell className="capitalize">{r.qualite || "-"}</TableCell>
                       <TableCell className="text-right">{r.prixKg ? `${formatNombre(r.prixKg, 2)} €` : "-"}</TableCell>
                       <TableCell>
@@ -866,7 +886,7 @@ function RecoltesFruitsSubTab() {
                     <TableRow key={r.id}>
                       <TableCell>{new Date(r.date).toLocaleDateString("fr-FR")}</TableCell>
                       <TableCell className="font-medium">{r.arbre.nom}{r.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}</TableCell>
-                      <TableCell className="text-right">{r.quantite} kg</TableCell>
+                      <TableCell className="text-right">{formatNombre(r.quantite, 3)} kg</TableCell>
                       <TableCell className="text-right">{r.prixKg ? `${formatNombre(r.prixKg, 2)} €` : "-"}</TableCell>
                       <TableCell className="text-right font-bold">{r.prixTotal ? `${formatNombre(r.prixTotal, 2)} €` : "-"}</TableCell>
                       <TableCell>{r.clientNom || "-"}</TableCell>
@@ -920,7 +940,7 @@ function RecoltesFruitsSubTab() {
                     <TableRow key={r.cleHistorique}>
                       <TableCell>{celluleDate(r)}</TableCell>
                       <TableCell className="font-medium">{r.arbre.nom}{r.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}</TableCell>
-                      <TableCell className="text-right">{r.quantite} kg</TableCell>
+                      <TableCell className="text-right">{formatNombre(r.quantite, 3)} kg</TableCell>
                       <TableCell className="capitalize">{r.qualite || "-"}</TableCell>
                       <TableCell>
                         <Badge variant={r.statut === "perte" ? "destructive" : "outline"}>
@@ -1226,7 +1246,7 @@ function RecoltesFruitsSubTab() {
           {selectedRecolte && (
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                {selectedRecolte.arbre.nom} - {selectedRecolte.quantite} kg
+                {selectedRecolte.arbre.nom} - {formatNombre(selectedRecolte.quantite, 3)} kg
               </p>
               <div>
                 <Label>Client</Label>
@@ -1737,7 +1757,7 @@ function ProductionBoisSubTab() {
                           <Button variant="ghost" size="sm" disabled={isSubmitting} onClick={() => openUtiliseDialog(p)}>
                             Utiliser
                           </Button>
-                          <Button variant="ghost" size="sm" disabled={!!p.figeCommercial} onClick={() => handleDelete(p.id)}>
+                          <Button variant="ghost" size="sm" disabled={!!p.figeCommercial} onClick={() => handleDelete(p.id)} aria-label={`Supprimer : ${libelleTypeBois(p.type)} du ${new Date(p.date).toLocaleDateString("fr-FR")}`}>
                             <Trash2 className="h-4 w-4 text-red-500" />
                           </Button>
                         </div>
@@ -1783,7 +1803,7 @@ function ProductionBoisSubTab() {
                       <TableCell>
                         {p.factureId ? (
                           <Link href={`/comptabilite/factures?id=${p.factureId}`}>
-                            <Button variant="ghost" size="sm">
+                            <Button variant="ghost" size="sm" aria-label={`Voir la facture de la vente : ${libelleTypeBois(p.type)}`}>
                               <FileText className="h-4 w-4" />
                             </Button>
                           </Link>

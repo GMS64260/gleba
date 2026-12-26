@@ -570,7 +570,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           <CardHeader className="pb-1 pt-3 px-4">
             <CardDescription className={`${kpiSubtleClass("neutre")} text-xs`}>Surface verger</CardDescription>
             <CardTitle className="text-2xl">
-              {loading ? <Skeleton className="h-8 w-16 bg-slate-500" /> : `${data?.stats.surfaceVergerHa ?? 0} ha`}
+              {loading ? <Skeleton className="h-8 w-16 bg-slate-500" /> : `${formatNombre(data?.stats.surfaceVergerHa ?? 0, 4)} ha`}
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
@@ -599,7 +599,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           <CardHeader className="pb-1 pt-3 px-4">
             <CardDescription className={`${kpiSubtleClass("revenu")} text-xs`}>Récoltes fruits {year}</CardDescription>
             <CardTitle className="text-2xl">
-              {loading ? <Skeleton className="h-8 w-16 bg-emerald-400" /> : `${data?.stats.recoltesFruitsAnnee || 0} kg`}
+              {loading ? <Skeleton className="h-8 w-16 bg-emerald-400" /> : `${formatNombre(data?.stats.recoltesFruitsAnnee ?? 0, 3)} kg`}
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
@@ -819,7 +819,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                     <XAxis dataKey="mois" tick={{ fontSize: 10 }} interval={0} />
                     <YAxis tick={{ fontSize: 12 }} />
                     <Tooltip
-                      formatter={(value) => [`${value} kg`, "Récolte"]}
+                      formatter={(value) => [`${formatNombre(Number(value), 3)} kg`, "Récolte"]}
                       labelStyle={{ fontWeight: "bold" }}
                     />
                     <Area
@@ -853,7 +853,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                     <XAxis dataKey="mois" tick={{ fontSize: 10 }} interval={0} />
                     <YAxis tick={{ fontSize: 12 }} />
                     <Tooltip
-                      formatter={(value) => [`${value} m³`, "Volume"]}
+                      formatter={(value) => [`${formatNombre(Number(value), 3)} m³`, "Volume"]}
                       labelStyle={{ fontWeight: "bold" }}
                     />
                     <Bar dataKey="volumeM3" fill="#d97706" radius={[4, 4, 0, 0]} />
@@ -928,7 +928,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                       width={100}
                     />
                     <Tooltip
-                      formatter={(value) => [`${value} kg`, "Récolte"]}
+                      formatter={(value) => [`${formatNombre(Number(value), 3)} kg`, "Récolte"]}
                     />
                     <Bar dataKey="quantite" fill="#22c55e" radius={[0, 4, 4, 0]} />
                   </BarChart>
@@ -1038,6 +1038,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                   variant="ghost"
                   size="sm"
                   className="text-muted-foreground"
+                  aria-expanded={fenetresDepasseesDepliees}
                   onClick={() => setFenetresDepasseesDepliees((prev) => !prev)}
                 >
                   {fenetresDepasseesDepliees ? (

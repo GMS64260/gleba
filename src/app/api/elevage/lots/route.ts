@@ -416,7 +416,8 @@ export async function DELETE(request: NextRequest) {
         _count: {
           select: {
             animaux: true,
-            abattages: true,
+            // Annulé, un abattage n'est plus ni dans la liste ni au registre.
+            abattages: { where: { annule: false } },
             productionsOeufs: true,
             productionsRuche: true,
             collectesLait: true,

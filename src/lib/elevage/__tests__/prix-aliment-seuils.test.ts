@@ -6,8 +6,8 @@ describe("verifierPrixAliment", () => {
     const r = verifierPrixAliment(22, "granules")
     expect(r.ok).toBe(false)
     expect(r.seuil).toBe(2.0)
-    expect(r.message).toContain("22.00")
-    expect(r.message).toContain("≤ 2.00")
+    expect(r.message).toContain("(22 €/kg")
+    expect(r.message).toContain("≤ 2 €/kg")
   })
 
   it("0,50 €/kg granulés → ok", () => {

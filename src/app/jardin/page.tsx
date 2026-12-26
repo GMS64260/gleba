@@ -6,6 +6,7 @@
 
 import { useDernierChargeur } from "@/hooks/use-chargement"
 import { grilleDansLePlan, placerPlanches, positionsEnGrille } from "@/lib/jardin/grille-planches"
+import { comparerTexte } from "@/lib/recherche/texte"
 import { useMenuOuvertAuClic } from "@/hooks/use-menu-ouvert-au-clic"
 import type { AssociationEvaluable } from "@/lib/associations-alertes"
 import { liaisonEntrePlanches } from "@/lib/associations-voisinage"
@@ -100,6 +101,7 @@ import {
 
 // Garde-fou de la duplication en lot, planches et objets : borne de la route.
 import { MAX_COPIES_PLANCHE } from "@/lib/planches/copie"
+import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 
 // Palier 4 (perf) : dialogs lourds chargés à la demande, hors du bundle
 // initial de l'éditeur (le plus gros écran client de l'app).
@@ -116,7 +118,7 @@ import { useToast } from "@/hooks/use-toast"
 import { useSettings } from "@/hooks/use-settings"
 import { confirmDialog } from "@/lib/global-dialog"
 import { todayLocalISO, formatNombre } from '@/lib/format-utils'
-import { jourLocalISO } from "@/lib/jour-civil"
+import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
 import { Textarea } from "@/components/ui/textarea"
 import { parcelleCompatibleVerger } from "@/lib/verger/lot-arbres"
 import { parcelleAutoSelectionnee } from "@/lib/jardin/auto-selection"
@@ -126,6 +128,7 @@ import { libelleVarieteOption } from "@/lib/verger/variete-arbre"
 import { ChampPorteGreffe } from "@/components/verger/ChampPorteGreffe"
 import { MenuDuplicationArbre } from "@/components/verger/MenuDuplicationArbre"
 import { rangJourAnnee } from "@/lib/dates/jours-civils"
+import { actionnable } from "@/lib/clavier"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface PlancheWithCulture {
@@ -432,7 +435,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
     vue.active = true
     return () => { vue.active = false }
   }, [vue])
-  const settings = useSettings(selectedParcelleId)
+  const settings = useSettings()
   const [planches, setPlanches] = React.useState<PlancheWithCulture[]>([])
   const [objets, setObjets] = React.useState<ObjetJardin[]>([])
   const [arbres, setArbres] = React.useState<Arbre[]>([])
@@ -620,12 +623,16 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
   const [newObjet, setNewObjet] = React.useState({ nom: "", type: "allee", largeur: 0.5, longueur: 5, parcelleGeoId: "" })
   const [newArbre, setNewArbre] = React.useState({ nom: "", type: "fruitier", espece: "", variete: "", fournisseur: "", envergure: 2, envergureAdulte: "" })
 
-  // Mettre à jour les valeurs par défaut quand les settings changent
+  // Reprendre les réglages lus après le montage, sans toucher à une saisie en cours.
+  const defautsPlanche = React.useRef({ largeur: newPlanche.largeur, longueur: newPlanche.longueur })
   React.useEffect(() => {
+    const anciens = defautsPlanche.current
+    const defauts = { largeur: settings.defaultPlancheLargeur, longueur: settings.defaultPlancheLongueur }
+    defautsPlanche.current = defauts
     setNewPlanche(prev => ({
       ...prev,
-      largeur: prev.nom ? prev.largeur : settings.defaultPlancheLargeur,
-      longueur: prev.nom ? prev.longueur : settings.defaultPlancheLongueur,
+      largeur: prev.nom || prev.largeur !== anciens.largeur ? prev.largeur : defauts.largeur,
+      longueur: prev.nom || prev.longueur !== anciens.longueur ? prev.longueur : defauts.longueur,
     }))
   }, [settings.defaultPlancheLargeur, settings.defaultPlancheLongueur])
 
@@ -1020,27 +1027,27 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
   const arbreEspeceOptions = React.useMemo(() => {
     const userEspeces = arbres.map(a => a.espece).filter(Boolean) as string[]
     return [...new Set([...arbreEspecesRef, ...userEspeces])]
-      .sort()
+      .sort(comparerTexte)
       .map(v => ({ value: v, label: v }))
   }, [arbres, arbreEspecesRef])
 
   const arbreVarieteOptions = React.useMemo(() => {
     const userVarietes = arbres.map(a => a.variete).filter(Boolean) as string[]
     return [...new Set([...arbreVarietesRef, ...userVarietes])]
-      .sort()
+      .sort(comparerTexte)
       .map(v => ({ value: v, label: v }))
   }, [arbres, arbreVarietesRef])
 
   const arbreFournisseurOptions = React.useMemo(() => {
     const userFournisseurs = arbres.map(a => a.fournisseur).filter(Boolean) as string[]
     return [...new Set([...arbreFournisseursRef, ...userFournisseurs])]
-      .sort()
+      .sort(comparerTexte)
       .map(v => ({ value: v, label: v }))
   }, [arbres, arbreFournisseursRef])
 
   const arbrePortGreffeOptions = React.useMemo(() => {
     const valeurs = arbres.map(a => a.porteGreffeRef?.nom ?? a.portGreffe).filter(Boolean) as string[]
-    return [...new Set(valeurs)].sort()
+    return [...new Set(valeurs)].sort(comparerTexte)
   }, [arbres])
 
   // Charger planches et objets quand la parcelle change
@@ -1306,6 +1313,15 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
   const selectedPlancheData = isLoading ? undefined : planches.find(p => p.id === selectedPlanche)
   const selectedObjetData = objets.find(o => o.id === selectedObjet)
   const selectedArbreData = arbres.find(a => a.id === selectedArbre)
+  // Pas un vrai `<button>` : en consultation, le panneau est verrouillé, et on
+  // doit encore pouvoir le refermer.
+  const boutonDeselection = (
+    <Button asChild variant="ghost" size="icon" className="hidden cursor-pointer lg:inline-flex">
+      <span aria-label="Désélectionner cet élément" {...actionnable(() => setSelection([]))}>
+        <X className="h-4 w-4" />
+      </span>
+    </Button>
+  )
   const nomSelection = selectedPlancheData?.nom || selectedPlancheData?.id || selectedObjetData?.nom || (selectedObjetData ? labelTypeObjet(selectedObjetData.type) : null) || selectedArbreData?.nom || (selection.length > 1 ? selection.length + ' éléments' : 'Sélection')
 
   // Parcelles proposées pour rattacher l'arbre sélectionné (mêmes règles que
@@ -2401,7 +2417,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
     setTool('select')
     toast({
       title: "Échelle calibrée",
-      description: `1 pixel de l'image = ${reglages.scale.toFixed(3)} m. Le plan respecte maintenant l'échelle réelle.`,
+      description: `1 pixel de l'image = ${formatNombre(reglages.scale, 3)} m. Le plan respecte maintenant l'échelle réelle.`,
     })
   }
 
@@ -2680,16 +2696,18 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
             >
               <Ruler className="h-4 w-4" />
             </Button>
-            <Button
-              variant={tool === 'fond' ? "default" : "outline"}
-              size="icon"
-              onClick={() => setTool(t => t === 'fond' ? 'select' : 'fond')}
-              disabled={!fond}
-              aria-label="Déplacer l'image de fond"
-              title={fond ? "Déplacer l'image de fond pour la caler sous les planches" : "Importez d'abord une image de fond"}
-            >
-              <Move className="h-4 w-4" />
-            </Button>
+            {peutEcrire && (
+              <Button
+                variant={tool === 'fond' ? "default" : "outline"}
+                size="icon"
+                onClick={() => setTool(t => t === 'fond' ? 'select' : 'fond')}
+                disabled={!fond}
+                aria-label="Déplacer l'image de fond"
+                title={fond ? "Déplacer l'image de fond pour la caler sous les planches" : "Importez d'abord une image de fond"}
+              >
+                <Move className="h-4 w-4" />
+              </Button>
+            )}
             <Button
               variant="outline"
               size="icon"
@@ -2726,10 +2744,12 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
               <Plus className="h-4 w-4 mr-2" />
               Arbre
             </Button>
-            <Button variant="outline" size="sm" onClick={handleReset}>
-              <RotateCcw className="h-4 w-4 mr-2" />
-              Réorg.
-            </Button>
+            {peutEcrire && (
+              <Button variant="outline" size="sm" onClick={handleReset}>
+                <RotateCcw className="h-4 w-4 mr-2" />
+                Réorg.
+              </Button>
+            )}
             {saving && (
               <span className="text-xs text-muted-foreground animate-pulse">Sauvegarde...</span>
             )}
@@ -2803,7 +2823,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
             >
               <Ruler className="h-4 w-4" />
             </Button>
-            {fond && (
+            {fond && peutEcrire && (
               <Button
                 variant={tool === 'fond' ? "default" : "outline"}
                 size="icon"
@@ -2844,10 +2864,14 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                 <DropdownMenuItem onSelect={handleExportPng} disabled={exportingPng}>
                   <Download /> Exporter en PNG
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={handleReset}>
-                  <RotateCcw /> Réorganiser le plan
-                </DropdownMenuItem>
+                {peutEcrire && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={handleReset}>
+                      <RotateCcw /> Réorganiser le plan
+                    </DropdownMenuItem>
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
 
@@ -2893,7 +2917,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                     >
                       <Ruler className="h-5 w-5" />
                     </Button>
-                    {fond && (
+                    {fond && peutEcrire && (
                       <Button
                         variant={tool === 'fond' ? "default" : "ghost"}
                         size="icon"
@@ -2964,6 +2988,8 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                     planches={planchesAffichees}
                     objets={objets}
                     arbres={arbresAffiches}
+                    // En consultation le plan se parcourt et se sélectionne comme
+                    // chez le propriétaire : seuls les déplacements s'arrêtent.
                     editable
                     selection={selection}
                     onSelectionChange={handleSelectionChange}
@@ -2976,11 +3002,11 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                         titreDetailsRef.current?.focus({ preventScroll: true })
                       })
                     }}
-                    onGroupMove={handleGroupMove}
-                    onPlancheMove={handlePlancheMove}
-                    onObjetMove={handleObjetMove}
-                    onArbreMove={handleArbreMove}
-                    onArbreMoveEnd={handleArbreMoveEnd}
+                    onGroupMove={peutEcrire ? handleGroupMove : undefined}
+                    onPlancheMove={peutEcrire ? handlePlancheMove : undefined}
+                    onObjetMove={peutEcrire ? handleObjetMove : undefined}
+                    onArbreMove={peutEcrire ? handleArbreMove : undefined}
+                    onArbreMoveEnd={peutEcrire ? handleArbreMoveEnd : undefined}
                     scale={scale}
                     onScaleChange={setScale}
                     recadrage={recadrage}
@@ -2989,7 +3015,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                     gridColor={settings.gridColor}
                     tool={tool}
                     onCalibrate={handleCalibrate}
-                    onFondMove={decalerFond}
+                    onFondMove={peutEcrire ? decalerFond : undefined}
                     layers={layers}
                     liaisons={liaisons}
                     eau={arrosage.etat === "pret" ? arrosage.bilan.planches : undefined}
@@ -3144,8 +3170,9 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
           <div className="min-w-0 space-y-4">
             {/* Planche sélectionnée */}
             <div id="details-selection-plan" role="region" aria-label="Détails de la sélection du plan" style={{ '--details-plan-bas': 'calc(var(--navigation-basse-h, 0px) + 0.5rem)', '--details-plan-hauteur': detailsAgrandis ? 'min(72dvh, calc(100dvh - var(--app-header-visible-h, 0px) - var(--navigation-basse-h, 0px) - 1rem))' : 'min(48dvh, calc(100dvh - var(--app-header-visible-h, 0px) - var(--navigation-basse-h, 0px) - 1rem))' } as React.CSSProperties} className={selection.length > 0 ? (detailsMobilesOuverts && !isPlanFullscreen ? 'fixed inset-x-2 bottom-[var(--details-plan-bas)] z-40 flex max-h-[var(--details-plan-hauteur)] min-w-0 max-w-full flex-col overflow-hidden rounded-xl border border-lin bg-craie shadow-xl' : 'hidden') + ' lg:static lg:block lg:max-h-none lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent lg:shadow-none' : ''} onKeyDown={event => { if (event.key === 'Escape' && window.matchMedia('(max-width: 1023px)').matches) { event.stopPropagation(); retourAuPlan() } }}>
-              {selection.length > 0 && <div className="flex shrink-0 items-center justify-between gap-3 border-b border-lin px-4 py-2 lg:hidden"><div className="min-w-0"><h2 ref={titreDetailsRef} tabIndex={-1} className="truncate text-base font-semibold text-encre focus:outline-none">{nomSelection}</h2>{selectedPlancheData && <p className="text-xs text-ardoise">{selectedPlancheData.largeur ?? '–'} × {selectedPlancheData.longueur ?? '–'} m{selectedPlancheData.largeur != null && selectedPlancheData.longueur != null && <> · {(selectedPlancheData.largeur * selectedPlancheData.longueur).toLocaleString('fr-FR')} m²</>}</p>}</div><div className="flex shrink-0 items-center gap-1"><Button type="button" variant="ghost" size="icon" className="min-h-11 min-w-11" aria-label={detailsAgrandis ? "Réduire les détails" : "Agrandir les détails"} title={detailsAgrandis ? "Réduire les détails" : "Agrandir les détails"} aria-pressed={detailsAgrandis} onClick={() => setDetailsAgrandis(value => !value)}>{detailsAgrandis ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}</Button><Button type="button" variant="outline" size="sm" className="min-h-11 shrink-0" onClick={retourAuPlan}>Retour au plan</Button></div></div>}
+              {selection.length > 0 && <div className="flex shrink-0 items-center justify-between gap-3 border-b border-lin px-4 py-2 lg:hidden"><div className="min-w-0"><h2 ref={titreDetailsRef} tabIndex={-1} className="truncate text-base font-semibold text-encre focus:outline-none">{nomSelection}</h2>{selectedPlancheData && <p className="text-xs text-ardoise">{selectedPlancheData.largeur != null ? formatNombre(selectedPlancheData.largeur, 2) : '–'} × {selectedPlancheData.longueur != null ? formatNombre(selectedPlancheData.longueur, 2) : '–'} m{selectedPlancheData.largeur != null && selectedPlancheData.longueur != null && <> · {(selectedPlancheData.largeur * selectedPlancheData.longueur).toLocaleString('fr-FR')} m²</>}</p>}</div><div className="flex shrink-0 items-center gap-1"><Button type="button" variant="ghost" size="icon" className="min-h-11 min-w-11" aria-label={detailsAgrandis ? "Réduire les détails" : "Agrandir les détails"} title={detailsAgrandis ? "Réduire les détails" : "Agrandir les détails"} aria-pressed={detailsAgrandis} onClick={() => setDetailsAgrandis(value => !value)}>{detailsAgrandis ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}</Button><Button type="button" variant="outline" size="sm" className="min-h-11 shrink-0" onClick={retourAuPlan}>Retour au plan</Button></div></div>}
               <div ref={contenuDetailsRef} className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain [&_button]:min-h-11 [&_button]:min-w-11 [&_input]:min-h-11 lg:[&_button]:min-h-0 lg:[&_button]:min-w-0 lg:[&_input]:min-h-0 [&>div]:min-w-0 [&>div]:max-w-full [&>div]:rounded-none [&>div]:border-0 [&>div]:shadow-none lg:overflow-visible lg:[&>div]:rounded-xl lg:[&>div]:border lg:[&>div]:shadow">
+                <ZoneSaisie espace="space-y-4 max-lg:[&>div]:rounded-none max-lg:[&>div]:border-0 max-lg:[&>div]:shadow-none" classeAvis="mx-3 mt-3 lg:m-0">
                 {selectedPlancheData ? (
               <Card>
                 <CardHeader className={renommageMobile ? "pb-2" : "hidden pb-2 lg:flex"}>
@@ -3172,9 +3199,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                       id="nom-planche-selection"
                       aria-label="Nom de la planche"
                     />
-                    <Button variant="ghost" size="icon" className="hidden lg:inline-flex" aria-label="Désélectionner cet élément" onClick={() => setSelection([])}>
-                      <X className="h-4 w-4" />
-                    </Button>
+                    {boutonDeselection}
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
@@ -3231,7 +3256,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                     <div>
                       <label htmlFor="selection-planche-largeur" className="text-muted-foreground block text-xs">Largeur (m)</label>
                       <ChampNombre brut
-                        step="0.1"
+                        step="any"
                         min="0.1"
                         className="w-full border rounded px-2 py-1 text-sm font-medium"
                         id="selection-planche-largeur"
@@ -3248,7 +3273,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                     <div>
                       <label htmlFor="selection-planche-longueur" className="text-muted-foreground block text-xs">Longueur (m)</label>
                       <ChampNombre brut
-                        step="0.1"
+                        step="any"
                         min="0.1"
                         className="w-full border rounded px-2 py-1 text-sm font-medium"
                         id="selection-planche-longueur"
@@ -3355,9 +3380,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                     <CardTitle className="text-base">
                       {selectedObjetData.nom || labelTypeObjet(selectedObjetData.type)}
                     </CardTitle>
-                    <Button variant="ghost" size="icon" className="hidden lg:inline-flex" aria-label="Désélectionner cet élément" onClick={() => setSelection([])}>
-                      <X className="h-4 w-4" />
-                    </Button>
+                    {boutonDeselection}
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
@@ -3425,7 +3448,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                           <Label className="text-xs text-muted-foreground">Largeur (m)</Label>
                           <ChampNombre
                             className="h-8 text-sm"
-                            step="0.1"
+                            step="any"
                             min="0.1"
                             value={selectedObjetData.largeur}
                             onChange={(e) => {
@@ -3441,7 +3464,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                           <Label className="text-xs text-muted-foreground">Longueur (m)</Label>
                           <ChampNombre
                             className="h-8 text-sm"
-                            step="0.1"
+                            step="any"
                             min="0.1"
                             value={selectedObjetData.longueur}
                             onChange={(e) => {
@@ -3531,9 +3554,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                 <CardHeader className="pb-2">
                   <div className="flex items-center justify-between">
                     <CardTitle className="text-base">{selectedArbreData.nom}</CardTitle>
-                    <Button variant="ghost" size="icon" className="hidden lg:inline-flex" aria-label="Désélectionner cet élément" onClick={() => setSelection([])}>
-                      <X className="h-4 w-4" />
-                    </Button>
+                    {boutonDeselection}
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
@@ -3712,7 +3733,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                           <Input
                             className="h-8 text-sm"
                             type="date"
-                            value={selectedArbreData.datePlantation?.split("T")[0] || ""}
+                            value={jourCivilStocke(selectedArbreData.datePlantation) ?? ""}
                             onChange={(e) => {
                               setArbres(prev => prev.map(a =>
                                 a.id === selectedArbre ? { ...a, datePlantation: e.target.value || null } : a
@@ -3762,7 +3783,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                           <Input
                             className="h-8 text-sm"
                             type="date"
-                            value={selectedArbreData.dateAchat?.split("T")[0] || ""}
+                            value={jourCivilStocke(selectedArbreData.dateAchat) ?? ""}
                             onChange={(e) => {
                               setArbres(prev => prev.map(a =>
                                 a.id === selectedArbre ? { ...a, dateAchat: e.target.value || null } : a
@@ -3795,7 +3816,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                           <Label className="text-xs text-muted-foreground">Envergure (m)</Label>
                           <ChampNombre
                             className="h-8 text-sm"
-                            step="0.5"
+                            step="any"
                             min="0.5"
                             value={selectedArbreData.envergure}
                             onChange={(e) => {
@@ -3811,7 +3832,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                           <Label className="text-xs text-muted-foreground">Adulte (m)</Label>
                           <ChampNombre
                             className="h-8 text-sm"
-                            step="0.5"
+                            step="any"
                             min="0.5"
                             value={selectedArbreData.envergureAdulte ?? ""}
                             placeholder={selectedArbreData.especeEtalement ? String(selectedArbreData.especeEtalement) : "—"}
@@ -3836,7 +3857,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                           <Label className="text-xs text-muted-foreground">Hauteur (m)</Label>
                           <ChampNombre
                             className="h-8 text-sm"
-                            step="0.1"
+                            step="any"
                             min="0"
                             value={selectedArbreData.hauteur ?? ""}
                             onChange={(e) => {
@@ -3852,7 +3873,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                           <Label className="text-xs text-muted-foreground">Circonf. tronc (cm)</Label>
                           <ChampNombre
                             className="h-8 text-sm"
-                            step="0.1"
+                            step="any"
                             min="0"
                             value={selectedArbreData.circonferenceCm ?? ""}
                             onChange={(e) => {
@@ -3934,7 +3955,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                           <Label className="text-xs text-muted-foreground">Rendement (kg/an)</Label>
                           <ChampNombre
                             className="h-8 text-sm"
-                            step="0.1"
+                            step="any"
                             min="0"
                             value={selectedArbreData.rendementMoyen ?? ""}
                             onChange={(e) => {
@@ -4041,9 +4062,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                 <CardHeader className="pb-2">
                   <div className="flex items-center justify-between">
                     <CardTitle className="text-base">{selection.length} éléments</CardTitle>
-                    <Button variant="ghost" size="icon" className="hidden lg:inline-flex" aria-label="Désélectionner cet élément" onClick={() => setSelection([])}>
-                      <X className="h-4 w-4" />
-                    </Button>
+                    {boutonDeselection}
                   </div>
                 </CardHeader>
                 <CardContent className="text-sm space-y-1">
@@ -4071,6 +4090,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                 </CardContent>
               </Card>
             )}
+                </ZoneSaisie>
               </div>
             </div>
 
@@ -4419,7 +4439,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                 <Label htmlFor="arbre-envergure">Envergure (m)</Label>
                 <ChampNombre
                   id="arbre-envergure"
-                  step="0.5"
+                  step="any"
                   min="0.5"
                   value={newArbre.envergure}
                   onChange={e => setNewArbre(a => ({ ...a, envergure: parseFloat(e.target.value) || 2 }))}
@@ -4430,7 +4450,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                 <Label htmlFor="arbre-envergure-adulte">Envergure adulte (m)</Label>
                 <ChampNombre
                   id="arbre-envergure-adulte"
-                  step="0.5"
+                  step="any"
                   min="0.5"
                   placeholder="Ex : 4"
                   value={newArbre.envergureAdulte}
@@ -4481,7 +4501,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                 {fond.source === 'parcelle'
                   ? "Fond propre à la parcelle sélectionnée : son échelle, son décalage et sa rotation sont indépendants du fond commun. Régler l'un ne touche pas l'autre."
                   : "Fond commun à toutes les parcelles : le régler ici le règle partout."}{" "}
-                Échelle actuelle : {fond.scale.toFixed(3)} m/pixel.
+                Échelle actuelle : {formatNombre(fond.scale, 3)} m/pixel.
               </p>
               <div>
                 <Label className="mb-2 block text-xs text-muted-foreground">
@@ -4492,7 +4512,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                     <span className="text-xs text-muted-foreground">X</span>
                     <ChampNombre
                       inputMode="decimal"
-                      step="0.1"
+                      step="any"
                       className="h-8 w-24 px-2 text-sm"
                       value={Math.round(fond.offsetX * 100) / 100}
                       min={-10000}
@@ -4600,7 +4620,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                 </p>
               )}
               <div
-                onClick={() => fondFileInputRef.current?.click()}
+                {...actionnable(() => fondFileInputRef.current?.click())}
                 className="cursor-pointer rounded-lg border-2 border-dashed border-slate-300 p-8 text-center transition-colors hover:border-green-500 hover:bg-green-50"
               >
                 <ImageIcon className="mx-auto mb-3 h-12 w-12 text-slate-400" />

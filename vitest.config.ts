@@ -19,6 +19,9 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+      // Même jeu d'icônes que l'application (`paths` de tsconfig.json) : une icône
+      // absente de lucide-react faisait échouer le rendu dans les tests seulement.
+      'lucide-react': path.resolve(__dirname, './src/lib/phosphor-icons.ts'),
       // Vite ne suit pas l'export conditionnel `next/server` utilisé par
       // next-auth ; nécessaire pour importer @/lib/auth dans un test.
       'next/server': path.resolve(__dirname, './node_modules/next/server.js'),

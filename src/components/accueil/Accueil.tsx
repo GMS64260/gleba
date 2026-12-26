@@ -332,7 +332,7 @@ export function Accueil() {
         )
       case "repere:tresorerie":
         return (
-          <Repere libelle="Résultat" valeur={rc ? (beneficeUnique ? <NombreAnime valeur={beneficeUnique.total} /> : <span className="text-base">{beneficeLibelles}</span>) : null} unite={beneficeUnique ? symboleDevise(beneficeUnique.monnaie) : undefined} detail={rc ? (rc.margePercentYtd === null ? "plusieurs devises" : `marge ${rc.margePercentYtd} %`) : undefined} alerte={rc && rc.nbRevenusNonPayes > 0 ? `${rc.nbRevenusNonPayes} créance${rc.nbRevenusNonPayes > 1 ? "s" : ""}` : undefined} vide={chargementRepere} href="/comptabilite" />
+          <Repere libelle="Résultat" valeur={rc ? (beneficeUnique ? <NombreAnime valeur={beneficeUnique.total} /> : <span className="text-base">{beneficeLibelles}</span>) : null} unite={beneficeUnique ? symboleDevise(beneficeUnique.monnaie) : undefined} detail={rc ? (rc.margePercentYtd === null ? (beneficeUnique ? "aucune recette" : "plusieurs devises") : `marge ${formatNombre(rc.margePercentYtd, 1)} %`) : undefined} alerte={rc && rc.nbRevenusNonPayes > 0 ? `${rc.nbRevenusNonPayes} créance${rc.nbRevenusNonPayes > 1 ? "s" : ""}` : undefined} vide={chargementRepere} href="/comptabilite" />
         )
       case "repere:semaine":
         return (

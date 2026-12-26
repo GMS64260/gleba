@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   lotFindFirst: vi.fn(),
   lotUpdate: vi.fn(),
   lotUpdateMany: vi.fn(),
+  saillieFindFirst: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -28,12 +29,13 @@ vi.mock("@/lib/prisma", () => {
     },
     petitNaissance: { deleteMany: mocks.petitDeleteMany, createMany: mocks.petitCreateMany },
     animal: { findFirst: mocks.mereFindFirst },
+    saillie: { findFirst: mocks.saillieFindFirst },
     lotAnimaux: { findFirst: mocks.lotFindFirst, update: mocks.lotUpdate, updateMany: mocks.lotUpdateMany },
   }
   return { default: { ...db, $transaction: (callback: (tx: typeof db) => unknown) => callback(db) } }
 })
 
-import { GET, PATCH } from "./route"
+import { GET, PATCH, POST } from "./route"
 
 describe("GET /api/elevage/naissances", () => {
   beforeEach(() => {
@@ -195,5 +197,61 @@ describe("PATCH /api/elevage/naissances — naissance dont les fiches existent",
     petits[0] = { ...petits[0], notes: null } as typeof petits[0]
     expect((await patch(corpsFormulaire({ petits }))).status).toBe(200)
     expect(mocks.petitCreateMany.mock.calls[1][0].data[0].notes).toBeNull()
+  })
+})
+
+// FB-Z6ZX12 : datée de la semaine suivante, une naissance changeait déjà les effectifs.
+describe("naissance datée dans le futur", () => {
+  const dans = (jours: number) => new Date(Date.now() + jours * 86_400_000).toISOString().slice(0, 10)
+  const appel = (method: "POST" | "PATCH", body: object) => new NextRequest("http://localhost/api/elevage/naissances", {
+    method, headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  })
+  const saisie = { nombreNes: 1, nombreVivants: 1, nombreMales: 1, nombreFemelles: 0 }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.naissanceUpdate.mockResolvedValue({ id: 12 })
+  })
+
+  it("est refusée à la création, sur le champ Date", async () => {
+    const reponse = await POST(appel("POST", { ...saisie, date: dans(5) }))
+    expect(reponse.status).toBe(422)
+    expect(await reponse.json()).toMatchObject({ champ: "date", error: expect.stringContaining("au plus tard aujourd'hui") })
+  })
+
+  it("est refusée quand on la redate, mais une ancienne date fausse n'empêche pas de corriger les notes", async () => {
+    const existante = { id: 12, userId: "user-1", mereId: null, lotId: null, saillieId: null, date: new Date(`${dans(5)}T00:00:00Z`), nombreVivants: 1, version: 1, mere: null, petits: [] }
+    mocks.naissanceFindFirst.mockResolvedValue({ ...existante, date: new Date("2026-03-01T00:00:00Z") })
+    expect((await PATCH(appel("PATCH", { id: 12, ...saisie, date: dans(5) }))).status).toBe(422)
+    mocks.naissanceFindFirst.mockResolvedValue(existante)
+    expect((await PATCH(appel("PATCH", { id: 12, ...saisie, date: dans(5), notes: "Revue" }))).status).toBe(200)
+  })
+})
+
+describe("naissance rattachée à la mauvaise femelle ou au mauvais lot", () => {
+  const enregistrer = (body: object) => POST(new NextRequest("http://localhost/api/elevage/naissances", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ date: "2026-03-01", nombreNes: 1, nombreVivants: 1, nombreMales: 1, nombreFemelles: 0, mereId: 5, ...body }),
+  }))
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.mereFindFirst.mockResolvedValue({ id: 5, statut: "actif", dateSortie: null, dateNaissance: null, especeAnimaleId: "chevre" })
+  })
+
+  it("refuse la saillie d'une autre femelle, en nommant le champ", async () => {
+    mocks.saillieFindFirst.mockResolvedValue({ id: "s1", date: new Date("2025-10-01T00:00:00Z"), femelleId: 6 })
+    const reponse = await enregistrer({ saillieId: "s1" })
+    expect(reponse.status).toBe(422)
+    expect((await reponse.json()).champ).toBe("saillieId")
+  })
+
+  it("refuse un lot d'une autre espèce : les petits y seraient comptés", async () => {
+    mocks.lotFindFirst.mockResolvedValue({ id: 3, especeAnimaleId: "poule_pondeuse" })
+    const reponse = await enregistrer({ lotId: 3 })
+    expect(reponse.status).toBe(422)
+    expect((await reponse.json()).champ).toBe("lotId")
   })
 })

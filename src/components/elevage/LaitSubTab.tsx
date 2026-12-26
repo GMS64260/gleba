@@ -11,6 +11,7 @@
  */
 
 import { useLecture } from "@/hooks/use-chargement"
+import { useAnneeSousOnglet } from "@/hooks/use-annee-sous-onglet"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import * as React from "react"
@@ -40,7 +41,7 @@ import { confirmDialog } from "@/lib/global-dialog"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { signalerFromagesEcartes } from "@/lib/elevage/signalement-fromages"
 import { champsDateLimite, erreurSaisieDateLimite, libelleDateLimite, type TypeDateLimite } from "@/lib/elevage/date-limite-fromage"
-import { libelleJourCivil } from "@/lib/jour-civil"
+import { jourCivilStocke, libelleJourCivil } from "@/lib/jour-civil"
 import { ChampDateLimiteFromage } from "./ChampDateLimiteFromage"
 import type { BilanLait } from "@/lib/elevage/bilan-lait"
 import { derniereAttenteLait } from "@/lib/elevage/attentes"
@@ -180,7 +181,7 @@ export function LaitSubTab({ year }: { year?: number }) {
         <CollecteView />
       </TabsContent>
       <TabsContent value="fabrications">
-        <FabricationsView />
+        <FabricationsView anneeEntete={year} />
       </TabsContent>
       <TabsContent value="lactation">
         <LactationView />
@@ -189,10 +190,10 @@ export function LaitSubTab({ year }: { year?: number }) {
         <QualiteView year={year} />
       </TabsContent>
       <TabsContent value="palmares">
-        <PalmaresView />
+        <PalmaresView anneeEntete={year} />
       </TabsContent>
       <TabsContent value="livraisons">
-        <LivraisonLaitSubTab />
+        <LivraisonLaitSubTab year={year} />
       </TabsContent>
       <TabsContent value="cave">
         <AffinageSubTab />
@@ -238,22 +239,30 @@ type StatsPalmares = {
 
 type TriPalmares = "lait305" | "moyenneJour" | "pic" | "tbMoyen" | "tpMoyen"
 
-function PalmaresView() {
+function PalmaresView({ anneeEntete }: { anneeEntete?: number }) {
   const [lignes, setLignes] = React.useState<LignePalmares[]>([])
   const [stats, setStats] = React.useState<StatsPalmares | null>(null)
   const [loading, setLoading] = React.useState(true)
-  const [annee, setAnnee] = React.useState(new Date().getFullYear())
+  const { annee, setAnnee, annees } = useAnneeSousOnglet(anneeEntete)
   const [tri, setTri] = React.useState<TriPalmares>("lait305")
+  const [nonCharge, setNonCharge] = React.useState(false)
 
   React.useEffect(() => {
+    let annule = false
     setLoading(true)
+    setNonCharge(false)
     fetch(`/api/elevage/palmares-lait?annee=${annee}`)
-      .then((r) => r.json())
+      .then((r) => { exigerReponse(r); return r.json() })
       .then((j) => {
+        if (annule) return
         setLignes(j.data || [])
         setStats(j.stats || null)
       })
-      .finally(() => setLoading(false))
+      // Sans réponse, ni classement vide, ni celui de l'année quittée.
+      .catch(() => { if (!annule) { setLignes([]); setStats(null); setNonCharge(true) } })
+      .finally(() => { if (!annule) setLoading(false) })
+    // La réponse d'une année quittée ne remplace pas celle affichée.
+    return () => { annule = true }
   }, [annee])
 
   const triees = React.useMemo(() => {
@@ -283,15 +292,12 @@ function PalmaresView() {
           </div>
           <div className="flex items-end gap-2">
             <select
+              aria-label="Année du palmarès"
               className="h-9 rounded-md border border-slate-300 px-2 bg-white text-sm"
               value={annee}
               onChange={(e) => setAnnee(parseInt(e.target.value, 10))}
             >
-              {[0, -1, -2, -3].map((d) => (
-                <option key={d} value={new Date().getFullYear() + d}>
-                  {new Date().getFullYear() + d}
-                </option>
-              ))}
+              {annees.map((a) => <option key={a} value={a}>{a}</option>)}
             </select>
           </div>
         </div>
@@ -305,18 +311,18 @@ function PalmaresView() {
             </div>
             <div className="rounded-lg border p-3">
               <div className="text-xs text-slate-500">Lait 305 j moyen</div>
-              <div className="text-xl font-semibold">{stats.lait305Moyen ?? "—"} <span className="text-sm text-slate-400">L</span></div>
+              <div className="text-xl font-semibold">{ouTiret(stats.lait305Moyen)} <span className="text-sm text-slate-400">L</span></div>
             </div>
             <div className="rounded-lg border p-3">
               <div className="text-xs text-slate-500">Moyenne troupeau</div>
-              <div className="text-xl font-semibold">{stats.moyenneJourTroupeau ?? "—"} <span className="text-sm text-slate-400">L/j</span></div>
+              <div className="text-xl font-semibold">{ouTiret(stats.moyenneJourTroupeau)} <span className="text-sm text-slate-400">L/j</span></div>
             </div>
             <div className="rounded-lg border p-3 bg-amber-50 border-amber-200">
               <div className="text-xs text-slate-500">Meilleure</div>
               <div className="text-base font-semibold truncate" title={stats.meilleure?.nom ?? ""}>
                 {stats.meilleure?.nom ?? "—"}
               </div>
-              <div className="text-xs text-amber-700">{stats.meilleure?.lait305 ?? 0} L / 305 j</div>
+              <div className="text-xs text-amber-700">{formatNombre(stats.meilleure?.lait305 ?? 0, 1)} L / 305 j</div>
             </div>
           </div>
         )}
@@ -343,6 +349,8 @@ function PalmaresView() {
 
         {loading ? (
           <div className="text-sm text-slate-500">Chargement…</div>
+        ) : nonCharge ? (
+          <div role="alert" className="text-sm text-slate-500 bg-slate-50 p-4 rounded">{LISTE_NON_CHARGEE}</div>
         ) : triees.length === 0 ? (
           <div className="text-sm text-slate-500 bg-slate-50 p-4 rounded">
             Aucune lactation exploitable pour {annee}. Enregistrez les mises-bas (onglet Reproduction) et les collectes
@@ -354,7 +362,7 @@ function PalmaresView() {
               <thead className="border-b">
                 <tr>
                   <th className="p-2 text-left w-8">#</th>
-                  <th className="p-2 text-left">Chèvre</th>
+                  <th className="p-2 text-left">Animal</th>
                   <th className="p-2 text-center">Lact.</th>
                   <th className="p-2 text-right">Lait 305 j</th>
                   <th className="p-2 text-right">Moyenne/j</th>
@@ -383,15 +391,15 @@ function PalmaresView() {
                         {l.nbLactations > 1 ? `/${l.nbLactations}` : ""}
                       </td>
                       <td className="p-2 text-right font-semibold">
-                        {l.lactation.lait305} L
+                        {formatNombre(l.lactation.lait305, 1)} L
                         {l.lactation.enCours && (
                           <span className="text-[10px] text-blue-600 ml-1" title="Lactation en cours">▸</span>
                         )}
                       </td>
-                      <td className="p-2 text-right">{l.lactation.moyenneJour} L</td>
-                      <td className="p-2 text-right text-slate-600">{l.lactation.pic} L</td>
+                      <td className="p-2 text-right">{formatNombre(l.lactation.moyenneJour, 2)} L</td>
+                      <td className="p-2 text-right text-slate-600">{formatNombre(l.lactation.pic, 2)} L</td>
                       <td className="p-2 text-right text-slate-600">
-                        {l.lactation.tbMoyen ?? "—"} / {l.lactation.tpMoyen ?? "—"}
+                        {ouTiret(l.lactation.tbMoyen)} / {ouTiret(l.lactation.tpMoyen)}
                       </td>
                       <td className="p-2 text-right text-slate-600">
                         {l.lactation.cellulesMoy != null ? fmtCellules(l.lactation.cellulesMoy) : "—"}
@@ -461,6 +469,11 @@ const STATUT_LABEL: Record<string, string> = {
 }
 
 /** Numération en ×10³/mL → libellé lisible (ex. 1 250 → « 1,25 M/mL »). */
+/** Litres, taux butyreux ou protéique : deux décimales au plus, « — » si la mesure manque. */
+function ouTiret(v: number | null | undefined): string {
+  return v == null ? "—" : formatNombre(v, 2)
+}
+
 function fmtCellules(v: number | null | undefined): string {
   if (v == null) return "—"
   if (v >= 1000) return `${(v / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} M/mL`
@@ -632,7 +645,7 @@ function QualiteView({ year }: { year?: number }) {
             <div className="rounded-lg border p-3">
               <div className="text-xs text-slate-500">TB / TP moyens</div>
               <div className="text-xl font-semibold">
-                {troupeau.tbMoyen ?? "—"} <span className="text-sm text-slate-400">/</span> {troupeau.tpMoyen ?? "—"}
+                {ouTiret(troupeau.tbMoyen)} <span className="text-sm text-slate-400">/</span> {ouTiret(troupeau.tpMoyen)}
                 <span className="text-xs text-slate-400 ml-1">g/L</span>
               </div>
             </div>
@@ -719,7 +732,7 @@ function QualiteView({ year }: { year?: number }) {
                     </td>
                     <td className="p-2 text-right text-slate-600">{fmtCellules(l.moyenneCellules)}</td>
                     <td className="p-2 text-right text-slate-600">
-                      {l.derniere?.mg ?? l.derniereAnalyse?.mg ?? l.moyenneMg ?? "—"} / {l.derniere?.mp ?? l.derniereAnalyse?.mp ?? l.moyenneMp ?? "—"}
+                      {ouTiret(l.derniere?.mg ?? l.derniereAnalyse?.mg ?? l.moyenneMg)} / {ouTiret(l.derniere?.mp ?? l.derniereAnalyse?.mp ?? l.moyenneMp)}
                     </td>
                     <td className="p-2 text-center text-slate-500">{l.nbAnalyses ?? l.nbMesures}</td>
                     <td className="p-2 text-right text-xs text-slate-500">
@@ -848,7 +861,7 @@ function CollecteView() {
 
   const findCollecte = (day: string, traite: "Matin" | "Soir"): Collecte | undefined => {
     return collectes.find((c) => {
-      const cDay = c.date.split("T")[0]
+      const cDay = jourCivilStocke(c.date)
       if (cDay !== day || c.traite !== traite) return false
       if (target === "animal") return c.animalId === selectedId
       return c.lotId === selectedId
@@ -864,7 +877,7 @@ function CollecteView() {
     const plafond = plafondCollecteLait(selected?.especeAnimale?.nom, target, effectif)
     const confirmerVolumeInhabituel = quantite > plafond
     if (confirmerVolumeInhabituel) {
-      if (!window.confirm(`Volume inhabituel pour une traite (${quantite} L, plafond indicatif ${plafond} L). Confirmer ?`)) return
+      if (!window.confirm(`Volume inhabituel pour une traite (${formatNombre(quantite, 3)} L, plafond indicatif ${formatNombre(plafond, 1)} L). Confirmer ?`)) return
     }
     const key = `${day}-${traite}`
     setSavingKey(key)
@@ -940,8 +953,13 @@ function CollecteView() {
     if (!prev && !days.includes(veille)) {
       const res = await fetch(`/api/elevage/collectes-lait?from=${veille}&to=${veille}`).catch(() => null)
       const json = res?.ok ? await res.json().catch(() => null) : null
-      prev = (json?.data as Collecte[] | undefined)?.find((c) =>
-        c.date.split("T")[0] === veille && c.traite === traite &&
+      // Une panne n'est pas une veille sans traite.
+      if (!json) {
+        toast({ variant: "destructive", title: "Traite de la veille non lue", description: "Vérifiez la connexion puis réessayez, ou saisissez la quantité." })
+        return
+      }
+      prev = (json.data as Collecte[] | undefined)?.find((c) =>
+        jourCivilStocke(c.date) === veille && c.traite === traite &&
         (target === "animal" ? c.animalId === selectedId : c.lotId === selectedId))
     }
     if (!prev) {
@@ -1385,7 +1403,7 @@ function CellSaisie(props: {
       }
     >
       <ChampNombre brut
-        step="0.1"
+        step="any"
         min="0"
         value={v}
         disabled={props.saving || props.affecte}
@@ -1433,12 +1451,12 @@ function CellSaisie(props: {
 // Vue Fabrications
 // ============================================================
 
-function FabricationsView() {
+function FabricationsView({ anneeEntete }: { anneeEntete?: number }) {
   const { toast } = useToast()
   const [lots, setLots] = React.useState<LotFromage[]>([])
   const [loading, setLoading] = React.useState(true)
   const [openCreate, setOpenCreate] = React.useState(false)
-  const [year, setYear] = React.useState(new Date().getFullYear())
+  const { annee: year, setAnnee: setYear, annees } = useAnneeSousOnglet(anneeEntete, 6)
   // Correction des ingrédients imprimés sur l'étiquette d'un lot existant.
   const [lotIngredients, setLotIngredients] = React.useState<LotFromage | null>(null)
   const [ingredientsSaisis, setIngredientsSaisis] = React.useState("")
@@ -1494,17 +1512,12 @@ function FabricationsView() {
           </div>
           <div className="flex items-end gap-2">
             <select
+              aria-label="Année des fabrications"
               className="h-9 rounded-md border border-slate-300 px-2 bg-white"
               value={year}
               onChange={(e) => setYear(parseInt(e.target.value))}
             >
-              {Array.from(new Set([0, -1, -2, -3, -4, -5].map((d) => new Date().getFullYear() + d).concat(year)))
-                .sort((a, b) => b - a)
-                .map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
+              {annees.map((a) => <option key={a} value={a}>{a}</option>)}
             </select>
             <Button onClick={() => setOpenCreate(true)}>
               <Plus className="h-4 w-4 mr-2" />
@@ -1550,7 +1563,7 @@ function FabricationsView() {
                     <td className="p-2">{l.typeFromage}</td>
                     <td className="p-2 text-right">{Number(l.volumeLaitUtiliseL).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L</td>
                     <td className="p-2 text-right">{l.nbPieces}</td>
-                    <td className="p-2 text-right">{Number(l.poidsTotalKg).toFixed(2)} kg</td>
+                    <td className="p-2 text-right">{formatNombre(Number(l.poidsTotalKg), 3)} kg</td>
                     <td className="p-2 text-center">
                       <Badge variant="outline" className="text-xs">{l.traitementThermique}</Badge>
                     </td>
@@ -1771,7 +1784,7 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
         <div className="grid md:grid-cols-2 gap-3">
           <div>
             <Label htmlFor="lot-date-fabrication">Date de fabrication</Label>
-            <Input id="lot-date-fabrication" type="date" value={form.dateFabrication} onChange={(e) => setForm({ ...form, dateFabrication: e.target.value })} />
+            <Input id="lot-date-fabrication" type="date" max={todayLocalISO()} value={form.dateFabrication} onChange={(e) => setForm({ ...form, dateFabrication: e.target.value })} />
           </div>
           <div>
             <Label>Type de fromage</Label>
@@ -1833,7 +1846,7 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
             <ChampNombre
               id="volume-sans-collecte"
               min={0}
-              step="0.1"
+              step="any"
               value={volumeSansCollecte}
               onChange={(e) => setVolumeSansCollecte(e.target.value)}
               placeholder="ex. 40"
@@ -1881,7 +1894,7 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
                       <td className="p-2">
                         {c.animal ? c.animal.nom || c.animal.identifiant : c.lot ? c.lot.nom || `Lot #${c.lot.id}` : "—"}
                       </td>
-                      <td className="p-2 text-right font-semibold">{Number(c.quantiteLitres).toFixed(2)} L</td>
+                      <td className="p-2 text-right font-semibold">{formatNombre(Number(c.quantiteLitres), 2)} L</td>
                     </tr>
                   ))}
                 </tbody>
@@ -2003,7 +2016,7 @@ function LactationView() {
               </Badge>
               <Badge variant="outline">
                 {data.moyenne7j != null
-                  ? `Moyenne des ${data.joursMesures ?? 7} derniers jours mesurés : ${data.moyenne7j} L/j`
+                  ? `Moyenne des ${data.joursMesures ?? 7} derniers jours mesurés : ${formatNombre(data.moyenne7j, 2)} L/j`
                   : "Moyenne récente : pas assez de traites individuelles"}
               </Badge>
               {data.origineLactation === "mise_bas" && data.dimEstime === false && data.suggererTarissement && (
