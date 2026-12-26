@@ -86,11 +86,14 @@ describe('champ numérique en texte (ChampNombre)', () => {
     expect(valeurDeSaisie('-')).toBe('')
   })
 
-  it('affiche la valeur de l’état telle quelle, zéro compris', async () => {
+  it('affiche la valeur de l’état avec la virgule, zéro compris, et laisse tout autre texte', async () => {
     const { versSaisieNombre } = await import('./nombre')
     expect(versSaisieNombre(0)).toBe('0')
-    expect(versSaisieNombre(2.5)).toBe('2.5')
-    expect(versSaisieNombre('2.50')).toBe('2.50')
+    expect(versSaisieNombre(2.5)).toBe('2,5')
+    expect(versSaisieNombre('2.50')).toBe('2,50')
+    expect(versSaisieNombre('-0.37')).toBe('-0,37')
+    expect(versSaisieNombre('2,')).toBe('2,')
+    expect(versSaisieNombre('1.234,56')).toBe('1.234,56')
     expect(versSaisieNombre(null)).toBe('')
     expect(versSaisieNombre(NaN)).toBe('')
   })

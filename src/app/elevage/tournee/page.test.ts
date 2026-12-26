@@ -4,6 +4,8 @@ import { createElement } from "react"
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import TourneePage from "./page"
+import { ContexteDroitEcriture } from "@/components/exploitation/ZoneSaisie"
+import { ajouterOperation, lireFile, synchroniserOperations, type OperationTournee } from "@/lib/elevage/offline-tournee"
 import type { TacheTournee } from "@/lib/elevage/offline-tournee"
 
 vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => null }))
@@ -163,6 +165,83 @@ describe("Tournée : formulaire accessible et libellés français", () => {
     fireEvent.click(screen.getByRole("button", { name: "Rechercher l’animal" }))
     expect(await screen.findByRole("link", { name: "Animal fictif · TEST-42 · Ovin" })).toBeTruthy()
     expect(fetchMock).toHaveBeenCalledWith("/api/elevage/scan?code=TEST-42")
+  })
+})
+
+describe("Tournée : « Fait » dit ce que le serveur a répondu (FB-MEN7W7)", () => {
+  const TACHE = { id: "t1", titre: "Contrôle fictif", description: null, categorie: "controle", priorite: "normale", animalId: null, lotId: null, prochaineEcheance: "2026-12-26T08:00:00.000Z", recurrenceJours: null }
+  /** Appuie sur « Fait » ; l'opération partie est rendue par `ajouterOperation`. */
+  async function faire(suite: (op: OperationTournee) => { refus?: string; enFile?: boolean; attente?: { statut: number; message: string } }) {
+    taches = [TACHE]
+    let op!: OperationTournee
+    vi.mocked(ajouterOperation).mockImplementation(async (o) => { op = o; return true })
+    render(createElement(TourneePage))
+    const bouton = await screen.findByRole("button", { name: /^Fait : Contrôle fictif/ })
+    vi.mocked(synchroniserOperations).mockImplementation(async () => {
+      const { refus, enFile, attente } = suite(op)
+      if (enFile) return { envoyees: 0, restantes: 1, rejetees: 0, ...(attente ? { attente } : {}) }
+      return refus ? { envoyees: 0, restantes: 0, rejetees: 1, refus: [{ clientOperationId: op.clientOperationId, message: refus }] } : { envoyees: 1, restantes: 0, rejetees: 0 }
+    })
+    vi.mocked(lireFile).mockImplementation(async () => (op && suite(op).enFile ? [op] : []))
+    toast.mockClear()
+    fireEvent.click(bouton)
+    await waitFor(() => expect(toast).toHaveBeenCalled())
+    return toast.mock.calls.map(([t]) => t)
+  }
+  afterEach(() => {
+    vi.mocked(synchroniserOperations).mockReset().mockResolvedValue({ envoyees: 0, restantes: 0, rejetees: 0 })
+    vi.mocked(lireFile).mockReset().mockResolvedValue([])
+  })
+
+  it("un refus n'est pas suivi d'un succès, et donne la raison du serveur", async () => {
+    const annonces = await faire(() => ({ refus: "Votre rôle dans cette exploitation ne permet pas de modifier les données." }))
+    expect(annonces).toEqual([expect.objectContaining({ variant: "destructive", title: "Tâche non enregistrée", description: "Votre rôle dans cette exploitation ne permet pas de modifier les données." })])
+  })
+
+  it("une tâche encore en file n'est pas annoncée acquittée", async () => {
+    expect(await faire(() => ({ enFile: true }))).toEqual([expect.objectContaining({ title: "Tâche conservée, pas encore envoyée" })])
+  })
+
+  it.each([
+    [401, "Non authentifié", /session a expiré/],
+    [403, "Votre abonnement est à régler.", /abonnement est à régler/],
+    [500, "Erreur interne", /ne l’a pas enregistrée/],
+  ])("en file après une réponse %i, la raison est la bonne", async (statut, message, attendu) => {
+    const annonces = await faire(() => ({ enFile: true, attente: { statut, message } }))
+    expect(annonces).toEqual([expect.objectContaining({ title: "Tâche conservée, pas encore envoyée", description: expect.stringMatching(attendu) })])
+  })
+
+  it("le refus reçu par l'envoi d'une autre tâche n'est pas suivi d'un succès", async () => {
+    taches = [TACHE, { ...TACHE, id: "t2", titre: "Seconde tâche fictive" }]
+    const ops: OperationTournee[] = []
+    vi.mocked(ajouterOperation).mockImplementation(async (o) => { ops.push(o); return true })
+    render(createElement(TourneePage))
+    const boutons = await screen.findAllByRole("button", { name: /^Fait : / })
+    // Le premier envoi emporte les deux tâches et reçoit le refus de la seconde ; le suivant trouve la file vide.
+    let finir!: () => void
+    const premier = new Promise<void>((r) => { finir = r })
+    vi.mocked(synchroniserOperations)
+      .mockImplementationOnce(async () => { await premier; return { envoyees: 1, restantes: 0, rejetees: 1, refus: [{ clientOperationId: ops[1].clientOperationId, message: "Cette tâche a été supprimée" }] } })
+      .mockImplementationOnce(async () => { await premier; await new Promise((r) => setTimeout(r, 0)); return { envoyees: 0, restantes: 0, rejetees: 0 } })
+    toast.mockClear()
+    boutons.forEach((b) => fireEvent.click(b))
+    await waitFor(() => expect(ops).toHaveLength(2))
+    const lectures = vi.mocked(lireFile).mock.calls.length
+    finir()
+    await waitFor(() => expect(vi.mocked(lireFile).mock.calls.length).toBeGreaterThanOrEqual(lectures + 2))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(toast.mock.calls.map(([t]) => t)).toEqual([expect.objectContaining({ title: "Tâche non enregistrée", description: "Cette tâche a été supprimée" })])
+  })
+
+  it("une tâche partie est annoncée acquittée", async () => {
+    expect(await faire(() => ({}))).toEqual([{ title: "Tâche acquittée" }])
+  })
+
+  it("en consultation, la tâche se lit sans bouton « Fait »", async () => {
+    taches = [TACHE]
+    render(createElement(ContexteDroitEcriture.Provider, { value: false }, createElement(TourneePage)))
+    expect(await screen.findByText("Contrôle fictif")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /^Fait/ })).toBeNull()
   })
 })
 

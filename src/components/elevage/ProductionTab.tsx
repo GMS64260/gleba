@@ -62,6 +62,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { AnimalCombobox, type AnimalOption } from "@/components/elevage/AnimalCombobox"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { messageConflitDialogue, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { oeufsAttendusJour } from "@/lib/elevage/taux-ponte"
 import { labelStatutLot, labelUnite } from "@/lib/elevage/labels"
@@ -293,6 +294,7 @@ interface PonteStats {
 }
 
 function OeufsSubTab({ year }: { year?: number } = {}) {
+  const peutEcrire = usePeutEcrire()
   const effectiveYear = year ?? new Date().getFullYear()
   const { toast } = useToast()
   const [isLoading, setIsLoading] = React.useState(true)
@@ -1170,7 +1172,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                         <Button variant="ghost" size="sm" onClick={() => handleEdit(prod)} title="Modifier" aria-label={`Modifier la collecte du ${new Date(prod.date).toLocaleDateString("fr-FR")}`} className="text-slate-600 hover:text-slate-900">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
-                        <Button variant="ghost" size="sm" onClick={() => setDeletingId(prod.id)} className="text-red-600 hover:text-red-700" title="Supprimer" aria-label={`Supprimer la collecte du ${new Date(prod.date).toLocaleDateString("fr-FR")}`}>&times;</Button>
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => setDeletingId(prod.id)} className="text-red-600 hover:text-red-700" title="Supprimer" aria-label={`Supprimer la collecte du ${new Date(prod.date).toLocaleDateString("fr-FR")}`}>&times;</Button>
                       </div>
                     </TableCell>
                   </TableRow>
@@ -1289,6 +1291,7 @@ const estCessionGratuite = (notes: string | null | undefined) =>
   (notes ?? '').startsWith(PREFIXE_CESSION_GRATUITE)
 
 function VentesSubTab({ year }: { year?: number } = {}) {
+  const peutEcrire = usePeutEcrire()
   const devise = useDevise()
   const symbole = devise === null ? "—" : symboleDevise(devise)
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
@@ -1793,7 +1796,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
                         {vente.factureId ? <Link href={`/comptabilite/factures?id=${vente.factureId}`} className="text-xs underline">Suivre la facture</Link> : <Button variant="ghost" size="sm" onClick={() => handleEdit(vente)} title="Modifier" aria-label={`Modifier ${sujetVente(vente)}`} className="text-slate-600 hover:text-slate-900">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>}
-                        <Button variant="ghost" size="sm" onClick={() => handleDelete(vente.id)} className="text-red-600 hover:text-red-700" title="Supprimer" aria-label={`Supprimer ${sujetVente(vente)}`}>&times;</Button>
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => handleDelete(vente.id)} className="text-red-600 hover:text-red-700" title="Supprimer" aria-label={`Supprimer ${sujetVente(vente)}`}>&times;</Button>
                       </div>
                     </TableCell>
                   </TableRow>
@@ -1853,6 +1856,7 @@ function getEspeceFromAbattage(a: Abattage): { id: string; nom: string; couleur:
 }
 
 function AbattagesSubTab({ year }: { year?: number } = {}) {
+  const peutEcrire = usePeutEcrire()
   const devise = useDevise()
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
   const { toast } = useToast()
@@ -2285,7 +2289,7 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
                         <Button variant="ghost" size="sm" onClick={() => handleEdit(a)} title="Modifier" aria-label={`Modifier l’abattage du ${jourAbattage(a)}, ${sujetAbattage(a)}`} className="text-slate-600 hover:text-slate-900">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
-                        <Button variant="ghost" size="sm" disabled={annulationEnCours !== null} onClick={() => handleAnnuler(a)} title="Annuler l’abattage" aria-label={`Annuler l’abattage du ${jourAbattage(a)}, ${sujetAbattage(a)}`} className="text-red-600 hover:text-red-700">
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire || annulationEnCours !== null} onClick={() => handleAnnuler(a)} title="Annuler l’abattage" aria-label={`Annuler l’abattage du ${jourAbattage(a)}, ${sujetAbattage(a)}`} className="text-red-600 hover:text-red-700">
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>
                       </div>

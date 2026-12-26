@@ -37,6 +37,7 @@ import {
   Pencil,
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { EchecChargement } from "./EchecChargement"
 import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/hooks/use-version-fiche"
 import { ImageUploader } from "@/components/ui/image-uploader"
@@ -222,6 +223,7 @@ export function SanteTab() {
 // ============================================================
 
 function ObservationsSubTab() {
+  const peutEcrire = usePeutEcrire()
   const router = useRouter()
   const { toast } = useToast()
   const [observations, setObservations] = React.useState<Observation[]>([])
@@ -558,6 +560,7 @@ function ObservationsSubTab() {
                         <Button
                           variant="ghost"
                           size="sm"
+                          disabled={!peutEcrire}
                           onClick={() => toggleResolu(obs)}
                           aria-pressed={obs.resolu}
                           aria-label={`Résolu : ${nomObservation(obs)}`}
@@ -573,6 +576,7 @@ function ObservationsSubTab() {
                           <Button
                             variant="ghost"
                             size="sm"
+                            disabled={!peutEcrire}
                             onClick={() => triggerTraitement(obs)}
                             title="Déclencher un traitement phyto pré-rempli"
                           >
@@ -582,7 +586,7 @@ function ObservationsSubTab() {
                         <Button variant="ghost" size="sm" onClick={() => openEdit(obs)} aria-label={`Modifier : ${nomObservation(obs)}`}>
                           <Pencil className="h-4 w-4 text-lime-600" />
                         </Button>
-                        <Button variant="ghost" size="sm" onClick={() => handleDelete(obs.id)} aria-label={`Supprimer : ${nomObservation(obs)}`}>
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => handleDelete(obs.id)} aria-label={`Supprimer : ${nomObservation(obs)}`}>
                           <Trash2 className="h-4 w-4 text-red-500" />
                         </Button>
                       </TableCell>
@@ -1818,6 +1822,7 @@ function RegistrePhytoSubTab() {
 // ============================================================
 
 function PollinisationSubTab() {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [data, setData] = React.useState<PollinisationData | null>(null)
   const [loading, setLoading] = React.useState(true)
@@ -2181,6 +2186,7 @@ function PollinisationSubTab() {
                                 type="button"
                                 className="ml-1 text-muted-foreground hover:text-red-600"
                                 title="Supprimer cette association"
+                                disabled={!peutEcrire}
                                 onClick={async () => {
                                   if (await confirmDialog("Supprimer cette association de pollinisation ?")) {
                                     handleDelete(p.id)

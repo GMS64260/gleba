@@ -37,6 +37,7 @@ import { correspondRechercheItp, texteRechercheItp } from "@/components/itps/rec
 import type { ItpVue } from "@/components/itps/types"
 import { alertDialog } from "@/lib/global-dialog"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 interface ZoneOption {
   value: string
@@ -81,6 +82,7 @@ function libelleSemaine(semaine: number | null): string {
 }
 
 export default function ITCalendrierPage() {
+  const peutEcrire = usePeutEcrire()
   const { data: session } = useSession()
   const currentUserId = (session?.user as { id?: string } | undefined)?.id ?? null
   const [itps, setItps] = React.useState<ItpVue[]>([])
@@ -281,6 +283,7 @@ export default function ITCalendrierPage() {
                 </label>
                 <Select
                   value={climat?.source === "manuelle" ? climat.zone ?? "auto" : "auto"}
+                  disabled={!peutEcrire}
                   onValueChange={changerZone}
                 >
                   <SelectTrigger id="calendrier-zone-climatique" className="w-full md:w-72 bg-white">

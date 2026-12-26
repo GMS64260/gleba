@@ -19,6 +19,7 @@ import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
 import { useToast } from "@/hooks/use-toast"
+import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { formatNombre, symboleDevise, formatMontantDevise, todayLocalISO } from "@/lib/format-utils"
@@ -216,6 +217,7 @@ export function LivraisonLaitSubTab({ year }: { year?: number } = {}) {
         </p>
       )}
 
+      <ZoneSaisie espace="space-y-4">
       {/* Paie du lait */}
       <Card>
         <CardHeader>
@@ -304,6 +306,7 @@ export function LivraisonLaitSubTab({ year }: { year?: number } = {}) {
           )}
         </CardContent>
       </Card>
+      </ZoneSaisie>
     </div>
   )
 }

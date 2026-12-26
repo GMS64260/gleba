@@ -80,7 +80,7 @@ export function UserForm({ user }: UserFormProps) {
       }
 
       toast({
-        title: isEdit ? "Utilisateur modifie" : "Utilisateur cree",
+        title: isEdit ? "Utilisateur modifié" : "Utilisateur créé",
         description: isEdit ? undefined : `Mot de passe temporaire : ${formData.password}`,
       })
 

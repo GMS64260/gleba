@@ -175,6 +175,30 @@ export function especeBaseId(especeAnimaleId: string): string {
   return baseConnue(especeAnimaleId.split("_")[0]) ?? especeAnimaleId
 }
 
+/** Espèces de base qui se reproduisent entre elles : noms d'une même espèce, et croisements d'élevage. */
+const FAMILLES_REPRODUCTION: readonly (readonly string[])[] = [
+  ["brebis", "belier", "mouton", "agneau"],
+  ["chevre", "bouc", "chevreau"],
+  ["vache", "taureau", "veau"],
+  ["cochon", "porc", "porcelet"],
+  ["poule", "poulet"],
+  // Jument et étalon poney, jument et âne (le mulet).
+  ["cheval", "poney", "ane", "mulet"],
+]
+
+/**
+ * Vrai si une femelle et un mâle (ou un petit et son parent) de ces espèces
+ * vont ensemble. Seule règle pour le test d'accouplement, la saillie et les
+ * parents d'un animal : le test refusait une jument et un étalon poney, la
+ * saillie acceptait une chatte et un chien (vu le 2026-12-26). Un profil
+ * personnel dont l'espèce n'est pas reconnue n'est jamais écarté.
+ */
+export function peuventSeReproduire(especeA: string | null | undefined, especeB: string | null | undefined): boolean {
+  const [a, b] = [especeA, especeB].map((id) => baseConnue((id ?? "").split("_")[0]))
+  if (a === undefined || b === undefined || a === b) return true
+  return FAMILLES_REPRODUCTION.some((famille) => famille.includes(a) && famille.includes(b))
+}
+
 export function especeBaseLabel(especeAnimaleId: string): string {
   // Le repli court est de l'affichage ; il ne sert pas à identifier un groupe.
   const tete = especeAnimaleId.split("_")[0] || especeAnimaleId

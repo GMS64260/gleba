@@ -53,6 +53,9 @@ export interface SearchItem {
 const ANNEE_PARIS = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', year: 'numeric' })
 const anneeExerciceFacture = (date: Date) => ANNEE_PARIS.format(new Date(date))
 
+/** À dates égales, le dernier saisi d'abord : sans lui, l'ordre changeait d'une recherche à l'autre. */
+const PLUS_RECENT = [{ date: 'desc' as const }, { id: 'desc' as const }]
+
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
@@ -135,13 +138,13 @@ export async function GET(request: NextRequest) {
     prisma.facture.findMany({
       where: { userId, OR: [{ numero: like }, { clientNom: like }, { objet: like }, dans(trouves.facture)] },
       take: TAKE,
-      orderBy: { date: 'desc' },
+      orderBy: PLUS_RECENT,
       select: { id: true, numero: true, clientNom: true, totalTTC: true, statut: true, date: true, emetteurSnapshot: true },
     }),
     prisma.documentCommercial.findMany({
       where: { userId, OR: [{ numero: like }, { clientNom: like }, { objet: like }, { id: { in: trouves.document } }] },
       take: TAKE,
-      orderBy: { date: 'desc' },
+      orderBy: PLUS_RECENT,
       select: { id: true, numero: true, clientNom: true, type: true, statut: true },
     }),
     prisma.parcelleGeo.findMany({
@@ -153,7 +156,7 @@ export async function GET(request: NextRequest) {
     prisma.soinAnimal.findMany({
       where: { userId, OR: [{ type: like }, { produit: like }, { description: like }, dans(trouves.soin)] },
       take: TAKE,
-      orderBy: { date: 'desc' },
+      orderBy: PLUS_RECENT,
       select: { id: true, type: true, produit: true, date: true, animal: { select: { id: true, nom: true, identifiant: true } }, lot: { select: { id: true, nom: true } } },
     }),
     prisma.recolte.findMany({
@@ -162,7 +165,7 @@ export async function GET(request: NextRequest) {
         { especeId: likeLitteral }, { notes: likeLitteral }, { espece: especeRecherchee },
       ] },
       take: TAKE,
-      orderBy: { date: 'desc' },
+      orderBy: PLUS_RECENT,
       select: { id: true, especeId: true, notes: true, quantite: true, unite: true, date: true, espece: { select: SELECT_NOM_VISIBLE } },
     }),
     prisma.produitBoutique.findMany({

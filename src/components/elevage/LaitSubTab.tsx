@@ -37,6 +37,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { signalerFromagesEcartes } from "@/lib/elevage/signalement-fromages"
@@ -48,6 +49,7 @@ import { derniereAttenteLait } from "@/lib/elevage/attentes"
 import type { OrigineLactation } from "@/lib/elevage/lactation-origine"
 import { BilanLaitResume } from "./BilanLaitResume"
 import { todayLocalISO, formatNombre } from '@/lib/format-utils'
+import { MESSAGE_FABRICATION_FUTURE } from '@/lib/interventions/date-realisee'
 import { INGREDIENTS_FROMAGE_DEFAUT } from "@/lib/elevage/etiquette-fromage"
 import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-chargee"
 import {
@@ -757,6 +759,7 @@ function QualiteView({ year }: { year?: number }) {
 // ============================================================
 
 function CollecteView() {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const searchParams = useSearchParams()
   const cibleUrl = searchParams.get("laitCible") === "lot" ? "lot" : "animal"
@@ -1253,7 +1256,7 @@ function CollecteView() {
                       variant="outline"
                       size="sm"
                       className="mt-2"
-                      disabled={leveeEnCours !== null}
+                      disabled={!peutEcrire || leveeEnCours !== null}
                       onClick={() => void leverEcartement(collecte)}
                     >
                       {leveeEnCours === collecte.id && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
@@ -1383,6 +1386,7 @@ function CellSaisie(props: {
   onSave: (v: number) => void
   onIdemHier: () => void
 }) {
+  const peutEcrire = usePeutEcrire()
   const [v, setV] = React.useState<string>(props.value != null ? String(props.value) : "")
   React.useEffect(() => {
     setV(props.value != null ? String(props.value) : "")
@@ -1406,7 +1410,7 @@ function CellSaisie(props: {
         step="any"
         min="0"
         value={v}
-        disabled={props.saving || props.affecte}
+        disabled={!peutEcrire || props.saving || props.affecte}
         onChange={(e) => setV(e.target.value)}
         onBlur={() => {
           const n = lireNombreSaisi(v)
@@ -1421,7 +1425,7 @@ function CellSaisie(props: {
         className="h-11 w-20 touch-manipulation rounded border border-slate-300 text-center text-base sm:w-16 sm:text-sm"
         placeholder="—"
       />
-      {props.value == null && (
+      {props.value == null && peutEcrire && (
         <button
           type="button"
           // Fermé comme le champ pendant le chargement de la fenêtre : la case
@@ -1452,6 +1456,7 @@ function CellSaisie(props: {
 // ============================================================
 
 function FabricationsView({ anneeEntete }: { anneeEntete?: number }) {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [lots, setLots] = React.useState<LotFromage[]>([])
   const [loading, setLoading] = React.useState(true)
@@ -1604,6 +1609,7 @@ function FabricationsView({ anneeEntete }: { anneeEntete?: number }) {
                         variant="ghost"
                         size="sm"
                         title="Supprimer"
+                        disabled={!peutEcrire}
                         onClick={async () => {
                           if (!(await confirmDialog(`Supprimer ${l.numeroLot} ?`))) return
                           const res = await fetch(`/api/elevage/lots-fromage?id=${l.id}`, { method: "DELETE" })
@@ -1730,6 +1736,8 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
   const submit = async () => {
     const dates = champsDateLimite(form.typeDateLimite, form.dateLimite)
     if (erreurDateLimite || !dates) return
+    // Même trou que la cave (FB-KY5BSB) : la limite du champ n'arrête rien ici.
+    if (form.dateFabrication > todayLocalISO()) { toast({ variant: "destructive", title: "Date à corriger", description: MESSAGE_FABRICATION_FUTURE }); return }
     setSaving(true)
     try {
       // Bilan matière du lait (2026-11-03) : du lait déjà vendu ou livré sur
@@ -1920,6 +1928,7 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
 // ============================================================
 
 function LactationView() {
+  const peutEcrire = usePeutEcrire()
   const [animaux, setAnimaux] = React.useState<Animal[]>([])
   const [selectedId, setSelectedId] = React.useState<number | null>(null)
   const [data, setData] = React.useState<{
@@ -2029,7 +2038,7 @@ function LactationView() {
                 variant="outline"
                 size="sm"
                 onClick={toggleLactationLongue}
-                disabled={savingLL}
+                disabled={!peutEcrire || savingLL}
                 className="ml-auto text-xs"
               >
                 {savingLL ? (

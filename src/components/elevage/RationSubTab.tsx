@@ -16,6 +16,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
+import { ZoneSaisie, usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useToast } from "@/hooks/use-toast"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import {
@@ -96,6 +97,7 @@ function Apport({ titre, valeur, inconnu, couverture, classe, detail }: {
 }
 
 export function RationSubTab() {
+  const peutEcrire = usePeutEcrire()
   const devise = useDevise()
   const symbole = devise === null ? "—" : symboleDevise(devise)
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
@@ -295,9 +297,11 @@ export function RationSubTab() {
                       {r.nom}
                     </button>
                     <span className="text-slate-400">{stadeLabel}{lotNom ? ` · ${lotNom}` : ""}</span>
-                    <button onClick={() => supprimerRation(r)} className="text-slate-400 hover:text-red-600" title="Supprimer">
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {peutEcrire && (
+                      <button onClick={() => supprimerRation(r)} className="text-slate-400 hover:text-red-600" title="Supprimer" aria-label={`Supprimer le plan ${r.nom}`}>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 )
               })}
@@ -457,24 +461,26 @@ export function RationSubTab() {
           <div className="text-xs font-semibold text-slate-500 uppercase flex items-center gap-1.5">
             <Save className="h-3.5 w-3.5" /> {editingId ? "Mettre à jour le plan" : "Enregistrer ce plan"}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-            <Input placeholder="Nom (ex. Laitières en prod.)" value={nom} onChange={(e) => setNom(e.target.value)} className="sm:col-span-2" />
-            <select className="h-10 rounded-md border border-slate-300 px-2 bg-white text-sm" value={lotId} onChange={(e) => setLotId(e.target.value)}>
-              <option value="">Sans lot</option>
-              {lots.map((l) => <option key={l.id} value={l.id}>{l.nom || `Lot #${l.id}`}</option>)}
-            </select>
-            <select className="h-10 rounded-md border border-slate-300 px-2 bg-white text-sm" value={stade} onChange={(e) => setStade(e.target.value)}>
-              {STADES.map((s) => <option key={s.v} value={s.v}>{s.l}</option>)}
-            </select>
-          </div>
-          <div className="flex items-center justify-end gap-2">
-            {editingId && (
-              <Button variant="outline" size="sm" onClick={nouvelleRation}>Nouveau</Button>
-            )}
-            <Button size="sm" onClick={enregistrerRation} disabled={saving}>
-              <Save className="h-4 w-4 mr-1" />{editingId ? "Mettre à jour" : "Enregistrer"}
-            </Button>
-          </div>
+          <ZoneSaisie espace="space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              <Input placeholder="Nom (ex. Laitières en prod.)" aria-label="Nom du plan" value={nom} onChange={(e) => setNom(e.target.value)} className="sm:col-span-2" />
+              <select aria-label="Lot" className="h-10 rounded-md border border-slate-300 px-2 bg-white text-sm" value={lotId} onChange={(e) => setLotId(e.target.value)}>
+                <option value="">Sans lot</option>
+                {lots.map((l) => <option key={l.id} value={l.id}>{l.nom || `Lot #${l.id}`}</option>)}
+              </select>
+              <select aria-label="Stade" className="h-10 rounded-md border border-slate-300 px-2 bg-white text-sm" value={stade} onChange={(e) => setStade(e.target.value)}>
+                {STADES.map((s) => <option key={s.v} value={s.v}>{s.l}</option>)}
+              </select>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              {editingId && (
+                <Button variant="outline" size="sm" onClick={nouvelleRation}>Nouveau</Button>
+              )}
+              <Button size="sm" onClick={enregistrerRation} disabled={saving}>
+                <Save className="h-4 w-4 mr-1" />{editingId ? "Mettre à jour" : "Enregistrer"}
+              </Button>
+            </div>
+          </ZoneSaisie>
         </div>
 
         {estRuminant && <p className="text-xs text-slate-500">

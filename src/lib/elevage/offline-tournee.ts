@@ -188,7 +188,25 @@ let synchronisation: Promise<unknown> = Promise.resolve()
  */
 const REFUS_DEFINITIFS = new Set([400, 404, 410, 422])
 
-export type BilanSynchronisation = { envoyees: number; restantes: number; rejetees: number }
+/**
+ * Un accès en consultation : le serveur refusera autant de fois qu'on renverra.
+ * Les autres 403 (abonnement à régler) restent en file, ils peuvent se lever.
+ */
+const REFUS_DE_ROLE = 'LECTURE_SEULE'
+
+/** Une opération refusée pour de bon, avec la raison donnée par le serveur. */
+export type RefusTournee = { clientOperationId: string; message: string | null }
+export type BilanSynchronisation = {
+  envoyees: number; restantes: number; rejetees: number
+  /** Absent sans refus. */
+  refus?: RefusTournee[]
+  /** Dernière réponse du serveur qui laisse une opération en file ; absente s'il n'a pas répondu. */
+  attente?: { statut: number; message: string | null }
+}
+
+const lireRefus = async (res: Response): Promise<{ error?: unknown; code?: unknown } | null> => {
+  try { return await res.json() } catch { return null }
+}
 
 /**
  * Envoie la file, une synchronisation à la fois. Seules les opérations closes
@@ -209,13 +227,18 @@ function synchroniserSous(lirePortee: () => PorteeTournee | null): Promise<Bilan
     const etat = await lireEtat()
     if (!portee || !etat || !memePortee(etat.portee, portee)) return { envoyees: 0, restantes: etat?.queue.length ?? 0, rejetees: 0 }
     const acquittees = new Set<string>()
-    const rejetees = new Set<string>()
+    const rejetees = new Map<string, RefusTournee>()
+    let attente: BilanSynchronisation['attente']
     for (const op of etat.queue) {
       try {
         // Un envoi coupé par le délai reste en file ; rejoué, le serveur ne l'enregistre qu'une fois.
         const res = await fetch('/api/elevage/tournee', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(op), signal: delai(10_000) })
-        if (res.ok || res.status === 409) acquittees.add(op.clientOperationId)
-        else if (REFUS_DEFINITIFS.has(res.status)) rejetees.add(op.clientOperationId)
+        if (res.ok || res.status === 409) { acquittees.add(op.clientOperationId); continue }
+        const corps = await lireRefus(res)
+        const message = typeof corps?.error === 'string' ? corps.error : null
+        if (REFUS_DEFINITIFS.has(res.status) || corps?.code === REFUS_DE_ROLE) {
+          rejetees.set(op.clientOperationId, { clientOperationId: op.clientOperationId, message })
+        } else attente = { statut: res.status, message }
       } catch { /* hors connexion : l'opération reste en file */ }
     }
     const restantes = await enSerie(() => modifierEtat((courant) => {
@@ -223,7 +246,7 @@ function synchroniserSous(lirePortee: () => PorteeTournee | null): Promise<Bilan
       const queue = courant.queue.filter((op) => !acquittees.has(op.clientOperationId) && !rejetees.has(op.clientOperationId))
       return { etat: { ...courant, queue }, resultat: queue.length }
     }))
-    return { envoyees: acquittees.size, restantes, rejetees: rejetees.size }
+    return { envoyees: acquittees.size, restantes, rejetees: rejetees.size, ...(rejetees.size > 0 ? { refus: [...rejetees.values()] } : {}), ...(attente ? { attente } : {}) }
   }
   const suite = synchronisation.then(executer, executer)
   synchronisation = suite.catch(() => undefined)

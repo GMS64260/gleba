@@ -27,6 +27,7 @@ import { DataTable } from "@/components/tables/DataTable"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { AvisDialog } from "@/components/avis/AvisDialog"
 import { AvisCell } from "@/components/avis/AvisCell"
@@ -237,6 +238,7 @@ function colonnes(zoneUser: ZoneClimat | null): ColumnDef<ITPWithRelations>[] {
 }
 
 export default function ITPsPage() {
+  const peutEcrire = usePeutEcrire()
   const router = useRouter()
   const { toast } = useToast()
   const { data: session } = useSession()
@@ -507,6 +509,7 @@ export default function ITPsPage() {
                     size="sm"
                     className="h-8 w-8 p-0 hover:bg-emerald-100 hover:text-emerald-700"
                     title={itp.partageCommunaute ? "Rendre privé (retirer de la communauté)" : "Proposer à la communauté"}
+                    disabled={!peutEcrire}
                     onClick={() => handleTogglePartage(itp)}
                   >
                     {itp.partageCommunaute ? <Lock className="h-4 w-4" /> : <Share2 className="h-4 w-4" />}
@@ -516,6 +519,7 @@ export default function ITPsPage() {
                     size="sm"
                     className="h-8 w-8 p-0 hover:bg-red-100 hover:text-red-600"
                     title="Supprimer"
+                    disabled={!peutEcrire}
                     onClick={() => handlePersoDelete(itp)}
                   >
                     <Trash2 className="h-4 w-4" />

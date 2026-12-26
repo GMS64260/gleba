@@ -1138,6 +1138,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                     setState({ ...INITIAL, ...(prefill || {}) })
                     setPlantsEditesManuellement(Boolean(prefill?.nombrePlants))
                     setBudgetEditeManuellement(Boolean(prefill?.budgetPrevu))
+                    setDensiteEditeeManuellement(Boolean(prefill?.densitePlantsParHa))
                   }}
                 >
                   Nouvelle campagne

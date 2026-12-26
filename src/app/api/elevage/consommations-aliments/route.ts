@@ -20,6 +20,7 @@ import { MESSAGE_ALIMENT_INACCESSIBLE, alimentAccessible } from '@/lib/elevage/a
 import { jourChange } from '@/lib/elevage/chronologie'
 import { apresDemain, MESSAGE_CONSOMMATION_ALIMENT_FUTURE } from '@/lib/interventions/date-realisee'
 import { formatNombre } from '@/lib/format-utils'
+import { refusDatesFiltre } from '@/lib/api/dates-filtre'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -33,6 +34,8 @@ export async function GET(request: NextRequest) {
     const animalId = searchParams.get('animalId')
     const dateDebut = searchParams.get('dateDebut')
     const dateFin = searchParams.get('dateFin')
+    const refusDates = refusDatesFiltre(searchParams, 'dateDebut', 'dateFin')
+    if (refusDates) return refusDates
     const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), 1000)
     // Revue 2026-09-28 : `annee=all` pour la liste de gestion d'un historique.
     const { annee, bornes } = lireAnnee(searchParams)

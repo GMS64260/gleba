@@ -90,6 +90,17 @@ export default function ElevageDashboard() {
   )
 }
 
+/**
+ * Adresse propre d'un onglet. Elle garde l'année : sans elle, le lien copié
+ * après un changement d'onglet s'ouvrait sur l'année en cours (suites de FB-QACFSI).
+ */
+function parametresOnglet(tab: TabId): URLSearchParams {
+  const params = new URLSearchParams([["tab", tab]])
+  const annee = new URLSearchParams(window.location.search).get("annee")
+  if (annee) params.set("annee", annee)
+  return params
+}
+
 function ElevageDashboardInner() {
   const { data: session } = useSession()
   const searchParams = useSearchParams()
@@ -151,7 +162,7 @@ function ElevageDashboardInner() {
       // QA cmv2ec55b — par l'API History, que Next synchronise avec
       // useSearchParams : router.replace sur la seule query de la page
       // courante est un no-op en production, l'alias restait dans l'URL.
-      const params = new URLSearchParams([["tab", canonical]])
+      const params = parametresOnglet(canonical)
       if (rawTab === "lots") params.set("sub", "lots")
       else if (rawTab === "sanitaire") params.set("sub", "registre")
       updateDashboardSearchParams(params, "replace")
@@ -162,7 +173,7 @@ function ElevageDashboardInner() {
   // rebasculer vers le Dashboard (activeTab est dérivé de l'URL).
   React.useEffect(() => {
     if (hideRente && activeTab === "production") {
-      updateDashboardSearchParams(new URLSearchParams([["tab", "dashboard"]]), "replace")
+      updateDashboardSearchParams(parametresOnglet("dashboard"), "replace")
     }
   }, [hideRente, activeTab])
 
@@ -175,9 +186,7 @@ function ElevageDashboardInner() {
   // plus. Passage par updateDashboardSearchParams (History API intégrée).
   const handleTabChange = React.useCallback((tab: TabId) => {
     setTabOptimiste(tab)
-    const params = new URLSearchParams()
-    params.set("tab", tab)
-    updateDashboardSearchParams(params, "push")
+    updateDashboardSearchParams(parametresOnglet(tab), "push")
   }, [])
 
   if (!session) {

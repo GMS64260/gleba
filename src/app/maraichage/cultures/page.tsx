@@ -19,6 +19,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { masquerActionPlantation } from "@/components/potager/CulturesTab"
@@ -86,7 +87,8 @@ const etatColors: Record<string, string> = {
 // Fonction pour creer les colonnes avec les callbacks
 function createColumns(
   onQuickUpdate: (id: number, field: string, value: boolean) => void,
-  updatingIds: ReadonlySet<number>
+  updatingIds: ReadonlySet<number>,
+  peutEcrire: boolean,
 ): ColumnDef<CultureWithRelations>[] {
   return [
     {
@@ -154,7 +156,7 @@ function createColumns(
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    disabled={updatingIds.has(culture.id)}
+                    disabled={!peutEcrire || updatingIds.has(culture.id)}
                     aria-label={`${culture.semisFait ? 'Annuler' : 'Marquer'} le semis fait — confirmation requise`}
                     onClick={(e) => {
                       e.stopPropagation()
@@ -180,7 +182,7 @@ function createColumns(
                   <TooltipTrigger asChild>
                     <button
                       type="button"
-                      disabled={updatingIds.has(culture.id)}
+                      disabled={!peutEcrire || updatingIds.has(culture.id)}
                       aria-label={`${culture.plantationFaite ? 'Annuler' : 'Marquer'} la plantation faite — confirmation requise`}
                       onClick={(e) => {
                         e.stopPropagation()
@@ -206,7 +208,7 @@ function createColumns(
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    disabled={updatingIds.has(culture.id)}
+                    disabled={!peutEcrire || updatingIds.has(culture.id)}
                     aria-label={`${culture.recolteFaite ? 'Annuler' : 'Marquer'} la récolte faite — confirmation requise`}
                     onClick={(e) => {
                       e.stopPropagation()
@@ -323,6 +325,7 @@ function CulturesPageInner() {
     return requete ? `/maraichage/cultures?${requete}` : "/maraichage/cultures"
   }
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const [data, setData] = React.useState<CultureWithRelations[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
   const updatesInFlight = React.useRef(new Set<number>())
@@ -410,8 +413,8 @@ function CulturesPageInner() {
 
   // Colonnes avec callbacks
   const columns = React.useMemo(
-    () => createColumns(handleQuickUpdate, updatingIds),
-    [handleQuickUpdate, updatingIds]
+    () => createColumns(handleQuickUpdate, updatingIds, peutEcrire),
+    [handleQuickUpdate, updatingIds, peutEcrire]
   )
 
   // Charger les données

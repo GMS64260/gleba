@@ -50,6 +50,7 @@ import {
   type CompteEcheancesSoins,
 } from "@/lib/elevage/echeances-soins"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import {
   ChartContainer,
   ChartTooltip,
@@ -223,6 +224,7 @@ const DASHBOARD_PREFS_DEFAULT: DashboardPreferences = {
 }
 
 export function DashboardTab({ year }: DashboardTabProps) {
+  const peutEcrire = usePeutEcrire()
   const caps = capacitesSelection(useFiliereSelection())
   const { toast } = useToast()
   const [isLoading, setIsLoading] = React.useState(true)
@@ -703,7 +705,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                                     type="button"
                                     size="sm"
                                     className="h-8"
-                                    disabled={validationRapide === key}
+                                    disabled={!peutEcrire || validationRapide === key}
                                     onClick={() => validerPriorite(soin)}
                                   >
                                     <Check className="mr-1 h-3.5 w-3.5" />

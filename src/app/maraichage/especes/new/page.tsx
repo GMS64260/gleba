@@ -128,7 +128,7 @@ export default function NewEspecePage() {
 
       toast({
         title: "Espèce créée",
-        description: `L'espece "${data.id}" a été créée avec succès`,
+        description: `L'espèce "${data.id}" a été créée avec succès`,
       })
       router.push("/maraichage/especes")
     } catch (error) {

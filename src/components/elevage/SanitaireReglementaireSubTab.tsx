@@ -15,6 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { useAnneeSousOnglet } from "@/hooks/use-annee-sous-onglet"
 import { useFiliereSelection, capacitesSelection } from "@/lib/elevage/filiere-context"
 import {
@@ -260,6 +261,7 @@ const actionReglementaireLabel: Record<string, string> = {
 }
 
 export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const filiereSel = useFiliereSelection()
   const caps = capacitesSelection(filiereSel)
@@ -1221,7 +1223,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
           </div>
           <div className="flex flex-wrap gap-2">
             {(declarationResume?.horsDelai ?? 0) > 0 && (
-              <Button size="sm" variant="outline" onClick={() => void marquerHorsGlebaGroupe()}>
+              <Button size="sm" variant="outline" disabled={!peutEcrire} onClick={() => void marquerHorsGlebaGroupe()}>
                 <Check className="mr-1 h-4 w-4" />Hors délai déjà déclarées…
               </Button>
             )}
@@ -1261,24 +1263,27 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
                 Corrigez ce prérequis ici : les événements sont recalculés sans quitter le registre.
               </div>
             </div>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Input
-                value={numeroEde}
-                onChange={(event) => setNumeroEde(event.target.value)}
-                placeholder="N° attribué par l’EDE"
-                maxLength={40}
-                className="bg-white sm:max-w-xs"
-              />
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void enregistrerNumeroEde()}
-                disabled={numeroEdeSaving || !numeroEde.trim()}
-              >
-                {numeroEdeSaving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Check className="mr-1 h-4 w-4" />}
-                Enregistrer
-              </Button>
-            </div>
+            <ZoneSaisie classeAvis="mb-2">
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  value={numeroEde}
+                  onChange={(event) => setNumeroEde(event.target.value)}
+                  placeholder="N° attribué par l’EDE"
+                  aria-label="Numéro d’exploitation"
+                  maxLength={40}
+                  className="bg-white sm:max-w-xs"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void enregistrerNumeroEde()}
+                  disabled={numeroEdeSaving || !numeroEde.trim()}
+                >
+                  {numeroEdeSaving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Check className="mr-1 h-4 w-4" />}
+                  Enregistrer
+                </Button>
+              </div>
+            </ZoneSaisie>
           </div>
 
           {declarationsLoading && (
@@ -1347,17 +1352,17 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
                       </Button>
                     )}
                     {aTraiter && (
-                      <Button size="sm" variant="outline" onClick={() => void marquerHorsGleba(declaration)}>
+                      <Button size="sm" variant="outline" disabled={!peutEcrire} onClick={() => void marquerHorsGleba(declaration)}>
                         <Check className="mr-1 h-4 w-4" />Déjà déclarée hors Gleba
                       </Button>
                     )}
                     {aTraiter && (
-                      <Button size="sm" variant="ghost" onClick={() => void marquerSansObjet(declaration)}>
+                      <Button size="sm" variant="ghost" disabled={!peutEcrire} onClick={() => void marquerSansObjet(declaration)}>
                         Sans objet
                       </Button>
                     )}
                     {(finalisee || declaration.statut === "REJETEE" || declaration.statut === "ANNULEE") && (
-                      <Button size="sm" variant="outline" onClick={() => void remettreADeclarer(declaration)}>
+                      <Button size="sm" variant="outline" disabled={!peutEcrire} onClick={() => void remettreADeclarer(declaration)}>
                         <RotateCcw className="mr-1 h-4 w-4" />Remettre à faire
                       </Button>
                     )}
@@ -1741,6 +1746,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
                     <Button
                       size="icon"
                       variant="ghost"
+                      disabled={!peutEcrire}
                       onClick={() => void changerArchivageEquarrissage(
                         justificatif,
                         !justificatif.archivedAt,
@@ -2029,6 +2035,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
                   <Button
                     size="icon"
                     variant="ghost"
+                    disabled={!peutEcrire}
                     onClick={() => void changerArchivageJustificatif(
                       justificatif,
                       !justificatif.archivedAt,
@@ -2217,13 +2224,13 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
         </DialogContent></Dialog>
       </CardHeader>
       <CardContent><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Produit</TableHead><TableHead>Lot</TableHead><TableHead>Stock</TableHead><TableHead>Péremption</TableHead><TableHead>Ordonnance</TableHead><TableHead /></TableRow></TableHeader><TableBody>
-        {stocks.map(s => { const expire = s.quantite > 0 && !!s.datePeremption && new Date(s.datePeremption) < new Date(); /* lot au rebut (stock à zéro) : plus d'alerte de péremption */ return <TableRow key={s.id}><TableCell>{s.produit?.nom || s.produitId}</TableCell><TableCell>{s.numeroLot}</TableCell><TableCell>{formatNombre(s.quantite, 3)} {s.unite}</TableCell><TableCell className={expire ? 'text-red-700 font-medium' : ''}>{s.datePeremption ? new Date(s.datePeremption).toLocaleDateString('fr-FR') : '—'} {expire && <AlertTriangle className="inline h-4 w-4" />}</TableCell><TableCell>{s.ordonnanceUrl ? <a className="underline" href={s.ordonnanceUrl} target="_blank" rel="noreferrer">Ouvrir</a> : '—'}</TableCell><TableCell className="whitespace-nowrap">{s.datePeremption && <Button size="icon" variant="ghost" onClick={() => corrigerPeremption(s)} aria-label="Corriger la date de péremption" title="Corriger la date de péremption"><Pencil className="h-4 w-4" /></Button>}{s.quantite > 0 && <Button size="icon" variant="ghost" onClick={() => mettreAuRebut(s)} aria-label="Mettre au rebut (stock à zéro)" title="Mettre au rebut (stock à zéro)"><Archive className="h-4 w-4" /></Button>}<Button size="icon" variant="ghost" onClick={() => supprimerStock(s)} aria-label="Supprimer" title="Supprimer"><Trash2 className="h-4 w-4" /></Button></TableCell></TableRow> })}
+        {stocks.map(s => { const expire = s.quantite > 0 && !!s.datePeremption && new Date(s.datePeremption) < new Date(); /* lot au rebut (stock à zéro) : plus d'alerte de péremption */ return <TableRow key={s.id}><TableCell>{s.produit?.nom || s.produitId}</TableCell><TableCell>{s.numeroLot}</TableCell><TableCell>{formatNombre(s.quantite, 3)} {s.unite}</TableCell><TableCell className={expire ? 'text-red-700 font-medium' : ''}>{s.datePeremption ? new Date(s.datePeremption).toLocaleDateString('fr-FR') : '—'} {expire && <AlertTriangle className="inline h-4 w-4" />}</TableCell><TableCell>{s.ordonnanceUrl ? <a className="underline" href={s.ordonnanceUrl} target="_blank" rel="noreferrer">Ouvrir</a> : '—'}</TableCell><TableCell className="whitespace-nowrap">{s.datePeremption && <Button size="icon" variant="ghost" disabled={!peutEcrire} onClick={() => corrigerPeremption(s)} aria-label="Corriger la date de péremption" title="Corriger la date de péremption"><Pencil className="h-4 w-4" /></Button>}{s.quantite > 0 && <Button size="icon" variant="ghost" disabled={!peutEcrire} onClick={() => mettreAuRebut(s)} aria-label="Mettre au rebut (stock à zéro)" title="Mettre au rebut (stock à zéro)"><Archive className="h-4 w-4" /></Button>}<Button size="icon" variant="ghost" disabled={!peutEcrire} onClick={() => supprimerStock(s)} aria-label="Supprimer" title="Supprimer"><Trash2 className="h-4 w-4" /></Button></TableCell></TableRow> })}
         {!stocks.length && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">Pharmacie non inventoriée</TableCell></TableRow>}
       </TableBody></Table></div></CardContent>
     </Card>
 
     <Card><CardHeader className="flex-row items-start justify-between gap-3"><div><CardTitle>{caps.productionRente ? "Prophylaxies et contrôles" : "Rappels sanitaires & contrôles"}</CardTitle><CardDescription>{caps.productionRente ? "Échéances réglementaires, visites et dépistages." : "Rappels de vaccination, vermifuge et visites vétérinaires."}</CardDescription></div>
       <Dialog open={proOpen} onOpenChange={setProOpen}><DialogTrigger asChild><Button size="sm"><Plus className="h-4 w-4 mr-1" />Échéance</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>Planifier une prophylaxie</DialogTitle></DialogHeader><form onSubmit={savePro} className="space-y-3"><div><Label>Type</Label><Input required value={proForm.type} onChange={e => setProForm(f => ({ ...f, type: e.target.value }))} placeholder={caps.productionRente ? "Brucellose, visite sanitaire…" : "Vaccination, vermifuge, visite véto…"} /></div><div><Label>Date prévue</Label><Input required type="date" value={proForm.datePrevue} onChange={e => setProForm(f => ({ ...f, datePrevue: e.target.value }))} /></div><div><Label>Organisme / vétérinaire</Label><Input value={proForm.organisme} onChange={e => setProForm(f => ({ ...f, organisme: e.target.value }))} /></div><div><Label>Notes</Label><Textarea value={proForm.notes} onChange={e => setProForm(f => ({ ...f, notes: e.target.value }))} /></div><Button type="submit" disabled={isSavingPro}>{isSavingPro ? "Enregistrement..." : "Planifier"}</Button></form></DialogContent></Dialog>
-    </CardHeader><CardContent className="space-y-2">{prophylaxies.map(p => <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div><div className="font-medium">{p.type}</div><div className="text-sm text-muted-foreground">{new Date(p.datePrevue).toLocaleDateString('fr-FR')} · {p.organisme || 'organisme à préciser'}</div></div><div className="flex items-center gap-2"><Badge variant={p.statut === 'realisee' ? 'default' : 'secondary'}>{p.statut === 'realisee' ? 'Réalisée' : 'À faire'}</Badge>{p.statut !== 'realisee' && <Button size="sm" variant="outline" onClick={() => realisee(p)}><Check className="h-4 w-4 mr-1" />Réalisée</Button>}</div></div>)}{!prophylaxies.length && <p className="text-center text-muted-foreground py-8">Aucune prophylaxie planifiée</p>}</CardContent></Card>
+    </CardHeader><CardContent className="space-y-2">{prophylaxies.map(p => <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div><div className="font-medium">{p.type}</div><div className="text-sm text-muted-foreground">{new Date(p.datePrevue).toLocaleDateString('fr-FR')} · {p.organisme || 'organisme à préciser'}</div></div><div className="flex items-center gap-2"><Badge variant={p.statut === 'realisee' ? 'default' : 'secondary'}>{p.statut === 'realisee' ? 'Réalisée' : 'À faire'}</Badge>{p.statut !== 'realisee' && <Button size="sm" variant="outline" disabled={!peutEcrire} onClick={() => realisee(p)}><Check className="h-4 w-4 mr-1" />Réalisée</Button>}</div></div>)}{!prophylaxies.length && <p className="text-center text-muted-foreground py-8">Aucune prophylaxie planifiée</p>}</CardContent></Card>
   </div>
 }

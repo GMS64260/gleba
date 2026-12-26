@@ -855,7 +855,7 @@ export default function RecoltesPage() {
                                 <Button variant="ghost" size="sm" disabled={r.stockDisponibleCommercial != null} onClick={() => ouvrirSortie(r, "perte")}>
                                   Perte
                                 </Button>
-                                <Button variant="ghost" size="sm" disabled={r.stockDisponibleCommercial != null || r.culture == null} title={r.culture == null ? "Lot né d'un comptage : corrigez le stock par un nouveau comptage" : undefined} onClick={() => handleDelete(r.id)}>
+                                <Button variant="ghost" size="sm" aria-label={`Supprimer la récolte : ${nomEspece({ id: r.especeId, nom: r.espece?.nom })}, ${format(jourLocal(r.date), "dd/MM/yyyy", { locale: fr })}`} disabled={!peutEcrire || r.stockDisponibleCommercial != null || r.culture == null} title={r.culture == null ? "Lot né d'un comptage : corrigez le stock par un nouveau comptage" : undefined} onClick={() => handleDelete(r.id)}>
                                   <Trash2 className="h-4 w-4 text-red-500" />
                                 </Button>
                               </div>
@@ -933,7 +933,7 @@ export default function RecoltesPage() {
                           <TableCell><BoutonPartagerRecolte recolteId={r.id} /></TableCell>
                           <TableCell className="text-right">
                             {(!r.factureId || r.factureCouverte) && (
-                              <Button variant="ghost" size="sm" className="text-red-700" onClick={() => handleAnnulerVente(r)}>
+                              <Button variant="ghost" size="sm" className="text-red-700" disabled={!peutEcrire} onClick={() => handleAnnulerVente(r)}>
                                 Annuler la vente
                               </Button>
                             )}
@@ -1002,7 +1002,7 @@ export default function RecoltesPage() {
                             ) : r.consommationId != null ? (
                               <span className="text-xs text-muted-foreground">Via Stocks &gt; Consommations</span>
                             ) : (
-                              <Button variant="ghost" size="sm" onClick={() => handleRemettreEnStock(r)}>
+                              <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => handleRemettreEnStock(r)}>
                                 Remettre en stock
                               </Button>
                             )}

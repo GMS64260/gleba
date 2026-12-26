@@ -31,6 +31,22 @@ export function motifSansAccent(saisie: string): string | null {
 }
 
 /**
+ * Itinéraires dont une note, la source ou le contexte climatique contient la
+ * saisie, sans accents ni casse : leur nom a sa colonne `nomNormalise`, pas ces
+ * textes (« eleve » ne trouvait pas une note « élevé », vu le 2026-12-26). Rend
+ * des identifiants de tout le catalogue : l'appelant les combine avec sa règle
+ * de visibilité, jamais seuls.
+ */
+export async function idsItpTexteSansAccent(saisie: string): Promise<string[]> {
+  const motif = motifSansAccent(saisie)
+  if (!motif) return []
+  const lignes = await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT it_plante AS id FROM itps
+    WHERE gleba_cle_referentiel(concat_ws(' ', notes, source_reference, contexte_climatique)) LIKE ${motif}`
+  return lignes.map(({ id }) => id)
+}
+
+/**
  * Lignes du compte dont le texte contient la saisie, sans accents ni casse ni
  * différence entre tiret et espace. Prisma ne compare pas ainsi : « pecher »,
  * tapé au téléphone, ne trouvait aucun « Pêcher » du verger (même cause que

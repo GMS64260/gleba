@@ -18,6 +18,7 @@ import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVe
 import { Prisma } from '@prisma/client'
 import { saillieSchema, updateSaillieSchema } from '@/lib/validations/saillie'
 import { jourChange, motifSaillieAvantNaissance } from '@/lib/elevage/chronologie'
+import { peuventSeReproduire } from '@/lib/elevage/espece-base'
 import {
   dateMiseBasAttendue,
   dateTarissementPrevue,
@@ -42,6 +43,13 @@ async function refusCampagneHorsCompte(campagneId: string, userId: string, espec
     return NextResponse.json({ error: "Cette campagne de lutte concerne une autre espèce que la femelle.", champ: 'campagneId' }, { status: 422 })
   }
   return null
+}
+
+/** Refus d'un mâle d'une espèce qui ne se reproduit pas avec celle de la femelle, sinon `null`. */
+function refusEspeceMale(especeFemelleId: string, especeMaleId: string | null | undefined): NextResponse | null {
+  return peuventSeReproduire(especeFemelleId, especeMaleId)
+    ? null
+    : NextResponse.json({ error: "Ce mâle n'est pas de la même espèce que la femelle : choisissez-en un autre.", champ: 'maleId' }, { status: 422 })
 }
 
 function refusDureeInconnue(espece: { nom: string } & Parameters<typeof estVolaille>[0]): NextResponse {
@@ -114,9 +122,11 @@ export async function POST(request: NextRequest) {
     if (data.maleId) {
       const male = await prisma.animal.findFirst({
         where: { id: data.maleId, userId: session.user.id },
-        select: { id: true, dateNaissance: true },
+        select: { id: true, dateNaissance: true, especeAnimaleId: true },
       })
       if (!male) return NextResponse.json({ error: 'Mâle introuvable' }, { status: 404 })
+      const refusEspece = refusEspeceMale(femelle.especeAnimaleId, male.especeAnimaleId)
+      if (refusEspece) return refusEspece
       const refusMale = motifSaillieAvantNaissance(data.date, male, 'mâle')
       if (refusMale) return NextResponse.json({ error: refusMale, champ: 'date' }, { status: 422 })
     }
@@ -202,7 +212,7 @@ export async function PATCH(request: NextRequest) {
       where: { id, userId: session.user.id },
       include: {
         femelle: { include: { especeAnimale: true } },
-        male: { select: { dateNaissance: true } },
+        male: { select: { dateNaissance: true, especeAnimaleId: true } },
         miseBas: { select: { id: true } },
       },
     })
@@ -225,9 +235,13 @@ export async function PATCH(request: NextRequest) {
     }
     const femelle = nouvelleFemelle ?? existing.femelle
     const nouveauMale = updates.maleId != null && updates.maleId !== existing.maleId
-      ? await prisma.animal.findFirst({ where: { id: updates.maleId, userId: session.user.id }, select: { dateNaissance: true } })
+      ? await prisma.animal.findFirst({ where: { id: updates.maleId, userId: session.user.id }, select: { dateNaissance: true, especeAnimaleId: true } })
       : undefined
     if (nouveauMale === null) return NextResponse.json({ error: 'Mâle introuvable', champ: 'maleId' }, { status: 404 })
+    if (updates.maleId !== null && (nouveauMale || nouvelleFemelle)) {
+      const refusEspece = refusEspeceMale(femelle.especeAnimaleId, (nouveauMale ?? existing.male)?.especeAnimaleId)
+      if (refusEspece) return refusEspece
+    }
 
     // Même validation tenant qu'à la création. La campagne gardée est aussi
     // relue quand la femelle change : elle peut être d'une autre espèce.

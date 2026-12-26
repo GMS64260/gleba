@@ -555,7 +555,7 @@ export default function EditEspecePage() {
   }
 
   const handleDelete = async () => {
-    if (!(await confirmDialog(`Supprimer l'espece "${especeNom}" ?`))) return
+    if (!(await confirmDialog(`Supprimer l'espèce "${especeNom}" ?`))) return
 
     try {
       const response = await fetch(`/api/especes/${encodeURIComponent(especeId)}`, {
@@ -569,7 +569,7 @@ export default function EditEspecePage() {
 
       toast({
         title: "Espèce supprimée",
-        description: `L'espece "${especeNom}" a été supprimée`,
+        description: `L'espèce "${especeNom}" a été supprimée`,
       })
       router.push("/maraichage/especes")
     } catch (error) {
@@ -735,7 +735,7 @@ export default function EditEspecePage() {
   }
 
   const handleVarieteDelete = async (v: Variete) => {
-    if (!(await confirmDialog(`Supprimer la variete "${v.nom ?? v.id}" ?`))) return
+    if (!(await confirmDialog(`Supprimer la variété "${v.nom ?? v.id}" ?`))) return
     try {
       const res = await fetch(`/api/varietes/${encodeURIComponent(v.id)}`, {
         method: "DELETE",
@@ -1468,6 +1468,7 @@ export default function EditEspecePage() {
                   et de la conduite. C'est aussi le seul chemin d'accès aux
                   unités en tiges, pièces ou bottes pour une espèce officielle.
                 */}
+                <fieldset disabled={!peutEcrire} className="contents">
                 <Card id={ANCRE_CHEZ_MOI} className="mt-6 border-emerald-200 scroll-mt-24">
                   <CardHeader>
                     <CardTitle className="text-base">Chez moi</CardTitle>
@@ -1633,6 +1634,7 @@ export default function EditEspecePage() {
                     </div>
                   </CardContent>
                 </Card>
+                </fieldset>
               </TabsContent>
 
               {/* Onglet Notes */}

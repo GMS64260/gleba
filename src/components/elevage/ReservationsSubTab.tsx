@@ -20,6 +20,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { confirmDialog } from "@/lib/global-dialog"
 import { useFiliereSelection, filiereMatch } from "@/lib/elevage/filiere-context"
@@ -73,6 +74,7 @@ const EMPTY = {
 
 export function ReservationsSubTab() {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const filiereSel = useFiliereSelection()
   const [loading, setLoading] = React.useState(true)
   const [reservations, setReservations] = React.useState<Reservation[]>([])
@@ -282,7 +284,7 @@ export function ReservationsSubTab() {
                   {!!r.aRembourser && (
                     <Button id={`reservation-remboursement-${r.id}`} variant="outline" size="sm" className="min-h-11 text-amber-900 sm:min-h-8" onClick={() => openEdit(r, "remboursement")}>À rembourser : {enDevise(r.aRembourser)}</Button>
                   )}
-                  <Select value={r.statut} onValueChange={(v) => changerStatut(r, v)} disabled={estClose(r)}>
+                  <Select value={r.statut} onValueChange={(v) => changerStatut(r, v)} disabled={!peutEcrire || estClose(r)}>
                     <SelectTrigger id={`reservation-annulation-${r.id}`} className={`h-8 w-[130px] text-xs ${si.cls} border-0`}><SelectValue /></SelectTrigger>
                     <SelectContent>{STATUTS.map((s) => <SelectItem key={s.v} value={s.v}>{s.label}</SelectItem>)}</SelectContent>
                   </Select>
@@ -297,7 +299,7 @@ export function ReservationsSubTab() {
                     </DropdownMenuContent>
                   </DropdownMenu>
                   <Button id={`reservation-fiche-${r.id}`} variant="ghost" size="sm" onClick={() => openEdit(r)} aria-label="Modifier la réservation" title="Modifier"><Pencil className="h-4 w-4" aria-hidden="true" /></Button>
-                  <Button variant="ghost" size="sm" className="text-red-600" onClick={() => supprimer(r)} aria-label="Supprimer la réservation" title="Supprimer"><Trash2 className="h-4 w-4" aria-hidden="true" /></Button>
+                  <Button variant="ghost" size="sm" className="text-red-600" disabled={!peutEcrire} onClick={() => supprimer(r)} aria-label="Supprimer la réservation" title="Supprimer"><Trash2 className="h-4 w-4" aria-hidden="true" /></Button>
                 </div>
               )
             })}

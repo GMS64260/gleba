@@ -19,8 +19,10 @@ import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { formatNombre, todayLocalISO } from "@/lib/format-utils"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
+import { MESSAGE_SORTIE_STOCK_FUTURE } from "@/lib/interventions/date-realisee"
 import { jourCivilStocke, libelleJourCivil } from "@/lib/jour-civil"
 import { correctionDateLimite, dateLimiteDuLot, dluoMasquee, erreurSaisieDateLimite, jourFrancais, libelleDateLimite, type TypeDateLimite } from "@/lib/elevage/date-limite-fromage"
 import { formatSortieFromage, type SortieFromageFaite } from "@/lib/elevage/message-fromages-ecartes"
@@ -71,6 +73,7 @@ const piecesEntieresLisibles = (n: number) =>
 
 export function AffinageSubTab() {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const [lots, setLots] = React.useState<LotCave[]>([])
   const [stats, setStats] = React.useState<{ nbLots: number; nbLotsMasques?: number; nbLotsMasquesLaitEcarte?: number; stockPiecesTotal: number; stockKgTotal: number; valorisationTotale: number; nbAlerteDlc: number } | null>(null)
   const [inclureEcoules, setInclureEcoules] = React.useState(false)
@@ -171,6 +174,10 @@ export function AffinageSubTab() {
     }
 
     if (!(nbPieces > 0 || poidsKg > 0)) { toast({ variant: "destructive", title: "Quantité requise", description: "Indiquez les pièces ou le poids sortis de la cave." }); return }
+    // FB-KY5BSB : hors d'un formulaire, la limite du champ n'arrête rien. Une
+    // perte datée de demain partait, et le serveur, qui garde un jour de marge
+    // pour l'Outre-mer, l'acceptait : la cave baissait dès aujourd'hui.
+    if (form.date > todayLocalISO()) { toast({ variant: "destructive", title: "Date à corriger", description: MESSAGE_SORTIE_STOCK_FUTURE }); return }
     const res = await fetch("/api/elevage/mouvements-fromage", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ lotFromageId: sortie.id, date: form.date, type: form.type, nbPieces, poidsKg, notes: form.notes || null }),
@@ -253,6 +260,8 @@ export function AffinageSubTab() {
                       <select
                         className={`text-xs rounded border px-1 py-0.5 ${ETAT_BADGE[l.etat] || ""}`}
                         value={l.etat}
+                        aria-label={`État du lot ${l.numeroLot}`}
+                        disabled={!peutEcrire}
                         onChange={(e) => changerEtat(l, e.target.value)}
                       >
                         {Object.keys(ETAT_LABEL).map((k) => <option key={k} value={k}>{ETAT_LABEL[k]}</option>)}
@@ -312,12 +321,12 @@ export function AffinageSubTab() {
           </DialogHeader>
           <div className="grid gap-3">
             <div className="grid grid-cols-2 gap-3">
-              <div><Label>Date</Label><Input type="date" min={sortie ? jourCivilStocke(sortie.dateFabrication) ?? undefined : undefined} max={form.type === "sortie_vente" ? undefined : todayLocalISO()} value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
-              <div><Label>Type</Label><select className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white" value={form.type} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value }))}>{TYPES_SORTIE.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}</select></div>
+              <div><Label htmlFor="sortie-cave-date">Date</Label><Input id="sortie-cave-date" type="date" min={sortie ? jourCivilStocke(sortie.dateFabrication) ?? undefined : undefined} max={form.type === "sortie_vente" ? undefined : todayLocalISO()} value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
+              <div><Label htmlFor="sortie-cave-type">Type</Label><select id="sortie-cave-type" className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white" value={form.type} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value }))}>{TYPES_SORTIE.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}</select></div>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div><Label>Pièces</Label><ChampNombre entier min="0" value={form.nbPieces} onChange={(e) => setForm((f) => ({ ...f, nbPieces: e.target.value }))} /></div>
-              <div><Label>Poids (kg)</Label><ChampDecimal name="poidsKg" value={form.poidsKg} onValeur={(v) => setForm((f) => ({ ...f, poidsKg: v }))} /></div>
+              <div><Label htmlFor="sortie-cave-pieces">Pièces</Label><ChampNombre id="sortie-cave-pieces" entier min="0" value={form.nbPieces} onChange={(e) => setForm((f) => ({ ...f, nbPieces: e.target.value }))} /></div>
+              <div><Label htmlFor="sortie-cave-poids">Poids (kg)</Label><ChampDecimal id="sortie-cave-poids" name="poidsKg" value={form.poidsKg} onValeur={(v) => setForm((f) => ({ ...f, poidsKg: v }))} /></div>
             </div>
             {form.type === "sortie_vente" ? (
               <>

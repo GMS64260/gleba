@@ -4,6 +4,7 @@ import * as React from "react"
 
 import { GardenView } from "@/components/garden/GardenView"
 import { useFondPlan } from "@/hooks/use-fond-plan"
+import { useSettings } from "@/hooks/use-settings"
 import type { PlanVignetteDonnees } from "@/lib/accueil/types"
 import { croissanceCulture } from "@/lib/plan-croissance"
 
@@ -21,6 +22,7 @@ export interface PlanVivantProps {
  */
 export function PlanVivant({ plan, onPret }: PlanVivantProps) {
   const { fond, loading } = useFondPlan()
+  const { plancheColor } = useSettings()
   const [detail, setDetail] = React.useState<Map<string, Planches[number]> | null>(null)
   const avecPlanches = plan.planches.length > 0
 
@@ -71,6 +73,7 @@ export function PlanVivant({ plan, onPret }: PlanVivantProps) {
         arbres={arbres}
         layers={{ fond: true, grille: false, etiquettes: false, projectionAdulte: false, associations: false }}
         cadreAffichageSeul
+        plancheColor={plancheColor}
         backgroundImage={fond ?? undefined}
       />
     </div>

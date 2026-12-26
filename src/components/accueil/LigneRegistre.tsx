@@ -1,6 +1,9 @@
+"use client"
+
 import * as React from "react"
 import Link from "next/link"
 
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { cn } from "@/lib/utils"
 import { type EtatRegistre } from "./PastilleEtat"
 
@@ -17,7 +20,7 @@ export interface ActionLigne {
   libelle: string
   /** Navigation : rendue en lien. */
   href?: string
-  /** Sinon, bouton. */
+  /** Sinon, bouton qui enregistre : absent en consultation (FB-MEN7W7). */
   onClick?: () => void
   disabled?: boolean
 }
@@ -66,6 +69,8 @@ function ActionRegistre({ action }: { action: ActionLigne }) {
 }
 
 export function LigneRegistre({ etat, titre, meta, pastille, secondaire, action, className, ...props }: LigneRegistreProps) {
+  const peutEcrire = usePeutEcrire()
+  if (!peutEcrire && !action?.href) action = undefined
   const metas = (meta ?? []).filter((m) => m !== null && m !== undefined && m !== "")
   return (
     <div

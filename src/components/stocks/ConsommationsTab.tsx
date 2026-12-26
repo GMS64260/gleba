@@ -38,6 +38,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
@@ -87,6 +88,7 @@ interface StockNetData {
 
 /** `onStockModifie` : une sortie enregistrée ou annulée change le stock des lots, que la page affiche ailleurs. */
 export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => void } = {}) {
+  const peutEcrire = usePeutEcrire()
   const devise = useDevise()
   const symbole = devise === null ? "—" : symboleDevise(devise)
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
@@ -479,6 +481,7 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
                   variant="ghost"
                   aria-label="Annuler la sortie"
                   title="Annuler la sortie : ses lots reviennent en stock"
+                  disabled={!peutEcrire}
                   onClick={() => handleDelete(conso.id)}
                   className="text-red-600 hover:text-red-700 hover:bg-red-50"
                 >

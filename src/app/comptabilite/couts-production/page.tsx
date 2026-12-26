@@ -229,6 +229,8 @@ function SortHeader({ label, field, tri, className = "" }: {
       <button
         type="button"
         onClick={() => tri.changer(field)}
+        // Déjà visible de deux pixels, l'en-tête ne défilait pas : au téléphone, le clavier avançait à l'aveugle.
+        onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
         className="flex w-full items-center gap-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {label}

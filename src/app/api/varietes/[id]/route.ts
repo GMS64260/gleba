@@ -233,7 +233,7 @@ export async function DELETE(
     if (variete._count.cultures > 0) {
       return NextResponse.json(
         {
-          error: `Impossible de supprimer la variete "${id}" car elle est utilisée par ${variete._count.cultures} culture(s)`,
+          error: `Impossible de supprimer la variété "${id}" car elle est utilisée par ${variete._count.cultures} culture(s)`,
           details: { cultures: variete._count.cultures },
         },
         { status: 409 }

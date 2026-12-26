@@ -118,7 +118,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         message: envoi.envoye
-          ? "Compte cree. Verifiez votre email pour activer votre compte."
+          ? "Compte créé. Vérifiez votre email pour activer votre compte."
           : "Compte créé, mais l'email de vérification n'a pas pu être envoyé.",
         needsVerification: true,
         emailEnvoye: envoi.envoye,

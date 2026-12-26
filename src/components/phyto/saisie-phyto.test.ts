@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { isValidElement, type ReactElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 
-const hooks = vi.hoisted(() => ({ index: 0, states: [] as unknown[], toast: vi.fn() }))
+const hooks = vi.hoisted(() => ({ index: 0, states: [] as unknown[], toast: vi.fn(), interventions: [] as unknown[] }))
 // Même banc de hooks que CalendrierLunaire.test.ts : vrais composants et
 // gestionnaires, aucun serveur ni navigateur. Les effets réseau sont neutralisés.
 vi.mock("react", async (original) => ({
@@ -21,6 +21,11 @@ vi.mock("react", async (original) => ({
   useId: () => "phyto-test",
 }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: "ferme-fictive" } } }) }))
+// La liste du registre, sans passer par le réseau ni par un état de plus.
+vi.mock("@/hooks/use-chargement", async (original) => ({
+  ...(await original<object>()),
+  useChargement: () => ({ donnees: { data: hooks.interventions, stats: null }, enChargement: false, erreur: null, recharger: vi.fn() }),
+}))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: hooks.toast }) }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => null }))
@@ -102,6 +107,7 @@ function changeMotif(root: ReactNode, value: string) {
 beforeEach(() => {
   hooks.index = 0
   hooks.states = []
+  hooks.interventions = []
   hooks.toast.mockClear()
   fetchMock.mockClear()
   vi.stubGlobal("fetch", fetchMock)
@@ -125,8 +131,7 @@ describe("Intervention maraîchère (traitement_phyto, purin sans sélecteur de 
   })
   it("ne demande pas de motif pour corriger un traitement encore planifié", async () => {
     creer()
-    hooks.states[0] = [{ ...intervention, fait: false }]
-    hooks.states[2] = false
+    hooks.interventions = [{ ...intervention, fait: false }]
     let root = rerender(InterventionsPage)
     ;(find(root, (e) => e.props.title === "Modifier").props.onClick as () => void)()
     root = rerender(InterventionsPage)
@@ -137,8 +142,7 @@ describe("Intervention maraîchère (traitement_phyto, purin sans sélecteur de 
   })
   it("demande le motif d’un traitement réalisé et l’envoie même en décochant réalisé", async () => {
     creer()
-    hooks.states[0] = [intervention]
-    hooks.states[2] = false // chargement terminé : rendre la ligne fictive
+    hooks.interventions = [intervention]
     let root = rerender(InterventionsPage)
     ;(find(root, (e) => e.props.title === "Modifier").props.onClick as () => void)()
     root = rerender(InterventionsPage)

@@ -164,7 +164,7 @@ export function UserTable({ users }: UserTableProps) {
       if (!res.ok) throw new Error("Erreur")
 
       toast({
-        title: `Role modifie en ${newRole}`,
+        title: `Rôle modifié en ${newRole}`,
       })
       router.refresh()
     } catch {

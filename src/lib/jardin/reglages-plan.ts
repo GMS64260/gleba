@@ -24,6 +24,22 @@ export type CleReglagePlan = keyof typeof BORNES_REGLAGES_PLAN
 
 const CLES = Object.keys(BORNES_REGLAGES_PLAN) as CleReglagePlan[]
 
+/**
+ * Couleurs du plan. Un texte qui n'en est pas une (« vert », « #12 ») était
+ * enregistré tel quel et rendait toutes les planches noires (2026-12-26).
+ */
+const COULEURS_PLAN = {
+  plancheColor: 'des planches',
+  plancheSelectedColor: 'de la sélection',
+  gridColor: 'de la grille',
+} as const
+
+export type CleCouleurPlan = keyof typeof COULEURS_PLAN
+
+const CLES_COULEURS = Object.keys(COULEURS_PLAN) as CleCouleurPlan[]
+
+const estCouleur = (valeur: unknown): valeur is string => typeof valeur === 'string' && /^#[0-9a-f]{6}$/i.test(valeur)
+
 const fr = (n: number) => String(n).replace('.', ',')
 
 function dansLesBornes(cle: CleReglagePlan, valeur: unknown): valeur is number {
@@ -32,7 +48,7 @@ function dansLesBornes(cle: CleReglagePlan, valeur: unknown): valeur is number {
 }
 
 /**
- * Message de refus pour le premier réglage hors bornes, `null` si tout est
+ * Message de refus pour le premier réglage inacceptable, `null` si tout est
  * acceptable. Un réglage absent n'est pas refusé : l'envoi peut être partiel.
  */
 export function refusReglagesPlan(reglages: unknown): string | null {
@@ -47,17 +63,25 @@ export function refusReglagesPlan(reglages: unknown): string | null {
       return `${libelle} doit être comprise entre ${fr(min)} et ${fr(max)} m.`
     }
   }
+  for (const cle of CLES_COULEURS) {
+    if (cle in objet && !estCouleur(objet[cle])) {
+      return `La couleur ${COULEURS_PLAN[cle]} n’est pas reconnue. Choisissez-la dans la pastille, ou écrivez un code comme #8B5A2B.`
+    }
+  }
   return null
 }
 
 /**
- * Réglages lus (serveur ou navigateur) : un réglage numérique hors bornes
- * reprend sa valeur par défaut, le reste est rendu tel quel.
+ * Réglages lus (serveur ou navigateur) : une mesure hors bornes ou une couleur
+ * illisible reprend sa valeur par défaut, le reste est rendu tel quel.
  */
-export function nettoyerReglagesPlan<T extends Record<CleReglagePlan, number>>(reglages: T, defauts: T): T {
+export function nettoyerReglagesPlan<T extends Record<CleReglagePlan, number> & Record<CleCouleurPlan, string>>(reglages: T, defauts: T): T {
   const propre = { ...reglages }
   for (const cle of CLES) {
     if (!dansLesBornes(cle, propre[cle])) (propre as Record<CleReglagePlan, number>)[cle] = defauts[cle]
+  }
+  for (const cle of CLES_COULEURS) {
+    if (!estCouleur(propre[cle])) (propre as Record<CleCouleurPlan, string>)[cle] = defauts[cle]
   }
   return propre
 }
