@@ -121,6 +121,8 @@ interface RecolteArbre {
   clientId: number | null
   clientNom: string | null
   factureId: number | null
+  /** Facture annulée ou couverte en entier par des avoirs. */
+  factureCouverte?: boolean
   datePeremption: string | null
   notes: string | null
   parcelleId?: string | null
@@ -175,6 +177,8 @@ interface ProductionBois {
   clientId: number | null
   clientNom: string | null
   factureId: number | null
+  /** Facture annulée ou couverte en entier par des avoirs. */
+  factureCouverte?: boolean
   notes: string | null
   arbre: Arbre | null
 }
@@ -869,7 +873,7 @@ function RecoltesFruitsSubTab() {
                       <TableCell>{r.dateVente ? new Date(r.dateVente).toLocaleDateString("fr-FR") : "-"}</TableCell>
                       <TableCell>
                         {r.factureId ? <><Link className="block text-sm text-primary underline" href={`/comptabilite/factures?id=${r.factureId}`}>Facture</Link><ReglementsDialog type="Facture" id={r.factureId} onChange={fetchData} /></> : r.ecriture ? <ReglementsDialog type="VenteManuelle" id={r.ecriture.id} onChange={fetchData} /> : "-"}
-                        {!r.factureId && <Button variant="ghost" size="sm" className="text-red-700" disabled={sortieEnCours} onClick={() => handleAnnulerVente(r.id)}>Annuler la vente</Button>}
+                        {(!r.factureId || r.factureCouverte) && <Button variant="ghost" size="sm" className="text-red-700" disabled={sortieEnCours} onClick={() => handleAnnulerVente(r.id)}>Annuler la vente</Button>}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -1787,7 +1791,7 @@ function ProductionBoisSubTab() {
                       </TableCell>
                       <TableCell>
                         {p.factureId ? <ReglementsDialog type="Facture" id={p.factureId} onChange={fetchData} /> : p.ecriture ? <ReglementsDialog type="VenteManuelle" id={p.ecriture.id} onChange={fetchData} /> : "-"}
-                        {!p.factureId && <Button variant="ghost" size="sm" className="text-red-700" disabled={isSubmitting} onClick={() => handleAnnulerVente(p.id)}>Annuler la vente</Button>}
+                        {(!p.factureId || p.factureCouverte) && <Button variant="ghost" size="sm" className="text-red-700" disabled={isSubmitting} onClick={() => handleAnnulerVente(p.id)}>Annuler la vente</Button>}
                       </TableCell>
                     </TableRow>
                   ))}

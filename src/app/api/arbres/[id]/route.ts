@@ -346,7 +346,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "ID invalide" }, { status: 400 })
     }
 
-    return await prisma.$transaction(async (tx) => {
+    const reponse = await prisma.$transaction(async (tx) => {
       await verrouillerStockCommercial(tx, session!.user.id)
       await tx.$queryRaw`SELECT id FROM arbres WHERE id = ${arbreId} AND user_id = ${session!.user.id} FOR UPDATE`
       // Verifier propriete
@@ -468,6 +468,9 @@ export async function DELETE(request: NextRequest, { params }: Params) {
 
       return NextResponse.json({ success: true, tracesPhytoConservees: tracesPhyto })
     })
+    // Sa dépense d'achat est partie avec lui (FB-ZGMRAN).
+    if (reponse.ok) invalidateKpi(session!.user.id)
+    return reponse
   } catch (err) {
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("DELETE /api/arbres/[id] error:", err)

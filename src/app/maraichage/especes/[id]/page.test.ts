@@ -3,6 +3,7 @@
 import * as React from "react"
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { createVarieteSchema, updateVarieteSchema } from "@/lib/validations/variete"
 import EditEspecePage from "./page"
 
 const m = vi.hoisted(() => ({
@@ -56,8 +57,10 @@ beforeEach(() => {
     return Response.json(fiche)
   }))
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
+  // Radix fait défiler l'option active ; jsdom n'implémente pas cette méthode.
+  Element.prototype.scrollIntoView = vi.fn()
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/") })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); Reflect.deleteProperty(Element.prototype, "scrollIntoView"); window.history.replaceState(null, "", "/") })
 
 const bouton = (nom: string) => screen.queryByRole("button", { name: nom })
 
@@ -109,6 +112,53 @@ describe("Fiche espèce : une fiche partagée se consulte, une fiche personnelle
 
     await waitFor(() => expect(ecritures).toHaveLength(1))
     expect(ecritures[0].corps).toMatchObject({ nom: "Marocaine Nanah", versionLue: 1 })
+  })
+
+  // FB-X7RLIX : le corps rejoué dans la validation est celui que l'écran envoie.
+  const unitePrix = () => screen.getByRole("combobox", { name: "Unité du prix" })
+  async function choisirUnite(nom: string) {
+    fireEvent.keyDown(unitePrix(), { key: "ArrowDown" })
+    fireEvent.click(await screen.findByRole("option", { name: nom }))
+  }
+
+  it("prix des graines : son unité se choisit, et l’écran dit ce qui manque au coût", async () => {
+    varietes = [variete({ prixGraine: 3, unitePrixGraine: null })]
+    window.history.replaceState(null, "", "/maraichage/especes/menthe-perso?tab=varietes")
+    render(React.createElement(EditEspecePage))
+    await screen.findByText("Marocaine")
+    fireEvent.click(screen.getByTitle("Modifier"))
+
+    expect((await screen.findByLabelText("Prix des graines (€)") as HTMLInputElement).value).toBe("3")
+    expect(unitePrix().textContent).toContain("Non précisée")
+    expect(document.body.textContent).toContain("Sans unité, le prix est lu au kilo et le coût des semences reste une estimation.")
+
+    await choisirUnite("Les 1 000 graines")
+    expect(document.body.textContent).toContain("Indiquez aussi les graines par gramme pour connaître le coût d’un semis au poids.")
+    fireEvent.change(screen.getByLabelText("Graines/gramme"), { target: { value: "800" } })
+    expect(document.getElementById("variete-unite-prix-aide")).toBeNull()
+
+    fireEvent.submit(unitePrix().closest("form")!)
+    await waitFor(() => expect(ecritures).toHaveLength(1))
+    expect(updateVarieteSchema.parse(ecritures[0].corps)).toMatchObject({ prixGraine: 3, unitePrixGraine: "mille_graines", nbGrainesG: 800 })
+  })
+
+  it("nouvelle variété : l’unité part avec le prix, ou reste non précisée", async () => {
+    window.history.replaceState(null, "", "/maraichage/especes/menthe-perso?tab=varietes")
+    render(React.createElement(EditEspecePage))
+    await screen.findByText("Marocaine")
+    for (const unite of ["Au kilo", null]) {
+      ecritures = []
+      fireEvent.click(screen.getByRole("button", { name: /Ajouter/ }))
+      fireEvent.change(await screen.findByLabelText("Nom de la variété *"), { target: { value: "Poivrée" } })
+      // Sans prix, rien à préciser.
+      expect(document.getElementById("variete-unite-prix-aide")).toBeNull()
+      fireEvent.change(screen.getByLabelText("Prix des graines (€)"), { target: { value: "120,5" } })
+      if (unite) await choisirUnite(unite)
+      fireEvent.submit(unitePrix().closest("form")!)
+      await waitFor(() => expect(ecritures).toHaveLength(1))
+      expect(createVarieteSchema.parse(ecritures[0].corps)).toMatchObject({ prixGraine: 120.5, unitePrixGraine: unite ? "kg" : null })
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    }
   })
 
   it("variété du catalogue : pas de suppression proposée", async () => {

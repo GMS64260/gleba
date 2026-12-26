@@ -59,7 +59,6 @@ export async function GET(request: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "Opération non trouvée" }, { status: 404 })
     }
 
-    invalidateKpi(session!.user.id)
     return NextResponse.json(operation)
   } catch (err) {
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })

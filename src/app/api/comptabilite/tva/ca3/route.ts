@@ -19,8 +19,14 @@ import { NextRequest, NextResponse } from 'next/server'
 import { dispositionDocument } from "@/lib/http/disposition-fichier"
 import { requireAuthApi } from '@/lib/auth-utils'
 import { computeTvaPeriode } from '@/lib/kpi/tva'
+import { bornesPeriodeTva } from '@/lib/comptabilite/periode-tva'
+import { phraseTvaDeductibleAVerifier } from '@/lib/comptabilite/ecriture-derivee'
 import { motifHorsChampCa3 } from '@/lib/territoires'
 import PDFDocument from 'pdfkit'
+
+/** Une CA3 se déclare en euros. */
+const tvaAVerifier = (d: { nbInfereesDeductibles: number; tvaInfereeDeductible: number }) =>
+  phraseTvaDeductibleAVerifier(d.nbInfereesDeductibles, `${d.tvaInfereeDeductible.toFixed(2).replace('.', ',')} €`)
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -34,18 +40,8 @@ export async function GET(request: NextRequest) {
   // Audit compta 2026-06 : appel direct du helper partagé (avant : fetch HTTP
   // interne vers /api/comptabilite/tva avec cookie — fragile derrière Caddy).
   // Mêmes bornes que la route TVA.
-  const yearNum = parseInt(year, 10)
-  let startDate: Date
-  let endDate: Date
-  if (trimestre) {
-    const t = parseInt(trimestre, 10)
-    startDate = new Date(yearNum, (t - 1) * 3, 1)
-    endDate = new Date(yearNum, t * 3, 0, 23, 59, 59)
-  } else {
-    startDate = new Date(yearNum, 0, 1)
-    endDate = new Date(yearNum, 11, 31, 23, 59, 59)
-  }
-  const tva = await computeTvaPeriode(session!.user.id, startDate, endDate)
+  const { debut, fin } = bornesPeriodeTva(parseInt(year, 10), trimestre ? parseInt(trimestre, 10) : null)
+  const tva = await computeTvaPeriode(session!.user.id, debut, fin)
 
   const collectee = tva.collectee.parTaux
   const TAUX_CONNUS = new Set(['0', '2.1', '5.5', '10', '20'])
@@ -82,6 +78,7 @@ export async function GET(request: NextRequest) {
     { libelle: 'TVA déductible immobilisations', valeur: tvaImmos },
     { libelle: 'TVA déductible autres biens et services', valeur: tvaAutresBiens },
     { libelle: 'TVA déductible totale', valeur: tva.deductible.total },
+    ...(tva.details.nbInfereesDeductibles ? [{ libelle: 'dont TVA déductible à vérifier (taux supposé)', valeur: tva.details.tvaInfereeDeductible }] : []),
     { libelle: 'TVA nette due (solde à payer)', valeur: tva.solde.tvaAPayer },
     { libelle: 'Crédit de TVA', valeur: tva.solde.creditTVA },
   ]
@@ -97,6 +94,10 @@ export async function GET(request: NextRequest) {
         : []),
       `# nb_inferees_collectees;${tva.details.nbInfereesCollectees}`,
       `# nb_inferees_deductibles;${tva.details.nbInfereesDeductibles}`,
+      ...(tva.details.nbInfereesDeductibles ? [
+        `# tva_inferee_deductible;${tva.details.tvaInfereeDeductible.toFixed(2)}`,
+        `# ${tvaAVerifier(tva.details)}`,
+      ] : []),
       'libelle;valeur_eur',
       ...cases.map((c) => `"${c.libelle}";${c.valeur.toFixed(2)}`),
     ]
@@ -159,7 +160,10 @@ export async function GET(request: NextRequest) {
     if (tva.details.nbInfereesCollectees > 0 || tva.details.nbInfereesDeductibles > 0) {
       doc.fontSize(8).fillColor('#a16207').font('Helvetica-Oblique')
       doc.text(
-        `Note : ${tva.details.nbInfereesCollectees} transaction(s) collectée(s) et ${tva.details.nbInfereesDeductibles} transaction(s) déductible(s) ont un taux TVA inféré (pas saisi explicitement). Vérifiez ces lignes avant déclaration.`,
+        [
+          ...(tva.details.nbInfereesCollectees ? [`Note : ${tva.details.nbInfereesCollectees} vente(s) dont Gleba a supposé le taux. Vérifiez ces lignes avant déclaration.`] : []),
+          ...(tva.details.nbInfereesDeductibles ? [tvaAVerifier(tva.details)] : []),
+        ].join('\n'),
         50,
         y,
         { width: 495 }

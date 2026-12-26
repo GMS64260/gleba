@@ -89,7 +89,7 @@ Espèces cultivables (135+).
 Cultivars d'une espèce.
 - **PK** : `id` (String)
 - **FK** : especeId → Espece (Cascade), fournisseurId → Fournisseur (SetNull)
-- **Champs** : semaineRecolte, nbGrainesG, prixGraine, bio
+- **Champs** : semaineRecolte, nbGrainesG, prixGraine, unitePrixGraine (`kg` ou `mille_graines` ; null = non précisée, prix lu au kilo), bio
 - **Relations** : cultures[], userStocks[]
 
 ### ITP (`itps`)

@@ -52,6 +52,7 @@ export const COMPTES_VENTES: Record<string, { num: string; lib: string }> = {
   prestation: { num: '706000', lib: 'Prestations de services agricoles' },
   // Autres produits (708 / 758)
   autre: { num: '708000', lib: 'Autres produits d\'activité annexe' },
+  indemnite: { num: '758000', lib: 'Indemnités et autres produits' },
   transformation: { num: '701500', lib: 'Ventes de produits transformés' },
   // Revue du 2026-12-19 : clés de catégorie de la boutique en ligne. Sans ces
   // alias, une tomme ou un pot de miel vendus en ligne sortaient au 708000
@@ -64,6 +65,9 @@ export const COMPTES_VENTES: Record<string, { num: string; lib: string }> = {
 /** Comptes de charges (classe 6) — achats. */
 export const COMPTES_ACHATS: Record<string, { num: string; lib: string }> = {
   // Intrants culture
+  // Poste des intrants d'une intervention ou d'un traitement : terreau, paille,
+  // produit… Sans compte à lui, il tombait en charges diverses (FB-XACPCX).
+  intrants: { num: '601000', lib: 'Achats d\'approvisionnements' },
   semences: { num: '601100', lib: 'Achats de semences et plants' },
   plants: { num: '601100', lib: 'Achats de semences et plants' },
   // Intrants élevage
@@ -72,6 +76,8 @@ export const COMPTES_ACHATS: Record<string, { num: string; lib: string }> = {
   animaux: { num: '601300', lib: 'Achats d\'animaux' },
   // Phyto, fertilisants
   fertilisants: { num: '601400', lib: 'Achats d\'engrais et amendements' },
+  // Clé qu'écrivait l'ancien formulaire de correction, toujours lue (FB-AGGHEX).
+  engrais: { num: '601400', lib: 'Achats d\'engrais et amendements' },
   phyto: { num: '601500', lib: 'Achats de produits phytosanitaires' },
   // Énergie / carburant
   carburant: { num: '606400', lib: 'Carburants' },
@@ -139,6 +145,19 @@ export function categorieDeLAutreSens(categorie: string | null | undefined, sens
   const dansVentes = Object.prototype.hasOwnProperty.call(COMPTES_VENTES, categorie)
   const dansAchats = Object.prototype.hasOwnProperty.call(COMPTES_ACHATS, categorie)
   return sens === 'depense' ? dansVentes && !dansAchats : dansAchats && !dansVentes
+}
+
+/**
+ * Dépense portée en immobilisation (215400) : son prix va à l'actif du bilan,
+ * sa TVA au 445620 du FEC et en case 19 de la CA3 (FB-ALWWYE, FB-FPG4WB).
+ */
+export function estMaterielImmobilise(categorie: string | null | undefined): boolean {
+  return categorie === 'materiel'
+}
+
+/** Catégories de dépense à lire pour un filtre : les deux clés des engrais n'en font qu'une (FB-AGGHEX). */
+export function categoriesDepenseFiltrees(categorie: string): string[] {
+  return ['fertilisants', 'engrais'].includes(categorie) ? ['fertilisants', 'engrais'] : [categorie]
 }
 
 export function compteAchat(categorie: string | null | undefined): { num: string; lib: string } {

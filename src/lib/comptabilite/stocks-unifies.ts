@@ -35,6 +35,7 @@ import {
 } from '@/lib/recolte/projection'
 import { partKg, formatQuantiteParUnite } from '@/lib/recolte/quantites'
 import { prixReferenceKg, PRIX_REF_OEUF_UNITAIRE } from '@/lib/stocks/prix-reference'
+import { texteSemencesAPreciser, valeurGraines } from '@/lib/semences/cout-semis'
 import {
   chargerPrixVentesMoyens,
   libelleMethodesValorisation,
@@ -330,6 +331,8 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
   // Variétés -> stocks graines (per-user)
   userVarietes.forEach(uv => {
     if (uv.stockGraines && uv.stockGraines > 0) {
+      // Le prix se lit dans son unité, comme dans les coûts de production (FB-X7RLIX).
+      const { valeur, aPreciser } = valeurGraines(uv.stockGraines, uv.variete)
       stocks.push({
         id: `variete-graines-${uv.varieteId}`,
         module: 'potager',
@@ -339,7 +342,8 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
         unite: 'g',
         stockMin: 100,
         alerteBas: uv.stockGraines < 100,
-        valeur: uv.variete.prixGraine ? uv.stockGraines * uv.variete.prixGraine / 1000 : null,
+        valeur,
+        valeurMethode: aPreciser && texteSemencesAPreciser(aPreciser, 'valeur inconnue'),
       })
     }
     if (uv.stockPlants && uv.stockPlants > 0) {
@@ -786,7 +790,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
   // l'UI puisse afficher "X récolté = Y en stock + Z vendu/donné + perte".
   const year = new Date().getFullYear()
   const startOfYear = new Date(year, 0, 1)
-  const endOfYear = new Date(year, 11, 31, 23, 59, 59)
+  const endOfYear = new Date(year, 11, 31, 23, 59, 59, 999)
   // Ventilé par unité (règle : tout `groupBy` sur une quantité de récolte met
   // `unite` dans son `by`). Les champs numériques ne gardent que la part en
   // kilos ; les champs `*Texte` sont la vérité affichable (« 12 kg + 360 tiges »).

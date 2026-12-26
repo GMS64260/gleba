@@ -82,6 +82,16 @@ describe('vente directe d’un lot entamé par une perte', () => {
   })
 })
 
+describe('vente annulée par une application', () => {
+  it.each([[undefined, false], [true, true], ['oui', false]])('prudent %s : la facture émise entre-temps est traitée en conséquence', async (prudent, attendu) => {
+    mocks.lot = { ...mocks.lot!, statut: 'vendu', factureId: 77 }
+    const { annulerFactureLiee } = await import('@/lib/facture-utils')
+    vi.mocked(annulerFactureLiee).mockResolvedValueOnce({ ok: false, raison: 'Facturée depuis.' })
+    await expect(modifierVenteVerger('fruit', 'u1', 'u1', 3, { statut: 'en_stock', prudent })).rejects.toMatchObject({ status: 409, message: 'Facturée depuis.' })
+    expect(annulerFactureLiee).toHaveBeenLastCalledWith(expect.anything(), 'u1', 77, attendu)
+  })
+})
+
 describe('péremption d’une récolte de fruits corrigée par le PATCH', () => {
   beforeEach(() => { mocks.lot = { ...mocks.lot!, statut: 'en_stock' } })
 

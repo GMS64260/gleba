@@ -1,6 +1,9 @@
 import prisma from '@/lib/prisma'
 import type { Devise } from '@/lib/territoires'
+import { arrondiEuros, lignesAuCentime } from './arrondi'
 import { construireImpayees } from './impayees'
+import { lireFacturesNeesDUneVente } from './facture-nee-d-une-vente'
+import { reglementDepuisModePaiement } from '@/lib/validations/reglement'
 import { monnaieVente } from './devise-vente'
 import { projeterDevisesImpayees } from './ventilation-impayees'
 import { chargerMonnaiesDepenses } from './devise-ecritures'
@@ -9,6 +12,9 @@ import {
   enrichirMiroirsReglements,
   enrichirVentesElevageReglements,
 } from './projection-reglements'
+/** Pour réclamer son dû : une créance se montre quel que soit son exercice, même datée de demain (à Nouméa, demain a déjà commencé). */
+export const FIN_DES_TEMPS = new Date('9999-12-31T23:59:59Z')
+
 /**
  * Même périmètre pour les créances et leurs trois représentations comptables.
  * Avec `deviseCourante`, chaque vente manuelle porte sa devise figée
@@ -16,16 +22,19 @@ import {
  */
 export async function chargerEncoursCompta(userId: string, debut: Date | null, fin: Date, deviseCourante?: Devise | null) {
   const date = { ...(debut ? { gte: debut } : {}), lte: fin }
-  const [factures, ventes, manuelles, depenses] = await Promise.all([
+  const lues = await Promise.all([
     prisma.facture.findMany({ where: { userId, date, statut: { in: ['emise', 'payee'] } } }),
     prisma.venteProduit.findMany({ where: { userId, date, annule: false, factureId: null } }),
     prisma.venteManuelle.findMany({ where: { userId, date } }),
     prisma.depenseManuelle.findMany({ where: { userId, date, comptable: true } }),
   ])
+  // Au centime avant les règlements et les sommes (FB-88N2JL).
+  const factures = lignesAuCentime(lues[0], 'totalTTC'), ventes = lignesAuCentime(lues[1], 'prixTotal')
+  const manuelles = lignesAuCentime(lues[2], 'montant'), depenses = lignesAuCentime(lues[3], 'montant')
   // Les avoirs d'un autre exercice peuvent aussi corriger une facture de la
   // période : l'identité d'origine fait foi, pas la date du miroir.
   const avoirsManquants = factures.filter((f) => f.type !== 'avoir').length
-    ? await prisma.facture.findMany({
+    ? lignesAuCentime(await prisma.facture.findMany({
         where: {
           userId,
           type: 'avoir',
@@ -34,7 +43,7 @@ export async function chargerEncoursCompta(userId: string, debut: Date | null, f
           factureOrigineId: { in: factures.filter((f) => f.type !== 'avoir').map((f) => f.id) },
           id: { notIn: factures.map((f) => f.id) },
         },
-      })
+      }), 'totalTTC')
     : []
   const [fs, vs, ms, ds] = await Promise.all([
     enrichirFacturesReglements(userId, [...factures, ...avoirsManquants], fin),
@@ -46,6 +55,16 @@ export async function chargerEncoursCompta(userId: string, debut: Date | null, f
   for (const f of fs)
     if (f.type === 'avoir' && f.factureOrigineId)
       credits.set(f.factureOrigineId, (credits.get(f.factureOrigineId) ?? 0) + f.totalTTC)
+  // Payée à la vente, sans versement détaillé : le FEC de l'année du paiement a tenu pour reçu le montant
+  // net des avoirs de cette année-là (`encaissementsDeclares`). Un avoir plus récent est à rendre au client.
+  const parId = new Map(fs.map((f) => [f.id, f])), avoirsTardifs = new Map<number, number>()
+  for (const a of fs) {
+    const f = a.type === 'avoir' && a.factureOrigineId ? parId.get(a.factureOrigineId) : undefined
+    if (!f || f.statut !== 'payee' || f.montantRegle != null || !reglementDepuisModePaiement(f.modePaiement)) continue
+    const paiement = f.datePaiement ?? f.date
+    if (paiement <= fin && a.date.getFullYear() > paiement.getFullYear()) avoirsTardifs.set(f.id, (avoirsTardifs.get(f.id) ?? 0) + a.totalTTC)
+  }
+  const neesDUneVente = await lireFacturesNeesDUneVente(prisma, userId, [...avoirsTardifs.keys()])
   const facturesProjetees = fs.map((f) => {
     const statut =
       f.type !== 'avoir' && f.montantRegle != null
@@ -69,6 +88,17 @@ export async function chargerEncoursCompta(userId: string, debut: Date | null, f
         ...(deviseCourante !== undefined ? { monnaie: monnaieVente(m, deviseCourante) } : {}),
       })),
   })
+  const monnaiesVentes = ms.map((m) => ({ id: m.id, ...(deviseCourante !== undefined ? { monnaie: monnaieVente(m, deviseCourante) } : {}) }))
+  // Reçu pour une vente annulée, ou au-delà d'un avoir : une dette envers le client, comme son
+  // compte 411 créditeur au FEC. La copie d'une vente d'élevage se lit sur cette vente.
+  const aRendre = projeterDevisesImpayees([
+    ...facturesProjetees.filter((f) => f.type !== 'avoir').map((f) => ({
+      id: f.id, source: 'Facture', date: f.date, montant: arrondiEuros(f.montantRegle != null ? f.montantRegle + (credits.get(f.id) ?? 0) - f.totalTTC
+        : neesDUneVente.has(f.id) ? avoirsTardifs.get(f.id)! : 0),
+    })),
+    ...vs.map((v) => ({ id: v.id, source: 'VenteProduit', montant: v.montantRegle == null ? 0 : arrondiEuros(v.montantRegle - v.prixTotal) })),
+    ...ms.filter((m) => !(m.auto && m.sourceType === 'vente_produit')).map((m) => ({ id: m.id, source: 'VenteManuelle', montant: m.aRendre })),
+  ].filter((i) => i.montant > 0), { factures: facturesProjetees, ventesManuelles: monnaiesVentes })
   const dettesRestantes = ds
     .filter((d) => (d.montantRegle != null ? (d.resteAPayer ?? 0) > 0 : !d.paye))
     .filter((d) => (d.resteAPayer ?? d.montant) > 0)
@@ -87,9 +117,10 @@ export async function chargerEncoursCompta(userId: string, debut: Date | null, f
       ...creances,
       items: projeterDevisesImpayees(creances.items, {
         factures: facturesProjetees,
-        ventesManuelles: ms.map((m) => ({ id: m.id, ...(deviseCourante !== undefined ? { monnaie: monnaieVente(m, deviseCourante) } : {}) })),
+        ventesManuelles: monnaiesVentes,
       }),
     },
+    aRendre: { total: arrondiEuros(aRendre.reduce((n, i) => n + i.montant, 0)), items: aRendre },
     dettes: {
       total: Math.round(dettes.reduce((n, d) => n + d.montant, 0) * 100) / 100,
       nombre: dettes.length,

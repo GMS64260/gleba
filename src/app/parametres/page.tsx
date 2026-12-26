@@ -7,9 +7,10 @@
 import * as React from 'react'
 import { ChampDecimalNombre, ChampNombre } from '@/components/ui/champ-decimal'
 import { AbonnementSection } from '@/components/abonnement/AbonnementSection'
+import { ConnexionsApplications } from '@/components/parametres/ConnexionsApplications'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { Save, Download, Upload, Loader2, ImageIcon, Trash2, Key, Copy, Check, RefreshCw, Bot, CloudSun, Layers, Building2, PawPrint, Bell, Search, ShieldCheck, ChevronRight, Satellite } from 'lucide-react'
+import { Save, Download, Upload, Loader2, ImageIcon, Trash2, Key, Bot, CloudSun, Layers, Building2, PawPrint, Bell, Search, ShieldCheck, ChevronRight, Satellite } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
@@ -46,7 +47,7 @@ const RUBRIQUES_PARAMETRES = [
   { id: 'meteo', titre: 'Météo et capteurs', description: 'Reliez votre station ou vos capteurs aux parcelles de votre exploitation.', icone: CloudSun, mots: 'station personnelle température pluie vent capteurs météo' },
   { id: 'notifications', titre: 'Assistant et notifications', description: 'Choisissez quand Gleba vous accompagne et ce que vous souhaitez recevoir.', icone: Bell, mots: 'ia briefing automatique alertes email courriel push navigateur météo tâches stocks récoltes irrigations itp géolocalisation' },
   { id: 'donnees', titre: 'Sauvegardes et données', description: 'Sauvegardez, exportez ou restaurez les données de votre exploitation.', icone: Download, mots: 'portabilité migration serveur raspberry nas import export json csv zip tableur archive restauration sauvegarde' },
-  { id: 'connexions', titre: 'Connexions', description: 'Connectez un assistant externe avec votre jeton personnel.', icone: Key, mots: 'mcp ia api token jeton claude desktop configuration intégrer révoquer régénérer' },
+  { id: 'connexions', titre: 'Connexions', description: 'Reliez Claude, ChatGPT ou une autre application à votre ferme.', icone: Key, mots: 'claude chatgpt connecteur application assistant ia mcp api adresse autoriser déconnecter révoquer token jeton' },
   { id: 'securite', titre: 'Compte et sécurité', description: 'Gérez votre mot de passe et les actions de suppression.', icone: ShieldCheck, mots: 'mot de passe connexion compte supprimer effacer données zone danger confidentialité' },
 ] as const
 
@@ -199,12 +200,6 @@ function ParametresContent() {
   // null = inconnu → on exige le mot de passe par défaut. false = compte créé
   // via Google, sans mot de passe local : la confirmation « SUPPRIMER » suffit.
   const [accountHasPassword, setAccountHasPassword] = React.useState<boolean | null>(null)
-  // MCP / API Token
-  const [mcpLoading, setMcpLoading] = React.useState(false)
-  const [mcpToken, setMcpToken] = React.useState<string | null>(null)
-  const [mcpMaskedToken, setMcpMaskedToken] = React.useState<string | null>(null)
-  const [mcpHasToken, setMcpHasToken] = React.useState(false)
-  const [mcpCopied, setMcpCopied] = React.useState<string | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const fullFileInputRef = React.useRef<HTMLInputElement>(null)
   const [exportingFull, setExportingFull] = React.useState(false)
@@ -250,99 +245,6 @@ function ParametresContent() {
     hydrate()
     return () => { cancelled = true }
   }, [])
-
-  // Charger le statut du token MCP
-  React.useEffect(() => {
-    fetch('/api/user/api-token')
-      .then(r => r.json())
-      .then(data => {
-        setMcpHasToken(data.hasToken)
-        setMcpMaskedToken(data.maskedToken || null)
-      })
-      .catch(() => {})
-  }, [])
-
-  const handleGenerateToken = async () => {
-    if (mcpHasToken && !(await confirmDialog('Un token existe déjà. Le régénérer va invalider le précédent. Continuer ?'))) return
-    setMcpLoading(true)
-    try {
-      const res = await fetch('/api/user/api-token', { method: 'POST' })
-      const data = await res.json().catch(() => null)
-      if (res.ok && data?.token) {
-        setMcpToken(data.token)
-        setMcpHasToken(true)
-        setMcpMaskedToken(null)
-        toast({ title: 'Token généré', description: 'Copiez-le maintenant, il ne sera plus affiché en clair.' })
-      } else {
-        // Audit #88 : sans ce cas, un échec serveur (sans token) ne montrait rien.
-        toast({ variant: 'destructive', title: 'Erreur', description: data?.error || 'Le token n\'a pas pu être généré' })
-      }
-    } catch {
-      toast({ variant: 'destructive', title: 'Erreur', description: 'Impossible de générer le token' })
-    } finally {
-      setMcpLoading(false)
-    }
-  }
-
-  const handleRevokeToken = async () => {
-    if (!(await confirmDialog('Révoquer le token ? Les connexions MCP existantes seront coupées.'))) return
-    setMcpLoading(true)
-    try {
-      const res = await fetch('/api/user/api-token', { method: 'DELETE' })
-      if (!res.ok) throw new Error(await messageErreurReponse(res))
-      setMcpToken(null)
-      setMcpMaskedToken(null)
-      setMcpHasToken(false)
-      toast({ title: 'Token révoqué' })
-    } catch {
-      toast({ variant: 'destructive', title: 'Erreur', description: 'Impossible de révoquer le token' })
-    } finally {
-      setMcpLoading(false)
-    }
-  }
-
-  const handleCopyMcp = (text: string, label: string) => {
-    navigator.clipboard.writeText(text).then(() => {
-      setMcpCopied(label)
-      setTimeout(() => setMcpCopied(null), 2000)
-      toast({ title: 'Copié !' })
-    })
-  }
-
-  /**
-   * Config Claude Desktop.
-   *
-   * Deux défauts corrigés le 2026-08-20, après un utilisateur bloqué une heure.
-   *
-   * 1. Le nom du paquet était `@gleba/mcp-server`, qui n'existe pas sur npm
-   *    (404) : `npx` échouait, aucun outil Gleba n'apparaissait, et le seul
-   *    symptôme visible était « ma configuration JSON n'est pas prise en
-   *    compte ». Le paquet publié est `gleba-mcp-server` — même nom que le
-   *    README, `mcp-server/package.json` et la documentation. Cet écran était
-   *    le SEUL endroit faux, donc le seul que suit un utilisateur.
-   * 2. Le bloc n'était rendu que tant que le jeton fraîchement généré vivait
-   *    en mémoire : revoir la configuration imposait de RÉGÉNÉRER le jeton,
-   *    donc d'invalider celui déjà collé dans Claude. La configuration est
-   *    désormais toujours lisible ; quand le jeton n'est plus affichable, le
-   *    JSON porte un marqueur explicite à remplacer.
-   */
-  const MCP_TOKEN_PLACEHOLDER = 'glb_collez_ici_votre_token'
-  const claudeDesktopConfig = React.useMemo(
-    () =>
-      JSON.stringify({
-        mcpServers: {
-          gleba: {
-            command: 'npx',
-            args: ['-y', 'gleba-mcp-server'],
-            env: {
-              GLEBA_URL: typeof window !== 'undefined' ? window.location.origin : 'https://gleba.fr',
-              GLEBA_TOKEN: mcpToken ?? MCP_TOKEN_PLACEHOLDER,
-            },
-          },
-        },
-      }, null, 2),
-    [mcpToken]
-  )
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value, type } = e.target
@@ -1191,156 +1093,7 @@ function ParametresContent() {
         </Card>
             </PanneauParametres>
             <PanneauParametres id="connexions" active={rubrique}>
-        {/* Connexion MCP / IA */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Bot className="h-5 w-5" />
-              Connexion MCP / IA
-            </CardTitle>
-            <CardDescription>
-              Pilotez votre ferme en langage naturel depuis Claude Desktop, par un serveur MCP local
-              authentifié avec votre jeton personnel. Les connecteurs distants ajoutés par URL
-              (Claude sur le web, ChatGPT) ne sont pas pris en charge : ils exigent OAuth, que Gleba
-              ne propose pas encore.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-6">
-            {/* Statut du token */}
-            <div className="space-y-3">
-              <h4 className="text-sm font-medium text-slate-900 flex items-center gap-2">
-                <Key className="h-4 w-4" />
-                Token API
-              </h4>
-
-              {mcpHasToken && !mcpToken && (
-                <div className="flex items-center gap-3 p-3 bg-green-50 border border-green-200 rounded-lg">
-                  <div className="h-2 w-2 bg-green-500 rounded-full" />
-                  <span className="text-sm text-green-700">
-                    Token actif : <code className="bg-green-100 px-1 rounded">{mcpMaskedToken}</code>
-                  </span>
-                </div>
-              )}
-
-              {mcpToken && (
-                <div className="space-y-2">
-                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg">
-                    <p className="text-xs text-amber-700 font-medium mb-2">
-                      Copiez ce token maintenant. Il ne sera plus affiché en clair.
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <code className="flex-1 text-xs bg-white border rounded px-2 py-1.5 font-mono break-all select-all">
-                        {mcpToken}
-                      </code>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleCopyMcp(mcpToken, 'token')}
-                        aria-label={mcpCopied === 'token' ? 'Jeton copié' : 'Copier le jeton'}
-                        title="Copier le jeton"
-                      >
-                        {mcpCopied === 'token' ? <Check aria-hidden="true" className="h-4 w-4 text-green-600" /> : <Copy aria-hidden="true" className="h-4 w-4" />}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="flex gap-2">
-                <Button
-                  variant={mcpHasToken ? 'outline' : 'default'}
-                  onClick={handleGenerateToken}
-                  disabled={mcpLoading}
-                >
-                  {mcpLoading ? (
-                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  ) : mcpHasToken ? (
-                    <RefreshCw className="h-4 w-4 mr-2" />
-                  ) : (
-                    <Key className="h-4 w-4 mr-2" />
-                  )}
-                  {mcpHasToken ? 'Régénérer' : 'Générer un token'}
-                </Button>
-                {mcpHasToken && (
-                  <Button
-                    variant="outline"
-                    onClick={handleRevokeToken}
-                    disabled={mcpLoading}
-                    className="text-red-600 hover:text-red-700"
-                  >
-                    <Trash2 className="h-4 w-4 mr-2" />
-                    Révoquer
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            {/* Configuration Claude Desktop */}
-            {(mcpToken || mcpHasToken) && (
-              <div className="space-y-3 pt-4 border-t">
-                <h4 className="text-sm font-medium text-slate-900">
-                  Configuration Claude Desktop
-                </h4>
-                <p className="text-sm text-slate-500">
-                  Ajoutez cette configuration dans le fichier <code className="bg-slate-100 px-1 rounded text-xs">claude_desktop_config.json</code> de Claude Desktop :
-                </p>
-                {!mcpToken && (
-                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2">
-                    Votre jeton n’est plus affichable : remplacez{' '}
-                    <code className="bg-amber-100 px-1 rounded">{MCP_TOKEN_PLACEHOLDER}</code> par celui
-                    que vous avez copié. Si vous l’avez perdu, régénérez-le ci-dessus — la connexion
-                    déjà en place devra alors être mise à jour avec le nouveau jeton.
-                  </p>
-                )}
-                <div className="relative">
-                  <pre className="text-xs bg-slate-900 text-green-400 p-4 rounded-lg overflow-x-auto font-mono">
-                    {claudeDesktopConfig}
-                  </pre>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="absolute top-2 right-2 bg-slate-800 text-white hover:bg-slate-700 border-slate-600"
-                    onClick={() => handleCopyMcp(claudeDesktopConfig!, 'config')}
-                    aria-label={mcpCopied === 'config' ? 'Configuration copiée' : 'Copier la configuration Claude Desktop'}
-                    title="Copier la configuration"
-                  >
-                    {mcpCopied === 'config' ? <Check aria-hidden="true" className="h-4 w-4" /> : <Copy aria-hidden="true" className="h-4 w-4" />}
-                  </Button>
-                </div>
-
-                <div className="space-y-2 text-sm text-slate-600">
-                  <p className="font-medium text-slate-900">Installation :</p>
-                  <ol className="list-decimal list-inside space-y-1 text-xs">
-                    <li>Ouvrez Claude Desktop &rarr; Settings &rarr; Developer &rarr; Edit Config</li>
-                    <li>Collez la configuration ci-dessus</li>
-                    <li>Redémarrez Claude Desktop</li>
-                    <li>Les outils Gleba apparaissent dans la liste des serveurs MCP</li>
-                  </ol>
-                  <p className="text-xs text-slate-500">
-                    C’est le seul mode de connexion supporté : Gleba s’authentifie par ce jeton, pas
-                    par OAuth. Ajouter <code className="bg-slate-100 px-1 rounded">gleba.fr</code> comme
-                    connecteur distant par son URL échoue donc à l’inscription, quel que soit le client.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* Guide */}
-            {!mcpToken && (
-              <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                <p className="text-sm text-blue-800">
-                  <strong>MCP (Model Context Protocol)</strong> permet à votre assistant IA d&apos;interagir directement
-                  avec vos données Gleba. Vous pourrez par exemple dire :
-                </p>
-                <ul className="mt-2 text-sm text-blue-700 space-y-1">
-                  <li>&laquo; Qu&apos;est-ce que je dois faire en maraîchage cette semaine ? &raquo;</li>
-                  <li>&laquo; Enregistre 3kg de tomates récoltées sur la planche S4 &raquo;</li>
-                  <li>&laquo; Combien d&apos;oeufs mes poules ont pondu ce mois-ci ? &raquo;</li>
-                </ul>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+              <ConnexionsApplications />
             </PanneauParametres>
             <PanneauParametres id="securite" active={rubrique}>
         {/* Sécurité du compte */}

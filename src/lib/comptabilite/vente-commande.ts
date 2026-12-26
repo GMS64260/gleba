@@ -14,37 +14,63 @@
  *   vente ne valant plus rien, il devient une somme due au client (411
  *   créditeur), jusqu'au remboursement enregistré à sa propre date.
  *
+ * Une réservation d'élevage s'annule et se rembourse par les mêmes fonctions
+ * (`annulerVente`, `rembourserVente`, FB-IPJG9E) : voir `vente-reservation.ts`.
+ *
  * Module public : les colonnes `contexteFiscal` et `totauxParTauxTva`
  * n'existent que dans le schéma de la zone privée. Elles sont reprises sans
  * être nommées dans un type (même règle que `devise-vente.ts`).
  */
 import { randomUUID } from 'node:crypto'
 import type { Prisma, VenteManuelle } from '@prisma/client'
-import { cleSourceReglement, refAnnulationCommande } from './cle-reglement'
+import { cleMiroirReglement, cleSourceReglement, refAnnulationCommande, refIndemnite } from './cle-reglement'
 import { montantRegleDossier, projeterEtatReglement, resoudreCibleReglement } from './cibles-reglement'
+import { detailInverse, LIGNES_DETAIL, oppose } from './detail-vente'
 import { chargerSoldesReglements } from './lecture-reglements'
 import { enCentimes, ErreurReglement } from './monnaie'
 import { ajouterReglementTx, assurerDossier, chercherDossier } from './reglements'
+import { suiviReglementParCle } from './suivi-reglement-source'
 
 type Db = Prisma.TransactionClient
 type ModeEncaissement = Parameters<typeof ajouterReglementTx>[3]['modeReglement']
 type Commande = { id: number; userId: string; numero: string }
+/** Ce que l'encaissement et l'annulation doivent savoir de la vente : une commande ici, un acompte ou un solde de réservation ailleurs. */
+export type SourceVendue = {
+  userId: string
+  /** Début des clés de ses lignes au journal des règlements. */
+  cle: string
+  /** Numéro repris par l'annulation quand la vente n'a pas de pièce. */
+  numero: string
+  /** `sourceRef` de l'écriture inverse : une seule par vente, l'unicité est en base. */
+  refAnnulation: string
+  dejaRemboursee: string
+  sansEncaissement: string
+}
 /** Somme reçue ou rendue : le jour, le mode et, si elle existe, la référence (chèque, virement). */
 export type MouvementCommande = { date: Date; modeReglement: string; reference?: string | null }
 
 /** « À crédit » ou aucun mode : ni la banque ni la caisse n'ont bougé. */
-const modeEncaisse = (mode: string | null | undefined) => (mode && mode !== 'À crédit' ? mode : null)
+export const modeEncaisse = (mode: string | null | undefined) => (mode && mode !== 'À crédit' ? mode : null)
+
+const sourceCommande = (c: Commande): SourceVendue => ({
+  userId: c.userId, cle: `commande-boutique:${c.id}`, numero: c.numero, refAnnulation: refAnnulationCommande(c.id),
+  dejaRemboursee: 'Cette commande est déjà remboursée.', sansEncaissement: SANS_ENCAISSEMENT,
+})
 
 /** Encaisse la totalité d'une commande au journal de sa vente, à la date réelle du paiement. */
-export async function encaisserVenteCommande(db: Db, acteurId: string, commande: Commande, vente: { id: number; montant: number }, paiement: MouvementCommande) {
-  await ajouterReglementTx(db, commande.userId, acteurId, {
+export const encaisserVenteCommande = (db: Db, acteurId: string, commande: Commande, vente: { id: number; montant: number }, paiement: MouvementCommande) =>
+  encaisserVente(db, acteurId, sourceCommande(commande), vente, paiement)
+
+async function encaisserVente(db: Db, acteurId: string, source: SourceVendue, vente: { id: number; montant: number }, paiement: MouvementCommande, dejaAnnulee = false) {
+  await ajouterReglementTx(db, source.userId, acteurId, {
     type: 'VenteManuelle', id: vente.id, montant: enCentimes(vente.montant) / 100, date: paiement.date,
     modeReglement: paiement.modeReglement as ModeEncaissement, reference: paiement.reference || undefined,
-    cleIdempotence: `commande-boutique:${commande.id}:paiement`,
+    cleIdempotence: `${source.cle}:paiement`,
+    // La vente annulée ne vaut plus rien : ce qui avait été reçu s'inscrit sur son montant d'origine.
+    ...(dejaAnnulee ? { regularisationHistorique: true } : {}),
   })
 }
 
-const oppose = (n: number) => (n === 0 ? 0 : -n)
 /** Propres à la recette d'origine : son identité, ses pièces et ses annotations ne passent pas à l'annulation. */
 const NON_REPRIS = new Set(['id', 'createdAt', 'sourceId', 'sourceRef', 'pjUrl', 'notes', 'modeReglement'])
 
@@ -59,19 +85,31 @@ export function montantsInverses(vente: object, date: Date): Record<string, unkn
   return inverse
 }
 
-function ecritureInverse(commande: Commande, vente: VenteManuelle, date: Date) {
+function ecritureInverse(source: SourceVendue, vente: VenteManuelle, date: Date) {
   const reprise = Object.fromEntries(Object.entries(vente).filter(([champ, valeur]) => valeur !== null && !NON_REPRIS.has(champ)))
   return {
     ...reprise, ...montantsInverses(vente, date), date,
-    description: `Annulation · ${vente.description}`, numeroPiece: `${vente.numeroPiece ?? commande.numero}-ANN`,
+    description: `Annulation · ${vente.description}`, numeroPiece: `${vente.numeroPiece ?? source.numero}-ANN`,
     // Jamais « à encaisser » : ce qui reste dû se lit sur la vente d'origine.
-    sourceRef: refAnnulationCommande(commande.id), auto: true, paye: true,
+    sourceRef: source.refAnnulation, auto: true, paye: true,
   } as Prisma.VenteManuelleUncheckedCreateInput
 }
 
 /**
- * Annule la vente d'une commande : recette conservée, écriture inverse à la
- * date du jour. La commande porte déjà le statut « annulée ».
+ * Somme gardée après le dédit du client : une indemnité, hors du champ de la TVA
+ * (BOI-TVA-BASE-10-10-50, § 310). Ses versements restent sur la vente d'origine.
+ */
+const ecritureIndemnite = (source: SourceVendue, vente: VenteManuelle, date: Date, centimes: number): Prisma.VenteManuelleUncheckedCreateInput => ({
+  userId: vente.userId, date, categorie: 'indemnite', journal: vente.journal, module: vente.module,
+  description: `Somme gardée · ${vente.description}`, numeroPiece: `${vente.numeroPiece ?? source.numero}-IND`,
+  montant: centimes / 100, montantHT: centimes / 100, montantTVA: 0, tauxTVA: 0,
+  clientId: vente.clientId, clientNom: vente.clientNom,
+  sourceType: vente.sourceType, sourceRef: refIndemnite(source.refAnnulation), auto: true, paye: true,
+})
+
+/**
+ * Annule une vente : recette conservée, écriture inverse à la date du jour. La
+ * commande, ou la réservation, porte déjà le statut « annulée ».
  *
  * Trois états d'encaissement :
  * - versements au journal : ils restent, et deviennent une somme due au client ;
@@ -80,51 +118,66 @@ function ecritureInverse(commande: Commande, vente: VenteManuelle, date: Date) {
  *   sa contrepartie (les soldes de l'exercice de la vente ne changent pas) ;
  * - « payée » sans mode précisé : aucune banque ni caisse n'a bougé, la vente et
  *   son annulation se compensent, rien n'est à rembourser au journal.
+ *
+ * `garde` : centimes reçus que le vendeur garde en indemnité, au lieu de les rendre.
  */
-export async function annulerVenteCommande(db: Db, acteurId: string, commande: Commande, vente: VenteManuelle, remboursement?: MouvementCommande) {
+export async function annulerVente(db: Db, acteurId: string, source: SourceVendue, vente: VenteManuelle, remboursement?: MouvementCommande, garde = 0) {
   // Commande offerte : rien n'a été vendu, rien à compenser.
   if (enCentimes(vente.montant) <= 0) {
-    if (remboursement) throw new ErreurReglement(SANS_ENCAISSEMENT)
+    if (remboursement) throw new ErreurReglement(source.sansEncaissement)
     return
   }
-  const piece = { type: 'VenteManuelle' as const, id: vente.id }
-  const pointee = !(await chercherDossier(db, commande.userId, await resoudreCibleReglement(db, commande.userId, piece, true))) && vente.paye
+  const pointee = vente.paye && !(await suiviReglementParCle(db, source.userId, cleMiroirReglement('vente', vente)))
   const mode = modeEncaisse(vente.modeReglement)
-  if (pointee && mode) await encaisserVenteCommande(db, acteurId, commande, vente, { date: vente.date, modeReglement: mode })
-  await db.venteManuelle.create({ data: ecritureInverse(commande, vente, new Date()) })
+  const maintenant = new Date()
+  // Mêmes ateliers, mêmes comptes et mêmes cultures que la vente (FB-D562BL).
+  const lignes = await db.ligneVenteManuelle.findMany({ where: { venteId: vente.id }, ...LIGNES_DETAIL })
+  // L'annulation d'abord : c'est elle qui fait de l'acompte d'une réservation une pièce du journal.
+  // Un solde daté de sa livraison prévue n'est pas encore dans les comptes : elle n'y entre pas avant lui.
+  const date = vente.date > maintenant ? vente.date : maintenant
+  await db.venteManuelle.create({ data: { ...ecritureInverse(source, vente, date), lignes: { create: detailInverse(lignes) } } })
+  if (garde > 0) await db.venteManuelle.create({ data: ecritureIndemnite(source, vente, date, garde) })
   if (pointee && !mode) {
-    if (remboursement) throw new ErreurReglement(SANS_ENCAISSEMENT)
+    if (remboursement) throw new ErreurReglement(source.sansEncaissement)
     return
   }
-  const cible = await resoudreCibleReglement(db, commande.userId, piece)
-  const dossier = await assurerDossier(db, commande.userId, cible)
+  if (pointee && mode) await encaisserVente(db, acteurId, source, vente, { date: vente.date > maintenant ? maintenant : vente.date, modeReglement: mode }, true)
+  const cible = await resoudreCibleReglement(db, source.userId, { type: 'VenteManuelle', id: vente.id }, true)
+  const dossier = await assurerDossier(db, source.userId, cible)
   // Le journal dit seul, désormais, ce qui a été reçu : retirer ses saisies ne
   // doit plus rendre à la vente son ancien pointage « payée sans détail ».
-  await db.dossierReglement.update({ where: { id: dossier.id, userId: commande.userId }, data: { historiqueDeclarePaye: false } })
-  if (remboursement) await rembourserVenteCommande(db, acteurId, commande, vente, remboursement)
-  else await projeterEtatReglement(db, commande.userId, cible, await montantRegleDossier(db, commande.userId, dossier.id))
+  await db.dossierReglement.update({ where: { id: dossier.id, userId: source.userId }, data: { historiqueDeclarePaye: false } })
+  if (remboursement) await rembourserVente(db, acteurId, source, vente, remboursement)
+  else await projeterEtatReglement(db, source.userId, cible, dossier.id)
 }
+
+export const annulerVenteCommande = (db: Db, acteurId: string, commande: Commande, vente: VenteManuelle, remboursement?: MouvementCommande) =>
+  annulerVente(db, acteurId, sourceCommande(commande), vente, remboursement)
 
 /** Remboursement déclaré alors qu'aucune somme n'est entrée en banque ou en caisse : il n'est jamais ignoré. */
 export const SANS_ENCAISSEMENT = 'Aucun encaissement n’est enregistré pour cette commande : il n’y a rien à rembourser dans vos comptes.'
 
-/** Rend au client tout ce que le journal garde encore d'une commande annulée. */
-export async function rembourserVenteCommande(db: Db, acteurId: string, commande: Commande, vente: { id: number }, remboursement: MouvementCommande) {
+/** Rend au client tout ce que le journal garde encore, au-delà de son montant, d'une vente annulée. */
+export async function rembourserVente(db: Db, acteurId: string, source: SourceVendue, vente: { id: number }, remboursement: MouvementCommande) {
   const piece = { type: 'VenteManuelle' as const, id: vente.id }
-  const dossier = await chercherDossier(db, commande.userId, await resoudreCibleReglement(db, commande.userId, piece, true))
-  const du = dossier ? await montantRegleDossier(db, commande.userId, dossier.id) : 0
+  const cible = await resoudreCibleReglement(db, source.userId, piece, true)
+  const dossier = await chercherDossier(db, source.userId, cible)
+  const du = dossier ? await montantRegleDossier(db, source.userId, dossier.id) - cible.total : 0
   if (du <= 0) {
-    const recu = dossier && await db.reglement.count({ where: { userId: commande.userId, dossierId: dossier.id, annuleLe: null } })
-    throw new ErreurReglement(recu ? 'Cette commande est déjà remboursée.' : SANS_ENCAISSEMENT)
+    const recu = dossier && await db.reglement.count({ where: { userId: source.userId, dossierId: dossier.id, annuleLe: null } })
+    throw new ErreurReglement(recu ? source.dejaRemboursee : source.sansEncaissement)
   }
-  await ajouterReglementTx(db, commande.userId, acteurId, {
+  await ajouterReglementTx(db, source.userId, acteurId, {
     ...piece, montant: du / 100, date: remboursement.date, remboursement: true,
     modeReglement: remboursement.modeReglement as ModeEncaissement, reference: remboursement.reference || undefined,
     // Le montant dû, relu sous verrou, empêche un second remboursement. Une clé
     // fixe interdirait d'en saisir un autre après l'annulation d'une erreur.
-    cleIdempotence: `commande-boutique:${commande.id}:remboursement:${randomUUID()}`,
+    cleIdempotence: `${source.cle}:remboursement:${randomUUID()}`,
   })
 }
+
+export const rembourserVenteCommande = (db: Db, acteurId: string, commande: Commande, vente: { id: number }, remboursement: MouvementCommande) =>
+  rembourserVente(db, acteurId, sourceCommande(commande), vente, remboursement)
 
 export type EncaissementCommande = { montantRecu: number; modeRecu: string | null; aRembourser: number }
 

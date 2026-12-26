@@ -17,6 +17,7 @@ import { normalizeVarieteName } from '@/lib/normalize'
 import { invalidateKpi } from '@/lib/kpi'
 import { rendementEffectif } from '@/lib/recolte/rendement-effectif'
 import { uniteQuantiteRecolte, type UniteQuantite } from '@/lib/recolte/projection'
+import { lireUnitePrixGraine } from '@/lib/semences/cout-semis'
 import { enregistrerStockVariete } from '@/lib/stocks/stock-variete'
 import { MESSAGES_REFUS_DEMO, refusSiCompteDemo } from '@/lib/demo-garde'
 import { refusSiPasProprietaire } from '@/lib/exploitation/garde-session'
@@ -78,6 +79,7 @@ interface ImportData {
     dureeRecolte?: number | null
     nbGrainesG?: number | null
     prixGraine?: number | null
+    unitePrixGraine?: string | null
     stockGraines?: number | null
     stockPlants?: number | null
     dateStock?: string | null
@@ -489,6 +491,8 @@ export async function POST(request: NextRequest) {
         const especeExists = await tx.espece.findUnique({ where: { id: item.especeId } })
         if (!especeExists) continue
 
+        // Un prix arrive avec son unité : celle d'un prix précédent ne s'applique pas au nouveau (FB-X7RLIX).
+        const unitePrixGraine = item.prixGraine === undefined ? undefined : lireUnitePrixGraine(item.unitePrixGraine)
         await tx.variete.upsert({
           where: { id: item.id },
           update: {
@@ -499,6 +503,7 @@ export async function POST(request: NextRequest) {
             dureeRecolte: item.dureeRecolte,
             nbGrainesG: item.nbGrainesG,
             prixGraine: item.prixGraine,
+            unitePrixGraine,
             bio: item.bio,
             description: item.description,
           },
@@ -511,6 +516,7 @@ export async function POST(request: NextRequest) {
             dureeRecolte: item.dureeRecolte,
             nbGrainesG: item.nbGrainesG,
             prixGraine: item.prixGraine,
+            unitePrixGraine,
             bio: item.bio ?? false,
             description: item.description,
           },

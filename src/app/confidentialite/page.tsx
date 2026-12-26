@@ -229,10 +229,29 @@ export default function ConfidentialitePage() {
           dossier privé pour une relecture par l’équipe Gleba.
         </p>
 
+        <h3>2.11 Applications que vous connectez</h3>
+        <p>
+          Vous pouvez relier à votre exploitation une application comme Claude ou
+          ChatGPT. Vous donnez votre accord sur une page de Gleba et vous choisissez
+          son droit : lecture seule, ou lecture et saisie. L&apos;application ne
+          reçoit jamais votre mot de passe. Pour chaque connexion, Gleba conserve :
+        </p>
+        <ul>
+          <li>le nom de l&apos;application et son site ;</li>
+          <li>le droit accordé ;</li>
+          <li>les dates de l&apos;accord, de la dernière utilisation et du retrait ;</li>
+          <li>
+            une empreinte du jeton personnel, si vous en créez un, avec ses premiers
+            caractères pour le reconnaître, jamais le jeton entier ;
+          </li>
+          <li>la liste de ce qu&apos;elle a noté dans votre exploitation.</li>
+        </ul>
+
         <h2>3. Finalités</h2>
         <ul>
           <li>Fournir les fonctions de gestion agricole que vous utilisez.</li>
           <li>Gérer votre compte, votre authentification et la sécurité du service.</li>
+          <li>Relier à votre exploitation les applications que vous choisissez, et vous permettre de revoir ou d&apos;annuler ce qu&apos;elles ont noté.</li>
           <li>Produire vos documents réglementaires : registres, traçabilité, comptabilité.</li>
           <li>Traiter les commandes et la facturation des boutiques.</li>
           <li>Étudier votre demande de site vitrine et, si vous le choisissez, préparer un POC avec l’IA.</li>
@@ -250,7 +269,7 @@ export default function ConfidentialitePage() {
         <ul>
           <li><strong>Exécution du contrat et mesures précontractuelles demandées</strong> : compte, fonctionnalités, commandes et demandes de site vitrine.</li>
           <li><strong>Obligation légale</strong> : comptabilité, traçabilité, registres réglementaires.</li>
-          <li><strong>Consentement</strong> : géolocalisation, notifications, cookies de marketing et de personnalisation, mesure d&apos;audience détaillée, assistant IA et préparation facultative du POC de site vitrine.</li>
+          <li><strong>Consentement</strong> : géolocalisation, notifications, cookies de marketing et de personnalisation, mesure d&apos;audience détaillée, assistant IA, connexion d&apos;une application extérieure et préparation facultative du POC de site vitrine.</li>
           <li><strong>Intérêt légitime</strong> : sécurité du service, prévention des abus, assistance et correction des défauts (fichiers de relevés bancaires conservés 30 jours), mesure d&apos;audience des pages publiques sans cookie.</li>
         </ul>
 
@@ -285,6 +304,21 @@ export default function ConfidentialitePage() {
             Elles restent privées dans votre conversation Gleba et sont
             supprimées avec celle-ci. Évitez d&apos;y inclure des personnes ou
             des documents personnels sans nécessité.
+          </li>
+          <li>
+            <strong>Application que vous connectez</strong> : quand vous vous en
+            servez, ce qu&apos;elle lit dans votre exploitation est envoyé à son
+            éditeur, Anthropic pour Claude ou OpenAI pour ChatGPT. Rien ne part tant
+            que vous ne vous en servez pas. Ces données peuvent comprendre vos
+            cultures, vos animaux et vos stocks, vos ventes et vos factures, le nom et
+            la ville de vos clients, les commandes de votre boutique avec le message
+            du client, et la fiche de votre exploitation avec son SIRET, son adresse
+            et son courriel de contact. Vous avez choisi cet éditeur : il les traite
+            selon ses propres règles et le contrat que vous avez avec lui, y compris
+            hors de l&apos;Union européenne. Vous retirez votre accord à tout moment
+            dans <strong>Paramètres</strong>, rubrique <strong>Connexions</strong>.
+            Changer de mot de passe déconnecte toutes vos applications. Pour ce
+            qu&apos;une application a déjà lu, adressez-vous à son éditeur.
           </li>
           <li>
             <strong>POC du site vitrine</strong> : si vous demandez explicitement
@@ -348,6 +382,14 @@ export default function ConfidentialitePage() {
             journaliers. Ceux-ci, ainsi que les réglages et la dernière position
             transmise, restent jusqu&apos;à la suppression du capteur, du connecteur
             ou des données de l&apos;exploitation.
+          </li>
+          <li>
+            Applications connectées : la liste de ce qu&apos;elles ont noté est gardée
+            12 mois. Une application qui ne sert pas pendant 90 jours perd son accès.
+            Un jeton personnel reste valable jusqu&apos;à son retrait ou jusqu&apos;à un
+            changement de mot de passe. Une connexion retirée ou éteinte est effacée au
+            bout de 12 mois. Un accord que l&apos;application n&apos;a jamais utilisé est
+            effacé dans les deux jours.
           </li>
           <li>Données comptables : 10 ans (Code de commerce, art. L123-22).</li>
           <li>Fichiers de relevés bancaires importés : 30 jours, puis effacement automatique.</li>
@@ -486,7 +528,7 @@ export default function ConfidentialitePage() {
         <OppositionMesureAudience />
 
         <p className="text-xs text-slate-500 mt-12">
-          Dernière mise à jour : 2026-12-25 — version 2.12.
+          Dernière mise à jour : 2026-12-25, version 2.13.
         </p>
       </main>
     </div>

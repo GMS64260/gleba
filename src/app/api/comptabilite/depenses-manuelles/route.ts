@@ -7,13 +7,16 @@ import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
+import { arrondiEuros, lignesAuCentime } from '@/lib/comptabilite/arrondi'
 import { enrichirMiroirsReglements } from '@/lib/comptabilite/projection-reglements'
 import { cleMiroirReglement } from '@/lib/comptabilite/cle-reglement'
 import { verifierPointageDetaille, suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
+import { categoriesDepenseFiltrees } from '@/lib/comptabilite/plan-comptable-agricole'
 import { Prisma } from '@prisma/client'
 import { createDepenseManuelleSchema, updateDepenseManuelleSchema } from '@/lib/validations/depense-manuelle'
 import { invalidateKpi } from '@/lib/kpi'
+import { accorderCredit, REFUS_PAYEE_A_CREDIT } from '@/lib/comptabilite/encaissement-vente'
 import { ventilationRetenue } from '@/lib/comptabilite/ventilation-ttc'
 import { ventilationSousVerrou } from '@/lib/comptabilite/ventilation-sous-verrou'
 import { champsEnvoyes, refusModificationDerivee } from '@/lib/comptabilite/ecriture-derivee'
@@ -35,7 +38,7 @@ export async function GET(request: NextRequest) {
 
     const where: Prisma.DepenseManuelleWhereInput = { userId }
 
-    if (categorie) where.categorie = categorie
+    if (categorie) where.categorie = { in: categoriesDepenseFiltrees(categorie) }
     if (paye !== null && paye !== '') where.paye = paye === 'true'
     if (dateDebut || dateFin) {
       where.date = {}
@@ -43,24 +46,21 @@ export async function GET(request: NextRequest) {
       if (dateFin) where.date.lte = new Date(dateFin)
     }
 
-    const [depenses, stats] = await Promise.all([
+    const [depenses, toutes] = await Promise.all([
       prisma.depenseManuelle.findMany({
         where,
         orderBy: { date: 'desc' },
         take: limit,
       }),
-      prisma.depenseManuelle.aggregate({
-        where,
-        _sum: { montant: true },
-        _count: true,
-      }),
+      prisma.depenseManuelle.findMany({ where, select: { montant: true } }),
     ])
 
     return NextResponse.json({
-      data: await enrichirMiroirsReglements(userId, 'depense', depenses),
+      data: await enrichirMiroirsReglements(userId, 'depense', lignesAuCentime(depenses, 'montant')),
       stats: {
-        total: stats._sum.montant || 0,
-        count: stats._count,
+        // Chaque dépense au centime avant la somme, comme au FEC (FB-88N2JL).
+        total: arrondiEuros(lignesAuCentime(toutes, 'montant').reduce((somme, d) => somme + d.montant, 0)),
+        count: toutes.length,
       },
     })
   } catch (error) {
@@ -181,6 +181,10 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json(refus, { status: 400 })
     }
 
+    if (updates.paye && updates.modeReglement === 'À crédit') {
+      return NextResponse.json({ error: REFUS_PAYEE_A_CREDIT, champ: 'modeReglement' }, { status: 400 })
+    }
+
     // Montant et taux sont relus pour recalculer HT/TVA : des nombres, pas des
     // opérations Prisma (`increment`…).
     const updateData: Prisma.DepenseManuelleUncheckedUpdateInput & {
@@ -220,11 +224,12 @@ export async function PATCH(request: NextRequest) {
       await db.$queryRaw`SELECT id FROM depenses_manuelles WHERE id = ${id} AND user_id = ${session.user.id} FOR UPDATE`
       const courante = await db.depenseManuelle.findFirst({ where: { id, userId: session.user.id } })
       if (!courante) throw new ErreurReglement('Écriture introuvable. Actualisez les transactions.', 404)
-      const projection = await verifierPointageDetaille(db, session.user.id, cleMiroirReglement('depense', courante), updateData.montant ?? courante.montant, typeof updateData.paye === 'boolean' ? updateData.paye : undefined)
+      const retenu = accorderCredit(updateData, courante)
+      const projection = await verifierPointageDetaille(db, session.user.id, cleMiroirReglement('depense', courante), updateData.montant ?? courante.montant, typeof retenu.paye === 'boolean' ? retenu.paye : undefined, { voulu: retenu.modeReglement as string | null | undefined, actuel: courante.modeReglement })
       // COM-03 (revue Codex du 2026-11-12) : HT et TVA se recalculent sur
       // l'écriture relue sous le verrou ; ventilation fournie contrôlée ici (COM-02).
       const ventilation = ventilationSousVerrou(courante, envoyes, updateData, updates, 20)
-      return db.depenseManuelle.update({ where: { id, userId: session.user.id }, data: { ...updateData, ...ventilation, ...projection } })
+      return db.depenseManuelle.update({ where: { id, userId: session.user.id }, data: { ...retenu, ...ventilation, ...projection } })
     })
 
     invalidateKpi(session.user.id)

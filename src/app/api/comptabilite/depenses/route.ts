@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
+import { arrondiEuros, lignesAuCentime } from '@/lib/comptabilite/arrondi'
 import { enrichirLignesReglements } from '@/lib/comptabilite/projection-reglements'
 import { MODULES_COMPTA, bucketModuleCompta, ventilerParModule } from '@/lib/comptabilite/modules'
 import { chargerSuiviDesDepenses, MIROIR_DEPENSE_PAR_SOURCE } from '@/lib/comptabilite/suivi-ecriture'
@@ -14,6 +15,10 @@ import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import { chargerDevisesDossiers, cleDossierDepense, cleDossierDepenseSource } from '@/lib/comptabilite/devise-ecritures'
 import { sommerParDevise } from '@/lib/comptabilite/totaux-devise'
 import { libelleCategorieDepense } from '@/lib/comptabilite/stats-exercice'
+import { tauxDepensePresume } from '@/lib/comptabilite/ecriture-derivee'
+import { chargerHistoriqueRegimeTva, collecteTvaAu } from '@/lib/comptabilite/regime-tva-historique'
+import { prixFertilisant, selectPrixFertilisant, valeurFertilisation } from '@/lib/comptabilite/valorisation-fertilisation'
+import { atelierIntervention, depensesIntervention, libelleDepenseIntervention, type DepenseIntervention } from '@/lib/interventions/couts'
 import type { Devise } from '@/lib/territoires'
 
 /**
@@ -37,7 +42,7 @@ export async function GET(request: NextRequest) {
 
     const userId = session.user.id
     const startOfYear = new Date(year, 0, 1)
-    const endOfYear = new Date(year, 11, 31, 23, 59, 59)
+    const endOfYear = new Date(year, 11, 31, 23, 59, 59, 999)
 
     // Récupérer toutes les sources de dépenses
     const [
@@ -116,15 +121,7 @@ export async function GET(request: NextRequest) {
         include: {
           // Le nom de la planche : son identifiant est une clé technique.
           planche: { select: { nom: true } },
-          fertilisant: {
-            include: {
-              userStocks: {
-                where: { userId },
-                select: { prix: true },
-                take: 1,
-              },
-            },
-          },
+          fertilisant: { select: { id: true, ...selectPrixFertilisant(userId) } },
         },
       }),
 
@@ -295,6 +292,7 @@ export async function GET(request: NextRequest) {
       numeroPiece?: string | null
       tauxTVA?: number | null
       pjUrl?: string | null
+      /** Comptée dans les totaux. Pour une ligne d'atelier, réglé plus bas d'après son écriture. */
       comptable: boolean
     }
 
@@ -323,12 +321,6 @@ export async function GET(request: NextRequest) {
     })
 
     // OperationArbre -> dépenses
-    // QA cmsnnud2q — une opération RÉALISÉE avec un coût crée un miroir
-    // DepenseManuelle auto `comptable` (createDepenseFromOperationArbre,
-    // comptable @default(true)), compté par le KPI du dashboard. La classer
-    // ici en analytique faisait diverger le « Total comptable » de la liste
-    // du KPI d'exactement ce montant. Même règle que le miroir : comptable
-    // si l'opération est faite et coûte réellement.
     operationsArbres.forEach(o => {
       expenses.push({
         id: `operation-${o.id}`,
@@ -344,7 +336,7 @@ export async function GET(request: NextRequest) {
         fournisseur: null,
         paye: null,
         categorie: 'Opérations arbres',
-        comptable: o.fait !== false && (o.cout ?? 0) > 0,
+        comptable: false,
       })
     })
 
@@ -374,16 +366,15 @@ export async function GET(request: NextRequest) {
       }
     })
 
-    // Fertilisation -> dépenses (prix per-user avec fallback global). Coût
-    // interne, valorisé au prix courant : son miroir n'est plus comptable
-    // depuis le 2026-11-25 (`createDepenseFromFertilisation`). Un miroir resté
-    // comptable (il porte un dossier de règlement, ou vient d'une sauvegarde
-    // antérieure restaurée) est encore compté par les rapports : la ligne le
-    // suit alors, montant figé compris, et n'est jamais listée en double.
+    // Fertilisation -> dépenses. Coût interne, valorisé au prix courant : son
+    // miroir n'est plus comptable depuis le 2026-11-25
+    // (`createDepenseFromFertilisation`). Un miroir resté comptable (il porte un
+    // dossier de règlement, ou vient d'une sauvegarde antérieure restaurée) est
+    // encore compté par les rapports : la ligne le suit alors, montant figé
+    // compris, et n'est jamais listée en double.
     fertilisations.forEach(f => {
-      const userPrix = f.fertilisant.userStocks?.[0]?.prix ?? f.fertilisant.prix
       const miroir = miroirParSource.get(cleMiroir('fertilisation', f.id))
-      const montant = miroir ? miroir.montant : f.quantite * (userPrix || 0)
+      const montant = miroir ? miroir.montant : valeurFertilisation(f) ?? 0
       if (montant > 0) {
         expenses.push({
           id: `fertilisation-${f.id}`,
@@ -395,12 +386,12 @@ export async function GET(request: NextRequest) {
           quantite: f.quantite,
           unite: 'kg',
           // Le montant d'un miroir est figé au prix du jour de sa création.
-          prixUnitaire: miroir ? (f.quantite > 0 ? miroir.montant / f.quantite : null) : userPrix,
+          prixUnitaire: miroir ? (f.quantite > 0 ? miroir.montant / f.quantite : null) : prixFertilisant(f.fertilisant),
           montant,
           fournisseur: null,
           paye: null,
           categorie: 'Fertilisation',
-          comptable: Boolean(miroir),
+          comptable: false,
         })
       }
     })
@@ -421,7 +412,7 @@ export async function GET(request: NextRequest) {
         fournisseur: l.provenance,
         paye: null,
         categorie: 'Achats animaux',
-        comptable: true,
+        comptable: false,
       })
     })
 
@@ -441,7 +432,7 @@ export async function GET(request: NextRequest) {
         fournisseur: a.provenance,
         paye: null,
         categorie: 'Achats animaux',
-        comptable: true,
+        comptable: false,
       })
     })
 
@@ -461,7 +452,7 @@ export async function GET(request: NextRequest) {
         fournisseur: a.fournisseur,
         paye: null,
         categorie: 'Achats arbres',
-        comptable: true,
+        comptable: false,
       })
     })
 
@@ -469,38 +460,46 @@ export async function GET(request: NextRequest) {
       id: `campagne-${c.id}`, source: 'CampagnePlantation', sourceId: c.id, module: 'verger',
       date: (c.datePlantationReelle ?? c.datePlantationPrevue ?? c.createdAt).toISOString(),
       description: `Campagne de plantation - ${c.nom}`, quantite: null, unite: null, prixUnitaire: null,
-      montant: c.coutReel ?? 0, fournisseur: c.pepiniere, paye: null, categorie: 'Plantations', comptable: true,
+      montant: c.coutReel ?? 0, fournisseur: c.pepiniere, paye: null, categorie: 'Plantations', comptable: false,
     }))
 
-    // Intervention -> dépenses (miroir de createDepenseFromIntervention :
-    // même montant, même module, même règle « comptable »).
+    // Intervention -> dépenses (miroirs de createDepenseFromIntervention :
+    // mêmes montants, même module, même règle « comptable »).
     interventions.forEach(i => {
-      const montant = i.coutTotal || 0
-      if (montant <= 0) return
-      const libelle = i.description
-        || `${i.type}${i.intrantNom ? ` - ${i.intrantNom}` : ''}`
-      expenses.push({
-        id: `intervention-${i.id}`,
-        source: 'Intervention',
-        sourceId: i.id,
-        module: i.arbreId ? 'verger' : 'potager',
-        date: i.date.toISOString(),
-        description: libelle,
-        quantite: null,
-        unite: null,
-        prixUnitaire: null,
-        montant,
-        fournisseur: null,
-        paye: null,
-        categorie:
-          i.coutMainOeuvre && i.coutMainOeuvre > 0 && !i.intrantCout
-            ? "Main d'oeuvre"
-            : 'Intrants',
-        // Une intervention PLANIFIÉE n'est pas une dépense réelle : c'est déjà
-        // la règle du miroir comptable (audit compta 2026-06 #9).
-        comptable: i.fait !== false,
+      // Écriture unique d'avant la séparation du travail (FB-XACPCX) : une
+      // seule ligne, comme dans les rapports, tant que rien ne la refait.
+      const unique = miroirParSource.has(cleMiroir('intervention_travail', i.id)) ? undefined : miroirParSource.get(cleMiroir('intervention', i.id))
+      const parts: Array<Omit<DepenseIntervention, 'tauxTVA'>> = unique
+        ? [{ sourceType: 'intervention', categorie: unique.categorie, montant: unique.montant }]
+        : depensesIntervention(i)
+      parts.forEach(({ sourceType, categorie, montant }) => {
+        const travail = sourceType === 'intervention_travail'
+        expenses.push({
+          id: `intervention-${travail ? 'travail-' : ''}${i.id}`,
+          source: travail ? 'InterventionTravail' : 'Intervention',
+          sourceId: i.id,
+          module: atelierIntervention(i, miroirParSource.get(cleMiroir(sourceType, i.id))),
+          date: i.date.toISOString(),
+          description: libelleDepenseIntervention(i, sourceType),
+          quantite: null,
+          unite: null,
+          prixUnitaire: null,
+          montant,
+          fournisseur: null,
+          paye: null,
+          categorie: libelleCategorieDepense(categorie),
+          comptable: false,
+        })
       })
     })
+
+    // Une ligne compte au total si son écriture existe : les rapports, le FEC et
+    // la TVA ne lisent qu'elle. Une ancienne intervention sans écriture gonflait
+    // ce seul écran.
+    for (const e of expenses) {
+      const type = MIROIR_DEPENSE_PAR_SOURCE[e.source]
+      if (type) e.comptable = miroirParSource.has(cleMiroir(type, e.sourceId))
+    }
 
     // Un miroir comptable que rien ne représente est listé tel quel : jamais
     // en plus de sa source (elle porterait deux fois le même montant).
@@ -544,12 +543,12 @@ export async function GET(request: NextRequest) {
     // écritures imputées à un module hors liste (`general`), sans quoi la
     // carte annoncerait un montant que le filtre ne sait pas montrer. Un
     // module hors des quatre postes (ex. `boutique`) reste filtré à l'exact.
-    let filtered = expenses
+    let filtered = lignesAuCentime(expenses, 'montant') // avant toute somme, comme au FEC (FB-88N2JL)
     if (moduleDemande) {
       const demande = moduleDemande.trim().toLowerCase()
       filtered = (MODULES_COMPTA as readonly string[]).includes(demande)
-        ? expenses.filter(e => bucketModuleCompta(e.module) === demande)
-        : expenses.filter(e => e.module === moduleDemande)
+        ? filtered.filter(e => bucketModuleCompta(e.module) === demande)
+        : filtered.filter(e => e.module === moduleDemande)
     }
 
     // Trier par date décroissante
@@ -560,7 +559,7 @@ export async function GET(request: NextRequest) {
     // dossier n'a pas de devise figée : pas de `monnaie`, la devise courante
     // s'applique. Les coûts analytiques (soins, aliments, fertilisations sans
     // miroir comptable) n'ont jamais de règlement.
-    const exploitation = await prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } })
+    const exploitation = await prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true, regimeTva: true } })
     const devise = deviseCouranteExploitation(exploitation)
     const identitesManuelles = new Map(depensesManuelles.map((d) => [d.id, d]))
     const cleDossier = (e: UnifiedExpense): string | null =>
@@ -579,11 +578,22 @@ export async function GET(request: NextRequest) {
       return cle !== null && devisesFigees.has(cle) ? devisesFigees.get(cle)! : devise
     }
 
+    // Taux que personne n'a lu sur une facture, là où cette TVA se déduit :
+    // Rapports > TVA demande de les vérifier dans cette liste (FB-OPPCS1).
+    const historiqueTva = await chargerHistoriqueRegimeTva(prisma, userId)
+    const tauxSuppose = (e: UnifiedExpense) => {
+      const type = MIROIR_DEPENSE_PAR_SOURCE[e.source]
+      const ecriture = type ? miroirParSource.get(cleMiroir(type, e.sourceId))
+        : e.source === 'DepenseManuelle' ? identitesManuelles.get(e.sourceId) : undefined
+      return ecriture?.comptable && ecriture.tauxTVA && tauxDepensePresume(ecriture) && collecteTvaAu(historiqueTva, ecriture.date, exploitation?.regimeTva)
+        ? { tauxSuppose: ecriture.tauxTVA } : {}
+    }
+
     // Limiter
     const page = filtered.slice(0, limit)
     const suivi = await chargerSuiviDesDepenses(userId, page)
     const limited = (await enrichirLignesReglements(userId, 'depense', page.map((d) => ({ ...d, ...suivi.get(d.id) })), depensesManuelles))
-      .map((l) => ({ ...l, ...monnaieFigee(l) }))
+      .map((l) => ({ ...l, ...monnaieFigee(l), ...tauxSuppose(l) }))
 
     // Calculer les stats
     const comptables = filtered.filter((e) => e.comptable)
@@ -607,9 +617,9 @@ export async function GET(request: NextRequest) {
       // jamais ajoutées à la facture d'achat qui a approvisionné le stock. Une
       // fertilisation ne l'est pas non plus, sauf miroir resté comptable (dossier
       // de règlement, sauvegarde antérieure restaurée).
-      total: multiDevise ? null : comptables.reduce((sum, e) => sum + e.montant, 0),
-      totalComptable: multiDevise ? null : comptables.reduce((sum, e) => sum + e.montant, 0),
-      totalAnalytique: multiDevise ? null : filtered.filter((e) => !e.comptable).reduce((sum, e) => sum + e.montant, 0),
+      total: multiDevise ? null : arrondiEuros(comptables.reduce((sum, e) => sum + e.montant, 0)),
+      totalComptable: multiDevise ? null : arrondiEuros(comptables.reduce((sum, e) => sum + e.montant, 0)),
+      totalAnalytique: multiDevise ? null : arrondiEuros(filtered.filter((e) => !e.comptable).reduce((sum, e) => sum + e.montant, 0)),
       parDevise,
       count: filtered.length,
       // Ticket cmsx69cuc — la somme des quatre postes est désormais EGALE au

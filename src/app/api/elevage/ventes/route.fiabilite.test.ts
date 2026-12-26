@@ -278,7 +278,7 @@ describe('Fiabilité des ventes élevage', () => {
     expect((await annulation).status).toBe(200)
     expect(courante.annule).toBe(true)
     expect(courante.factureId).toBe(77)
-    expect(m.annulerFacture).toHaveBeenCalledWith(tx, 'review', 77)
+    expect(m.annulerFacture).toHaveBeenCalledWith(tx, 'review', 77, false)
     expect(m.oeufsDelete).toHaveBeenCalled()
   })
 })

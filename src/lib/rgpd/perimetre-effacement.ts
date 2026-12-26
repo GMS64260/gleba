@@ -259,6 +259,7 @@ export const PERIMETRE_EFFACEMENT = {
   User: { ...COMPTE, domaine: 'compte', motif: 'Le compte lui-même : ce geste le garde.', condition: 'Champs d’exploitation éventuels sur la ligne (aucun identifié) à revoir en phase 2.' },
   MembreExploitation: { ...COMPTE, domaine: 'compte', motif: 'Accès des membres invités à l’exploitation.', aValider: 'Vider les données doit-il aussi retirer les membres invités et les invitations en cours ?' },
   PushSubscription: { ...COMPTE, domaine: 'compte', motif: 'Abonnement aux notifications du navigateur.' },
+  ConnexionApplication: { ...COMPTE, domaine: 'compte', bases: ['RGPD_7_1'], duree: 'Tant que l’application est connectée, puis douze mois au plus après son retrait ; effacé à la suppression du compte.', motif: 'Accord donné par la personne à une application extérieure (Claude, ChatGPT…) et sa preuve, sans aucun secret.' },
   CookieConsent: { ...COMPTE, domaine: 'compte', bases: ['RGPD_7_1'], duree: 'Trois ans au plus (politique de confidentialité, § 6).', motif: 'Preuve du consentement aux cookies.' },
   LoginLog: { ...COMPTE, domaine: 'compte', bases: ['RGPD_6_1_F'], duree: 'Douze mois (politique de confidentialité, § 6).', motif: 'Journal de connexion (sécurité).', aValider: '`/suppression-compte` présente les douze mois comme « imposés par la réglementation » : quel texte ? Sans texte, la base est l’intérêt légitime.' },
   ImpersonationGrant: { ...COMPTE, domaine: 'compte', bases: ['RGPD_6_1_F'], duree: 'Proposée : tant que l’accès est en cours, puis douze mois après sa fin, comme le journal de connexion (même finalité de sécurité, intérêt légitime) ; effacé à la suppression du compte.', motif: 'Audit des accès administrateur au compte (`targetId`, sans clé étrangère).', aValider: 'Durée proposée pour l’audit des accès administrateur : douze mois après la fin de l’accès, alignée sur le journal de connexion. La valider ou en fixer une autre.' },
@@ -398,6 +399,7 @@ export const PERIMETRE_EFFACEMENT = {
   LotTransforme: effacer('commerce', 'Produits transformés issus du verger.', { condition: LIEN_LIVRAISON }),
   EnvoiCommercial: effacer('commerce', 'Traces des envois SMTP de pièces (destinataire, statut).', { aValider: 'Conserver la preuve d’envoi d’une facture avec la facture ?' }),
   VenteManuelle: { ...COMPTA, domaine: 'comptabilite', motif: 'Recettes et miroirs de vente (source du FEC).', fichiers: 'Pièce jointe `pjUrl` sous `storage/justificatifs/<userId>/`.' },
+  LigneVenteManuelle: { ...COMPTA, domaine: 'comptabilite', rattachement: 'parent', parent: 'VenteManuelle', motif: 'Produits d’une vente en ligne ou au marché (comptes de vente au FEC).' },
   DepenseManuelle: { ...COMPTA, domaine: 'comptabilite', motif: 'Dépenses et miroirs de dépense (source du FEC).', fichiers: 'Pièce jointe `pjUrl` sous `storage/justificatifs/<userId>/`.' },
   DossierReglement: { ...COMPTA, domaine: 'comptabilite', motif: 'Journal des règlements (justification des encaissements).' },
   CibleReglement: { ...COMPTA, domaine: 'comptabilite', motif: 'Pièces visées par un règlement.' },
@@ -437,6 +439,9 @@ export const PERIMETRE_EFFACEMENT = {
   // Assistant IA
   Conversation: effacer('assistant', 'Conversations avec l’assistant (contiennent des données de l’exploitation).', { condition: 'Les sessions du moteur externe ont leur propre purge à trente jours.' }),
   ChatMessage: effacer('assistant', 'Messages d’une conversation.', { rattachement: 'parent', parent: 'Conversation' }),
+
+  // Applications connectées
+  ActionApplication: effacer('assistant', 'Trace de ce qu’une application connectée a écrit (contient des données de l’exploitation).', { condition: 'Purgée au bout de douze mois.' }),
 
   // Capteurs et météo
   StationMeteo: effacer('capteurs', 'Stations météo personnelles.'),

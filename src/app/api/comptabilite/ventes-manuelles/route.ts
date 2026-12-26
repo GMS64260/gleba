@@ -10,6 +10,7 @@ import prisma from '@/lib/prisma'
 import { enrichirMiroirsReglements } from '@/lib/comptabilite/projection-reglements'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import { monnaieVente, SELECT_CONTEXTE_FISCAL_VENTE } from '@/lib/comptabilite/devise-vente'
+import { lignesAuCentime } from '@/lib/comptabilite/arrondi'
 import { sommerParDevise, totalSiUneDevise } from '@/lib/comptabilite/totaux-devise'
 import { cleMiroirReglement } from '@/lib/comptabilite/cle-reglement'
 import { suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
@@ -17,6 +18,7 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { Prisma } from '@prisma/client'
 import { createVenteManuelleSchema, updateVenteManuelleSchema } from '@/lib/validations/vente-manuelle'
 import { invalidateKpi } from '@/lib/kpi'
+import { accorderCredit, REFUS_PAYEE_A_CREDIT } from '@/lib/comptabilite/encaissement-vente'
 import { ventilationRetenue } from '@/lib/comptabilite/ventilation-ttc'
 import { ventilationSousVerrou } from '@/lib/comptabilite/ventilation-sous-verrou'
 import { champsEnvoyes, refusModificationDerivee } from '@/lib/comptabilite/ecriture-derivee'
@@ -65,11 +67,11 @@ export async function GET(request: NextRequest) {
     ])
     // Devise figée de chaque vente, lue par Impayées (QA180 / ADV181).
     const deviseCourante = deviseCouranteExploitation(exploitation)
-    const lignes = (await enrichirMiroirsReglements(userId, 'vente', ventes))
+    const lignes = (await enrichirMiroirsReglements(userId, 'vente', lignesAuCentime(ventes, 'montant')))
       .map((v) => ({ ...v, monnaie: monnaieVente(v, deviseCourante) }))
     // Même devise que les lignes, sur tout le filtre indépendamment de limit.
     const totalParDevise = sommerParDevise(
-      ventesStats, v => monnaieVente(v, deviseCourante), v => v.montant, deviseCourante,
+      lignesAuCentime(ventesStats, 'montant'), v => monnaieVente(v, deviseCourante), v => v.montant, deviseCourante,
     )
 
     return NextResponse.json({
@@ -220,6 +222,10 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json(refus, { status: 400 })
     }
 
+    if (updates.paye && updates.modeReglement === 'À crédit') {
+      return NextResponse.json({ error: REFUS_PAYEE_A_CREDIT, champ: 'modeReglement' }, { status: 400 })
+    }
+
     // Même contrôle d'appartenance qu'à la création : sans lui, le PATCH
     // rattachait la vente au client d'un autre compte (audit 2026-10-08).
     if (updates.clientId != null) {
@@ -274,10 +280,10 @@ export async function PATCH(request: NextRequest) {
     // l'écriture relue sous le verrou, pas sur la lecture d'avant : deux
     // corrections concurrentes du montant et du taux laissaient sinon une
     // ventilation fausse. Ventilation fournie contrôlée au même endroit (COM-02).
-    const vente = await enregistrerReglementVente(session.user.id, existing, (courante) => ({
+    const vente = await enregistrerReglementVente(session.user.id, existing, (courante) => accorderCredit({
       ...updateData,
       ...ventilationSousVerrou(courante, envoyes, updateData, updates, 5.5),
-    }))
+    }, courante))
 
     invalidateKpi(session.user.id)
     return NextResponse.json({ data: vente })

@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import type { Devise } from '@/lib/territoires'
 import { cleMiroirReglement, cleSourceReglement, type IdentiteMiroir } from './cle-reglement'
@@ -40,11 +41,11 @@ export function deviseDossier(devise: string): Devise | null {
  * carte n'a pas de dossier : la devise courante s'applique (`monnaieParCle`).
  * Lecture scopée par `userId` (cible et dossier).
  */
-export async function chargerDevisesDossiers(userId: string, cles: readonly string[]): Promise<Map<string, Devise | null>> {
+export async function chargerDevisesDossiers(userId: string, cles: readonly string[], db: Pick<Prisma.TransactionClient, 'cibleReglement'> = prisma): Promise<Map<string, Devise | null>> {
   const uniques = [...new Set(cles)]
   const resultat = new Map<string, Devise | null>()
   if (!uniques.length) return resultat
-  const cibles = await prisma.cibleReglement.findMany({
+  const cibles = await db.cibleReglement.findMany({
     where: { userId, cle: { in: uniques }, dossier: { userId } },
     select: { cle: true, dossier: { select: { devise: true } } },
   })

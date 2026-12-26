@@ -28,8 +28,10 @@ import { getTachesPotager } from "@/lib/taches-potager"
 import { getKpiCompta, getKpiMaraichage } from "@/lib/kpi"
 import { chargerAgendaElevage } from "@/lib/elevage/agenda.server"
 import { chargerDeclarationsReglementaires } from "@/lib/elevage/declarations-reglementaires.server"
-import { DEFAULT_MODULES_ACTIFS, sanitizeModulesActifs, type ModuleId } from "@/lib/modules"
+import type { ModuleId } from "@/lib/modules"
+import { lireModulesActifs } from "@/lib/modules-actifs.server"
 import { formatMontantDevise } from "@/lib/format-utils"
+import { lignesAuCentime } from "@/lib/comptabilite/arrondi"
 import { chargerEncoursCompta } from "@/lib/comptabilite/encours"
 import { chargerFacturesRevenus, whereVentesRevenus } from "@/lib/kpi/compta"
 import { ventilerRevenusParDevise } from "@/lib/comptabilite/ventilation-revenus"
@@ -88,24 +90,7 @@ const PLANCHE_LONGUEUR_DEFAUT = 2
 const HORIZON_ELEVAGE_JOURS = 7
 
 async function lireModulesAffichables(acteurId: string, restriction: ModuleId[] | null | undefined): Promise<ModuleId[]> {
-  let modules: ModuleId[] = DEFAULT_MODULES_ACTIFS
-  try {
-    const pref = await prisma.userPreference.findUnique({
-      where: { userId_key: { userId: acteurId, key: "modulesActifs" } },
-      select: { value: true },
-    })
-    if (pref) {
-      let valeur: unknown
-      try {
-        valeur = JSON.parse(pref.value)
-      } catch {
-        valeur = pref.value
-      }
-      modules = sanitizeModulesActifs(valeur)
-    }
-  } catch (e) {
-    console.error("[accueil] préférence modulesActifs illisible :", e)
-  }
+  const modules = await lireModulesActifs(acteurId)
   // Les modules d'un membre organisent l'affichage ; la restriction de
   // l'exploitation (propriétaire) s'y ajoute. Aucun n'est une autorisation.
   return restriction ? modules.filter((m) => restriction.includes(m)) : modules
@@ -676,7 +661,7 @@ export async function composerAujourdhui(
               chargerFacturesRevenus(userId, debutMois, finJour),
             ])
             const lignes = [
-              ...dernieres.map((v) => ({
+              ...lignesAuCentime(dernieres, "montant").map((v) => ({
                 id: `vente-${v.id}`,
                 date: v.date,
                 description: v.description,
@@ -685,7 +670,7 @@ export async function composerAujourdhui(
                 paye: v.paye,
                 monnaie: monnaieVente(v, devise),
               })),
-              ...dernieresFactures.map((f) => ({
+              ...lignesAuCentime(dernieresFactures, "totalTTC").map((f) => ({
                 id: `facture-${f.id}`,
                 date: f.date,
                 description: `${f.type === "avoir" ? "Avoir" : "Facture"} ${f.numero}${f.objet ? ` · ${f.objet}` : ""}`,
@@ -700,7 +685,7 @@ export async function composerAujourdhui(
             // Total du mois devise par devise (pièce : devise figée ; vente sans
             // contexte figé : devise courante), jamais additionnées.
             const totalMoisParDevise = ventilerRevenusParDevise(
-              ventesMois, facturesMois,
+              lignesAuCentime(ventesMois, "montant"), facturesMois,
               (v) => monnaieVente(v, devise),
               (f) => monnaieFacture(f.emetteurSnapshot, f.date),
               devise,

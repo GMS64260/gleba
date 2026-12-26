@@ -8,11 +8,14 @@
  * (marge = revenus − coûts), jamais « rentabilité = ventes ».
  *
  * Sources agrégées : cultures, récoltes, interventions, fertilisations,
- * dépenses manuelles, opérations arbres, ventes produits, abattages.
+ * dépenses manuelles, opérations arbres ; revenus des ateliers par `getKpiCompta`.
  */
 
 import prisma from '@/lib/prisma'
 import { getKpiCompta } from '@/lib/kpi'
+import { bornesExerciceKpi, whereDepensesComptables } from '@/lib/kpi/compta'
+import { chargerMontantsFigesConsommations, coutConsommation } from '@/lib/elevage/cout-consommation'
+import { depensesIntervention, type CoutsIntervention } from '@/lib/interventions/couts'
 import { ErreurDevisesIncompatibles, verifierDeviseCalcul } from './totaux-devise'
 import { uniteQuantiteRecolte, type UniteQuantite } from '@/lib/recolte/projection'
 import {
@@ -24,8 +27,15 @@ import {
 } from '@/lib/recolte/quantites'
 import { chargerSurchargesRendement, rendementEffectif } from '@/lib/recolte/rendement-effectif'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
-import { chargerRevenusCultures } from './revenus-cultures'
-import { chargerPartsVentesEnLigne, SELECT_VENTE_EN_LIGNE } from './ventes-en-ligne'
+import type { SemencesAPreciser } from '@/lib/semences/cout-semis'
+import { chargerCoutsSemis } from '@/lib/semences/couts-semis-cultures'
+import { arrondiEuros, lignesAuCentime } from './arrondi'
+import { repartirAuProrata } from './categorie-fec'
+import { bucketModuleCompta, MODULES_COMPTA, type ModuleCompta } from './modules'
+import { compteAchat } from './plan-comptable-agricole'
+import { POSTES_COUT, type CoutsParPoste } from './postes-couts'
+import { chargerVentesCultures, ventesParUnite, type VentesUnite } from './revenus-cultures'
+import { selectPrixFertilisant, valeurFertilisation } from './valorisation-fertilisation'
 
 export interface CultureCost {
   cultureId: number
@@ -37,7 +47,11 @@ export interface CultureCost {
   production: number
   revenus: number
   quantiteVendue: number
+  /** Ventes unité par unité : `revenus` en est la somme (FB-YBJ1JF). */
+  ventesParUnite: VentesUnite[]
   coutSemences: number
+  /** Coût des semences estimé, ou inconnu et compté 0 € ; `null` quand il est sûr. */
+  semencesAPreciser: SemencesAPreciser | null
   coutIntrants: number
   coutFertilisation: number
   coutMainOeuvre: number
@@ -50,10 +64,10 @@ export interface CultureCost {
    * coupées se compte en tiges : les ratios étaient nommés et affichés « /kg ».
    */
   unite: UniteQuantite
-  /** Coût par UNITÉ produite (€/kg, €/tige, €/botte…), pas par kilo. */
-  coutUnitaire: number
-  /** Prix de vente moyen par UNITÉ vendue. */
-  prixMoyenUnitaire: number
+  /** Coût par UNITÉ produite (€/kg, €/tige, €/botte…), pas par kilo ; `null` quand la récolte mêle deux unités. */
+  coutUnitaire: number | null
+  /** Prix de vente moyen de cette unité ; `null` sans quantité vendue dans cette unité. */
+  prixMoyenUnitaire: number | null
   heuresTravaillees: number
   /**
    * Minutes de main-d'œuvre NON arrondies. `heuresTravaillees` est un affichage
@@ -73,6 +87,7 @@ export interface EspeceAgg {
   production: number
   revenus: number
   quantiteVendue: number
+  ventesParUnite: VentesUnite[]
   coutSemences: number
   coutIntrants: number
   coutFertilisation: number
@@ -82,8 +97,8 @@ export interface EspeceAgg {
   margePercent: number
   /** Unité des quantités et des ratios de cette espèce (cf. CultureCost). */
   unite: UniteQuantite
-  coutUnitaire: number
-  prixMoyenUnitaire: number
+  coutUnitaire: number | null
+  prixMoyenUnitaire: number | null
   heuresTravaillees: number
   /** Minutes non arrondies : seule base de cumul valable (cf. CultureCost). */
   minutesTravaillees: number
@@ -91,6 +106,27 @@ export interface EspeceAgg {
 }
 
 function round2(n: number) { return Math.round(n * 100) / 100 }
+
+const somme = <T>(liste: readonly T[], valeur: (element: T) => number) => liste.reduce((total, element) => total + valeur(element), 0)
+
+const CATEGORIES_SEMENCES = ['semences', 'plants', 'graines']
+/** Plants du verger : déjà comptés au verger par ces mêmes écritures. */
+const PLANTS_DU_VERGER = ['achat_arbre', 'campagne_plantation']
+const COMPTE_ENGRAIS = compteAchat('fertilisants').num
+const COMPTE_ALIMENTS = compteAchat('aliments').num
+const COMPTE_SOINS = compteAchat('veterinaire').num
+
+const minutesPersonnes = (travaux: ReadonlyArray<{ dureeMinutes: number | null; nbPersonnes: number | null }>) =>
+  somme(travaux, (t) => (t.dureeMinutes || 0) * (t.nbPersonnes || 1))
+
+/** Coûts et minutes d'une liste d'interventions : les mêmes montants que leurs dépenses comptables. */
+function cumulInterventions(interventions: ReadonlyArray<CoutsIntervention & { auVerger: boolean; dureeMinutes: number | null; nbPersonnes: number | null }>) {
+  // Au verger, ce sont leurs écritures qui comptent : ici, seules les heures.
+  const depenses = interventions.filter((i) => !i.auVerger).flatMap(depensesIntervention)
+  const [travail, intrants] = [true, false].map((estTravail) =>
+    somme(depenses.filter((d) => (d.sourceType === 'intervention_travail') === estTravail), (d) => d.montant))
+  return { intrants, travail, minutes: minutesPersonnes(interventions) }
+}
 
 /**
  * Production de la ferme ventilée par unité : celle des espèces du potager
@@ -109,16 +145,24 @@ export async function computeCoutsProduction(userId: string, year: number) {
   verifierDeviseCalcul(kpiCompta.deviseCourante, kpiCompta.revenusYtdParDevise ?? [], kpiCompta.depensesYtdParDevise ?? [])
   if (kpiCompta.revenusYtd === null || kpiCompta.depensesYtd === null || kpiCompta.revenusParModuleYtd === null) throw new ErreurDevisesIncompatibles()
 
-  const startOfYear = new Date(year, 0, 1)
-  const endOfYear = new Date(year, 11, 31, 23, 59, 59, 999)
+  // Un franc CFP ne se divise pas : parts et postes y sont des francs entiers,
+  // sinon trois fois 33 F ne feraient pas les 100 F affichés.
+  const enFrancs = kpiCompta.deviseCourante === 'XPF'
+  const arrondir = (montant: number) => (enFrancs ? Math.round(montant) : arrondiEuros(montant))
+  const partager = (montant: number, poids: number[]) => (enFrancs
+    ? repartirAuProrata(montant / 100, poids).map((part) => Math.round(part * 100))
+    : repartirAuProrata(montant, poids))
+
+  // Recettes, dépenses et saisies s'arrêtent à la même date (FB-02YDYI) : une
+  // charge datée de demain n'est ni dans les comptes ni dans ce total.
+  const { debut: startOfYear, fin: endOfYear } = bornesExerciceKpi(year, new Date())
   const dateRange = { gte: startOfYear, lte: endOfYear }
-  // Les coûts ci-dessous portent sur l'année entière, y compris les charges
-  // futures déjà réglées. Le contrôle YTD ne couvre pas ces écritures figées.
-  // Ce second KPI ne remplace pas les revenus YTD utilisés dans le résultat.
-  const kpiAnnuel = await getKpiCompta(userId, year, endOfYear, { parDevise: true })
-  verifierDeviseCalcul(kpiCompta.deviseCourante, kpiAnnuel.revenusYtdParDevise ?? [], kpiAnnuel.depensesYtdParDevise ?? [])
-  const maintenant = new Date()
-  const revenusCultures = await chargerRevenusCultures(userId, startOfYear, year === maintenant.getFullYear() ? maintenant : endOfYear)
+  const ventesParCulture = new Map<number, Omit<VentesUnite, 'prixMoyen'>[]>()
+  for (const v of await chargerVentesCultures(userId, startOfYear, endOfYear)) {
+    const ventes = ventesParCulture.get(v.cultureId)
+    if (ventes) ventes.push(v)
+    else ventesParCulture.set(v.cultureId, [v])
+  }
 
   // ============================================================
   // 1. POTAGER : Cultures + Récoltes + Interventions + Fertilisations
@@ -127,7 +171,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
     where: {
       userId,
       OR: [
-        ...(revenusCultures.size ? [{ id: { in: [...revenusCultures.keys()] } }] : []),
+        ...(ventesParCulture.size ? [{ id: { in: [...ventesParCulture.keys()] } }] : []),
         { annee: year },
         { recoltes: { some: { date: dateRange } } },
         { dateSemis: dateRange },
@@ -137,13 +181,13 @@ export async function computeCoutsProduction(userId: string, year: number) {
     include: {
       espece: true,
       variete: true,
+      itp: { select: { doseSemis: true, nbGrainesPlant: true, nbRangs: true, espacement: true } },
       planche: { select: { id: true, nom: true, surface: true, largeur: true, longueur: true } },
       recoltes: { where: { date: dateRange } },
     },
+    // Ordre stable : les centimes d'un partage vont toujours aux mêmes cultures.
+    orderBy: { id: 'asc' },
   })
-
-  const cultureIds = cultures.map(c => c.id)
-  const plancheIds = [...new Set(cultures.map(c => c.plancheId).filter(Boolean))] as string[]
 
   // Rendement déclaré par la ferme : il fixe l'unité dans laquelle se lisent
   // production, quantité vendue, coût unitaire et prix moyen.
@@ -152,53 +196,58 @@ export async function computeCoutsProduction(userId: string, year: number) {
     [...new Set(cultures.map(c => c.especeId).filter(Boolean))],
   )
 
-  // Toutes les interventions manuelles liées aux cultures/planches
-  const interventions = await prisma.intervention.findMany({
-    where: {
-      userId,
-      fait: true,
-      date: dateRange,
-      OR: [
-        ...(cultureIds.length > 0 ? [{ cultureId: { in: cultureIds } }] : []),
-        ...(plancheIds.length > 0 ? [{ plancheId: { in: plancheIds } }] : []),
-        // Interventions sans lien spécifique (attribuées au module général)
-        { cultureId: null, plancheId: null, arbreId: null },
-      ],
-    },
-  })
-
   // Fertilisations sur les planches
-  const fertilisations = plancheIds.length > 0 ? await prisma.fertilisation.findMany({
-    where: { userId, date: dateRange, plancheId: { in: plancheIds } },
-    include: { fertilisant: { select: { prix: true } } },
-  }) : []
-
-  // Dépenses manuelles catégorisées potager
-  const depensesPotager = await prisma.depenseManuelle.findMany({
-    where: {
-      userId,
-      date: dateRange,
-      OR: [
-        { module: 'potager' },
-        { categorie: { in: ['semences', 'plants', 'graines'] } },
-      ],
-    },
+  const fertilisations = await prisma.fertilisation.findMany({
+    where: { userId, date: dateRange },
+    include: { fertilisant: { select: selectPrixFertilisant(userId) } },
   })
 
-  // Index interventions par culture et planche
+  // Toutes les charges de l'exercice, lues une fois : chacune tombe dans un seul
+  // poste, celui de son atelier, sinon les frais généraux. Une opération du
+  // verger et une intervention du maraîchage se comptent plus bas par leur
+  // fiche, qui porte aussi la culture et la durée.
+  const charges: Record<ModuleCompta, Array<{ montant: number; nature: string }>> = { potager: [], verger: [], elevage: [], autre: [] }
+  const achatsSemences: typeof charges.potager = []
+  const interventionsAuVerger = new Set<number | null>()
+  for (const d of lignesAuCentime(await prisma.depenseManuelle.findMany({
+    where: whereDepensesComptables(userId, startOfYear, endOfYear),
+    select: { montant: true, module: true, categorie: true, sourceType: true, sourceId: true, auto: true },
+  }), 'montant')) {
+    const nature = compteAchat(d.categorie).num
+    const choisi = bucketModuleCompta(d.module)
+    // Sans atelier, l'aliment et le vétérinaire sont ceux de l'élevage.
+    const atelier = choisi === 'autre' && [COMPTE_ALIMENTS, COMPTE_SOINS].includes(nature) ? 'elevage' : choisi
+    if (d.auto && d.sourceType === 'operation_arbre') continue
+    if (d.auto && d.sourceType?.startsWith('intervention')) {
+      if (atelier !== 'verger') continue
+      interventionsAuVerger.add(d.sourceId)
+    }
+    // Semences et plants des cultures : du maraîchage ou sans atelier. Ceux du
+    // verger et de l'élevage sont comptés chez eux (FB-4YUF17).
+    const desCultures = cultures.length > 0 && ['potager', 'autre'].includes(atelier)
+      && CATEGORIES_SEMENCES.includes(d.categorie) && !PLANTS_DU_VERGER.includes(d.sourceType ?? '')
+    ;(desCultures ? achatsSemences : charges[atelier]).push({ montant: d.montant, nature })
+  }
+  const achats = (atelier: ModuleCompta, compte?: string) =>
+    somme(charges[atelier].filter((d) => !compte || d.nature === compte), (d) => d.montant)
+  // Un achat fait foi : il est dans les comptes. La valeur de ce qui a été
+  // mangé, soigné, épandu ou semé ne compte que sans achat de cette nature
+  // dans l'exercice : les additionner compterait deux fois la même dépense.
+  const sansAchat = (compte: string) => MODULES_COMPTA.every((atelier) => achats(atelier, compte) === 0)
+
+  // Interventions par culture, par planche partagée, ou sans culture cette année
+  const culturesParPlanche = new Map<string, number[]>()
+  for (const c of cultures) if (c.plancheId) culturesParPlanche.set(c.plancheId, [...(culturesParPlanche.get(c.plancheId) ?? []), c.id])
+  const interventions = (await prisma.intervention.findMany({ where: { userId, fait: true, date: dateRange } }))
+    .map((i) => ({ ...i, auVerger: i.arbreId != null || interventionsAuVerger.has(i.id) }))
+  const idsCultures = new Set(cultures.map((c) => c.id))
   const intByCulture = new Map<number, typeof interventions>()
   const intByPlanche = new Map<string, typeof interventions>()
+  const intSansCulture: typeof interventions = []
   for (const i of interventions) {
-    if (i.cultureId) {
-      const list = intByCulture.get(i.cultureId) || []
-      list.push(i)
-      intByCulture.set(i.cultureId, list)
-    }
-    if (i.plancheId && !i.cultureId) {
-      const list = intByPlanche.get(i.plancheId) || []
-      list.push(i)
-      intByPlanche.set(i.plancheId, list)
-    }
+    if (i.cultureId && idsCultures.has(i.cultureId)) intByCulture.set(i.cultureId, [...(intByCulture.get(i.cultureId) ?? []), i])
+    else if (!i.cultureId && i.plancheId && culturesParPlanche.has(i.plancheId)) intByPlanche.set(i.plancheId, [...(intByPlanche.get(i.plancheId) ?? []), i])
+    else intSansCulture.push(i)
   }
 
   // Index fertilisations par planche
@@ -209,15 +258,39 @@ export async function computeCoutsProduction(userId: string, year: number) {
     fertByPlanche.set(f.plancheId, list)
   }
 
-  // Index dépenses semences par espece (via description matching)
-  const depSemencesTotal = depensesPotager
-    .filter(d => ['semences', 'plants', 'graines'].includes(d.categorie))
-    .reduce((sum, d) => sum + d.montant, 0)
+  // Un poste partagé se répartit une seule fois, au centime : lignes,
+  // sous-totaux et totaux additionnent ces mêmes parts (FB-XJBRLQ).
+  const partsDePlanche = new Map<number, { intrants: number; travail: number; minutes: number; fertilisation: number }>()
+  for (const [plancheId, ids] of culturesParPlanche) {
+    const cumul = cumulInterventions(intByPlanche.get(plancheId) ?? [])
+    const poids = ids.map(() => 1)
+    const intrants = partager(cumul.intrants, poids), travail = partager(cumul.travail, poids)
+    const fertilisation = partager(somme(fertByPlanche.get(plancheId) ?? [], (f) => arrondiEuros(valeurFertilisation(f) ?? 0)), poids)
+    ids.forEach((id, i) => partsDePlanche.set(id, { intrants: intrants[i], travail: travail[i], minutes: cumul.minutes / ids.length, fertilisation: fertilisation[i] }))
+  }
+
+  // Engrais : chaque culture porte ce qui a été épandu sur sa planche, dans la
+  // limite des achats de l'exercice. Le reste des achats garde son poste.
+  const achatsEngrais = achats('potager', COMPTE_ENGRAIS) + achats('autre', COMPTE_ENGRAIS)
+  const epandu = cultures.map((c) => partsDePlanche.get(c.id)?.fertilisation ?? 0)
+  const engraisDepassent = achatsEngrais > 0 && somme(epandu, (e) => e) > achatsEngrais
+  const partsEngrais = engraisDepassent ? partager(achatsEngrais, epandu) : epandu
+  const engraisAffectes = achatsEngrais > 0 ? somme(partsEngrais, (e) => e) : 0
+
+  // Semences : les achats enregistrés, répartis selon la surface. Sans achat, le
+  // coût de semis se calcule au prix de chaque variété, l'année où elle est semée.
+  const semeeDansLExercice = (c: (typeof cultures)[number]) => {
+    const semis = c.dateSemis ?? c.datePlantation
+    return semis ? semis >= startOfYear && semis <= endOfYear : c.annee === year
+  }
+  const totalSemences = somme(achatsSemences, (d) => d.montant)
+  const partsSemences = totalSemences > 0 ? partager(totalSemences, cultures.map((c) => surfaceCultureM2(c) || 1)) : []
+  const coutsSemis = totalSemences > 0 ? null : await chargerCoutsSemis(userId, cultures.filter(semeeDansLExercice))
 
   // Calcul coûts par culture
   const cultureCosts: CultureCost[] = []
 
-  for (const culture of cultures) {
+  for (const [rang, culture] of cultures.entries()) {
     // Unité de l'espèce chez cet utilisateur, et quantités DANS cette unité.
     // Une récolte porte son unité figée : on ne retient que celles de l'unité
     // courante plutôt que d'additionner des tiges à des kilos (même règle que
@@ -229,62 +302,22 @@ export async function computeCoutsProduction(userId: string, year: number) {
     const estUniteCourante = (r: { unite: string | null }) =>
       ((r.unite ?? 'kg') as UniteQuantite) === uniteCulture
     const production = culture.recoltes.filter(estUniteCourante).reduce((sum, r) => sum + r.quantite, 0)
-    const revenu = revenusCultures.get(culture.id)
-    const revenus = revenu?.revenus ?? 0
-    const quantiteVendue = revenu?.quantiteVendueParUnite[uniteCulture] ?? 0
+    const ventes = ventesParUnite(ventesParCulture.get(culture.id) ?? [])
+    const ventesUniteCourante = ventes.find((v) => v.unite === uniteCulture)
+    const revenus = somme(ventes, (v) => v.revenus)
 
     const surface = surfaceCultureM2(culture)
 
-    // Coût semences : depuis variete ou part des dépenses semences
-    let coutSemences = 0
-    if (culture.variete?.prixGraine && surface > 0) {
-      coutSemences = culture.variete.prixGraine * surface * 0.01
-    } else if (depSemencesTotal > 0 && cultures.length > 0) {
-      // Distribuer les dépenses de semences proportionnellement à la surface
-      const totalSurface = cultures.reduce((s, c) => {
-        const ps = surfaceCultureM2(c)
-        return s + (ps || 1)
-      }, 0)
-      coutSemences = depSemencesTotal * ((surface || 1) / totalSurface)
-    }
+    const semis = coutsSemis?.get(culture.id)
+    const coutSemences = partsSemences[rang] ?? arrondir(semis?.cout ?? 0)
 
-    // Interventions directes sur la culture
-    const cultureInts = intByCulture.get(culture.id) || []
-
-    // Interventions sur la planche (partagées entre cultures)
-    const culturesOnPlanche = cultures.filter(c => c.plancheId === culture.plancheId).length
-    const plancheShare = culturesOnPlanche > 0 ? 1 / culturesOnPlanche : 1
-    const plancheInts = culture.plancheId ? (intByPlanche.get(culture.plancheId) || []) : []
-
-    let coutIntrants = 0
-    let coutMainOeuvre = 0
-    let dureeMinutes = 0
-
-    for (const int of cultureInts) {
-      coutIntrants += int.intrantCout || 0
-      coutMainOeuvre += int.coutMainOeuvre || 0
-      if (int.coutTotal && !int.intrantCout && !int.coutMainOeuvre) {
-        coutIntrants += int.coutTotal
-      }
-      dureeMinutes += (int.dureeMinutes || 0) * (int.nbPersonnes || 1)
-    }
-    for (const int of plancheInts) {
-      coutIntrants += (int.intrantCout || 0) * plancheShare
-      coutMainOeuvre += (int.coutMainOeuvre || 0) * plancheShare
-      if (int.coutTotal && !int.intrantCout && !int.coutMainOeuvre) {
-        coutIntrants += int.coutTotal * plancheShare
-      }
-      dureeMinutes += (int.dureeMinutes || 0) * (int.nbPersonnes || 1) * plancheShare
-    }
-
-    // Fertilisation
-    let coutFertilisation = 0
-    if (culture.plancheId) {
-      const ferts = fertByPlanche.get(culture.plancheId) || []
-      for (const f of ferts) {
-        coutFertilisation += (f.quantite * (f.fertilisant.prix || 0)) * plancheShare
-      }
-    }
+    // Interventions de la culture, et sa part de ce qui touche toute sa planche.
+    const directes = cumulInterventions(intByCulture.get(culture.id) ?? [])
+    const part = partsDePlanche.get(culture.id)
+    const coutIntrants = arrondir(directes.intrants) + (part?.intrants ?? 0)
+    const coutMainOeuvre = arrondir(directes.travail) + (part?.travail ?? 0)
+    const coutFertilisation = partsEngrais[rang]
+    const dureeMinutes = directes.minutes + (part?.minutes ?? 0)
 
     const coutTotal = coutSemences + coutIntrants + coutFertilisation + coutMainOeuvre
     const margeBrute = revenus - coutTotal
@@ -301,8 +334,10 @@ export async function computeCoutsProduction(userId: string, year: number) {
       surface: round2(surface),
       production: round2(production),
       revenus: round2(revenus),
-      quantiteVendue: round2(quantiteVendue),
+      quantiteVendue: round2(ventesUniteCourante?.quantite ?? 0),
+      ventesParUnite: ventes,
       coutSemences: round2(coutSemences),
+      semencesAPreciser: semis?.aPreciser ?? null,
       coutIntrants: round2(coutIntrants),
       coutFertilisation: round2(coutFertilisation),
       coutMainOeuvre: round2(coutMainOeuvre),
@@ -310,8 +345,9 @@ export async function computeCoutsProduction(userId: string, year: number) {
       margeBrute: round2(margeBrute),
       margePercent: Math.round(margePercent * 10) / 10,
       unite: uniteCulture,
-      coutUnitaire: round2(production > 0 ? coutTotal / production : 0),
-      prixMoyenUnitaire: round2(quantiteVendue > 0 ? revenus / quantiteVendue : 0),
+      // Récoltée au kilo et à la pièce, elle n'a pas un coût du kilo : tout son coût y tomberait.
+      coutUnitaire: culture.recoltes.some((r) => !estUniteCourante(r) && r.quantite > 0) ? null : round2(production > 0 ? coutTotal / production : 0),
+      prixMoyenUnitaire: ventesUniteCourante?.prixMoyen ?? null,
       heuresTravaillees: Math.round(dureeMinutes / 60 * 10) / 10,
       minutesTravaillees: dureeMinutes,
       rendement: round2(surface > 0 ? production / surface : 0),
@@ -321,7 +357,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
   // ============================================================
   // 2. VERGER : Arbres + Récoltes arbres + Opérations + Bois
   // ============================================================
-  const [recoltesArbres, opsArbres, depensesVerger] = await Promise.all([
+  const [recoltesArbres, opsArbres] = await Promise.all([
     prisma.recolteArbre.findMany({
       where: { userId, date: dateRange },
       include: { arbre: { select: { nom: true, espece: true, especeId: true } } },
@@ -330,111 +366,42 @@ export async function computeCoutsProduction(userId: string, year: number) {
       where: { userId, fait: true, date: dateRange },
       include: { arbre: { select: { nom: true, espece: true, especeId: true } } },
     }),
-    prisma.depenseManuelle.findMany({
-      // Lot 5 : les OperationArbre ont désormais une écriture auto module
-      // verger — on l'exclut car opsArbres est déjà sommé en brut ci-dessous.
-      // Les autres écritures auto verger (campagnes de plantation,
-      // interventions) restent : elles n'ont pas de source brute comptée ici.
-      where: {
-        userId,
-        date: dateRange,
-        module: 'verger',
-        NOT: { auto: true, sourceType: 'operation_arbre' },
-      },
-    }),
   ])
 
   // Agrégation verger par espece d'arbre
   const vergerProduction = recoltesArbres.reduce((sum, r) => sum + r.quantite, 0)
-  const vergerCouts = opsArbres.reduce((sum, o) => sum + (o.cout || 0), 0)
-    + depensesVerger.reduce((sum, d) => sum + d.montant, 0)
-  const vergerHeures = opsArbres.reduce((sum, o) => sum + (o.dureeMinutes || 0), 0) / 60
+  const vergerCouts = arrondir(somme(lignesAuCentime(opsArbres, 'cout'), (o) => o.cout || 0) + achats('verger'))
+  const vergerHeures = (minutesPersonnes(opsArbres) + minutesPersonnes(intSansCulture.filter((i) => i.auVerger))) / 60
 
   // ============================================================
-  // 3. ELEVAGE : Ventes produits + Abattages + Coûts alimentation + Soins
+  // 3. ELEVAGE : Coûts alimentation + Soins + Achats
   // ============================================================
-  const [venteProduits, abattages, revenusElevageSpeciaux, ventesEnLigne, consoAliments, soins, depensesElevage] = await Promise.all([
-    // Audit compta 2026-06 : exclure les ventes/abattages annulés
-    prisma.venteProduit.findMany({
-      where: { userId, date: dateRange, annule: false },
-    }),
-    prisma.abattage.findMany({
-      where: { userId, date: dateRange, annule: false },
-    }),
-    prisma.venteManuelle.findMany({
-      where: {
-        userId,
-        date: dateRange,
-        auto: true,
-        sourceType: { in: ['paie_lait', 'reservation_elevage'] },
-      },
-      select: { montant: true },
-    }),
-    prisma.venteManuelle.findMany({
-      where: { userId, date: dateRange, auto: true, sourceType: 'commande_boutique' },
-      select: SELECT_VENTE_EN_LIGNE,
-    }),
+  const [consoAliments, soins] = await Promise.all([
     prisma.consommationAliment.findMany({
       where: { userId, date: dateRange },
       include: {
-        aliment: {
-          select: {
-            prix: true,
-            nom: true,
-            // Lot 5 / audit M4 : valorisation au prix per-user comme la
-            // liste Dépenses et l'auto-compta (avant : prix global seul)
-            userStocks: { where: { userId }, select: { prix: true, coutUnitaire: true }, take: 1 },
-          },
-        },
+        aliment: { select: { prix: true, userStocks: { where: { userId }, select: { prix: true, coutUnitaire: true }, take: 1 } } },
       },
     }),
-    prisma.soinAnimal.findMany({
-      where: { userId, date: dateRange, fait: true },
-    }),
-    prisma.depenseManuelle.findMany({
-      // Lot 5 : consommations et soins ont désormais des écritures auto —
-      // exclues ici car leurs sources brutes sont déjà sommées ci-dessous.
-      // Les achats de lots/animaux (auto) restent comptés via ces écritures.
-      where: {
-        userId,
-        date: dateRange,
-        module: 'elevage',
-        comptable: true,
-        NOT: { auto: true, sourceType: { in: ['consommation_aliment', 'soin_animal'] } },
-      },
-    }),
+    prisma.soinAnimal.findMany({ where: { userId, date: dateRange, fait: true } }),
   ])
-
-  const elevageRevenus = venteProduits.reduce((sum, v) => sum + v.prixTotal, 0)
-    + abattages.filter(a => a.destination === 'vente').reduce((sum, a) => sum + (a.prixVente || 0), 0)
-    + revenusElevageSpeciaux.reduce((sum, v) => sum + v.montant, 0)
-    // Œufs, miel, fromages et lait vendus par la boutique en ligne.
-    + [...(await chargerPartsVentesEnLigne(prisma, userId, ventesEnLigne)).values()].flat()
-      .reduce((sum, p) => (p.module === 'elevage' ? sum + p.montant : sum), 0)
-  const elevageCoutAlim = consoAliments.reduce((sum, c) => {
-    const prixUnitaire = c.aliment.userStocks?.[0]?.coutUnitaire ?? c.aliment.userStocks?.[0]?.prix ?? c.aliment.prix ?? 0
-    return sum + c.quantite * prixUnitaire
-  }, 0)
-  const elevageCoutSoins = soins.reduce((sum, s) => sum + (s.cout || 0), 0)
-  const elevageCoutAutre = depensesElevage.reduce((sum, d) => sum + d.montant, 0)
-  const elevageCoutsTotal = elevageCoutAlim + elevageCoutSoins + elevageCoutAutre
+  // Au prix du jour de la saisie, comme Économie de l'élevage.
+  const montantsFiges = await chargerMontantsFigesConsommations(prisma, userId, consoAliments.map((c) => c.id))
+  const achatsAliments = achats('elevage', COMPTE_ALIMENTS), achatsSoins = achats('elevage', COMPTE_SOINS)
+  const elevageCoutAlim = arrondir(sansAchat(COMPTE_ALIMENTS) ? somme(consoAliments, (c) => arrondiEuros(coutConsommation(c, montantsFiges))) : achatsAliments)
+  const elevageCoutSoins = arrondir(sansAchat(COMPTE_SOINS) ? somme(lignesAuCentime(soins, 'cout'), (s) => s.cout || 0) : achatsSoins)
+  const elevageCoutAutre = arrondir(achats('elevage') - achatsAliments - achatsSoins)
+  const elevageCoutsTotal = arrondir(elevageCoutAlim + elevageCoutSoins + elevageCoutAutre)
 
   // ============================================================
-  // 4. DÉPENSES GÉNÉRALES (non affectées à un module)
+  // 4. CE QUI N'A PAS DE CULTURE : maraîchage, puis frais généraux
   // ============================================================
-  const depensesGenerales = await prisma.depenseManuelle.findMany({
-    where: {
-      userId,
-      date: dateRange,
-      OR: [
-        { module: 'general' },
-        { module: null },
-      ],
-      auto: false, // Exclure les auto-générées (déjà comptées via interventions)
-      comptable: true,
-    },
-  })
-  const coutsGeneraux = depensesGenerales.reduce((sum, d) => sum + d.montant, 0)
+  const sansCulture = cumulInterventions(intSansCulture.filter((i) => !i.auVerger))
+  const epanduSansCulture = achatsEngrais > 0 ? 0 : somme(fertilisations.filter((f) => !culturesParPlanche.has(f.plancheId)), (f) => arrondiEuros(valeurFertilisation(f) ?? 0))
+  // Les engrais portés par les cultures quittent d'abord les achats du maraîchage.
+  const engraisDuPotager = Math.min(engraisAffectes, achats('potager', COMPTE_ENGRAIS))
+  const coutMaraichage = arrondir(achats('potager') - engraisDuPotager + sansCulture.intrants + sansCulture.travail + epanduSansCulture)
+  const coutsGeneraux = arrondir(achats('autre') - (engraisAffectes - engraisDuPotager))
 
   // ============================================================
   // AGGREGATION PAR ESPECE (potager)
@@ -451,7 +418,8 @@ export async function computeCoutsProduction(userId: string, year: number) {
     const surface = costs.reduce((s, c) => s + c.surface, 0)
     const production = costs.reduce((s, c) => s + c.production, 0)
     const revenus = costs.reduce((s, c) => s + c.revenus, 0)
-    const quantiteVendue = costs.reduce((s, c) => s + c.quantiteVendue, 0)
+    const ventes = ventesParUnite(costs.flatMap((c) => c.ventesParUnite))
+    const ventesUniteCourante = ventes.find((v) => v.unite === costs[0].unite)
     const coutSemences = costs.reduce((s, c) => s + c.coutSemences, 0)
     const coutIntrants = costs.reduce((s, c) => s + c.coutIntrants, 0)
     const coutFertilisation = costs.reduce((s, c) => s + c.coutFertilisation, 0)
@@ -470,7 +438,8 @@ export async function computeCoutsProduction(userId: string, year: number) {
       surface: round2(surface),
       production: round2(production),
       revenus: round2(revenus),
-      quantiteVendue: round2(quantiteVendue),
+      quantiteVendue: round2(ventesUniteCourante?.quantite ?? 0),
+      ventesParUnite: ventes,
       coutSemences: round2(coutSemences),
       coutIntrants: round2(coutIntrants),
       coutFertilisation: round2(coutFertilisation),
@@ -480,8 +449,8 @@ export async function computeCoutsProduction(userId: string, year: number) {
       margePercent: Math.round(margePercent * 10) / 10,
       // Toutes les cultures d'une espèce partagent son unité.
       unite: costs[0]?.unite ?? 'kg',
-      coutUnitaire: round2(production > 0 ? coutTotal / production : 0),
-      prixMoyenUnitaire: round2(quantiteVendue > 0 ? revenus / quantiteVendue : 0),
+      coutUnitaire: costs.some((c) => c.coutUnitaire === null) ? null : round2(production > 0 ? coutTotal / production : 0),
+      prixMoyenUnitaire: ventesUniteCourante?.prixMoyen ?? null,
       heuresTravaillees: Math.round(minutesTravaillees / 60 * 10) / 10,
       minutesTravaillees,
       rendement: round2(surface > 0 ? production / surface : 0),
@@ -495,20 +464,35 @@ export async function computeCoutsProduction(userId: string, year: number) {
   // ============================================================
 
   const potagerRevenusRecoltes = parEspece.reduce((s, e) => s + e.revenus, 0)
-  const potagerCouts = parEspece.reduce((s, e) => s + e.coutTotal, 0)
+  const coutsDesEspeces = parEspece.reduce((s, e) => s + e.coutTotal, 0)
+  const potagerCouts = coutsDesEspeces + coutMaraichage
+  const potagerMinutes = parEspece.reduce((s, e) => s + e.minutesTravaillees, 0) + sansCulture.minutes
 
   // Coûts : la formule reste locale (cf. consigne PROMPT 04 — les coûts de
   // production agrègent Interventions, Stocks, fertilisations, etc. au
-  // niveau culture, et ce calcul fin reste utile).
-  const totalCouts = potagerCouts + vergerCouts + elevageCoutsTotal + coutsGeneraux
+  // niveau culture, et ce calcul fin reste utile). Le total est la somme des
+  // postes que l'écran dessine, rien de plus (FB-4JHEVT).
+  const coutsParPoste: CoutsParPoste = {
+    coutSemences: round2(somme(parEspece, (e) => e.coutSemences)),
+    coutIntrants: round2(somme(parEspece, (e) => e.coutIntrants)),
+    coutFertilisation: round2(somme(parEspece, (e) => e.coutFertilisation)),
+    coutMainOeuvre: round2(somme(parEspece, (e) => e.coutMainOeuvre)),
+    coutMaraichage,
+    coutVerger: vergerCouts,
+    coutElevage: elevageCoutsTotal,
+    coutsGeneraux,
+  }
+  const totalCouts = round2(somme(POSTES_COUT, (p) => coutsParPoste[p.cle]))
 
   // Revenus : on s'aligne sur la source unique de vérité (getKpiCompta).
   // Le revenu par culture/espèce rattache les ventes directes et les factures
   // aux lots concernés, mais le TOTAL exposé en haut de la
   // réponse est celui de la SSOT, identique sur tous les autres écrans.
   // Même ventilation que le CA : ventes natives, BL facturés et avoirs,
-  // à leur date comptable, sans compter deux fois la sortie physique.
+  // à leur date comptable, sans compter deux fois la sortie physique. Les
+  // trois ateliers la lisent, l'élevage compris (FB-LW35SX).
   const vergerRevenus = kpiCompta.revenusParModuleYtd.parModule.verger
+  const elevageRevenus = kpiCompta.revenusParModuleYtd.parModule.elevage
   const totalRevenus = kpiCompta.revenusYtd
   const revenusPotagerComptables = kpiCompta.revenusParModuleYtd.parModule.potager
 
@@ -521,7 +505,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
   // des espèces affichées pour que l'écran présente la pyramide
   // vérifiable : Σ espèces + non affecté = TOTAL ferme.
   const especesRevenus = potagerRevenusRecoltes
-  const especesCouts = potagerCouts
+  const especesCouts = coutsDesEspeces
   const especesMarge = especesRevenus - especesCouts
   const productionEspecesParUnite = arrondirQuantites(
     parEspece.reduce<QuantiteParUnite>(
@@ -563,7 +547,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
         marge: round2(revenusPotagerComptables - potagerCouts),
         production: partKg(productionEspecesParUnite),
         productionParUnite: productionEspecesParUnite,
-        heures: Math.round(parEspece.reduce((s, e) => s + e.minutesTravaillees, 0) / 60 * 10) / 10,
+        heures: Math.round(potagerMinutes / 60 * 10) / 10,
       },
       verger: {
         revenus: round2(vergerRevenus),
@@ -577,9 +561,9 @@ export async function computeCoutsProduction(userId: string, year: number) {
         couts: round2(elevageCoutsTotal),
         marge: round2(elevageRevenus - elevageCoutsTotal),
         detailCouts: {
-          alimentation: round2(elevageCoutAlim),
-          soins: round2(elevageCoutSoins),
-          autres: round2(elevageCoutAutre),
+          alimentation: elevageCoutAlim,
+          soins: elevageCoutSoins,
+          autres: elevageCoutAutre,
         },
       },
       general: {
@@ -589,19 +573,12 @@ export async function computeCoutsProduction(userId: string, year: number) {
     totaux: {
       revenus: round2(totalRevenus),
       coutTotal: round2(totalCouts),
-      // TICKET cmsoez28o — dépenses COMPTABLES de la SSOT (dashboard
-      // Comptabilité). `coutTotal` ci-dessus reste analytique (interventions,
-      // valorisations, fertilisations…) : il exclut certaines dépenses
-      // générales et inclut des valorisations internes non comptables.
-      // L'écran affiche l'écart au lieu de prétendre à un alignement.
+      // Dépenses du tableau de bord (cmsoez28o). Le coût total les compte toutes,
+      // plus ce qui a été semé, épandu, mangé ou soigné sans achat enregistré.
       depensesComptables: round2(kpiCompta.depensesYtd),
-      coutSemences: round2(parEspece.reduce((s, e) => s + e.coutSemences, 0)),
-      coutIntrants: round2(parEspece.reduce((s, e) => s + e.coutIntrants, 0) + vergerCouts),
-      coutFertilisation: round2(parEspece.reduce((s, e) => s + e.coutFertilisation, 0)),
-      coutMainOeuvre: round2(parEspece.reduce((s, e) => s + e.coutMainOeuvre, 0)),
-      coutAlimentation: round2(elevageCoutAlim),
-      coutSoins: round2(elevageCoutSoins),
-      coutsGeneraux: round2(coutsGeneraux),
+      ...coutsParPoste,
+      coutAlimentation: elevageCoutAlim,
+      coutSoins: elevageCoutSoins,
       margeBrute: round2(totalMarge),
       margePercent: Math.round(totalMargePercent * 10) / 10,
       // Part en kilos seulement ; la ventilation complète est à côté.
@@ -610,7 +587,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
       // Ligne « Non affecté aux espèces » du tableau : la récolte du verger.
       productionHorsEspecesParUnite: productionTotaleParUnite({}, vergerProduction),
       surface: round2(parEspece.reduce((s, e) => s + e.surface, 0)),
-      heuresTravaillees: Math.round((parEspece.reduce((s, e) => s + e.minutesTravaillees, 0) / 60 + vergerHeures) * 10) / 10,
+      heuresTravaillees: Math.round((potagerMinutes / 60 + vergerHeures) * 10) / 10,
       nbEspeces: parEspece.length,
       nbCultures: cultureCosts.length,
     },

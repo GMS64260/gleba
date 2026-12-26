@@ -4,7 +4,15 @@ Gleba publie une version open-source du code sur GitHub mais conserve
 trois familles de fonctionnalités en privé :
 
 1. **Assistant IA** (`/src/lib/chat`, `/src/app/api/chat`,
-   `/src/app/api/mcp`, `/src/hooks/use-chat.ts`, `/mcp-server`).
+   `/src/hooks/use-chat.ts`) et **connexion directe d'une application** comme
+   Claude ou ChatGPT :
+   - `/src/app/mcp` et `/src/lib/mcp` : l'adresse à coller et ses outils ;
+     `/src/app/api/mcp` : l'ancienne adresse, pour les programmes déjà installés ;
+   - `/src/app/oauth`, `/src/app/api/oauth`, `/src/lib/oauth` et
+     `/src/app/.well-known` : page d'accord, jetons et découverte ;
+   - `/src/app/api/user/applications` : liste, retrait et annulation, lus par
+     Paramètres > Connexions ;
+   - `/mcp-server` : le pont local publié sur npm.
 2. **Boutique en ligne** (`/src/app/boutique`, `/src/components/boutique`,
    `/src/app/api/boutique`).
 3. **Système de feedback** (`/src/app/feedback`, `/src/app/admin/feedback`,
@@ -101,12 +109,15 @@ NEXT_PUBLIC_FEATURE_BOUTIQUE=true
 
 Si la variable n'est pas définie, le bouton rend `null` — invisible.
 
-### 3. Routes API privées (Chat / Boutique)
+### 3. Routes API privées (Chat / Connexion directe / Boutique)
 
-Les routes `app/api/chat`, `app/api/mcp`, `app/api/boutique`, et
-`app/api/user/api-token` ne sont **pas** stubées. Si la version
-publique reçoit un fetch vers ces routes, elle répond 404, ce qui est
-le comportement souhaité (la feature n'est pas disponible).
+Les routes `app/api/chat`, `app/mcp`, `app/api/mcp`, `app/api/oauth`,
+`app/api/user/applications` et `app/api/boutique` ne sont **pas** stubées.
+Si la version publique reçoit un fetch vers ces routes, elle répond 404, ce
+qui est le comportement souhaité (la feature n'est pas disponible).
+L'écran public Paramètres > Connexions
+(`src/components/parametres/ConnexionsApplications.tsx`) lit ce 404 et dit que
+la connexion n'existe que sur gleba.fr.
 
 ## Checklist pour ajouter une nouvelle zone privée
 

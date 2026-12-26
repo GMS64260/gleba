@@ -17,6 +17,8 @@ import { invalidateKpi } from '@/lib/kpi'
 import { whereArrosageNote } from '@/lib/irrigation/arrosages-notes'
 import { apresDemain, MESSAGE_REALISEE_FUTURE } from '@/lib/interventions/date-realisee'
 import { calculerStatsInterventions } from '@/lib/interventions/stats'
+import { coutTotalCorrige, coutTotalIntervention, SOURCES_DEPENSE_INTERVENTION, type CoutsIntervention } from '@/lib/interventions/couts'
+import { selectPrixFertilisant, valeurFertilisation } from '@/lib/comptabilite/valorisation-fertilisation'
 import { irrigationCache } from '@/lib/irrigation-cache'
 import { supprimerArrosageNote } from '@/lib/irrigation-recording'
 import { lireAnnee } from '@/lib/api/annee'
@@ -346,7 +348,7 @@ export async function GET(request: NextRequest) {
       },
       include: {
         planche: true,
-        fertilisant: true,
+        fertilisant: { select: { id: true, type: true, ...selectPrixFertilisant(userId) } },
       },
     })
 
@@ -361,7 +363,7 @@ export async function GET(request: NextRequest) {
       dureeMinutes: null,
       nbPersonnes: null,
       coutMainOeuvre: null,
-      coutTotal: f.fertilisant?.prix ? f.quantite * f.fertilisant.prix : null,
+      coutTotal: valeurFertilisation(f),
       datePrevue: null,
       fait: true,
       produitPhyto: null, numAMM: null, cibleTraitement: null,
@@ -370,7 +372,7 @@ export async function GET(request: NextRequest) {
       intrantNom: f.fertilisant?.id || null,
       intrantQuantite: f.quantite,
       intrantUnite: f.fertilisant?.type === 'liquide' ? 'L' : 'kg',
-      intrantCout: f.fertilisant?.prix ? f.quantite * f.fertilisant.prix : null,
+      intrantCout: valeurFertilisation(f),
       intrantNumLot: null,
       notes: f.notes,
       createdAt: f.createdAt,
@@ -618,7 +620,7 @@ export async function POST(request: NextRequest) {
           dureeMinutes: d.dureeMinutes ?? null,
           nbPersonnes: d.nbPersonnes,
           coutMainOeuvre: d.coutMainOeuvre ?? null,
-          coutTotal: d.coutTotal ?? null,
+          coutTotal: coutTotalIntervention(d),
           datePrevue: d.datePrevue ?? null,
           fait: d.fait,
           // Phyto fields
@@ -872,6 +874,12 @@ export async function PATCH(request: NextRequest) {
         ;(data as Record<string, unknown>)[champ] =
           typeof valeur === 'string' && valeur.trim() === '' ? null : valeur ?? null
       }
+      // Le total suit les coûts finaux, même si un seul est envoyé (FB-9TU9GV).
+      const coutsEnvoyes: CoutsIntervention = {}
+      for (const champ of ['intrantCout', 'coutMainOeuvre', 'coutTotal'] as const) {
+        if (present(champ)) coutsEnvoyes[champ] = v[champ] ?? null
+      }
+      if (Object.keys(coutsEnvoyes).length) data.coutTotal = coutTotalCorrige(existing, coutsEnvoyes)
       // Un délai changé ou expressément confirmé ici est celui de l'exploitant :
       // il cesse d'être l'indication recopiée du catalogue. Le même délai renvoyé
       // par le formulaire (correction des notes) reste une indication (ADV221).
@@ -993,7 +1001,7 @@ export async function PATCH(request: NextRequest) {
         })
       }
       // Le helper retire aussi le miroir d'une intervention planifiée ou sans coût.
-      await createDepenseFromIntervention(userId, updated, tx)
+      await createDepenseFromIntervention(userId, updated, tx, existing)
       return updated
     })
 
@@ -1054,7 +1062,7 @@ export async function DELETE(request: NextRequest) {
           auteurId: session!.user.id,
         })
       }
-      await deleteAutoEntry('intervention', courante.id, 'depense', userId, tx)
+      for (const source of SOURCES_DEPENSE_INTERVENTION) await deleteAutoEntry(source, courante.id, 'depense', userId, tx)
       await tx.intervention.delete({ where: { id: courante.id, userId } })
       return true
     })

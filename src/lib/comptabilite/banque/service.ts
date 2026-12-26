@@ -10,7 +10,7 @@ import {
   reglementDTO,
 } from '../reglements'
 import { entierCentimes, ErreurReglement } from '../monnaie'
-import { lireReleveCsv } from './releve'
+import { lireReleveCsv, verifierDeviseReleve } from './releve'
 import { estFamilleVirement } from './familles-virement'
 export function compteDTO(c: CompteBancaire) {
   return {
@@ -67,6 +67,7 @@ export async function importerReleve(userId: string, compteId: string, texte: st
       })
       if (!compte || compte.connexionStripeId)
         throw new ErreurReglement('Choisissez un compte de relevés actif.', 400)
+      verifierDeviseReleve(lignes, compte.devise)
       const existantes = await db.operationBancaire.findMany({
         where: { compteId, userId, referenceExterne: { in: lignes.map((l) => l.reference) } },
       })

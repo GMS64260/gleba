@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lireReleveCsv } from './releve'
+import { lireReleveCsv, verifierDeviseReleve } from './releve'
 describe('relevé bancaire', () => {
   it('lit les décimales françaises, les libellés cités et les débits/crédits', () => {
     const lignes = lireReleveCsv(
@@ -104,5 +104,46 @@ describe('relevé bancaire : exports des banques', () => {
     expect(() => lireReleveCsv('Date;Opération;Valeur\n02/10/2026;A;1')).toThrow(
       /Colonnes requises.*En-tête lu : « Date;Opération;Valeur »/,
     )
+  })
+})
+
+describe('devise du relevé (FB-QWHXIC)', () => {
+  const panier = (entete: string, ...lignes: string[]) => 'Date;Libellé;' + entete + '\n' + lignes.map((l) => '03/06/2026;Panier;' + l).join('\n')
+  const verifier = (csv: string, compte: string) => () => verifierDeviseReleve(lireReleveCsv(csv), compte)
+  it.each([
+    ['l’en-tête du montant', panier('Montant (USD)', '29,52'), 'EUR', '2 (USD)'],
+    ['l’en-tête Débit et Crédit', panier('Débit USD;Crédit USD', ';29,52'), 'EUR', '2 (USD)'],
+    ['la colonne Devise', panier('Montant;Devise', '29,52;USD'), 'EUR', '2 (USD)'],
+    ['le montant lui-même', panier('Montant', '29,52 USD'), 'EUR', '2 (USD)'],
+    ['un signe', panier('Montant ($)', '29,52'), 'EUR', '2 (USD)'],
+    ['une ligne qui contredit son en-tête', panier('Montant (EUR);Devise', '29,52;USD'), 'EUR', '2 (USD)'],
+    ['un nom que Gleba ne connaît pas', panier('Montant;Devise', '29,52;Dollar US'), 'EUR', '2 (Dollar US)'],
+    ['des euros sur un compte en francs', panier('Montant', '29,52 €'), 'XPF', '2 (euros)'],
+    ['des francs CFP sur un compte en euros', panier('Montant (F CFP)', '3 500'), 'EUR', '2 (francs CFP)'],
+    ['le nom complet du franc Pacifique', panier('Montant en francs Pacifique', '3 500'), 'EUR', '2 (francs CFP)'],
+    ['des francs suisses sur un compte en francs CFP', panier('Montant;Devise', '29,52;Francs suisses'), 'XPF', '2 (Francs suisses)'],
+  ])('refuse une autre devise lue dans %s', (_cas, csv, compte, ligne) =>
+    expect(verifier(csv, compte)).toThrow('Ligne concernée : ' + ligne + '.'))
+  it('nomme cinq lignes au plus, puis compte les autres', () => {
+    const lignes = (n: number) => panier('Montant (USD)', ...Array.from({ length: n }, (_, i) => String(i + 1)))
+    expect(verifier(lignes(5), 'EUR')).toThrow('Lignes concernées : 2 (USD), 3 (USD), 4 (USD), 5 (USD), 6 (USD). Rien')
+    expect(verifier(lignes(6), 'EUR')).toThrow('6 (USD) et 1 autre. Rien')
+    expect(verifier(lignes(9), 'EUR')).toThrow('6 (USD) et 4 autres. Rien')
+  })
+  it.each([
+    ['sans devise', panier('Montant', '29,52'), 'EUR'],
+    ['« Montant (EUR) » et colonne EUR', panier('Montant (EUR);Devise', '29,52;EUR'), 'EUR'],
+    ['symbole € et mot euros', panier('Montant en €;Devise', '29,52 €;Euros'), 'EUR'],
+    ['colonne Devise vide ou sans objet', panier('Montant;Devise', '29,52;', '30,00;-', '31,00;N/A'), 'EUR'],
+    ['autre devise dans une colonne qui n’est pas lue', panier('Montant(EUROS);Montant(FRANCS);Devise locale', '29,52;193,64;USD'), 'EUR'],
+    ['francs CFP écrits en toutes lettres', panier('Montant (francs CFP);Devise', '3 500;F CFP'), 'XPF'],
+    ['la devise en toutes lettres dans le nom de la colonne', panier('Montant en francs Pacifique', '3 500'), 'XPF'],
+    ['montants suivis de leur devise', panier('Montant', '3 500 XPF', '1 200 F CFP'), 'XPF'],
+    ['les noms courants du franc CFP', panier('Montant;Devise', ...['Franc Pacifique', 'Francs', 'Frs', 'Fr', 'F', 'Frs CFP', 'F.CFP', 'CFP'].map((d) => `3 500;${d}`)), 'XPF'],
+    ['une devise que Gleba ne gère pas, sur un compte de cette devise', panier('Amount (CHF)', '29.52'), 'CHF'],
+  ])('importe comme avant : %s', (_cas, csv, compte) => expect(verifier(csv, compte)).not.toThrow())
+  it('garde la référence d’un montant, que sa devise soit écrite ou non', () => {
+    const reference = (csv: string) => lireReleveCsv(csv)[0].reference
+    expect(reference(panier('Montant (EUR);Devise', '29,52 €;EUR'))).toBe(reference(panier('Montant', '29,52')))
   })
 })

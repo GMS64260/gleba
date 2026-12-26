@@ -19,6 +19,7 @@ import { NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { deleteAutoEntry } from "@/lib/auto-compta"
+import { invalidateKpi } from "@/lib/kpi/cache"
 import { annulerFactureLiee } from "@/lib/facture-utils"
 import { m3PleinToStere } from "@/lib/recolte/lot"
 import { refusTypeProductionBois } from "@/lib/verger/production-bois"
@@ -239,6 +240,8 @@ export async function DELETE(request: NextRequest, { params }: Params) {
       await deleteAutoEntry('production_bois', productionId, 'vente', session!.user.id, tx)
       await tx.productionBois.delete({ where: { id: productionId, userId: session!.user.id } })
     })
+    // Sa vente est partie avec lui (FB-ZGMRAN).
+    invalidateKpi(session!.user.id)
 
     return NextResponse.json({ success: true })
   } catch (err) {

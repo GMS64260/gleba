@@ -2,13 +2,15 @@ import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import type { Prisma, VenteManuelle } from '@prisma/client'
 import prisma from '@/lib/prisma'
-import { cleMiroirReglement, commandeAnnuleePar } from './cle-reglement'
-import { chargerNetsCommandesAnnulees } from './commandes-annulees'
-import { verifierPointageDetaille } from './suivi-reglement-source'
+import { cleMiroirReglement, estAcompteReservation, venteAnnuleePar } from './cle-reglement'
+import { chargerNetsVentesAnnulees } from './commandes-annulees'
+import { verifierModeDetaille, verifierPointageDetaille } from './suivi-reglement-source'
+import { modeEncaisse } from './vente-commande'
 
 export class ReglementVenteError extends Error {}
 
 type DonneesVente = Prisma.VenteManuelleUncheckedUpdateInput
+const modeChange = (data: DonneesVente, vente: VenteManuelle) => ({ voulu: data.modeReglement as string | null | undefined, actuel: vente.modeReglement })
 
 /**
  * Le pointage et son miroir comptable doivent changer dans la même transaction.
@@ -57,7 +59,7 @@ export async function enregistrerReglementVente(
         const miroir = await tx.venteManuelle.findFirst({ where })
         if (!miroir) throw new ReglementVenteError('Écriture introuvable. Rechargez les transactions.')
         const data = preparer(miroir)
-        const projection = await verifierPointageDetaille(tx, userId, cleMiroirReglement('vente', miroir), miroir.montant, typeof data.paye === 'boolean' ? data.paye : undefined)
+        const projection = await verifierPointageDetaille(tx, userId, cleMiroirReglement('vente', miroir), miroir.montant, typeof data.paye === 'boolean' ? data.paye : undefined, modeChange(data, miroir))
         return tx.venteManuelle.update({ where: { id: miroir.id, userId }, data: { ...data, ...projection } })
       }
     }
@@ -66,18 +68,29 @@ export async function enregistrerReglementVente(
     if (!courante) throw new ReglementVenteError('Écriture introuvable. Actualisez les transactions.')
     const data = preparer(courante)
     // Le montant et le paiement d'une commande de boutique ne se corrigent pas
-    // ici. Resynchroniser son dossier sur le montant brut pour une simple note
-    // rouvrirait la créance d'une commande annulée.
-    if (courante.auto && courante.sourceType === 'commande_boutique') {
+    // ici, ni ceux d'une réservation annulée. Resynchroniser leur dossier sur le
+    // montant brut pour une simple note rouvrirait la créance d'une vente annulée.
+    const commande = courante.sourceType === 'commande_boutique'
+    const annulee = courante.auto && (venteAnnuleePar(courante) != null || (await chargerNetsVentesAnnulees(tx, userId, [courante])).size > 0)
+    if (annulee || (courante.auto && commande)) {
       // La vente et son annulation se compensent : un mode posé sur l'une des
       // deux ferait bouger la banque ou la caisse sans contrepartie au FEC.
-      const changeMode = data.modeReglement !== undefined && (data.modeReglement || null) !== (courante.modeReglement || null)
-      if (changeMode && (commandeAnnuleePar(courante) != null || (await chargerNetsCommandesAnnulees(tx, userId, [courante])).size > 0)) {
-        throw new ReglementVenteError('Cette commande est annulée : son mode de règlement ne se modifie plus. Un remboursement s’enregistre sur la commande, dans la boutique.')
+      // « À crédit » n'en est pas un : `accorderCredit` le retire d'une vente payée, même pour une note.
+      const changeMode = data.modeReglement !== undefined && modeEncaisse(data.modeReglement as string | null) !== modeEncaisse(courante.modeReglement)
+      if (annulee && (changeMode || typeof data.paye === 'boolean')) {
+        throw new ReglementVenteError(commande
+          ? 'Cette commande est annulée : son mode de règlement ne se modifie plus. Un remboursement s’enregistre sur la commande, dans la boutique.'
+          : 'Cette réservation est annulée : son règlement ne se modifie plus. Un remboursement s’enregistre sur la réservation, dans Élevage.')
       }
+      if (!annulee) await verifierModeDetaille(tx, userId, cleMiroirReglement('vente', courante), modeChange(data, courante))
       return tx.venteManuelle.update({ where: { id: courante.id, userId }, data })
     }
-    const projection = await verifierPointageDetaille(tx, userId, cleMiroirReglement('vente', courante), typeof data.montant === 'number' ? data.montant : courante.montant, typeof data.paye === 'boolean' ? data.paye : undefined)
+    // Un acompte est une somme reçue, sans règlement à suivre : rendu dû ici, il
+    // resterait impayé sans qu'aucun écran puisse le solder.
+    if (courante.auto && estAcompteReservation(courante) && data.paye === false) {
+      throw new ReglementVenteError('Un acompte de réservation est déjà encaissé : choisissez le mode reçu. S’il n’a pas été versé, remettez-le à 0 sur la réservation, dans Élevage.')
+    }
+    const projection = await verifierPointageDetaille(tx, userId, cleMiroirReglement('vente', courante), typeof data.montant === 'number' ? data.montant : courante.montant, typeof data.paye === 'boolean' ? data.paye : undefined, modeChange(data, courante))
     return tx.venteManuelle.update({ where: { id: existing.id, userId }, data: { ...data, ...projection } })
   })
 }
