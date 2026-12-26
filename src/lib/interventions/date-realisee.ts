@@ -11,12 +11,21 @@
 import { jourLocalISO } from '@/lib/accueil/classement'
 import { jourCivilStocke } from '@/lib/jour-civil'
 
-export function apresDemain(date: Date, maintenant: Date = new Date()): boolean {
-  const demain = new Date(maintenant)
-  demain.setDate(demain.getDate() + 1)
+export const apresDemain = (date: Date, maintenant: Date = new Date()): boolean => apresJour(date, 1, maintenant)
+
+/**
+ * Une vente se prépare la veille : une ferme saisit chaque soir les œufs livrés
+ * le lendemain. Elle se date donc de demain au plus tard, avec le même jour de
+ * marge pour l'Outre-mer de l'Est.
+ */
+export const venteTropEnAvance = (date: Date, maintenant: Date = new Date()): boolean => apresJour(date, 2, maintenant)
+
+function apresJour(date: Date, jours: number, maintenant: Date): boolean {
+  const limite = new Date(maintenant)
+  limite.setDate(limite.getDate() + jours)
   // Une date de calendrier stockée à minuit UTC se lit en UTC (`jourCivilStocke`) :
   // lue en local, elle reculait d'un jour sur un serveur à l'ouest d'UTC.
-  return (jourCivilStocke(date) ?? jourLocalISO(date)) > jourLocalISO(demain)
+  return (jourCivilStocke(date) ?? jourLocalISO(date)) > jourLocalISO(limite)
 }
 
 export const MESSAGE_SOIN_FAIT_FUTUR =
@@ -58,3 +67,21 @@ export const MESSAGE_INJECTION_FUTURE =
 
 export const MESSAGE_FABRICATION_FUTURE =
   "Une fabrication se date au plus tard aujourd'hui : le lait utilisé sort du disponible dès son enregistrement."
+
+/** Ventes, abattages et arrivées de lot, eux aussi, changent le stock ou l'effectif dès leur enregistrement. */
+export const MESSAGE_VENTE_FUTURE =
+  "Une vente se date de demain au plus tard : le stock et les comptes changent dès son enregistrement. Notez-la la veille ou le jour même."
+
+export const MESSAGE_ABATTAGE_FUTUR =
+  "Un abattage se date au plus tard aujourd'hui : les animaux quittent le cheptel dès son enregistrement. Notez-le le jour où il a lieu."
+
+export const MESSAGE_ARRIVEE_LOT_FUTURE =
+  "L'arrivée d'un lot se date au plus tard aujourd'hui : ses animaux entrent au cheptel dès son enregistrement. Notez-la le jour où ils arrivent."
+
+/** Sortie posée à la main sur la fiche d'un animal : même règle que le geste qu'elle remplace. */
+export function refusSortieAnimalFuture(statut: unknown, date: Date, maintenant: Date = new Date()): string | null {
+  if (statut === 'mort') return apresDemain(date, maintenant) ? MESSAGE_DECES_FUTUR : null
+  if (statut === 'abattu') return apresDemain(date, maintenant) ? MESSAGE_ABATTAGE_FUTUR : null
+  if (statut === 'vendu') return venteTropEnAvance(date, maintenant) ? MESSAGE_VENTE_FUTURE : null
+  return null
+}

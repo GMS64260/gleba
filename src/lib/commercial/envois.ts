@@ -5,6 +5,7 @@ import { sendMail, smtpConfigure } from '@/lib/mail'
 import { genererPdfFacture } from '@/lib/facture-pdf'
 import { emetteurDeFacture, ErreurDeviseFacture } from '@/lib/facture-structuree'
 import type { EmetteurSnapshot } from '@/lib/facture-utils'
+import { lireEncaissementFacture } from '@/lib/comptabilite/encaissement-facture'
 import { estEmailDemo } from '@/lib/demo'
 import { genererPdfCommercial } from './pdf'
 import { relationsDocument } from './service'
@@ -48,7 +49,7 @@ export async function chargerCible(userId: string, cible: Cible) {
   }
   return { documentId: null, factureId: f.id, email: f.client?.email, numero: f.numero, nom: f.clientNom,
     titre: f.type === 'avoir' ? 'Avoir' : f.type === 'acompte' ? 'Facture d’acompte' : 'Facture',
-    emetteur, pdf: () => genererPdfFacture(f, emetteur) }
+    emetteur, pdf: async () => genererPdfFacture(f, emetteur, { encaissement: await lireEncaissementFacture(prisma, userId, f) }) }
 }
 
 const echapper = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)

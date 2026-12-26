@@ -17,6 +17,8 @@ import { lotSchema } from '@/lib/validations/elevage-lot'
 import { deleteAutoEntry, createDepenseFromLotAnimaux } from '@/lib/auto-compta'
 import { isPlausibleAnimalDate } from '@/lib/validations/elevage-animal'
 import { enregistrerChangementLot, isOwnedParcelle } from '@/lib/elevage/animal-lot'
+import { jourChange } from '@/lib/elevage/chronologie'
+import { apresDemain, MESSAGE_ARRIVEE_LOT_FUTURE } from '@/lib/interventions/date-realisee'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { calculerTetesNonPondeuses, effectifPondeuses, estEspecePondeuse } from '@/lib/elevage/pondeuses'
 import { createDepenseFromAchatAnimal } from '@/lib/auto-compta'
@@ -124,6 +126,10 @@ export async function POST(request: NextRequest) {
     }
 
     const { especeAnimaleId, nom, dateArrivee, quantiteInitiale, provenance, prixAchatTotal, notes, parcelleGeoId } = parsed.data
+
+    if (dateArrivee && apresDemain(dateArrivee)) {
+      return NextResponse.json({ error: MESSAGE_ARRIVEE_LOT_FUTURE, champ: 'dateArrivee' }, { status: 422 })
+    }
 
     // L'espèce doit exister ET être visible du compte (catalogue, communauté
     // ou fiche perso) : même règle que les animaux.
@@ -242,6 +248,9 @@ export async function PATCH(request: NextRequest) {
         const d = new Date(dateArrivee)
         if (!isPlausibleAnimalDate(d)) {
           return NextResponse.json({ error: `Date d'arrivée invalide (année attendue entre 1990 et ${new Date().getFullYear() + 1})` }, { status: 400 })
+        }
+        if (apresDemain(d) && jourChange(d, existing.dateArrivee)) {
+          return NextResponse.json({ error: MESSAGE_ARRIVEE_LOT_FUTURE, champ: 'dateArrivee' }, { status: 422 })
         }
         updateData.dateArrivee = d
       }

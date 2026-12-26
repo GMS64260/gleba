@@ -357,16 +357,19 @@ describe('sorties et filiation — /api/elevage/animaux/[id]', () => {
     expect(data.causeSortie).toBe('Mort')
   })
 
-  it("refuse (422) un décès daté dans le futur, mais laisse annoncer une vente (FB-Z6ZX12)", async () => {
+  it("refuse (422) un décès, un abattage ou une vente datés d'avance, mais laisse noter la vente de demain (FB-Z6ZX12)", async () => {
     mocks.animalFindFirst.mockResolvedValue({ id: 7, statut: 'actif', dateSortie: null, dateArrivee: new Date('2026-01-10'), notes: null })
     const dansDixJours = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10)
 
     const refus = await callPatch({ statut: 'mort', dateSortie: dansDixJours, causeSortie: 'Mort' })
     expect(refus.status).toBe(422)
     expect((await refus.json()).error).toContain("au plus tard aujourd'hui")
+    expect((await callPatch({ statut: 'abattu', dateSortie: dansDixJours, causeSortie: 'Abattage' })).status).toBe(422)
+    expect((await callPatch({ statut: 'vendu', dateSortie: dansDixJours, causeSortie: 'Vente' })).status).toBe(422)
     expect(mocks.animalUpdate).not.toHaveBeenCalled()
 
-    expect((await callPatch({ statut: 'vendu', dateSortie: dansDixJours, causeSortie: 'Vente' })).status).toBe(200)
+    const demain = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
+    expect((await callPatch({ statut: 'vendu', dateSortie: demain, causeSortie: 'Vente' })).status).toBe(200)
   })
 
   it("refuse (422) un décès daté avant l'arrivée de l'animal, sans rien écrire (D278)", async () => {
