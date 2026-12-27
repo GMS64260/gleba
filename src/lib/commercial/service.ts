@@ -5,6 +5,8 @@ import { FicheModifieeAilleurs, INCREMENT_VERSION, versionFichePerimee, type Ver
 import { adresseDeFiche, identiteAcheteur } from '@/lib/comptabilite/rattachement-client'
 import { creerFacture, snapshotEmetteurForEmission, type EmetteurSnapshot } from '@/lib/facture-utils'
 import { dateIsoFacture } from '@/lib/facture-regles'
+import { estAHonorer, resteAServir } from '@/lib/commandes/regles'
+import { ErreurCommandePartielle } from '@/lib/commandes/commande-partielle'
 import {
   arrondir, calculerDocument, dateCivile, ErreurCommerciale, factureSansTaxe,
   transitionDocument, verifierSourcesFacturables, type ContenuDocument,
@@ -19,7 +21,7 @@ export const relationsDocument = {
   facture: { select: { id: true, numero: true, statut: true } },
   devisOrigine: { select: { id: true, numero: true } },
   bonLivraison: { select: { id: true, numero: true, statut: true } },
-  commandeClient: { select: { id: true } },
+  commandeClient: { select: { id: true, clientId: true, clientNom: true } },
 } satisfies Prisma.DocumentCommercialInclude
 export type DocumentComplet = Prisma.DocumentCommercialGetPayload<{ include: typeof relationsDocument }>
 
@@ -81,26 +83,43 @@ async function numeroDocument(tx: Tx, userId: string, type: string) {
   return `${prefixe}${String(n).padStart(4, '0')}`
 }
 
-async function verifierCommandeSansBon(tx: Tx, userId: string, commandeId: string, type: string) {
-  await tx.$queryRaw`SELECT id FROM commandes_clients WHERE id = ${commandeId} AND user_id = ${userId} FOR UPDATE`
-  const commande = await tx.commandeClient.findFirst({ where: { id: commandeId, userId }, select: { bon: { select: { statut: true } } } })
-  if (!commande) throw new ErreurCommerciale('Commande introuvable', 404)
-  if (type !== 'livraison') throw new ErreurCommerciale('Une commande se livre avec un bon de livraison', 400)
-  if (commande.bon && !['annule', 'retourne'].includes(commande.bon.statut)) throw new ErreurCommerciale('Cette commande a déjà son bon de livraison. Ouvrez-le depuis l’écran Commandes.')
+/**
+ * Un bon livre la commande de SON client : établi au nom d'un autre, sa
+ * livraison soldait la commande du premier (revue du 2026-12-27). Une commande
+ * dont la fiche client a été supprimée n'a plus de client à comparer.
+ */
+function verifierClientDeLaCommande(commande: { clientId: number | null; clientNom: string } | null, clientId: number) {
+  if (!commande?.clientId || commande.clientId === clientId) return
+  throw new ErreurCommerciale(`Ce bon livre la commande de ${commande.clientNom} : il reste à son nom. Pour un autre client, créez un bon sans passer par cette commande.`)
 }
 
-/** `commandeId` : commande d'un client (#14) dont ce bon est né. Une commande n'a qu'un bon en cours. */
-export async function creerDocument(userId: string, cle: string, contenu: ContenuDocument, commandeId?: string) {
+async function verifierCommandeSansBon(tx: Tx, userId: string, { id: commandeId, version }: CommandeALivrer, contenu: ContenuDocument) {
+  await tx.$queryRaw`SELECT id FROM commandes_clients WHERE id = ${commandeId} AND user_id = ${userId} FOR UPDATE`
+  const commande = await tx.commandeClient.findFirst({ where: { id: commandeId, userId }, select: { clientId: true, clientNom: true, version: true, statut: true, bon: { select: { statut: true } } } })
+  if (!commande) throw new ErreurCommerciale('Commande introuvable', 404)
+  if (contenu.type !== 'livraison') throw new ErreurCommerciale('Une commande se livre avec un bon de livraison', 400)
+  if (!estAHonorer(commande.statut)) throw new ErreurCommerciale('Cette commande est déjà livrée ou annulée. Rouvrez-la depuis l’écran Commandes avant de préparer son bon.')
+  if (commande.bon && !['annule', 'retourne'].includes(commande.bon.statut)) throw new ErreurCommerciale('Cette commande a déjà son bon de livraison. Ouvrez-le depuis l’écran Commandes.')
+  verifierClientDeLaCommande(commande, contenu.clientId)
+  // Bon préparé depuis une commande changée entre-temps : ses quantités sont celles d'avant.
+  if (version !== undefined && version !== commande.version) throw new ErreurCommerciale('Cette commande a changé depuis l’ouverture de ce bon. Rouvrez-la depuis l’écran Commandes pour préparer le bon à jour.')
+}
+
+/** Commande d'un client (#14) dont un bon est né ; `version` : celle que l'écran a lue. */
+export type CommandeALivrer = { id: string; version?: number }
+
+/** Une commande n'a qu'un bon en cours. */
+export async function creerDocument(userId: string, cle: string, contenu: ContenuDocument, commande?: CommandeALivrer) {
   return prisma.$transaction(async (tx) => {
     // Sérialise le double envoi avant tout effet ; une reprise rend le même brouillon.
     await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`${userId}:${cle}`}, 0))`
     const existant = await tx.documentCommercial.findUnique({ where: { userId_cleCreation: { userId, cleCreation: cle } }, include: relationsDocument })
     if (existant) return existant
-    if (commandeId) await verifierCommandeSansBon(tx, userId, commandeId, contenu.type)
+    if (commande) await verifierCommandeSansBon(tx, userId, commande, contenu)
     const { lignes, ...data } = await preparer(tx, userId, contenu)
     return tx.documentCommercial.create({ data: {
       ...data, userId, cleCreation: cle, numero: `BR-${cle}`,
-      ...(commandeId && { commandeClient: { connect: { id: commandeId } } }),
+      ...(commande && { commandeClient: { connect: { id: commande.id } } }),
       lignes: { create: lignes },
     }, include: relationsDocument })
   }, { timeout: 15_000 })
@@ -114,16 +133,34 @@ export async function modifierDocument(userId: string, id: string, contenu: Cont
     if (versionFichePerimee(versionLue, d)) throw new FicheModifieeAilleurs('Document', d.version)
     if (d.statut !== 'brouillon' || d.devisOrigineId) throw new ErreurCommerciale('Seul un brouillon créé directement est modifiable. Dupliquez ce document pour le réviser.')
     if (contenu.type !== d.type) throw new ErreurCommerciale('Le type du document ne se modifie pas', 400)
+    verifierClientDeLaCommande(d.commandeClient, contenu.clientId)
     const { lignes, ...data } = await preparer(tx, userId, contenu)
     return tx.documentCommercial.update({ where: { id: d.id }, data: { ...data, ...INCREMENT_VERSION, lignes: { deleteMany: {}, create: lignes } }, include: relationsDocument })
   })
 }
 
+/** Le bon livré clôt la commande du client dont il est né. */
+async function solderCommande(tx: Tx, userId: string, bon: DocumentComplet, partielleConfirmee: boolean) {
+  if (!bon.commandeClient) return
+  await tx.$queryRaw`SELECT id FROM commandes_clients WHERE id = ${bon.commandeClient.id} AND user_id = ${userId} FOR UPDATE`
+  const commande = await tx.commandeClient.findFirst({ where: { id: bon.commandeClient.id, userId, bonId: bon.id }, include: { lignes: true } })
+  if (!commande || !estAHonorer(commande.statut)) return
+  // Bon établi au nom d'un autre client avant que ce soit refusé : la commande reste à livrer.
+  if (commande.clientId && commande.clientId !== bon.clientId) {
+    await tx.commandeClient.update({ where: { id: commande.id }, data: { bonId: null, ...INCREMENT_VERSION } })
+    return
+  }
+  const reste = resteAServir(commande.lignes, bon.lignes)
+  if (reste.length && !partielleConfirmee) throw new ErreurCommandePartielle(commande.clientNom, reste)
+  await tx.commandeClient.update({ where: { id: commande.id }, data: { statut: 'livree', ...INCREMENT_VERSION } })
+}
+
 /**
  * `confirmations.laitEcarte` : livraison confirmée d'un fromage au lait écarté
- * (revue du 2026-12-19) ; `stockPromis` : d'un stock promis à la boutique.
+ * (revue du 2026-12-19) ; `stockPromis` : d'un stock promis à la boutique ;
+ * `commandePartielle` : commande close alors que le bon en livre moins.
  */
-export async function agirSurDocument(userId: string, id: string, action: string, livraison?: string, confirmations: { laitEcarte?: boolean; stockPromis?: boolean } = {}) {
+export async function agirSurDocument(userId: string, id: string, action: string, livraison?: string, confirmations: { laitEcarte?: boolean; stockPromis?: boolean; commandePartielle?: boolean } = {}) {
   return prisma.$transaction(async (tx) => {
     await verrouiller(tx, userId, [id])
     const d = await lire(tx, userId, id)
@@ -139,8 +176,7 @@ export async function agirSurDocument(userId: string, id: string, action: string
       data.dateLivraison = dateCivile(livraison)
       await sortirStockCommercial(tx, userId, d.lignes, { documentId: d.id, numero: d.numero, date: dateCivile(livraison), confirmerLaitEcarte: confirmations.laitEcarte === true, confirmerStockPromis: confirmations.stockPromis === true })
     }
-    // Le bon livré clôt la commande du client dont il est né.
-    if (action === 'livrer') await tx.commandeClient.updateMany({ where: { userId, bonId: d.id, statut: { in: ['a_confirmer', 'confirmee'] } }, data: { statut: 'livree', ...INCREMENT_VERSION } })
+    if (action === 'livrer') await solderCommande(tx, userId, d, confirmations.commandePartielle === true)
     if (action === 'retourner') await retournerStockCommercial(tx, userId, { documentId: d.id })
     return tx.documentCommercial.update({ where: { id }, data, include: relationsDocument })
   })

@@ -10,7 +10,7 @@ import { rendementEffectif, chargerSurchargesRendement } from '@/lib/recolte/ren
 import { visibiliteReferentiel } from '@/lib/referentiel-communaute'
 import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
 import { anneeIso, besoinsParSemaine, etalerRecolte, lundiDe, lundiDeSemaineIso, type Apport, type BesoinSemaine, type Quantite } from './couverture'
-import { estAHonorer, type ContenuCommande, type StatutCommande } from './regles'
+import { bonALivrer, estAHonorer, type ContenuCommande, type StatutCommande } from './regles'
 
 export class ErreurCommande extends Error {
   constructor(message: string, readonly status: number) {
@@ -235,11 +235,35 @@ async function verrouiller(tx: Prisma.TransactionClient, userId: string, id: str
   return commande
 }
 
+/**
+ * Le bon livré solde la commande entière : passée de 3 à 30 kg après l'émission
+ * d'un bon de 3 kg, elle se fermait sur 3 kg (revue du 2026-12-27). Tant que le
+ * bon attend sa livraison, client et quantités ne changent plus ; la date et la
+ * note restent libres.
+ */
+async function refuserSiBonEnCours(tx: Prisma.TransactionClient, commande: { id: string; clientId: number | null; bonId: string | null }, clientId: number, lignes: { especeId: string | null; produit: string; quantite: number; unite: string }[]) {
+  if (!commande.bonId) return
+  const bon = await tx.documentCommercial.findUnique({ where: { id: commande.bonId }, select: { numero: true, statut: true } })
+  if (!bon || !bonALivrer(bon)) return
+  const actuelles = await tx.ligneCommandeClient.findMany({ where: { commandeId: commande.id }, orderBy: { ordre: 'asc' } })
+  // Une espèce se compare par son identifiant : son nom a pu changer depuis.
+  const empreinte = (ls: { especeId: string | null; produit: string; quantite: number; unite: string }[]) =>
+    JSON.stringify(ls.map((l) => [l.especeId ?? l.produit, !l.especeId, l.quantite, l.unite]))
+  if (clientId === commande.clientId && empreinte(actuelles) === empreinte(lignes)) return
+  throw new ErreurCommande(
+    bon.statut === 'brouillon'
+      ? 'Un bon de livraison en brouillon reprend déjà cette commande. Supprimez ce brouillon, changez la commande, puis préparez le bon de nouveau.'
+      : `Le bon de livraison ${bon.numero} est déjà émis pour cette commande. Annulez-le avant de changer le client, les produits ou les quantités.`,
+    409,
+  )
+}
+
 export async function modifierCommande(userId: string, id: string, contenu: ContenuCommande, lue: VersionLue): Promise<void> {
   await prisma.$transaction(async (tx) => {
     const commande = await verrouiller(tx, userId, id, lue)
     if (!estAHonorer(commande.statut)) throw new ErreurCommande('Une commande livrée ou annulée ne se modifie plus. Rouvrez-la d’abord.', 409)
     const { donnees, lignes } = await preparer(tx, userId, contenu, commande.clientId)
+    await refuserSiBonEnCours(tx, commande, donnees.clientId, lignes)
     await tx.ligneCommandeClient.deleteMany({ where: { commandeId: id } })
     await tx.commandeClient.update({ where: { id }, data: { ...donnees, ...INCREMENT_VERSION, lignes: { create: lignes } } })
   })

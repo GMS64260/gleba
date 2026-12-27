@@ -73,7 +73,14 @@ export function etalerRecolte(recolte: Apport, fin: string | null): Apport[] {
   }))
 }
 
-const arrondi = (n: number) => Math.round(n * 100) / 100
+/** Poussière des calculs en virgule flottante. */
+const POUSSIERE = 1e-6
+/** Au gramme pour un poids, comme la commande et le stock : au centième, il manquait 4 g sous « Couvert ». */
+const auGramme = (n: number) => Math.round(n * 1000) / 1000
+/** Ce qu'on peut servir : une demi-salade prévue n'en fait pas une. */
+const servable = (n: number, unite: UniteQuantite) => (unite === 'kg' ? auGramme(n) : Math.floor(n + POUSSIERE))
+/** Ce qui manque : pour une demi-salade, il en faut une de plus. */
+const manquant = (n: number, unite: UniteQuantite) => Math.max(0, unite === 'kg' ? auGramme(n) : Math.ceil(n - POUSSIERE))
 const cle = (q: { especeId: string; unite: string }) => `${q.unite}|${q.especeId}`
 
 /**
@@ -118,18 +125,19 @@ export function besoinsParSemaine(
       const prevu = produit.prevus.get(lundi) ?? 0
       const stock = lundi === semaineEnCours ? produit.stock : 0
       const total = demande?.total ?? 0
-      const manque = arrondi(Math.max(0, total - prevu - stock - garde))
+      const { unite } = produit
+      const manque = manquant(total - prevu - stock - garde, unite)
       if (demande) {
         const besoin: BesoinSemaine = {
           especeId: produit.especeId,
-          unite: produit.unite,
-          commande: arrondi(total),
-          aConfirmer: arrondi(demande.aConfirmer),
-          prevu: arrondi(prevu),
-          stock: arrondi(stock),
-          garde: arrondi(garde),
+          unite,
+          commande: auGramme(total),
+          aConfirmer: auGramme(demande.aConfirmer),
+          prevu: servable(prevu, unite),
+          stock: servable(stock, unite),
+          garde: servable(garde, unite),
           manque,
-          verdict: manque > 0 ? 'manque' : arrondi(total - prevu - stock) > 0 ? 'si_garde' : 'couvert',
+          verdict: manque > 0 ? 'manque' : manquant(total - prevu - stock, unite) > 0 ? 'si_garde' : 'couvert',
         }
         semaines.set(lundi, [...(semaines.get(lundi) ?? []), besoin])
       }

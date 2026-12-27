@@ -32,3 +32,5 @@ export const CODE_FROMAGE_PIECES_ENTIERES = 'FROMAGE_PIECES_ENTIERES'
  * Confirmable : l'éleveur décide qui servir.
  */
 export const CODE_STOCK_PROMIS_BOUTIQUE = 'STOCK_PROMIS_BOUTIQUE'
+/** Bon de livraison qui livre moins que la commande du client qu'il va clore (revue du 2026-12-27). */
+export const CODE_COMMANDE_PARTIELLE = 'COMMANDE_PARTIELLE'

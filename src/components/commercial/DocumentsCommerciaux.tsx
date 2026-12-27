@@ -45,7 +45,7 @@ async function requeteConfirmantLait(url: string, method: string, body: Record<s
   const envoi = await envoyerAvecConfirmationLait((_confirmer, confirmations) => fetch(url, {
     method,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...body, ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}), ...(confirmations.stockPromis ? { confirmerStockPromis: true } : {}) }),
+    body: JSON.stringify({ ...body, ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}), ...(confirmations.stockPromis ? { confirmerStockPromis: true } : {}), ...(confirmations.commandePartielle ? { confirmerCommandePartielle: true } : {}) }),
   }), { libelleConfirmerLaitEcarte: libelle, libelleConfirmerStockPromis: libelle })
   if (!envoi) return null
   if (!envoi.res.ok) throw Object.assign(new Error(envoi.json?.error || 'Action impossible'), { code: envoi.json?.code as string | undefined })
@@ -178,7 +178,7 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
           throw new Error(`${refus.message} Enregistrez de nouveau pour imposer votre saisie, ou fermez ce formulaire et actualisez la page pour voir le document à jour.`)
         }
       }
-      else await requete('/api/comptabilite/documents', 'POST', { cle: editeur.cle, contenu, ...(editeur.commande && { commandeId: editeur.commande.id }) })
+      else await requete('/api/comptabilite/documents', 'POST', { cle: editeur.cle, contenu, ...(editeur.commande && { commandeId: editeur.commande.id, commandeVersion: editeur.commande.version }) })
       fermerEditeur(); setPage(1); setFiltre(''); setRecherche(''); setDocumentCible(''); exercice('all'); actualiser()
     }} />}
     <div className="flex flex-wrap items-end gap-3">

@@ -36,6 +36,8 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
   const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, prixUnitaire: String(l.prixUnitaire), tauxTVA: String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId })) || commande?.lignes.map((l) => ({ ...nouvelleLigne(), description: l.produit, quantite: String(l.quantite), unite: libelleUniteQuantite(l.unite, 1) })) || [nouvelleLigne()])
   // Bon né d'une commande (#14) : ses lignes attendent leur lot.
   const deCommande = type === 'livraison' && (!!commande || (!copie && !!initial?.commandeClient))
+  // Le bon livre la commande de son client : l'établir à un autre nom soldait la mauvaise (revue du 2026-12-27).
+  const clientCommande = deCommande ? (commande ?? initial?.commandeClient)?.clientId ?? null : null
   const verrou = React.useRef(false)
   const [sauve, setSauve] = React.useState(false)
   // Jour de Paris, celui que le serveur compare aux pièces (D312). Une pièce est
@@ -110,7 +112,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
         // D'un client à l'autre, l'adresse du premier ne suit pas : vide, celle de la fiche est reprise.
         if (clientId) setAdresseLivraison('')
         setClientId(e.target.value)
-      }}><option value="">Choisir un client</option>{optionsClients(clients).map(({ client: c, label }) => <option key={c.id} value={c.id}>{label}</option>)}</SelectNatif><Link href="/comptabilite/clients" className="text-sm text-primary underline">Gérer les fiches clients</Link></div>
+      }}><option value="">Choisir un client</option>{optionsClients(clients).filter(({ client: c }) => !clientCommande || c.id === clientCommande).map(({ client: c, label }) => <option key={c.id} value={c.id}>{label}</option>)}</SelectNatif>{clientCommande ? <p className="text-sm text-muted-foreground">Ce bon livre une commande : il reste au nom de son client.</p> : null}<Link href="/comptabilite/clients" className="text-sm text-primary underline">Gérer les fiches clients</Link></div>
       <div><Label htmlFor="doc-objet">Objet *</Label><Input id="doc-objet" name="objet" required maxLength={500} defaultValue={initial?.objet || ''} placeholder="Légumes pour le restaurant" /></div>
       <div><Label htmlFor="doc-date">Date du brouillon *</Label><Input id="doc-date" name="date" type="date" required value={dateBrouillon} onChange={e => setDateBrouillon(e.target.value)} /></div>
       {type === 'devis' && <div><Label htmlFor="doc-validite">Valable jusqu’au *</Label><Input id="doc-validite" name="dateValidite" type="date" required defaultValue={copie ? dans30jours : jourPiece(initial?.dateValidite, dans30jours)} /></div>}

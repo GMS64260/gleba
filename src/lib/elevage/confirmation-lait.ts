@@ -6,7 +6,7 @@
  */
 import { confirmDialog } from "@/lib/global-dialog"
 import { CODE_RECOLTE_PERIMEE } from "@/lib/recolte/peremption"
-import { CODE_FROMAGE_LAIT_ECARTE, CODE_FROMAGE_PIECES_ENTIERES, CODE_LAIT_INDISPONIBLE, CODE_STOCK_PROMIS_BOUTIQUE } from "./lait-indisponible"
+import { CODE_COMMANDE_PARTIELLE, CODE_FROMAGE_LAIT_ECARTE, CODE_FROMAGE_PIECES_ENTIERES, CODE_LAIT_INDISPONIBLE, CODE_STOCK_PROMIS_BOUTIQUE } from "./lait-indisponible"
 
 /** Corps JSON de la dernière réponse, `{}` s'il n'est pas lisible. */
 export interface CorpsReponse {
@@ -33,6 +33,8 @@ export interface ConfirmationsLait {
   recoltePerimee?: boolean
   /** Bon ou facture qui prend un stock promis à la boutique (`confirmerStockPromis`). */
   stockPromis?: boolean
+  /** Bon qui livre moins que la commande qu'il clôt (`confirmerCommandePartielle`). */
+  commandePartielle?: boolean
 }
 
 /**
@@ -54,8 +56,8 @@ export async function envoyerAvecConfirmationLait(
   const confirmations: ConfirmationsLait = { laitEcarte: false, piecesEntieres: false }
   let res = await envoyer(confirmer, confirmations)
   let json: CorpsReponse = await res.json().catch(() => ({}))
-  // Cinq questions au plus : une par refus confirmable.
-  for (let tour = 0; tour < 5 && res.status === 422; tour++) {
+  // Six questions au plus : une par refus confirmable.
+  for (let tour = 0; tour < 6 && res.status === 422; tour++) {
     if (json?.code === CODE_LAIT_INDISPONIBLE && !confirmer) {
       const confirme = await confirmDialog(String(json.error), {
         title: "Plus de lait sorti que collecté",
@@ -101,6 +103,15 @@ export async function envoyerAvecConfirmationLait(
       })
       if (!confirme) return null
       confirmations.stockPromis = true
+    } else if (json?.code === CODE_COMMANDE_PARTIELLE && !confirmations.commandePartielle) {
+      const confirme = await confirmDialog(String(json.error), {
+        title: "La commande n’est pas livrée en entier",
+        confirmLabel: "Livrer et clore la commande",
+        cancelLabel: "Revenir au bon",
+        variant: "warning",
+      })
+      if (!confirme) return null
+      confirmations.commandePartielle = true
     } else break
     res = await envoyer(confirmer, confirmations)
     json = await res.json().catch(() => ({}))
