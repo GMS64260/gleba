@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   livraisonFindMany: vi.fn(),
   paieFindMany: vi.fn(),
   miroirsFindMany: vi.fn(),
+  exploitationFindUnique: vi.fn(),
   reconstituerEffectifsLots: vi.fn(),
 }))
 
@@ -21,6 +22,11 @@ vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 // (naissances, abattages, nominatifs) ; ici sans base, la route retombe sur
 // `quantiteActuelle` quand le lot n'est pas dans la Map.
 vi.mock("@/lib/elevage/effectif", () => ({ reconstituerEffectifsLots: mocks.reconstituerEffectifsLots }))
+// La devise figée d'une vente se lit par ce module : le code public n'a pas sa colonne.
+vi.mock("@/lib/comptabilite/devise-vente", () => ({
+  SELECT_CONTEXTE_FISCAL_VENTE: { deviseFigee: true },
+  monnaieVente: (vente: { deviseFigee?: string }, courante: string) => vente.deviseFigee ?? courante,
+}))
 vi.mock("@/lib/prisma", () => ({
   default: {
     lotAnimaux: { findMany: mocks.lotFindMany },
@@ -34,6 +40,7 @@ vi.mock("@/lib/prisma", () => ({
     livraisonLait: { findMany: mocks.livraisonFindMany },
     paieLait: { findMany: mocks.paieFindMany },
     venteManuelle: { findMany: mocks.miroirsFindMany },
+    exploitation: { findUnique: mocks.exploitationFindUnique },
     depenseManuelle: { findMany: vi.fn(async () => []) },
   },
 }))
@@ -100,6 +107,45 @@ describe("GET /api/elevage/analyse-couts — coûts unitaires par atelier", () =
 
     expect(atelier("lait_non_ventile").revenus.paiesLait).toBe(9000)
     expect(atelier("reservations").revenus).toMatchObject({ ventes: 1500, total: 1500 })
+  })
+
+  it("compte l’annulation d’une réservation d’un exercice passé, comme la comptabilité (FB-IPJG9E)", async () => {
+    mocks.miroirsFindMany.mockResolvedValue([{ sourceType: "reservation_elevage", montant: -105.5 }])
+    const json = await (await GET(request())).json()
+    expect(json.ateliers.find((a: { code: string }) => a.code === "reservations").revenus.ventes).toBe(-105.5)
+  })
+
+  // Suite de FB-LW35SX : ces ventes n'ont pas d'autre trace que leur écriture, l'écran les oubliait.
+  it("compte la part de l'élevage dans les ventes en ligne et au marché, sur une ligne à part", async () => {
+    const vendu = (montant: number, atelier: string) => ({ atelier, montantTTC: montant, recolteId: null, quantite: Math.sign(montant), unite: "pièce" })
+    mocks.miroirsFindMany.mockResolvedValue([
+      { id: 1, auto: true, sourceType: "caisse", sourceRef: "ticket-1", montant: 13, lignes: [vendu(8, "elevage"), vendu(5, "verger")] },
+      { id: 2, auto: true, sourceType: "caisse_avoir", sourceRef: "remboursement-1", montant: -2, lignes: [vendu(-2, "elevage")] },
+      { id: 3, auto: true, sourceType: "commande_boutique", sourceId: 7, montant: 4.4, lignes: [vendu(4.4, "elevage")] },
+      { id: 4, auto: true, sourceType: "reservation_elevage", sourceRef: "r1:solde", montant: 300, lignes: [] },
+    ])
+    const json = await (await GET(request())).json()
+    const revenus = Object.fromEntries(json.ateliers.map((a: { libelle: string; revenus: { total: number } }) => [a.libelle, a.revenus.total]))
+
+    expect(revenus).toEqual({ Poule: 0, "Cessions réservées": 300, "Boutique et marché": 10.4 })
+    expect(json.data[0].revenus.ventes).toBe(0)
+    expect(json.stats.totalRevenus).toBe(310.4)
+    expect(json.methode.boutiqueMarche).toContain("sans partage entre les lots")
+    expect(json.methode.autreDevise).toBeUndefined()
+  })
+
+  it("laisse de côté une vente faite dans une autre devise que celle de la ferme, et le dit", async () => {
+    mocks.exploitationFindUnique.mockResolvedValue({ devise: "XPF", territoire: "NOUVELLE_CALEDONIE" })
+    const vendu = (id: number, montant: number, deviseFigee: string) => ({
+      id, auto: true, sourceType: "commande_boutique", sourceId: id, montant, deviseFigee,
+      lignes: [{ atelier: "elevage", montantTTC: montant, recolteId: null, quantite: 1, unite: "pièce" }],
+    })
+    mocks.miroirsFindMany.mockResolvedValue([vendu(1, 2500, "XPF"), vendu(2, 18, "EUR")])
+    const json = await (await GET(request())).json()
+
+    expect(mocks.miroirsFindMany.mock.calls[0][0].select).toMatchObject({ deviseFigee: true })
+    expect(json.stats.totalRevenus).toBe(2500)
+    expect(json.methode.autreDevise).toContain("autre devise")
   })
 
   it("arrondit chaque paie au centime, comme Économie du lait et le FEC", async () => {

@@ -36,7 +36,7 @@ import { fetchEcowittData, fetchOpenMeteoForecast, fetchWundergroundData, getMet
 
 const JOURS = ['2026-07-20', '2026-07-21', '2026-07-22']
 
-function prevision(opts: { decalageUtcS?: number; jours?: string[]; tempMin?: number; tempMax?: number; actuelle?: number } = {}) {
+function prevision(opts: { decalageUtcS?: number; jours?: string[]; tempMin?: number; tempMax?: number; actuelle?: number; pluie?: number; vent?: number } = {}) {
   const jours = opts.jours ?? JOURS
   const serie = (v: number) => jours.map(() => v)
   return {
@@ -48,9 +48,9 @@ function prevision(opts: { decalageUtcS?: number; jours?: string[]; tempMin?: nu
     daily: {
       time: jours,
       temperature_2m_min: serie(opts.tempMin ?? 12), temperature_2m_max: serie(opts.tempMax ?? 31),
-      precipitation_sum: serie(0), precipitation_probability_max: serie(10), et0_fao_evapotranspiration: serie(5),
+      precipitation_sum: serie(opts.pluie ?? 0), precipitation_probability_max: serie(10), et0_fao_evapotranspiration: serie(5),
       shortwave_radiation_sum: serie(20), sunshine_duration: serie(36000),
-      relative_humidity_2m_min: serie(40), relative_humidity_2m_max: serie(90), wind_speed_10m_max: serie(25),
+      relative_humidity_2m_min: serie(40), relative_humidity_2m_max: serie(90), wind_speed_10m_max: serie(opts.vent ?? 25),
     },
   }
 }
@@ -120,11 +120,35 @@ describe('getMeteoForParcelle', () => {
     expect(r?.previsions[0]).toMatchObject({ date: '2026-07-20', tempMin: 12, tempMax: 31 })
   })
 
-  it('des extrêmes mesurés par la station remplacent ceux de la prévision', async () => {
+  it('des extrêmes mesurés en cours de journée élargissent la prévision sans la réduire', async () => {
+    // À midi, la station a déjà relevé 9 °C au plus bas et 27 °C au plus haut ;
+    // les 31 °C prévus pour l’après-midi ne sont pas encore passés.
     m.station.mockResolvedValue({ provider: 'ecowitt', appKey: 'app', apiKey: 'cle', stationId: 'AA:BB', nom: 'Station synthétique' })
     simulerFetch({ ecowitt: { code: 0, data: { outdoor: { temperature: { value: '18.5', min: '9', max: '27' } } } } })
     const r = await getMeteoForParcelle('p1', 'ferme-synthetique')
-    expect(r?.previsions[0]).toMatchObject({ tempMin: 9, tempMax: 27 })
+    expect(r?.previsions[0]).toMatchObject({ tempMin: 9, tempMax: 31 })
+  })
+
+  it('une station sans pluviomètre ni anémomètre garde la pluie, le vent et l’humidité d’Open-Meteo', async () => {
+    m.station.mockResolvedValue({ provider: 'ecowitt', appKey: 'app', apiKey: 'cle', stationId: 'AA:BB', nom: 'Station synthétique' })
+    simulerFetch({
+      prevision: () => prevision({ pluie: 15, vent: 40 }),
+      ecowitt: { code: 0, data: { outdoor: { temperature: { value: '18.5' } } } },
+    })
+    const r = await getMeteoForParcelle('p1', 'ferme-synthetique')
+    expect(r?.previsions[0]).toMatchObject({ precipitation: 15, windSpeedMax: 40 })
+    expect(r?.actuelle).toMatchObject({ temperature: 18.5, humidity: 55, windSpeed: 9 })
+  })
+
+  it('le matin, 0 mm et peu de vent à la station n’effacent pas l’orage prévu pour l’après-midi', async () => {
+    m.station.mockResolvedValue({ provider: 'wunderground', apiKey: 'cle', stationId: 'ISTATION1', nom: 'Station synthétique' })
+    simulerFetch({
+      prevision: () => prevision({ pluie: 15, vent: 40 }),
+      wunderground: { observations: [{ humidity: 70, metric: { temp: 14, tempLow: 11, tempHigh: 14, precipTotal: 0, windGust: 5 } }] },
+    })
+    const r = await getMeteoForParcelle('p1', 'ferme-synthetique')
+    expect(r?.previsions[0]).toMatchObject({ precipitation: 15, windSpeedMax: 40, tempMin: 11, tempMax: 31 })
+    expect(r?.actuelle).toMatchObject({ temperature: 14, humidity: 70, windSpeed: 5, precipitation: 0 })
   })
 
   it('à l’ouest d’UTC le soir, la mesure va sur le jour du lieu, pas sur le lendemain', async () => {
@@ -136,7 +160,7 @@ describe('getMeteoForParcelle', () => {
       wunderground: { observations: [{ metric: { temp: 27, tempLow: 24, tempHigh: 33, precipTotal: 4 } }] },
     })
     const r = await getMeteoForParcelle('p1', 'ferme-synthetique')
-    expect(r?.previsions[0]).toMatchObject({ date: '2026-07-20', tempMin: 24, tempMax: 33, precipitation: 4 })
+    expect(r?.previsions[0]).toMatchObject({ date: '2026-07-20', tempMin: 12, tempMax: 33, precipitation: 4 })
     expect(r?.previsions[1]).toMatchObject({ date: '2026-07-21', tempMin: 12, tempMax: 31, precipitation: 0 })
   })
 

@@ -5,7 +5,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { changerEncaissement, encaissementVenteInitial, paiementVenteInitial } from '../encaissement-vente'
+import { accorderCredit, changerEncaissement, encaissementVenteInitial, paiementVenteInitial } from '../encaissement-vente'
 
 afterEach(() => { vi.useRealTimers() })
 
@@ -30,6 +30,15 @@ describe('statut proposé à la saisie d’une vente directe', () => {
     expect(changerEncaissement(encaissementVenteInitial(), { modeReglement: 'Chèque' })).toEqual({ modeReglement: 'Chèque' })
     expect(changerEncaissement({ paye: true, modeReglement: 'Chèque' }, { paye: false })).toEqual({ paye: false })
     expect(changerEncaissement({ paye: false, modeReglement: 'Virement' }, { paye: true })).toEqual({ paye: true })
+  })
+
+  it('écriture enregistrée : à crédit elle redevient due, payée elle perd ce mode, le reste passe tel quel', () => {
+    const payee = { paye: true, modeReglement: 'CB' }, aCredit = { paye: false, modeReglement: 'À crédit' }
+    expect(accorderCredit({ modeReglement: 'À crédit' }, payee)).toEqual({ modeReglement: 'À crédit', paye: false })
+    expect(accorderCredit({ paye: true }, aCredit)).toEqual({ paye: true, modeReglement: null })
+    expect(accorderCredit({ paye: true, modeReglement: 'Chèque' }, aCredit)).toEqual({ paye: true, modeReglement: 'Chèque' })
+    expect(accorderCredit({ notes: 'relancé' }, aCredit)).toEqual({ notes: 'relancé' })
+    expect(accorderCredit({ paye: false }, payee)).toEqual({ paye: false })
   })
 
   // Les écrans ne se rendent pas dans ce banc (environnement node) : chaque

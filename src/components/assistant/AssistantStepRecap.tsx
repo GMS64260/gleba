@@ -29,11 +29,19 @@ import { fr } from "date-fns/locale"
 import { necesiteIrrigation } from "@/lib/assistant-helpers"
 import { corpsCultureSemer, libelleDonneesManquantes, plantsSemer } from "./corps-culture-semer"
 import type { AssistantState } from "./AssistantDialog"
+import { verifierStock, type VerificationStock } from "./stock-assistant"
+import { libelleStockEstime } from "@/lib/semences/stock-effectif"
+import { accorderGraines } from "@/lib/stocks/affichage-stock-variete"
 import { useToast } from "@/hooks/use-toast"
 import { nomAffichableItp } from "@/lib/itp-label"
+import { avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
+import { confirmDialog } from "@/lib/global-dialog"
+import { formatNombre } from "@/lib/format-utils"
 
 interface AssistantStepRecapProps {
   state: AssistantState
+  /** La planche demandée vient d'être créée : l'assistant continue sur elle. */
+  onPlancheCreee: (plancheId: string) => void
   onSuccess: (plancheId?: string, cultureId?: number) => void
 }
 
@@ -43,16 +51,11 @@ interface AssociationReco {
   description?: string
 }
 
-export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps) {
+export function AssistantStepRecap({ state, onPlancheCreee, onSuccess }: AssistantStepRecapProps) {
   const { toast } = useToast()
   const [loading, setLoading] = React.useState(false)
   const [associations, setAssociations] = React.useState<AssociationReco[]>([])
-  const [stockCheck, setStockCheck] = React.useState<{
-    suffisant: boolean
-    stockActuel: number
-    besoin: number
-    unite: string // 'g' | 'plants' | 'graines-non-converti'
-  } | null>(null)
+  const [stockCheck, setStockCheck] = React.useState<VerificationStock | null>(null)
 
   const { planche, culture, espece, itp, variete } = state
 
@@ -60,7 +63,6 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
   // calculé sur les valeurs envoyées (`corps-culture-semer.ts`).
   const plants = plantsSemer(state)
   const quantitePlants = plants.quantite
-  const nbPlants = quantitePlants ?? 0
 
   // Verifier le stock (graines OU plants selon la variete)
   React.useEffect(() => {
@@ -69,9 +71,6 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
       return
     }
 
-    // Stock de l'utilisateur seulement (ticket cmv29j6q7).
-    const stockGraines = variete.userStockGraines ?? 0
-    const stockPlants = variete.userStockPlants ?? 0
     const grainesParPlant = itp?.nbGrainesPlant || culture.itp?.nbGrainesPlant || 0
 
     // Semis direct dosé à la surface (radis, carotte, mâche…) : le besoin est
@@ -88,82 +87,14 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
           doseEspece: espece?.doseSemis,
           surfaceM2: largeur * longueur,
         })
-    if (besoinDirect !== null) {
-      setStockCheck({
-        suffisant: stockGraines + 1e-9 >= besoinDirect,
-        stockActuel: stockGraines,
-        besoin: besoinDirect,
-        unite: 'g',
-      })
-      return
-    }
-
-    // Sans rangs ni espacement, le besoin en plants n'est pas connu : rien à comparer.
-    if (quantitePlants == null) {
-      setStockCheck(null)
-      return
-    }
-
-    // Determiner si on est en mode "plants" ou "graines"
-    // Mode plants: pas de graines/g defini, ou stock plants > 0 et pas de graines
-    const modeGraines = grainesParPlant > 0 && stockGraines > 0
-
-    if (modeGraines) {
-      // Le stock est en GRAMMES, le besoin en NOMBRE DE GRAINES : les comparer
-      // directement annonçait « Stock actuel: 40g - Besoin estime: 1600g » pour
-      // 800 plants à 2 graines, soit un manque imaginaire (1 600 graines de chou
-      // à 300 graines/g pèsent 5,3 g). On convertit quand la variété donne son
-      // nombre de graines par gramme ; sinon on compte en graines et on le dit,
-      // plutôt que d'afficher une unité fausse.
-      const grainesNecessaires = nbPlants * grainesParPlant
-      const grainesParGramme = variete.nbGrainesG ?? null
-      if (grainesParGramme && grainesParGramme > 0) {
-        const besoin = grainesNecessaires / grainesParGramme
-        setStockCheck({
-          suffisant: stockGraines >= besoin,
-          stockActuel: stockGraines,
-          besoin,
-          unite: 'g',
-        })
-      } else {
-        setStockCheck({
-          suffisant: false,
-          stockActuel: stockGraines,
-          besoin: grainesNecessaires,
-          unite: 'graines-non-converti',
-        })
-      }
-    } else if (stockPlants > 0 || stockGraines === 0) {
-      // Verif en nombre de plants/caieux/bulbes
-      setStockCheck({
-        suffisant: stockPlants >= nbPlants,
-        stockActuel: stockPlants,
-        besoin: nbPlants,
-        unite: 'plants',
-      })
-    } else {
-      // Repli sans graines/plant connu : une graine par plant, donc un NOMBRE de
-      // graines — pas des grammes.
-      const grainesParGramme = variete.nbGrainesG ?? null
-      setStockCheck(
-        grainesParGramme && grainesParGramme > 0
-          ? {
-              suffisant: stockGraines >= nbPlants / grainesParGramme,
-              stockActuel: stockGraines,
-              besoin: nbPlants / grainesParGramme,
-              unite: 'g',
-            }
-          : {
-              suffisant: false,
-              stockActuel: stockGraines,
-              besoin: nbPlants,
-              unite: 'graines-non-converti',
-            }
-      )
-    }
+    setStockCheck(
+      verifierStock({
+        variete, grainesParPlant, besoinDirectG: besoinDirect, quantitePlants, especeNom: espece?.nom,
+      }),
+    )
   }, [
-    variete, nbPlants, quantitePlants, itp?.nbGrainesPlant, culture.itp?.nbGrainesPlant,
-    itp?.doseSemis, culture.itp?.doseSemis, espece?.modeSemis, espece?.uniteDose, espece?.doseSemis,
+    variete, quantitePlants, itp?.nbGrainesPlant, culture.itp?.nbGrainesPlant,
+    itp?.doseSemis, culture.itp?.doseSemis, espece?.nom, espece?.modeSemis, espece?.uniteDose, espece?.doseSemis,
     planche.largeur, planche.longueur, culture.longueur,
   ])
 
@@ -190,6 +121,7 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
   // Creer la planche et/ou la culture
   const handleCreate = async () => {
     setLoading(true)
+    let plancheToutJusteCreee: string | null = null
     try {
       // Le mode décide : en « Nouvelle planche », l'identifiant d'une planche
       // choisie plus tôt (ou restauré d'un brouillon) n'est jamais repris, sinon
@@ -220,6 +152,10 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
         if (plancheRes.ok) {
           const newPlanche = await plancheRes.json()
           plancheId = newPlanche.id // cuid for FK
+          // Si la culture est refusée ensuite, un nouvel essai se fait sur cette
+          // planche au lieu de buter sur son nom, déjà pris.
+          plancheToutJusteCreee = plancheName
+          onPlancheCreee(newPlanche.id)
           toast({
             title: "Planche créée",
             description: `La planche "${plancheName}" a été créée`,
@@ -241,14 +177,25 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
 
       const cultureBody = corpsCultureSemer(state, { plancheId: plancheId || null, aIrriguer })
 
-      const cultureRes = await fetch('/api/cultures', {
+      const envoyer = (confirmRotation: boolean) => fetch('/api/cultures', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cultureBody),
+        body: JSON.stringify({ ...cultureBody, confirmRotation }),
       })
+      let cultureRes = await envoyer(false)
+      let err = cultureRes.ok ? null : await cultureRes.json().catch(() => ({}))
 
-      if (!cultureRes.ok) {
-        const err = await cultureRes.json().catch(() => ({}))
+      // Culture hors rotation : le serveur demande un accord, il ne refuse pas.
+      if (cultureRes.status === 409 && err?.rotationViolation) {
+        const accord = await confirmDialog(`${err.rotationViolation.message}\n\nCréer la culture quand même ?`, {
+          title: 'Rotation non respectée', confirmLabel: 'Créer quand même', variant: 'warning',
+        })
+        if (!accord) return
+        cultureRes = await envoyer(true)
+        err = cultureRes.ok ? null : await cultureRes.json().catch(() => ({}))
+      }
+
+      if (err) {
         const errorMsg = err.error || 'Erreur de création de la culture'
         // QA cmv2r1v63 — un refus de largeur porte ses ajustements lisibles :
         // les dire plutôt que de vider l'objet `details` (largeurs brutes).
@@ -260,18 +207,27 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
 
       const newCulture = await cultureRes.json()
 
-      toast({
-        title: "Culture créée",
-        description: `La culture de ${espece?.nom || espece?.id || culture.especeId} a été créée`,
-      })
+      // Un seul message est visible à la fois : ce qui est à vérifier passe devant.
+      const aVerifier = avertissementsReponse(newCulture)
+      if (aVerifier.length > 0) {
+        toast({ title: "Culture créée, à vérifier", description: aVerifier.join(" · "), duration: 15000 })
+      } else {
+        toast({
+          title: "Culture créée",
+          description: `La culture de ${espece?.nom || espece?.id || culture.especeId} a été créée`,
+        })
+      }
 
       onSuccess(plancheId || undefined, newCulture.id)
     } catch (error) {
       console.error('Error creating:', error)
+      const raison = error instanceof Error ? error.message : 'Erreur lors de la création'
       toast({
         variant: "destructive",
         title: "Erreur",
-        description: error instanceof Error ? error.message : 'Erreur lors de la création',
+        description: plancheToutJusteCreee
+          ? `La planche « ${plancheToutJusteCreee} » est créée, mais pas la culture : ${raison}`
+          : raison,
       })
     } finally {
       setLoading(false)
@@ -307,7 +263,7 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
               {planche.surface && (
                 <div>
                   <span className="text-muted-foreground">Surface:</span>{' '}
-                  <span className="font-medium">{planche.surface.toFixed(1)} m²</span>
+                  <span className="font-medium">{formatNombre(planche.surface, 1)} m²</span>
                 </div>
               )}
               {planche.ilot && (
@@ -384,8 +340,8 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
           <div className="flex items-center gap-4 text-sm">
             <Grid3X3 className="h-4 w-4 text-muted-foreground" />
             <span>
-              {plants.nbRangs ?? '-'} rangs x {plants.longueur ?? '-'}m
-              ({plants.espacement ?? '-'}cm esp.)
+              {plants.nbRangs ?? '-'} rangs × {plants.longueur != null ? formatNombre(plants.longueur, 2) : '-'} m
+              ({plants.espacement != null ? formatNombre(plants.espacement, 1) : '-'} cm d&apos;écart)
               {quantitePlants != null
                 ? ` = ~${quantitePlants} plants`
                 : plants.manquants.length > 0
@@ -398,28 +354,44 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
 
       {/* Alerte stock insuffisant */}
       {stockCheck && !stockCheck.suffisant && (
-        <Alert variant={stockCheck.unite === 'graines-non-converti' ? 'default' : 'destructive'}>
+        <Alert variant={stockCheck.unite.endsWith('-non-converti') ? 'default' : 'destructive'}>
           <AlertTriangle className="h-4 w-4" />
           <AlertTitle>
-            {stockCheck.unite === 'graines-non-converti'
+            {stockCheck.unite.endsWith('-non-converti')
               ? 'Stock non vérifiable'
               : 'Stock insuffisant'}
           </AlertTitle>
           <AlertDescription>
             {stockCheck.unite === 'graines-non-converti' ? (
               <>
-                Stock actuel : {stockCheck.stockActuel} g de semences. Besoin estimé :{" "}
+                Stock actuel : {formatNombre(stockCheck.stockActuel, 3)} g de semences. Besoin estimé :{" "}
                 {stockCheck.besoin.toFixed(0)} graines — le nombre de graines par gramme
                 n&apos;est pas renseigné sur cette variété, la comparaison n&apos;est donc pas
                 possible.
               </>
+            ) : stockCheck.unite === 'poids-non-converti' ? (
+              <>
+                Stock actuel : {formatNombre(stockCheck.stockActuel)} {accorderGraines(stockCheck.stockActuel)}. Besoin estimé :{" "}
+                {formatNombre(stockCheck.besoin, stockCheck.besoin < 10 ? 1 : 0)} g. Le nombre de graines par gramme
+                n&apos;est pas renseigné sur cette variété, la comparaison n&apos;est donc pas possible.
+              </>
+            ) : stockCheck.unite === 'graines' ? (
+              <>
+                Stock actuel : {formatNombre(stockCheck.stockActuel)} {accorderGraines(stockCheck.stockActuel)}. Besoin estimé :{" "}
+                {formatNombre(Math.ceil(stockCheck.besoin))} {accorderGraines(Math.ceil(stockCheck.besoin))}.
+              </>
+            ) : stockCheck.nbGrainesEstime ? (
+              <>
+                Stock actuel : {libelleStockEstime(stockCheck.stockActuel, stockCheck.nbGrainesEstime)}. Besoin estimé :{" "}
+                {formatNombre(stockCheck.besoin, stockCheck.besoin < 10 ? 1 : 0)} g.
+              </>
             ) : (
               <>
-                Stock actuel : {stockCheck.stockActuel}
+                Stock actuel : {formatNombre(stockCheck.stockActuel, 3)}
                 {stockCheck.unite === 'g' ? ' g' : ' plants'} — besoin estimé :{" "}
                 {stockCheck.unite === 'g'
-                  ? stockCheck.besoin.toFixed(stockCheck.besoin < 10 ? 1 : 0)
-                  : stockCheck.besoin.toFixed(0)}
+                  ? formatNombre(stockCheck.besoin, stockCheck.besoin < 10 ? 1 : 0)
+                  : formatNombre(stockCheck.besoin)}
                 {stockCheck.unite === 'g' ? ' g' : ' plants'}
               </>
             )}
@@ -433,7 +405,7 @@ export function AssistantStepRecap({ state, onSuccess }: AssistantStepRecapProps
           <CardHeader className="py-2 px-3">
             <CardTitle className="text-sm flex items-center gap-2">
               <Heart className="h-4 w-4 text-pink-600" />
-              Associations recommandees
+              Associations recommandées
             </CardTitle>
           </CardHeader>
           <CardContent className="py-2 px-3">

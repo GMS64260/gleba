@@ -107,7 +107,7 @@ export async function POST(request: NextRequest) {
     const validationResult = createPlancheSchema.safeParse(body)
     if (!validationResult.success) {
       return NextResponse.json(
-        { error: 'Données invalides', details: validationResult.error.flatten() },
+        { error: validationResult.error.issues[0]?.message ?? 'Données invalides', details: validationResult.error.flatten() },
         { status: 400 }
       )
     }

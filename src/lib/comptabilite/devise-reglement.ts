@@ -38,6 +38,9 @@ export function deviseFactureReglement(snapshot: unknown, _defaut: string, date?
  * la zone privée) se lit par `monnaieVente` de `devise-vente.ts`, public.
  */
 
+/** Nom d'une devise dans une phrase ; son code quand Gleba ne la gère pas (USD, CHF…). */
+export const nomDevise = (devise: string) => ({ EUR: 'euros', XPF: 'francs CFP' } as Record<string, string | undefined>)[devise] ?? devise
+
 /** Devise courante de l'exploitation : sa devise déclarée, sinon celle de son territoire. */
 export function deviseCouranteExploitation(exploitation: { devise?: string | null; territoire?: string | null } | null | undefined): Devise {
   return exploitation?.devise === 'EUR' || exploitation?.devise === 'XPF'

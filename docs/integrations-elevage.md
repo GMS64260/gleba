@@ -10,12 +10,16 @@ Contrat OpenAPI lisible par une machine :
 Les routes `/api/elevage/*` sont isolées par exploitation et exigent une session
 web Gleba. Le cookie de session ne doit jamais être communiqué à un prestataire.
 
-Pour une intégration serveur, Gleba expose le point d’entrée MCP `/api/mcp`.
-Créez un jeton révocable depuis les paramètres API, puis envoyez
-`Authorization: Bearer glb_…`. `GET /api/mcp` liste les outils disponibles ;
-`POST /api/mcp` exécute `{ "tool": "get_animaux", "args": {},
-"section": "elevage" }`. Le service limite chaque jeton à 200 requêtes par
-tranche de 15 minutes.
+Pour une intégration serveur, gleba.fr parle le protocole MCP à l’adresse
+`https://gleba.fr/mcp` ; un client MCP officiel écrit les messages pour vous.
+Créez un jeton personnel dans Paramètres > Connexions, en lecture seule ou avec
+la saisie, puis envoyez `Authorization: Bearer glb_…`. Il se retire au même
+endroit. `tools/list` donne les outils ouverts à ce jeton ; `tools/call` en
+exécute un, par exemple `get_animaux`. Une suppression ou un changement en masse
+renvoie d’abord ce qui va changer et attend un accord. Le service accepte
+600 messages par connexion et 300 appels d’outils par exploitation, par tranche
+de 15 minutes. Cette connexion fait partie de l’offre Complet ; une installation
+de Gleba chez soi ne la propose pas.
 
 ## Imports disponibles
 

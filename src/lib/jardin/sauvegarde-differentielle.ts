@@ -34,3 +34,8 @@ export function confirmerEtatSauve<T extends EntiteIdentifiable>(
 ): void {
   entites.forEach((entite) => etatSauve.set(entite.id, empreinte(entite)))
 }
+
+/** Pendant l'envoi, l'état en base est inconnu : l'entité reste à envoyer, même revenue à sa place d'avant. */
+export function oublierEtatSauve<T extends EntiteIdentifiable>(etatSauve: Map<string | number, string>, entites: readonly T[]): void {
+  entites.forEach((entite) => etatSauve.delete(entite.id))
+}

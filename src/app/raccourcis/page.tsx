@@ -37,7 +37,7 @@ const ACTIONS: Shortcut[] = [
 ]
 
 const TIPS: Shortcut[] = [
-  { keys: ["⌘ / Ctrl", "K"], ensemble: true, label: "Cherche dans : cultures, variétés, arbres, animaux, lots, clients, factures, parcelles, soins, récoltes, produits boutique" },
+  { keys: ["⌘ / Ctrl", "K"], ensemble: true, label: "Cherche dans : cultures, planches, variétés, arbres, animaux, lots, clients, factures, parcelles, soins, récoltes, produits boutique" },
 ]
 
 function KbdRow({ keys, label, ensemble = false }: Shortcut) {
@@ -85,7 +85,7 @@ export default function RaccourcisPage() {
               <kbd className="bg-slate-100 px-1 rounded text-xs">g</kbd> puis{" "}
               <kbd className="bg-slate-100 px-1 rounded text-xs">m / v / e / c</kbd>{" "}
               pour basculer entre modules
-              (1.2&nbsp;s entre les deux touches).
+              (1,2&nbsp;s au plus entre les deux touches).
             </CardDescription>
           </CardHeader>
           <CardContent>

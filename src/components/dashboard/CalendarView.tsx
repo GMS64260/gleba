@@ -43,6 +43,10 @@ import {
 import { EventDialog } from "./EventDialog"
 import { YearView } from "./YearView"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { useDernierChargeur } from "@/hooks/use-chargement"
+import { ErreurChargementPlanification } from "@/components/maraichage/SelecteurAnneePlanification"
+import { actionnable, FOCUS_INTERIEUR } from "@/lib/clavier"
 
 interface CalendarEvent {
   id: number
@@ -68,10 +72,15 @@ interface CalendarEvent {
 
 interface CalendarViewProps {
   year: number
+  /** Change après une saisie faite hors du calendrier : le mois affiché se relit. */
+  version?: number
+  /** Une saisie du calendrier a changé une culture : l'écran autour se relit. */
+  onModifie?: () => void
 }
 
-export function CalendarView({ year }: CalendarViewProps) {
+export function CalendarView({ year, version = 0, onModifie }: CalendarViewProps) {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const [viewMode, setViewMode] = React.useState<'month' | 'year'>('month')
   const [currentMonth, setCurrentMonth] = React.useState(() => {
     const now = new Date()
@@ -80,6 +89,7 @@ export function CalendarView({ year }: CalendarViewProps) {
   const [events, setEvents] = React.useState<CalendarEvent[]>([])
   const [yearEvents, setYearEvents] = React.useState<CalendarEvent[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  const [echec, setEchec] = React.useState(false)
   const [selectedEvent, setSelectedEvent] = React.useState<CalendarEvent | null>(null)
   const [eventDialogOpen, setEventDialogOpen] = React.useState(false)
   const [draggedEvent, setDraggedEvent] = React.useState<CalendarEvent | null>(null)
@@ -92,70 +102,58 @@ export function CalendarView({ year }: CalendarViewProps) {
 
   // Mettre à jour le mois quand l'annee change
   React.useEffect(() => {
-    setCurrentMonth(prev => new Date(year, prev.getMonth(), 1))
+    setCurrentMonth(prev => prev.getFullYear() === year ? prev : new Date(year, prev.getMonth(), 1))
   }, [year])
 
-  // Charger les événements (mois ou annee)
-  React.useEffect(() => {
-    async function fetchEvents() {
-      setIsLoading(true)
-      try {
-        if (viewMode === 'month') {
-          // Charger événements du mois
-          const start = startOfMonth(currentMonth)
-          const end = endOfMonth(currentMonth)
-
-          const response = await fetch(
-            `/api/calendrier?start=${start.toISOString()}&end=${end.toISOString()}`
-          )
-          if (response.ok) {
-            const data = await response.json()
-            setEvents(data.events || [])
-          }
-        } else {
-          // Charger événements de l'annee
-          const start = new Date(year, 0, 1)
-          const end = new Date(year, 11, 31, 23, 59, 59)
-
-          const response = await fetch(
-            `/api/calendrier?start=${start.toISOString()}&end=${end.toISOString()}`
-          )
-          if (response.ok) {
-            const data = await response.json()
-            setYearEvents(data.events || [])
-          }
-        }
-      } catch (error) {
-        console.error("Erreur chargement calendrier:", error)
-      } finally {
-        setIsLoading(false)
-      }
+  // Charger les événements (mois ou année). Une lecture en échec se dit : elle
+  // laissait un mois vide, ou les événements du mois quitté.
+  const chargerEvenements = React.useCallback(async (estActuelle: () => boolean) => {
+    // La grille du mois montre aussi les jours voisins (28 décembre au-dessus du
+    // 1er janvier) : leurs événements sont lus avec.
+    const enSemaine = { weekStartsOn: 1 } as const
+    const [start, end] = viewMode === 'month'
+      ? [startOfWeek(startOfMonth(currentMonth), enSemaine), endOfWeek(endOfMonth(currentMonth), enSemaine)]
+      : [new Date(year, 0, 1), new Date(year, 11, 31, 23, 59, 59)]
+    const ranger = viewMode === 'month' ? setEvents : setYearEvents
+    try {
+      const response = await fetch(
+        `/api/calendrier?start=${start.toISOString()}&end=${end.toISOString()}`
+      )
+      if (!response.ok) throw new Error(`Lecture impossible (${response.status})`)
+      const data = await response.json()
+      if (!estActuelle()) return
+      ranger(data.events || [])
+      setEchec(false)
+    } catch (error) {
+      console.error("Erreur chargement calendrier:", error)
+      if (!estActuelle()) return
+      ranger([])
+      setEchec(true)
+    } finally {
+      if (estActuelle()) setIsLoading(false)
     }
-    fetchEvents()
   }, [currentMonth, viewMode, year])
+  const refreshEvents = useDernierChargeur(chargerEvenements)
+  const relire = () => {
+    setIsLoading(true)
+    void refreshEvents()
+  }
+
+  React.useEffect(() => {
+    setIsLoading(true)
+    void refreshEvents()
+  }, [refreshEvents, chargerEvenements])
+  const versionLue = React.useRef(version)
+  React.useEffect(() => {
+    if (versionLue.current === version) return
+    versionLue.current = version
+    void refreshEvents()
+  }, [version, refreshEvents])
 
   // Navigation
   const prevMonth = () => setCurrentMonth(subMonths(currentMonth, 1))
   const nextMonth = () => setCurrentMonth(addMonths(currentMonth, 1))
   const goToToday = () => setCurrentMonth(startOfMonth(new Date()))
-
-  // Rafraîchir les événements après modification
-  const refreshEvents = React.useCallback(async () => {
-    try {
-      const start = startOfMonth(currentMonth)
-      const end = endOfMonth(currentMonth)
-
-      const response = await fetch(
-        `/api/calendrier?start=${start.toISOString()}&end=${end.toISOString()}`
-      )
-      if (response.ok) {
-        const data = await response.json()
-        setEvents(data.events || [])
-      }
-    } catch (error) {
-      console.error("Erreur chargement calendrier:", error)
-    }
-  }, [currentMonth])
 
   // Gestion du drag & drop
   const handleDragStart = (event: CalendarEvent, e: React.DragEvent) => {
@@ -223,6 +221,7 @@ export function CalendarView({ year }: CalendarViewProps) {
 
       // Rafraîchir depuis l'API
       refreshEvents()
+      onModifie?.()
     } catch (error) {
       // Audit #86 : le déplacement échouait en silence (console.error seul).
       console.error("Erreur déplacement:", error)
@@ -301,7 +300,7 @@ export function CalendarView({ year }: CalendarViewProps) {
             {/* Navigation (seulement en vue mois) */}
             {viewMode === 'month' && (
               <div className="flex items-center gap-1">
-                <Button variant="ghost" size="sm" onClick={prevMonth} className="h-8 w-8 p-0">
+                <Button variant="ghost" size="sm" onClick={prevMonth} aria-label="Mois précédent" className="h-8 w-8 p-0">
                   <ChevronLeft className="h-4 w-4" />
                 </Button>
                 <Button
@@ -312,7 +311,7 @@ export function CalendarView({ year }: CalendarViewProps) {
             >
               Aujourd&apos;hui
             </Button>
-            <Button variant="ghost" size="sm" onClick={nextMonth} className="h-8 w-8 p-0">
+            <Button variant="ghost" size="sm" onClick={nextMonth} aria-label="Mois suivant" className="h-8 w-8 p-0">
               <ChevronRight className="h-4 w-4" />
             </Button>
           </div>
@@ -328,6 +327,11 @@ export function CalendarView({ year }: CalendarViewProps) {
       <CardContent>
         {isLoading ? (
           <Skeleton className="h-[300px] w-full" />
+        ) : echec ? (
+          <ErreurChargementPlanification
+            message={`Le calendrier de ${viewMode === 'month' ? format(currentMonth, "MMMM yyyy", { locale: fr }) : year} n’a pas pu être chargé.`}
+            onReessayer={relire}
+          />
         ) : viewMode === 'year' ? (
           <YearView
             year={year}
@@ -383,6 +387,14 @@ export function CalendarView({ year }: CalendarViewProps) {
                   irrigation: irrigationEvents.length > 0 && irrigationEvents.every(e => e.fait || e.perimee),
                 }
 
+                // Nom du jour pour un lecteur d'écran : « 12 mars : 2 semis, 1 récolte ».
+                const nomJour = `${format(dayDate, "d MMMM", { locale: fr })} : ${[
+                  [counts.semis, "semis", "semis"],
+                  [counts.plantation, "plantation", "plantations"],
+                  [counts.recolte, "récolte", "récoltes"],
+                  [counts.irrigation, "arrosage", "arrosages"],
+                ].filter(([n]) => Number(n) > 0).map(([n, un, des]) => `${n} ${Number(n) > 1 ? des : un}`).join(", ")}`
+
                 return (
                   <div
                     key={idx}
@@ -394,7 +406,7 @@ export function CalendarView({ year }: CalendarViewProps) {
                     `}
                     onDragOver={(e) => handleDragOver(dateKey, e)}
                     onDragLeave={handleDragLeave}
-                    onDrop={(e) => handleDrop(dateKey, e)}
+                    onDrop={peutEcrire ? (e) => handleDrop(dateKey, e) : undefined}
                   >
                     {/* Numéro du jour */}
                     <span
@@ -413,7 +425,8 @@ export function CalendarView({ year }: CalendarViewProps) {
                         <div className="hidden sm:block">
                           <Popover open={openPopoverDay === dateKey} onOpenChange={(open) => setOpenPopoverDay(open ? dateKey : null)}>
                             <PopoverTrigger asChild>
-                              <div className="absolute bottom-1 left-1 right-1 flex gap-1 flex-wrap cursor-pointer">
+                              {/* Un vrai bouton : posé sur un `<div>`, le jour ne s'ouvrait qu'à la souris. */}
+                              <button type="button" aria-label={nomJour} className={`absolute bottom-1 left-1 right-1 flex gap-1 flex-wrap cursor-pointer rounded ${FOCUS_INTERIEUR}`}>
                                 {counts.semis > 0 && (
                                   <div className={`relative flex items-center justify-center w-8 h-8 rounded ${
                                     allDone.semis ? 'bg-green-200 ring-1 ring-green-500' : typeIcons.semis.bg
@@ -472,7 +485,7 @@ export function CalendarView({ year }: CalendarViewProps) {
                                     )}
                                   </div>
                                 )}
-                              </div>
+                              </button>
                             </PopoverTrigger>
                             <PopoverContent side="bottom" className="w-auto max-w-[320px] p-2">
                               <div className="space-y-1">
@@ -491,22 +504,22 @@ export function CalendarView({ year }: CalendarViewProps) {
                                       key={`${event.id}-${event.type}`}
                                       // Un arrosage affiché est un arrosage NOTÉ (refonte du
                                       // 2026-10-10) : il ne se déplace pas dans le temps.
-                                      draggable={event.type !== "irrigation"}
+                                      draggable={peutEcrire && event.type !== "irrigation"}
                                       onDragStart={(e) => handleDragStart(event, e)}
                                       onDragEnd={handleDragEnd}
-                                      onClick={() => {
+                                      {...actionnable(() => {
                                         setOpenPopoverDay(null)
                                         setSelectedEvent(event)
                                         setEventDialogOpen(true)
-                                      }}
-                                      className={`flex items-center gap-1.5 text-xs hover:bg-accent rounded px-1.5 py-1 w-full cursor-grab active:cursor-grabbing transition-colors ${inutile ? "opacity-60" : ""}`}
+                                      })}
+                                      className={`flex ${FOCUS_INTERIEUR} items-center gap-1.5 text-xs hover:bg-accent rounded px-1.5 py-1 w-full ${peutEcrire ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} transition-colors ${inutile ? "opacity-60" : ""}`}
                                       title={abandonne
                                         ? "Passage manqué depuis plus d'un cycle : abandonné, il ne sera pas rattrapé"
                                         : pluie
                                           ? libelleIrrigationInutile(event)
                                           : event.type === "irrigation"
                                             ? "Arrosage noté, cliquer pour détails"
-                                            : "Glisser pour déplacer, cliquer pour détails"}
+                                            : peutEcrire ? "Glisser pour déplacer, cliquer pour détails" : "Cliquer pour détails"}
                                     >
                                       <EventIcon className={`h-4 w-4 ${iconColor} flex-shrink-0`} />
                                       <span className={`truncate ${event.fait ? "line-through opacity-60" : ""} ${inutile ? "line-through text-muted-foreground" : ""}`}>
@@ -542,11 +555,12 @@ export function CalendarView({ year }: CalendarViewProps) {
 
                         {/* Mobile: Clic direct ouvre le Sheet */}
                         <div
-                          className="sm:hidden absolute bottom-1 left-1 right-1 flex gap-0.5 flex-wrap cursor-pointer"
-                          onClick={() => {
+                          className={`sm:hidden absolute bottom-1 left-1 right-1 flex gap-0.5 flex-wrap cursor-pointer ${FOCUS_INTERIEUR}`}
+                          aria-label={nomJour}
+                          {...actionnable(() => {
                             setSelectedDayForMobile({ date: dayDate, events: dayEvents })
                             setDaySheetOpen(true)
-                          }}
+                          })}
                         >
                           {counts.semis > 0 && (
                             <div className={`relative flex items-center justify-center w-6 h-6 rounded ${
@@ -652,7 +666,7 @@ export function CalendarView({ year }: CalendarViewProps) {
               event={selectedEvent}
               open={eventDialogOpen}
               onOpenChange={setEventDialogOpen}
-              onUpdate={refreshEvents}
+              onUpdate={() => { void refreshEvents(); onModifie?.() }}
             />
 
             {/* Sheet mobile pour les événements du jour */}
@@ -684,12 +698,12 @@ export function CalendarView({ year }: CalendarViewProps) {
                     return (
                       <div
                         key={`${event.id}-${event.type}`}
-                        onClick={() => {
+                        {...actionnable(() => {
                           setSelectedEvent(event)
                           setDaySheetOpen(false)
                           setEventDialogOpen(true)
-                        }}
-                        className={`flex items-center gap-3 p-3 rounded-lg ${bgColor} cursor-pointer active:opacity-70 transition-opacity ${inutile ? "opacity-70" : ""}`}
+                        })}
+                        className={`flex ${FOCUS_INTERIEUR} items-center gap-3 p-3 rounded-lg ${bgColor} cursor-pointer active:opacity-70 transition-opacity ${inutile ? "opacity-70" : ""}`}
                       >
                         <div className={`w-10 h-10 rounded-full bg-white/80 flex items-center justify-center`}>
                           <EventIcon className={`h-5 w-5 ${iconColor}`} />

@@ -1,5 +1,6 @@
 /**
- * Erreurs de l'étape « Identité de facturation » de l'accueil, par champ.
+ * Erreurs de l'étape « Identité de facturation » de l'accueil et de Paramètres >
+ * Exploitation, par champ.
  *
  * FRONT-01 (recette du 2026-11-12) : un SIRET vide renvoyait un 400 dont le
  * détail (`details.fieldErrors.siret`) n'était jamais affiché. L'écran ne
@@ -23,6 +24,11 @@ export const LIBELLES_CHAMPS_FACTURATION: ReadonlyArray<readonly [string, string
   ["ville", "Ville"],
   ["regimeTva", "Régime TVA"],
   ["regimeTvaDateEffet", "Date du régime de TVA"],
+  // Seulement dans Paramètres > Exploitation.
+  ["numeroTvaIntracom", "N° de TVA intracommunautaire"],
+  ["bic", "BIC"],
+  ["rib", "IBAN"],
+  ["logoUrl", "Adresse du logo"],
 ]
 
 /** Premier message par champ, depuis `details.fieldErrors` d'une réponse 400. */

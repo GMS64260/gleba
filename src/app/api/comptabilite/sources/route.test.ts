@@ -56,6 +56,19 @@ describe('GET /api/comptabilite/sources : une ligne par devise, jamais EUR + XPF
     expect(mocks.ventes.mock.calls[0][0].where.userId).toBe('qa')
   })
 
+  it('nomme en clair les ventes et les remboursements au marché', async () => {
+    const auMarche = { module: 'potager', categorie: 'autre', auto: true }
+    mocks.ventes.mockResolvedValue([
+      { ...auMarche, montant: 30, sourceType: 'caisse' },
+      { ...auMarche, montant: -8, sourceType: 'caisse_avoir' },
+    ])
+    const { sources } = await appeler()
+    expect(sources.map((s: { label: string; montant: number }) => [s.label, s.montant])).toEqual([
+      ['Ventes au marché', 30],
+      ['Remboursements au marché', -8],
+    ])
+  })
+
   it('applique le filtre d’atelier de la liste, ventes sans module comprises (D231)', async () => {
     mocks.ventes.mockResolvedValue([
       { montant: 40, module: 'elevage', categorie: 'oeufs', sourceType: 'vente_produit', auto: true, contexteFiscal: null },

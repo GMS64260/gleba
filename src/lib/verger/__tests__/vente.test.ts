@@ -24,6 +24,7 @@ vi.mock('@/lib/comptabilite/suivi-reglement-source', () => ({
   suiviReglementParCle: vi.fn(async () => mocks.dossier),
   suiviReglementActif: vi.fn(async () => (mocks.dossier?.actifs ? mocks.dossier : null)),
 }))
+vi.mock('@/lib/boutique/stock-promis', () => ({ lirePromessesBoutique: vi.fn(async () => null), controlerPromessesBoutique: vi.fn() }))
 vi.mock('@/lib/verger/dar', () => ({ verdictDarFruit: vi.fn(async () => ({ niveau: 'rien', avertissements: [], blocages: [], rappels: [], traitements: [] })) }))
 vi.mock('@/lib/prisma', () => {
   const tx = {
@@ -78,6 +79,16 @@ describe('vente directe d’un lot entamé par une perte', () => {
     mocks.mouvements = [{ id: 'perte-1', nature: 'perte', quantite: 2, unite: 'kg', date: new Date('2026-10-02T12:00:00Z') }]
     const vente = modifierVenteVerger('fruit', 'u1', 'u1', 3, { statut: 'vendu', prixTotal: 30 })
     await expect(vente).rejects.toMatchObject({ status: 409, message: expect.stringContaining('annulez ces sorties') })
+  })
+})
+
+describe('vente annulée par une application', () => {
+  it.each([[undefined, false], [true, true], ['oui', false]])('prudent %s : la facture émise entre-temps est traitée en conséquence', async (prudent, attendu) => {
+    mocks.lot = { ...mocks.lot!, statut: 'vendu', factureId: 77 }
+    const { annulerFactureLiee } = await import('@/lib/facture-utils')
+    vi.mocked(annulerFactureLiee).mockResolvedValueOnce({ ok: false, raison: 'Facturée depuis.' })
+    await expect(modifierVenteVerger('fruit', 'u1', 'u1', 3, { statut: 'en_stock', prudent })).rejects.toMatchObject({ status: 409, message: 'Facturée depuis.' })
+    expect(annulerFactureLiee).toHaveBeenLastCalledWith(expect.anything(), 'u1', 77, attendu)
   })
 })
 

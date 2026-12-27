@@ -192,7 +192,8 @@ it('PostgreSQL: du semis à la vente partielle puis à son annulation, les quant
   expect(cultureRes.status).toBe(201)
   const culture = await cultureRes.json()
   expect(culture.quantite).toBe(100)
-  const besoin = (await getBesoinsSemences(u.id, annee)).find(b => b.especeId === e.id)!
+  // La culture témoin, sans planche ni variété, garde sa propre ligne « surface manquante ».
+  const besoin = (await getBesoinsSemences(u.id, annee)).find(b => b.varieteId === culture.varieteId)!
   expect(besoin.grainesNecessaires).toBe(20) // 10 m² × 2 g/m², sans marge
   const recolteRes = await RECOLTER(req('/api/recoltes', 'POST', { especeId: e.id, cultureId: culture.id,
     quantite: 10, date: hier.toISOString() }))
@@ -260,7 +261,7 @@ it('PostgreSQL: correction et suppression d’une intervention sont annulées av
   const intervention = await creation.json()
   await db.$executeRawUnsafe("ALTER TABLE depenses_manuelles ADD CONSTRAINT revue_refus_depense CHECK (source_type IS DISTINCT FROM 'intervention') NOT VALID")
   try {
-    const res = await MODIFIER_INTERVENTION(req('/api/interventions', 'PATCH', { id: intervention.id, coutTotal: 30 }))
+    const res = await MODIFIER_INTERVENTION(req('/api/interventions', 'PATCH', { id: intervention.id, intrantCout: 30 }))
     expect(res.status).toBe(500)
     expect((await db.intervention.findUniqueOrThrow({ where: { id: intervention.id } })).coutTotal).toBe(20)
     expect((await db.depenseManuelle.findFirstOrThrow({ where: { userId: u.id, sourceType: 'intervention' } })).montant).toBe(20)
@@ -285,7 +286,7 @@ it('PostgreSQL: planifier, réaliser, corriger et annuler une charge actualise a
   expect((await getKpiCompta(u.id, annee)).depensesYtd).toBe(20)
   const source = { userId: u.id, auto: true, sourceType: 'intervention', sourceId: i.id }
   await db.depenseManuelle.updateMany({ where: source, data: { paye: false, modeReglement: 'Virement', numeroPiece: 'PIECE-QA', refFacture: 'FOURN-QA', dateEcheance: hier } })
-  expect((await MODIFIER_INTERVENTION(req('/api/interventions', 'PATCH', { id: i.id, coutTotal: 30 }))).status).toBe(200)
+  expect((await MODIFIER_INTERVENTION(req('/api/interventions', 'PATCH', { id: i.id, intrantCout: 30 }))).status).toBe(200)
   expect((await getKpiCompta(u.id, annee)).depensesYtd).toBe(30)
   expect(await db.depenseManuelle.findFirstOrThrow({ where: source })).toMatchObject({ montant: 30, paye: false, modeReglement: 'Virement', numeroPiece: 'PIECE-QA', refFacture: 'FOURN-QA', dateEcheance: hier })
   expect((await MODIFIER_INTERVENTION(req('/api/interventions', 'PATCH', { id: i.id, fait: false }))).status).toBe(200)

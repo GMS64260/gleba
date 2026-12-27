@@ -28,6 +28,8 @@ export interface UblInvoiceLine {
   unitPrice: number
   netAmount: number
   vatRate: number
+  /** TVA enregistrée de la ligne, donnée pour un avoir (`facture-tva-par-taux.ts`). */
+  vatAmount?: number
 }
 
 export interface UblInvoiceData {

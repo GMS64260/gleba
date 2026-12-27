@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { besoinsChevre, besoinsMonogastrique, besoinsRuminant, bilanRation, bilanRationMonogastrique } from "../ration"
+import { alimentUtilePourProfil, besoinsChevre, besoinsMonogastrique, besoinsRuminant, bilanRation, bilanRationMonogastrique } from "../ration"
 
 describe("besoinsChevre", () => {
   it("calcule les besoins d'une chèvre de 60 kg à 3 L de lait", () => {
@@ -74,5 +74,37 @@ describe("rations multi-espèces", () => {
     expect(bilan.couvertureEnergie).toBe(100)
     expect(bilan.couvertureProteines).toBe(100)
     expect(bilan.cout).toBe(1.6)
+  })
+})
+
+describe("valeur inconnue d'un aliment (FB-B5YHNA)", () => {
+  const poule = besoinsMonogastrique("volaille", 2.2)
+
+  it("ne passe pas pour un apport nul : l'aliment est nommé et le pourcentage retiré", () => {
+    const bilan = bilanRationMonogastrique([
+      { nom: "Orge", quantiteKg: 1, energie: null, proteines: 11, prix: 0.3 },
+      { nom: "Blé", quantiteKg: 1, energie: 3000, proteines: 12, prix: null },
+    ], poule)
+    expect(bilan.inconnus).toEqual({ energie: ["Orge"], proteines: [], prix: ["Blé"] })
+    expect(bilan.couvertureEnergie).toBeNull()
+    expect(bilan.couvertureProteines).not.toBeNull()
+  })
+
+  it("un vrai zéro reste une valeur connue", () => {
+    expect(bilanRationMonogastrique([{ nom: "Coquilles", quantiteKg: 1, energie: 0, proteines: 0, prix: 0 }], poule).inconnus)
+      .toEqual({ energie: [], proteines: [], prix: [] })
+  })
+
+  it("un ruminant sans PDIE connu n'a pas de couverture PDI", () => {
+    const bilan = bilanRation([{ nom: "Foin", quantiteKg: 2, ufl: 0.6, pdin: 52, pdie: null, prix: 0.2 }], besoinsRuminant("caprin", { poidsVif: 60, litresLait: 0 }))
+    expect(bilan.inconnus).toEqual({ ufl: [], pdi: ["Foin"], prix: [] })
+    expect(bilan.couverturePDI).toBeNull()
+    expect(bilan.couvertureUFL).not.toBeNull()
+  })
+
+  it("l'aliment pour pondeuses, sans UFL, est proposé aux volailles et pas aux chèvres", () => {
+    const pondeuses = { ufl: null, pdin: null, pdie: null, energie: 2750, proteines: 17 }
+    expect(alimentUtilePourProfil(pondeuses, "volaille")).toBe(true)
+    expect(alimentUtilePourProfil(pondeuses, "caprin")).toBe(false)
   })
 })

@@ -35,8 +35,9 @@ import { StatutsSanitairesAnimal } from "@/components/elevage/StatutsSanitairesA
 import { capacites } from "@/lib/elevage/filiere-ui"
 import { coerceFiliere } from "@/lib/elevage/filiere"
 import { libelleTypeSoin } from "@/lib/elevage/types-soin"
-import { formatMontantDevise, todayLocalISO } from "@/lib/format-utils"
+import { formatNombre, formatMontantDevise, todayLocalISO } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 const STATUT_COLORS: Record<string, string> = {
   actif: "bg-green-100 text-green-800",
@@ -143,6 +144,7 @@ interface AnimalDetail {
     fait: boolean
     finAttenteLait: string | null
     finAttenteViande: string | null
+    finAttenteOeufs: string | null
     // Ticket cmsoglwee — soin posé sur le LOT de l'animal, fusionné par l'API
     // dans la fiche du membre (alerte délai + timeline).
     viaLot?: boolean
@@ -188,7 +190,7 @@ export default function AnimalDetailPage() {
           const result = await res.json()
           setAnimal(result.data)
         } else {
-          toast({ variant: "destructive", title: "Animal non trouve" })
+          toast({ variant: "destructive", title: "Animal non trouvé" })
           router.push("/elevage?tab=animaux")
         }
       } catch {
@@ -199,6 +201,14 @@ export default function AnimalDetailPage() {
     }
     if (id) fetchAnimal()
   }, [id, router, toast])
+
+  // Une pesée recale le poids actuel de l'animal : la tuile Poids le relit,
+  // sans squelette ni retour à la liste si cette relecture échoue.
+  const relirePoids = React.useCallback(async () => {
+    const res = await fetch(`/api/elevage/animaux/${id}`).catch(() => null)
+    const relu = res?.ok ? (await res.json().catch(() => null))?.data : null
+    if (relu) setAnimal((a) => (a && a.id === relu.id ? { ...a, poidsActuel: relu.poidsActuel } : a))
+  }, [id])
 
   // Calculer age
   const getAge = (dateNaissance: string | null) => {
@@ -297,7 +307,7 @@ export default function AnimalDetailPage() {
         iconColor: "text-red-600",
         bgColor: "bg-red-100",
         title: `Abattage - ${ab.destination}`,
-        detail: [ab.poidsVif ? `${ab.poidsVif}kg vif` : null, ab.poidsCarcasse ? `${ab.poidsCarcasse}kg carc.` : null].filter(Boolean).join(" / "),
+        detail: [ab.poidsVif ? `${formatNombre(ab.poidsVif, 3)}kg vif` : null, ab.poidsCarcasse ? `${formatNombre(ab.poidsCarcasse, 3)}kg carc.` : null].filter(Boolean).join(" / "),
       })
     })
 
@@ -381,7 +391,7 @@ export default function AnimalDetailPage() {
               </div>
             </div>
 
-            {/* Délai d'attente — remise en vente lait/viande (feedback éleveur 2026-07-24).
+            {/* Délai d'attente — remise en vente lait/viande/œufs (feedback éleveur 2026-07-24).
                 Concept de rente : masqué pour compagnie/équin/NAC (2026-07-25). */}
             {capacites(coerceFiliere(animal.especeAnimale.filiere)).delaisAttente && (() => {
               const auj = new Date(new Date().toDateString()).getTime()
@@ -390,7 +400,8 @@ export default function AnimalDetailPage() {
                 arr.filter((d): d is string => !!d).map((d) => new Date(d).getTime()).filter((t) => t >= auj)
               const laitTs = futurs(faits.map((s) => s.finAttenteLait))
               const viandeTs = futurs(faits.map((s) => s.finAttenteViande))
-              if (laitTs.length === 0 && viandeTs.length === 0) return null
+              const oeufsTs = futurs(faits.map((s) => s.finAttenteOeufs))
+              if (laitTs.length === 0 && viandeTs.length === 0 && oeufsTs.length === 0) return null
               const remise = (ts: number) => {
                 const x = new Date(ts)
                 x.setDate(x.getDate() + 1)
@@ -405,6 +416,9 @@ export default function AnimalDetailPage() {
                     )}
                     {viandeTs.length > 0 && (
                       <span>🥩 Viande à partir du <b>{remise(Math.max(...viandeTs))}</b></span>
+                    )}
+                    {oeufsTs.length > 0 && (
+                      <span>🥚 Œufs pondus vendables à partir du <b>{remise(Math.max(...oeufsTs))}</b></span>
                     )}
                   </div>
                 </div>
@@ -439,16 +453,16 @@ export default function AnimalDetailPage() {
                   <CardDescription className="text-xs flex items-center gap-1"><Weight className="h-3 w-3" />Poids</CardDescription>
                   <CardTitle className="text-lg">
                     {animal.poidsActuel
-                      ? `${animal.poidsActuel} kg`
+                      ? `${formatNombre(animal.poidsActuel, 3)} kg`
                       : animal.especeAnimale.poidsAdulte
-                        ? `≈ ${animal.especeAnimale.poidsAdulte} kg`
+                        ? `≈ ${formatNombre(animal.especeAnimale.poidsAdulte, 3)} kg`
                         : '-'}
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="pb-3 px-4">
                   <p className="text-xs text-muted-foreground">
                     {animal.poidsActuel
-                      ? (animal.especeAnimale.poidsAdulte ? `Adulte : ${animal.especeAnimale.poidsAdulte} kg` : '')
+                      ? (animal.especeAnimale.poidsAdulte ? `Adulte : ${formatNombre(animal.especeAnimale.poidsAdulte, 3)} kg` : '')
                       : (animal.especeAnimale.poidsAdulte ? "Estimation espèce (poids adulte)" : 'Aucun poids saisi')}
                   </p>
                 </CardContent>
@@ -586,7 +600,7 @@ export default function AnimalDetailPage() {
             })()}
 
             {/* GAP P1 — Pesées & croissance (GMQ) */}
-            <PeseesCard animalId={animal.id} />
+            <PeseesCard animalId={animal.id} onChange={relirePoids} />
 
             {/* Timeline chronologique */}
             <Card>
@@ -643,7 +657,7 @@ export default function AnimalDetailPage() {
           </div>
         ) : (
           <div className="text-center py-12">
-            <p className="text-muted-foreground">Animal non trouve</p>
+            <p className="text-muted-foreground">Animal non trouvé</p>
           </div>
         )}
       </main>
@@ -656,7 +670,8 @@ export default function AnimalDetailPage() {
 // ============================================================
 type PeseeRow = { id: string; date: string; poidsKg: number; gmq: number | null; notes: string | null }
 
-function PeseesCard({ animalId }: { animalId: number }) {
+function PeseesCard({ animalId, onChange }: { animalId: number; onChange: () => void }) {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [data, setData] = React.useState<PeseeRow[]>([])
   const [gmqGlobal, setGmqGlobal] = React.useState<number | null>(null)
@@ -683,13 +698,13 @@ function PeseesCard({ animalId }: { animalId: number }) {
       body: JSON.stringify({ animalId, date, poidsKg: p }),
     })
     setSaving(false)
-    if (res.ok) { setPoids(""); toast({ title: "Pesée enregistrée" }); reload() }
+    if (res.ok) { setPoids(""); toast({ title: "Pesée enregistrée" }); reload(); onChange() }
     else { const j = await res.json().catch(() => ({})); toast({ variant: "destructive", title: "Erreur", description: j.error }) }
   }
   const supprimer = async (id: string) => {
     if (!window.confirm("Supprimer cette pesée ?")) return
     const res = await fetch(`/api/elevage/pesees?id=${id}`, { method: "DELETE" })
-    if (res.ok) { toast({ title: "Pesée supprimée" }); reload() }
+    if (res.ok) { toast({ title: "Pesée supprimée" }); reload(); onChange() }
     else { const j = await res.json().catch(() => ({})); toast({ variant: "destructive", title: "Suppression impossible", description: j.error }) }
   }
 
@@ -704,11 +719,11 @@ function PeseesCard({ animalId }: { animalId: number }) {
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
-        <div className="flex flex-wrap items-end gap-2">
+        {peutEcrire && <div className="flex flex-wrap items-end gap-2">
           <div><Label className="text-xs">Date</Label><Input type="date" max={todayLocalISO()} value={date} onChange={(e) => setDate(e.target.value)} className="h-9 w-40" /></div>
-          <div><Label className="text-xs">Poids (kg)</Label><ChampNombre step="0.1" min="0" value={poids} onChange={(e) => setPoids(e.target.value)} className="h-9 w-28" placeholder="0" /></div>
+          <div><Label className="text-xs">Poids (kg)</Label><ChampNombre step="any" min="0" value={poids} onChange={(e) => setPoids(e.target.value)} className="h-9 w-28" placeholder="0" /></div>
           <Button size="sm" onClick={ajouter} disabled={saving}>Ajouter</Button>
-        </div>
+        </div>}
         {loading ? (
           <Skeleton className="h-16 w-full" />
         ) : data.length === 0 ? (
@@ -723,9 +738,9 @@ function PeseesCard({ animalId }: { animalId: number }) {
                 {[...data].reverse().map((p) => (
                   <tr key={p.id} className="border-b hover:bg-slate-50">
                     <td className="p-1.5">{new Date(p.date).toLocaleDateString("fr-FR")}</td>
-                    <td className="p-1.5 text-right font-medium">{p.poidsKg} kg</td>
+                    <td className="p-1.5 text-right font-medium">{formatNombre(p.poidsKg, 3)} kg</td>
                     <td className="p-1.5 text-right text-slate-500">{p.gmq != null ? `${p.gmq > 0 ? "+" : ""}${p.gmq} g/j` : "—"}</td>
-                    <td className="p-1.5 text-right"><button onClick={() => supprimer(p.id)} className="text-red-500 hover:text-red-700" title="Supprimer">&times;</button></td>
+                    <td className="p-1.5 text-right">{peutEcrire && <button onClick={() => supprimer(p.id)} className="text-red-500 hover:text-red-700" title="Supprimer" aria-label={`Supprimer la pesée du ${new Date(p.date).toLocaleDateString("fr-FR")}`}>&times;</button>}</td>
                   </tr>
                 ))}
               </tbody>

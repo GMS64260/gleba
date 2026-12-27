@@ -9,6 +9,7 @@
 import dynamic from "next/dynamic"
 import * as React from "react"
 
+import type { EauPlanche } from "@/lib/jardin/arrosage-plan"
 import type { Garden3DData, Garden3DFond, Planche3D } from "./types"
 import { webglDisponible } from "./webgl"
 
@@ -17,7 +18,7 @@ const Garden3DScene = dynamic(() => import("./Garden3DScene"), {
   loading: () => (
     <div className="flex h-full w-full items-center justify-center bg-gradient-to-b from-sky-100 to-emerald-50">
       <div className="flex flex-col items-center gap-3 text-emerald-700">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-emerald-300 border-t-emerald-600" />
+        <div className="h-8 w-8 rounded-full border-2 border-emerald-300 border-t-emerald-600 motion-safe:animate-spin" />
         <p className="text-sm font-medium">Chargement de la vue 3D…</p>
       </div>
     </div>
@@ -26,12 +27,18 @@ const Garden3DScene = dynamic(() => import("./Garden3DScene"), {
 
 export interface Garden3DViewProps {
   data: Garden3DData
+  /** Manque d'eau par planche ; absent, la scène ne montre rien de l'arrosage. */
+  eau?: ReadonlyMap<string, EauPlanche>
   fond?: Garden3DFond | null
   autoRotate?: boolean
   heureSolaire?: number
   voirContacts?: boolean
   showLabels?: boolean
   selectedPlancheId?: string | null
+  /** Planches à montrer d'un contour, même de loin. */
+  reperees?: ReadonlySet<string>
+  /** Survol d'une planche nue : ce que la date affichée permet d'en dire. */
+  direPlancheNue?: (plancheId: string) => string
   onSelectPlanche?: (planche: Planche3D) => void
   bandeaux?: number
   /** Appelé quand l'appareil ne peut pas dessiner la scène (FB-RDWXH6). */

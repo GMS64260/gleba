@@ -65,7 +65,8 @@ describe("contrôle serveur des chemins", () => {
   })
   it("garde tous les ateliers et la facturation dans le carnet gratuit", () => {
     for (const p of ["/api/cultures", "/api/arbres/17", "/api/elevage/animaux", "/api/comptabilite/factures", "/api/comptabilite/documents", "/api/comptabilite/clients", "/api/comptabilite/reglements", "/api/comptabilite/ventes-manuelles", "/api/account/import"]) expect(operationPermise(gratuit, p, "POST")).toBe(true)
-    for (const p of ["/comptabilite/factures", "/comptabilite/clients", "/comptabilite/fournisseurs"]) expect(operationPermise(gratuit, p, "GET")).toBe(true)
+    // L'onglet Impayées fait partie de la page Factures : sa route s'ouvre avec elle.
+    for (const p of ["/comptabilite/factures", "/api/comptabilite/impayees", "/comptabilite/clients", "/comptabilite/fournisseurs"]) expect(operationPermise(gratuit, p, "GET")).toBe(true)
   })
   it("ne confond pas un préfixe voisin avec la facturation", () => {
     expect(operationPermise(gratuit, "/api/comptabilite/facturesx", "GET")).toBe(false)

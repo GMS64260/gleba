@@ -4,6 +4,7 @@ import * as React from "react"
 import { ShieldCheck } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-chargee"
 
 type Synthese = {
   maladieId: string
@@ -30,11 +31,12 @@ const classe = {
 
 export function SyntheseSanitaireCheptel() {
   const [data, setData] = React.useState<Synthese[]>([])
+  const [nonCharge, setNonCharge] = React.useState(false)
   React.useEffect(() => {
     fetch("/api/elevage/statuts-sanitaires")
-      .then((response) => response.ok ? response.json() : null)
+      .then((response) => { exigerReponse(response); return response.json() })
       .then((payload) => setData(payload?.syntheseCheptel ?? []))
-      .catch(() => {})
+      .catch(() => setNonCharge(true))
   }, [])
 
   return (
@@ -65,7 +67,7 @@ export function SyntheseSanitaireCheptel() {
           </div>
         ) : (
           <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-            Aucune qualification structurée : le statut du cheptel est inconnu.
+            {nonCharge ? LISTE_NON_CHARGEE : "Aucune qualification structurée : le statut du cheptel est inconnu."}
           </p>
         )}
       </CardContent>

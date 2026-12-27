@@ -27,6 +27,21 @@ export const AUJ = new Date(Date.UTC(Y, NOW.getUTCMonth(), NOW.getUTCDate()))
 
 const JOUR_MS = 86_400_000
 
+/**
+ * Campagne suivante, planifiée dès octobre : c'est la saison où un maraîcher
+ * fait son plan, et celle où les visiteurs cherchent un outil pour le faire.
+ * Vide le reste de l'année.
+ */
+export const CAMPAGNE_SUIVANTE: number[] = AUJ.getUTCMonth() >= 9 ? [Y + 1] : []
+
+/**
+ * Bouillie bordelaise employée sur la ferme. Numéro d'autorisation et délai
+ * avant récolte repris de la notice du fabricant (UPL, juillet 2025) : ne pas
+ * les changer sans la relire. Produit à 20 % de cuivre métal, plafonné à 4 kg
+ * de cuivre par hectare et par an : les doses semées en laissent la moitié.
+ */
+export const BOUILLIE_BORDELAISE = { produit: "Bouillie bordelaise RSR Disperss", numAMM: "9800474", dar: 14 } as const
+
 /** Date calendaire (mois 1-12), à `heure` UTC (8 h par défaut). */
 export function jour(annee: number, mois: number, j: number, heure = 8): Date {
   return new Date(Date.UTC(annee, mois - 1, j, heure, 0, 0))

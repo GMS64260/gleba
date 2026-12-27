@@ -13,17 +13,25 @@
  * égale au TTC au centime, TVA égale au HT × taux à un centime près (l'autre
  * sens d'arrondi d'une pièce calculée depuis le HT).
  */
-import { versCentimes } from './fec'
+import { formatNombre } from '@/lib/format-utils'
+import { arrondiCentimes as versCentimes } from './arrondi'
+
+/** « 12,50 € » : toujours deux décimales, dans les refus lus par l'utilisateur. */
+const enEuros = (montant: number) => `${montant.toFixed(2).replace('.', ',')} €`
 
 export interface Ventilation {
   montantHT: number
   montantTVA: number
 }
 
-/** HT et TVA canoniques d'un TTC à un taux donné (en euros, exacts au centime). */
+/**
+ * HT et TVA canoniques d'un TTC à un taux donné (en euros, exacts au centime).
+ * Seule ventilation d'une vente : directe, facturée, à la TVA et au FEC (FB-E1G6DS).
+ */
 export function ventilerTTC(montantTTC: number, tauxTVA: number): Ventilation {
   const ttc = versCentimes(montantTTC)
-  const ht = Math.round(ttc / (1 + tauxTVA / 100))
+  // Une annulation se ventile comme la vente qu'elle annule, au signe près.
+  const ht = Math.sign(ttc) * Math.round(Math.abs(ttc) / (1 + tauxTVA / 100))
   return { montantHT: ht / 100, montantTVA: (ttc - ht) / 100 }
 }
 
@@ -45,10 +53,10 @@ export function refusVentilationFournie(
   const ht = htFourni ? versCentimes(montantHT) : ttc - versCentimes(montantTVA!)
   const tva = tvaFournie ? versCentimes(montantTVA) : ttc - versCentimes(montantHT!)
   if (ht + tva !== ttc) {
-    return `HT (${(ht / 100).toFixed(2)} €) + TVA (${(tva / 100).toFixed(2)} €) doit égaler le montant TTC (${(ttc / 100).toFixed(2)} €).`
+    return `HT (${enEuros(ht / 100)}) + TVA (${enEuros(tva / 100)}) doit égaler le montant TTC (${enEuros(ttc / 100)}).`
   }
   if (ht < 0 || tva < 0 || Math.abs(tva - Math.round((ht * tauxTVA) / 100)) > 1) {
-    return `La TVA ne correspond pas au taux de ${tauxTVA} % : pour ${(ttc / 100).toFixed(2)} € TTC, attendu HT ${canon.montantHT.toFixed(2)} € et TVA ${canon.montantTVA.toFixed(2)} €.`
+    return `La TVA ne correspond pas au taux de ${formatNombre(tauxTVA, 2)} % : pour ${enEuros(ttc / 100)} TTC, attendu HT ${enEuros(canon.montantHT)} et TVA ${enEuros(canon.montantTVA)}.`
   }
   return null
 }

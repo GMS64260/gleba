@@ -12,6 +12,10 @@
  *
  * Ces deux valeurs PEUVENT diverger : c'est attendu (cultures planifiées non
  * encore semées). L'UI doit afficher les DEUX, pas l'une à la place de l'autre.
+ *
+ * Pour l'année en cours s'y ajoutent les cultures des années passées encore en
+ * place (ail d'automne, poireaux, vivaces) : sans elles, « Cultures en place »
+ * et « Surface cultivée » tombaient à zéro au 1er janvier.
  */
 
 import prisma from '@/lib/prisma'
@@ -20,6 +24,8 @@ import type { KPIMaraichage } from './types'
 import { shiftToPrevYear } from './types'
 import { asOfDayKey, memoize } from './cache'
 import { finRecoltesYtd } from './periode-recoltes'
+import { SELECT_CULTURE_PASSEE, whereCulturesPassees } from '@/lib/cultures/cultures-reportees'
+import { estEnPlace } from '@/lib/cultures/en-place'
 import { type UniteQuantite } from '@/lib/recolte/projection'
 import {
   ajouterQuantite,
@@ -65,6 +71,7 @@ async function computeKpiMaraichage(
     recoltesN1YtdAgg,
     recoltesN1TotalAgg,
     planchesTotalAgg,
+    culturesPassees,
   ] = await Promise.all([
     // Toutes les cultures planifiées pour l'année (toutes statuts confondus).
     // Ticket #4 — On fetch aussi largeur/longueur pour fallback si la
@@ -135,9 +142,22 @@ async function computeKpiMaraichage(
         userId,
         cultures: { some: { annee: year } },
       },
-      select: { surface: true, largeur: true, longueur: true },
+      select: { id: true, surface: true, largeur: true, longueur: true },
     }),
+
+    isCurrentYear
+      ? prisma.culture.findMany({
+          where: whereCulturesPassees(userId, year),
+          select: {
+            ...SELECT_CULTURE_PASSEE,
+            plancheId: true,
+            longueur: true,
+            planche: { select: { id: true, surface: true, largeur: true, longueur: true } },
+          },
+        })
+      : [],
   ])
+  const culturesReportees = culturesPassees.filter((c) => estEnPlace(c, asOf))
 
   // Surface planifiée : somme des portions réellement allouées, plafonnée à
   // la capacité de la planche. Une culture de 10 m sur une planche de 15 m
@@ -172,6 +192,13 @@ async function computeKpiMaraichage(
     if (active) {
       ajouterSurface(surfaceCultiveePlanches, c.plancheId, c)
     }
+  }
+  const planches = new Map(planchesTotalAgg.map((p) => [p.id, p]))
+  for (const c of culturesReportees) {
+    if (!c.plancheId || !c.planche) continue
+    ajouterSurface(surfacePlanifieePlanches, c.plancheId, c)
+    ajouterSurface(surfaceCultiveePlanches, c.plancheId, c)
+    planches.set(c.plancheId, c.planche)
   }
   const sommeSurfaces = (map: Map<string, SurfacePlanche>) => {
     let total = 0
@@ -210,12 +237,13 @@ async function computeKpiMaraichage(
     recoltesParUniteYtd: recoltesYtd,
     recoltesParUniteN1Ytd: recoltesN1Ytd,
     recoltesParUniteN1Total: recoltesN1Total,
-    culturesActives: culturesActivesCount,
+    culturesActives: culturesActivesCount + culturesReportees.length,
     culturesPlanifiees: culturesAnnee.length,
+    culturesReportees: culturesReportees.length,
     culturesTerminees: culturesAnnee.filter((c) => c.terminee != null).length,
-    planchesCount: planchesTotalAgg.length,
+    planchesCount: planches.size,
     planchesSurfaceM2: round1(
-      planchesTotalAgg.reduce((sum, p) => {
+      [...planches.values()].reduce((sum, p) => {
         const s = p.surface ?? (p.largeur && p.longueur ? p.largeur * p.longueur : 0)
         return sum + s
       }, 0)

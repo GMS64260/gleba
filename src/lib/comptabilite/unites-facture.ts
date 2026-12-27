@@ -66,3 +66,15 @@ export function codeUnite(value?: string | null): string | null {
 export function descriptionUniteFacture(value?: string | null): string | null {
   return PAR_VARIANTE.get(normaliserUniteFacture(value))?.description ?? null
 }
+
+/**
+ * Unité écrite sur le PDF, accordée à la quantité : « 40 tiges », « 1 botte ».
+ * Une abréviation (kg, L, m³) ou une unité inconnue reste telle que saisie.
+ */
+export function uniteAccordee(value: string | null | undefined, quantite: number): string {
+  const brute = (value ?? '').trim()
+  const connue = PAR_VARIANTE.get(normaliserUniteFacture(brute))
+  if (!connue || brute.length <= 2) return brute
+  if (Math.abs(quantite) < 2) return connue.unite
+  return connue.variantes.find(v => v === `${connue.unite}s` || v.endsWith('aux')) ?? connue.unite
+}

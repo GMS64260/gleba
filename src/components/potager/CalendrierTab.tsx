@@ -8,6 +8,8 @@
 import { useDernierChargeur } from "@/hooks/use-chargement"
 import { TITRE_AVERTISSEMENT_CULTURE, avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
+import { noterRecolte } from "@/lib/accueil/client"
+import { formatNombre } from "@/lib/format-utils"
 import * as React from "react"
 import {
   Sprout,
@@ -45,11 +47,12 @@ import { PastilleEtat } from "@/components/accueil/PastilleEtat"
 import { BulkActions } from "@/components/calendrier/BulkActions"
 import { CalendarView } from "@/components/dashboard/CalendarView"
 import { ItpCalendarView } from "@/components/dashboard/ItpCalendarView"
+import { ErreurChargementPlanification } from "@/components/maraichage/SelecteurAnneePlanification"
 import { IrrigationAdvisor } from "@/components/meteo"
 import { format, startOfWeek, endOfWeek, addWeeks } from "date-fns"
 import { fr } from "date-fns/locale"
 import { kpiCardClass, kpiSubtleClass } from "@/lib/kpi-theme"
-import { formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
+import { formatQuantiteParUnite, saisieQuantite, type QuantiteParUnite } from "@/lib/recolte/quantites"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 
@@ -149,24 +152,26 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     }
   }, [weekOffset, year])
 
-  // Charger stats dashboard
-  React.useEffect(() => {
-    async function fetchStats() {
-      setLoadingStats(true)
-      try {
-        const res = await fetch(`/api/dashboard?year=${year}`)
-        if (res.ok) {
-          const json = await res.json()
-          setStats(json.stats)
-        }
-      } catch {
-        // silent
-      } finally {
-        setLoadingStats(false)
-      }
+  // Charger stats dashboard. En échec, les chiffres s'effacent : ni « 0 culture »,
+  // ni ceux de l'année quittée sous le nom de la nouvelle.
+  const chargerStats = React.useCallback(async (estActuelle: () => boolean) => {
+    setLoadingStats(true)
+    let lues: DashboardStats | null = null
+    try {
+      const res = await fetch(`/api/dashboard?year=${year}`)
+      if (res.ok) lues = (await res.json()).stats ?? null
+    } catch {
+      // Réseau coupé : même message que pour un refus du serveur.
     }
-    fetchStats()
+    if (!estActuelle()) return
+    setStats(lues)
+    setLoadingStats(false)
   }, [year])
+  const fetchStats = useDernierChargeur(chargerStats)
+
+  React.useEffect(() => {
+    void fetchStats()
+  }, [fetchStats, chargerStats])
 
   // Charger tâches
   // QA Camille 2026-05-15 — Bug #2 : on inclut `year` pour que l'API
@@ -200,13 +205,23 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     void fetchTaches()
   }, [fetchTaches, chargerTaches])
 
+  const [versionCalendrier, setVersionCalendrier] = React.useState(0)
+  // Arrosage noté ou annulé, depuis les tâches ou les conseils : le mois affiché le montre aussi.
   React.useEffect(() => {
     const handleIrrigationUpdated = () => {
+      setVersionCalendrier((v) => v + 1)
       void fetchTaches()
     }
     window.addEventListener("gleba:irrigation-updated", handleIrrigationUpdated)
     return () => window.removeEventListener("gleba:irrigation-updated", handleIrrigationUpdated)
   }, [fetchTaches])
+
+  // Semaine, chiffres et mois affichés ensemble montrent les mêmes cultures :
+  // une saisie dans l'un se relit dans les autres (même cause que FB-21SQQS).
+  const relireAutour = () => {
+    setVersionCalendrier((v) => v + 1)
+    void fetchStats()
+  }
 
   // Toggle tâche
   const toggleTache = async (
@@ -229,40 +244,22 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         return
       }
       setHarvestLoading(true)
-      try {
-        const recolteRes = await fetch("/api/recoltes", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ cultureId, especeId, date: new Date().toISOString(), quantite }),
-        })
-        if (!recolteRes.ok) {
-          const p = await recolteRes.json().catch(() => null)
-          toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible d'enregistrer la récolte" })
-          return
-        }
-        signalerAvertissementsRecolte(await recolteRes.json().catch(() => null), toast)
-        const cultureRes = await fetch(`/api/cultures/${cultureId}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ recolteFaite: true }),
-        })
-        if (!cultureRes.ok) {
-          const p = await cultureRes.json().catch(() => null)
-          toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible de marquer la culture comme récoltée" })
-          fetchTaches()
-          return
-        }
-        toast({
-          title: "Récolte enregistrée",
-          description: `${quantite} ${libelleUniteQuantite(unite ?? "kg", quantite)}`,
-        })
-        setPendingHarvest(null)
-        fetchTaches()
-      } catch {
-        toast({ variant: "destructive", title: "Erreur" })
-      } finally {
-        setHarvestLoading(false)
+      const resultat = await noterRecolte({ cultureId, especeId }, quantite)
+      setHarvestLoading(false)
+      if (!resultat.ok) {
+        toast({ variant: "destructive", title: "Récolte non enregistrée", description: resultat.error })
+        return
       }
+      // La récolte existe : fenêtre laissée ouverte, elle était saisie deux fois.
+      setPendingHarvest(null)
+      toast({
+        title: "Récolte enregistrée",
+        description: resultat.avertissement ?? `${formatNombre(quantite, 3)} ${libelleUniteQuantite(unite ?? "kg", quantite)}`,
+      })
+      // Un seul message tient à l'écran : le délai avant récolte passe en dernier.
+      signalerAvertissementsRecolte(resultat.reponse, toast)
+      fetchTaches()
+      relireAutour()
       return
     }
 
@@ -288,6 +285,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           [key]: prev[key].map((t) => (t.id === cultureId ? { ...t, fait: !currentValue } : t)),
         }
       })
+      relireAutour()
       if (avertissements.length > 0) {
         toast({ title: TITRE_AVERTISSEMENT_CULTURE, description: avertissements.join(" · "), duration: 15000 })
       } else {
@@ -316,6 +314,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         body: JSON.stringify({ ids, type }),
       })
       if (!res.ok) throw new Error("Échec")
+      relireAutour()
       // Une culture refusée par le serveur reste « à faire » : on recharge pour
       // défaire l'affichage optimiste. Un débordement de planche, lui, est
       // enregistré et seulement signalé (`avertissements`).
@@ -411,6 +410,13 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
 
   return (
     <div className="space-y-6">
+      {!loadingStats && !stats && (
+        <ErreurChargementPlanification
+          message={`Les chiffres du potager en ${year} n’ont pas pu être chargés.`}
+          onReessayer={() => void fetchStats()}
+          className="mb-0"
+        />
+      )}
       {/* Mini-stats */}
       <TooltipProvider delayDuration={150}>
         <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
@@ -433,7 +439,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                 </TooltipContent>
               </Tooltip>
               <CardTitle className="text-2xl">
-                {loadingStats ? "..." : stats?.culturesActives || 0}
+                {loadingStats ? "..." : stats ? stats.culturesActives : "—"}
               </CardTitle>
             </CardHeader>
             <CardContent className="pb-3 px-4">
@@ -441,9 +447,9 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                   19 total prêtait à confusion avec "19 cultures prévues" en
                   Planification. On précise le statut des 4 inactives :
                   planifiées non démarrées ou terminées. */}
-              {(() => {
-                const total = stats?.culturesTotal || 0
-                const actives = stats?.culturesActives || 0
+              {stats && (() => {
+                const total = stats.culturesTotal || 0
+                const actives = stats.culturesActives || 0
                 const delta = Math.max(0, total - actives)
                 if (delta === 0) {
                   return <p className={`text-xs ${kpiSubtleClass("neutre")}`}>sur {total} planifiée{total > 1 ? 's' : ''}</p>
@@ -478,18 +484,20 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
               <CardTitle className="text-2xl">
                 {loadingStats
                   ? "..."
-                  : `${stats?.surfaceCultivee ?? stats?.surfaceTotale ?? 0} m²`}
+                  : stats
+                    ? `${formatNombre(stats.surfaceCultivee ?? stats.surfaceTotale ?? 0, 3)} m²`
+                    : "—"}
               </CardTitle>
             </CardHeader>
             <CardContent className="pb-3 px-4">
               {stats?.surfacePlanifiee !== undefined &&
               stats.surfacePlanifiee !== (stats.surfaceCultivee ?? stats.surfaceTotale) ? (
                 <p className={`text-xs ${kpiSubtleClass("neutre")}`}>
-                  / Planifiée {stats.surfacePlanifiee} m² · {stats.planches} planches
+                  / Planifiée {formatNombre(stats.surfacePlanifiee, 3)} m² · {stats.planches} planches
                 </p>
-              ) : (
-                <p className={`text-xs ${kpiSubtleClass("neutre")}`}>{stats?.planches || 0} planches</p>
-              )}
+              ) : stats ? (
+                <p className={`text-xs ${kpiSubtleClass("neutre")}`}>{stats.planches || 0} planches</p>
+              ) : null}
             </CardContent>
           </Card>
 
@@ -517,7 +525,9 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                     tiges (2026-08-20). */}
                 {loadingStats
                   ? "..."
-                  : formatQuantiteParUnite(stats?.recoltesAnneeParUnite ?? {})}
+                  : stats
+                    ? formatQuantiteParUnite(stats.recoltesAnneeParUnite ?? {})
+                    : "—"}
               </CardTitle>
             </CardHeader>
             <CardContent className="pb-3 px-4">
@@ -532,7 +542,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                     : ""}
                 </p>
               )}
-              {aucuneRecolteN ? (
+              {!stats ? null : aucuneRecolteN ? (
                 <p className={`text-xs ${kpiSubtleClass("revenu")} italic`}>
                   Saison à venir (N-1 : {formatQuantiteParUnite(stats?.recoltesAnneePrecedenteParUnite ?? {})})
                 </p>
@@ -554,7 +564,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                     </span>
                   </div>
                   <p className={`text-xs ${kpiSubtleClass("revenu")} mt-0.5`}>
-                    (YTD vs YTD année dernière)
+                    (à la même date l&apos;an dernier)
                   </p>
                 </>
               ) : (
@@ -593,7 +603,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                       taches.plantations.filter((t) => !t.fait).length +
                       taches.recoltes.filter((t) => !t.fait).length +
                       taches.irrigation.length
-                    : 0}
+                    : "—"}
               </CardTitle>
             </CardHeader>
             <CardContent className="pb-3 px-4">
@@ -603,7 +613,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                   dont {taches.stats.enRetard} en retard
                 </p>
               ) : (
-                <p className={`text-xs ${kpiSubtleClass("alerte")}`}>tâches à faire</p>
+                <p className={`text-xs ${kpiSubtleClass("alerte")}`}>{taches || loadingTaches ? "tâches à faire" : "tâches non chargées"}</p>
               )}
             </CardContent>
           </Card>
@@ -654,7 +664,11 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           </div>
         </div>
         {calendarMode === "cultures" ? (
-          <CalendarView year={year} />
+          <CalendarView
+            year={year}
+            version={versionCalendrier}
+            onModifie={() => { void fetchTaches(); void fetchStats() }}
+          />
         ) : (
           <Card>
             <CardHeader className="pb-2">
@@ -675,7 +689,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 mb-3">
           <h2 className="text-lg font-semibold">Tâches de la semaine</h2>
           <div className="flex items-center gap-1">
-            <Button variant="ghost" size="sm" onClick={() => setWeekOffset((o) => o - 1)}>
+            <Button variant="ghost" size="sm" aria-label="Semaine précédente" onClick={() => setWeekOffset((o) => o - 1)}>
               <ChevronLeft className="h-4 w-4" />
             </Button>
             <button
@@ -692,7 +706,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                       " - " +
                       format(weekEnd, "d MMM", { locale: fr })}
             </button>
-            <Button variant="ghost" size="sm" onClick={() => setWeekOffset((o) => o + 1)}>
+            <Button variant="ghost" size="sm" aria-label="Semaine suivante" onClick={() => setWeekOffset((o) => o + 1)}>
               <ChevronRight className="h-4 w-4" />
             </Button>
           </div>
@@ -813,7 +827,12 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
               </Card>
             </div>
           </>
-        ) : null}
+        ) : (
+          <ErreurChargementPlanification
+            message="Les tâches de cette semaine n’ont pas pu être chargées."
+            onReessayer={() => void fetchTaches()}
+          />
+        )}
       </div>
       <Dialog open={pendingHarvest !== null} onOpenChange={(nextOpen) => {
         if (!nextOpen && !harvestLoading) setPendingHarvest(null)
@@ -831,9 +850,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
             <div className="relative">
               <ChampNombre
                 id="calendar-harvest-quantity"
-                inputMode="decimal"
-                min="0.01"
-                step="0.01"
+                {...saisieQuantite(pendingHarvest?.unite ?? "kg")}
                 autoFocus
                 value={harvestQuantity}
                 onChange={(e) => setHarvestQuantity(e.target.value)}

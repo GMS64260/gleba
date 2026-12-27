@@ -22,6 +22,7 @@
 
 import { normalizeReferentielKey, normalizeVarieteName } from "@/lib/normalize"
 import { visibiliteReferentiel } from "@/lib/referentiel-communaute"
+import { choisirEspeceArbre, type EspeceCandidate } from "./espece-arbre"
 
 export interface VarieteCandidate {
   id: string
@@ -89,4 +90,59 @@ export function whereVarietesCandidates(arbres: readonly ArbreVarieteSaisie[], u
 /** Libellé à proposer dans le champ Variété d'un arbre : le nom affiché, jamais un cuid. */
 export function libelleVarieteOption(v: { id: string; nom?: string | null }): string {
   return v.nom?.trim() || v.id
+}
+
+/** Espèce désignée par une saisie : son identifiant au catalogue, à défaut le texte normalisé. */
+export function cleEspeceSaisie(saisie: string | null | undefined, especes: EspeceCandidate[], userId: string): string {
+  const texte = saisie?.trim()
+  if (!texte) return ""
+  return choisirEspeceArbre(texte, especes, userId).especeId ?? normalizeReferentielKey(texte)
+}
+
+/**
+ * Variétés à proposer pour une espèce : celles du référentiel, et celles déjà
+ * saisies sur des arbres de la MÊME espèce. Un prunier ne propose plus les
+ * pommes du verger. Sans espèce choisie, tout est proposé.
+ */
+export function varietesAProposer({ espece, referentiel, arbres, especes, userId }: {
+  espece: string | null | undefined
+  referentiel: readonly { id: string; nom?: string | null; especeId: string }[]
+  arbres: readonly { variete: string | null; espece: string | null; especeId?: string | null }[]
+  especes: EspeceCandidate[]
+  userId: string
+}): string[] {
+  const cle = cleEspeceSaisie(espece, especes, userId)
+  // Une espèce revient sur beaucoup d'arbres : elle n'est résolue qu'une fois.
+  const cles = new Map<string, string>()
+  const cleArbre = (a: { espece: string | null; especeId?: string | null }) => {
+    if (a.especeId) return a.especeId
+    const texte = a.espece ?? ""
+    if (!cles.has(texte)) cles.set(texte, cleEspeceSaisie(texte, especes, userId))
+    return cles.get(texte)!
+  }
+  return [...new Set([
+    ...referentiel.filter((v) => !cle || v.especeId === cle).map(libelleVarieteOption),
+    ...arbres.filter((a) => !cle || cleArbre(a) === cle).map((a) => a.variete?.trim()).filter((v): v is string => Boolean(v)),
+  ])]
+}
+
+/**
+ * L'espèce a changé depuis que la variété a été choisie, et rien ne dit que
+ * cette variété existe chez la nouvelle : l'écran demande de la confirmer.
+ */
+export function varieteAConfirmer({ variete, choisiePour, espece, proposees, especes, userId }: {
+  variete: string | null | undefined
+  /** Espèce affichée quand la variété a été choisie, ou enregistrée. */
+  choisiePour: string | null | undefined
+  espece: string | null | undefined
+  proposees: readonly string[]
+  especes: EspeceCandidate[]
+  userId: string
+}): boolean {
+  const nom = variete?.trim()
+  const avant = cleEspeceSaisie(choisiePour, especes, userId)
+  const apres = cleEspeceSaisie(espece, especes, userId)
+  if (!nom || !avant || !apres || avant === apres) return false
+  const cle = normalizeVarieteName(nom)
+  return !proposees.some((v) => normalizeVarieteName(v) === cle)
 }

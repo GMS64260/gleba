@@ -28,6 +28,7 @@ import {
   lignePdfEstTronquee,
   type ColonnePdf,
 } from '@/lib/pdf-table'
+import { formatNombrePdf } from '@/lib/format-utils'
 
 type LigneSoin = {
   date: string
@@ -38,6 +39,7 @@ type LigneSoin = {
   voie: string
   motif: string
   attenteLait: string
+  attenteOeufs: string
   attenteViande: string
   administrations: string
   ordonnance: string
@@ -200,6 +202,7 @@ export async function GET(request: NextRequest) {
         voie: soin.voie || '—',
         motif: soin.motif || soin.description || '—',
         attenteLait: soin.finAttenteLait ? new Date(soin.finAttenteLait).toLocaleDateString('fr-FR') : '—',
+        attenteOeufs: soin.finAttenteOeufs ? new Date(soin.finAttenteOeufs).toLocaleDateString('fr-FR') : '—',
         attenteViande: soin.finAttenteViande ? new Date(soin.finAttenteViande).toLocaleDateString('fr-FR') : '—',
         administrations: `${realisees}/${soin.injections.length || 1}`,
         ordonnance: soin.ordonnanceUrl ? 'Oui' : 'Non',
@@ -214,10 +217,11 @@ export async function GET(request: NextRequest) {
       { titre: 'Dose', x: 362, largeur: 48, valeur: (ligne) => ligne.dose },
       { titre: 'Voie', x: 413, largeur: 40, valeur: (ligne) => ligne.voie },
       { titre: 'Motif', x: 456, largeur: 85, valeur: (ligne) => ligne.motif },
-      { titre: 'Att. lait', x: 544, largeur: 53, valeur: (ligne) => ligne.attenteLait },
-      { titre: 'Att. viande', x: 600, largeur: 53, valeur: (ligne) => ligne.attenteViande },
-      { titre: 'Adm.', x: 656, largeur: 50, valeur: (ligne) => ligne.administrations },
-      { titre: 'Vétérinaire', x: 709, largeur: 78, valeur: (ligne) => ligne.veterinaire },
+      { titre: 'Att. lait', x: 544, largeur: 42, valeur: (ligne) => ligne.attenteLait },
+      { titre: 'Att. œufs', x: 589, largeur: 42, valeur: (ligne) => ligne.attenteOeufs },
+      { titre: 'Att. viande', x: 634, largeur: 46, valeur: (ligne) => ligne.attenteViande },
+      { titre: 'Adm.', x: 683, largeur: 26, valeur: (ligne) => ligne.administrations },
+      { titre: 'Vétérinaire', x: 712, largeur: 75, valeur: (ligne) => ligne.veterinaire },
       { titre: 'Ord.', x: 790, largeur: 22, valeur: (ligne) => ligne.ordonnance },
     ]
     let y = dessinerEnteteTableauPdf(doc, colonnes, 120)
@@ -307,7 +311,7 @@ export async function GET(request: NextRequest) {
     for (const s of pharmacie) {
       const peremption = s.datePeremption ? s.datePeremption.toLocaleDateString('fr-FR') : 'non renseignée'
       ligneListe(
-        `${s.produit?.nom || s.produitId}${s.produit?.amm ? ` · ${s.produit.amm}` : ''} · lot ${s.numeroLot} · ${s.quantite} ${s.unite} · péremption ${peremption} · ordonnance ${s.ordonnanceUrl ? 'oui' : 'non'}`,
+        `${s.produit?.nom || s.produitId}${s.produit?.amm ? ` · ${s.produit.amm}` : ''} · lot ${s.numeroLot} · ${formatNombrePdf(Number(s.quantite), 3)} ${s.unite} · péremption ${peremption} · ordonnance ${s.ordonnanceUrl ? 'oui' : 'non'}`,
         `Inventaire de la pharmacie ${year} · suite`,
       )
     }
@@ -320,7 +324,7 @@ export async function GET(request: NextRequest) {
         .text('Le tableau conserve une hauteur de ligne lisible. Les valeurs intégrales sont reproduites ci-dessous.')
       y = doc.y + 12
       for (const ligneSoin of lignesTronquees) {
-        const contenu = `${ligneSoin.date} · ${ligneSoin.type} · ${ligneSoin.cible} · ${ligneSoin.produit} · dose ${ligneSoin.dose} · voie ${ligneSoin.voie} · motif ${ligneSoin.motif} · attente lait ${ligneSoin.attenteLait} · attente viande ${ligneSoin.attenteViande} · administrations ${ligneSoin.administrations} · vétérinaire ${ligneSoin.veterinaire} · ordonnance ${ligneSoin.ordonnance}`
+        const contenu = `${ligneSoin.date} · ${ligneSoin.type} · ${ligneSoin.cible} · ${ligneSoin.produit} · dose ${ligneSoin.dose} · voie ${ligneSoin.voie} · motif ${ligneSoin.motif} · attente lait ${ligneSoin.attenteLait} · attente œufs ${ligneSoin.attenteOeufs} · attente viande ${ligneSoin.attenteViande} · administrations ${ligneSoin.administrations} · vétérinaire ${ligneSoin.veterinaire} · ordonnance ${ligneSoin.ordonnance}`
         doc.font('Helvetica').fontSize(8)
         const hauteur = doc.heightOfString(contenu, { width: 760 }) + 7
         if (y + hauteur > 535) {

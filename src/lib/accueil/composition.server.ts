@@ -1,4 +1,5 @@
-import { filtreArbresVivants } from "@/lib/verger/arbres-vivants"
+import { filtreArbresVivants, filtreCiblesVivantes } from "@/lib/verger/arbres-vivants"
+import { SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 /**
  * Composition serveur de l'accueil v2 (« La ferme d'abord », bento) : la
  * liste Aujourd'hui classée par urgence, l'état du jour des planches pour la
@@ -28,8 +29,10 @@ import { getTachesPotager } from "@/lib/taches-potager"
 import { getKpiCompta, getKpiMaraichage } from "@/lib/kpi"
 import { chargerAgendaElevage } from "@/lib/elevage/agenda.server"
 import { chargerDeclarationsReglementaires } from "@/lib/elevage/declarations-reglementaires.server"
-import { DEFAULT_MODULES_ACTIFS, sanitizeModulesActifs, type ModuleId } from "@/lib/modules"
+import type { ModuleId } from "@/lib/modules"
+import { lireModulesActifs } from "@/lib/modules-actifs.server"
 import { formatMontantDevise } from "@/lib/format-utils"
+import { lignesAuCentime } from "@/lib/comptabilite/arrondi"
 import { chargerEncoursCompta } from "@/lib/comptabilite/encours"
 import { chargerFacturesRevenus, whereVentesRevenus } from "@/lib/kpi/compta"
 import { ventilerRevenusParDevise } from "@/lib/comptabilite/ventilation-revenus"
@@ -49,17 +52,14 @@ import {
 } from "./classement"
 import { echeanceDuJour, etatEcheance, hrefEcheance } from "./elevage"
 import { recolteDominante } from "./reperes"
+import { estCultureDuPlan, SELECT_CULTURE_DU_PLAN, whereCulturesDuPlan } from "@/lib/cultures/cultures-du-plan"
+import { croissanceCulture } from "@/lib/plan-croissance"
 import { mutationEtapeCulture } from "./mutations"
 import { regrouperLotsVerger } from "./verger"
 import { projeterParcelles } from "./carte"
 import { TUILES_OPTIONNELLES, type IdTuile } from "./disposition"
 import { libelleTypeIntervention } from "@/lib/interventions/types"
-
-/** Une variété de repli (« Non spécifiée ») n'est pas une information à afficher. */
-function varieteAffichable(nom: string | null | undefined): string {
-  if (!nom) return ""
-  return /non sp[ée]cifi/i.test(nom) ? "" : nom
-}
+import { varieteAffichable } from "@/lib/cultures/label"
 import type {
   AccueilAujourdhui,
   ElementAujourdhui,
@@ -91,24 +91,7 @@ const PLANCHE_LONGUEUR_DEFAUT = 2
 const HORIZON_ELEVAGE_JOURS = 7
 
 async function lireModulesAffichables(acteurId: string, restriction: ModuleId[] | null | undefined): Promise<ModuleId[]> {
-  let modules: ModuleId[] = DEFAULT_MODULES_ACTIFS
-  try {
-    const pref = await prisma.userPreference.findUnique({
-      where: { userId_key: { userId: acteurId, key: "modulesActifs" } },
-      select: { value: true },
-    })
-    if (pref) {
-      let valeur: unknown
-      try {
-        valeur = JSON.parse(pref.value)
-      } catch {
-        valeur = pref.value
-      }
-      modules = sanitizeModulesActifs(valeur)
-    }
-  } catch (e) {
-    console.error("[accueil] préférence modulesActifs illisible :", e)
-  }
+  const modules = await lireModulesActifs(acteurId)
   // Les modules d'un membre organisent l'affichage ; la restriction de
   // l'exploitation (propriétaire) s'y ajoute. Aucun n'est une autorisation.
   return restriction ? modules.filter((m) => restriction.includes(m)) : modules
@@ -226,11 +209,10 @@ export async function composerAujourdhui(
               largeur: true,
               longueur: true,
               rotation2D: true,
-              // Même définition de « culture en place » que GET /api/jardin :
-              // année courante non terminée, ou vivace non terminée.
+              // Mêmes cultures que le plan (GET /api/jardin).
               cultures: {
-                where: { userId, terminee: null, OR: [{ annee }, { espece: { vivace: true } }] },
-                select: { id: true },
+                where: whereCulturesDuPlan(userId, annee),
+                select: SELECT_CULTURE_DU_PLAN,
               },
             },
           }),
@@ -305,9 +287,22 @@ export async function composerAujourdhui(
     pousser("haute", "attention")
   }
 
-  // ── Tâches du calendrier : du jour ou en retard ───────────────────────
+  // ── Tâches du calendrier : du jour, déjà passées ou en retard ─────────
+  // Une tâche prévue plus tôt dans la semaine, ou une récolte dont la fenêtre
+  // court encore, n'est pas « en retard » (`retardJours` à 0) mais reste à
+  // faire : sans elle, la liste annonçait « Rien d'urgent » dès le lendemain.
+  const joursDepuis = (date: string) => {
+    if (!date) return 0
+    const d = new Date(date)
+    return Math.round((debutJour.getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86_400_000)
+  }
   const estDuJourOuEnRetard = (t: { date: string; fait: boolean; retardJours: number }) =>
-    !t.fait && (t.retardJours > 0 || (t.date !== "" && jourLocalISO(new Date(t.date)) === aujourdhui))
+    !t.fait && (t.retardJours > 0 || (t.date !== "" && joursDepuis(t.date) >= 0))
+  const quand = (t: { date: string; retardJours: number }, prevu: string) => {
+    const jours = joursDepuis(t.date)
+    if (t.retardJours > 0 || jours <= 0) return libelleRetard(t.retardJours)
+    return jours === 1 ? `${prevu} hier` : `${prevu} il y a ${jours} j`
+  }
 
   if (taches) {
     for (const r of taches.recoltes.filter(estDuJourOuEnRetard)) {
@@ -318,7 +313,7 @@ export async function composerAujourdhui(
         module: "maraichage",
         etat: etatPourRetard(r.retardJours, { critiqueApres: 21 }),
         titre: `Récolter ${r.especeNom}${r.plancheId ? ` ${r.plancheId}` : ""}`,
-        meta: [r.retardJours > 0 ? `prête depuis ${r.retardJours} j` : "prête aujourd'hui", varieteAffichable(r.varieteNom)].filter(Boolean),
+        meta: [joursDepuis(r.date) > 0 ? `prête depuis ${joursDepuis(r.date)} j` : "prête aujourd'hui", varieteAffichable(r.varieteNom)].filter(Boolean),
         action: {
           libelle: "Récolter",
           href: "/maraichage/recoltes",
@@ -336,7 +331,7 @@ export async function composerAujourdhui(
         etat: etatPourRetard(s.retardJours),
         titre: `Semer ${s.especeNom}${s.plancheId ? ` ${s.plancheId}` : ""}`,
         // Hors de la fenêtre de l'ITP : dit sur la ligne, sans toucher au retard.
-        meta: [libelleRetard(s.retardJours), s.horsSaison ? "hors saison ITP" : "", varieteAffichable(s.varieteNom)].filter(Boolean),
+        meta: [quand(s, "prévu"), s.horsSaison ? "hors saison ITP" : "", varieteAffichable(s.varieteNom)].filter(Boolean),
         action: {
           libelle: "Fait",
           href: "/taches",
@@ -353,7 +348,7 @@ export async function composerAujourdhui(
         module: "maraichage",
         etat: etatPourRetard(p.retardJours),
         titre: `Planter ${p.especeNom}${p.plancheId ? ` ${p.plancheId}` : ""}`,
-        meta: [libelleRetard(p.retardJours), p.horsSaison ? "hors saison ITP" : "", varieteAffichable(p.varieteNom)].filter(Boolean),
+        meta: [quand(p, "prévue"), p.horsSaison ? "hors saison ITP" : "", varieteAffichable(p.varieteNom)].filter(Boolean),
         action: {
           libelle: "Fait",
           href: "/taches",
@@ -416,7 +411,7 @@ export async function composerAujourdhui(
         etat: d.statut === "HORS_DELAI" ? "critique" : etatPourRetard(retard, { critiqueApres: 0 }),
         titre: `Déclarer ${d.libelle}`,
         meta: [d.organisme, retard > 0 ? `hors délai depuis ${retard} j` : d.joursRestants === 0 ? "dernier jour" : `sous ${d.joursRestants} j`],
-        action: { libelle: "Ouvrir", href: "/elevage?tab=alimentation&sub=registre" },
+        action: { libelle: "Ouvrir", href: `/elevage?tab=alimentation&sub=registre&annee=${annee}` },
         retardJours: retard,
         plancheIds: [],
       })
@@ -435,7 +430,8 @@ export async function composerAujourdhui(
         etat: "ok",
         titre: `Facture ${f.clientNom}`,
         meta: ["brouillon prêt", montant],
-        action: { libelle: "Envoyer", href: "/comptabilite/factures" },
+        // La facture elle-même, quel que soit son exercice : la page s'ouvrait sur les impayées de l'année en cours.
+        action: { libelle: "Ouvrir", href: `/comptabilite/factures?id=${f.id}` },
         retardJours: 0,
         plancheIds: [],
       })
@@ -454,7 +450,7 @@ export async function composerAujourdhui(
       etat: etatPourRetard(retard, { critiqueApres: 30 }),
       titre: `Relancer ${f.clientNom}`,
       meta: [f.numero, `échue depuis ${retard} j`, montantPiece(resteDu, monnaieParFacture.get(f.id) ?? null)],
-      action: { libelle: "Ouvrir", href: "/comptabilite/factures" },
+      action: { libelle: "Ouvrir", href: `/comptabilite/factures?id=${f.id}` },
       retardJours: retard,
       plancheIds: [],
     })
@@ -465,7 +461,9 @@ export async function composerAujourdhui(
   const plan: PlanVignetteDonnees = {
     placementsAutomatiques: positionnement.placements.length,
     planches: positionnement.planches.map((p) => {
-      let etat: EtatPlanche = p.cultures.length > 0 ? "en-place" : "libre"
+      // En place aujourd'hui, comme le plan la dessine : une culture seulement
+      // prévue pour le printemps n'occupe pas encore sa planche.
+      let etat: EtatPlanche = p.cultures.some((c) => estCultureDuPlan(c, annee) && croissanceCulture(c, maintenant) !== null) ? "en-place" : "libre"
       if (planchesAArroser.has(p.id)) etat = "arroser"
       else if (planchesARecolter.has(p.id)) etat = "recolter"
       return {
@@ -490,12 +488,13 @@ export async function composerAujourdhui(
         ...[...taches.semis, ...taches.plantations, ...taches.recoltes].filter((t) => !t.fait),
         ...taches.irrigation,
       ]
-    : []
+    : null
   const reperes: ReperesAccueil = {
     maraichage: kpiMaraichage
       ? {
           culturesActives: kpiMaraichage.culturesActives,
           culturesPlanifiees: kpiMaraichage.culturesPlanifiees,
+          culturesReportees: kpiMaraichage.culturesReportees,
           culturesTerminees: kpiMaraichage.culturesTerminees,
           surfaceCultiveeM2: Math.round(kpiMaraichage.surfaceCultiveeM2),
           planchesCount: kpiMaraichage.planchesCount,
@@ -507,14 +506,15 @@ export async function composerAujourdhui(
           beneficeYtd: totalArrondi(kpiCompta.beneficeYtdParDevise),
           beneficeYtdParDevise: kpiCompta.beneficeYtdParDevise,
           margePercentYtd: kpiCompta.margePercentYtd === null ? null : Math.round(kpiCompta.margePercentYtd),
-          nbRevenusNonPayes: kpiCompta.nbRevenusNonPayes,
+          // Toutes années, comme l'onglet Impayées : une créance de décembre reste due en janvier.
+          nbRevenusNonPayes: encours?.creances.items.length ?? kpiCompta.nbRevenusNonPayes,
           devise,
         }
       : null,
-    semaine: {
-      aFaire: tachesSemaine.length,
-      enRetard: taches?.stats.enRetard ?? 0,
-    },
+    // Tâches illisibles (source en erreur) : ni « 0 tâche » ni « rien en retard ».
+    semaine: taches && tachesSemaine
+      ? { aFaire: tachesSemaine.length, enRetard: taches.stats.enRetard }
+      : maraichageActif ? null : { aFaire: 0, enRetard: 0 },
   }
 
   // ── Tuiles optionnelles (catalogue) : composées seulement si demandées ──
@@ -595,7 +595,7 @@ export async function composerAujourdhui(
           async () =>
             regrouperLotsVerger(
               await prisma.operationArbre.findMany({
-                where: { userId, arbre: filtreArbresVivants(userId), fait: false, abandonneeLe: null },
+                where: { userId, AND: [filtreCiblesVivantes(userId)], fait: false, abandonneeLe: null },
                 select: {
                   id: true,
                   type: true,
@@ -605,7 +605,9 @@ export async function composerAujourdhui(
                   dateLimite: true,
                   abandonneeLe: true,
                   fait: true,
+                  effectifConcerne: true,
                   arbre: { select: { id: true, nom: true } },
+                  lotArbres: { select: SELECT_LOT_CIBLE },
                 },
                 orderBy: { datePrevue: "asc" },
                 take: 500,
@@ -663,7 +665,7 @@ export async function composerAujourdhui(
               chargerFacturesRevenus(userId, debutMois, finJour),
             ])
             const lignes = [
-              ...dernieres.map((v) => ({
+              ...lignesAuCentime(dernieres, "montant").map((v) => ({
                 id: `vente-${v.id}`,
                 date: v.date,
                 description: v.description,
@@ -672,7 +674,7 @@ export async function composerAujourdhui(
                 paye: v.paye,
                 monnaie: monnaieVente(v, devise),
               })),
-              ...dernieresFactures.map((f) => ({
+              ...lignesAuCentime(dernieresFactures, "totalTTC").map((f) => ({
                 id: `facture-${f.id}`,
                 date: f.date,
                 description: `${f.type === "avoir" ? "Avoir" : "Facture"} ${f.numero}${f.objet ? ` · ${f.objet}` : ""}`,
@@ -687,7 +689,7 @@ export async function composerAujourdhui(
             // Total du mois devise par devise (pièce : devise figée ; vente sans
             // contexte figé : devise courante), jamais additionnées.
             const totalMoisParDevise = ventilerRevenusParDevise(
-              ventesMois, facturesMois,
+              lignesAuCentime(ventesMois, "montant"), facturesMois,
               (v) => monnaieVente(v, devise),
               (f) => monnaieFacture(f.emetteurSnapshot, f.date),
               devise,

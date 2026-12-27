@@ -10,9 +10,9 @@ export async function GET() {
     openapi: "3.1.0",
     info: {
       title: "API Élevage Gleba",
-      version: "2026-12-22",
+      version: "2026-12-25",
       description:
-        "Contrat des principales données d'élevage. Les routes applicatives utilisent la session Gleba ; le point d'entrée MCP utilise un jeton Bearer Gleba révocable.",
+        "Contrat des principales données d'élevage. Les routes applicatives utilisent la session Gleba ; une application extérieure se connecte à /mcp avec son propre jeton, que l'éleveur peut retirer.",
     },
     servers: [{ url: "https://gleba.fr", description: "Production" }],
     security: [{ sessionCookie: [] }],
@@ -74,15 +74,11 @@ export async function GET() {
           },
         },
       },
-      "/api/mcp": {
-        get: {
-          summary: "Lister les outils MCP, dont les outils Élevage",
-          security: [{ mcpBearer: [] }],
-          responses: { "200": jsonResponse, "401": jsonResponse, "429": jsonResponse },
-        },
+      "/mcp": {
         post: {
-          summary: "Exécuter un outil MCP",
-          description: "Corps : { tool, args, section: \"elevage\" }. Les outils d'écriture demandent une confirmation dans le client appelant.",
+          summary: "Connecter une application par le protocole MCP, outils Élevage compris",
+          description:
+            "Message JSON-RPC du protocole MCP : un client MCP l'écrit pour vous. « tools/list » donne les outils ouverts, « tools/call » en exécute un. Une suppression ou un changement en masse renvoie d'abord ce qui va changer et attend un accord.",
           security: [{ mcpBearer: [] }],
           requestBody: {
             required: true,
@@ -90,17 +86,28 @@ export async function GET() {
               "application/json": {
                 schema: {
                   type: "object",
-                  required: ["tool"],
+                  required: ["jsonrpc", "method"],
                   properties: {
-                    tool: { type: "string" },
-                    args: { type: "object", additionalProperties: true },
-                    section: { type: "string", enum: ["elevage"] },
+                    jsonrpc: { type: "string", enum: ["2.0"] },
+                    id: { type: ["string", "integer"] },
+                    method: { type: "string" },
+                    params: { type: "object", additionalProperties: true },
                   },
                 },
               },
             },
           },
-          responses: { "200": jsonResponse, "400": jsonResponse, "401": jsonResponse, "429": jsonResponse },
+          responses: {
+            "200": {
+              description: "Réponse JSON-RPC, en JSON ou en flux d'événements",
+              content: { ...jsonResponse.content, "text/event-stream": { schema: { type: "string" } } },
+            },
+            "202": { description: "Notification reçue, sans corps" },
+            "400": jsonResponse,
+            "401": jsonResponse,
+            "403": jsonResponse,
+            "429": jsonResponse,
+          },
         },
       },
     },
@@ -116,7 +123,7 @@ export async function GET() {
           type: "http",
           scheme: "bearer",
           bearerFormat: "glb_*",
-          description: "Jeton créé et révocable depuis Paramètres > Intégrations/API.",
+          description: "Jeton personnel, créé et retiré dans Paramètres > Connexions.",
         },
       },
       schemas: {

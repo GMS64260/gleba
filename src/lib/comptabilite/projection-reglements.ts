@@ -3,14 +3,16 @@ import {
   cleFacture,
   cleMiroirReglement,
   cleSourceReglement,
-  commandeAnnuleePar,
+  estAcompteReservation,
+  estIndemnite,
+  venteAnnuleePar,
   type IdentiteMiroir,
 } from './cle-reglement'
 import { enCentimes } from './monnaie'
 import prisma from '@/lib/prisma'
 import { chargerMontantsNetsCaisse } from '@/lib/caisse/creances'
 import type { DbReglement } from './cibles-reglement'
-import { chargerNetsCommandesAnnulees, netCommandeAnnulee } from './commandes-annulees'
+import { chargerNetsVentesAnnulees, netVenteAnnulee } from './commandes-annulees'
 
 async function chargerProjectionMiroirs(
   userId: string,
@@ -28,10 +30,10 @@ async function chargerProjectionMiroirs(
     ])
     // Lues APRÈS le journal : une annulation validée entre les deux lectures
     // laisse un reste à payer nul, jamais une créance qui n'existe plus.
-    const netsCommandes = nature === 'vente'
-      ? await chargerNetsCommandesAnnulees(db, userId, lignes, borne)
-      : new Map<number, number>()
-    return { suivis, nets, netsCommandes }
+    const netsAnnulees = nature === 'vente'
+      ? await chargerNetsVentesAnnulees(db, userId, lignes, borne)
+      : new Map<string, number>()
+    return { suivis, nets, netsAnnulees }
   }
   // Les avoirs et le journal de règlements doivent voir le même remboursement validé.
   if (nature === 'vente' && lignes.some((l) => l.sourceType === 'caisse' && l.sourceRef)) {
@@ -39,19 +41,19 @@ async function chargerProjectionMiroirs(
   }
   return lire(prisma)
 }
-/** Écriture qui en corrige une autre : elle ne se règle pas à part (remboursement de caisse, commande annulée). */
+/** Écriture qui en corrige une autre : elle ne se règle pas à part (remboursement de caisse, commande ou réservation annulée, somme gardée). */
 const estCorrection = (m: { sourceType: string | null; sourceRef?: string | null }) =>
-  m.sourceType === 'caisse_avoir' || commandeAnnuleePar(m) != null
+  m.sourceType === 'caisse_avoir' || venteAnnuleePar(m) != null
 
 /** Montant net d'une vente corrigée, en centimes ; `undefined` si rien ne la corrige à cette date. */
 function netCorrige(
   m: IdentiteMiroir,
   montant: number,
   nets: ReadonlyMap<string, number>,
-  netsCommandes: ReadonlyMap<number, number>,
+  netsAnnulees: ReadonlyMap<string, number>,
 ): number | undefined {
   if (m.sourceType === 'caisse' && m.sourceRef) return nets.get(m.sourceRef) ?? enCentimes(montant)
-  return netCommandeAnnulee(netsCommandes, m)
+  return netVenteAnnulee(netsAnnulees, m)
 }
 
 export async function enrichirFacturesReglements<T extends { id: number; totalTTC: number }>(
@@ -78,11 +80,11 @@ export async function enrichirMiroirsReglements<T extends IdentiteMiroir & { mon
   lignes: T[],
   borne?: Date,
 ) {
-  const {suivis,nets,netsCommandes}=await chargerProjectionMiroirs(userId,nature,lignes,lignes.map(l=>cleMiroirReglement(nature,l)),borne)
+  const {suivis,nets,netsAnnulees}=await chargerProjectionMiroirs(userId,nature,lignes,lignes.map(l=>cleMiroirReglement(nature,l)),borne)
   return lignes.map((l) => {
     const s = suivis.get(cleMiroirReglement(nature, l))
     const correction=nature==='vente'&&estCorrection(l)
-    const net=nature==='vente'?netCorrige(l,l.montant,nets,netsCommandes):undefined
+    const net=nature==='vente'?netCorrige(l,l.montant,nets,netsAnnulees):undefined
     const original=net!==undefined
     const reference=net??enCentimes(l.montant)
     return {
@@ -90,6 +92,8 @@ export async function enrichirMiroirsReglements<T extends IdentiteMiroir & { mon
       ...(correction?{reglementsDisponibles:false}:{}),
       montantRegle: !correction&&s ? s.regleCentimes / 100 : null,
       resteAPayer: correction?0:(s||original)?Math.max(0,reference-(s?.regleCentimes??0))/100:null,
+      /** Reçu au-delà de ce que la vente vaut encore (annulée, remboursée en partie) : à rendre au client. */
+      aRendre: correction||!s?0:Math.max(0,s.regleCentimes-reference)/100,
     }
   })
 }
@@ -139,7 +143,7 @@ export async function enrichirLignesReglements<
     const m=(l.source==='VenteManuelle'||l.source==='DepenseManuelle')?parId.get(l.sourceId):null
     return m?[{...m,montant:l.montant}]:[]
   })
-  const {suivis,nets,netsCommandes}=await chargerProjectionMiroirs(userId,nature,presents,lignes
+  const {suivis,nets,netsAnnulees}=await chargerProjectionMiroirs(userId,nature,presents,lignes
       .filter((l) => l.comptable !== false)
       .map(cle)
       .filter(Boolean))
@@ -147,15 +151,18 @@ export async function enrichirLignesReglements<
     const s = suivis.get(cle(l))
     const m=l.source==='VenteManuelle'?parId.get(l.sourceId):null
     const correction=nature==='vente'&&!!m&&estCorrection(m)
-    const net=nature==='vente'&&m?netCorrige(m,l.montant,nets,netsCommandes):undefined
+    // Somme gardée : une recette déjà reçue, sur la vente d'origine.
+    const gardee=!!m&&estIndemnite(m)
+    const net=nature==='vente'&&m?netCorrige(m,l.montant,nets,netsAnnulees):undefined
     const original=net!==undefined
     const reference=net??enCentimes(l.montant)
     return {
       ...l,
-      // Vente d'une commande annulée, ou l'écriture qui l'annule : ni « encaissée » ni « à encaisser ».
-      ...(m&&(commandeAnnuleePar(m)!=null||netCommandeAnnulee(netsCommandes,m)!==undefined)?{annulee:true as const}:{}),
-      reglementsDisponibles: correction?false:l.reglementsDisponibles ?? !(l.source === 'VenteManuelle' && parId.get(l.sourceId)?.sourceType === 'reservation_elevage'),
-      montantRegle: !correction&&s ? s.regleCentimes / 100 : null,
+      // Vente annulée, ou l'écriture qui l'annule : ni « encaissée » ni « à encaisser ». Une
+      // vente annulée en partie garde ce qui en a été payé : elle se lit comme les autres.
+      ...(m&&!gardee&&(venteAnnuleePar(m)!=null||netVenteAnnulee(netsAnnulees,m)===0)?{annulee:true as const}:{}),
+      reglementsDisponibles: correction?false:l.reglementsDisponibles ?? !(m&&estAcompteReservation(m)&&net===undefined),
+      montantRegle: gardee ? l.montant : !correction&&s ? s.regleCentimes / 100 : null,
       resteAPayer:
         correction?0:(s||original) && !l.facture && !l.factureId
           ? Math.max(0, reference - (s?.regleCentimes??0)) / 100

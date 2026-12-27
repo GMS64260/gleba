@@ -1,7 +1,7 @@
 "use client"
 
 import { useDevise } from "@/hooks/use-devise"
-import { formatMontantDevise } from "@/lib/format-utils"
+import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
 
 /**
  * Page Traçabilité reglementaire
@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { AppHeader } from "@/components/shell/AppHeader"
+import { ErreurChargementPlanification } from "@/components/maraichage/SelecteurAnneePlanification"
 import { libelleTypeIntervention } from "@/lib/interventions/types"
 import { libelleTypeSoin, optionsFiltreTypeSoin } from "@/lib/elevage/types-soin"
 import {
@@ -158,6 +159,7 @@ interface CultureEntry {
     date: string
     type: string
     description: string
+    precision?: string
     details?: Record<string, unknown>
   }[]
   notes: string | null
@@ -323,6 +325,9 @@ function TraçabilitéContent() {
   const { data: session } = useSession()
   const [activeTab, setActiveTab] = React.useState<TabId>(REGISTRE_PAR_DEFAUT)
   const [refusRegistre, setRefusRegistre] = React.useState<string | null>(null)
+  // Lecture en échec : dite à l'écran, jamais montrée comme un registre vide.
+  const [lectureEchouee, setLectureEchouee] = React.useState(false)
+  const [essai, setEssai] = React.useState(0)
   const [selectedYear, setSelectedYear] = React.useState(currentYearNow)
   // Ticket QA cmvntzwng — registre et année vivent dans l'URL
   // (`?registre=culture&annee=2027`) pour survivre à un rechargement ou à un
@@ -372,12 +377,23 @@ function TraçabilitéContent() {
   // l'hydratation échouait sur ce texte dès le lendemain (React #418,
   // 2026-10-25). Relue juste avant l'impression, le jour ayant pu changer.
   const [dateEdition, setDateEdition] = React.useState<string | null>(null)
+  // À l'impression, toutes les cultures sont dépliées : repliées, elles
+  // sortaient sans leur chronologie, donc sans apport ni traitement.
+  const [impression, setImpression] = React.useState(false)
   React.useEffect(() => {
     const dater = () => new Date().toLocaleDateString("fr-FR")
     setDateEdition(dater())
-    const avantImpression = () => flushSync(() => setDateEdition(dater()))
+    const avantImpression = () => flushSync(() => {
+      setDateEdition(dater())
+      setImpression(true)
+    })
+    const apresImpression = () => setImpression(false)
     window.addEventListener("beforeprint", avantImpression)
-    return () => window.removeEventListener("beforeprint", avantImpression)
+    window.addEventListener("afterprint", apresImpression)
+    return () => {
+      window.removeEventListener("beforeprint", avantImpression)
+      window.removeEventListener("afterprint", apresImpression)
+    }
   }, [])
 
   const handlePhytoExport = React.useCallback(
@@ -402,7 +418,7 @@ function TraçabilitéContent() {
     // ou d'une autre année ne remplace plus le registre affiché.
     let actif = true
     const refusDe = async (res: Response) => {
-      if (res.status !== 403) return
+      if (res.status !== 403) throw new Error(`HTTP ${res.status}`)
       const message = await messageErreurReponse(res)
       if (actif) setRefusRegistre(message)
     }
@@ -414,6 +430,7 @@ function TraçabilitéContent() {
     const fetchData = async () => {
       setLoading(true)
       setRefusRegistre(null)
+      setLectureEchouee(false)
       // Le registre de l'onglet demandé est vidé avant la lecture : s'il échoue,
       // celui d'une autre année ne reste pas affiché ni imprimable sous la nouvelle.
       if (activeTab === "phyto") setPhytoData(null)
@@ -436,6 +453,7 @@ function TraçabilitéContent() {
         }
       } catch (err) {
         console.error("Erreur chargement tracabilite:", err)
+        if (actif) setLectureEchouee(true)
       } finally {
         if (actif) setLoading(false)
       }
@@ -443,7 +461,7 @@ function TraçabilitéContent() {
 
     fetchData()
     return () => { actif = false }
-  }, [activeTab, selectedYear, session?.user, etatRestaure])
+  }, [activeTab, selectedYear, session?.user, etatRestaure, essai])
 
   const toggleCulture = (id: number) => {
     setExpandedCultures((prev) => {
@@ -520,13 +538,16 @@ function TraçabilitéContent() {
                 <Printer className="h-4 w-4 mr-1" aria-hidden="true" />
                 <span className="hidden sm:inline">Imprimer / PDF</span>
               </Button>
-              {/* PROMPT 11 LOT C — Export PDF / CSV du registre phyto (arrêté du 4 mai 2017 modifié). */}
+              {/* PROMPT 11 LOT C — Export PDF / CSV du registre phyto (arrêté du 4 mai 2017 modifié).
+                  Fermé tant que le registre n'est pas lu : l'avertissement
+                  « registre incomplet » compte ses lignes. */}
               {activeTab === "phyto" && (
                 <>
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() => handlePhytoExport("pdf")}
+                    disabled={!phytoData}
                     className="text-emerald-700 border-emerald-300 hover:bg-emerald-50"
                   >
                     <FileText className="h-4 w-4 mr-1" />
@@ -537,6 +558,7 @@ function TraçabilitéContent() {
                     variant="outline"
                     size="sm"
                     onClick={() => handlePhytoExport("csv")}
+                    disabled={!phytoData}
                     className="text-emerald-700 border-emerald-300 hover:bg-emerald-50"
                   >
                     <FileText className="h-4 w-4 mr-1" />
@@ -569,6 +591,11 @@ function TraçabilitéContent() {
           <p role="alert" className="max-w-prose rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-base leading-7 text-amber-900">
             {refusRegistre}
           </p>
+        ) : lectureEchouee ? (
+          <ErreurChargementPlanification
+            message={`Le registre de ${selectedYear} n’a pas pu être chargé.`}
+            onReessayer={() => setEssai((n) => n + 1)}
+          />
         ) : (<>
         {activeTab === "phyto" && (
           <PhytoTab data={phytoData} loading={loading} year={selectedYear} />
@@ -579,6 +606,7 @@ function TraçabilitéContent() {
             loading={loading}
             year={selectedYear}
             expandedCultures={expandedCultures}
+            toutDeplier={impression}
             toggleCulture={toggleCulture}
           />
         )}
@@ -791,6 +819,9 @@ function PhytoTab({
                     ) : (
                       <ChampAbsent requis={entry.champsManquants.includes("produitPhyto")} />
                     )}
+                    {entry.intrantNumLot && (
+                      <p className="text-xs text-muted-foreground">Lot {entry.intrantNumLot}</p>
+                    )}
                   </td>
                   <td className="p-2">
                     {entry.numAMM ? (
@@ -802,7 +833,7 @@ function PhytoTab({
                   <td className="p-2 whitespace-nowrap">
                     {entry.doseAppliquee ? (
                       <>
-                        {entry.doseAppliquee}{" "}
+                        {formatNombre(entry.doseAppliquee, 6)}{" "}
                         {entry.uniteDose || <ChampAbsent requis={entry.champsManquants.includes("uniteDose")} />}
                       </>
                     ) : (
@@ -845,7 +876,7 @@ function PhytoTab({
                   <td className="p-2 whitespace-nowrap">
                     {entry.zntDistanceM !== null ? (
                       <span title={entry.zntRespectee === false ? "ZNT non respectée" : entry.zntRespectee ? "ZNT respectée" : undefined}>
-                        {entry.zntDistanceM} m
+                        {formatNombre(entry.zntDistanceM, 2)} m
                         {entry.zntRespectee === false && (
                           <AlertCircle className="inline h-3 w-3 ml-0.5 text-red-500" />
                         )}
@@ -895,12 +926,14 @@ function CultureTab({
   loading,
   year,
   expandedCultures,
+  toutDeplier,
   toggleCulture,
 }: {
   data: CultureData | null
   loading: boolean
   year: number
   expandedCultures: Set<number>
+  toutDeplier: boolean
   toggleCulture: (id: number) => void
 }) {
   if (loading) {
@@ -953,7 +986,7 @@ function CultureTab({
             <CardTitle className="text-sm text-muted-foreground">Récolte totale</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold">{data.stats.totalRecoltesTexte ?? `${data.stats.totalRecoltes.toFixed(1)} kg`}</p>
+            <p className="text-2xl font-bold">{data.stats.totalRecoltesTexte ?? `${formatNombre(data.stats.totalRecoltes, 1)} kg`}</p>
           </CardContent>
         </Card>
         <Card>
@@ -982,11 +1015,13 @@ function CultureTab({
             </CardHeader>
             <CardContent className="space-y-2">
               {cultures.map((culture) => {
-                const isExpanded = expandedCultures.has(culture.id)
+                const isExpanded = toutDeplier || expandedCultures.has(culture.id)
                 return (
                   <div key={culture.id} className="border rounded-lg">
                     {/* Culture header (clickable) */}
                     <button
+                      type="button"
+                      aria-expanded={isExpanded}
                       onClick={() => toggleCulture(culture.id)}
                       className="w-full flex items-center justify-between p-3 hover:bg-slate-50 transition-colors text-left"
                     >
@@ -1023,9 +1058,9 @@ function CultureTab({
                         <span>{culture.dates.semis ? formatDateShort(culture.dates.semis) : "-"}</span>
                         <span className="text-slate-300">&rarr;</span>
                         <span>{culture.dates.premiereRecolte ? formatDateShort(culture.dates.premiereRecolte) : "-"}</span>
-                        {(culture.totalRecolteTexte ?? (culture.totalRecolte > 0 ? `${culture.totalRecolte.toFixed(1)} kg` : '')) !== '' && culture.totalRecolteTexte !== '0 kg' && (
+                        {(culture.totalRecolteTexte ?? (culture.totalRecolte > 0 ? `${formatNombre(culture.totalRecolte, 1)} kg` : '')) !== '' && culture.totalRecolteTexte !== '0 kg' && (
                           <span className="font-medium text-emerald-600">
-                            {culture.totalRecolteTexte ?? `${culture.totalRecolte.toFixed(1)} kg`}
+                            {culture.totalRecolteTexte ?? `${formatNombre(culture.totalRecolte, 1)} kg`}
                           </span>
                         )}
                       </div>
@@ -1063,6 +1098,9 @@ function CultureTab({
                                       <p className="text-xs text-slate-600 mt-0.5">
                                         {event.description}
                                       </p>
+                                      {event.precision && (
+                                        <p className="mt-0.5 break-words text-xs text-slate-600">{event.precision}</p>
+                                      )}
                                     </div>
                                   </div>
                                 )
@@ -1114,7 +1152,7 @@ const DOSSIER_SANITAIRE_COMPLET = {
  * durée, ordonnances, fournisseurs et preuves d'achat), réuni par le registre
  * d'élevage complet et son archive.
  */
-function AvertissementResumeSanitaire({ meta }: { meta?: SanitaireData["meta"] }) {
+function AvertissementResumeSanitaire({ meta, annee }: { meta?: SanitaireData["meta"]; annee: number }) {
   const dossier = meta?.dossierComplet ?? DOSSIER_SANITAIRE_COMPLET
   return (
     <div role="note" className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-left text-sm text-amber-900">
@@ -1122,7 +1160,8 @@ function AvertissementResumeSanitaire({ meta }: { meta?: SanitaireData["meta"] }
       <p>
         {meta?.avertissement ??
           "Résumé des soins réalisés. Ce n'est pas le dossier de contrôle : délais d'attente, durée du traitement, ordonnances, fournisseurs et preuves d'achat figurent dans le registre d'élevage complet et son archive."}{" "}
-        <a href={dossier.url} className="font-medium underline underline-offset-2 no-print">
+        {/* L'exercice suit : le dossier et ses trois PDF s'ouvraient sur l'année en cours (FB-OJUGYA). */}
+        <a href={`${dossier.url}&annee=${annee}`} className="font-medium underline underline-offset-2 no-print">
           Ouvrir le {dossier.libelle}
         </a>
       </p>
@@ -1157,7 +1196,7 @@ function SanitaireTab({
     return (
       <Card>
         <CardContent className="py-12 text-center">
-          <AvertissementResumeSanitaire meta={data?.meta} />
+          <AvertissementResumeSanitaire meta={data?.meta} annee={year} />
           <Bird className="h-12 w-12 mx-auto text-slate-300 mb-4 mt-6" />
           <p className="text-muted-foreground text-lg">
             Aucun soin animal enregistré pour {year}
@@ -1183,7 +1222,7 @@ function SanitaireTab({
 
   return (
     <div className="space-y-4">
-      <AvertissementResumeSanitaire meta={data.meta} />
+      <AvertissementResumeSanitaire meta={data.meta} annee={year} />
       {/* Stats summary */}
       <div className="grid grid-cols-2 gap-3 md:gap-4 max-md:[&>*>*]:px-3 max-md:[&>*>*:first-child]:pt-3 max-md:[&>*>*:last-child]:pb-3 max-md:[&_.text-2xl]:text-xl md:grid-cols-4">
         <Card className="bg-gradient-to-br from-indigo-500 to-indigo-600 text-white">
@@ -1302,7 +1341,7 @@ function SanitaireTab({
                   </td>
                   <td className="p-2">{entry.produit || "-"}</td>
                   <td className="p-2 whitespace-nowrap">
-                    {entry.quantite ? `${entry.quantite} ${entry.unite || ""}` : "-"}
+                    {entry.quantite ? `${formatNombre(entry.quantite, 3)} ${entry.unite || ""}` : "-"}
                   </td>
                   <td className="p-2">{entry.veterinaire || "-"}</td>
                   <td className="p-2 text-xs max-w-[150px] truncate" title={entry.notes || ""}>

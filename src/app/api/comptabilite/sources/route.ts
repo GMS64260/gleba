@@ -11,7 +11,7 @@
  */
 
 import { chargerFacturesRevenus, whereVentesRevenus } from '@/lib/kpi/compta'
-import { ateliersDeVente } from '@/lib/comptabilite/ventilation-revenus'
+import { ateliersDeFacture, ateliersDeVente } from '@/lib/comptabilite/ventilation-revenus'
 import { repartirVentesEnLigne, SELECT_VENTE_EN_LIGNE } from '@/lib/comptabilite/ventes-en-ligne'
 import { bucketModuleCompta } from '@/lib/comptabilite/modules'
 import { NextRequest, NextResponse } from 'next/server'
@@ -73,6 +73,8 @@ export async function GET(request: NextRequest) {
       paie_lait: 'Paies du lait',
       reservation_elevage: 'Acomptes et cessions d’animaux',
       commande_boutique: 'Commandes boutique',
+      caisse: 'Ventes au marché',
+      caisse_avoir: 'Remboursements au marché',
       recolte: 'Récoltes potager',
       recolte_arbre: 'Récoltes de fruits',
       production_bois: 'Ventes de bois',
@@ -106,9 +108,10 @@ export async function GET(request: NextRequest) {
       }
     }
     if (!filtreBoutique) for (const facture of factures) {
-      const moduleFacture = facture.moduleSource ?? 'autre'
-      if (moduleFiltre && moduleFacture !== moduleFiltre) continue
-      add(moduleFacture, 'facture', monnaieFacture(facture.emetteurSnapshot, facture.date), facture.type === 'avoir' ? -facture.totalTTC : facture.totalTTC)
+      for (const part of ateliersDeFacture(facture)) {
+        if (moduleFiltre && part.module !== moduleFiltre) continue
+        add(part.module, 'facture', monnaieFacture(facture.emetteurSnapshot, facture.date), part.montant)
+      }
     }
     const sources = [...grouped.values()].sort((a, b) => b.montant - a.montant)
 

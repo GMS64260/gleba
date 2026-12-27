@@ -15,8 +15,9 @@ import PDFDocument from "pdfkit"
 import { identifiantLegalAffichage } from "@/lib/territoires"
 import { applicateurPhyto } from "@/lib/tracabilite/projection-phyto"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
-import { classifierProduitHeuristique } from "@/lib/tracabilite/registre-phyto"
+import { classifierProduit } from "@/lib/tracabilite/registre-phyto"
 import { celluleCsv } from "@/lib/csv-cellule"
+import { contientTexte } from "@/lib/recherche/texte"
 import { METHODES_OBSERVATION_REGISTRE } from "@/lib/tracabilite/conformite-observation-phyto"
 import { lireContexteRegistre, type ContexteRegistre, type LigneAvecContexte, type ReferencesLieu } from "@/lib/tracabilite/contexte-registre"
 import { LIBELLES_SOURCE, type SourceRegistre } from "@/lib/tracabilite/historique-phyto"
@@ -26,6 +27,8 @@ import {
   mentionsSemences,
   typeUtilisation,
 } from "@/lib/tracabilite/utilisation-semences"
+import { formatNombrePdf } from "@/lib/format-utils"
+import { cibleDe, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 
 type Format = "pdf" | "csv"
 
@@ -63,7 +66,7 @@ export async function GET(request: NextRequest) {
   const userId = session!.user.id
   // DEV3 #2 — filtres supplémentaires (méthode + recherche produit)
   const methodeFilter = sp.get("methode")
-  const produitFilter = sp.get("produit")?.toLowerCase()
+  const produitFilter = sp.get("produit")
 
   const [user, exploitation, interventions, observations, operationsArbres] = await Promise.all([
     prisma.user.findUnique({
@@ -120,10 +123,12 @@ export async function GET(request: NextRequest) {
           { produit: { not: null } },
           { numAMM: { not: null } },
         ],
-        ...(parcelleId ? { parcelleId } : {}),
+        // Un lot d'arbres porte sa parcelle : saisie sans parcelle, la ligne la suit.
+        ...(parcelleId ? { AND: [{ OR: [{ parcelleId }, { parcelleId: null, lotArbres: { parcelleGeoId: parcelleId } }] }] } : {}),
       },
       include: {
         arbre: { select: { id: true, nom: true, espece: true, variete: true } },
+        lotArbres: { select: SELECT_LOT_CIBLE },
         operateur: { select: { name: true, email: true } },
         user: { select: { name: true, email: true } },
         parcelle: { select: { id: true, nom: true } },
@@ -141,10 +146,11 @@ export async function GET(request: NextRequest) {
         fait: true,
         date: { gte: from, lte: to },
         OR: [{ produit: { not: null } }, { description: { not: null } }],
-        ...(parcelleId ? { arbre: { parcelleGeoId: parcelleId } } : {}),
+        ...(parcelleId ? { AND: [{ OR: [{ arbre: { parcelleGeoId: parcelleId } }, { lotArbres: { parcelleGeoId: parcelleId } }] }] } : {}),
       },
       include: {
         arbre: { select: { id: true, nom: true, espece: true, variete: true, parcelleGeo: { select: { nom: true } } } },
+        lotArbres: { select: SELECT_LOT_CIBLE },
         user: { select: { name: true, email: true } },
         operateur: { select: { name: true, email: true } },
       },
@@ -193,10 +199,10 @@ export async function GET(request: NextRequest) {
     ),
   )
   const contextesObservation = await Promise.all(
-    observations.map((o) => contexteDe(o, { arbreId: o.arbreId, parcelleId: o.parcelleId })),
+    observations.map((o) => contexteDe(o, { arbreId: o.arbreId, lotArbresId: o.lotArbresId, effectifConcerne: o.effectifConcerne, parcelleId: o.parcelleId })),
   )
   const contextesOperation = await Promise.all(
-    operationsArbres.map((op) => contexteDe(op, { arbreId: op.arbreId })),
+    operationsArbres.map((op) => contexteDe(op, { arbreId: op.arbreId, lotArbresId: op.lotArbresId, effectifConcerne: op.effectifConcerne })),
   )
 
   const lignesIntervention = interventions.map((i, index) => {
@@ -210,6 +216,8 @@ export async function GET(request: NextRequest) {
     // surfaceTraitee est saisie en m² : conversion en ha (audit #37, facteur 10 000).
     const surfaceHa = i.surfaceTraiteeHa ?? (i.surfaceTraitee != null ? i.surfaceTraitee / 10000 : null)
     const semis = typeUtilisation(i) === UTILISATION_SEMIS_TRAITE
+    // Nature déclarée seulement : l'export ne publie pas une classification devinée du nom.
+    const natureDeclaree = classifierProduit({ natureProduit: i.natureProduit, nom: null }).classification
     return {
       source: "intervention",
       // Jour civil, comme l'écran du registre (cmvnulry1) : `slice(0, 10)` de
@@ -222,16 +230,16 @@ export async function GET(request: NextRequest) {
       surfaceHa: semis ? null : surfaceHa,
       surfaceSemeeHa: semis ? surfaceHa : null,
       cible: i.cibleTraitement ?? null,
-      methode: ref?.classification ?? null,
+      methode: ref?.classification ?? natureDeclaree,
       // Ce qui a été enregistré sur le traitement prime sur le référentiel
       // actuel (revue de conformité du 2026-11-12, C4).
       produit: i.produitPhyto ?? ref?.nomCommercial ?? null,
       amm: i.numAMM ?? ref?.amm ?? null,
       // Substances enregistrées sur la ligne (semences) avant le référentiel actuel.
       substance: i.substancesActives ?? ref?.substanceActive ?? null,
-      classification: ref?.classification ?? null,
+      classification: ref?.classification ?? natureDeclaree,
       autoriseAB: ref?.autoriseAB ?? null,
-      dose: i.doseAppliquee != null ? `${i.doseAppliquee} ${i.uniteDose ?? ""}`.trim() : null,
+      dose: i.doseAppliquee != null ? `${formatNombrePdf(i.doseAppliquee, 6)} ${i.uniteDose ?? ""}`.trim() : null,
       doseValeur: i.doseAppliquee ?? null,
       doseUnite: i.uniteDose ?? null,
       volumeBouillie: i.volumeBouillieLHa ?? null,
@@ -267,9 +275,9 @@ export async function GET(request: NextRequest) {
   const lignesObservation = observations.map((o, index) => ({
     source: "observation_sante",
     date: jourCivilStocke(o.date) ?? "",
-    parcelle: o.parcelle?.nom ?? null,
-    espece: o.arbre?.espece ?? null,
-    variete: o.arbre?.variete ?? null,
+    parcelle: o.parcelle?.nom ?? o.lotArbres?.parcelleGeo?.nom ?? null,
+    espece: (o.lotArbres ?? o.arbre)?.espece ?? null,
+    variete: (o.lotArbres ?? o.arbre)?.variete ?? null,
     surfaceHa: o.surfaceTraiteeHa ?? null,
     surfaceSemeeHa: null as number | null,
     cible: o.diagnostic ?? o.symptome ?? null,
@@ -279,7 +287,7 @@ export async function GET(request: NextRequest) {
     substance: null as string | null,
     classification: o.methodeTraitement ?? null,
     autoriseAB: null as boolean | null,
-    dose: o.doseAppliquee != null ? `${o.doseAppliquee} ${o.uniteDose ?? ""}`.trim() : null,
+    dose: o.doseAppliquee != null ? `${formatNombrePdf(o.doseAppliquee, 6)} ${o.uniteDose ?? ""}`.trim() : null,
     doseValeur: o.doseAppliquee ?? null,
     doseUnite: o.uniteDose ?? null,
     volumeBouillie: o.volumeBouillieLHa ?? null,
@@ -302,13 +310,14 @@ export async function GET(request: NextRequest) {
   }))
 
   const lignesOperation = operationsArbres.map((op, index) => {
-    const classification = classifierProduitHeuristique(op.produit ?? null)
+    const { classification } = classifierProduit({ natureProduit: op.natureProduit, nom: op.produit ?? null })
+    const cible = cibleDe(op)
     return {
       source: "operation_arbre",
       date: jourCivilStocke(op.date) ?? "",
-      parcelle: op.arbre?.parcelleGeo?.nom ?? null,
-      espece: op.arbre?.espece ?? null,
-      variete: op.arbre?.variete ?? null,
+      parcelle: cible.parcelle,
+      espece: cible.espece,
+      variete: cible.variete,
       // Quantité absolue (kg, L) : pas de surface saisie sur une opération.
       surfaceHa: null as number | null,
       surfaceSemeeHa: null as number | null,
@@ -319,7 +328,7 @@ export async function GET(request: NextRequest) {
       substance: null as string | null,
       classification,
       autoriseAB: null as boolean | null,
-      dose: op.quantite != null ? `${op.quantite} ${op.unite ?? ""}`.trim() : null,
+      dose: op.quantite != null ? `${formatNombrePdf(op.quantite, 6)} ${op.unite ?? ""}`.trim() : null,
       doseValeur: op.quantite ?? null,
       doseUnite: op.unite ?? null,
       volumeBouillie: null as number | null,
@@ -346,7 +355,7 @@ export async function GET(request: NextRequest) {
   const lignes = [...lignesIntervention, ...lignesObservation, ...lignesOperation]
     .filter((l) => !especeId || l.espece === especeId)
     .filter((l) => !methodeFilter || l.methode === methodeFilter)
-    .filter((l) => !produitFilter || (l.produit?.toLowerCase().includes(produitFilter)))
+    .filter((l) => !produitFilter || contientTexte(l.produit, produitFilter))
     .sort((a, b) => a.date.localeCompare(b.date))
 
   // Rectifications et suppressions (arrêté du 24 décembre 2025, art. 3 :
@@ -485,9 +494,9 @@ function texteEtatOriginal(r: Rectification): string {
     `utilisé le ${e.dateUtilisation}${e.horaires ? ` (${e.horaires})` : ""}`,
     `${e.produit ?? "—"}${e.amm ? ` (AMM ${e.amm})` : ""}`,
     semences && e.substancesActives ? `substance(s) : ${e.substancesActives}` : null,
-    e.dose != null ? `${e.dose} ${e.unite ?? ""}`.trim() : null,
-    e.surfaceHa != null ? `${e.surfaceHa} ha` : null,
-    e.surfaceSemeeHa != null ? `surface semée : ${e.surfaceSemeeHa} ha` : null,
+    e.dose != null ? `${formatNombrePdf(e.dose, 6)} ${e.unite ?? ""}`.trim() : null,
+    e.surfaceHa != null ? `${formatNombrePdf(e.surfaceHa, 4)} ha` : null,
+    e.surfaceSemeeHa != null ? `surface semée : ${formatNombrePdf(e.surfaceSemeeHa, 4)} ha` : null,
     e.quantiteSemencesTexte ? `quantité traitée : ${e.quantiteSemencesTexte}` : null,
     e.densiteSemisTexte ? `densité : ${e.densiteSemisTexte}` : null,
     semences && e.numLot ? `lot ${e.numLot}` : null,
@@ -558,6 +567,8 @@ type Ligne = Record<string, string | number | boolean | null>
 // Cellules par `celluleCsv` : guillemets ET neutralisation des préfixes de
 // formule (=, +, -, @) ; l'ancien échappement laissait « =HYPERLINK(…) »
 // s'exécuter à l'ouverture du fichier dans un tableur.
+// Virgule décimale : un tableur français lit « 1.5 » comme une date (1er mai).
+const cellule = (v: unknown) => (typeof v === "number" ? celluleCsv(v).replace(".", ",") : celluleCsv(v))
 
 function buildCsv(
   lignes: Array<Record<string, unknown>>,
@@ -603,6 +614,7 @@ function buildCsv(
     "Volume bouillie (L/ha)",
     "Volume bouillie (L total)",
     "DAR (j)",
+    "DAR indicatif (catalogue, à vérifier sur l'étiquette)",
     "Température (°C)",
     "Vent (km/h)",
     "Hygrométrie (%)",
@@ -662,6 +674,7 @@ function buildCsv(
         l.volumeBouillie,
         l.volumeBouillieTotal,
         l.dar,
+        l.dar == null ? null : ouiNon(l.darIndicatif === true),
         l.temperatureC,
         l.ventKmh,
         l.hygrometriePct,
@@ -685,7 +698,7 @@ function buildCsv(
         l.rpgCommuneInsee,
         l.localisationGpsSemis,
       ]
-        .map(celluleCsv)
+        .map(cellule)
         .join(";")
     )
   }
@@ -728,7 +741,7 @@ function buildCsv(
           e.rpgIlot, e.rpgParcelle, e.rpgCommuneInsee, e.localisationGpsSemis,
           e.siretBeneficiaire,
         ]
-          .map(celluleCsv)
+          .map(cellule)
           .join(";"),
       )
     }
@@ -958,13 +971,13 @@ async function buildPdf(
         culture: `${culture}${l.stadeBBCH ? ` (BBCH ${l.stadeBBCH})` : ""}`,
         localisation: localisation || "—",
         bio: ouiNon(l.conduiteBio) ?? "—",
-        surfaceHa: l.surfaceHa != null ? String(l.surfaceHa) : l.surfaceSemeeHa != null ? `${l.surfaceSemeeHa} (semée)` : "—",
+        surfaceHa: l.surfaceHa != null ? formatNombrePdf(Number(l.surfaceHa), 4) : l.surfaceSemeeHa != null ? `${formatNombrePdf(Number(l.surfaceSemeeHa), 4)} (semée)` : "—",
         cible: String(l.cible ?? "—"),
         produit: produitAmm,
         substance: String(l.substance ?? "—"),
         classification: String(l.classification ?? "—"),
         dose: String(l.dose ?? "—"),
-        volumeBouillie: l.volumeBouillie != null ? String(l.volumeBouillie) : "—",
+        volumeBouillie: l.volumeBouillie != null ? formatNombrePdf(Number(l.volumeBouillie), 3) : "—",
         dar: l.dar != null ? `${l.dar}${"darIndicatif" in l && l.darIndicatif ? " (indicatif)" : ""}` : "—",
         meteo,
         operateur: operateurCol,
@@ -1038,24 +1051,28 @@ async function buildPdf(
 
     // DEV3 #2 — Zone signature en bas de la dernière page (pour signature
     // manuscrite après impression, lors d'un contrôle DRAAF / Agence Bio).
-    const signatureY = Math.max(y + 20, doc.page.height - 110)
-    if (signatureY + 60 < doc.page.height - 30) {
-      doc.fontSize(8.5).fillColor("#1e293b").font("Helvetica-Bold")
-        .text("Certification du registre", 30, signatureY)
-      doc.fontSize(7.5).fillColor("#334155").font("Helvetica")
-        .text(
-          "Je soussigné(e), responsable de l'exploitation, certifie que les informations consignées ci-dessus sont exactes et conformes à la réglementation en vigueur.",
-          30,
-          signatureY + 14,
-          { width: doc.page.width - 60 }
-        )
-      // Cadres signature
-      doc.fontSize(7).fillColor("#64748b")
-      doc.text("Fait à : ____________________________", 30, signatureY + 40)
-      doc.text("Le : ____________________________", 30, signatureY + 52)
-      doc.text("Signature et cachet :", doc.page.width - 250, signatureY + 40)
-      doc.rect(doc.page.width - 250, signatureY + 50, 220, 40).strokeColor("#94a3b8").lineWidth(0.5).stroke()
+    let signatureY = Math.max(y + 20, doc.page.height - 110)
+    if (signatureY + 60 >= doc.page.height - 30) {
+      // Tableau fini trop bas : sans page de plus, le registre sortait sans place pour signer.
+      totalPages++
+      doc.addPage({ size: "A4", layout: "landscape", margin: 30 })
+      signatureY = 30
     }
+    doc.fontSize(8.5).fillColor("#1e293b").font("Helvetica-Bold")
+      .text("Certification du registre", 30, signatureY)
+    doc.fontSize(7.5).fillColor("#334155").font("Helvetica")
+      .text(
+        "Je soussigné(e), responsable de l'exploitation, certifie que les informations consignées ci-dessus sont exactes et conformes à la réglementation en vigueur.",
+        30,
+        signatureY + 14,
+        { width: doc.page.width - 60 }
+      )
+    // Cadres signature
+    doc.fontSize(7).fillColor("#64748b")
+    doc.text("Fait à : ____________________________", 30, signatureY + 40)
+    doc.text("Le : ____________________________", 30, signatureY + 52)
+    doc.text("Signature et cachet :", doc.page.width - 250, signatureY + 40)
+    doc.rect(doc.page.width - 250, signatureY + 50, 220, 40).strokeColor("#94a3b8").lineWidth(0.5).stroke()
 
     // DEV3 #2 — Pagination finale avec switchToPage : on (re-)dessine les
     // footers sur chaque page maintenant qu'on connaît `totalPages`.

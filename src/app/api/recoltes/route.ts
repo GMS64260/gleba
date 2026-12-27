@@ -6,6 +6,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
+import { facturesCouvertes } from '@/lib/facture-utils'
 import { creerRecoltes } from '@/lib/recolte/creation'
 import { createRecolteSchema } from '@/lib/validations/recolte'
 import { Prisma } from '@prisma/client'
@@ -142,9 +143,12 @@ export async function GET(request: NextRequest) {
     // lot, fiche d'une espèce personnelle dans son unité, vente moyenne dans
     // l'unité du lot, catalogue et barème pour des kilos du catalogue. La
     // source est toujours dite (`aucune` = non valorisé) ; null = lot sorti.
+    const couvertes = await facturesCouvertes(prisma, session!.user.id, recoltes.map((r) => r.factureId))
     const recoltesValorisees = recoltes.map((r) => ({
       ...r,
       horsStock: horsStock.has(r.id),
+      // Facture annulée ou couverte par des avoirs : la vente peut s'annuler, le lot revient en stock.
+      factureCouverte: couvertes.has(r.factureId!),
       valorisation:
         r.statut === 'en_stock'
           ? valoriserLot(

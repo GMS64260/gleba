@@ -24,7 +24,8 @@ import { finRecolteDepuisItp } from "../../src/lib/cultures/fenetre-recolte"
 import { nbPlantsCulture } from "../../src/lib/cultures/quantite-plants"
 import { alerteSaisonCulture } from "../../src/lib/cultures/saison-culture"
 import { ecrireRecoltesPreparees, preparerRecoltes } from "../../src/lib/recolte/creation"
-import { alea, AUJ, graine, ilYa, journal, minuit, NOW, passe, plusJours, prisma, round1, round2, Y, type Contexte } from "./contexte"
+import { chargerContexteRegistre } from "../../src/lib/tracabilite/contexte-registre"
+import { alea, AUJ, BOUILLIE_BORDELAISE, CAMPAGNE_SUIVANTE, graine, ilYa, journal, minuit, NOW, passe, plusJours, prisma, round1, round2, Y, type Contexte } from "./contexte"
 import { ROTATIONS_PLANCHES } from "./terrain"
 
 const ZONE_FERME = "oceanique" as const
@@ -268,11 +269,11 @@ export async function seedMaraichage(ctx: Contexte) {
   for (const suites of Object.values(SUITES)) for (const l of Object.values(suites)) for (const s of l) idsItp.add(s.itp)
   const itps = await chargerItps([...idsItp])
 
-  // Campagnes Y-1 et Y en entier, plus les cultures d'hiver implantées en Y-2
+  // Campagnes Y-1 et Y en entier (et le plan de Y+1 dès octobre), plus les cultures d'hiver implantées en Y-2
   // et récoltées en Y-1 (poireaux, choux, mâche, ail…) : sans elles, un reseed
   // de janvier comparerait ses récoltes à un début d'année N-1 vide.
   const toutes: CultureCalculee[] = []
-  for (const c of [Y - 2, Y - 1, Y]) {
+  for (const c of [Y - 2, Y - 1, Y, ...CAMPAGNE_SUIVANTE]) {
     const plan = await planCampagne(c, etapes, itps)
     toutes.push(...(c === Y - 2 ? plan.filter((x) => (x.finRecolte ?? x.dateRecolte)!.getUTCFullYear() >= Y - 1) : plan))
   }
@@ -315,7 +316,7 @@ export async function seedMaraichage(ctx: Contexte) {
   await seedIrrigation(ctx)
   await seedSuiviCultural(ctx, plancheId)
   ctx.partage.maraichage = { recoltesPourCommerce }
-  journal(`Maraîchage : ${nbCultures} cultures de ${Y - 2} à ${Y}, ${nbRecoltes} récoltes (${recoltesPourCommerce.length} lots en stock pour le commerce)`)
+  journal(`Maraîchage : ${nbCultures} cultures de ${Y - 2} à ${CAMPAGNE_SUIVANTE[0] ?? Y}, ${nbRecoltes} récoltes (${recoltesPourCommerce.length} lots en stock pour le commerce)`)
 }
 
 /** Passages hebdomadaires de récolte, puis vente comme le PATCH de l'app. */
@@ -425,12 +426,12 @@ async function seedSuiviCultural(ctx: Contexte, plancheId: Map<string, string>) 
   // Interventions de la campagne en cours (traçabilité et temps de travail).
   const cultures = await prisma.culture.findMany({ where: { userId, annee: Y }, select: { id: true, especeId: true, itpId: true, datePlantation: true, dateSemis: true, plancheId: true } })
   const trouver = (itp: string) => cultures.find((c) => c.itpId === itp)
-  const interventions: Array<{ itp: string; type: string; jours: number; description: string; minutes: number; personnes?: number; phyto?: { produit: string; amm: string; cible: string; dose: number; unite: string; surface: number; dar: number } }> = [
+  const interventions: Array<{ itp: string; type: string; jours: number; description: string; minutes: number; personnes?: number; phyto?: { produit: string; numAMM: string; cible: string; dose: number; unite: string; surface: number; dar: number } }> = [
     { itp: "INRAE-MESCLUN-0518", type: "tuteurage", jours: 10, description: "Palissage des tomates sur ficelle, gourmands retirés", minutes: 90, personnes: 2 },
     { itp: "INRAE-MESCLUN-0518", type: "ebourgeonnage", jours: 40, description: "Ébourgeonnage hebdomadaire", minutes: 45 },
     { itp: "INRAE-MESCLUN-0523", type: "tuteurage", jours: 12, description: "Tuteurage des tomates cerises", minutes: 120, personnes: 2 },
     { itp: "Tomate-printemps", type: "paillage", jours: 3, description: "Paillage de paille de la ferme", minutes: 120, personnes: 2 },
-    { itp: "Tomate-printemps", type: "traitement_phyto", jours: 45, description: "Prévention du mildiou après orages", minutes: 40, phyto: { produit: "Bouillie bordelaise RSR Disperss", amm: "2000232", cible: "Mildiou (Phytophthora infestans)", dose: 3, unite: "kg/ha", surface: 48, dar: 3 } },
+    { itp: "Tomate-printemps", type: "traitement_phyto", jours: 45, description: "Prévention du mildiou après orages", minutes: 40, phyto: { ...BOUILLIE_BORDELAISE, cible: "Mildiou (Phytophthora infestans)", dose: 3, unite: "kg/ha", surface: 48 } },
     { itp: "Courge-butternut", type: "paillage", jours: 5, description: "Paillage des courges", minutes: 90, personnes: 2 },
     { itp: "Carotte-ete-conservation-plein-champ", type: "desherbage", jours: 20, description: "Désherbage manuel du rang", minutes: 180, personnes: 2 },
     { itp: "Oignon-printemps", type: "binage", jours: 30, description: "Binage à la houe maraîchère", minutes: 75 },
@@ -442,10 +443,13 @@ async function seedSuiviCultural(ctx: Contexte, plancheId: Map<string, string>) 
     if (!c || !base) continue
     const date = plusJours(base, it.jours)
     if (!passe(date)) continue
+    // Culture, lieu et conduite du jour figés sur la fiche, comme à la saisie.
+    const contexte = it.phyto ? await chargerContexteRegistre(prisma, userId, { cultureId: c.id }, date) : null
     await prisma.intervention.create({
       data: {
         userId, date, type: it.type, cultureId: c.id, plancheId: c.plancheId, description: it.description, dureeMinutes: it.minutes, nbPersonnes: it.personnes ?? 1, fait: true,
-        ...(it.phyto ? { produitPhyto: it.phyto.produit, numAMM: it.phyto.amm, cibleTraitement: it.phyto.cible, doseAppliquee: it.phyto.dose, uniteDose: it.phyto.unite, surfaceTraitee: it.phyto.surface, dar: it.phyto.dar, conditionsMeteo: "Temps couvert, vent faible", ventKmh: 8, temperatureC: 19 } : {}),
+        ...(it.phyto ? { produitPhyto: it.phyto.produit, numAMM: it.phyto.numAMM, cibleTraitement: it.phyto.cible, doseAppliquee: it.phyto.dose, uniteDose: it.phyto.unite, surfaceTraitee: it.phyto.surface, dar: it.phyto.dar, ventKmh: 8, temperatureC: 19, hygrometriePct: 68, pluie24h: false, delaiReentree: 24, zntRespectee: true, zntDistanceM: 5 } : {}),
+        ...(contexte ? { ...contexte, contexteFige: true, origineCultureRegistre: contexte.cultureRegistre != null ? "deduite" : null, origineConduiteBio: contexte.conduiteBio != null ? "deduite" : null } : {}),
       },
     })
   }

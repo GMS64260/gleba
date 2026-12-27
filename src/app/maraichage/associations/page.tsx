@@ -214,8 +214,8 @@ export default function AssociationsPage() {
   }
 
   // Export CSV
-  const handleExport = () => {
-    telechargerCsv("associations.csv", lignesCsvAssociations(data))
+  const handleExport = (lignes: AssociationWithRelations[]) => {
+    telechargerCsv("associations.csv", lignesCsvAssociations(lignes))
   }
 
   return (

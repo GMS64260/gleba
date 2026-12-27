@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   requireAuthApi: vi.fn(), parcelleFindFirst: vi.fn(), arbreFindFirst: vi.fn(),
   lotFindFirst: vi.fn(), lotCreate: vi.fn(), lotUpdate: vi.fn(), lotDelete: vi.fn(),
-  verrou: vi.fn(), transaction: vi.fn(),
+  recoltes: vi.fn(), operations: vi.fn(), observations: vi.fn(), bois: vi.fn(), verrou: vi.fn(), transaction: vi.fn(),
 }))
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/stocks/verrou-commercial', () => ({ verrouillerStockCommercial: mocks.verrou }))
@@ -15,6 +15,8 @@ import { NextRequest } from 'next/server'
 const tx = {
   parcelleGeo: { findFirst: mocks.parcelleFindFirst }, arbre: { findFirst: mocks.arbreFindFirst },
   lotArbres: { findFirst: mocks.lotFindFirst, create: mocks.lotCreate, update: mocks.lotUpdate, delete: mocks.lotDelete },
+  recolteArbre: { count: mocks.recoltes }, operationArbre: { count: mocks.operations },
+  observationSante: { count: mocks.observations }, productionBois: { count: mocks.bois },
 }
 const request = (body: unknown, method = 'POST') => new NextRequest('http://localhost/api/arbres/lots?id=1', {
   method, headers: { 'content-type': 'application/json' }, ...(method === 'DELETE' ? {} : { body: JSON.stringify(body) }),
@@ -31,6 +33,10 @@ beforeEach(() => {
   mocks.lotFindFirst.mockResolvedValue(lot)
   mocks.lotCreate.mockResolvedValue(lot)
   mocks.lotUpdate.mockResolvedValue(lot)
+  mocks.recoltes.mockResolvedValue(0)
+  mocks.operations.mockResolvedValue(0)
+  mocks.observations.mockResolvedValue(0)
+  mocks.bois.mockResolvedValue(0)
 })
 
 describe('mutations /api/arbres/lots sous le verrou partagé du suivi', () => {
@@ -48,6 +54,13 @@ describe('mutations /api/arbres/lots sous le verrou partagé du suivi', () => {
     expect(mocks.arbreFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ userId: 'user-1', parcelleGeoId: 'p1' }) }))
     expect(mocks.verrou).toHaveBeenCalledWith(tx, 'user-1')
     expect(mocks.verrou.mock.invocationCallOrder[0]).toBeLessThan(mocks.arbreFindFirst.mock.invocationCallOrder[0])
+  })
+
+  it.each(['POST', 'PATCH'])('%s ne cherche le conflit que parmi les arbres vivants', async (method) => {
+    await (method === 'POST' ? POST : PATCH)(request(lot, method))
+    expect(mocks.arbreFindFirst.mock.calls[0][0].where).toMatchObject({
+      userId: 'user-1', dateSuppression: null, OR: [{ etat: null }, { etat: { not: 'mort' } }],
+    })
   })
 
   it.each(['POST', 'PATCH'])('%s refuse un conflit individuel relu sous verrou', async (method) => {
@@ -84,5 +97,13 @@ describe('mutations /api/arbres/lots sous le verrou partagé du suivi', () => {
     expect(mocks.verrou).toHaveBeenCalledWith(tx, 'user-1')
     expect(mocks.verrou.mock.invocationCallOrder[0]).toBeLessThan(mocks.lotFindFirst.mock.invocationCallOrder[0])
     expect(mocks.lotDelete).toHaveBeenCalledWith({ where: { id: 1, userId: 'user-1' } })
+  })
+
+  it.each(['recoltes', 'operations', 'observations', 'bois'] as const)('DELETE garde un lot qui porte des %s : elles partiraient avec le lot', async (quoi) => {
+    mocks[quoi].mockResolvedValue(1)
+    const response = await DELETE(request(null, 'DELETE'))
+    expect(response.status).toBe(409)
+    expect(mocks[quoi]).toHaveBeenCalledWith({ where: { userId: 'user-1', lotArbresId: 1 } })
+    expect(mocks.lotDelete).not.toHaveBeenCalled()
   })
 })

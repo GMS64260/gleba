@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { pieceDuDossier } from '@/lib/comptabilite/cle-reglement'
 import { entierCentimes, ErreurReglement } from '@/lib/comptabilite/monnaie'
+import { contientLitteral } from '@/lib/recherche/like'
+import { idsSansAccent } from '@/lib/recherche/sans-accent.server'
 
 const rechercheSchema = z.object({
   operationId: z.string().min(1).max(100),
@@ -39,6 +42,8 @@ export async function GET(request: NextRequest) {
       orderBy: [{ date: 'desc' as const }, { id: 'desc' as const }],
       ...(curseur ? { cursor: { id: curseur, userId }, skip: 1 } : {}),
     }
+    // Un relevé bancaire s'écrit en capitales, sans accent (même cause que FB-8V5XOQ).
+    const trouves = await idsSansAccent(userId, q ?? '', ['reglement', 'dossier', 'operation'])
     if (type === 'reglements') {
       if (!budget) return NextResponse.json({ data: [], curseurSuivant: null })
       const positif = { gt: BigInt(0), lte: BigInt(budget) },
@@ -64,14 +69,18 @@ export async function GET(request: NextRequest) {
                 AND: [
                   {
                     OR: [
-                      { reference: { contains: q, mode: 'insensitive' as const } },
-                      { notes: { contains: q, mode: 'insensitive' as const } },
+                      { reference: contientLitteral(q) },
+                      { notes: contientLitteral(q) },
+                      { id: { in: trouves.reglement } },
+                      { dossierId: { in: trouves.dossier } },
                       {
                         dossier: {
                           OR: [
-                            { libelle: { contains: q, mode: 'insensitive' as const } },
-                            { referencePiece: { contains: q, mode: 'insensitive' as const } },
-                            { tiers: { contains: q, mode: 'insensitive' as const } },
+                            { libelle: contientLitteral(q) },
+                            { referencePiece: contientLitteral(q) },
+                            // Une pièce lue « VM-12 » a pu être enregistrée « V-12 » (`pieceDuDossier`).
+                            { referencePiece: contientLitteral(q.replace(/^([vd])m-/i, '$1-')) },
+                            { tiers: contientLitteral(q) },
                           ],
                         },
                       },
@@ -84,7 +93,7 @@ export async function GET(request: NextRequest) {
         ...page,
         include: {
           dossier: {
-            select: { libelle: true, sens: true, devise: true, referencePiece: true },
+            select: { libelle: true, sens: true, devise: true, referencePiece: true, cibles: { where: { userId }, select: { cle: true, type: true, reference: true } } },
           },
         },
       })
@@ -100,7 +109,7 @@ export async function GET(request: NextRequest) {
               sens: r.dossier.sens,
               devise: r.dossier.devise,
               reference: r.reference,
-              piece: r.dossier.referencePiece,
+              piece: pieceDuDossier(r.dossier),
             })),
           curseurSuivant: lignes.length > 50 ? lignes[49].id : null,
         },
@@ -125,9 +134,10 @@ export async function GET(request: NextRequest) {
         ...(q
           ? {
               OR: [
-                { libelle: { contains: q, mode: 'insensitive' as const } },
-                { referenceExterne: { contains: q, mode: 'insensitive' as const } },
-                { compte: { nom: { contains: q, mode: 'insensitive' as const } } },
+                { libelle: contientLitteral(q) },
+                { referenceExterne: contientLitteral(q) },
+                { compte: { nom: contientLitteral(q) } },
+                { id: { in: trouves.operation } },
               ],
             }
           : {}),

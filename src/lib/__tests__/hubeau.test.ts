@@ -128,4 +128,29 @@ describe('fetchNappeInfo', () => {
     const info = await fetchNappeInfo(POINT.lat, POINT.lng)
     expect(info).toMatchObject({ tendance: 'stable', niveauActuel: 171.2 })
   })
+
+  it('peu de relevés : une nappe qui descend n’est pas dite stable', async () => {
+    // Un relevé par semaine, 20 cm de moins à chaque fois : 80 cm en quatre semaines.
+    simulerHubEau({ chroniques: async () => ok({ data: [
+      mesure('2026-11-06', 170.4), mesure('2026-10-30', 170.6), mesure('2026-10-23', 170.8),
+      mesure('2026-10-16', 171), mesure('2026-10-09', 171.2),
+    ] }) })
+    const info = await fetchNappeInfo(POINT.lat, POINT.lng)
+    expect(info?.tendance).toBe('baisse')
+    expect(info?.variationMensuelle).toBeCloseTo(-0.86, 2)
+  })
+
+  it('relevés quotidiens : 1 cm de moins par jour fait 30 cm par mois', async () => {
+    simulerHubEau({ chroniques: async () => ok({ data: Array.from({ length: 30 }, (_, i) =>
+      mesure(new Date(Date.UTC(2026, 10, 6) - i * 86_400_000).toISOString().slice(0, 10), Math.round((170 + i * 0.01) * 100) / 100)) }) })
+    expect((await fetchNappeInfo(POINT.lat, POINT.lng))?.variationMensuelle).toBeCloseTo(-0.3, 2)
+  })
+
+  it('une station en panne et une autre sans relevé : indisponible, pas « aucune station »', async () => {
+    simulerHubEau({ chroniques: async (code) => code === '05716X0008/F1'
+      ? { ok: false, status: 503, json: async () => ({}) }
+      : ok({ data: [] }) })
+    await expect(fetchNappeInfo(POINT.lat, POINT.lng)).rejects.toMatchObject({ name: 'HubEauIndisponibleError' })
+    expect(m.range).not.toHaveBeenCalled()
+  })
 })

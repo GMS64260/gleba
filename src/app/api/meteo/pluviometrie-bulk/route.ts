@@ -9,14 +9,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi, getUserId } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
-import { fetchOpenMeteoHistory, resumerPluie } from '@/lib/meteo'
 import { estSousAbri } from '@/lib/irrigation/abri'
-import { jourCivilLocalISO } from '@/lib/irrigation-meteo-decision'
+import { chargerMeteoBilan, joursSansPluieRecue, pluieSeptDerniersJours } from '@/lib/irrigation/meteo-bilan'
+import { lieuMeteo, parcelleDeRepli, sansLieu } from '@/lib/irrigation/parcelle-repli'
 
 export interface PluviometrieBulkItem {
   plancheId: string
   sousAbri: boolean
-  total7j: number | null  // null si pas de coordonnées GPS
+  total7j: number | null  // null sans parcelle localisée ou sans météo
   joursSansPluie: number | null
 }
 
@@ -47,19 +47,8 @@ export async function GET(request: NextRequest) {
       },
     })
 
-    // Coordonnées fallback (première parcelle de l'utilisateur)
-    let fallbackLat: number | null = null
-    let fallbackLng: number | null = null
-    const hasPlancheWithoutCoords = planches.some(p => !p.parcelleGeo?.centroidLat)
-    if (hasPlancheWithoutCoords) {
-      const parcelleFallback = await prisma.parcelleGeo.findFirst({
-        where: { userId, centroidLat: { not: null }, centroidLng: { not: null } },
-        select: { centroidLat: true, centroidLng: true },
-        orderBy: { createdAt: 'desc' },
-      })
-      fallbackLat = parcelleFallback?.centroidLat ?? null
-      fallbackLng = parcelleFallback?.centroidLng ?? null
-    }
+    // Même parcelle de repli que le conseil d'irrigation.
+    const repli = planches.some(p => sansLieu(p.parcelleGeo)) ? await parcelleDeRepli(userId) : null
 
     // Regrouper les planches par coordonnées pour minimiser les appels API
     const coordsMap = new Map<string, { lat: number; lng: number; plancheIds: string[] }>()
@@ -67,9 +56,9 @@ export async function GET(request: NextRequest) {
     for (const planche of planches) {
       if (estSousAbri(planche.type)) continue // sous abri, pas besoin
 
-      const lat = planche.parcelleGeo?.centroidLat ?? fallbackLat
-      const lng = planche.parcelleGeo?.centroidLng ?? fallbackLng
-      if (!lat || !lng) continue
+      const lieu = lieuMeteo(planche.parcelleGeo, repli)
+      if (!lieu) continue
+      const { lat, lng } = lieu
 
       const key = `${Math.round(lat * 100)}_${Math.round(lng * 100)}`
       if (!coordsMap.has(key)) {
@@ -78,29 +67,18 @@ export async function GET(request: NextRequest) {
       coordsMap.get(key)!.plancheIds.push(planche.id)
     }
 
-    // Fetch historique pour chaque groupe de coordonnées unique
-    const today = new Date()
-    const sevenDaysAgo = new Date(today)
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7)
-    const yesterday = new Date(today)
-    yesterday.setDate(yesterday.getDate() - 1)
-
     const pluieParCoords = new Map<string, { total7j: number; joursSansPluie: number }>()
 
     await Promise.all(
       Array.from(coordsMap.entries()).map(async ([key, { lat, lng }]) => {
         try {
-          const historique = await fetchOpenMeteoHistory(
-            lat, lng,
-            // Jours civils du serveur : en jours UTC, la fenêtre glissait d'un
-            // jour entre minuit et 1 h ou 2 h du matin.
-            jourCivilLocalISO(sevenDaysAgo),
-            jourCivilLocalISO(yesterday)
-          )
-          // Jours non encore publiés par l'archive ignorés (cf. `resumerPluie`).
-          const resume = resumerPluie(historique)
-          if (resume.joursMesures === 0) return
-          pluieParCoords.set(key, { total7j: resume.total7j, joursSansPluie: resume.joursSansPluie })
+          // Série du bilan hydrique : mêmes chiffres que le conseil d'irrigation.
+          const bilan = await chargerMeteoBilan(lat, lng)
+          if (!bilan) return
+          pluieParCoords.set(key, {
+            total7j: Math.round(pluieSeptDerniersJours(bilan) * 10) / 10,
+            joursSansPluie: joursSansPluieRecue(bilan),
+          })
         } catch {
           // Ignorer les erreurs individuelles
         }
@@ -114,13 +92,12 @@ export async function GET(request: NextRequest) {
         return { plancheId: planche.id, sousAbri: true, total7j: null, joursSansPluie: null }
       }
 
-      const lat = planche.parcelleGeo?.centroidLat ?? fallbackLat
-      const lng = planche.parcelleGeo?.centroidLng ?? fallbackLng
-      if (!lat || !lng) {
+      const lieu = lieuMeteo(planche.parcelleGeo, repli)
+      if (!lieu) {
         return { plancheId: planche.id, sousAbri: false, total7j: null, joursSansPluie: null }
       }
 
-      const key = `${Math.round(lat * 100)}_${Math.round(lng * 100)}`
+      const key = `${Math.round(lieu.lat * 100)}_${Math.round(lieu.lng * 100)}`
       const pluie = pluieParCoords.get(key)
       return {
         plancheId: planche.id,

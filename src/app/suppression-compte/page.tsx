@@ -85,7 +85,7 @@ export default function SuppressionComptePage() {
               bases et de nos serveurs de fichiers :
             </p>
             <ul className="list-disc space-y-1 pl-5">
-              <li>compte, identifiants, préférences et jetons d&apos;accès&nbsp;;</li>
+              <li>compte, identifiants, préférences, applications connectées et jetons d&apos;accès&nbsp;;</li>
               <li>parcelles, planches, plans du jardin et fonds de plan&nbsp;;</li>
               <li>cultures, semis, interventions, irrigations et récoltes&nbsp;;</li>
               <li>verger, arbres et campagnes associées&nbsp;;</li>

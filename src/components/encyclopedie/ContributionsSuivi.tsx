@@ -10,6 +10,7 @@ import { useIsDemoAccount } from "@/hooks/use-is-demo"
 import { messageErreurReponse } from "@/lib/api-erreur"
 import { urlConnexion } from "@/lib/auth-retour"
 import { TITRES_SECTIONS, type ContributionEncyclopedieVue, type StatutContribution } from "@/lib/encyclopedie/types"
+import { cheminFicheVegetal } from "@/lib/referentiel/url-fiche"
 
 type PhotoProposee = { id: string; statut: "PROPOSE" | "VALIDE" | "REJETE"; organe: string; description: string | null; createdAt: string; espece: { id: string; nom: string } }
 const LIBELLES_PHOTO: Record<PhotoProposee["statut"], string> = { PROPOSE: "En relecture", VALIDE: "Publiée", REJETE: "Non retenue" }
@@ -52,7 +53,7 @@ export function ContributionsSuivi() {
     <div className="rounded-xl border border-lin bg-craie p-6">
       <h2 className="font-display text-2xl text-foret">Contribuer à une connaissance commune</h2>
       <p className="mt-2 max-w-2xl text-sm text-ardoise">Ouvrez une fiche pour proposer un passage sourcé ou une photo. Un compte personnel permet de suivre la relecture et les réponses de l’équipe.</p>
-      <Button asChild className="mt-4"><Link href={urlConnexion("/communaute?tab=contribuer")}>Se connecter pour contribuer</Link></Button>
+      <Button asChild className="mt-4"><Link href={urlConnexion("/communaute?tab=contribuer")} rel="nofollow">Se connecter pour contribuer</Link></Button>
     </div>
   )
   if (demo) return <p role="note" className="rounded-xl border border-lin bg-craie p-6 text-sm text-ardoise">Les contributions sont signées par une personne. Créez votre compte pour proposer une amélioration et en suivre la relecture.</p>
@@ -79,7 +80,7 @@ export function ContributionsSuivi() {
             {item.correction ? <ComparaisonCorrection detail={item.correction} /> : <p className="whitespace-pre-wrap break-words text-ardoise">{item.contenu}</p>}
             <p className="mt-3 whitespace-pre-wrap break-words text-xs text-ardoise">Source : {item.source}</p>
           </details>
-          <Link className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-foret underline-offset-4 hover:underline" href={item.correction ? urlCorrection(item.espece.id, item.correction.cibleType, item.correction.refId, item.statut === "A_REPRENDRE") : `/referentiel/vegetaux/${encodeURIComponent(item.espece.id)}${item.statut === "A_REPRENDRE" ? `?section=${item.section}` : ""}#communaute-fiche`}>{item.statut === "A_REPRENDRE" ? "Préparer une nouvelle proposition" : "Revoir la fiche"} →</Link>
+          <Link className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-foret underline-offset-4 hover:underline" href={item.correction ? urlCorrection(item.espece.id, item.correction.cibleType, item.correction.refId, item.statut === "A_REPRENDRE") : `${cheminFicheVegetal(item.espece.id)}${item.statut === "A_REPRENDRE" ? `?section=${item.section}` : ""}#communaute-fiche`}>{item.statut === "A_REPRENDRE" ? "Préparer une nouvelle proposition" : "Revoir la fiche"} →</Link>
         </article>
       ))}
       {photos.length > 0 && (
@@ -93,7 +94,7 @@ export function ContributionsSuivi() {
               </div>
               <h4 className="mt-3 font-medium text-encre">{photo.espece.nom} · photo ({photo.organe})</h4>
               {photo.description && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-ardoise">{photo.description}</p>}
-              <Link className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-foret underline-offset-4 hover:underline" href={`/referentiel/vegetaux/${encodeURIComponent(photo.espece.id)}`}>Ouvrir la fiche</Link>
+              <Link className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-foret underline-offset-4 hover:underline" href={`${cheminFicheVegetal(photo.espece.id)}`}>Ouvrir la fiche</Link>
             </article>
           ))}
         </div>

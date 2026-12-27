@@ -6,6 +6,7 @@
 
 import { useDernierChargeur } from "@/hooks/use-chargement"
 import { grilleDansLePlan, placerPlanches, positionsEnGrille } from "@/lib/jardin/grille-planches"
+import { comparerTexte } from "@/lib/recherche/texte"
 import { useMenuOuvertAuClic } from "@/hooks/use-menu-ouvert-au-clic"
 import type { AssociationEvaluable } from "@/lib/associations-alertes"
 import { liaisonEntrePlanches } from "@/lib/associations-voisinage"
@@ -15,10 +16,11 @@ import { PageEntete, ConteneurPage } from "@/components/shell/PageEntete"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { useAnneePlanification } from "@/hooks/use-annee-planification"
+import { useAnnulationPlan } from "@/hooks/use-annulation-plan"
 import { useExploitation } from "@/hooks/use-exploitation"
 import { SelecteurAnneePlanification } from "@/components/maraichage/SelecteurAnneePlanification"
-import { ANNEE_PLAN_MAX, dateDansAnnee, lienVue3D, lireDatePlan, urlPlanJardin } from "@/lib/jardin/url-plan"
-import { Box, CalendarClock, ChevronDown, Download, ExternalLink, Image as ImageIcon, Layers as LayersIcon, Map as MapIcon, Maximize2, Minimize2, Move, RotateCcw, Ruler, Upload, ZoomIn, ZoomOut, Plus, Crosshair, Trash2, X, Copy } from "lucide-react"
+import { ANNEE_PLAN_MAX, dateDansAnnee, lienVue3D, lireArrosagePlan, lireDatePlan, urlPlanJardin } from "@/lib/jardin/url-plan"
+import { Box, CalendarClock, ChevronDown, Download, Droplets, ExternalLink, Image as ImageIcon, Layers as LayersIcon, Map as MapIcon, Maximize2, Minimize2, Move, Redo2, RotateCcw, Ruler, Undo2, Upload, ZoomIn, ZoomOut, Plus, Crosshair, Trash2, X, Copy } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -59,6 +61,10 @@ import {
   type SelectionItem,
 } from "@/components/garden/GardenView"
 import { useGardenLayers } from "@/hooks/use-garden-layers"
+import { useAdressePlan } from "@/hooks/use-adresse-plan"
+import { arrosageEnfonce, useArrosagePlan } from "@/hooks/use-arrosage-plan"
+import { FicheArrosage } from "@/components/garden/arrosage/FicheArrosage"
+import { AnnonceArrosage, PastilleArrosage } from "@/components/garden/arrosage/ResumeArrosage"
 import { useFondPlan } from "@/hooks/use-fond-plan"
 import { RotationControl } from "@/components/garden/RotationControl"
 import { calibrerFond, distance, formatDistance } from "@/lib/plan-fond-utils"
@@ -68,6 +74,7 @@ import { partitionnerArbresPourSauvegarde } from "@/lib/plan-sauvegarde"
 import {
   entitesModifiees,
   indexerEtatSauve,
+  oublierEtatSauve,
 } from "@/lib/jardin/sauvegarde-differentielle"
 import {
   annonceSauvegarde,
@@ -76,6 +83,8 @@ import {
   confirmerSauvegarde,
   enAttenteHorsVue,
   fusionnerRechargement,
+  type AnnonceSauvegarde,
+  type RefusSauvegarde,
 } from "@/lib/jardin/rechargement-plan"
 import { parcelleDeCreation } from "@/lib/jardin/filtre-parcelle"
 import { legendePlan, planchesParEspece as indexerPlanchesParEspece } from "@/lib/jardin/legende-plan"
@@ -94,6 +103,7 @@ import {
 
 // Garde-fou de la duplication en lot, planches et objets : borne de la route.
 import { MAX_COPIES_PLANCHE } from "@/lib/planches/copie"
+import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 
 // Palier 4 (perf) : dialogs lourds chargés à la demande, hors du bundle
 // initial de l'éditeur (le plus gros écran client de l'app).
@@ -109,17 +119,20 @@ import { Combobox } from "@/components/ui/combobox"
 import { useToast } from "@/hooks/use-toast"
 import { useSettings } from "@/hooks/use-settings"
 import { confirmDialog } from "@/lib/global-dialog"
-import { todayLocalISO } from '@/lib/format-utils'
-import { jourLocalISO } from "@/lib/jour-civil"
+import { todayLocalISO, formatNombre } from '@/lib/format-utils'
+import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
 import { Textarea } from "@/components/ui/textarea"
 import { parcelleCompatibleVerger } from "@/lib/verger/lot-arbres"
 import { parcelleAutoSelectionnee } from "@/lib/jardin/auto-selection"
 import { CONDUITES_ARBRE, ETATS_ARBRE } from "@/lib/verger/arbre-constants"
 import { TYPES_ARBRE, couleurTypeArbre } from "@/lib/verger/types-arbre"
-import { libelleVarieteOption } from "@/lib/verger/variete-arbre"
+import { varieteAConfirmer, varietesAProposer } from "@/lib/verger/variete-arbre"
+import { VarieteAConfirmer } from "@/components/verger/VarieteAConfirmer"
+import { nomEspeceArbre, type EspeceCandidate } from "@/lib/verger/espece-arbre"
 import { ChampPorteGreffe } from "@/components/verger/ChampPorteGreffe"
 import { MenuDuplicationArbre } from "@/components/verger/MenuDuplicationArbre"
 import { rangJourAnnee } from "@/lib/dates/jours-civils"
+import { actionnable } from "@/lib/clavier"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 
 interface PlancheWithCulture {
@@ -174,11 +187,6 @@ interface ObjetJardin {
   parcelleGeoId?: string | null
 }
 
-interface Espece {
-  id: string
-  couleur: string | null
-}
-
 interface Arbre {
   id: number
   nom: string
@@ -222,17 +230,19 @@ interface Arbre {
  * d'édition — les deux ne peuvent plus diverger.
  */
 function SelectTypeObjet({
+  id,
   value,
   onValueChange,
   className,
 }: {
+  id?: string
   value: string
   onValueChange: (v: string) => void
   className?: string
 }) {
   return (
     <Select value={value} onValueChange={onValueChange}>
-      <SelectTrigger className={className}>
+      <SelectTrigger id={id} className={className}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -306,6 +316,7 @@ const OBJET_PERSISTE = champsPersistes<ObjetJardin>([
   "posY",
   "rotation2D",
   "couleur",
+  "parcelleGeoId",
 ])
 const empreinteObjet = OBJET_PERSISTE.empreinte
 
@@ -349,25 +360,36 @@ export default function JardinPage() {
   )
 }
 
+type EnvoiPlan = (depart?: "ecran" | "fermeture") => Promise<void>
+
 function JardinExploitation() {
   const { contexte, contexteConfirme } = useExploitation()
+  // Quitter le plan envoie le geste encore dans son délai d'une seconde.
+  // Démonté avec la page seulement : jamais sur un changement d'exploitation.
+  const envoiAuDepartRef = React.useRef<EnvoiPlan | null>(null)
+  React.useLayoutEffect(() => {
+    const envoi = envoiAuDepartRef
+    return () => { void envoi.current?.("ecran") }
+  }, [])
   if (!contexteConfirme || !contexte?.tenantId) {
     return <div role="status">Chargement de l’exploitation…</div>
   }
   // Les données et les éditions en attente ne traversent jamais un changement
   // d'exploitation, même si les deux exploitations ont des identifiants communs.
-  return <JardinContent key={contexte.tenantId} />
+  return <JardinContent key={contexte.tenantId} tenantId={contexte.tenantId} envoiAuDepartRef={envoiAuDepartRef} peutEcrire={contexte.peutEcrire} />
 }
 
-function JardinContent() {
+function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: string; envoiAuDepartRef: React.MutableRefObject<EnvoiPlan | null>; peutEcrire: boolean }) {
   const { toast } = useToast()
   const racinePlanRef = React.useRef<HTMLDivElement>(null)
   const entetePlanRef = React.useRef<HTMLDivElement>(null)
   const outilsPlanRef = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => {
     const publierHauteur = () => {
-      const hauteur = (entetePlanRef.current?.getBoundingClientRect().height ?? 0) + (outilsPlanRef.current?.getBoundingClientRect().height ?? 0)
+      const outils = outilsPlanRef.current?.getBoundingClientRect().height ?? 0
+      const hauteur = (entetePlanRef.current?.getBoundingClientRect().height ?? 0) + outils
       racinePlanRef.current?.style.setProperty("--plan-entete-h", hauteur + "px")
+      racinePlanRef.current?.style.setProperty("--plan-outils-h", outils + "px")
     }
     const observateur = new ResizeObserver(publierHauteur)
     if (entetePlanRef.current) observateur.observe(entetePlanRef.current)
@@ -391,26 +413,15 @@ function JardinContent() {
     () => anneesModule.includes(annee) ? anneesModule : [...anneesModule, annee].sort((a, b) => b - a),
     [anneesModule, annee]
   )
+  const [layers, setLayers, reglageArrosage] = useGardenLayers(lireArrosagePlan(searchParams))
+  // Seul un réglage demandé passe dans l'adresse et les liens, pas celui allumé d'office.
+  const arrosageDemande = reglageArrosage.allume && reglageArrosage.choisi
+  // Un changement de saison s'écrit tout de suite et devient celui du module.
+  const saisonHorsAdresse = searchParams.get("annee") !== String(annee)
   React.useEffect(() => {
-    if (!anneePrete) return
-    const ecrireAdresse = () => {
-      const params = new URLSearchParams(window.location.search)
-      params.set("annee", String(annee))
-      if (estAujourdhui) params.delete("date")
-      else params.set("date", jourAffiche)
-      if (`?${params}` === window.location.search) return
-      window.history.replaceState(null, "", `${window.location.pathname}?${params}`)
-    }
-    if (searchParams.get("annee") !== String(annee)) {
-      if (anneesModule.includes(annee)) definirAnnee(annee)
-      ecrireAdresse()
-      return
-    }
-    // Le curseur change la date en rafale, et Safari refuse plus de 100
-    // réécritures d'adresse en 30 secondes.
-    const minuteur = setTimeout(ecrireAdresse, 250)
-    return () => clearTimeout(minuteur)
-  }, [anneePrete, annee, anneesModule, definirAnnee, estAujourdhui, jourAffiche, searchParams])
+    if (anneePrete && saisonHorsAdresse && anneesModule.includes(annee)) definirAnnee(annee)
+  }, [anneePrete, saisonHorsAdresse, annee, anneesModule, definirAnnee])
+  useAdressePlan(anneePrete ? { jour: jourAffiche, aujourdhui: estAujourdhui, arrosage: arrosageDemande } : null, saisonHorsAdresse)
   const [parcelles, setParcelles] = React.useState<ParcelleOption[]>([])
   const [selectedParcelleId, setSelectedParcelleId] = React.useState<string | null>(() => {
     const parcelle = searchParams.get("parcelle")
@@ -430,7 +441,7 @@ function JardinContent() {
     vue.active = true
     return () => { vue.active = false }
   }, [vue])
-  const settings = useSettings(selectedParcelleId)
+  const settings = useSettings()
   const [planches, setPlanches] = React.useState<PlancheWithCulture[]>([])
   const [objets, setObjets] = React.useState<ObjetJardin[]>([])
   const [arbres, setArbres] = React.useState<Arbre[]>([])
@@ -457,7 +468,6 @@ function JardinContent() {
     objets: new Set<string | number>(),
     arbres: new Set<string | number>(),
   })
-  const [, setEspeces] = React.useState<Espece[]>([])
   const [chargementPlanches, setIsLoading] = React.useState(true)
   const [vueChargee, setVueChargee] = React.useState<typeof vue | null>(null)
   const [erreurPlanches, setErreurPlanches] = React.useState(false)
@@ -471,13 +481,13 @@ function JardinContent() {
   const [hasChanges, setHasChanges] = React.useState(false)
 
   // Image de fond persistée côté serveur (satellite/drone) + outils du plan
-  const { fond, majReglages, decalerFond, televerserImage, supprimerImage } = useFondPlan(selectedParcelleId)
+  const { fond, erreur: fondNonLu, recharger: relireFond, majReglages, decalerFond, televerserImage, supprimerImage } = useFondPlan(selectedParcelleId)
+  const [parcellesNonLues, setParcellesNonLues] = React.useState(false)
   // Menus « Dupliquer » : au doigt, ouverts au clic et non à l'appui (D121).
   const menuCopiePlanche = useMenuOuvertAuClic()
   const menuCopieObjet = useMenuOuvertAuClic()
   const [tool, setTool] = React.useState<GardenTool>('select')
 
-  const [layers, setLayers] = useGardenLayers()
   const [reglesAssociations, setReglesAssociations] = React.useState<RegleAssociation[]>([])
   const [showFondDialog, setShowFondDialog] = React.useState(false)
   const [fondDimensions, setFondDimensions] = React.useState<{ width: number; height: number } | null>(null)
@@ -544,15 +554,34 @@ function JardinContent() {
    */
   const versionPlanRef = React.useRef(0)
   /**
+   * Dernier envoi échoué : refusé tel quel par le serveur, ou à rejouer (réseau,
+   * panne). Dit sur le plan jusqu'à réparation, là où un autre message ne
+   * l'efface pas : le plan à l'écran n'est pas celui qui est enregistré.
+   */
+  const [echecEnvoi, setEchecEnvoi] = React.useState<(AnnonceSauvegarde & { refus: boolean; vue: unknown[] }) | null>(null)
+  /**
    * Marque le plan comme modifié. Passe TOUJOURS par ici plutôt que par
    * `setHasChanges(true)` : la version avance en même temps, seul moyen pour
    * une sauvegarde qui se termine de savoir si elle a bien écrit le dernier
    * état (ticket cmsx6ak15).
    */
-  const marquerChangement = React.useCallback(() => {
+  const armerEnvoi = React.useCallback(() => {
     versionPlanRef.current += 1
     setHasChanges(true)
   }, [])
+  // Annuler / Rétablir (#4) : lit et repose les trois couches affichées.
+  const lirePlan = React.useCallback(() => ({ planches: planchesRef.current, objets: objetsRef.current, arbres: arbresRef.current }), [])
+  const ecrirePlan = React.useCallback((plan: ReturnType<typeof lirePlan>) => {
+    setPlanches(plan.planches)
+    setObjets(plan.objets)
+    setArbres(plan.arbres)
+    armerEnvoi()
+  }, [armerEnvoi])
+  const { noter: noterGeste, annuler, retablir } = useAnnulationPlan({ lire: lirePlan, ecrire: ecrirePlan, actif: peutEcrire, cle: `${selectedParcelleId}|${annee}` })
+  const marquerChangement = React.useCallback(() => {
+    noterGeste()
+    armerEnvoi()
+  }, [noterGeste, armerEnvoi])
 
   // Sélection multi-éléments
   const [selectionDemandee, setSelection] = React.useState<SelectionItem[]>([])
@@ -610,15 +639,19 @@ function JardinContent() {
   // sa position (sous TOUTES les planches du compte) sortait de la limite du
   // plan (posY ≤ 100 m), d'où un « Données invalides » muet.
   const [newPlanche, setNewPlanche] = React.useState({ nom: "", largeur: settings.defaultPlancheLargeur, longueur: settings.defaultPlancheLongueur, parcelleGeoId: "" })
-  const [newObjet, setNewObjet] = React.useState({ nom: "", type: "allee", largeur: 0.5, longueur: 5 })
+  const [newObjet, setNewObjet] = React.useState({ nom: "", type: "allee", largeur: 0.5, longueur: 5, parcelleGeoId: "" })
   const [newArbre, setNewArbre] = React.useState({ nom: "", type: "fruitier", espece: "", variete: "", fournisseur: "", envergure: 2, envergureAdulte: "" })
 
-  // Mettre à jour les valeurs par défaut quand les settings changent
+  // Reprendre les réglages lus après le montage, sans toucher à une saisie en cours.
+  const defautsPlanche = React.useRef({ largeur: newPlanche.largeur, longueur: newPlanche.longueur })
   React.useEffect(() => {
+    const anciens = defautsPlanche.current
+    const defauts = { largeur: settings.defaultPlancheLargeur, longueur: settings.defaultPlancheLongueur }
+    defautsPlanche.current = defauts
     setNewPlanche(prev => ({
       ...prev,
-      largeur: prev.nom ? prev.largeur : settings.defaultPlancheLargeur,
-      longueur: prev.nom ? prev.longueur : settings.defaultPlancheLongueur,
+      largeur: prev.nom || prev.largeur !== anciens.largeur ? prev.largeur : defauts.largeur,
+      longueur: prev.nom || prev.longueur !== anciens.longueur ? prev.longueur : defauts.longueur,
     }))
   }, [settings.defaultPlancheLargeur, settings.defaultPlancheLongueur])
 
@@ -762,18 +795,6 @@ function JardinContent() {
     return purger
   }, [selectedParcelleId])
 
-  // Charger les especes pour la création de cultures
-  const fetchEspeces = React.useCallback(async () => {
-    try {
-      const response = await fetch("/api/especes?pageSize=200")
-      if (!response.ok) return
-      const data = await response.json()
-      setEspeces(data.data || [])
-    } catch {
-      // Ignorer
-    }
-  }, [])
-
   // Charger les arbres
   // Feedback Marc 2026-05-16 — V3 Bug 1 : avant ce fix, on chargeait
   // TOUS les arbres sans filtre, donc les 20 fruitiers du Verger
@@ -788,7 +809,8 @@ function JardinContent() {
       // La route /api/arbres filtre via `?parcelle=<id>` (et accepte
       // `parcelle=none` pour les arbres sans rattachement parcellaire).
       const params = selectedParcelleId ? `?parcelle=${selectedParcelleId}` : ''
-      const response = await fetch(`/api/arbres${params}`)
+      // Membre sans accès au verger : rien à relire.
+      const response = await fetch(`/api/arbres${params}`).then(r => r.status === 403 ? new Response("[]") : r)
       if (!response.ok) throw new Error("Erreur chargement")
       const data = await response.json()
       if (!estActuelle()) return
@@ -824,6 +846,8 @@ function JardinContent() {
   const couchesEnEchec = [
     coucheArbres.etat === "echec" ? "les arbres" : null,
     coucheObjets.etat === "echec" ? "les objets" : null,
+    parcellesNonLues ? "les parcelles" : null,
+    fondNonLu ? "l'image de fond" : null,
   ].filter((nom) => nom !== null)
   const couchesEnChargement = coucheArbres.etat === "chargement" || coucheObjets.etat === "chargement"
   const reessayerCouches = () => {
@@ -835,14 +859,17 @@ function JardinContent() {
       setCoucheObjets({ parcelle: selectedParcelleId, etat: "chargement" })
       void fetchObjets()
     }
+    if (parcellesNonLues) void fetchParcelles()
+    if (fondNonLu) void relireFond()
   }
 
   // Charger les parcelles
   const fetchParcelles = React.useCallback(async () => {
     try {
       const response = await fetch("/api/carte")
-      if (!response.ok) return
+      if (!response.ok) throw new Error("Erreur chargement")
       const data = await response.json()
+      setParcellesNonLues(false)
       setParcelles((data as ParcelleApi[]).map((p) => ({
         id: p.id,
         nom: p.nom,
@@ -853,7 +880,7 @@ function JardinContent() {
         arbreCount: p._count?.arbres ?? 0,
       })))
     } catch {
-      // Ignorer
+      setParcellesNonLues(true)
     }
   }, [])
 
@@ -991,8 +1018,8 @@ function JardinContent() {
     }
   }
 
-  const [arbreEspecesRef, setArbreEspecesRef] = React.useState<string[]>([])
-  const [arbreVarietesRef, setArbreVarietesRef] = React.useState<string[]>([])
+  const [arbreEspecesRef, setArbreEspecesRef] = React.useState<EspeceCandidate[]>([])
+  const [arbreVarietesRef, setArbreVarietesRef] = React.useState<{ id: string; nom?: string | null; especeId: string }[]>([])
   const [arbreFournisseursRef, setArbreFournisseursRef] = React.useState<string[]>([])
 
   React.useEffect(() => {
@@ -1001,16 +1028,11 @@ function JardinContent() {
       fetch("/api/varietes?pageSize=1000").then(r => r.json()).catch(() => null),
       fetch("/api/comptabilite/fournisseurs?actif=true").then(r => r.json()).catch(() => null),
     ]).then(([especesRes, varietesRes, fournisseursRes]) => {
-      const especes: string[] = (especesRes?.data || []).map((e: { id: string }) => e.id).filter(Boolean)
+      const especes: EspeceCandidate[] = Array.isArray(especesRes?.data) ? especesRes.data : []
       setArbreEspecesRef(especes)
-      const especesSet = new Set(especes)
-      // QA 2026-10-19 — une variété personnelle se propose sous son nom,
-      // pas sous son id technique (voir src/lib/verger/variete-arbre.ts).
-      const varietes = (varietesRes?.data || [])
-        .filter((v: { especeId: string }) => especesSet.has(v.especeId))
-        .map((v: { id: string; nom?: string | null }) => libelleVarieteOption(v))
-        .filter(Boolean)
-      setArbreVarietesRef(varietes)
+      const especesSet = new Set(especes.map((e) => e.id))
+      const varietes: { id: string; nom?: string | null; especeId: string }[] = Array.isArray(varietesRes?.data) ? varietesRes.data : []
+      setArbreVarietesRef(varietes.filter((v) => especesSet.has(v.especeId)))
       const fournisseurs: string[] = (fournisseursRes?.data || []).map((f: { id: string }) => f.id).filter(Boolean)
       setArbreFournisseursRef(fournisseurs)
     })
@@ -1018,28 +1040,36 @@ function JardinContent() {
 
   const arbreEspeceOptions = React.useMemo(() => {
     const userEspeces = arbres.map(a => a.espece).filter(Boolean) as string[]
-    return [...new Set([...arbreEspecesRef, ...userEspeces])]
-      .sort()
+    return [...new Set([...arbreEspecesRef.map(nomEspeceArbre), ...userEspeces])]
+      .sort(comparerTexte)
       .map(v => ({ value: v, label: v }))
   }, [arbres, arbreEspecesRef])
 
-  const arbreVarieteOptions = React.useMemo(() => {
-    const userVarietes = arbres.map(a => a.variete).filter(Boolean) as string[]
-    return [...new Set([...arbreVarietesRef, ...userVarietes])]
-      .sort()
-      .map(v => ({ value: v, label: v }))
-  }, [arbres, arbreVarietesRef])
+  // Variétés de l'espèce en cours seulement, comme la fiche et l'onglet Arbres.
+  const varietesPour = React.useCallback((espece: string | null | undefined) =>
+    varietesAProposer({ espece, referentiel: arbreVarietesRef, arbres, especes: arbreEspecesRef, userId: tenantId })
+      .sort(comparerTexte)
+      .map((v) => ({ value: v, label: v })),
+  [arbreVarietesRef, arbres, arbreEspecesRef, tenantId])
+  const varietesNouvelArbre = React.useMemo(() => showNewArbreDialog ? varietesPour(newArbre.espece) : [], [showNewArbreDialog, varietesPour, newArbre.espece])
+  const especeSelection = selectedArbre === null ? undefined : arbres.find((a) => a.id === selectedArbre)?.espece
+  const varietesSelection = React.useMemo(() => especeSelection === undefined ? [] : varietesPour(especeSelection), [varietesPour, especeSelection])
+  // Espèce affichée quand la variété a été choisie, par arbre ("nouveau" pour le
+  // dialogue) : la changer demande de confirmer la variété.
+  const [varieteChoisiePour, setVarieteChoisiePour] = React.useState<Record<string, string>>({})
+  const varieteIncertaine = (cle: string | number, variete: string | null, espece: string | null, proposees: { value: string }[]) =>
+    varieteAConfirmer({ variete, choisiePour: varieteChoisiePour[cle], espece, proposees: proposees.map((v) => v.value), especes: arbreEspecesRef, userId: tenantId })
 
   const arbreFournisseurOptions = React.useMemo(() => {
     const userFournisseurs = arbres.map(a => a.fournisseur).filter(Boolean) as string[]
     return [...new Set([...arbreFournisseursRef, ...userFournisseurs])]
-      .sort()
+      .sort(comparerTexte)
       .map(v => ({ value: v, label: v }))
   }, [arbres, arbreFournisseursRef])
 
   const arbrePortGreffeOptions = React.useMemo(() => {
     const valeurs = arbres.map(a => a.porteGreffeRef?.nom ?? a.portGreffe).filter(Boolean) as string[]
-    return [...new Set(valeurs)].sort()
+    return [...new Set(valeurs)].sort(comparerTexte)
   }, [arbres])
 
   // Charger planches et objets quand la parcelle change
@@ -1050,8 +1080,8 @@ function JardinContent() {
 
   // Charger arbres et données de reference une seule fois
   React.useEffect(() => {
-    Promise.all([fetchArbres(), fetchEspeces(), fetchParcelles(), fetchPlanchesSansParcelle(), fetchArbresSansParcelle()])
-  }, [fetchArbres, chargerArbres, fetchEspeces, fetchParcelles, fetchPlanchesSansParcelle, fetchArbresSansParcelle])
+    Promise.all([fetchArbres(), fetchParcelles(), fetchPlanchesSansParcelle(), fetchArbresSansParcelle()])
+  }, [fetchArbres, chargerArbres, fetchParcelles, fetchPlanchesSansParcelle, fetchArbresSansParcelle])
 
   // Le GPS et le plan utilisent deux repères indépendants : WGS84 pour le
   // relevé terrain, mètres SVG pour l'éditeur. Une capture issue de la
@@ -1305,6 +1335,15 @@ function JardinContent() {
   const selectedPlancheData = isLoading ? undefined : planches.find(p => p.id === selectedPlanche)
   const selectedObjetData = objets.find(o => o.id === selectedObjet)
   const selectedArbreData = arbres.find(a => a.id === selectedArbre)
+  // Pas un vrai `<button>` : en consultation, le panneau est verrouillé, et on
+  // doit encore pouvoir le refermer.
+  const boutonDeselection = (
+    <Button asChild variant="ghost" size="icon" className="hidden cursor-pointer lg:inline-flex">
+      <span aria-label="Désélectionner cet élément" {...actionnable(() => setSelection([]))}>
+        <X className="h-4 w-4" />
+      </span>
+    </Button>
+  )
   const nomSelection = selectedPlancheData?.nom || selectedPlancheData?.id || selectedObjetData?.nom || (selectedObjetData ? labelTypeObjet(selectedObjetData.type) : null) || selectedArbreData?.nom || (selection.length > 1 ? selection.length + ' éléments' : 'Sélection')
 
   // Parcelles proposées pour rattacher l'arbre sélectionné (mêmes règles que
@@ -1419,6 +1458,8 @@ function JardinContent() {
       return
     }
 
+    // L'arbre est déjà affiché à sa nouvelle place : annuler le ramène à celle d'avant.
+    noterGeste({ ...lirePlan(), arbres: arbresRef.current.map(a => a.id === id ? { ...a, posX: pending.startX, posY: pending.startY } : a) })
     setArbres(prev => prev.map(a =>
       a.id === id
         ? { ...a, posX: x, posY: y, gpsLat: gps.gpsLat, gpsLng: gps.gpsLng }
@@ -1499,8 +1540,9 @@ function JardinContent() {
     marquerChangement()
   }
 
-  // Sauvegarder les positions
-  const handleSave = async () => {
+  // Sauvegarder les positions. `depart` : on quitte le plan, rien ne rejouera
+  // cet envoi ; à la fermeture de l'onglet, il doit en plus lui survivre.
+  const handleSave = async (depart?: "ecran" | "fermeture") => {
     // Témoin d'ordre : incrémenté à chaque changement d'état du plan (effet
     // ci-dessous). Si un déplacement survient pendant l'écriture, le compteur
     // aura bougé et `hasChanges` doit rester armé (ticket cmsx6ak15).
@@ -1526,11 +1568,17 @@ function JardinContent() {
     const arbresModifies = arbresAEcrire.filter(a =>
       idsArbresHorsVue.has(a.id) || arbresSauvesRef.current.get(a.id) !== empreinteArbre(a)
     )
+    const annoncerEchec = (annonce: AnnonceSauvegarde, refus: boolean) => {
+      setEchecEnvoi({ ...annonce, refus, vue: [planches, objets, arbres] })
+      // Le bandeau part avec le plan : le message suit sur l'écran suivant.
+      if (depart) toast({ ...annonce, duration: Number.POSITIVE_INFINITY })
+    }
     setSaving(true)
     try {
       const planchePromises = planchesAEcrire.map(p =>
         fetch(`/api/planches/${encodeURIComponent(p.id)}`, {
           method: "PUT",
+          keepalive: depart === "fermeture",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             posX: p.posX,
@@ -1545,6 +1593,7 @@ function JardinContent() {
       const objetPromises = objetsAEcrire.map(o =>
         fetch(`/api/objets-jardin/${o.id}`, {
           method: "PUT",
+          keepalive: depart === "fermeture",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             nom: o.nom,
@@ -1554,7 +1603,8 @@ function JardinContent() {
             posX: o.posX,
             posY: o.posY,
             rotation2D: o.rotation2D,
-            couleur: o.couleur
+            couleur: o.couleur,
+            parcelleGeoId: o.parcelleGeoId
           })
         })
       )
@@ -1562,6 +1612,7 @@ function JardinContent() {
       const arbrePromises = arbresModifies.map(a =>
         fetch(`/api/arbres/${a.id}`, {
           method: "PUT",
+          keepalive: depart === "fermeture",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             nom: a.nom,
@@ -1598,38 +1649,81 @@ function JardinContent() {
         })
       )
 
+      // Envoi en vol : la base n'a plus forcément l'état de référence. Un geste
+      // annulé entre-temps, puis le plan quitté, y laissait la place annulée.
+      oublierEtatSauve(planchesSauveesRef.current, planchesAEcrire)
+      oublierEtatSauve(objetsSauvesRef.current, objetsAEcrire)
+      oublierEtatSauve(arbresSauvesRef.current, arbresModifies)
       const results = await Promise.all([...planchePromises, ...objetPromises, ...arbrePromises])
       const reussi = results.every(r => r.ok)
 
+      // Un refus ne retient pas les autres : chaque élément accepté est à jour.
+      const accepte = (debut: number) => (_: unknown, i: number) => results[debut + i].ok
+      const debutObjets = planchesAEcrire.length
+      const debutArbres = debutObjets + objetsAEcrire.length
+      confirmerSauvegarde(planchesSauveesRef.current, planchesHorsVueRef.current, planchesAEcrire.filter(accepte(0)), empreintePlanche)
+      confirmerSauvegarde(objetsSauvesRef.current, objetsHorsVueRef.current, objetsAEcrire.filter(accepte(debutObjets)), empreinteObjet)
+      confirmerSauvegarde(arbresSauvesRef.current, arbresHorsVueRef.current, arbresModifies.filter(accepte(debutArbres)), empreinteArbre)
+      let refus: RefusSauvegarde | undefined
+      // Session expirée ou trop d'envois : cela passe, comme une panne.
+      let aCorriger = results.every(r => r.status < 500 && r.status !== 401 && r.status !== 429)
       if (reussi) {
-        confirmerSauvegarde(planchesSauveesRef.current, planchesHorsVueRef.current, planchesAEcrire, empreintePlanche)
-        confirmerSauvegarde(objetsSauvesRef.current, objetsHorsVueRef.current, objetsAEcrire, empreinteObjet)
-        confirmerSauvegarde(arbresSauvesRef.current, arbresHorsVueRef.current, arbresModifies, empreinteArbre)
+        setEchecEnvoi(null)
         if (versionPlanRef.current === versionAuDepart) setHasChanges(false)
       } else {
+        const premier = results.findIndex(r => !r.ok)
+        const planche = planchesAEcrire[premier]
+        const objet = objetsAEcrire[premier - debutObjets]
+        const arbre = arbresModifies[premier - debutArbres]
+        const corps = await results[premier].json().catch(() => null)
+        refus = {
+          element: planche ? `planche « ${planche.nom || planche.id} »`
+            : objet ? `objet « ${objet.nom || labelTypeObjet(objet.type)} »`
+            : arbre?.nom ? `arbre « ${arbre.nom} »` : "arbre",
+          motif: planche && !grilleDansLePlan([{ posX: planche.posX ?? 0, posY: planche.posY ?? 0 }])
+            ? "Le plan s'arrête à 100 m : rapprochez cette planche pour l'enregistrer."
+            : aCorriger && typeof corps?.error === "string" ? corps.error
+            : depart ? "Le serveur n'a pas pu l'enregistrer : à refaire sur le plan."
+            : "Le serveur n'a pas pu l'enregistrer. Nouvel essai automatique : gardez cette page ouverte.",
+          autres: results.filter(r => !r.ok).length - 1,
+        }
         // Un élément en file hors vue qui n'existe plus (404, supprimé
         // ailleurs) ne peut plus être écrit : le garder ferait échouer
-        // toutes les sauvegardes suivantes.
+        // toutes les sauvegardes suivantes. Le reste repart sans lui.
         const files = [
           ...planchesAEcrire.map(p => [planchesHorsVueRef.current, p.id] as const),
           ...objetsAEcrire.map(o => [objetsHorsVueRef.current, o.id] as const),
           ...arbresModifies.map(a => [arbresHorsVueRef.current, a.id] as const),
         ]
-        results.forEach((r, i) => { if (r.status === 404) files[i][0].delete(files[i][1]) })
+        results.forEach((r, i) => { if (r.status === 404 && files[i][0].delete(files[i][1])) aCorriger = false })
       }
       // Jamais « Plan sauvegardé » sans envoi (PLAN-01).
-      const annonce = annonceSauvegarde({ envoyes: results.length, differes: arbresDifferes.length, reussi })
-      if (annonce) toast(annonce)
+      const annonce = annonceSauvegarde({ envoyes: results.length, differes: arbresDifferes.length, reussi, refus })
+      if (annonce && !reussi) annoncerEchec(annonce, aCorriger)
+      else if (annonce) toast(annonce)
     } catch {
-      toast({
+      annoncerEchec({
         variant: "destructive",
-        title: "Erreur",
-        description: "Impossible de sauvegarder le plan"
-      })
+        title: "Plan non enregistré",
+        description: depart
+          ? "Pas de connexion au moment de quitter le plan : vos dernières modifications sont à refaire."
+          : "Pas de connexion. Vos modifications restent affichées et repartiront au retour du réseau : gardez cette page ouverte.",
+      }, false)
     } finally {
       setSaving(false)
     }
   }
+  // Le minuteur s'arrête avec la page : un geste suivi aussitôt d'un clic vers
+  // un autre écran, ou de la fermeture de l'onglet, était perdu sans un mot.
+  envoiAuDepartRef.current = hasChanges ? handleSave : null
+  React.useEffect(() => {
+    const fermer = () => { void envoiAuDepartRef.current?.("fermeture") }
+    window.addEventListener("pagehide", fermer)
+    return () => {
+      window.removeEventListener("pagehide", fermer)
+      envoiAuDepartRef.current = null
+    }
+  }, [envoiAuDepartRef])
 
   // Auto-save débounced (1s après le dernier changement)
   //
@@ -1652,10 +1746,14 @@ function JardinContent() {
     // mais l'effet sera rejoué à sa retombée (`saving` est en dépendance) et
     // réarmera le minuteur avec l'état le plus récent.
     if (saving) return
+    // Refusé tel quel : le même envoi le serait encore, chaque seconde. Tout
+    // changement du plan le relance ; une panne se rejoue, plus lentement.
+    const inchange = echecEnvoi !== null && [planches, objets, arbres].every((liste, i) => liste === echecEnvoi.vue[i])
+    if (inchange && echecEnvoi.refus) return
     if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
     autoSaveTimer.current = setTimeout(() => {
       handleSave()
-    }, 1000)
+    }, inchange ? 5000 : 1000)
     return () => {
       if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
     }
@@ -1669,7 +1767,7 @@ function JardinContent() {
     // Pendant un chargement ou après un échec, `planches` est la vue précédente.
     if (isLoading || planches.length === 0) return
     if (!(await confirmDialog(
-      `Réorganiser le plan ?\n\nLes ${planches.length} planche(s) seront replacées en grille et leur emplacement actuel sera perdu. Les objets et les arbres ne bougent pas.`
+      `Réorganiser le plan ?\n\nLes ${planches.length} planche(s) seront replacées en grille. Les objets et les arbres ne bougent pas. Vous pourrez annuler tant que vous restez sur ce plan.`
     ))) return
     // La grille entière est contrôlée avant d'être appliquée : une planche hors
     // du plan (100 m) serait refusée à l'enregistrement, les autres écrites (D258).
@@ -1704,9 +1802,6 @@ function JardinContent() {
     setShowNewPlancheDialog(true)
   }
 
-  // Limite de position acceptée par l'API (schéma planche : posX/posY ≤ 100 m).
-  const POS_MAX = 100
-
   // Planches de la parcelle cible, pour y trouver une position libre. L'état
   // `planches` ne porte que le filtre courant : si la cible est une autre
   // parcelle, on la lit à part, sinon la nouvelle planche se posait sur la
@@ -1739,13 +1834,13 @@ function JardinContent() {
 
     try {
       // Position libre : sous les planches de la MÊME parcelle (le plan se lit
-      // par parcelle), bornée à la limite du plan.
-      let maxY = 0
-      for (const p of await planchesDeLaParcelle(parcelleGeoId)) {
-        const bottom = (p.posY || 0) + (p.longueur || 2)
-        if (bottom > maxY) maxY = bottom
-      }
-      const posY = Math.max(0, Math.min(maxY + 0.5, POS_MAX - newPlanche.longueur))
+      // par parcelle), ou à leur droite au bout des 100 m du plan. Seulement
+      // bornée, la troisième planche de 50 m recouvrait la deuxième.
+      const { placements } = placerPlanches([
+        ...await planchesDeLaParcelle(parcelleGeoId),
+        { largeur: newPlanche.largeur, longueur: newPlanche.longueur, posX: null, posY: null },
+      ])
+      const { posX, posY } = placements[placements.length - 1]
 
       const response = await fetch("/api/planches", {
         method: "POST",
@@ -1755,7 +1850,7 @@ function JardinContent() {
           largeur: newPlanche.largeur,
           longueur: newPlanche.longueur,
           surface: newPlanche.largeur * newPlanche.longueur,
-          posX: 0,
+          posX,
           posY,
           parcelleGeoId: parcelleGeoId ?? undefined,
         })
@@ -1954,11 +2049,22 @@ function JardinContent() {
   }
 
   // Créer un nouvel objet
+  // Depuis « Toutes les parcelles », la sienne se choisit, comme pour une
+  // planche : sans parcelle, il manquait au plan de chacune sans un mot.
+  const parcelleObjetAChoisir = parcelles.length > 0 && !parcelleDeCreation(selectedParcelleId)
+  const ouvrirNouvelObjet = () => {
+    setNewObjet(o => ({ ...o, parcelleGeoId: parcelleFiltreCourante || (parcelles.length === 1 ? parcelles[0].id : "") }))
+    setShowNewObjetDialog(true)
+  }
   const handleCreateObjet = async () => {
     // Audit #35 : refuser les dimensions nulles (un champ vidé donnait 0 via
     // `parseFloat("")||0`) → objet créé mais invisible sur le plan.
     if (!newObjet.largeur || newObjet.largeur <= 0 || !newObjet.longueur || newObjet.longueur <= 0) {
       toast({ variant: "destructive", title: "Dimensions requises", description: "Largeur et longueur doivent être supérieures à 0." })
+      return
+    }
+    if (parcelleObjetAChoisir && !newObjet.parcelleGeoId) {
+      toast({ variant: "destructive", title: "Parcelle à choisir", description: "Indiquez la parcelle de l'objet, ou « Sans parcelle »." })
       return
     }
     try {
@@ -1983,7 +2089,7 @@ function JardinContent() {
           longueur: newObjet.longueur,
           posX: 0,
           posY: maxY + 0.5,
-          parcelleGeoId: parcelleDeCreation(selectedParcelleId),
+          parcelleGeoId: parcelleDeCreation(parcelleObjetAChoisir ? newObjet.parcelleGeoId : selectedParcelleId),
         })
       })
 
@@ -1996,7 +2102,7 @@ function JardinContent() {
       setShowNewObjetDialog(false)
       // On garde le type qui vient d'être utilisé, avec son gabarit : créer
       // plusieurs murs à la suite est le cas courant.
-      setNewObjet(o => ({ nom: "", type: o.type, ...gabaritObjet(o.type) }))
+      setNewObjet(o => ({ nom: "", type: o.type, ...gabaritObjet(o.type), parcelleGeoId: "" }))
       fetchObjets()
     } catch (error) {
       toast({
@@ -2279,14 +2385,14 @@ function JardinContent() {
     const file = e.target.files?.[0]
     if (fondFileInputRef.current) fondFileInputRef.current.value = ""
     if (!file) return
-    const result = await televerserImage(file)
+    const result = await televerserImage(file).catch((e: unknown) => ({ ok: false, erreur: e instanceof Error ? e.message : undefined }))
     if (result.ok) {
       toast({
         title: "Image de fond enregistrée",
         description: "Calibrez maintenant l'échelle en cliquant 2 repères connus du plan.",
       })
     } else {
-      toast({ variant: "destructive", title: "Erreur", description: result.erreur })
+      toast({ variant: "destructive", title: "Image non enregistrée", description: result.erreur ?? "L'envoi a échoué. Réessayez." })
     }
   }
 
@@ -2294,7 +2400,7 @@ function JardinContent() {
     if (!fond) return
     const cible = fond.source === 'global' ? "le fond commun à toutes les parcelles" : "le fond de cette parcelle"
     if (!(await confirmDialog(`Supprimer ${cible} ?`))) return
-    const ok = await supprimerImage()
+    const ok = await supprimerImage().catch(() => false)
     toast(ok ? { title: "Image de fond supprimée" } : { variant: "destructive", title: "Erreur", description: "Suppression impossible" })
   }
 
@@ -2340,7 +2446,7 @@ function JardinContent() {
     setTool('select')
     toast({
       title: "Échelle calibrée",
-      description: `1 pixel de l'image = ${reglages.scale.toFixed(3)} m. Le plan respecte maintenant l'échelle réelle.`,
+      description: `1 pixel de l'image = ${formatNombre(reglages.scale, 3)} m. Le plan respecte maintenant l'échelle réelle.`,
     })
   }
 
@@ -2404,6 +2510,15 @@ function JardinContent() {
     }
   }
 
+  // Ce que le plan dessine à la date affichée, pas la campagne entière
+  // (FB-FUFTFD) : légende, sélection par espèce, compteurs et arrosage.
+  const planchesProjetees = React.useMemo(() => isLoading ? [] : planchesAffichees, [isLoading, planchesAffichees])
+  const arrosage = useArrosagePlan({
+    reglage: reglageArrosage, jour: jourAffiche, aujourdhui: estAujourdhui, planches: isLoading ? null : planchesProjetees,
+  })
+  const arrosageVisible = arrosage.etat !== "inactif"
+  const arrosageAllume = arrosageEnfonce(reglageArrosage, arrosage)
+
   // Menu des calques d'affichage (utilisé dans les deux barres d'outils)
   const calquesMenu = (
     <DropdownMenu>
@@ -2443,17 +2558,51 @@ function JardinContent() {
         >
           Associations entre planches
         </DropdownMenuCheckboxItem>
+        <DropdownMenuCheckboxItem
+          checked={arrosageAllume}
+          onCheckedChange={(v) => reglageArrosage.choisir(!!v)}
+        >
+          Manque d&apos;arrosage
+        </DropdownMenuCheckboxItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
+  const boutonArrosage = (
+    <Button
+      variant={arrosageAllume ? "default" : "outline"}
+      size="sm"
+      aria-pressed={arrosageAllume}
+      onClick={() => reglageArrosage.choisir(!arrosageAllume)}
+      title="Montrer les planches qui manquent d'eau"
+    >
+      <Droplets className="mr-2 h-4 w-4" />
+      Arrosage
+    </Button>
+  )
 
-  // Légende, sélection par espèce et compteurs : ce que le plan dessine à la
-  // date affichée, pas la campagne entière (FB-FUFTFD).
-  const planchesProjetees = React.useMemo(() => isLoading ? [] : planchesAffichees, [isLoading, planchesAffichees])
   const legendItems = React.useMemo(() => legendePlan(planchesProjetees), [planchesProjetees])
   const planchesParEspece = React.useMemo(() => indexerPlanchesParEspece(planchesProjetees), [planchesProjetees])
 
+  const [arrosageOuvert, setArrosageOuvert] = React.useState(false)
+  /** Colonne de droite : déplié d'office quand il y a à arroser, sinon une ligne suffit. */
+  const [colonneOuverte, setColonneOuverte] = React.useState<boolean | null>(null)
+  const choisirPlancheAArroser = (id: string) => {
+    setSelection([{ type: 'planche', id }])
+    // La fiche s'ouvre à côté du plan, pas par-dessus le plein écran.
+    setIsPlanFullscreen(false)
+    setDetailsMobilesOuverts(true)
+  }
+  const revenirAujourdhui = () => setDateVue(new Date())
+
   const planVide = planches.length === 0 && arbres.length === 0 && objets.length === 0 && !fond
+  const pastilleArrosage = (pose: "bandeau" | "flottante" | "colonne", className: string) => !erreurPlanches && !planVide && (
+    <PastilleArrosage
+      etat={arrosage} pose={pose} className={className}
+      ouverte={pose !== "colonne" ? arrosageOuvert : colonneOuverte ?? (arrosage.etat === "pret" && arrosage.bilan.aArroser.length > 0)}
+      onOuvrir={pose === "colonne" ? setColonneOuverte : setArrosageOuvert}
+      onChoisir={choisirPlancheAArroser} onAujourdhui={revenirAujourdhui} avecArbres={arbres.length > 0}
+    />
+  )
 
   const selectionPlancheIds = React.useMemo(
     () => new Set(selection.filter(s => s.type === 'planche').map(s => s.id as string)),
@@ -2551,7 +2700,7 @@ function JardinContent() {
 
             {/* Vue 3D (nouveauté) */}
             <Link
-              href={lienVue3D(selectedParcelleId, dateAffichee)}
+              href={lienVue3D(selectedParcelleId, dateAffichee, arrosageDemande)}
             >
               <Button
                 variant="outline"
@@ -2576,16 +2725,18 @@ function JardinContent() {
             >
               <Ruler className="h-4 w-4" />
             </Button>
-            <Button
-              variant={tool === 'fond' ? "default" : "outline"}
-              size="icon"
-              onClick={() => setTool(t => t === 'fond' ? 'select' : 'fond')}
-              disabled={!fond}
-              aria-label="Déplacer l'image de fond"
-              title={fond ? "Déplacer l'image de fond pour la caler sous les planches" : "Importez d'abord une image de fond"}
-            >
-              <Move className="h-4 w-4" />
-            </Button>
+            {peutEcrire && (
+              <Button
+                variant={tool === 'fond' ? "default" : "outline"}
+                size="icon"
+                onClick={() => setTool(t => t === 'fond' ? 'select' : 'fond')}
+                disabled={!fond}
+                aria-label="Déplacer l'image de fond"
+                title={fond ? "Déplacer l'image de fond pour la caler sous les planches" : "Importez d'abord une image de fond"}
+              >
+                <Move className="h-4 w-4" />
+              </Button>
+            )}
             <Button
               variant="outline"
               size="icon"
@@ -2606,6 +2757,7 @@ function JardinContent() {
               <Download className="h-4 w-4" />
             </Button>
             {calquesMenu}
+            {boutonArrosage}
 
             <div className="w-px h-6 bg-slate-300 mx-1" />
 
@@ -2613,7 +2765,7 @@ function JardinContent() {
               <Plus className="h-4 w-4 mr-2" />
               Planche
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setShowNewObjetDialog(true)}>
+            <Button variant="outline" size="sm" onClick={ouvrirNouvelObjet}>
               <Plus className="h-4 w-4 mr-2" />
               Objet
             </Button>
@@ -2621,10 +2773,12 @@ function JardinContent() {
               <Plus className="h-4 w-4 mr-2" />
               Arbre
             </Button>
-            <Button variant="outline" size="sm" onClick={handleReset}>
-              <RotateCcw className="h-4 w-4 mr-2" />
-              Réorg.
-            </Button>
+            {peutEcrire && (
+              <Button variant="outline" size="sm" onClick={handleReset}>
+                <RotateCcw className="h-4 w-4 mr-2" />
+                Réorg.
+              </Button>
+            )}
             {saving && (
               <span className="text-xs text-muted-foreground animate-pulse">Sauvegarde...</span>
             )}
@@ -2682,7 +2836,7 @@ function JardinContent() {
               asChild
             >
               <Link
-                href={lienVue3D(selectedParcelleId, dateAffichee)}
+                href={lienVue3D(selectedParcelleId, dateAffichee, arrosageDemande)}
                 aria-label="Ouvrir la vue 3D"
               >
                 <Box className="h-4 w-4" />
@@ -2698,7 +2852,7 @@ function JardinContent() {
             >
               <Ruler className="h-4 w-4" />
             </Button>
-            {fond && (
+            {fond && peutEcrire && (
               <Button
                 variant={tool === 'fond' ? "default" : "outline"}
                 size="icon"
@@ -2711,20 +2865,22 @@ function JardinContent() {
             )}
 
             {calquesMenu}
+            {boutonArrosage}
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" className="h-10 flex-1 sm:flex-none">
-                  <Plus className="mr-2 h-4 w-4" />
-                  Ajouter
-                  <ChevronDown className="ml-2 h-4 w-4" />
+                {/* Prend la place qui reste sur la ligne, 64 px au moins. Trop court pour le mot : « + ▾ », et le mot reste lu. */}
+                <Button variant="outline" className="h-10 flex-[1_1_64px] px-2 [container-type:inline-size] sm:flex-none sm:px-4 sm:[container-type:normal]">
+                  <Plus className="h-4 w-4" />
+                  <span className="mx-2 [@container(max-width:112px)]:sr-only">Ajouter</span>
+                  <ChevronDown className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
                 <DropdownMenuItem onSelect={ouvrirNouvellePlanche}>
                   <Plus /> Nouvelle planche
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setShowNewObjetDialog(true)}>
+                <DropdownMenuItem onSelect={ouvrirNouvelObjet}>
                   <Plus /> Nouvel objet
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setShowNewArbreDialog(true)}>
@@ -2737,10 +2893,14 @@ function JardinContent() {
                 <DropdownMenuItem onSelect={handleExportPng} disabled={exportingPng}>
                   <Download /> Exporter en PNG
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={handleReset}>
-                  <RotateCcw /> Réorganiser le plan
-                </DropdownMenuItem>
+                {peutEcrire && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={handleReset}>
+                      <RotateCcw /> Réorganiser le plan
+                    </DropdownMenuItem>
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
 
@@ -2761,6 +2921,8 @@ function JardinContent() {
         <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
           {/* Plan */}
           <Card className={isPlanFullscreen ? "fixed inset-0 z-[100] overflow-hidden rounded-none border-0 bg-emerald-50" : "overflow-hidden"}>
+            {/* Sur grand écran, la colonne de droite porte ce résumé. */}
+            {!isPlanFullscreen && pastilleArrosage("bandeau", "lg:hidden")}
             <CardContent className={isPlanFullscreen ? "relative h-[100dvh] p-0" : "relative min-h-[420px] p-0 sm:min-h-[500px]"} style={isPlanFullscreen ? undefined : { height: "calc(100dvh - var(--app-header-h, 0px) - var(--plan-entete-h, 0px) - var(--navigation-basse-h, 0px) - 2rem)" }}>
               {isPlanFullscreen && (
                 <>
@@ -2784,7 +2946,7 @@ function JardinContent() {
                     >
                       <Ruler className="h-5 w-5" />
                     </Button>
-                    {fond && (
+                    {fond && peutEcrire && (
                       <Button
                         variant={tool === 'fond' ? "default" : "ghost"}
                         size="icon"
@@ -2804,7 +2966,19 @@ function JardinContent() {
                   </div>
                 </>
               )}
-              {selection.length > 0 && (!detailsMobilesOuverts || isPlanFullscreen) && <Button ref={boutonDetailsRef} type="button" variant="secondary" className="absolute right-3 top-16 z-30 min-h-11 max-w-[calc(100%_-_1.5rem)] lg:hidden" aria-controls="details-selection-plan" aria-expanded={false} onClick={() => { setIsPlanFullscreen(false); setDetailsMobilesOuverts(true) }}>Détails de {nomSelection}</Button>}
+              {(annuler || retablir) && !isLoading && (
+                // Au-dessus de la frise de dates (deux lignes au téléphone) ; en
+                // plein écran, au-dessus de l'astuce des doigts et de l'outil en cours.
+                <div className={`absolute left-3 z-20 flex rounded-xl border bg-white/95 p-1 shadow-lg ${isPlanFullscreen ? "bottom-24" : "bottom-[7.5rem] sm:bottom-20"}`}>
+                  <Button variant="ghost" size="icon" className="h-11 w-11" disabled={!annuler} onClick={() => annuler?.()} aria-label="Annuler le dernier déplacement" title="Annuler (Ctrl+Z)">
+                    <Undo2 className="h-5 w-5" />
+                  </Button>
+                  <Button variant="ghost" size="icon" className="h-11 w-11" disabled={!retablir} onClick={() => retablir?.()} aria-label="Rétablir le déplacement annulé" title="Rétablir (Ctrl+Maj+Z)">
+                    <Redo2 className="h-5 w-5" />
+                  </Button>
+                </div>
+              )}
+              {selection.length > 0 && (!detailsMobilesOuverts || isPlanFullscreen) && !(arrosageVisible && arrosageOuvert) && <Button ref={boutonDetailsRef} type="button" variant="secondary" className={`absolute right-3 z-30 min-h-11 max-w-[calc(100%_-_1.5rem)] lg:hidden ${isPlanFullscreen && arrosageVisible ? "top-[7.75rem]" : "top-16"}`} aria-controls="details-selection-plan" aria-expanded={false} onClick={() => { setIsPlanFullscreen(false); setDetailsMobilesOuverts(true) }}>Détails de {nomSelection}</Button>}
               {tool !== 'select' && (
                 // En plein écran, le haut porte la barre de zoom : l'indication la
                 // recouvrait et prenait ses taps (FB-NB73H6). Elle passe en bas,
@@ -2855,6 +3029,8 @@ function JardinContent() {
                     planches={planchesAffichees}
                     objets={objets}
                     arbres={arbresAffiches}
+                    // En consultation le plan se parcourt et se sélectionne comme
+                    // chez le propriétaire : seuls les déplacements s'arrêtent.
                     editable
                     selection={selection}
                     onSelectionChange={handleSelectionChange}
@@ -2867,11 +3043,11 @@ function JardinContent() {
                         titreDetailsRef.current?.focus({ preventScroll: true })
                       })
                     }}
-                    onGroupMove={handleGroupMove}
-                    onPlancheMove={handlePlancheMove}
-                    onObjetMove={handleObjetMove}
-                    onArbreMove={handleArbreMove}
-                    onArbreMoveEnd={handleArbreMoveEnd}
+                    onGroupMove={peutEcrire ? handleGroupMove : undefined}
+                    onPlancheMove={peutEcrire ? handlePlancheMove : undefined}
+                    onObjetMove={peutEcrire ? handleObjetMove : undefined}
+                    onArbreMove={peutEcrire ? handleArbreMove : undefined}
+                    onArbreMoveEnd={peutEcrire ? handleArbreMoveEnd : undefined}
                     scale={scale}
                     onScaleChange={setScale}
                     recadrage={recadrage}
@@ -2880,9 +3056,10 @@ function JardinContent() {
                     gridColor={settings.gridColor}
                     tool={tool}
                     onCalibrate={handleCalibrate}
-                    onFondMove={decalerFond}
+                    onFondMove={peutEcrire ? decalerFond : undefined}
                     layers={layers}
                     liaisons={liaisons}
+                    eau={arrosage.etat === "pret" ? arrosage.bilan.planches : undefined}
                     backgroundImage={fond ? {
                       image: fond.image,
                       opacity: fond.opacity,
@@ -2902,9 +3079,16 @@ function JardinContent() {
                   replie, dépasse 10 rem et le second le recouvrait, boutons
                   compris. Empilés en flux, chacun prend sa hauteur. */}
               <div className={`pointer-events-none absolute left-1/2 z-20 flex w-[min(30rem,calc(100%-1.5rem))] -translate-x-1/2 flex-col gap-2 [&>*]:pointer-events-auto ${isPlanFullscreen ? "top-[4.5rem] xl:top-3" : "top-3"}`}>
+              {echecEnvoi && (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 shadow-lg">
+                  <p className="font-medium">{echecEnvoi.title}</p>
+                  <p>{echecEnvoi.description}</p>
+                </div>
+              )}
+              {isPlanFullscreen && tool === 'select' && pastilleArrosage("flottante", "mx-auto")}
               {couchesEnEchec.length > 0 && !erreurPlanches && (
                 <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 shadow-lg">
-                  <p>Impossible de charger {couchesEnEchec.join(" et ")}. Le plan affiché peut être incomplet.</p>
+                  <p>Impossible de charger {new Intl.ListFormat("fr").format(couchesEnEchec)}. Le plan affiché peut être incomplet.</p>
                   <Button variant="outline" size="sm" className="mt-2 min-h-11" onClick={reessayerCouches}>
                     Réessayer
                   </Button>
@@ -2934,7 +3118,7 @@ function JardinContent() {
                     <Button
                       size="sm"
                       onClick={rattacherPlanchesSansParcelle}
-                      disabled={rattachementEnCours}
+                      disabled={!peutEcrire || rattachementEnCours}
                     >
                       {rattachementEnCours
                         ? "Rattachement…"
@@ -2963,7 +3147,7 @@ function JardinContent() {
                       Sans parcelle, ils n&apos;apparaissent sur le plan d&apos;aucune parcelle et leurs lots de récolte sont numérotés sans parcelle.
                     </p>
                     <div className="mt-2 flex flex-wrap gap-2">
-                      <Button size="sm" onClick={rattacherArbresSansParcelle} disabled={rattachementArbresEnCours}>
+                      <Button size="sm" onClick={rattacherArbresSansParcelle} disabled={!peutEcrire || rattachementArbresEnCours}>
                         {rattachementArbresEnCours ? "Rattachement…" : `Rattacher à ${parcelleCibleArbres.nom}`}
                       </Button>
                       {/* D348 — le bandeau recouvre le haut du plan : au téléphone,
@@ -3013,7 +3197,7 @@ function JardinContent() {
                       variant="ghost"
                       size="sm"
                       className="min-h-11 min-w-11 px-1.5 text-xs text-emerald-700"
-                      onClick={() => setDateVue(new Date())}
+                      onClick={revenirAujourdhui}
                     >
                       Aujourd&apos;hui
                     </Button>
@@ -3027,8 +3211,9 @@ function JardinContent() {
           <div className="min-w-0 space-y-4">
             {/* Planche sélectionnée */}
             <div id="details-selection-plan" role="region" aria-label="Détails de la sélection du plan" style={{ '--details-plan-bas': 'calc(var(--navigation-basse-h, 0px) + 0.5rem)', '--details-plan-hauteur': detailsAgrandis ? 'min(72dvh, calc(100dvh - var(--app-header-visible-h, 0px) - var(--navigation-basse-h, 0px) - 1rem))' : 'min(48dvh, calc(100dvh - var(--app-header-visible-h, 0px) - var(--navigation-basse-h, 0px) - 1rem))' } as React.CSSProperties} className={selection.length > 0 ? (detailsMobilesOuverts && !isPlanFullscreen ? 'fixed inset-x-2 bottom-[var(--details-plan-bas)] z-40 flex max-h-[var(--details-plan-hauteur)] min-w-0 max-w-full flex-col overflow-hidden rounded-xl border border-lin bg-craie shadow-xl' : 'hidden') + ' lg:static lg:block lg:max-h-none lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent lg:shadow-none' : ''} onKeyDown={event => { if (event.key === 'Escape' && window.matchMedia('(max-width: 1023px)').matches) { event.stopPropagation(); retourAuPlan() } }}>
-              {selection.length > 0 && <div className="flex shrink-0 items-center justify-between gap-3 border-b border-lin px-4 py-2 lg:hidden"><div className="min-w-0"><h2 ref={titreDetailsRef} tabIndex={-1} className="truncate text-base font-semibold text-encre focus:outline-none">{nomSelection}</h2>{selectedPlancheData && <p className="text-xs text-ardoise">{selectedPlancheData.largeur ?? '–'} × {selectedPlancheData.longueur ?? '–'} m{selectedPlancheData.largeur != null && selectedPlancheData.longueur != null && <> · {(selectedPlancheData.largeur * selectedPlancheData.longueur).toLocaleString('fr-FR')} m²</>}</p>}</div><div className="flex shrink-0 items-center gap-1"><Button type="button" variant="ghost" size="icon" className="min-h-11 min-w-11" aria-label={detailsAgrandis ? "Réduire les détails" : "Agrandir les détails"} title={detailsAgrandis ? "Réduire les détails" : "Agrandir les détails"} aria-pressed={detailsAgrandis} onClick={() => setDetailsAgrandis(value => !value)}>{detailsAgrandis ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}</Button><Button type="button" variant="outline" size="sm" className="min-h-11 shrink-0" onClick={retourAuPlan}>Retour au plan</Button></div></div>}
+              {selection.length > 0 && <div className="flex shrink-0 items-center justify-between gap-3 border-b border-lin px-4 py-2 lg:hidden"><div className="min-w-0"><h2 ref={titreDetailsRef} tabIndex={-1} className="truncate text-base font-semibold text-encre focus:outline-none">{nomSelection}</h2>{selectedPlancheData && <p className="text-xs text-ardoise">{selectedPlancheData.largeur != null ? formatNombre(selectedPlancheData.largeur, 2) : '–'} × {selectedPlancheData.longueur != null ? formatNombre(selectedPlancheData.longueur, 2) : '–'} m{selectedPlancheData.largeur != null && selectedPlancheData.longueur != null && <> · {(selectedPlancheData.largeur * selectedPlancheData.longueur).toLocaleString('fr-FR')} m²</>}</p>}</div><div className="flex shrink-0 items-center gap-1"><Button type="button" variant="ghost" size="icon" className="min-h-11 min-w-11" aria-label={detailsAgrandis ? "Réduire les détails" : "Agrandir les détails"} title={detailsAgrandis ? "Réduire les détails" : "Agrandir les détails"} aria-pressed={detailsAgrandis} onClick={() => setDetailsAgrandis(value => !value)}>{detailsAgrandis ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}</Button><Button type="button" variant="outline" size="sm" className="min-h-11 shrink-0" onClick={retourAuPlan}>Retour au plan</Button></div></div>}
               <div ref={contenuDetailsRef} className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain [&_button]:min-h-11 [&_button]:min-w-11 [&_input]:min-h-11 lg:[&_button]:min-h-0 lg:[&_button]:min-w-0 lg:[&_input]:min-h-0 [&>div]:min-w-0 [&>div]:max-w-full [&>div]:rounded-none [&>div]:border-0 [&>div]:shadow-none lg:overflow-visible lg:[&>div]:rounded-xl lg:[&>div]:border lg:[&>div]:shadow">
+                <ZoneSaisie espace="space-y-4 max-lg:[&>div]:rounded-none max-lg:[&>div]:border-0 max-lg:[&>div]:shadow-none" classeAvis="mx-3 mt-3 lg:m-0">
                 {selectedPlancheData ? (
               <Card>
                 <CardHeader className={renommageMobile ? "pb-2" : "hidden pb-2 lg:flex"}>
@@ -3055,16 +3240,18 @@ function JardinContent() {
                       id="nom-planche-selection"
                       aria-label="Nom de la planche"
                     />
-                    <Button variant="ghost" size="icon" className="hidden lg:inline-flex" aria-label="Désélectionner cet élément" onClick={() => setSelection([])}>
-                      <X className="h-4 w-4" />
-                    </Button>
+                    {boutonDeselection}
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
+                  <FicheArrosage
+                    key={selectedPlancheData.id} etat={arrosage} plancheId={selectedPlancheData.id} peutEcrire={peutEcrire}
+                    className="border-b border-lin pb-3 pt-1"
+                  />
                   {selectedPlancheData.cultures.length > 0 ? (
                     <div>
                       <span className="text-sm text-muted-foreground">
-                        Culture{selectedPlancheData.cultures.length > 1 ? 's' : ''} de la saison {annee} ({selectedPlancheData.cultures.length}):
+                        Culture{selectedPlancheData.cultures.length > 1 ? 's' : ''} en {annee} ({selectedPlancheData.cultures.length}) :
                       </span>
                       <div className="space-y-1.5 mt-1">
                         {selectedPlancheData.cultures.map((culture) => {
@@ -3110,7 +3297,7 @@ function JardinContent() {
                     <div>
                       <label htmlFor="selection-planche-largeur" className="text-muted-foreground block text-xs">Largeur (m)</label>
                       <ChampNombre brut
-                        step="0.1"
+                        step="any"
                         min="0.1"
                         className="w-full border rounded px-2 py-1 text-sm font-medium"
                         id="selection-planche-largeur"
@@ -3127,7 +3314,7 @@ function JardinContent() {
                     <div>
                       <label htmlFor="selection-planche-longueur" className="text-muted-foreground block text-xs">Longueur (m)</label>
                       <ChampNombre brut
-                        step="0.1"
+                        step="any"
                         min="0.1"
                         className="w-full border rounded px-2 py-1 text-sm font-medium"
                         id="selection-planche-longueur"
@@ -3144,7 +3331,7 @@ function JardinContent() {
                     <div className="col-span-2">
                       <span className="text-muted-foreground">Surface:</span>
                       <span className="ml-1 font-medium">
-                        {((selectedPlancheData.largeur || 0) * (selectedPlancheData.longueur || 0)).toFixed(1)} m²
+                        {formatNombre((selectedPlancheData.largeur || 0) * (selectedPlancheData.longueur || 0), 1)} m²
                       </span>
                     </div>
                   </div>
@@ -3160,6 +3347,7 @@ function JardinContent() {
                     <PluviometriePlanche
                       plancheId={selectedPlancheData.id}
                       typePlanche={selectedPlancheData.type}
+                      sansCumul7j={arrosage.etat === "pret" && !!arrosage.bilan.planches.get(selectedPlancheData.id)?.pluie}
                     />
                   </div>
 
@@ -3233,9 +3421,7 @@ function JardinContent() {
                     <CardTitle className="text-base">
                       {selectedObjetData.nom || labelTypeObjet(selectedObjetData.type)}
                     </CardTitle>
-                    <Button variant="ghost" size="icon" className="hidden lg:inline-flex" aria-label="Désélectionner cet élément" onClick={() => setSelection([])}>
-                      <X className="h-4 w-4" />
-                    </Button>
+                    {boutonDeselection}
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
@@ -3271,13 +3457,39 @@ function JardinContent() {
                         />
                       </div>
 
+                      {/* Parcelle : seul moyen de rattacher un objet né sans elle */}
+                      {parcelles.length > 0 && (
+                        <div>
+                          <Label htmlFor="inspecteur-objet-parcelle" className="text-xs text-muted-foreground">Parcelle</Label>
+                          <Select
+                            value={selectedObjetData.parcelleGeoId || "__none__"}
+                            onValueChange={(v) => {
+                              setObjets(prev => prev.map(o =>
+                                o.id === selectedObjet ? { ...o, parcelleGeoId: v === "__none__" ? null : v } : o
+                              ))
+                              marquerChangement()
+                            }}
+                          >
+                            <SelectTrigger id="inspecteur-objet-parcelle" className="h-8 text-sm">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__none__">Sans parcelle</SelectItem>
+                              {parcelles.map(p => (
+                                <SelectItem key={p.id} value={p.id}>{p.nom}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
+
                       {/* Dimensions */}
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <Label className="text-xs text-muted-foreground">Largeur (m)</Label>
                           <ChampNombre
                             className="h-8 text-sm"
-                            step="0.1"
+                            step="any"
                             min="0.1"
                             value={selectedObjetData.largeur}
                             onChange={(e) => {
@@ -3293,7 +3505,7 @@ function JardinContent() {
                           <Label className="text-xs text-muted-foreground">Longueur (m)</Label>
                           <ChampNombre
                             className="h-8 text-sm"
-                            step="0.1"
+                            step="any"
                             min="0.1"
                             value={selectedObjetData.longueur}
                             onChange={(e) => {
@@ -3383,9 +3595,7 @@ function JardinContent() {
                 <CardHeader className="pb-2">
                   <div className="flex items-center justify-between">
                     <CardTitle className="text-base">{selectedArbreData.nom}</CardTitle>
-                    <Button variant="ghost" size="icon" className="hidden lg:inline-flex" aria-label="Désélectionner cet élément" onClick={() => setSelection([])}>
-                      <X className="h-4 w-4" />
-                    </Button>
+                    {boutonDeselection}
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
@@ -3440,6 +3650,8 @@ function JardinContent() {
                           <Combobox
                             value={selectedArbreData.espece || ""}
                             onValueChange={(v) => {
+                              const avant = selectedArbreData.espece ?? ""
+                              setVarieteChoisiePour((m) => ({ [selectedArbreData.id]: avant, ...m }))
                               setArbres(prev => prev.map(a =>
                                 a.id === selectedArbre ? { ...a, espece: v || null } : a
                               ))
@@ -3455,15 +3667,28 @@ function JardinContent() {
                           <Combobox
                             value={selectedArbreData.variete || ""}
                             onValueChange={(v) => {
+                              setVarieteChoisiePour((m) => ({ ...m, [selectedArbreData.id]: selectedArbreData.espece ?? "" }))
                               setArbres(prev => prev.map(a =>
                                 a.id === selectedArbre ? { ...a, variete: v || null } : a
                               ))
                               marquerChangement()
                             }}
-                            options={arbreVarieteOptions}
+                            options={varietesSelection}
                             placeholder="Ex: Golden"
                             className="h-8 text-sm"
                           />
+                          {varieteIncertaine(selectedArbreData.id, selectedArbreData.variete, selectedArbreData.espece, varietesSelection) && (
+                            <VarieteAConfirmer
+                              variete={selectedArbreData.variete ?? ""}
+                              choisiePour={varieteChoisiePour[selectedArbreData.id]}
+                              espece={selectedArbreData.espece ?? ""}
+                              onGarder={() => setVarieteChoisiePour((m) => ({ ...m, [selectedArbreData.id]: selectedArbreData.espece ?? "" }))}
+                              onRetirer={() => {
+                                setArbres(prev => prev.map(a => a.id === selectedArbre ? { ...a, variete: null } : a))
+                                marquerChangement()
+                              }}
+                            />
+                          )}
                         </div>
                       </div>
 
@@ -3564,7 +3789,7 @@ function JardinContent() {
                           <Input
                             className="h-8 text-sm"
                             type="date"
-                            value={selectedArbreData.datePlantation?.split("T")[0] || ""}
+                            value={jourCivilStocke(selectedArbreData.datePlantation) ?? ""}
                             onChange={(e) => {
                               setArbres(prev => prev.map(a =>
                                 a.id === selectedArbre ? { ...a, datePlantation: e.target.value || null } : a
@@ -3614,7 +3839,7 @@ function JardinContent() {
                           <Input
                             className="h-8 text-sm"
                             type="date"
-                            value={selectedArbreData.dateAchat?.split("T")[0] || ""}
+                            value={jourCivilStocke(selectedArbreData.dateAchat) ?? ""}
                             onChange={(e) => {
                               setArbres(prev => prev.map(a =>
                                 a.id === selectedArbre ? { ...a, dateAchat: e.target.value || null } : a
@@ -3647,7 +3872,7 @@ function JardinContent() {
                           <Label className="text-xs text-muted-foreground">Envergure (m)</Label>
                           <ChampNombre
                             className="h-8 text-sm"
-                            step="0.5"
+                            step="any"
                             min="0.5"
                             value={selectedArbreData.envergure}
                             onChange={(e) => {
@@ -3663,7 +3888,7 @@ function JardinContent() {
                           <Label className="text-xs text-muted-foreground">Adulte (m)</Label>
                           <ChampNombre
                             className="h-8 text-sm"
-                            step="0.5"
+                            step="any"
                             min="0.5"
                             value={selectedArbreData.envergureAdulte ?? ""}
                             placeholder={selectedArbreData.especeEtalement ? String(selectedArbreData.especeEtalement) : "—"}
@@ -3688,7 +3913,7 @@ function JardinContent() {
                           <Label className="text-xs text-muted-foreground">Hauteur (m)</Label>
                           <ChampNombre
                             className="h-8 text-sm"
-                            step="0.1"
+                            step="any"
                             min="0"
                             value={selectedArbreData.hauteur ?? ""}
                             onChange={(e) => {
@@ -3704,7 +3929,7 @@ function JardinContent() {
                           <Label className="text-xs text-muted-foreground">Circonf. tronc (cm)</Label>
                           <ChampNombre
                             className="h-8 text-sm"
-                            step="0.1"
+                            step="any"
                             min="0"
                             value={selectedArbreData.circonferenceCm ?? ""}
                             onChange={(e) => {
@@ -3786,7 +4011,7 @@ function JardinContent() {
                           <Label className="text-xs text-muted-foreground">Rendement (kg/an)</Label>
                           <ChampNombre
                             className="h-8 text-sm"
-                            step="0.1"
+                            step="any"
                             min="0"
                             value={selectedArbreData.rendementMoyen ?? ""}
                             onChange={(e) => {
@@ -3811,7 +4036,7 @@ function JardinContent() {
                             ))
                             marquerChangement()
                           }}
-                          options={arbreVarieteOptions}
+                          options={varietesSelection}
                           placeholder="Ex: Granny Smith"
                           className="h-8 text-sm"
                         />
@@ -3893,9 +4118,7 @@ function JardinContent() {
                 <CardHeader className="pb-2">
                   <div className="flex items-center justify-between">
                     <CardTitle className="text-base">{selection.length} éléments</CardTitle>
-                    <Button variant="ghost" size="icon" className="hidden lg:inline-flex" aria-label="Désélectionner cet élément" onClick={() => setSelection([])}>
-                      <X className="h-4 w-4" />
-                    </Button>
+                    {boutonDeselection}
                   </div>
                 </CardHeader>
                 <CardContent className="text-sm space-y-1">
@@ -3923,8 +4146,13 @@ function JardinContent() {
                 </CardContent>
               </Card>
             )}
+                </ZoneSaisie>
               </div>
             </div>
+
+            <AnnonceArrosage etat={arrosage} />
+            {/* Sous 1024 px, le bandeau en tête du plan dit la même chose. */}
+            {pastilleArrosage("colonne", "hidden lg:block")}
 
             {/* Légende */}
             <Card>
@@ -3983,7 +4211,7 @@ function JardinContent() {
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Surface planches</span>
                   <span className="font-medium">
-                    {isLoading ? "–" : `${planches.reduce((sum, p) => sum + (p.largeur || 0) * (p.longueur || 0), 0).toFixed(1)} m²`}
+                    {isLoading ? "–" : `${formatNombre(planches.reduce((sum, p) => sum + (p.largeur || 0) * (p.longueur || 0), 0), 1)} m²`}
                   </span>
                 </div>
                 {arbres.length > 0 && (
@@ -3999,7 +4227,7 @@ function JardinContent() {
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Surface canopée</span>
                       <span className="font-medium">
-                        {arbresAffiches.reduce((sum, a) => sum + (a.envergure || 0) ** 2, 0).toFixed(1)} m²
+                        {formatNombre(arbresAffiches.reduce((sum, a) => sum + (a.envergure || 0) ** 2, 0), 1)} m²
                       </span>
                     </div>
                   </>
@@ -4013,7 +4241,7 @@ function JardinContent() {
                 <CardTitle className="text-sm">Aide</CardTitle>
               </CardHeader>
               <CardContent className="text-xs text-muted-foreground space-y-1">
-                <p>• Glissez un élément pour le déplacer</p>
+                <p>• Glissez un élément pour le déplacer (au doigt, touchez-le d&apos;abord)</p>
                 <p>• Glissez le fond pour déplacer la vue</p>
                 <p>• Shift+clic pour multi-sélection</p>
                 <p>• Maj+glissez pour sélectionner un groupe au rectangle</p>
@@ -4089,7 +4317,7 @@ function JardinContent() {
               </div>
             </div>
             <div className="text-sm text-muted-foreground">
-              Surface: {(newPlanche.largeur * newPlanche.longueur).toFixed(1)} m²
+              Surface : {formatNombre(newPlanche.largeur * newPlanche.longueur, 1)} m²
             </div>
             {parcelles.length > 0 && (
               <div>
@@ -4138,6 +4366,7 @@ function JardinContent() {
                   crédible, on recrée un modèle par dimension au lieu d'en
                   redimensionner un. Les champs restent libres. */}
               <SelectTypeObjet
+                id="objet-type"
                 value={newObjet.type}
                 onValueChange={v => setNewObjet(o => ({ ...o, type: v, ...gabaritObjet(v) }))}
               />
@@ -4171,6 +4400,25 @@ function JardinContent() {
                 />
               </div>
             </div>
+            {parcelleObjetAChoisir && (
+              <div>
+                <Label htmlFor="objet-parcelle">Parcelle</Label>
+                <Select
+                  value={newObjet.parcelleGeoId || undefined}
+                  onValueChange={v => setNewObjet(o => ({ ...o, parcelleGeoId: v }))}
+                >
+                  <SelectTrigger id="objet-parcelle">
+                    <SelectValue placeholder="Choisir une parcelle…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {parcelles.map(p => (
+                      <SelectItem key={p.id} value={p.id}>{p.nom}</SelectItem>
+                    ))}
+                    <SelectItem value="none">Sans parcelle</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowNewObjetDialog(false)}>Annuler</Button>
@@ -4198,7 +4446,7 @@ function JardinContent() {
             <div>
               <Label htmlFor="arbre-type">Type</Label>
               <Select value={newArbre.type} onValueChange={v => setNewArbre(a => ({ ...a, type: v }))}>
-                <SelectTrigger>
+                <SelectTrigger id="arbre-type">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -4217,6 +4465,7 @@ function JardinContent() {
               <div>
                 <Label htmlFor="arbre-espece">Espèce *</Label>
                 <Combobox
+                  id="arbre-espece"
                   value={newArbre.espece}
                   onValueChange={v => setNewArbre(a => ({ ...a, espece: v }))}
                   options={arbreEspeceOptions}
@@ -4227,16 +4476,30 @@ function JardinContent() {
               <div>
                 <Label htmlFor="arbre-variete">Variété</Label>
                 <Combobox
+                  id="arbre-variete"
                   value={newArbre.variete}
-                  onValueChange={v => setNewArbre(a => ({ ...a, variete: v }))}
-                  options={arbreVarieteOptions}
+                  onValueChange={v => {
+                    setNewArbre(a => ({ ...a, variete: v }))
+                    setVarieteChoisiePour((m) => ({ ...m, nouveau: newArbre.espece }))
+                  }}
+                  options={varietesNouvelArbre}
                   placeholder="Ex: Golden"
                 />
+                {varieteIncertaine("nouveau", newArbre.variete, newArbre.espece, varietesNouvelArbre) && (
+                  <VarieteAConfirmer
+                    variete={newArbre.variete}
+                    choisiePour={varieteChoisiePour.nouveau}
+                    espece={newArbre.espece}
+                    onGarder={() => setVarieteChoisiePour((m) => ({ ...m, nouveau: newArbre.espece }))}
+                    onRetirer={() => setNewArbre(a => ({ ...a, variete: "" }))}
+                  />
+                )}
               </div>
             </div>
             <div>
               <Label htmlFor="arbre-fournisseur">Fournisseur / Lieu d&apos;achat</Label>
               <Combobox
+                id="arbre-fournisseur"
                 value={newArbre.fournisseur}
                 onValueChange={v => setNewArbre(a => ({ ...a, fournisseur: v }))}
                 options={arbreFournisseurOptions}
@@ -4248,7 +4511,7 @@ function JardinContent() {
                 <Label htmlFor="arbre-envergure">Envergure (m)</Label>
                 <ChampNombre
                   id="arbre-envergure"
-                  step="0.5"
+                  step="any"
                   min="0.5"
                   value={newArbre.envergure}
                   onChange={e => setNewArbre(a => ({ ...a, envergure: parseFloat(e.target.value) || 2 }))}
@@ -4259,7 +4522,7 @@ function JardinContent() {
                 <Label htmlFor="arbre-envergure-adulte">Envergure adulte (m)</Label>
                 <ChampNombre
                   id="arbre-envergure-adulte"
-                  step="0.5"
+                  step="any"
                   min="0.5"
                   placeholder="Ex : 4"
                   value={newArbre.envergureAdulte}
@@ -4310,7 +4573,7 @@ function JardinContent() {
                 {fond.source === 'parcelle'
                   ? "Fond propre à la parcelle sélectionnée : son échelle, son décalage et sa rotation sont indépendants du fond commun. Régler l'un ne touche pas l'autre."
                   : "Fond commun à toutes les parcelles : le régler ici le règle partout."}{" "}
-                Échelle actuelle : {fond.scale.toFixed(3)} m/pixel.
+                Échelle actuelle : {formatNombre(fond.scale, 3)} m/pixel.
               </p>
               <div>
                 <Label className="mb-2 block text-xs text-muted-foreground">
@@ -4321,7 +4584,7 @@ function JardinContent() {
                     <span className="text-xs text-muted-foreground">X</span>
                     <ChampNombre
                       inputMode="decimal"
-                      step="0.1"
+                      step="any"
                       className="h-8 w-24 px-2 text-sm"
                       value={Math.round(fond.offsetX * 100) / 100}
                       min={-10000}
@@ -4368,6 +4631,8 @@ function JardinContent() {
                   <span>{Math.round(fond.opacity * 100)}%</span>
                 </Label>
                 <Slider
+                  aria-label="Opacité du fond de plan"
+                  aria-valuetext={`${Math.round(fond.opacity * 100)} %`}
                   value={[fond.opacity]}
                   onValueChange={([v]) => majReglages({ opacity: v })}
                   min={0.1}
@@ -4381,6 +4646,8 @@ function JardinContent() {
                   <span>{Math.round(fond.rotation)}°</span>
                 </Label>
                 <Slider
+                  aria-label="Rotation du fond de plan"
+                  aria-valuetext={`${Math.round(fond.rotation)} degrés`}
                   value={[fond.rotation]}
                   onValueChange={([v]) => majReglages({ rotation: v })}
                   min={-180}
@@ -4422,8 +4689,14 @@ function JardinContent() {
             </div>
           ) : (
             <div className="space-y-3 py-2">
+              {fondNonLu && (
+                <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                  L&apos;image déjà enregistrée n&apos;a pas pu être lue. Réessayez depuis le plan avant d&apos;en importer
+                  une autre : la nouvelle la remplacerait, échelle et décalage compris.
+                </p>
+              )}
               <div
-                onClick={() => fondFileInputRef.current?.click()}
+                {...actionnable(() => fondFileInputRef.current?.click())}
                 className="cursor-pointer rounded-lg border-2 border-dashed border-slate-300 p-8 text-center transition-colors hover:border-green-500 hover:bg-green-50"
               >
                 <ImageIcon className="mx-auto mb-3 h-12 w-12 text-slate-400" />
@@ -4487,6 +4760,7 @@ function JardinContent() {
           plancheId={selectedPlancheData.id}
           plancheNom={selectedPlancheData.nom || selectedPlancheData.id}
           plancheLongueur={selectedPlancheData.longueur}
+          annee={annee}
           onCreated={fetchPlanches}
         />
       )}

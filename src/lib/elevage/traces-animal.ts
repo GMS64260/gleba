@@ -22,6 +22,8 @@
  * - l'historique des lots (`historique_lots_animaux`), écrit lui aussi
  *   automatiquement ;
  * - l'écriture d'achat (auto-compta), que la route supprime avec la fiche ;
+ * - une vente ou un abattage annulé : il n'est plus ni dans les listes ni au
+ *   registre, le refus nommait une saisie introuvable ;
  * - la fiche du petit de naissance d'où l'animal a été créé, qui se détache.
  */
 
@@ -91,8 +93,8 @@ export async function compterTracesAnimal(
     tx.naissanceAnimale.count({ where: { userId, mereId: animalId } }),
     tx.animal.count({ where: { userId, OR: [{ mereId: animalId }, { pereId: animalId }] } }),
     tx.saillie.count({ where: { userId, OR: [{ femelleId: animalId }, { maleId: animalId }] } }),
-    tx.venteProduit.count({ where: { userId, animalId } }),
-    tx.abattage.count({ where: { userId, animalId } }),
+    tx.venteProduit.count({ where: { userId, animalId, annule: false } }),
+    tx.abattage.count({ where: { userId, animalId, annule: false } }),
     tx.consommationAliment.count({ where: { userId, animalId } }),
     tx.pesee.count({ where: { userId, animalId } }),
     tx.testSanteElevage.count({ where: { userId, animalId } }),

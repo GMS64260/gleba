@@ -20,15 +20,19 @@
  */
 
 import { etatsStocksLiesDuCatalogue } from '@/lib/boutique/stock-lie-disponible'
+import { formatNombre } from '@/lib/format-utils'
 import type { Prisma, PrismaClient } from "@prisma/client"
 import prisma from "@/lib/prisma"
 import { ensureClientForUser } from "@/lib/comptabilite/ensure-client"
 import { cleSourceReglement } from "@/lib/comptabilite/cle-reglement"
+import { accorderCredit } from "@/lib/comptabilite/encaissement-vente"
 import {
   suiviReglementActif,
   verifierSuppressionSourceReglee,
 } from "@/lib/comptabilite/suivi-reglement-source"
 import { annulerVenteCommande, encaisserVenteCommande, SANS_ENCAISSEMENT, type MouvementCommande } from "@/lib/comptabilite/vente-commande"
+import { totauxDetail } from "@/lib/comptabilite/detail-vente"
+import { detailVenteCommande } from "@/lib/comptabilite/ventes-en-ligne"
 import { verrouillerStockCommercial } from "@/lib/stocks/verrou-commercial"
 import { chargerCatalogueStock } from '@/lib/commercial/catalogue-stock'
 import { retournerStockCommercial, sortirStockCommercial, verrouillerStocksDesLignes } from '@/lib/commercial/stock'
@@ -116,7 +120,7 @@ export type ConfirmationResult = {
  * Si une catégorie représente > 50% du panier, on l'utilise ; sinon "autre".
  */
 function categorieMajoritaire(
-  lignes: Array<{ total: number; laitCruLitres?: number | null; produit: { categorie: string | null } | null }>
+  lignes: Array<{ total: number; laitCruLitres?: number | null; stockLieType?: string | null; produit: { categorie: string | null } | null }>
 ): string {
   if (lignes.length === 0) return "autre"
   const counts: Record<string, number> = {}
@@ -124,7 +128,9 @@ function categorieMajoritaire(
   for (const l of lignes) {
     // Lait cru déclaré sur la ligne : compte 701500, comme le lait vendu en
     // direct ; sa catégorie « autre » l'envoyait au 708000 (revue du 2026-12-19).
-    const cat = (l.laitCruLitres ?? 0) > 0 ? "transformations" : l.produit?.categorie ?? "autre"
+    // Fruits du verger sans catégorie (ou produit supprimé depuis) : le lien
+    // figé dit leur compte, 701200.
+    const cat = (l.laitCruLitres ?? 0) > 0 ? "transformations" : l.produit?.categorie ?? (l.stockLieType === "fruit" ? "fruits" : "autre")
     counts[cat] = (counts[cat] ?? 0) + l.total
     totalGlobal += l.total
   }
@@ -268,7 +274,7 @@ async function sortirStockLieCommande(
         continue
       }
       if (article.lots) {
-        // Fromage : la ligne sort de ses lots du plus ancien au plus récent,
+        // Fromage et fruits : la ligne sort de ses lots du plus ancien au plus récent,
         // entière ou pas du tout. Chaque lot servi garde sa trace sur la ligne.
         // Pièces entières estimées de chaque lot d'abord, reste du compte ensuite :
         // vider au compte un lot entamé laisserait dans le lot suivant une pièce
@@ -291,7 +297,7 @@ async function sortirStockLieCommande(
         for (const part of parts) parLot.set(part.id, (parLot.get(part.id) ?? 0) + part.quantite)
         for (const [id, quantite] of parLot) {
           consommeLot.set(id, (consommeLot.get(id) ?? 0) + quantite)
-          aSortir.push({ articleStockType: 'fromage', articleStockId: id, id: ligne.id, description: ligne.nom, quantite, unite: article.unite })
+          aSortir.push({ articleStockType: lie.type, articleStockId: id, id: ligne.id, description: ligne.nom, quantite, unite: article.unite })
         }
         consomme.set(cle, (consomme.get(cle) ?? 0) + demande)
         continue
@@ -317,9 +323,12 @@ async function sortirStockLieCommande(
     } else ({ manquantes, aSortir } = auCompte)
   }
   if (mode === 'strict' && manquantes.length) {
-    const detail = manquantes.map((m) => `${m.nom} : ${m.demande} ${m.unite ?? ''} à sortir, ${m.disponible} disponible(s) une fois servi ce que d'autres commandes ont retenu`.replace('  ', ' ')).join(' ; ')
+    // Le stock de fruits se reconnaît à l'arbre : renommé depuis, il paraît vide.
+    const arbreModifie = restantes.some(({ ligne, lie }) => lie.type === 'fruit' && !catalogue.has(cleStockLie(lie)) && manquantes.some((m) => m.ligneId === ligne.id))
+      ? ' Si l’espèce ou la variété de l’arbre a été modifiée depuis la commande, remettez l’ancienne le temps de la livrer.' : ''
+    const detail = manquantes.map((m) => `${m.nom} : ${formatNombre(m.demande, 3)} ${m.unite ?? ''} à sortir, ${formatNombre(m.disponible, 3)} disponible(s) une fois servi ce que d'autres commandes ont retenu`.replace('  ', ' ')).join(' ; ')
     throw new ErreurCommandeBoutique(
-      `Stock insuffisant pour livrer cette commande (${detail}). Enregistrez la production manquante ou corrigez le stock, puis livrez à nouveau.`,
+      `Stock insuffisant pour livrer cette commande (${detail}). Enregistrez la production manquante ou corrigez le stock, puis livrez à nouveau.${arbreModifie}`,
     )
   }
   const origine = { commandeBoutiqueId: commande.id, numero: commande.numero, date }
@@ -338,7 +347,7 @@ async function sortirStockLieCommande(
   // Paiement : aucun refus de stock ne remonte. Chaque ligne sort sous son
   // point de reprise ; refusée en cours de FIFO, elle ne laisse aucune écriture
   // et reste à sortir. (Exige une transaction, comme les verrous de la commande.)
-  // Une ligne servie sur plusieurs lots de fromage sort d'un seul tenant :
+  // Une ligne servie sur plusieurs lots de fromage ou de fruits sort d'un seul tenant :
   // sortie à moitié, elle serait tenue pour déjà sortie au rejeu.
   const parLigne = new Map<number, typeof aSortir>()
   for (const element of aSortir) parLigne.set(Number(element.id), [...(parLigne.get(Number(element.id)) ?? []), element])
@@ -440,6 +449,10 @@ async function materialiserVenteCommande(
     tx
   )
 
+  // FB-D562BL : chaque produit vendu garde son atelier, son compte et sa
+  // culture. La vente prend la somme de ces lignes, au centime.
+  const detail = detailVenteCommande({ montant: montantTTC, tauxTVA, categorie }, commande.lignes)
+
   const venteManuelle = await tx.venteManuelle.create({
     data: {
       userId: commande.userId,
@@ -463,6 +476,7 @@ async function materialiserVenteCommande(
       auto: true,
       clientId,
       clientNom: commande.clientNom,
+      ...(detail.length ? { ...totauxDetail(detail), lignes: { create: detail } } : {}),
     },
   })
 
@@ -544,7 +558,7 @@ export async function confirmCommandeBoutique(
 
   if (venteLiee) {
     if (paiement) await encaisserVenteCommande(tx as Prisma.TransactionClient, acteurId, commande, venteLiee, paiement)
-    else await tx.venteManuelle.update({ where: { id: venteLiee.id }, data: { paye: true } })
+    else await tx.venteManuelle.update({ where: { id: venteLiee.id }, data: accorderCredit({ paye: true }, venteLiee) })
     await tx.commandeBoutique.update({
       where: { id: commande.id },
       data: {

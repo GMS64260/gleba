@@ -27,6 +27,7 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url === "/api/jardin") return Response.json(planches)
+    if (url === "/api/user/preferences") return Response.json({ gardenSettings: { plancheColor: "#2563eb" } })
     throw new Error(`Requête inattendue : ${url}`)
   }))
   // jsdom ne met rien en page : la tuile mesure 400 × 300 px.
@@ -56,7 +57,7 @@ describe("tuile Plan de l'accueil", () => {
     const { container } = render(createElement(PlanVivant, { plan: { planches: [], arbres, objets: [] } }))
     await waitFor(() => expect(container.querySelector("svg")?.getAttribute("viewBox")).toBe("78.5 43.5 3 3"))
     expect(container.querySelector("[data-arbre-id]")).not.toBeNull()
-    expect(fetch).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalledWith("/api/jardin", expect.anything())
   })
 
   it("conserve l'emprise horizontale d'une planche tournée et sa position calculée côté accueil", async () => {
@@ -66,6 +67,12 @@ describe("tuile Plan de l'accueil", () => {
       const cadre = container.querySelector("svg")?.getAttribute("viewBox")?.split(" ").map(Number)
       expect(cadre).toEqual([44.5, 43.5, 12, 3])
     })
-    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/jardin")).toHaveLength(1)
+  })
+
+  it("peint les planches de la couleur réglée pour le plan, comme le plan lui-même", async () => {
+    const { container } = render(createElement(PlanVivant, { plan }))
+    await waitFor(() => expect(container.querySelectorAll('rect[fill="#2563eb"]')).toHaveLength(2))
+    expect(container.querySelector('rect[fill="#8B5A2B"]')).toBeNull()
   })
 })

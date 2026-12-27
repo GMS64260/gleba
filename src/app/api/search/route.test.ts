@@ -48,7 +48,11 @@ beforeEach(() => {
   acces.ouvert = false
   mocks.requireAuthApi.mockResolvedValue(sessionDe(MOI))
   const vide = { findMany: vi.fn(async () => []) }
-  for (const modele of ['culture', 'arbre', 'animal', 'lotAnimaux', 'client', 'facture', 'documentCommercial', 'parcelleGeo', 'soinAnimal', 'recolte', 'produitBoutique']) {
+  mocks.db.exploitation = { findUnique: vi.fn(async () => null) }
+  // Recherche sans accent des textes libres : prouvée sur une vraie base
+  // (`route.postgres.integration.test.ts`).
+  mocks.db.$queryRaw = vi.fn(async () => [])
+  for (const modele of ['culture', 'arbre', 'animal', 'lotAnimaux', 'client', 'facture', 'documentCommercial', 'planche', 'parcelleGeo', 'soinAnimal', 'recolte', 'produitBoutique', 'espece']) {
     mocks.db[modele] = vide
   }
   mocks.db.variete = delegueMemoire([...Object.values(varietes), surEspecePrivee] as Ligne[])
@@ -97,7 +101,24 @@ describe('GET /api/search?q=', () => {
     const { items } = await (await GET(new NextRequest('http://localhost/api/search?q=debug'))).json()
     const parSub = Object.fromEntries(items.filter((i: { type: string }) => i.type === 'Parcelle').map((i: { label: string; sub: string }) => [i.label, i.sub]))
     expect(parSub['Ferme debug']).toBe('2500 m\u00B2')
-    expect(parSub['Debug grande']).toBe('1.50 ha')
+    expect(parSub['Debug grande']).toBe('1,50 ha')
+  })
+
+  it('retrouve une planche par son nom et ouvre la fiche de l’enregistrement trouvé', async () => {
+    mocks.db.planche = delegueMemoire([
+      { id: 'pl-moi', userId: MOI, nom: 'Debug A1', ilot: 'Nord' },
+      { id: 'pl-autre', userId: AUTRE, nom: 'Debug B1', ilot: null },
+    ] as Ligne[])
+    mocks.db.parcelleGeo = delegueMemoire([{ id: 'p-1', userId: MOI, nom: 'Debug sud', surface: null }] as Ligne[])
+    mocks.db.recolte = delegueMemoire([
+      { id: 43, userId: MOI, especeId: 'Debug fictif', espece: null, quantite: 3, date: new Date('2026-11-01') },
+    ] as Ligne[])
+    const { items } = await (await GET(new NextRequest('http://localhost/api/search?q=debug'))).json()
+    expect(items.map((i: { type: string; href: string }) => [i.type, i.href])).toEqual([
+      ['Planche', '/maraichage/planches/pl-moi'],
+      ['Parcelle', '/parcelles/p-1'],
+      ['Récolte', '/maraichage/recoltes/43'],
+    ])
   })
 
   it('retrouve un devis par son identifiant, sans proposer celui d’une autre exploitation', async () => {
@@ -183,18 +204,182 @@ describe('B4/B5 — noms de cultures et récoltes', () => {
     )
   })
 
+  it("à dates égales, l'ordre des récoltes, factures, devis et soins ne change pas d'une recherche à l'autre", async () => {
+    const lire = vi.fn<(demande: { orderBy: unknown }) => Promise<unknown[]>>(async () => [])
+    for (const modele of ['recolte', 'facture', 'documentCommercial', 'soinAnimal']) mocks.db[modele] = { findMany: lire }
+    await GET(new NextRequest('http://localhost/api/search?q=fictif'))
+    expect(lire.mock.calls.map(([demande]) => demande.orderBy)).toEqual(Array(4).fill([{ date: 'desc' }, { id: 'desc' }]))
+  })
+
   // Équipe debug : le résultat ouvrait le tableau de bord de la boutique, où le produit n'est pas.
   it("ouvre un produit de la boutique sur l'onglet Produits", async () => {
     acces.ouvert = true
     mocks.db.produitBoutique = { findMany: vi.fn(async () => [{ id: 12, nom: 'Persil fictif', prix: 4.25 }]) }
     const { items } = await (await GET(new NextRequest('http://localhost/api/search?q=persil'))).json()
     expect(items.find((i: { type: string }) => i.type === 'Produit boutique')).toEqual(
-      expect.objectContaining({ id: 'produit-bout-12', href: '/boutique?tab=produits' }),
+      expect.objectContaining({ id: 'produit-bout-12', href: '/boutique?tab=produits', sub: 'Boutique · 4,25\u00a0€' }),
     )
+  })
+
+  it("écrit un prix et un brouillon dans la devise de la ferme, une facture dans celle de son émission", async () => {
+    acces.ouvert = true
+    mocks.db.exploitation = { findUnique: vi.fn(async () => ({ devise: 'XPF', territoire: 'NC' })) }
+    mocks.db.produitBoutique = { findMany: vi.fn(async () => [{ id: 12, nom: 'Persil fictif', prix: 1200 }]) }
+    const facture = (id: string, emetteurSnapshot: unknown, date: string, statut = 'emise') => ({ id, numero: id, clientNom: 'Client fictif', totalTTC: 1200, statut, date: new Date(date), emetteurSnapshot })
+    mocks.db.facture = { findMany: vi.fn(async () => [
+      facture('en-francs', { devise: 'XPF' }, '2026-10-01'),
+      facture('en-euros', { devise: 'EUR' }, '2026-10-01'),
+      // Avant les francs CFP dans Gleba, une pièce sans devise était en euros.
+      facture('ancienne', null, '2026-06-01'),
+      facture('inconnue', null, '2026-10-01'),
+      facture('brouillon', null, '2026-10-01', 'brouillon'),
+    ]) }
+    const { items } = await (await GET(new NextRequest('http://localhost/api/search?q=fictif'))).json()
+    const sous = (type: string) => items.filter((i: { type: string }) => i.type === type).map((i: { sub: string }) => i.sub.replace(/\s/g, ' '))
+    expect(sous('Produit boutique')).toEqual(['Boutique · 1 200 F'])
+    expect(sous('Facture')).toEqual([...['1 200 F', '1 200,00 €', '1 200,00 €', '—'].map((montant) => `Client fictif · ${montant} · emise`), 'Client fictif · 1 200 F · brouillon'])
   })
 
   it('conserve le refus sans session', async () => {
     mocks.requireAuthApi.mockResolvedValue({ session: null, error: NextResponse.json({ error: 'Non authentifié' }, { status: 401 }) })
     expect((await GET(new NextRequest('http://localhost/api/search?q=epinard'))).status).toBe(401)
+  })
+})
+
+describe('variété : lien vers la fiche espèce et stock', () => {
+  const marmande = { id: 'Tomate-Marmande', nom: null, nomNormalise: null, userId: null, partageCommunaute: false, especeId: 'Tomate', espece: especeGleba }
+  const autreAvecStock = { ...marmande, id: 'Tomate/Rose', nom: 'Rose de Berne', nomNormalise: 'rose de berne' }
+
+  async function variete(q: string, id: string) {
+    const res = await GET(new NextRequest(`http://localhost/api/search?q=${encodeURIComponent(q)}`))
+    const { items } = await res.json()
+    return items.find((i: { id: string }) => i.id === id)
+  }
+
+  it('mène à la fiche de l’espèce, variété mise en évidence, ids encodés', async () => {
+    mocks.db.variete = delegueMemoire([{ ...marmande, userStocks: [] }, { ...autreAvecStock, userStocks: [] }] as Ligne[])
+    expect((await variete('marmande', 'variete-Tomate-Marmande')).href).toBe('/maraichage/especes/Tomate?tab=varietes&variete=Tomate-Marmande')
+    expect((await variete('berne', 'variete-Tomate/Rose')).href).toBe('/maraichage/especes/Tomate?tab=varietes&variete=Tomate%2FRose')
+  })
+
+  it('ajoute « Mon stock » au sous-libellé quand le compte a des graines, sinon rien', async () => {
+    mocks.db.variete = delegueMemoire([
+      { ...marmande, userStocks: [{ userId: MOI, stockGraines: null, stockNbGraines: 45 }] },
+      { ...autreAvecStock, userStocks: [{ userId: AUTRE, stockGraines: 12, stockNbGraines: 900 }] },
+    ] as Ligne[])
+    expect((await variete('marmande', 'variete-Tomate-Marmande')).sub).toBe('Variété (Tomate) · Mon stock : 45 graines')
+    expect((await variete('berne', 'variete-Tomate/Rose')).sub).toBe('Variété (Tomate)')
+  })
+
+  it('affiche le poids seul, et ignore un stock nul', async () => {
+    mocks.db.variete = delegueMemoire([
+      { ...marmande, userStocks: [{ userId: MOI, stockGraines: 2.5, stockNbGraines: null }] },
+      { ...autreAvecStock, userStocks: [{ userId: MOI, stockGraines: 0, stockNbGraines: 0 }] },
+    ] as Ligne[])
+    expect((await variete('marmande', 'variete-Tomate-Marmande')).sub).toBe('Variété (Tomate) · Mon stock : 2,5 g')
+    expect((await variete('berne', 'variete-Tomate/Rose')).sub).toBe('Variété (Tomate)')
+  })
+
+  it('ne lit que le stock du compte, avec un select minimal', async () => {
+    const delegue = delegueMemoire([{ ...marmande, userStocks: [] }] as Ligne[])
+    mocks.db.variete = delegue
+    await variete('marmande', 'variete-Tomate-Marmande')
+    const select = (delegue.findMany.mock.calls[0][0] as { select: { userStocks: unknown } }).select
+    expect(select.userStocks).toEqual({
+      where: { userId: MOI },
+      select: { stockGraines: true, stockNbGraines: true },
+      take: 1,
+    })
+  })
+})
+
+describe('espèces du catalogue', () => {
+  const espece = (id: string, nom: string, type: string, extra: Ligne = {}): Ligne => ({
+    id, nom, type, nomNormalise: nom.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/œ/g, 'oe').toLowerCase(),
+    userId: null, partageCommunaute: false, ...extra,
+  })
+
+  async function chercher(q: string) {
+    const res = await GET(new NextRequest(`http://localhost/api/search?q=${encodeURIComponent(q)}`))
+    expect(res.status).toBe(200)
+    return (await res.json()).items as { id: string; label: string; sub: string; type: string; href: string }[]
+  }
+
+  beforeEach(() => {
+    mocks.db.espece = delegueMemoire([
+      espece('Abricotier', 'Abricotier', 'arbre_fruitier'),
+      espece('Tomate', 'Tomate', 'legume'),
+      espece('Fraise/Gariguette', 'Cœur de fraise', 'petit_fruit'),
+      espece('cm-esp-privee', 'Abricotier secret', 'arbre_fruitier', { userId: AUTRE }),
+      espece('cm-esp-moi', 'Abricot du compte', 'fleur', { userId: MOI }),
+    ])
+  })
+
+  it('trouve « abricotier » avec son type lisible et le lien de la fiche espèce', async () => {
+    const items = await chercher('abricotier')
+    expect(items.filter(i => i.type === 'Espèce')).toEqual([
+      expect.objectContaining({ id: 'espece-Abricotier', label: 'Abricotier', sub: 'Espèce · Arbre fruitier', href: '/maraichage/especes/Abricotier' }),
+    ])
+  })
+
+  it('ignore casse et accents, et encode l’identifiant dans le lien', async () => {
+    expect((await chercher('ABRICOT')).filter(i => i.type === 'Espèce').map(i => i.id)).toEqual(['espece-Abricotier', 'espece-cm-esp-moi'])
+    const coeur = (await chercher('Coeur')).find(i => i.type === 'Espèce')
+    expect(coeur).toEqual(expect.objectContaining({ label: 'Cœur de fraise', href: '/maraichage/especes/Fraise%2FGariguette' }))
+    expect((await chercher('Cœur')).some(i => i.id === 'espece-Fraise/Gariguette')).toBe(true)
+  })
+
+  it('ne propose pas l’espèce privée d’un autre compte', async () => {
+    const items = await chercher('abricot')
+    expect(JSON.stringify(items)).not.toContain('secret')
+    expect(JSON.stringify(items)).not.toContain('cm-esp-privee')
+  })
+
+  it('place l’espèce avant ses variétés et avant les cultures', async () => {
+    mocks.db.variete = delegueMemoire([
+      { id: 'Tomate-Marmande', nom: 'Marmande tomate', nomNormalise: 'marmande tomate', userId: null, partageCommunaute: false, especeId: 'Tomate', espece: especeGleba, userStocks: [] },
+    ] as Ligne[])
+    mocks.db.culture = delegueMemoire([{ id: 1, userId: MOI, especeId: 'Tomate', annee: 2026 }] as Ligne[])
+    const types = (await chercher('tomate')).map(i => i.type)
+    expect(types.indexOf('Espèce')).toBe(0)
+    expect(types.indexOf('Espèce')).toBeLessThan(types.indexOf('Variété'))
+  })
+
+  it('lit un select minimal, plafonné, trié sur le nom', async () => {
+    await chercher('abricot')
+    const appel = (mocks.db.espece as ReturnType<typeof delegueMemoire>).findMany.mock.calls[0][0] as Record<string, unknown>
+    expect(appel).toMatchObject({ take: 200, orderBy: { nom: 'asc' }, select: { id: true, nom: true, type: true } })
+  })
+
+  it('garde huit espèces au plus, les plus proches de la saisie même en fin d’alphabet', async () => {
+    mocks.db.espece = delegueMemoire([
+      ...Array.from({ length: 12 }, (_, i) => espece(`Framboise ${i}`, `Bourose ${String(i).padStart(2, '0')}`, 'legume')),
+      espece('Rose', 'Rose', 'fleur'), espece('Tomate rose', 'Tomate rose', 'legume'),
+    ])
+    const trouvees = (await chercher('rose')).filter(i => i.type === 'Espèce').map(i => i.label)
+    expect(trouvees).toHaveLength(8)
+    expect(trouvees.slice(0, 2)).toEqual(['Rose', 'Tomate rose'])
+  })
+
+  it('nomme l’espèce personnelle d’une variété, jamais son identifiant technique', async () => {
+    mocks.db.variete = delegueMemoire([
+      { id: 'cm-var', nom: 'Joie du jardin', nomNormalise: 'joie du jardin', userId: MOI, partageCommunaute: false, especeId: 'cm-esp-moi',
+        espece: { id: 'cm-esp-moi', nom: 'Abricot du compte', userId: MOI, partageCommunaute: false }, userStocks: [] },
+    ] as Ligne[])
+    expect((await chercher('joie')).find(i => i.type === 'Variété')).toEqual(expect.objectContaining({
+      sub: 'Variété (Abricot du compte)', href: '/maraichage/especes/cm-esp-moi?tab=varietes&variete=cm-var',
+    }))
+  })
+
+  it('traite % comme du texte', async () => {
+    expect(await chercher('%_')).toEqual([])
+    const where = JSON.stringify((mocks.db.espece as ReturnType<typeof delegueMemoire>).findMany.mock.calls[0][0])
+    expect(where).toContain(JSON.stringify('\\%\\_'))
+  })
+
+  it('respecte la restriction de modules du membre (fiche sous maraîchage)', async () => {
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: MOI, role: 'USER', modulesExploitation: ['elevage'] } } })
+    acces.ouvert = true
+    expect((await chercher('abricotier')).filter(i => i.type === 'Espèce')).toEqual([])
   })
 })

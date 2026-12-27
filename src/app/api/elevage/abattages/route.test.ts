@@ -106,6 +106,13 @@ describe("POST /api/elevage/abattages — plafond d'un abattage de lot", () => {
     expect(mocks.abattageCreate).not.toHaveBeenCalled()
   })
 
+  it("refuse un abattage daté d'avance : les animaux quitteraient le cheptel avant", async () => {
+    const res = await post({ ...corpsEcranLot(71, 1), date: new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10) })
+    expect(res.status).toBe(422)
+    expect(await res.json()).toMatchObject({ champ: "date", error: expect.stringContaining("au plus tard aujourd'hui") })
+    expect(mocks.abattageCreate).not.toHaveBeenCalled()
+  })
+
   it("accepte d'abattre les 4 têtes collectives et décrémente le compteur stocké", async () => {
     const res = await post(corpsEcranLot(71, 4))
 
@@ -163,7 +170,7 @@ const ABATTAGE_EXISTANT = {
 }
 
 // Corps envoyé par le crayon d'Élevage > Production > Abattages (ProductionTab) :
-// l'id puis le même payload que la saisie (le PATCH ignore `lotId`).
+// l'id puis le même payload que la saisie, lot compris.
 const corpsEcranModif = (quantite: number, extra: Record<string, unknown> = {}) => ({
   id: 31,
   ...corpsEcranLot(71, quantite),
@@ -240,6 +247,18 @@ describe("PATCH /api/elevage/abattages — même plafond que le POST sur la quan
       statut: "actif",
       message: "4 têtes collectives présentes dans le lot « Pintades perle A3 1708 » : impossible d'en abattre 5.",
     })
+    expect(mocks.abattageUpdate).not.toHaveBeenCalled()
+    expect(mocks.lotUpdate).not.toHaveBeenCalled()
+  })
+
+  // Contre-revue du 2026-12-26 — un autre lot était ignoré, et l'écran disait
+  // « Abattage mis à jour » : l'effectif des deux lots restait faux.
+  it("refuse un autre lot ou un autre animal au lieu de les ignorer", async () => {
+    for (const [extra, champ] of [[{ lotId: 72 }, "lotId"], [{ lotId: null }, "lotId"], [{ animalId: 501 }, "animalId"]] as const) {
+      const res = await patch(corpsEcranModif(2, extra))
+      expect(res.status).toBe(400)
+      expect(await res.json()).toMatchObject({ champ, error: expect.stringContaining("annulez cet abattage puis saisissez-le de nouveau") })
+    }
     expect(mocks.abattageUpdate).not.toHaveBeenCalled()
     expect(mocks.lotUpdate).not.toHaveBeenCalled()
   })

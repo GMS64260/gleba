@@ -47,6 +47,12 @@ describe('saisie de récoltes du formulaire et de l’assistant', () => {
     expect(mocks.recolte).not.toHaveBeenCalled()
   })
 
+  it('dit laquelle des récoltes a une unité refusée', async () => {
+    const enBottes = { ...entree, quantite: 3, unite: 'botte' }
+    expect(await preparerRecoltes('ferme', [entree, enBottes])).toMatchObject({ ok: false, error: expect.stringMatching(/^Récolte 2, Tomate : cette culture se récolte en kg\./) })
+    expect(await preparerRecoltes('ferme', [enBottes])).toMatchObject({ ok: false, error: expect.stringMatching(/^Cette culture se récolte en kg\./) })
+  })
+
   it('enregistre deux légumes dans une seule transaction', async () => {
     mocks.cultures.mockResolvedValue([tomate, { ...tomate, id: 2, especeId: 'carotte-id' }])
     const resultat = await creerRecoltes('ferme', [entree, { ...entree, cultureId: 2, especeId: 'carotte-id' }], true)

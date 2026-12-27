@@ -121,8 +121,26 @@ export interface AnnonceSauvegarde {
   description: string
 }
 
+/** Premier élément refusé d'un envoi, avec la raison donnée par le serveur. */
+export interface RefusSauvegarde {
+  /** « planche « P12 » », « arbre « Pommier » »… */
+  element: string
+  motif: string
+  /** Autres éléments refusés dans le même envoi. */
+  autres: number
+}
+
 /** Message de fin de sauvegarde ; null quand rien n'a été envoyé. */
-export function annonceSauvegarde(bilan: { envoyes: number; differes: number; reussi: boolean }): AnnonceSauvegarde | null {
+export function annonceSauvegarde(bilan: { envoyes: number; differes: number; reussi: boolean; refus?: RefusSauvegarde }): AnnonceSauvegarde | null {
+  if (!bilan.reussi && bilan.refus) {
+    const { element, motif, autres } = bilan.refus
+    const suite = autres > 1 ? `${autres} autres éléments sont` : "Un autre élément est"
+    return {
+      variant: "destructive",
+      title: `Non enregistré : ${element}`,
+      description: autres > 0 ? `${motif.replace(/\.$/, "")}. ${suite} dans le même cas.` : motif,
+    }
+  }
   if (!bilan.reussi) {
     return { variant: "destructive", title: "Erreur", description: "Certaines positions n'ont pas pu être enregistrées" }
   }

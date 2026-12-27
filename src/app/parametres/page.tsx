@@ -7,9 +7,10 @@
 import * as React from 'react'
 import { ChampDecimalNombre, ChampNombre } from '@/components/ui/champ-decimal'
 import { AbonnementSection } from '@/components/abonnement/AbonnementSection'
+import { ConnexionsApplications } from '@/components/parametres/ConnexionsApplications'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { Save, Download, Upload, Loader2, ImageIcon, Trash2, Key, Copy, Check, RefreshCw, Bot, CloudSun, Layers, Building2, PawPrint, Bell, Search, ShieldCheck, ChevronRight, Satellite } from 'lucide-react'
+import { Save, Download, Upload, Loader2, ImageIcon, Trash2, Key, Bot, CloudSun, Layers, Building2, PawPrint, Bell, Search, ShieldCheck, ChevronRight, Satellite } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
@@ -21,6 +22,7 @@ import { ConteneurPage, PageEntete } from '@/components/shell/PageEntete'
 import { StationMeteoConfig } from '@/components/meteo'
 import { useToast } from '@/hooks/use-toast'
 import { useModules } from '@/hooks/use-modules'
+import { SETTINGS_KEY, SETTINGS_PREF_KEY, defaultSettings, garderDansCeNavigateur, reglagesDuCompte, reglagesDuNavigateur, type GardenSettings } from '@/hooks/use-settings'
 import { MODULES, MODULE_IDS, type ModuleId } from '@/lib/modules'
 import { useElevageModes } from '@/hooks/use-elevage-modes'
 import { ELEVAGE_MODES, ELEVAGE_MODE_IDS, type ElevageModeId } from '@/lib/elevage-modes'
@@ -29,8 +31,9 @@ import { messageErreurReponse } from '@/lib/api-erreur'
 import { confirmDialog } from '@/lib/global-dialog'
 import { todayLocalISO } from '@/lib/format-utils'
 import { useIsDemoAccount } from '@/hooks/use-is-demo'
+import { DoubleAuthentification } from '@/components/parametres/DoubleAuthentification'
 import { MESSAGES_REFUS_DEMO } from '@/lib/demo'
-import { nettoyerReglagesPlan, refusReglagesPlan } from '@/lib/jardin/reglages-plan'
+import { refusReglagesPlan, type CleCouleurPlan } from '@/lib/jardin/reglages-plan'
 import { DEFAULT_NOTIF_PREFS, parseNotifPrefs, type NotifPrefs } from '@/lib/notifications/prefs'
 import {
   BRIEFING_AUTO_PAR_DEFAUT,
@@ -46,11 +49,14 @@ const RUBRIQUES_PARAMETRES = [
   { id: 'meteo', titre: 'Météo et capteurs', description: 'Reliez votre station ou vos capteurs aux parcelles de votre exploitation.', icone: CloudSun, mots: 'station personnelle température pluie vent capteurs météo' },
   { id: 'notifications', titre: 'Assistant et notifications', description: 'Choisissez quand Gleba vous accompagne et ce que vous souhaitez recevoir.', icone: Bell, mots: 'ia briefing automatique alertes email courriel push navigateur météo tâches stocks récoltes irrigations itp géolocalisation' },
   { id: 'donnees', titre: 'Sauvegardes et données', description: 'Sauvegardez, exportez ou restaurez les données de votre exploitation.', icone: Download, mots: 'portabilité migration serveur raspberry nas import export json csv zip tableur archive restauration sauvegarde' },
-  { id: 'connexions', titre: 'Connexions', description: 'Connectez un assistant externe avec votre jeton personnel.', icone: Key, mots: 'mcp ia api token jeton claude desktop configuration intégrer révoquer régénérer' },
-  { id: 'securite', titre: 'Compte et sécurité', description: 'Gérez votre mot de passe et les actions de suppression.', icone: ShieldCheck, mots: 'mot de passe connexion compte supprimer effacer données zone danger confidentialité' },
+  { id: 'connexions', titre: 'Connexions', description: 'Reliez Claude, ChatGPT ou une autre application à votre ferme.', icone: Key, mots: 'claude chatgpt connecteur application assistant ia mcp api adresse autoriser déconnecter révoquer token jeton' },
+  { id: 'securite', titre: 'Compte et sécurité', description: 'Gérez votre mot de passe, la double authentification et les actions de suppression.', icone: ShieldCheck, mots: 'mot de passe double authentification 2fa code téléphone connexion compte supprimer effacer données zone danger confidentialité' },
 ] as const
 
 type RubriqueParametres = typeof RUBRIQUES_PARAMETRES[number]['id']
+
+/** Mots de liaison, sans accents : « couleur des planches » cherche « couleur » et « planches ». */
+const PETITS_MOTS = new Set(['a', 'au', 'aux', 'd', 'de', 'des', 'du', 'en', 'et', 'l', 'la', 'le', 'les', 'ma', 'mes', 'mon', 'pour', 'sur', 'un', 'une'])
 
 function texteRechercheReglages(texte: string) {
   return texte.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('fr-FR')
@@ -69,6 +75,19 @@ function rubriqueDepuisCible(cible: string | null): RubriqueParametres | null {
   return null
 }
 
+/** Pastille et code d'une couleur du plan : deux champs pour une même valeur, chacun avec son nom. */
+function ChampCouleur({ libelle, cle, valeur, onChange }: { libelle: string; cle: CleCouleurPlan; valeur: string; onChange: (valeurs: Partial<GardenSettings>) => void }) {
+  return (
+    <div>
+      <label htmlFor={`jardin-${cle}`} className="block text-sm text-slate-600 mb-1">{libelle}</label>
+      <div className="flex gap-2">
+        <input id={`jardin-${cle}`} type="color" name={cle} value={valeur} onChange={(e) => onChange({ [cle]: e.target.value })} className="h-10 w-14 rounded border border-slate-300 cursor-pointer" />
+        <input type="text" aria-label={`${libelle}, code de la couleur`} value={valeur} onChange={(e) => onChange({ [cle]: e.target.value.trim() })} className="flex-1 min-w-0 rounded-md border border-slate-300 px-3 py-2 text-sm" />
+      </div>
+    </div>
+  )
+}
+
 function PanneauParametres({ id, active, children }: { id: RubriqueParametres; active: RubriqueParametres; children: React.ReactNode }) {
   const rubrique = RUBRIQUES_PARAMETRES.find(item => item.id === id)!
   return (
@@ -82,48 +101,16 @@ function PanneauParametres({ id, active, children }: { id: RubriqueParametres; a
   )
 }
 
-// Clé localStorage pour les parametres
-const SETTINGS_KEY = 'gleba_settings'
-// BUG #10 (QA Camille 2026-05-15) — la clé serveur où on persiste les
-// settings du plan jardin via /api/user/preferences (UserPreference).
-const SETTINGS_PREF_KEY = 'gardenSettings'
-
-interface GardenSettings {
-  // Dimensions du plan
-  planWidth: number
-  planHeight: number
-  gridSize: number
-  // Dimensions par défaut des planches
-  defaultPlancheLargeur: number
-  defaultPlancheLongueur: number
-  // Couleurs
-  plancheColor: string
-  plancheSelectedColor: string
-  gridColor: string
-  // Image de fond (satellite)
-  backgroundImage: string | null
-  backgroundOpacity: number
-  backgroundScale: number
-  backgroundOffsetX: number
-  backgroundOffsetY: number
-  backgroundRotation: number
-}
-
-const defaultSettings: GardenSettings = {
-  planWidth: 50,
-  planHeight: 30,
-  gridSize: 1,
-  defaultPlancheLargeur: 0.8,
-  defaultPlancheLongueur: 10,
-  plancheColor: '#8B5A2B',
-  plancheSelectedColor: '#22c55e',
-  gridColor: '#e5e7eb',
-  backgroundImage: null,
-  backgroundOpacity: 0.5,
-  backgroundScale: 0.1,
-  backgroundOffsetX: 0,
-  backgroundOffsetY: 0,
-  backgroundRotation: 0,
+/** Réponse de POST /api/import, aperçu (`?apercu=1`) ou import. */
+interface ReponseImport {
+  error?: string
+  message?: string
+  /** Aperçu : ce que contient le fichier, liste par liste. */
+  contenu?: string[]
+  crees?: number
+  dejaPresents?: number
+  ignores?: number
+  avertissements?: string[]
 }
 
 export default function ParametresPage() {
@@ -135,7 +122,7 @@ function ParametresContent() {
   const queryParametres = useSearchParams().toString()
   const [rubrique, setRubrique] = React.useState<RubriqueParametres>('carnet')
   const [rechercheReglages, setRechercheReglages] = React.useState('')
-  const termesReglages = texteRechercheReglages(rechercheReglages).trim().split(/\s+/).filter(Boolean)
+  const termesReglages = texteRechercheReglages(rechercheReglages).split(/[\s'’]+/).filter(mot => mot && !PETITS_MOTS.has(mot))
   const rubriquesFiltrees = RUBRIQUES_PARAMETRES.filter(item => {
     const texte = texteRechercheReglages(`${item.titre} ${item.description} ${item.mots}`)
     return termesReglages.every(terme => texte.includes(terme))
@@ -179,11 +166,10 @@ function ParametresContent() {
   const isDemo = useIsDemoAccount()
   const [settings, setSettings] = React.useState<GardenSettings>(defaultSettings)
   const [saving, setSaving] = React.useState(false)
-  // BUG #10 : indicateur de synchronisation serveur. `null` = pas encore
-  // tenté, `true` = dernière save serveur OK, `false` = échec serveur
-  // (localStorage seul). `lastSyncedAt` = horodatage dernier OK.
-  const [serverSynced, setServerSynced] = React.useState<boolean | null>(null)
-  const [lastSyncedAt, setLastSyncedAt] = React.useState<Date | null>(null)
+  /** Où en sont les réglages du plan par rapport à ceux du compte ; une date : à jour depuis cet instant. */
+  const [etatReglages, setEtatReglages] = React.useState<Date | 'non-lus' | 'non-enregistres' | null>(null)
+  /** Champs déjà modifiés : la réponse du serveur, arrivée après, ne les efface pas. */
+  const saisis = React.useRef<Partial<GardenSettings>>({})
   const [exporting, setExporting] = React.useState(false)
   const [importing, setImporting] = React.useState(false)
   const [deleting, setDeleting] = React.useState(false)
@@ -199,155 +185,43 @@ function ParametresContent() {
   // null = inconnu → on exige le mot de passe par défaut. false = compte créé
   // via Google, sans mot de passe local : la confirmation « SUPPRIMER » suffit.
   const [accountHasPassword, setAccountHasPassword] = React.useState<boolean | null>(null)
-  // MCP / API Token
-  const [mcpLoading, setMcpLoading] = React.useState(false)
-  const [mcpToken, setMcpToken] = React.useState<string | null>(null)
-  const [mcpMaskedToken, setMcpMaskedToken] = React.useState<string | null>(null)
-  const [mcpHasToken, setMcpHasToken] = React.useState(false)
-  const [mcpCopied, setMcpCopied] = React.useState<string | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const fullFileInputRef = React.useRef<HTMLInputElement>(null)
   const [exportingFull, setExportingFull] = React.useState(false)
   const [importingFull, setImportingFull] = React.useState(false)
+  const [avertissementsRestauration, setAvertissementsRestauration] = React.useState<string[]>([])
+  const [avertissementsImport, setAvertissementsImport] = React.useState<string[]>([])
 
-  // Charger les paramètres au montage.
-  // BUG #10 : on essaie d'abord le serveur (`/api/user/preferences`) ; si
-  // une préférence `gardenSettings` y est présente, on l'utilise et on
-  // synchronise localStorage. Sinon fallback sur localStorage (offline /
-  // user qui n'a jamais sauvegardé).
+  // Réglages au montage : la copie de ce navigateur, puis ceux du compte, qui
+  // font foi. La copie seule reste quand le serveur ne répond pas.
   React.useEffect(() => {
     let cancelled = false
     const hydrate = async () => {
-      // 1. fallback immédiat localStorage pour ne pas afficher les defaults
-      const stored = localStorage.getItem(SETTINGS_KEY)
-      if (stored) {
-        try {
-          const parsed = JSON.parse(stored)
-          setSettings(nettoyerReglagesPlan({ ...defaultSettings, ...parsed }, defaultSettings))
-        } catch {
-          // ignore
-        }
-      }
-      // 2. tentative serveur
+      // 1. la copie de ce navigateur, pour ne pas montrer les valeurs par défaut
+      const local = reglagesDuNavigateur()
+      if (local) setSettings(local)
+      // 2. les réglages du compte
       try {
-        const res = await fetch('/api/user/preferences')
-        if (!res.ok) return
-        const prefs = await res.json()
-        const remote = prefs?.[SETTINGS_PREF_KEY]
-        if (remote && typeof remote === 'object' && !cancelled) {
-          const merged = nettoyerReglagesPlan({ ...defaultSettings, ...remote }, defaultSettings)
-          setSettings(merged)
-          localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged))
-          setServerSynced(true)
-          setLastSyncedAt(new Date())
+        const compte = await reglagesDuCompte()
+        if (compte && !cancelled) {
+          setSettings({ ...compte, ...saisis.current })
+          setEtatReglages(new Date())
         }
       } catch {
-        // offline : on garde localStorage
-        if (!cancelled) setServerSynced(false)
+        if (!cancelled) setEtatReglages('non-lus')
       }
     }
     hydrate()
     return () => { cancelled = true }
   }, [])
 
-  // Charger le statut du token MCP
-  React.useEffect(() => {
-    fetch('/api/user/api-token')
-      .then(r => r.json())
-      .then(data => {
-        setMcpHasToken(data.hasToken)
-        setMcpMaskedToken(data.maskedToken || null)
-      })
-      .catch(() => {})
-  }, [])
-
-  const handleGenerateToken = async () => {
-    if (mcpHasToken && !(await confirmDialog('Un token existe déjà. Le régénérer va invalider le précédent. Continuer ?'))) return
-    setMcpLoading(true)
-    try {
-      const res = await fetch('/api/user/api-token', { method: 'POST' })
-      const data = await res.json().catch(() => null)
-      if (res.ok && data?.token) {
-        setMcpToken(data.token)
-        setMcpHasToken(true)
-        setMcpMaskedToken(null)
-        toast({ title: 'Token généré', description: 'Copiez-le maintenant, il ne sera plus affiché en clair.' })
-      } else {
-        // Audit #88 : sans ce cas, un échec serveur (sans token) ne montrait rien.
-        toast({ variant: 'destructive', title: 'Erreur', description: data?.error || 'Le token n\'a pas pu être généré' })
-      }
-    } catch {
-      toast({ variant: 'destructive', title: 'Erreur', description: 'Impossible de générer le token' })
-    } finally {
-      setMcpLoading(false)
-    }
-  }
-
-  const handleRevokeToken = async () => {
-    if (!(await confirmDialog('Révoquer le token ? Les connexions MCP existantes seront coupées.'))) return
-    setMcpLoading(true)
-    try {
-      await fetch('/api/user/api-token', { method: 'DELETE' })
-      setMcpToken(null)
-      setMcpMaskedToken(null)
-      setMcpHasToken(false)
-      toast({ title: 'Token révoqué' })
-    } catch {
-      toast({ variant: 'destructive', title: 'Erreur', description: 'Impossible de révoquer le token' })
-    } finally {
-      setMcpLoading(false)
-    }
-  }
-
-  const handleCopyMcp = (text: string, label: string) => {
-    navigator.clipboard.writeText(text).then(() => {
-      setMcpCopied(label)
-      setTimeout(() => setMcpCopied(null), 2000)
-      toast({ title: 'Copié !' })
-    })
-  }
-
-  /**
-   * Config Claude Desktop.
-   *
-   * Deux défauts corrigés le 2026-08-20, après un utilisateur bloqué une heure.
-   *
-   * 1. Le nom du paquet était `@gleba/mcp-server`, qui n'existe pas sur npm
-   *    (404) : `npx` échouait, aucun outil Gleba n'apparaissait, et le seul
-   *    symptôme visible était « ma configuration JSON n'est pas prise en
-   *    compte ». Le paquet publié est `gleba-mcp-server` — même nom que le
-   *    README, `mcp-server/package.json` et la documentation. Cet écran était
-   *    le SEUL endroit faux, donc le seul que suit un utilisateur.
-   * 2. Le bloc n'était rendu que tant que le jeton fraîchement généré vivait
-   *    en mémoire : revoir la configuration imposait de RÉGÉNÉRER le jeton,
-   *    donc d'invalider celui déjà collé dans Claude. La configuration est
-   *    désormais toujours lisible ; quand le jeton n'est plus affichable, le
-   *    JSON porte un marqueur explicite à remplacer.
-   */
-  const MCP_TOKEN_PLACEHOLDER = 'glb_collez_ici_votre_token'
-  const claudeDesktopConfig = React.useMemo(
-    () =>
-      JSON.stringify({
-        mcpServers: {
-          gleba: {
-            command: 'npx',
-            args: ['-y', 'gleba-mcp-server'],
-            env: {
-              GLEBA_URL: typeof window !== 'undefined' ? window.location.origin : 'https://gleba.fr',
-              GLEBA_TOKEN: mcpToken ?? MCP_TOKEN_PLACEHOLDER,
-            },
-          },
-        },
-      }, null, 2),
-    [mcpToken]
-  )
-
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value, type } = e.target
-    setSettings((prev) => ({
-      ...prev,
-      [name]: type === 'number' ? parseFloat(value) || 0 : value,
-    }))
+    changer({ [name]: type === 'number' ? parseFloat(value) || 0 : value })
+  }
+  const changer = (valeurs: Partial<GardenSettings>) => {
+    saisis.current = { ...saisis.current, ...valeurs }
+    setSettings((prev) => ({ ...prev, ...valeurs }))
   }
 
   const handleSave = async () => {
@@ -359,49 +233,29 @@ function ParametresContent() {
       return
     }
     setSaving(true)
-    // BUG #10 : on écrit localStorage SYNCHRONIQUEMENT (UX immédiate) puis
-    // on POST au serveur. Si le POST échoue, on prévient l'utilisateur que
-    // la valeur n'est que locale (perdue au changement de navigateur).
-    let localOk = false
-    try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
-      localOk = true
-    } catch {
-      toast({
-        variant: 'destructive',
-        title: 'Erreur localStorage',
-        description: "Impossible d'écrire dans le stockage local (mode privé ?)",
-      })
-    }
+    // Le compte d'abord : gardés dans ce seul navigateur quand l'envoi échoue,
+    // ces réglages étaient effacés par ceux du compte à l'ouverture suivante du
+    // plan, alors que l'écran les disait sauvegardés ici.
     try {
       const res = await fetch('/api/user/preferences', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ [SETTINGS_PREF_KEY]: settings }),
       })
-      if (res.ok) {
-        setServerSynced(true)
-        setLastSyncedAt(new Date())
-        toast({
-          title: 'Paramètres enregistrés',
-          description: 'Vos préférences ont été sauvegardées sur le serveur.',
-        })
-      } else {
-        setServerSynced(false)
-        toast({
-          variant: 'destructive',
-          title: localOk ? 'Sauvegarde locale seule' : 'Erreur',
-          description: `Le serveur a refusé (HTTP ${res.status}). ${localOk ? 'Les préférences restent dans ce navigateur uniquement.' : ''}`,
-        })
-      }
+      if (!res.ok) throw new Error(await messageErreurReponse(res))
+      garderDansCeNavigateur(settings)
+      saisis.current = {}
+      setEtatReglages(new Date())
+      toast({
+        title: 'Paramètres enregistrés',
+        description: 'Ces réglages valent sur tous vos appareils.',
+      })
     } catch (err) {
-      setServerSynced(false)
+      setEtatReglages('non-enregistres')
       toast({
         variant: 'destructive',
-        title: localOk ? 'Sauvegarde locale seule' : 'Erreur',
-        description: localOk
-          ? 'Sauvegarde serveur indisponible (offline ?). Préférences locales uniquement.'
-          : err instanceof Error ? err.message : 'Erreur réseau',
+        title: 'Réglages non enregistrés',
+        description: err instanceof Error && !(err instanceof TypeError) ? err.message : 'Pas de réponse du serveur. Vérifiez la connexion, puis enregistrez de nouveau.',
       })
     } finally {
       setSaving(false)
@@ -409,13 +263,33 @@ function ParametresContent() {
   }
 
   const handleReset = async () => {
-    if (await confirmDialog('Réinitialiser tous les paramètres aux valeurs par défaut ?')) {
+    if (!(await confirmDialog('Réinitialiser les réglages du plan aux valeurs par défaut ?'))) return
+    setSaving(true)
+    try {
+      // Sur le serveur aussi : effacés ici seulement, les anciens réglages
+      // revenaient à la visite suivante.
+      const res = await fetch('/api/user/preferences', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [SETTINGS_PREF_KEY]: defaultSettings }),
+      })
+      if (!res.ok) throw new Error(await messageErreurReponse(res))
       setSettings(defaultSettings)
+      saisis.current = {}
       localStorage.removeItem(SETTINGS_KEY)
+      setEtatReglages(new Date())
       toast({
         title: 'Paramètres réinitialisés',
         description: 'Les valeurs par défaut ont été restaurées',
       })
+    } catch {
+      toast({
+        variant: 'destructive',
+        title: 'Réglages non réinitialisés',
+        description: 'L’enregistrement a échoué. Vos réglages n’ont pas changé.',
+      })
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -446,7 +320,7 @@ function ParametresContent() {
       toast({
         title: 'Export réussi',
         description: format === 'json'
-          ? 'Données du potager exportées en JSON'
+          ? 'Potager, objets du plan et arbres du verger exportés en JSON, positions GPS comprises'
           : 'Archive ZIP téléchargée : un fichier CSV par table',
       })
     } catch (err) {
@@ -472,21 +346,48 @@ function ParametresContent() {
     if (!file) return
 
     setImporting(true)
+    setAvertissementsImport([])
     try {
-      const formData = new FormData()
-      formData.append('file', file)
-
-      const response = await fetch('/api/import', {
-        method: 'POST',
-        body: formData,
-      })
-
-      if (!response.ok) {
-        const error = await response.json()
-        throw new Error(error.error || 'Erreur import')
+      const envoyer = async (adresse: string) => {
+        const formData = new FormData()
+        formData.append('file', file)
+        const response = await fetch(adresse, { method: 'POST', body: formData })
+        return { ok: response.ok, corps: await response.json().catch(() => null) as ReponseImport | null }
       }
 
-      const result = await response.json()
+      // Le fichier partait dès qu'il était choisi : on apprenait après coup ce
+      // qu'il avait changé. L'aperçu fait le même travail sans rien écrire.
+      const apercu = await envoyer('/api/import?apercu=1')
+      if (!apercu.ok || !apercu.corps) throw new Error(apercu.corps?.error || 'Le fichier n’a pas pu être vérifié. Réessayez dans un instant. Rien n’a été importé.')
+      const { contenu = [], crees = 0, dejaPresents = 0, ignores = 0, avertissements = [] } = apercu.corps
+      const liste = (lignes: string[]) => lignes.map((ligne) => `• ${ligne}`).join('\n')
+      const ecartees = ignores > 1 ? `${ignores} lignes ne peuvent pas être reprises (espèce, planche ou culture absente de votre compte).`
+        : ignores === 1 ? '1 ligne ne peut pas être reprise (espèce, planche ou culture absente de votre compte).' : ''
+      if (crees === 0) {
+        toast({
+          title: 'Rien à importer',
+          description: dejaPresents === 0 ? 'Ce fichier ne contient aucune ligne que votre compte puisse reprendre.'
+            : ecartees ? `Le reste est déjà dans votre compte. ${ecartees}` : 'Tout ce que contient ce fichier est déjà dans votre compte.',
+        })
+        return
+      }
+      const ok = await confirmDialog(
+        [
+          `Ce fichier contient :\n${liste(contenu)}`,
+          dejaPresents > 1 ? `${dejaPresents} lignes sont déjà dans votre compte : elles restent telles quelles.`
+            : dejaPresents === 1 ? '1 ligne est déjà dans votre compte : elle reste telle quelle.' : '',
+          ecartees,
+          avertissements.length ? `À savoir :\n${liste(avertissements)}` : '',
+        ].filter(Boolean).join('\n\n'),
+        { title: 'Importer ces données ?', confirmLabel: 'Importer', variant: 'default' },
+      )
+      if (!ok) return
+
+      const { ok: importe, corps: result } = await envoyer('/api/import')
+      // Page d'erreur du serveur au lieu d'une réponse : l'import a pu aboutir.
+      if (!result) throw new Error('Le serveur n’a pas confirmé l’import. Rechargez la page et vérifiez vos données avant de recommencer.')
+      if (!importe) throw new Error(result.error || "Impossible d'importer les données")
+      setAvertissementsImport(result.avertissements ?? [])
       toast({
         title: 'Import réussi',
         description: result.message || 'Données importées avec succès',
@@ -494,7 +395,7 @@ function ParametresContent() {
     } catch (err) {
       toast({
         variant: 'destructive',
-        title: 'Erreur',
+        title: 'Import impossible',
         description: err instanceof Error ? err.message : "Impossible d'importer les données",
       })
     } finally {
@@ -510,7 +411,7 @@ function ParametresContent() {
     setExportingFull(true)
     try {
       const response = await fetch('/api/account/export')
-      if (!response.ok) throw new Error('Erreur export')
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error)
       const blob = await response.blob()
       const url = window.URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -534,11 +435,11 @@ function ParametresContent() {
           ? `${avertissement} Conservez ce fichier précieusement.`
           : 'Conservez ce fichier précieusement. Il contient vos données de ferme.',
       })
-    } catch {
+    } catch (err) {
       toast({
         variant: 'destructive',
-        title: 'Erreur',
-        description: 'Impossible de générer la sauvegarde complète',
+        title: 'Sauvegarde non téléchargée',
+        description: (err instanceof Error && err.message) || 'Impossible de générer la sauvegarde complète',
       })
     } finally {
       setExportingFull(false)
@@ -567,6 +468,7 @@ function ParametresContent() {
     }
 
     setImportingFull(true)
+    setAvertissementsRestauration([])
     try {
       const formData = new FormData()
       formData.append('file', file)
@@ -574,16 +476,22 @@ function ParametresContent() {
         method: 'POST',
         body: formData,
       })
-      const result = await response.json()
+      // Page d'erreur du serveur au lieu d'une réponse : la restauration, longue,
+      // a pu aboutir quand même.
+      const result = await response.json().catch(() => null)
+      if (!result) throw new Error('Le serveur n’a pas confirmé la restauration. Rechargez la page et vérifiez vos données avant de recommencer.')
       if (!response.ok) throw new Error(result.error || 'Erreur import')
 
-      const warn = Array.isArray(result.warnings) && result.warnings.length
-        ? ` (${result.warnings.length} avertissement${result.warnings.length > 1 ? 's' : ''})`
-        : ''
-      const aVerifier: string[] = warn ? result.warnings.filter((texte: string) => texte.startsWith('À vérifier')) : []
+      const avertissements: string[] = Array.isArray(result.warnings) ? result.warnings : []
+      setAvertissementsRestauration(avertissements)
+      const aVerifier = avertissements.filter((texte) => texte.startsWith('À vérifier'))
       toast({
         title: 'Restauration réussie',
-        description: [(result.message || 'Données restaurées') + warn, ...aVerifier].join('. '),
+        description: [
+          String(result.message || 'Données restaurées').replace(/\.$/, ''),
+          ...aVerifier.map((texte) => texte.replace(/\.$/, '')),
+          ...(avertissements.length ? ['Lisez les points à savoir sous le bouton de restauration'] : []),
+        ].join('. ') + '.',
       })
     } catch (err) {
       toast({
@@ -839,7 +747,7 @@ function ParametresContent() {
                     onChange={handleChange}
                     min="0.5"
                     max="5"
-                    step="0.5"
+                    step="any"
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -857,7 +765,7 @@ function ParametresContent() {
                   <ChampDecimalNombre id="jardin-defaultPlancheLargeur"
                     name="defaultPlancheLargeur"
                     value={settings.defaultPlancheLargeur}
-                    onNombre={(n) => setSettings((prev) => ({ ...prev, defaultPlancheLargeur: n ?? 0 }))}
+                    onNombre={(n) => changer({ defaultPlancheLargeur: n ?? 0 })}
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -866,7 +774,7 @@ function ParametresContent() {
                   <ChampDecimalNombre id="jardin-defaultPlancheLongueur"
                     name="defaultPlancheLongueur"
                     value={settings.defaultPlancheLongueur}
-                    onNombre={(n) => setSettings((prev) => ({ ...prev, defaultPlancheLongueur: n ?? 0 }))}
+                    onNombre={(n) => changer({ defaultPlancheLongueur: n ?? 0 })}
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -879,66 +787,9 @@ function ParametresContent() {
             <div>
               <h4 className="text-sm font-medium text-slate-900 mb-3">Couleurs</h4>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-sm text-slate-600 mb-1">Planches</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="color"
-                      name="plancheColor"
-                      value={settings.plancheColor}
-                      onChange={handleChange}
-                      className="h-10 w-14 rounded border border-slate-300 cursor-pointer"
-                    />
-                    <input
-                      type="text"
-                      value={settings.plancheColor}
-                      onChange={(e) =>
-                        setSettings((prev) => ({ ...prev, plancheColor: e.target.value }))
-                      }
-                      className="flex-1 min-w-0 rounded-md border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-sm text-slate-600 mb-1">Sélection</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="color"
-                      name="plancheSelectedColor"
-                      value={settings.plancheSelectedColor}
-                      onChange={handleChange}
-                      className="h-10 w-14 rounded border border-slate-300 cursor-pointer"
-                    />
-                    <input
-                      type="text"
-                      value={settings.plancheSelectedColor}
-                      onChange={(e) =>
-                        setSettings((prev) => ({ ...prev, plancheSelectedColor: e.target.value }))
-                      }
-                      className="flex-1 min-w-0 rounded-md border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-sm text-slate-600 mb-1">Grille</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="color"
-                      name="gridColor"
-                      value={settings.gridColor}
-                      onChange={handleChange}
-                      className="h-10 w-14 rounded border border-slate-300 cursor-pointer"
-                    />
-                    <input
-                      type="text"
-                      value={settings.gridColor}
-                      onChange={(e) =>
-                        setSettings((prev) => ({ ...prev, gridColor: e.target.value }))
-                      }
-                      className="flex-1 min-w-0 rounded-md border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  </div>
-                </div>
+                <ChampCouleur libelle="Planches" cle="plancheColor" valeur={settings.plancheColor} onChange={changer} />
+                <ChampCouleur libelle="Sélection" cle="plancheSelectedColor" valeur={settings.plancheSelectedColor} onChange={changer} />
+                <ChampCouleur libelle="Grille" cle="gridColor" valeur={settings.gridColor} onChange={changer} />
               </div>
             </div>
 
@@ -953,15 +804,19 @@ function ParametresContent() {
                   {saving ? 'Enregistrement...' : 'Enregistrer'}
                 </Button>
               </div>
-              {/* BUG #10 : indicateur de synchronisation serveur */}
-              {serverSynced === true && lastSyncedAt && (
-                <p className="text-xs text-emerald-600 text-right">
-                  ✓ Synchronisé sur le serveur ({lastSyncedAt.toLocaleTimeString('fr-FR')})
+              {etatReglages instanceof Date && (
+                <p className="text-xs text-emerald-700 text-right">
+                  ✓ À jour avec votre compte ({etatReglages.toLocaleTimeString('fr-FR')})
                 </p>
               )}
-              {serverSynced === false && (
-                <p className="text-xs text-amber-600 text-right">
-                  ⚠️ Préférences locales uniquement (perdues si vous changez de navigateur)
+              {etatReglages === 'non-lus' && (
+                <p className="text-xs text-amber-800 text-right">
+                  Les réglages de votre compte n’ont pas pu être relus. Ceux de ce navigateur sont affichés.
+                </p>
+              )}
+              {etatReglages === 'non-enregistres' && (
+                <p className="text-xs text-amber-800 text-right">
+                  Réglages pas encore enregistrés. Enregistrez de nouveau quand la connexion revient.
                 </p>
               )}
             </div>
@@ -1093,6 +948,15 @@ function ParametresContent() {
               </div>
             </div>
 
+            {avertissementsRestauration.length > 0 && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                <p className="font-medium">À savoir sur cette restauration</p>
+                <ul className="mt-2 list-disc space-y-1 pl-5 [overflow-wrap:anywhere]">
+                  {avertissementsRestauration.map((texte) => <li key={texte}>{texte}</li>)}
+                </ul>
+              </div>
+            )}
+
             <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-lg">
               <p className="text-sm text-emerald-800">
                 <strong>Migrer vers mon propre serveur :</strong> téléchargez votre sauvegarde
@@ -1111,28 +975,41 @@ function ParametresContent() {
           <CardHeader>
             <CardTitle>Export tabulaire (avancé)</CardTitle>
             <CardDescription>
-              Pour tableur ou analyse. Le CSV est une archive ZIP avec un fichier par table
-              (potager, verger, élevage, gestion…). Le JSON et l&apos;import partiel ne couvrent que
-              le potager : pour une vraie sauvegarde, utilisez « Sauvegarde complète » ci-dessus.
+              Pour un tableur, une analyse, ou pour reprendre une partie de vos données. Pour une
+              vraie sauvegarde, utilisez « Sauvegarde complète » ci-dessus.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
               <div className="space-y-3">
-                <h4 className="text-sm font-medium text-slate-900">Exporter (partiel)</h4>
+                <h4 className="text-sm font-medium text-slate-900">Exporter</h4>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" onClick={() => handleExport('json')} disabled={exporting}>
+                  <Button variant="outline" onClick={() => handleExport('json')} disabled={exporting} aria-describedby="contenu-export-json">
                     {exporting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
                     JSON
                   </Button>
-                  <Button variant="outline" onClick={() => handleExport('csv')} disabled={exporting}>
+                  <Button variant="outline" onClick={() => handleExport('csv')} disabled={exporting} aria-describedby="contenu-export-csv">
                     {exporting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
                     CSV (ZIP)
                   </Button>
                 </div>
+                <p id="contenu-export-json" className="text-sm text-slate-500">
+                  <strong className="font-medium text-slate-700">JSON</strong> : planches, cultures, récoltes avec leurs prix et
+                  le nom des clients, fertilisations, analyses de sol, objets du plan, et arbres du
+                  verger avec leur position GPS et leur prix d&apos;achat. Ni récoltes de fruits, ni
+                  élevage, ni comptabilité.
+                </p>
+                <p id="contenu-export-csv" className="text-sm text-slate-500">
+                  <strong className="font-medium text-slate-700">CSV (ZIP)</strong> : toutes vos données de ferme, un fichier par
+                  table. Il se lit dans un tableur et ne se réimporte pas.
+                </p>
               </div>
               <div className="space-y-3">
-                <h4 className="text-sm font-medium text-slate-900">Importer (partiel)</h4>
+                <h4 className="text-sm font-medium text-slate-900">Importer</h4>
+                <p className="text-sm text-slate-500">
+                  Relit un fichier exporté par le bouton « JSON ». Gleba vous montre ce qu&apos;il
+                  contient avant d&apos;importer. Ce que votre compte a déjà n&apos;est pas ajouté deux fois.
+                </p>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1149,164 +1026,24 @@ function ParametresContent() {
                 </Button>
               </div>
             </div>
-          </CardContent>
-        </Card>
-            </PanneauParametres>
-            <PanneauParametres id="connexions" active={rubrique}>
-        {/* Connexion MCP / IA */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Bot className="h-5 w-5" />
-              Connexion MCP / IA
-            </CardTitle>
-            <CardDescription>
-              Pilotez votre ferme en langage naturel depuis Claude Desktop, par un serveur MCP local
-              authentifié avec votre jeton personnel. Les connecteurs distants ajoutés par URL
-              (Claude sur le web, ChatGPT) ne sont pas pris en charge : ils exigent OAuth, que Gleba
-              ne propose pas encore.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-6">
-            {/* Statut du token */}
-            <div className="space-y-3">
-              <h4 className="text-sm font-medium text-slate-900 flex items-center gap-2">
-                <Key className="h-4 w-4" />
-                Token API
-              </h4>
-
-              {mcpHasToken && !mcpToken && (
-                <div className="flex items-center gap-3 p-3 bg-green-50 border border-green-200 rounded-lg">
-                  <div className="h-2 w-2 bg-green-500 rounded-full" />
-                  <span className="text-sm text-green-700">
-                    Token actif : <code className="bg-green-100 px-1 rounded">{mcpMaskedToken}</code>
-                  </span>
-                </div>
-              )}
-
-              {mcpToken && (
-                <div className="space-y-2">
-                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg">
-                    <p className="text-xs text-amber-700 font-medium mb-2">
-                      Copiez ce token maintenant. Il ne sera plus affiché en clair.
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <code className="flex-1 text-xs bg-white border rounded px-2 py-1.5 font-mono break-all select-all">
-                        {mcpToken}
-                      </code>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleCopyMcp(mcpToken, 'token')}
-                        aria-label={mcpCopied === 'token' ? 'Jeton copié' : 'Copier le jeton'}
-                        title="Copier le jeton"
-                      >
-                        {mcpCopied === 'token' ? <Check aria-hidden="true" className="h-4 w-4 text-green-600" /> : <Copy aria-hidden="true" className="h-4 w-4" />}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="flex gap-2">
-                <Button
-                  variant={mcpHasToken ? 'outline' : 'default'}
-                  onClick={handleGenerateToken}
-                  disabled={mcpLoading}
-                >
-                  {mcpLoading ? (
-                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  ) : mcpHasToken ? (
-                    <RefreshCw className="h-4 w-4 mr-2" />
-                  ) : (
-                    <Key className="h-4 w-4 mr-2" />
-                  )}
-                  {mcpHasToken ? 'Régénérer' : 'Générer un token'}
-                </Button>
-                {mcpHasToken && (
-                  <Button
-                    variant="outline"
-                    onClick={handleRevokeToken}
-                    disabled={mcpLoading}
-                    className="text-red-600 hover:text-red-700"
-                  >
-                    <Trash2 className="h-4 w-4 mr-2" />
-                    Révoquer
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            {/* Configuration Claude Desktop */}
-            {(mcpToken || mcpHasToken) && (
-              <div className="space-y-3 pt-4 border-t">
-                <h4 className="text-sm font-medium text-slate-900">
-                  Configuration Claude Desktop
-                </h4>
-                <p className="text-sm text-slate-500">
-                  Ajoutez cette configuration dans le fichier <code className="bg-slate-100 px-1 rounded text-xs">claude_desktop_config.json</code> de Claude Desktop :
-                </p>
-                {!mcpToken && (
-                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2">
-                    Votre jeton n’est plus affichable : remplacez{' '}
-                    <code className="bg-amber-100 px-1 rounded">{MCP_TOKEN_PLACEHOLDER}</code> par celui
-                    que vous avez copié. Si vous l’avez perdu, régénérez-le ci-dessus — la connexion
-                    déjà en place devra alors être mise à jour avec le nouveau jeton.
-                  </p>
-                )}
-                <div className="relative">
-                  <pre className="text-xs bg-slate-900 text-green-400 p-4 rounded-lg overflow-x-auto font-mono">
-                    {claudeDesktopConfig}
-                  </pre>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="absolute top-2 right-2 bg-slate-800 text-white hover:bg-slate-700 border-slate-600"
-                    onClick={() => handleCopyMcp(claudeDesktopConfig!, 'config')}
-                    aria-label={mcpCopied === 'config' ? 'Configuration copiée' : 'Copier la configuration Claude Desktop'}
-                    title="Copier la configuration"
-                  >
-                    {mcpCopied === 'config' ? <Check aria-hidden="true" className="h-4 w-4" /> : <Copy aria-hidden="true" className="h-4 w-4" />}
-                  </Button>
-                </div>
-
-                <div className="space-y-2 text-sm text-slate-600">
-                  <p className="font-medium text-slate-900">Installation :</p>
-                  <ol className="list-decimal list-inside space-y-1 text-xs">
-                    <li>Ouvrez Claude Desktop &rarr; Settings &rarr; Developer &rarr; Edit Config</li>
-                    <li>Collez la configuration ci-dessus</li>
-                    <li>Redémarrez Claude Desktop</li>
-                    <li>Les outils Gleba apparaissent dans la liste des serveurs MCP</li>
-                  </ol>
-                  <p className="text-xs text-slate-500">
-                    C’est le seul mode de connexion supporté : Gleba s’authentifie par ce jeton, pas
-                    par OAuth. Ajouter <code className="bg-slate-100 px-1 rounded">gleba.fr</code> comme
-                    connecteur distant par son URL échoue donc à l’inscription, quel que soit le client.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* Guide */}
-            {!mcpToken && (
-              <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                <p className="text-sm text-blue-800">
-                  <strong>MCP (Model Context Protocol)</strong> permet à votre assistant IA d&apos;interagir directement
-                  avec vos données Gleba. Vous pourrez par exemple dire :
-                </p>
-                <ul className="mt-2 text-sm text-blue-700 space-y-1">
-                  <li>&laquo; Qu&apos;est-ce que je dois faire en maraîchage cette semaine ? &raquo;</li>
-                  <li>&laquo; Enregistre 3kg de tomates récoltées sur la planche S4 &raquo;</li>
-                  <li>&laquo; Combien d&apos;oeufs mes poules ont pondu ce mois-ci ? &raquo;</li>
+            {avertissementsImport.length > 0 && (
+              <div className="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                <p className="font-medium">À savoir sur cet import</p>
+                <ul className="mt-2 list-disc space-y-1 pl-5 [overflow-wrap:anywhere]">
+                  {avertissementsImport.map((texte) => <li key={texte}>{texte}</li>)}
                 </ul>
               </div>
             )}
           </CardContent>
         </Card>
             </PanneauParametres>
+            <PanneauParametres id="connexions" active={rubrique}>
+              <ConnexionsApplications />
+            </PanneauParametres>
             <PanneauParametres id="securite" active={rubrique}>
         {/* Sécurité du compte */}
         <ChangePasswordSection />
+        <DoubleAuthentification />
 
         {/* Zone de danger */}
         <Card className="border-red-200 bg-red-50">
@@ -1357,10 +1094,22 @@ function ParametresContent() {
                   )}
                 </Button>
               </div>
-              <div className="p-3 bg-white border border-red-300 rounded-lg">
-                <p className="text-xs text-red-700">
-                  ⚠️ Cette action est <strong>irréversible</strong>. Exportez vos données avant si vous souhaitez les conserver.
+              <div className="p-3 bg-white border border-red-300 rounded-lg text-xs text-red-700">
+                <p>
+                  ⚠️ Cette action est <strong>irréversible</strong>. Avant, téléchargez ces deux fichiers dans
+                  « Sauvegardes et données » :
                 </p>
+                <ul className="mt-1 list-disc space-y-1 pl-5">
+                  <li>
+                    La sauvegarde complète garde tout ce qui est supprimé ici. Elle ne se restaure pas dans un
+                    compte qui a des animaux, des clients, des factures, des ventes ou des dépenses.
+                  </li>
+                  <li>
+                    L&apos;export « JSON » remet dans ce compte vos planches, cultures, récoltes du potager, objets
+                    du plan et arbres. Les récoltes de fruits, les opérations et les observations du verger, les
+                    produits transformés, les notes et les capteurs n&apos;y sont pas.
+                  </li>
+                </ul>
               </div>
 
               <div className="flex flex-col items-start justify-between gap-4 border-t border-red-200 pt-3 sm:flex-row">
@@ -1423,6 +1172,7 @@ function ParametresContent() {
         if (!deleting) setDeleteDialogOpen(nextOpen)
       }}>
         <DialogContent
+          lecture
           className="max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-w-[460px]"
           onCloseAutoFocus={(event) => {
             event.preventDefault()
@@ -1476,6 +1226,7 @@ function ParametresContent() {
         if (!deletingAccount) setDeleteAccountDialogOpen(nextOpen)
       }}>
         <DialogContent
+          lecture
           className="max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-w-[460px]"
           onCloseAutoFocus={(event) => {
             event.preventDefault()
@@ -1780,6 +1531,7 @@ function NotificationsSection() {
   const { toast } = useToast()
   const [prefs, setPrefs] = React.useState<NotifPrefs>({ ...DEFAULT_NOTIF_PREFS })
   const [loading, setLoading] = React.useState(true)
+  const [illisibles, setIllisibles] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [pushEtat, setPushEtat] = React.useState<PushEtat>('chargement')
   const [pushLoading, setPushLoading] = React.useState(false)
@@ -1820,21 +1572,16 @@ function NotificationsSection() {
         const data = await response.json()
         if (!cancelled) setPrefs(parseNotifPrefs(data?.notifPrefs))
       } catch {
-        if (!cancelled) {
-          setPrefs({ ...DEFAULT_NOTIF_PREFS })
-          toast({
-            variant: 'destructive',
-            title: 'Préférences non chargées',
-            description: 'Les notifications restent activées par défaut.',
-          })
-        }
+        // Pas de cases sans les vrais réglages : elles enregistrent la liste
+        // entière, et la première cochée aurait éteint toutes les autres.
+        if (!cancelled) setIllisibles(true)
       } finally {
         if (!cancelled) setLoading(false)
       }
     }
     hydrate()
     return () => { cancelled = true }
-  }, [toast])
+  }, [])
 
   React.useEffect(() => {
     let cancelled = false
@@ -1973,6 +1720,10 @@ function NotificationsSection() {
               <div className="h-5 w-9 bg-slate-200 rounded-full" />
             </div>
           ))
+        ) : illisibles ? (
+          <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+            Vos réglages n’ont pas pu être lus. Ils n’ont pas changé. Rechargez la page pour les modifier.
+          </p>
         ) : notifPreferenceRows.map((row) => (
           <div
             key={row.key}

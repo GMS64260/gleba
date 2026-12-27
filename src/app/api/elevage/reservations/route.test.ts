@@ -24,7 +24,7 @@ vi.mock('@/lib/prisma', () => ({
       update: mocks.reservationUpdate,
       delete: vi.fn(),
     },
-      venteManuelle: { deleteMany: vi.fn() },
+      venteManuelle: { deleteMany: vi.fn(), findMany: vi.fn(async () => []) },
     }
     return { ...tx, $transaction: (callback: (client: typeof tx) => unknown) => callback(tx) }
   })(),

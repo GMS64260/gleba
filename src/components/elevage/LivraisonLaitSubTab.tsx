@@ -2,6 +2,8 @@
 
 import { lireJson, useLecture } from "@/hooks/use-chargement"
 import { useDevise } from "@/hooks/use-devise"
+import { useAnneeSousOnglet } from "@/hooks/use-annee-sous-onglet"
+import { rangeeAilleurs } from "@/lib/rangement-annee"
 
 /**
  * Sous-onglet Livraisons laiterie & paie du lait — PROMPT 26.
@@ -17,9 +19,10 @@ import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
 import { useToast } from "@/hooks/use-toast"
+import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
-import { symboleDevise, formatMontantDevise, todayLocalISO } from "@/lib/format-utils"
+import { formatNombre, symboleDevise, formatMontantDevise, todayLocalISO } from "@/lib/format-utils"
 import { estimePrimeQualite, montantPaie, qualiteLivraisonsPonderee } from "@/lib/elevage/paie-lait"
 import { jourCivilStocke } from "@/lib/jour-civil"
 
@@ -47,7 +50,7 @@ type Paie = {
   laiterie: string | null
 }
 
-export function LivraisonLaitSubTab() {
+export function LivraisonLaitSubTab({ year }: { year?: number } = {}) {
   const devise = useDevise()
   const symbole = devise === null ? "—" : symboleDevise(devise)
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
@@ -55,11 +58,12 @@ export function LivraisonLaitSubTab() {
   // par ce même formateur. Un arrondi local à l'unité leur faisait perdre les
   // centimes, et la ligne ne se recomposait plus (défaut D11 de l'équipe debug).
   const { toast } = useToast()
-  const [annee, setAnnee] = React.useState(new Date().getFullYear())
+  const { annee, setAnnee, annees } = useAnneeSousOnglet(year, 6)
   const [livraisons, setLivraisons] = React.useState<Livraison[]>([])
   const [paies, setPaies] = React.useState<Paie[]>([])
   const [paieStats, setPaieStats] = React.useState<{ montantTotal: number; litresTotal: number; prixMoyenMille: number | null } | null>(null)
   const [livStats, setLivStats] = React.useState<{ nb: number; litresTotal: number } | null>(null)
+  const [nonCharge, setNonCharge] = React.useState(false)
 
   const [livForm, setLivForm] = React.useState({ date: todayLocalISO(), litres: "", laiterie: "", tb: "", tp: "", cellules: "", germes: "" })
   const [paieForm, setPaieForm] = React.useState({ mois: new Date().getMonth() + 1, litres: "", prixBaseMille: "700", primeQualite: "0", penalite: "0", laiterie: "" })
@@ -79,6 +83,7 @@ export function LivraisonLaitSubTab() {
       return { livraisonsLues, paiesLues }
     },
     (reponse) => {
+      setNonCharge(reponse.etat === "erreur")
       if (reponse.etat === "pret") {
         setLivraisons(reponse.donnees.livraisonsLues.data || [])
         setLivStats(reponse.donnees.livraisonsLues.stats || null)
@@ -132,7 +137,7 @@ export function LivraisonLaitSubTab() {
       body: JSON.stringify(confirmer ? { ...corps, confirmerLaitIndisponible: true } : corps),
     }))
     if (!envoi) return
-    if (envoi.res.ok) { toast({ title: "Livraison enregistrée" }); setLivForm({ date: todayLocalISO(), litres: "", laiterie: "", tb: "", tp: "", cellules: "", germes: "" }); reload() }
+    if (envoi.res.ok) { toast({ title: "Livraison enregistrée", description: rangeeAilleurs(livForm.date, annee) ?? undefined }); setLivForm({ date: todayLocalISO(), litres: "", laiterie: "", tb: "", tp: "", cellules: "", germes: "" }); reload() }
     else toast({ variant: "destructive", title: "Erreur", description: envoi.json.error })
   }
   const delLiv = async (l: Livraison) => {
@@ -201,11 +206,18 @@ export function LivraisonLaitSubTab() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-end">
-        <select className="h-9 rounded-md border border-slate-300 px-2 bg-white text-sm" value={annee} onChange={(e) => setAnnee(parseInt(e.target.value, 10))}>
-          {[0, -1, -2, -3, -4, -5].map((d) => <option key={d} value={new Date().getFullYear() + d}>{new Date().getFullYear() + d}</option>)}
+        <select aria-label="Année" className="h-9 rounded-md border border-slate-300 px-2 bg-white text-sm" value={annee} onChange={(e) => setAnnee(parseInt(e.target.value, 10))}>
+          {annees.map((a) => <option key={a} value={a}>{a}</option>)}
         </select>
       </div>
 
+      {nonCharge && (
+        <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          Les livraisons et les paies n’ont pas pu être chargées. Rechargez la page.
+        </p>
+      )}
+
+      <ZoneSaisie espace="space-y-4">
       {/* Paie du lait */}
       <Card>
         <CardHeader>
@@ -215,7 +227,7 @@ export function LivraisonLaitSubTab() {
         <CardContent className="space-y-4">
           {paieStats && (
             <div className="grid grid-cols-3 gap-3">
-              <div className="rounded-lg border p-3"><div className="text-xs text-slate-500">Litres livrés</div><div className="text-xl font-semibold">{paieStats.litresTotal.toLocaleString("fr-FR")} L</div></div>
+              <div className="rounded-lg border p-3"><div className="text-xs text-slate-500">Litres payés</div><div className="text-xl font-semibold">{paieStats.litresTotal.toLocaleString("fr-FR")} L</div></div>
               <div className="rounded-lg border p-3"><div className="text-xs text-slate-500">Recette lait</div><div className="text-xl font-semibold">{formatMontant(paieStats.montantTotal)}</div></div>
               <div className="rounded-lg border p-3"><div className="text-xs text-slate-500">Prix moyen /1000 L</div><div className="text-xl font-semibold">{paieStats.prixMoyenMille === null ? "—" : formatMontant(paieStats.prixMoyenMille)}</div></div>
             </div>
@@ -246,7 +258,7 @@ export function LivraisonLaitSubTab() {
                       <td className="p-2 text-right text-emerald-700">{devise === null ? "—" : `${Number(p.primeQualite) > 0 ? "+" : ""}${formatMontant(Number(p.primeQualite))}`}</td>
                       <td className="p-2 text-right text-red-700">{devise === null ? "—" : `${Number(p.penalite) > 0 ? "−" : ""}${formatMontant(Number(p.penalite))}`}</td>
                       <td className="p-2 text-right font-semibold">{formatMontant(Number(p.montantHT))}</td>
-                      <td className="p-2 text-right"><Button variant="ghost" size="sm" onClick={() => delPaie(p)}><Trash2 className="h-4 w-4" /></Button></td>
+                      <td className="p-2 text-right"><Button variant="ghost" size="sm" onClick={() => delPaie(p)} aria-label={`Supprimer la paie de ${MOIS[p.mois - 1]}`}><Trash2 className="h-4 w-4" /></Button></td>
                     </tr>
                   ))}
                 </tbody>
@@ -282,10 +294,10 @@ export function LivraisonLaitSubTab() {
                     <tr key={l.id} className="border-b hover:bg-slate-50">
                       <td className="p-2">{new Date(l.date).toLocaleDateString("fr-FR")}</td>
                       <td className="p-2 text-right font-medium">{Number(l.litres).toLocaleString("fr-FR")} L</td>
-                      <td className="p-2 text-right text-slate-600">{l.tb != null ? Number(l.tb) : "—"} / {l.tp != null ? Number(l.tp) : "—"}</td>
+                      <td className="p-2 text-right text-slate-600">{l.tb != null ? formatNombre(Number(l.tb), 2) : "—"} / {l.tp != null ? formatNombre(Number(l.tp), 2) : "—"}</td>
                       <td className="p-2 text-right text-slate-600">{l.cellules != null ? `${l.cellules} k` : "—"}</td>
                       <td className="p-2 text-right text-slate-600">{l.germes != null ? `${l.germes} k` : "—"}</td>
-                      <td className="p-2 text-right"><Button variant="ghost" size="sm" onClick={() => delLiv(l)}><Trash2 className="h-4 w-4" /></Button></td>
+                      <td className="p-2 text-right"><Button variant="ghost" size="sm" onClick={() => delLiv(l)} aria-label={`Supprimer la livraison du ${new Date(l.date).toLocaleDateString("fr-FR")}`}><Trash2 className="h-4 w-4" /></Button></td>
                     </tr>
                   ))}
                 </tbody>
@@ -294,6 +306,7 @@ export function LivraisonLaitSubTab() {
           )}
         </CardContent>
       </Card>
+      </ZoneSaisie>
     </div>
   )
 }

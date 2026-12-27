@@ -22,6 +22,7 @@ vi.mock("react", async (importOriginal) => {
 vi.mock("@/hooks/use-devise", () => ({ useDevise: () => m.devise }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock("@/hooks/use-exploitation", () => ({ useExploitation: () => ({ peutEcrire: true }) }))
+vi.mock("@/components/exploitation/ZoneSaisie", async (importOriginal) => ({ ...(await importOriginal<object>()), usePeutEcrire: () => true }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: "acteur-fictif" } }, status: "authenticated" }) }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({}), usePathname: () => "/verger", useSearchParams: () => new URLSearchParams() }))
 vi.mock("lucide-react", () => import("@/lib/phosphor-icons"))
@@ -55,7 +56,7 @@ const analyse = {
 }
 const surfaces = [
   { nom: "Économie de l’élevage (cartes, ateliers, paies)", rendre: () => Economie(), etats: [2026, analyse, false] },
-  { nom: "Verger (total annuel, réalisé et prévu)", rendre: () => OperationsTab({ annee: 2026 }), etats: [[operation, { ...operation, id: 2, cout: 100, fait: false }], [], false] },
+  { nom: "Verger (total annuel, réalisé et prévu)", rendre: () => OperationsTab({ annee: 2026 }), etats: [[operation, { ...operation, id: 2, cout: 100, fait: false }], [], [], false] },
 ]
 
 describe.each(surfaces)("devise des écrans B4 — $nom", ({ rendre, etats }) => {
@@ -113,7 +114,7 @@ it("préserve les millièmes des coûts unitaires en EUR", () => {
 
 it.each([["XPF", "1 235 F"], ["EUR", "1 234,56 €"], [null, "—"]])("formate la colonne des opérations en %s", (devise, attendu) => {
   m.devise = devise
-  m.etats = [[operation], [], false]
+  m.etats = [[operation], [], [], false]
   m.index = 0
   const table = elements(OperationsTab({ annee: 2026 })).find(e => e.type === DataTable)
   const colonnes = table?.props.columns as ColumnDef<unknown>[]

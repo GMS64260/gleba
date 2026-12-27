@@ -14,7 +14,7 @@ import { ErreurCommerciale } from '@/lib/commercial/regles'
 import type { ArticleStockCommercial } from '@/lib/commercial/stock-types'
 import { CODE_STOCK_PROMIS_BOUTIQUE } from '@/lib/elevage/lait-indisponible'
 import { formatNombre } from '@/lib/format-utils'
-import { cleStockLie, commandesRetenant, stockLieRetenu, TYPES_STOCK_LIE, type StockLie } from './stock-lie'
+import { cleStockLie, commandesRetenant, refStockLie, stockLieRetenu, TYPES_STOCK_LIE, type StockLie } from './stock-lie'
 import { etatsStocksLiesDuCatalogue, type EtatStockLie } from './stock-lie-disponible'
 
 /** `cle` : stock relié (`type:ref`) ; `reste` : ce que la boutique peut encore servir après la sortie. */
@@ -70,8 +70,8 @@ export function corpsRefusStockPromis(e: unknown): { status: number; corps: { er
 
 /** Clé du stock que la boutique relie à cet article, `null` si elle ne le relie pas. */
 const cleReliee = (a: Pick<ArticleStockCommercial, 'type' | 'id' | 'groupe'>): string | null => {
-  const ref = a.type === 'fromage' ? a.groupe : a.id
-  return ref && (TYPES_STOCK_LIE as readonly string[]).includes(a.type) ? cleStockLie({ type: a.type as StockLie['type'], ref }) : null
+  const ref = refStockLie(a)
+  return ref ? cleStockLie({ type: a.type as StockLie['type'], ref }) : null
 }
 
 /** Le même stock, avec ce que la boutique en a déjà promis : le choix se fait en le sachant. */
@@ -81,7 +81,7 @@ export async function signalerStocksPromis(db: Prisma.TransactionClient, userId:
   return catalogue.map((a) => {
     const promis = retenu.get(cleReliee(a) ?? '') ?? 0
     if (!(promis > 0)) return a
-    const message = `Promis à la boutique : ${quantite(promis, a.unite)}${a.type === 'fromage' ? `, tous lots de ${a.groupe} confondus` : ''}.`
+    const message = `Promis à la boutique : ${quantite(promis, a.unite)}${a.type === 'fromage' || a.type === 'fruit' ? `, tous lots de ${a.groupe} confondus` : ''}.`
     return { ...a, avertissements: [...(a.avertissements ?? []), message] }
   })
 }

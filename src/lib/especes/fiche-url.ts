@@ -30,3 +30,16 @@ export const ANCRE_CHEZ_MOI = "chez-moi"
 export function lienChezMoiEspece(especeId: string): string {
   return `/maraichage/especes/${encodeURIComponent(especeId)}?tab=recolte#${ANCRE_CHEZ_MOI}`
 }
+
+/** Paramètre de requête qui désigne une variété à mettre en évidence sur la fiche. */
+export const PARAM_VARIETE = "variete"
+
+/** Lien vers une variété (par son id) dans l'onglet Variétés de la fiche espèce. */
+export function lienVarieteFicheEspece(especeId: string, varieteId: string): string {
+  return `/maraichage/especes/${encodeURIComponent(especeId)}?tab=varietes&${PARAM_VARIETE}=${encodeURIComponent(varieteId)}`
+}
+
+/** Lien vers la fiche d'une espèce. */
+export function lienFicheEspece(especeId: string): string {
+  return `/maraichage/especes/${encodeURIComponent(especeId)}`
+}

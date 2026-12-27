@@ -7,10 +7,13 @@ import { ArbresTab } from "./ArbresTab"
 import { Toaster } from "@/components/ui/toaster"
 
 const navigation = vi.hoisted(() => ({ push: vi.fn() }))
+const releve = vi.hoisted(() => ({ noms: [] as string[] }))
 vi.mock("next/navigation", () => ({ useRouter: () => navigation, usePathname: () => "/verger" }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: null, status: "unauthenticated" }) }))
 vi.mock("@/components/gps/GpsMapPickerDialog", () => ({ GpsMapPickerDialog: () => null }))
-vi.mock("@/components/verger/ReleveGpsDialog", () => ({ ReleveGpsDialog: () => null }))
+vi.mock("@/components/verger/ReleveGpsDialog", () => ({
+  ReleveGpsDialog: ({ arbres }: { arbres: { nom: string }[] }) => { releve.noms = arbres.map((a) => a.nom); return null },
+}))
 
 const arbre = {
   id: 71, nom: "Pommier témoin", type: "fruitier", espece: "Pommier", variete: "Variété témoin",
@@ -31,6 +34,7 @@ beforeEach(() => {
     return Response.json({ data: [] })
   })
   vi.stubGlobal("fetch", fetchMock)
+  Element.prototype.scrollIntoView = () => {}
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -106,7 +110,7 @@ describe("ArbresTab : actions communes au téléphone et à l’ordinateur", () 
     }]])
     await act(async () => terminer(Response.json({ espece: "Pommier", year: 2026, count: 4 })))
     await screen.findByText("Calendrier recalculé pour Pommier (2026)")
-    expect(screen.getByText("4 opérations créées.")).toBeTruthy()
+    expect(screen.getByText("4 opérations à prévoir.")).toBeTruthy()
     expect(ecritures()).toHaveLength(1)
   })
 
@@ -122,6 +126,13 @@ describe("ArbresTab : actions communes au téléphone et à l’ordinateur", () 
     }
     expect(await screen.findByText(refus)).toBeTruthy()
     expect(ecritures()).toHaveLength(1)
+  })
+
+  it("arbre mort : l'historique reste, le recalcul n'est plus proposé", async () => {
+    fetchMock.mockImplementation(async (url) => String(url).startsWith("/api/arbres?") ? Response.json([{ ...arbre, etat: "mort" }]) : Response.json([]))
+    const panneau = await actionsMobiles()
+    expect(within(panneau).getByRole("button", { name: `Dupliquer ${arbre.nom}` })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /Recalculer/ })).toBeNull()
   })
 
   it("l’action ordinateur demande la même confirmation", async () => {
@@ -165,5 +176,125 @@ describe("ArbresTab : la planche d'étiquettes suit la recherche", () => {
     fireEvent.change(screen.getByPlaceholderText("Rechercher un arbre..."), { target: { value: "introuvable" } })
     await waitFor(() => expect(idsPlanche()).toBeNull())
     expect(screen.getByText(/Planche QR codes/).closest("a")!.getAttribute("aria-disabled")).toBe("true")
+  })
+})
+
+// Le relevé partait de tout l'onglet : une position pouvait aller à un arbre que la recherche avait écarté.
+it("le relevé GPS en série suit la recherche, comme la planche d'étiquettes (FB-ERMKU2)", async () => {
+  const cerisier = { ...arbre, id: 72, nom: "Cerisier du fond", espece: "Cerisier", variete: "Burlat" }
+  const releveDeja = { ...arbre, id: 73, nom: "Prunier relevé", espece: "Prunier", gpsLat: 43.3, gpsLng: -0.4 }
+  fetchMock.mockImplementation(async (url) => {
+    if (String(url).startsWith("/api/arbres?")) return Response.json([arbre, cerisier, releveDeja])
+    if (String(url).startsWith("/api/arbres/lots")) return Response.json([])
+    if (String(url) === "/api/carte") return Response.json([])
+    return Response.json({ data: [] })
+  })
+  await afficher()
+  const bouton = () => screen.getByRole("button", { name: /Relevé GPS en série/ }) as HTMLButtonElement
+  await waitFor(() => expect(releve.noms).toEqual(["Cerisier du fond", "Pommier témoin"]))
+  expect(bouton().textContent).toContain("(2)")
+
+  const recherche = screen.getByPlaceholderText("Rechercher un arbre...")
+  fireEvent.change(recherche, { target: { value: "burlat" } })
+  await waitFor(() => expect(releve.noms).toEqual(["Cerisier du fond"]))
+  expect(bouton().disabled).toBe(false)
+  fireEvent.change(recherche, { target: { value: "introuvable" } })
+  await waitFor(() => expect(bouton().disabled).toBe(true))
+  expect(bouton().title).toBe("Aucun arbre affiché : effacez la recherche ou les filtres")
+  fireEvent.change(recherche, { target: { value: "relevé" } })
+  await waitFor(() => expect(bouton().title).toBe("Tous les arbres affichés ont déjà des coordonnées GPS"))
+  fireEvent.change(recherche, { target: { value: "" } })
+  await waitFor(() => expect(releve.noms).toHaveLength(2))
+})
+
+// Une espèce personnelle a un identifiant technique : la liste proposait ce code au lieu de son nom.
+it("propose une espèce personnelle sous son nom, jamais sous son identifiant", async () => {
+  fetchMock.mockImplementation(async (url) => {
+    if (String(url).startsWith("/api/especes")) return Response.json({ data: [
+      { id: "Poirier", nom: null, userId: null, type: "arbre_fruitier" },
+      { id: "cmperso0001", nom: "Asiminier", userId: "acteur-fictif", type: "arbre_fruitier" },
+    ] })
+    if (String(url).startsWith("/api/arbres?")) return Response.json([arbre])
+    if (String(url).startsWith("/api/arbres/lots") || String(url) === "/api/carte") return Response.json([])
+    return Response.json({ data: [] })
+  })
+  Element.prototype.scrollIntoView ??= () => {}
+  await afficher()
+  fireEvent.click(screen.getByRole("button", { name: /Ajouter/ }))
+  fireEvent.focus(await screen.findByPlaceholderText("Ex : Pommier, Chêne…"))
+  await screen.findByRole("option", { name: "Poirier" })
+  expect(screen.queryByRole("option", { name: "Asiminier" })).not.toBeNull()
+  expect(screen.queryByText("cmperso0001")).toBeNull()
+})
+
+describe("ArbresTab : ajouter un arbre ou un lot", () => {
+  const parcelle = { id: "p1", nom: "Verger nord", usage: "verger", couches: ["VERGER"] }
+  const ouvrirFormulaire = async (parcelles: object[] = [parcelle]) => {
+    fetchMock.mockImplementation(async (url, options) => {
+      if (options?.method === "POST") return mutation()
+      if (String(url).startsWith("/api/arbres?")) return Response.json([arbre, { ...arbre, id: 72, nom: "Prunier témoin", espece: "Prunier", variete: "Prune témoin" }])
+      if (String(url) === "/api/carte") return Response.json(parcelles)
+      if (String(url).startsWith("/api/especes")) return Response.json({ data: ["Pommier", "Prunier"].map((id) => ({ id, type: "arbre_fruitier" })) })
+      if (String(url).startsWith("/api/varietes")) return Response.json({ data: [{ id: "Golden", especeId: "Pommier" }, { id: "Quetsche", especeId: "Prunier" }] })
+      if (String(url).startsWith("/api/arbres/lots")) return Response.json([])
+      return Response.json({ data: [] })
+    })
+    await afficher()
+    fireEvent.click(screen.getByRole("button", { name: /Ajouter/ }))
+    return screen.findByRole("dialog", { name: "Ajouter un arbre" })
+  }
+  const remplir = (nom: string, value: string) => fireEvent.change(screen.getByLabelText(nom), { target: { value } })
+
+  it("en lot : nom, nombre et parcelle une seule fois, et des refus qui les nomment", async () => {
+    const dialogue = await ouvrirFormulaire()
+    fireEvent.click(within(dialogue).getByRole("radio", { name: /Un lot d'arbres identiques/ }))
+    expect(screen.queryByLabelText("Nom *")).toBeNull()
+    expect(screen.queryByLabelText("État")).toBeNull()
+    expect(screen.queryByLabelText("Hauteur (m)")).toBeNull()
+    expect(screen.getAllByLabelText(/Parcelle du verger/)).toHaveLength(1)
+    expect(within(dialogue).queryByText(/optionnel/)).toBeNull()
+
+    remplir("Espèce *", "Prunier")
+    remplir("Date de plantation *", "2026-11-20")
+    const envoyer = () => fireEvent.click(within(dialogue).getByRole("button", { name: /Créer un lot de/ }))
+    const refus = () => within(dialogue).getByRole("alert").textContent
+    envoyer(); expect(refus()).toBe("Le nom du lot est requis.")
+    remplir("Nom du lot *", "Pruniers du haut")
+    envoyer(); expect(refus()).toContain("Choisissez la parcelle")
+    expect(ecritures()).toHaveLength(0)
+
+    fireEvent.keyDown(screen.getByLabelText("Parcelle du verger *"), { key: "ArrowDown" })
+    fireEvent.keyDown(await screen.findByRole("option", { name: /Verger nord/ }), { key: "Enter" })
+    envoyer()
+    await waitFor(() => expect(ecritures()).toHaveLength(1))
+    expect(JSON.parse(String(ecritures()[0][1]!.body))).toMatchObject({ nom: "Pruniers du haut", effectif: 5, parcelleGeoId: "p1", espece: "Prunier" })
+  })
+
+  it("en lot sans parcelle de verger : le chemin est donné, et la parcelle créée ailleurs apparaît au retour", async () => {
+    const parcelles: object[] = []
+    const dialogue = await ouvrirFormulaire(parcelles)
+    fireEvent.click(within(dialogue).getByRole("radio", { name: /Un lot/ }))
+    expect(within(dialogue).getByRole("link", { name: /Créer ou classer une parcelle/ }).getAttribute("href")).toBe("/parcelles")
+    parcelles.push(parcelle)
+    fireEvent.focus(window)
+    await waitFor(() => expect(within(dialogue).queryByRole("link", { name: /Créer ou classer/ })).toBeNull())
+  })
+
+  it("un prunier propose ses variétés seules, et la variété d'avant est à confirmer", async () => {
+    const dialogue = await ouvrirFormulaire()
+    remplir("Nom *", "Prunier du fond")
+    remplir("Date de plantation *", "2026-11-20")
+    remplir("Espèce *", "Pommier")
+    remplir("Variété", "Golden")
+    remplir("Espèce *", "Prunier")
+    const options = await screen.findAllByRole("option")
+    expect(options.map((o) => o.textContent)).not.toContain("Golden")
+    fireEvent.click(within(dialogue).getByRole("button", { name: "Ajouter l'arbre", hidden: true }))
+    expect((await within(dialogue).findByRole("alert", { hidden: true })).textContent).toContain("Gardez ou retirez la variété « Golden »")
+    expect(ecritures()).toHaveLength(0)
+    fireEvent.click(within(dialogue).getByRole("button", { name: "Garder", hidden: true }))
+    fireEvent.click(within(dialogue).getByRole("button", { name: "Ajouter l'arbre", hidden: true }))
+    await waitFor(() => expect(ecritures()).toHaveLength(1))
+    expect(JSON.parse(String(ecritures()[0][1]!.body))).toMatchObject({ espece: "Prunier", variete: "Golden" })
   })
 })

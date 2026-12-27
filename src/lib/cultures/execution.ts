@@ -53,9 +53,10 @@ export const ETAPES: readonly ChampEtape[] = [
 /** Ce que ce module a besoin de lire sur une culture pour décider. */
 export type EtatEtapes = Partial<
   Record<ChampDateEtape | ChampPlanEtape, Date | null>
->
+> &
+  Partial<Record<ChampEtape, boolean | null>>
 
-/** Les six champs de dates à charger avant d'appeler ce module. */
+/** Les étapes et leurs dates à charger avant d'appeler ce module. */
 export const SELECT_ETAPES = {
   dateSemis: true,
   datePlantation: true,
@@ -63,6 +64,9 @@ export const SELECT_ETAPES = {
   dateSemisPlan: true,
   datePlantationPlan: true,
   dateRecoltePlan: true,
+  semisFait: true,
+  plantationFaite: true,
+  recolteFaite: true,
 } as const
 
 /** Numéro de journée civile LOCALE (le conteneur tourne en Europe/Paris). */
@@ -87,6 +91,15 @@ export function dateExecutionARecaler(
   return null
 }
 
+/** Jour de la première étape suivante déjà faite et passée, ou `null`. */
+function etapeSuivanteDejaFaite(etat: EtatEtapes, champEtape: ChampEtape, maintenant: Date): Date | null {
+  const passees = ETAPES.slice(ETAPES.indexOf(champEtape) + 1)
+    .filter((etape) => etat[etape])
+    .map((etape) => etat[CHAMP_DATE_ETAPE[etape]])
+    .filter((date): date is Date => date != null && jourCivilLocal(date) < jourCivilLocal(maintenant))
+  return passees.length ? passees.reduce((a, b) => (a <= b ? a : b)) : null
+}
+
 /**
  * Écritures à appliquer quand une étape passe à FAITE : recalage éventuel de la
  * date d'exécution, et mémorisation de la date de plan si elle est écrasée.
@@ -105,11 +118,16 @@ export function ecrituresPassageAFait(
   const datePlanifiee = etat[champDate] ?? null
   const recalage = dateExecutionARecaler(datePlanifiee, maintenant)
   if (!recalage) return {}
+  // Semis coché après coup, une fois la culture plantée ou récoltée : il n'a pas
+  // eu lieu aujourd'hui. Sans date connue on n'en invente pas ; une date prévue
+  // plus tard est ramenée au jour de l'étape suivante.
+  const suivante = etapeSuivanteDejaFaite(etat, champEtape, maintenant)
+  if (suivante && !datePlanifiee) return {}
   const memoire =
     etat[champPlan] == null && datePlanifiee != null
       ? { [champPlan]: datePlanifiee }
       : {}
-  return { [champDate]: recalage, ...memoire }
+  return { [champDate]: suivante ?? recalage, ...memoire }
 }
 
 /**

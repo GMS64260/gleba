@@ -1,7 +1,10 @@
 import { ErreurCommerciale } from '@/lib/commercial/regles'
-import { prixFruitApi, quantiteLotApi } from "@/lib/verger/creation-recolte"
+import { dateRecolteApi, prixFruitApi, quantiteLotApi } from "@/lib/verger/creation-recolte"
+import { refusProductionBoisFuture } from "@/lib/verger/date-recolte-arbre"
+import { jourCivilStocke } from "@/lib/jour-civil"
 import { modifierVenteVerger } from "@/lib/verger/vente"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { etatSortiesLotVerger, reliquatApresCorrection } from "@/lib/verger/sortie-stock"
 import { quantiteBois } from "@/lib/commercial/stock-types"
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
@@ -17,6 +20,7 @@ import { NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { deleteAutoEntry } from "@/lib/auto-compta"
+import { invalidateKpi } from "@/lib/kpi/cache"
 import { annulerFactureLiee } from "@/lib/facture-utils"
 import { m3PleinToStere } from "@/lib/recolte/lot"
 import { refusTypeProductionBois } from "@/lib/verger/production-bois"
@@ -51,6 +55,7 @@ export async function GET(request: NextRequest, { params }: Params) {
             espece: true,
           },
         },
+        lotArbres: { select: SELECT_LOT_CIBLE },
       },
     })
 
@@ -126,7 +131,10 @@ export async function PUT(request: NextRequest, { params }: Params) {
         })
         if (!(apres.quantite > 0)) throw new ErreurVerger('Indiquez un volume ou un poids supérieur à zéro.', 400, 'volumeM3')
       }
-      const date = body.date ? new Date(body.date) : undefined
+      const date = body.date ? dateRecolteApi(body.date, 'date')! : undefined
+      // Un ancien lot déjà daté après aujourd'hui reste corrigeable sur le reste.
+      const refusDate = date && jourCivilStocke(date) !== jourCivilStocke(existing.date) ? refusProductionBoisFuture(date) : null
+      if (refusDate) throw new ErreurVerger(refusDate, 400, 'date')
       const stockDisponibleCommercial = existing.stockDisponibleCommercial == null ? undefined
         : reliquatApresCorrection(sorties, {
           ...quantiteBois({
@@ -160,6 +168,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
               type: true,
             },
           },
+          lotArbres: { select: SELECT_LOT_CIBLE },
         },
       })
 
@@ -234,6 +243,8 @@ export async function DELETE(request: NextRequest, { params }: Params) {
       await deleteAutoEntry('production_bois', productionId, 'vente', session!.user.id, tx)
       await tx.productionBois.delete({ where: { id: productionId, userId: session!.user.id } })
     })
+    // Sa vente est partie avec lui (FB-ZGMRAN).
+    invalidateKpi(session!.user.id)
 
     return NextResponse.json({ success: true })
   } catch (err) {

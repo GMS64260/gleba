@@ -24,6 +24,7 @@ import {
   type FiltreOrigineValue,
 } from "@/components/referentiel/catalogue-communaute"
 import { AjoutReferentielDialog } from "@/components/referentiel/AjoutReferentielDialog"
+import { MentionVariete } from "@/components/referentiel/MentionVariete"
 import { PorteGreffeDialog } from "@/components/verger/PorteGreffeDialog"
 import {
   Sheet,
@@ -40,6 +41,9 @@ import { libelleForesterie } from "@/lib/verger/libelles-foresterie"
 // Bug #cmp8e4qut puis ticket cmsx5wjsb : les libellés de catégorie vivent
 // désormais dans la SSOT du référentiel espèces, jamais recopiés par écran.
 import { estTypeVerger, formatRendement, libelleCategorieEspece, libelleTypeEspece, libelleUniteRendement } from "@/lib/validations/espece"
+import { formatNombre } from "@/lib/format-utils"
+import { lienFicheEspece, lienVarieteFicheEspece } from "@/lib/especes/fiche-url"
+import { filtrerEspecesParRecherche, type VarieteRecherchable } from "@/lib/especes/recherche-varietes"
 
 const ESPECE_TYPES = [
   { value: "all", label: "Tous", icon: Leaf },
@@ -119,6 +123,9 @@ interface EspeceWithRelations {
   avisStats?: AvisStatsListe
   userId: string | null
   partageCommunaute: boolean
+  varietesVisibles?: VarieteRecherchable[]
+  /** Variété qui a répondu à la recherche. */
+  varieteTrouvee?: VarieteRecherchable | null
 }
 
 interface EspeceDetail {
@@ -187,6 +194,7 @@ const columns: ColumnDef<EspeceWithRelations>[] = [
         <div className="flex items-center gap-2">
           <div className="w-3 h-3 rounded-full" style={{ backgroundColor: couleur }} />
           <span className="font-medium">{espece.nom ?? espece.id}</span>
+          <MentionVariete variete={espece.varieteTrouvee} />
         </div>
       )
     },
@@ -330,6 +338,9 @@ function EspecesReferentiel() {
   // Sheet state
   const [sheetOpen, setSheetOpen] = React.useState(false)
   const [detail, setDetail] = React.useState<EspeceDetail | null>(null)
+  const [recherche, setRecherche] = React.useState("")
+  /** Variété cherchée dans la liste : en tête de la fiche ouverte. */
+  const [varieteCherchee, setVarieteCherchee] = React.useState<string | null>(null)
   const [detailLoading, setDetailLoading] = React.useState(false)
   // Bug #cmp8dn92j (2026-05-16) : on garde l'id ciblé en ref pour
   // ignorer les réponses retardées de fetchs antérieurs (race condition
@@ -339,7 +350,7 @@ function EspecesReferentiel() {
   const fetchData = React.useCallback(async () => {
     setIsLoading(true)
     try {
-      const response = await fetch("/api/especes?pageSize=500&avis=1")
+      const response = await fetch("/api/especes?pageSize=500&avis=1&varietes=1")
       if (!response.ok) throw new Error("Erreur")
       const result = await response.json()
       const items = Array.isArray(result) ? result : result.data || []
@@ -371,6 +382,7 @@ function EspecesReferentiel() {
   const openDetail = React.useCallback(async (row: EspeceWithRelations) => {
     const requestedId = row.id
     lastRequestedIdRef.current = requestedId
+    setVarieteCherchee(row.varieteTrouvee?.id ?? null)
     setSheetOpen(true)
     setDetail(null)
     setDetailLoading(true)
@@ -440,6 +452,15 @@ function EspecesReferentiel() {
     [currentUserId, proprietaireId, referentielActions]
   )
 
+  // « golden » trouve le pommier : même recherche que le référentiel du maraîchage.
+  const especesAffichees = React.useMemo(
+    () => filtrerEspecesParRecherche(filtrerParOrigine(filteredData, filtreOrigine, proprietaireId), recherche),
+    [filteredData, filtreOrigine, proprietaireId, recherche],
+  )
+  const varietesDeLaFiche = detail
+    ? [...detail.varietes].sort((a, b) => Number(b.id === varieteCherchee) - Number(a.id === varieteCherchee))
+    : []
+
   return (
     <div className="space-y-4">
       <Tabs value={selectedType} onValueChange={setSelectedType}>
@@ -453,7 +474,7 @@ function EspecesReferentiel() {
               className="flex items-center gap-1"
             >
               <Icon className="h-4 w-4" />
-              <span className="hidden sm:inline">{label}</span>
+              <span>{label}</span>
             </TabsTrigger>
           ))}
         </TabsList>
@@ -473,13 +494,15 @@ function EspecesReferentiel() {
 
       <DataTable
         columns={columnsAvecAvis}
-        data={filtrerParOrigine(filteredData, filtreOrigine, proprietaireId)}
+        data={especesAffichees}
         isLoading={isLoading}
         showPagination={true}
         pageSize={50}
         onRefresh={fetchData}
         onRowClick={openDetail}
-        searchPlaceholder="Rechercher une espèce..."
+        onSearch={setRecherche}
+        searchValue={recherche}
+        searchPlaceholder="Espèce ou variété..."
         emptyMessage="Aucune espèce trouvée."
       />
 
@@ -566,10 +589,12 @@ function EspecesReferentiel() {
                     <p className="text-sm text-muted-foreground">Aucune variété</p>
                   ) : (
                     <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                      {detail.varietes.map((v) => (
+                      {varietesDeLaFiche.map((v) => (
                         <div
                           key={v.id}
-                          className="flex items-center justify-between text-sm p-2 rounded-md bg-slate-50 border"
+                          className={`flex items-center justify-between text-sm p-2 rounded-md border ${
+                            v.id === varieteCherchee ? "bg-amber-100" : "bg-slate-50"
+                          }`}
                         >
                           <span className="font-medium">{v.nom ?? v.id}</span>
                           <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -608,7 +633,7 @@ function EspecesReferentiel() {
                     Le référentiel botanique est commun à tous les modules : l&apos;édition de
                     cette espèce se fait depuis Maraîchage.
                   </p>
-                  <Link href={`/maraichage/especes/${encodeURIComponent(detail.id)}`}>
+                  <Link href={varieteCherchee ? lienVarieteFicheEspece(detail.id, varieteCherchee) : lienFicheEspece(detail.id)}>
                     <Button variant="outline" size="sm" className="w-full gap-2">
                       <ExternalLink className="h-3.5 w-3.5" />
                       Modifier l&apos;espèce (module Maraîchage)
@@ -884,7 +909,7 @@ function EssencesReferentiel() {
         </div>
       ),
     },
-    { accessorKey: "hauteurM", header: "Hauteur (m)", cell: ({ getValue }) => `${getValue()} m` },
+    { accessorKey: "hauteurM", header: "Hauteur (m)", cell: ({ getValue }) => `${formatNombre(Number(getValue()), 2)} m` },
     { accessorKey: "croissance", header: "Croissance" },
     {
       accessorKey: "roles",

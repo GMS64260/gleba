@@ -88,14 +88,15 @@ it('une culture créée sur une planche en rotation garde la dose de SON itinér
   expect(b).toMatchObject({ surfaceTotale: 10, doseSemis: 3, doseMoyenne: false, grainesNecessaires: 30 })
 })
 
+const surfaceSeule = (id: number, surface: number) => ({
+  ...culture(id), itpId: null, itp: null, longueur: null, quantite: null, nbRangs: null, espacement: null,
+  planche: { ...culture(id).planche, largeur: null, longueur: null, surface },
+}) as unknown as CultureTemoin
+const avecQuantite = (id: number, surface: number, quantite: number) => ({ ...surfaceSeule(id, surface), quantite }) as CultureTemoin
+
 // Revue du 2026-12-19 : dix caïeux saisis sur une planche
 // effaçaient les cent calculés à la surface d'une autre planche.
 describe('caïeux d une variété mêlant planches avec et sans quantité', () => {
-  const surfaceSeule = (id: number, surface: number) => ({
-    ...culture(id), itpId: null, itp: null, longueur: null, quantite: null, nbRangs: null, espacement: null,
-    planche: { ...culture(id).planche, largeur: null, longueur: null, surface },
-  }) as unknown as CultureTemoin
-  const avecQuantite = (id: number, surface: number, quantite: number) => ({ ...surfaceSeule(id, surface), quantite }) as CultureTemoin
   const avant = { ...espece }
   beforeEach(() => {
     Object.assign(espece, { modeSemis: 'bulbe_caieu', uniteDose: 'caieux_m2', doseSemis: 10, densite: null })
@@ -146,5 +147,46 @@ describe('caïeux d une variété mêlant planches avec et sans quantité', () =
     expect((await getBesoinsSemences('moi', 2026))[0]).toMatchObject({ besoinCaieux: 10, besoinPartiel: true, statut: 'DONNEE_MANQUANTE', statutSansMarge: 'DONNEE_MANQUANTE' })
     m.cultures = [avecQuantite(1, 10, 40), avecQuantite(2, 1, 10)]
     expect((await getBesoinsSemences('moi', 2026))[0]).toMatchObject({ besoinCaieux: 50, besoinPartiel: false, statut: 'LOW' })
+  })
+})
+
+describe('stock compté en graines : mêmes graines/g que le besoin', () => {
+  const lire = async (nbGrainesG: number | null, stockGraines: number | null = null, nom = 'Radis') => {
+    m.db.espece.findMany.mockResolvedValue([{ ...espece, nom }])
+    m.db.variete.findMany.mockResolvedValue([{ id: 'radis-var', especeId: 'Radis', nbGrainesG }])
+    m.db.userStockVariete.findMany.mockResolvedValue([{ varieteId: 'radis-var', stockGraines, stockNbGraines: 500, stockPlants: 0, dateStock: null }])
+    return (await getBesoinsSemences('moi', 2026))[0]
+  }
+
+  it('se replie sur la valeur de l espèce quand la variété n en a pas', async () => {
+    expect(await lire(null)).toMatchObject({ stockSource: 'estime', stockActuel: 5, stockNbGraines: 500, aCommander: 35, stockMessage: null })
+  })
+  it('garde la priorité au poids mesuré puis aux graines/g de la variété', async () => {
+    expect(await lire(200)).toMatchObject({ stockSource: 'estime', stockActuel: 2.5 })
+    expect(await lire(null, 12)).toMatchObject({ stockSource: 'mesure', stockActuel: 12 })
+  })
+  it('sans valeur pour la variété ni pour l espèce, le message reste', async () => {
+    expect(await lire(null, null, 'Plante inconnue')).toMatchObject({ stockSource: 'non_convertible', stockActuel: 0, stockMessage: 'graines/g manquant : stock non pris en compte' })
+  })
+})
+
+describe('plants à repiquer : les graines en stock, pas les plants (#167)', () => {
+  const lire = async (stock: object, plus: object = {}) => {
+    m.db.espece.findMany.mockResolvedValue([{ ...espece, nom: 'Physalis inconnu', modeSemis: 'plant_repique', uniteDose: 'graines_plant', doseSemis: 1, margeSecuritePct: 15, ...plus }])
+    m.db.variete.findMany.mockResolvedValue([{ id: 'radis-var', especeId: 'Radis', nbGrainesG: null }])
+    m.db.userStockVariete.findMany.mockResolvedValue([{ varieteId: 'radis-var', stockGraines: null, stockNbGraines: null, stockPlants: null, dateStock: null, ...stock }])
+    m.cultures = [avecQuantite(1, 1, 40), avecQuantite(2, 1, 40)]
+    return (await getBesoinsSemences('moi', 2026))[0]
+  }
+
+  it('35 graines se déduisent une fois, 80 plants prêts ne changent rien au besoin en graines', async () => {
+    const attendu = { besoinCaieux: 92, besoinCaieuxSansMarge: 80, stockUnites: 35, caieuxACommander: 57, caieuxACommanderSansMarge: 45, grainesACommanderSansMarge: 45, statut: 'LOW', statutSansMarge: 'LOW' }
+    expect(await lire({ stockNbGraines: 35 })).toMatchObject({ ...attendu, stockPlants: 0 })
+    expect(await lire({ stockNbGraines: 35, stockPlants: 80 })).toMatchObject({ ...attendu, stockPlants: 80 })
+    expect(await lire({ stockPlants: 80 })).toMatchObject({ stockUnites: 0, statut: 'MISSING' })
+  })
+
+  it('un besoin réellement en plants garde le stock de plants', async () => {
+    expect(await lire({ stockNbGraines: 500, stockPlants: 30 }, { modeSemis: 'graine_directe', uniteDose: 'pieces_m2' })).toMatchObject({ stockUnites: 30, besoinGraines: null })
   })
 })

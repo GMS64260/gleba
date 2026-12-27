@@ -193,6 +193,26 @@ describe('C03/C04 — Semences et Plants mesurent la même culture pareillement'
 // C22 — une seule dose de semis
 // ---------------------------------------------------------------------------
 
+describe('une culture prévue sans planche ni quantité reste visible dans Semences', () => {
+  const sansPlanche = (id: number, especeId: string) => ({
+    ...culture(id, especeId, { nom: '', longueur: 0, largeur: 0 }),
+    plancheId: null,
+    planche: null,
+  })
+
+  it("dit « surface manquante », ou « dose manquante » quand l'espèce n'a pas de dose", async () => {
+    mocked.culture.findMany.mockResolvedValue([sansPlanche(1, 'carotte'), sansPlanche(2, 'epinard')])
+    mocked.espece.findMany.mockResolvedValue([ESPECE.carotte, ESPECE.epinard])
+
+    const semences = await getBesoinsSemences('u1', 2026)
+
+    expect(semences.map((b) => [b.especeId, b.statut, b.statutSansMarge])).toEqual([
+      ['carotte', 'SURFACE_MANQUANTE', 'SURFACE_MANQUANTE'],
+      ['epinard', 'DONNEE_MANQUANTE', 'DONNEE_MANQUANTE'],
+    ])
+  })
+})
+
 describe('C22 — la dose de l\'itinéraire rattaché prime sur celle de l\'espèce', () => {
   it("l'écran Semences lit la dose de l'ITP quand l'espèce n'en porte aucune", async () => {
     // Épinard sans dose au référentiel espèce, rattaché à « Épinard-été »

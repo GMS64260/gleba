@@ -3,6 +3,7 @@ import { dispositionDocument } from "@/lib/http/disposition-fichier"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { genererPdfFacture } from "@/lib/facture-pdf"
+import { lireEncaissementFacture } from "@/lib/comptabilite/encaissement-facture"
 import { emetteurDeFacture, entetesRapportExport, ErreurDeviseFacture } from "@/lib/facture-structuree"
 
 /**
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     if (error instanceof ErreurDeviseFacture) return NextResponse.json({ error: error.message }, { status: 422 })
     throw error
   }
-  const buffer = await genererPdfFacture(facture, emetteur)
+  const buffer = await genererPdfFacture(facture, emetteur, { encaissement: await lireEncaissementFacture(prisma, session!.user.id, facture) })
 
   return new NextResponse(new Uint8Array(buffer), {
     status: 200,

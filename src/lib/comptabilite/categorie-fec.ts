@@ -11,6 +11,7 @@
  */
 
 import type { ReferenceArticleStock, TypeStockCommercial } from '@/lib/commercial/stock-types'
+import { arrondiCentimes } from './arrondi'
 import { COMPTES_VENTES } from './plan-comptable-agricole'
 
 /** Type d'une `VenteProduit` → catégorie du plan. */
@@ -40,7 +41,8 @@ export function categorieFecMiroirVente<C extends string | null | undefined>(
 ): C | string {
   // Même compte que le lait vendu en direct (`categorieFecVenteElevage('lait')`).
   if (sourceType === 'paie_lait') return 'produits_transformes'
-  if (sourceType === 'reservation_elevage') return 'animaux_vivants'
+  // Une somme gardée après l'annulation n'est pas une vente d'animal.
+  if (sourceType === 'reservation_elevage' && categorie !== 'indemnite') return 'animaux_vivants'
   return categorie
 }
 
@@ -172,6 +174,19 @@ const CATEGORIE_PAR_TYPE_STOCK = {
 const possede = (objet: object, cle: string) => Object.prototype.hasOwnProperty.call(objet, cle)
 
 /**
+ * Compte de vente d'un produit de la boutique, le même pour la commande, le
+ * ticket de caisse et la facture : lait cru déclaré, puis sa catégorie, sa
+ * récolte, son stock relié. `null` : sa fiche ne dit rien. La reprise des
+ * ventes passées (migration du 2026-12-25) suit la même règle en SQL.
+ */
+export function categorieProduitBoutique(produit: Partial<ProduitBoutiqueFec>): string | null {
+  if ((produit.laitCruLitres ?? 0) > 0) return 'transformations'
+  if (produit.categorie) return produit.categorie
+  if (produit.recolteId != null) return 'legumes'
+  return produit.stockLieType ? categorieFecLienStock({ articleStockType: produit.stockLieType }) : null
+}
+
+/**
  * Catégorie d'une ligne d'après son lien de stock (`articleStockType`,
  * `articleStockId`) ; `null` sans lien ou quand l'article lié ne dit rien
  * (produit de la boutique introuvable ou sans catégorie, sans récolte, sans
@@ -182,14 +197,11 @@ const possede = (objet: object, cle: string) => Object.prototype.hasOwnProperty.
  * FEC classait ces lignes par les mots de leur libellé : des radis, un
  * pélardon ou un bleu partaient au 708000 (activité annexe).
  *
- * Produit de la boutique : sa catégorie d'abord (une catégorie hors du plan,
- * « fleurs » par exemple, va au 708000 comme `compteVente`), puis sa récolte,
- * son lait cru, son stock relié. Une commande en ligne range d'abord le lait
- * cru déclaré en litres (`categorieMajoritaire`, commande-boutique.ts) : le
- * même produit classé « Autre » reste ici au 708000.
+ * Produit de la boutique : `categorieProduitBoutique` ; une catégorie hors du
+ * plan, « fleurs » par exemple, va au 708000 comme `compteVente`.
  *
  * La catégorie gardée à l'émission de la facture passe avant tout : la fiche
- * relue ici peut avoir changé depuis (`categoriesAGarder`).
+ * relue ici peut avoir changé depuis (`classementsAGarder`).
  */
 export function categorieFecLienStock(
   ligne: ReferenceArticleStock & { categorieComptable?: string | null },
@@ -201,12 +213,8 @@ export function categorieFecLienStock(
   const id = ligne.articleStockId ?? ''
   if (type === 'bois') return categorieFecBois(articles.qualitesBois?.get(id))
   if (type === 'boutique') {
-    const produit = articles.produitsBoutique?.get(id)
-    if (!produit) return null
-    if (produit.categorie) return possede(COMPTES_VENTES, produit.categorie) ? produit.categorie : 'autre'
-    if (produit.recolteId != null) return 'legumes'
-    if (produit.laitCruLitres != null && produit.laitCruLitres > 0) return 'produits_transformes'
-    return produit.stockLieType ? categorieFecLienStock({ articleStockType: produit.stockLieType }) : null
+    const categorie = categorieProduitBoutique(articles.produitsBoutique?.get(id) ?? {})
+    return categorie === null || possede(COMPTES_VENTES, categorie) ? categorie : 'autre'
   }
   return CATEGORIE_PAR_TYPE_STOCK[type as TypeStockCommercial]
 }
@@ -263,9 +271,9 @@ type FactureFec = Parameters<typeof categorieFecLigneFactureElevage>[0] & { id: 
  * Avoir dont le taux couvre plusieurs comptes sur la facture d'origine (des
  * radis et un fromage à 5,5 %) : ses lignes de ce taux sont réparties entre
  * ces comptes au prorata du TTC d'origine (même règle que les revenus par
- * culture, `repartition-avoir.ts`), arrondi au centime, le reste sur la plus
- * grosse part. Un avoir total retrouve ainsi exactement les comptes de
- * sa facture, et une réduction ne part pas seule au 708000 quand la vente
+ * culture, `repartition-avoir.ts`), au centime. Un avoir qui reprend tout le
+ * HT et toute la TVA d'un taux rend à chaque compte ses montants d'origine
+ * (FB-6D87VD), et une réduction ne part pas seule au 708000 quand la vente
  * sort en 701. Les montants et la TVA de la pièce ne changent pas.
  */
 export function lignesFacturePourFec(
@@ -292,7 +300,14 @@ export function lignesFacturePourFec(
       if (memeTaux(o.tauxTVA, t) && ttc > 0) poids.set(o.categorie, (poids.get(o.categorie) ?? 0) + ttc)
     }
     const unique = categorieFecLigneAvoir(t, origine ?? [])
-    if (unique || poids.size === 1) {
+    const dOrigine = (origine ?? []).filter((o) => memeTaux(o.tauxTVA, t))
+    const [avoir, facturee] = [cumul(groupe), cumul(dOrigine)]
+    if (!unique && dOrigine.length && avoir.montantHT === facturee.montantHT && avoir.montantTVA === facturee.montantTVA) {
+      for (const categorie of new Set(dOrigine.map((o) => o.categorie))) {
+        const montants = cumul(dOrigine.filter((o) => o.categorie === categorie))
+        if (montants.montantHT || montants.montantTVA) classees.push({ description: groupe[0].description, categorie, ...montants, tauxTVA: groupe[0].tauxTVA })
+      }
+    } else if (unique || poids.size === 1) {
       const categorie = unique ?? [...poids.keys()][0]
       for (const l of groupe) classees.push(ligneClassee(l, categorie))
     } else if (poids.size === 0) {
@@ -311,22 +326,33 @@ export function lignesFacturePourFec(
   return classees
 }
 
+/** HT et TVA cumulés, au centime exact. */
+const cumul = (lignes: ReadonlyArray<{ montantHT: number; montantTVA: number }>) => ({
+  montantHT: lignes.reduce((s, l) => s + arrondiCentimes(l.montantHT), 0) / 100,
+  montantTVA: lignes.reduce((s, l) => s + arrondiCentimes(l.montantTVA || 0), 0) / 100,
+})
+
 function ligneClassee(l: LigneFactureFec, categorie: string): LigneFecClassee {
   return { description: l.description, categorie, montantHT: l.montantHT, montantTVA: l.montantTVA, tauxTVA: l.tauxTVA }
 }
 
 /**
- * Répartit `total` (montant au centime) selon `poids` (positifs) : chaque
- * part arrondie au centime, la plus grosse part (la première en cas
- * d'égalité) prend le reste, de sorte que la somme des parts reste `total`.
+ * Répartit `total` (montant au centime) selon `poids` (positifs), au plus fort
+ * reste : chaque part prend ses centimes entiers, puis les centimes restants
+ * vont aux plus grands restes, à égalité la plus grosse part d'abord, puis
+ * l'ordre. La somme des parts reste `total` et aucune n'a le signe opposé
+ * (FB-VSHR71).
  */
 export function repartirAuProrata(total: number, poids: ReadonlyArray<number>): number[] {
   const somme = poids.reduce((s, p) => s + p, 0)
   if (!(somme > 0)) throw new Error('Répartition sans poids positif')
-  const centimes = Math.round(total * 100)
-  let iMax = 0
-  poids.forEach((p, i) => { if (p > poids[iMax]) iMax = i })
-  const parts = poids.map((p, i) => (i === iMax ? 0 : Math.round((centimes * p) / somme)))
-  parts[iMax] = centimes - parts.reduce((s, p) => s + p, 0)
-  return parts.map((c) => c / 100)
+  const aRepartir = Math.abs(arrondiCentimes(total))
+  const exactes = poids.map((p) => (aRepartir * p) / somme)
+  // Un millionième de centime absorbe le bruit des décimaux binaires.
+  const parts = exactes.map((e) => Math.floor(e + 1e-6))
+  const reste = (i: number) => Math.round((exactes[i] - parts[i]) * 1e6)
+  const manquants = aRepartir - parts.reduce((s, p) => s + p, 0)
+  const ordre = poids.map((_, i) => i).sort((a, b) => reste(b) - reste(a) || poids[b] - poids[a] || a - b)
+  for (const i of ordre.slice(0, manquants)) parts[i] += 1
+  return parts.map((c) => (total < 0 ? -c : c) / 100 || 0)
 }

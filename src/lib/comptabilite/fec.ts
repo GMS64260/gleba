@@ -21,7 +21,10 @@ import {
   compteTresorerie,
   compteVente,
   compteAchat,
+  estMaterielImmobilise,
 } from './plan-comptable-agricole'
+import { creditsParCompte, type LigneDetail } from './detail-vente'
+import { ventilerTTC } from './ventilation-ttc'
 
 const COLS = [
   'JournalCode',
@@ -79,6 +82,8 @@ export interface FecInputVente {
   clientNom: string | null
   paye: boolean
   reglementDetaille?: boolean
+  /** Détail gardé d'une vente de plusieurs produits : le HT se répartit sur leurs comptes. */
+  lignes?: readonly LigneDetail[]
 }
 
 export interface FecInputDepense {
@@ -368,7 +373,6 @@ export function genererFec(input: {
     const pieceRef = v.numeroPiece || `VM-${v.id}`
     const libelle = `${v.description}${v.clientNom ? ' — ' + v.clientNom : ''}`
 
-    const compteV = compteVente(v.categorie)
     const sansTvaVente = sansTvaAu(v.date)
     const ht = sansTvaVente ? v.montant : (v.montantHT ?? (v.montant / (1 + v.tauxTVA / 100)))
     const tva = sansTvaVente ? 0 : (v.montantTVA ?? (v.montant - ht))
@@ -376,8 +380,8 @@ export function genererFec(input: {
     const lignes: LigneTmp[] = []
     // Débit trésorerie (ou client si à crédit) = TTC
     lignes.push({ compteNum: compteTreso, compteLib: libTreso, debit: v.montant, credit: 0 })
-    // Crédit vente HT
-    if (ht !== 0) lignes.push({ compteNum: compteV.num, compteLib: compteV.lib, debit: 0, credit: ht })
+    // Crédit vente HT, sur le compte de chaque produit vendu (FB-D562BL)
+    for (const c of creditsParCompte(v, ht)) lignes.push({ compteNum: c.num, compteLib: c.lib, debit: 0, credit: c.ht })
     // Crédit TVA collectée
     if (tva !== 0) lignes.push({ compteNum: COMPTES_BILAN.tvaCollectee, compteLib: 'TVA collectée', debit: 0, credit: tva })
 
@@ -403,8 +407,10 @@ export function genererFec(input: {
     const lignes: LigneTmp[] = []
     // Débit achat HT
     if (ht !== 0) lignes.push({ compteNum: compteA.num, compteLib: compteA.lib, debit: ht, credit: 0 })
-    // Débit TVA déductible
-    if (tva !== 0) lignes.push({ compteNum: COMPTES_BILAN.tvaDeductibleBiens, compteLib: 'TVA déductible', debit: tva, credit: 0 })
+    // Débit TVA déductible, à part pour un matériel immobilisé (FB-ALWWYE)
+    const [compteTva, libTva] = estMaterielImmobilise(d.categorie)
+      ? [COMPTES_BILAN.tvaDeductibleImmo, 'TVA déductible sur immobilisations'] : [COMPTES_BILAN.tvaDeductibleBiens, 'TVA déductible']
+    if (tva !== 0) lignes.push({ compteNum: compteTva, compteLib: libTva, debit: tva, credit: 0 })
     // Crédit trésorerie (ou fournisseur si à crédit)
     lignes.push({ compteNum: compteTreso, compteLib: libTreso, debit: 0, credit: d.montant })
 
@@ -496,10 +502,10 @@ function equilibrerArrondis<T extends { compteNum: string; debit: number; credit
   return out
 }
 
-/** Ventilation d'une source réinjectée (récolte, fruit, bois, élevage, abattage) : HT puis TVA, au centime. */
+/** Ventilation d'une source réinjectée (récolte, fruit, bois, élevage, abattage) : la même que son écriture et sa facture (FB-E1G6DS). */
 export function ventilationSourceBruteFec(ttc: number, tauxTVA: number): { ht: number; tva: number } {
-  const ht = Math.round((ttc / (1 + tauxTVA / 100)) * 100) / 100
-  return { ht, tva: Math.round((ttc - ht) * 100) / 100 }
+  const { montantHT, montantTVA } = ventilerTTC(ttc, tauxTVA)
+  return { ht: montantHT, tva: montantTVA }
 }
 
 /**
@@ -540,10 +546,11 @@ export function validerEquilibre(lines: FecLine[]): {
   ecart: number
   totalDebit: number
   totalCredit: number
-  erreursParEcriture: Array<{ ecriture: string; debit: number; credit: number; ecart: number }>
+  /** `piece` : numéro de la pièce, pour la retrouver dans Gleba (FB-P2ZHOB). */
+  erreursParEcriture: Array<{ ecriture: string; piece: string; debit: number; credit: number; ecart: number }>
 } {
   const centimes = (montant: string) => versCentimes(parseFloat(montant.replace(',', '.')) || 0)
-  const parEcr: Record<string, { debit: number; credit: number }> = {}
+  const parEcr: Record<string, { piece: string; debit: number; credit: number }> = {}
   let totalD = 0
   let totalC = 0
   for (const l of lines) {
@@ -553,14 +560,14 @@ export function validerEquilibre(lines: FecLine[]): {
     totalC += c
     // EcritureNum est séquentiel PAR JOURNAL : la clé d'écriture inclut le journal.
     const key = `${l.JournalCode}-${l.EcritureNum}`
-    if (!parEcr[key]) parEcr[key] = { debit: 0, credit: 0 }
+    if (!parEcr[key]) parEcr[key] = { piece: l.PieceRef, debit: 0, credit: 0 }
     parEcr[key].debit += d
     parEcr[key].credit += c
   }
-  const erreurs: Array<{ ecriture: string; debit: number; credit: number; ecart: number }> = []
+  const erreurs: Array<{ ecriture: string; piece: string; debit: number; credit: number; ecart: number }> = []
   for (const [num, t] of Object.entries(parEcr)) {
     if (t.debit !== t.credit) {
-      erreurs.push({ ecriture: num, debit: t.debit / 100, credit: t.credit / 100, ecart: (t.debit - t.credit) / 100 })
+      erreurs.push({ ecriture: num, piece: t.piece, debit: t.debit / 100, credit: t.credit / 100, ecart: (t.debit - t.credit) / 100 })
     }
   }
   return {

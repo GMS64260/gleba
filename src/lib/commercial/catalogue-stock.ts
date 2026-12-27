@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
-import { chargerAvertissementsDarFruits } from '@/lib/verger/dar'
+import { chargerAvertissementsDarFruits, chargerVerdictsDarTransformes } from '@/lib/verger/dar'
 import { chargerAvertissementsDarLegumes } from '@/lib/recolte/dar'
 import { dateIsoFacture } from '@/lib/facture-regles'
 import { chargerPrixVentesMoyens, prixProposeDeVente, valoriserLot } from '@/lib/recolte/valorisation'
@@ -14,6 +14,8 @@ import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
 import { indisponibiliteLotVerger } from '@/lib/verger/disponibilite-lot'
 import { finJourLivraison } from './dates-stock'
 import { quantitesReservees, stockCommandable } from './reservations-boutique'
+import { libelleFruits } from '@/lib/boutique/stock-lie'
+import { cibleDe, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
 
 export type DbStockCommercial = Prisma.TransactionClient
 
@@ -30,7 +32,7 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
   const finJour = finJourLivraison(maintenant)
   const [recoltes, fruits, bois, produits, oeufs, ruches, fromages, transformes, prixRecoltes, ventes] = await Promise.all([
     db.recolte.findMany({ where: { userId, statut: 'en_stock', date: { lte: finJour }, produitsBoutique: { none: {} } }, include: { espece: { select: { id: true, nom: true, prixKg: true, userId: true, uniteRendement: true } }, culture: { select: { plancheId: true, planche: { select: { parcelleGeoId: true } }, variete: { select: { nom: true } } } } }, orderBy: [{ date: 'asc' }, { id: 'asc' }] }),
-    db.recolteArbre.findMany({ where: { userId, statut: 'en_stock', date: { lte: finJour } }, include: { arbre: { select: { nom: true, espece: true } } }, orderBy: [{ date: 'asc' }, { id: 'asc' }] }),
+    db.recolteArbre.findMany({ where: { userId, statut: 'en_stock', date: { lte: finJour } }, include: { arbre: { select: { id: true, nom: true, espece: true, variete: true } }, lotArbres: { select: SELECT_LOT_CIBLE } }, orderBy: [{ date: 'asc' }, { id: 'asc' }] }),
     db.productionBois.findMany({ where: { userId, statut: 'en_stock', date: { lte: finJour } }, orderBy: [{ date: 'asc' }, { id: 'asc' }] }),
     db.produitBoutique.findMany({ where: { userId }, include: { recolte: { select: { id: true, cultureId: true, date: true, datePeremption: true, culture: { select: { plancheId: true, planche: { select: { parcelleGeoId: true } } } } } } }, orderBy: { nom: 'asc' } }),
     computeStockOeufsParLots(userId, maintenant, db),
@@ -61,12 +63,13 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
   for (const r of fruits) {
     const dispo = disponibleCommercial(r)
     if (dispo <= 0 || indisponibiliteLotVerger(r, maintenant)) continue
-    articles.push({ type: 'fruit', id: String(r.id), nom: `${r.arbre.espece || 'Fruits'} · ${r.arbre.nom || `Arbre ${r.arbreId}`}`, categorie: 'Récoltes du verger', disponible: dispo, unite: 'kg', prixTTC: r.prixKg, tauxTVA: 5.5, statutBio: r.statutBioSnapshot, dateLot: dateIsoFacture(r.date), href: `/verger/${r.arbreId}`, avertissements: avertissementsFruits.get(r.id) })
+    const origine = cibleDe(r)
+    articles.push({ type: 'fruit', id: String(r.id), nom: `${origine.espece || 'Fruits'} · ${origine.nom}`, categorie: 'Récoltes du verger', disponible: dispo, unite: 'kg', prixTTC: r.prixKg, tauxTVA: 5.5, statutBio: r.statutBioSnapshot, dateLot: dateIsoFacture(r.date), ...(r.numLot ? { numLot: r.numLot } : {}), href: origine.href, groupe: libelleFruits(origine), avertissements: avertissementsFruits.get(r.id) })
   }
   for (const b of bois) {
     const q = quantiteBois(b); const dispo = b.stockDisponibleCommercial ?? q.quantite
     if (dispo <= 0 || indisponibiliteLotVerger(b, maintenant)) continue
-    articles.push({ type: 'bois', id: String(b.id), nom: `${b.qualiteBois || 'Bois'}${b.numLot ? ` · ${b.numLot}` : ''}`, categorie: 'Bois', disponible: dispo, unite: q.unite, prixTTC: b.prixVente && q.quantite > 0 ? b.prixVente / q.quantite : null, tauxTVA: TAUX_TVA_BOIS_PAR_DEFAUT, statutBio: null, dateLot: dateIsoFacture(b.date), href: '/verger?tab=productions' })
+    articles.push({ type: 'bois', id: String(b.id), nom: `${b.qualiteBois || 'Bois'}${b.numLot ? ` · ${b.numLot}` : ''}`, categorie: 'Bois', disponible: dispo, unite: q.unite, prixTTC: b.prixVente && q.quantite > 0 ? b.prixVente / q.quantite : null, tauxTVA: TAUX_TVA_BOIS_PAR_DEFAUT, statutBio: null, dateLot: dateIsoFacture(b.date), href: '/verger?tab=productions&sub=bois' })
   }
   // Le disponible d'un produit de la boutique est net des commandes en cours :
   // un bon de livraison ou une facture ne sort pas ce qu'un client a commandé
@@ -97,9 +100,10 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
     articles.push({ type: 'fromage', id: f.id, nom: `${f.typeFromage} · ${f.numeroLot}`, categorie: 'Fromages prêts', disponible: stock.restantPieces, unite: 'pièce', prixTTC: prix, tauxTVA: 5.5, statutBio: f.statutBioSnapshot, href: '/elevage?tab=production&sub=cave', groupe: f.typeFromage.trim(),
       ...(stock.entame ? { piecesEntieres: stock.piecesEntieres, avertissements: [messageLotEntame(stock.piecesEntieres)] } : {}) })
   }
+  const verdictsTransformes = await chargerVerdictsDarTransformes(db, userId, transformes.map(t => t.id))
   for (const t of transformes) {
     if (!frais(t.datePeremption)) continue
-    articles.push({ type: 'transforme', id: String(t.id), nom: `${t.produit} · ${t.numLot}`, categorie: 'Produits transformés', disponible: t.stockDisponibleCommercial, unite: t.unite, prixTTC: t.prixUnitaire, tauxTVA: t.tauxTVA, statutBio: t.statutBioSnapshot, dateLot: dateIsoFacture(t.date), href: '/verger?tab=productions' })
+    articles.push({ type: 'transforme', id: String(t.id), nom: `${t.produit} · ${t.numLot}`, categorie: 'Produits transformés', disponible: t.stockDisponibleCommercial, unite: t.unite, prixTTC: t.prixUnitaire, tauxTVA: t.tauxTVA, statutBio: t.statutBioSnapshot, dateLot: dateIsoFacture(t.date), href: '/verger?tab=productions&sub=transformes', avertissements: verdictsTransformes.get(t.id)?.avertissements })
   }
   return articles
 }

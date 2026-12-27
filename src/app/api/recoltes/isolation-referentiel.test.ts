@@ -25,7 +25,7 @@ vi.mock('@/lib/auth-utils', async () => ({ requireAuthApi: (await import('@/lib/
 vi.mock('@/lib/prisma', async () => ({ default: (await import('@/lib/__tests__/fixtures/recoltes-referentiel-memoire')).mocks.db }))
 vi.mock('@/lib/kpi', () => ({ invalidateKpi: vi.fn() }))
 vi.mock('@/lib/auto-compta', () => ({ createVenteFromRecolte: vi.fn(), deleteAutoEntry: vi.fn() }))
-vi.mock('@/lib/facture-utils', () => ({ creerFacture: vi.fn(), annulerFactureLiee: vi.fn() }))
+vi.mock('@/lib/facture-utils', () => ({ creerFacture: vi.fn(), annulerFactureLiee: vi.fn(), facturesCouvertes: vi.fn(async () => new Set()) }))
 
 import { GET as LISTE, POST } from './route'
 

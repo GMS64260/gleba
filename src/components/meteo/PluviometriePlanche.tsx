@@ -12,11 +12,25 @@ import * as React from "react"
 import { CloudRain, Droplets, House, Loader2, TrendingUp, CalendarDays } from "lucide-react"
 import type { PluviometriePlancheResponse } from "@/app/api/meteo/pluviometrie/route"
 import { SourceOpenMeteo } from "@/components/meteo/SourceOpenMeteo"
+import { ecartJoursCivils } from "@/lib/dates/jours-civils"
+import { jourEnLettres, jourLocalISO } from "@/lib/jour-civil"
+import { formatNombre } from "@/lib/format-utils"
 
 interface Props {
   plancheId: string
   /** Optionnel : type de la planche déjà connu pour éviter d'attendre l'API */
   typePlanche?: string | null
+  /**
+   * La fiche « Arrosage » voisine donne déjà la pluie des 7 derniers jours, jour
+   * même compris : deux cumuls différents sous le même mot se contrediraient.
+   */
+  sansCumul7j?: boolean
+  /**
+   * Jour montré par le plan, AAAA-MM-JJ. À une autre date qu'aujourd'hui, seule
+   * la pluie de ce jour est dite : la fiche du 15 avril annonçait la pluie du
+   * 30 décembre (FB-Z1RV6K).
+   */
+  jour?: string
 }
 
 // Couleur d'une barre selon la quantité de pluie
@@ -96,7 +110,7 @@ function PluieBarChart({
                   fontSize={8}
                   fill="#374151"
                 >
-                  {d.mm >= 10 ? Math.round(d.mm) : d.mm}
+                  {formatNombre(d.mm, d.mm >= 10 ? 0 : 1)}
                 </text>
               )}
               {(i === 0 || i === 7 || i === all.length - 1 || d.mm >= 5) && (
@@ -129,11 +143,61 @@ function PluieBarChart({
   )
 }
 
+function direJour(jour: string, precision: "jour" | "mois" | "annee" = "annee"): string {
+  return jourEnLettres(jour, {
+    day: "numeric",
+    ...(precision !== "jour" && { month: "long" }),
+    ...(precision === "annee" && { year: "numeric" }),
+  })!
+}
+
+/** « du 25 novembre au 31 décembre 2026 », sans répéter le mois ni l'année. */
+function direPeriode(du: string, au: string): string {
+  const commun = du.slice(0, 7) === au.slice(0, 7) ? "jour" : du.slice(0, 4) === au.slice(0, 4) ? "mois" : "annee"
+  return `du ${direJour(du, commun)} au ${direJour(au)}`
+}
+
+/** Les relevés reçus ne remontent pas plus loin. */
+const JOURS_RELEVES = 30
+
+/** Pluie d'un autre jour qu'aujourd'hui, si la série reçue le contient. */
+function PluieDuJour({ serie, jour }: { serie: NonNullable<PluviometriePlancheResponse["pluviometrie"]>; jour: string }) {
+  const releve = serie.historique.find(d => d.date === jour)
+  const prevision = serie.previsions.find(d => d.date === jour)
+  const pluie = releve ?? prevision
+  const jours = [...serie.historique, ...serie.previsions].map(d => d.date).sort()
+  const periode = jours.length ? direPeriode(jours[0], jours[jours.length - 1]) : null
+  /** Chez la personne : le serveur peut en être encore à la veille. */
+  const joursPasses = ecartJoursCivils(new Date(`${jour}T12:00:00`), new Date())
+
+  if (!pluie) {
+    return (
+      <p className="text-sm text-gray-700">
+        {serie.historiqueIndisponible && joursPasses > 0 && joursPasses <= JOURS_RELEVES && "Relevés de pluie momentanément indisponibles. "}
+        {periode ? `La pluie n’est connue que ${periode}.` : "La pluie de ce jour n’est pas connue."}
+      </p>
+    )
+  }
+  return (
+    <div className="space-y-2">
+      <div className="rounded-md bg-blue-50 border border-blue-100 px-3 py-2 text-center">
+        <p className="text-lg font-bold text-blue-700">{pluie.mm.toLocaleString("fr-FR")} mm</p>
+        <p className="text-sm text-blue-800">
+          Pluie {releve ? "relevée" : "prévue"} le {direJour(jour)}{!releve && joursPasses > 0 && ", relevé pas encore reçu"}
+        </p>
+        {!releve && joursPasses <= 0 && !!prevision?.proba && <p className="text-sm text-blue-800">Risque de pluie : {prevision.proba} %</p>}
+      </div>
+      <p className="text-xs text-gray-600">Pluie connue {periode}.</p>
+      <SourceOpenMeteo />
+    </div>
+  )
+}
+
 export function PluviometriePlanche(props: Props) {
   const { acces } = useAccesService()
   return acces?.meteo ? <PluviometriePlancheInterne {...props} /> : null
 }
-function PluviometriePlancheInterne({ plancheId }: Props) {
+function PluviometriePlancheInterne({ plancheId, sansCumul7j = false, jour }: Props) {
   const [data, setData] = React.useState<PluviometriePlancheResponse | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
@@ -167,7 +231,7 @@ function PluviometriePlancheInterne({ plancheId }: Props) {
   if (loading) {
     return (
       <div className="flex items-center gap-2 text-sm text-muted-foreground py-2">
-        <Loader2 className="h-4 w-4 animate-spin" />
+        <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
         Chargement pluviométrie...
       </div>
     )
@@ -188,7 +252,7 @@ function PluviometriePlancheInterne({ plancheId }: Props) {
         <House className="h-4 w-4 text-slate-400 flex-shrink-0" />
         <div>
           <span className="font-medium text-slate-600">Sous abri</span>
-          <span className="text-slate-400 ml-1 text-xs">— pas de précipitations directes</span>
+          <span className="text-slate-600 ml-1 text-xs">— pas de précipitations directes</span>
         </div>
       </div>
     )
@@ -202,6 +266,8 @@ function PluviometriePlancheInterne({ plancheId }: Props) {
       </div>
     )
   }
+
+  if (jour && jour !== jourLocalISO(new Date())) return <PluieDuJour serie={data.pluviometrie} jour={jour} />
 
   const p = data.pluviometrie
   const { total7j, total30j, joursSansPluie, prochainePluie, prochaineQuantite, historique, previsions } = p
@@ -226,10 +292,12 @@ function PluviometriePlancheInterne({ plancheId }: Props) {
 
       {/* Stats résumées */}
       <div className="grid grid-cols-2 gap-2">
-        <div className="rounded-md bg-blue-50 border border-blue-100 px-3 py-2 text-center">
-          <div className="text-lg font-bold text-blue-700">{formatCumul(total7j)}</div>
-          <div className="text-xs text-blue-500">7 derniers jours</div>
-        </div>
+        {!sansCumul7j && (
+          <div className="rounded-md bg-blue-50 border border-blue-100 px-3 py-2 text-center">
+            <div className="text-lg font-bold text-blue-700">{formatCumul(total7j)}</div>
+            <div className="text-xs text-blue-500">7 derniers jours</div>
+          </div>
+        )}
         <div className="rounded-md bg-slate-50 border border-slate-100 px-3 py-2 text-center">
           <div className="text-lg font-bold text-slate-700">{formatCumul(total30j)}</div>
           <div className="text-xs text-slate-500">30 derniers jours</div>
@@ -243,15 +311,11 @@ function PluviometriePlancheInterne({ plancheId }: Props) {
         </div>
       )}
 
-      {/* Jours sans pluie */}
-      {joursSansPluie > 0 && (
+      {/* Jours sans pluie, aujourd'hui compris : 1 veut dire qu'il a plu hier */}
+      {joursSansPluie > 1 && (
         <div className="flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-md px-2.5 py-1.5">
           <Droplets className="h-3.5 w-3.5 flex-shrink-0" />
-          <span>
-            {joursSansPluie === 1
-              ? "Pas de pluie significative hier"
-              : `${joursSansPluie} jours sans pluie significative`}
-          </span>
+          <span>{joursSansPluie} jours sans pluie significative</span>
         </div>
       )}
 
@@ -260,7 +324,7 @@ function PluviometriePlancheInterne({ plancheId }: Props) {
         <div className="flex items-center gap-1.5 text-xs text-blue-700 bg-blue-50 border border-blue-100 rounded-md px-2.5 py-1.5">
           <CalendarDays className="h-3.5 w-3.5 flex-shrink-0" />
           <span>
-            Prochaine pluie : <strong>{formatDate(prochainePluie)}</strong> — {prochaineQuantite} mm prévus
+            Prochaine pluie : <strong>{formatDate(prochainePluie)}</strong> — {formatNombre(prochaineQuantite, 3)} mm prévus
           </span>
         </div>
       ) : (

@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi, getUserId } from '@/lib/auth-utils'
 import { lireAnnee } from '@/lib/api/annee'
 import { getCulturesPrevuesEtEtapesNonSuivies } from '@/lib/planification'
+import { nomAffichableItp } from '@/lib/itp-label'
 import prisma from '@/lib/prisma'
 
 export async function GET(request: NextRequest) {
@@ -87,11 +88,18 @@ export async function GET(request: NextRequest) {
         ? prisma.espece.findMany({ where: { id: { in: especeIds } }, select: { id: true, nom: true } })
         : Promise.resolve([]),
       itpIds.length
-        ? prisma.iTP.findMany({ where: { id: { in: itpIds } }, select: { id: true, nom: true } })
+        ? prisma.iTP.findMany({
+            where: { id: { in: itpIds } },
+            select: {
+              id: true, nom: true, userId: true, especeId: true, modeDemarrage: true, typePlanche: true,
+              espece: { select: { id: true, nom: true } },
+            },
+          })
         : Promise.resolve([]),
     ])
     const especeNomMap = new Map(especes.map(e => [e.id, e.nom]))
-    const itpNomMap = new Map(itps.map(i => [i.id, i.nom]))
+    // Même nom que la liste des itinéraires, pas l'identifiant « Tomate-ete-serre ».
+    const itpNomMap = new Map(itps.map(i => [i.id, nomAffichableItp(i)]))
 
     const dataAvecNoms = data.map(c => ({
       ...c,

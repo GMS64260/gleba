@@ -19,6 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Droplet, AlertTriangle, ShieldCheck, HelpCircle } from "lucide-react"
 import { LIBELLES_HYPOTHESES_CUIVRE, type HypotheseCuivre, type StatutCuivre } from "@/lib/phyto/cuivre"
+import { formatNombre } from "@/lib/format-utils"
 
 interface CuivreParcelle {
   parcelleId: string
@@ -98,7 +99,7 @@ function ProgressBar({ value, max, label, partiel }: { value: number; max: numbe
       <div className="flex items-center justify-between text-[11px]">
         <span className="text-slate-600">{label}</span>
         <span className="font-medium">
-          {partiel ? "au moins " : ""}{value.toFixed(2)} / {max} kg/ha
+          {partiel ? "au moins " : ""}{formatNombre(value, 2)} / {formatNombre(max, 2)} kg/ha
         </span>
       </div>
       <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
@@ -108,22 +109,28 @@ function ProgressBar({ value, max, label, partiel }: { value: number; max: numbe
   )
 }
 
-export function CuivreCounterCard() {
+/** `version` : change après une écriture dans le registre voisin, le compteur se relit alors. */
+export function CuivreCounterCard({ version = 0 }: { version?: number } = {}) {
   const [data, setData] = React.useState<CuivreData | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
 
   React.useEffect(() => {
-    setLoading(true)
+    let depassee = false
     fetch("/api/phyto/cuivre")
       .then((r) => {
         if (!r.ok) throw new Error("API")
         return r.json()
       })
-      .then((d: CuivreData) => setData(d))
-      .catch(() => setError("Impossible de charger le compteur cuivre"))
-      .finally(() => setLoading(false))
-  }, [])
+      .then((d: CuivreData) => {
+        if (depassee) return
+        setData(d)
+        setError(null)
+      })
+      .catch(() => { if (!depassee) setError("Impossible de charger le compteur cuivre") })
+      .finally(() => { if (!depassee) setLoading(false) })
+    return () => { depassee = true }
+  }, [version])
 
   if (loading) {
     return (
@@ -176,13 +183,13 @@ export function CuivreCounterCard() {
           <Droplet className="h-4 w-4 text-orange-600" />
           Compteur cuivre Bio
           <Badge variant="outline" className="text-[10px] ml-auto">
-            Repères {data.plafond7ans} kg/ha/7 ans · {data.plafondAnnuel} kg/ha/an
+            Repères {formatNombre(data.plafond7ans, 2)} kg/ha/7 ans · {formatNombre(data.plafondAnnuel, 2)} kg/ha/an
           </Badge>
         </CardTitle>
         <p className="text-[11px] text-slate-500 mt-1">
           Calcul indicatif, par parcelle, en cuivre métal. La limite qui s&apos;applique est celle de l&apos;AMM de
-          chaque produit : le règl. UE 2018/1981 autorise au plus {data.plafond7ans} kg/ha sur 7 ans, et le plafond
-          annuel de {data.plafondAnnuel} kg/ha ne vaut que si l&apos;AMM le fixe.
+          chaque produit : le règl. UE 2018/1981 autorise au plus {formatNombre(data.plafond7ans, 2)} kg/ha sur 7 ans, et le plafond
+          annuel de {formatNombre(data.plafondAnnuel, 2)} kg/ha ne vaut que si l&apos;AMM le fixe.
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -192,7 +199,7 @@ export function CuivreCounterCard() {
               <div className="flex items-center gap-2">
                 <span className="text-sm font-medium">{p.parcelleNom}</span>
                 <span className="text-[11px] text-slate-500">
-                  {p.surfaceHa.toFixed(2)} ha
+                  {formatNombre(p.surfaceHa, 2)} ha
                 </span>
               </div>
               <StatutBadge statut={p.statut} estime={(p.hypotheses?.length ?? 0) > 0} />
@@ -200,7 +207,7 @@ export function CuivreCounterCard() {
             {p.statut === "inconnu" ? (
               <p className="text-[11px] text-amber-700 flex items-center gap-1">
                 <AlertTriangle className="h-3 w-3" />
-                {p.cumulAnnuelKg.toFixed(2)} kg de cuivre cette année ({p.cumul7ansKg.toFixed(2)} kg sur 7 ans), mais la
+                {formatNombre(p.cumulAnnuelKg, 2)} kg de cuivre cette année ({formatNombre(p.cumul7ansKg, 2)} kg sur 7 ans), mais la
                 surface de la parcelle est inconnue : rattachez la planche ou l&apos;arbre à une parcelle de surface connue
                 pour vérifier le plafond.
               </p>

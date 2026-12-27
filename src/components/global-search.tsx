@@ -26,6 +26,7 @@ import { EVENEMENT_OUVRIR_RECHERCHE, ouvrirAssistant, ouvrirNouvelleIntervention
 import { useRouter, usePathname } from "next/navigation"
 import { Command } from "cmdk"
 import { Search, Loader2, ArrowRight } from "lucide-react"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 interface SearchItem {
   id: string
@@ -41,9 +42,11 @@ export function GlobalSearch() {
   const { acces } = useAccesService()
   const router = useRouter()
   const pathname = usePathname()
+  const peutEcrire = usePeutEcrire()
   const [open, setOpen] = React.useState(false)
   const [query, setQuery] = React.useState("")
-  const [items, setItems] = React.useState<SearchItem[]>([])
+  /** Dernière réponse, avec le texte cherché : une autre saisie est encore en attente. */
+  const [reponse, setReponse] = React.useState<{ q: string; items: SearchItem[]; echec: boolean } | null>(null)
   const [loading, setLoading] = React.useState(false)
   const gPressedAtRef = React.useRef(0)
   const focusAvantOuvertureRef = React.useRef<HTMLElement | null>(null)
@@ -158,7 +161,7 @@ export function GlobalSearch() {
     if (!open) return
     const q = query.trim()
     if (q.length < 2) {
-      setItems([])
+      setReponse(null)
       return
     }
     // Invalider dès la prochaine frappe (avant son debounce), même si le
@@ -166,13 +169,18 @@ export function GlobalSearch() {
     let active = true
     const handle = setTimeout(async () => {
       setLoading(true)
+      let items: SearchItem[] = []
+      let echec = false
       try {
         const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`)
-        const json = await res.json()
-        if (active) setItems(json.items || [])
-      } finally {
-        if (active) setLoading(false)
+        if (!res.ok) throw new Error(`Recherche refusée (${res.status})`)
+        items = (await res.json()).items || []
+      } catch {
+        echec = true
       }
+      if (!active) return
+      setReponse({ q, items, echec })
+      setLoading(false)
     }, 200)
     return () => {
       active = false
@@ -183,12 +191,12 @@ export function GlobalSearch() {
   // Groupage par type pour cmdk
   const groups: Group[] = React.useMemo(() => {
     const m = new Map<string, SearchItem[]>()
-    for (const it of items) {
+    for (const it of reponse?.items ?? []) {
       if (!m.has(it.type)) m.set(it.type, [])
       m.get(it.type)!.push(it)
     }
     return Array.from(m.entries()).map(([type, items]) => ({ type, items }))
-  }, [items])
+  }, [reponse])
 
   if (!open) return null
 
@@ -216,7 +224,7 @@ export function GlobalSearch() {
             <Search className="h-4 w-4 text-slate-400" />
             <Command.Input
               autoFocus
-              placeholder="Rechercher une culture, un animal, une facture, un client..."
+              placeholder="Rechercher une espèce, une variété, une planche, un animal, une facture..."
               value={query}
               onValueChange={setQuery}
               className="flex-1 h-12 outline-none text-sm bg-transparent"
@@ -239,7 +247,7 @@ export function GlobalSearch() {
                     { id: "plan", label: "Ouvrir le plan de la ferme", sub: "Planches, arbres, objets", href: "/jardin" },
                     // Ticket QA cmv4zb9yy — le calendrier lunaire complet vit sur la page Météo (2026-10-12).
                     { id: "lune", label: "Calendrier lunaire", sub: "Phase du jour, jours feuille, fruit, racine, fleur", href: LIEN_CALENDRIER_LUNAIRE },
-                  ].filter(action => action.id === "assistant" ? acces?.ia : Boolean(acces && (!action.href || operationPermise(acces, action.href, "GET")))).map((a) => (
+                  ].filter(action => peutEcrire || !["tache", "recolte", "intervention"].includes(action.id)).filter(action => action.id === "assistant" ? acces?.ia : Boolean(acces && (!action.href || operationPermise(acces, action.href, "GET")))).map((a) => (
                     <Command.Item
                       key={a.id}
                       value={`action ${a.label} ${a.sub}`}
@@ -259,7 +267,7 @@ export function GlobalSearch() {
                   ))}
                 </Command.Group>
                 <div className="px-6 pb-5 pt-3 text-xs text-slate-500 text-center">
-                  Tapez au moins 2 caractères pour chercher une culture, un animal, une facture, un client…
+                  Tapez au moins 2 caractères pour chercher une espèce, une variété, une culture, un animal, une facture, un client…
                   Raccourcis : <kbd className="bg-slate-100 px-1 rounded">g</kbd>+
                   <kbd className="bg-slate-100 px-1 rounded">m/v/e/c</kbd> · navigation modules
                 </div>
@@ -267,14 +275,18 @@ export function GlobalSearch() {
             ) : (
               <>
                 <Command.Empty className="p-6 text-sm text-slate-500 text-center">
-                  Aucun résultat pour « {query} ».
+                  {reponse?.q !== query.trim() ? "Recherche en cours…"
+                    : reponse.echec ? "La recherche n’a pas répondu. Réessayez dans un instant."
+                    : `Aucun résultat pour « ${query} ».`}
                 </Command.Empty>
                 {groups.map((g) => (
                   <Command.Group key={g.type} heading={g.type} className="text-xs text-slate-500 px-2 pt-2 pb-1">
                     {g.items.map((it) => (
                       <Command.Item
                         key={it.id}
-                        value={`${it.type} ${it.label} ${it.sub || ""}`}
+                        // L'identifiant : deux résultats au même libellé (l'espèce Gleba et la
+                        // sienne) partageaient leur valeur, et les flèches n'allaient pas plus loin.
+                        value={it.id}
                         onSelect={() => {
                           router.push(it.href)
                           fermerPalette()

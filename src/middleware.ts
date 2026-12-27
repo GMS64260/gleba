@@ -15,12 +15,15 @@ import {
 import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server"
 import { ENTETE_CHEMIN, ENTETE_METHODE } from "@/lib/abonnement/requetes"
 import { CHEMIN_INTROUVABLE, segmentRacineInconnu } from "@/lib/segments-racine"
+import { PAGES } from "@/lib/seo/pages"
 import { segmentsUpload } from "@/lib/uploads-chemin"
 import { sansCookieSessionRecopie } from "@/lib/session-cookie-recopie"
 
 const avecSession = auth((req) => {
   const { pathname } = req.nextUrl
-  const isLoggedIn = !!req.auth
+  // L'identifiant, pas l'objet : sur une erreur de configuration, `auth()` peut
+  // rendre un objet d'erreur sans utilisateur.
+  const isLoggedIn = !!req.auth?.user?.id
   const isAdminRoute = estSurfaceAdministration(pathname)
 
   // La racine reste une landing statique pour les visiteurs et les moteurs.
@@ -35,7 +38,18 @@ const avecSession = auth((req) => {
   enTetesTransmises.set(ENTETE_CHEMIN, pathname)
   enTetesTransmises.set(ENTETE_METHODE, req.method)
   enTetesTransmises.set(EN_TETE_MUTATION, valeurEnteteMutation(req.method, pathname))
-  const suite = () => NextResponse.next({ request: { headers: enTetesTransmises } })
+  const suite = () => {
+    const reponse = NextResponse.next({ request: { headers: enTetesTransmises } })
+    // Page où l'on donne son accord à une application : jamais dans le cadre d'un
+    // autre site, qui ferait cliquer à l'aveugle, ni gardée, ni citée en référent.
+    if (pathname.startsWith("/oauth/")) {
+      reponse.headers.set("Content-Security-Policy", "frame-ancestors 'none'")
+      reponse.headers.set("X-Frame-Options", "DENY")
+      reponse.headers.set("Referrer-Policy", "no-referrer")
+      reponse.headers.set("Cache-Control", "no-store")
+    }
+    return reponse
+  }
   // La requête réécrite ne repasse pas par ce middleware : les en-têtes de
   // contexte doivent déjà décrire la route de DESTINATION. Avec le chemin
   // d'origine `/uploads/…`, inconnu de la garde d'abonnement, la route
@@ -103,13 +117,17 @@ const avecSession = auth((req) => {
   const publicRoutes = [
     "/login", "/register", "/mot-de-passe-oublie", "/reset-password",
     "/communaute", "/referentiel", "/glossaire", "/licence",
-    "/robots.txt", "/sitemap.xml", "/manifest.json",
+    "/robots.txt", "/sitemap.xml", "/llms.txt", "/manifest.json",
     // Films publics : la page et ses fichiers (public/videos). Une adresse
     // inconnue sous /videos reçoit le 404 de Next, pas la page de connexion.
     "/videos",
     "/.well-known/assetlinks.json", "/feedback",
     "/1c943f7c7006d54211c7143b25a23aa8.txt",
     "/desabonnement",
+    // Connexion directe d'une application (Claude, ChatGPT…) : l'adresse à coller,
+    // authentifiée par son propre jeton, et les documents qui disent où l'obtenir.
+    // La page d'accord `/oauth/autoriser`, elle, demande une session.
+    "/mcp", "/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server",
     // Consultation admin : la page qui consomme le jeton d'impersonation doit
     // être atteignable SANS session (elle EST le point d'entrée qui connecte,
     // typiquement dans une fenêtre de navigation privée).
@@ -119,19 +137,8 @@ const avecSession = auth((req) => {
     // Politique Google Play : l'URL de demande de suppression de compte est
     // publiée sur la fiche Play Store, donc consultable sans session.
     "/suppression-compte",
-    // Pages cibles SEO (marketing)
-    "/logiciel-maraichage", "/logiciel-micro-ferme", "/logiciel-permaculture",
-    "/logiciel-verger", "/logiciel-elevage", "/calendrier-semis",
-    "/assistant-ia-agricole", "/logiciel-arboriculture",
-    "/logiciel-elevage-volailles", "/planification-maraichage",
-    "/logiciel-elevage-ovin", "/logiciel-elevage-caprin",
-    "/logiciel-elevage-canin-felin", "/logiciel-elevage-equin",
-    "/logiciel-elevage-nac",
-    "/rotation-cultures-maraichage", "/itineraire-technique-maraichage",
-    "/registre-phytosanitaire", "/referentiel",
-    "/logiciel-potager",
-    "/carnet-de-culture", "/plan-de-ferme",
-    "/registre-phytosanitaire-numerique", "/comparatif-logiciels-maraichage",
+    // Pages de la vitrine, et leurs fichiers à télécharger (public/<page>/…).
+    ...PAGES.map((page) => page.href),
   ]
   // La home publique est traitée à part car `route + "/"` matcherait tout
   // avec une route égale à "/".
@@ -151,6 +158,8 @@ const avecSession = auth((req) => {
   // Mesures des capteurs : authentifiées par le jeton du connecteur, pas par une session.
   const isCapteursIngestionApi = pathname === "/api/capteurs/ingestion"
   const isAbonnementWebhook = pathname === "/api/abonnement/webhook"
+  // Échange et rendu des jetons d'une application : elle n'a pas de session, son code ou son jeton fait foi.
+  const isJetonApplicationApi = /^\/api\/oauth\/(token|register|revoke)$/.test(pathname)
 
   // Boutiques publiques : /boutique/[slug] (pas /boutique seul qui est admin)
   // et /api/boutique/public/*
@@ -176,7 +185,7 @@ const avecSession = auth((req) => {
   }
 
   // Si route publique ou API auth/MCP/feedback, laisser passer
-  if (isPublicRoute || isAuthApi || isMcpApi || isFeedbackTokenApi || isUnsubscribeApi || isCookieConsentApi || isPushVapidApi || isCapteursIngestionApi || isAbonnementWebhook || isPublicBoutiquePage || isPublicBoutiqueApi || isPublicApi) {
+  if (isPublicRoute || isAuthApi || isMcpApi || isFeedbackTokenApi || isUnsubscribeApi || isCookieConsentApi || isPushVapidApi || isCapteursIngestionApi || isAbonnementWebhook || isJetonApplicationApi || isPublicBoutiquePage || isPublicBoutiqueApi || isPublicApi) {
     // Si connecté et sur login, rediriger vers home
     if (isLoggedIn && (pathname === "/login" || pathname === "/register")) {
       return NextResponse.redirect(new URL("/", req.nextUrl))

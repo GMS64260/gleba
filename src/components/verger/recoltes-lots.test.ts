@@ -35,7 +35,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 it("2,5 kg à 1,51 €/kg : l'aperçu annonce 3,78 et c'est ce qui part", async () => {
   render(createElement(ProductionsTab))
   fireEvent.click((await screen.findAllByTitle("Vendre"))[0])
-  expect(screen.getByText("Total : 3.78 EUR")).toBeTruthy()
+  expect(screen.getByText("Total : 3,78 €")).toBeTruthy()
   fireEvent.change(screen.getByLabelText(/^Mode du règlement/), { target: { value: "Espèces" } })
   fireEvent.click(screen.getByRole("button", { name: "Valider la vente" }))
   await waitFor(() => expect(envois).toHaveLength(1))

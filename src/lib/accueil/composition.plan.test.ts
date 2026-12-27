@@ -42,6 +42,17 @@ describe("plan de l'accueil", () => {
     expect(lectures.parcelleGeo.findMany).not.toHaveBeenCalled()
   })
 
+  it("en janvier, la planche d'ail est en place et celle prévue pour mai est libre", async () => {
+    const base = { posX: 0, posY: 0, largeur: 1, longueur: 5, rotation2D: 0 }
+    const dates = { dateSemis: null, finRecolte: null, itp: null, espece: { vivace: false } }
+    lectures.planche.findMany.mockResolvedValue([
+      { ...base, id: "ail", nom: "A", cultures: [{ ...dates, annee: 2026, datePlantation: new Date("2026-10-20"), dateRecolte: new Date("2027-06-20") }] },
+      { ...base, id: "tomate", nom: "B", cultures: [{ ...dates, annee: 2027, datePlantation: new Date("2027-05-15"), dateRecolte: new Date("2027-07-20") }] },
+    ])
+    const { plan } = await composerAujourdhui(session, { maintenant: new Date(2027, 0, 4, 10) })
+    expect(plan.planches.map((p) => [p.id, p.etat])).toEqual([["ail", "en-place"], ["tomate", "libre"]])
+  })
+
   it("respecte les modules d'un membre et conserve le verger seul", async () => {
     lectures.arbre.findMany.mockResolvedValue([{ id: 1, posX: 0, posY: 0, envergure: 2 }])
     const { plan } = await composerAujourdhui({ user: { ...session.user, modulesExploitation: ["verger"] } } as Session)

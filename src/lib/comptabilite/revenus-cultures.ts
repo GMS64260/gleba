@@ -1,9 +1,10 @@
 import prisma from '@/lib/prisma'
 import { ajouterQuantite, type QuantiteParUnite } from '@/lib/recolte/quantites'
-import type { UniteQuantite } from '@/lib/recolte/projection'
-import { libelleUniteQuantite } from '@/lib/recolte/projection'
+import { UNITES_QUANTITE } from '@/lib/recolte/projection'
+import { arrondiEuros } from './arrondi'
 import { chargerIdsRecoltesAvecMiroir } from './recoltes-vendues'
 import { repartirAvoirSurOrigine } from './repartition-avoir'
+import { normaliserUniteFacture } from './unites-facture'
 import { chargerPartsVentesEnLigne, SELECT_VENTE_EN_LIGNE } from './ventes-en-ligne'
 
 const LIGNES_LUES = {
@@ -16,10 +17,35 @@ export interface RevenuCulture {
   quantiteVendueParUnite: QuantiteParUnite
 }
 
-/** Quantité dans l'unité du lot ; 0 si la ligne en emploie une autre. Boutique : unité en toutes lettres (« pièce »). */
-const quantiteDuLot = (l: { quantite: number; unite: string }, uniteLot: string | null) => {
-  const unite = (uniteLot ?? 'kg') as UniteQuantite
-  return [unite, libelleUniteQuantite(unite, 1), libelleUniteQuantite(unite, 2)].includes(l.unite) ? l.quantite : 0
+/** Vente, ligne de facture ou part d'avoir rattachée à une culture, dans l'unité où elle s'est vendue. */
+export interface VenteCulture { cultureId: number; unite: string; revenus: number; quantite: number }
+
+/** Ventes réunies par unité. `prixMoyen` est nul quand la quantité manque : le revenu reste, le ratio non. */
+export interface VentesUnite { unite: string; revenus: number; quantite: number; prixMoyen: number | null }
+
+/** Unité de vente : celle des récoltes (`kg`, `piece`…), sinon son nom (« barquette »). Une « unité » est une pièce. */
+const uniteDeVente = (unite: string | null) => {
+  const nom = normaliserUniteFacture(unite) || 'kg'
+  return nom === 'pièce' || nom === 'unité' ? 'piece' : nom
+}
+
+/**
+ * Ventes d'une culture ou d'une espèce, unité par unité : 100 € vendus à la
+ * pièce ne montent pas le prix du kilo (FB-YBJ1JF). Les unités des récoltes
+ * d'abord, puis les autres par ordre alphabétique.
+ */
+export function ventesParUnite(ventes: ReadonlyArray<Omit<VentesUnite, 'prixMoyen'>>): VentesUnite[] {
+  const parUnite = new Map<string, { revenus: number; quantite: number }>()
+  for (const v of ventes) {
+    const cumul = parUnite.get(v.unite) ?? { revenus: 0, quantite: 0 }
+    parUnite.set(v.unite, { revenus: cumul.revenus + v.revenus, quantite: cumul.quantite + v.quantite })
+  }
+  const rang = (unite: string) => { const i = (UNITES_QUANTITE as readonly string[]).indexOf(unite); return i < 0 ? UNITES_QUANTITE.length : i }
+  return [...parUnite].map(([unite, v]) => {
+    // Au gramme avant de juger : des ventes toutes reprises laissent un reste de calcul, pas une quantité.
+    const quantite = Math.round(v.quantite * 1000) / 1000
+    return { unite, revenus: arrondiEuros(v.revenus), quantite, prixMoyen: quantite > 0 ? arrondiEuros(v.revenus / quantite) : null }
+  }).sort((a, b) => rang(a.unite) - rang(b.unite) || a.unite.localeCompare(b.unite, 'fr'))
 }
 
 /** Vente directe, facture ou commande en ligne : un seul revenu, à sa date de vente ou d'émission.
@@ -33,9 +59,11 @@ const quantiteDuLot = (l: { quantite: number; unite: string }, uniteLot: string 
  * `Recolte.factureId`. Il ne retire de quantité que par une ligne liée.
  * Une commande en ligne crédite les cultures des récoltes publiées qu'elle
  * vend, ligne par ligne, et son annulation les débite à sa date
- * (`ventes-en-ligne.ts`, revue du 2026-12-24). Une ancienne récolte « vendue »
- * par la boutique, sans écriture propre, ne compte pas une seconde fois. */
-export async function chargerRevenusCultures(userId: string, debut: Date, fin: Date) {
+ * (`ventes-en-ligne.ts`, revue du 2026-12-24). Une vente au marché de même,
+ * d'après la récolte gardée sur chaque ligne (FB-XURSVP). Une ancienne récolte
+ * « vendue » par la boutique, sans écriture propre, ne compte pas une seconde
+ * fois. */
+export async function chargerVentesCultures(userId: string, debut: Date, fin: Date): Promise<VenteCulture[]> {
   const [vendues, ventesEnLigne, factures] = await Promise.all([
     prisma.recolte.findMany({
       where: { userId, statut: 'vendu', factureId: null, dateVente: { gte: debut, lte: fin } },
@@ -43,7 +71,8 @@ export async function chargerRevenusCultures(userId: string, debut: Date, fin: D
         produitsBoutique: { where: { userId }, select: { id: true }, take: 1 } },
     }),
     prisma.venteManuelle.findMany({
-      where: { userId, auto: true, sourceType: 'commande_boutique', date: { gte: debut, lte: fin } },
+      // Commandes en ligne, et toute vente dont le détail garde une récolte d'origine (vente au marché).
+      where: { userId, date: { gte: debut, lte: fin }, OR: [{ auto: true, sourceType: 'commande_boutique' }, { lignes: { some: { recolteId: { not: null } } } }] },
       select: SELECT_VENTE_EN_LIGNE,
     }),
     prisma.facture.findMany({
@@ -87,27 +116,24 @@ export async function chargerRevenusCultures(userId: string, debut: Date, fin: D
     const lies = legacyParFacture.get(lot.factureId) ?? []
     lies.push(lot); legacyParFacture.set(lot.factureId, lies)
   }
-  const resultat = new Map<number, RevenuCulture>()
+  const resultat: VenteCulture[] = []
   // Un lot d'inventaire (sans culture) n'a pas de culture à créditer : sa vente
   // reste dans les totaux, pas dans le revenu d'une culture.
-  const ajouter = (cultureId: number | null, revenus: number, quantite = 0, unite: string | null = 'kg') => {
-    if (cultureId == null) return
-    const r = resultat.get(cultureId) ?? { revenus: 0, quantiteVendueParUnite: {} }
-    r.revenus += revenus
-    if (quantite) ajouterQuantite(r.quantiteVendueParUnite, (unite ?? 'kg') as UniteQuantite, quantite)
-    resultat.set(cultureId, r)
+  const ajouter = (cultureId: number | null, revenus: number, quantite: number, unite: string | null) => {
+    // Une vente à la fois, comme au FEC (FB-88N2JL).
+    if (cultureId != null) resultat.push({ cultureId, unite: uniteDeVente(unite), revenus: arrondiEuros(revenus), quantite })
   }
   for (const r of directes) ajouter(r.cultureId, r.prixTotal || r.quantite * (r.prixKg ?? 0), r.quantite, r.unite)
   for (const p of partsEnLigne) {
     const lot = parLot.get(String(p.recolteId))
-    if (lot) ajouter(lot.cultureId, p.montant, quantiteDuLot(p, lot.unite), lot.unite)
+    if (lot) ajouter(lot.cultureId, p.montant, p.quantite, p.unite)
   }
   for (const f of factures) {
     const signe = f.type === 'avoir' ? -1 : 1
     if (f.lignes.some(l => l.articleStockType)) {
       for (const l of f.lignes) {
         const lot = lotDeLaLigne(l)
-        if (lot) ajouter(lot.cultureId, signe * l.montantTTC, signe * quantiteDuLot(l, lot.unite), lot.unite)
+        if (lot) ajouter(lot.cultureId, signe * l.montantTTC, signe * l.quantite, l.unite)
       }
       continue
     }
@@ -119,7 +145,7 @@ export async function chargerRevenusCultures(userId: string, debut: Date, fin: D
       const parts = repartirAvoirSurOrigine(f, origine)
       origine.forEach((l, i) => {
         const lot = parts[i] > 0 ? lotDeLaLigne(l) : undefined
-        if (lot) ajouter(lot.cultureId, -parts[i])
+        if (lot) ajouter(lot.cultureId, -parts[i], 0, l.unite)
       })
       continue
     }
@@ -136,6 +162,19 @@ export async function chargerRevenusCultures(userId: string, debut: Date, fin: D
         ajouter(lot.cultureId, lot.prixTotal || lot.quantite * (lot.prixKg ?? 0), lot.quantite, lot.unite)
       }
     }
+  }
+  return resultat
+}
+
+/** Revenu total de chaque culture, et ses quantités vendues dans les unités des récoltes. */
+export async function chargerRevenusCultures(userId: string, debut: Date, fin: Date): Promise<Map<number, RevenuCulture>> {
+  const resultat = new Map<number, RevenuCulture>()
+  for (const v of await chargerVentesCultures(userId, debut, fin)) {
+    const r = resultat.get(v.cultureId) ?? { revenus: 0, quantiteVendueParUnite: {} }
+    r.revenus += v.revenus
+    const unite = UNITES_QUANTITE.find((u) => u === v.unite)
+    if (unite) ajouterQuantite(r.quantiteVendueParUnite, unite, v.quantite)
+    resultat.set(v.cultureId, r)
   }
   return resultat
 }

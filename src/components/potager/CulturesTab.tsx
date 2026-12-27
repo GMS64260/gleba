@@ -23,10 +23,12 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useAccesService } from "@/hooks/use-acces-service"
 import { etatCulture } from "@/lib/cultures/etat"
 import type { PluviometrieBulkItem } from "@/app/api/meteo/pluviometrie-bulk/route"
 import { SourceOpenMeteo } from "@/components/meteo/SourceOpenMeteo"
+import { formatNombre } from "@/lib/format-utils"
 
 const CULTURE_ETATS = [
   { value: "all", label: "Toutes", icon: Leaf },
@@ -138,7 +140,8 @@ const etatColors: Record<string, string> = {
 function createColumns(
   onQuickUpdate: (id: number, field: string, value: boolean) => void,
   onReport: (culture: CultureWithRelations, etape: EtapeReportable) => void,
-  updatingIds: ReadonlySet<number>
+  updatingIds: ReadonlySet<number>,
+  peutEcrire: boolean,
 ): ColumnDef<CultureWithRelations>[] {
   return [
     {
@@ -149,7 +152,10 @@ function createColumns(
       ),
     },
     {
-      accessorKey: "espece.id",
+      // La recherche et le tri portent sur le nom affiché : une espèce créée par
+      // la ferme a un identifiant illisible (même cause que FB-MOTQG6).
+      id: "espece",
+      accessorFn: (culture) => culture.espece?.nom ?? culture.espece?.id ?? "",
       header: "Espèce",
       cell: ({ row }) => {
         const espece = row.original.espece
@@ -163,7 +169,8 @@ function createColumns(
       },
     },
     {
-      accessorKey: "variete.id",
+      id: "variete",
+      accessorFn: ({ variete: v }) => (!v || v.isPlaceholder ? "À renseigner" : v.nom ?? v.id),
       header: "Variété",
       cell: ({ row }) => {
         const v = row.original.variete
@@ -235,7 +242,7 @@ function createColumns(
                     <TooltipTrigger asChild>
                       <button
                         aria-label={action}
-                        disabled={updatingIds.has(culture.id)}
+                        disabled={!peutEcrire || updatingIds.has(culture.id)}
                         onClick={(e) => {
                           e.stopPropagation()
                           onQuickUpdate(culture.id, champ, !faite)
@@ -253,7 +260,7 @@ function createColumns(
               })}
               {(() => {
                 const reportable = prochaineEtapeReportable(culture)
-                if (!reportable) return null
+                if (!reportable || !peutEcrire) return null
                 const libelle = `Reporter ${LIBELLE_ETAPE_REPORT[reportable.etape]}…`
                 return (
                   <Tooltip>
@@ -335,6 +342,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
   const { acces } = useAccesService()
   const router = useRouter()
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const [data, setData] = React.useState<CultureWithRelations[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
   const updatesInFlight = React.useRef(new Set<number>())
@@ -445,8 +453,8 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
   }, [])
 
   const columns = React.useMemo(
-    () => createColumns(handleQuickUpdate, handleReport, updatingIds),
-    [handleQuickUpdate, handleReport, updatingIds]
+    () => createColumns(handleQuickUpdate, handleReport, updatingIds, peutEcrire),
+    [handleQuickUpdate, handleReport, updatingIds, peutEcrire]
   )
 
   // Bug 32 — Résumé pluie global (au lieu de la colonne dupliquée 19×).
@@ -466,7 +474,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
     try {
       let url = `/api/cultures?page=${pageIndex + 1}&pageSize=${pageSize}`
       if (year) {
-        url += `&annee=${year}`
+        url += `&annee=${year}&reportees=1`
       }
       if (selectedEtat && selectedEtat !== "all") {
         url += `&etat=${encodeURIComponent(selectedEtat)}`
@@ -566,9 +574,10 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
           )}
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
             <span>
-              <strong>{pluieResume.total7j} mm</strong> de pluie cumulée sur 7 j
-              {pluieResume.joursSansPluie > 0 && (
-                <> · {pluieResume.joursSansPluie} jour{pluieResume.joursSansPluie > 1 ? "s" : ""} sans pluie</>
+              <strong>{formatNombre(pluieResume.total7j, 3)} mm</strong> de pluie cumulée sur 7 j
+              {/* Aujourd'hui compris : 1 veut dire qu'il a plu hier. */}
+              {pluieResume.joursSansPluie > 1 && (
+                <> · {pluieResume.joursSansPluie} jours sans pluie significative</>
               )}
               <span className="text-muted-foreground"> (moyenne {pluieResume.nbPlanches} planches plein air)</span>
             </span>
@@ -589,7 +598,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
               className="flex items-center gap-1"
             >
               <Icon className="h-4 w-4" />
-              <span className="hidden sm:inline">{label}</span>
+              <span>{label}</span>
             </TabsTrigger>
           ))}
         </TabsList>

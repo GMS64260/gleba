@@ -313,19 +313,27 @@ aussi des contraintes, des rattrapages historiques et des données de référenc
 
 ## 🤖 Serveur MCP - Pilotez Gleba depuis l'IA
 
-Gleba intègre un serveur [MCP (Model Context Protocol)](https://modelcontextprotocol.io) avec **39 outils** permettant de piloter votre ferme depuis **Claude Desktop**, **Claude Code**, **ChatGPT** ou tout client MCP compatible.
+Interrogez votre ferme et dictez vos saisies depuis **Claude**, **Claude Code**, **ChatGPT** (selon votre formule ChatGPT) ou toute application qui accepte un serveur [MCP](https://modelcontextprotocol.io) distant. Collez-y cette adresse, puis donnez votre accord sur la page de Gleba :
 
-```bash
-npx -y gleba-mcp-server
+```text
+https://gleba.fr/mcp
 ```
 
-**Exemples de commandes en langage naturel :**
-- *« Qu'est-ce que je dois faire sur l'exploitation cette semaine ? »*
-- *« Enregistre 3kg de tomates récoltées sur la planche S4 »*
-- *« Combien d'oeufs mes poules ont pondu ce mois-ci ? »*
-- *« Quel est mon chiffre d'affaires ce mois-ci ? »*
+Avec Claude Code :
 
-> Le code du serveur MCP est distribué séparément. Voir le [package npm `gleba-mcp-server`](https://www.npmjs.com/package/gleba-mcp-server) pour la documentation complète.
+```bash
+claude mcp add --transport http gleba https://gleba.fr/mcp
+```
+
+Puis essayez :
+
+- *« Qu'est-ce que je dois faire aujourd'hui ? »*
+- *« Note 3 kg de tomates récoltées en S4 »*
+- *« Qui me doit de l'argent ? »*
+
+Vous choisissez la lecture seule ou la saisie, et vous déconnectez l'application à tout moment. [Toutes les étapes et ce qui est protégé](https://gleba.fr/assistant-ia-agricole#connecter-une-application).
+
+> Cette connexion fait partie de l'offre Complet de gleba.fr ; une installation de Gleba chez soi ne la propose pas. Une application qui ne sait lancer qu'un programme local passe par le [package npm `gleba-mcp-server`](https://www.npmjs.com/package/gleba-mcp-server).
 
 ---
 

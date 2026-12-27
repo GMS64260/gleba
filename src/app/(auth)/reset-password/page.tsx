@@ -119,9 +119,9 @@ function ResetPasswordInner() {
                   </p>
                 </div>
 
-                <form onSubmit={handleSubmit} className="space-y-5">
+                <form onSubmit={handleSubmit} onChange={() => { if (token) setError("") }} className="space-y-5">
                   {error && (
-                    <div className="p-3 text-sm text-red-700 bg-red-50/80 rounded-xl border border-red-200/50 backdrop-blur-sm">
+                    <div role="alert" className="p-3 text-sm text-red-700 bg-red-50/80 rounded-xl border border-red-200/50 backdrop-blur-sm">
                       {error}
                     </div>
                   )}

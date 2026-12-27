@@ -58,6 +58,7 @@ export async function GET() {
         userId,
         date: { gte: dateMin7ans },
       },
+      include: { lotArbres: { select: { parcelleGeoId: true } } },
     }),
     // QA cmsogea5w — les traitements saisis via Verger > Opérations
     // (operations_arbres) figuraient au registre phyto mais restaient
@@ -74,6 +75,8 @@ export async function GET() {
         id: true,
         date: true,
         arbreId: true,
+        // Un lot d'arbres porte lui-même sa parcelle.
+        lotArbres: { select: { parcelleGeoId: true } },
         produit: true,
         description: true,
         quantite: true,
@@ -186,7 +189,7 @@ export async function GET() {
     const parcelleViaArbre = o.arbreId ? obsArbresMap.get(o.arbreId) ?? null : null
     traitements.push({
       date: o.date,
-      parcelleId: o.parcelleId ?? parcelleViaArbre ?? "__sans_parcelle__",
+      parcelleId: o.parcelleId ?? o.lotArbres?.parcelleGeoId ?? parcelleViaArbre ?? "__sans_parcelle__",
       surfaceHa: o.surfaceTraiteeHa,
       doseAppliquee: o.doseAppliquee,
       uniteDose: o.uniteDose,
@@ -207,7 +210,7 @@ export async function GET() {
     if (!isProduitCuivre(produit)) continue
     traitements.push({
       date: op.date,
-      parcelleId: arbresMap.get(op.arbreId) ?? "__sans_parcelle__",
+      parcelleId: op.lotArbres?.parcelleGeoId ?? (op.arbreId != null ? arbresMap.get(op.arbreId) : null) ?? "__sans_parcelle__",
       surfaceHa: null,
       doseAppliquee: op.quantite,
       uniteDose: op.unite,

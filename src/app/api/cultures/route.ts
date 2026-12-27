@@ -5,6 +5,8 @@
  */
 
 import { contientLitteral } from '@/lib/recherche/like'
+import { idsSansAccent } from '@/lib/recherche/sans-accent.server'
+import { normalizeReferentielKey } from '@/lib/normalize'
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { createCultureSchema, normaliserDatesCreationCulture, validateCultureDates } from '@/lib/validations'
@@ -17,6 +19,7 @@ import { ensurePlaceholderVariete } from '@/lib/varietes'
 import { invalidateKpi } from '@/lib/kpi'
 import { checkRotationViolation } from '@/lib/rotation-check'
 import { estEtatCulture, etatCulture, whereEtatCulture } from '@/lib/cultures/etat'
+import { idsCulturesReportees } from '@/lib/cultures/cultures-reportees'
 import { ecrituresPassageAFait, ETAPES, type EtatEtapes } from '@/lib/cultures/execution'
 import { debutOccupation, finDeCycle, finRecolteDepuisItp } from '@/lib/cultures/fenetre-recolte'
 import type { AlerteSaisonCulture } from '@/lib/cultures/saison-culture'
@@ -80,19 +83,30 @@ export async function GET(request: NextRequest) {
     if (search) {
       // Texte littéral : « % » et « _ » saisis ne sont pas des jokers (D229).
       const motif = contientLitteral(search)
+      const cle = normalizeReferentielKey(search)
       where.OR = [
         { espece: { id: motif } },
         { variete: { id: motif } },
         // Espèce ou variété personnelle : identifiant opaque, le nom vit dans `nom`.
         { espece: { nom: motif } },
         { variete: { nom: motif } },
+        // « epinard » sans accent, « chou fleur » sans tiret (FB-8V5XOQ).
+        ...(cle ? [{ espece: { nomNormalise: contientLitteral(cle) } }, { variete: { nomNormalise: contientLitteral(cle) } }] : []),
         { planche: { nom: motif } },
+        { plancheId: { in: (await idsSansAccent(session!.user.id, search, ['planche'])).planche } },
         { notes: motif },
       ]
     }
 
+    // Conditions ajoutées en AND : le OR de `where` est celui de la recherche.
+    const conditions: Prisma.CultureWhereInput[] = []
+
     if (annee != null) {
-      where.annee = annee
+      // `reportees=1` : l'année en cours montre aussi les cultures des années
+      // passées encore en place, celles que comptent ses indicateurs.
+      const reportees = searchParams.get('reportees') === '1' ? await idsCulturesReportees(session!.user.id, annee) : []
+      if (reportees.length > 0) conditions.push({ OR: [{ annee }, { id: { in: reportees } }] })
+      else where.annee = annee
     }
 
     if (especeId) {
@@ -113,11 +127,9 @@ export async function GET(request: NextRequest) {
 
     // Filtre par état (calculé). QA cmsp59tdu — le filtre est le miroir exact
     // de la cascade d'affichage (whereEtatCulture/etatCulture), sinon l'onglet
-    // « Planifiées » liste des cultures marquées « En récolte ». Passé en AND
-    // pour ne pas entrer en conflit avec le OR de recherche ci-dessus.
-    if (estEtatCulture(etat)) {
-      where.AND = [whereEtatCulture(etat)]
-    }
+    // « Planifiées » liste des cultures marquées « En récolte ».
+    if (estEtatCulture(etat)) conditions.push(whereEtatCulture(etat))
+    if (conditions.length > 0) where.AND = conditions
 
     // Tri « récolte » : l'ordre dépend du jour, il se calcule donc sur les
     // seuls identifiants et dates, puis la page est lue par identifiants.
@@ -437,7 +449,13 @@ export async function POST(request: NextRequest) {
     // Date d'implantation hors de la fenêtre de l'ITP (2026-10-25, aubergine
     // plantée un 25 octobre) : non bloquant, renvoyé structuré pour l'écran.
     let alerteSaison: AlerteSaisonCulture | null = null
-    if (data.dateSemis || data.datePlantation || data.dateRecolte) {
+    // Sans aucune date, la culture n'entre ni au calendrier ni dans les tâches :
+    // le dire, au lieu de laisser croire qu'elle est planifiée.
+    if (!data.dateSemis && !data.datePlantation && !data.dateRecolte) {
+      dateWarnings.push(
+        "Cette culture n'a aucune date : elle n'apparaîtra ni dans le calendrier ni dans les tâches. Ajoutez une date de semis ou de plantation sur sa fiche."
+      )
+    } else {
       try {
         const annee = data.annee || new Date().getFullYear()
         const dateValidation = validateCultureDates({

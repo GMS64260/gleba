@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { calculerBesoin, besoinGrainesSansMarge, totalGrainesACommander } from '@/lib/semences/calcul'
+import { calculerBesoin } from '@/lib/semences/calcul'
 import { nbPlantsCulture, quantiteCultureACreer, quantiteCultureApresModification } from '@/lib/cultures/quantite-plants'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
 import { projectionRecolte, projectionRecolteKg } from '@/lib/recolte/projection'
@@ -50,10 +50,10 @@ describe('graine -> plants : quantites, marge et achat', () => {
     expect(calculerBesoin({ ...base, surfaceM2:0 }).statut).toBe('IGNORE')
   })
   it('affichage sans marge et achats : le surplus de A ne couvre pas une variete B', () => {
-    const besoins = [{ grainesNecessaires:12, margeSecuritePct:20, stockActuel:20 },{ grainesNecessaires:24, margeSecuritePct:20, stockActuel:5 }]
-    expect(besoinGrainesSansMarge(besoins[0])).toBe(10)
-    expect(totalGrainesACommander(besoins,true)).toBe(19)
-    expect(totalGrainesACommander(besoins,false)).toBe(15)
+    const achats = (marge: number) => [[5, 20], [10, 5]].map(([surfaceM2, stockGrammes]) =>
+      calculerBesoin({ mode:'graine_directe', surfaceM2, nbPlants:0, doseGParM2:2, uniteDose:'g_m2', margeSecuritePct:marge, stockGrammes }).manqueGrammes)
+    expect(achats(20)).toEqual([0, 19])
+    expect(achats(0)).toEqual([0, 15])
   })
 })
 

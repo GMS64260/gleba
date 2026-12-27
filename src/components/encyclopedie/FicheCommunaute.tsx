@@ -15,6 +15,7 @@ import { FormContribution, type BrouillonContribution } from "@/components/encyc
 import { FicheDiscussions } from "@/components/encyclopedie/FicheDiscussions"
 import { ReferenceSource } from "@/components/encyclopedie/ReferenceSource"
 import { ContexteCorrections, EditeurCorrection } from "@/components/encyclopedie/CorrectionItem"
+import { cheminFicheVegetal } from "@/lib/referentiel/url-fiche"
 
 interface Props {
   especeId: string
@@ -41,7 +42,7 @@ export function FicheCommunaute({ especeId, nom, description, initialData, child
   const generation = React.useRef(0)
   const deepLink = React.useRef<string | null>(null)
   const peutPublier = status === "authenticated" && !isDemo
-  const fichePath = `/referentiel/vegetaux/${encodeURIComponent(especeId)}`
+  const fichePath = `${cheminFicheVegetal(especeId)}`
   const query = searchParams.toString()
   const connexion = urlConnexion(`${fichePath}${query ? `?${query}` : ""}#communaute-fiche`)
 
@@ -92,14 +93,14 @@ export function FicheCommunaute({ especeId, nom, description, initialData, child
   const invitation = status === "loading" ? <p className="text-sm text-ardoise">Vérification de la connexion…</p> : isDemo ? (
     <p className="rounded-lg border border-lin bg-papier p-4 text-sm leading-6 text-ardoise">Le compte de démonstration est partagé. Utilisez un compte personnel pour proposer un texte ou participer aux échanges.</p>
   ) : (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-lin bg-papier p-4"><p className="max-w-xl text-sm leading-6 text-ardoise">Connectez-vous avec votre compte personnel pour apporter une source, améliorer un passage ou participer aux échanges.</p><Button asChild variant="outline" className="min-h-11"><Link href={connexion}>Se connecter pour contribuer</Link></Button></div>
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-lin bg-papier p-4"><p className="max-w-xl text-sm leading-6 text-ardoise">Connectez-vous avec votre compte personnel pour apporter une source, améliorer un passage ou participer aux échanges.</p><Button asChild variant="outline" className="min-h-11"><Link href={connexion} rel="nofollow">Se connecter pour contribuer</Link></Button></div>
   )
 
   return (
     <ContexteCorrections corrections={data.corrections ?? []}>
     <section id="communaute-fiche" className="mt-8 min-w-0 scroll-mt-8 space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-lin pb-5">
-        <div className="max-w-2xl"><p className="text-xs font-medium uppercase tracking-widest text-sauge">L’encyclopédie se construit ensemble</p><h2 className="mt-2 font-display text-2xl text-foret sm:text-3xl">Les connaissances et le terrain</h2><p className="mt-2 text-sm leading-6 text-ardoise">Les textes sourcés complètent les repères du catalogue. Les observations locales gardent leur contexte.</p></div>
+        <div className="max-w-2xl"><h2 className="font-display text-2xl text-foret sm:text-3xl">Les connaissances et le terrain</h2><p className="mt-2 text-sm leading-6 text-ardoise">Les textes sourcés complètent les repères du catalogue. Les observations locales gardent leur contexte.</p></div>
         <div className="flex flex-wrap items-center gap-2"><Button variant="ghost" className="min-h-11" disabled={loading} onClick={() => { void charger() }} aria-label="Actualiser les contributions">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}</Button></div>
       </div>
       {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"><p>{error}</p><Button variant="outline" className="min-h-11" disabled={loading} onClick={() => { void charger() }}>Réessayer</Button></div>}
@@ -109,14 +110,15 @@ export function FicheCommunaute({ especeId, nom, description, initialData, child
           {loaded && data.sections.length > 0 ? (
             <div className="space-y-5">{SECTIONS_ENCYCLOPEDIE.map(section => {
               const texte = data.sections.find(s => s.section === section)
-              return texte ? <section key={section} id={`texte-communaute-${section}`} className="rounded-xl border border-lin bg-white p-4 sm:p-6"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs uppercase tracking-wider text-sauge">Texte communautaire relu</p><h3 className="mt-2 font-display text-2xl text-foret">{TITRES_SECTIONS[section]}</h3></div>{peutPublier && <Button variant="outline" className="min-h-11" onClick={() => proposer(section)} aria-label={`Modifier : ${TITRES_SECTIONS[section]}`}>Modifier</Button>}</div><p className="mt-4 whitespace-pre-wrap break-words text-sm leading-7 text-encre">{texte.contenu}</p><div className="mt-5 space-y-2 border-t border-lin pt-4 text-xs leading-5 text-ardoise"><p><span className="font-medium">Source : </span><ReferenceSource source={texte.source} /></p><p>{texte.signature} · Version {texte.version} · {date(texte.createdAt)} · {texte.licence}</p></div></section> : null
+              return texte ? <section key={section} id={`texte-communaute-${section}`} className="rounded-xl border border-lin bg-white p-4 sm:p-6"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-display text-2xl text-foret">{TITRES_SECTIONS[section]}</h3><p className="mt-1 text-sm text-ardoise">Texte de la communauté, relu avant publication</p></div>{peutPublier && <Button variant="outline" className="min-h-11" onClick={() => proposer(section)} aria-label={`Modifier : ${TITRES_SECTIONS[section]}`}>Modifier</Button>}</div><p className="mt-4 whitespace-pre-wrap break-words text-sm leading-7 text-encre">{texte.contenu}</p><div className="mt-5 space-y-2 border-t border-lin pt-4 text-xs leading-5 text-ardoise"><p><span className="font-medium">Source : </span><ReferenceSource source={texte.source} /></p><p>{texte.signature} · Version {texte.version} · {date(texte.createdAt)} · {texte.licence}</p></div></section> : null
             })}</div>
-          ) : loaded && !error ? (
-            <div className="flex flex-col gap-4 rounded-xl border border-lin bg-sauge-doux/40 p-5 sm:flex-row sm:items-center sm:justify-between"><div className="max-w-2xl"><h3 className="font-medium text-foret">Une connaissance à ajouter à cette fiche ?</h3><p className="mt-2 text-sm leading-6 text-ardoise">Les repères du catalogue sont présentés ci-dessous. Vous pouvez les compléter par un texte sourcé sur le semis, la conduite, la récolte ou la conservation.</p></div>{peutPublier && <Button variant="outline" className="min-h-11 shrink-0" onClick={() => proposer("semis")}>Ajouter une première section</Button>}</div>
           ) : !loaded && !error ? <p role="status" className="flex items-center gap-2 py-3 text-sm text-ardoise"><Loader2 className="h-4 w-4 animate-spin" />Chargement des contributions…</p> : null}
-          {!peutPublier && invitation}
           {peutPublier && data.sections.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-lin p-4"><p className="text-sm text-ardoise">Une autre partie de la fiche reste à documenter ?</p><Button variant="outline" className="min-h-11" onClick={() => proposer(SECTIONS_ENCYCLOPEDIE.find(cle => !data.sections.some(s => s.section === cle)) ?? "sources")}>Ajouter une section ou une source</Button></div>}
           {children}
+          {loaded && !error && data.sections.length === 0 && (
+            <div className="flex flex-col gap-4 rounded-xl border border-lin bg-[color:color-mix(in_srgb,var(--sauge-doux)_40%,transparent)] p-5 sm:flex-row sm:items-center sm:justify-between"><div className="max-w-2xl"><h3 className="font-medium text-foret">Une connaissance à ajouter à cette fiche ?</h3><p className="mt-2 text-sm leading-6 text-ardoise">Vous pouvez compléter les repères du catalogue par un texte sourcé sur le semis, la conduite, la récolte ou la conservation.</p></div>{peutPublier && <Button variant="outline" className="min-h-11 shrink-0" onClick={() => proposer("semis")}>Ajouter une première section</Button>}</div>
+          )}
+          {!peutPublier && invitation}
         </TabsContent>
         <TabsContent value="terrain" className="space-y-5 pt-5">
           <div className="max-w-3xl"><Sprout className="mb-3 h-7 w-7 text-sauge" /><h3 className="font-display text-2xl text-foret">Ce qui s’apprend en cultivant</h3><p className="mt-3 text-sm leading-7 text-ardoise">Les avis de Gleba réunissent les observations des membres avec leur contexte de sol et de climat. Un résultat local nourrit la réflexion ; il ne remplace pas une référence générale.</p></div>
@@ -125,7 +127,7 @@ export function FicheCommunaute({ especeId, nom, description, initialData, child
         <TabsContent value="discussion" className="pt-5">{loaded ? <FicheDiscussions especeId={especeId} discussions={data.discussions} peutPublier={peutPublier} invitation={invitation} onReload={charger} /> : !error && <p className="py-3 text-sm text-ardoise">Chargement des discussions…</p>}</TabsContent>
         <TabsContent value="historique" className="space-y-5 pt-5">
           <div className="max-w-3xl"><History className="mb-3 h-7 w-7 text-sauge" /><h3 className="font-display text-2xl text-foret">La fiche garde sa mémoire</h3><p className="mt-3 text-sm leading-7 text-ardoise">Chaque texte publié conserve sa source, sa signature et sa version. Une version antérieure peut servir de point de départ à une nouvelle proposition.</p></div>
-          {loaded && data.revisions.length === 0 && !error ? <p className="rounded-xl border border-dashed border-lin bg-papier/50 p-5 text-sm text-ardoise">Aucun texte communautaire n’a encore été publié sur cette fiche. Les premières versions apparaîtront après relecture des contributions.</p> : data.revisions.map(r => <article key={r.id} className="rounded-xl border border-lin bg-white p-4 sm:p-5"><div className="flex flex-wrap items-center justify-between gap-3"><h4 className="font-medium text-foret">{TITRES_SECTIONS[r.section]} · Version {r.version}</h4><p className="text-xs text-ardoise">{date(r.createdAt)} · {r.signature}</p></div><details className="mt-3"><summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-foret">Lire cette version et sa source</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7">{r.contenu}</p><p className="mt-4 text-xs leading-5 text-ardoise">Source : <ReferenceSource source={r.source} /> · {r.licence}</p></details>{peutPublier && <Button variant="outline" className="mt-3 min-h-11" onClick={() => proposer(r.section, r)}>Proposer à partir de cette version</Button>}</article>)}
+          {loaded && data.revisions.length === 0 && !error ? <p className="rounded-xl border border-dashed border-lin bg-[color:color-mix(in_srgb,var(--papier)_50%,transparent)] p-5 text-sm text-ardoise">Aucun texte communautaire n’a encore été publié sur cette fiche. Les premières versions apparaîtront après relecture des contributions.</p> : data.revisions.map(r => <article key={r.id} className="rounded-xl border border-lin bg-white p-4 sm:p-5"><div className="flex flex-wrap items-center justify-between gap-3"><h4 className="font-medium text-foret">{TITRES_SECTIONS[r.section]} · Version {r.version}</h4><p className="text-xs text-ardoise">{date(r.createdAt)} · {r.signature}</p></div><details className="mt-3"><summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-foret">Lire cette version et sa source</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7">{r.contenu}</p><p className="mt-4 text-xs leading-5 text-ardoise">Source : <ReferenceSource source={r.source} /> · {r.licence}</p></details>{peutPublier && <Button variant="outline" className="mt-3 min-h-11" onClick={() => proposer(r.section, r)}>Proposer à partir de cette version</Button>}</article>)}
         </TabsContent>
       </Tabs>
       <EditeurCorrection especeId={especeId} />

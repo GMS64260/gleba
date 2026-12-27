@@ -12,7 +12,14 @@ export default function robots(): MetadataRoute.Robots {
         allow: ["/", "/api/boutique/public/*/media/"],
         disallow: [
           "/api/",
-          "/admin/",
+          // `/admin`, `/apercu`, `/invitation` et le tableau de bord `/boutique`
+          // exigent une session : sans ces lignes, un robot suivait la
+          // redirection jusqu'à `/login?callbackUrl=…`. `$` borne `/boutique`
+          // pour laisser les vitrines `/boutique/<slug>` ouvertes.
+          "/admin",
+          "/apercu",
+          "/invitation",
+          "/boutique$",
           "/dashboard",
           "/aujourdhui",
           "/maraichage",

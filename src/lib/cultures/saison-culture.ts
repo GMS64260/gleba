@@ -19,7 +19,7 @@
 
 import { getISOWeek } from "date-fns"
 import { jourCivilStocke } from "@/lib/jour-civil"
-import { semaineSemisEffective } from "@/lib/cultures/dates-itp"
+import { datesDepuisItp, semaineSemisEffective, type SemainesItp } from "@/lib/cultures/dates-itp"
 import {
   SEMAINES_PAR_AN,
   dureeEntreSemaines,
@@ -156,4 +156,48 @@ export function alerteSaisonCulture(params: {
     ecartSemaines,
     message: `Hors fenêtre de l'itinéraire (${etape} ${libelleFenetre}) : ${prevue} S${semaine}.`,
   }
+}
+
+/**
+ * Saison d'une culture créée sans la dire : l'année de sa mise en place, sinon
+ * de sa récolte, sinon l'année en cours. Fin décembre, « je sème des carottes
+ * le 10 mars » rangeait ce semis de l'an prochain dans la saison qui s'achève.
+ *
+ * Avec un itinéraire, la saison est celle dont le cycle (`datesDepuisItp`, qui
+ * date les écrans) colle aux dates données. Un oignon d'hiver semé S49 et
+ * planté S01 commence l'année d'avant sa plantation : l'année civile de la
+ * plantation levait trois alertes « hors fenêtre » sur des dates justes.
+ * L'année d'après ne vaut que pour la fin décembre, où commence parfois la S01.
+ */
+export function saisonParDefaut(
+  dates: { dateSemis?: unknown; datePlantation?: unknown; dateRecolte?: unknown },
+  itp?: SemainesItp | null,
+  maintenant: Date = new Date(),
+): number {
+  const lues = (["datePlantation", "dateSemis", "dateRecolte"] as const).flatMap((champ) => {
+    const date = dates[champ]
+    const jour = typeof date === "string" || date instanceof Date ? jourCivilStocke(date) : null
+    return jour ? [{ champ, jour }] : []
+  })
+  if (lues.length === 0) return maintenant.getFullYear()
+  const anneeCivile = Number(lues[0].jour.slice(0, 4))
+  if (!itp) return anneeCivile
+
+  /** Écart moyen, en jours, entre les dates données et le cycle de cette saison. */
+  const ecartAuCycle = (annee: number): number => {
+    const cycle = datesDepuisItp(annee, itp)
+    const ecarts = lues.flatMap(({ champ, jour }) => {
+      const prevue = cycle[champ]
+      if (!prevue) return []
+      const donnee = Date.parse(`${jour}T00:00:00Z`)
+      return [Math.abs(Date.UTC(prevue.getFullYear(), prevue.getMonth(), prevue.getDate()) - donnee) / 86_400_000]
+    })
+    return ecarts.length ? ecarts.reduce((somme, e) => somme + e, 0) / ecarts.length : Infinity
+  }
+  let retenue = { annee: anneeCivile, ecart: ecartAuCycle(anneeCivile) }
+  for (const { annee, ecartMax } of [{ annee: anneeCivile - 1, ecartMax: 60 }, { annee: anneeCivile + 1, ecartMax: 28 }]) {
+    const ecart = ecartAuCycle(annee)
+    if (ecart <= ecartMax && ecart < retenue.ecart) retenue = { annee, ecart }
+  }
+  return retenue.annee
 }

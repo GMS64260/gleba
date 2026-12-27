@@ -89,7 +89,7 @@ Espèces cultivables (135+).
 Cultivars d'une espèce.
 - **PK** : `id` (String)
 - **FK** : especeId → Espece (Cascade), fournisseurId → Fournisseur (SetNull)
-- **Champs** : semaineRecolte, nbGrainesG, prixGraine, bio
+- **Champs** : semaineRecolte, nbGrainesG, prixGraine, unitePrixGraine (`kg` ou `mille_graines` ; null = non précisée, prix lu au kilo), bio
 - **Relations** : cultures[], userStocks[]
 
 ### ITP (`itps`)
@@ -286,7 +286,7 @@ Dépenses saisies manuellement.
 
 | Modèle | Table | Clé composite | Champs stock |
 |--------|-------|---------------|--------------|
-| UserStockVariete | `user_stock_varietes` | [userId, varieteId] | stockGraines (g), stockPlants (nb) |
+| UserStockVariete | `user_stock_varietes` | [userId, varieteId] | stockGraines (g), stockNbGraines (nombre de graines comptées, colonne `stock_nb_graines`, indépendant du poids), stockPlants (nb) |
 | UserStockFertilisant | `user_stock_fertilisants` | [userId, fertilisantId] | stock (kg/L), prix |
 | UserStockAliment | `user_stock_aliments` | [userId, alimentId] | stock (kg), stockMin (alerte) |
 | UserStockEspece | `user_stock_especes` | [userId, especeId] | inventaire (kg), objectifAnnuel |

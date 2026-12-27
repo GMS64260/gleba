@@ -1,0 +1,142 @@
+"use client"
+
+/**
+ * Clôture d'un lot d'arbres arraché, mort ou vendu, et lots déjà clos. Une date
+ * suffit : le lot garde tout son historique, il sort des effectifs, des tâches
+ * et des listes de saisie. Se rouvre d'un geste.
+ */
+
+import * as React from "react"
+import { Archive, RotateCcw } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { useToast } from "@/hooks/use-toast"
+import { todayLocalISO } from "@/lib/format-utils"
+import { formatJourPiece } from "@/lib/facture-regles"
+import { nombreArbres } from "@/lib/verger/cible"
+import { varieteDe } from "@/components/verger/ChoixCible"
+
+interface LotAClore {
+  id: number
+  nom: string
+  espece: string
+  variete: string | null
+  effectif: number
+  closLe?: string | null
+  parcelleGeo: { nom: string }
+}
+
+/** Envoie la clôture (ou `null` pour rouvrir) ; rend le refus du serveur, `null` si c'est fait. */
+async function enregistrerCloture(id: number, closLe: string | null): Promise<string | null> {
+  try {
+    const res = await fetch("/api/arbres/lots", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, closLe }) })
+    if (res.ok) return null
+    const corps = await res.json().catch(() => ({}))
+    return typeof corps.error === "string" ? corps.error : `Erreur ${res.status}`
+  } catch {
+    return "Vérifiez votre connexion puis réessayez."
+  }
+}
+
+export function CloreLot({ lot, onFait }: { lot: LotAClore; onFait: () => void | Promise<void> }) {
+  const { toast } = useToast()
+  const id = React.useId()
+  const [ouvert, setOuvert] = React.useState(false)
+  const [date, setDate] = React.useState("")
+  const [refus, setRefus] = React.useState<string | null>(null)
+  const [enCours, setEnCours] = React.useState(false)
+
+  const ouvrir = (o: boolean) => {
+    if (enCours) return
+    if (o) { setDate(todayLocalISO()); setRefus(null) }
+    setOuvert(o)
+  }
+  const clore = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (enCours) return
+    if (!date) { setRefus("Indiquez le jour où le lot a quitté la parcelle."); return }
+    setEnCours(true)
+    const erreur = await enregistrerCloture(lot.id, date)
+    setEnCours(false)
+    if (erreur) { setRefus(erreur); return }
+    setOuvert(false)
+    toast({ title: `Lot « ${lot.nom} » clos`, description: "Il reste consultable sous « Lots clos », avec son historique." })
+    await onFait()
+  }
+
+  return (
+    <>
+      <Button size="sm" variant="ghost" className="min-h-11" aria-label={`Clore le lot ${lot.nom}`} onClick={() => ouvrir(true)}>
+        <Archive className="mr-1 h-4 w-4" aria-hidden="true" />Clore le lot
+      </Button>
+      <Dialog open={ouvert} onOpenChange={ouvrir}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Clore le lot « {lot.nom} »</DialogTitle>
+            <DialogDescription>
+              Pour un lot arraché, mort ou vendu en entier. Ses {nombreArbres(lot.effectif)} ne comptent plus dans le verger et ses travaux prévus sortent des tâches. Récoltes, travaux, traitements et bois sont conservés.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={clore} noValidate className="space-y-4">
+            <div>
+              <Label htmlFor={id}>Dernier jour en place *</Label>
+              <Input id={id} type="date" required max={todayLocalISO()} value={date} aria-invalid={refus ? true : undefined} aria-describedby={refus ? `${id}-refus ${id}-aide` : `${id}-aide`}
+                onChange={(e) => { setDate(e.target.value); setRefus(null) }} />
+              {refus && <p id={`${id}-refus`} role="alert" className="mt-1.5 text-sm text-red-700">{refus}</p>}
+              <p id={`${id}-aide`} className="mt-1.5 text-xs text-muted-foreground">
+                Notez d’abord les dernières récoltes et les derniers travaux. Le bois d’arrachage, lui, se note aussi après.
+              </p>
+            </div>
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" className="min-h-11" disabled={enCours} onClick={() => ouvrir(false)}>Annuler</Button>
+              <Button type="submit" className="min-h-11" disabled={enCours}>{enCours ? "Clôture…" : "Clore le lot"}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
+
+/** Lots clos, repliés : `ouvert` les déplie quand un lien mène à l'un d'eux. */
+export function LotsClos({ lots, peutEcrire, ouvert, onOuvert, onFait }: {
+  lots: readonly LotAClore[]
+  peutEcrire: boolean
+  ouvert: boolean
+  onOuvert: (ouvert: boolean) => void
+  onFait: () => void | Promise<void>
+}) {
+  const { toast } = useToast()
+  const [enCours, setEnCours] = React.useState<number | null>(null)
+  if (lots.length === 0) return null
+  const rouvrir = async (lot: LotAClore) => {
+    setEnCours(lot.id)
+    const erreur = await enregistrerCloture(lot.id, null)
+    setEnCours(null)
+    if (erreur) { toast({ variant: "destructive", title: "Le lot n’a pas été rouvert", description: erreur }); return }
+    toast({ title: `Lot « ${lot.nom} » rouvert` })
+    await onFait()
+  }
+  return (
+    <details open={ouvert} onToggle={(e) => onOuvert(e.currentTarget.open)} className="rounded-lg border bg-white">
+      <summary className="flex min-h-11 cursor-pointer items-center px-3 text-sm font-medium">Lots clos ({lots.length})</summary>
+      <ul className="divide-y border-t">
+        {lots.map((lot) => (
+          <li key={lot.id} id={`lot-${lot.id}`} tabIndex={-1} className="flex scroll-mt-24 flex-wrap items-center justify-between gap-2 px-3 py-2 focus:outline-none focus:ring-1 focus:ring-sauge">
+            <div className="min-w-0 text-sm">
+              <p className="font-medium [overflow-wrap:anywhere]">{lot.nom}</p>
+              <p className="text-xs text-muted-foreground">{varieteDe(lot)}, {nombreArbres(lot.effectif)}, {lot.parcelleGeo.nom}. Clos le {formatJourPiece(lot.closLe)}.</p>
+            </div>
+            {peutEcrire && (
+              <Button size="sm" variant="outline" className="min-h-11" disabled={enCours !== null} aria-label={`Rouvrir le lot ${lot.nom}`} onClick={() => rouvrir(lot)}>
+                <RotateCcw className="mr-1 h-4 w-4" aria-hidden="true" />{enCours === lot.id ? "Réouverture…" : "Rouvrir"}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}

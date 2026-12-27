@@ -1,20 +1,12 @@
+import { PAGES } from "@/lib/seo/pages"
+
 const PAGES_MESUREES = [
   "/login", "/register", "/mot-de-passe-oublie",
   "/communaute", "/referentiel", "/glossaire", "/licence",
   "/cgv", "/mentions-legales", "/confidentialite", "/tarifs", "/conditions-service",
   "/suppression-compte",
-  "/logiciel-maraichage", "/logiciel-micro-ferme", "/logiciel-permaculture",
-  "/logiciel-verger", "/logiciel-elevage", "/calendrier-semis",
-  "/assistant-ia-agricole", "/logiciel-arboriculture",
-  "/logiciel-elevage-volailles", "/planification-maraichage",
-  "/logiciel-elevage-ovin", "/logiciel-elevage-caprin",
-  "/logiciel-elevage-canin-felin", "/logiciel-elevage-equin",
-  "/logiciel-elevage-nac",
-  "/rotation-cultures-maraichage", "/itineraire-technique-maraichage",
-  "/registre-phytosanitaire",
-  "/logiciel-potager",
-  "/carnet-de-culture", "/plan-de-ferme",
-  "/registre-phytosanitaire-numerique", "/comparatif-logiciels-maraichage",
+  // Pages de la vitrine : la liste unique, pour qu'une nouvelle page soit mesurée d'office.
+  ...PAGES.map((page) => page.href),
   "/videos/un-matin-a-la-ferme",
 ]
 

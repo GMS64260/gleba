@@ -375,6 +375,8 @@ describe("types de champ du schéma : rien ne se perd ni ne bloque la restaurati
 
   it("la modération communautaire et les adhésions ne sont ni exportées ni réimportées", async () => {
     expect(manifeste.byClass.excluded).toEqual(expect.arrayContaining(["Signalement", "MembreExploitation", "MediaReferentiel"]))
+    // Ni un accès donné à une application, ni l'abonnement d'un appareil aux notifications.
+    expect(manifeste.byClass.excluded).toEqual(expect.arrayContaining(["ConnexionApplication", "ActionApplication", "PushSubscription"]))
     vi.clearAllMocks()
     mocks.findMany.mockImplementation(async (name: string) =>
       name === "signalement" ? [{ id: "sig-1", userId: "source", refType: "ESPECE", refId: "e1", motif: "doublon" }]

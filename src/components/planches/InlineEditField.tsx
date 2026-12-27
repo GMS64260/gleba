@@ -45,7 +45,9 @@ export function InlineEditField({
   const [isSaving, setIsSaving] = React.useState(false)
   const inputRef = React.useRef<HTMLInputElement | HTMLSelectElement>(null)
 
-  const displayValue = value !== null && value !== '' ? `${libelle ? libelle(String(value)) : value}${unit}` : placeholder
+  // Nombre écrit à la française (« 1,2 m »), sans séparateur de milliers : une année reste « 2027 ».
+  const texte = typeof value === 'number' ? String(value).replace('.', ',') : String(value ?? '')
+  const displayValue = value !== null && value !== '' ? `${libelle ? libelle(String(value)) : texte}${unit}` : placeholder
 
   React.useEffect(() => {
     if (isEditing && inputRef.current) {

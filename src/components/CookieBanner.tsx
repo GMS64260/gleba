@@ -12,6 +12,7 @@
  */
 
 import * as React from "react"
+import { usePathname } from "next/navigation"
 import { Cookie, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
@@ -67,6 +68,7 @@ async function persistConsent(choice: Omit<ConsentChoice, "date" | "essentiel" |
 }
 
 export function CookieBanner() {
+  const pathname = usePathname()
   const [open, setOpen] = React.useState(false)
   const [detail, setDetail] = React.useState(false)
   const [analytics, setAnalytics] = React.useState(false)
@@ -125,13 +127,14 @@ export function CookieBanner() {
     setOpen(false)
   }
 
-  if (!open) return null
+  // Sur la page d’accord d’une application, il couvrirait « Autoriser » et « Refuser » : il attend la page suivante.
+  if (!open || pathname?.startsWith("/oauth/")) return null
 
   return (
     <div
       role="dialog"
       aria-label="Bannière cookies"
-      className="fixed bottom-0 left-0 right-0 z-[100] border-t bg-white shadow-2xl"
+      className="fixed bottom-0 left-0 right-0 z-[100] border-t bg-white shadow-2xl lg:bottom-5 lg:left-auto lg:right-5 lg:w-[27rem] lg:rounded-xl lg:border"
     >
       <div className="container mx-auto px-4 py-3 max-w-4xl">
         <div className="flex items-start gap-3">

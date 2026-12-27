@@ -66,7 +66,7 @@ export function RotationControl({ angle, onChange, idPrefix }: RotationControlPr
         <ChampNombre
           id={inputId}
           inputMode="decimal"
-          step="0.5"
+          step="any"
           min={0}
           max={359.5}
           className="h-7 w-20 px-2 text-sm"

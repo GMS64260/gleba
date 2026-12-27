@@ -4,6 +4,7 @@ import { Crosshair, Map } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { formatNombre } from "@/lib/format-utils"
 
 interface ParcelleGeoData {
   id: string
@@ -24,6 +25,8 @@ interface ParcelleListProps {
   selectedId: string | null
   onSelect: (parcelle: ParcelleGeoData) => void
   onFlyTo: (parcelle: ParcelleGeoData) => void
+  /** Parcelles dont la fiche porte une saisie pas encore enregistrée. */
+  aEnregistrer?: readonly string[]
   className?: string
 }
 
@@ -46,12 +49,13 @@ export default function ParcelleList({
   selectedId,
   onSelect,
   onFlyTo,
+  aEnregistrer = [],
   className = '',
 }: ParcelleListProps) {
   // Formater la surface en hectares
   const formatSurface = (surface: number | null | undefined): string => {
     if (surface == null) return '--'
-    return `${surface.toFixed(2)} ha`
+    return `${formatNombre(surface, 2)} ha`
   }
 
   return (
@@ -95,9 +99,14 @@ export default function ParcelleList({
                           className="w-3 h-3 rounded-full flex-shrink-0"
                           style={{ backgroundColor: parcelle.couleur ?? '#16a34a' }}
                         />
-                        <span className="font-medium text-sm truncate">
+                        {/* Pour le clavier : son clic remonte à la carte, qui choisit la parcelle. */}
+                        <button
+                          type="button"
+                          aria-pressed={isSelected}
+                          className="truncate rounded text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
                           {parcelle.nom}
-                        </span>
+                        </button>
                       </div>
 
                       {/* Surface */}
@@ -111,6 +120,9 @@ export default function ParcelleList({
                           {USAGE_LABELS[parcelle.usage] ?? parcelle.usage}
                         </p>
                       )}
+                      {aEnregistrer.includes(parcelle.id) && (
+                        <p className="ml-5 text-xs text-amber-800">Fiche à enregistrer</p>
+                      )}
                     </div>
 
                     {/* Bouton centrer */}
@@ -123,6 +135,7 @@ export default function ParcelleList({
                         onFlyTo(parcelle)
                       }}
                       title="Centrer sur la parcelle"
+                      aria-label={`Centrer la carte sur ${parcelle.nom}`}
                     >
                       <Crosshair className="h-4 w-4" />
                     </Button>

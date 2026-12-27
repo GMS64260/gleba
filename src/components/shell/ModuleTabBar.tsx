@@ -119,6 +119,8 @@ export function ModuleTabBar({ tabs, activeTab, onTabChange, accent, actions }: 
                   title={tab.label}
                 >
                   <tab.icon className={`h-4 w-4 ${isActive ? a.icon : ""}`} />
+                  {/* Des icônes seules ne nomment rien : libellé court sur un écran de portable. */}
+                  <span className="2xl:hidden">{tab.shortLabel ?? tab.label}</span>
                   <span className="hidden 2xl:inline">{tab.label}</span>
                 </button>
               )

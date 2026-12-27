@@ -10,23 +10,31 @@ const etat = vi.hoisted(() => ({
 }))
 vi.mock("next/navigation", () => ({ useSearchParams: () => etat.recherche }))
 vi.mock("@/hooks/use-fond-plan", () => ({ useFondPlan: () => etat.fond }))
+vi.mock("@/hooks/use-exploitation", () => ({ useExploitation: () => ({ contexte: { tenantId: "ferme" }, peutEcrire: true }) }))
 vi.mock("@/components/meteo/PluviometriePlanche", () => ({ PluviometriePlanche: () => null }))
+vi.mock("@/hooks/use-acces-service", () => ({ useAccesService: () => ({ acces: { meteo: true } }) }))
 vi.mock("@/components/garden/garden3d", async () => {
   const React = await import("react")
   return {
     Garden3DView: ({ data, fond, onIndisponible }: Garden3DViewProps) => {
       React.useEffect(() => { if (etat.sansWebgl) onIndisponible?.() }, [onIndisponible])
-      return createElement("div", { "data-testid": "scene", "data-fond": String(!!fond) }, `${data.objets.length} objet, ${data.arbres.length} arbre`)
+      return createElement("div", { "data-testid": "scene", "data-fond": String(!!fond), "data-places": data.planches.map(p => `${p.posX};${p.posY}`).join(" ") }, `${data.objets.length} objet, ${data.arbres.length} arbre`)
     },
   }
 })
 
 import Jardin3DPage from "./page"
 import type { Garden3DViewProps } from "@/components/garden/garden3d"
+import { placerPlanches } from "@/lib/jardin/grille-planches"
 
 let enPanne: string[]
 let objets: unknown[]
+let planches: { id: string; nom: string; cultures: never[]; largeur?: number; longueur?: number; posX?: number | null; posY?: number | null }[]
 beforeEach(() => {
+  planches = [
+    { id: "p10", nom: "Planche 10", cultures: [] },
+    { id: "p2", nom: "Planche 2", cultures: [] },
+  ]
   enPanne = []
   objets = [{ id: 1, type: "serre" }]
   etat.sansWebgl = false
@@ -39,13 +47,23 @@ beforeEach(() => {
     if (url.startsWith("/api/objets-jardin")) return Response.json(objets)
     if (url.startsWith("/api/arbres")) return Response.json([{ id: 1, nom: "Pommier", type: "fruitier", envergure: 3, posX: 1, posY: 1 }])
     if (url === "/api/carte") return Response.json([])
-    return Response.json([
-      { id: "p10", nom: "Planche 10", cultures: [] },
-      { id: "p2", nom: "Planche 2", cultures: [] },
-    ])
+    return Response.json(planches)
   }))
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+describe("vue 3D : première lecture des cultures en panne", () => {
+  it("« Réessayer » disparaît sans perdre le focus, même sans planche à choisir", async () => {
+    enPanne = ["/api/jardin"]
+    render(createElement(Jardin3DPage))
+    const reessayer = await screen.findByRole("button", { name: "Réessayer" })
+    enPanne = []
+    reessayer.focus()
+    fireEvent.click(reessayer)
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Outils" }))
+    expect(await screen.findByRole("combobox", { name: /Choisir une planche/ })).toBeTruthy()
+  })
+})
 
 describe("vue 3D : ce qui manque est nommé", () => {
   it("nomme les couches en échec et ne relit qu'elles (FB-3A28HK)", async () => {
@@ -114,14 +132,47 @@ describe("vue 3D : commandes", () => {
     expect(document.activeElement).toBe(choix)
   })
 
-  it("replie les curseurs en faible hauteur, derrière une commande (FB-0RLSF0)", async () => {
+  it("en faible hauteur, replie les réglages et les outils du haut derrière deux commandes (FB-0RLSF0)", async () => {
     render(createElement(Jardin3DPage))
-    const bouton = await screen.findByLabelText("Curseurs de date et d'heure")
-    const reglages = document.getElementById(bouton.getAttribute("aria-controls")!)!
-    expect(reglages.contains(screen.getByLabelText("Faire défiler le temps"))).toBe(true)
-    expect(reglages.className).toBe("[@media(max-height:500px)]:hidden")
-    fireEvent.click(bouton)
-    expect(bouton.getAttribute("aria-expanded")).toBe("true")
-    expect(reglages.className).toBe("")
+    await screen.findByRole("combobox", { name: /Choisir une planche/ })
+    const commandees = (bouton: HTMLElement) => bouton.getAttribute("aria-controls")!.split(" ").map(id => document.getElementById(id)!)
+    const repliees = (bouton: HTMLElement) => commandees(bouton).map(zone => zone.className.split(" ").includes("[@media(max-height:500px)]:hidden"))
+    const reglages = screen.getByRole("button", { name: "Mois, année et heure" })
+    expect(repliees(reglages)).toEqual([true, true, true])
+    const outils = screen.getByRole("button", { name: "Outils" })
+    expect(repliees(outils)).toEqual([true, true])
+    const noms = ["Arrosage", "Étiquettes", "Rotation"].map(name => screen.getByRole("button", { name }))
+    expect(noms.every(bouton => commandees(outils)[1].contains(bouton))).toBe(true)
+
+    for (const bouton of [reglages, outils]) {
+      fireEvent.click(bouton)
+      expect(bouton.getAttribute("aria-expanded")).toBe("true")
+      expect(repliees(bouton)).not.toContain(true)
+    }
+
+    // Échap ferme d'abord la liste des planches, puis replie les outils.
+    const choix = screen.getByRole("combobox", { name: /Choisir une planche/ })
+    await waitFor(() => expect((choix as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.keyDown(choix, { key: "Enter" })
+    fireEvent.keyDown((await screen.findAllByRole("option"))[0], { key: "Escape" })
+    await waitFor(() => expect(screen.queryByRole("option")).toBeNull())
+    expect(outils.getAttribute("aria-expanded")).toBe("true")
+    fireEvent.keyDown(screen.getByRole("button", { name: "Étiquettes" }), { key: "Escape" })
+    expect(outils.getAttribute("aria-expanded")).toBe("false")
+    expect(document.activeElement).toBe(outils)
+  })
+})
+
+describe("vue 3D : planches jamais placées sur le plan", () => {
+  it("prennent la même place qu'en 2D au lieu de s'empiler à l'origine", async () => {
+    // Trois planches créées depuis Maraîchage, sans passer par le plan.
+    planches = ["A1", "A2", "A3"].map(nom => ({ id: nom, nom, cultures: [], largeur: 0.8, longueur: 10, posX: null, posY: null }))
+    render(createElement(Jardin3DPage))
+    const places = () => screen.getByTestId("scene").dataset.places!.split(" ").filter(Boolean)
+    await screen.findByTestId("scene")
+    await waitFor(() => expect(places()).toHaveLength(3))
+    expect(new Set(places()).size).toBe(3)
+    const attendues = placerPlanches(planches.map(p => ({ ...p, posX: null, posY: null }))).planches
+    expect(places()).toEqual(attendues.map(p => `${p.posX};${p.posY}`))
   })
 })

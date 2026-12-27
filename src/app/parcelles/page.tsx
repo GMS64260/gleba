@@ -117,6 +117,7 @@ export default function ParcellesPage() {
   const { toast } = useToast()
   const [data, setData] = React.useState<ParcelleWithRelations[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  const [erreurChargement, setErreurChargement] = React.useState(false)
   const [dialogOpen, setDialogOpen] = React.useState(false)
   const [editingParcelle, setEditingParcelle] = React.useState<ParcelleWithRelations | null>(null)
   const [deletingParcelle, setDeletingParcelle] = React.useState<ParcelleWithRelations | null>(null)
@@ -129,7 +130,9 @@ export default function ParcellesPage() {
       if (!res.ok) throw new Error("Erreur chargement")
       const result = await res.json()
       setData(Array.isArray(result) ? result : [])
+      setErreurChargement(false)
     } catch {
+      setErreurChargement(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les parcelles" })
     } finally {
       setIsLoading(false)
@@ -198,6 +201,10 @@ export default function ParcellesPage() {
     if (saved) fetchData()
   }
 
+  // Lecture en échec : ne pas annoncer une ferme sans parcelle.
+  const messageVide = erreurChargement
+    ? "Les parcelles n'ont pas pu être chargées. Utilisez Actualiser pour réessayer."
+    : "Aucune parcelle trouvée. Cliquez sur Ajouter pour créer la première."
   const totalSurface = data.reduce((sum, p) => sum + (p.surface || 0), 0)
 
   return (
@@ -226,7 +233,9 @@ export default function ParcellesPage() {
               </Button>
             </Link>
             <span className="min-w-0 whitespace-normal break-words text-sm text-muted-foreground">
-              {data.length} parcelle{data.length > 1 ? "s" : ""} {totalSurface > 0 && `\u2022 ${totalSurface.toFixed(2)} ha total`}
+              {erreurChargement && data.length === 0
+                ? "Parcelles non chargées"
+                : <>{data.length} parcelle{data.length > 1 ? "s" : ""} {totalSurface > 0 && `\u2022 ${formatSurface(totalSurface)} au total`}</>}
             </span>
           </div>
         </div>
@@ -245,14 +254,14 @@ export default function ParcellesPage() {
             onRowEdit={handleEdit}
             onRowDelete={handleDelete}
             searchPlaceholder="Rechercher une parcelle..."
-            emptyMessage="Aucune parcelle trouvée. Cliquez sur Ajouter pour créer la première."
+            emptyMessage={messageVide}
           />
         </div>
 
         {/* Mobile: Cards */}
         <div className="md:hidden space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-sm text-muted-foreground">{data.length} résultat(s)</span>
+            <span className="text-sm text-muted-foreground">{erreurChargement && data.length === 0 ? "" : `${data.length} résultat${data.length > 1 ? "s" : ""}`}</span>
             <Button size="sm" onClick={handleAdd}>
               <Plus className="h-4 w-4 mr-2" />
               Ajouter
@@ -266,7 +275,8 @@ export default function ParcellesPage() {
             </div>
           ) : data.length === 0 ? (
             <div className="text-center py-12 text-muted-foreground">
-              Aucune parcelle trouvée. Cliquez sur Ajouter pour créer la première.
+              <p>{erreurChargement ? "Les parcelles n'ont pas pu être chargées." : messageVide}</p>
+              {erreurChargement && <Button variant="outline" className="mt-3 min-h-11" onClick={fetchData}>Réessayer</Button>}
             </div>
           ) : (
             data.map((p) => (

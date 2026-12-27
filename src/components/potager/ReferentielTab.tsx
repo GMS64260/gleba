@@ -24,6 +24,9 @@ import {
   type FiltreOrigineValue,
 } from "@/components/referentiel/catalogue-communaute"
 import { formatRendement, libelleTypeEspece } from "@/lib/validations/espece"
+import { MentionVariete } from "@/components/referentiel/MentionVariete"
+import { lienVarieteFicheEspece } from "@/lib/especes/fiche-url"
+import { filtrerEspecesParRecherche, type VarieteRecherchable } from "@/lib/especes/recherche-varietes"
 
 const ESPECE_TYPES = [
   { value: "all", label: "Tous", icon: Leaf },
@@ -62,6 +65,10 @@ interface EspeceWithRelations {
   categorie: string | null
   famille: { id: string; couleur: string | null; nomFr: string | null } | null
   _count: { varietes: number; cultures: number }
+  // Variétés visibles (id, nom) jointes par l'API pour la recherche.
+  varietesVisibles?: VarieteRecherchable[]
+  // Variété qui a fait remonter la ligne (recherche), pour la mention et le lien.
+  varieteTrouvee?: VarieteRecherchable | null
 }
 
 function BesoinsEau({ val }: { val: number | null }) {
@@ -81,7 +88,9 @@ function BesoinsEau({ val }: { val: number | null }) {
 
 const columns: ColumnDef<EspeceWithRelations>[] = [
   {
-    accessorKey: "id",
+    // La recherche et le tri portent sur le nom affiché, pas sur la clé.
+    id: "espece",
+    accessorFn: (espece) => espece.nom ?? espece.id,
     header: "Espèce",
     cell: ({ row }) => {
       const espece = row.original
@@ -95,6 +104,7 @@ const columns: ColumnDef<EspeceWithRelations>[] = [
             <div className="w-3 h-3 rounded-full" style={{ backgroundColor: couleur }} />
           )}
           <span className="font-medium">{espece.nom ?? espece.id}</span>
+          <MentionVariete variete={espece.varieteTrouvee} />
         </div>
       )
     },
@@ -183,20 +193,26 @@ export function ReferentielTab({ year }: ReferentielTabProps) {
   const [data, setData] = React.useState<EspeceWithRelations[]>([])
   const [filteredData, setFilteredData] = React.useState<EspeceWithRelations[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  const [echec, setEchec] = React.useState(false)
   const [selectedType, setSelectedType] = React.useState("all")
   // Filtre par origine (catalogue communautaire) : Tout / Gleba / Communauté / Mes espèces
   const [filtreOrigine, setFiltreOrigine] = React.useState<FiltreOrigineValue>("tout")
+  // Recherche pilotée ici (et non par le filtre interne du tableau) pour trouver
+  // aussi une espèce par le nom d'une de ses variétés.
+  const [recherche, setRecherche] = React.useState("")
 
   const fetchData = React.useCallback(async () => {
     setIsLoading(true)
     try {
-      const response = await fetch(`/api/especes?pageSize=500&annee=${year}`)
+      const response = await fetch(`/api/especes?pageSize=500&annee=${year}&varietes=1`)
       if (!response.ok) throw new Error("Erreur")
       const result = await response.json()
       const items = Array.isArray(result) ? result : result.data || []
       setData(items)
       setFilteredData(items)
+      setEchec(false)
     } catch {
+      setEchec(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les espèces" })
     } finally {
       setIsLoading(false)
@@ -228,7 +244,10 @@ export function ReferentielTab({ year }: ReferentielTabProps) {
   )
 
   // Filtre client par origine (combiné au filtre de type).
-  const displayedData = filtrerParOrigine(filteredData, filtreOrigine, proprietaireId)
+  const displayedData = React.useMemo(
+    () => filtrerEspecesParRecherche(filtrerParOrigine(filteredData, filtreOrigine, proprietaireId), recherche),
+    [filteredData, filtreOrigine, proprietaireId, recherche],
+  )
 
   return (
     <div className="space-y-4">
@@ -243,7 +262,7 @@ export function ReferentielTab({ year }: ReferentielTabProps) {
               className="flex items-center gap-1"
             >
               <Icon className="h-4 w-4" />
-              <span className="hidden sm:inline">{label}</span>
+              <span>{label}</span>
             </TabsTrigger>
           ))}
         </TabsList>
@@ -260,10 +279,18 @@ export function ReferentielTab({ year }: ReferentielTabProps) {
         pageSize={50}
         onAdd={() => router.push("/maraichage/especes/new")}
         onRefresh={fetchData}
-        onRowClick={(row) => router.push(`/maraichage/especes/${encodeURIComponent(row.id)}`)}
+        onSearch={setRecherche}
+        searchValue={recherche}
+        onRowClick={(row) =>
+          router.push(
+            row.varieteTrouvee
+              ? lienVarieteFicheEspece(row.id, row.varieteTrouvee.id)
+              : `/maraichage/especes/${encodeURIComponent(row.id)}`,
+          )
+        }
         onRowEdit={(row) => router.push(`/maraichage/especes/${encodeURIComponent(row.id)}`)}
-        searchPlaceholder="Rechercher une espèce..."
-        emptyMessage="Aucune espèce trouvée."
+        searchPlaceholder="Espèce ou variété..."
+        emptyMessage={echec ? "Les espèces n’ont pas pu être chargées. Utilisez Actualiser pour réessayer." : "Aucune espèce trouvée."}
       />
     </div>
   )

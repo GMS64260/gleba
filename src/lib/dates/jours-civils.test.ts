@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { datesDepuisItp, semaineSemisEffective, type DatesCycle, type SemainesItp } from '@/lib/cultures/dates-itp'
 import { formatSemaine } from '@/lib/assistant-helpers'
 import { jourLocalISO } from '@/lib/jour-civil'
-import { decalageUnAnPlusTard, decalerJoursCivils, ecartJoursCivils, rangJourAnnee } from './jours-civils'
+import { decalerJoursCivils, ecartJoursCivils, rangJourAnnee } from './jours-civils'
 
 // Les dates sont locales au processus : lancer aussi cette suite avec
 // TZ=Europe/Paris pour couvrir les changements d’heure, et avec TZ=UTC.
@@ -79,26 +79,8 @@ describe('rangJourAnnee', () => {
   })
 })
 
-// D376 — barre de temps de la vue 3D : le jour affiché se compte en jours
-// civils, et « +1 an » suit la règle du plan 2D (setFullYear).
-describe(`pas de la barre de temps 3D — ${fuseau}`, () => {
-  it('mène du 1er décembre 2026 au 1er décembre 2028 en deux « +1 an », 29 février compris', () => {
-    const ouverture = new Date(2026, 11, 1, 10)
-    const premier = decalageUnAnPlusTard(ouverture, 0)
-    const second = decalageUnAnPlusTard(ouverture, premier)
-    expect(premier).toBe(365)
-    expect(second).toBe(731)
-    expect(jourLocalISO(decalerJoursCivils(ouverture, premier))).toBe('2027-12-01')
-    expect(jourLocalISO(decalerJoursCivils(ouverture, second))).toBe('2028-12-01')
-  })
-
-  it('compte 366 jours du 1er mars 2027 au 1er mars 2028, et mène le 29 février au 1er mars', () => {
-    const ouverture = new Date(2027, 2, 1, 10)
-    expect(decalageUnAnPlusTard(ouverture, 0)).toBe(366)
-    const bissextile = new Date(2028, 1, 29, 10)
-    expect(jourLocalISO(decalerJoursCivils(bissextile, decalageUnAnPlusTard(bissextile, 0)))).toBe('2029-03-01')
-  })
-
+// D376 — le jour affiché par la vue 3D se compte en jours civils.
+describe(`décalage en jours civils — ${fuseau}`, () => {
   it("garde le jour civil à travers les changements d'heure, ouverture tardive comprise", () => {
     const tard = new Date(2026, 11, 1, 23, 30)
     expect(jourLocalISO(decalerJoursCivils(tard, 120))).toBe('2027-03-31')

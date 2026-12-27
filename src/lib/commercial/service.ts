@@ -19,6 +19,7 @@ export const relationsDocument = {
   facture: { select: { id: true, numero: true, statut: true } },
   devisOrigine: { select: { id: true, numero: true } },
   bonLivraison: { select: { id: true, numero: true, statut: true } },
+  commandeClient: { select: { id: true } },
 } satisfies Prisma.DocumentCommercialInclude
 export type DocumentComplet = Prisma.DocumentCommercialGetPayload<{ include: typeof relationsDocument }>
 
@@ -80,15 +81,26 @@ async function numeroDocument(tx: Tx, userId: string, type: string) {
   return `${prefixe}${String(n).padStart(4, '0')}`
 }
 
-export async function creerDocument(userId: string, cle: string, contenu: ContenuDocument) {
+async function verifierCommandeSansBon(tx: Tx, userId: string, commandeId: string, type: string) {
+  await tx.$queryRaw`SELECT id FROM commandes_clients WHERE id = ${commandeId} AND user_id = ${userId} FOR UPDATE`
+  const commande = await tx.commandeClient.findFirst({ where: { id: commandeId, userId }, select: { bon: { select: { statut: true } } } })
+  if (!commande) throw new ErreurCommerciale('Commande introuvable', 404)
+  if (type !== 'livraison') throw new ErreurCommerciale('Une commande se livre avec un bon de livraison', 400)
+  if (commande.bon && !['annule', 'retourne'].includes(commande.bon.statut)) throw new ErreurCommerciale('Cette commande a déjà son bon de livraison. Ouvrez-le depuis l’écran Commandes.')
+}
+
+/** `commandeId` : commande d'un client (#14) dont ce bon est né. Une commande n'a qu'un bon en cours. */
+export async function creerDocument(userId: string, cle: string, contenu: ContenuDocument, commandeId?: string) {
   return prisma.$transaction(async (tx) => {
     // Sérialise le double envoi avant tout effet ; une reprise rend le même brouillon.
     await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`${userId}:${cle}`}, 0))`
     const existant = await tx.documentCommercial.findUnique({ where: { userId_cleCreation: { userId, cleCreation: cle } }, include: relationsDocument })
     if (existant) return existant
+    if (commandeId) await verifierCommandeSansBon(tx, userId, commandeId, contenu.type)
     const { lignes, ...data } = await preparer(tx, userId, contenu)
     return tx.documentCommercial.create({ data: {
       ...data, userId, cleCreation: cle, numero: `BR-${cle}`,
+      ...(commandeId && { commandeClient: { connect: { id: commandeId } } }),
       lignes: { create: lignes },
     }, include: relationsDocument })
   }, { timeout: 15_000 })
@@ -127,6 +139,8 @@ export async function agirSurDocument(userId: string, id: string, action: string
       data.dateLivraison = dateCivile(livraison)
       await sortirStockCommercial(tx, userId, d.lignes, { documentId: d.id, numero: d.numero, date: dateCivile(livraison), confirmerLaitEcarte: confirmations.laitEcarte === true, confirmerStockPromis: confirmations.stockPromis === true })
     }
+    // Le bon livré clôt la commande du client dont il est né.
+    if (action === 'livrer') await tx.commandeClient.updateMany({ where: { userId, bonId: d.id, statut: { in: ['a_confirmer', 'confirmee'] } }, data: { statut: 'livree', ...INCREMENT_VERSION } })
     if (action === 'retourner') await retournerStockCommercial(tx, userId, { documentId: d.id })
     return tx.documentCommercial.update({ where: { id }, data, include: relationsDocument })
   })

@@ -26,9 +26,10 @@ export const MESSAGES_REFUS_DEMO = {
   supprimerCompte: `${PARTAGE} : il ne peut pas être supprimé. Créez un compte gratuit pour essayer cette action sur votre propre ferme.`,
   importer: `${PARTAGE} : on ne peut pas y importer de données, elles remplaceraient celles de la ferme de démonstration. Créez un compte gratuit pour importer vos données.`,
   motDePasse: `${PARTAGE} : son mot de passe ne peut pas être changé, sinon les visiteurs suivants ne pourraient plus entrer. Créez un compte gratuit pour choisir votre mot de passe.`,
+  doubleAuthentification: `${PARTAGE} : la double authentification ne peut pas y être activée, les visiteurs suivants ne pourraient plus entrer. Créez un compte gratuit pour protéger le vôtre.`,
   exploitation: `${PARTAGE} : l'identité de son exploitation (nom, SIRET, coordonnées) est figée, elle s'imprime sur les factures de démonstration. Créez un compte gratuit pour renseigner la vôtre.`,
   inviterMembre: `${PARTAGE} : il ne peut pas inviter de membres, un courriel partirait au nom de la ferme de démonstration. Créez un compte gratuit pour inviter votre équipe.`,
-  jetonApi: `${PARTAGE} : son jeton d'accès (MCP) ne se génère ni ne se révoque, il est commun à tous les visiteurs. Créez un compte gratuit pour obtenir le vôtre.`,
+  applications: `${PARTAGE} : aucune application (Claude, ChatGPT…) ne s'y connecte, elle resterait ouverte aux visiteurs suivants. Créez un compte gratuit pour connecter la vôtre.`,
   connecteurCapteurs: `${PARTAGE} : on ne peut pas y brancher de capteurs, leurs mesures s'afficheraient chez tous les visiteurs. Créez un compte gratuit pour connecter les vôtres.`,
   envoiFichier: `${PARTAGE} : on ne peut pas y déposer de fichier ni de photo, ils seraient visibles de tous les visiteurs. Créez un compte gratuit pour joindre vos pièces et vos photos.`,
   /** Encadré de la « Zone de danger » de l'écran Paramètres (vider + supprimer). */

@@ -7,9 +7,11 @@
 import * as React from "react"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
+import { ChampsStockVariete } from "./champsStockVariete"
+import { useDevise } from "@/hooks/use-devise"
 import { useExploitation } from "@/hooks/use-exploitation"
 import Link from "next/link"
-import { useRouter, useParams } from "next/navigation"
+import { useRouter, useParams, useSearchParams } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { ArrowLeft, Leaf, Save, Trash2, Plus, Pencil, MessageSquare, CheckCircle2, ArrowDownWideNarrow } from "lucide-react"
 import { useForm } from "react-hook-form"
@@ -57,12 +59,14 @@ import { PeriodeSemainesField } from "@/components/referentiel/PeriodeSemainesFi
 import { libellePeriodeSemainesCourt } from "@/lib/semaines-lisibles"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
+import { decoderSegment } from "@/lib/segment-adresse"
 import { confirmDialog } from "@/lib/global-dialog"
 import { MESSAGE_FICHE_NON_ENREGISTREE, envoyerFiche, useVersionFiche } from "@/hooks/use-version-fiche"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import {
   ANCRE_CHEZ_MOI,
   estOngletFicheEspece,
+  PARAM_VARIETE,
   type OngletFicheEspece,
 } from "@/lib/especes/fiche-url"
 import {
@@ -87,11 +91,14 @@ import {
   uniteQuantiteRecolte,
   type UniteQuantite,
 } from "@/lib/recolte/projection"
-import { formatQuantite, formatQuantiteParUnite } from "@/lib/recolte/quantites"
+import { formatQuantite, formatQuantiteParUnite, saisieQuantite } from "@/lib/recolte/quantites"
+import { formaterStockGrainesVariete } from "@/lib/stocks/affichage-stock-variete"
 import { StarRating } from "@/components/avis/StarRating"
 import { AvisDialog } from "@/components/avis/AvisDialog"
+import { ErreurChargementPlanification } from "@/components/maraichage/SelecteurAnneePlanification"
 import type { AvisStatsListe } from "@/lib/avis/types"
 import { valeurRenseignee } from "@/lib/referentiel-valeur"
+import { PROPRIETAIRE_COMMUNAUTE } from "@/lib/referentiel-communaute"
 import {
   useReferentielActions,
   OrigineControls,
@@ -99,6 +106,7 @@ import {
   filtrerParOrigine,
   type FiltreOrigineValue,
 } from "@/components/referentiel/catalogue-communaute"
+import { AvisConsultation, usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 /** Ce que somme le stock de l'espèce (modèle de stock unique : la somme des lots). */
 function phraseLotsEnStock(lots: number): string {
@@ -130,9 +138,11 @@ interface Variete {
   dureeFloraison: number | null
   nbGrainesG: number | null
   prixGraine: number | null
+  unitePrixGraine: string | null
   // Stock de l'utilisateur connecté (`UserStockVariete`), le même que
   // Planification > Stocks ; la variété n'a pas de stock propre (cmv29j6q7).
   userStockGraines: number | null
+  userStockNbGraines: number | null
   userStockPlants: number | null
   bio: boolean
   description: string | null
@@ -152,34 +162,41 @@ const EMPTY_VARIETE_FORM = {
   dureeFloraison: "",
   nbGrainesG: "",
   prixGraine: "",
+  unitePrixGraine: "",
   stockGraines: "",
+  stockNbGraines: "",
   stockPlants: "",
   description: "",
 }
 
 export default function EditEspecePage() {
+  const peutEcrire = usePeutEcrire()
   const router = useRouter()
   const params = useParams()
-  const especeId = decodeURIComponent(params.id as string)
+  const especeId = decoderSegment(params.id as string)
   const { toast } = useToast()
   const { data: session } = useSession()
   const currentUserId = (session?.user as { id?: string } | undefined)?.id
   const { contexte } = useExploitation()
+  const devise = useDevise()
   const proprietaireId = contexte?.tenantId
   const [familles, setFamilles] = React.useState<{ id: string }[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const versionFiche = useVersionFiche()
 
-  // L'URL porte l'onglet (`?tab=`, lu au montage, réécrit par
-  // history.replaceState pour ne pas remonter la page par le routeur) ; la
-  // saisie de récolte ouvre la carte « Chez moi » (`lienChezMoiEspece`).
+  // L'URL porte l'onglet (`?tab=`), réécrit par history.replaceState pour ne
+  // pas remonter la page par le routeur ; la saisie de récolte ouvre la carte
+  // « Chez moi » (`lienChezMoiEspece`). On suit l'adresse, pas seulement celle
+  // du montage : depuis la fiche Tomate, la recherche globale mène à une
+  // variété de tomate sans quitter la page.
+  const parametresUrl = useSearchParams()
   const [onglet, setOnglet] = React.useState<OngletFicheEspece>("general")
   const ancreTraitee = React.useRef(false)
   React.useEffect(() => {
-    const demande = new URLSearchParams(window.location.search).get("tab")
+    const demande = parametresUrl.get("tab")
     if (estOngletFicheEspece(demande)) setOnglet(demande)
-  }, [])
+  }, [parametresUrl])
   React.useEffect(() => {
     if (isLoading || ancreTraitee.current) return
     if (window.location.hash !== `#${ANCRE_CHEZ_MOI}` || onglet !== "recolte") return
@@ -188,18 +205,30 @@ export default function EditEspecePage() {
       document.getElementById(ANCRE_CHEZ_MOI)?.scrollIntoView({ block: "start" })
     })
   }, [isLoading, onglet])
+  // `?variete=<id>` (lien depuis Stocks ou la recherche) : défilement jusqu'à la
+  // ligne de la variété, surlignée quelques secondes. L'onglet vient de `?tab=varietes`.
+  const [varieteSurlignee, setVarieteSurlignee] = React.useState<string | null>(null)
+  const [varieteDemandee, setVarieteDemandee] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    const demande = parametresUrl.get(PARAM_VARIETE)
+    if (demande) setVarieteDemandee(demande)
+  }, [parametresUrl])
   const changerOnglet = (valeur: string) => {
     if (!estOngletFicheEspece(valeur)) return
     setOnglet(valeur)
     const url = new URL(window.location.href)
     if (valeur === "general") url.searchParams.delete("tab")
     else url.searchParams.set("tab", valeur)
+    url.searchParams.delete(PARAM_VARIETE)
     url.hash = ""
-    window.history.replaceState(window.history.state, "", url.toString())
+    // État `null` : Next voit la nouvelle adresse (avec son propre état, il garde l'ancienne).
+    window.history.replaceState(null, "", url.toString())
   }
 
   // Variétés
   const [varietes, setVarietes] = React.useState<Variete[]>([])
+  // Un échec ne doit pas se lire comme « aucune variété ».
+  const [varietesIllisibles, setVarietesIllisibles] = React.useState(false)
   const [fournisseurs, setFournisseurs] = React.useState<{ id: string }[]>([])
   const [showVarieteDialog, setShowVarieteDialog] = React.useState(false)
   const [editingVariete, setEditingVariete] = React.useState<Variete | null>(null)
@@ -212,6 +241,8 @@ export default function EditEspecePage() {
   const [filtreOrigine, setFiltreOrigine] = React.useState<FiltreOrigineValue>("tout")
   // Nom affiché de l'espèce : = id pour l'officiel, `nom` pour le perso (id=cuid).
   const [especeNom, setEspeceNom] = React.useState<string>(especeId)
+  // Auteur : null pour le catalogue Gleba, un marqueur pour l'espèce d'un autre membre.
+  const [especeAuteur, setEspeceAuteur] = React.useState<string | null>(null)
   /**
    * Unité du rendement de CETTE espèce, telle qu'elle est stockée.
    *
@@ -229,12 +260,35 @@ export default function EditEspecePage() {
 
   // Charge les variétés via /api/varietes (superset enrichi des stats d'avis via avis=1).
   const reloadVarietes = React.useCallback(async () => {
-    const res = await fetch(`/api/varietes?especeId=${encodeURIComponent(especeId)}&pageSize=500&avis=1`)
-    const json = await res.json()
-    setVarietes(json.data || [])
+    try {
+      const res = await fetch(`/api/varietes?especeId=${encodeURIComponent(especeId)}&pageSize=500&avis=1`)
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const json = await res.json()
+      setVarietes(json.data || [])
+      setVarietesIllisibles(false)
+    } catch {
+      setVarietesIllisibles(true)
+    }
   }, [especeId])
 
   const actions = useReferentielActions("/api/varietes", reloadVarietes, toast)
+
+  React.useEffect(() => {
+    const id = varieteDemandee
+    if (!id || onglet !== "varietes" || !varietes.some((v) => v.id === id)) return
+    setVarieteDemandee(null)
+    // Un filtre « Mes variétés » resté posé cacherait la ligne demandée.
+    setFiltreOrigine("tout")
+    setVarieteSurlignee(id)
+    // La demande est servie : la même variété, cherchée de nouveau, y ramène.
+    const url = new URL(window.location.href)
+    url.searchParams.delete(PARAM_VARIETE)
+    window.history.replaceState(null, "", url.toString())
+    requestAnimationFrame(() => {
+      document.getElementById(`variete-${id}`)?.scrollIntoView({ block: "center" })
+    })
+    setTimeout(() => setVarieteSurlignee((encours) => (encours === id ? null : encours)), 4000)
+  }, [varietes, onglet, varieteDemandee])
 
   const varietesAffichees = React.useMemo(() => {
     const filtrees = filtrerParOrigine(varietes, filtreOrigine, proprietaireId)
@@ -429,6 +483,7 @@ export default function EditEspecePage() {
         setFamilles(Array.isArray(famillesData) ? famillesData : [])
         versionFiche.retenir(especeData)
         setEspeceNom(especeData.nom ?? especeId)
+        setEspeceAuteur(especeData.userId ?? null)
         setEspeceType(especeData.type ?? null)
         setUniteRendementEspece(
           especeData.uniteRendement ?? uniteRendementParType(especeData.type)
@@ -453,6 +508,8 @@ export default function EditEspecePage() {
         void reloadVarietes()
         setFournisseurs(fournisseursData.data || fournisseursData || [])
         form.reset({
+          // Seule une espèce personnelle se renomme (règle du serveur).
+          ...(especeData.userId ? { nom: especeData.nom ?? especeId } : {}),
           familleId: especeData.familleId || null,
           nomLatin: especeData.nomLatin || null,
           // `??` et non `||` sur les nombres : 0 est une valeur (rendement à 0 kg,
@@ -516,7 +573,7 @@ export default function EditEspecePage() {
 
       toast({
         title: "Espèce modifiée",
-        description: `L'espece "${especeNom}" a été mise à jour`,
+        description: `L'espèce « ${data.nom ?? especeNom} » a été mise à jour`,
       })
       router.push("/maraichage/especes")
     } catch (error) {
@@ -531,7 +588,7 @@ export default function EditEspecePage() {
   }
 
   const handleDelete = async () => {
-    if (!(await confirmDialog(`Supprimer l'espece "${especeNom}" ?`))) return
+    if (!(await confirmDialog(`Supprimer l'espèce "${especeNom}" ?`))) return
 
     try {
       const response = await fetch(`/api/especes/${encodeURIComponent(especeId)}`, {
@@ -545,7 +602,7 @@ export default function EditEspecePage() {
 
       toast({
         title: "Espèce supprimée",
-        description: `L'espece "${especeNom}" a été supprimée`,
+        description: `L'espèce "${especeNom}" a été supprimée`,
       })
       router.push("/maraichage/especes")
     } catch (error) {
@@ -566,7 +623,7 @@ export default function EditEspecePage() {
   const openEditVariete = (v: Variete) => {
     setEditingVariete(v)
     setVarieteForm({
-      id: v.id,
+      id: v.nom ?? v.id,
       fournisseurId: v.fournisseurId || "",
       bio: v.bio,
       semaineRecolte: v.semaineRecolte?.toString() || "",
@@ -575,7 +632,9 @@ export default function EditEspecePage() {
       dureeFloraison: v.dureeFloraison?.toString() || "",
       nbGrainesG: v.nbGrainesG?.toString() || "",
       prixGraine: v.prixGraine?.toString() || "",
+      unitePrixGraine: v.unitePrixGraine ?? "",
       stockGraines: v.userStockGraines?.toString() || "",
+      stockNbGraines: v.userStockNbGraines?.toString() || "",
       stockPlants: v.userStockPlants?.toString() || "",
       description: valeurRenseignee(v.description) ?? "",
     })
@@ -586,6 +645,10 @@ export default function EditEspecePage() {
   // sont modifiables que par son auteur ou un admin ; son STOCK, lui, est
   // propre à chaque compte et toujours modifiable ici.
   const estAdmin = (session?.user as { role?: string } | undefined)?.role === "ADMIN"
+  // Même règle que le serveur. Une fiche partagée se consulte : la proposer en
+  // modification faisait remplir l'écran pour un refus à l'enregistrement.
+  const especeAMoi = especeAuteur !== null && especeAuteur !== PROPRIETAIRE_COMMUNAUTE
+  const peutModifierEspece = peutEcrire && (estAdmin || especeAMoi)
   const peutModifierCatalogue = (v: Variete) => estAdmin || (!!v.userId && v.userId === currentUserId)
 
   const enregistrerStockVariete = async (varieteId: string) => {
@@ -597,6 +660,7 @@ export default function EditEspecePage() {
         type: "variete",
         id: varieteId,
         stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
+        stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
         stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
       }),
     })
@@ -624,6 +688,8 @@ export default function EditEspecePage() {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            // Seule une variété personnelle se renomme (règle du serveur).
+            ...(editingVariete.userId ? { nom: varieteForm.id.trim() } : {}),
             especeId,
             fournisseurId: varieteForm.fournisseurId || null,
             bio: varieteForm.bio,
@@ -633,7 +699,9 @@ export default function EditEspecePage() {
             dureeFloraison: varieteForm.dureeFloraison ? parseInt(varieteForm.dureeFloraison) : null,
             nbGrainesG: varieteForm.nbGrainesG ? parseFloat(varieteForm.nbGrainesG) : null,
             prixGraine: varieteForm.prixGraine ? parseFloat(varieteForm.prixGraine) : null,
+            unitePrixGraine: varieteForm.unitePrixGraine || null,
             stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
+            stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
             stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
             description: varieteForm.description || null,
             // Version de la variété ouverte : le serveur refuse si elle a été modifiée ailleurs.
@@ -670,7 +738,9 @@ export default function EditEspecePage() {
             dureeFloraison: varieteForm.dureeFloraison ? parseInt(varieteForm.dureeFloraison) : null,
             nbGrainesG: varieteForm.nbGrainesG ? parseFloat(varieteForm.nbGrainesG) : null,
             prixGraine: varieteForm.prixGraine ? parseFloat(varieteForm.prixGraine) : null,
+            unitePrixGraine: varieteForm.unitePrixGraine || null,
             stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
+            stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
             stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
             description: varieteForm.description || null,
           }),
@@ -696,7 +766,7 @@ export default function EditEspecePage() {
   }
 
   const handleVarieteDelete = async (v: Variete) => {
-    if (!(await confirmDialog(`Supprimer la variete "${v.nom ?? v.id}" ?`))) return
+    if (!(await confirmDialog(`Supprimer la variété "${v.nom ?? v.id}" ?`))) return
     try {
       const res = await fetch(`/api/varietes/${encodeURIComponent(v.id)}`, {
         method: "DELETE",
@@ -745,19 +815,27 @@ export default function EditEspecePage() {
           </Link>
           <div className="flex items-center gap-2">
             <Leaf className="h-6 w-6 text-emerald-600" />
-            <h1 className="text-xl font-bold">Modifier : {especeNom}</h1>
+            <h1 className="text-xl font-bold">{peutModifierEspece ? `Modifier : ${especeNom}` : especeNom}</h1>
           </div>
         </div>
-        <Button variant="destructive" size="sm" onClick={handleDelete}>
-          <Trash2 className="h-4 w-4 mr-2" />
-          Supprimer
-        </Button>
+        {peutModifierEspece && (
+          <Button variant="destructive" size="sm" onClick={handleDelete}>
+            <Trash2 className="h-4 w-4 mr-2" />
+            Supprimer
+          </Button>
+        )}
       </PageToolbar>
 
       {/* Form */}
       <main className="container mx-auto px-4 py-6 max-w-4xl">
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+            {!peutEcrire ? <AvisConsultation /> : !peutModifierEspece && (
+              <p className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+                Cette fiche est partagée entre toutes les fermes : elle se consulte seulement. Vos propres
+                rendement, objectif et stock se règlent dans l&apos;onglet Récolte, carte « Chez moi ».
+              </p>
+            )}
             <Tabs value={onglet} onValueChange={changerOnglet} className="w-full">
               <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 sm:grid sm:grid-cols-7">
                 <TabsTrigger value="general">Général</TabsTrigger>
@@ -771,15 +849,32 @@ export default function EditEspecePage() {
 
               {/* Onglet General */}
               <TabsContent value="general">
+                <fieldset disabled={!peutModifierEspece} className="contents">
                 <Card>
                   <CardHeader>
                     <CardTitle>Informations générales</CardTitle>
                   </CardHeader>
                   <CardContent className="space-y-4">
-                    <div className="p-3 bg-muted rounded-md">
-                      <p className="text-sm text-muted-foreground">Nom de l&apos;espèce</p>
-                      <p className="font-medium">{especeNom}</p>
-                    </div>
+                    {peutModifierEspece && especeAuteur !== null ? (
+                      <FormField
+                        control={form.control}
+                        name="nom"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Nom de l&apos;espèce *</FormLabel>
+                            <FormControl>
+                              <Input {...field} value={field.value ?? ""} />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    ) : (
+                      <div className="p-3 bg-muted rounded-md">
+                        <p className="text-sm text-muted-foreground">Nom de l&apos;espèce</p>
+                        <p className="font-medium">{especeNom}</p>
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-2 gap-4">
                       <FormField
@@ -968,10 +1063,12 @@ export default function EditEspecePage() {
                     />
                   </CardContent>
                 </Card>
+                </fieldset>
               </TabsContent>
 
               {/* Onglet Culture */}
               <TabsContent value="culture">
+                <fieldset disabled={!peutModifierEspece} className="contents">
                 <Card>
                   <CardHeader>
                     <CardTitle>Paramètres de culture</CardTitle>
@@ -1253,10 +1350,12 @@ export default function EditEspecePage() {
                     />
                   </CardContent>
                 </Card>
+                </fieldset>
               </TabsContent>
 
               {/* Onglet Recolte */}
               <TabsContent value="recolte">
+                <fieldset disabled={!peutModifierEspece} className="contents">
                 <Card>
                   <CardHeader>
                     <CardTitle>Récolte et valorisation</CardTitle>
@@ -1391,6 +1490,7 @@ export default function EditEspecePage() {
                     </div>
                   </CardContent>
                 </Card>
+                </fieldset>
 
                 {/*
                   Rendement propre à la ferme. Séparé du référentiel à dessein :
@@ -1399,6 +1499,7 @@ export default function EditEspecePage() {
                   et de la conduite. C'est aussi le seul chemin d'accès aux
                   unités en tiges, pièces ou bottes pour une espèce officielle.
                 */}
+                <fieldset disabled={!peutEcrire} className="contents">
                 <Card id={ANCRE_CHEZ_MOI} className="mt-6 border-emerald-200 scroll-mt-24">
                   <CardHeader>
                     <CardTitle className="text-base">Chez moi</CardTitle>
@@ -1532,8 +1633,7 @@ export default function EditEspecePage() {
                           </Label>
                           <ChampNombre
                             id="stock-ferme"
-                            min={0}
-                            step={uniteStock === "kg" ? "0.1" : "1"}
+                            {...saisieQuantite(uniteStock)}
                             placeholder="Ex: 10"
                             value={stockSaisi}
                             onChange={(e) => setStockSaisi(e.target.value)}
@@ -1565,10 +1665,12 @@ export default function EditEspecePage() {
                     </div>
                   </CardContent>
                 </Card>
+                </fieldset>
               </TabsContent>
 
               {/* Onglet Notes */}
               <TabsContent value="notes">
+                <fieldset disabled={!peutModifierEspece} className="contents">
                 <Card>
                   <CardHeader>
                     <CardTitle>Notes et informations</CardTitle>
@@ -1632,6 +1734,7 @@ export default function EditEspecePage() {
                     />
                   </CardContent>
                 </Card>
+                </fieldset>
               </TabsContent>
 
               {/* Onglet Varietes */}
@@ -1664,8 +1767,14 @@ export default function EditEspecePage() {
                     </div>
                   </CardHeader>
                   <CardContent>
+                    {varietesIllisibles && (
+                      <ErreurChargementPlanification
+                        message="Les variétés n’ont pas pu être chargées."
+                        onReessayer={() => void reloadVarietes()}
+                      />
+                    )}
                     {varietes.length === 0 ? (
-                      <p className="text-muted-foreground text-sm">Aucune variété pour cette espèce</p>
+                      !varietesIllisibles && <p className="text-muted-foreground text-sm">Aucune variété pour cette espèce</p>
                     ) : (
                       <>
                       <FiltreOrigine
@@ -1683,7 +1792,7 @@ export default function EditEspecePage() {
                             <TableHead>Périodes</TableHead>
                             <TableHead>Avis</TableHead>
                             <TableHead>Origine</TableHead>
-                            <TableHead className="text-right" title="Votre stock, le même que Planification > Stocks">Mon stock graines (g)</TableHead>
+                            <TableHead className="text-right" title="Votre stock, le même que Planification > Stocks">Mon stock graines</TableHead>
                             <TableHead className="text-right" title="Votre stock, le même que Planification > Stocks">Mes plants</TableHead>
                             <TableHead className="text-right">Actions</TableHead>
                           </TableRow>
@@ -1697,7 +1806,11 @@ export default function EditEspecePage() {
                             </TableRow>
                           )}
                           {varietesAffichees.map((v) => (
-                            <TableRow key={v.id}>
+                            <TableRow
+                              key={v.id}
+                              id={`variete-${v.id}`}
+                              className={v.id === varieteSurlignee ? "bg-amber-100 transition-colors" : undefined}
+                            >
                               <TableCell className="font-medium">{v.nom ?? v.id}</TableCell>
                               <TableCell>{v.fournisseur?.id || "-"}</TableCell>
                               <TableCell>{v.bio ? "Oui" : "-"}</TableCell>
@@ -1746,7 +1859,7 @@ export default function EditEspecePage() {
                                   signalerRefType="VARIETE"
                                 />
                               </TableCell>
-                              <TableCell className="text-right">{v.userStockGraines ?? "-"}</TableCell>
+                              <TableCell className="text-right">{formaterStockGrainesVariete(v.userStockGraines, v.userStockNbGraines)}</TableCell>
                               <TableCell className="text-right">{v.userStockPlants ?? "-"}</TableCell>
                               <TableCell className="text-right">
                                 <div className="flex justify-end gap-1">
@@ -1760,16 +1873,18 @@ export default function EditEspecePage() {
                                   >
                                     <Pencil className="h-4 w-4" />
                                   </Button>
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-8 w-8 p-0 hover:bg-red-100 hover:text-red-600"
-                                    onClick={() => handleVarieteDelete(v)}
-                                    title="Supprimer"
-                                  >
-                                    <Trash2 className="h-4 w-4" />
-                                  </Button>
+                                  {peutModifierCatalogue(v) && (
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      className="h-8 w-8 p-0 hover:bg-red-100 hover:text-red-600"
+                                      onClick={() => handleVarieteDelete(v)}
+                                      title="Supprimer"
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </Button>
+                                  )}
                                 </div>
                               </TableCell>
                             </TableRow>
@@ -1793,15 +1908,18 @@ export default function EditEspecePage() {
               </TabsContent>
             </Tabs>
 
-            <div className="flex justify-end gap-4">
-              <Link href="/maraichage/especes">
-                <Button variant="outline">Annuler</Button>
-              </Link>
-              <Button type="submit" disabled={isSubmitting}>
-                <Save className="h-4 w-4 mr-2" />
-                {isSubmitting ? "Enregistrement..." : "Enregistrer"}
-              </Button>
-            </div>
+            {peutModifierEspece && (
+              <div className="flex justify-end gap-4">
+                <Link href="/maraichage/especes">
+                  {/* Sans type, ce bouton serait celui de la touche Entrée : la saisie serait perdue. */}
+                  <Button type="button" variant="outline">Annuler</Button>
+                </Link>
+                <Button type="submit" disabled={isSubmitting}>
+                  <Save className="h-4 w-4 mr-2" />
+                  {isSubmitting ? "Enregistrement..." : "Enregistrer"}
+                </Button>
+              </div>
+            )}
           </form>
         </Form>
 
@@ -1819,10 +1937,11 @@ export default function EditEspecePage() {
                   quand la variété n'est pas la mienne ; seuls mes stocks restent
                   saisissables plus bas. */}
               <fieldset disabled={catalogueVerrouille} className="contents">
-              {!editingVariete && (
+              {(!editingVariete || (editingVariete.userId && !catalogueVerrouille)) && (
                 <div>
-                  <Label>Nom de la variété *</Label>
+                  <Label htmlFor="variete-nom">Nom de la variété *</Label>
                   <Input
+                    id="variete-nom"
                     value={varieteForm.id}
                     onChange={(e) => setVarieteForm({ ...varieteForm, id: e.target.value })}
                     placeholder="Ex: Cœur de Bœuf"
@@ -1896,52 +2015,15 @@ export default function EditEspecePage() {
                 />
               )}
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <Label>Graines/gramme</Label>
-                  <ChampNombre
-                    step="0.1"
-                    min="0"
-                    value={varieteForm.nbGrainesG}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, nbGrainesG: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <Label>Prix graines (euro)</Label>
-                  <ChampNombre
-                    step="0.01"
-                    min="0"
-                    value={varieteForm.prixGraine}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, prixGraine: e.target.value })}
-                  />
-                </div>
-              </div>
               </fieldset>
 
-              {catalogueVerrouille && (
-                <p className="text-xs text-muted-foreground">
-                  Variété du catalogue : ses caractéristiques ne sont modifiables que par son auteur. Seuls vos stocks sont enregistrés ici.
-                </p>
-              )}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <Label>Mon stock de graines (g)</Label>
-                  <ChampNombre
-                    step="0.1"
-                    min="0"
-                    value={varieteForm.stockGraines}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, stockGraines: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <Label>Mes plants</Label>
-                  <ChampNombre entier
-                    min="0"
-                    value={varieteForm.stockPlants}
-                    onChange={(e) => setVarieteForm({ ...varieteForm, stockPlants: e.target.value })}
-                  />
-                </div>
-              </div>
+              <ChampsStockVariete
+                valeurs={varieteForm}
+                onChange={(champ, valeur) => setVarieteForm({ ...varieteForm, [champ]: valeur })}
+                catalogueVerrouille={catalogueVerrouille}
+                especeNom={especeNom}
+                devise={devise}
+              />
 
               <div>
                 <Label>Description</Label>

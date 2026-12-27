@@ -22,6 +22,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
+import { contientTexte } from "@/lib/recherche/texte"
 import { especeBaseId } from "@/lib/elevage/espece-base"
 import { signalerFromagesEcartes } from "@/lib/elevage/signalement-fromages"
 
@@ -94,10 +95,7 @@ export function ComposerLotDialog({
   const ajouter = animaux.filter((a) => coches.has(a.id) && !membresInitiaux.has(a.id)).map((a) => a.id)
   const retirer = animaux.filter((a) => !coches.has(a.id) && membresInitiaux.has(a.id)).map((a) => a.id)
 
-  const filtre = recherche.trim().toLowerCase()
-  const visibles = filtre
-    ? animaux.filter((a) => `${a.nom ?? ""} ${a.identifiant ?? ""}`.toLowerCase().includes(filtre))
-    : animaux
+  const visibles = animaux.filter((a) => contientTexte(`${a.nom ?? ""} ${a.identifiant ?? ""}`, recherche))
 
   const basculer = (id: number, coche: boolean) => {
     setCoches((courant) => {

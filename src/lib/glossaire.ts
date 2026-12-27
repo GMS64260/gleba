@@ -74,7 +74,8 @@ export const GLOSSAIRE: Record<string, GlossaireEntry> = {
   },
   HT: {
     label: "HT — Hors Taxes",
-    definition: "Montant avant application de la TVA. C'est le revenu réel encaissé par l'exploitant.",
+    definition:
+      "Montant sans la TVA. C'est ce qui revient à l'exploitation : la TVA encaissée auprès du client est reversée à l'État.",
   },
   TTC: {
     label: "TTC — Toutes Taxes Comprises",

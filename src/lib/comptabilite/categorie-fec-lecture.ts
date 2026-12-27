@@ -1,6 +1,8 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import type { ReferenceArticleStock } from '@/lib/commercial/stock-types'
-import { categorieFecLienStock, type ContexteCategorieFec, type ProduitBoutiqueFec } from './categorie-fec'
+import { categorieFecLibelle, categorieFecLienStock, type ContexteCategorieFec, type ProduitBoutiqueFec } from './categorie-fec'
+import type { ModuleCompta } from './modules'
+import { atelierLienStock } from './ventes-en-ligne'
 
 type Lecteur = Prisma.TransactionClient | PrismaClient
 
@@ -41,16 +43,42 @@ async function lireArticlesLies(db: Lecteur, userId: string, lignes: ReadonlyArr
 }
 
 /**
- * Catégorie comptable à garder sur chaque ligne d'une facture qui s'émet, dans
- * l'ordre reçu. Seuls un produit de la boutique et un lot de bois en ont besoin :
- * leur compte dépend d'une fiche modifiable. Changer la catégorie du produit
- * faisait passer une facture déjà émise d'un compte à l'autre (FB-BLXR5Y).
+ * Atelier, compte et récolte d'origine de lignes prises dans les stocks, au jour
+ * de la vente et dans l'ordre reçu ; `null` pour une ligne sans stock. Sans
+ * `categorie`, la fiche du produit ne dit rien. Même règle qu'une commande en
+ * ligne (`atelierProduitBoutique`, `categorieProduitBoutique`).
  */
-export async function categoriesAGarder(db: Lecteur, userId: string, lignes: ReadonlyArray<ReferenceArticleStock>): Promise<Array<string | null>> {
-  const concernee = (l: ReferenceArticleStock) => l.articleStockType === 'boutique' || l.articleStockType === 'bois'
-  if (!lignes.some(concernee)) return lignes.map(() => null)
+export async function classerLignesStock(
+  db: Lecteur, userId: string, lignes: ReadonlyArray<ReferenceArticleStock>,
+): Promise<Array<{ atelier: ModuleCompta; categorie: string | null; recolteId: number | null } | null>> {
   const articles = await lireArticlesLies(db, userId, lignes)
-  return lignes.map((l) => concernee(l) ? categorieFecLienStock(l, articles) : null)
+  return lignes.map((l) => {
+    const atelier = atelierLienStock(l, articles.produitsBoutique)
+    if (!atelier) return null
+    const recolteId = l.articleStockType === 'recolte' ? idEntier(l.articleStockId)
+      : l.articleStockType === 'boutique' ? articles.produitsBoutique.get(l.articleStockId ?? '')?.recolteId ?? null : null
+    return { atelier, categorie: categorieFecLienStock(l, articles), recolteId }
+  })
+}
+
+/**
+ * Compte et atelier à garder sur chaque ligne d'une facture qui s'émet, dans
+ * l'ordre reçu ; `null` : rien à garder. Seuls un produit de la boutique et un
+ * lot de bois en ont besoin : leur compte dépend d'une fiche modifiable. Changer
+ * la catégorie du produit faisait passer une facture déjà émise d'un compte
+ * (FB-BLXR5Y) ou d'un atelier (FB-UT1F3P) à l'autre. Une fiche qui ne dit rien
+ * laisse le libellé décider, comme au FEC : ce compte-là se garde aussi.
+ */
+export async function classementsAGarder(
+  db: Lecteur, userId: string, lignes: ReadonlyArray<ReferenceArticleStock & { description: string }>,
+): Promise<Array<{ categorieComptable: string; atelier: ModuleCompta | null } | null>> {
+  const classements = await classerLignesStock(db, userId, lignes)
+  return lignes.map((l, i) => {
+    const classement = classements[i], boutique = l.articleStockType === 'boutique'
+    if (!classement || !(boutique || l.articleStockType === 'bois')) return null
+    // Le bois vient toujours du verger : seul l'atelier d'un produit de la boutique peut changer.
+    return { categorieComptable: classement.categorie ?? categorieFecLibelle(l.description), atelier: boutique ? classement.atelier : null }
+  })
 }
 
 /**

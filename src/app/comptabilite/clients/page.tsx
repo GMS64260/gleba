@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/badge"
 import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogClose } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/hooks/use-version-fiche"
 import { fetchWithRetry } from "@/lib/fetch-retry"
 import { confirmDialog } from "@/lib/global-dialog"
@@ -68,6 +69,7 @@ interface ClientsStats {
 }
 
 export default function ClientsPage() {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const formId = React.useId()
   const [isLoading, setIsLoading] = React.useState(true)
@@ -279,7 +281,7 @@ export default function ClientsPage() {
                 <DialogHeader>
                   <DialogTitle>{editingClient ? "Modifier le client" : "Nouveau client"}</DialogTitle>
                 </DialogHeader>
-                <form onSubmit={handleSubmit} className="space-y-4">
+                <form onSubmit={handleSubmit} onChange={() => setFormError(null)} className="space-y-4">
                   <div className="grid gap-4 md:grid-cols-2">
                     <div>
                       <Label htmlFor={`${formId}-nom`}>Nom *</Label>
@@ -582,7 +584,7 @@ export default function ClientsPage() {
                             <Edit className="h-4 w-4" />
                           </Button>
                           {client.actif && (
-                            <Button variant="ghost" size="sm" aria-label={`Désactiver le client ${client.nom}`} onClick={() => handleDelete(client)}>
+                            <Button variant="ghost" size="sm" aria-label={`Désactiver le client ${client.nom}`} disabled={!peutEcrire} onClick={() => handleDelete(client)}>
                               <Trash2 className="h-4 w-4 text-red-500" />
                             </Button>
                           )}
@@ -593,7 +595,7 @@ export default function ClientsPage() {
                   {clients.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
-                        Aucun client
+                        {search.trim() ? "Aucun client ne correspond à cette recherche" : "Aucun client"}
                       </TableCell>
                     </TableRow>
                   )}

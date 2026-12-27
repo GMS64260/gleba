@@ -500,7 +500,7 @@ export default function FournisseursPage() {
                   {fournisseurs.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
-                        Aucun fournisseur
+                        {search.trim() ? "Aucun fournisseur ne correspond à cette recherche" : "Aucun fournisseur"}
                       </TableCell>
                     </TableRow>
                   )}

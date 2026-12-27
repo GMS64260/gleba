@@ -20,6 +20,7 @@ import { genererFec, serialiserFec, validerEquilibre, type FecInputVente, type F
 import { getTerritoire, collecteTvaFrancaise } from '@/lib/territoires'
 import { categorieFecBois, categorieFecMiroirDepense, categorieFecMiroirVente, categorieFecVenteElevage, lignesFacturePourFec } from '@/lib/comptabilite/categorie-fec'
 import { chargerContexteCategorieFec } from '@/lib/comptabilite/categorie-fec-lecture'
+import { LIGNES_DETAIL } from '@/lib/comptabilite/detail-vente'
 import { chargerSuiviDesSources, cleSource } from '@/lib/comptabilite/suivi-ecriture'
 import { formatMontantFec } from '@/lib/comptabilite/fec-affichage'
 import { chargerSoldesReglements } from '@/lib/comptabilite/reglements'
@@ -105,6 +106,7 @@ async function exporterFec(request: NextRequest) {
         ],
       },
       orderBy: { date: 'asc' },
+      include: { lignes: LIGNES_DETAIL },
     }),
     prisma.depenseManuelle.findMany({
       // Audit compta 2026-06 (lot 5) : SSOT dépenses = Σ DepenseManuelle AUTO
@@ -130,7 +132,7 @@ async function exporterFec(request: NextRequest) {
         prixVente: { not: null },
         factureId: null,
       },
-      include: { arbre: { select: { espece: true, nom: true } } },
+      include: { arbre: { select: { espece: true, nom: true } }, lotArbres: { select: { espece: true, nom: true } } },
       orderBy: { dateVente: 'asc' },
     }),
     // DEV3 #5 - Ventes directes RecolteArbre SANS facture (compte 701200 fruits)
@@ -141,7 +143,7 @@ async function exporterFec(request: NextRequest) {
         statut: 'vendu',
         factureId: null,
       },
-      include: { arbre: { select: { espece: true, nom: true } } },
+      include: { arbre: { select: { espece: true, nom: true } }, lotArbres: { select: { espece: true, nom: true } } },
       orderBy: { dateVente: 'asc' },
     }),
     // BUG #14 (audit compta 2026-05-15) — Ventes élevage directes
@@ -232,6 +234,7 @@ async function exporterFec(request: NextRequest) {
     date: v.date,
     description: v.description,
     categorie: categorieFecMiroirVente(v.auto ? v.sourceType : null, v.categorie),
+    lignes: v.lignes,
     modeReglement: v.modeReglement,
     numeroPiece: v.numeroPiece,
     tauxTVA: v.tauxTVA,
@@ -254,7 +257,8 @@ async function exporterFec(request: NextRequest) {
     // bois (auto-compta.ts, arbres/bois/[id]) ; le FEC sortait 20 %.
     const tauxTVA = tauxDeLaSource('production_bois', b.id, TAUX_TVA_BOIS_PAR_DEFAUT)
     const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
-    const desc = `Vente bois — ${b.arbre?.espece || b.arbre?.nom || b.qualiteBois || 'lot'} (${b.numLot ?? `#${b.id}`})`
+    const origine = b.arbre ?? b.lotArbres
+    const desc = `Vente bois — ${origine?.espece || origine?.nom || b.qualiteBois || 'lot'} (${b.numLot ?? `#${b.id}`})`
     ventesIn.push({
       id: 1_000_000 + b.id,           // décalage pour éviter collision id
       date: b.dateVente ?? b.date,
@@ -273,7 +277,8 @@ async function exporterFec(request: NextRequest) {
     if (ttc <= 0) continue
     const tauxTVA = tauxDeLaSource('recolte_arbre', r.id, 5.5)  // Fruits frais : 5.5% TVA réduite
     const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
-    const desc = `Vente fruits — ${r.arbre?.espece || r.arbre?.nom || 'lot'} (${r.numLot ?? `#${r.id}`})`
+    const origine = r.arbre ?? r.lotArbres
+    const desc = `Vente fruits — ${origine?.espece || origine?.nom || 'lot'} (${r.numLot ?? `#${r.id}`})`
     ventesIn.push({
       id: 2_000_000 + r.id,
       date: r.dateVente ?? r.date,
@@ -433,8 +438,12 @@ async function exporterFec(request: NextRequest) {
   }
 
   if (!validation.equilibre) {
+    // Une pièce émise ne se réécrit pas : le message la nomme (FB-P2ZHOB).
+    const pieces = [...new Set(validation.erreursParEcriture.map((e) => e.piece))]
+    const enPlus = pieces.length - 10
+    const autres = enPlus > 0 ? ` et ${enPlus} autre${enPlus > 1 ? 's' : ''}` : ''
     return NextResponse.json(
-      { error: 'FEC déséquilibré', details: `Écart débit/crédit : ${formatMontantFec(validation.ecart)}` },
+      { error: 'FEC déséquilibré', details: `Écart débit/crédit : ${formatMontantFec(validation.ecart)}. ${pieces.length > 1 ? 'Pièces' : 'Pièce'} à vérifier : ${pieces.slice(0, 10).join(', ')}${autres}.` },
       { status: 422 }
     )
   }

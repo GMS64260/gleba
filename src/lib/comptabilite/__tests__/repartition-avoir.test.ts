@@ -21,4 +21,10 @@ describe('répartition d’un avoir sur sa facture d’origine', () => {
     expect(repartirAvoirSurOrigine({ totalTTC: 5, lignes: [{ tauxTVA: 5.5, montantTTC: 5 }] }, [{ tauxTVA: 5.5, montantTTC: 0 }, { tauxTVA: 5.5, montantTTC: 0 }])).toEqual([0, 0])
     expect(repartirAvoirSurOrigine({ totalTTC: 5, lignes: [{ tauxTVA: 5.500000001, montantTTC: 5 }] }, [{ tauxTVA: 5.5, montantTTC: 10 }, { tauxTVA: 20, montantTTC: 10 }])).toEqual([5, 0])
   })
+  it('dix centimes sur vingt lignes : dix parts d’un centime, aucune de signe opposé (FB-VSHR71)', () => {
+    const vingt = Array.from({ length: 20 }, () => ({ tauxTVA: 5.5, montantTTC: 2.11 }))
+    const avoir = (ttc: number) => repartirAvoirSurOrigine({ totalTTC: ttc, lignes: [{ tauxTVA: 5.5, montantTTC: ttc }] }, vingt)
+    expect(avoir(0.1)).toEqual([...Array(10).fill(0.01), ...Array(10).fill(0)])
+    expect(avoir(42.2)).toEqual(Array(20).fill(2.11))
+  })
 })

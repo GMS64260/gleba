@@ -9,7 +9,11 @@ const nextConfig = {
   // de la panique turbo-tasks-backend (aggregation_update.rs) ; sans la variable, rien ne change.
   experimental: {
     cpus: 1,
-    turbopackMemoryLimit: 1024 * 1024 * 1024,
+    // Next 16.4 garde un cache disque des constructions et suit toutes leurs dépendances en
+    // mémoire. L'image repart de zéro à chaque fois et ne relit jamais ce cache, qui poussait
+    // la compilation au-delà du plafond mémoire du constructeur. Il remplace la borne
+    // `turbopackMemoryLimit`, que cette version ne connaît plus et ignorait.
+    turbopackFileSystemCacheForBuild: false,
     ...(process.env.GLEBA_TURBOPACK_CACHE_DEV === '0' ? { turbopackFileSystemCacheForDev: false } : {}),
   },
 
@@ -68,6 +72,10 @@ const nextConfig = {
       { source: '/roadmap', destination: '/communaute?tab=roadmap', permanent: true },
       // Cluster SEO jardin fusionné dans la page potager.
       { source: '/logiciel-jardin', destination: '/logiciel-potager', permanent: true },
+      // Premier film, remplacé le 2026-12-25 : ses fichiers sont connus des moteurs et des partages.
+      ...['mp4', 'webp', 'jpg', 'fr.vtt'].map((type) => ({
+        source: `/videos/un-matin-a-la-ferme.${type}`, destination: `/videos/une-journee-a-la-ferme.${type}`, permanent: true,
+      })),
       // Maraîchage
       { source: '/cultures', destination: '/maraichage/cultures', permanent: true },
       { source: '/cultures/:path*', destination: '/maraichage/cultures/:path*', permanent: true },

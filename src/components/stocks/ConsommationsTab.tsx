@@ -38,10 +38,12 @@ import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
-import { formatQuantite } from "@/lib/recolte/quantites"
+import { formatQuantite, saisieQuantite } from "@/lib/recolte/quantites"
+import { ErreurChargementPlanification } from "@/components/maraichage/SelecteurAnneePlanification"
 import { uniteSortieAffichee } from "@/lib/stocks/unite-sortie"
 import { symboleDevise, formatMontantDevise } from "@/lib/format-utils"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
@@ -84,7 +86,9 @@ interface StockNetData {
   }
 }
 
-export function ConsommationsTab() {
+/** `onStockModifie` : une sortie enregistrée ou annulée change le stock des lots, que la page affiche ailleurs. */
+export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => void } = {}) {
+  const peutEcrire = usePeutEcrire()
   const devise = useDevise()
   const symbole = devise === null ? "—" : symboleDevise(devise)
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
@@ -98,6 +102,8 @@ export function ConsommationsTab() {
   >([])
   const [destinations, setDestinations] = React.useState<{ id: string; description: string | null }[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  // Lecture en échec : elle s'affichait « Aucune sortie de stock enregistrée ».
+  const [echec, setEchec] = React.useState(false)
   const [dialogOpen, setDialogOpen] = React.useState(false)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
 
@@ -131,6 +137,7 @@ export function ConsommationsTab() {
         fetch('/api/destinations'),
       ])
 
+      setEchec(!consosRes.ok || !especesRes.ok)
       if (consosRes.ok) {
         const data = await consosRes.json()
         setConsommations(data.consommations || [])
@@ -148,6 +155,7 @@ export function ConsommationsTab() {
       }
     } catch (error) {
       console.error('Erreur chargement:', error)
+      setEchec(true)
     } finally {
       setIsLoading(false)
     }
@@ -213,6 +221,7 @@ export function ConsommationsTab() {
       setDialogOpen(false)
       setFormData(formulaireVide())
       fetchData()
+      onStockModifie?.()
     } catch (error) {
       toast({
         variant: "destructive",
@@ -230,21 +239,34 @@ export function ConsommationsTab() {
 
     try {
       const response = await fetch(`/api/consommations/${id}`, { method: 'DELETE' })
-      if (!response.ok) throw new Error('Erreur suppression')
+      if (!response.ok) {
+        const corps = await response.json().catch(() => null)
+        throw new Error(typeof corps?.error === "string" ? corps.error : "Impossible d'annuler la sortie")
+      }
 
       toast({ title: "Sortie annulée" })
       fetchData()
-    } catch {
+      onStockModifie?.()
+    } catch (error) {
       toast({
         variant: "destructive",
         title: "Erreur",
-        description: "Impossible de supprimer",
+        description: error instanceof Error ? error.message : "Impossible d'annuler la sortie",
       })
     }
   }
 
   if (isLoading) {
     return <Skeleton className="h-96 w-full" />
+  }
+
+  if (echec) {
+    return (
+      <ErreurChargementPlanification
+        message="Les sorties de stock n'ont pas pu être chargées."
+        onReessayer={fetchData}
+      />
+    )
   }
 
   // Top 5 especes par stock net
@@ -329,9 +351,7 @@ export function ConsommationsTab() {
                         refuse un nombre décimal, l'écran ne le propose pas. */}
                     <ChampNombre
                       id="quantite"
-                      // Au gramme, comme la route (millièmes) : un pas de 0,1
-                      // refusait un don de 1,25 kg avant tout envoi.
-                      step={uniteSaisie === "kg" ? "0.001" : "1"}
+                      {...saisieQuantite(uniteSaisie)}
                       min={uniteSaisie === "kg" ? "0.001" : "1"}
                       value={formData.quantite}
                       onChange={(e) => setFormData(prev => ({ ...prev, quantite: e.target.value }))}
@@ -461,6 +481,7 @@ export function ConsommationsTab() {
                   variant="ghost"
                   aria-label="Annuler la sortie"
                   title="Annuler la sortie : ses lots reviennent en stock"
+                  disabled={!peutEcrire}
                   onClick={() => handleDelete(conso.id)}
                   className="text-red-600 hover:text-red-700 hover:bg-red-50"
                 >

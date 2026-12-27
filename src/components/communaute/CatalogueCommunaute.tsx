@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input"
 import { TYPES_CATALOGUE, type PageCatalogue } from "@/lib/encyclopedie/catalogue"
 import { TITRES_SECTIONS, type SectionEncyclopedie } from "@/lib/encyclopedie/types"
 import { estTypeVerger, libelleTypeEspece } from "@/lib/validations/espece"
+import { cheminFicheVegetal } from "@/lib/referentiel/url-fiche"
 
 export function CatalogueCommunaute() {
   const params = useSearchParams()
@@ -107,7 +108,7 @@ export function CatalogueCommunaute() {
               {data.especes.map((espece) => {
                 const Icon = estTypeVerger(espece.type) ? TreeDeciduous : Leaf
                 return (
-                  <Link key={espece.id} href={`/referentiel/vegetaux/${encodeURIComponent(espece.id)}`} className="group flex min-w-0 flex-col rounded-xl border border-lin bg-craie p-5 transition-colors hover:border-sauge focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sauge">
+                  <Link key={espece.id} href={`${cheminFicheVegetal(espece.id)}`} className="group flex min-w-0 flex-col rounded-xl border border-lin bg-craie p-5 transition-colors hover:border-sauge focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sauge">
                     <div className="flex items-center justify-between gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-lg bg-sauge-doux text-sauge"><Icon className="h-5 w-5" aria-hidden /></span><span className="text-xs text-ardoise">{libelleTypeEspece(espece.type)}</span></div>
                     <h2 className="mt-4 break-words font-display text-2xl text-encre group-hover:text-foret">{espece.nom}</h2>
                     {espece.nomLatin && <p className="mt-1 break-words text-sm italic text-ardoise">{espece.nomLatin}</p>}
@@ -128,7 +129,7 @@ export function CatalogueCommunaute() {
           )}
           <section className="border-t border-lin pt-6" aria-labelledby="ameliorations-recentes">
             <div className="flex items-center gap-3"><BookOpen className="h-5 w-5 text-sauge" aria-hidden /><h2 id="ameliorations-recentes" className="font-display text-2xl">Dernières améliorations publiées</h2></div>
-            {data.contributionsRecentes.length ? <ul className="mt-4 divide-y divide-lin">{data.contributionsRecentes.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-4"><Link href={`/referentiel/vegetaux/${encodeURIComponent(item.espece.id)}#communaute-fiche`} className="min-w-0 text-sm font-medium text-foret underline-offset-4 hover:underline">{item.espece.nom} · {TITRES_SECTIONS[item.section as SectionEncyclopedie] || "Fiche"}</Link><span className="min-w-0 max-w-full break-words text-xs text-ardoise">Par {item.signature} · {new Date(item.createdAt).toLocaleDateString("fr-FR")}</span></li>)}</ul> : <p className="mt-3 text-sm text-ardoise">Les premières corrections relues et publiées apparaîtront ici. Une source ou une précision peut déjà faire avancer une fiche.</p>}
+            {data.contributionsRecentes.length ? <ul className="mt-4 divide-y divide-lin">{data.contributionsRecentes.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-4"><Link href={`${cheminFicheVegetal(item.espece.id)}#communaute-fiche`} className="min-w-0 text-sm font-medium text-foret underline-offset-4 hover:underline">{item.espece.nom} · {TITRES_SECTIONS[item.section as SectionEncyclopedie] || "Fiche"}</Link><span className="min-w-0 max-w-full break-words text-xs text-ardoise">Par {item.signature} · {new Date(item.createdAt).toLocaleDateString("fr-FR")}</span></li>)}</ul> : <p className="mt-3 text-sm text-ardoise">Les premières corrections relues et publiées apparaîtront ici. Une source ou une précision peut déjà faire avancer une fiche.</p>}
           </section>
         </>
       ) : null}

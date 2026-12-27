@@ -47,10 +47,12 @@ export interface KPIMaraichage extends KPIBase {
   recoltesParUniteN1Ytd: QuantiteParUnite
   recoltesParUniteN1Total: QuantiteParUnite
 
-  /** Cultures actives au sens du statut (Plantée/Semée/En récolte). */
+  /** Cultures actives au sens du statut (Plantée/Semée/En récolte), `culturesReportees` comprises. */
   culturesActives: number
   /** Toutes les cultures planifiées pour `year`. */
   culturesPlanifiees: number
+  /** Cultures d'une année passée encore en place aujourd'hui (0 pour une autre année que la courante). */
+  culturesReportees: number
   /**
    * Cultures de `year` déjà terminées (arrachées). Sans ce compte, l'écart
    * « planifiées − actives » mêlait les cultures finies aux cultures à venir :
@@ -133,4 +135,13 @@ export function shiftToPrevYear(asOf: Date): Date {
     return new Date(asOf.getFullYear() - 1, 1, 28, 23, 59, 59, 999)
   }
   return new Date(asOf.getFullYear() - 1, month, day, 23, 59, 59, 999)
+}
+
+/**
+ * Fin de la période de l'année précédente à comparer à `year` : le même jour
+ * pour l'année en cours, l'année entière sinon. Comparer un cumul à date à une
+ * année entière donnait « -100% » chaque mois de janvier.
+ */
+export function finComparaisonN1(year: number, asOf: Date = new Date()): Date {
+  return asOf.getFullYear() === year ? shiftToPrevYear(asOf) : new Date(year - 1, 11, 31, 23, 59, 59, 999)
 }

@@ -2,16 +2,20 @@
 
 import * as React from "react"
 import { Canvas, useLoader, useThree } from "@react-three/fiber"
-import { Html, OrbitControls } from "@react-three/drei"
+import { Html, Line, OrbitControls } from "@react-three/drei"
 import * as THREE from "three"
 
 import type { Garden3DData, Garden3DFond, Objet3D, Planche3D } from "./types"
+import type { EauPlanche } from "@/lib/jardin/arrosage-plan"
+import { phraseEtatEau } from "@/lib/jardin/phrases-eau"
 import { abriPlanche, estAbri } from "@/lib/jardin/abris-plan"
+import { nomCulture } from "./detail"
 import { computeLayout } from "./layout"
 import { OBJET_COLORS, shade } from "./procedural"
 import { modeleCulture, useCatalogue3D, type Catalogue3D } from "./modeles"
 import { Vegetation, Verger, Haie, Pepiniere } from "./Vegetation"
 import { SOL, Allee, Lisiere, Prairie, Terre, Surface } from "./Sol"
+import { SolsVivants } from "./TerreEau"
 import { Bois, Abri } from "./Structures"
 import { Ressource } from "./Ressource"
 import { typeObjet } from "@/lib/jardin/objets-plan"
@@ -43,6 +47,33 @@ function Contour({ l, p, selected }: { l: number; p: number; selected: boolean }
   )
 }
 
+/**
+ * Contour des planches repérées. Son épaisseur ne dépend pas du zoom : il se
+ * voit la ferme entière à l'écran, par-dessus les cultures et les abris.
+ */
+function Reperes({ planches, ids }: { planches: Planche3D[]; ids: ReadonlySet<string> }) {
+  // Chaque date refait la liste des planches : ne retracer que si l'une de celles-ci a bougé.
+  const places = JSON.stringify(planches.filter(p => ids.has(p.id)).map(p => [p.posX, p.posY, p.largeur, p.longueur, p.rotation2D]))
+  const traits = React.useMemo(() => (JSON.parse(places) as (number | null)[][]).flatMap(([posX, posY, largeur, longueur, rotation]) => {
+    const l = Math.max(0.01, largeur ?? 1) / 2, long = Math.max(0.01, longueur ?? 1) / 2
+    const angle = ((rotation ?? 0) * Math.PI) / 180
+    const cos = Math.cos(angle), sin = Math.sin(angle)
+    const coins = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => {
+      const x = a * (l + 0.08), z = b * (long + 0.08)
+      return new THREE.Vector3((posX ?? 0) + l + x * cos - z * sin, SOL, (posY ?? 0) + long + x * sin + z * cos)
+    })
+    return coins.flatMap((coin, i) => [coin, coins[(i + 1) % 4]])
+  }), [places])
+  if (!traits.length) return null
+  const trait = { points: traits, segments: true, transparent: true, depthTest: false, toneMapped: false }
+  return (
+    <>
+      <Line {...trait} color="#1f2a24" lineWidth={6} renderOrder={30} />
+      <Line {...trait} color="#ffffff" lineWidth={3} renderOrder={31} />
+    </>
+  )
+}
+
 interface ApercuGlb {
   nom: string
   url: string
@@ -52,16 +83,20 @@ interface BedProps {
   catalogue?: Catalogue3D
   apercu?: ApercuGlb
   p: Planche3D
+  /** État d'eau de la planche, calque « Arrosage » allumé. */
+  eau?: EauPlanche
   objets: Objet3D[]
   hovered: boolean
   selected: boolean
   voirContacts: boolean
   budget: number
+  /** Au survol, à la place des cultures quand il n'y en a pas. */
+  nue: string
   onHover: (id: string | null) => void
-  onSelect?: (planche: Planche3D) => void
+  onSelect: (planche: Planche3D) => void
 }
 
-const Bed = React.memo(function Bed({ p, objets, hovered, selected, voirContacts, apercu, catalogue, onHover, onSelect, budget }: BedProps) {
+const Bed = React.memo(function Bed({ p, eau, objets, hovered, selected, voirContacts, apercu, catalogue, onHover, onSelect, budget, nue }: BedProps) {
   const L = Math.max(0.01, p.largeur ?? 1)
   const P = Math.max(0.01, p.longueur ?? 1)
   const cx = (p.posX ?? 0) + L / 2
@@ -81,7 +116,7 @@ const Bed = React.memo(function Bed({ p, objets, hovered, selected, voirContacts
 
   return (
     <group position={[cx, 0, cz]} rotation={[0, rotY, 0]}>
-      <Terre l={L} p={P} graine={seed} plants={plants} />
+      <Terre l={L} p={P} graine={seed} plants={plants} aspect={eau?.aspect} />
       <Lisiere l={L} p={P} graine={seed} />
       {(hovered || selected) && <Contour l={L} p={P} selected={selected} />}
       {/* Cible de survol invisible couvrant le volume de la planche (cultures
@@ -90,12 +125,12 @@ const Bed = React.memo(function Bed({ p, objets, hovered, selected, voirContacts
         position={[0, cible / 2, 0]}
         onPointerOver={(e) => { e.stopPropagation(); onHover(p.id); document.body.style.cursor = "pointer" }}
         onPointerOut={(e) => { e.stopPropagation(); onHover(null); document.body.style.cursor = "auto" }}
-        onClick={(e) => { e.stopPropagation(); if (e.delta < 5) onSelect?.(p) }}
+        onClick={(e) => { e.stopPropagation(); if (e.delta < 5) onSelect(p) }}
       >
         <boxGeometry args={[L, cible, P]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
-      {fields.map(({ id, culture, ...lot }) => <Vegetation key={id} {...lot} url={apercu && apercu.nom === culture.espece.id ? apercu.url : modeleCulture(catalogue, culture, lot.croissance, hashId(id))} baseY={SOL - 0.006} />)}
+      {fields.map(({ id, culture, ...lot }) => <Vegetation key={id} {...lot} url={apercu && apercu.nom === culture.espece.id ? apercu.url : modeleCulture(catalogue, culture, lot.croissance, hashId(id))} baseY={SOL - 0.006} fletrissement={eau?.fletris[culture.id]} />)}
       {voirContacts && cultures.length > 1 && <Contacts lots={fields} />}
       {abri && <Abri l={L} p={P} bas={abri === "bas"} />}
       {/* Encart de détails au survol — taille fixe (lisible à tout zoom) */}
@@ -124,14 +159,15 @@ const Bed = React.memo(function Bed({ p, objets, hovered, selected, voirContacts
                 {cultures.map((c) => (
                   <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <span style={{ width: 8, height: 8, borderRadius: 999, background: c.espece?.couleur || "#5c9134", flexShrink: 0 }} />
-                    <span style={{ flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{c.espece?.nom || "Culture"}</span>
+                    <span style={{ flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{nomCulture(c)}</span>
                     <span style={{ color: "#0f8a5f", fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{Math.round(c.croissance * 100)}%</span>
                   </div>
                 ))}
               </div>
             ) : (
-              <div style={{ color: "#6b7a70", fontStyle: "italic" }}>Aucune culture en cours</div>
+              <div style={{ color: "#6b7a70", fontStyle: "italic" }}>{nue}</div>
             )}
+            {eau && eau.inconnu !== "sans-culture" && <div style={{ marginTop: 6, fontWeight: 600 }}>{phraseEtatEau(eau)}</div>}
           </div>
         </Html>
       )}
@@ -256,10 +292,16 @@ export interface Garden3DSceneProps {
   cadrage?: Cadrage
   onReady?: () => void
   data: Garden3DData
+  /** Manque d'eau par planche ; absent, la scène ne montre rien de l'arrosage. */
+  eau?: ReadonlyMap<string, EauPlanche>
   fond?: Garden3DFond | null
   autoRotate?: boolean
   showLabels?: boolean
   selectedPlancheId?: string | null
+  /** Planches à montrer d'un contour, même de loin. */
+  reperees?: ReadonlySet<string>
+  /** Survol d'une planche nue : ce que la date affichée permet d'en dire. */
+  direPlancheNue?: (plancheId: string) => string
   onSelectPlanche?: (planche: Planche3D) => void
   /** Hauteur (px) des bandeaux posés en haut et en bas de la scène. */
   bandeaux?: number
@@ -303,7 +345,7 @@ function Navigation({ size, cx, cz, autoRotate, cadrage, bandeaux }: {
 }
 
 export default function Garden3DScene({
-  data, fond, autoRotate = false, showLabels = false, selectedPlancheId = null, onSelectPlanche,
+  data, eau, fond, autoRotate = false, showLabels = false, selectedPlancheId = null, reperees, direPlancheNue, onSelectPlanche,
   catalogue: fourni, chargeCatalogue = true, children, apercu, paysage = false, heureSolaire = 14, voirContacts = false, cadrage, onReady, bandeaux = 0,
 }: Garden3DSceneProps) {
   const { cx, cz, size } = React.useMemo(() => computeLayout(data, fond), [data, fond])
@@ -311,6 +353,10 @@ export default function Garden3DScene({
   const catalogue = fourni ?? distant
   const [hoverBed, setHoverBed] = React.useState<string | null>(null)
   React.useEffect(() => () => { document.body.style.cursor = "auto" }, [])
+  // Une fonction neuve à chaque rendu de la page redessinerait toutes les planches.
+  const choix = React.useRef(onSelectPlanche)
+  React.useEffect(() => { choix.current = onSelectPlanche }, [onSelectPlanche])
+  const choisir = React.useCallback((planche: Planche3D) => choix.current?.(planche), [])
   const budget = budgetPlants(data.planches)
   const semaine = data.semaine ?? 35
   const { saison } = saisonArbre(semaine)
@@ -355,26 +401,31 @@ export default function Garden3DScene({
       />
       <Prairie size={size} saison={saison} />
       {paysage && <Paysage size={size} saison={saison} />}
+      <SolsVivants>
       <Pepiniere>
         <group position={[-cx, 0, -cz]}>
           {children}
           {fond && <Ressource key={fond.image} fallback={null}><Fond fond={fond} /></Ressource>}
           {data.planches.map((p) => (
             <Bed
-              key={`b-${p.id}`} p={p} objets={data.objets} budget={budget}
+              key={`b-${p.id}`} p={p} eau={eau?.get(p.id)} objets={data.objets} budget={budget}
               apercu={apercu} catalogue={catalogue}
               voirContacts={voirContacts && (!selectedPlancheId || selectedPlancheId === p.id)}
               hovered={hoverBed === p.id} selected={selectedPlancheId === p.id}
-              onHover={setHoverBed} onSelect={onSelectPlanche}
+              nue={direPlancheNue?.(p.id) ?? "Aucune culture en cours"} onHover={setHoverBed} onSelect={choisir}
             />
           ))}
-          {showLabels && <Etiquettes planches={data.planches} cx={cx} cz={cz} survolId={hoverBed} selectionId={selectedPlancheId} />}
+          {reperees && <Reperes planches={data.planches} ids={reperees} />}
+          {(showLabels || eau || reperees) && (
+            <Etiquettes planches={data.planches} eau={eau} reperees={reperees} noms={showLabels} cx={cx} cz={cz} survolId={hoverBed} selectionId={selectedPlancheId} />
+          )}
           {data.objets.map((o) => (
             <Objet key={`o-${o.id}`} o={o} />
           ))}
           <Verger arbres={data.arbres} semaine={semaine} catalogue={catalogue} />
         </group>
       </Pepiniere>
+      </SolsVivants>
       <Navigation size={size} cx={cx} cz={cz} cadrage={cadrage} autoRotate={autoRotate} bandeaux={bandeaux} />
     </Canvas>
   )

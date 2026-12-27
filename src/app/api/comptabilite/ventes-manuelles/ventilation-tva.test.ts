@@ -65,7 +65,7 @@ vi.mock('@/lib/comptabilite/ensure-client', () => ({
   ensureClientForUser: async () => null,
   exigerClientDuCompte: async () => undefined,
 }))
-vi.mock('@/lib/comptabilite/ensure-fournisseur', () => ({ ensureFournisseurForUser: async () => null }))
+vi.mock('@/lib/comptabilite/ensure-fournisseur', () => ({ ensureFournisseurForUser: async (_u: string, { nom }: { nom: string }) => `fiche ${nom}` }))
 vi.mock('@/lib/prisma', () => {
   const db = {
     venteManuelle: table(etat.ventes),
@@ -212,6 +212,19 @@ describe('COM-03 : le recalcul part de l’écriture relue sous le verrou', () =
     ])
     expect([a.status, b.status]).toEqual([200, 200])
     expect(etat.depenses.get(1)).toMatchObject({ montant: 200, tauxTVA: 10, montantHT: 181.82, montantTVA: 18.18 })
+  })
+})
+
+describe('PATCH dépense : le fournisseur corrigé', () => {
+  it.each([
+    ['suit le nouveau nom', 'Pépinière fictive', 'fiche Pépinière fictive'],
+    ['garde sa fiche quand le nom ne change pas', 'Semencier fictif', 'fiche 1'],
+    ['part avec un nom effacé', null, null],
+  ])('%s', async (_cas, fournisseurNom, fournisseurId) => {
+    etat.depenses.set(1, ligne({ journal: 'AC', fournisseurNom: 'Semencier fictif', fournisseurId: 'fiche 1' }))
+    const res = await patchDepense(req(DEPENSES, 'PATCH', { id: 1, fournisseurNom }))
+    expect(res.status).toBe(200)
+    expect(etat.depenses.get(1)).toMatchObject({ fournisseurNom, fournisseurId })
   })
 })
 

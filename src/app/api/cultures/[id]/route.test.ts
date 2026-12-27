@@ -114,6 +114,20 @@ describe("PATCH /api/cultures/[id] — cohérence du cycle", () => {
     expect(mocks.cultureUpdate).not.toHaveBeenCalled()
   })
 
+  it("« semis fait » coché après la plantation n'invente pas un semis d'aujourd'hui", async () => {
+    // Plants achetés, plantés le 20 mai, aucune date de semis sur la fiche.
+    mocks.cultureFindUnique.mockResolvedValue(culture({
+      semisFait: false, dateSemis: null, plantationFaite: true, datePlantation: new Date("2026-05-20T00:00:00Z"),
+    }))
+
+    const response = await patch({ semisFait: true })
+
+    expect(response.status).toBe(200)
+    const { data } = mocks.cultureUpdate.mock.calls[0][0]
+    expect(data.semisFait).toBe(true)
+    expect(data.dateSemis ?? null).toBeNull()
+  })
+
   it("accepte l'annulation en cascade dans le même appel", async () => {
     mocks.cultureFindUnique.mockResolvedValue(
       culture({ plantationFaite: true, recolteFaite: true })

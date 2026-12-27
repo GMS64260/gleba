@@ -84,7 +84,7 @@ export function ConfirmDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !loading && onOpenChange(o)}>
-      <DialogContent className="sm:max-w-[440px]">
+      <DialogContent lecture className="sm:max-w-[440px]">
         <DialogHeader>
           <div className="flex items-center gap-3">
             <div
@@ -92,7 +92,7 @@ export function ConfirmDialog({
             >
               <AlertTriangle className="h-5 w-5" />
             </div>
-            <div>
+            <div className="min-w-0 [overflow-wrap:anywhere]">
               <DialogTitle>{title}</DialogTitle>
               {description && (
                 <DialogDescription className="mt-1">{description}</DialogDescription>

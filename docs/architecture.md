@@ -132,7 +132,8 @@ Gleba est un ERP open source (AGPL-3.0) de gestion de micro-fermes diversifiées
 - Agroclimat (`src/lib/agroclimat/`) : gel de la parcelle sur trente ans d'archives SAFRAN, et moteur de froid hivernal et de chaleur des arbres fruitiers (portions de froid, growing degree hours)
 - Calendrier lunaire
 - Qualité du sol (SoilGrids, analyses labo)
-- Assistant IA : agents Paperclip asynchrones (Normal/Support/Extra) ; catalogue d'outils PAR RÔLE selon la section (`src/lib/chat/catalogues.ts`), lectures exécutées par Gleba (allowlist, `userId` de session), mutations confirmées par l'utilisateur ; second point d'entrée `/api/mcp` (bearer token)
+- Assistant IA : agents Paperclip asynchrones (Normal/Support/Extra) ; catalogue d'outils PAR RÔLE selon la section (`src/lib/chat/catalogues.ts`), lectures exécutées par Gleba (allowlist, `userId` de session), mutations confirmées par l'utilisateur
+- Connexion directe d'une application (Claude, ChatGPT…, zone privée) : protocole MCP à l'adresse `/mcp`, accord OAuth ou jeton personnel, mêmes outils et mêmes droits que la personne ; suppressions et changements en masse montrés avant accord, saisies tracées et annulables sept jours. L'ancienne adresse `/api/mcp` reste ouverte aux programmes déjà installés
 
 ## Architecture des données
 
@@ -165,7 +166,8 @@ Le module `auto-compta.ts` intercepte les ventes (récoltes, produits élevage, 
 
 ### Middleware de protection
 - Routes publiques : `/login`, `/register`, `/robots.txt`, `/sitemap.xml`
-- API publiques : `/api/auth/*`, `/api/mcp/*` (bearer token)
+- API publiques : `/api/auth/*`
+- Connexion d'une application, sans session : `/mcp` et `/api/mcp` (jeton de l'application), `/api/oauth/{token,register,revoke}`, `/.well-known/oauth-*`. La page d'accord `/oauth/autoriser` demande une session
 - Routes admin : `/admin/*` → vérifie `role === "ADMIN"`
 - Toutes les autres routes : redirigent vers `/login` si non connecté
 

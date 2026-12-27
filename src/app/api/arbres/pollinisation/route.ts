@@ -7,14 +7,9 @@
 import { NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
-import { computePollinisationVerger, raisonExclusionPollinisateur } from "@/lib/pollinisation-verger"
+import { computePollinisationVerger, refusAssociation } from "@/lib/pollinisation-verger"
 import { choisirVarieteArbre, whereVarietesCandidates } from "@/lib/verger/variete-arbre"
-import {
-  NIVEAUX_ASSOCIATION,
-  compatibiliteFloraison,
-  floraisonArbre,
-  refusPollinisateurFloraison,
-} from "@/lib/verger/compatibilite-floraison"
+import { NIVEAUX_ASSOCIATION } from "@/lib/verger/compatibilite-floraison"
 
 export async function GET() {
   const { error, session } = await requireAuthApi()
@@ -56,37 +51,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Arbres non trouvés" }, { status: 404 })
     }
 
-    // QA cmsjhe5nt — la pollinisation croisée n'opère qu'entre arbres de la
-    // même espèce (un cerisier ne pollinise pas un pommier). On ne bloque pas
-    // quand l'une des espèces est inconnue.
-    const normaliseEspece = (e: string | null) =>
-      (e || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase()
-    const [a1, a2] = arbres
-    if (
-      a1.espece && a2.espece &&
-      normaliseEspece(a1.espece) !== normaliseEspece(a2.espece)
-    ) {
-      return NextResponse.json(
-        { error: `${a1.espece} et ${a2.espece} sont d'espèces différentes : la pollinisation croisée demande deux arbres de la même espèce.` },
-        { status: 422 },
-      )
-    }
-    // QA cmswu5y82 — un arbre SANS espèce face à un arbre d'espèce connue
-    // court-circuitait la garde ci-dessus (NULL && … = false) : l'association
-    // invérifiable éteignait ensuite l'alerte « sans pollinisateur ». Même
-    // règle que la dérivation (computePollinisationVerger ignore ces arbres).
-    if ((a1.espece && !a2.espece) || (!a1.espece && a2.espece)) {
-      const sansEspece = a1.espece ? a2 : a1
-      return NextResponse.json(
-        { error: `L'arbre « ${sansEspece.nom} » n'a pas d'espèce renseignée : complétez sa fiche avant d'enregistrer une pollinisation vérifiable.` },
-        { status: 422 },
-      )
-    }
-
-    // QA cmsoeyth0 — un triploïde (Jonagold, Boskoop…) était accepté comme
-    // pollinisateur « excellent » alors que son pollen est stérile, et un
-    // clone (même variété) passait aussi. Mêmes règles que la dérivation
-    // automatique de la matrice (src/lib/pollinisation-verger.ts).
     const pollinise = arbres.find((a) => a.id === polliniseId)!
     const pollinisateur = arbres.find((a) => a.id === pollinisateurId)!
     // QA 2026-10-19 — variété résolue comme dans la matrice (id, à défaut
@@ -108,37 +72,9 @@ export async function POST(request: NextRequest) {
     })
     const varietePollinise = choisirVarieteArbre(pollinise, varietesCandidates, session!.user.id)
     const varietePollinisateur = choisirVarieteArbre(pollinisateur, varietesCandidates, session!.user.id)
-    const exclusion = raisonExclusionPollinisateur({
-      varietePollinise: varietePollinise?.id ?? pollinise.variete,
-      varietePollinisateur: varietePollinisateur?.id ?? pollinisateur.variete,
-      ploidiePollinisateur: varietePollinisateur?.ploidie,
-    })
-    if (exclusion === "meme_variete") {
-      return NextResponse.json(
-        { error: "Deux arbres de la même variété sont des clones : la pollinisation croisée demande une variété différente." },
-        { status: 422 },
-      )
-    }
-    if (exclusion === "triploide") {
-      return NextResponse.json(
-        { error: "Un pollinisateur triploïde a un pollen stérile : choisissez un pollinisateur diploïde." },
-        { status: 422 },
-      )
-    }
-
-    // QA cmvgee5s9 — deux floraisons sans semaine commune (S14-S16 / S23-S25)
-    // étaient enregistrées « partielle » : le pollinisateur absent pendant la
-    // floraison comptait comme pollinisateur explicite et éteignait l'alerte.
-    // Même règle que la matrice et la suggestion du dialogue.
-    const refusFloraison = refusPollinisateurFloraison(
-      compatibiliteFloraison(
-        floraisonArbre(pollinise, varietePollinise),
-        floraisonArbre(pollinisateur, varietePollinisateur),
-      ),
-    )
-    if (refusFloraison) {
-      return NextResponse.json({ error: refusFloraison }, { status: 422 })
-    }
+    // Mêmes critères que la matrice, qui les rejoue sur les liens déjà enregistrés.
+    const refus = refusAssociation(pollinise, pollinisateur, varietePollinise, varietePollinisateur)
+    if (refus) return NextResponse.json({ error: refus }, { status: 422 })
 
     // QA cmvgee5s9 — « incompatible » n'est pas un niveau d'association : il
     // désigne un pollinisateur exclu (floraisons disjointes, pollen stérile),

@@ -1,34 +1,95 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { BusinessLanding } from "@/components/seo/BusinessLanding";
+import { LIEN } from "@/components/seo/blocs";
 import { ogBase } from "@/lib/seo/og";
 
 export const metadata: Metadata = {
-  title: "Logiciel d'élevage caprin — Chèvres, soins et lait",
-  description: "Gérez chèvres et boucs : boucles, lots, généalogie, mises bas détaillées, injections, délais d'attente, lait, fromages et registres avec Gleba.",
+  title: "Logiciel d'élevage caprin : chèvres, lait, fromages",
+  description: "Chèvres, boucs, mises-bas, traites, délais d'attente, lots de fromage et registre d'élevage : un logiciel caprin libre et gratuit, pensé pour la ferme.",
   alternates: { canonical: "https://gleba.fr/logiciel-elevage-caprin" },
-  openGraph: { ...ogBase, title: "Logiciel de gestion d'élevage caprin — Gleba", description: "Troupeau caprin, boucles, mises bas, soins tracés, lait, fromages et registres.", url: "https://gleba.fr/logiciel-elevage-caprin", type: "article" },
+  openGraph: { ...ogBase, title: "Logiciel de gestion d'élevage caprin — Gleba", description: "Chèvres, mises-bas, traites, soins, fromages et registre d'élevage.", url: "https://gleba.fr/logiciel-elevage-caprin", type: "article" },
 };
 
 export default function Page() {
-  return <BusinessLanding breadcrumb="Logiciel d'élevage caprin" currentPath="/logiciel-elevage-caprin" eyebrow="Boucles · Mises bas · Soins · Lait" title="Suivez votre élevage caprin" highlightedTitle="du troupeau jusqu'aux collectes de lait" introduction="Gleba relie chèvres, boucs et lots à l'identification, la reproduction, aux naissances détaillées, aux soins, à l'alimentation et aux mouvements. Pour l'atelier laitier, les traites, délais d'attente et lots de fabrication fromagère disposent de données dédiées." proof="la recherche fonctionne par numéro de boucle ou nom, chaque cabri d'une portée peut être décrit séparément, les injections sont acquittées une par une et les registres d'élevage, sanitaire et d'inventaire sont exportables depuis l'application." screenshot={{ src: "/screenshots/vitrine-elevage-bureau.webp", alt: "Échéances sanitaires de chèvres Alpine dans Gleba", caption: "Échéances des chèvres de démonstration : traitements vétérinaires en retard et diagnostic de gestation à prévoir, avec leur identifiant.", width: 1920, height: 722 }} capabilities={[
-    { title: "Boucles, chèvres et lots", description: "Recherchez un caprin par numéro de boucle ou nom, suivez-le individuellement ou rattachez-le à un lot actif." },
-    { title: "Généalogie", description: "Rattachez les parents connus et conservez les liens utiles à la lecture de l'ascendance enregistrée." },
-    { title: "Saillies et mises bas", description: "Consignez monte, reproducteurs, confirmation, mise bas attendue et naissance ; détaillez chaque cabri avec sexe, boucles, mode d'élevage, poids et état." },
-    { title: "Traitements tracés", description: "Planifiez un protocole puis acquittez chaque injection séparément avec date, dose, voie, produit et vétérinaire." },
-    { title: "Collectes et délais d'attente", description: "Saisissez traite, litres et analyses ; Gleba écarte le lait concerné et affiche les dates prudentes de remise en vente." },
-    { title: "Lots de fromage", description: "Créez un lot de fabrication avec numéro, date, type, lait utilisé, pièces, poids et étiquette générée." },
-    { title: "Documents d'élevage", description: "Exportez inventaire du cheptel, registre chronologique, registre sanitaire et suivi des produits vétérinaires saisis." },
-  ]} workflowTitle="Relier le troupeau caprin à la production laitière" workflow={[
-    { title: "Identifier", description: "Créez les chèvres, boucs et lots avec leurs races et informations réellement connues." },
-    { title: "Suivre", description: "Saisissez reproduction, naissances, soins, alimentation, mouvements et traites." },
-    { title: "Tracer la fabrication", description: "Affectez les collectes disponibles à un lot de fromage et conservez ses caractéristiques." },
-  ]} limits="Gleba ne commande aucun équipement de traite, ne formule pas les rations et ne transmet pas les déclarations réglementaires. La fiche et l'étiquette d'un lot de fromage ne constituent pas une validation sanitaire ou commerciale automatique." faqs={[
-    { question: "Quelles races caprines sont déjà référencées ?", answer: "Le référentiel de production comprend notamment Alpine chamoisée, Poitevine, Saanen et chèvre du Rove. Le catalogue peut être enrichi dans Gleba." },
-    { question: "Peut-on suivre les traites ?", answer: "Oui. Une collecte enregistre la date, le moment de traite, les litres et l'animal ou le lot. Des analyses facultatives et le lait écarté peuvent aussi être notés." },
-    { question: "La fabrication fromagère est-elle présente ?", answer: "Oui. Gleba gère des lots de fromage et peut leur rattacher des collectes de lait, puis générer une étiquette à partir des données saisies." },
-    { question: "Peut-on détailler chaque chevreau d'une portée ?", answer: "Oui. Chaque petit peut avoir son sexe, ses boucles provisoire et définitive, son mode d'élevage, son poids et son état. Une fiche animale individuelle peut ensuite être créée pour les petits vivants." },
-    { question: "Les traitements à plusieurs injections sont-ils tracés ?", answer: "Oui. Les administrations d'un protocole sont suivies séparément. Les délais lait et viande sont recalculés à partir des injections réalisées et des informations du produit saisi." },
-    { question: "Quels documents peut-on exporter ?", answer: "Gleba génère notamment un inventaire du cheptel, un registre d'élevage et un registre sanitaire à partir des données enregistrées. Leur contenu reste à vérifier et compléter selon les obligations de l'exploitation." },
-    { question: "Le logiciel se connecte-t-il à une machine à traire ?", answer: "Non. Les données sont saisies dans Gleba ; aucune connexion automatique à une machine à traire n'est actuellement proposée." },
-  ]} />;
+  return (
+    <BusinessLanding
+      breadcrumb="Élevage caprin"
+      currentPath="/logiciel-elevage-caprin"
+      title="Logiciel d'élevage caprin, de la chèvre au fromage"
+      introduction={
+        <>
+          <p>
+            Gleba suit chaque chèvre, chaque mise-bas et chaque traite, puis relie le lait au lot de fromage qu&apos;il a
+            servi à fabriquer. Quand une chèvre est traitée, son lait reste écarté jusqu&apos;à la fin du délai
+            d&apos;attente.
+          </p>
+          <p>La ferme de démonstration a justement une chèvrerie d&apos;Alpines avec fromagerie. Ses données sont fictives, mais l&apos;année est complète.</p>
+        </>
+      }
+      screenshot={{ src: "/screenshots/vitrine-elevage-caprin-bureau.webp", alt: "Suivi des saillies de chèvres Alpines dans Gleba, avec la date de mise bas attendue et le tarissement", caption: "Les saillies des Alpines de la ferme de démonstration. Gleba calcule la date de mise bas et rappelle les tarissements des quatorze jours à venir.", width: 1920, height: 1200 }}
+      sections={[
+        {
+          titre: "Une traite, trois informations",
+          contenu: (
+            <>
+              <p>
+                Matin ou soir, la quantité, le lot ou la chèvre. Le bouton <strong>Idem hier</strong> reprend la saisie de
+                la veille quand rien n&apos;a changé. Les analyses (cellules, matière grasse, matière protéique) se
+                rattachent à la collecte.
+              </p>
+              <p>
+                À partir de là, Gleba tient le bilan du lait et met de côté celui qui ne doit pas partir en fromagerie.
+                Les traites notées chèvre par chèvre donnent aussi la production de chacune, par lactation.
+              </p>
+              <p>
+                La cave, l&apos;étiquette et le coût du litre sont décrits sur la page{" "}
+                <Link href="/logiciel-ferme-laitiere">ferme laitière et fromagère</Link>.
+              </p>
+            </>
+          ),
+        },
+        {
+          titre: "De la mise à la reproduction au chevreau",
+          contenu: (
+            <>
+              <p>
+                Saillie notée, le terme s&apos;affiche à 150 jours et le tarissement 60 jours avant. Le diagnostic de
+                gestation est rappelé à 35 jours. À la mise-bas, chaque chevreau est décrit&nbsp;: sexe, poids, boucle, mode
+                d&apos;élevage.
+              </p>
+              <p>
+                Si la chèvre et le bouc ont un ancêtre commun sur trois générations, l&apos;application le signale avant.
+                Pensez à choisir le père sur chaque fiche&nbsp;: l&apos;alerte s&apos;appuie dessus.
+              </p>
+            </>
+          ),
+        },
+      ]}
+      capabilitiesTitle="Au quotidien"
+      capabilities={[
+        { title: "Chèvres, boucs et lots", description: "Recherche par boucle ou par nom, lots de traite, de taries, de chevrettes." },
+        { title: "Traitements", description: "Chaque injection d'un protocole se coche séparément, et les délais lait et viande se recalculent à chaque fois." },
+        { title: "Rations", description: "Foin, luzerne, granulés : Gleba compare la ration aux besoins de la chèvre, selon son poids, son lait et sa gestation." },
+        { title: "Lots de fromage", description: "Numéro, type, lait utilisé, pièces, poids, date limite et étiquette PDF." },
+        { title: "Pâturage", description: "Qui est dans quelle parcelle, depuis combien de jours, et quel repos pour les autres." },
+        { title: "Registres", description: <>Registre d&apos;élevage, registre sanitaire, carnet de saillies et inventaire en PDF. Le détail est sur la page <Link href="/registre-elevage" className={LIEN}>registre d&apos;élevage</Link>.</> },
+      ]}
+      workflowTitle="Mettre ses chèvres dans Gleba"
+      workflow={[
+        { title: "Créer ou importer les chèvres", description: "Un fichier CSV reprend boucles, noms, races et naissances. Les parents se choisissent ensuite sur chaque fiche." },
+        { title: "Noter les traites", description: "Par lot pour aller vite, par chèvre les jours de contrôle. Pendant un délai d'attente, sortez la chèvre du lot de traite : sinon, le lait de tout le lot est écarté." },
+        { title: "Relier le lait au fromage", description: "À la fabrication, cochez les collectes utilisées : la traçabilité du lot est faite." },
+      ]}
+      limits="Il ne se connecte ni à une machine à traire, ni au contrôle laitier. Il ne suit pas les soins d'affinage et n'envoie aucune déclaration."
+      appel={{ titre: "Regardez une année de chèvrerie", texte: "La ferme de démonstration contient les traites, les mises-bas et les fromages d'un troupeau d'Alpines. Aucun compte à créer pour la visiter." }}
+      faqs={[
+        { question: "Quel logiciel pour une petite chèvrerie fromagère ?", answer: "Gleba réunit le troupeau, les traites, les délais d'attente, les lots de fromage et les registres. Il vise les fermes de quelques dizaines de chèvres qui transforment et vendent elles-mêmes." },
+        { question: "Combien de temps dure la gestation d'une chèvre ?", answer: "Environ cinq mois. Gleba compte 150 jours à partir de la saillie et prévoit le tarissement 60 jours avant la mise-bas." },
+        { question: "Comment le lait d'une chèvre traitée est-il écarté ?", answer: "Le délai se calcule à partir des injections faites et du produit saisi. Pendant cette période, les collectes de l'animal sont marquées comme lait écarté, et Gleba refuse de les mettre dans un lot de fromage." },
+        { question: "Quelles races caprines sont proposées ?", answer: "Alpine, Saanen, Poitevine, Rove et Provençale. Vous pouvez ajouter la vôtre." },
+        { question: "Le logiciel est-il gratuit ?", answer: "Oui pour le carnet : troupeau, traites, fromages, soins et registres. La vente en ligne et la gestion financière font partie de la formule Complet." },
+      ]}
+    />
+  );
 }

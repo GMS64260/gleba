@@ -12,6 +12,7 @@ import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVe
 import { Prisma } from '@prisma/client'
 import { createFournisseurSchema, updateFournisseurSchema } from '@/lib/validations'
 import { sansChamps } from '@/lib/sans-champs'
+import { contientTexte } from '@/lib/recherche/texte'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -26,15 +27,9 @@ export async function GET(request: NextRequest) {
     const where: Prisma.FournisseurWhereInput = {}
     if (type) where.type = type
     if (actif !== null && actif !== '') where.actif = actif === 'true'
-    if (search) {
-      where.OR = [
-        { id: { contains: search, mode: 'insensitive' } },
-        { contact: { contains: search, mode: 'insensitive' } },
-        { ville: { contains: search, mode: 'insensitive' } },
-      ]
-    }
 
-    const fournisseursRaw = await prisma.fournisseur.findMany({
+    // Texte comparé ici, sans accents : « pepiniere » retrouve « Pépinière ».
+    const fournisseursRaw = (await prisma.fournisseur.findMany({
       where,
       orderBy: { id: 'asc' },
       include: {
@@ -42,7 +37,7 @@ export async function GET(request: NextRequest) {
           select: { varietes: true, aliments: true }
         }
       }
-    })
+    })).filter((f) => !search || [f.id, f.contact, f.ville].some((texte) => contientTexte(texte, search)))
 
     // Sécurité (audit 2026-07 #42) : les coordonnées bancaires d'un référentiel
     // partagé ne sont visibles que par les admins. Un utilisateur standard n'a

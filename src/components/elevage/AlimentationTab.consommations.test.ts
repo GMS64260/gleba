@@ -31,7 +31,7 @@ const soumettre = () => fireEvent.submit(dialogue().querySelector("form")!)
 
 async function monter() {
   render(createElement(ConsommationsSubTab))
-  await screen.findByText("12.5 kg")
+  await screen.findByText("12,5 kg")
 }
 function modifier(index = 0) {
   fireEvent.click(screen.getAllByTitle("Modifier")[index])
@@ -120,7 +120,7 @@ describe("les quatre fermetures abandonnent toute saisie", () => {
       await fermer(mode)
       modifier(origine === "édition animal" ? 1 : 0)
       const ligne = lignes[origine === "édition animal" ? 1 : 0]
-      expect(quantite().value).toBe(String(ligne.quantite))
+      expect(quantite().value).toBe(String(ligne.quantite).replace(".", ","))
       expect(notes().value).toBe(ligne.notes)
       expect(date().value).toBe(ligne.date.split("T")[0])
       expect(within(dialogue()).getAllByRole("combobox")[0].textContent).toBe("Foin fictif")
@@ -128,7 +128,7 @@ describe("les quatre fermetures abandonnent toute saisie", () => {
       await fermer(mode)
       vi.setSystemTime(new Date(2026, 10, 20, 0, 15))
       fireEvent.change(screen.getByRole("combobox", { name: "Période des consommations affichées" }), { target: { value: "toutes" } })
-      await screen.findByText("12.5 kg")
+      await screen.findByText("12,5 kg")
       fireEvent.click(screen.getByRole("button", { name: "Saisie rapide" }))
       verifierCreation("2026-11-20")
       expect(mutations()).toHaveLength(0)

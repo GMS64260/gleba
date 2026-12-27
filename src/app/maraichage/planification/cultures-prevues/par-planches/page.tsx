@@ -15,16 +15,19 @@ import { DataTable } from "@/components/tables/DataTable"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
+import { lienPlanche } from "@/lib/planches/lien"
 import { useAnneePlanification, useChargementPlanification } from "@/hooks/use-annee-planification"
 import {
   ErreurChargementPlanification,
   SelecteurAnneePlanification,
 } from "@/components/maraichage/SelecteurAnneePlanification"
-import { telechargerCsv } from "../../export-csv"
+import { telechargerCsv, uneDecimale } from "../../export-csv"
 import { statutsAgro, type StatutAgro, LIBELLE_STATUT_AGRO } from "./statut-agro"
+import { formatNombre } from "@/lib/format-utils"
 
 interface CulturePrevue {
   plancheId: string
+  plancheRef?: string | null
   ilot: string | null
   especeId: string | null
   especeNom?: string | null
@@ -55,7 +58,7 @@ const columns: ColumnDef<LigneCulture>[] = [
     // lien vers une fiche planche inexistante.
     cell: ({ row }) =>
       row.original.plancheId ? (
-        <Link href={`/maraichage/planches/${encodeURIComponent(row.original.plancheId)}`}>
+        <Link href={lienPlanche(row.original)}>
           <Badge variant="default" className="cursor-pointer">
             {row.original.plancheId}
           </Badge>
@@ -142,7 +145,7 @@ const columns: ColumnDef<LigneCulture>[] = [
   {
     accessorKey: "surface",
     header: "Surface",
-    cell: ({ getValue }) => `${(getValue() as number).toFixed(1)} m²`,
+    cell: ({ getValue }) => `${formatNombre(getValue() as number, 1)} m²`,
   },
   {
     id: "statut",
@@ -205,10 +208,10 @@ function CulturesPrevuesParPlanchesContent() {
     return cultures.map((c, i) => ({ ...c, statut: statuts[i] }))
   }, [cultures])
 
-  const handleExport = () => {
+  const handleExport = (lignes: LigneCulture[]) => {
     telechargerCsv(`cultures-prevues-planches-${annee}.csv`, [
       ["Planche", "Îlot", "Rotation", "Année Rot.", "Espèce", "S.Semis", "S.Plantation", "S.Récolte", "Surface (m²)", "Statut"],
-      ...data.map((c) => [
+      ...lignes.map((c) => [
         c.plancheId,
         c.ilot || "",
         c.rotationId || "",
@@ -217,7 +220,7 @@ function CulturesPrevuesParPlanchesContent() {
         c.semaineSemis?.toString() || "",
         c.semainePlantation?.toString() || "",
         c.semaineRecolte?.toString() || "",
-        c.surface.toFixed(1),
+        uneDecimale(c.surface),
         // D363 — le statut de l'écran, alertes de chevauchement comprises.
         LIBELLE_STATUT_AGRO[c.statut],
       ]),

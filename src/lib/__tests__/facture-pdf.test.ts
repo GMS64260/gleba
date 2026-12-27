@@ -199,7 +199,7 @@ describe("prix unitaire de facture : une seule règle d'affichage", () => {
       }),
     )
     const t = textes(ev)
-    expect(t).toContain("40 tige")
+    expect(t).toContain("40 tiges")
     expect(t).toContain("1,1374")
     expect(t).not.toContain("1,14")
     expect(t).toContain("soit 1,20 € TTC")
@@ -234,6 +234,15 @@ describe("PDF de facture : caractères imprimables en police standard (revue du 
     const tout = textes(ev).join("\n")
     expect(tout).toContain("1 234,56")
     expect(tout).not.toMatch(/[  ]/)
+  })
+
+  it("un prix unitaire et son rappel TTC de plus de mille s'impriment sans espace fine", async () => {
+    const tout = textes(await dessiner(facture({
+      lignes: [{ id: 1, factureId: 1, ordre: 0, description: "Broyeur", quantite: 1, unite: "forfait", prixUnitaire: 1300 / 1.055, tauxTVA: 5.5, montantHT: 1232.23, montantTVA: 67.77, montantTTC: 1300, statutBio: null }],
+    }))).join("\n")
+    expect(tout).toContain("1\u00a0232,2275")
+    expect(tout).toContain("soit 1\u00a0300,00 € TTC")
+    expect(tout).not.toMatch(/[\u202f\u2009]/)
   })
 
   it("« Payée » et « annulée » s'impriment sans coche ni croix hors police", async () => {
@@ -271,5 +280,29 @@ describe("PDF de facture : bloc « Facturé à »", () => {
     const tout = textes(await dessiner(facture({ clientAdresse: null, clientEmail: null, acheteurFigeLe: new Date("2026-11-16T10:00:00Z"), clientId: 7, client: fiche }))).join("\n")
     expect(tout).not.toContain("99 rue fictive")
     expect(tout).not.toContain("camille@example.invalid")
+  })
+})
+
+describe("PDF de facture : quantités et taux écrits en français", () => {
+  const ligne = (id: number, quantite: number, unite: string | null, tauxTVA = 5.5) => ({
+    id, factureId: 1, ordre: id, description: `Produit ${id}`, quantite, unite, prixUnitaire: 1, tauxTVA,
+    montantHT: quantite, montantTVA: 0, montantTTC: quantite, statutBio: null,
+  })
+
+  it("accorde l'unité à la quantité et écrit les taux avec une virgule", async () => {
+    const t = textes(await dessiner(facture({ lignes: [
+      ligne(1, 40, "tige"), ligne(2, 1, "botte"), ligne(3, 12.5, "kg"), ligne(4, 3, "bocal"),
+      ligne(5, 2, "pièces"), ligne(6, 5, "L"), ligne(7, 4, "caissette"), ligne(8, 6, null, 20),
+    ] })))
+    expect(t).toEqual(expect.arrayContaining([
+      "40 tiges", "1 botte", "12,5 kg", "3 bocaux", "2 pièces", "5 L", "4 caissette", "6", "5,5 %", "20 %",
+    ]))
+    expect(t.filter((x) => /5\.5/.test(x))).toEqual([])
+  })
+
+  it("laisse la place d'une quantité écrite sur deux lignes", async () => {
+    const ev = await dessiner(facture({ lignes: [ligne(1, 120, "barquette"), ligne(2, 3, "kg")] }))
+    const y = (texte: string) => ev.flatMap((e) => ("texte" in e && e.texte === texte ? [e.y] : []))[0]
+    expect(y("Produit 2") - y("Produit 1")).toBeGreaterThan(22)
   })
 })

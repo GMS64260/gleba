@@ -1,6 +1,8 @@
 "use client"
 
 import { formatJourPiece } from "@/lib/facture-regles"
+import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
+import { rangeeAilleurs } from "@/lib/rangement-annee"
 import { bornesDateEcriture } from "@/lib/exercices"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
@@ -16,6 +18,7 @@ import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
 
 import { lienSource } from "@/lib/comptabilite/lien-source"
 import * as React from "react"
+import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { useDevise } from "@/hooks/use-devise"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -35,6 +38,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
 import { SelectNatif } from "@/components/ui/select-natif"
 import { useToast } from "@/hooks/use-toast"
+import { changerEncaissement, type Encaissement } from "@/lib/comptabilite/encaissement-vente"
 import { MODULE_COMPTA_LABELS } from "@/lib/comptabilite/modules"
 import { CHAMPS_DE_SUIVI_SAISIS_VENTE, type ChampSuiviSaisiVente } from "@/lib/comptabilite/ecriture-derivee"
 import {
@@ -43,7 +47,8 @@ import {
   JOURNAUX,
   categorieDeLAutreSens,
 } from "@/lib/comptabilite/plan-comptable-agricole"
-import { formatMontantDevise, todayLocalISO } from '@/lib/format-utils'
+import { formatMontantDevise, formatNombre, todayLocalISO } from '@/lib/format-utils'
+import { jourCivilStocke } from '@/lib/jour-civil'
 import { getAvailableYears } from "@/components/year-selector"
 import { libellesTotauxParDevise, type SousTotalDevise } from "@/lib/comptabilite/totaux-devise"
 import type { Devise } from "@/lib/territoires"
@@ -112,9 +117,9 @@ interface Transaction {
   unite: string | null
   prixUnitaire: number | null
   montant: number
-  /** Panier en ligne venu de plusieurs ateliers : la part de chacun. */
+  /** Vente ou facture de plusieurs ateliers : la part de chacun. */
   ateliers?: Array<{ module: string; montant: number }>
-  /** Sous un filtre d'atelier : la seule part de cette vente qui lui revient. */
+  /** Sous un filtre d'atelier : la seule part de cette ligne qui lui revient. */
   montantAtelier?: number
   client?: string | null
   fournisseur?: string | null
@@ -122,6 +127,8 @@ interface Transaction {
   modeReglement?: string | null
   numeroPiece?: string | null
   tauxTVA?: number | null
+  /** Taux de TVA que Gleba a supposé, faute de facture lue (dépenses). */
+  tauxSuppose?: number
   /** Pièce justificative enregistrée avec l'écriture (D260). */
   pjUrl?: string | null
   categorie: string
@@ -181,6 +188,7 @@ const ECRAN_SOURCE: Record<string, string> = {
   ConsommationAliment: "la consommation, dans Élevage > Alimentation & Soins",
   Fertilisation: "l'intervention, dans Interventions",
   Intervention: "l'intervention, dans Interventions",
+  InterventionTravail: "l'intervention, dans Interventions",
   OperationArbre: "l'opération, dans Verger > Opérations",
   LotAnimaux: "le prix d'achat du lot, dans Élevage > Animaux & Lots",
   Animal: "le prix d'achat de l'animal, sur sa fiche",
@@ -188,6 +196,11 @@ const ECRAN_SOURCE: Record<string, string> = {
   CampagnePlantation: "la campagne, dans Verger > Plantations",
 }
 
+/** Ventes dont l'écriture porte elle-même le règlement. */
+const VENTES_A_POINTER = { VenteProduit: 1, Abattage: 1, Recolte: 1, RecolteArbre: 1, ProductionBois: 1, PaieLait: 1 }
+
+// Mêmes choix à la saisie et à la correction : deux clés pour les engrais
+// envoyaient une dépense corrigée en charges diverses (FB-AGGHEX).
 const CATEGORIES_VENTE = [
   ["legumes", "Légumes"], ["fruits", "Fruits"], ["oeufs", "Œufs"], ["viande", "Viande"],
   ["transformation", "Transformation"], ["service", "Service / prestation"],
@@ -195,7 +208,7 @@ const CATEGORIES_VENTE = [
 ] as const
 
 const CATEGORIES_DEPENSE = [
-  ["semences", "Semences et plants"], ["engrais", "Engrais et amendements"],
+  ["semences", "Semences et plants"], ["aliments", "Aliments animaux"], ["fertilisants", "Engrais et amendements"],
   ["phyto", "Produits phytosanitaires"], ["carburant", "Carburant"],
   ["energie", "Énergie (eau, élec, gaz)"], ["materiel", "Matériel agricole"],
   ["petit_outillage", "Petit outillage"], ["prestation", "Prestation / sous-traitance"],
@@ -338,8 +351,8 @@ function TransactionsPageInner() {
   // après celle de l'année choisie et l'écraser.
   const [yearHydrated, setYearHydrated] = React.useState(false)
   React.useEffect(() => {
-    const stored = window.localStorage.getItem("gleba_compta_year")
-    if (stored && /^\d{4}$/.test(stored)) {
+    const stored = lireAnneeMemorisee(window.localStorage.getItem("gleba_compta_year"))
+    if (stored) {
       const y = parseInt(stored, 10)
       setSelectedYear((prev) => (y !== prev ? y : prev))
     }
@@ -348,7 +361,7 @@ function TransactionsPageInner() {
   }, [])
   React.useEffect(() => {
     // Ne persiste qu'après la lecture initiale, sinon le fallback écrase la préférence.
-    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", String(selectedYear))
+    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", anneeAMemoriser(selectedYear))
   }, [yearHydrated, selectedYear])
   // TICKETS cmsog6ddw / cmsogfefz — initialisé depuis l'URL (validé contre la
   // liste blanche), et resynchronisé si l'URL change (lien profond, retour).
@@ -357,7 +370,10 @@ function TransactionsPageInner() {
   )
   // Listes longues (200 lignes sur la démo) : 50 lignes, puis à la demande.
   const revenusAffiches = useAffichageProgressif(revenus, `revenus:${selectedYear}:${selectedModule}`)
-  const depensesAffichees = useAffichageProgressif(depenses, `depenses:${selectedYear}:${selectedModule}`)
+  // Rapports > TVA envoie ici pour vérifier les taux que Gleba a supposés.
+  const tauxSupposes = searchParams.get("taux") === "suppose"
+  const depensesListees = React.useMemo(() => tauxSupposes ? depenses.filter((d) => d.tauxSuppose !== undefined) : depenses, [depenses, tauxSupposes])
+  const depensesAffichees = useAffichageProgressif(depensesListees, `depenses:${selectedYear}:${selectedModule}:${tauxSupposes}`)
 
   // Form states for manual entry (DEV1 #3 — refonte conforme)
   const [formType, setFormType] = React.useState<ManualTransactionType>(
@@ -402,7 +418,8 @@ function TransactionsPageInner() {
   // Ticket cmsx5xjhn — la correction ne portait que sur cinq champs : une
   // erreur de taux de TVA ou d'imputation obligeait à supprimer puis ressaisir
   // l'écriture. Les champs ajoutés ici sont ceux que le PATCH accepte
-  // réellement ; laissés vides, ils ne sont pas envoyés (donc inchangés).
+  // réellement. Seuls les champs changés partent ; vider le tiers, le n° de
+  // pièce ou le mode de règlement les efface.
   const editFormVide = {
     date: "",
     description: "",
@@ -433,9 +450,14 @@ function TransactionsPageInner() {
   const [erreurSuivi, setErreurSuivi] = React.useState<string | null>(null)
   const [isSavingSuivi, setIsSavingSuivi] = React.useState(false)
   const [suiviPaye, setSuiviPaye] = React.useState(false)
-  // Un abattage n'a pas de pointage à la source : son miroir le porte et le
-  // conserve. Le décocher ici en fait une vente à crédit (décision du 2026-10-30).
-  const peutPointer = (t: Transaction) => t.source === 'VenteProduit' || t.source === 'Abattage' || (t.source !== 'VenteManuelle' && t.comptable === true)
+  // Un acompte de réservation est une somme reçue : jamais « À crédit » (refusé aussi par le serveur).
+  const modesDuSuivi = MODES_REGLEMENT.filter((m) => m.value !== "À crédit" || suivant?.reglementsDisponibles !== false)
+  // Listes que le serveur n'a pas rendues : à distinguer d'une liste vide.
+  const [nonLus, setNonLus] = React.useState({ revenus: false, depenses: false, sources: false })
+  // Le règlement d'une vente d'atelier se pointe ici : décocher en fait une vente
+  // à crédit (décision du 2026-10-30), cocher la rend encaissée. Une commande se
+  // règle dans la boutique, un acompte est déjà reçu.
+  const peutPointer = (t: Transaction) => t.source in VENTES_A_POINTER || (t.source !== 'VenteManuelle' && t.comptable === true)
 
   const endpointFor = (t: Transaction) =>
     t.source === "VenteManuelle"
@@ -445,7 +467,7 @@ function TransactionsPageInner() {
   const openEdit = (t: Transaction) => {
     const initial = {
       ...editFormVide,
-      date: new Date(t.date).toISOString().slice(0, 10),
+      date: jourCivilStocke(t.date) ?? "",
       description: t.description ?? "",
       montant: String(t.montant ?? ""),
       // La liste affiche un libellé ; la valeur canonique n'est pas rendue, on
@@ -466,12 +488,23 @@ function TransactionsPageInner() {
     setEditing(t)
   }
 
+  // « À crédit » et « payé » s'excluent : choisir l'un défait l'autre (comme à la vente d'élevage).
+  const changerReglementEdite = (choix: Partial<Encaissement>) => setEditForm((f) => {
+    const { paye, ...mode } = changerEncaissement({ paye: f.paye === "true", modeReglement: f.modeReglement }, choix)
+    return { ...f, ...mode, ...(paye === undefined ? {} : { paye: String(paye) }) }
+  })
+
   const saveEdit = async () => {
     if (!editing || isSavingEdit) return
     const change = (champ: keyof typeof editFormVide) => editForm[champ].trim() !== editInitial.current[champ].trim()
-    const montant = parseFloat(editForm.montant.replace(",", "."))
+    // Même lecture qu'à la saisie : « 1 250,00 » s'enregistrait 1 €.
+    const montant = lireNombreSaisi(editForm.montant) ?? NaN
     if (change("montant") && (!Number.isFinite(montant) || montant < 0)) {
-      toast({ variant: "destructive", title: "Montant invalide", description: "Saisissez un montant valide." })
+      toast({ variant: "destructive", title: "Montant invalide", description: "Saisissez un montant, par exemple 2,50." })
+      return
+    }
+    if (!editForm.description.trim()) {
+      toast({ variant: "destructive", title: "Description manquante", description: "Dites en quelques mots ce que cette écriture enregistre." })
       return
     }
     if (change("date") && Number.isNaN(new Date(editForm.date).getTime())) {
@@ -498,8 +531,9 @@ function TransactionsPageInner() {
         }
         body.tauxTVA = taux
       }
-      const tiers = editForm.tiers.trim()
-      if (tiers && change("tiers")) {
+      // Vidé, le nom part aussi : l'écran disait « corrigée » et gardait l'ancien.
+      if (change("tiers")) {
+        const tiers = editForm.tiers.trim() || null
         if (editing.source === "VenteManuelle") body.clientNom = tiers
         else body.fournisseurNom = tiers
       }
@@ -517,7 +551,13 @@ function TransactionsPageInner() {
         const data = await res.json().catch(() => ({}))
         throw new Error(data.error || "Correction refusée")
       }
-      toast({ title: "Écriture corrigée", description: formatTransaction(change("montant") ? montant : editing.montant, editing) })
+      toast({
+        title: "Écriture corrigée",
+        description: [
+          `${formatTransaction(change("montant") ? montant : editing.montant, editing)}.`,
+          change("date") && rangeeAilleurs(editForm.date, selectedYear),
+        ].filter(Boolean).join(" "),
+      })
       setEditing(null)
       fetchData()
     } catch (err) {
@@ -555,6 +595,13 @@ function TransactionsPageInner() {
     // Un message d'erreur appartient à un essai : il s'efface à la modification.
     setErreurSuivi(null)
     setSuiviForm((prev) => ({ ...prev, [champ]: valeur }))
+  }
+
+  const changerReglementSuivi = (choix: Partial<Encaissement>) => {
+    const { paye, modeReglement } = changerEncaissement({ paye: suiviPaye, modeReglement: suiviForm.modeReglement }, choix)
+    setErreurSuivi(null)
+    if (paye !== undefined) setSuiviPaye(paye)
+    if (modeReglement !== undefined) setSuiviForm((prev) => ({ ...prev, modeReglement }))
   }
 
   const saveSuivi = async () => {
@@ -639,7 +686,7 @@ function TransactionsPageInner() {
         >
           {t.facture.numero}
         </a>
-        {" "}: règlement dans <Link href="/comptabilite/factures" className="underline">Factures</Link>
+        {" "}: règlement dans <Link href={`/comptabilite/factures?id=${t.facture.id}`} className="underline">Factures</Link>
       </span>
     ) : t.sourceAbsente ? (
       <span className="text-xs text-muted-foreground" title="Écriture générée par Gleba dont l'élément d'origine a été supprimé ou est daté d'un autre exercice. Elle reste comptée dans cet exercice.">
@@ -689,6 +736,7 @@ function TransactionsPageInner() {
     const params = new URLSearchParams(searchQuery)
     params.set("tab", value)
     if (value !== "saisie") params.delete("type")
+    if (value !== "depenses") params.delete("taux")
     router.replace(`/comptabilite/transactions?${params.toString()}`, { scroll: false })
   }, [router, searchQuery])
 
@@ -704,6 +752,12 @@ function TransactionsPageInner() {
     const qs = params.toString()
     router.replace(qs ? `/comptabilite/transactions?${qs}` : "/comptabilite/transactions", { scroll: false })
   }, [router, searchQuery])
+
+  const voirToutesDepenses = () => {
+    const params = new URLSearchParams(searchQuery)
+    params.delete("taux")
+    router.replace(`/comptabilite/transactions?${params.toString()}`, { scroll: false })
+  }
 
   const handleFormTypeChange = React.useCallback((value: ManualTransactionType) => {
     setFormType(value)
@@ -740,42 +794,43 @@ function TransactionsPageInner() {
   const lireDonnees = React.useCallback(async (squelette: boolean) => {
     const numero = ++demandeDonnees.current
     if (squelette) setIsLoading(true)
-    try {
-      const params = new URLSearchParams({ year: selectedYear.toString() })
-      if (selectedModule && selectedModule !== 'all') params.set('module', selectedModule)
+    const params = new URLSearchParams({ year: selectedYear.toString() })
+    if (selectedModule && selectedModule !== 'all') params.set('module', selectedModule)
 
-      const [revRes, depRes, srcRes] = await Promise.all([
-        // Tout l'exercice, comme l'export des Rapports : à 200 lignes par défaut,
-        // les plus anciennes écritures manquaient sous des cartes de total qui
-        // les comptent (FB-7C4K9D). L'affichage reste progressif.
-        fetch(`/api/comptabilite/revenus?${params}&limit=5000`),
-        fetch(`/api/comptabilite/depenses?${params}&limit=5000`),
-        // Même exercice et même atelier que les deux listes (D231).
-        fetch(`/api/comptabilite/sources?${params}`),
-      ])
-
-      // Les trois corps sont lus avant toute écriture d'état, puis écartés si
-      // un autre exercice ou un autre module a été demandé entre-temps (D207).
-      const [revenusLus, depensesLues, sourcesLues] = await Promise.all([
-        revRes.ok ? revRes.json() : null,
-        depRes.ok ? depRes.json() : null,
-        srcRes.ok ? srcRes.json() : null,
-      ])
-      if (numero !== demandeDonnees.current) return
-      if (revenusLus) {
-        setRevenus(revenusLus.data)
-        setStatsRevenus(revenusLus.stats)
-      }
-      if (depensesLues) {
-        setDepenses(depensesLues.data)
-        setStatsDepenses(depensesLues.stats)
-      }
-      if (sourcesLues) setSourcesBreakdown(sourcesLues.sources || [])
-    } catch {
-      if (numero === demandeDonnees.current) toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
-    } finally {
-      if (numero === demandeDonnees.current) setIsLoading(false)
+    // `null` : lecture refusée ou coupée, à distinguer d'une liste vide.
+    const lire = (url: string) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    // Les trois corps sont lus avant toute écriture d'état, puis écartés si
+    // un autre exercice ou un autre module a été demandé entre-temps (D207).
+    const [revenusLus, depensesLues, sourcesLues] = await Promise.all([
+      // Tout l'exercice, comme l'export des Rapports : à 200 lignes par défaut,
+      // les plus anciennes écritures manquaient sous des cartes de total qui
+      // les comptent (FB-7C4K9D). L'affichage reste progressif.
+      lire(`/api/comptabilite/revenus?${params}&limit=5000`),
+      lire(`/api/comptabilite/depenses?${params}&limit=5000`),
+      // Même exercice et même atelier que les deux listes (D231).
+      lire(`/api/comptabilite/sources?${params}`),
+    ])
+    if (numero !== demandeDonnees.current) return
+    // Une liste non lue se vide et le dit : ni « aucun revenu », ni les lignes
+    // de l'exercice précédent. Après un règlement, la liste affichée reste.
+    if (revenusLus || squelette) {
+      setRevenus(revenusLus?.data ?? [])
+      setStatsRevenus(revenusLus?.stats ?? null)
     }
+    if (depensesLues || squelette) {
+      setDepenses(depensesLues?.data ?? [])
+      setStatsDepenses(depensesLues?.stats ?? null)
+    }
+    if (sourcesLues || squelette) setSourcesBreakdown(sourcesLues?.sources ?? [])
+    setNonLus((avant) => ({
+      revenus: !revenusLus && (squelette || avant.revenus),
+      depenses: !depensesLues && (squelette || avant.depenses),
+      sources: !sourcesLues && (squelette || avant.sources),
+    }))
+    if (!revenusLus || !depensesLues || !sourcesLues) {
+      toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger toutes les données" })
+    }
+    setIsLoading(false)
   }, [selectedYear, selectedModule, toast])
   const fetchData = React.useCallback(() => lireDonnees(true), [lireDonnees])
   const relireApresReglement = React.useCallback(() => { void lireDonnees(false) }, [lireDonnees])
@@ -897,7 +952,10 @@ function TransactionsPageInner() {
       })
 
       if (res.ok) {
-        toast({ title: "Enregistré", description: `${formType === "vente" ? "Vente" : "Dépense"} ajoutée` })
+        toast({
+          title: "Enregistré",
+          description: [`${formType === "vente" ? "Vente" : "Dépense"} ajoutée.`, rangeeAilleurs(formData.date, selectedYear)].filter(Boolean).join(" "),
+        })
         setFormData({
           date: todayLocalISO(),
           categorie: "",
@@ -933,8 +991,9 @@ function TransactionsPageInner() {
     }
   }
 
-  // Part des revenus qu'aucun atelier ne porte, quelle que soit la devise.
+  // Part des revenus et des dépenses qu'aucun atelier ne porte, quelle que soit la devise.
   const revenusSansAtelier = (statsRevenus?.parDevise ?? [{ parModule: statsRevenus?.parModule }]).some(g => g.parModule?.autre)
+  const depensesSansAtelier = (statsDepenses?.parDevise ?? [{ parModule: statsDepenses?.parModule }]).some(g => g.parModule?.autre)
 
   return (
     <div className="min-h-screen bg-slate-50 aurora-bg-subtle">
@@ -972,7 +1031,7 @@ function TransactionsPageInner() {
                 <SelectItem value="autre">Autre</SelectItem>
               </SelectContent>
             </Select>
-            <Button variant="outline" size="sm" onClick={fetchData}><RefreshCw className="h-4 w-4" /></Button>
+            <Button variant="outline" size="sm" onClick={fetchData} aria-label="Actualiser" title="Actualiser"><RefreshCw className="h-4 w-4" /></Button>
           </div>
         </div>
       </header>
@@ -1025,7 +1084,7 @@ function TransactionsPageInner() {
                 <CardContent id="sources-revenus-detail" className="space-y-4 text-sm">
                   <p className="text-muted-foreground">
                     Ce total agrège toutes vos ventes, qu&apos;elles proviennent du potager,
-                    du verger, de l&apos;elevage, de la boutique en ligne ou de saisies manuelles.
+                    du verger, de l&apos;élevage, de la boutique en ligne ou de saisies manuelles.
                   </p>
 
                   <div className="grid gap-2 md:grid-cols-2">
@@ -1100,15 +1159,16 @@ function TransactionsPageInner() {
                           {sourcesBreakdown.length === 0 && (
                             <TableRow>
                               <TableCell colSpan={4} className="text-center py-4 text-muted-foreground text-xs">
-                                Aucune donnée pour cette année
+                                {nonLus.sources ? "Impossible de charger ce détail. Actualisez la page." : "Aucune donnée pour cette année"}
                               </TableCell>
                             </TableRow>
                           )}
                           {sourcesBreakdown.length > 0 && (
                             <TableRow className="bg-slate-50 font-semibold">
                               <TableCell colSpan={2}>Total</TableCell>
+                              {/* Une pièce partagée entre deux ateliers a une ligne pour chacun : elle ne compte qu'une fois ici. */}
                               <TableCell className="text-right">
-                                {sourcesBreakdown.reduce((s, x) => s + x.count, 0)}
+                                {statsRevenus?.count ?? sourcesBreakdown.reduce((s, x) => s + x.count, 0)}
                               </TableCell>
                               <TableCell className="text-right text-blue-700">
                                 {totauxSources()}
@@ -1159,10 +1219,12 @@ function TransactionsPageInner() {
               </div>
             )}
             <Card>
-              <CardHeader><CardTitle>Revenus ({revenus.length})</CardTitle></CardHeader>
+              <CardHeader><CardTitle>Revenus{nonLus.revenus ? "" : ` (${revenus.length})`}</CardTitle></CardHeader>
               <CardContent className="p-0">
                 {isLoading ? (
                   <div className="p-8 space-y-4">{[...Array(5)].map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
+                ) : nonLus.revenus ? (
+                  <p role="alert" className="p-8 text-center text-red-700">Impossible de charger les revenus. Actualisez la page.</p>
                 ) : (
                   <div className="overflow-x-auto">
                     <Table>
@@ -1236,7 +1298,7 @@ function TransactionsPageInner() {
           {/* Onglet Dépenses */}
           <TabsContent value="depenses">
             {statsDepenses && (
-              <div className="grid grid-cols-2 gap-3 md:gap-4 max-md:[&>*>*]:px-3 max-md:[&>*>*:first-child]:pt-3 max-md:[&>*>*:last-child]:pb-3 max-md:[&_.text-2xl]:text-xl max-md:[&>*:first-child]:col-span-2 md:grid-cols-5 mb-6">
+              <div className={`grid grid-cols-2 gap-3 md:gap-4 max-md:[&>*>*]:px-3 max-md:[&>*>*:first-child]:pt-3 max-md:[&>*>*:last-child]:pb-3 max-md:[&_.text-2xl]:text-xl ${depensesSansAtelier ? 'md:grid-cols-6' : 'max-md:[&>*:first-child]:col-span-2 md:grid-cols-5'} mb-6`}>
                 <Card className="bg-gradient-to-br from-red-500 to-red-600 text-white">
                   <CardHeader className="pb-2"><CardTitle className="text-sm text-red-100">Total comptable</CardTitle></CardHeader>
                   <CardContent><p className="text-2xl font-bold">{totauxDepenses(g => g.total)}</p></CardContent>
@@ -1260,13 +1322,29 @@ function TransactionsPageInner() {
                   <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Élevage</CardTitle></CardHeader>
                   <CardContent><p className="text-xl font-bold text-red-600">{totauxDepenses(g => g.parModule?.elevage || 0)}</p></CardContent>
                 </Card>
+                {depensesSansAtelier && (
+                  <Card>
+                    <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Autre</CardTitle></CardHeader>
+                    <CardContent><p className="text-xl font-bold text-red-600">{totauxDepenses(g => g.parModule?.autre || 0)}</p><p className="text-xs text-muted-foreground">sans atelier</p></CardContent>
+                  </Card>
+                )}
               </div>
             )}
             <Card>
-              <CardHeader><CardTitle>Dépenses ({depenses.length})</CardTitle></CardHeader>
+              <CardHeader>
+                <CardTitle>{tauxSupposes ? "Dépenses au taux de TVA supposé" : "Dépenses"}{nonLus.depenses ? "" : ` (${depensesListees.length})`}</CardTitle>
+                {tauxSupposes && (
+                  <p className="text-sm text-muted-foreground">
+                    Comparez chaque ligne avec sa facture d’achat.{" "}
+                    <button type="button" className="underline underline-offset-2" onClick={voirToutesDepenses}>Voir toutes les dépenses</button>
+                  </p>
+                )}
+              </CardHeader>
               <CardContent className="p-0">
                 {isLoading ? (
                   <div className="p-8 space-y-4">{[...Array(5)].map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
+                ) : nonLus.depenses ? (
+                  <p role="alert" className="p-8 text-center text-red-700">Impossible de charger les dépenses. Actualisez la page.</p>
                 ) : (
                   <div className="overflow-x-auto">
                     <Table>
@@ -1292,7 +1370,10 @@ function TransactionsPageInner() {
                                 <span className="capitalize text-sm">{moduleLabel(d.module)}</span>
                               </div>
                             </TableCell>
-                            <TableCell className="max-w-[250px] truncate">{d.description}</TableCell>
+                            <TableCell className="max-w-[250px]">
+                              <div className="truncate">{d.description}</div>
+                              {d.tauxSuppose !== undefined && <div className="text-xs text-amber-800">TVA {formatNombre(d.tauxSuppose, 1)} % supposée</div>}
+                            </TableCell>
                             <TableCell className="text-right font-bold text-red-600">{formatTransaction(d.montant, d)}</TableCell>
                             <TableCell>{d.fournisseur || '-'}</TableCell>
                             <TableCell className="whitespace-nowrap">{d.comptable === false ? 'Coût interne' : d.modeReglement || d.ecriture?.suivi.modeReglement || 'Non renseigné'}</TableCell>
@@ -1312,7 +1393,7 @@ function TransactionsPageInner() {
                             <TableCell className="text-right">{cellulActions(d, 'depense')}</TableCell>
                           </TableRow>
                         ))}
-                        {depenses.length === 0 && (
+                        {depensesListees.length === 0 && (
                           <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">Aucune dépense</TableCell></TableRow>
                         )}
                       </TableBody>
@@ -1326,6 +1407,7 @@ function TransactionsPageInner() {
 
           {/* Onglet Saisie */}
           <TabsContent value="saisie">
+            <ZoneSaisie espace="space-y-4">
             <Card>
               <CardHeader>
                 <div className="flex items-center justify-between">
@@ -1383,35 +1465,9 @@ function TransactionsPageInner() {
                       <Select value={formData.categorie} onValueChange={(v) => setFormData({ ...formData, categorie: v })}>
                         <SelectTrigger><SelectValue placeholder="— Choisir une catégorie —" /></SelectTrigger>
                         <SelectContent>
-                          {formType === "vente" ? (
-                            <>
-                              <SelectItem value="legumes">Légumes</SelectItem>
-                              <SelectItem value="fruits">Fruits</SelectItem>
-                              <SelectItem value="oeufs">Œufs</SelectItem>
-                              <SelectItem value="viande">Viande</SelectItem>
-                              <SelectItem value="transformation">Transformation</SelectItem>
-                              <SelectItem value="service">Service / prestation</SelectItem>
-                              <SelectItem value="bois">Bois et produits forestiers</SelectItem>
-                              <SelectItem value="autre">Autre</SelectItem>
-                            </>
-                          ) : (
-                            <>
-                              <SelectItem value="semences">Semences / Plants</SelectItem>
-                              <SelectItem value="aliments">Aliments animaux</SelectItem>
-                              <SelectItem value="fertilisants">Fertilisants / engrais</SelectItem>
-                              <SelectItem value="phyto">Produits phytosanitaires</SelectItem>
-                              <SelectItem value="carburant">Carburant</SelectItem>
-                              <SelectItem value="energie">Énergie (eau, élec, gaz)</SelectItem>
-                              <SelectItem value="materiel">Matériel agricole</SelectItem>
-                              <SelectItem value="petit_outillage">Petit outillage</SelectItem>
-                              <SelectItem value="prestation">Prestation / sous-traitance</SelectItem>
-                              <SelectItem value="veterinaire">Vétérinaire</SelectItem>
-                              <SelectItem value="msa">Cotisations MSA</SelectItem>
-                              <SelectItem value="main_oeuvre">Main d&apos;œuvre</SelectItem>
-                              <SelectItem value="abonnement">Abonnement / services</SelectItem>
-                              <SelectItem value="autre">Autre</SelectItem>
-                            </>
-                          )}
+                          {(formType === "vente" ? CATEGORIES_VENTE : CATEGORIES_DEPENSE).map(([valeur, libelle]) => (
+                            <SelectItem key={valeur} value={valeur}>{libelle}</SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                       {/* DEV1 #3 — Compte PCA dérivé affiché en temps réel */}
@@ -1445,7 +1501,7 @@ function TransactionsPageInner() {
                       <Label>Mode de règlement</Label>
                       <Select
                         value={formData.modeReglement}
-                        onValueChange={(v) => setFormData({ ...formData, modeReglement: v })}
+                        onValueChange={(v) => setFormData({ ...formData, ...changerEncaissement(formData, { modeReglement: v }) })}
                       >
                         <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
                         <SelectContent>
@@ -1472,7 +1528,7 @@ function TransactionsPageInner() {
                         <SelectTrigger><SelectValue /></SelectTrigger>
                         <SelectContent>
                           {TAUX_TVA.map((t) => (
-                            <SelectItem key={t} value={t}>{t} %</SelectItem>
+                            <SelectItem key={t} value={t}>{t.replace(".", ",")} %</SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
@@ -1583,7 +1639,7 @@ function TransactionsPageInner() {
                       <input
                         type="checkbox"
                         checked={formData.paye}
-                        onChange={(e) => setFormData({ ...formData, paye: e.target.checked })}
+                        onChange={(e) => setFormData({ ...formData, ...changerEncaissement(formData, { paye: e.target.checked }) })}
                         className="rounded"
                       />
                       <span className="text-sm">Payé</span>
@@ -1597,6 +1653,7 @@ function TransactionsPageInner() {
                 </form>
               </CardContent>
             </Card>
+            </ZoneSaisie>
           </TabsContent>
         </Tabs>
       </div>
@@ -1609,9 +1666,12 @@ function TransactionsPageInner() {
           <DialogHeader>
             <DialogTitle>Corriger l&apos;écriture</DialogTitle>
             <DialogDescription>
+              {/* FB-J0K81H : « un champ laissé vide reste inchangé » était faux pour
+                  le tiers et le n° de pièce, que l'enregistrement efface. */}
               {editing?.source === "VenteManuelle" ? "Vente" : "Dépense"} saisie à la main.
-              Un champ laissé vide reste inchangé. Le HT et la TVA sont recalculés
-              dès que le montant ou le taux change.
+              Vider {editing?.source === "VenteManuelle" ? "le client" : "le fournisseur"} ou le
+              n° de pièce l&apos;efface. Une liste laissée sur « Inchangé » garde sa valeur. Le HT
+              et la TVA sont recalculés dès que le montant ou le taux change.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -1625,7 +1685,7 @@ function TransactionsPageInner() {
             </div>
             <div>
               <Label htmlFor="edit-montant">Montant TTC ({libelleDeviseEdition})</Label>
-              <Input id="edit-montant" inputMode="decimal" value={editForm.montant} onChange={(e) => setEditForm({ ...editForm, montant: e.target.value })} />
+              <ChampDecimal id="edit-montant" value={editForm.montant} onValeur={(montant) => setEditForm({ ...editForm, montant })} />
             </div>
             <div>
               <Label htmlFor="edit-categorie">Catégorie</Label>
@@ -1665,7 +1725,7 @@ function TransactionsPageInner() {
                   </SelectTrigger>
                   <SelectContent>
                     {TAUX_TVA.map((t) => (
-                      <SelectItem key={t} value={t}>{t} %</SelectItem>
+                      <SelectItem key={t} value={t}>{t.replace(".", ",")} %</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -1674,7 +1734,7 @@ function TransactionsPageInner() {
                 <Label htmlFor="edit-piece">N° de pièce</Label>
                 <Input
                   id="edit-piece"
-                  placeholder="Inchangé"
+                  placeholder="Aucun"
                   value={editForm.numeroPiece}
                   onChange={(e) => setEditForm({ ...editForm, numeroPiece: e.target.value })}
                 />
@@ -1686,14 +1746,14 @@ function TransactionsPageInner() {
               </Label>
               <Input
                 id="edit-tiers"
-                placeholder="Inchangé"
+                placeholder="Aucun"
                 value={editForm.tiers}
                 onChange={(e) => setEditForm({ ...editForm, tiers: e.target.value })}
               />
             </div>
             <div>
               <Label htmlFor="edit-mode">Mode de règlement</Label>
-              <SelectNatif id="edit-mode" name="modeReglement" value={editForm.modeReglement} onChange={(e) => setEditForm({ ...editForm, modeReglement: e.target.value })}>
+              <SelectNatif id="edit-mode" name="modeReglement" value={editForm.modeReglement} onChange={(e) => changerReglementEdite({ modeReglement: e.target.value })}>
                   <option value="">Non renseigné</option>
                   {MODES_REGLEMENT.map((m) => (
                     <option key={m.value} value={m.value}>{m.label}</option>
@@ -1702,7 +1762,7 @@ function TransactionsPageInner() {
             </div>
             <div>
               <Label htmlFor="edit-paye">Règlement</Label>
-              <Select value={editForm.paye} onValueChange={(v) => setEditForm({ ...editForm, paye: v })}>
+              <Select value={editForm.paye} onValueChange={(v) => changerReglementEdite({ paye: v === "true" })}>
                 <SelectTrigger id="edit-paye" name="paye"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="true">{editing?.source === 'VenteManuelle' ? 'Encaissé' : 'Payé'}</SelectItem>
@@ -1752,7 +1812,7 @@ function TransactionsPageInner() {
               {peutPointer(suivant) && (
                 <div>
                   <label htmlFor="suivi-paye" className="flex items-center gap-2 text-sm font-medium">
-                    <input id="suivi-paye" type="checkbox" checked={suiviPaye} onChange={(e) => setSuiviPaye(e.target.checked)} />
+                    <input id="suivi-paye" type="checkbox" checked={suiviPaye} onChange={(e) => changerReglementSuivi({ paye: e.target.checked })} />
                     {suivant.comptable === true ? 'Paiement confirmé' : 'Encaissement confirmé'}
                   </label>
                   <p className="mt-1 text-xs text-muted-foreground">Pointage manuel à vérifier sur votre compte ou en caisse.{suivant.source === 'VenteProduit' && ' Le statut sera aussi mis à jour dans l’atelier d’élevage.'}</p>
@@ -1766,14 +1826,14 @@ function TransactionsPageInner() {
                       id={`suivi-${champ}`}
                       name={champ}
                       value={suiviForm[champ]}
-                      onChange={(e) => changerSuivi(champ, e.target.value)}
+                      onChange={(e) => changerReglementSuivi({ modeReglement: e.target.value })}
                     >
                       <option value="">Non renseigné</option>
-                      {MODES_REGLEMENT.map((m) => (
+                      {modesDuSuivi.map((m) => (
                         <option key={m.value} value={m.value}>{m.label}</option>
                       ))}
                       {/* Valeur ancienne hors liste : affichée telle quelle, jamais renvoyée sans changement. */}
-                      {suiviForm[champ] && !MODES_REGLEMENT.some((m) => m.value === suiviForm[champ]) && (
+                      {suiviForm[champ] && !modesDuSuivi.some((m) => m.value === suiviForm[champ]) && (
                         <option value={suiviForm[champ]}>{suiviForm[champ]}</option>
                       )}
                     </SelectNatif>

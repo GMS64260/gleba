@@ -3,6 +3,7 @@ import { createElement } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import TransactionsPage from './page'
+import { ContexteDroitEcriture, PHRASE_CONSULTATION } from '@/components/exploitation/ZoneSaisie'
 
 // Objets stables : un objet neuf à chaque rendu relancerait les chargements.
 const m = vi.hoisted(() => ({
@@ -133,5 +134,227 @@ describe('transactions — fenêtre des règlements d’une vente (D374)', () =>
     expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/comptabilite\/revenus\?.*module=potager/))
     await act(async () => liberer())
     expect(await screen.findByRole('table')).toBeTruthy()
+  })
+})
+
+describe('transactions — détail par source', () => {
+  it('une facture partagée entre deux ateliers ne compte qu’une fois au total (FB-T6US3I)', async () => {
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!String(url).startsWith('/api/comptabilite/sources?')) return habituel(url, init)
+      const facture = { source: 'facture', label: 'Factures', monnaie: 'EUR', count: 1 }
+      return Response.json({ sources: [{ ...facture, module: 'verger', montant: 21.1 }, { ...facture, module: 'potager', montant: 10.55 }] })
+    })
+    render(createElement(TransactionsPage))
+    fireEvent.click(await screen.findByRole('button', { name: /viennent ces chiffres/ }))
+    const detail = within(document.getElementById('sources-revenus-detail')!)
+    await waitFor(() => expect(detail.getAllByText('Factures')).toHaveLength(2))
+    const cellules = within(detail.getByText('Total').closest('tr')!).getAllByRole('cell').map((c) => c.textContent)
+    expect(cellules).toEqual(['Total', '1', expect.stringMatching(/^31,65\s€$/)])
+  })
+})
+
+describe('transactions — catégorie d’une dépense (FB-AGGHEX)', () => {
+  // jsdom n'a pas scrollIntoView, que la liste ouverte appelle.
+  beforeEach(() => { Element.prototype.scrollIntoView = vi.fn() })
+  afterEach(() => { Reflect.deleteProperty(Element.prototype, 'scrollIntoView') })
+
+  it.each([
+    ['choisie à la correction, elle part sous la clé de la saisie', true, { categorie: 'fertilisants' }],
+    ['laissée vide, une ancienne dépense garde la sienne', false, { description: 'Engrais corrigé' }],
+  ])('engrais : %s', async (_cas, choisie, envoye) => {
+    m.recherche.valeur = new URLSearchParams('tab=depenses')
+    const corps: Array<Record<string, unknown>> = []
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === 'PATCH') {
+        corps.push(JSON.parse(init.body as string))
+        return Response.json({ data: {} })
+      }
+      if (!String(url).startsWith('/api/comptabilite/depenses?')) return habituel(url, init)
+      const depense = { ...vente(), source: 'DepenseManuelle', sourceId: 7, description: 'Engrais fictif', fournisseur: null, categorie: 'Engrais et amendements' }
+      return Response.json({ data: [depense], stats: { total: TOTAL, count: 1, parModule: { potager: TOTAL }, parCategorie: [] } })
+    })
+    render(createElement(TransactionsPage))
+    fireEvent.click(await screen.findByTitle('Corriger cette écriture'))
+    const dialogue = within(await screen.findByRole('dialog'))
+    if (choisie) {
+      fireEvent.keyDown(dialogue.getByLabelText('Catégorie'), { key: 'ArrowDown' })
+      fireEvent.keyDown(await screen.findByRole('option', { name: 'Engrais et amendements' }), { key: 'Enter' })
+    } else fireEvent.change(dialogue.getByLabelText('Description'), { target: { value: 'Engrais corrigé' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(corps).toEqual([{ id: 7, ...envoye }]))
+  })
+})
+
+describe('transactions — correction et chargement', () => {
+  it.each([
+    ['un montant tapé avec un séparateur de milliers', /^Montant TTC/, '1 250,50', { montant: 1250.5 }],
+    ['le client effacé', 'Client', '', { clientNom: null }],
+  ])('corrige %s', async (_cas, champ, value, envoye) => {
+    const corps: Array<Record<string, unknown>> = []
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method !== 'PATCH') return habituel(url, init)
+      corps.push(JSON.parse(init.body as string))
+      return Response.json({ data: {} })
+    })
+    render(createElement(TransactionsPage))
+    fireEvent.click(await screen.findByTitle('Corriger cette écriture'))
+    const dialogue = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialogue.getByLabelText(champ), { target: { value } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(corps).toEqual([{ id: 1, ...envoye }]))
+  })
+
+  it.each([
+    ['le solde d’une réservation peut rester « À crédit »', true, true],
+    ['un acompte de réservation est déjà reçu : « À crédit » ne se propose pas', false, false],
+  ])('%s', async (_cas, reglementsDisponibles, propose) => {
+    const habituel = fetchMock.getMockImplementation()!
+    const ligne = { ...vente(), corrigeable: false, reglementsDisponibles, ecriture: { id: 1, suivi: { modeReglement: 'Chèque' } } }
+    fetchMock.mockImplementation(async (url, init) => String(url).startsWith('/api/comptabilite/revenus?')
+      ? Response.json({ data: [ligne], stats: { total: TOTAL, count: 1, parModule: { potager: TOTAL }, parCategorie: [] } })
+      : habituel(url, init))
+    render(createElement(TransactionsPage))
+    fireEvent.click(await screen.findByText('Règlement et pièce'))
+    const modes = within(await screen.findByRole('dialog')).getByLabelText<HTMLSelectElement>('Mode de règlement')
+    expect(modes.value).toBe('Chèque')
+    expect([...modes.options].some((o) => o.value === 'À crédit')).toBe(propose)
+  })
+
+  it('corriger une écriture : le client et le n° de pièce vidés sont effacés, une description vide est refusée (FB-J0K81H)', async () => {
+    const corps: Array<Record<string, unknown>> = []
+    const habituel = fetchMock.getMockImplementation()!
+    const ligne = { ...vente(), reglementsDisponibles: false, numeroPiece: 'P-12' }
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === 'PATCH') { corps.push(JSON.parse(init.body as string)); return Response.json({ data: {} }) }
+      return String(url).startsWith('/api/comptabilite/revenus?')
+        ? Response.json({ data: [ligne], stats: { total: TOTAL, count: 1, parModule: { potager: TOTAL }, parCategorie: [] } })
+        : habituel(url, init)
+    })
+    render(createElement(TransactionsPage))
+    fireEvent.click(await screen.findByTitle('Corriger cette écriture'))
+    const dialogue = within(await screen.findByRole('dialog'))
+    expect(dialogue.getByText(/Vider le client ou le\s+n° de pièce l'efface/)).toBeTruthy()
+    expect(dialogue.queryByText(/champ laissé vide reste inchangé/)).toBeNull()
+    fireEvent.change(document.getElementById('edit-tiers')!, { target: { value: '' } })
+    fireEvent.change(document.getElementById('edit-piece')!, { target: { value: '' } })
+    fireEvent.change(dialogue.getByLabelText('Description'), { target: { value: '  ' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Description manquante' })))
+    expect(corps).toEqual([])
+    fireEvent.change(dialogue.getByLabelText('Description'), { target: { value: 'Vente de légumes fictive' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(corps).toHaveLength(1))
+    expect(corps[0]).toMatchObject({ clientNom: null, numeroPiece: null })
+    expect(corps[0]).not.toHaveProperty('description')
+  })
+
+  it('en consultation, la saisie est verrouillée et le dit avant qu’on la remplisse (FB-MEN7W7)', async () => {
+    m.recherche.valeur = new URLSearchParams('tab=saisie')
+    window.history.replaceState(null, '', '/comptabilite/transactions?tab=saisie')
+    render(createElement(ContexteDroitEcriture.Provider, { value: false }, createElement(TransactionsPage)))
+    const bouton = await screen.findByRole('button', { name: /^Enregistrer la/ })
+    expect(bouton.matches(':disabled')).toBe(true)
+    expect(screen.getByText(PHRASE_CONSULTATION)).toBeTruthy()
+  })
+
+  it('une récolte vendue, mise « À crédit » par erreur, redevient encaissée', async () => {
+    const corps: Array<Record<string, unknown>> = []
+    let paye = true
+    let mode: string | null = null
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === 'PATCH') {
+        corps.push(JSON.parse(init.body as string))
+        mode = corps.at(-1)!.modeReglement as string
+        paye = corps.at(-1)!.paye as boolean
+        return Response.json({ data: {} })
+      }
+      if (!String(url).startsWith('/api/comptabilite/revenus?')) return habituel(url, init)
+      const ligne = { ...vente(), source: 'RecolteArbre', comptable: undefined, corrigeable: false, paye, modeReglement: mode, ecriture: { id: 7, suivi: { modeReglement: mode } } }
+      return Response.json({ data: [ligne], stats: { total: TOTAL, count: 1, parModule: { potager: TOTAL }, parCategorie: [] } })
+    })
+    render(createElement(TransactionsPage))
+    const choisir = async (modeReglement: string, encaisse?: boolean) => {
+      fireEvent.click(await screen.findByText('Règlement et pièce'))
+      const dialogue = within(await screen.findByRole('dialog'))
+      fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: modeReglement } })
+      const case_ = dialogue.getByRole<HTMLInputElement>('checkbox', { name: 'Encaissement confirmé' })
+      expect(case_.checked).toBe(false)
+      if (encaisse) fireEvent.click(case_)
+      fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    }
+    await choisir('À crédit')
+    await choisir('Virement', true)
+    expect(corps).toEqual([{ id: 7, modeReglement: 'À crédit', paye: false }, { id: 7, modeReglement: 'Virement', paye: true }])
+  })
+
+  it('depuis Rapports, ne liste que les dépenses au taux supposé et le dit sur chacune', async () => {
+    m.recherche.valeur = new URLSearchParams('tab=depenses&taux=suppose')
+    const depense = (sourceId: number, description: string, plus: object = {}) => ({ ...vente(), id: `intervention-${sourceId}`, source: 'Intervention', sourceId, description, corrigeable: false, ...plus })
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => String(url).startsWith('/api/comptabilite/depenses?')
+      ? Response.json({ data: [depense(1, 'Paillage fictif', { tauxSuppose: 5.5 }), depense(2, 'Gazole fictif')], stats: { total: 2 * TOTAL, count: 2, parModule: {}, parCategorie: [] } })
+      : habituel(url, init))
+    const { rerender } = render(createElement(TransactionsPage))
+    expect(await screen.findByText('Dépenses au taux de TVA supposé (1)')).toBeTruthy()
+    expect(screen.getByText('Paillage fictif').parentElement!.textContent).toContain('TVA 5,5 % supposée')
+    expect(screen.queryByText('Gazole fictif')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Voir toutes les dépenses' }))
+    expect(m.router.replace).toHaveBeenLastCalledWith('/comptabilite/transactions?tab=depenses', { scroll: false })
+    m.recherche.valeur = new URLSearchParams('tab=depenses')
+    rerender(createElement(TransactionsPage))
+    expect(await screen.findByText('Gazole fictif')).toBeTruthy()
+    expect(screen.getByText('Dépenses (2)')).toBeTruthy()
+  })
+
+  it('refuse un montant illisible au lieu d’en garder le début', async () => {
+    render(createElement(TransactionsPage))
+    fireEvent.click(await screen.findByTitle('Corriger cette écriture'))
+    const dialogue = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialogue.getByLabelText(/^Montant TTC/), { target: { value: '12,50,00' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Montant invalide' })))
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
+  })
+
+  it.each([
+    ['revenus', 'Aucun revenu', 'Impossible de charger les revenus. Actualisez la page.'],
+    ['depenses', 'Aucune dépense', 'Impossible de charger les dépenses. Actualisez la page.'],
+  ])('dit que les %s n’ont pas été lus au lieu d’une liste vide', async (onglet, vide, message) => {
+    m.recherche.valeur = new URLSearchParams(`tab=${onglet}`)
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) =>
+      String(url).startsWith(`/api/comptabilite/${onglet}?`) ? Response.json({ error: 'Panne fictive' }, { status: 500 }) : habituel(url, init))
+    render(createElement(TransactionsPage))
+    expect(await screen.findByText(message)).toBeTruthy()
+    expect(screen.queryByText(vide)).toBeNull()
+  })
+
+  it('ne garde pas les lignes du filtre précédent quand la nouvelle lecture échoue', async () => {
+    const { rerender } = render(createElement(TransactionsPage))
+    expect(await screen.findByText('Vente de légumes fictive')).toBeTruthy()
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) =>
+      String(url).startsWith('/api/comptabilite/revenus?') ? Response.json({ error: 'Panne fictive' }, { status: 500 }) : habituel(url, init))
+    m.recherche.valeur = new URLSearchParams('tab=revenus&module=verger')
+    rerender(createElement(TransactionsPage))
+    expect(await screen.findByText('Impossible de charger les revenus. Actualisez la page.')).toBeTruthy()
+    expect(screen.queryByText('Vente de légumes fictive')).toBeNull()
+  })
+
+  it('montre dans une carte les dépenses sans atelier comprises dans le total', async () => {
+    m.recherche.valeur = new URLSearchParams('tab=depenses')
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) =>
+      String(url).startsWith('/api/comptabilite/depenses?')
+        ? Response.json({ data: [], stats: { total: 320, count: 2, totalAnalytique: 0, parModule: { potager: 200, verger: 0, elevage: 0, autre: 120 }, parCategorie: [] } })
+        : habituel(url, init))
+    render(createElement(TransactionsPage))
+    const carte = (await screen.findByText('sans atelier')).parentElement!
+    expect(carte.textContent?.replace(/\s/g, ' ')).toContain('120,00 €')
   })
 })

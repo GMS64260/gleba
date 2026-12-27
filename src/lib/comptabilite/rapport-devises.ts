@@ -24,7 +24,12 @@ export interface StatsRapport {
   depensesParDevise?: TotalDevise[]
   revenusParModuleParDevise?: Array<TotalDevise & { parModule: MontantsModules; composition?: CompositionRevenus }>
   depensesParModuleParDevise?: Array<TotalDevise & { parModule: MontantsModules }>
-  coherenceCheck?: { revenusComposition?: CompositionRevenus | null } | null
+  coherenceCheck?: {
+    revenusComposition?: CompositionRevenus | null
+    /** Coûts internes (soins, aliments, fertilisation), hors dépenses comptables. */
+    depensesAnalytiques?: number | null
+    depensesAnalytiquesParDevise?: TotalDevise[]
+  } | null
 }
 
 export interface GroupeRapport {
@@ -34,6 +39,8 @@ export interface GroupeRapport {
   benefice: number
   revenusParModule: MontantsModules
   depensesParModule: MontantsModules
+  /** Part de `depensesParModule` qui n'est pas une charge comptable. */
+  coutsInternes: number
   composition: CompositionRevenus | null
 }
 
@@ -64,6 +71,7 @@ export function groupesRapport(stats: StatsRapport, deviseCourante: Devise | nul
       benefice: stats.benefice,
       revenusParModule: modules(stats.revenusParModule),
       depensesParModule: modules(stats.depensesParModule),
+      coutsInternes: stats.coherenceCheck?.depensesAnalytiques ?? 0,
       composition: stats.coherenceCheck?.revenusComposition ?? null,
     }]
   }
@@ -84,9 +92,32 @@ export function groupesRapport(stats: StatsRapport, deviseCourante: Devise | nul
       benefice: auCentime(revenus - depenses),
       revenusParModule: rev?.parModule ?? zeros(),
       depensesParModule: depParModule.find((g) => g.monnaie === monnaie)?.parModule ?? zeros(),
+      coutsInternes: stats.coherenceCheck?.depensesAnalytiquesParDevise?.find((t) => t.monnaie === monnaie)?.total ?? 0,
       composition: rev?.composition ?? null,
     }
   })
+}
+
+/**
+ * Des dépenses des modules aux dépenses totales (FB-II0WUB) : les modules
+ * comptent les coûts internes, le total comptable non. `reste` est l'écart que
+ * les coûts internes n'expliquent pas, nul quand tout se rapproche.
+ */
+export function rapprochementDepenses(groupe: GroupeRapport): { modules: number; coutsInternes: number; reste: number } {
+  const modules = auCentime(MODULES_RAPPORT.reduce((somme, m) => somme + groupe.depensesParModule[m], 0))
+  const coutsInternes = auCentime(groupe.coutsInternes)
+  return { modules, coutsInternes, reste: auCentime(modules - coutsInternes - groupe.depenses) }
+}
+
+/**
+ * Mention d'un graphique « par module », dont les dépenses comptent aussi les
+ * coûts internes. `null` : il n'y en a pas, les barres se somment au total.
+ */
+export function mentionCoutsInternes(coherence: StatsRapport['coherenceCheck']): string | null {
+  const presents = coherence?.depensesAnalytiquesParDevise?.some((t) => t.total !== 0) ?? Boolean(coherence?.depensesAnalytiques)
+  return presents
+    ? 'Coûts internes compris (soins, aliments, fertilisation) : la somme des modules peut dépasser les dépenses totales.'
+    : null
 }
 
 /** Libellé de devise d'une ligne d'export (« EUR », « XPF », « inconnue »). */

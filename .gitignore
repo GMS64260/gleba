@@ -86,6 +86,13 @@ et)
 /src/lib/ollama.ts
 /src/app/api/chat/
 /src/app/api/mcp/
+/src/app/mcp/
+/src/app/oauth/
+/src/app/api/oauth/
+/src/app/.well-known/
+/src/app/api/user/applications/
+/src/lib/mcp/
+/src/lib/oauth/
 /src/app/api/user/api-token/
 /src/hooks/use-chat.ts
 /mcp-server/

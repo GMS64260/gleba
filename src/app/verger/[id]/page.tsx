@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ArrowLeft, TreeDeciduous, Save, Trash2, AlertTriangle, Map as MapIcon } from "lucide-react"
 import { checkProductifCoherence } from "@/lib/tree-care-calendar"
+import { comparerTexte } from "@/lib/recherche/texte"
 import { Combobox } from "@/components/ui/combobox"
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
 import { useToast } from "@/hooks/use-toast"
@@ -20,20 +21,28 @@ import { GpsPositionButton } from "@/components/gps/GpsPositionButton"
 import { GpsMapPickerDialog } from "@/components/gps/GpsMapPickerDialog"
 import { roundCoord } from "@/lib/geolocation"
 import { parcelleCompatibleVerger } from "@/lib/verger/lot-arbres"
+import { confirmDialog } from "@/lib/global-dialog"
+import { demanderRecalculCalendrier } from "@/lib/verger/demande-recalcul"
 import { avertissementSuppressionArbre, CONDUITES_ARBRE, ETATS_ARBRE as ETATS } from "@/lib/verger/arbre-constants"
 import { etatLotRecolteArbre, recolteArbreAVenir, resteLotRecolteArbre, type LotRecolteArbre } from "@/lib/verger/statut-recolte-arbre"
 import { formatNombre } from "@/lib/format-utils"
 import { TYPES_ARBRE, categoriesEspecePourTypeArbre, estTypeArbre, libelleTypeArbre } from "@/lib/verger/types-arbre"
-import { libelleVarieteOption } from "@/lib/verger/variete-arbre"
+import { nomEspeceArbre } from "@/lib/verger/espece-arbre"
+import { EchecChargement } from "@/components/verger/EchecChargement"
+import { varieteAConfirmer, varietesAProposer } from "@/lib/verger/variete-arbre"
+import { VarieteAConfirmer } from "@/components/verger/VarieteAConfirmer"
 import { lienOperationsArbre } from "@/lib/verger/lien-operations-arbre"
 import { ChampPorteGreffe } from "@/components/verger/ChampPorteGreffe"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
+import { jourCivilStocke } from "@/lib/jour-civil"
 
 interface Arbre {
   id: number
   nom: string
   type: string
   espece: string | null
+  especeId?: string | null
   variete: string | null
   portGreffe: string | null
   // Bug #1 — Champs saisis à la création mais non restitués sur la fiche détail.
@@ -79,6 +88,8 @@ interface ParcelleVerger {
 
 interface EspeceRef {
   id: string
+  nom: string | null
+  userId: string | null
   type: string
 }
 
@@ -108,14 +119,21 @@ function optionsTypesArbre(typeCourant: string | null | undefined) {
 const CHAMPS_LECTURE_ARBRE = new Set(["id", "userId", "createdAt", "updatedAt", "_count", "porteGreffeRef", "zone", "parcelleGeo"])
 
 export default function DetailArbrePage() {
+  const peutEcrire = usePeutEcrire()
   const { id } = useParams()
   const router = useRouter()
   const { data: session } = useSession()
+  // La session est relue à chaque retour sur la page : dépendre de l'objet
+  // rechargeait la fiche et effaçait la saisie en cours.
+  const connecte = Boolean(session?.user)
   const { toast } = useToast()
   const [arbre, setArbre] = React.useState<Arbre | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [saving, setSaving] = React.useState(false)
-  const [suggestions, setSuggestions] = React.useState<{especes: string[], varietes: string[], fournisseurs: string[], portGreffes: string[]}>({especes: [], varietes: [], fournisseurs: [], portGreffes: []})
+  const [suggestions, setSuggestions] = React.useState<{especes: string[], fournisseurs: string[], portGreffes: string[]}>({especes: [], fournisseurs: [], portGreffes: []})
+  const [autresArbres, setAutresArbres] = React.useState<Pick<Arbre, "espece" | "especeId" | "variete">[]>([])
+  // Espèce affichée quand la variété a été choisie : la changer demande de confirmer la variété.
+  const [varieteChoisiePour, setVarieteChoisiePour] = React.useState("")
   const [especesRef, setEspecesRef] = React.useState<EspeceRef[]>([])
   const [varietesRef, setVarietesRef] = React.useState<VarieteRef[]>([])
   const [fournisseursRef, setFournisseursRef] = React.useState<string[]>([])
@@ -133,15 +151,15 @@ export default function DetailArbrePage() {
         const arbres = data as Array<
           Pick<
             Arbre,
-            "id" | "nom" | "espece" | "variete" | "fournisseur" | "portGreffe" | "gpsLat" | "gpsLng"
+            "id" | "nom" | "espece" | "especeId" | "variete" | "fournisseur" | "portGreffe" | "gpsLat" | "gpsLng"
           >
         >
         setSuggestions({
-          especes: [...new Set(arbres.map((a) => a.espece).filter(Boolean))].sort() as string[],
-          varietes: [...new Set(arbres.map((a) => a.variete).filter(Boolean))].sort() as string[],
-          fournisseurs: [...new Set(arbres.map((a) => a.fournisseur).filter(Boolean))].sort() as string[],
-          portGreffes: [...new Set(arbres.map((a) => a.portGreffe).filter(Boolean))].sort() as string[],
+          especes: ([...new Set(arbres.map((a) => a.espece).filter(Boolean))] as string[]).sort(comparerTexte),
+          fournisseurs: ([...new Set(arbres.map((a) => a.fournisseur).filter(Boolean))] as string[]).sort(comparerTexte),
+          portGreffes: ([...new Set(arbres.map((a) => a.portGreffe).filter(Boolean))] as string[]).sort(comparerTexte),
         })
+        setAutresArbres(arbres.map((a) => ({ espece: a.espece, especeId: a.especeId, variete: a.variete })))
         // Feedback LVBB40430 — les autres arbres géolocalisés servent de
         // repères sur le sélecteur carte.
         setAutresArbresGps(
@@ -160,7 +178,7 @@ export default function DetailArbrePage() {
       fetch("/api/carte").then(r => r.ok ? r.json() : []).catch(() => []),
     ]).then(([especesRes, varietesRes, fournisseursRes, parcellesRes]) => {
       const especes = (Array.isArray(especesRes?.data) ? especesRes.data : []) as EspeceRef[]
-      setEspecesRef(especes.map((e) => ({ id: e.id, type: e.type })))
+      setEspecesRef(especes.map((e) => ({ id: e.id, nom: e.nom ?? null, userId: e.userId ?? null, type: e.type })))
       const especesIds = new Set(especes.map((e) => e.id))
       const varietes = (
         (Array.isArray(varietesRes?.data) ? varietesRes.data : []) as VarieteRef[]
@@ -190,27 +208,29 @@ export default function DetailArbrePage() {
   const especeOptions = React.useMemo(() => {
     const refTypes = arbre ? categoriesEspecePourTypeArbre(arbre.type) : null
     const refEspeces = refTypes
-      ? especesRef.filter(e => refTypes.includes(e.type)).map(e => e.id)
-      : especesRef.map(e => e.id)
+      ? especesRef.filter(e => refTypes.includes(e.type)).map(nomEspeceArbre)
+      : especesRef.map(nomEspeceArbre)
     return [...new Set([...refEspeces, ...suggestions.especes])]
-      .sort()
+      .sort(comparerTexte)
       .map(v => ({ value: v, label: v }))
   }, [especesRef, suggestions.especes, arbre])
 
-  const varieteOptions = React.useMemo(() => {
-    // QA 2026-10-19 — une variété personnelle se propose sous son nom, pas
-    // sous son id technique (voir src/lib/verger/variete-arbre.ts).
-    const refVarietes = arbre?.espece
-      ? varietesRef.filter(v => v.especeId === arbre.espece).map(libelleVarieteOption)
-      : varietesRef.map(libelleVarieteOption)
-    return [...new Set([...refVarietes, ...suggestions.varietes])]
-      .sort()
-      .map(v => ({ value: v, label: v }))
-  }, [varietesRef, suggestions.varietes, arbre?.espece])
+  // Une variété personnelle se propose sous son nom, et celles des autres
+  // arbres se limitent à l'espèce de cette fiche (src/lib/verger/variete-arbre.ts).
+  const moi = session?.user?.id ?? ""
+  const varietesProposees = React.useMemo(
+    () => varietesAProposer({ espece: arbre?.espece, referentiel: varietesRef, arbres: autresArbres, especes: especesRef, userId: moi }),
+    [arbre?.espece, varietesRef, autresArbres, especesRef, moi])
+  const varieteOptions = React.useMemo(
+    () => [...varietesProposees].sort(comparerTexte).map(v => ({ value: v, label: v })), [varietesProposees])
+  const varieteIncertaine = varieteAConfirmer({
+    variete: arbre?.variete, choisiePour: varieteChoisiePour, espece: arbre?.espece,
+    proposees: varietesProposees, especes: especesRef, userId: moi,
+  })
 
   const fournisseurOptions = React.useMemo(() => {
     return [...new Set([...fournisseursRef, ...suggestions.fournisseurs])]
-      .sort()
+      .sort(comparerTexte)
       .map(v => ({ value: v, label: v }))
   }, [fournisseursRef, suggestions.fournisseurs])
 
@@ -225,26 +245,33 @@ export default function DetailArbrePage() {
     [parcelles, arbre?.parcelleGeoId]
   )
 
+  const [echecArbre, setEchecArbre] = React.useState(false)
+  const [tentative, setTentative] = React.useState(0)
   React.useEffect(() => {
     const fetchArbre = async () => {
+      setEchecArbre(false)
       try {
         const res = await fetch(`/api/arbres/${id}`)
         if (res.ok) {
           const lu = await res.json()
           arbreLu.current = lu
           setArbre(lu)
+          setVarieteChoisiePour(lu.espece ?? "")
+        } else if (res.status >= 500) {
+          setEchecArbre(true)
         } else {
           router.push("/verger?tab=arbres")
         }
       } catch (err) {
         console.error("Erreur chargement:", err)
+        setEchecArbre(true)
       } finally {
         setLoading(false)
       }
     }
 
-    if (session?.user && id) fetchArbre()
-  }, [session?.user, id, router])
+    if (connecte && id) fetchArbre()
+  }, [connecte, id, router, tentative])
 
   // Bug feedback testeur 2026-05-26 (cmpm7260v) — l'onglet « Récoltes »
   // renvoyait vers la liste globale non filtrée. On charge ici les
@@ -253,15 +280,19 @@ export default function DetailArbrePage() {
     Array<LotRecolteArbre & { id: number; date: string; qualite: string | null }>
   >([])
   const [recoltesLoading, setRecoltesLoading] = React.useState(true)
+  const [echecRecoltes, setEchecRecoltes] = React.useState(false)
+  // Séparé de la fiche : la relire effacerait une saisie en cours.
+  const [tentativeRecoltes, setTentativeRecoltes] = React.useState(0)
   React.useEffect(() => {
-    if (!session?.user || !id) return
+    if (!connecte || !id) return
     setRecoltesLoading(true)
+    setEchecRecoltes(false)
     fetch(`/api/arbres/recoltes?arbreId=${id}`)
-      .then((r) => (r.ok ? r.json() : []))
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Erreur ${r.status}`))))
       .then((d) => setRecoltesArbre(Array.isArray(d) ? d : []))
-      .catch(() => setRecoltesArbre([]))
+      .catch(() => { setRecoltesArbre([]); setEchecRecoltes(true) })
       .finally(() => setRecoltesLoading(false))
-  }, [session?.user, id])
+  }, [connecte, id, tentativeRecoltes])
 
   // Fiche telle que le serveur l'a rendue en dernier, pour n'envoyer que les champs changés.
   const arbreLu = React.useRef<unknown>(null)
@@ -280,7 +311,12 @@ export default function DetailArbrePage() {
       toast({ title: "Aucune modification à enregistrer" })
       return
     }
+    if (varieteIncertaine) {
+      toast({ title: "Variété à confirmer", description: `Gardez ou retirez « ${arbre.variete} » : elle a été choisie pour ${varieteChoisiePour}.`, variant: "destructive" })
+      return
+    }
     setSaving(true)
+    let proposerRecalcul = false
 
     try {
       const res = await fetch(`/api/arbres/${id}`, {
@@ -293,7 +329,9 @@ export default function DetailArbrePage() {
         const updated = await res.json()
         arbreLu.current = { ...arbre, ...updated }
         setArbre((current) => current ? { ...current, ...updated } : current)
+        setVarieteChoisiePour(updated.espece ?? "")
         toast({ title: "Arbre mis à jour" })
+        if (lu?.etat === "mort" && updated.etat !== "mort" && updated.espece) proposerRecalcul = true
       } else {
         const data = await res.json().catch(() => null)
         toast({
@@ -307,6 +345,20 @@ export default function DetailArbrePage() {
       toast({ title: "Erreur", variant: "destructive" })
     } finally {
       setSaving(false)
+    }
+
+    // Pendant qu'il était classé mort, ses travaux n'ont pas suivi : on propose, la personne décide.
+    if (!proposerRecalcul) return
+    const accepte = await confirmDialog(
+      `${arbre.nom} compte de nouveau parmi vos arbres vivants. Recalculer son calendrier d’entretien à partir d’aujourd’hui ?`,
+      { title: "Arbre de nouveau vivant", confirmLabel: "Recalculer", cancelLabel: "Plus tard", variant: "default" },
+    )
+    if (!accepte) return
+    try {
+      const resultat = await demanderRecalculCalendrier(arbre.id)
+      if (resultat) toast({ title: resultat.titre, description: resultat.description, variant: resultat.refus ? "destructive" : "default" })
+    } catch {
+      toast({ title: "Calendrier non recalculé", description: "Vérifiez votre connexion, puis relancez le recalcul depuis la liste des arbres.", variant: "destructive" })
     }
   }
 
@@ -344,7 +396,9 @@ export default function DetailArbrePage() {
   if (!arbre) {
     return (
       <div className="min-h-screen flex items-center justify-center">
-        <p className="text-muted-foreground">Arbre non trouvé</p>
+        {echecArbre
+          ? <EchecChargement message="La fiche de cet arbre n’a pas pu être chargée." onReessayer={() => { setLoading(true); setTentative((n) => n + 1) }} />
+          : <p className="text-muted-foreground">Arbre non trouvé</p>}
       </div>
     )
   }
@@ -367,7 +421,7 @@ export default function DetailArbrePage() {
               <h1 className="text-xl font-semibold">{arbre.nom}</h1>
             </div>
           </div>
-          <div className="flex gap-2">
+          {peutEcrire && <div className="flex gap-2">
             <Button
               variant="outline"
               onClick={handleDelete}
@@ -380,7 +434,7 @@ export default function DetailArbrePage() {
               <Save className="h-4 w-4 mr-1" />
               {saving ? "Sauvegarde..." : "Sauvegarder"}
             </Button>
-          </div>
+          </div>}
         </div>
 
         {/* Contenu */}
@@ -391,7 +445,8 @@ export default function DetailArbrePage() {
             <TabsTrigger value="operations">Opérations</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="fiche">
+          <TabsContent value="fiche" className="space-y-4">
+            <ZoneSaisie espace="space-y-4">
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">Informations générales</CardTitle>
@@ -400,19 +455,19 @@ export default function DetailArbrePage() {
                 {/* Identité */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <Label>Nom *</Label>
-                    <Input
+                    <Label htmlFor="arbre-nom">Nom *</Label>
+                    <Input id="arbre-nom"
                       value={arbre.nom}
                       onChange={(e) => setArbre({ ...arbre, nom: e.target.value })}
                     />
                   </div>
                   <div>
-                    <Label>Type *</Label>
+                    <Label htmlFor="arbre-type">Type *</Label>
                     <Select
                       value={arbre.type}
                       onValueChange={(v) => setArbre({ ...arbre, type: v })}
                     >
-                      <SelectTrigger>
+                      <SelectTrigger id="arbre-type">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -428,8 +483,9 @@ export default function DetailArbrePage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
-                    <Label>Espèce</Label>
+                    <Label htmlFor="arbre-espece">Espèce</Label>
                     <Combobox
+                      id="arbre-espece"
                       value={arbre.espece || ""}
                       onValueChange={(v) => setArbre({ ...arbre, espece: v })}
                       options={especeOptions}
@@ -437,13 +493,26 @@ export default function DetailArbrePage() {
                     />
                   </div>
                   <div>
-                    <Label>Variété</Label>
+                    <Label htmlFor="arbre-variete">Variété</Label>
                     <Combobox
+                      id="arbre-variete"
                       value={arbre.variete || ""}
-                      onValueChange={(v) => setArbre({ ...arbre, variete: v })}
+                      onValueChange={(v) => {
+                        setArbre({ ...arbre, variete: v })
+                        setVarieteChoisiePour(arbre.espece ?? "")
+                      }}
                       options={varieteOptions}
                       placeholder="Ex: Golden"
                     />
+                    {varieteIncertaine && (
+                      <VarieteAConfirmer
+                        variete={arbre.variete ?? ""}
+                        choisiePour={varieteChoisiePour}
+                        espece={arbre.espece ?? ""}
+                        onGarder={() => setVarieteChoisiePour(arbre.espece ?? "")}
+                        onRetirer={() => setArbre({ ...arbre, variete: "" })}
+                      />
+                    )}
                   </div>
                   <div>
                     <Label htmlFor="arbre-porte-greffe">Porte-greffe</Label>
@@ -468,7 +537,7 @@ export default function DetailArbrePage() {
                 </div>
 
                 <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
-                  <Label>Parcelle du verger</Label>
+                  <Label htmlFor="arbre-parcelle-du-verger">Parcelle du verger</Label>
                   <Select
                     value={arbre.parcelleGeoId || "__none__"}
                     onValueChange={(value) =>
@@ -479,7 +548,7 @@ export default function DetailArbrePage() {
                     }
                     disabled={parcellesLoading}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger id="arbre-parcelle-du-verger">
                       <SelectValue
                         placeholder={parcellesLoading ? "Chargement…" : "Aucune parcelle"}
                       />
@@ -508,14 +577,14 @@ export default function DetailArbrePage() {
                 {/* Bug #1 — Conduite (formeTaille) + Circonférence + GPS lat/lng */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
-                    <Label>Conduite</Label>
+                    <Label htmlFor="arbre-conduite">Conduite</Label>
                     <Select
                       value={arbre.formeTaille || "_none"}
                       onValueChange={(v) =>
                         setArbre({ ...arbre, formeTaille: v === "_none" ? null : v })
                       }
                     >
-                      <SelectTrigger>
+                      <SelectTrigger id="arbre-conduite">
                         <SelectValue placeholder="—" />
                       </SelectTrigger>
                       <SelectContent>
@@ -527,9 +596,9 @@ export default function DetailArbrePage() {
                     </Select>
                   </div>
                   <div>
-                    <Label>Circonférence tronc (cm)</Label>
-                    <ChampNombre
-                      step="0.1"
+                    <Label htmlFor="arbre-circonference-tronc">Circonférence tronc (cm)</Label>
+                    <ChampNombre id="arbre-circonference-tronc"
+                      step="any"
                       min="0"
                       value={arbre.circonferenceCm ?? ""}
                       onChange={(e) =>
@@ -546,8 +615,8 @@ export default function DetailArbrePage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <Label>GPS Latitude</Label>
-                    <ChampNombre negatif
+                    <Label htmlFor="arbre-gps-latitude">GPS Latitude</Label>
+                    <ChampNombre id="arbre-gps-latitude" negatif
                       step="0.000001"
                       value={arbre.gpsLat ?? ""}
                       onChange={(e) => {
@@ -561,8 +630,8 @@ export default function DetailArbrePage() {
                     />
                   </div>
                   <div>
-                    <Label>GPS Longitude</Label>
-                    <ChampNombre negatif
+                    <Label htmlFor="arbre-gps-longitude">GPS Longitude</Label>
+                    <ChampNombre id="arbre-gps-longitude" negatif
                       step="0.000001"
                       value={arbre.gpsLng ?? ""}
                       onChange={(e) => {
@@ -581,12 +650,10 @@ export default function DetailArbrePage() {
                     en un tap ou pointage sur l'orthophoto IGN. */}
                 <div className="-mt-2 flex flex-wrap items-center gap-2">
                   <GpsPositionButton
+                    key={arbre.id}
                     onPosition={(fix) => {
-                      setArbre({
-                        ...arbre,
-                        gpsLat: roundCoord(fix.lat),
-                        gpsLng: roundCoord(fix.lng),
-                      })
+                      // Seules les coordonnées changent : une note écrite pendant la recherche du signal reste.
+                      setArbre((courant) => courant && { ...courant, gpsLat: roundCoord(fix.lat), gpsLng: roundCoord(fix.lng) })
                       setGpsAccuracy(fix.accuracy)
                     }}
                   />
@@ -607,16 +674,16 @@ export default function DetailArbrePage() {
                 {/* Dates, provenance et achat */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <Label>Date plantation</Label>
-                    <Input
+                    <Label htmlFor="arbre-date-plantation">Date plantation</Label>
+                    <Input id="arbre-date-plantation"
                       type="date"
-                      value={arbre.datePlantation?.split("T")[0] || ""}
+                      value={jourCivilStocke(arbre.datePlantation) ?? ""}
                       onChange={(e) => setArbre({ ...arbre, datePlantation: e.target.value })}
                     />
                   </div>
                   <div>
-                    <Label>Âge à la plantation (ans)</Label>
-                    <ChampNombre entier
+                    <Label htmlFor="arbre-age-a-la-plantation">Âge à la plantation (ans)</Label>
+                    <ChampNombre id="arbre-age-a-la-plantation" entier
                       min="0"
                       value={arbre.age ?? ""}
                       onChange={(e) =>
@@ -627,8 +694,8 @@ export default function DetailArbrePage() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
-                    <Label>Fournisseur / Pépinière</Label>
-                    <Combobox
+                    <Label htmlFor="arbre-fournisseur-pepiniere">Fournisseur / Pépinière</Label>
+                    <Combobox id="arbre-fournisseur-pepiniere"
                       value={arbre.fournisseur || ""}
                       onValueChange={(v) => setArbre({ ...arbre, fournisseur: v })}
                       options={fournisseurOptions}
@@ -636,16 +703,16 @@ export default function DetailArbrePage() {
                     />
                   </div>
                   <div>
-                    <Label>Date d’achat</Label>
-                    <Input
+                    <Label htmlFor="arbre-date-dachat">Date d’achat</Label>
+                    <Input id="arbre-date-dachat"
                       type="date"
-                      value={arbre.dateAchat?.split("T")[0] || ""}
+                      value={jourCivilStocke(arbre.dateAchat) ?? ""}
                       onChange={(e) => setArbre({ ...arbre, dateAchat: e.target.value })}
                     />
                   </div>
                   <div>
-                    <Label>Prix d’achat (€)</Label>
-                    <ChampNombre
+                    <Label htmlFor="arbre-prix-dachat">Prix d’achat (€)</Label>
+                    <ChampNombre id="arbre-prix-dachat"
                       step="0.01"
                       min="0"
                       value={arbre.prixAchat ?? ""}
@@ -662,9 +729,9 @@ export default function DetailArbrePage() {
                 {/* Caractéristiques physiques */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
-                    <Label>Envergure (m)</Label>
-                    <ChampNombre
-                      step="0.1"
+                    <Label htmlFor="arbre-envergure">Envergure (m)</Label>
+                    <ChampNombre id="arbre-envergure"
+                      step="any"
                       min="0"
                       value={arbre.envergure}
                       onChange={(e) =>
@@ -673,9 +740,9 @@ export default function DetailArbrePage() {
                     />
                   </div>
                   <div>
-                    <Label>Hauteur (m)</Label>
-                    <ChampNombre
-                      step="0.1"
+                    <Label htmlFor="arbre-hauteur">Hauteur (m)</Label>
+                    <ChampNombre id="arbre-hauteur"
+                      step="any"
                       min="0"
                       value={arbre.hauteur ?? ""}
                       onChange={(e) =>
@@ -687,12 +754,12 @@ export default function DetailArbrePage() {
                     />
                   </div>
                   <div>
-                    <Label>État</Label>
+                    <Label htmlFor="arbre-etat">État</Label>
                     <Select
                       value={arbre.etat || ""}
                       onValueChange={(v) => setArbre({ ...arbre, etat: v })}
                     >
-                      <SelectTrigger>
+                      <SelectTrigger id="arbre-etat">
                         <SelectValue placeholder="Sélectionner" />
                       </SelectTrigger>
                       <SelectContent>
@@ -709,12 +776,12 @@ export default function DetailArbrePage() {
                 {/* Production */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
-                    <Label>Productif</Label>
+                    <Label htmlFor="arbre-productif">Productif</Label>
                     <Select
                       value={arbre.productif ? "oui" : "non"}
                       onValueChange={(v) => setArbre({ ...arbre, productif: v === "oui" })}
                     >
-                      <SelectTrigger>
+                      <SelectTrigger id="arbre-productif">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -735,8 +802,8 @@ export default function DetailArbrePage() {
                     })()}
                   </div>
                   <div>
-                    <Label>Première année de production</Label>
-                    <ChampNombre entier
+                    <Label htmlFor="arbre-premiere-annee-de-production">Première année de production</Label>
+                    <ChampNombre id="arbre-premiere-annee-de-production" entier
                       min="1900"
                       max="2100"
                       value={arbre.anneeProduction ?? ""}
@@ -749,9 +816,9 @@ export default function DetailArbrePage() {
                     />
                   </div>
                   <div>
-                    <Label>Rendement moyen (kg/an)</Label>
-                    <ChampNombre
-                      step="0.1"
+                    <Label htmlFor="arbre-rendement-moyen">Rendement moyen (kg/an)</Label>
+                    <ChampNombre id="arbre-rendement-moyen"
+                      step="any"
                       min="0"
                       value={arbre.rendementMoyen ?? ""}
                       onChange={(e) =>
@@ -766,19 +833,19 @@ export default function DetailArbrePage() {
 
                 {/* Pollinisateur */}
                 <div>
-                  <Label>Variété pollinisatrice</Label>
-                  <Combobox
+                  <Label htmlFor="arbre-variete-pollinisatrice">Variété pollinisatrice</Label>
+                  <Combobox id="arbre-variete-pollinisatrice"
                     value={arbre.pollinisateur || ""}
                     onValueChange={(v) => setArbre({ ...arbre, pollinisateur: v })}
-                    options={suggestions.varietes.map(v => ({ value: v, label: v }))}
+                    options={varieteOptions}
                     placeholder="Ex: Granny Smith"
                   />
                 </div>
 
                 {/* Notes */}
                 <div>
-                  <Label>Notes</Label>
-                  <Textarea
+                  <Label htmlFor="arbre-notes">Notes</Label>
+                  <Textarea id="arbre-notes"
                     value={arbre.notes || ""}
                     onChange={(e) => setArbre({ ...arbre, notes: e.target.value })}
                     rows={3}
@@ -786,6 +853,7 @@ export default function DetailArbrePage() {
                 </div>
               </CardContent>
             </Card>
+            </ZoneSaisie>
           </TabsContent>
 
           <TabsContent value="recoltes">
@@ -795,7 +863,7 @@ export default function DetailArbrePage() {
                   <span>Récoltes de cet arbre</span>
                   {recoltesArbre.length > 0 && (
                     <span className="text-sm font-normal text-muted-foreground">
-                      Total {Math.round(recoltesArbre.reduce((s, r) => s + (r.quantite || 0), 0) * 100) / 100} kg
+                      Total {formatNombre(recoltesArbre.reduce((s, r) => s + (r.quantite || 0), 0), 2)} kg
                       {" · "}
                       {recoltesArbre.length} récolte{recoltesArbre.length > 1 ? "s" : ""}
                       {" · "}
@@ -807,6 +875,8 @@ export default function DetailArbrePage() {
               <CardContent>
                 {recoltesLoading ? (
                   <p className="text-muted-foreground text-sm">Chargement…</p>
+                ) : echecRecoltes ? (
+                  <EchecChargement message="Les récoltes de cet arbre n’ont pas pu être chargées." onReessayer={() => setTentativeRecoltes((n) => n + 1)} />
                 ) : recoltesArbre.length === 0 ? (
                   <p className="text-muted-foreground text-sm mb-4">
                     Aucune récolte enregistrée pour cet arbre.
@@ -847,7 +917,7 @@ export default function DetailArbrePage() {
                     </table>
                   </div>
                 )}
-                <Link href="/verger?tab=productions">
+                <Link href="/verger?tab=productions&sub=recoltes">
                   <Button variant="outline" size="sm">Voir toutes les récoltes</Button>
                 </Link>
               </CardContent>

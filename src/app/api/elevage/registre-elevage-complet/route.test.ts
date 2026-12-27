@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { unzipSync } from "fflate"
+import PDFDocument from "pdfkit"
 
 const mocks = vi.hoisted(() => ({
   requireAuthApi: vi.fn(),
@@ -451,5 +452,32 @@ describe("registre d'élevage complet", () => {
       annulationsSoins: Array<{ id: string; soinIdOrigine: number; action: string }>
     }
     expect(annulationsSoins).toEqual([expect.objectContaining({ id: "ann-1", soinIdOrigine: 41, action: "suppression" })])
+  })
+
+  async function contenuAvecSoins() {
+    const texte = vi.spyOn(PDFDocument.prototype, "text")
+    const soin = {
+      date: new Date("2026-06-01T00:00:00Z"), datePrevue: null, fait: true, produit: null, produitVeterinaire: null,
+      animal: null, lot: { id: 3, nom: "Lot essai" }, effectifTraite: 20, dose: null, voie: null, injections: [],
+      veterinaire: null, ordonnanceUrl: null, finAttenteLait: null, finAttenteOeufs: null, finAttenteViande: null,
+    }
+    mocks.soinFindMany.mockResolvedValue([
+      { ...soin, id: 1, type: "Tonte" },
+      { ...soin, id: 2, type: "Parage onglons" },
+      { ...soin, id: 3, type: "Vermifuge", produit: "Vermifuge essai", finAttenteOeufs: new Date("2026-06-11T00:00:00Z") },
+    ])
+    const response = await GET(new NextRequest("http://localhost/api/elevage/registre-elevage-complet?year=2026"))
+    expect(response.status).toBe(200)
+    const contenu = texte.mock.calls.map(([ligne]) => String(ligne)).join("\n")
+    texte.mockRestore()
+    return contenu
+  }
+
+  it("écrit la fin d'attente des œufs", async () => {
+    expect(await contenuAvecSoins()).toContain("œufs 11/06/2026")
+  })
+
+  it("ne réclame dose et voie que pour un médicament", async () => {
+    expect(await contenuAvecSoins()).toContain("1 traitement(s) réalisé(s) sans dose ou voie")
   })
 })

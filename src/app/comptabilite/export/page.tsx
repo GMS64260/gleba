@@ -23,7 +23,7 @@ interface ValidationFec {
     ecart: number
     totalDebit: number
     totalCredit: number
-    erreursParEcriture: Array<{ ecriture: string; debit: number; credit: number; ecart: number }>
+    erreursParEcriture: Array<{ ecriture: string; piece: string; debit: number; credit: number; ecart: number }>
   }
   ventilation: {
     ventes: number
@@ -173,8 +173,8 @@ export default function ExportPage() {
                       <p className="font-semibold text-red-700">Écritures non équilibrées :</p>
                       <ul className="list-disc ml-5 mt-1 text-red-700">
                         {check.validation.erreursParEcriture.slice(0, 10).map((e) => (
-                          <li key={e.ecriture}>
-                            #{e.ecriture} : débit {formatMontantFec(e.debit)}, crédit {formatMontantFec(e.credit)} (écart {formatMontantFec(e.ecart)})
+                          <li key={e.ecriture} className="break-words">
+                            Pièce {e.piece}, écriture {e.ecriture} : débit {formatMontantFec(e.debit)}, crédit {formatMontantFec(e.credit)} (écart {formatMontantFec(e.ecart)})
                           </li>
                         ))}
                         {check.validation.erreursParEcriture.length > 10 && (

@@ -5,10 +5,11 @@ import { AppHeader } from "@/components/shell/AppHeader"
 /**
  * Les mêmes fiches restent publiques, mais un membre garde la navigation de
  * son carnet. Le rail est déjà fourni par CoquilleV2 dans le layout racine.
+ * `pied` présente Gleba au visiteur : un membre n'a pas à le lire.
  */
-export async function ReferentielShell({ children }: { children: React.ReactNode }) {
+export async function ReferentielShell({ children, pied }: { children: React.ReactNode; pied?: React.ReactNode }) {
   const session = await getSession()
-  if (!session?.user) return <MarketingShell>{children}</MarketingShell>
+  if (!session?.user) return <MarketingShell>{children}{pied}</MarketingShell>
 
   return (
     <div className="min-h-screen bg-papier text-encre">

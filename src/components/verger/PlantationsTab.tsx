@@ -26,10 +26,13 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
 import { AssistantPlantationDialog } from "./AssistantPlantationDialog"
+import { EchecChargement } from "./EchecChargement"
 import { CampagneDetailDialog } from "./CampagneDetailDialog"
 import { nomEssenceCampagne } from "@/lib/verger/essence-campagne"
+import { formatNombre } from "@/lib/format-utils"
 
 const TYPES_LIBELLE: Record<string, { label: string; icon: React.ComponentType<{ className?: string }>; color: string }> = {
   verger: { label: "Verger", icon: Apple, color: "text-lime-600" },
@@ -85,8 +88,10 @@ interface Campagne {
 
 export function PlantationsTab() {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const [campagnes, setCampagnes] = React.useState<Campagne[]>([])
   const [loading, setLoading] = React.useState(true)
+  const [echec, setEchec] = React.useState(false)
   const [filterStatut, setFilterStatut] = React.useState<string>("all")
   const [filterType, setFilterType] = React.useState<string>("all")
   const [wizardOpen, setWizardOpen] = React.useState(false)
@@ -102,12 +107,12 @@ export function PlantationsTab() {
       if (filterStatut !== "all") params.set("statut", filterStatut)
       if (filterType !== "all") params.set("type", filterType)
       const res = await fetch(`/api/arbres/campagnes?${params.toString()}`)
-      if (res.ok) {
-        const data = await res.json()
-        if (estActuelle()) setCampagnes(data)
-      }
+      const data = res.ok ? await res.json() : null
+      if (!estActuelle()) return
+      if (data) setCampagnes(data)
+      setEchec(!data)
     } catch {
-      // silent
+      if (estActuelle()) setEchec(true)
     } finally {
       if (estActuelle()) setLoading(false)
     }
@@ -163,6 +168,7 @@ export function PlantationsTab() {
             </Button>
           </Link>
           <Button
+            disabled={!peutEcrire}
             onClick={() => setWizardOpen(true)}
             className="bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white"
           >
@@ -217,7 +223,7 @@ export function PlantationsTab() {
               <div>
                 <p className="text-xs text-muted-foreground">Taux de reprise moyen</p>
                 <p className="text-2xl font-bold text-teal-700">
-                  {kpi.tauxMoyen !== null ? `${kpi.tauxMoyen.toFixed(1)}%` : "—"}
+                  {kpi.tauxMoyen !== null ? `${formatNombre(kpi.tauxMoyen, 1)} %` : "—"}
                 </p>
                 <p className="text-xs text-muted-foreground">sur observations</p>
               </div>
@@ -256,6 +262,8 @@ export function PlantationsTab() {
       {/* Liste */}
       {loading ? (
         <div className="text-center py-12 text-muted-foreground">Chargement...</div>
+      ) : echec ? (
+        <EchecChargement message="Les campagnes de plantation n’ont pas pu être chargées." onReessayer={() => void load()} />
       ) : campagnes.length === 0 ? (
         <Card>
           <CardContent className="py-12 text-center">
@@ -263,7 +271,7 @@ export function PlantationsTab() {
             <p className="text-muted-foreground mb-4">
               Aucune campagne de plantation. Lancez votre première replantation avec l&apos;assistant.
             </p>
-            <Button onClick={() => setWizardOpen(true)} className="bg-gradient-to-r from-green-500 to-emerald-600 text-white">
+            <Button disabled={!peutEcrire} onClick={() => setWizardOpen(true)} className="bg-gradient-to-r from-green-500 to-emerald-600 text-white">
               <Plus className="h-4 w-4 mr-1" />
               Lancer une campagne
             </Button>
@@ -305,7 +313,7 @@ export function PlantationsTab() {
                   <div className="grid grid-cols-3 gap-2 text-xs pt-1">
                     <div>
                       <p className="text-muted-foreground">Surface</p>
-                      <p className="font-medium">{c.surfaceHa != null ? `${c.surfaceHa} ha` : "—"}</p>
+                      <p className="font-medium">{c.surfaceHa != null ? `${formatNombre(c.surfaceHa, 4)} ha` : "—"}</p>
                     </div>
                     <div>
                       <p className="text-muted-foreground">Plants</p>
@@ -313,7 +321,7 @@ export function PlantationsTab() {
                     </div>
                     <div>
                       <p className="text-muted-foreground">Reprise</p>
-                      <p className="font-medium">{c.tauxReprise !== null ? `${c.tauxReprise.toFixed(0)}%` : "—"}</p>
+                      <p className="font-medium">{c.tauxReprise !== null ? `${formatNombre(c.tauxReprise)} %` : "—"}</p>
                     </div>
                   </div>
 
@@ -337,6 +345,7 @@ export function PlantationsTab() {
                       <Button
                         variant="ghost"
                         size="sm"
+                        aria-label={`Ouvrir la campagne ${c.nom}`}
                         onClick={(e) => {
                           e.stopPropagation()
                           setSelectedId(c.id)
@@ -347,6 +356,8 @@ export function PlantationsTab() {
                       <Button
                         variant="ghost"
                         size="sm"
+                        aria-label={`Supprimer la campagne ${c.nom}`}
+                        disabled={!peutEcrire}
                         onClick={(e) => {
                           e.stopPropagation()
                           setCampagneToDelete(c)

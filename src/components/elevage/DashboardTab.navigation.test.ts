@@ -25,6 +25,7 @@ vi.mock("react", async (original) => ({
 }))
 vi.mock("@/lib/dashboard-navigation", () => ({ updateDashboardSearchParams: mocks.navigation }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }))
+vi.mock("@/components/exploitation/ZoneSaisie", async (original) => ({ ...await original<object>(), usePeutEcrire: () => true }))
 vi.mock("@/lib/elevage/signalement-fromages", () => ({ signalerFromagesEcartes: mocks.signaler }))
 vi.mock("@/lib/elevage/filiere-context", async (original) => ({
   ...await original<typeof import("@/lib/elevage/filiere-context")>(),

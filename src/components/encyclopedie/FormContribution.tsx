@@ -108,7 +108,7 @@ export function FormContribution({ especeId, nom, open, initial, sections, onOpe
 
   return (
     <Dialog open={open} onOpenChange={value => { if (!sending) onOpenChange(value) }}>
-      <DialogContent className="max-h-[90dvh] max-w-3xl overflow-y-auto border-lin bg-craie">
+      <DialogContent lecture className="max-h-[90dvh] max-w-3xl overflow-y-auto border-lin bg-craie">
         <DialogHeader>
           <DialogTitle className="font-display text-2xl text-foret">{sent ? "Votre proposition est enregistrée" : `Améliorer la fiche ${nom}`}</DialogTitle>
           <DialogDescription>{sent ? "L’équipe pourra la relire avant de publier une nouvelle version de la fiche." : "Apportez une précision et sa source. Votre texte sera relu avant publication."}</DialogDescription>
@@ -126,7 +126,7 @@ export function FormContribution({ especeId, nom, open, initial, sections, onOpe
             <p className="text-sm font-medium text-foret">{TITRES_SECTIONS[section]}</p>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="min-w-0 rounded-lg border border-lin bg-papier p-4"><h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-ardoise">Version publiée</h3><p className="whitespace-pre-wrap break-words text-sm leading-6">{base.contenu || "Cette section n’a pas encore de texte communautaire publié."}</p></div>
-              <div className="min-w-0 rounded-lg border border-sauge/30 bg-sauge-doux/40 p-4"><h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-foret">Votre proposition</h3><p className="whitespace-pre-wrap break-words text-sm leading-6">{contenu}</p></div>
+              <div className="min-w-0 rounded-lg border border-[color:color-mix(in_srgb,var(--sauge)_30%,transparent)] bg-[color:color-mix(in_srgb,var(--sauge-doux)_40%,transparent)] p-4"><h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-foret">Votre proposition</h3><p className="whitespace-pre-wrap break-words text-sm leading-6">{contenu}</p></div>
             </div>
             <dl className="space-y-3 break-words text-sm"><div><dt className="font-medium">Source</dt><dd className="mt-1 text-ardoise"><ReferenceSource source={source} /></dd></div><div><dt className="font-medium">Pourquoi ce changement ?</dt><dd className="mt-1 text-ardoise">{motif}</dd></div><div><dt className="font-medium">Attribution publique</dt><dd className="mt-1 text-ardoise">{signature} · CC BY 4.0</dd></div></dl>
             {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}

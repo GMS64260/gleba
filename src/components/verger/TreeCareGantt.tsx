@@ -250,9 +250,15 @@ export function TreeCareGantt({ especes }: TreeCareGanttProps) {
                   >
                     <td className="p-2 sticky left-0 bg-white z-10 border-r">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs text-muted-foreground">
+                        {/* Pour le clavier : son clic remonte à la ligne, qui ouvre le détail. */}
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          aria-label={`Détail des opérations : ${profile.espece}`}
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
                           {isExpanded ? "▼" : "▶"}
-                        </span>
+                        </button>
                         <div>
                           <div className="font-medium text-sm">{profile.espece}</div>
                           {/* cmsofzh0w — le badge reflète le type de l'ARBRE

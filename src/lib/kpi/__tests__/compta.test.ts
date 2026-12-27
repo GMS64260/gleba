@@ -117,14 +117,14 @@ describe('getKpiCompta', () => {
     expect(kpi.depensesNonPayeesYtdParDevise).toEqual([{ monnaie: null, total: 80, count: 1 }])
   })
 
-  it("calcule bénéfice et marge à 0 quand aucun revenu n'est saisi", async () => {
+  it("sans aucun revenu : un bénéfice négatif, et pas de taux de marge (FB-9IVY7V)", async () => {
     mocked.depenseManuelle.findMany.mockResolvedValue([depense(2, 250)])
 
     const kpi = await getKpiCompta('user-2', 2026, new Date('2026-05-14'))
 
     expect(kpi.revenusYtd).toBe(0)
     expect(kpi.beneficeYtd).toBe(-250) // dépense sans revenu = perte
-    expect(kpi.margePercentYtd).toBe(0) // division par 0 → 0, pas NaN
+    expect(kpi.margePercentYtd).toBeNull() // ni 0 % ni −100 % : le taux ne se calcule pas
   })
 
   it("ignore les factures annulées et brouillon — exclusion au niveau requête", async () => {

@@ -26,7 +26,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { MoreHorizontal, Pencil, Shield, ShieldOff, UserX, UserCheck, Trash2, Eye, LogIn, Copy, ExternalLink, MailCheck } from "lucide-react"
+import { MoreHorizontal, Pencil, Shield, ShieldOff, UserX, UserCheck, Trash2, Eye, LogIn, Copy, ExternalLink, MailCheck, SmartphoneNfc } from "lucide-react"
 import {
   Dialog,
   DialogContent,
@@ -46,6 +46,7 @@ interface User {
   emailVerified: boolean
   createdAt: Date
   updatedAt: Date
+  doubleAuthentification?: { activeLe: Date | null } | null
   _count: {
     cultures: number
     planches: number
@@ -125,6 +126,41 @@ export function UserTable({ users }: UserTableProps) {
     }
   }
 
+  /**
+   * Téléphone perdu et codes de secours aussi (#12) : le titulaire est dehors.
+   * L'administrateur le fait rentrer avec son seul mot de passe, après s'être
+   * assuré de son identité.
+   */
+  async function retirerDoubleAuth(user: User) {
+    const nom = user.name || user.email
+    if (
+      !confirm(
+        `Retirer la double authentification de ${nom} ?\n\nSon mot de passe suffira pour entrer. Assurez-vous d'abord que la demande vient bien de cette personne.`,
+      )
+    ) {
+      return
+    }
+    setLoading(user.id)
+    try {
+      const res = await fetch(`/api/admin/users/${user.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ retirerDoubleAuthentification: true }),
+      })
+      if (!res.ok) throw new Error("Erreur")
+      toast({ title: "Double authentification retirée" })
+      router.refresh()
+    } catch {
+      toast({
+        title: "Erreur",
+        description: "Impossible de retirer la double authentification",
+        variant: "destructive",
+      })
+    } finally {
+      setLoading(null)
+    }
+  }
+
   async function toggleActive(userId: string, currentActive: boolean) {
     setLoading(userId)
     try {
@@ -164,7 +200,7 @@ export function UserTable({ users }: UserTableProps) {
       if (!res.ok) throw new Error("Erreur")
 
       toast({
-        title: `Role modifie en ${newRole}`,
+        title: `Rôle modifié en ${newRole}`,
       })
       router.refresh()
     } catch {
@@ -268,7 +304,7 @@ export function UserTable({ users }: UserTableProps) {
               <TableCell>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="sm" disabled={loading === user.id}>
+                    <Button variant="ghost" size="sm" disabled={loading === user.id} aria-label={`Actions pour ${user.name || user.email}`}>
                       <MoreHorizontal className="h-4 w-4" />
                     </Button>
                   </DropdownMenuTrigger>
@@ -301,6 +337,15 @@ export function UserTable({ users }: UserTableProps) {
                       >
                         <MailCheck className="mr-2 h-4 w-4" />
                         Marquer l&apos;adresse vérifiée
+                      </DropdownMenuItem>
+                    )}
+                    {user.doubleAuthentification?.activeLe && (
+                      <DropdownMenuItem
+                        className="cursor-pointer"
+                        onClick={() => retirerDoubleAuth(user)}
+                      >
+                        <SmartphoneNfc className="mr-2 h-4 w-4" />
+                        Retirer la double authentification
                       </DropdownMenuItem>
                     )}
                     <DropdownMenuItem
@@ -372,6 +417,7 @@ export function UserTable({ users }: UserTableProps) {
               <Button
                 type="button"
                 variant="outline"
+                aria-label="Copier le lien"
                 onClick={() => {
                   navigator.clipboard?.writeText(impersonation.url)
                   toast({ title: "Lien copié" })

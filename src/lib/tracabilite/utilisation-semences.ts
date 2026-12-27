@@ -18,6 +18,8 @@
  * Module pur (aucun accès base).
  */
 
+import { formatNombrePdf } from '@/lib/format-utils'
+
 export const UTILISATION_TRAITEMENT_SEMENCES = 'traitement_semences'
 export const UTILISATION_SEMIS_TRAITE = 'semis_semences_traitees'
 export const UTILISATIONS_SEMENCES = [UTILISATION_TRAITEMENT_SEMENCES, UTILISATION_SEMIS_TRAITE] as const
@@ -211,10 +213,10 @@ export const LIBELLES_MENTIONS_SEMENCES: Record<string, string> = {
   conduiteBio: 'Conduite biologique de la production',
 }
 
-/** « 12,5 kg » : valeur et unité d'une grandeur « Numérique + unité ». */
+/** « 12,5 kg » : valeur et unité d'une grandeur « Numérique + unité », imprimable dans le registre. */
 function grandeur(valeur: number | null | undefined, unite: string | null | undefined): string | null {
   if (valeur == null) return null
-  return `${valeur} ${unite ?? ''}`.trim()
+  return `${formatNombrePdf(valeur, 6)} ${unite ?? ''}`.trim()
 }
 
 /**

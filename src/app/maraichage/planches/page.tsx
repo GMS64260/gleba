@@ -18,6 +18,7 @@ import { supprimerPlancheVerifiee } from "@/components/planches/suppression-plan
 import { EditableSelectCell } from "@/components/planches/EditableSelectCell"
 import { CompleterTerrainDialog } from "@/components/planches/CompleterTerrainDialog"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
+import { formatNombre } from "@/lib/format-utils"
 
 // Type pour les planches
 interface PlancheWithRelations {
@@ -69,7 +70,7 @@ const createColumns = (onUpdate: () => void): ColumnDef<PlancheWithRelations>[] 
     header: "Largeur (m)",
     cell: ({ getValue }) => {
       const val = getValue() as number | null
-      return val ? val.toFixed(2) : "-"
+      return val ? formatNombre(val, 2) : "-"
     },
   },
   {
@@ -77,7 +78,7 @@ const createColumns = (onUpdate: () => void): ColumnDef<PlancheWithRelations>[] 
     header: "Longueur (m)",
     cell: ({ getValue }) => {
       const val = getValue() as number | null
-      return val ? val.toFixed(1) : "-"
+      return val ? formatNombre(val, 1) : "-"
     },
   },
   {
@@ -85,7 +86,7 @@ const createColumns = (onUpdate: () => void): ColumnDef<PlancheWithRelations>[] 
     header: "Surface (m²)",
     cell: ({ getValue }) => {
       const val = getValue() as number | null
-      return val ? val.toFixed(1) : "-"
+      return val ? formatNombre(val, 1) : "-"
     },
   },
   {
@@ -103,7 +104,7 @@ const createColumns = (onUpdate: () => void): ColumnDef<PlancheWithRelations>[] 
     header: "Sol",
     cell: ({ row }) => (
       <EditableSelectCell
-        plancheId={row.original.nom}
+        plancheId={row.original.id}
         field="typeSol"
         value={row.original.typeSol}
         options={TYPES_SOL}
@@ -117,7 +118,7 @@ const createColumns = (onUpdate: () => void): ColumnDef<PlancheWithRelations>[] 
     header: "Rétention",
     cell: ({ row }) => (
       <EditableSelectCell
-        plancheId={row.original.nom}
+        plancheId={row.original.id}
         field="retentionEau"
         value={row.original.retentionEau}
         options={RETENTION_EAU}
@@ -224,7 +225,7 @@ export default function PlanchesPage() {
     <div className="min-h-screen bg-slate-50 aurora-bg-subtle">
       <div className="fixed inset-0 dot-grid opacity-40 pointer-events-none" aria-hidden="true" />
       {/* Assistant Maraîcher */}
-      <AssistantDialog open={showAssistant} onOpenChange={setShowAssistant} />
+      <AssistantDialog open={showAssistant} onOpenChange={setShowAssistant} onCreation={() => void fetchData()} />
 
       <AppHeader current="maraichage" showLune />
       <PageToolbar>
@@ -250,7 +251,7 @@ export default function PlanchesPage() {
           )}
           <AssistantButton onClick={() => setShowAssistant(true)} />
           <div className="text-sm text-muted-foreground">
-            {data.length}{totalServeur !== null && totalServeur > data.length ? ` sur ${totalServeur}` : ""} planches • {totalSurface.toFixed(1)} m² total
+            {data.length}{totalServeur !== null && totalServeur > data.length ? ` sur ${totalServeur}` : ""} planches • {formatNombre(totalSurface, 1)} m² au total
           </div>
         </div>
       </PageToolbar>

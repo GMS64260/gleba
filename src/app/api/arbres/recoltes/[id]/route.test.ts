@@ -32,6 +32,7 @@ vi.mock("@/lib/prisma", () => ({
     arbre: { findFirst: mocks.arbreFindFirst },
     parcelleGeo: { findFirst: mocks.parcelleFindFirst, findUnique: mocks.parcelleFindUnique },
     variete: { findMany: mocks.varieteFindMany },
+    lotTransforme: { findMany: async () => [] },
   },
 }))
 vi.mock("@/lib/auto-compta", () => ({ createVenteFromRecolteArbre: vi.fn(), deleteAutoEntry: vi.fn() }))
@@ -81,7 +82,7 @@ describe("PUT /api/arbres/recoltes/[id] — changement d'arbre", () => {
     expect(res.status).toBe(200)
     expect(mocks.arbreFindFirst).toHaveBeenCalledWith({
       where: { id: 20, userId: "u1" },
-      select: { id: true, espece: true, datePlantation: true },
+      select: expect.objectContaining({ espece: true, datePlantation: true }),
     })
     const data = mocks.recolteUpdate.mock.calls[0][0].data
     expect(data.arbreId).toBe(20)

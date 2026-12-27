@@ -39,11 +39,13 @@ import Link from "next/link"
 import { useToast } from "@/hooks/use-toast"
 import { getAidesByType, NIVEAU_LIBELLE } from "@/data/aides-plantation"
 import { nomEssenceCampagne } from "@/lib/verger/essence-campagne"
+import { cibleDe, type ArbreCible, type LotCible } from "@/lib/verger/cible"
 import { libelleVolumeBois } from "@/lib/verger/production-bois"
-import { formatMontantDevise } from "@/lib/format-utils"
+import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { jourLocalISO } from "@/lib/jour-civil"
 import { NATURE_LIBELLES, labelStatut, labelTypeFormation } from "@/lib/verger/libelles-campagne"
+import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 
 const ETAPE_LIBELLES: Record<string, string> = {
   preparation_sol: "Préparation du sol",
@@ -68,7 +70,7 @@ interface Campagne {
   ageAvantCoupe: number | null
   surfacePrecedenteHa: number | null
   productionBoisId: number | null
-  productionBois: { id: number; type: string; date: string; volumeM3: number | null; arbre: { id: number; nom: string } | null } | null
+  productionBois: { id: number; type: string; date: string; volumeM3: number | null; arbre: ArbreCible | null; lotArbres?: LotCible | null; effectifConcerne?: number | null } | null
   statut: string
   surfaceHa: number | null
   nombrePlants: number | null
@@ -141,6 +143,7 @@ interface Props {
 }
 
 export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate }: Props) {
+  const peutEcrire = usePeutEcrire()
   const devise = useDevise()
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
   const { toast } = useToast()
@@ -339,7 +342,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[900px] max-h-[90dvh] overflow-y-auto">
+      <DialogContent lecture className="sm:max-w-[900px] max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <TreeDeciduous className="h-5 w-5 text-lime-600" />
@@ -395,16 +398,16 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                             <SelectItem value="echec">Échec</SelectItem>
                           </SelectContent>
                         </Select>
-                        <Button variant="ghost" size="sm" onClick={() => setEditingStatut(false)}><X className="h-3 w-3" /></Button>
+                        <Button variant="ghost" size="sm" onClick={() => setEditingStatut(false)} aria-label="Garder le statut actuel"><X className="h-3 w-3" /></Button>
                       </div>
                     ) : (
                       <div className="flex items-center gap-1">
                         <Badge>{labelStatut(campagne.statut)}</Badge>
-                        <Button variant="ghost" size="sm" onClick={() => setEditingStatut(true)}><Edit2 className="h-3 w-3" /></Button>
+                        {peutEcrire && <Button variant="ghost" size="sm" onClick={() => setEditingStatut(true)} aria-label="Changer le statut"><Edit2 className="h-3 w-3" /></Button>}
                       </div>
                     )}
                   </div>
-                  <Info label="Surface" value={campagne.surfaceHa != null ? `${campagne.surfaceHa} ha` : "—"} />
+                  <Info label="Surface" value={campagne.surfaceHa != null ? `${formatNombre(campagne.surfaceHa, 4)} ha` : "—"} />
                   <Info label="Plants prévus" value={campagne.nombrePlants != null ? campagne.nombrePlants.toLocaleString("fr-FR") : "—"} />
                   <Info label="Densité" value={campagne.densitePlantsParHa != null ? `${Math.round(campagne.densitePlantsParHa)}/ha` : "—"} />
                   <Info label="Essence" value={nomEssenceCampagne(campagne) || "—"} />
@@ -424,7 +427,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                   <Info label="Pépinière" value={campagne.pepiniere || "—"} />
                   <Info label="Date plantation prévue" value={campagne.datePlantationPrevue ? new Date(campagne.datePlantationPrevue).toLocaleDateString("fr-FR") : "—"} />
                   <Info label="Date plantation réelle" value={campagne.datePlantationReelle ? new Date(campagne.datePlantationReelle).toLocaleDateString("fr-FR") : "—"} />
-                  <Info label="Taux de reprise" value={campagne.tauxReprise !== null ? `${campagne.tauxReprise.toFixed(1)}%` : "—"} />
+                  <Info label="Taux de reprise" value={campagne.tauxReprise !== null ? `${formatNombre(campagne.tauxReprise, 1)} %` : "—"} />
                   <Info label="Localisation" value={campagne.parcelleGeo?.nom || campagne.zoneVerger?.nom || "—"} />
                   <Info label="Protection" value={campagne.protectionType || "—"} />
                   <Info label="Objectifs" value={campagne.objectifs || "—"} />
@@ -442,13 +445,13 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                       <Info label="Cause" value={campagne.cause ? (CAUSE_LIBELLES[campagne.cause] || campagne.cause) : "—"} />
                       <Info label="Essence précédente" value={campagne.essencePrecedente || "—"} />
                       <Info label="Âge à la coupe" value={campagne.ageAvantCoupe ? `${campagne.ageAvantCoupe} ans` : "—"} />
-                      <Info label="Surface initiale" value={campagne.surfacePrecedenteHa != null ? `${campagne.surfacePrecedenteHa} ha` : "—"} />
+                      <Info label="Surface initiale" value={campagne.surfacePrecedenteHa != null ? `${formatNombre(campagne.surfacePrecedenteHa, 4)} ha` : "—"} />
                       {campagne.productionBois && (
                         <div className="col-span-2 md:col-span-3">
                           <p className="text-xs text-muted-foreground">Coupe d&apos;origine</p>
                           <p className="font-medium text-sm">
                             {new Date(campagne.productionBois.date).toLocaleDateString("fr-FR")}
-                            {campagne.productionBois.arbre?.nom ? ` — ${campagne.productionBois.arbre.nom}` : ""}
+                            {campagne.productionBois.arbre || campagne.productionBois.lotArbres ? ` — ${cibleDe(campagne.productionBois).libelle}` : ""}
                             {campagne.productionBois.volumeM3 ? ` (${libelleVolumeBois(campagne.productionBois.volumeM3)})` : ""}
                           </p>
                         </div>
@@ -483,9 +486,9 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                       Cette campagne n&apos;a pas d&apos;étape de plantation. Elle est nécessaire pour
                       enregistrer la date réelle et suivre la reprise.
                     </p>
-                    <Button type="button" variant="outline" className="h-11" disabled={plantationEnCours} onClick={() => enregistrerPlantation()}>
+                    {peutEcrire && <Button type="button" variant="outline" className="h-11" disabled={plantationEnCours} onClick={() => enregistrerPlantation()}>
                       <Plus className="h-4 w-4" />Rétablir l&apos;étape de plantation
-                    </Button>
+                    </Button>}
                   </CardContent>
                 </Card>
               )}
@@ -500,6 +503,10 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                           variant="ghost"
                           size="sm"
                           onClick={() => toggleEtape(etape)}
+                          disabled={!peutEcrire}
+                          aria-pressed={etape.fait}
+                          aria-label={`Fait : ${etape.description || ETAPE_LIBELLES[etape.type] || etape.type}`}
+                          title={etape.fait ? "Annuler « fait »" : "Marquer comme fait"}
                           className="flex-shrink-0"
                         >
                           {etape.fait ? (
@@ -548,7 +555,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                               )
                             })()}
                         </div>
-                        {!(etape.type === "plantation" && etapesPlantation.length === 1) && (
+                        {peutEcrire && !(etape.type === "plantation" && etapesPlantation.length === 1) && (
                           <Button
                             variant="ghost"
                             className="h-11 w-11 flex-shrink-0 p-0"
@@ -581,6 +588,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                         {etapesPlantation.length === 0 && " L'étape de plantation, absente de cette campagne, sera rétablie."}
                       </span>
                     </div>
+                    <ZoneSaisie espace="space-y-3">
                     <form
                       className="flex flex-wrap items-end gap-2"
                       onSubmit={(e) => {
@@ -604,11 +612,12 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                         <Save className="h-4 w-4" />{plantationEnCours ? "Enregistrement..." : "Enregistrer la plantation"}
                       </Button>
                     </form>
+                    </ZoneSaisie>
                   </CardContent>
                 </Card>
               )}
-              {/* Form nouvelle observation */}
-              <Card>
+              {/* Form nouvelle observation : retiré en consultation, les observations restent lisibles dessous. */}
+              {peutEcrire && <Card>
                 <CardContent className="p-4">
                   <form onSubmit={submitObservation}>
                     <fieldset disabled={!campagne.datePlantationReelle} className="space-y-3 disabled:opacity-60">
@@ -618,27 +627,27 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                     </p>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                       <div>
-                        <Label className="text-xs">Plants vivants</Label>
-                        <ChampNombre entier min={0} step={1} max={campagne.nombrePlants ?? undefined} value={obsForm.nbVivants} onChange={(e) => setObsForm({ ...obsForm, nbVivants: e.target.value })} className="h-8" />
+                        <Label htmlFor="campagne-plants-vivants" className="text-xs">Plants vivants</Label>
+                        <ChampNombre id="campagne-plants-vivants" entier min={0} step={1} max={campagne.nombrePlants ?? undefined} value={obsForm.nbVivants} onChange={(e) => setObsForm({ ...obsForm, nbVivants: e.target.value })} className="h-8" />
                       </div>
                       <div>
-                        <Label className="text-xs">Morts</Label>
-                        <ChampNombre entier value={obsForm.nbMorts} onChange={(e) => setObsForm({ ...obsForm, nbMorts: e.target.value })} className="h-8" />
+                        <Label htmlFor="campagne-morts" className="text-xs">Morts</Label>
+                        <ChampNombre id="campagne-morts" entier value={obsForm.nbMorts} onChange={(e) => setObsForm({ ...obsForm, nbMorts: e.target.value })} className="h-8" />
                       </div>
                       <div>
-                        <Label className="text-xs">Manquants</Label>
-                        <ChampNombre entier value={obsForm.nbManquants} onChange={(e) => setObsForm({ ...obsForm, nbManquants: e.target.value })} className="h-8" />
+                        <Label htmlFor="campagne-manquants" className="text-xs">Manquants</Label>
+                        <ChampNombre id="campagne-manquants" entier value={obsForm.nbManquants} onChange={(e) => setObsForm({ ...obsForm, nbManquants: e.target.value })} className="h-8" />
                       </div>
                       <div>
-                        <Label className="text-xs">Hauteur moy. (cm)</Label>
-                        <ChampNombre step="0.1" value={obsForm.hauteurMoyenneCm} onChange={(e) => setObsForm({ ...obsForm, hauteurMoyenneCm: e.target.value })} className="h-8" />
+                        <Label htmlFor="campagne-hauteur-moy" className="text-xs">Hauteur moy. (cm)</Label>
+                        <ChampNombre id="campagne-hauteur-moy" step="0.1" value={obsForm.hauteurMoyenneCm} onChange={(e) => setObsForm({ ...obsForm, hauteurMoyenneCm: e.target.value })} className="h-8" />
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <Label className="text-xs">Vigueur</Label>
+                        <Label htmlFor="campagne-vigueur" className="text-xs">Vigueur</Label>
                         <Select value={obsForm.vigueur} onValueChange={(v) => setObsForm({ ...obsForm, vigueur: v })}>
-                          <SelectTrigger className="h-8"><SelectValue placeholder="—" /></SelectTrigger>
+                          <SelectTrigger id="campagne-vigueur" className="h-8"><SelectValue placeholder="—" /></SelectTrigger>
                           <SelectContent>
                             <SelectItem value="excellente">Excellente</SelectItem>
                             <SelectItem value="bonne">Bonne</SelectItem>
@@ -648,8 +657,8 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                         </Select>
                       </div>
                       <div>
-                        <Label className="text-xs">Problèmes rencontrés</Label>
-                        <Input
+                        <Label htmlFor="campagne-problemes-rencontres" className="text-xs">Problèmes rencontrés</Label>
+                        <Input id="campagne-problemes-rencontres"
                           value={obsForm.problemes}
                           onChange={(e) => setObsForm({ ...obsForm, problemes: e.target.value })}
                           placeholder="gibier, sécheresse, ..."
@@ -658,8 +667,8 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                       </div>
                     </div>
                     <div>
-                      <Label className="text-xs">Notes</Label>
-                      <Textarea
+                      <Label htmlFor="campagne-notes" className="text-xs">Notes</Label>
+                      <Textarea id="campagne-notes"
                         value={obsForm.notes}
                         onChange={(e) => setObsForm({ ...obsForm, notes: e.target.value })}
                         rows={2}
@@ -671,7 +680,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                     </fieldset>
                   </form>
                 </CardContent>
-              </Card>
+              </Card>}
 
               {/* Liste observations */}
               {campagne.observations.length === 0 ? (
@@ -685,7 +694,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                           <span className="font-medium">{new Date(obs.date).toLocaleDateString("fr-FR")}</span>
                           {obs.tauxReprise !== null && (
                             <Badge variant={obs.tauxReprise >= 80 ? "default" : obs.tauxReprise >= 60 ? "secondary" : "destructive"}>
-                              Reprise : {obs.tauxReprise.toFixed(1)}%
+                              Reprise : {formatNombre(obs.tauxReprise, 1)} %
                             </Badge>
                           )}
                         </div>
@@ -693,7 +702,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                           {obs.nbVivants !== null && <span>✓ {obs.nbVivants} vivants</span>}
                           {obs.nbMorts !== null && <span>✗ {obs.nbMorts} morts</span>}
                           {obs.nbManquants !== null && <span>? {obs.nbManquants} manquants</span>}
-                          {obs.hauteurMoyenneCm !== null && <span>📏 {obs.hauteurMoyenneCm} cm</span>}
+                          {obs.hauteurMoyenneCm !== null && <span>📏 {formatNombre(obs.hauteurMoyenneCm, 3)} cm</span>}
                           {obs.vigueur && <span>💪 {obs.vigueur}</span>}
                           {obs.problemes && <span>⚠️ {obs.problemes}</span>}
                         </div>

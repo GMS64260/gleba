@@ -12,6 +12,7 @@ import { PlancheInfoTable } from '@/components/planches/PlancheInfoTable'
 import { etapeCycleRotation } from '@/lib/rotation/etape-cycle'
 import { nomAffichableItp, type ItpNommable } from '@/lib/itp-label'
 import { useToast } from '@/hooks/use-toast'
+import { decoderSegment } from '@/lib/segment-adresse'
 
 interface Planche {
   id: string
@@ -54,7 +55,7 @@ interface PageProps {
 
 export default function PlancheDetailPage({ params }: PageProps) {
   const { id } = use(params)
-  const plancheId = decodeURIComponent(id)
+  const plancheId = decoderSegment(id)
   const router = useRouter()
 
   const [planche, setPlanche] = useState<Planche | null>(null)

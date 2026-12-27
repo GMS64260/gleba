@@ -145,6 +145,8 @@ export function messageSuppressionCultureTraitee(
 export interface OptionsSuppressionCulture {
   /** Invalide le cache des indicateurs une fois la suppression validée (vrai par défaut). */
   invaliderIndicateurs?: boolean
+  /** Refuse si la culture porte une récolte, au lieu de la supprimer avec elle. */
+  siSansRecolte?: boolean
 }
 
 export type ResultatSuppressionCulture =
@@ -224,6 +226,9 @@ export async function supprimerCulture(
     // Aucune ne porte plus de vente ; la purge des écritures automatiques reste
     // en filet contre une ligne orpheline.
     const recoltes = await tx.recolte.findMany({ where: { cultureId, userId }, select: { id: true } })
+    if (options.siSansRecolte && recoltes.length > 0) {
+      return { ok: false, status: 409, error: `La culture #${cultureId} (${culture.especeId}) porte déjà ${pluriel(recoltes.length, 'récolte', 'récoltes')} : elle est conservée.` }
+    }
     if (recoltes.length > 0) {
       await tx.venteManuelle.deleteMany({
         where: { userId, sourceType: 'recolte', sourceId: { in: recoltes.map((r) => r.id) }, auto: true },

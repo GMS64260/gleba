@@ -5,6 +5,15 @@ import { useMap } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet-draw'
 
+// Aides affichées près du doigt ou du curseur pendant le tracé : Leaflet.draw
+// les écrit en anglais.
+L.drawLocal.draw.handlers.polygon.tooltip = {
+  start: "Touchez la carte pour poser le premier coin.",
+  cont: "Touchez la carte pour poser le coin suivant.",
+  end: "Touchez le premier coin pour fermer le contour.",
+}
+L.drawLocal.draw.handlers.polyline.error = "Les bords du contour ne peuvent pas se croiser."
+
 interface DrawingToolsProps {
   isDrawing: boolean
   onDrawComplete: (geojson: string) => void

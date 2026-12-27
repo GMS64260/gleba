@@ -25,7 +25,7 @@ export const jsonLdSoftware = {
       price: 0,
       priceCurrency: "EUR",
       url: "https://gleba.fr/tarifs",
-      description: "Carnet gratuit sans limite de durée : jardin et maraîchage, verger, élevage, plan du terrain, stocks, traçabilité et facturation.",
+      description: "Carnet gratuit, sans période d'essai : jardin et maraîchage, verger, élevage, plan du terrain, stocks, traçabilité et facturation.",
     },
     {
       "@type": "Offer",
@@ -40,13 +40,13 @@ export const jsonLdSoftware = {
   featureList: [
     "Écran Aujourd'hui : tâches du jour classées par urgence",
     "Planification maraîchère, calendrier de semis et rotation des cultures",
-    "Plan 2D et vue 3D de la ferme sur photo aérienne et cadastre",
-    "Météo à la parcelle et conseils d'irrigation",
+    "Plan 2D et vue 3D de la ferme sur photo aérienne, contours des parcelles repris du cadastre",
+    "Météo à la parcelle, conseils d'irrigation et planches en manque d'eau signalées sur le plan et en 3D",
     "Suivi du verger arbre par arbre",
     "Ateliers d'élevage : lots, soins, naissances, productions",
     "Registre phytosanitaire (AMM, dose, DAR, ZNT)",
     "Stocks, boutique de vente directe, factures et TVA",
     "Assistant IA connecté aux données de l'exploitation",
-    "Auto-hébergement Docker Compose et export complet des données",
+    "Auto-hébergement Docker Compose et export des données de ferme en CSV",
   ],
 };

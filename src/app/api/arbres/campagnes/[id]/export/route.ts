@@ -22,6 +22,8 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
 import PDFDocument from "pdfkit"
 import { nomEssenceCampagne } from "@/lib/verger/essence-campagne"
+import { formatMontantPdf, formatNombrePdf } from "@/lib/format-utils"
+import { deviseCouranteExploitation } from "@/lib/comptabilite/devise-reglement"
 
 interface Params {
   params: Promise<{ id: string }>
@@ -55,6 +57,13 @@ export async function GET(request: NextRequest, { params }: Params) {
     where: { id: session.user.id },
     select: { name: true, email: true },
   })
+  const exploitation = await prisma.exploitation.findUnique({
+    where: { userId: session.user.id },
+    select: { devise: true, territoire: true },
+  })
+  const nombre = (valeur: number | null, decimales = 0) => (valeur == null ? "—" : formatNombrePdf(valeur, decimales))
+  const montant = (valeur: number | null) =>
+    valeur == null ? "—" : formatMontantPdf(valeur, deviseCouranteExploitation(exploitation))
 
   const buffer = await new Promise<Buffer>((resolve, reject) => {
     const doc = new PDFDocument({ size: "A4", margin: 40 })
@@ -97,15 +106,15 @@ export async function GET(request: NextRequest, { params }: Params) {
       ["Type de plant", campagne.typePlant ?? "—"],
       ["Label provenance", campagne.labelProvenance ?? "—"],
       ["Parcelle", campagne.parcelleGeo?.nom ?? "—"],
-      ["Surface (ha)", campagne.surfaceHa ?? "—"],
-      ["Nombre de plants", campagne.nombrePlants ?? "—"],
-      ["Densité (plants/ha)", campagne.densitePlantsParHa ?? "—"],
-      ["Écartement rang (m)", campagne.ecartementRang ?? "—"],
-      ["Écartement plant (m)", campagne.ecartementPlant ?? "—"],
+      ["Surface (ha)", nombre(campagne.surfaceHa, 4)],
+      ["Nombre de plants", nombre(campagne.nombrePlants)],
+      ["Densité (plants/ha)", nombre(campagne.densitePlantsParHa)],
+      ["Écartement rang (m)", nombre(campagne.ecartementRang, 2)],
+      ["Écartement plant (m)", nombre(campagne.ecartementPlant, 2)],
       ["Protection", campagne.protectionType ?? "—"],
       ["Pépinière", campagne.pepiniere ?? "—"],
-      ["Prix unitaire (€)", campagne.prixUnitaire ?? "—"],
-      ["Budget prévu (€)", campagne.budgetPrevu ?? "—"],
+      ["Prix unitaire", montant(campagne.prixUnitaire)],
+      ["Budget prévu", montant(campagne.budgetPrevu)],
       ["Statut", campagne.statut ? labelStatut(campagne.statut) : "—"],
       ["Date plantation prévue", campagne.datePlantationPrevue ? new Date(campagne.datePlantationPrevue).toLocaleDateString("fr-FR") : "—"],
       ["Date plantation réelle", campagne.datePlantationReelle ? new Date(campagne.datePlantationReelle).toLocaleDateString("fr-FR") : "—"],
@@ -163,7 +172,7 @@ export async function GET(request: NextRequest, { params }: Params) {
       const tauxColor = taux == null ? "#64748b" : taux >= 90 ? "#16a34a" : taux >= 70 ? "#ca8a04" : "#dc2626"
       doc.font("Helvetica-Bold").text(`${annee}`, 50, y, { continued: true })
       doc.font("Helvetica").text(
-        ` : ${nb ?? "—"} plants vivants${taux != null ? ` — taux ${taux.toFixed(1)}%` : " — non observé"}`,
+        ` : ${nb ?? "—"} plants vivants${taux != null ? ` — taux ${formatNombrePdf(taux, 1)} %` : " — non observé"}`,
         { continued: false }
       )
       if (taux != null) {
@@ -179,7 +188,7 @@ export async function GET(request: NextRequest, { params }: Params) {
       y += 4
       doc.fontSize(9).fillColor("#dc2626").font("Helvetica-Bold")
       doc.text(
-        "⚠ Regarnissage planifié — taux de reprise inférieur à 90 %.",
+        "Attention : regarnissage planifié, taux de reprise inférieur à 90 %.",
         50,
         y
       )
@@ -223,7 +232,7 @@ export async function GET(request: NextRequest, { params }: Params) {
         }
         doc.fontSize(9).fillColor("#0f172a").font("Helvetica-Bold")
         const dateStr = new Date(obs.date).toLocaleDateString("fr-FR")
-        const tauxStr = obs.tauxReprise != null ? ` · Taux ${obs.tauxReprise.toFixed(1)}%` : ""
+        const tauxStr = obs.tauxReprise != null ? ` · Taux ${formatNombrePdf(obs.tauxReprise, 1)} %` : ""
         doc.text(`${dateStr}${tauxStr}`, 50, y)
         y += 12
         doc.font("Helvetica").fontSize(8).fillColor("#334155")
@@ -231,7 +240,7 @@ export async function GET(request: NextRequest, { params }: Params) {
           obs.nbVivants != null ? `${obs.nbVivants} vivants` : null,
           obs.nbMorts != null ? `${obs.nbMorts} morts` : null,
           obs.nbManquants != null ? `${obs.nbManquants} manquants` : null,
-          obs.hauteurMoyenneCm != null ? `H. moy ${obs.hauteurMoyenneCm} cm` : null,
+          obs.hauteurMoyenneCm != null ? `H. moy ${formatNombrePdf(obs.hauteurMoyenneCm, 1)} cm` : null,
           obs.vigueur ? `Vigueur : ${obs.vigueur}` : null,
         ].filter(Boolean).join(" · ")
         if (ligne1) {

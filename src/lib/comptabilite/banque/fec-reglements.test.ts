@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => {
   const vide = () => vi.fn().mockResolvedValue([])
-  return { operations: vide(), virements: vide(), factures: vide(), cibles: vide(), recoltes: vide() }
+  return { operations: vide(), virements: vide(), factures: vide(), cibles: vide(), recoltes: vide(), reglements: vide() }
 })
 vi.mock('@/lib/prisma', () => ({
   default: {
     exploitation: { findUnique: async () => ({ devise: 'EUR', territoire: null }) },
-    reglement: { findMany: async () => [], count: async () => 0 },
+    reglement: { findMany: mocks.reglements, count: async () => 0 },
     facture: { findMany: mocks.factures },
     cibleReglement: { findMany: mocks.cibles },
     recolte: { findMany: mocks.recoltes },
@@ -14,6 +14,8 @@ vi.mock('@/lib/prisma', () => ({
     virementBancaire: { findMany: mocks.virements },
   },
 }))
+import type { Prisma } from '@prisma/client'
+import { resoudreCibleReglement } from '../cibles-reglement'
 import { genererFec, validerEquilibre, type FecInputVente, type FecInputReglement } from '../fec'
 import { chargerFecReglements } from './fec-reglements'
 
@@ -278,5 +280,37 @@ describe('factures de vente déclarées payées sans règlement détaillé', () 
   it('sans date de paiement, prend celle de la facture', async () => {
     preparer({ datePaiement: null })
     expect((await lire())[0].date).toEqual(facture.date)
+  })
+})
+
+describe('numéro d’une écriture enregistrée sans pièce', () => {
+  it('une vente et une dépense portent le même numéro dans Règlements et au FEC', async () => {
+    const ecriture = { ...vente, id: 12, numeroPiece: null }
+    const ligne = { ...ecriture, auto: false, sourceType: null, sourceId: null, sourceRef: null, comptable: true, fournisseurNom: null }
+    const db = {
+      exploitation: { findUnique: async () => ({ territoire: 'METROPOLE' }) }, cibleReglement: { findMany: async () => [] },
+      venteManuelle: { findFirst: async () => ligne }, depenseManuelle: { findFirst: async () => ligne },
+    } as unknown as Prisma.TransactionClient
+    const fec = (nature: 'ventes' | 'depenses') => genererFec({ ventes: [], depenses: [], factures: [], [nature]: [ecriture] })[0].PieceRef
+    expect([(await resoudreCibleReglement(db, 'u1', { type: 'VenteManuelle', id: 12 })).piece, fec('ventes')]).toEqual(['VM-12', 'VM-12'])
+    expect([(await resoudreCibleReglement(db, 'u1', { type: 'DepenseManuelle', id: 12 })).piece, fec('depenses')]).toEqual(['DM-12', 'DM-12'])
+  })
+
+  it('un versement déjà enregistré sous « V-12 » sort avec le numéro de sa vente, jamais un numéro saisi', async () => {
+    mocks.factures.mockReset().mockResolvedValue([])
+    const versement = (referencePiece: string, type: string, reference: string, cle = `${type === 'VenteManuelle' ? 'vente' : 'depense'}:manuel:${reference}`) => ({
+      id: referencePiece + reference, date: new Date('2026-06-02'), montantCentimes: BigInt(1000), modeReglement: 'Virement', reference: null, annuleLe: null,
+      partieBancaire: 'principal', operationBancaire: null,
+      dossier: { devise: 'EUR', sens: 'encaissement', libelle: 'Vente fictive', referencePiece, historiqueDeclarePaye: false, cibles: [{ type, reference, cle }], _count: { cibles: 1 } },
+    })
+    mocks.reglements.mockResolvedValueOnce([
+      versement('V-12', 'VenteManuelle', '12'), versement('D-7', 'DepenseManuelle', '7'), versement('V-12', 'VenteManuelle', '40'), versement('VM-12', 'VenteManuelle', '12'),
+      // Le FEC reprend une récolte vendue sous le numéro de la récolte, pas de son écriture.
+      versement('V-48', 'VenteManuelle', '48', '["vente","recolte","id","7"]'),
+    ])
+    const { reglements } = await chargerFecReglements('u1', new Date('2026-01-01'), new Date('2026-12-31'))
+    expect(reglements.map((r) => r.piece)).toEqual(['VM-12', 'DM-7', 'V-12', 'VM-12', 'RECOLTE-7'])
+    // Une vente n° 12 n'est pas la facture n° 12.
+    expect(mocks.factures.mock.calls.filter(([demande]) => demande.where.id)).toEqual([])
   })
 })

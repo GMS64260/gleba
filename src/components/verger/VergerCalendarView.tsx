@@ -48,16 +48,25 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { dateReferenceOperationArbre } from "@/lib/verger/annee-operation"
+import { libelleOperationArbre, nomOperationArbre } from "@/lib/verger/operation-label"
+import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
+import { actionnable, FOCUS_INTERIEUR } from "@/lib/clavier"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
+import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
+import { estTraitementDeLotPrevu, useTraitementLotFait } from "@/components/verger/TraitementLotFait"
 import { delaiTraitementASaisir, type OperationDelai } from "@/lib/verger/delai-traitement"
 
-interface OperationEvent {
+interface OperationEvent extends LigneCiblee {
   id: number
-  arbreId: number
+  arbreId: number | null
+  lotArbresId?: number | null
   type: string
   date: string
   datePrevue: string | null
+  fenetreDebut?: string | null
+  dateLimite?: string | null
   fait: boolean
   /** Opération soldée (abandonnée) : ni faite ni à faire. */
   abandonneeLe?: string | null
@@ -65,13 +74,15 @@ interface OperationEvent {
   produit: string | null
   quantite: number | null
   unite: string | null
+  dar?: number | null
+  notes: string | null
   cout: number | null
-  arbre: { id: number; nom: string; type: string; espece: string }
 }
 
 interface VergerCalendarViewProps {
   year: number
-  onToggleFait?: (op: OperationEvent) => void
+  /** Appelé quand le serveur a validé ou annulé une opération : les listes voisines se relisent. */
+  onToggleFait?: () => void
   /** Compteur du parent : chaque changement fait relire les opérations (D365). */
   rafraichir?: number
 }
@@ -87,7 +98,8 @@ const TYPE_CONFIG: Record<string, { icon: React.ComponentType<{ className?: stri
 
 const WEEK_DAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
 
-export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewProps) {
+export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: VergerCalendarViewProps) {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [currentMonth, setCurrentMonth] = React.useState(() => {
     const now = new Date()
@@ -135,7 +147,8 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
 
   const [delaiOp, setDelaiOp] = React.useState<OperationDelai | null>(null)
 
-  const handleToggleFait = async (op: OperationEvent) => {
+  const basculerFait = async (op: OperationEvent) => {
+    if (!op.fait && !(await confirmerAvantEcheance([op]))) return
     try {
       const res = await fetch(`/api/arbres/operations/${op.id}`, {
         method: "PUT",
@@ -154,6 +167,7 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
             ? { ...o, fait: maj?.fait ?? !op.fait, date: maj?.date ?? o.date, datePrevue: maj?.datePrevue !== undefined ? maj.datePrevue : o.datePrevue }
             : o))
         )
+        onToggleFait?.()
         toast({ title: op.fait ? "Remis en attente" : "Fait !" })
         // Traitement coché « fait » sans délai : on le demande sur place.
         if (!op.fait && maj && delaiTraitementASaisir(maj)) setDelaiOp(maj)
@@ -164,6 +178,13 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
     } catch {
       toast({ variant: "destructive", title: "Erreur" })
     }
+  }
+
+  // Traitement prévu sur un lot : le registre se remplit avant de cocher.
+  const { demander: demanderRegistre, dialogue: traitementFait } = useTraitementLotFait<OperationEvent>((op) => void basculerFait(op))
+  const handleToggleFait = (op: OperationEvent) => {
+    if (estTraitementDeLotPrevu(op)) demanderRegistre(op)
+    else void basculerFait(op)
   }
 
   // Build calendar grid. Mémoïsé sur le mois affiché : un tableau recréé à
@@ -224,6 +245,7 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
   return (
     <Card>
       <DelaiTraitementDialog operation={delaiOp} onClose={() => setDelaiOp(null)} />
+      {traitementFait}
       <CardHeader className="pb-2">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <CardTitle className="text-lg flex items-center gap-2">
@@ -236,7 +258,7 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
           </CardTitle>
 
           <div className="flex items-center gap-1">
-            <Button variant="ghost" size="sm" onClick={prevMonth} className="h-8 w-8 p-0">
+            <Button variant="ghost" size="sm" onClick={prevMonth} aria-label="Mois précédent" title="Mois précédent" className="h-8 w-8 p-0">
               <ChevronLeft className="h-4 w-4" />
             </Button>
             <Button
@@ -247,7 +269,7 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
             >
               Aujourd&apos;hui
             </Button>
-            <Button variant="ghost" size="sm" onClick={nextMonth} className="h-8 w-8 p-0">
+            <Button variant="ghost" size="sm" onClick={nextMonth} aria-label="Mois suivant" title="Mois suivant" className="h-8 w-8 p-0">
               <ChevronRight className="h-4 w-4" />
             </Button>
           </div>
@@ -285,6 +307,9 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
                   if (!byType[op.type]) byType[op.type] = []
                   byType[op.type].push(op)
                 })
+                // Nom du jour pour un lecteur d'écran : « 12 mars : Taille (2), Traitement (1) ».
+                const nomJour = `${format(dayDate, "d MMMM", { locale: fr })} : ${Object.entries(byType)
+                  .map(([type, ops]) => `${libelleOperationArbre(type)} (${ops.length})`).join(", ")}`
 
                 return (
                   <div
@@ -317,7 +342,8 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
                             }
                           >
                             <PopoverTrigger asChild>
-                              <div className="absolute bottom-1 left-1 right-1 flex gap-0.5 flex-wrap cursor-pointer">
+                              {/* Un vrai bouton : posé sur un `<div>`, le jour ne s'ouvrait qu'à la souris. */}
+                              <button type="button" aria-label={nomJour} className={`absolute bottom-1 left-1 right-1 flex gap-0.5 flex-wrap cursor-pointer rounded ${FOCUS_INTERIEUR}`}>
                                 {Object.entries(byType).map(([type, ops]) => {
                                   const config = TYPE_CONFIG[type] || TYPE_CONFIG.autre
                                   const Icon = config.icon
@@ -349,7 +375,7 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
                                     </div>
                                   )
                                 })}
-                              </div>
+                              </button>
                             </PopoverTrigger>
                             <PopoverContent
                               side="bottom"
@@ -369,7 +395,10 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
                                       className="flex items-center gap-1.5 text-xs hover:bg-accent rounded px-1.5 py-1 w-full transition-colors"
                                     >
                                       <button
+                                        disabled={!peutEcrire}
                                         onClick={() => handleToggleFait(op)}
+                                        aria-pressed={op.fait}
+                                        aria-label={`Fait : ${nomOperationArbre(op)}`}
                                         className="flex-shrink-0"
                                         title={
                                           op.fait
@@ -393,7 +422,7 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
                                             : ""
                                         }`}
                                       >
-                                        {op.arbre.nom}
+                                        {cibleDe(op).libelle}
                                       </span>
                                       <span className="text-muted-foreground capitalize flex-shrink-0">
                                         {config.label}
@@ -413,14 +442,15 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
 
                         {/* Mobile: click opens Sheet */}
                         <div
-                          className="sm:hidden absolute bottom-1 left-1 right-1 flex gap-0.5 flex-wrap cursor-pointer"
-                          onClick={() => {
+                          className={`sm:hidden absolute bottom-1 left-1 right-1 flex gap-0.5 flex-wrap cursor-pointer ${FOCUS_INTERIEUR}`}
+                          aria-label={nomJour}
+                          {...actionnable(() => {
                             setSelectedDayForMobile({
                               date: dayDate,
                               events: dayOps,
                             })
                             setDaySheetOpen(true)
-                          }}
+                          })}
                         >
                           {Object.entries(byType).map(([type, ops]) => {
                             const config = TYPE_CONFIG[type] || TYPE_CONFIG.autre
@@ -499,7 +529,10 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
                         className={`flex items-center gap-3 p-3 rounded-lg ${config.bg}`}
                       >
                         <button
+                          disabled={!peutEcrire}
                           onClick={() => handleToggleFait(op)}
+                          aria-pressed={op.fait}
+                          aria-label={`Fait : ${nomOperationArbre(op)}`}
                           className={`w-10 h-10 rounded-full bg-white/80 flex items-center justify-center flex-shrink-0`}
                         >
                           {op.fait ? (
@@ -514,7 +547,7 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
                               op.fait ? "line-through opacity-60" : ""
                             }`}
                           >
-                            {op.arbre.nom}
+                            {cibleDe(op).libelle}
                           </p>
                           <p className="text-sm text-muted-foreground">
                             {config.label}

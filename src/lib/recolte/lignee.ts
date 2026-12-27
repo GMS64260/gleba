@@ -33,6 +33,9 @@ export const WHERE_RECOLTE_SAISIE = {
   recolteOrigineId: null,
 } satisfies Prisma.RecolteWhereInput
 
+/** Refus opposé à une application qui retire sa saisie (`prudent=1`) : à l'écran, supprimer une récolte vendue efface aussi sa vente. */
+export const MESSAGE_PLUS_EN_STOCK = 'Cette récolte a été vendue ou est sortie du stock depuis : annulez d’abord cette sortie, puis la récolte.'
+
 export interface LigneDeLignee {
   id: number
   recolteOrigineId?: number | null
@@ -58,13 +61,33 @@ export async function compterRecoltesSaisies(
 }
 
 /**
+ * Une application connectée garde le numéro de la récolte qu'elle a créée, pour pouvoir l'annuler
+ * (`ActionApplication.cibles`, `[genre, id, nom, avant?][]`). Quand une lignée se sépare, sa saisie
+ * suit chaque morceau ; `remplace` : l'ancien numéro disparaît.
+ */
+export async function suivreDansLesSaisies(tx: Prisma.TransactionClient, userId: string, racineId: number, detacheeId: number, remplace = false): Promise<void> {
+  const saisies = await tx.actionApplication.findMany({
+    where: { userId, annuleeLe: null, cibles: { array_contains: [['recolte', String(racineId)]] } }, select: { id: true, cibles: true },
+  })
+  for (const { id, cibles } of saisies) {
+    const suite = (cibles as Prisma.JsonArray[]).flatMap((cible) => {
+      if (cible[0] !== 'recolte' || cible[1] !== String(racineId)) return [cible]
+      const detachee = ['recolte', String(detacheeId), ...cible.slice(2)]
+      return remplace ? [detachee] : [cible, detachee]
+    })
+    await tx.actionApplication.update({ where: { id }, data: { cibles: suite as Prisma.InputJsonArray } })
+  }
+}
+
+/**
  * La récolte saisie `racineId` quitte sa lignée : sa part la plus ancienne en
  * devient la récolte saisie, les autres la suivent. Sans cela, la base détache
  * chaque part d'une racine supprimée (SET NULL) et une seule récolte se
  * compterait autant de fois qu'elle a de parts. Rend le nombre de parts.
- * À appeler sous le verrou du stock commercial, comme les scissions.
+ * À appeler sous le verrou du stock commercial, comme les scissions. `supprimee` :
+ * la racine disparaît, elle n'est pas seulement rattachée ailleurs.
  */
-export async function cederLaLignee(tx: Prisma.TransactionClient, userId: string, racineId: number): Promise<number> {
+export async function cederLaLignee(tx: Prisma.TransactionClient, userId: string, racineId: number, supprimee = false): Promise<number> {
   const parts = await tx.recolte.findMany({ where: { userId, recolteOrigineId: racineId }, orderBy: { id: 'asc' }, select: { id: true } })
   if (parts.length === 0) return 0
   const [heritiere, ...suivantes] = parts
@@ -72,6 +95,7 @@ export async function cederLaLignee(tx: Prisma.TransactionClient, userId: string
     await tx.recolte.updateMany({ where: { userId, recolteOrigineId: racineId, id: { not: heritiere.id } }, data: { recolteOrigineId: heritiere.id } })
   }
   await tx.recolte.updateMany({ where: { userId, id: heritiere.id }, data: { recolteOrigineId: null } })
+  await suivreDansLesSaisies(tx, userId, racineId, heritiere.id, supprimee)
   return parts.length
 }
 

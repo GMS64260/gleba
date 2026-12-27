@@ -11,7 +11,7 @@ vi.mock('@/lib/prisma', async () => {
     venteManuelle: { findMany: async () => [] },
   } }
 })
-import { chargerRevenusCultures } from '../revenus-cultures'
+import { chargerRevenusCultures, chargerVentesCultures, ventesParUnite } from '../revenus-cultures'
 
 const debut = new Date('2026-01-01'), fin = new Date('2026-12-31')
 const date = new Date('2026-06-01')
@@ -22,6 +22,8 @@ const ligne = (extra: Ligne = {}) => ({ articleStockType: 'recolte', articleStoc
 const facture = (extra: Ligne = {}) => ({ id: 10, userId: 'moi', type: 'facture', date,
   statut: 'envoyee', totalTTC: 12, factureOrigineId: null, lignes: [ligne()], ...extra })
 const calcul = () => chargerRevenusCultures('moi', debut, fin)
+/** Ventes de la culture 7, unité par unité. */
+const parUnite = async () => ventesParUnite((await chargerVentesCultures('moi', debut, fin)).filter((v) => v.cultureId === 7))
 beforeEach(() => { etat.recoltes = []; etat.factures = [] })
 
 it('vente directe au PU seul : 10 kg × 2 € = 20 €', async () => {
@@ -77,9 +79,33 @@ it('préserve les tiges sans les additionner aux kilos', async () => {
   etat.recoltes = [lot({ unite: 'tige' })]; etat.factures = [facture({ lignes: [ligne({ unite: 'tige' })] })]
   expect((await calcul()).get(7)).toEqual({ revenus: 12, quantiteVendueParUnite: { tige: 4 } })
 })
-it('une unité libre différente ne crée pas une fausse quantité vendue', async () => {
+it('une ligne dans une autre unité que son lot compte dans la sienne, jamais en fausses tiges (FB-YBJ1JF)', async () => {
   etat.recoltes = [lot({ unite: 'tige' })]; etat.factures = [facture()]
+  expect((await calcul()).get(7)).toEqual({ revenus: 12, quantiteVendueParUnite: { kg: 4 } })
+  // Une unité que les récoltes ne connaissent pas garde son nom, et son prix.
+  etat.factures = [facture({ lignes: [ligne({ unite: 'barquettes' })] })]
   expect((await calcul()).get(7)).toEqual({ revenus: 12, quantiteVendueParUnite: {} })
+  expect(await parUnite()).toEqual([{ unite: 'barquette', revenus: 12, quantite: 4, prixMoyen: 3 }])
+})
+
+// FB-YBJ1JF : le prix moyen d'une unité ne lit que les ventes de cette unité.
+it('un avoir sans quantité baisse le revenu de l’unité qu’il corrige, pas celui des autres', async () => {
+  etat.recoltes = [lot({ statut: 'vendu' }), lot({ id: 2, unite: 'piece' })]
+  etat.factures = [facture({ lignes: [ligne({ articleStockId: '2', unite: 'pièce' })] }), avoir({ totalTTC: 4, lignes: [libre(4)] })]
+  expect(await parUnite()).toEqual([
+    { unite: 'kg', revenus: 20, quantite: 10, prixMoyen: 2 },
+    { unite: 'piece', revenus: 8, quantite: 4, prixMoyen: 2 },
+  ])
+})
+it('sans quantité vendue, le prix moyen est indisponible', async () => {
+  etat.recoltes = [lot()]
+  etat.factures = [facture({ date: new Date('2025-12-31') }), avoir({ totalTTC: 5, lignes: [libre(5)] })]
+  expect(await parUnite()).toEqual([{ unite: 'kg', revenus: -5, quantite: 0, prixMoyen: null }])
+})
+it('des quantités entièrement reprises ne laissent pas un prix fait d’un reste de calcul', () => {
+  // 0,1 + 0,2 - 0,3 vaut 0,00000000000000006 en machine : 5 centimes gardés donnaient un prix de 900 000 milliards le kilo.
+  const ventes = [[0.45, 0.1], [0.9, 0.2], [-1.3, -0.3]].map(([revenus, quantite]) => ({ unite: 'kg', revenus, quantite }))
+  expect(ventesParUnite(ventes)).toEqual([{ unite: 'kg', revenus: 0.05, quantite: 0, prixMoyen: null }])
 })
 
 // Revue du 2026-12-19 : un avoir n'a jamais de ligne de stock ; sur la facture
@@ -108,6 +134,13 @@ it('un avoir partiel se répartit au prorata des lignes d’origine du même tau
   etat.factures = [origine, avoir({ totalTTC: 2.4, lignes: [libre(2.4, 20)] })]
   const s = await calcul()
   expect([s.get(7)?.revenus, s.get(8)?.revenus]).toEqual([12.66, 8.44])
+})
+
+it('un avoir de 0,10 € sur vingt lignes de la culture lui retire 0,10 €, pas 0,19 € (FB-VSHR71)', async () => {
+  etat.recoltes = Array.from({ length: 20 }, (_, i) => lot({ id: i + 1, quantite: 1 }))
+  etat.factures = [facture({ totalTTC: 42.2, lignes: etat.recoltes.map((r) => ligne({ articleStockId: String(r.id), quantite: 1, montantTTC: 2.11 })) }),
+    avoir({ totalTTC: 0.1, lignes: [libre(0.1)] })]
+  expect((await calcul()).get(7)?.revenus).toBeCloseTo(42.1, 6)
 })
 
 it('un avoir ancien sans ligne, ou à un taux absent de l’origine, se répartit sur toute la facture', async () => {

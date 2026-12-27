@@ -6,6 +6,9 @@ import prisma from '@/lib/prisma'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { libelleAtelierVentes } from '@/lib/elevage/types-vente'
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
+import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
+import { monnaieVente, SELECT_CONTEXTE_FISCAL_VENTE } from '@/lib/comptabilite/devise-vente'
+import { chargerPartsVentesEnLigne, SELECT_VENTE_EN_LIGNE } from '@/lib/comptabilite/ventes-en-ligne'
 
 const round = (value: number) => Math.round(value * 100) / 100
 
@@ -45,7 +48,7 @@ export async function GET(request: NextRequest) {
       gte: start, lte: new Date(Math.min(end.getTime(), finJourLivraison(new Date()).getTime())),
     }
 
-    const [lots, animals, soins, consommations, abattages, ventes, productionsOeufs, productionsMiel, livraisons, paies, miroirs] = await Promise.all([
+    const [lots, animals, soins, consommations, abattages, ventes, productionsOeufs, productionsMiel, livraisons, paies, miroirs, exploitation] = await Promise.all([
       prisma.lotAnimaux.findMany({ where: { userId }, include: { especeAnimale: { select: { id: true, nom: true } } } }),
       prisma.animal.findMany({ where: { userId }, include: { especeAnimale: { select: { id: true, nom: true } } } }),
       prisma.soinAnimal.findMany({ where: { userId, fait: true, date: period }, select: { lotId: true, animalId: true, cout: true } }),
@@ -80,12 +83,13 @@ export async function GET(request: NextRequest) {
       prisma.livraisonLait.findMany({ where: { userId, date: period }, select: { date: true, litres: true, laiterie: true } }),
       prisma.paieLait.findMany({ where: { userId, annee }, select: { mois: true, litres: true, montantHT: true, laiterie: true } }),
       // Recettes qui n'existent que par leur écriture comptable : la paie du
-      // lait (au montant réellement compté, TVA selon le régime) et les
-      // cessions réservées (acomptes et soldes), absentes de cette page.
+      // lait (au montant réellement compté, TVA selon le régime), les cessions
+      // réservées (acomptes et soldes), la boutique et le marché.
       prisma.venteManuelle.findMany({
-        where: { userId, auto: true, sourceType: { in: ['paie_lait', 'reservation_elevage'] }, date: period },
-        select: { sourceType: true, montant: true },
+        where: { userId, auto: true, sourceType: { in: ['paie_lait', 'reservation_elevage', 'commande_boutique', 'caisse', 'caisse_avoir'] }, date: period },
+        select: { ...SELECT_VENTE_EN_LIGNE, ...SELECT_CONTEXTE_FISCAL_VENTE },
       }),
+      prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
     ])
 
     const lotById = new Map(lots.map(l => [l.id, l]))
@@ -143,11 +147,12 @@ export async function GET(request: NextRequest) {
       const a = c.animal ? getAtelier(c.animal.especeAnimaleId, animalById.get(c.animalId!)?.especeAnimale.nom || c.animal.especeAnimaleId) : c.lot ? getAtelier(c.lot.especeAnimaleId, lotById.get(c.lotId!)?.especeAnimale.nom || c.lot.especeAnimaleId) : getAtelier('non_affecte', 'Non affecté')
       a.couts.alimentation += coutAliment(c)
     }
+    // Seul un abattage VENDU rapporte, comme pour le miroir comptable, la TVA
+    // et le FEC : un prix resté sur un don ou une autoconsommation ne compte pas.
+    const recetteAbattage = (a: typeof abattages[number]) => (a.destination === 'vente' ? a.prixVente || 0 : 0)
     for (const abattage of abattages) {
       const a = speciesFor(abattage.lotId, abattage.animalId)
-      // Seul un abattage VENDU rapporte, comme pour le miroir comptable, la TVA
-      // et le FEC : un prix resté sur un don ou une autoconsommation ne compte pas.
-      if (abattage.destination === 'vente') a.revenus.abattages += abattage.prixVente || 0
+      a.revenus.abattages += recetteAbattage(abattage)
       a.production.kgCarcasse += abattage.poidsCarcasse || 0
     }
     for (const vente of ventes) {
@@ -175,8 +180,18 @@ export async function GET(request: NextRequest) {
     // régime réel de TVA la paie n'est pas majorée, et les deux écrans doivent
     // dire la même recette.
     lait.revenus.paiesLait = miroirs.filter((m) => m.sourceType === 'paie_lait').reduce((sum, m) => sum + arrondiEuros(m.montant), 0)
-    const cessionsReservees = miroirs.filter((m) => m.sourceType === 'reservation_elevage').reduce((sum, m) => sum + m.montant, 0)
-    if (cessionsReservees > 0) getAtelier('reservations', 'Cessions réservées').revenus.ventes += cessionsReservees
+    const cessionsReservees = miroirs.filter((m) => m.sourceType === 'reservation_elevage').reduce((sum, m) => sum + arrondiEuros(m.montant), 0)
+    // Négatif l'année où une réservation d'un exercice passé est annulée : la comptabilité le compte aussi.
+    if (round(cessionsReservees) !== 0) getAtelier('reservations', 'Cessions réservées').revenus.ventes += cessionsReservees
+    // Suite de FB-LW35SX : une vente en ligne ou au marché dit de quel atelier
+    // vient chaque produit, pas de quel lot. Une ligne à part, sans partage.
+    const devise = deviseCouranteExploitation(exploitation)
+    const autreDevise = new Set(miroirs.filter((m) => monnaieVente(m, devise) !== devise).map((m) => m.id))
+    const partsElevage = [...await chargerPartsVentesEnLigne(prisma, userId, miroirs)].flatMap(([id, parts]) => parts.filter((p) => p.module === 'elevage').map((p) => ({ id, montant: p.montant })))
+    // Deux devises ne s'additionnent jamais : les ventes d'une autre devise sont laissées de côté, l'écran le dit.
+    const partsComptees = partsElevage.filter((p) => !autreDevise.has(p.id))
+    const boutiqueEtMarche = partsComptees.reduce((sum, p) => sum + p.montant, 0)
+    if (round(boutiqueEtMarche) !== 0) getAtelier('boutique_marche', 'Boutique et marché').revenus.ventes += boutiqueEtMarche
 
     const rapprochementLait = Array.from({ length: 12 }, (_, index) => {
       const mois = index + 1
@@ -228,7 +243,7 @@ export async function GET(request: NextRequest) {
       const coutAchat = lot.dateArrivee && lot.dateArrivee >= start && lot.dateArrivee <= end ? lot.prixAchatTotal || 0 : 0
       const coutSoins = lotSoins.reduce((sum, s) => sum + (s.cout || 0), 0)
       const coutAlimentation = lotConso.reduce((sum, c) => sum + coutAliment(c), 0)
-      const revenus = lotAbattages.reduce((sum, a) => sum + (a.prixVente || 0), 0)
+      const revenus = lotAbattages.reduce((sum, a) => sum + recetteAbattage(a), 0)
       const total = coutAchat + coutSoins + coutAlimentation
       const totalOeufs = productionsOeufs.filter(p => p.lotId === lot.id).reduce((sum, p) => sum + p.quantite, 0)
       // Revue 2026-10-20 — une seule valeur par lot : l'effectif reconstitué
@@ -248,7 +263,10 @@ export async function GET(request: NextRequest) {
       stats: { totalCouts: round(totalCouts), totalRevenus: round(totalRevenus), margeGlobale: round(totalRevenus - totalCouts), nbLots: lots.length, nbAnimaux: animals.length },
       methode: {
         achats: "Comptés uniquement si la date d'arrivée est dans l'année sélectionnée.",
+        alimentsSoins: "Aliments et soins : la valeur de ce qui a été donné dans l'année. Coûts de production compte à la place vos achats d'aliments et de vétérinaire, dès qu'il y en a.",
         affectation: "Lot ou animal : imputé directement à l'atelier de son espèce. Saisies sans lot ni animal (aliments, soins, abattages, œufs) : comptées dans « Non affecté », sans répartition ; miel sans ruche : atelier dédié. Ventes sans animal : un atelier « Ventes <type> » par type.",
+        boutiqueMarche: "Boutique et marché : produits de l'élevage vendus en ligne ou au marché, sur une ligne à part, sans partage entre les lots. Ne sont pas comptés ici : les articles libres de la caisse, les ventes saisies en comptabilité, les factures faites depuis vos stocks et les avoirs sur facture.",
+        ...(partsComptees.length < partsElevage.length ? { autreDevise: "Des ventes de la boutique ou du marché sont dans une autre devise : elles ne sont pas comptées ici." } : {}),
         lait: "Les paies et livraisons sont rapprochées au mois mais non attribuées à une espèce faute de lien dans la saisie.",
         coutsUnitaires: "Coût unitaire = coûts totaux de l'atelier divisés par sa production de l'année (œufs, kg de carcasse, litres livrés). Affiché seulement si la production est non nulle.",
       },

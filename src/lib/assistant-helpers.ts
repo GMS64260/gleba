@@ -327,9 +327,9 @@ export const PLANCHE_DEFAUT_LONGUEUR = 10
  * Presets de dimensions de planches
  */
 export const PRESETS_DIMENSIONS_PLANCHE = [
-  { label: 'Standard (0.80 x 10m)', largeur: 0.80, longueur: 10 },
-  { label: 'Large (1.20 x 15m)', largeur: 1.20, longueur: 15 },
-  { label: 'Petite (0.60 x 5m)', largeur: 0.60, longueur: 5 },
+  { label: 'Standard (0,80 × 10 m)', largeur: 0.80, longueur: 10 },
+  { label: 'Large (1,20 × 15 m)', largeur: 1.20, longueur: 15 },
+  { label: 'Petite (0,60 × 5 m)', largeur: 0.60, longueur: 5 },
 ] as const
 
 /**

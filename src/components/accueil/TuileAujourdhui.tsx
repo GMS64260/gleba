@@ -18,6 +18,7 @@ import { DialogueRecolte } from "./DialogueRecolte"
 import { LigneRegistre } from "./LigneRegistre"
 import { PastilleEtat } from "./PastilleEtat"
 import { Tuile, TuileVide } from "./Tuile"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 /** Lignes visibles avant « Voir les N autres » : huit sur bureau, trois sur téléphone (maquette). */
 export const LIGNES_VISIBLES = 8
@@ -63,6 +64,7 @@ export function TuileAujourdhui({
   onElementRestaure,
   rang,
 }: TuileAujourdhuiProps) {
+  const peutEcrire = usePeutEcrire()
   const [toutVoir, setToutVoir] = React.useState(false)
   const [phases, setPhases] = React.useState<Record<string, Phase>>({})
   const [retires, setRetires] = React.useState<Set<string>>(() => new Set())
@@ -150,10 +152,12 @@ export function TuileAujourdhui({
     recoltesCreees.current.set(e.id, resultat.recolteId)
     if (resultat.recolteId !== null) setDerniereRecolte({ id: resultat.recolteId, elementId: e.id, nom: saisie.especeNom })
     poserPhase(e.id, "fait")
+    // Un seul message tient à l'écran : l'avertissement y remplace le détail.
     notifierEnregistrement({
       titre: "Récolte notée",
-      detail: `${quantite.toLocaleString("fr-FR")} ${saisie.unite} · ${saisie.especeNom}${saisie.plancheNom ? ` · ${saisie.plancheNom}` : ""}`,
+      detail: resultat.avertissement ?? `${quantite.toLocaleString("fr-FR")} ${saisie.unite} · ${saisie.especeNom}${saisie.plancheNom ? ` · ${saisie.plancheNom}` : ""}`,
       annuler: () => annuler(e),
+      recolte: resultat.reponse,
     })
     programmerRepli(e)
   }
@@ -284,7 +288,10 @@ export function TuileAujourdhui({
                 className={repliMobile}
                 pastille={pastillePour(e)}
                 action={
-                  e.action.mutation || e.action.saisieRecolte
+                  // En consultation, le geste serait refusé : la ligne s'ouvre là où elle se lit.
+                  (e.action.mutation || e.action.saisieRecolte) && !peutEcrire
+                    ? { libelle: "Ouvrir", href: e.action.href ?? "/taches" }
+                    : e.action.mutation || e.action.saisieRecolte
                     ? { libelle: e.action.libelle, onClick: () => marquerFait(e), disabled: phase === "en-cours" }
                     : { libelle: e.action.libelle, href: e.action.href }
                 }

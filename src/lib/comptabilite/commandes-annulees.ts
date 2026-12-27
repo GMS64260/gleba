@@ -1,38 +1,44 @@
 import type { Prisma } from '@prisma/client'
-import { commandeAnnuleePar, refAnnulationCommande } from './cle-reglement'
+import { refAnnulationVente, refIndemnite } from './cle-reglement'
 import { enCentimes } from './monnaie'
 
-type LigneVente = { auto: boolean; sourceType: string | null; sourceId: number | null; montant: number }
-const venteDeCommande = (l: Omit<LigneVente, 'montant'>) => (l.auto && l.sourceType === 'commande_boutique' ? l.sourceId : null)
+type LigneVente = { auto: boolean; sourceType: string | null; sourceId: number | null; sourceRef?: string | null; montant: number }
+/** Écriture qui annulerait cette vente (commande de boutique, réservation d'élevage) : elle la désigne dans les résultats. */
+const refDe = (l: Omit<LigneVente, 'montant'>) => (l.auto ? refAnnulationVente(l) : null)
 
 /**
- * Montant net, en centimes, des ventes de commandes annulées au plus tard à
- * `borne` (toutes sans borne), par commande. Une commande absente du résultat
- * n'est pas annulée à cette date : sa vente garde son montant.
+ * Montant net, en centimes, des ventes annulées au plus tard à `borne` (toutes
+ * sans borne). Une vente absente du résultat n'est pas annulée à cette date :
+ * elle garde son montant. La somme gardée en indemnité en fait partie : elle
+ * n'est ni à rendre, ni à encaisser.
  */
-export async function chargerNetsCommandesAnnulees(
+export async function chargerNetsVentesAnnulees(
   db: Pick<Prisma.TransactionClient, 'venteManuelle'>, userId: string, lignes: readonly LigneVente[], borne?: Date,
-): Promise<Map<number, number>> {
-  const bruts = new Map<number, number>()
+): Promise<Map<string, number>> {
+  const bruts = new Map<string, number>()
+  const refs: string[] = []
   for (const l of lignes) {
-    const commandeId = venteDeCommande(l)
-    if (commandeId != null) bruts.set(commandeId, enCentimes(l.montant))
+    const ref = refDe(l)
+    if (!ref) continue
+    bruts.set(ref, enCentimes(l.montant))
+    refs.push(ref, ...(l.sourceType === 'reservation_elevage' ? [refIndemnite(ref)] : []))
   }
-  const nets = new Map<number, number>()
+  const nets = new Map<string, number>()
   if (!bruts.size) return nets
   const annulations = await db.venteManuelle.findMany({
-    where: { userId, auto: true, sourceType: 'commande_boutique', sourceRef: { in: [...bruts.keys()].map(refAnnulationCommande) }, ...(borne ? { date: { lte: borne } } : {}) },
-    select: { sourceType: true, sourceRef: true, montant: true },
+    where: { userId, auto: true, sourceType: { in: ['commande_boutique', 'reservation_elevage'] }, sourceRef: { in: refs }, ...(borne ? { date: { lte: borne } } : {}) },
+    select: { sourceRef: true, montant: true },
   })
-  for (const a of annulations) {
-    const commandeId = commandeAnnuleePar(a)
-    if (commandeId != null && bruts.has(commandeId)) nets.set(commandeId, Math.max(0, bruts.get(commandeId)! + enCentimes(a.montant)))
+  const montants = new Map(annulations.map((a) => [a.sourceRef, enCentimes(a.montant)]))
+  for (const [ref, brut] of bruts) {
+    const annulation = montants.get(ref)
+    if (annulation !== undefined) nets.set(ref, Math.max(0, brut + annulation + (montants.get(refIndemnite(ref)) ?? 0)))
   }
   return nets
 }
 
-/** Net de cette ligne si c'est la vente d'une commande annulée ; sinon `undefined`. */
-export function netCommandeAnnulee(nets: ReadonlyMap<number, number>, l: Omit<LigneVente, 'montant'>): number | undefined {
-  const commandeId = venteDeCommande(l)
-  return commandeId != null ? nets.get(commandeId) : undefined
+/** Net de cette ligne si c'est une vente annulée ; sinon `undefined`. */
+export function netVenteAnnulee(nets: ReadonlyMap<string, number>, l: Omit<LigneVente, 'montant'>): number | undefined {
+  const ref = refDe(l)
+  return ref ? nets.get(ref) : undefined
 }

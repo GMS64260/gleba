@@ -8,6 +8,7 @@
  *  - C3 : les rectifications de la période sont exportées ;
  *  - cellules neutralisées contre l'exécution de formules dans un tableur.
  */
+import { inflateSync } from "node:zlib"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 
@@ -129,7 +130,9 @@ describe("export CSV du registre phytosanitaire", () => {
     expect(valeur(ligne, "Stade BBCH")).toBe('"65"')
     expect(valeur(ligne, "Horaire début")).toBe('"06:30"')
     expect(valeur(ligne, "N° lot")).toBe('"LOT-7"')
-    expect(valeur(ligne, "Dose (valeur)")).toBe("1.5")
+    // Virgule décimale : « 1.5 » s'ouvre en date (1er mai) dans un tableur français.
+    expect(valeur(ligne, "Dose (valeur)")).toBe("1,5")
+    expect(valeur(ligne, "Surface traitée (ha)")).toBe("0,05")
     expect(valeur(ligne, "Unité de dose")).toBe('"L/ha"')
   })
 
@@ -145,6 +148,15 @@ describe("export CSV du registre phytosanitaire", () => {
     expect(valeur(ligne, "Produit")).toBe('"Produit A"')
     expect(valeur(ligne, "N° AMM")).toBe('"2100123"')
     expect(valeur(ligne, "DAR (j)")).toBe('""')
+  })
+
+  it("un délai repris du catalogue est dit indicatif, comme à l'écran et dans le PDF", async () => {
+    const colonne = "DAR indicatif (catalogue, à vérifier sur l'étiquette)"
+    mocks.interventionFindMany.mockResolvedValue([intervention({ id: 1, darIndicatif: true }), intervention({ id: 2, darIndicatif: false })])
+    const { lignes, iEntete, valeur } = await exporter()
+    expect(valeur(lignes[iEntete + 1], "DAR (j)")).toBe("7")
+    expect(valeur(lignes[iEntete + 1], colonne)).toBe('"Oui"')
+    expect(valeur(lignes[iEntete + 2], colonne)).toBe('"Non"')
   })
 
   it("une saisie « =HYPERLINK(…) » est neutralisée", async () => {
@@ -190,7 +202,7 @@ describe("export CSV du registre phytosanitaire", () => {
     expect(col("Culture")).toBe('"Tomate"')
     expect(col("Localisation")).toContain("43.2951234")
     expect(col("Conduite biologique")).toBe('"Oui"')
-    expect(col("Surface traitée (ha)")).toBe("0.15")
+    expect(col("Surface traitée (ha)")).toBe("0,15")
     expect(col("Stade BBCH")).toBe('"65"')
     expect(col("Horaires")).toBe('"06:30"')
   })
@@ -213,11 +225,28 @@ describe("export CSV du registre phytosanitaire", () => {
 })
 
 describe("export PDF du registre phytosanitaire", () => {
-  it("un registre d'un seul traitement tient sur une page, pied compris", async () => {
+  const exporterPdf = async () => {
     const reponse = await GET(new NextRequest("http://localhost/api/registre-phyto/export?from=2026-01-01&to=2026-12-31&format=pdf"))
     expect(reponse.status).toBe(200)
     const pdf = Buffer.from(await reponse.arrayBuffer()).toString("latin1")
+    const dessins = [...pdf.matchAll(/FlateDecode\n>>\nstream\n([\s\S]*?)\nendstream/g)]
+      .map((flux) => inflateSync(Buffer.from(flux[1], "latin1")).toString("latin1"))
+    return { pages: (pdf.match(/\/Type \/Page\b/g) ?? []).length, dessins }
+  }
+
+  it("un registre d'un seul traitement tient sur une page, pied compris", async () => {
     // Le pied, écrit dans la marge basse, ouvrait deux pages de plus.
-    expect((pdf.match(/\/Type \/Page\b/g) ?? []).length).toBe(1)
+    expect((await exporterPdf()).pages).toBe(1)
+  })
+
+  it("garde un cadre pour signer, quel que soit le nombre de traitements", async () => {
+    const sansCadre: number[] = []
+    for (let nombre = 1; nombre <= 40; nombre++) {
+      mocks.interventionFindMany.mockResolvedValue(Array.from({ length: nombre }, (_, i) => intervention({ id: i + 1 })))
+      const { pages, dessins } = await exporterPdf()
+      expect(dessins).toHaveLength(pages)
+      if (dessins.filter((dessin) => / 220 40 re\b/.test(dessin)).length !== 1) sansCadre.push(nombre)
+    }
+    expect(sansCadre).toEqual([])
   })
 })

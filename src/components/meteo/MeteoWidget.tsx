@@ -3,7 +3,7 @@
 import { useAccesService } from "@/hooks/use-acces-service"
 
 import * as React from "react"
-import { todayLocalISO } from "@/lib/format-utils"
+import { formatNombre, todayLocalISO } from "@/lib/format-utils"
 import {
   Cloud,
   CloudRain,
@@ -316,7 +316,7 @@ function MeteoWidgetInterne({ parcelleId, lat, lng, compact = false, defaultExpa
                 </span>
                 <span className="flex items-center gap-0.5">
                   <Sun className="h-3 w-3" />
-                  {ensoleillement.moyenneJour}h/j
+                  {formatNombre(ensoleillement.moyenneJour, 1)} h/j
                 </span>
               </div>
             )}
@@ -416,7 +416,7 @@ function MeteoWidgetInterne({ parcelleId, lat, lng, compact = false, defaultExpa
             <div className="grid grid-cols-4 gap-2 text-center">
               <div>
                 <Sun className="h-4 w-4 mx-auto text-yellow-500 mb-0.5" />
-                <p className="text-xs font-medium">{ensoleillement.moyenneJour}h/j</p>
+                <p className="text-xs font-medium">{formatNombre(ensoleillement.moyenneJour, 1)} h/j</p>
                 <p className="text-[10px] text-slate-400">Ensoleillement</p>
               </div>
               <div>

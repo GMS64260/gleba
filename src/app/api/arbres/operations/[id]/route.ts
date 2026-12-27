@@ -14,6 +14,10 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import { contexteEstFige, contexteOperationTraitement } from "@/lib/tracabilite/contexte-registre"
 import { lireDelaiEtNatureDeclares } from "@/lib/phyto/delai-avant-recolte"
 import { MESSAGE_COUT_NEGATIF, lireCoutOperation } from "@/lib/verger/cout-operation"
+import { effectifRealise, lireEffectifConcerne, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
+import { ErreurVerger } from "@/lib/verger/erreur"
+import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
+import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
 import {
   journaliserRectificationPhyto,
   motifRectification,
@@ -51,6 +55,7 @@ export async function GET(request: NextRequest, { params }: Params) {
             espece: true,
           },
         },
+        lotArbres: { select: SELECT_LOT_CIBLE },
       },
     })
 
@@ -58,7 +63,6 @@ export async function GET(request: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "Opération non trouvée" }, { status: 404 })
     }
 
-    invalidateKpi(session!.user.id)
     return NextResponse.json(operation)
   } catch (err) {
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
@@ -89,7 +93,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
         id: operationId,
         userId: session!.user.id,
       },
-      select: { id: true, fait: true, cout: true },
+      select: { id: true, fait: true, cout: true, date: true },
     })
 
     if (!apercu) {
@@ -118,6 +122,18 @@ export async function PUT(request: NextRequest, { params }: Params) {
       return NextResponse.json({ error: MESSAGE_COUT_NEGATIF, champ: "cout" }, { status: 400 })
     }
 
+    // Une ancienne opération réalisée déjà datée après aujourd'hui se corrige
+    // sur le reste ; elle ne le devient pas.
+    const nouvelleDate = body.date ? new Date(body.date) : null
+    if (nouvelleDate && Number.isNaN(nouvelleDate.getTime())) {
+      return NextResponse.json({ error: "Date de réalisation invalide", champ: "date" }, { status: 400 })
+    }
+    const realisee = body.fait ?? apercu.fait
+    if (realisee && (nouvelleDate || !apercu.fait) && apresDemain(nouvelleDate ?? apercu.date)
+      && !(apercu.fait && nouvelleDate?.getTime() === apercu.date.getTime())) {
+      return NextResponse.json({ error: MESSAGE_REALISEE_FUTURE, champ: "date" }, { status: 400 })
+    }
+
     const operation = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
       // Relue SOUS le verrou (contre-revue CR-PHY-03, tour 2) : deux
@@ -125,8 +141,24 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // planifiée ; la seconde refigeait le contexte sur la fiche du moment et
       // ne journalisait rien. Le contexte et le journal se décident sur l'état
       // que cette transaction modifie réellement.
-      const existing = await tx.operationArbre.findFirst({ where: { id: operationId, userId: session!.user.id } })
+      const existing = await tx.operationArbre.findFirst({
+        where: { id: operationId, userId: session!.user.id },
+        include: { lotArbres: { select: { nom: true, closLe: true, effectif: true } } },
+      })
       if (!existing) return null
+      // Fait ou redaté après l'arrachage : refusé. Solder, annoter ou décocher reste permis.
+      const decochee = body.fait === false && existing.fait
+      if (!decochee && ((body.fait === true && !existing.fait) || body.date)) exigerLotEnPlace(existing.lotArbres, nouvelleDate ?? existing.date)
+      // Un travail prévu sur un lot prend l'effectif du jour où il est fait.
+      const effectifConcerne = existing.lotArbres && body.effectifConcerne != null
+        // Décoché, il reprend le nombre prévu, même si le lot a perdu des arbres depuis.
+        && !(decochee && Number.isInteger(body.effectifConcerne) && body.effectifConcerne > 0)
+        ? lireEffectifConcerne(body.effectifConcerne, existing.lotArbres.effectif, existing.effectifConcerne)
+        : body.fait === true && !existing.fait && existing.lotArbres
+        ? effectifRealise(existing.effectifConcerne, existing.lotArbres.effectif)
+        // Décoché, le travail redevient prévu pour tout le lot.
+        : decochee && existing.lotArbres && body.effectifConcerne !== undefined ? body.effectifConcerne
+        : existing.effectifConcerne
       // Traitement réalisé : contexte du registre figé quand il le DEVIENT
       // (tâche cochée, type changé en traitement), ou s'il ne l'a jamais été
       // (CR-PHY-03). Un traitement déjà figé le reste : renvoyer « fait », la
@@ -136,11 +168,14 @@ export async function PUT(request: NextRequest, { params }: Params) {
         !contexteEstFige(existing)
       const etaitTraitementRealise = existing.type === 'traitement' && existing.fait
       const contexte =
-        jamaisFige || !etaitTraitementRealise
+        // Le nombre d'arbres traités fait partie de la localisation figée.
+        jamaisFige || !etaitTraitementRealise || effectifConcerne !== existing.effectifConcerne
           ? await contexteOperationTraitement(tx, session!.user.id, {
               type: body.type ?? existing.type,
               fait: body.fait ?? existing.fait,
               arbreId: existing.arbreId,
+              lotArbresId: existing.lotArbresId,
+              effectifConcerne,
               date: body.date ? new Date(body.date) : existing.date,
             })
           : null
@@ -148,6 +183,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       where: { id: operationId },
       data: {
         ...(contexte ?? {}),
+        effectifConcerne,
         date: body.date ? new Date(body.date) : undefined,
         type: body.type,
         description: body.description,
@@ -189,6 +225,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
             type: true,
           },
         },
+        lotArbres: { select: SELECT_LOT_CIBLE },
       },
     })
 
@@ -224,6 +261,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
     invalidateKpi(session!.user.id)
     return NextResponse.json(operation)
   } catch (err) {
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("PUT /api/arbres/operations/[id] error:", err)
     return NextResponse.json(

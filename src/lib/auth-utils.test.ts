@@ -100,7 +100,7 @@ describe("requireAuthApi : modules fermés à un membre (table unique chemin →
     mocks.etat.mockResolvedValue({ actif: true, role: "USER" })
   })
 
-  it.each(['/api/elevage/stocks-lies', '/api/elevage/besoins-boutique', '/api/boutique/produits/stocks-lies'])('%s : 401 sans session, 403 sans élevage, propriétaire transmis si autorisé', async (chemin) => {
+  it.each(['/api/elevage/stocks-lies', '/api/elevage/besoins-boutique'])('%s : 401 sans session, 403 sans élevage, propriétaire transmis si autorisé', async (chemin) => {
     mocks.auth.mockResolvedValue(null)
     expect((await requireAuthApi(appel(chemin))).error?.status).toBe(401)
     mocks.auth.mockResolvedValue(session('USER'))

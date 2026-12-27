@@ -13,8 +13,15 @@ import { celluleCsv } from "@/lib/csv-cellule"
 
 export type LigneCsv = readonly (string | number | null | undefined)[]
 
+/** Virgule décimale : un tableur français lit « 12.5 » comme une date ou du texte. */
+const cellule = (valeur: LigneCsv[number]) =>
+  typeof valeur === "number" ? celluleCsv(valeur).replace(".", ",") : celluleCsv(valeur)
+
+/** Surface d'une colonne : une décimale, écrite comme un nombre. */
+export const uneDecimale = (n: number): number => Number(n.toFixed(1))
+
 export function construireCsv(lignes: readonly LigneCsv[]): string {
-  return `﻿${lignes.map((ligne) => ligne.map(celluleCsv).join(";")).join("\r\n")}\r\n`
+  return `﻿${lignes.map((ligne) => ligne.map(cellule).join(";")).join("\r\n")}\r\n`
 }
 
 /** Déclenche le téléchargement du fichier dans le navigateur. */

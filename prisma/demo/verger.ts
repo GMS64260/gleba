@@ -15,8 +15,9 @@ import { planCalendrierEntretien } from "../../src/lib/verger/creation-arbre"
 import { creerRecolteFruit } from "../../src/lib/verger/creation-recolte"
 import { prochainNumeroLotVerger } from "../../src/lib/verger/numero-lot"
 import { creerLotTransforme } from "../../src/lib/verger/transformation"
+import { chargerContexteRegistre } from "../../src/lib/tracabilite/contexte-registre"
 import { modifierVenteVerger } from "../../src/lib/verger/vente"
-import { alea, anneeDerniere, AUJ, graine, jour, journal, passe, plusJours, prisma, round1, round2, Y, type Contexte } from "./contexte"
+import { alea, anneeDerniere, AUJ, BOUILLIE_BORDELAISE, CAMPAGNE_SUIVANTE, graine, jour, journal, passe, plusJours, prisma, round1, round2, Y, type Contexte } from "./contexte"
 
 const iso = (d: Date) => d.toISOString().slice(0, 10)
 
@@ -36,7 +37,7 @@ type ArbreSpec = {
 
 const VERT = { Pommier: "#2f855a", Poirier: "#38a169", Prunier: "#276749", Cerisier: "#48bb78", Figuier: "#68d391", Noyer: "#22543d" }
 
-const ARBRES: ArbreSpec[] = [
+export const ARBRES: ArbreSpec[] = [
   { nom: "Reine des Reinettes 1", espece: "Pommier", variete: "Reine des Reinettes", pg: "MM106", plante: [Y - 7, 12, 4], x: 5, y: 5, env: 3.4, envA: 4.5, hauteur: 3.6, conduite: "Gobelet", passages: [35, 37], kg: 38, prix: 3, couleur: VERT.Pommier, groupe: "B" },
   { nom: "Reine des Reinettes 2", espece: "Pommier", variete: "Reine des Reinettes", pg: "MM106", plante: [Y - 7, 12, 4], x: 10.5, y: 5, env: 3.2, envA: 4.5, hauteur: 3.5, conduite: "Gobelet", passages: [35, 37], kg: 34, prix: 3, couleur: VERT.Pommier, groupe: "B" },
   { nom: "Golden 1", espece: "Pommier", variete: "Golden Delicious", pg: "MM106", plante: [Y - 7, 12, 4], x: 16, y: 5, env: 3.1, envA: 4, hauteur: 3.4, conduite: "Axe central", passages: [39, 41], kg: 42, prix: 2.8, couleur: VERT.Pommier, groupe: "C" },
@@ -88,6 +89,7 @@ export async function seedVerger(ctx: Contexte) {
   }
 
   const nbOperations = await seedCalendrier(ctx, ids)
+  await seedTraitements(ctx)
   await seedObservations(ctx, ids)
   const { lotsPourCommerce, nbLots } = await seedRecoltes(ctx, ids)
   const transformes = await seedTransformations(ctx)
@@ -98,14 +100,18 @@ export async function seedVerger(ctx: Contexte) {
   journal(`Verger : ${ARBRES.length} arbres, ${nbOperations} opérations d'entretien, ${nbLots} lots de fruits, ${transformes.length} produits transformés`)
 }
 
-/** Calendrier d'entretien de l'app sur Y-1 et Y : le passé est fait, le reste planifié. */
+/** Calendrier d'entretien de l'app sur Y-1 et Y (et Y+1 dès octobre) : le passé est fait, le reste planifié. */
 async function seedCalendrier(ctx: Contexte, ids: Map<string, number>) {
   let total = 0
   for (const a of ARBRES) {
     const profil = findTreeCareProfile(a.espece, "fruitier")
     if (!profil) continue
-    for (const annee of [Y - 1, Y]) {
-      const { operations } = planCalendrierEntretien(profil, { id: ids.get(a.nom)!, variete: a.variete, datePlantation: jour(a.plante[0], a.plante[1], a.plante[2]), productif: true }, ctx.userId, { annee, maintenant: new Date(Date.UTC(annee, 0, 1)) })
+    for (const annee of [Y - 1, Y, ...CAMPAGNE_SUIVANTE]) {
+      const { operations: prevues } = planCalendrierEntretien(profil, { id: ids.get(a.nom)!, variete: a.variete, datePlantation: jour(a.plante[0], a.plante[1], a.plante[2]), productif: true }, ctx.userId, { annee, maintenant: new Date(Date.UTC(annee, 0, 1)) })
+      // Un traitement passé s'inscrit au registre phytosanitaire, qui exige une
+      // surface et un numéro d'autorisation que la fiche d'arbre ne porte pas :
+      // il est semé par passage sur le rang (`seedTraitements`), pas par arbre.
+      const operations = prevues.filter((o) => o.type !== "traitement" || o.date.getTime() >= AUJ.getTime())
       if (!operations.length) continue
       await prisma.operationArbre.createMany({ data: operations })
       total += operations.length
@@ -118,21 +124,50 @@ async function seedCalendrier(ctx: Contexte, ids: Map<string, number>) {
   return total
 }
 
+/** Traitements des pommiers : une fiche par passage sur le rang, complète au sens du registre. */
+async function seedTraitements(ctx: Contexte) {
+  const pommiers = ARBRES.filter((a) => a.espece === "Pommier").length
+  const passages = [
+    { mois: 3, j: 23, cible: "Tavelure du pommier (Venturia inaequalis)", stadeBBCH: "53", doseAppliquee: 2.5, description: "Bouillie bordelaise au débourrement, avant la pluie annoncée", temperatureC: 11, ventKmh: 7, hygrometriePct: 74 },
+    { mois: 11, j: 20, cible: "Chancre européen (Neonectria ditissima)", stadeBBCH: "95", doseAppliquee: 5, description: "Bouillie bordelaise à la chute des feuilles", temperatureC: 9, ventKmh: 5, hygrometriePct: 80 },
+  ]
+  for (const annee of [Y - 1, Y]) {
+    for (const { mois, j, cible, ...passage } of passages) {
+      const date = jour(annee, mois, j, 7)
+      if (!passe(date)) continue
+      const contexte = await chargerContexteRegistre(prisma, ctx.userId, { parcelleId: ctx.parcelles.V }, date)
+      await prisma.intervention.create({
+        data: {
+          userId: ctx.userId, date, type: "traitement_phyto", parcelleId: ctx.parcelles.V, fait: true, dureeMinutes: 30, nbPersonnes: 1,
+          produitPhyto: BOUILLIE_BORDELAISE.produit, numAMM: BOUILLIE_BORDELAISE.numAMM, dar: BOUILLIE_BORDELAISE.dar,
+          cibleTraitement: cible, uniteDose: "kg/ha", surfaceTraitee: pommiers * 30, volumeBouillieLHa: 400, delaiReentree: 24, pluie24h: false, zntRespectee: true, zntDistanceM: 5,
+          ...passage,
+          ...contexte, cultureRegistre: `Pommiers (rang de ${pommiers} arbres)`, contexteFige: true, origineCultureRegistre: "saisie", origineConduiteBio: contexte.conduiteBio != null ? "deduite" : null,
+        },
+      })
+    }
+  }
+}
+
 async function seedObservations(ctx: Contexte, ids: Map<string, number>) {
+  // Culture, lieu et conduite du jour figés sur la fiche, comme à la saisie.
+  const contexte = (nom: string, date: Date) => chargerContexteRegistre(prisma, ctx.userId, { arbreId: ids.get(nom)! }, date)
   const aTavelure = anneeDerniere(4, 8)
   await prisma.observationSante.create({
     data: {
+      ...(await contexte("Golden 1", jour(aTavelure, 4, 8))),
       userId: ctx.userId, arbreId: ids.get("Golden 1")!, parcelleId: ctx.parcelles.V, date: jour(aTavelure, 4, 8), type: "maladie",
       symptome: "Taches brun olive sur les jeunes feuilles", diagnostic: "Tavelure du pommier", gravite: "moyenne", organe: "feuilles",
       stadeBBCH: "57", pctOrganesTouches: 15, traitement: "Bouillie bordelaise préventive après pluie contaminatrice",
-      methodeTraitement: "chimique", produit: "Bouillie bordelaise RSR Disperss", numAMM: "2000232", doseAppliquee: 7.5, uniteDose: "kg/ha", dar: 21,
-      temperatureC: 14, ventKmh: 6, hygrometriePct: 78, pluie24h: false, zntRespectee: true, zntDistanceM: 5,
+      methodeTraitement: "chimique_cuivre", ...BOUILLIE_BORDELAISE, doseAppliquee: 2.5, uniteDose: "kg/ha", surfaceTraiteeHa: 0.003, volumeBouillieLHa: 400,
+      certiphytoNum: "DEMO-85-0001", temperatureC: 14, ventKmh: 6, hygrometriePct: 78, pluie24h: false, zntRespectee: true, zntDistanceM: 5,
       resolu: true, dateResolution: jour(aTavelure, 6, 10), notes: "Variété sensible ; ramasser les feuilles à l'automne.",
     },
   })
   const aPuceron = anneeDerniere(5, 12)
   await prisma.observationSante.create({
     data: {
+      ...(await contexte("Reine des Reinettes 1", jour(aPuceron, 5, 12))),
       userId: ctx.userId, arbreId: ids.get("Reine des Reinettes 1")!, parcelleId: ctx.parcelles.V, date: jour(aPuceron, 5, 12), type: "ravageur",
       symptome: "Feuilles enroulées en bout de pousses", diagnostic: "Puceron cendré", gravite: "faible", organe: "pousses",
       pctOrganesTouches: 5, traitement: "Savon noir à 2 %, lâcher de chrysopes", methodeTraitement: "biologique",

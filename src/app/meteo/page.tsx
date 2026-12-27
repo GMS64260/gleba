@@ -29,6 +29,8 @@ import BandeauLocalisationExemple, {
   type LocalisationExempleInfo,
 } from "@/components/carte/BandeauLocalisationExemple"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
+import { formatNombre } from "@/lib/format-utils"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 const PARCELLE_METEO_KEY = "gleba_meteo_parcelle"
 
 /** Parcelle mémorisée, ou null si le stockage du navigateur est refusé. */
@@ -52,6 +54,7 @@ interface StationMeteo {
 }
 
 export default function MeteoPage() {
+  const peutEcrire = usePeutEcrire()
   const [parcelles, setParcelles] = React.useState<ParcelleMeteo[]>([])
   const [selectedId, setSelectedId] = React.useState<string | null>(null)
   const [loading, setLoading] = React.useState(true)
@@ -161,7 +164,7 @@ export default function MeteoPage() {
         if ((totaux.get(p.nom) ?? 0) < 2) return [p.id, p.nom] as const
         const rang = (vus.get(p.nom) ?? 0) + 1
         vus.set(p.nom, rang)
-        const surface = p.surface != null ? ` · ${p.surface.toFixed(2)} ha` : ""
+        const surface = p.surface != null ? ` · ${formatNombre(p.surface, 2)} ha` : ""
         return [p.id, `${p.nom} (${rang})${surface}`] as const
       })
     )
@@ -239,7 +242,7 @@ export default function MeteoPage() {
               <Radio className="h-4 w-4 text-sky-600 shrink-0" />
               <div className="min-w-0"><p className="text-sm font-medium">Source météo de l&apos;exploitation</p><p className="text-xs text-slate-500">S&apos;applique au relevé et aux alertes du jour. Les conseils d&apos;irrigation et les notifications suivent les prévisions localisées de chaque parcelle.</p>{erreurSource && <p className="text-xs text-red-600" role="alert">{erreurSource}</p>}</div>
             </div>
-            <Select value={activeStation?.id ?? "parcelle"} onValueChange={selectSource}>
+            <Select value={activeStation?.id ?? "parcelle"} disabled={!peutEcrire} onValueChange={selectSource}>
               <SelectTrigger className="w-full sm:w-[320px]"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="parcelle">Prévisions localisées à la parcelle</SelectItem>

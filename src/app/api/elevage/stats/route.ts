@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
+import { finComparaisonN1 } from '@/lib/kpi/types'
 import { calculerStockOeufs } from '@/lib/stocks-helpers'
 import { computeStockOeufsParLots } from '@/lib/elevage/stock-oeufs-lots'
 import { chargerBilanLait, decalerJour, jourParis } from '@/lib/elevage/bilan-lait'
@@ -42,10 +43,11 @@ export async function GET(request: NextRequest) {
     const startOfYear = new Date(annee, 0, 1)
     const endOfYear = new Date(annee, 11, 31, 23, 59, 59, 999)
     const startOfPrevYear = new Date(annee - 1, 0, 1)
-    const endOfPrevYear = new Date(annee - 1, 11, 31, 23, 59, 59, 999)
+    // Année en cours : comparée au même jour de l'année précédente, pas à l'année entière.
+    const finN1 = finComparaisonN1(annee)
     const finProduction = finJourLivraison(new Date())
     const finProductionAnnee = new Date(Math.min(endOfYear.getTime(), finProduction.getTime()))
-    const finProductionAnneePrecedente = new Date(Math.min(endOfPrevYear.getTime(), finProduction.getTime()))
+    const finProductionAnneePrecedente = new Date(Math.min(finN1.getTime(), finProduction.getTime()))
 
     // Lots de ponte : une seule lecture, partagée par le stock physique et les
     // statuts (commercialisables, bloqués véto).
@@ -149,7 +151,7 @@ export async function GET(request: NextRequest) {
         where: {
           userId,
           annule: false,
-          date: { gte: startOfPrevYear, lte: endOfPrevYear },
+          date: { gte: startOfPrevYear, lte: finN1 },
         },
         _sum: { prixTotal: true },
         _count: true,

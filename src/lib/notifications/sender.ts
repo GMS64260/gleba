@@ -31,9 +31,9 @@ import {
   prechargerAlertesEnvoyees,
 } from "./store"
 import { detecterAlertesMeteo } from "./detect"
-import { construireResume } from "./resume"
-import { alerteMeteoEmail, alerteUrgenteEmail, resumeQuotidienEmail } from "./templates"
-import type { AlerteMeteoNotification, DestinataireNotification } from "./types"
+import { construireResume, regrouperAlertesUrgentes } from "./resume"
+import { alerteMeteoEmail, alertesUrgentesEmail, alerteUrgenteEmail, resumeQuotidienEmail } from "./templates"
+import type { AlerteMeteoNotification, AlerteUrgente, DestinataireNotification } from "./types"
 import {
   auMoinsUneAlerteUrgenteActivee,
   DEFAULT_NOTIF_PREFS,
@@ -50,8 +50,6 @@ import {
 
 /** Nombre maximal d'emails envoyés par utilisateur et par scan (anti-spam). */
 const MAX_EMAILS_PAR_UTILISATEUR = 15
-/** Même plafond pour les alertes urgentes, quel que soit le canal accepté. */
-const MAX_ALERTES_URGENTES_PAR_UTILISATEUR = 15
 
 /**
  * Résout le désabonnement du destinataire : ces emails sont récurrents et non
@@ -73,6 +71,15 @@ async function avecDesabonnement(
     console.warn(`[notifications] Token de désabonnement indisponible pour ${user.email}:`, error)
     return { user }
   }
+}
+
+/** Alertes pas encore acquittées sous ce préfixe (compte et canal), sans doublon. */
+async function nonEnvoyees(prefixe: string, alertes: AlerteUrgente[]): Promise<AlerteUrgente[]> {
+  const restantes = new Map<string, AlerteUrgente>()
+  for (const alerte of alertes) {
+    if (!restantes.has(alerte.key) && !(await alerteDejaEnvoyee(`${prefixe}${alerte.key}`))) restantes.set(alerte.key, alerte)
+  }
+  return [...restantes.values()]
 }
 
 /** Charge les préférences sans laisser une erreur de lecture bloquer l'envoi. */
@@ -193,56 +200,49 @@ export async function envoyerAlertesUrgentes(): Promise<number> {
       )
       if (urgentes.length === 0) continue
 
-      // Le push seul n'a pas besoin de créer un jeton de désabonnement mail.
-      let desabonnement: Awaited<ReturnType<typeof avecDesabonnement>> | undefined
-      let envoyees = 0
-      for (const alerte of urgentes) {
-        if (envoyees >= MAX_ALERTES_URGENTES_PAR_UTILISATEUR) {
-          console.warn(`[notifications] Cap anti-spam atteint pour ${user.email}`)
-          break
-        }
-        // La clé historique reste celle du mail. Le push a son propre
-        // acquittement persistant, toujours cloisonné par utilisateur.
-        const cle = `${user.id}:${alerte.key}`
-        const clePush = `${user.id}:push:${alerte.key}`
-        const envoyerMail = mailPret && !(await alerteDejaEnvoyee(cle))
-        const envoyerPush = pushPret && !(await alerteDejaEnvoyee(clePush))
-        if (!envoyerMail && !envoyerPush) continue
-        let emailEnvoye = false
-        if (envoyerMail) {
-          try {
-            desabonnement ??= await avecDesabonnement(user)
-            const { user: destinataire, headers } = desabonnement
-            const { subject, html } = alerteUrgenteEmail(destinataire, alerte)
-            await sendMail({ to: user.email, subject, html, headers })
-            emailEnvoye = true
-          } catch (error) {
-            console.error(`[notifications] Envoi alerte urgente échoué pour ${user.id}:`, error)
-          }
-        }
+      // Un seul message par canal et par passage, quel que soit le nombre
+      // d'alertes : le premier jour, un arriéré donnait un courriel par tâche.
+      // La clé historique est celle du mail ; le push a son propre
+      // acquittement persistant, toujours cloisonné par utilisateur.
+      const parMail = mailPret ? await nonEnvoyees(`${user.id}:`, urgentes) : []
+      const parPush = pushPret ? await nonEnvoyees(`${user.id}:push:`, urgentes) : []
+      const acceptees = new Set<string>()
 
-        // L'alerte est scellée dès que l'email a été livré, AVANT le push :
-        // une subscription push lente, morte ou indisponible ne doit ni
-        // retarder ce scellement ni provoquer un doublon email (revue Codex du
-        // 2026-11-12, SEC-05).
-        if (emailEnvoye) {
-          await marquerAlerteEnvoyee(cle)
-        }
-
-        let pushAccepte = false
-        if (envoyerPush) {
-          try {
-            // Chaque abonnement est borné par son propre délai (`push-reseau.ts`).
-            pushAccepte = (await envoyerPushUtilisateur(user.id, construirePayloadAlerteUrgente(alerte))) > 0
-            if (pushAccepte) await marquerAlerteEnvoyee(clePush)
-          } catch (error) {
-            // Une panne push ne doit jamais empêcher la livraison email ni le scan.
-            console.error(`[notifications] Envoi push urgent échoué pour ${user.id}:`, error)
+      if (parMail.length > 0) {
+        try {
+          const { user: destinataire, headers } = await avecDesabonnement(user)
+          const { subject, html } =
+            parMail.length === 1 ? alerteUrgenteEmail(destinataire, parMail[0]) : alertesUrgentesEmail(destinataire, parMail)
+          await sendMail({ to: user.email, subject, html, headers })
+          // Scellées dès que l'email a été livré, AVANT le push : une
+          // subscription push lente, morte ou indisponible ne doit ni retarder
+          // ce scellement ni provoquer un doublon email (revue Codex du
+          // 2026-11-12, SEC-05).
+          for (const { key } of parMail) {
+            await marquerAlerteEnvoyee(`${user.id}:${key}`)
+            acceptees.add(key)
           }
+        } catch (error) {
+          console.error(`[notifications] Envoi alerte urgente échoué pour ${user.id}:`, error)
         }
-        if (emailEnvoye || pushAccepte) envoyees++
       }
-      total += envoyees
+
+      if (parPush.length > 0) {
+        try {
+          // Chaque abonnement est borné par son propre délai (`push-reseau.ts`).
+          const alerte = parPush.length === 1 ? parPush[0] : regrouperAlertesUrgentes(parPush)
+          if ((await envoyerPushUtilisateur(user.id, construirePayloadAlerteUrgente(alerte))) > 0) {
+            for (const { key } of parPush) {
+              await marquerAlerteEnvoyee(`${user.id}:push:${key}`)
+              acceptees.add(key)
+            }
+          }
+        } catch (error) {
+          // Une panne push ne doit jamais empêcher la livraison email ni le scan.
+          console.error(`[notifications] Envoi push urgent échoué pour ${user.id}:`, error)
+        }
+      }
+      total += acceptees.size
     } catch (error) {
       console.error(`[notifications] Scan urgent échoué pour ${user.id}:`, error)
     }

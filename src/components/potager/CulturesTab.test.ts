@@ -7,13 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CulturesTab } from "./CulturesTab"
 import { Toaster } from "@/components/ui/toaster"
 
-const mocks = vi.hoisted(() => ({ push: vi.fn(), patch: vi.fn() }))
+const mocks = vi.hoisted(() => ({ push: vi.fn(), patch: vi.fn(), meteo: false, joursSansPluie: 0 }))
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push }),
   usePathname: () => "/maraichage",
 }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: null, status: "unauthenticated" }) }))
-vi.mock("@/hooks/use-acces-service", () => ({ useAccesService: () => ({ acces: { meteo: false } }) }))
+vi.mock("@/hooks/use-acces-service", () => ({ useAccesService: () => ({ acces: { meteo: mocks.meteo } }) }))
 
 const datesPrevues = {
   dateSemis: "2027-10-01T00:00:00.000Z",
@@ -50,14 +50,18 @@ const fetchMock = vi.fn((url: string, options?: RequestInit) => {
   if (/^\/api\/cultures\/\d+$/.test(url) && options?.method === "PATCH") {
     return mocks.patch(options) as Promise<Response>
   }
-  if (url === "/api/cultures?page=1&pageSize=50&annee=2027" && !options?.method) {
+  if (url === "/api/cultures?page=1&pageSize=50&annee=2027&reportees=1" && !options?.method) {
     return Promise.resolve(Response.json({ data: [cultureListe], totalPages: 1 }))
+  }
+  if (url === "/api/meteo/pluviometrie-bulk?ids=planche-test") {
+    return Promise.resolve(Response.json([{ plancheId: "planche-test", sousAbri: false, total7j: 18.4, joursSansPluie: mocks.joursSansPluie }]))
   }
   throw new Error(`Requête inattendue : ${url}`)
 })
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.meteo = false
   mocks.patch.mockReset()
   vi.stubGlobal("fetch", fetchMock)
 })
@@ -221,5 +225,39 @@ describe("CulturesTab : dates des actions rapides", () => {
     await waitFor(() => verifierLigne(ligne, ["01/10", "15/10", "12/11"], "Planifiée"))
     expect(JSON.parse(mocks.patch.mock.calls[1][0].body)).toEqual({ semisFait: false })
     expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+})
+
+// Une espèce personnelle a un identifiant technique : ni la recherche ni le tri ne s'y lisent.
+it("CulturesTab : cherche et trie l'espèce sous son nom affiché (FB-MOTQG6)", async () => {
+  const autre = (id: number, especeId: string, nom: string) => ({ ...cultureListe, id, especeId, espece: { id: especeId, nom, famille: null } })
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(String(url).startsWith("/api/cultures?")
+    ? { data: [autre(1, "zz-9f3", "Aubergine témoin"), autre(2, "aa-1c4", "Oignon témoin"), autre(3, "mm-7b2", "Épinard témoin")], totalPages: 1 }
+    : [])))
+  render(createElement<{ year?: number }>(CulturesTab, { year: 2027 }))
+  await screen.findByText("Aubergine témoin")
+  const especes = () => screen.getAllByText(/ témoin$/).map((n) => n.textContent!).filter((t) => /^(Aubergine|Oignon|Épinard)/.test(t))
+  const entete = screen.getByRole("button", { name: /^Espèce/ })
+  fireEvent.click(entete)
+  const premier = especes()
+  fireEvent.click(entete)
+  expect([premier, especes()]).toEqual(expect.arrayContaining([
+    ["Aubergine témoin", "Épinard témoin", "Oignon témoin"], ["Oignon témoin", "Épinard témoin", "Aubergine témoin"],
+  ]))
+  fireEvent.change(screen.getByPlaceholderText("Rechercher une culture..."), { target: { value: "epinard" } })
+  await waitFor(() => expect(especes()).toEqual(["Épinard témoin"]))
+})
+
+describe("CulturesTab : bandeau de pluie", () => {
+  it.each([
+    [1, null],
+    [4, "4 jours sans pluie significative"],
+  ])("compteur à %i : aujourd'hui compris, 1 veut dire qu'il a plu hier", async (jours, attendu) => {
+    mocks.meteo = true
+    mocks.joursSansPluie = jours
+    await afficherCulture()
+    const bandeau = (await screen.findByText("18,4 mm")).parentElement!
+    if (attendu) expect(bandeau.textContent).toContain(attendu)
+    else expect(bandeau.textContent).not.toContain("sans pluie")
   })
 })

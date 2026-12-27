@@ -37,12 +37,16 @@ import {
 import { evaluerOccupationPlanche, type VerdictOccupation } from "@/lib/planche-validation"
 import { nbPlantsCulture } from "@/lib/cultures/quantite-plants"
 import type { CultureData, PlancheData, EspeceData, ITPData } from "./AssistantDialog"
-import { formatQuantite } from "@/lib/recolte/quantites"
+import { formatQuantiteParUnite } from "@/lib/recolte/quantites"
 import { jourEnvoye } from "./corps-culture-semer"
 import { alerteSaisonCulture } from "@/lib/cultures/saison-culture"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { formatNombre } from "@/lib/format-utils"
 
 type DateMode = "calculated" | "manual"
+
+const ANNEE_MIN = 2020
+const ANNEE_MAX = 2100
 
 interface PlancheValidation {
   possible: boolean
@@ -156,6 +160,13 @@ export function AssistantStepDates({
     () => alerteSaisonCulture({ itp, dateSemis: culture.dateSemis, datePlantation: culture.datePlantation }),
     [itp, culture.dateSemis, culture.datePlantation]
   )
+
+  // Champ vidé ou saisie en cours (« 20 ») : l'année d'avant reste. Vider le
+  // champ d'une saison 2027 pour taper 2028 y remettait l'année courante.
+  const changerAnnee = (saisie: string) => {
+    const lue = parseInt(saisie, 10)
+    if (lue >= ANNEE_MIN && lue <= ANNEE_MAX) onCultureChange({ annee: lue })
+  }
 
   // --- Date mode toggle ---
   const handleDateModeChange = (newMode: DateMode) => {
@@ -449,14 +460,15 @@ export function AssistantStepDates({
           <>
             {/* Année */}
             <div className="space-y-2">
-              <Label>Année de culture</Label>
+              <Label htmlFor="annee-culture">Année de culture</Label>
               <div className="flex items-center gap-2">
                 <ChampNombre entier
+                  id="annee-culture"
                   value={annee}
-                  onChange={(e) => onCultureChange({ annee: parseInt(e.target.value) })}
+                  onChange={(e) => changerAnnee(e.target.value)}
                   className="w-24"
-                  min={2020}
-                  max={2100}
+                  min={ANNEE_MIN}
+                  max={ANNEE_MAX}
                 />
                 <span className="text-sm text-muted-foreground">
                   Semaine actuelle: S{getISOWeek(new Date())}
@@ -471,7 +483,7 @@ export function AssistantStepDates({
                   <div className="flex items-center gap-2">
                     <Label>Décalage par rapport à l&apos;ITP</Label>
                     <Tooltip>
-                      <TooltipTrigger>
+                      <TooltipTrigger type="button" aria-label="Aide : Décalage par rapport à l'ITP">
                         <HelpCircle className="h-4 w-4 text-muted-foreground" />
                       </TooltipTrigger>
                       <TooltipContent>
@@ -487,6 +499,8 @@ export function AssistantStepDates({
                   </Badge>
                 </div>
                 <Slider
+                  aria-label="Décalage par rapport à l'ITP"
+                  aria-valuetext={`${culture.decalage || 0} semaine(s)`}
                   value={[culture.decalage || 0]}
                   onValueChange={([v]) => onCultureChange({ decalage: v })}
                   min={-decalageMax}
@@ -564,14 +578,15 @@ export function AssistantStepDates({
           <>
             {/* Année (also shown in manual for context) */}
             <div className="space-y-2">
-              <Label>Année de culture</Label>
+              <Label htmlFor="annee-culture">Année de culture</Label>
               <div className="flex items-center gap-2">
                 <ChampNombre entier
+                  id="annee-culture"
                   value={annee}
-                  onChange={(e) => onCultureChange({ annee: parseInt(e.target.value) })}
+                  onChange={(e) => changerAnnee(e.target.value)}
                   className="w-24"
-                  min={2020}
-                  max={2100}
+                  min={ANNEE_MIN}
+                  max={ANNEE_MAX}
                 />
                 <span className="text-sm text-muted-foreground">
                   Semaine actuelle: S{getISOWeek(new Date())}
@@ -665,7 +680,7 @@ export function AssistantStepDates({
                 <span className="text-red-500">*</span>
               </Label>
               <Tooltip>
-                <TooltipTrigger>
+                <TooltipTrigger type="button" aria-label="Aide : Nombre de rangs">
                   <HelpCircle className="h-4 w-4 text-muted-foreground" />
                 </TooltipTrigger>
                 <TooltipContent>
@@ -698,7 +713,7 @@ export function AssistantStepDates({
                 <span className="text-red-500">*</span>
               </Label>
               <Tooltip>
-                <TooltipTrigger>
+                <TooltipTrigger type="button" aria-label="Aide : Longueur cultivée (m)">
                   <HelpCircle className="h-4 w-4 text-muted-foreground" />
                 </TooltipTrigger>
                 <TooltipContent>
@@ -710,7 +725,7 @@ export function AssistantStepDates({
             </div>
             <ChampNombre
               id="longueur"
-              step="0.5"
+              step="any"
               min={0.5}
               value={culture.longueur || ''}
               onChange={(e) => onCultureChange({ longueur: parseFloat(e.target.value) || undefined })}
@@ -727,7 +742,7 @@ export function AssistantStepDates({
               <span className="text-red-500">*</span>
             </Label>
             <Tooltip>
-              <TooltipTrigger>
+              <TooltipTrigger type="button" aria-label="Aide : Espacement entre plants (cm)">
                 <HelpCircle className="h-4 w-4 text-muted-foreground" />
               </TooltipTrigger>
               <TooltipContent>
@@ -778,7 +793,7 @@ export function AssistantStepDates({
                   <Ruler className="h-3 w-3" />
                   Surface
                 </div>
-                <div className="font-medium">{surface.toFixed(1)} m²</div>
+                <div className="font-medium">{formatNombre(surface, 1)} m²</div>
               </div>
               <div>
                 <div className="flex items-center justify-center gap-1 text-muted-foreground text-xs mb-1">
@@ -793,7 +808,7 @@ export function AssistantStepDates({
                   Rendement
                 </div>
                 <div className="font-medium">
-                  {rendement.quantite > 0 ? `~${formatQuantite(rendement.quantite, rendement.unite)}` : '-'}
+                  {rendement.quantite > 0 ? `~${formatQuantiteParUnite({ [rendement.unite]: rendement.quantite })}` : '-'}
                 </div>
               </div>
             </div>
@@ -896,7 +911,7 @@ function PlancheValidationIndicator({
           </span>
         </div>
         <span className="text-xs text-muted-foreground">
-          {(usedByExisting + usedByNew).toFixed(2)}m / {totalUsable.toFixed(2)}m utilisé
+          {formatNombre(usedByExisting + usedByNew, 2)} m / {formatNombre(totalUsable, 2)} m utilisés
         </span>
       </div>
 
@@ -906,13 +921,13 @@ function PlancheValidationIndicator({
           <div
             className="h-full bg-slate-400 transition-all duration-300"
             style={{ width: `${existingPct}%` }}
-            title={`Cultures existantes: ${usedByExisting.toFixed(2)}m`}
+            title={`Cultures existantes : ${formatNombre(usedByExisting, 2)} m`}
           />
         )}
         <div
           className={`h-full ${usageColor} transition-all duration-300`}
           style={{ width: `${newPct}%` }}
-          title={`Cette culture: ${usedByNew.toFixed(2)}m`}
+          title={`Cette culture : ${formatNombre(usedByNew, 2)} m`}
         />
       </div>
 
@@ -921,12 +936,12 @@ function PlancheValidationIndicator({
         {usedByExisting > 0 && (
           <div className="flex items-center gap-1">
             <div className="w-2.5 h-2.5 rounded-sm bg-slate-400" />
-            Existant ({usedByExisting.toFixed(2)}m)
+            Existant ({formatNombre(usedByExisting, 2)} m)
           </div>
         )}
         <div className="flex items-center gap-1">
           <div className={`w-2.5 h-2.5 rounded-sm ${usageColor}`} />
-          Cette culture ({usedByNew.toFixed(2)}m)
+          Cette culture ({formatNombre(usedByNew, 2)} m)
         </div>
       </div>
 

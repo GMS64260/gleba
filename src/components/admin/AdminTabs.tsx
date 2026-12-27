@@ -59,6 +59,8 @@ interface GlobalMetrics {
 const REASON_LABELS: Record<string, string> = {
   ok: "Succes",
   bad_password: "Mauvais mot de passe",
+  bad_code: "Mauvais code de sécurité",
+  code_rate_limited: "Trop de codes incorrects",
   not_found: "Compte inexistant",
   inactive: "Compte desactive",
   email_not_verified: "Email non verifie",
@@ -267,6 +269,7 @@ function LoginLogsPanel() {
                     variant="outline"
                     size="sm"
                     disabled={page <= 1}
+                    aria-label="Page précédente"
                     onClick={() => fetchLogs(page - 1, emailApplique || undefined)}
                   >
                     <ChevronLeft className="h-4 w-4" />
@@ -275,6 +278,7 @@ function LoginLogsPanel() {
                     variant="outline"
                     size="sm"
                     disabled={page >= pages}
+                    aria-label="Page suivante"
                     onClick={() => fetchLogs(page + 1, emailApplique || undefined)}
                   >
                     <ChevronRight className="h-4 w-4" />

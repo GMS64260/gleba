@@ -12,6 +12,7 @@ vi.mock("next-auth/react", () => ({ useSession: () => ({ data: session }) }))
 vi.mock("@/hooks/use-devise", () => ({ useDevise: () => "EUR" }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }))
 vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => null }))
+vi.mock("@/lib/global-dialog", () => ({ confirmDialog: async () => true }))
 
 const intervention = {
   id: 41, date: "2026-01-02T00:00:00.000Z", type: "semis", fait: false,
@@ -54,6 +55,18 @@ async function enregistrer(dialogue: HTMLElement) {
   fireEvent.submit(dialogue.querySelector("form")!)
   await waitFor(() => expect(mutations().length).toBeGreaterThan(0))
 }
+
+it("le coût de main d’œuvre dit ce qu’il attend, erreur comprise", async () => {
+  const dialogue = await ouvrir()
+  const textes = () => (document.getElementsByName("coutMainOeuvre")[0].getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent)
+  const aide = "Salaires versés. Votre propre temps n’est pas une dépense : la durée suffit. Facture d’un prestataire : saisissez-la dans Comptabilité, avec sa TVA."
+  expect(textes()).toEqual([aide])
+  changer("dureeMinutes", "15")
+  fetchMock.mockResolvedValueOnce(Response.json({ error: "Montant refusé.", champ: "coutMainOeuvre" }, { status: 400 }))
+  await enregistrer(dialogue)
+  await within(dialogue).findByRole("alert")
+  expect(textes()).toEqual(["Montant refusé.", aide])
+})
 
 describe("Intervention : saisie des semences et plants traités C/D", () => {
   it("choisit C puis D, envoie les deux corps POST conformes au contrat et change le type", async () => {
@@ -275,7 +288,7 @@ describe("Intervention : planche déduite de la culture (D351)", () => {
 })
 
 describe("Intervention : décimales à la virgule (D362)", () => {
-  it("envoie 2.5 pour une dose saisie « 2,50 », et additionne les coûts saisis à la virgule", async () => {
+  it("envoie 2.5 pour une dose saisie « 2,50 », lit le coût à la virgule et laisse le total au serveur", async () => {
     const dialogue = await ouvrir()
     const dose = document.getElementsByName("doseAppliquee")[0] as HTMLInputElement
     expect(dose.type).toBe("text")
@@ -285,5 +298,78 @@ describe("Intervention : décimales à la virgule (D362)", () => {
     changer("coutMainOeuvre", "1,25")
     await enregistrer(dialogue)
     expect(corps()).toMatchObject({ doseAppliquee: "2.5", surfaceTraitee: "20", coutMainOeuvre: 1.25 })
+    expect(corps()).not.toHaveProperty("coutTotal")
+  })
+})
+
+describe("Interventions : période, année et détail au clavier", () => {
+  const lectures = () => fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith("/api/interventions?")).map((u) => new URL(u, "http://localhost").searchParams)
+
+  it("choisir une année remplace la période saisie (FB-VCOODJ)", async () => {
+    render(createElement(InterventionsPage))
+    fireEvent.change(await screen.findByLabelText("Du"), { target: { value: "2026-12-19" } })
+    fireEvent.change(screen.getByLabelText("Au"), { target: { value: "2026-12-31" } })
+    await waitFor(() => expect(lectures().at(-1)!.get("dateTo")).toBe("2026-12-31"))
+    expect(screen.getByText(/Dates saisies : elles remplacent l'année/)).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText("Année affichée"), { target: { value: "2025" } })
+    await waitFor(() => expect(lectures().at(-1)!.get("annee") ?? lectures().at(-1)!.get("year")).toBe("2025"))
+    expect(lectures().at(-1)!.get("dateFrom")).toBeNull()
+    expect(screen.getByLabelText<HTMLInputElement>("Du").value).toBe("")
+    expect(screen.queryByText(/Dates saisies/)).toBeNull()
+  })
+
+  it("une année en cours de frappe n'est pas demandée, et la dernière demande gagne (suites de FB-VCOODJ)", async () => {
+    const habituel = fetchMock.getMockImplementation()!
+    let repondreAncienne: (r: Response) => void = () => {}
+    fetchMock.mockImplementation(async (url, init) => {
+      const demande = new URL(String(url), "http://localhost")
+      if (demande.pathname !== "/api/interventions") return habituel(url, init)
+      const du = demande.searchParams.get("dateFrom")
+      if (!du) return new Promise<Response>((ok) => { repondreAncienne = ok })
+      return Response.json({ data: [{ ...intervention, id: 88, date: "2026-12-20T00:00:00.000Z" }], stats: null })
+    })
+    render(createElement(InterventionsPage))
+    const champ = await screen.findByLabelText("Du")
+    await waitFor(() => expect(lectures()).toHaveLength(1))
+    // Au clavier, le champ prend les valeurs des années 2, 20 et 202 avant 2026.
+    for (const saisie of ["0002-12-19", "0020-12-19", "0202-12-19", "2026-12-19"]) fireEvent.change(champ, { target: { value: saisie } })
+    expect(await screen.findByText("20/12/2026")).toBeTruthy()
+    expect(lectures().map((l) => l.get("dateFrom"))).toEqual([null, "2026-12-19"])
+    repondreAncienne(Response.json({ data: [{ ...intervention, id: 89, date: "2026-03-05T00:00:00.000Z" }], stats: null }))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByText("05/03/2026")).toBeNull()
+    expect(screen.getByText("20/12/2026")).toBeTruthy()
+  })
+
+  it("une liste non chargée ne se présente pas comme vide", async () => {
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => String(url).startsWith("/api/interventions?") ? Response.json({ error: "Erreur serveur" }, { status: 500 }) : habituel(url, init))
+    render(createElement(InterventionsPage))
+    expect((await screen.findByRole("alert")).textContent).toContain("Impossible de charger les interventions")
+    expect(screen.queryByText("Aucune intervention trouvée")).toBeNull()
+  })
+
+  it("le détail s'ouvre par un bouton nommé, atteint au clavier (FB-Y82UNE)", async () => {
+    lignes = [{ ...intervention, id: 77, type: "irrigation", fait: true, notes: "Note fictive", description: null, cultureId: null, cultureNom: "Carotte", plancheNom: null, produitPhyto: null }]
+    render(createElement(InterventionsPage))
+    const bouton = await screen.findByRole("button", { name: /^Détail : .*Carotte/ })
+    expect(bouton.getAttribute("aria-expanded")).toBe("false")
+    expect(screen.queryByText("Note fictive")).toBeNull()
+    fireEvent.click(bouton)
+    expect(bouton.getAttribute("aria-expanded")).toBe("true")
+    expect(await screen.findByText("Note fictive")).toBeTruthy()
+    fireEvent.click(bouton)
+    expect(bouton.getAttribute("aria-expanded")).toBe("false")
+  })
+
+  it("un refus de supprimer dit pourquoi, et nomme la ligne", async () => {
+    lignes = [{ ...intervention, id: 77, fait: true }]
+    render(createElement(InterventionsPage))
+    const suppression = await screen.findByRole("button", { name: /^Supprimer : .*02\/01\/2026/ })
+    const autres = fetchMock.getMockImplementation()!
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => (init?.method === "DELETE" ? Response.json({ error: "Cette intervention a consommé un lot." }, { status: 409 }) : autres(url, init))))
+    fireEvent.click(suppression)
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Suppression impossible", description: "Cette intervention a consommé un lot." })))
   })
 })

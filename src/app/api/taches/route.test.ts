@@ -45,8 +45,9 @@ describe("GET /api/taches", () => {
   })
 
   it("borne aussi les tâches en retard à une saison future sélectionnée", async () => {
+    const future = new Date().getFullYear() + 1
     const response = await GET(new NextRequest(
-      "http://localhost/api/taches?year=2027&start=2027-07-26T00:00:00.000Z&end=2027-08-01T23:59:59.999Z",
+      `http://localhost/api/taches?year=${future}&start=${future}-07-26T00:00:00.000Z&end=${future}-08-01T23:59:59.999Z`,
     ))
 
     expect(response.status).toBe(200)
@@ -54,7 +55,7 @@ describe("GET /api/taches", () => {
     for (const call of retardCalls) {
       expect(call.where).toEqual(expect.objectContaining({
         userId: "user-1",
-        annee: 2027,
+        annee: future,
       }))
     }
   })

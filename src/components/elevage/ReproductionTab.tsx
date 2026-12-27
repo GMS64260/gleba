@@ -42,11 +42,12 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { confirmDialog } from "@/lib/global-dialog"
 import { AnimalCombobox } from "./AnimalCombobox"
 import { useFiliereSelection, capacitesSelection, filiereMatch } from "@/lib/elevage/filiere-context"
-import { especeBaseId, libellePetit, naitParEclosion } from "@/lib/elevage/espece-base"
+import { especeBaseId, libellePetit, naitParEclosion, peuventSeReproduire } from "@/lib/elevage/espece-base"
 import { ReservationsSubTab } from "./ReservationsSubTab"
 import { SelectionSubTab } from "./SelectionSubTab"
 import { normaliserSousOnglet } from "@/lib/elevage/filiere-ui"
@@ -57,12 +58,16 @@ import {
 } from "@/components/ui/chart"
 import { BarChart, Bar, XAxis, YAxis, Legend } from "recharts"
 import { ResponsiveContainer } from "@/components/ui/responsive-container"
-import { todayLocalISO } from '@/lib/format-utils'
+import { formatNombre, todayLocalISO } from '@/lib/format-utils'
 import { termePrevu } from '@/lib/elevage/terme-gestation'
 import { merePresenteALaNaissance } from "@/lib/elevage/sortie-animal"
+import { saillieDeLaMiseBas, sailliesParTerme } from "@/lib/elevage/saillie-mise-bas"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
+import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
+import { useAnneeSousOnglet } from "@/hooks/use-annee-sous-onglet"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
+import { exigerReponse, LISTE_NON_CHARGEE, listeVide } from "@/lib/elevage/liste-non-chargee"
 
 // ============================================================
 // Types
@@ -191,7 +196,8 @@ export function ReproductionTab({ year }: { year?: number } = {}) {
     ...(caps.selection ? ["selection"] : []),
   ]
   const initialSub = allowedSubs.includes(requestedSub || "") ? requestedSub! : "saillies"
-  const openNewBirth = searchParams.get("action") === "nouvelle-naissance"
+  const [openNewBirth, setOpenNewBirth] = React.useState(false)
+  const birthOpened = React.useCallback(() => setOpenNewBirth(false), [])
   const [activeSub, setActiveSub] = React.useState(initialSub)
   const allowedSubsKey = allowedSubs.join("|")
 
@@ -202,6 +208,26 @@ export function ReproductionTab({ year }: { year?: number } = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedSub, allowedSubsKey])
 
+  // « + Naissance » ouvre le formulaire une seule fois : resté dans l'adresse,
+  // il se rouvrait vierge au retour sur l'onglet et au rechargement (même cas
+  // que « + Soin », QA cmswtrpr5), avec un risque de double saisie.
+  React.useEffect(() => {
+    if (searchParams.get("action") !== "nouvelle-naissance") return
+    setOpenNewBirth(true)
+    const params = new URLSearchParams(searchParams.toString())
+    params.delete("action")
+    updateDashboardSearchParams(params, "replace")
+  }, [searchParams])
+
+  const changerSousOnglet = (sub: string) => {
+    setActiveSub(sub)
+    // L'adresse suit l'onglet choisi : recharger ramenait celui du lien d'arrivée.
+    const params = new URLSearchParams(window.location.search)
+    if (!params.has("sub")) return
+    params.set("sub", sub)
+    updateDashboardSearchParams(params, "replace")
+  }
+
   React.useEffect(() => {
     setActiveSub((current) => normaliserSousOnglet(current, allowedSubs, initialSub))
     // allowedSubsKey représente précisément les capacités qui rendent les
@@ -210,7 +236,7 @@ export function ReproductionTab({ year }: { year?: number } = {}) {
   }, [allowedSubsKey, initialSub])
 
   return (
-    <Tabs value={activeSub} onValueChange={setActiveSub} className="space-y-4">
+    <Tabs value={activeSub} onValueChange={changerSousOnglet} className="space-y-4">
       <TabsList className="flex-wrap h-auto gap-y-1">
         <TabsTrigger value="saillies" className="flex items-center gap-1.5">
           <Heart className="h-4 w-4" />
@@ -258,7 +284,7 @@ export function ReproductionTab({ year }: { year?: number } = {}) {
         <SailliesSubTab year={year} />
       </TabsContent>
       <TabsContent value="naissances">
-        <NaissancesSubTab initialOpen={openNewBirth} year={year} />
+        <NaissancesSubTab initialOpen={openNewBirth} onOpened={birthOpened} year={year} />
       </TabsContent>
       <TabsContent value="calculateur">
         <CalculateurSubTab />
@@ -325,9 +351,11 @@ function nouveauFormulaireCampagne() {
 }
 
 function CampagnesSubTab() {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const filiereSel = useFiliereSelection()
   const [campagnes, setCampagnes] = React.useState<Campagne[]>([])
+  const [nonCharge, setNonCharge] = React.useState(false)
   const [especes, setEspeces] = React.useState<{ id: string; nom: string }[]>([])
   const [loading, setLoading] = React.useState(true)
   const [open, setOpen] = React.useState(false)
@@ -342,8 +370,9 @@ function CampagnesSubTab() {
   const reload = React.useCallback(() => {
     setLoading(true)
     fetch("/api/elevage/campagnes")
-      .then((r) => r.json())
-      .then((j) => setCampagnes(j.data || []))
+      .then((r) => { exigerReponse(r); return r.json() })
+      .then((j) => { setCampagnes(j.data || []); setNonCharge(false) })
+      .catch(() => { setCampagnes([]); setNonCharge(true) })
       .finally(() => setLoading(false))
   }, [])
 
@@ -420,7 +449,7 @@ function CampagnesSubTab() {
           <div className="text-sm text-slate-500">Chargement…</div>
         ) : campagnes.length === 0 ? (
           <div className="text-sm text-slate-500 bg-slate-50 p-4 rounded">
-            Aucune campagne. Créez-en une pour planifier une période de lutte et regrouper les saillies.
+            {nonCharge ? LISTE_NON_CHARGEE : "Aucune campagne. Créez-en une pour planifier une période de lutte et regrouper les saillies."}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -459,12 +488,12 @@ function CampagnesSubTab() {
                     <td className="p-2 text-center">
                       {c.tauxReussite != null ? (
                         <Badge variant="outline" className={c.tauxReussite >= 80 ? "bg-emerald-50 text-emerald-700" : c.tauxReussite >= 50 ? "bg-amber-50 text-amber-700" : "bg-red-50 text-red-700"}>
-                          {c.tauxReussite} %
+                          {formatNombre(c.tauxReussite, 3)} %
                         </Badge>
                       ) : "—"}
                     </td>
                     <td className="p-2 text-right">
-                      <Button variant="ghost" size="sm" onClick={() => supprimer(c)} title="Supprimer">
+                      <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => supprimer(c)} title="Supprimer">
                         <Trash2 className="h-4 w-4" />
                       </Button>
                     </td>
@@ -589,15 +618,7 @@ function IndicateursSubTab({ year }: { year?: number }) {
   // L'année suit celle de l'en-tête de l'élevage (D81 : l'onglet ouvrait
   // l'année en cours sous un en-tête resté sur l'année précédente). Le
   // sélecteur local reste une surcharge, réalignée dès que l'en-tête change.
-  const [annee, setAnnee] = React.useState(year ?? new Date().getFullYear())
-  React.useEffect(() => {
-    if (year != null) setAnnee(year)
-  }, [year])
-  const anneesProposees = React.useMemo(() => {
-    const courante = new Date().getFullYear()
-    const plage = [0, -1, -2, -3].map((d) => courante + d)
-    return [...new Set([annee, ...plage])].sort((a, b) => b - a)
-  }, [annee])
+  const { annee, setAnnee, annees: anneesProposees } = useAnneeSousOnglet(year)
 
   React.useEffect(() => {
     let annule = false
@@ -612,11 +633,15 @@ function IndicateursSubTab({ year }: { year?: number }) {
   }, [annee, filiereSel])
 
   React.useEffect(() => {
+    let annule = false
+    // Le bloc de la filière quittée ne reste pas sous la nouvelle.
+    setEtat(null)
     const fp = filiereSel !== "toutes" ? `?filiere=${filiereSel}` : ""
     fetch(`/api/elevage/etat-physiologique${fp}`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (j?.data) setEtat(j) })
+      .then((j) => { if (!annule && j?.data) setEtat(j) })
       .catch(() => {})
+    return () => { annule = true }
   }, [filiereSel])
 
   const p = data?.periode
@@ -661,17 +686,17 @@ function IndicateursSubTab({ year }: { year?: number }) {
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 <ReproTile
                   label="Fertilité"
-                  value={p.tauxFertilite != null ? `${p.tauxFertilite} %` : "—"}
+                  value={p.tauxFertilite != null ? `${formatNombre(p.tauxFertilite, 3)} %` : "—"}
                   sub={`${p.nbSailliesAvecIssue} saillie(s) avec issue`}
                 />
                 <ReproTile
                   label="Prolificité"
-                  value={p.prolificite != null ? `${p.prolificite}` : "—"}
-                  sub={p.prolificiteVivants != null ? `${p.prolificiteVivants} vivants / MB` : "nés par mise-bas"}
+                  value={p.prolificite != null ? formatNombre(p.prolificite, 1) : "—"}
+                  sub={p.prolificiteVivants != null ? `${formatNombre(p.prolificiteVivants, 1)} vivants / MB` : "nés par mise-bas"}
                 />
                 <ReproTile
                   label="Mortinatalité"
-                  value={p.mortaliteNaissance != null ? `${p.mortaliteNaissance} %` : "—"}
+                  value={p.mortaliteNaissance != null ? `${formatNombre(p.mortaliteNaissance, 1)} %` : "—"}
                   tone={p.mortaliteNaissance != null && p.mortaliteNaissance > 15 ? "bad" : "neutral"}
                   sub="nés − vivants"
                 />
@@ -773,11 +798,13 @@ function ReproTile({
 // Naissances
 // ============================================================
 
-function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean; year?: number }) {
+function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen?: boolean; onOpened?: () => void; year?: number }) {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [isLoading, setIsLoading] = React.useState(true)
   const filiereSel = useFiliereSelection()
   const [naissances, setNaissances] = React.useState<Naissance[]>([])
+  const [nonCharge, setNonCharge] = React.useState(false)
   const [femelles, setFemelles] = React.useState<AnimalFemelle[]>([])
   // Lots actifs pour rattacher une portée (élevage en lot, cmpm79lql)
   const [lots, setLots] = React.useState<{ id: number; nom: string | null; especeAnimale: { id: string; nom: string; filiere?: string | null } }[]>([])
@@ -794,13 +821,12 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
   // QA 2026-05-15 — édition par ligne
   const [editingNaissId, setEditingNaissId] = React.useState<number | null>(null)
   const versionNaissance = useVersionFiche()
-  const initialOpenApplied = React.useRef(false)
   React.useEffect(() => {
-    if (!initialOpen || initialOpenApplied.current) return
-    initialOpenApplied.current = true
+    if (!initialOpen) return
     setEditingNaissId(null)
     setIsDialogOpen(true)
-  }, [initialOpen])
+    onOpened?.()
+  }, [initialOpen, onOpened])
   // Feedback d’une éleveuse caprine 2026-07-24 — création d'un lot des petits
   // à la volée (sinon, sans lot actif, le champ « Lot des petits » restait vide
   // et inutilisable).
@@ -852,25 +878,28 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
   const sailliesProposables = React.useMemo(() => {
     const mereId = parseInt(formData.mereId, 10)
     if (!Number.isFinite(mereId)) return []
-    const ref = formData.date ? new Date(formData.date).getTime() : Date.now()
-    return sailliesOuvertes
-      .filter((s) => s.femelleId === mereId)
-      .sort((a, b) =>
-        Math.abs(new Date(a.dateMiseBasAttendue).getTime() - ref) -
-        Math.abs(new Date(b.dateMiseBasAttendue).getTime() - ref))
+    return sailliesParTerme(sailliesOuvertes.filter((s) => s.femelleId === mereId), formData.date ? new Date(formData.date) : new Date())
   }, [sailliesOuvertes, formData.mereId, formData.date])
 
   // Pré-sélection automatique : saillie dont la mise-bas attendue est à ±15 j
   // de la date saisie (création uniquement).
   React.useEffect(() => {
     if (editingNaissId !== null || formData.saillieId || sailliesProposables.length === 0) return
-    const ref = formData.date ? new Date(formData.date).getTime() : Date.now()
-    const best = sailliesProposables[0]
-    if (Math.abs(new Date(best.dateMiseBasAttendue).getTime() - ref) <= 15 * 86_400_000) {
-      setFormData((f) => (f.saillieId ? f : { ...f, saillieId: best.id }))
-    }
+    const best = saillieDeLaMiseBas(sailliesProposables, formData.date ? new Date(formData.date) : new Date())
+    if (best) setFormData((f) => (f.saillieId ? f : { ...f, saillieId: best.id }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sailliesProposables, editingNaissId])
+
+  // La saillie et le lot proposés sont ceux de la mère. Gardés après un
+  // changement de mère, ils partaient sans être affichés : la saillie d'une
+  // autre femelle était close, des chevreaux entraient dans un lot d'agneaux.
+  const choisirMere = (mereId: string) => setFormData((f) => {
+    if (mereId === f.mereId) return f
+    const espece = femelles.find((a) => String(a.id) === mereId)?.especeAnimale?.id
+    const especeLot = lots.find((l) => String(l.id) === f.lotId)?.especeAnimale?.id
+    const lotGarde = !espece || !especeLot || especeBaseId(espece) === especeBaseId(especeLot)
+    return { ...f, mereId, saillieId: "", lotId: lotGarde ? f.lotId : "" }
+  })
 
   const resetNaissForm = () => {
     setEditingNaissId(null)
@@ -1047,7 +1076,11 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
             maleLabel: s.male ? (s.male.nom || s.male.identifiant) : (s.pereExterneRef ?? null),
           })))
       }
+      exigerReponse(naissRes)
+      setNonCharge(false)
     } catch {
+      setNaissances([])
+      setNonCharge(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
     } finally {
       setIsLoading(false)
@@ -1347,7 +1380,7 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
             <CardHeader className="pb-1 pt-3 px-4">
               <CardDescription className="text-xs">Taux survie</CardDescription>
               <CardTitle className={`text-2xl ${(stats.tauxSurvie || 0) >= 80 ? 'text-green-600' : 'text-orange-600'}`}>
-                {stats.tauxSurvie !== null ? `${stats.tauxSurvie}%` : '-'}
+                {stats.tauxSurvie !== null ? `${formatNombre(stats.tauxSurvie, 3)}%` : '-'}
               </CardTitle>
             </CardHeader>
           </Card>
@@ -1407,7 +1440,7 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
 
       {/* Actions */}
       <div className="flex items-center justify-end gap-2">
-        <Button variant="outline" size="sm" onClick={fetchData}>
+        <Button variant="outline" size="sm" onClick={fetchData} aria-label="Actualiser" title="Actualiser">
           <RefreshCw className="h-4 w-4" />
         </Button>
         <Dialog open={isDialogOpen} onOpenChange={(open) => { setIsDialogOpen(open); if (!open) resetNaissForm() }}>
@@ -1425,14 +1458,14 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
                     : libelleEvenementNaissance}
               </DialogDescription>
             </DialogHeader>
-            <form onSubmit={handleSubmit} noValidate className="space-y-4">
+            <form onSubmit={handleSubmit} noValidate onChange={() => setNaissanceSubmitError(null)} className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>Mère</Label>
                   <AnimalCombobox
                     animaux={femellesCibles}
                     value={formData.mereId}
-                    onChange={(v) => setFormData(f => ({ ...f, mereId: v }))}
+                    onChange={choisirMere}
                     placeholder="N° de boucle ou nom…"
                     emptyLabel="Sélectionner la mère…"
                   />
@@ -1494,7 +1527,7 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>Date *</Label>
-                  <Input name="date" type="date" value={formData.date} onChange={(e) => setFormData(f => ({ ...f, date: e.target.value }))} />
+                  <Input name="date" type="date" max={editingNaissId === null ? todayLocalISO() : undefined} value={formData.date} onChange={(e) => setFormData(f => ({ ...f, date: e.target.value }))} />
                 </div>
                 <div className="space-y-2">
                   <Label>Père (identifiant)</Label>
@@ -1722,7 +1755,7 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
                         : '-'
                       }
                     </TableCell>
-                    <TableCell className="text-right">{n.poidsTotal ? `${n.poidsTotal} kg` : '-'}</TableCell>
+                    <TableCell className="text-right">{n.poidsTotal ? `${formatNombre(n.poidsTotal, 3)} kg` : '-'}</TableCell>
                     <TableCell className="text-xs">
                       {n.petits && n.petits.length > 0 ? (
                         <div className="space-y-0.5">
@@ -1735,7 +1768,7 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
                               {p.modeElevage ? <span className="text-muted-foreground"> · {p.modeElevage === 'biberon'
                                 ? (naitParEclosion(n.mere?.especeAnimale ?? n.lot?.especeAnimale) ? 'éleveuse' : 'bib')
                                 : 'ss mère'}</span> : ''}
-                              {p.poids != null ? <span className="text-muted-foreground"> · {p.poids} kg</span> : ''}
+                              {p.poids != null ? <span className="text-muted-foreground"> · {formatNombre(p.poids, 3)} kg</span> : ''}
                               {p.vivant === false ? <span className="text-red-600"> · mort-né</span> : ''}
                               {p.animalId != null ? <span className="text-green-600"> · fiche ✓</span> : ''}
                             </div>
@@ -1765,7 +1798,7 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
                             variant="ghost"
                             size="sm"
                             onClick={() => handleCreerFiches(n)}
-                            disabled={creationFiches === n.id}
+                            disabled={!peutEcrire || creationFiches === n.id}
                             title={`Créer ${petitsSansFiche(n)} fiche(s) animale(s) et les retrouver dans Animaux & Lots`}
                             aria-label={`Créer ${petitsSansFiche(n)} fiche(s) animale(s) pour les petits de cette naissance`}
                             className="text-emerald-700 hover:text-emerald-900"
@@ -1777,7 +1810,7 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
                         <Button variant="ghost" size="sm" onClick={() => handleEditNaiss(n)} title="Modifier" className="text-slate-600 hover:text-slate-900">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
-                        <Button variant="ghost" size="sm" onClick={() => handleDelete(n.id)} className="text-red-600 hover:text-red-700" title="Supprimer">
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => handleDelete(n.id)} className="text-red-600 hover:text-red-700" title="Supprimer">
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       </div>
@@ -1785,7 +1818,7 @@ function NaissancesSubTab({ initialOpen = false, year }: { initialOpen?: boolean
                   </TableRow>
                 ))}
                 {naissancesF.length === 0 && (
-                  <TableRow><TableCell colSpan={11} className="text-center py-8 text-muted-foreground">Aucune naissance enregistrée</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={11} className="text-center py-8 text-muted-foreground">{nonCharge ? LISTE_NON_CHARGEE : listeVide("Aucune naissance enregistrée", { annee: year, selection: filiereSel !== "toutes" })}</TableCell></TableRow>
                 )}
               </TableBody>
             </Table>
@@ -1924,6 +1957,7 @@ interface SaillieRow {
 }
 
 function SailliesSubTab({ year }: { year?: number } = {}) {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const caps = capacitesSelection(useFiliereSelection())
   const filiereSel = useFiliereSelection()
@@ -1932,6 +1966,7 @@ function SailliesSubTab({ year }: { year?: number } = {}) {
   const [loading, setLoading] = React.useState(true)
   const [open, setOpen] = React.useState(false)
   const [filtreStatut, setFiltreStatut] = React.useState<string>("")
+  const [nonCharge, setNonCharge] = React.useState(false)
   // QA 2026-05-15 — saillie en cours d'édition (null = mode création)
   const [editingSaillie, setEditingSaillie] = React.useState<SaillieRow | null>(null)
 
@@ -1940,12 +1975,17 @@ function SailliesSubTab({ year }: { year?: number } = {}) {
     const params = new URLSearchParams()
     if (filtreStatut) params.set("statut", filtreStatut)
     Promise.all([
-      fetch(`/api/elevage/saillies?${params.toString()}`).then((r) => r.json()),
+      fetch(`/api/elevage/saillies?${params.toString()}`).then((r) => { exigerReponse(r); return r.json() }),
       fetch("/api/elevage/animaux?statut=actif").then((r) => r.json()),
     ])
       .then(([s, a]) => {
         setSaillies(s.data || [])
         setAnimaux(a.data || [])
+        setNonCharge(false)
+      })
+      .catch(() => {
+        setSaillies([])
+        setNonCharge(true)
       })
       .finally(() => setLoading(false))
   }, [filtreStatut])
@@ -2096,7 +2136,7 @@ function SailliesSubTab({ year }: { year?: number } = {}) {
             <Skeleton className="h-40 w-full" />
           ) : visibleSaillies.length === 0 ? (
             <div className="text-sm text-slate-500 bg-slate-50 p-4 rounded">
-              {saillies.length > 0 && year != null
+              {nonCharge ? LISTE_NON_CHARGEE : saillies.length > 0 && year != null
                 ? `Aucune saillie en ${year} — changez l'année sélectionnée pour voir l'historique.`
                 : 'Aucune saillie enregistrée.'}
             </div>
@@ -2142,8 +2182,10 @@ function SailliesSubTab({ year }: { year?: number } = {}) {
                             "bg-amber-50 border-amber-200 text-amber-800"
                           }`}
                           value={s.statut}
+                          disabled={!peutEcrire}
                           onChange={(e) => changerStatut(s, e.target.value)}
                           title="Confirmer l'issue de la saillie"
+                          aria-label={`Issue de la saillie de ${s.femelle.nom || s.femelle.identifiant || `#${s.femelle.id}`} du ${new Date(s.date).toLocaleDateString("fr-FR")}`}
                         >
                           {STATUTS.map((st) => <option key={st} value={st}>{st}</option>)}
                         </select>
@@ -2162,6 +2204,8 @@ function SailliesSubTab({ year }: { year?: number } = {}) {
                           <Button
                             variant="ghost"
                             size="sm"
+                            disabled={!peutEcrire}
+                            aria-label={`Supprimer la saillie de ${s.femelle.nom || s.femelle.identifiant || `#${s.femelle.id}`} du ${new Date(s.date).toLocaleDateString("fr-FR")}`}
                             onClick={async () => {
                               if (!(await confirmDialog("Supprimer cette saillie ?"))) return
                               const res = await fetch(`/api/elevage/saillies?id=${s.id}`, { method: "DELETE" })
@@ -2240,7 +2284,7 @@ function DialogSaillie(props: {
       versionSaillie.retenir(props.editingSaillie)
       const s = props.editingSaillie
       setForm({
-        date: s.date.split("T")[0],
+        date: jourCivilStocke(s.date) ?? "",
         femelleId: s.femelle.id,
         maleId: s.male?.id ?? 0,
         type: s.type ?? "Monte naturelle",
@@ -2262,13 +2306,14 @@ function DialogSaillie(props: {
   // Campagnes de l'ESPÈCE de la femelle (la filière « rente » réunit chèvres,
   // brebis et vaches) dont la période contient la date. Rien n'est proposé
   // d'office tant que la femelle n'est pas choisie.
+  const especeDe = (a?: (typeof props.animaux)[number]) => a?.especeAnimaleId ?? a?.especeAnimale?.id ?? null
   const femelleChoisie = props.animaux.find((a) => a.id === form.femelleId)
-  const especeFemelle = femelleChoisie?.especeAnimaleId ?? femelleChoisie?.especeAnimale?.id ?? null
+  const especeFemelle = especeDe(femelleChoisie)
   const campagnesProposees = campagnes.filter((c) => !especeFemelle || !c.especeAnimaleId || c.especeAnimaleId === especeFemelle)
   const idCampagneDeLaDate = (() => {
     if (!form.date || !femelleChoisie) return ""
     const dansPeriode = campagnesProposees.filter((c) =>
-      c.dateDebut.slice(0, 10) <= form.date && (!c.dateFin || c.dateFin.slice(0, 10) >= form.date))
+      (jourCivilStocke(c.dateDebut) ?? "") <= form.date && (!c.dateFin || (jourCivilStocke(c.dateFin) ?? "") >= form.date))
     return dansPeriode.length === 1 ? dansPeriode[0].id : ""
   })()
   // À la création, la seule campagne en cours à cette date est proposée d'office.
@@ -2280,7 +2325,8 @@ function DialogSaillie(props: {
   const [saving, setSaving] = React.useState(false)
 
   const femelles = props.animaux.filter((a) => a.sexe === "femelle")
-  const males = props.animaux.filter((a) => a.sexe === "male")
+  // Le mâle d'une saillie déjà enregistrée reste affiché, même mal choisi.
+  const males = props.animaux.filter((a) => a.sexe === "male" && (peuventSeReproduire(especeFemelle, especeDe(a)) || a.id === props.editingSaillie?.male?.id))
 
   // Détection consanguinité à la volée
   // D346 — hors monte naturelle le mâle est masqué et n'est pas envoyé : son
@@ -2398,7 +2444,17 @@ function DialogSaillie(props: {
             <AnimalCombobox
               animaux={femelles}
               value={form.femelleId ? String(form.femelleId) : ""}
-              onChange={(v) => setForm({ ...form, femelleId: v ? parseInt(v) : 0 })}
+              onChange={(v) => {
+                const femelleId = v ? parseInt(v) : 0
+                const espece = especeDe(props.animaux.find((a) => a.id === femelleId))
+                const especeCampagne = campagnes.find((c) => c.id === form.campagneId)?.especeAnimaleId
+                // Une campagne d'une autre espèce n'est plus dans la liste : elle ne part plus non
+                // plus. En modification, son retrait est envoyé ; en création, l'offre d'office reprend.
+                const autreEspece = !!espece && !!especeCampagne && especeCampagne !== espece
+                if (autreEspece) campagneChoisie.current = isEdit
+                const maleCompatible = peuventSeReproduire(espece, especeDe(props.animaux.find((a) => a.id === form.maleId)))
+                setForm({ ...form, femelleId, maleId: maleCompatible ? form.maleId : 0, campagneId: autreEspece ? "" : form.campagneId })
+              }}
               placeholder="N° de boucle ou nom…"
               emptyLabel="— Sélectionner —"
             />

@@ -1,7 +1,7 @@
 "use client"
 
 import { useDevise } from "@/hooks/use-devise"
-import { formatMontantDevise } from "@/lib/format-utils"
+import { formatNombre, formatMontantDevise } from "@/lib/format-utils"
 
 /**
  * QA Julien 2026-05-15 — Bug #11 : fiche lot (v1 minimale).
@@ -320,14 +320,19 @@ export default function LotDetailPage() {
                           className="cursor-pointer hover:bg-muted/50"
                           onClick={() => router.push(`/elevage/animaux/${a.id}`)}
                         >
-                          <TableCell className="font-medium">{a.identifiant || "-"}</TableCell>
+                          <TableCell className="font-medium">
+                            {/* Le lien pour le clavier, la ligne pour la souris. */}
+                            <Link href={`/elevage/animaux/${a.id}`} className="hover:underline">
+                              {a.identifiant || a.nom || `#${a.id}`}
+                            </Link>
+                          </TableCell>
                           <TableCell>{a.nom || "-"}</TableCell>
                           <TableCell>{a.race || "-"}</TableCell>
                           <TableCell>{a.sexe === "femelle" ? "♀" : a.sexe === "male" ? "♂" : "-"}</TableCell>
                           <TableCell>
                             <Badge className={STATUT_COLORS[a.statut] || ""}>{a.statut}</Badge>
                           </TableCell>
-                          <TableCell className="text-right">{a.poidsActuel ? `${a.poidsActuel} kg` : "-"}</TableCell>
+                          <TableCell className="text-right">{a.poidsActuel ? `${formatNombre(a.poidsActuel, 3)} kg` : "-"}</TableCell>
                           <TableCell className="text-muted-foreground text-sm">
                             {a.dateNaissance ? new Date(a.dateNaissance).toLocaleDateString("fr-FR") : "-"}
                           </TableCell>

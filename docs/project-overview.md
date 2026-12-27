@@ -34,7 +34,7 @@
 | BDD | PostgreSQL 16 (PostGIS) |
 | Auth | NextAuth v5 (JWT + Credentials) |
 | Deploy | Docker multi-stage + Caddy |
-| IA | Agents Paperclip (chat) + serveur MCP (`gleba-mcp-server`, distribué séparément) |
+| IA | Agents Paperclip (chat) + connexion directe d'une application par MCP (`/mcp`, zone privée) ; pont local `gleba-mcp-server` sur npm |
 
 ## Architecture
 

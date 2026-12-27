@@ -119,7 +119,7 @@ describe('GET /api/interventions — registre fusionné', () => {
     expect(parSource.intervention.cultureNom).toBe('Entrée partagée - Variété Entrée partagée')
     expect(parSource.intervention.plancheNom).toBe('B1')
     expect(parSource.culture.cultureNom).toBe('Entrée partagée - Variété Entrée partagée')
-    expect(parSource.irrigation.cultureNom).toBe('cm-partagee')
+    expect(parSource.irrigation.cultureNom).toBe('Entrée partagée')
     expect(JSON.stringify(corps)).not.toContain(AUTRE)
 
     const libelle = { select: { id: true, nom: true } }
@@ -127,7 +127,7 @@ describe('GET /api/interventions — registre fusionné', () => {
       expect(appel[0]?.include).toMatchObject({ espece: libelle, variete: libelle })
     }
     expect(irrigations.findMany.mock.calls[0][0]?.include).toMatchObject({
-      culture: { include: { espece: { select: { id: true } } } },
+      culture: { include: { espece: libelle } },
     })
   })
 })

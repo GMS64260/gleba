@@ -21,9 +21,12 @@ import {
   partKg,
   type QuantiteParUnite,
 } from '@/lib/recolte/quantites'
+import { formatNombre } from '@/lib/format-utils'
+import { libelleTypeIntervention, libelleUniteIntrant } from '@/lib/interventions/types'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { NOTE_SCISSION } from '@/lib/recolte/lignee'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
+import { debutOccupation, estVivaceEnPlace, finDeCycle } from '@/lib/cultures/fenetre-recolte'
 import { POSTE_PAR_NATURE } from '@/lib/comptabilite/conciliation-recoltes'
 
 /**
@@ -48,6 +51,24 @@ const LIBELLES_SORTIE: Record<string, string> = {
 /** Une ligne héritée sans unité compte des kilos (défaut du schéma). */
 function uniteRecolte(unite: string | null | undefined): UniteQuantite {
   return (unite ?? 'kg') as UniteQuantite
+}
+
+/**
+ * « Compost forestier, 4,5 kg, lot LOT-12 ». Le cahier ne montrait que la date
+ * et la description d'un apport : ni le produit, ni la quantité, ni le lot, que
+ * Gleba connaissait (FB-ZXSYC3).
+ */
+function intrantLisible(i: {
+  intrantNom: string | null
+  intrantQuantite: number | null
+  intrantUnite: string | null
+  intrantNumLot: string | null
+}): string | undefined {
+  return [
+    i.intrantNom,
+    i.intrantQuantite != null ? `${formatNombre(i.intrantQuantite, 6)} ${libelleUniteIntrant(i.intrantUnite)}`.trim() : null,
+    i.intrantNumLot ? `lot ${i.intrantNumLot}` : null,
+  ].filter(Boolean).join(', ') || undefined
 }
 
 export async function GET(request: NextRequest) {
@@ -100,7 +121,7 @@ export async function GET(request: NextRequest) {
     const cultures = await prisma.culture.findMany({
       where: cultureWhere,
       include: {
-        espece: { select: { id: true, nom: true, familleId: true, type: true } },
+        espece: { select: { id: true, nom: true, familleId: true, type: true, vivace: true } },
         variete: { select: { id: true, nom: true, bio: true } },
         itp: { select: { id: true, nbRangs: true, espacement: true } },
         planche: {
@@ -164,10 +185,16 @@ export async function GET(request: NextRequest) {
         // culture, (b) les interventions au niveau planche SANS culture précise,
         // dans la fenêtre active de cette culture (semis/plantation → récolte).
         const cultureStart = culture.dateSemis || culture.datePlantation || startOfYear
-        const cultureEnd = culture.finRecolte || culture.dateRecolte || endOfYear
-        const finApports = cultureEnd >= startOfYear && cultureEnd < endOfYear
+        // La culture tient la planche jusqu'à sa dernière récolte saisie, même
+        // passée la date prévue ; une vivace en place ne la quitte pas.
+        const finPrevue = estVivaceEnPlace(culture) ? endOfYear : finDeCycle(culture) ?? endOfYear
+        const derniereRecolte = culture.recoltes[culture.recoltes.length - 1]?.date
+        const cultureEnd = derniereRecolte && derniereRecolte > finPrevue ? derniereRecolte : finPrevue
+        // Dernier jour compris, quelle que soit l'heure enregistrée.
+        const finPresence = cultureEnd < endOfYear
           ? new Date(Date.parse(`${jour(cultureEnd)}T23:59:59.999Z`))
           : endOfYear
+        const finApports = cultureEnd >= startOfYear ? finPresence : endOfYear
         const interventions = await prisma.intervention.findMany({
           where: {
             userId,
@@ -181,7 +208,10 @@ export async function GET(request: NextRequest) {
                 ? [{
                     plancheId: culture.plancheId,
                     cultureId: null,
-                    date: { gte: cultureStart, lte: cultureEnd },
+                    date: { gte: cultureStart, lte: finPresence },
+                    // Un traitement fait avant la plantation a visé la culture
+                    // précédente, pas un plant encore en pépinière.
+                    NOT: { type: 'traitement_phyto', date: { lt: debutOccupation(culture) ?? startOfYear } },
                   }]
                 : []),
             ],
@@ -203,6 +233,7 @@ export async function GET(request: NextRequest) {
             intrantNom: true,
             intrantQuantite: true,
             intrantUnite: true,
+            intrantNumLot: true,
             dureeMinutes: true,
             notes: true,
           },
@@ -255,6 +286,8 @@ export async function GET(request: NextRequest) {
           date: string
           type: string
           description: string
+          /** Produit, quantité et lot employés, tels que l'écran les montre sous la description. */
+          precision?: string
           details?: Record<string, unknown>
         }[] = []
 
@@ -290,12 +323,10 @@ export async function GET(request: NextRequest) {
           chronologie.push({
             date: jour(i.date),
             type: i.type,
-            description: i.description || i.type,
+            description: i.description || libelleTypeIntervention(i.type),
+            precision: intrantLisible(i),
             details: {
               dureeMinutes: i.dureeMinutes,
-              intrant: i.intrantNom
-                ? `${i.intrantNom} (${i.intrantQuantite || ''} ${i.intrantUnite || ''})`
-                : null,
               notes: i.notes,
             },
           })
@@ -306,12 +337,12 @@ export async function GET(request: NextRequest) {
           chronologie.push({
             date: jour(f.date),
             type: 'fertilisation',
-            description: `${f.fertilisant.id} - ${f.quantite} kg`,
+            description: `${f.fertilisant.id} - ${formatNombre(f.quantite, 3)} ${f.fertilisant.type === 'liquide' ? 'L' : 'kg'}`,
             details: {
               fertilisant: f.fertilisant.id,
               type: f.fertilisant.type,
               quantite: f.quantite,
-              npk: `${f.fertilisant.n || 0}-${f.fertilisant.p || 0}-${f.fertilisant.k || 0}`,
+              npk: [f.fertilisant.n, f.fertilisant.p, f.fertilisant.k].map((v) => formatNombre(v || 0, 2)).join("-"),
               notes: f.notes,
             },
           })
@@ -322,7 +353,12 @@ export async function GET(request: NextRequest) {
           chronologie.push({
             date: jour(t.date),
             type: 'traitement_phyto',
-            description: `${t.produitPhyto || 'Traitement'} - ${t.cibleTraitement || ''}`,
+            description: [t.produitPhyto || 'Traitement', t.cibleTraitement].filter(Boolean).join(' - '),
+            precision: [
+              t.numAMM ? `AMM ${t.numAMM}` : null,
+              t.doseAppliquee != null ? `${formatNombre(t.doseAppliquee, 6)} ${t.uniteDose ?? ''}`.trim() : null,
+              intrantLisible(t),
+            ].filter(Boolean).join(', ') || undefined,
             details: {
               produit: t.produitPhyto,
               numAMM: t.numAMM,
@@ -475,7 +511,7 @@ export async function GET(request: NextRequest) {
             fertilisant: f.fertilisant.id,
             type: f.fertilisant.type,
             quantite: f.quantite,
-            npk: `${f.fertilisant.n || 0}-${f.fertilisant.p || 0}-${f.fertilisant.k || 0}`,
+            npk: [f.fertilisant.n, f.fertilisant.p, f.fertilisant.k].map((v) => formatNombre(v || 0, 2)).join("-"),
             notes: f.notes,
           })),
           traitementsPhyto: traitementsPhyto.map((t) => ({

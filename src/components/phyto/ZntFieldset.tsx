@@ -14,6 +14,7 @@ import { Waves } from "lucide-react"
 import { Label } from "@/components/ui/label"
 import { ARRETE_PHYTO } from "@/lib/phyto/mentions-legales"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { formatNombre } from "@/lib/format-utils"
 
 interface ZntFieldsetProps {
   /** Distance ZNT effective déclarée par l'opérateur (m). */
@@ -41,10 +42,10 @@ export function ZntFieldset({ distanceM, respectee, onChange, zntProduitM, requi
       </legend>
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <Label className="text-xs">Distance effective (m)</Label>
-          <ChampNombre
+          <Label htmlFor="znt-distance-effective" className="text-xs">Distance effective (m)</Label>
+          <ChampNombre id="znt-distance-effective"
             min={0}
-            step="0.5"
+            step="any"
             value={distanceM ?? ""}
             onChange={(e) => {
               const v = e.target.value === "" ? null : parseFloat(e.target.value)
@@ -57,9 +58,9 @@ export function ZntFieldset({ distanceM, respectee, onChange, zntProduitM, requi
           />
         </div>
         <div>
-          <Label className="text-xs">
+          <p className="text-xs font-medium">
             ZNT respectée{required && <span className="text-red-600"> *</span>}
-          </Label>
+          </p>
           {/* Bug bloquant phyto (2026-05-29) — toggles au lieu d'un
               `<select required>` natif (commit fiable + plus de blocage HTML5
               silencieux ; validation via serveur, toast visible).
@@ -101,7 +102,7 @@ export function ZntFieldset({ distanceM, respectee, onChange, zntProduitM, requi
       </div>
       {zntProduitM != null && (
         <p className="mt-2 text-[10px] text-slate-500 italic">
-          ZNT imposée par l&apos;AMM produit : <strong>{zntProduitM} m</strong>.
+          ZNT imposée par l&apos;AMM produit : <strong>{formatNombre(zntProduitM, 2)} m</strong>.
         </p>
       )}
       {effectif === false && (

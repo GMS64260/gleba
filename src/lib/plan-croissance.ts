@@ -26,11 +26,11 @@ const ANNEES_CROISSANCE_ARBRE = 10
 const ENVERGURE_PLANTATION = 0.6
 
 export interface CultureCroissanceInput {
-  dateSemis: string | Date | null
-  datePlantation: string | Date | null
-  dateRecolte: string | Date | null
-  finRecolte: string | Date | null
-  itp?: { dureeCulture: number | null; dureeRecolte: number | null } | null
+  dateSemis?: string | Date | null
+  datePlantation?: string | Date | null
+  dateRecolte?: string | Date | null
+  finRecolte?: string | Date | null
+  itp?: { dureeCulture?: number | null; dureeRecolte?: number | null } | null
   /**
    * `espece.vivace` : la culture reste en place après sa fenêtre de récolte
    * (fraisier, asperge, artichaut, rhubarbe…). Absent = annuelle.
@@ -66,6 +66,31 @@ function asDate(d: string | Date | null | undefined): Date | null {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
+function debutCulture(c: CultureCroissanceInput): Date | null {
+  return asDate(c.datePlantation) ?? asDate(c.dateSemis)
+}
+
+function maturiteCulture(c: CultureCroissanceInput, debut: Date): Date {
+  const recolte = asDate(c.dateRecolte)
+  return recolte && recolte > debut
+    ? recolte
+    : new Date(debut.getTime() + (c.itp?.dureeCulture ?? DUREE_CULTURE_DEFAUT) * JOUR_MS)
+}
+
+/**
+ * Dernier jour, inclus, où le plan montre une culture : la fin de récolte
+ * saisie, sinon une fin calculée sur les durées de l'itinéraire (`estimee`).
+ * `null` : rien ne la retire du plan (vivace, ou aucune date de mise en place).
+ */
+export function finCulture(c: CultureCroissanceInput): { date: Date; estimee: boolean } | null {
+  const debut = debutCulture(c)
+  if (!debut || c.espece?.vivace === true) return null
+  const saisie = asDate(c.finRecolte)
+  if (saisie && saisie > debut) return { date: saisie, estimee: false }
+  const recolte = (c.itp?.dureeRecolte ?? DUREE_RECOLTE_DEFAUT_SEMAINES) * 7 * JOUR_MS
+  return { date: new Date(maturiteCulture(c, debut).getTime() + recolte), estimee: true }
+}
+
 /**
  * Fraction de croissance [plancher..1] d'une culture à une date donnée,
  * ou null si la culture n'occupe pas la planche à cette date (avant la mise
@@ -80,30 +105,15 @@ function asDate(d: string | Date | null | undefined): Date | null {
  * était prise pour la fin de la culture.
  */
 export function croissanceCulture(c: CultureCroissanceInput, date: Date, plancher = CROISSANCE_MIN): number | null {
-  const debut = asDate(c.datePlantation) ?? asDate(c.dateSemis)
+  const debut = debutCulture(c)
   if (!debut) return 1
   if (jourAvant(date, debut)) return null
 
-  const recolte = asDate(c.dateRecolte)
-  const maturite =
-    recolte && recolte > debut
-      ? recolte
-      : new Date(debut.getTime() + (c.itp?.dureeCulture ?? DUREE_CULTURE_DEFAUT) * JOUR_MS)
+  const fin = finCulture(c)
+  // Présente jusqu'au soir de son dernier jour de récolte.
+  if (fin && jourAvant(fin.date, date)) return null
 
-  const vivace = c.espece?.vivace === true
-  if (!vivace) {
-    const finExplicite = asDate(c.finRecolte)
-    const fin =
-      finExplicite && finExplicite > debut
-        ? finExplicite
-        : new Date(
-            maturite.getTime() +
-              (c.itp?.dureeRecolte ?? DUREE_RECOLTE_DEFAUT_SEMAINES) * 7 * JOUR_MS
-          )
-    // Présente jusqu'au soir de son dernier jour de récolte.
-    if (jourAvant(fin, date)) return null
-  }
-
+  const maturite = maturiteCulture(c, debut)
   if (date >= maturite) return 1
 
   const f = (date.getTime() - debut.getTime()) / (maturite.getTime() - debut.getTime())

@@ -3,29 +3,40 @@
  *
  * PROMPT DEV 1 #5 — Vrai bilan PCG, distinct du compte de résultat.
  *
+ * Tous les postes s'arrêtent à la même date, rendue dans `arreteAu` : ce soir
+ * pour l'année en cours, le 31 décembre pour une autre (FB-02YDYI).
+ *
  * ACTIF (ressources) :
- *   - 215x  Immobilisations corporelles brutes (achats catégorie 'materiel')
+ *   - 215x  Immobilisations corporelles brutes (achats catégorie 'materiel'),
+ *           hors taxe quand la TVA de l'achat se récupère
  *           [MVP : pas d'amortissements, à enrichir avec une vraie fiche
  *            Immobilisation et amortissement linéaire]
  *   - 31x   Stocks de matières premières (semences, intrants…) — placeholder
  *   - 411   Créances clients (factures émises non payées + ventesManuelles non payées)
+ *   - 4456  Crédit de TVA, quand la TVA déductible dépasse la TVA collectée
  *   - 512   Disponibilités banque — placeholder (besoin réconciliation manuelle)
  *
  * PASSIF (emplois) :
  *   - 101   Capital — placeholder (à saisir par l'exploitant)
- *   - 12    Résultat de l'exercice (compte de résultat = revenus - dépenses)
+ *   - 12    Résultat de l'exercice, hors taxe et sans le matériel immobilisé :
+ *           bénéfice TTC − (TVA collectée − TVA déductible) + immobilisations
  *   - 401   Dettes fournisseurs (depenses non payées)
+ *   - 411   Sommes à rembourser aux clients (vente annulée ou corrigée après paiement)
  *   - 4457  TVA collectée à reverser − 4456 TVA déductible
  *
- * Équilibre Actif = Passif est garanti via le résultat de l'exercice
- * qui fait pivot. L'écart résiduel apparaît en "écart non affecté"
- * (compte 47x compte d'attente).
+ * L'écart résiduel apparaît en "écart non affecté" (compte 47x, compte
+ * d'attente). Il vaut créances − dettes − sommes à rembourser − bénéfice TTC
+ * (− capital) : l'argent reçu ou payé, que Gleba ne suit pas. Il est nul quand
+ * tout reste à régler.
  */
 
 import { NextRequest, NextResponse } from "next/server"
 import { requireAuthApi } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
 import { getKpiCompta } from "@/lib/kpi"
+import { bornesExerciceKpi, chargerLignesDepensesDevise } from "@/lib/kpi/compta"
+import { jourLocalISO } from "@/lib/jour-civil"
+import { estMaterielImmobilise } from "@/lib/comptabilite/plan-comptable-agricole"
 import { computeTvaPeriode } from "@/lib/kpi/tva"
 import { chargerEncoursCompta } from '@/lib/comptabilite/encours'
 
@@ -37,21 +48,10 @@ export async function GET(request: NextRequest) {
     request.nextUrl.searchParams.get("year") || new Date().getFullYear().toString()
   )
   const userId = session.user.id
-  const startOfYear = new Date(year, 0, 1)
-  const endOfYear = new Date(year, 11, 31, 23, 59, 59, 999)
+  const maintenant = new Date()
+  const { debut, fin } = bornesExerciceKpi(year, maintenant)
 
   // ─── ACTIF ──────────────────────────────────────────────────────────
-  // Immobilisations brutes : DepenseManuelle catégorie='materiel'
-  const immobilisations = await prisma.depenseManuelle.aggregate({
-    where: {
-      userId,
-      categorie: "materiel",
-      comptable: true,
-      date: { gte: startOfYear, lte: endOfYear },
-    },
-    _sum: { montant: true },
-  })
-
   // Créances clients : factures non payées (totalTTC) + ventes manuelles non payées
   // QA cmsjivhbv — un avoir (type='avoir') a `statut='emise'` comme une facture,
   // et sommer `totalTTC` sans signe faisait GONFLER la créance (411 = 1 111,24 +
@@ -59,14 +59,11 @@ export async function GET(request: NextRequest) {
   // donc les factures avec leur signe (avoir = −1), comme le fait déjà la SSOT
   // (cf. lib/kpi/compta.ts). Les statuts "envoyee"/"partielle" n'existent pas
   // dans la machine à états des factures : on s'aligne sur "emise".
-  const encours = await chargerEncoursCompta(userId, null, endOfYear)
+  const kpi = await getKpiCompta(userId, year, maintenant)
+  const encours = await chargerEncoursCompta(userId, null, fin)
   const creances = encours.creances.total
 
   // ─── PASSIF ─────────────────────────────────────────────────────────
-  // Résultat de l'exercice : KPI compta SSOT (YTD).
-  const kpi = await getKpiCompta(userId, year, new Date())
-  const resultatExercice = kpi.beneficeYtd
-
   // Dettes fournisseurs : dépenses non payées
   const dettesFournisseurs = { _sum: { montant: encours.dettes.total } }
 
@@ -78,8 +75,18 @@ export async function GET(request: NextRequest) {
   //
   // Désormais Bilan et Rapports utilisent le même helper
   // `computeTvaPeriode` → valeur identique sur les deux écrans.
-  const tvaPeriode = await computeTvaPeriode(userId, startOfYear, endOfYear)
-  const tvaAPayer = tvaPeriode.solde.tvaAPayer
+  const { collectee, deductible, solde } = await computeTvaPeriode(userId, debut, fin)
+
+  // Matériel au prix payé, moins la TVA récupérable à la date de l'achat (FB-FPG4WB).
+  const materiel = (await chargerLignesDepensesDevise(userId, debut, fin, kpi.deviseCourante))
+    .filter((d) => estMaterielImmobilise(d.categorie))
+    .reduce((somme, d) => somme + d.montant, 0)
+  const immobilisations = materiel - deductible.immobilisations
+
+  // Résultat du bilan : le bénéfice TTC des indicateurs, sans la TVA (déjà en
+  // dette ou en crédit) ni le matériel (déjà à l'actif). Une commande dont le
+  // taux reste à préciser y compte TTC : sa taxe n'est pas connue (FB-VY5BVE).
+  const resultatExercice = kpi.beneficeYtd - (collectee.total - deductible.total) + immobilisations
 
   // Récupérer Exploitation pour le capital social.
   const exploitation = await prisma.exploitation.findUnique({
@@ -90,9 +97,10 @@ export async function GET(request: NextRequest) {
 
   // ─── ASSEMBLAGE ─────────────────────────────────────────────────────
   const actif = {
-    immobilisations: Math.round((immobilisations._sum.montant ?? 0) * 100) / 100,
+    immobilisations: Math.round(immobilisations * 100) / 100,
     stocks: 0, // placeholder MVP
     creances: Math.round(creances * 100) / 100,
+    creditTVA: Math.round(solde.creditTVA * 100) / 100,
     disponibilites: 0, // placeholder MVP (nécessite réconciliation bancaire)
   }
   const totalActif = Object.values(actif).reduce((s, v) => s + v, 0)
@@ -101,7 +109,8 @@ export async function GET(request: NextRequest) {
     capital,
     resultatExercice: Math.round(resultatExercice * 100) / 100,
     dettesFournisseurs: Math.round((dettesFournisseurs._sum.montant ?? 0) * 100) / 100,
-    tvaAPayer: Math.round(tvaAPayer * 100) / 100,
+    clientsARembourser: encours.aRendre.total,
+    tvaAPayer: Math.round(solde.tvaAPayer * 100) / 100,
   }
   const totalPassifSansEcart = Object.values(passifSansEcart).reduce((s, v) => s + v, 0)
   // Écart d'équilibrage (compte 47x — souvent reflète disponibilités banque
@@ -146,6 +155,9 @@ export async function GET(request: NextRequest) {
 
   return NextResponse.json({
     year,
+    arreteAu: jourLocalISO(fin),
+    // Une taxe retirée du résultat se dit à l'écran, dans tous les territoires et pour un exercice d'avant la franchise.
+    resultatHorsTaxes: collectee.total !== 0 || deductible.total !== 0,
     actif,
     passif: {
       ...passifSansEcart,

@@ -15,7 +15,14 @@ export const STATUT_RECOLTE_ARBRE_LABELS: Record<string, string> = {
   consomme: "Usage interne",
   perte: "Perte",
   transforme: "Transformé",
+  caisse_don: "Don en clôture de marché",
+  caisse_perte: "Perte en clôture de marché",
+  caisse_personnel: "Usage personnel en clôture de marché",
+  caisse_transformation: "Transformation en clôture de marché",
 }
+
+/** Don, perte, usage ou transformation notés à la clôture d'un marché : ils suivent le journal de caisse. */
+export const estSortieDeCloture = (nature: string | null | undefined) => (nature ?? "").startsWith("caisse_")
 
 /** Libellé lisible ; un statut absent vaut « En stock » (défaut du schéma). */
 export function labelStatutRecolteArbre(statut: string | null | undefined): string {

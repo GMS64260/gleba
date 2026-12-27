@@ -45,7 +45,8 @@ import { PastilleEtat } from "@/components/accueil/PastilleEtat"
 import { etatEcheance } from "@/lib/accueil/elevage"
 import type { EcheanceElevage } from "@/lib/elevage/agenda.server"
 import { libelleDatePrevue, libelleRetard } from "@/lib/accueil/etat-tache"
-import { jourLocalISO } from "@/lib/jour-civil"
+import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
+import { formatNombre } from "@/lib/format-utils"
 
 // ============================================================
 // Types
@@ -246,6 +247,7 @@ export function CalendrierTab() {
   }, [])
   const [isLoading, setIsLoading] = React.useState(true)
   const [data, setData] = React.useState<TachesData | null>(null)
+  const [nonCharge, setNonCharge] = React.useState(false)
   // Bug cmp8smrwe — masquer les tâches déjà faites par défaut.
   const [showFaits, setShowFaits] = React.useState(false)
   // GAP P0 — agenda unifié : échéances à venir (indépendantes de la semaine).
@@ -254,6 +256,7 @@ export function CalendrierTab() {
   // l'horizon de 21 jours de l'agenda. Ils restent donc affichés ici jusqu'à
   // leur vraie date de remise en vente, sans aucune borne temporelle.
   const [attentesActives, setAttentesActives] = React.useState<AttenteActive[]>([])
+  const [delaisNonCharges, setDelaisNonCharges] = React.useState(false)
 
   React.useEffect(() => {
     const fp = filiereSel !== "toutes" ? `&filiere=${filiereSel}` : ""
@@ -264,8 +267,9 @@ export function CalendrierTab() {
       .then(([agenda, attentes]) => {
         if (agenda?.echeances) setEcheances(agenda.echeances)
         if (attentes?.data) setAttentesActives(attentes.data)
+        setDelaisNonCharges(!agenda?.echeances || !attentes?.data)
       })
-      .catch(() => {})
+      .catch(() => setDelaisNonCharges(true))
   }, [filiereSel])
 
   const weekStart = React.useMemo(() => getWeekStart(weekOffset), [weekOffset])
@@ -291,11 +295,13 @@ export function CalendrierTab() {
       const res = await fetch(
         `/api/elevage/taches?start=${weekStart.toISOString()}&end=${weekEnd.toISOString()}${filiereSel !== "toutes" ? `&filiere=${filiereSel}` : ""}`
       )
-      if (res.ok) {
-        setData(await res.json())
-      }
+      if (!res.ok) throw new Error("semaine non chargée")
+      setData(await res.json())
+      setNonCharge(false)
     } catch {
-      // silent
+      // L'ancienne semaine ne reste pas affichée sous la nouvelle.
+      setData(null)
+      setNonCharge(true)
     } finally {
       setIsLoading(false)
     }
@@ -446,6 +452,12 @@ export function CalendrierTab() {
         </div>
       </div>
 
+      {delaisNonCharges && (
+        <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          Les échéances ou les délais d&apos;attente n&apos;ont pas pu être chargés. Rechargez la page avant de vendre.
+        </p>
+      )}
+
       {attentesActives.length > 0 && (
         <Card className="border-red-200 bg-red-50/40">
           <CardHeader className="pb-2">
@@ -540,6 +552,13 @@ export function CalendrierTab() {
           </div>
           <Skeleton className="h-64" />
         </div>
+      ) : nonCharge ? (
+        <Card role="alert" className="border-amber-200 bg-amber-50">
+          <CardContent className="flex flex-wrap items-center justify-between gap-2 py-4">
+            <p className="text-sm text-amber-800">Cette semaine n&apos;a pas pu être chargée.</p>
+            <Button variant="outline" size="sm" onClick={() => fetchData()}>Réessayer</Button>
+          </CardContent>
+        </Card>
       ) : data && (
         <>
           {/* Mini-stats semaine */}
@@ -587,7 +606,7 @@ export function CalendrierTab() {
             )}
             <div className="bg-orange-50 rounded-lg p-3 text-center">
               <Package className="h-5 w-5 mx-auto text-orange-600 mb-1" />
-              <p className="text-2xl font-bold text-orange-700">{data.stats.totalConsoKg} kg</p>
+              <p className="text-2xl font-bold text-orange-700">{formatNombre(data.stats.totalConsoKg, 3)} kg</p>
               <p className="text-xs text-orange-600">Aliments distribués</p>
             </div>
             {hasPonte && (() => {
@@ -607,7 +626,7 @@ export function CalendrierTab() {
               const total = data.stats.totalOeufs
               const attenduJour = data.stats.estimationOeufsJour
               const joursAvecSaisie = new Set(
-                (data.productions ?? []).map((p) => p.date.slice(0, 10))
+                (data.productions ?? []).map((p) => jourCivilStocke(p.date))
               ).size
               const denominateurJours = Math.max(1, Math.min(7, joursAvecSaisie))
               const attenduSem = attenduJour * denominateurJours
@@ -791,7 +810,7 @@ export function CalendrierTab() {
                       >
                         <div className="flex items-center gap-1">
                           <Package className="h-3 w-3 text-orange-500 flex-shrink-0" />
-                          <span>{conso.quantite} kg</span>
+                          <span>{formatNombre(conso.quantite, 3)} kg</span>
                         </div>
                         <p className="text-[10px] opacity-70 ml-4">{conso.aliment.nom}</p>
                       </div>
@@ -826,7 +845,7 @@ export function CalendrierTab() {
                     const etat = retard >= 7 ? "critique" : retard > 0 ? "attention" : "neutre"
                     return (
                       <LigneRegistre
-                        key={soin.id}
+                        key={soin.injectionId ?? `soin-${soin.id}`}
                         etat={etat}
                         titre={libelleCibleSoin(soin)}
                         meta={[
@@ -836,7 +855,7 @@ export function CalendrierTab() {
                           libelleRetard(retard),
                         ]}
                         pastille={<PastilleEtat etat={etat} libelle={retard > 0 ? "En retard" : "À soigner"} className="hidden sm:inline-flex" />}
-                        action={{ libelle: "Fait", onClick: () => toggleSoin(soin.id, soin.fait, soin.datePrevue ?? soin.date) }}
+                        action={{ libelle: "Fait", onClick: () => toggleInjection(soin, soin.fait) }}
                       />
                     )
                   })}

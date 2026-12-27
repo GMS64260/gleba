@@ -292,7 +292,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       // Stats générales (alimentées par getKpiMaraichage — source unique).
       stats: {
-        culturesTotal: kpiMaraichage.culturesPlanifiees,
+        // Avec celles des années passées encore en place, comptées parmi les actives.
+        culturesTotal: kpiMaraichage.culturesPlanifiees + kpiMaraichage.culturesReportees,
         culturesActives: kpiMaraichage.culturesActives,
         planches: kpiMaraichage.planchesCount,
         // Surface "Cultivée" : seules les planches portant une culture active.

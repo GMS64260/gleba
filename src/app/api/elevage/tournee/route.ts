@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { getActeurId } from '@/lib/exploitation/garde-session'
+import { nommerCibles } from '@/lib/elevage/cible.server'
 import prisma from '@/lib/prisma'
 import { Prisma } from '@prisma/client'
 
@@ -18,10 +19,10 @@ export async function GET(request: NextRequest) {
   if (error) return error
   const jours = Math.min(14, Math.max(0, Number(new URL(request.url).searchParams.get('jours') || 1)))
   const horizon = new Date(Date.now() + jours * 86_400_000)
-  const data = await prisma.tacheTerrainElevage.findMany({
+  const data = await nommerCibles(session.user.id, await prisma.tacheTerrainElevage.findMany({
     where: { userId: session.user.id, actif: true, prochaineEcheance: { lte: horizon } },
     orderBy: [{ prochaineEcheance: 'asc' }, { priorite: 'desc' }],
-  })
+  }))
   // Portée du cache hors connexion (revue Codex SEC-02) : la personne connectée
   // et l'exploitation lue. Le navigateur ne rattache ses tâches et sa file qu'à
   // cette portée, jamais à un autre compte.

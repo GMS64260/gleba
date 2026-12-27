@@ -1,6 +1,7 @@
 "use client"
 
 import { devisePieceAffichage, formatMontantPiece, totalDansDeviseCourante, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
+import { listeVide } from "@/lib/elevage/liste-non-chargee"
 import { useDevise } from "@/hooks/use-devise"
 
 /**
@@ -49,6 +50,7 @@ import { Combobox } from "@/components/ui/combobox"
 import { useToast } from "@/hooks/use-toast"
 import { nomEspece } from "@/lib/especes/affichage"
 import { confirmDialog } from "@/lib/global-dialog"
+import { EtiquettesCaisses } from "@/components/etiquettes/EtiquettesCaisses"
 import { BoutonPartagerRecolte } from "@/components/avis/PartagerRecolte"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { getAvailableYears } from "@/components/year-selector"
@@ -67,8 +69,10 @@ import {
   ajouterQuantite,
   formatQuantite,
   formatQuantiteParUnite,
+  saisieQuantite,
   type QuantiteParUnite,
 } from "@/lib/recolte/quantites"
+import { milliemesDuReste } from "@/lib/stocks/milliemes"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import {
   CLIENT_HOMONYME_A_CHOISIR,
@@ -77,6 +81,7 @@ import {
   optionsClients,
   type FicheAChoisir,
 } from "@/lib/comptabilite/rattachement-client"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 /** Unité d'une ligne de récolte ; null = kg (lignes antérieures au 2026-08-20). */
 const uniteRecolte = (unite: string | null | undefined): UniteQuantite =>
@@ -121,6 +126,8 @@ interface RecolteWithRelations extends PieceAvecDevise {
   clientId: number | null
   clientNom: string | null
   factureId: number | null
+  /** Facture annulée ou couverte en entier par des avoirs. */
+  factureCouverte?: boolean
   datePeremption: string | null
   notes: string | null
   /**
@@ -149,6 +156,7 @@ type Client = FicheAChoisir
 const PLAFOND_HISTORIQUE = 1000
 
 export default function RecoltesPage() {
+  const peutEcrire = usePeutEcrire()
   const devise = useDevise()
   const symbole = devise === null ? "—" : symboleDevise(devise)
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
@@ -259,7 +267,10 @@ export default function RecoltesPage() {
       ? "Chargement..."
       : erreurChargement
         ? "Les récoltes n'ont pas pu être chargées. Changez de filtre ou rechargez la page pour réessayer."
-        : vide
+        : listeVide(vide, {
+            annee: selectedAnnee && selectedAnnee !== "all" ? Number(selectedAnnee) : null,
+            selection: !!selectedEspece && selectedEspece !== "all",
+          })
 
   React.useEffect(() => {
     fetchData()
@@ -392,7 +403,8 @@ export default function RecoltesPage() {
       })
       return
     }
-    if (quantite > selectedRecolte.quantite) {
+    // Au gramme, comme le poids affiché : la route prend alors le lot entier.
+    if (milliemesDuReste(quantite) > milliemesDuReste(selectedRecolte.quantite)) {
       toast({
         variant: "destructive",
         title: "Quantité trop élevée",
@@ -512,6 +524,28 @@ export default function RecoltesPage() {
     }
   }
 
+  // Une vente saisie par erreur s'annule ici, comme au verger ; facturée, elle se corrige par un avoir.
+  const handleAnnulerVente = async (recolte: RecolteWithRelations) => {
+    if (!(await confirmDialog("Annuler cette vente ? Le lot revient en stock et sa recette est retirée de la comptabilité.", { confirmLabel: "Annuler la vente", cancelLabel: "Conserver la vente", variant: "warning" }))) return
+    try {
+      const res = await fetch(`/api/recoltes/${recolte.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        // Rien de la vente ne reste sur le lot : son prix servait ensuite à valoriser le stock.
+        body: JSON.stringify({ statut: "en_stock", prixKg: null, prixTotal: null, dateVente: null, clientId: null, clientNom: null }),
+      })
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null)
+        toast({ variant: "destructive", title: "Annulation refusée", description: payload?.error || "La vente n’a pas pu être annulée." })
+        return
+      }
+      toast({ title: "Vente annulée", description: "Le lot est revenu en stock." })
+      fetchData()
+    } catch {
+      toast({ title: "Erreur", description: "Gleba ne répond pas. Vérifiez votre connexion, puis réessayez.", variant: "destructive" })
+    }
+  }
+
   const handleRemettreEnStock = async (recolte: RecolteWithRelations) => {
     if (!(await confirmDialog("Remettre ce lot en stock ? La sortie sera annulée."))) return
     try {
@@ -551,15 +585,15 @@ export default function RecoltesPage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={fetchData}>
+          <Button variant="outline" size="sm" onClick={fetchData} aria-label="Actualiser" title="Actualiser">
             <RefreshCw className="h-4 w-4" />
           </Button>
-          <Link href="/maraichage/recoltes/saisie">
+          {peutEcrire && <Link href="/maraichage/recoltes/saisie">
             <Button className="bg-green-600 hover:bg-green-700">
               <Plus className="h-4 w-4 mr-1" />
               Nouvelle récolte
             </Button>
-          </Link>
+          </Link>}
         </div>
       </PageToolbar>
 
@@ -809,6 +843,11 @@ export default function RecoltesPage() {
                               <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=recolte:${r.id}`}>Préparer un BL</Link>
                               <div className="flex flex-wrap justify-end gap-1">
                                 <BoutonPartagerRecolte recolteId={r.id} />
+                                <EtiquettesCaisses
+                                  api={`/api/recoltes/${r.id}`}
+                                  quantite={r.quantite}
+                                  nom={`${nomEspece({ id: r.especeId, nom: r.espece?.nom })}, ${format(jourLocal(r.date), "dd/MM/yyyy", { locale: fr })}`}
+                                />
                                 <Button variant="outline" size="sm" disabled={r.stockDisponibleCommercial != null} onClick={() => openVenteDialog(r)}>
                                   <Euro className="h-4 w-4 mr-1" />
                                   Vendre
@@ -822,7 +861,7 @@ export default function RecoltesPage() {
                                 <Button variant="ghost" size="sm" disabled={r.stockDisponibleCommercial != null} onClick={() => ouvrirSortie(r, "perte")}>
                                   Perte
                                 </Button>
-                                <Button variant="ghost" size="sm" disabled={r.stockDisponibleCommercial != null || r.culture == null} title={r.culture == null ? "Lot né d'un comptage : corrigez le stock par un nouveau comptage" : undefined} onClick={() => handleDelete(r.id)}>
+                                <Button variant="ghost" size="sm" aria-label={`Supprimer la récolte : ${nomEspece({ id: r.especeId, nom: r.espece?.nom })}, ${format(jourLocal(r.date), "dd/MM/yyyy", { locale: fr })}`} disabled={!peutEcrire || r.stockDisponibleCommercial != null || r.culture == null} title={r.culture == null ? "Lot né d'un comptage : corrigez le stock par un nouveau comptage" : undefined} onClick={() => handleDelete(r.id)}>
                                   <Trash2 className="h-4 w-4 text-red-500" />
                                 </Button>
                               </div>
@@ -860,6 +899,7 @@ export default function RecoltesPage() {
                         <TableHead>Client</TableHead>
                         <TableHead>Facture</TableHead>
                         <TableHead>Communauté</TableHead>
+                        <TableHead className="text-right">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -890,13 +930,20 @@ export default function RecoltesPage() {
                           <TableCell>
                             {r.factureId ? (
                               <Link href={`/comptabilite/factures?id=${r.factureId}`}>
-                                <Button variant="ghost" size="sm">
+                                <Button variant="ghost" size="sm" aria-label={`Voir la facture de la vente : ${nomEspece({ id: r.especeId, nom: r.espece?.nom })}`}>
                                   <FileText className="h-4 w-4" />
                                 </Button>
                               </Link>
                             ) : "-"}
                           </TableCell>
                           <TableCell><BoutonPartagerRecolte recolteId={r.id} /></TableCell>
+                          <TableCell className="text-right">
+                            {(!r.factureId || r.factureCouverte) && (
+                              <Button variant="ghost" size="sm" className="text-red-700" disabled={!peutEcrire} onClick={() => handleAnnulerVente(r)}>
+                                Annuler la vente
+                              </Button>
+                            )}
+                          </TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -961,7 +1008,7 @@ export default function RecoltesPage() {
                             ) : r.consommationId != null ? (
                               <span className="text-xs text-muted-foreground">Via Stocks &gt; Consommations</span>
                             ) : (
-                              <Button variant="ghost" size="sm" onClick={() => handleRemettreEnStock(r)}>
+                              <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => handleRemettreEnStock(r)}>
                                 Remettre en stock
                               </Button>
                             )}
@@ -1004,8 +1051,7 @@ export default function RecoltesPage() {
                     <Label htmlFor="sortie-quantite">Quantité ({libelleUniteQuantite(uniteRecolte(sortieRecolte.unite), 2)})</Label>
                     <ChampNombre
                       id="sortie-quantite"
-                      step={uniteRecolte(sortieRecolte.unite) === "kg" ? "any" : "1"}
-                      min="0"
+                      {...saisieQuantite(uniteRecolte(sortieRecolte.unite))}
                       value={sortieData.quantite}
                       onChange={(e) => setSortieData({ ...sortieData, quantite: e.target.value })}
                     />
@@ -1081,8 +1127,7 @@ export default function RecoltesPage() {
                     <Label htmlFor="vente-quantite">Quantité vendue ({libelleUniteQuantite(uniteRecolte(selectedRecolte.unite), 2)})</Label>
                     <ChampNombre
                       id="vente-quantite"
-                      step={uniteRecolte(selectedRecolte.unite) === "kg" ? "0.01" : "1"}
-                      min="0"
+                      {...saisieQuantite(uniteRecolte(selectedRecolte.unite))}
                       value={venteData.quantiteVendue}
                       onChange={(e) => setVenteData({ ...venteData, quantiteVendue: e.target.value })}
                     />

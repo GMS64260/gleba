@@ -5,7 +5,7 @@ import { cheminDeRetour } from "@/lib/auth-retour"
 // Le middleware est enveloppé par `auth()` d'Auth.js : on le remplace par une
 // enveloppe qui pose la session voulue, pour exécuter le vrai corps du
 // middleware sans jeton JWT.
-const session = vi.hoisted(() => ({ courante: null as null | { user: { id: string; role: string } } }))
+const session = vi.hoisted(() => ({ courante: null as null | { message: string } | { user: { id: string; role: string } } }))
 vi.mock("@/lib/auth", () => ({
   auth:
     (handler: (req: NextRequest & { auth: unknown }) => Response) =>
@@ -44,7 +44,7 @@ function visiter(url: string): Response {
 }
 
 describe("vidéo de l’accueil public", () => {
-  it.each(["un-matin-a-la-ferme", "un-matin-a-la-ferme.mp4", "un-matin-a-la-ferme.fr.vtt"])(
+  it.each(["un-matin-a-la-ferme", "une-journee-a-la-ferme.mp4", "une-journee-a-la-ferme.fr.vtt"])(
     "sert %s au visiteur sans session",
     (fichier) => {
       session.courante = null
@@ -94,6 +94,18 @@ describe("middleware : lien profond sans session (QA cmvnout4y)", () => {
     const res = visiter("https://gleba.fr/api/cultures?annee=2026")
     expect(res.status).toBe(401)
     expect(res.headers.get("location")).toBeNull()
+  })
+
+  // Sur une erreur de configuration, `auth()` d'Auth.js peut rendre un objet
+  // d'erreur, sans utilisateur, au lieu de `null`.
+  it("un objet d'erreur d'Auth.js n'est pas une session : API en 401, page vers la connexion", () => {
+    session.courante = { message: "There was a problem with the server configuration." }
+    expect(visiter("https://gleba.fr/api/cultures").status).toBe(401)
+    const page = visiter("https://gleba.fr/taches")
+    expect(page.status).toBe(307)
+    expect(new URL(page.headers.get("location")!).pathname).toBe("/login")
+    // La page de connexion reste ouverte, sans renvoi en boucle vers l'accueil.
+    expect(visiter("https://gleba.fr/login").headers.get("location")).toBeNull()
   })
 
   it("avec une session, le lien profond est servi tel quel", () => {
@@ -155,5 +167,24 @@ describe("middleware : adresse inexistante sans session (audit SEO du 2026-11-09
     const res = visiter("https://gleba.fr/page-qui-nexiste-pas")
     expect(res.headers.get("x-middleware-rewrite")).toBeNull()
     expect(res.status).toBe(200)
+  })
+})
+
+describe("page d'accord d'une application", () => {
+  const demande = "/oauth/autoriser?client_id=https%3A%2F%2Fclaude.ai%2Fclient&state=a%26b"
+
+  it("jamais dans le cadre d'un autre site, ni gardée, ni citée en référent", () => {
+    session.courante = { user: { id: "compte-a", role: "USER" } }
+    const { headers } = visiter(`https://gleba.fr${demande}`)
+    expect(headers.get("content-security-policy")).toBe("frame-ancestors 'none'")
+    expect(headers.get("x-frame-options")).toBe("DENY")
+    expect(headers.get("referrer-policy")).toBe("no-referrer")
+    expect(headers.get("cache-control")).toBe("no-store")
+  })
+
+  it("sans session, la connexion ramène à la demande entière", () => {
+    session.courante = null
+    const vers = new URL(visiter(`https://gleba.fr${demande}`).headers.get("location")!)
+    expect(vers.searchParams.get("callbackUrl")).toBe(demande)
   })
 })

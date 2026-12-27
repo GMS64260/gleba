@@ -48,6 +48,9 @@ import {
   AVIS_FILTRE_LABELS,
   type AvisFiltre,
 } from "@/lib/especes/filtres"
+import { MentionVariete } from "@/components/referentiel/MentionVariete"
+import { lienVarieteFicheEspece } from "@/lib/especes/fiche-url"
+import { varieteCorrespondante, type VarieteRecherchable } from "@/lib/especes/recherche-varietes"
 import {
   formatRendement,
   libelleTypeEspece,
@@ -113,6 +116,11 @@ interface EspeceWithRelations {
   besoinFroid: string | null
   famille: { id: string; couleur: string | null; nomFr: string | null } | null
   _count: { varietes: number; cultures: number; arbres?: number }
+  // Variétés visibles (id, nom) : l'API les joint pour que la recherche trouve
+  // une espèce par le nom d'une variété.
+  varietesVisibles?: VarieteRecherchable[]
+  // Variété qui a fait remonter la ligne (recherche), pour la mention et le lien.
+  varieteTrouvee?: VarieteRecherchable | null
 }
 
 // Composant pour afficher les besoins NPK
@@ -142,7 +150,8 @@ function BesoinsNPK({ n, p, k }: { n: number | null; p: number | null; k: number
 // Colonnes du tableau
 const columns: ColumnDef<EspeceWithRelations>[] = [
   {
-    accessorKey: "id",
+    id: "espece",
+    accessorFn: (espece) => espece.nom ?? espece.id,
     header: "Espèce",
     cell: ({ row }) => {
       const espece = row.original
@@ -159,6 +168,7 @@ const columns: ColumnDef<EspeceWithRelations>[] = [
             />
           )}
           <span className="font-medium">{espece.nom ?? espece.id}</span>
+          <MentionVariete variete={espece.varieteTrouvee} />
           {espece.vivace && (
             <Badge variant="outline" className="text-xs">Vivace</Badge>
           )}
@@ -274,6 +284,7 @@ function EspecesPageContent() {
   const proprietaireId = contexte?.tenantId ?? null
   const [data, setData] = React.useState<EspeceWithRelations[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  const [echec, setEchec] = React.useState(false)
   const [pageIndex, setPageIndex] = React.useState(0)
   const [pageCount, setPageCount] = React.useState(0)
 
@@ -302,6 +313,8 @@ function EspecesPageContent() {
   const [filtreZone, setFiltreZone] = React.useState<'toutes' | ZoneClimat>('toutes')
   const [filtreAvis, setFiltreAvis] = React.useState<'tous' | AvisFiltre>('tous')
   const pageSize = 50
+  // Adresse de la liste affichée, avec ses filtres : l'export la relit en entier.
+  const adresseAffichee = React.useRef("")
 
   React.useEffect(() => {
     fetch("/api/calendrier-climat")
@@ -340,7 +353,7 @@ function EspecesPageContent() {
   const chargerEspeces = React.useCallback(async (estActuelle: () => boolean) => {
     setIsLoading(true)
     try {
-      let url = `/api/especes?page=${pageIndex + 1}&pageSize=${pageSize}&cultureCount=${cultureCount}&avis=1`
+      let url = `/api/especes?page=${pageIndex + 1}&pageSize=${pageSize}&cultureCount=${cultureCount}&avis=1&varietes=1`
       if (selectedType && selectedType !== 'all') {
         url += `&type=${selectedType}`
       }
@@ -363,11 +376,14 @@ function EspecesPageContent() {
       if (!estActuelle()) return
       setData(result.data)
       setPageCount(result.totalPages)
+      adresseAffichee.current = url
+      setEchec(false)
     } catch {
       if (!estActuelle()) return
       // Les lignes d'un autre filtre ne restent pas affichées ni exportables sous le nouveau.
       setData([])
       setPageCount(0)
+      setEchec(true)
       toast({
         variant: "destructive",
         title: "Erreur",
@@ -395,13 +411,17 @@ function EspecesPageContent() {
   // Handlers
   const handleAdd = () => {
     const url = selectedType && selectedType !== 'all'
-      ? `/especes/new?type=${selectedType}`
-      : "/especes/new"
+      ? `/maraichage/especes/new?type=${selectedType}`
+      : "/maraichage/especes/new"
     router.push(url)
   }
 
   const handleRowClick = (row: EspeceWithRelations) => {
-    router.push(`/maraichage/especes/${encodeURIComponent(row.id)}`)
+    router.push(
+      row.varieteTrouvee
+        ? lienVarieteFicheEspece(row.id, row.varieteTrouvee.id)
+        : `/maraichage/especes/${encodeURIComponent(row.id)}`,
+    )
   }
 
   const handleEdit = (row: EspeceWithRelations) => {
@@ -412,21 +432,36 @@ function EspecesPageContent() {
   const referentielActions = useReferentielActions('/api/especes', fetchData, toast)
 
   // Export CSV
-  const handleExport = () => {
+  const handleExport = async () => {
     // Pendant le délai de la recherche ou son chargement, le tableau montre
     // encore la recherche précédente : l'export aurait porté ses lignes.
     if (searchInput !== debouncedSearch || isLoading) {
       toast({ title: "Recherche en cours", description: "Relancez l'export quand la liste est à jour." })
       return
     }
+    // Le tableau n'a que la page affichée : le fichier en promettait toutes les espèces.
+    let lignes = data
+    if (pageCount > 1) {
+      try {
+        const reponse = await fetch(adresseAffichee.current.replace(/page=\d+&pageSize=\d+/, "page=1&pageSize=5000"))
+        if (!reponse.ok) throw new Error(`HTTP ${reponse.status}`)
+        lignes = (await reponse.json()).data
+      } catch {
+        toast({
+          variant: "destructive",
+          title: "Export incomplet",
+          description: `La liste entière n'a pas pu être lue : le fichier ne contient que les ${data.length} espèces affichées.`,
+        })
+      }
+    }
     const headers = ["Espèce", "Type", "Famille", "Nom latin", "Rendement", "Vivace", "Besoin N", "Besoin P", "Besoin K", "Besoin Eau"]
-    const rows = data.map(e => [
+    const rows = lignes.map(e => [
       // Le nom, pas la clé : une espèce personnelle a un identifiant technique (D137).
       e.nom ?? e.id,
       libelleTypeEspece(e.type),
       e.famille?.id || "",
       e.nomLatin || "",
-      e.rendement?.toString() || "",
+      e.rendement ?? "",
       e.vivace ? "Oui" : "Non",
       e.besoinN?.toString() || "",
       e.besoinP?.toString() || "",
@@ -492,7 +527,7 @@ function EspecesPageContent() {
 
   // Filtre client par origine (combiné au filtre de type géré côté serveur).
   // Le filtre par origine est appliqué côté serveur (via l'URL) → data est déjà filtré.
-  const displayedData = data
+  const displayedData = data.map((e) => ({ ...e, varieteTrouvee: varieteCorrespondante(e, debouncedSearch) }))
 
   // Determine which types to show based on mode
   const displayTypes = isArbresMode ? ESPECE_TYPES_ARBRES : ESPECE_TYPES
@@ -548,7 +583,7 @@ function EspecesPageContent() {
               {displayTypes.map(({ value, label, icon: Icon }) => (
                 <TabsTrigger key={value} value={value} aria-label={label} title={label} className="flex items-center gap-1">
                   <Icon className="h-4 w-4" aria-hidden="true" />
-                  <span className="hidden sm:inline">{label}</span>
+                  <span>{label}</span>
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -657,8 +692,10 @@ function EspecesPageContent() {
           onExport={handleExport}
           onRowClick={handleRowClick}
           onRowEdit={handleEdit}
-          searchPlaceholder="Rechercher une espèce..."
-          emptyMessage="Aucune espèce trouvée. Lancez npm run db:seed pour ajouter les données de base."
+          searchPlaceholder="Espèce ou variété..."
+          emptyMessage={echec
+            ? "Les espèces n’ont pas pu être chargées. Utilisez Actualiser pour réessayer."
+            : "Aucune espèce ne correspond à ces filtres."}
         />
 
         {/* Avis communautaires sur une espèce (décision #4) */}

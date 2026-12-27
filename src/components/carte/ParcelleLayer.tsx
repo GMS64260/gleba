@@ -9,6 +9,7 @@ import { useMemo, useCallback } from "react"
 import { GeoJSON, Tooltip, Marker } from "react-leaflet"
 import L, { type Layer, type PathOptions, type LeafletMouseEvent } from "leaflet"
 import type { Feature, Geometry } from "geojson"
+import { formatNombre } from "@/lib/format-utils"
 
 // Couleur par defaut pour les parcelles sans couleur definie
 const DEFAULT_COULEUR = "#4ade80" // vert Tailwind green-400
@@ -156,7 +157,7 @@ function ParcelleFeature({
   // pour quasiment toutes les parcelles (audit 2026-07, #32).
   const tooltipContent =
     parcelle.nom +
-    (parcelle.surface ? ` - ${parcelle.surface.toFixed(2)} ha` : "") +
+    (parcelle.surface ? ` - ${formatNombre(parcelle.surface, 2)} ha` : "") +
     (hasBetail ? ` · ${betail!.totalTetes} têtes (${betailResume})` : "")
 
   const hasCentroid =

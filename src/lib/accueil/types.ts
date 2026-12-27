@@ -124,6 +124,8 @@ export interface ReperesAccueil {
   maraichage: {
     culturesActives: number
     culturesPlanifiees: number
+    /** Parmi les actives, celles d'une année passée encore en place (hors `culturesPlanifiees`). */
+    culturesReportees: number
     culturesTerminees: number
     surfaceCultiveeM2: number
     planchesCount: number
@@ -145,7 +147,7 @@ export interface ReperesAccueil {
     /** Tâches de la semaine ISO courante non faites, retards compris. */
     aFaire: number
     enRetard: number
-  }
+  } | null
 }
 
 export interface ElevageAccueil {

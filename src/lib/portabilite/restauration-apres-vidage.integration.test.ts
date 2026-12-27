@@ -147,6 +147,23 @@ describe.skipIf(!active)('restaurer sa sauvegarde après avoir supprimé ses don
     expect((await prisma.sequenceFacture.findFirstOrThrow({ where: { userId } })).prochainNum).toBe(8)
   })
 
+  it('un lot de bois entamé dont l’arbre est encore là ne bloque pas le vidage : il garde son reliquat, puis retrouve son arbre', async () => {
+    const userId = await membre()
+    const { boisId } = await ferme(userId)
+    // 2 stères sur 5 brûlés à la ferme.
+    await prisma.mouvementStockCommercial.create({ data: { userId, nature: 'utilise', boisId, articleStockType: 'bois', articleStockId: String(boisId), sourceNom: 'Bois', unite: 'stère', quantite: 2, cleIdempotence: randomUUID() } })
+    await prisma.productionBois.update({ where: { id: boisId }, data: { stockDisponibleCommercial: 3 } })
+    const fichier = await sauvegarder(userId)
+
+    await viderDonnees(userId)
+
+    expect(await prisma.arbre.count({ where: { userId } })).toBe(0)
+    expect(await prisma.productionBois.findUnique({ where: { id: boisId } })).toMatchObject({ arbreId: null, volumeStere: 5, stockDisponibleCommercial: 3 })
+    await importAccount(userId, fichier)
+    const arbre = await prisma.arbre.findFirstOrThrow({ where: { userId } })
+    expect(await prisma.productionBois.findMany({ where: { userId } })).toMatchObject([{ id: boisId, arbreId: arbre.id, stockDisponibleCommercial: 3 }])
+  })
+
   it("restaurée une seconde fois, elle rend sa culture au traitement ; celui qu'elle ne connaît pas est signalé", async () => {
     const userId = await membre()
     const { interventionId, cultureId } = await ferme(userId)

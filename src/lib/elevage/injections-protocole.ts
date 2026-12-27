@@ -41,6 +41,7 @@ import { Prisma } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
 import { calendrierInjections, derniereInjectionActive, ajouterJours, type InjectionEtat } from './injections'
 import { dateSoinRetenue } from './date-soin'
+import { chargerReferenceDelais, retenirDelais } from './delais-retenus'
 
 type Db = Prisma.TransactionClient
 
@@ -158,6 +159,8 @@ import { fenetreSoin, restituerPrelevement } from './suppression-soin'
 import { debutJourCivilSoin } from './stock-medicament'
 import { invalidateKpi } from '@/lib/kpi'
 import { controlerAnnulation, journaliserAnnulationSoin, RefusSousVerrou } from './annulation-soin'
+import { jourChange } from './chronologie'
+import { apresDemain, MESSAGE_INJECTION_FUTURE, MESSAGE_SOIN_FAIT_FUTUR } from '@/lib/interventions/date-realisee'
 import { effectifTraiteAuJour } from './effectif-traite'
 import type { DelaiAttente, RefusDelaisAttente } from './delais-saisie-libre'
 import { delaisFinaux, refusDelaisInvalides, refusDelaisValidationSoin, RefusDelaisSousVerrou } from './delais-validation-soin'
@@ -237,6 +240,10 @@ export async function daterInjection(
   if (dateRealisee && Number.isNaN(dateRealisee.getTime())) {
     return { ok: false, status: 400, error: 'Date réelle invalide.' }
   }
+  // Une date déjà enregistrée ainsi n'empêche pas de corriger le reste.
+  if (dateRealisee && apresDemain(dateRealisee) && jourChange(dateRealisee, cible.dateRealisee)) {
+    return { ok: false, status: 422, error: MESSAGE_INJECTION_FUTURE }
+  }
 
   // C9 (revue réglementaire du 2026-11-12) : « Rouvrir » une injection
   // réalisée rendait ses doses et raccourcissait ou levait le délai d'attente,
@@ -279,7 +286,10 @@ export async function daterInjection(
       // ces mêmes délais.
       const courant = await tx.soinAnimal.findFirst({ where: { id: soinId, userId } })
       if (!courant) throw new RefusSousVerrou({ ok: false, status: 404, error: 'Soin introuvable' })
-      const delais = delaisFinaux(courant, datation.delais)
+      let delais = delaisFinaux(courant, datation.delais)
+      const reference = delaisFournis ? await chargerReferenceDelais(tx, userId, courant) : null
+      const retenus = reference && retenirDelais(reference, delais)
+      if (retenus) delais = retenus.stockes
       const deviendraFait = injectionsCourantes.some((i) => (i.id === cible.id ? statut : i.statut) === 'realisee')
       if (deviendraFait && !courant.fait) {
         const refus = await refusDelaisValidationSoin(tx, userId, courant, delais)
@@ -309,7 +319,7 @@ export async function daterInjection(
       const apres = await lireInjections(tx, userId, soinId)
       const fenetres = fenetresAttenteDepuisInjections(apres, delais)
       const data: Prisma.SoinAnimalUncheckedUpdateInput = { ...fenetres }
-      if (delaisChanges) Object.assign(data, delais, { delaiAttenteSource: 'prescription' })
+      if (delaisChanges) Object.assign(data, delais, { delaiAttenteSource: retenus?.source ?? 'prescription' })
 
       // Première injection réalisée et datée : la date du soin la suit.
       if (cible.numero === 1 && statut === 'realisee' && dateRealisee && dateRealisee.getTime() !== courant.date.getTime()) {
@@ -422,6 +432,7 @@ export async function mettreAJourProtocoleSoin(
   }
 
   const dateChangee = debut.getTime() !== existing.date.getTime()
+  if (existing.fait && apresDemain(debut) && jourChange(debut, existing.date)) return { ok: false, status: 422, error: MESSAGE_SOIN_FAIT_FUTUR }
   const calendrierChange = dateChangee
     || nombre !== (existing.nbInjections ?? 1)
     || (nombre > 1 && intervalle !== existing.intervalleInjectionsHeures)
@@ -444,10 +455,17 @@ export async function mettreAJourProtocoleSoin(
     // des fenêtres.
     const stockes = await tx.soinAnimal.findFirst({
       where: { id: soinId, userId },
-      select: { tempsAttenteLaitJ: true, tempsAttenteOeufsJ: true, tempsAttenteViandeJ: true },
+      select: {
+        tempsAttenteLaitJ: true, tempsAttenteOeufsJ: true, tempsAttenteViandeJ: true,
+        produitId: true, animalId: true, lotId: true,
+      },
     }) ?? existing
-    const delais = delaisFinaux(stockes, protocole)
-    if (delaisFournis) Object.assign(data, delais, { delaiAttenteSource: 'prescription' })
+    let delais = delaisFinaux(stockes, protocole)
+    // Médicament référencé : mêmes planchers qu'à la création et qu'au PATCH.
+    const reference = delaisFournis ? await chargerReferenceDelais(tx, userId, stockes) : null
+    const retenus = reference && retenirDelais(reference, delais)
+    if (retenus) delais = retenus.stockes
+    if (delaisFournis) Object.assign(data, delais, { delaiAttenteSource: retenus?.source ?? 'prescription' })
     // Produit, notes et délais figurent dans le formulaire du soin : sa version avance.
     await tx.soinAnimal.update({ where: { id: soinId }, data: { ...data, ...INCREMENT_VERSION } })
     const avant = await lireInjections(tx, userId, soinId)

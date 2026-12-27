@@ -52,7 +52,7 @@ describe("analyses d'une traite", () => {
   it("reprend les analyses déjà saisies et efface un résultat vidé", async () => {
     rendre({ collecte: { ...collecte, cellulesParMl: 180, mgGpl: "41.5", mpGpl: "33" } })
     expect((screen.getByLabelText(/Cellules/) as HTMLInputElement).value).toBe("180")
-    expect((screen.getByLabelText(/Taux butyreux/) as HTMLInputElement).value).toBe("41.5")
+    expect((screen.getByLabelText(/Taux butyreux/) as HTMLInputElement).value).toBe("41,5")
     fireEvent.change(screen.getByLabelText(/Taux protéique/), { target: { value: "" } })
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer les analyses" }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalled())

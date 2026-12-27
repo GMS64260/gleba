@@ -1,3 +1,5 @@
+import { jourCivilStocke } from "@/lib/jour-civil"
+
 export interface ConsommationAEditer {
   id: number
   aliment: { id: string }
@@ -56,7 +58,7 @@ export function reduireFormulaireConsommation(
           cible: c.animal ? "animal" : c.lot ? "lot" : "tous",
           lotId: c.lot?.id != null ? String(c.lot.id) : "",
           animalId: c.animal?.id != null ? String(c.animal.id) : "",
-          date: c.date.split("T")[0],
+          date: jourCivilStocke(c.date) ?? "",
           quantite: String(c.quantite),
           notes: c.notes ?? "",
         },

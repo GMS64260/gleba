@@ -16,7 +16,7 @@ const m = vi.hoisted(() => ({
 }))
 
 const ORIGINE = {
-  id: 50, numero: 'F-2026-0050', type: 'facture', statut: 'emise', totalTTC: 225.5, categorieOperation: 'biens',
+  id: 50, numero: 'F-2026-0050', type: 'facture', statut: 'emise', date: new Date('2026-11-12'), totalTTC: 225.5, categorieOperation: 'biens',
   lignes: [
     { tauxTVA: 20, montantHT: 100, montantTVA: 20, montantTTC: 120 },
     { tauxTVA: 5.5, montantHT: 100, montantTVA: 5.5, montantTTC: 105.5 },
@@ -42,7 +42,7 @@ vi.mock('@/lib/prisma', () => {
   const sommeAvoirs = async () => ({ _sum: { totalTTC: m.avoirsExistants.reduce((s, l) => s + l.montantTTC, 0) } })
   const tx = {
     $executeRaw: async () => 0,
-    $queryRaw: async () => [{ id: ORIGINE.id, total_ttc: ORIGINE.totalTTC, statut: ORIGINE.statut, type: ORIGINE.type }],
+    $queryRaw: async () => [{ id: ORIGINE.id, numero: ORIGINE.numero, date: ORIGINE.date, total_ttc: ORIGINE.totalTTC, statut: ORIGINE.statut, type: ORIGINE.type }],
     facture: { aggregate: sommeAvoirs, findUnique: async () => null },
     ligneFacture: {
       findMany: async ({ where }: { where: Record<string, unknown> }) =>
@@ -110,8 +110,8 @@ describe('COM-04 : un avoir suit la ventilation par taux de sa facture', () => {
 
   it('ligne d’avoir dont la TVA ne correspond pas à son taux : refusée', async () => {
     const res = await avoir([{ tauxTVA: 20, montantHT: 10, montantTVA: 15, montantTTC: 25 }])
-    // Refusé par le schéma des lignes, avant toute lecture de l'origine.
     expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('Ligne « Retour » : 15,00 de TVA pour 10,00 HT ne correspond pas au taux de 20 %.')
     expect(m.creerFacture).not.toHaveBeenCalled()
   })
 
@@ -121,7 +121,7 @@ describe('COM-04 : un avoir suit la ventilation par taux de sa facture', () => {
     expect(res.status).toBe(201)
   })
 
-  it('lignes reprises une à une (TVA arrondie par ligne) : acceptées par le schéma des lignes', async () => {
+  it('lignes reprises une à une (TVA arrondie par ligne) : acceptées telles quelles', async () => {
     // Huit lignes de 3,50 € HT à 5,5 % : une seule ligne au cumul (28 € HT, 1,52 € de TVA) serait refusée.
     const res = await avoir(Array.from({ length: 8 }, () => ({ tauxTVA: 5.5, montantHT: 3.5, montantTVA: 0.19, montantTTC: 3.69 })))
     expect(res.status).toBe(201)

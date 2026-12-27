@@ -63,6 +63,7 @@ export default function EquipePage() {
   const [membres, setMembres] = React.useState<Membre[] | null>(null)
   const [interdit, setInterdit] = React.useState(false)
   const [chargement, setChargement] = React.useState(true)
+  const [erreurListe, setErreurListe] = React.useState(false)
   const [email, setEmail] = React.useState('')
   const [role, setRole] = React.useState<Membre['role']>('MEMBRE')
   const [modules, setModules] = React.useState<ModuleId[]>([])
@@ -70,6 +71,7 @@ export default function EquipePage() {
   const [actionEnCours, setActionEnCours] = React.useState<string | null>(null)
 
   const charger = React.useCallback(async () => {
+    setErreurListe(false)
     try {
       const reponse = await fetch('/api/exploitation/membres')
       if (reponse.status === 403) {
@@ -80,15 +82,21 @@ export default function EquipePage() {
       const { data } = (await reponse.json()) as { data: Membre[] }
       setMembres(data)
     } catch {
-      toast({ title: 'Chargement impossible', description: 'Réessayez dans un instant.', variant: 'destructive' })
+      // Dit à la place de la liste : vide, elle annonçait « Vous êtes seul ».
+      setErreurListe(true)
     } finally {
       setChargement(false)
     }
-  }, [toast])
+  }, [])
 
   React.useEffect(() => {
     void charger()
   }, [charger])
+
+  /** Coupure de réseau : sans ce message, le bouton se réactivait sans rien dire. */
+  function signalerCoupure() {
+    toast({ title: 'Action non confirmée', description: 'La connexion a coupé. Rechargez la page avant de recommencer.', variant: 'destructive' })
+  }
 
   async function inviter(event: React.FormEvent) {
     event.preventDefault()
@@ -105,15 +113,18 @@ export default function EquipePage() {
         toast({ title: 'Invitation refusée', description: corps.error ?? 'Erreur', variant: 'destructive' })
         return
       }
-      toast({
-        title: 'Invitation envoyée',
-        description: corps.data?.emailEnvoye
-          ? `${email} recevra un lien valable 7 jours.`
-          : `Invitation créée, mais l'email n'a pas pu partir. Utilisez « Renvoyer ».`,
-      })
+      toast(corps.data?.emailEnvoye
+        ? { title: 'Invitation envoyée', description: `${email} recevra un lien valable 7 jours.` }
+        : {
+            title: 'Courriel non envoyé',
+            description: `L'invitation de ${email} est créée, mais le courriel n'est pas parti. Vérifiez l'adresse ou utilisez « Renvoyer ».`,
+            variant: 'destructive',
+          })
       setEmail('')
       setModules([])
       await charger()
+    } catch {
+      signalerCoupure()
     } finally {
       setEnvoiEnCours(false)
     }
@@ -140,6 +151,8 @@ export default function EquipePage() {
             : 'Ce compte peut saisir dans votre exploitation.',
       })
       await charger()
+    } catch {
+      signalerCoupure()
     } finally {
       setActionEnCours(null)
     }
@@ -161,6 +174,8 @@ export default function EquipePage() {
       }
       toast({ title: 'Accès retiré' })
       await charger()
+    } catch {
+      signalerCoupure()
     } finally {
       setActionEnCours(null)
     }
@@ -195,6 +210,8 @@ export default function EquipePage() {
         toast({ title: 'Invitation renvoyée', description: `Nouveau lien envoyé à ${membre.email}.` })
       }
       await charger()
+    } catch {
+      signalerCoupure()
     } finally {
       setActionEnCours(null)
     }
@@ -202,7 +219,8 @@ export default function EquipePage() {
 
   async function quitter() {
     if (!window.confirm("Quitter cette exploitation ? Vous retrouverez vos propres données aussitôt.")) return
-    const reponse = await fetch('/api/exploitation/quitter', { method: 'POST' })
+    const reponse = await fetch('/api/exploitation/quitter', { method: 'POST' }).catch(() => null)
+    if (!reponse) return signalerCoupure()
     if (!reponse.ok) {
       toast({ title: 'Action impossible', variant: 'destructive' })
       return
@@ -233,7 +251,7 @@ export default function EquipePage() {
             <CardDescription>
               {contexte?.exploitation.nom
                 ? `Vous êtes rattaché à ${contexte.exploitation.nom}. Seul le propriétaire gère les accès.`
-                : 'Seul le propriétaire de l&apos;exploitation gère les accès.'}
+                : 'Seul le propriétaire de l’exploitation gère les accès.'}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -289,7 +307,7 @@ export default function EquipePage() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label>Modules affichés</Label>
+                  <Label>Modules ouverts</Label>
                   <div className="flex flex-wrap gap-4">
                     {MODULE_IDS.map((id) => (
                       <label key={id} className="flex items-center gap-2 text-sm">
@@ -306,8 +324,8 @@ export default function EquipePage() {
                     ))}
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Aucune case cochée = tous les modules. Ce réglage organise l&apos;affichage ; il ne
-                    remplace pas le rôle, qui seul détermine le droit de modifier.
+                    Aucune case cochée = tous les modules. Sinon, les modules non cochés sont fermés à
+                    ce compte, en lecture comme en saisie. Le rôle détermine le droit de modifier.
                   </p>
                 </div>
 
@@ -337,7 +355,21 @@ export default function EquipePage() {
                   <Loader2 className="h-4 w-4 animate-spin" />
                   Chargement…
                 </div>
-              ) : !membres || membres.length === 0 ? (
+              ) : erreurListe || !membres ? (
+                <div role="alert" className="space-y-3">
+                  <p className="text-sm text-red-700">La liste des comptes n&apos;a pas pu être chargée.</p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setChargement(true)
+                      void charger()
+                    }}
+                  >
+                    Réessayer
+                  </Button>
+                </div>
+              ) : membres.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   Personne pour l&apos;instant. Vous êtes seul sur cette exploitation.
                 </p>

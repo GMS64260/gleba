@@ -1,21 +1,40 @@
 import { createHash } from 'node:crypto'
+import { nomDevise } from '../devise-reglement'
 import { ErreurReglement, lireMontant } from '../monnaie'
 export interface LigneReleve {
   date: Date
   libelle: string
   montantCentimes: number
   reference: string
+  /** Numéro de la ligne, tel que le citent les messages d'erreur. */
+  numero: number
+  /** Devises écrites dans le fichier pour ce montant ; vide si aucune ne l'est. */
+  devises: string[]
 }
 // Les exports bancaires commencent souvent par quelques lignes d'information
 // (titulaire, compte, solde) avant la ligne d'en-tête.
 const LIGNES_AVANT_ENTETE = 40
+const sansAccent = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 function normaliser(s: string) {
-  return s
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+  return sansAccent(s)
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '')
+}
+// Une devise se lit dans l'en-tête du montant, dans la colonne Devise ou à côté
+// du montant (FB-QWHXIC) : 29,52 USD ne deviennent pas 29,52 € en silence.
+const CODES_DEVISE = new Set(Intl.supportedValuesOf('currency'))
+const SIGNES_DEVISE: Record<string, string> = { '€': 'EUR', $: 'USD', '£': 'GBP' }
+/** « € », « Euros », « XPF », « F CFP », « Francs Pacifique », « USD »… : le code de la devise, sinon `null`. */
+function codeDevise(mot: string): string | null {
+  const m = mot.replace(/[\s.]/g, '').toUpperCase()
+  if (/^EUROS?$/.test(m)) return 'EUR'
+  if (/^(?:F|FRS?|FRANCS?)?(?:CFP|PACIFIQUES?)$|^FR(?:S|ANCS?)$/.test(m)) return 'XPF'
+  return SIGNES_DEVISE[m] ?? (CODES_DEVISE.has(m) ? m : null)
+}
+function devisesEcrites(texte: string): string[] {
+  const mots = sansAccent(texte).match(/[€$£]|(?<![a-z])(?:euros?|(?:(?:f|francs?)[\s.]{0,3})?(?:cfp|pacifiques?)|[a-z]{3})(?![a-z])/gi)
+  return (mots ?? []).flatMap((m) => codeDevise(m) ?? [])
 }
 function cellules(texte: string, separateur: string) {
   const lignes: string[][] = []
@@ -75,8 +94,7 @@ function lireDate(s: string) {
 function lireMontantReleve(valeur: string) {
   let texte = valeur
     .replace(/[\s  ]/g, '')
-    .replace(/^(?:€|eur)/i, '')
-    .replace(/(?:€|eur|euros?)$/i, '')
+    .replace(/^(?:[€$£]|[a-z]{1,9})|(?:[€$£]|[a-z]{1,9})$/gi, (unite) => (codeDevise(unite) ? '' : unite))
   if (/^\+\d/.test(texte)) texte = texte.slice(1)
   if (/^-?\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(texte)) texte = texte.replace(/\./g, '')
   else if (/^-?\d{1,3}(?:,\d{3})+\.\d{1,2}$/.test(texte)) texte = texte.replace(/,/g, '')
@@ -89,6 +107,7 @@ interface Colonnes {
   debit: number
   credit: number
   ref: number
+  devise: number
 }
 function reperer(noms: string[]): Colonnes | null {
   const exact = (...aliases: string[]) => noms.findIndex((v) => aliases.includes(v))
@@ -99,7 +118,11 @@ function reperer(noms: string[]): Colonnes | null {
     }
     return -1
   }
-  const sansUnite = (v: string) => v.replace(/(?:en)?(?:euros?|eur)$/, '')
+  // « Débit euros », « Crédit XPF » : le nom de la colonne, suivi ou non d'une devise.
+  const avecDevise = (nom: string) => (v: string) => {
+    const m = new RegExp('^' + nom + 's?(?:(?:en)?([a-z]+))?$').exec(v)
+    return !!m && (!m[1] || codeDevise(m[1]) !== null)
+  }
   // Les noms historiques passent d'abord : un relevé déjà accepté garde les
   // mêmes colonnes, donc les mêmes références d'import (aucun doublon au rejeu).
   let date = exact('date', 'dateoperation', 'datecomptable')
@@ -112,8 +135,8 @@ function reperer(noms: string[]): Colonnes | null {
     credit = exact('credit')
   if (montant < 0 && (debit < 0 || credit < 0)) {
     // « Débit euros », « Crédit euros » (Crédit Agricole)…
-    const d = noms.findIndex((v) => ['debit', 'debits'].includes(sansUnite(v)))
-    const c = noms.findIndex((v) => ['credit', 'credits'].includes(sansUnite(v)))
+    const d = noms.findIndex(avecDevise('debit'))
+    const c = noms.findIndex(avecDevise('credit'))
     if (d >= 0 && c >= 0) {
       debit = d
       credit = c
@@ -124,14 +147,14 @@ function reperer(noms: string[]): Colonnes | null {
         .map((v, i) => ({ v, i }))
         .filter(
           ({ v }) =>
-            /^(?:montant|amount)/.test(v) && !/franc|frf|tva|vat|solde|devise|^montantht$/.test(v),
+            /^(?:montant|amount)/.test(v) && !/franc(?!s?(?:cfp|pacifique))|frf|tva|vat|solde|devise|^montantht$/.test(v),
         )
       montant = (candidats.find(({ v }) => v.includes('eur')) ?? candidats[0])?.i ?? -1
     }
   }
   const ref = exact('reference', 'id', 'identifiant', 'referenceoperation')
   if (date < 0 || libelle < 0 || (montant < 0 && (debit < 0 || credit < 0))) return null
-  return { date, libelle, montant, debit, credit, ref }
+  return { date, libelle, montant, debit, credit, ref, devise: exact('devise', 'monnaie', 'currency') }
 }
 function trouverEntete(texte: string) {
   const premiere = texte.split(/\r?\n/, 1)[0] ?? ''
@@ -174,10 +197,12 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
     throw new ErreurReglement('Le relevé doit faire moins de 1 Mo.', 413)
   texte = texte.replace(/^﻿/, '')
   const { rows, entete, colonnes } = trouverEntete(texte)
-  const { date, libelle, montant, debit, credit, ref } = colonnes
+  const { date, libelle, montant, debit, credit, ref, devise } = colonnes
   const largeur = rows[entete].length
   const montants = montant >= 0 ? [montant] : [debit, credit]
   const vide = (row: string[], i: number) => !(row[i] ?? '').trim()
+  // Seule la colonne lue compte : « Montant(FRANCS) » à côté de « Montant(EUROS) » ne gêne pas.
+  const devisesEntete = montants.flatMap((i) => devisesEcrites(rows[entete][i]))
   // Une ligne sans date ni montant (titre, total, ligne de séparation) n'est
   // pas une opération ; toute autre ligne illisible arrête l'import.
   const operations = rows
@@ -221,11 +246,38 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
       if (references.has(reference))
         throw new ErreurReglement('Référence répétée dans ce fichier.', 400)
       references.set(reference, empreinte)
-      return { date: d, libelle: label, montantCentimes: cents, reference }
+      // Une devise que Gleba ne sait pas nommer (« Dollar US ») reste une autre devise.
+      const ecrite = devise >= 0 ? row[devise].trim() : ''
+      const entiere = codeDevise(sansAccent(ecrite))
+      const lues = entiere ? [entiere] : devisesEcrites(ecrite)
+      const devises = [
+        ...devisesEntete,
+        ...(lues.length || !/[a-z]{3}/i.test(ecrite) ? lues : [ecrite.slice(0, 20)]),
+        ...montants.flatMap((i) => devisesEcrites(row[i])),
+      ]
+      return { date: d, libelle: label, montantCentimes: cents, reference, numero, devises }
     } catch (e) {
       if (e instanceof ErreurReglement)
         throw new ErreurReglement('Ligne ' + numero + ' : ' + e.message, e.status)
       throw e
     }
   })
+}
+/** Refuse le relevé, avant toute création, si une ligne est dans une autre devise que son compte. */
+export function verifierDeviseReleve(lignes: LigneReleve[], deviseCompte: string) {
+  const attendue = codeDevise(deviseCompte) ?? deviseCompte
+  const autres = lignes.flatMap(({ numero, devises }) => {
+    const autre = devises.find((d) => d !== attendue)
+    return autre ? [numero + ' (' + nomDevise(autre) + ')'] : []
+  })
+  if (!autres.length) return
+  const reste = autres.length - 5
+  throw new ErreurReglement(
+    'Ce compte est en ' + nomDevise(attendue) + ' et le relevé porte une autre devise. ' +
+      (autres.length > 1 ? 'Lignes concernées : ' : 'Ligne concernée : ') +
+      autres.slice(0, 5).join(', ') +
+      (reste > 0 ? ' et ' + reste.toLocaleString('fr-FR') + (reste > 1 ? ' autres' : ' autre') : '') +
+      '. Rien n’a été importé. Utilisez un compte de relevés par devise.',
+    400,
+  )
 }

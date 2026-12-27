@@ -3,6 +3,7 @@
 import * as React from "react"
 import * as THREE from "three"
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js"
+import { fanerMateriau, fletrirPiece } from "./fletrissement"
 import { rnd } from "./procedural"
 
 export interface GltfInstance {
@@ -24,6 +25,9 @@ interface Modele {
   parts: Part[]
   baseDim: number
   minY: number
+  hauteur: number
+  /** Mêmes pièces au port d'une plante qui manque d'eau, par palier. */
+  fletris: Map<number, Part[]>
 }
 
 function liberer(parts: Part[]) {
@@ -65,8 +69,35 @@ async function charger(url: string, signal: AbortSignal): Promise<Modele> {
     liberer(parts)
     throw new Error("Modèle 3D vide")
   }
-  return { parts, baseDim, minY: box.min.y }
+  return { parts, baseDim, minY: box.min.y, hauteur: size.y, fletris: new Map() }
 }
+
+/** Pièces au port demandé, partagées par tous les lots au même palier. */
+function pieces({ parts, baseDim, minY, hauteur, fletris }: Modele, fletri: number): Part[] {
+  if (!fletri) return parts
+  let ployees = fletris.get(fletri)
+  if (!ployees) {
+    // Un même matériau peut servir plusieurs pièces : une seule copie, mêmes textures.
+    const copies = new Map<THREE.Material, THREE.Material>()
+    const fane = (mat: THREE.Material) => {
+      let copie = copies.get(mat)
+      if (!copie) {
+        copies.set(mat, copie = mat.clone())
+        fanerMateriau(copie)
+      }
+      return copie
+    }
+    ployees = parts.map(({ geometry, material, matrix }) => ({
+      geometry: fletrirPiece(geometry, matrix, fletri, { rayon: baseDim / 2, sol: minY, hauteur }),
+      material: Array.isArray(material) ? material.map(fane) : fane(material),
+      matrix: new THREE.Matrix4(),
+    }))
+    fletris.set(fletri, ployees)
+  }
+  return ployees
+}
+
+const libererModele = ({ parts, fletris }: Modele) => liberer([...parts, ...[...fletris.values()].flat()])
 
 interface Entree {
   controleur: AbortController
@@ -82,7 +113,7 @@ export function creerCacheGlb() {
   function supprimer(url: string, entree: Entree) {
     entrees.delete(url)
     entree.controleur.abort()
-    if (entree.modele) liberer(entree.modele.parts)
+    if (entree.modele) libererModele(entree.modele)
   }
 
   function ouvrir(url: string) {
@@ -90,7 +121,7 @@ export function creerCacheGlb() {
     entrees.set(url, entree)
     charger(url, entree.controleur.signal).then(modele => {
       // Le décodage déjà engagé peut finir après l'abandon du téléchargement.
-      if (entree.controleur.signal.aborted) return liberer(modele.parts)
+      if (entree.controleur.signal.aborted) return libererModele(modele)
       entree.modele = modele
       entree.abonnes.forEach(actualiser => actualiser())
     }, () => {
@@ -126,18 +157,20 @@ interface InstancedGltfProps {
   fallback: React.ReactNode
   /** Rapport diamètre au stade affiché / diamètre à maturité, arbres seuls. */
   rapport?: number
+  /** Palier de flétrissement, 0 à 1. */
+  fletri?: number
 }
 
-export function InstancedGltf({ cache, url, instances, baseY, fallback, rapport }: InstancedGltfProps) {
+export function InstancedGltf({ cache, url, instances, baseY, fallback, rapport, fletri = 0 }: InstancedGltfProps) {
   const suivre = React.useCallback((fn: () => void) => cache.suivre(url, fn), [cache, url])
   const modele = React.useSyncExternalStore(suivre, () => cache.lire(url))
 
   const meshes = React.useMemo(() => {
     if (!modele || !instances.length) return []
-    const { parts, baseDim, minY } = modele
+    const { baseDim, minY } = modele
     const pose = new THREE.Matrix4(), matrice = new THREE.Matrix4()
     const echelle = new THREE.Vector3()
-    return parts.map(part => {
+    return pieces(modele, fletri).map(part => {
       const im = new THREE.InstancedMesh(part.geometry, part.material, instances.length)
       im.castShadow = im.receiveShadow = true
       instances.forEach(({ size, x, z, rotY }, i) => {
@@ -151,7 +184,7 @@ export function InstancedGltf({ cache, url, instances, baseY, fallback, rapport 
       im.instanceMatrix.needsUpdate = true
       return im
     })
-  }, [modele, instances, rapport, baseY])
+  }, [modele, instances, rapport, baseY, fletri])
 
   // Le lot ne possède que les matrices d'instances, le cache possède le modèle.
   React.useEffect(() => () => meshes.forEach(m => m.dispose()), [meshes])

@@ -17,6 +17,8 @@ import { lotSchema } from '@/lib/validations/elevage-lot'
 import { deleteAutoEntry, createDepenseFromLotAnimaux } from '@/lib/auto-compta'
 import { isPlausibleAnimalDate } from '@/lib/validations/elevage-animal'
 import { enregistrerChangementLot, isOwnedParcelle } from '@/lib/elevage/animal-lot'
+import { jourChange } from '@/lib/elevage/chronologie'
+import { apresDemain, MESSAGE_ARRIVEE_LOT_FUTURE } from '@/lib/interventions/date-realisee'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { calculerTetesNonPondeuses, effectifPondeuses, estEspecePondeuse } from '@/lib/elevage/pondeuses'
 import { createDepenseFromAchatAnimal } from '@/lib/auto-compta'
@@ -124,6 +126,10 @@ export async function POST(request: NextRequest) {
     }
 
     const { especeAnimaleId, nom, dateArrivee, quantiteInitiale, provenance, prixAchatTotal, notes, parcelleGeoId } = parsed.data
+
+    if (dateArrivee && apresDemain(dateArrivee)) {
+      return NextResponse.json({ error: MESSAGE_ARRIVEE_LOT_FUTURE, champ: 'dateArrivee' }, { status: 422 })
+    }
 
     // L'espèce doit exister ET être visible du compte (catalogue, communauté
     // ou fiche perso) : même règle que les animaux.
@@ -243,6 +249,9 @@ export async function PATCH(request: NextRequest) {
         if (!isPlausibleAnimalDate(d)) {
           return NextResponse.json({ error: `Date d'arrivée invalide (année attendue entre 1990 et ${new Date().getFullYear() + 1})` }, { status: 400 })
         }
+        if (apresDemain(d) && jourChange(d, existing.dateArrivee)) {
+          return NextResponse.json({ error: MESSAGE_ARRIVEE_LOT_FUTURE, champ: 'dateArrivee' }, { status: 422 })
+        }
         updateData.dateArrivee = d
       }
     }
@@ -293,7 +302,7 @@ export async function PATCH(request: NextRequest) {
       if (effectifRestant > 0) {
         return NextResponse.json(
           {
-            error: `Le lot compte encore ${effectifRestant} tête(s) : enregistrez d'abord leurs sorties (vente, abattage, mortalité ou transfert) pour un registre cohérent.`,
+            error: `Le lot compte encore ${effectifRestant} tête${effectifRestant > 1 ? 's' : ''} : enregistrez d'abord leurs sorties (vente, abattage, mortalité ou transfert) pour un registre cohérent.`,
             code: 'LOT_NON_SOLDE',
             effectifRestant,
           },
@@ -416,7 +425,8 @@ export async function DELETE(request: NextRequest) {
         _count: {
           select: {
             animaux: true,
-            abattages: true,
+            // Annulé, un abattage n'est plus ni dans la liste ni au registre.
+            abattages: { where: { annule: false } },
             productionsOeufs: true,
             productionsRuche: true,
             collectesLait: true,
@@ -468,7 +478,7 @@ export async function DELETE(request: NextRequest) {
     if (animauxPresents > 0) {
       return NextResponse.json(
         {
-          error: `Ce lot contient encore ${animauxPresents} animal(aux) présent(s) : retirez-les du lot (« Ajouter / retirer des animaux ») ou clôturez le lot.`,
+          error: `Ce lot contient encore ${animauxPresents > 1 ? `${animauxPresents} animaux présents : retirez-les` : '1 animal présent : retirez-le'} du lot (« Ajouter / retirer des animaux ») ou clôturez le lot.`,
           details: { ...deps, animauxPresents },
         },
         { status: 409 }
@@ -476,9 +486,10 @@ export async function DELETE(request: NextRequest) {
     }
     const productions = deps.productionsOeufs + deps.productionsRuche + deps.collectesLait
     if (deps.abattages > 0 || productions > 0) {
+      const compte = (n: number, mot: string) => (n > 0 ? [`${n} ${mot}${n > 1 ? 's' : ''}`] : [])
       return NextResponse.json(
         {
-          error: `Ce lot porte ${deps.abattages} abattage(s) et ${productions} production(s) : il reste au registre. Clôturez-le plutôt que de le supprimer.`,
+          error: `Ce lot porte ${[...compte(deps.abattages, 'abattage'), ...compte(productions, 'production')].join(' et ')} : il reste au registre. Clôturez-le plutôt que de le supprimer.`,
           details: deps,
         },
         { status: 409 }

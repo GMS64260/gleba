@@ -2,6 +2,7 @@ import { CHAMPS_HORS_FICHE, FicheModifieeAilleurs, INCREMENT_VERSION, avecVersio
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { arrondiCentimes, arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { apresDemain, MESSAGE_RECOLTE_FUTURE } from '@/lib/interventions/date-realisee'
 import { verrouillerRecolteLibre } from '@/lib/commercial/verrou-lot'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
@@ -19,7 +20,7 @@ import prisma from '@/lib/prisma'
 import { modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { updateRecolteSchema, recoltePatchSchema } from '@/lib/validations'
 import { estSortieRecolte, STATUT_ECART_INVENTAIRE } from '@/lib/validations/recolte'
-import { MESSAGE_PRECISION_LOT, instantSortie, jourSortie, lendemain, preparerSortieLot } from '@/lib/recolte/sortie-lot'
+import { MESSAGE_PRECISION_LOT, instantSortie, jourSortie, lendemain, preparerSortieLot, quantiteDuLot } from '@/lib/recolte/sortie-lot'
 import { estAuMillieme, retirerDuStock } from '@/lib/stocks/milliemes'
 import { dateIsoFacture } from '@/lib/facture-regles'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -37,7 +38,7 @@ import {
 import { refusPeremptionAvantRecolte, refusRecolteAvantDebut } from '@/lib/recolte/date-coherente'
 import { CODE_RECOLTE_PERIMEE, refusVentePeremption } from '@/lib/recolte/peremption'
 import { jourCivilStocke } from '@/lib/jour-civil'
-import { cederLaLignee } from '@/lib/recolte/lignee'
+import { cederLaLignee, MESSAGE_PLUS_EN_STOCK, suivreDansLesSaisies } from '@/lib/recolte/lignee'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { snapshotStatutBio } from '@/lib/statut-bio'
@@ -256,6 +257,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       // récolte saisie laisse ses parts à la plus ancienne d'entre elles.
       const origineChange = cultureCible !== lot.cultureId || especeCible !== lot.especeId
       if (origineChange && lot.recolteOrigineId == null) await cederLaLignee(tx, userId, recolteId)
+      else if (origineChange) await suivreDansLesSaisies(tx, userId, lot.recolteOrigineId!, recolteId)
       const recolte = await tx.recolte.update({
         where: { id: recolteId },
         data: {
@@ -274,7 +276,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       if (cultureCible != null && (cultureCible !== lot.cultureId || dateChange)) {
         const etat = await tx.culture.findFirst({
           where: { id: cultureCible, userId },
-          select: { recolteFaite: true, ...SELECT_ETAPES },
+          select: SELECT_ETAPES,
         })
         const recalage = etat?.recolteFaite ? ecrituresPassageAFait(etat, 'recolteFaite', dateCible) : {}
         if (Object.keys(recalage).length > 0) {
@@ -327,7 +329,8 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       if (donnees.quantiteVendue != null && (body.statut !== 'vendu' || existing.statut !== 'en_stock')) {
         return refuser('Ce lot est déjà sorti du stock ou ne fait pas l’objet d’une vente. Actualisez les récoltes.', 409)
       }
-      if (donnees.quantiteVendue != null && donnees.quantiteVendue > existing.quantite + 1e-9) {
+      const quantiteVendue = quantiteDuLot(donnees.quantiteVendue ?? existing.quantite, existing.quantite)
+      if (quantiteVendue > existing.quantite) {
         return refuser('La quantité vendue dépasse la quantité disponible du lot.', 400, { champ: 'quantiteVendue' })
       }
       // Sortie hors vente (perte, consommation personnelle, don) : en tout ou
@@ -356,8 +359,6 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       }
       const sortie = nouvelleSortie ? preparerSortieLot(existing, donnees) : null
       if (sortie && !sortie.ok) return refuser(sortie.error, 400, { champ: sortie.champ })
-      let quantiteVendue = donnees.quantiteVendue ?? existing.quantite
-      if (Math.abs(quantiteVendue - existing.quantite) <= 1e-9) quantiteVendue = existing.quantite
       if (statut === 'vendu' && (existing.unite ?? 'kg') !== 'kg' && !Number.isInteger(quantiteVendue)) {
         return refuser(`Un nombre entier de ${libelleUniteQuantite(existing.unite as UniteQuantite, 2)} est attendu.`, 400, { champ: 'quantiteVendue' })
       }
@@ -447,12 +448,13 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         )) return refuser('Cette vente est facturée : régularisez sa facture par un avoir avant de corriger les montants ou le client.', 409)
       }
       if (existing.factureId && existing.statut === 'vendu' && statut !== 'vendu') {
-        const annulation = await annulerFactureLiee(tx, userId, existing.factureId)
+        const annulation = await annulerFactureLiee(tx, userId, existing.factureId, body.prudent === true)
         if (!annulation.ok) return refuser(annulation.raison, 409)
         updateData.factureId = null
       }
       if (statut === 'vendu' && donnees.creerFacture) {
-        const totalHT = prixTotal! / 1.055
+        // Même ventilation que la vente directe, l'aide CA3 et le FEC (FB-E1G6DS).
+        const { montantHT: totalHT, montantTVA: totalTVA } = ventilerTTC(prixTotal!, 5.5)
         const espece = existing.espece.nom ?? existing.espece.id
         const variete = existing.culture?.variete
         const description = `${espece}${variete ? ` - ${variete.nom ?? variete.id}` : ''}`
@@ -462,7 +464,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         })
         const facture = await creerFacture(tx, {
           userId, type: 'facture', neeDUneVente: true, clientId: donnees.clientId, clientNom: donnees.clientNom ?? undefined,
-          objet: `Vente de ${description}`, totalHT, totalTVA: prixTotal! - totalHT, totalTTC: prixTotal!,
+          objet: `Vente de ${description}`, totalHT, totalTVA, totalTTC: prixTotal!,
           statut: suivi?.paye === false ? 'emise' : 'payee',
           datePaiement: suivi?.paye === false ? null : dateVenteRetenue,
           // La facture garde sa date d'émission (aujourd'hui) ; le jour réel
@@ -472,7 +474,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           lignes: [{ description, quantite: quantiteVendue,
             unite: libelleUniteQuantite((existing.unite ?? 'kg') as UniteQuantite, 1),
             prixUnitaire: prixKg! / 1.055, tauxTVA: 5.5,
-            montantHT: totalHT, montantTVA: prixTotal! - totalHT, montantTTC: prixTotal!,
+            montantHT: totalHT, montantTVA: totalTVA, montantTTC: prixTotal!,
             statutBio: existing.statutBioSnapshot,
           }],
         })
@@ -531,6 +533,8 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     const recolteId = Number((await params).id)
     if (!Number.isInteger(recolteId) || recolteId <= 0) return NextResponse.json({ error: 'ID de récolte invalide' }, { status: 400 })
     const userId = session!.user.id
+    // Une application annule sa saisie : jamais avec la vente faite à l'écran entre-temps.
+    const prudent = new URL(request.url).searchParams.get('prudent') === '1'
     const resultat = await prisma.$transaction(async tx => {
       // Même ordre de verrous que la modification : la culture, puis le lot.
       const apercu = await tx.recolte.findFirst({ where: { id: recolteId, userId }, select: { cultureId: true } })
@@ -539,13 +543,14 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       if (recolte.consommationId != null) throw new ErreurCommerciale(MESSAGE_SORTIE_CONSOMMATION, 409)
       if (recolte.cultureId == null) throw new ErreurCommerciale(MESSAGE_LOT_INVENTAIRE, 409)
       if (recolte.statut === STATUT_ECART_INVENTAIRE) throw new ErreurCommerciale(MESSAGE_ECART_INVENTAIRE, 409)
+      if (prudent && recolte.statut !== 'en_stock') throw new ErreurCommerciale(MESSAGE_PLUS_EN_STOCK, 409)
       if (recolte.factureId) {
         const liee = await annulerFactureLiee(tx, userId, recolte.factureId)
         if (!liee.ok) return liee
       }
       await deleteAutoEntry('recolte', recolteId, 'vente', userId, tx)
       // Lignée : la part la plus ancienne devient la récolte saisie des autres.
-      await cederLaLignee(tx, userId, recolteId)
+      await cederLaLignee(tx, userId, recolteId, true)
       await tx.recolte.delete({ where: { id: recolteId } })
       // La pesée supprimée datait peut-être le début de récolte de sa culture
       // (saisie par erreur) : la culture reprend le jour de la première pesée
@@ -553,7 +558,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       if (recolte.cultureId === apercu?.cultureId) {
         const etat = await tx.culture.findFirst({
           where: { id: recolte.cultureId, userId },
-          select: { recolteFaite: true, ...SELECT_ETAPES },
+          select: SELECT_ETAPES,
         })
         if (etat?.recolteFaite && etat.dateRecolte && etat.dateRecoltePlan
           && jourCivilLocal(etat.dateRecolte) === jourCivilLocal(recolte.date)) {

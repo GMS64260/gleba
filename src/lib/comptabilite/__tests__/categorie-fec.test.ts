@@ -117,19 +117,21 @@ describe('classement FEC par le lien de stock de la ligne', () => {
     expect(categorieFecLienStock({ articleStockType: 'bois', articleStockId: '6' }, { qualitesBois })).toBe('bois')
   })
 
-  it('un produit de la boutique : sa catégorie, puis sa récolte, son lait cru, son stock relié', () => {
+  it('un produit de la boutique : son lait cru, puis sa catégorie, sa récolte, son stock relié', () => {
     const produitsBoutique = new Map([
       ['7', { categorie: 'miel', recolteId: null, stockLieType: 'ruche', laitCruLitres: null }],
       ['8', { categorie: null, recolteId: 81, stockLieType: null, laitCruLitres: null }],
       ['9', { categorie: '', recolteId: null, stockLieType: 'fromage', laitCruLitres: null }],
       ['10', { categorie: 'fleurs', recolteId: null, stockLieType: null, laitCruLitres: null }],
       ['11', { categorie: 'constructor', recolteId: null, stockLieType: null, laitCruLitres: null }],
-      ['12', { categorie: null, recolteId: null, stockLieType: null, laitCruLitres: 0.5 }],
+      // Lait cru déclaré : même compte qu'une commande en ligne, même classé « Autre » (FB-BLXR5Y).
+      ['12', { categorie: 'autre', recolteId: null, stockLieType: null, laitCruLitres: 0.5 }],
       ['13', { categorie: null, recolteId: null, stockLieType: null, laitCruLitres: null }],
     ])
     const cat = (id: string) => categorieFecLienStock({ articleStockType: 'boutique', articleStockId: id }, { produitsBoutique })
     expect(['7', '8', '9', '10', '11', '12', '13', '14'].map(cat))
-      .toEqual(['miel', 'legumes', 'produits_transformes', 'autre', 'autre', 'produits_transformes', null, null])
+      .toEqual(['miel', 'legumes', 'produits_transformes', 'autre', 'autre', 'transformations', null, null])
+    expect(compteVente('transformations').num).toBe('701500')
   })
 
   it('sans lien, ou avec un type inconnu, rien n’est décidé', () => {
@@ -199,10 +201,42 @@ describe('classement FEC par le lien de stock de la ligne', () => {
     expect(total.map((l) => [l.categorie, l.montantHT])).toEqual([['legumes', 12], ['produits_transformes', 23]])
   })
 
-  it('la répartition garde la somme exacte et donne le reste à la plus grosse part', () => {
-    const parts = repartirAuProrata(10, [1, 1, 1])
-    expect(parts).toEqual([3.34, 3.33, 3.33])
+  it('un avoir total rend à chaque compte ses HT et TVA d’origine, en neuf lignes ou en une seule (FB-6D87VD)', () => {
+    const huitLegumes = Array.from({ length: 8 }, () => ({ ...ligne('Légumes', 3.5), montantTVA: 0.19 }))
+    const lignes = [...huitLegumes, { ...ligne('Fruits', 28), montantTVA: 1.54 }]
+    const origine = lignesFacturePourFec({ id: 79, lignes }, vide)
+    const parCompte = (avoir: typeof lignes) => {
+      const totaux: Record<string, [number, number]> = {}
+      for (const l of lignesFacturePourFec({ id: 93, lignes: avoir }, vide, origine)) {
+        const t = totaux[l.categorie] ??= [0, 0]
+        t[0] = Math.round((t[0] + l.montantHT) * 100) / 100; t[1] = Math.round((t[1] + l.montantTVA) * 100) / 100
+      }
+      return totaux
+    }
+    const attendu = { legumes: [28, 1.52], fruits: [28, 1.54] }
+    expect(parCompte(lignes.map((l) => ({ ...l, description: 'Retour' })))).toEqual(attendu)
+    expect(parCompte([{ ...ligne('Retour', 56), montantTVA: 3.06 }])).toEqual(attendu)
+  })
+
+  it('la répartition garde la somme exacte, sans part de signe opposé ; les centimes restants vont aux plus grands restes (FB-VSHR71)', () => {
+    expect(repartirAuProrata(10, [1, 1, 1])).toEqual([3.34, 3.33, 3.33])
     expect(repartirAuProrata(-7, [12, 23])).toEqual([-2.4, -4.6])
+    expect(repartirAuProrata(-0.1, Array(20).fill(2.11))).toEqual([...Array(10).fill(-0.01), ...Array(10).fill(0)])
+    expect(repartirAuProrata(0, [12, 23])).toEqual([0, 0])
+    // 0,5 / 1 / 0,5 centime : à restes égaux, la plus grosse part d'abord, puis l'ordre.
+    expect(repartirAuProrata(0.02, [1, 2, 1])).toEqual([0.01, 0.01, 0])
+    expect(repartirAuProrata(0.03, [1, 1, 4])).toEqual([0.01, 0, 0.02])
     expect(() => repartirAuProrata(1, [0])).toThrow()
+    let graine = 7
+    const tirer = (n: number) => { graine = (graine * 48271) % 2147483647; return graine % n }
+    for (let essai = 0; essai < 300; essai++) {
+      const poids = Array.from({ length: 1 + tirer(25) }, () => (1 + tirer(5000)) / 100)
+      const somme = poids.reduce((s, p) => s + Math.round(p * 100), 0)
+      expect(repartirAuProrata(somme / 100, poids)).toEqual(poids)
+      const total = tirer(somme) * (tirer(2) ? 1 : -1)
+      const parts = repartirAuProrata(total / 100, poids)
+      expect(parts.reduce((s, p) => s + Math.round(p * 100), 0)).toBe(total || 0)
+      expect(parts.every((p, i) => p * total >= 0 && Math.abs(p * 100 - (total * poids[i] * 100) / somme) < 1)).toBe(true)
+    }
   })
 })

@@ -6,10 +6,15 @@
  */
 
 import * as React from "react"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useDevise } from "@/hooks/use-devise"
-import { formatMontantDevise } from "@/lib/format-utils"
+import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
+import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
+import { RevenusADeduire, type CategorieADeduire } from "@/components/comptabilite/RevenusADeduire"
 import { deviseCommuneDesSeries, libellesTotauxParDevise } from "@/lib/comptabilite/totaux-devise"
 import { chargerStatsComptables } from "@/lib/comptabilite/stats-client"
+import { raisonSansMarge } from "@/lib/comptabilite/taux-marge"
+import { mentionCoutsInternes } from "@/lib/comptabilite/rapport-devises"
 import type { Devise } from "@/lib/territoires"
 import { PageEntete, ConteneurPage } from "@/components/shell/PageEntete"
 import Link from "next/link"
@@ -181,6 +186,8 @@ interface ComptaStats {
       depensesSsot: number
       depensesSommeModules: number
       depensesEcart: number
+      depensesAnalytiques?: number | null
+      depensesAnalytiquesParDevise?: TotalDeviseApi[]
     }
     // YTD vs YTD année dernière (cf. src/lib/kpi/compta.ts).
     revenusAnneePrecedente: number | null
@@ -206,6 +213,7 @@ interface ComptaStats {
     mensuel: { mois: string; revenus: number | null; depenses: number | null; benefice: number | null }[]
     // `montant: null` : le graphique compte deux devises (lot devise-totaux-api).
     revenusParCategorie: { categorie: string; montant: number | null; montantParDevise?: TotalDeviseApi[]; couleur: string }[]
+    revenusADeduire?: CategorieADeduire[]
     depensesParCategorie: { categorie: string; montant: number | null; montantParDevise?: TotalDeviseApi[]; couleur: string }[]
     parModule: { module: string; revenus: number | null; revenusParDevise?: TotalDeviseApi[]; depenses: number | null; depensesParDevise?: TotalDeviseApi[]; benefice: number | null }[]
   }
@@ -242,6 +250,7 @@ interface ComptaStats {
 
 export default function DashboardComptabilite() {
   const devise = useDevise()
+  const peutEcrire = usePeutEcrire()
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
   // Un total par devise, jamais additionnés ni réétiquetés (lot devise-totaux-api).
   // Une ligne par devise seulement quand il y en a plusieurs : un total unique
@@ -296,8 +305,8 @@ export default function DashboardComptabilite() {
   // (sinon la salve « année par défaut » peut écraser celle de l'année choisie).
   const [yearHydrated, setYearHydrated] = React.useState(false)
   React.useEffect(() => {
-    const stored = window.localStorage.getItem("gleba_compta_year")
-    if (stored && /^\d{4}$/.test(stored)) {
+    const stored = lireAnneeMemorisee(window.localStorage.getItem("gleba_compta_year"))
+    if (stored) {
       const y = parseInt(stored, 10)
       if (y !== selectedYear) setSelectedYear(y)
     }
@@ -307,7 +316,7 @@ export default function DashboardComptabilite() {
   }, [])
   React.useEffect(() => {
     // Ne persiste qu'après la lecture initiale, sinon le fallback écrase la préférence.
-    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", String(selectedYear))
+    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", anneeAMemoriser(selectedYear))
   }, [yearHydrated, selectedYear])
 
   // Années disponibles
@@ -355,9 +364,9 @@ export default function DashboardComptabilite() {
       <div className="fixed inset-0 dot-grid opacity-40 pointer-events-none" aria-hidden="true" />
       <AppHeader current="comptabilite" />
       <PageEntete id="comptabilite" actions={<div className="flex flex-wrap items-center gap-2">
-            <Button asChild size="sm" className="bg-blue-600 hover:bg-blue-700">
-              <Link href="/comptabilite/transactions">Nouvelle transaction</Link>
-            </Button>
+            {peutEcrire && <Button asChild size="sm" className="bg-blue-600 hover:bg-blue-700">
+              <Link href="/comptabilite/transactions?tab=saisie">Nouvelle transaction</Link>
+            </Button>}
             <Select
               value={selectedYear.toString()}
               onValueChange={(value) => setSelectedYear(parseInt(value))}
@@ -484,13 +493,16 @@ export default function DashboardComptabilite() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <p className="text-3xl font-bold" title={data.stats.margePercent === null ? "Marge indisponible : montants en devises différentes" : "Marge nette en %"}>
-                    {data.stats.margePercent === null ? '—' : `${data.stats.margePercent}%`}
+                  <p className="text-3xl font-bold" title={data.stats.margePercent === null ? undefined : "Marge nette en %"}>
+                    {data.stats.margePercent === null ? '—' : `${formatNombre(data.stats.margePercent, 1)} %`}
                   </p>
+                  {data.stats.margePercent === null && <p className="mt-1 text-xs opacity-80">{raisonSansMarge(data.stats)}</p>}
                 </CardContent>
               </Card>
             </>
-          ) : null}
+          ) : (
+            <p role="alert" className="lg:col-span-4 text-red-700">Impossible de charger les chiffres de {selectedYear}. Actualisez la page.</p>
+          )}
         </div>
 
         {/* Alertes */}
@@ -677,6 +689,7 @@ export default function DashboardComptabilite() {
                     Aucun revenu enregistré
                   </div>
                 )}
+                <RevenusADeduire categories={data.charts.revenusADeduire} />
               </CardContent>
             </Card>
 
@@ -723,6 +736,7 @@ export default function DashboardComptabilite() {
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">Résultat par module</CardTitle>
+                {mentionCoutsInternes(data.stats.coherenceCheck) && <p className="text-sm text-muted-foreground">{mentionCoutsInternes(data.stats.coherenceCheck)}</p>}
               </CardHeader>
               <CardContent>
                 {deviseParModule === null || data.charts.parModule.some(m => m.revenus === null || m.depenses === null) ? (

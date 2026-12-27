@@ -18,6 +18,7 @@ import type { MeteoActuelle, MeteoPrevision } from "@/lib/meteo"
 import { DUREE_CULTURE_DEFAUT } from "@/lib/plan-croissance"
 import { jourLocalISO } from "@/lib/jour-civil"
 import type { AlerteMeteoNotification, AlerteUrgente, TypeAlerteMeteo } from "./types"
+import { formatNombre } from "@/lib/format-utils"
 
 export const SEUILS_METEO = {
   gel: { tempMin: 0, danger: -3 },
@@ -63,13 +64,13 @@ export function detecterAlertesMeteo(
     const jour = previsions[i]
     if (!jour) continue
 
-    // ── Gel ──
-    if (jour.tempMin <= seuilGel) {
+    // ── Gel ── (une température absente n'est pas 0 °C : `null <= 0` est vrai)
+    if (Number.isFinite(jour.tempMin) && jour.tempMin <= seuilGel) {
       alertes.push({
         type: "gel",
         date: jour.date,
         niveau: jour.tempMin <= SEUILS_METEO.gel.danger ? "danger" : "attention",
-        message: `Risque de gel : ${jour.tempMin}°C prévu`,
+        message: `Risque de gel : ${formatNombre(jour.tempMin, 1)}°C prévu`,
         details:
           jour.tempMin <= SEUILS_METEO.gel.danger
             ? "Gel sévère annoncé. Protéger les cultures sensibles (voile d'hivernage, paillage, tunnel). Risque fort pour les semis récents et les arbres en floraison."
@@ -84,7 +85,7 @@ export function detecterAlertesMeteo(
         type: "canicule",
         date: jour.date,
         niveau: jour.tempMax >= SEUILS_METEO.canicule.danger ? "danger" : "attention",
-        message: `Canicule : ${jour.tempMax}°C prévu`,
+        message: `Canicule : ${formatNombre(jour.tempMax, 1)}°C prévu`,
         details:
           "Augmenter la fréquence d'irrigation, ombrer les cultures sensibles (salades, épinards). Arroser tôt le matin ou le soir pour limiter l'évaporation.",
         key: `canicule:${jour.date}`,
@@ -110,7 +111,7 @@ export function detecterAlertesMeteo(
         type: "pluie",
         date: jour.date,
         niveau: jour.precipitation >= SEUILS_METEO.pluieAbondante.danger ? "danger" : "attention",
-        message: `Pluie abondante : ${jour.precipitation} mm prévus`,
+        message: `Pluie abondante : ${formatNombre(jour.precipitation, 1)} mm prévus`,
         details:
           "Reporter les semis et plantations si possible ; surveiller l'engorgement des planches et la sensibilité des jeunes plants. L'irrigation des prochains jours sera probablement inutile.",
         key: `pluie:${jour.date}`,
@@ -510,6 +511,6 @@ export function fusionnerStocksBas(...listes: StockBasDetecte[][]): StockBasDete
  */
 export function formaterStockBas(stock: StockBasDetecte): string {
   const pct = Math.round(stock.ratio * 100)
-  return `${stock.nom} : ${stock.quantite} ${stock.unite} (seuil ${stock.seuilMin} ${stock.unite}, ${pct}%)`
+  return `${stock.nom} : ${formatNombre(stock.quantite, 3)} ${stock.unite} (seuil ${formatNombre(stock.seuilMin, 3)} ${stock.unite}, ${pct}%)`
 }
 

@@ -170,7 +170,7 @@ export default function NewRotationPage() {
       {/* Content */}
       <main className="container mx-auto px-4 py-6 max-w-3xl">
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+          <form onSubmit={form.handleSubmit(onSubmit)} onChange={() => setSubmitError(null)} className="space-y-6">
             {/* Identification */}
             <Card>
               <CardHeader>

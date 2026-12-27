@@ -69,6 +69,14 @@ export function libelleJourCivil(
   return new Date(`${jour}T12:00:00.000Z`).toLocaleDateString("fr-FR", { ...options, timeZone: "UTC" })
 }
 
+/** « 1er janvier 2027 » : `Intl` écrit « 1 janvier 2027 ». */
+export function jourEnLettres(
+  date: Date | string | null | undefined,
+  options: Intl.DateTimeFormatOptions = { day: "numeric", month: "long", year: "numeric" },
+): string | null {
+  return libelleJourCivil(date, options)?.replace(/^1(?= |$)/, "1er") ?? null
+}
+
 /**
  * Date à ÉCRIRE pour un jour seul : minuit UTC du jour civil de `date` (règle
  * `jourCivilStocke`), la forme qu'écrit une saisie « AAAA-MM-JJ ».

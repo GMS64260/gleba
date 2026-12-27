@@ -5,8 +5,9 @@
  * arbres), du plus pressé au moins pressé. Fonction PURE.
  */
 import { debutDeJour, libelleCourtOperation, libelleFenetre, statutOperationArbre } from "@/lib/operation-arbre-statut"
+import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
 
-export interface OperationArbreAccueil {
+export interface OperationArbreAccueil extends LigneCiblee {
   id: number
   type: string
   description: string | null
@@ -15,7 +16,6 @@ export interface OperationArbreAccueil {
   dateLimite: Date | string | null
   abandonneeLe: Date | string | null
   fait: boolean
-  arbre: { id: number; nom: string }
 }
 
 export interface LotVergerAccueil {
@@ -23,7 +23,7 @@ export interface LotVergerAccueil {
   libelle: string
   type: string
   nbArbres: number
-  /** Trois premiers noms d'arbres, pour la métadonnée. */
+  /** Trois premiers noms d'arbres ou de lots, pour la métadonnée. */
   arbres: string[]
   fenetre: string | null
   /** Échéance la plus proche du lot (ISO), null sans date. */
@@ -39,6 +39,7 @@ export interface VergerAccueil {
 export function regrouperLotsVerger(operations: readonly OperationArbreAccueil[], maintenant: Date = new Date()): VergerAccueil {
   const aujourdhui = debutDeJour(maintenant)
   const lots = new Map<string, LotVergerAccueil & { echeanceDate: Date | null }>()
+  const arbresComptes = new Map<string, Set<string>>()
   let aVenir = 0
   let aFaire = 0
   for (const op of operations) {
@@ -52,20 +53,28 @@ export function regrouperLotsVerger(operations: readonly OperationArbreAccueil[]
     const libelle = libelleCourtOperation(op.description)
     const cle = `${op.type}|${libelle}`
     const echeance = op.dateLimite ? new Date(op.dateLimite) : op.datePrevue ? new Date(op.datePrevue) : null
+    // Un rang de vingt arbres compte pour vingt, une seule fois.
+    const cible = cibleDe(op)
     const existant = lots.get(cle)
     if (existant) {
-      existant.nbArbres += 1
-      if (existant.arbres.length < 3) existant.arbres.push(op.arbre.nom)
+      // Deux contrôles prévus sur un pommier ne font pas deux arbres.
+      const comptes = arbresComptes.get(cle)!
+      if (!comptes.has(cible.cle)) {
+        comptes.add(cible.cle)
+        existant.nbArbres += cible.effectif
+        if (existant.arbres.length < 3) existant.arbres.push(cible.nom)
+      }
       if (echeance && (!existant.echeanceDate || echeance < existant.echeanceDate)) existant.echeanceDate = echeance
       existant.enRetard = existant.enRetard || statut === "en_retard"
       continue
     }
+    arbresComptes.set(cle, new Set([cible.cle]))
     lots.set(cle, {
       cle,
       libelle,
       type: op.type,
-      nbArbres: 1,
-      arbres: [op.arbre.nom],
+      nbArbres: cible.effectif,
+      arbres: [cible.nom],
       fenetre: libelleFenetre(op.fenetreDebut, op.dateLimite),
       echeance: null,
       echeanceDate: echeance,

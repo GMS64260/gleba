@@ -6,6 +6,9 @@ vi.mock('@/lib/prisma', () => ({ default: {
   exploitation: { findUnique: m.exploitation }, facture: { findFirst: m.facture },
 } }))
 
+// L'acompte reçu est rejoué sur base réelle par `encaissement-facture.integration.test.ts`.
+vi.mock('@/lib/comptabilite/encaissement-facture', () => ({ lireEncaissementFacture: async () => null }))
+
 import { dessinerFacture } from '@/lib/facture-pdf'
 import { donneesFactureStructuree, emetteurDeFacture, preparerExportFacture, type FacturePourExport } from '@/lib/facture-structuree'
 import { chargerCible } from '@/lib/commercial/envois'
@@ -102,5 +105,23 @@ describe('monnaie datée des éditions et pièces jointes de factures', () => {
     expect(textesPdf(recente, identite)).toContain('106 F')
     const brouillon = { ...recente, statut: 'brouillon', emetteurSnapshot: null }
     expect((await emetteurDeFacture(brouillon, 'ferme'))?.devise).toBe('XPF')
+  })
+})
+
+describe('avoir qui solde un taux (FB-X59O1W)', () => {
+  // Huit lignes de 3,50 € HT à 5,5 % font 28 € et 1,52 € de TVA. Après un
+  // premier avoir de 13,99 € et 0,77 €, le reste exact est 14,01 € et 0,75 €,
+  // à deux centimes du taux.
+  it.each(['UBL', 'Factur-X'] as const)('%s porte la TVA enregistrée du dernier avoir', async (format) => {
+    const avoir = {
+      ...ancienne, id: 3, numero: 'AV-2026-0002', type: 'avoir', factureOrigineId: 1, totalHT: 14.01, totalTVA: 0.75, totalTTC: 14.76,
+      lignes: [{ ...ancienne.lignes[0], prixUnitaire: 14.01, montantHT: 14.01, montantTVA: 0.75, montantTTC: 14.76 }],
+    } as FacturePourExport
+    const preparation = await preparerExportFacture(avoir, 'ferme', format)
+    if (!preparation.ok) throw new Error(preparation.error)
+    const xml = format === 'UBL' ? buildUblInvoice(preparation.donnees) : buildCiiInvoice(preparation.donnees)
+    for (const [balise, montant] of format === 'UBL' ? [['cbc:TaxableAmount currencyID="EUR"', '14.01'], ['cbc:TaxAmount currencyID="EUR"', '0.75']] : [['ram:BasisAmount', '14.01'], ['ram:CalculatedAmount', '0.75']]) {
+      expect(xml).toContain(`<${balise}>${montant}</`)
+    }
   })
 })

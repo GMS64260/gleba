@@ -5,8 +5,10 @@
  * Analyse de la rentabilité par espece et par culture
  */
 
+import { comparerTexte } from "@/lib/recherche/texte"
 import * as React from "react"
 import { useDevise } from "@/hooks/use-devise"
+import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
 import { formatMontantDevise } from "@/lib/format-utils"
 import Link from "next/link"
 import { getAvailableYears } from "@/components/year-selector"
@@ -24,12 +26,10 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  PieChart,
-  Pie,
-  Cell,
   Legend,
 } from "recharts"
 import { ResponsiveContainer } from "@/components/ui/responsive-container"
+import { RepartitionCouts } from "@/components/comptabilite/RepartitionCouts"
 import {
   Sprout,
   TreeDeciduous,
@@ -50,6 +50,11 @@ import {
 } from "lucide-react"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import { formatQuantite, formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
+import { arrondiEuros } from "@/lib/comptabilite/arrondi"
+import type { CoutsParPoste } from "@/lib/comptabilite/postes-couts"
+import type { VentesUnite } from "@/lib/comptabilite/revenus-cultures"
+import { uniteAccordee } from "@/lib/comptabilite/unites-facture"
+import { texteSemencesAPreciser, type SemencesAPreciser } from "@/lib/semences/cout-semis"
 
 
 // ============================================================
@@ -70,11 +75,15 @@ interface EspeceData {
   coutMainOeuvre: number
   coutTotal: number
   margeBrute: number
-  margePercent: number
+  margePercent: number | null
   /** Unité des quantités et des ratios (kg, tige, pièce, botte). */
   unite?: UniteQuantite
-  coutUnitaire: number
-  prixMoyenUnitaire: number
+  /** `null` : récoltée dans deux unités, le coût d'une seule serait faux. */
+  coutUnitaire: number | null
+  /** `null` : aucune quantité vendue dans cette unité. */
+  prixMoyenUnitaire: number | null
+  /** Ventes unité par unité (une culture peut se vendre à la pièce et au kilo). */
+  ventesParUnite?: VentesUnite[]
   heuresTravaillees: number
   rendement: number
 }
@@ -84,6 +93,8 @@ interface CultureData {
   especeId: string
   especeNom?: string
   variete: string | null
+  /** Coût des semences estimé, ou inconnu et compté 0 €. */
+  semencesAPreciser?: SemencesAPreciser | null
   plancheNom: string | null
   surface: number
   production: number
@@ -95,28 +106,27 @@ interface CultureData {
   coutMainOeuvre: number
   coutTotal: number
   margeBrute: number
-  margePercent: number
+  margePercent: number | null
   /** Unité des quantités et des ratios (kg, tige, pièce, botte). */
   unite?: UniteQuantite
-  coutUnitaire: number
-  prixMoyenUnitaire: number
+  /** `null` : récoltée dans deux unités, le coût d'une seule serait faux. */
+  coutUnitaire: number | null
+  /** `null` : aucune quantité vendue dans cette unité. */
+  prixMoyenUnitaire: number | null
+  /** Ventes unité par unité (une culture peut se vendre à la pièce et au kilo). */
+  ventesParUnite?: VentesUnite[]
   heuresTravaillees: number
   rendement: number
 }
 
-interface Totaux {
+interface Totaux extends Partial<CoutsParPoste> {
   revenus: number
   coutTotal: number
-  // TICKET cmsoez28o — dépenses comptables SSOT (dashboard Comptabilité),
-  // exposées par la lib pour afficher l'écart avec les coûts analytiques.
+  // Dépenses du tableau de bord (cmsoez28o) : le coût total les compte toutes.
   // Optionnel pour tolérer une réponse d'une version antérieure de l'API.
   depensesComptables?: number
-  coutSemences: number
-  coutIntrants: number
-  coutFertilisation: number
-  coutMainOeuvre: number
   margeBrute: number
-  margePercent: number
+  margePercent: number | null
   /** Part en kilos seulement : afficher `productionParUnite` (QA cmvge3bqj). */
   production: number
   productionParUnite?: QuantiteParUnite
@@ -158,7 +168,7 @@ interface CoutsData {
     revenus: number
     coutTotal: number
     margeBrute: number
-    margePercent: number
+    margePercent: number | null
     production: number
     productionParUnite?: QuantiteParUnite
     surface: number
@@ -180,21 +190,55 @@ interface CoutsData {
 const formatNumber = (value: number, decimals = 1) =>
   new Intl.NumberFormat("fr-FR", { maximumFractionDigits: decimals }).format(value)
 
-const getMargeColorBg = (percent: number) => {
+/** Sans recette, le taux ne se calcule pas : « — », sans couleur d'alerte (FB-9IVY7V). */
+const formatTaux = (percent: number | null) => percent === null ? "—" : `${formatNumber(percent)} %`
+
+const getMargeColorBg = (percent: number | null) => {
+  if (percent === null) return "bg-slate-100 text-slate-600"
   if (percent > 30) return "bg-green-100 text-green-700"
   if (percent >= 10) return "bg-amber-100 text-amber-700"
   return "bg-red-100 text-red-700"
 }
 
-const COST_COLORS = {
-  semences: "#22c55e",
-  intrants: "#3b82f6",
-  fertilisation: "#f59e0b",
-  mainOeuvre: "#8b5cf6",
-}
+/** « inconnu et non compté pour 2 cultures, estimé pour 1 culture », ou vide quand le coût des semences est sûr (FB-X7RLIX). */
+const resumeSemences = (cultures: CultureData[]) =>
+  ([["inconnu", "inconnu et non compté"], ["estimation", "estimé"]] as const).flatMap(([etat, texte]) => {
+    const n = cultures.filter((c) => c.semencesAPreciser?.etat === etat).length
+    return n ? [`${texte} pour ${n} culture${n > 1 ? "s" : ""}`] : []
+  }).join(", ")
 
 type SortKey = keyof EspeceData
 type SortDir = "asc" | "desc"
+
+/**
+ * En-tête de colonne triable. Déclaré hors de la page : recréé à chaque rendu, le
+ * bouton était remonté au clic et le clavier perdait sa place.
+ */
+function SortHeader({ label, field, tri, className = "" }: {
+  label: string
+  field: SortKey
+  tri: { cle: SortKey; sens: SortDir; changer: (cle: SortKey) => void }
+  className?: string
+}) {
+  const actif = tri.cle === field
+  return (
+    <TableHead
+      className={`select-none hover:bg-slate-50 ${className}`}
+      aria-sort={actif ? (tri.sens === "asc" ? "ascending" : "descending") : undefined}
+    >
+      <button
+        type="button"
+        onClick={() => tri.changer(field)}
+        // Déjà visible de deux pixels, l'en-tête ne défilait pas : au téléphone, le clavier avançait à l'aveugle.
+        onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
+        className="flex w-full items-center gap-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {label}
+        <ArrowUpDown className={`h-3 w-3 ${actif ? "text-blue-600" : "text-slate-400"}`} aria-hidden="true" />
+      </button>
+    </TableHead>
+  )
+}
 
 // ============================================================
 // Component
@@ -218,8 +262,8 @@ export default function CoutsProductionPage() {
   // (sinon la salve « année par défaut » peut écraser celle de l'année choisie).
   const [yearHydrated, setYearHydrated] = React.useState(false)
   React.useEffect(() => {
-    const stored = window.localStorage.getItem("gleba_compta_year")
-    if (stored && /^\d{4}$/.test(stored)) {
+    const stored = lireAnneeMemorisee(window.localStorage.getItem("gleba_compta_year"))
+    if (stored) {
       const y = parseInt(stored, 10)
       setSelectedYear((prev) => (y !== prev ? y : prev))
     }
@@ -228,7 +272,7 @@ export default function CoutsProductionPage() {
   }, [])
   React.useEffect(() => {
     // Ne persiste qu'après la lecture initiale, sinon le fallback écrase la préférence.
-    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", String(selectedYear))
+    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", anneeAMemoriser(selectedYear))
   }, [yearHydrated, selectedYear])
 
   // QA Camille 2026-05-15 — bonus : plage factorisée [N+1 … N-4]
@@ -272,16 +316,21 @@ export default function CoutsProductionPage() {
       setSortDir(sortDir === "asc" ? "desc" : "asc")
     } else {
       setSortKey(key)
-      setSortDir("desc")
+      setSortDir(key === "especeId" ? "asc" : "desc")
     }
   }
 
   const sortedEspeces = React.useMemo(() => {
     if (!data?.parEspece) return []
+    const sens = sortDir === "asc" ? 1 : -1
     return [...data.parEspece].sort((a, b) => {
-      const aVal = a[sortKey] as number
-      const bVal = b[sortKey] as number
-      return sortDir === "asc" ? aVal - bVal : bVal - aVal
+      // Le nom affiché : l'identifiant d'une espèce personnelle est un code (FB-MOTQG6).
+      if (sortKey === "especeId") return sens * comparerTexte(a.especeNom ?? a.especeId, b.especeNom ?? b.especeId)
+      const x = a[sortKey] as number | null | undefined
+      const y = b[sortKey] as number | null | undefined
+      // Une valeur qui ne se calcule pas reste en bas, dans les deux sens.
+      if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1
+      return sens * (x - y)
     })
   }, [data?.parEspece, sortKey, sortDir])
 
@@ -306,18 +355,6 @@ export default function CoutsProductionPage() {
       }))
   }, [data?.parEspece])
 
-  // Chart data: Cost breakdown pie
-  const costBreakdownData = React.useMemo(() => {
-    if (!data?.totaux) return []
-    const items = [
-      { name: "Semences", value: data.totaux.coutSemences, color: COST_COLORS.semences },
-      { name: "Intrants", value: data.totaux.coutIntrants, color: COST_COLORS.intrants },
-      { name: "Fertilisation", value: data.totaux.coutFertilisation, color: COST_COLORS.fertilisation },
-      { name: "Main d'oeuvre", value: data.totaux.coutMainOeuvre, color: COST_COLORS.mainOeuvre },
-    ]
-    return items.filter(i => i.value > 0)
-  }, [data?.totaux])
-
   // Graphique coût vs prix, PAR UNITÉ. Deux espèces comptées différemment ne se
   // comparent pas d'un coup d'œil (un euro la tige n'est pas un euro le kilo) :
   // l'unité est donc écrite dans le nom de la ligne au lieu d'être passée sous
@@ -325,7 +362,7 @@ export default function CoutsProductionPage() {
   const profitabilityData = React.useMemo(() => {
     if (!data?.parEspece) return []
     return data.parEspece
-      .filter(e => e.production > 0 && (e.coutUnitaire > 0 || e.prixMoyenUnitaire > 0))
+      .filter(e => e.production > 0 && e.coutUnitaire !== null && (e.coutUnitaire > 0 || (e.prixMoyenUnitaire ?? 0) > 0))
       .map(e => {
         const unite = e.unite ?? "kg"
         const suffixe = unite === "kg" ? "" : ` (${libelleUniteQuantite(unite, 1)})`
@@ -333,25 +370,24 @@ export default function CoutsProductionPage() {
           name: `${e.especeNom ?? e.especeId}${suffixe}`,
           coutKg: e.coutUnitaire,
           prixKg: e.prixMoyenUnitaire,
-          margeKg: e.prixMoyenUnitaire - e.coutUnitaire,
+          margeKg: (e.prixMoyenUnitaire ?? 0) - (e.coutUnitaire ?? 0),
         }
       })
       .sort((a, b) => b.margeKg - a.margeKg)
       .slice(0, 15)
   }, [data?.parEspece])
 
-  // Sortable column header
-  const SortHeader = ({ label, field, className = "" }: { label: string; field: SortKey; className?: string }) => (
-    <TableHead
-      className={`cursor-pointer select-none hover:bg-slate-50 ${className}`}
-      onClick={() => handleSort(field)}
-    >
-      <div className="flex items-center gap-1">
-        {label}
-        <ArrowUpDown className={`h-3 w-3 ${sortKey === field ? "text-blue-600" : "text-slate-400"}`} />
-      </div>
-    </TableHead>
-  )
+  const semencesAPreciser = resumeSemences(data?.parCulture ?? [])
+
+  /** Part du coût total qui n'est dans aucune dépense : ce qui a été semé, épandu, mangé ou soigné sans achat. */
+  const sansAchat = arrondiEuros((data?.totaux.coutTotal ?? 0) - (data?.totaux.depensesComptables ?? 0))
+
+  /** Prix moyen d'une unité de vente : les ventes d'une autre unité n'y entrent pas (FB-YBJ1JF). */
+  const textePrix = (v: VentesUnite) => v.prixMoyen === null
+    ? `${uniteAccordee(v.unite, 1)} : prix indisponible`
+    : `${formatMontant(v.prixMoyen)}/${uniteAccordee(v.unite, 1)}`
+
+  const tri = { cle: sortKey, sens: sortDir, changer: handleSort }
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 via-slate-50 to-slate-50">
@@ -360,15 +396,15 @@ export default function CoutsProductionPage() {
 
       <main className="container mx-auto px-4 py-8 max-w-[1600px]">
         {/* Title + Back + Year selector */}
-        <div className="flex items-center justify-between mb-6">
-          <div className="flex items-center gap-3">
-            <Link href="/comptabilite">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <Link href="/comptabilite" className="shrink-0">
               <Button variant="ghost" size="sm">
                 <ArrowLeft className="h-4 w-4 mr-2" />
                 Comptabilité
               </Button>
             </Link>
-            <div className="w-10 h-10 rounded-lg bg-teal-100 flex items-center justify-center">
+            <div className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-teal-100 sm:flex">
               <BarChart3 className="h-5 w-5 text-teal-700" />
             </div>
             <h1 className="text-xl font-semibold text-slate-800">Coûts de production</h1>
@@ -452,6 +488,7 @@ export default function CoutsProductionPage() {
               </Card>
 
               <Card className={`bg-gradient-to-br ${
+                data.totaux.margePercent === null ? "from-slate-500 to-slate-600" :
                 data.totaux.margePercent > 30 ? "from-teal-500 to-teal-600" :
                 data.totaux.margePercent >= 10 ? "from-amber-500 to-amber-600" :
                 "from-red-500 to-red-600"
@@ -462,9 +499,10 @@ export default function CoutsProductionPage() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <p className="text-3xl font-bold">{formatNumber(data.totaux.margePercent)}%</p>
+                  <p className="text-3xl font-bold">{formatTaux(data.totaux.margePercent)}</p>
                   <p className="text-sm text-white/80 mt-1">
-                    {data.totaux.margePercent > 30 ? "Bonne rentabilité" :
+                    {data.totaux.margePercent === null ? "Sans recette, le taux ne se calcule pas" :
+                     data.totaux.margePercent > 30 ? "Bonne rentabilité" :
                      data.totaux.margePercent >= 10 ? "Rentabilité moyenne" :
                      "Rentabilité faible"}
                   </p>
@@ -541,6 +579,14 @@ export default function CoutsProductionPage() {
               <CardDescription>
                 Cliquez sur une espèce pour voir le détail par culture
               </CardDescription>
+              {semencesAPreciser && (
+                <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
+                  Coût des semences {semencesAPreciser}. Ouvrez une espèce pour voir ce qui manque, ou{" "}
+                  <Link href="/comptabilite/transactions?tab=saisie&type=depense" className="font-medium underline underline-offset-2">
+                    enregistrez vos achats de semences
+                  </Link>.
+                </p>
+              )}
             </CardHeader>
             {/* TICKET cmsof7s3n — mobile 375px : le tableau (12 colonnes,
                 ~637px incompressibles) doit défiler DANS sa carte, pas pousser
@@ -553,20 +599,20 @@ export default function CoutsProductionPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-8" />
-                    <SortHeader label="Espèce" field="especeId" />
-                    <SortHeader label="Surface (m²)" field="surface" className="text-right" />
-                    <SortHeader label="Production" field="production" className="text-right" />
-                    <SortHeader label="Rdt /m²" field="rendement" className="text-right" />
-                    <SortHeader label="Revenus" field="revenus" className="text-right" />
-                    <SortHeader label="Coûts" field="coutTotal" className="text-right" />
-                    <SortHeader label="Marge" field="margeBrute" className="text-right" />
-                    <SortHeader label="Marge %" field="margePercent" className="text-right" />
+                    <SortHeader tri={tri} label="Espèce" field="especeId" />
+                    <SortHeader tri={tri} label="Surface (m²)" field="surface" className="text-right" />
+                    <SortHeader tri={tri} label="Production" field="production" className="text-right" />
+                    <SortHeader tri={tri} label="Rdt /m²" field="rendement" className="text-right" />
+                    <SortHeader tri={tri} label="Revenus" field="revenus" className="text-right" />
+                    <SortHeader tri={tri} label="Coûts" field="coutTotal" className="text-right" />
+                    <SortHeader tri={tri} label="Marge" field="margeBrute" className="text-right" />
+                    <SortHeader tri={tri} label="Marge %" field="margePercent" className="text-right" />
                     {/* « /kg » était faux dès qu'une espèce se compte en
                         tiges, en pièces ou en bottes : l'unité est écrite sur
                         chaque ligne (2026-08-20). */}
-                    <SortHeader label="Coût/unité" field="coutUnitaire" className="text-right" />
-                    <SortHeader label="Prix/unité" field="prixMoyenUnitaire" className="text-right" />
-                    <SortHeader label="Heures" field="heuresTravaillees" className="text-right" />
+                    <SortHeader tri={tri} label="Coût/unité" field="coutUnitaire" className="text-right" />
+                    <SortHeader tri={tri} label="Prix/unité" field="prixMoyenUnitaire" className="text-right" />
+                    <SortHeader tri={tri} label="Heures" field="heuresTravaillees" className="text-right" />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -577,11 +623,19 @@ export default function CoutsProductionPage() {
                         onClick={() => setExpandedEspece(expandedEspece === espece.especeId ? null : espece.especeId)}
                       >
                         <TableCell className="w-8">
-                          {expandedEspece === espece.especeId ? (
-                            <ChevronDown className="h-4 w-4 text-teal-600" />
-                          ) : (
-                            <ChevronRight className="h-4 w-4 text-slate-400" />
-                          )}
+                          {/* Pour le clavier : son clic remonte à la ligne, qui ouvre le détail. */}
+                          <button
+                            type="button"
+                            aria-expanded={expandedEspece === espece.especeId}
+                            aria-label={`Détail des cultures de ${espece.especeNom ?? espece.especeId}`}
+                            className="flex h-6 w-6 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            {expandedEspece === espece.especeId ? (
+                              <ChevronDown className="h-4 w-4 text-teal-600" />
+                            ) : (
+                              <ChevronRight className="h-4 w-4 text-slate-400" />
+                            )}
+                          </button>
                         </TableCell>
                         <TableCell className="font-medium">
                           {espece.especeNom ?? espece.especeId}
@@ -601,14 +655,16 @@ export default function CoutsProductionPage() {
                         </TableCell>
                         <TableCell className="text-right">
                           <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${getMargeColorBg(espece.margePercent)}`}>
-                            {formatNumber(espece.margePercent)}%
+                            {formatTaux(espece.margePercent)}
                           </span>
                         </TableCell>
                         <TableCell className="text-right">
-                          {formatMontant(espece.coutUnitaire)}/{libelleUniteQuantite(espece.unite ?? "kg", 1)}
+                          {espece.coutUnitaire === null || !espece.production ? "-" : `${formatMontant(espece.coutUnitaire)}/${libelleUniteQuantite(espece.unite ?? "kg", 1)}`}
                         </TableCell>
                         <TableCell className="text-right">
-                          {formatMontant(espece.prixMoyenUnitaire)}/{libelleUniteQuantite(espece.unite ?? "kg", 1)}
+                          {espece.ventesParUnite?.length ? espece.ventesParUnite.map((v) => (
+                            <span key={v.unite} className="block whitespace-nowrap">{textePrix(v)}</span>
+                          )) : "-"}
                         </TableCell>
                         <TableCell className="text-right">
                           <span className="flex items-center justify-end gap-1">
@@ -630,6 +686,7 @@ export default function CoutsProductionPage() {
                                 <Button
                                   variant="ghost"
                                   size="sm"
+                                  aria-label={`Fermer le détail de ${espece.especeNom ?? espece.especeId}`}
                                   onClick={(e) => { e.stopPropagation(); setExpandedEspece(null) }}
                                 >
                                   <X className="h-4 w-4" />
@@ -651,7 +708,7 @@ export default function CoutsProductionPage() {
                                   <p className="text-sm font-semibold text-amber-600">{formatMontant(espece.coutFertilisation)}</p>
                                 </div>
                                 <div className="bg-white rounded-lg p-3 border">
-                                  <p className="text-xs text-muted-foreground">Main d&apos;oeuvre</p>
+                                  <p className="text-xs text-muted-foreground">Main d’œuvre</p>
                                   <p className="text-sm font-semibold text-violet-600">{formatMontant(espece.coutMainOeuvre)}</p>
                                 </div>
                               </div>
@@ -681,14 +738,28 @@ export default function CoutsProductionPage() {
                                         <TableCell className="text-sm">{culture.plancheNom || "-"}</TableCell>
                                         <TableCell className="text-right text-sm">{formatNumber(culture.surface)} m²</TableCell>
                                         <TableCell className="text-right text-sm">{formatNumber(culture.production)}</TableCell>
-                                        <TableCell className="text-right text-sm text-green-600">{formatMontant(culture.revenus)}</TableCell>
-                                        <TableCell className="text-right text-sm text-red-600">{formatMontant(culture.coutTotal)}</TableCell>
+                                        <TableCell className="text-right text-sm text-green-600">
+                                          {formatMontant(culture.revenus)}
+                                          {culture.ventesParUnite && culture.ventesParUnite.length > 1 && culture.ventesParUnite.map((v) => (
+                                            <span key={v.unite} className="block text-xs text-muted-foreground">
+                                              {v.prixMoyen !== null && `${formatNumber(v.quantite, 3)} ${uniteAccordee(v.unite, v.quantite)} à `}{textePrix(v)}
+                                            </span>
+                                          ))}
+                                        </TableCell>
+                                        <TableCell className="text-right text-sm text-red-600">
+                                          {formatMontant(culture.coutTotal)}
+                                          {culture.semencesAPreciser && (
+                                            <span className="block text-xs text-muted-foreground">
+                                              semences : {texteSemencesAPreciser(culture.semencesAPreciser)}
+                                            </span>
+                                          )}
+                                        </TableCell>
                                         <TableCell className={`text-right text-sm font-medium ${culture.margeBrute >= 0 ? "text-emerald-600" : "text-orange-600"}`}>
                                           {formatMontant(culture.margeBrute)}
                                         </TableCell>
                                         <TableCell className="text-right">
                                           <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${getMargeColorBg(culture.margePercent)}`}>
-                                            {formatNumber(culture.margePercent)}%
+                                            {formatTaux(culture.margePercent)}
                                           </span>
                                         </TableCell>
                                       </TableRow>
@@ -736,7 +807,7 @@ export default function CoutsProductionPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${getMargeColorBg(data.totauxEspeces.margePercent)}`}>
-                          {formatNumber(data.totauxEspeces.margePercent)}%
+                          {formatTaux(data.totauxEspeces.margePercent)}
                         </span>
                       </TableCell>
                       <TableCell className="text-right">-</TableCell>
@@ -755,7 +826,7 @@ export default function CoutsProductionPage() {
                       <TableCell>
                         Non affecté aux espèces
                         <span className="block text-xs font-normal">
-                          autres modules, ventes non rattachées, charges générales
+                          verger, élevage, frais généraux, travaux et achats sans culture
                         </span>
                       </TableCell>
                       <TableCell className="text-right">-</TableCell>
@@ -792,14 +863,8 @@ export default function CoutsProductionPage() {
                       <TableCell />
                       <TableCell>
                         TOTAL ferme
-                        {/* TICKET cmsoez28o — l'ancien libellé (« aligné sur le
-                            dashboard Comptabilité ») était faux pour les coûts :
-                            seuls les REVENUS reprennent la SSOT du dashboard,
-                            les coûts restent analytiques (saisis dans les
-                            modules, hors dépenses générales non ventilées). */}
                         <span className="block text-xs font-normal text-muted-foreground">
-                          tous modules — revenus alignés sur le dashboard Comptabilité ;
-                          coûts = coûts analytiques saisis dans les modules
+                          tous ateliers et frais généraux
                         </span>
                       </TableCell>
                       <TableCell className="text-right">{formatNumber(data.totaux.surface)}</TableCell>
@@ -817,7 +882,7 @@ export default function CoutsProductionPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${getMargeColorBg(data.totaux.margePercent)}`}>
-                          {formatNumber(data.totaux.margePercent)}%
+                          {formatTaux(data.totaux.margePercent)}
                         </span>
                       </TableCell>
                       <TableCell className="text-right">-</TableCell>
@@ -831,16 +896,13 @@ export default function CoutsProductionPage() {
                     </TableRow>
                   )}
 
-                  {/* TICKET cmsoez28o — écart explicite entre les coûts
-                      analytiques ci-dessus et les dépenses comptables du
-                      dashboard (SSOT), au lieu d'un « aligné » mensonger. */}
+                  {/* Le lien avec le tableau de bord, écrit et chiffré (cmsoez28o). */}
                   {data?.totaux && typeof data.totaux.depensesComptables === "number" && (
                     <TableRow className="bg-slate-50">
                       <TableCell />
                       <TableCell colSpan={11} className="py-2 text-xs font-normal text-muted-foreground">
-                        Dépenses comptables du dashboard : {formatMontant(data.totaux.depensesComptables)}{" "}
-                        (écart {formatMontant(Math.round((data.totaux.depensesComptables - data.totaux.coutTotal) * 100) / 100)}{" "}
-                        = dépenses générales non ventilées − valorisations analytiques)
+                        Les coûts comptent chaque dépense du tableau de bord une fois, soit {formatMontant(data.totaux.depensesComptables)}
+                        {sansAchat > 0 && <>, et {formatMontant(sansAchat)} de semences, engrais, aliments, soins ou travaux saisis dans les ateliers sans achat enregistré</>}.
                       </TableCell>
                     </TableRow>
                   )}
@@ -861,6 +923,13 @@ export default function CoutsProductionPage() {
             </CardContent>
           </Card>
         ) : null}
+
+        {/* Une ferme sans culture a aussi des coûts : élevage, verger, frais généraux. */}
+        {data?.totaux && data.parEspece.length === 0 && data.totaux.coutTotal !== 0 && (
+          <div className="mb-8">
+            <RepartitionCouts totaux={data.totaux} formatMontant={formatMontant} />
+          </div>
+        )}
 
         {/* Charts */}
         {data?.parEspece && data.parEspece.length > 0 && (
@@ -897,44 +966,7 @@ export default function CoutsProductionPage() {
               </CardContent>
             </Card>
 
-            {/* Pie chart: Cost breakdown */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base flex items-center gap-2">
-                  Répartition des coûts
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                {costBreakdownData.length > 0 ? (
-                  <ResponsiveContainer width="100%" height={350}>
-                    <PieChart>
-                      <Pie
-                        data={costBreakdownData}
-                        dataKey="value"
-                        nameKey="name"
-                        cx="50%"
-                        cy="45%"
-                        outerRadius={90}
-                        // Pourcentage seul dans le camembert, noms en légende : à 360 px les
-                        // étiquettes « nom (x %) » sortaient du graphique.
-                        label={({ percent }) => ((percent || 0) >= 0.05 ? `${((percent || 0) * 100).toFixed(0)}%` : '')}
-                        labelLine={false}
-                      >
-                        {costBreakdownData.map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={entry.color} />
-                        ))}
-                      </Pie>
-                      <Tooltip formatter={(value) => [formatMontant(Number(value || 0)), ""]} />
-                      <Legend />
-                    </PieChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <div className="h-[350px] flex items-center justify-center text-muted-foreground">
-                    Aucun coût enregistré
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+            <RepartitionCouts totaux={data.totaux} formatMontant={formatMontant} />
 
             {/* Bar chart: Cost/kg vs Price/kg */}
             <Card className="lg:col-span-2">
@@ -944,7 +976,7 @@ export default function CoutsProductionPage() {
                   Coût vs prix de vente, par unité et par espèce
                 </CardTitle>
                 <CardDescription>
-                  Compare le coût de production au prix de vente moyen par kilogramme
+                  Compare le coût de production au prix de vente moyen, dans l’unité de chaque espèce
                 </CardDescription>
               </CardHeader>
               <CardContent>

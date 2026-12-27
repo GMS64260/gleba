@@ -24,6 +24,7 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import { visibiliteReferentiel } from '@/lib/referentiel-communaute'
 import { UNITE_RENDEMENT, UNITE_RENDEMENT_LABELS, rendementMaximum } from '@/lib/validations/espece'
 import { rendementEffectif } from '@/lib/recolte/rendement-effectif'
+import { formatNombre } from '@/lib/format-utils'
 
 interface RouteParams {
   params: Promise<{ id: string }>
@@ -44,7 +45,7 @@ const schema = z.object({
 function erreurBorne(rendement: number, unite: typeof UNITE_RENDEMENT[number]): string | null {
   const maximum = rendementMaximum(unite)
   return rendement > maximum
-    ? `Rendement invraisemblable : maximum ${maximum} ${UNITE_RENDEMENT_LABELS[unite]}`
+    ? `Rendement invraisemblable : maximum ${formatNombre(maximum)} ${UNITE_RENDEMENT_LABELS[unite]}`
     : null
 }
 

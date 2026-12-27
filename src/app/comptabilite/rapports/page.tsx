@@ -7,12 +7,17 @@
 
 import { formatJourPiece } from "@/lib/facture-regles"
 import { celluleCsv } from "@/lib/csv-cellule"
+import { MODULE_COMPTA_LABELS, type ModuleCompta } from "@/lib/comptabilite/modules"
 import * as React from "react"
 import { useDevise } from "@/hooks/use-devise"
-import { formatMontantDevise } from "@/lib/format-utils"
+import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
+import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
+import { RevenusADeduire, type CategorieADeduire } from "@/components/comptabilite/RevenusADeduire"
 import { deviseCommuneDesSeries, libellesTotauxParDevise, soustraireParDevise, type TotalDevise } from "@/lib/comptabilite/totaux-devise"
+import { phraseTvaDeductibleAVerifier } from "@/lib/comptabilite/ecriture-derivee"
 import { chargerStatsComptables } from "@/lib/comptabilite/stats-client"
-import { groupesRapport, libelleDevise, MODULES_RAPPORT, type GroupeRapport, type StatsRapport } from "@/lib/comptabilite/rapport-devises"
+import { raisonSansMarge } from "@/lib/comptabilite/taux-marge"
+import { groupesRapport, libelleDevise, MODULES_RAPPORT, mentionCoutsInternes, rapprochementDepenses, type GroupeRapport, type StatsRapport } from "@/lib/comptabilite/rapport-devises"
 import type { Devise } from "@/lib/territoires"
 import { urlApercu } from "@/lib/apercu-document"
 import Link from "next/link"
@@ -95,11 +100,15 @@ interface LigneTransaction {
   categorie: string
   description: string
   montant: number
+  /** Vente ou facture de plusieurs ateliers : la part de chacun. */
+  ateliers?: Array<{ module: string; montant: number }>
   /** Devise figée de la ligne ; absente : devise courante ; `null` : inconnue. */
   monnaie?: Devise | null
   client?: string | null
   fournisseur?: string | null
   paye: boolean | null
+  /** Faux : coût interne, hors total comptable. */
+  comptable?: boolean
 }
 
 interface ChartData {
@@ -107,22 +116,28 @@ interface ChartData {
   mensuel: { mois: string; revenus: number | null; depenses: number | null; benefice: number | null; revenusParDevise?: TotalDevise[]; depensesParDevise?: TotalDevise[]; beneficeParDevise?: TotalDevise[] }[]
   // `montant: null` : le graphique compte deux devises (voir `montantParDevise`).
   revenusParCategorie: { categorie: string; montant: number | null; montantParDevise?: TotalDevise[]; couleur: string }[]
+  revenusADeduire?: CategorieADeduire[]
   depensesParCategorie: { categorie: string; montant: number | null; montantParDevise?: TotalDevise[]; couleur: string }[]
 }
 
 // DEV1 #5 — Bilan PCG distinct du compte de résultat.
 interface BilanData {
   year: number
+  /** Jour « AAAA-MM-JJ » où s'arrêtent tous les postes. */
+  arreteAu: string
+  resultatHorsTaxes?: boolean
   actif: {
     immobilisations: number
     stocks: number
     creances: number
+    creditTVA: number
     disponibilites: number
   }
   passif: {
     capital: number
     resultatExercice: number
     dettesFournisseurs: number
+    clientsARembourser: number
     tvaAPayer: number
     ecartEquilibrage: number
   }
@@ -174,6 +189,8 @@ interface TVAData {
     nbFertilisations?: number
     nbInfereesCollectees?: number
     nbInfereesDeductibles?: number
+    /** TVA de ces dépenses au taux supposé, comprise dans le total déductible. */
+    tvaInfereeDeductible?: number
     inferencesBreakdown?: {
       ventesManuelles: number
       facturesAnciennes: number
@@ -197,10 +214,16 @@ const INFERENCE_LABELS: Record<string, string> = {
   recoltesArbres: 'Récoltes verger (5,5 %)',
   venteBois: 'Ventes bois (10 %)',
   venteAbattage: 'Abattages (5,5 %)',
-  depensesManuelles: 'Dépenses manuelles sans taux saisi',
+  depensesManuelles: 'Dépenses sans taux saisi (arbres, animaux, interventions…)',
   consommationsAliments: 'Consommations d’aliments (10 %)',
   fertilisations: 'Fertilisations (20 %)',
 }
+
+/** Montant d'un export : à la virgule, sinon un tableur français y lit du texte ou une date. */
+const montantCsv = (n: number) => n.toFixed(2).replace(".", ",")
+const libelleModule = (m: string) => MODULE_COMPTA_LABELS[m as ModuleCompta] ?? m
+// `null` : le règlement se suit ailleurs (avoir, coût interne), pas « non payé ».
+const libellePaye = (paye: boolean | null) => (paye === null ? "N/A" : paye ? "Oui" : "Non")
 
 /** Les exports écrivent tout l'exercice, pas la première page de la liste (FB-U56YHR). */
 const LIMITE_EXPORT = 5000
@@ -235,8 +258,8 @@ export default function RapportsPage() {
   // l'année demandée et l'écrasait (rapport « 2025 » aux chiffres 2026).
   const [yearHydrated, setYearHydrated] = React.useState(false)
   React.useEffect(() => {
-    const stored = window.localStorage.getItem("gleba_compta_year")
-    if (stored && /^\d{4}$/.test(stored)) {
+    const stored = lireAnneeMemorisee(window.localStorage.getItem("gleba_compta_year"))
+    if (stored) {
       const y = parseInt(stored, 10)
       setSelectedYear((prev) => (y !== prev ? y : prev))
     }
@@ -244,7 +267,7 @@ export default function RapportsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   React.useEffect(() => {
-    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", String(selectedYear))
+    if (yearHydrated) window.localStorage.setItem("gleba_compta_year", anneeAMemoriser(selectedYear))
   }, [yearHydrated, selectedYear])
   const [charts, setCharts] = React.useState<ChartData | null>(null)
   const [revenus, setRevenus] = React.useState<LigneTransaction[]>([])
@@ -377,13 +400,16 @@ export default function RapportsPage() {
     if (type === 'revenus') {
       csv = 'Date;Module;Catégorie;Description;Montant;Devise;Client;Payé\n'
       revenus.forEach(r => {
-        csv += `${formatJourPiece(r.date)};${celluleCsv(r.module)};${celluleCsv(r.categorie)};${celluleCsv(r.description)};${r.montant};${libelleDevise(r.monnaie === undefined ? devise : r.monnaie)};${celluleCsv(r.client || '')};${r.paye ? 'Oui' : 'Non'}\n`
+        // Une ligne par atelier, comme à l'écran : le tableur retrouve les revenus par module (FB-T6US3I).
+        for (const part of r.ateliers ?? [{ module: r.module, montant: r.montant }]) {
+          csv += `${formatJourPiece(r.date)};${celluleCsv(libelleModule(part.module))};${celluleCsv(r.categorie)};${celluleCsv(r.description)};${montantCsv(part.montant)};${libelleDevise(r.monnaie === undefined ? devise : r.monnaie)};${celluleCsv(r.client || '')};${libellePaye(r.paye)}\n`
+        }
       })
       filename = `revenus_${selectedYear}.csv`
     } else if (type === 'depenses') {
-      csv = 'Date;Module;Catégorie;Description;Montant;Devise;Fournisseur;Payé\n'
+      csv = 'Date;Module;Catégorie;Description;Montant;Devise;Fournisseur;Payé;Charge comptable\n'
       depenses.forEach(d => {
-        csv += `${formatJourPiece(d.date)};${celluleCsv(d.module)};${celluleCsv(d.categorie)};${celluleCsv(d.description)};${d.montant};${libelleDevise(d.monnaie === undefined ? devise : d.monnaie)};${celluleCsv(d.fournisseur || '')};${d.paye === null ? 'N/A' : d.paye ? 'Oui' : 'Non'}\n`
+        csv += `${formatJourPiece(d.date)};${celluleCsv(libelleModule(d.module))};${celluleCsv(d.categorie)};${celluleCsv(d.description)};${montantCsv(d.montant)};${libelleDevise(d.monnaie === undefined ? devise : d.monnaie)};${celluleCsv(d.fournisseur || '')};${libellePaye(d.paye)};${d.comptable === false ? 'Non (coût interne)' : 'Oui'}\n`
       })
       filename = `depenses_${selectedYear}.csv`
     } else {
@@ -391,22 +417,32 @@ export default function RapportsPage() {
       csv = 'Indicateur;Devise;Valeur\n'
       if (stats) {
         const groupes = groupesRapport(stats, devise)
-        const libelles: Record<(typeof MODULES_RAPPORT)[number], string> = { potager: 'Maraîchage', verger: 'Verger', elevage: 'Élevage', autre: 'Autre' }
         // Compte qui collecte la TVA : les montants sont TTC, le fichier le dit.
         const ttc = stats.collecteTva ? ' TTC' : ''
         for (const g of groupes) {
           const d = libelleDevise(g.monnaie)
-          csv += `Revenus totaux${ttc};${d};${g.revenus}\n`
-          csv += `Dépenses totales${ttc};${d};${g.depenses}\n`
-          csv += `Bénéfice${ttc};${d};${g.benefice}\n`
+          csv += `Revenus totaux${ttc};${d};${montantCsv(g.revenus)}\n`
+          csv += `Dépenses totales${ttc};${d};${montantCsv(g.depenses)}\n`
+          csv += `Bénéfice${ttc};${d};${montantCsv(g.benefice)}\n`
         }
         if (stats.collecteTva) csv += `Note;;Montants toutes taxes comprises. Le résultat hors taxes est celui du FEC.\n`
-        if (stats.margePercent !== null && groupes.length === 1) csv += `Marge;;${stats.margePercent}%\n`
+        if (stats.margePercent !== null && groupes.length === 1) csv += `Marge;;${String(stats.margePercent).replace(".", ",")}%\n`
         for (const g of groupes) {
           csv += `\nRevenus par module;${libelleDevise(g.monnaie)};\n`
-          for (const m of MODULES_RAPPORT) csv += `${libelles[m]};${libelleDevise(g.monnaie)};${g.revenusParModule[m]}\n`
+          for (const m of MODULES_RAPPORT) csv += `${libelleModule(m)};${libelleDevise(g.monnaie)};${montantCsv(g.revenusParModule[m])}\n`
           csv += `\nDépenses par module;${libelleDevise(g.monnaie)};\n`
-          for (const m of MODULES_RAPPORT) csv += `${libelles[m]};${libelleDevise(g.monnaie)};${g.depensesParModule[m]}\n`
+          for (const m of MODULES_RAPPORT) csv += `${libelleModule(m)};${libelleDevise(g.monnaie)};${montantCsv(g.depensesParModule[m])}\n`
+          // Sans ces lignes, la somme des modules dépassait les dépenses totales
+          // sans explication dans le fichier (FB-II0WUB).
+          const d = libelleDevise(g.monnaie)
+          const { modules, coutsInternes, reste } = rapprochementDepenses(g)
+          csv += `Total des modules;${d};${montantCsv(modules)}\n`
+          if (coutsInternes !== 0 || reste !== 0) {
+            csv += `Dont coûts internes (soins, aliments, fertilisation);${d};${montantCsv(coutsInternes)}\n`
+            if (reste !== 0) csv += `Écart non expliqué;${d};${montantCsv(reste)}\n`
+            csv += `Dépenses totales${ttc};${d};${montantCsv(g.depenses)}\n`
+            csv += `Note;;Les coûts internes chiffrent ce que la ferme consomme sur ses propres stocks. Ce ne sont pas des charges comptables : ils ne comptent pas dans les dépenses totales.\n`
+          }
         }
       }
       filename = `compte-de-resultat_${selectedYear}.csv`
@@ -451,7 +487,7 @@ export default function RapportsPage() {
           </div>
           <div className="flex items-center gap-2">
             <Select value={selectedYear.toString()} onValueChange={(v) => setSelectedYear(parseInt(v))}>
-              <SelectTrigger className="w-[100px]">
+              <SelectTrigger className="w-[116px]">
                 <Calendar className="h-4 w-4 mr-2" />
                 <SelectValue />
               </SelectTrigger>
@@ -459,7 +495,7 @@ export default function RapportsPage() {
                 {years.map(y => <SelectItem key={y} value={y.toString()}>{y}</SelectItem>)}
               </SelectContent>
             </Select>
-            <Button variant="outline" size="sm" onClick={fetchData}><RefreshCw className="h-4 w-4" /></Button>
+            <Button variant="outline" size="sm" onClick={fetchData} aria-label="Actualiser" title="Actualiser"><RefreshCw className="h-4 w-4" /></Button>
           </div>
         </div>
       </header>
@@ -635,10 +671,10 @@ export default function RapportsPage() {
                       {stats.margePercent === null ? (
                         <>
                           <p className="text-xl md:text-3xl font-bold">—</p>
-                          <p className="text-xs text-muted-foreground">Indisponible : revenus et dépenses en devises différentes</p>
+                          <p className="text-xs text-muted-foreground">{raisonSansMarge(stats)}</p>
                         </>
                       ) : (
-                        <p className="text-xl md:text-3xl font-bold">{stats.margePercent}%</p>
+                        <p className="text-xl md:text-3xl font-bold">{formatNombre(stats.margePercent, 1)} %</p>
                       )}
                     </CardContent>
                   </Card>
@@ -688,7 +724,7 @@ export default function RapportsPage() {
                             <TableBody>
                               {rows.map((r) => (
                                 <TableRow key={r.mod}>
-                                  <TableCell className="font-medium capitalize">{r.mod}</TableCell>
+                                  <TableCell className="font-medium">{libelleModule(r.mod)}</TableCell>
                                   <TableCell className="text-right text-green-600">{formatEn(r.rev, g.monnaie)}</TableCell>
                                   <TableCell className="text-right text-red-600">{formatEn(r.dep, g.monnaie)}</TableCell>
                                   <TableCell className={`text-right font-bold ${r.res >= 0 ? 'text-emerald-600' : 'text-orange-600'}`}>
@@ -766,7 +802,7 @@ export default function RapportsPage() {
             })() : (
               <Card>
                 <CardContent className="py-8 text-center text-muted-foreground">
-                  Aucune donnée disponible
+                  Impossible de charger le compte de résultat. Actualisez la page.
                 </CardContent>
               </Card>
             )}
@@ -778,6 +814,7 @@ export default function RapportsPage() {
               <div className="space-y-4">{[...Array(2)].map((_, i) => <Skeleton key={i} className="h-64 w-full" />)}</div>
             ) : bilanData ? (
               <div className="space-y-6">
+                <p className="text-sm text-muted-foreground">Arrêté au {formatJourPiece(bilanData.arreteAu)}</p>
                 {/* BUG #10 (audit compta 2026-05-15) — Bannière d'alerte si
                     l'écart d'équilibrage 47x est anormal. Avant : le compte
                     47x absorbait silencieusement n'importe quel écart, même
@@ -863,6 +900,17 @@ export default function RapportsPage() {
                               {formatMontant(bilanData.actif.creances)}
                             </TableCell>
                           </TableRow>
+                          {bilanData.actif.creditTVA > 0 && (
+                            <TableRow>
+                              <TableCell>
+                                <div className="font-medium">Crédit de TVA</div>
+                                <div className="text-xs text-muted-foreground">4456 − 4457 · TVA à récupérer</div>
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatMontant(bilanData.actif.creditTVA)}
+                              </TableCell>
+                            </TableRow>
+                          )}
                           <TableRow>
                             <TableCell>
                               <div className="font-medium">Disponibilités</div>
@@ -912,8 +960,8 @@ export default function RapportsPage() {
                           </TableRow>
                           <TableRow>
                             <TableCell>
-                              <div className="font-medium">Résultat de l&apos;exercice{stats?.collecteTva ? ' (TTC)' : ''}</div>
-                              <div className="text-xs text-muted-foreground">12 · pivot Actif/Passif{stats?.collecteTva ? ' · le résultat hors taxes est celui du FEC' : ''}</div>
+                              <div className="font-medium">Résultat de l&apos;exercice{bilanData.resultatHorsTaxes ? ' (hors taxes)' : ''}</div>
+                              <div className="text-xs text-muted-foreground">12 · amortissement du matériel non déduit</div>
                             </TableCell>
                             <TableCell className={`text-right font-mono font-bold ${bilanData.passif.resultatExercice >= 0 ? 'text-emerald-600' : 'text-orange-600'}`}>
                               {formatMontant(bilanData.passif.resultatExercice)}
@@ -928,6 +976,17 @@ export default function RapportsPage() {
                               {formatMontant(bilanData.passif.dettesFournisseurs)}
                             </TableCell>
                           </TableRow>
+                          {bilanData.passif.clientsARembourser > 0 && (
+                            <TableRow>
+                              <TableCell>
+                                <div className="font-medium">À rembourser aux clients</div>
+                                <div className="text-xs text-muted-foreground">411 · ventes annulées ou corrigées après paiement</div>
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatMontant(bilanData.passif.clientsARembourser)}
+                              </TableCell>
+                            </TableRow>
+                          )}
                           <TableRow>
                             <TableCell>
                               <div className="font-medium">TVA à payer</div>
@@ -964,8 +1023,8 @@ export default function RapportsPage() {
                     <ul className="list-disc ml-5 text-xs space-y-1">
                       <li>Les <strong>stocks</strong> et <strong>disponibilités bancaires</strong> ne sont pas encore intégrés
                         (à valoriser manuellement). L&apos;écart apparaît au compte <strong>47x</strong>.</li>
-                      <li>Les <strong>amortissements linéaires</strong> ne sont pas appliqués sur les immobilisations
-                        (étape suivante : fiche Immobilisation + durée d&apos;amortissement).</li>
+                      <li>Le <strong>matériel</strong> est compté à son prix d&apos;achat, hors taxes si sa TVA se récupère.
+                        Son amortissement n&apos;est pas déduit du résultat.</li>
                       <li>Le <strong>capital</strong> provient de Paramètres &gt; Exploitation. Renseignez-le pour équilibrer.</li>
                     </ul>
                   </CardContent>
@@ -1058,11 +1117,11 @@ export default function RapportsPage() {
                             type="button"
                             className="text-xs text-amber-700 bg-amber-50 hover:bg-amber-100 px-2 py-1 rounded inline-flex items-center ml-auto cursor-help underline decoration-dotted decoration-amber-600 underline-offset-2"
                           >
-                            ⚠ {(tvaData.details.nbInfereesCollectees ?? 0) + (tvaData.details.nbInfereesDeductibles ?? 0)} transaction(s) avec TVA inférée
+                            ⚠ {(tvaData.details.nbInfereesCollectees ?? 0) + (tvaData.details.nbInfereesDeductibles ?? 0)} opération(s) au taux de TVA supposé
                           </button>
                         </TooltipTrigger>
                         <TooltipContent side="bottom" align="end" className="max-w-md text-left">
-                          <p className="font-semibold mb-2">TVA inférée — détail par source</p>
+                          <p className="font-semibold mb-2">Taux de TVA supposés, par source</p>
                           {tvaData.details.inferencesBreakdown ? (
                             <ul className="space-y-1 text-xs">
                               {Object.entries(tvaData.details.inferencesBreakdown)
@@ -1078,8 +1137,8 @@ export default function RapportsPage() {
                             <p className="text-xs text-slate-300">Détail indisponible</p>
                           )}
                           <p className="mt-2 text-[10px] text-slate-300">
-                            L’inférence applique un taux par défaut faute de taux saisi à la source.
-                            Saisir le taux dans le formulaire d’origine pour éviter cette approximation.
+                            Faute de taux saisi, Gleba applique le taux habituel.
+                            Comparez ces lignes avec vos factures avant de déclarer.
                           </p>
                         </TooltipContent>
                       </InfoTooltip>
@@ -1132,6 +1191,13 @@ export default function RapportsPage() {
                     </Card>
                   </div>
 
+                  {(tvaData.details.nbInfereesDeductibles ?? 0) > 0 && (
+                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                      {phraseTvaDeductibleAVerifier(tvaData.details.nbInfereesDeductibles ?? 0, formatMontant(tvaData.details.tvaInfereeDeductible ?? 0))}{" "}
+                      <Link href="/comptabilite/transactions?tab=depenses&taux=suppose" className="font-medium underline underline-offset-2">Voir ces dépenses</Link>
+                    </p>
+                  )}
+
                   {/* Détail par taux */}
                   <div className="grid gap-4 md:grid-cols-2">
                     <Card>
@@ -1150,7 +1216,7 @@ export default function RapportsPage() {
                           <TableBody>
                             {Object.entries(tvaData.collectee.parTaux).map(([taux, data]) => (
                               <TableRow key={taux}>
-                                <TableCell>{taux}%</TableCell>
+                                <TableCell>{formatNombre(Number(taux), 2)} %</TableCell>
                                 <TableCell className="text-right">{formatMontant(data.base)}</TableCell>
                                 <TableCell className="text-right font-medium text-green-600">{formatMontant(data.tva)}</TableCell>
                               </TableRow>
@@ -1181,7 +1247,7 @@ export default function RapportsPage() {
                           <TableBody>
                             {Object.entries(tvaData.deductible.parTaux).map(([taux, data]) => (
                               <TableRow key={taux}>
-                                <TableCell>{taux}%</TableCell>
+                                <TableCell>{formatNombre(Number(taux), 2)} %</TableCell>
                                 <TableCell className="text-right">{formatMontant(data.base)}</TableCell>
                                 <TableCell className="text-right font-medium text-red-600">{formatMontant(data.tva)}</TableCell>
                               </TableRow>
@@ -1338,6 +1404,7 @@ export default function RapportsPage() {
                         Aucun revenu
                       </div>
                     )}
+                    <RevenusADeduire categories={charts.revenusADeduire} />
                   </CardContent>
                 </Card>
 
@@ -1392,6 +1459,7 @@ export default function RapportsPage() {
                       <BarChart3 className="h-5 w-5 text-blue-600" />
                       Comparaison par module
                     </CardTitle>
+                    {mentionCoutsInternes(stats?.coherenceCheck) && <CardDescription>{mentionCoutsInternes(stats?.coherenceCheck)}</CardDescription>}
                   </CardHeader>
                   <CardContent>
                     {groupeUnique === undefined ? null : groupeUnique === null ? (
@@ -1422,7 +1490,7 @@ export default function RapportsPage() {
             ) : (
               <Card>
                 <CardContent className="py-8 text-center text-muted-foreground">
-                  Aucune donnée disponible
+                  Impossible de charger les graphiques. Actualisez la page.
                 </CardContent>
               </Card>
             )}

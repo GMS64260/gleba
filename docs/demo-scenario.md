@@ -109,6 +109,8 @@ reste propre et n'expose aucune photo aérienne réelle.
 - Arrosages notés la veille sous abri, fumures de la ferme (fumier de mouton
   et de poules, lombricompost), interventions tracées (dont un traitement
   conforme au registre phyto), analyses de sol, stock de semences.
+- **Dès octobre, le plan de l'année suivante** est semé lui aussi (cultures
+  planifiées, rien de fait) : un visiteur d'hiver voit la saison à préparer.
 
 Ordres de grandeur : environ 3,8 t récoltées et 18 k€ de légumes par an.
 
@@ -118,8 +120,10 @@ Ordres de grandeur : environ 3,8 t récoltées et 18 k€ de légumes par an.
 Golden Delicious, Belle de Boskoop), poiriers (Williams, Conférence),
 pruniers (Mirabelle de Nancy, Reine Claude Dorée), cerisiers (Burlat,
 Napoléon), figuier, noyers. Pollinisations croisées, calendrier d'entretien
-de l'application sur deux saisons (passé fait, à venir planifié), tavelure et
-pucerons observés puis résolus, récoltes à la semaine de chaque variété,
+de l'application sur deux saisons, plus la suivante dès octobre (passé fait, à
+venir planifié), traitements des pommiers inscrits au registre par passage sur
+le rang (produit, autorisation, dose, surface et délai de la notice du
+fabricant : aucune fiche incomplète), tavelure et pucerons observés puis résolus, récoltes à la semaine de chaque variété,
 ventes directes réglées, pommes de garde en stock, jus de pomme (pressoir
 d'octobre) et confiture de mirabelle, bois d'élagage des noyers.
 

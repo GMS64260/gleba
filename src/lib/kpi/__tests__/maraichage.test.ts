@@ -41,6 +41,12 @@ function setupDefaults() {
   mocked.planche.findMany.mockResolvedValue([])
 }
 
+/** Deux lectures de cultures : celles de l'année, puis celles des années passées non closes. */
+function cultures(annee: unknown[], passees: unknown[] = []) {
+  mocked.culture.findMany.mockImplementation(async ({ where }: { where: { annee: unknown } }) =>
+    typeof where.annee === 'number' ? annee : passees)
+}
+
 describe('getKpiMaraichage', () => {
   beforeEach(() => {
     clearKpiCache()
@@ -49,7 +55,7 @@ describe('getKpiMaraichage', () => {
   })
 
   it('expose des surfaces cultivée < planifiée quand des cultures sont seulement planifiées', async () => {
-    mocked.culture.findMany.mockResolvedValue([
+    cultures([
       // P1 : culture active (semée) → comptée des deux côtés
       {
         id: 1,
@@ -127,7 +133,7 @@ describe('getKpiMaraichage', () => {
 
   it("dédoublonne la surface si une même planche porte plusieurs cultures dans l'année", async () => {
     // Succession sur la même planche → la surface ne doit pas être comptée 2x.
-    mocked.culture.findMany.mockResolvedValue([
+    cultures([
       {
         id: 1,
         plancheId: 'p1',
@@ -156,7 +162,7 @@ describe('getKpiMaraichage', () => {
   })
 
   it('compte la portion de planche réellement allouée à une culture', async () => {
-    mocked.culture.findMany.mockResolvedValue([
+    cultures([
       {
         id: 862,
         plancheId: 'p-radis',
@@ -172,6 +178,53 @@ describe('getKpiMaraichage', () => {
     const kpi = await getKpiMaraichage('user-radis', 2027, new Date('2026-07-29'))
 
     expect(kpi.surfacePlanifieeM2).toBe(12)
+  })
+
+  describe("cultures d'une année passée encore en place", () => {
+    const ail = {
+      plancheId: 'p-ail', longueur: 10, annee: 2026, terminee: null,
+      semisFait: false, plantationFaite: true, recolteFaite: false,
+      dateSemis: null, datePlantation: new Date('2026-10-20'),
+      dateRecolte: new Date('2027-06-25'), finRecolte: new Date('2027-07-10'),
+      espece: { vivace: false },
+      planche: { id: 'p-ail', surface: 12, largeur: 1.2, longueur: 10 },
+    }
+
+    it('restent comptées le 4 janvier : l\'ail planté en octobre est toujours en terre', async () => {
+      cultures([], [ail])
+      const kpi = await getKpiMaraichage('user-hiver', 2027, new Date('2027-01-04T10:00:00'))
+      expect(kpi.culturesActives).toBe(1)
+      expect(kpi.culturesReportees).toBe(1)
+      expect(kpi.culturesPlanifiees).toBe(0) // aucune culture créée pour 2027
+      expect(kpi.surfaceCultiveeM2).toBe(12)
+      expect(kpi.planchesCount).toBe(1)
+      expect(kpi.planchesSurfaceM2).toBe(12)
+    })
+
+    it('ne reviennent pas une fois leur récolte finie depuis longtemps', async () => {
+      cultures([], [{ ...ail, plantationFaite: true, recolteFaite: true, datePlantation: new Date('2026-05-10'), dateRecolte: new Date('2026-07-15'), finRecolte: new Date('2026-08-30') }])
+      const kpi = await getKpiMaraichage('user-ete', 2027, new Date('2027-01-04T10:00:00'))
+      expect(kpi.culturesActives).toBe(0)
+      expect(kpi.surfaceCultiveeM2).toBe(0)
+    })
+
+    it('ne comptent pas deux fois la planche qu\'elles partagent avec une culture de l\'année', async () => {
+      cultures([{ id: 7, plancheId: 'p-ail', longueur: 10, semisFait: true, plantationFaite: false, recolteFaite: false, terminee: null, planche: ail.planche }], [ail])
+      mocked.culture.count.mockResolvedValue(1)
+      mocked.planche.findMany.mockResolvedValue([ail.planche])
+      const kpi = await getKpiMaraichage('user-partage', 2027, new Date('2027-03-01T10:00:00'))
+      expect(kpi.culturesActives).toBe(2)
+      expect(kpi.surfaceCultiveeM2).toBe(12)
+      expect(kpi.planchesCount).toBe(1)
+    })
+
+    it('ne se mêlent pas au bilan d\'une année passée ni à une année à venir', async () => {
+      cultures([], [ail])
+      const passee = await getKpiMaraichage('user-bilan', 2026, new Date('2027-01-04T10:00:00'))
+      const aVenir = await getKpiMaraichage('user-bilan', 2028, new Date('2027-01-04T10:00:00'))
+      expect([passee.culturesReportees, aVenir.culturesReportees]).toEqual([0, 0])
+      expect([passee.culturesActives, aVenir.culturesActives]).toEqual([0, 0])
+    })
   })
 
   it('mémoïse le calcul (deuxième appel = 0 requête supplémentaire)', async () => {

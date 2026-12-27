@@ -24,6 +24,7 @@ import {
 import { Label } from "@/components/ui/label"
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
+import { avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
 import { RotationAdviceCompact } from "@/components/planche"
 import { EspeceCombobox, type EspeceOption, type EspeceType } from "@/components/especes/EspeceCombobox"
 import {
@@ -38,6 +39,10 @@ import { cocherApresSaisieManuelle, etapeDejaRealisable } from "@/lib/cultures/d
 import { nbPlantsCulture } from "@/lib/cultures/quantite-plants"
 import { AIDE_QUANTITE_PLANTS, libelleQuantitePlants, useQuantiteManuelle } from "@/hooks/use-quantite-manuelle"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { apresChangementDeChoix } from "@/lib/saisie/changement-de-choix"
+
+/** Avant tout itinéraire : aucune date, aucun rang posé dans le formulaire. */
+const RIEN_DE_POSE = { dateSemis: "", datePlantation: "", dateRecolte: "", nbRangs: null as number | null, espacement: null as number | null }
 
 interface ITPData {
   id: string
@@ -64,20 +69,31 @@ interface NewCultureDialogProps {
   plancheId: string
   plancheNom: string
   plancheLongueur: number | null
+  /** Année du plan affiché : une culture ajoutée au plan de 2027 est de 2027. */
+  annee: number
   onCreated: () => void
 }
 
-export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, plancheLongueur, onCreated }: NewCultureDialogProps) {
+/** Corps d'une lecture réussie ; une réponse refusée part en erreur, pas en liste vide. */
+async function lireReponse(reponse: Response) {
+  if (!reponse.ok) throw new Error(`lecture ${reponse.status}`)
+  return reponse.json()
+}
+
+export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, plancheLongueur, annee, onCreated }: NewCultureDialogProps) {
   const { toast } = useToast()
   const [especes, setEspeces] = React.useState<EspeceOption[]>([])
   const [varietes, setVarietes] = React.useState<{ id: string; nom: string | null }[]>([])
   const [itps, setItps] = React.useState<ITPData[]>([])
   const [isSubmitting, setIsSubmitting] = React.useState(false)
+  // Une lecture refusée se dit : elle passait pour une liste vide.
+  const [especesEnErreur, setEspecesEnErreur] = React.useState(false)
+  const [detailEnErreur, setDetailEnErreur] = React.useState(false)
+  const [essaiDetail, setEssaiDetail] = React.useState(0)
 
   const [especeId, setEspeceId] = React.useState("")
   const [varieteId, setVarieteId] = React.useState<string | null>(null)
   const [itpId, setItpId] = React.useState<string | null>(null)
-  const [annee] = React.useState(new Date().getFullYear())
   const [dateSemis, setDateSemis] = React.useState<string>("")
   const [datePlantation, setDatePlantation] = React.useState<string>("")
   const [dateRecolte, setDateRecolte] = React.useState<string>("")
@@ -99,6 +115,8 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
   // Dernier début de cycle appliqué : le recalage de la récolte ne suit que
   // les CHANGEMENTS de début, jamais le remplissage initial de l'ITP.
   const debutCycleRef = React.useRef<string | null>(null)
+  // Ce que l'itinéraire choisi a posé : retiré avec lui, une saisie manuelle reste.
+  const poseParItpRef = React.useRef(RIEN_DE_POSE)
 
   // Reset quand on ouvre
   React.useEffect(() => {
@@ -112,6 +130,7 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
       setSemisDejaFait(false)
       setPlantationDejaFaite(false)
       debutCycleRef.current = null
+      poseParItpRef.current = RIEN_DE_POSE
       setNbRangs(null)
       setLongueur(plancheLongueur)
       setEspacement(null)
@@ -124,9 +143,9 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
   // Charger les especes (visibles : Gleba officiel + communauté + mes perso)
   const loadEspeces = React.useCallback(() => {
     return fetch("/api/especes?pageSize=500")
-      .then(r => r.json())
-      .then(d => setEspeces(d.data || []))
-      .catch(() => setEspeces([]))
+      .then(lireReponse)
+      .then(d => { setEspeces(d.data || []); setEspecesEnErreur(false) })
+      .catch(() => { setEspeces([]); setEspecesEnErreur(true) })
   }, [])
 
   React.useEffect(() => {
@@ -179,6 +198,7 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
 
   // Charger varietes + ITPs quand espece change
   React.useEffect(() => {
+    setDetailEnErreur(false)
     if (!especeId) {
       setVarietes([])
       setItps([])
@@ -196,8 +216,8 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
     setVarieteId(null)
     setItpId(null)
     Promise.all([
-      fetch(`/api/especes/${encodeURIComponent(especeId)}`).then(r => r.json()),
-      fetch(`/api/itps?especeId=${encodeURIComponent(especeId)}&pageSize=1000&applicable=1&calibre=1&sortBy=confiance`).then(r => r.json()),
+      fetch(`/api/especes/${encodeURIComponent(especeId)}`).then(lireReponse),
+      fetch(`/api/itps?especeId=${encodeURIComponent(especeId)}&pageSize=1000&applicable=1&calibre=1&sortBy=confiance`).then(lireReponse),
     ]).then(([especeData, itpsData]) => {
       if (!actif) return
       setVarietes(especeData.varietes || [])
@@ -218,27 +238,49 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
       setVarieteId(null)
       setItps([])
       setItpId(null)
+      setDetailEnErreur(true)
     })
     return () => { actif = false }
-  }, [especeId])
+  }, [especeId, essaiDetail])
 
   // Remplir dates et quantites depuis ITP
   React.useEffect(() => {
-    if (!itpId) return
+    if (!itpId) {
+      // Plante changée ou itinéraire retiré : ses dates et ses rangs partent avec lui.
+      const pose = poseParItpRef.current
+      poseParItpRef.current = RIEN_DE_POSE
+      setDateSemis(v => apresChangementDeChoix(v, pose.dateSemis, ""))
+      setDatePlantation(v => apresChangementDeChoix(v, pose.datePlantation, ""))
+      setDateRecolte(v => apresChangementDeChoix(v, pose.dateRecolte, ""))
+      setNbRangs(v => apresChangementDeChoix(v, pose.nbRangs, null))
+      setEspacement(v => apresChangementDeChoix(v, pose.espacement, null))
+      return
+    }
     const itp = itps.find(i => i.id === itpId)
     if (!itp) return
     // Chronologie garantie croissante par datesDepuisItp : un ITP à cheval sur
     // deux années ne peut plus produire une récolte antérieure à la plantation.
     const cycle = datesDepuisItp(annee, itp)
-    if (cycle.dateSemis) setDateSemis(format(cycle.dateSemis, "yyyy-MM-dd"))
-    if (cycle.datePlantation) setDatePlantation(format(cycle.datePlantation, "yyyy-MM-dd"))
-    if (cycle.dateRecolte) setDateRecolte(format(cycle.dateRecolte, "yyyy-MM-dd"))
+    const jour = (date: Date | null | undefined) => (date ? format(date, "yyyy-MM-dd") : "")
+    const avant = poseParItpRef.current
+    const pose = {
+      dateSemis: jour(cycle.dateSemis), datePlantation: jour(cycle.datePlantation), dateRecolte: jour(cycle.dateRecolte),
+      nbRangs: itp.nbRangs || null, espacement: itp.espacement ? Math.round(itp.espacement) : null,
+    }
+    poseParItpRef.current = pose
+    // Dates posées en bloc, absentes comprises : un semis direct ne garde pas la
+    // plantation de l'itinéraire précédent. Sans aucune date, il ne dit rien du calendrier.
+    if (pose.dateSemis || pose.datePlantation || pose.dateRecolte) {
+      setDateSemis(pose.dateSemis)
+      setDatePlantation(pose.datePlantation)
+      setDateRecolte(pose.dateRecolte)
+    }
     // Le cycle vient d'être posé en bloc : mémoriser son début pour que le
     // recalage de la récolte ne réécrive pas celle de datesDepuisItp.
     const debutCycle = cycle.datePlantation ?? cycle.dateSemis
     if (debutCycle) debutCycleRef.current = format(debutCycle, "yyyy-MM-dd")
-    if (itp.nbRangs) setNbRangs(itp.nbRangs)
-    if (itp.espacement) setEspacement(Math.round(itp.espacement))
+    setNbRangs(v => pose.nbRangs ?? apresChangementDeChoix(v, avant.nbRangs, null))
+    setEspacement(v => pose.espacement ?? apresChangementDeChoix(v, avant.espacement, null))
   }, [itpId, itps, annee])
 
   // Friction 2026-08-14 — la date de récolte SUIT le début de cycle saisi
@@ -271,7 +313,10 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
     })
     if (!nouvelleRecolte) return
     const nouvelleStr = format(nouvelleRecolte, "yyyy-MM-dd")
-    if (nouvelleStr !== dateRecolte) setDateRecolte(nouvelleStr)
+    if (nouvelleStr !== dateRecolte) {
+      poseParItpRef.current = { ...poseParItpRef.current, dateRecolte: nouvelleStr }
+      setDateRecolte(nouvelleStr)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dateSemis, datePlantation, itpId, itps])
 
@@ -279,8 +324,7 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
   // sauf si elle a été saisie à la main.
   React.useEffect(() => {
     if (quantiteEstManuelle()) return
-    const auto = nbPlantsCulture(longueur, nbRangs, espacement)
-    if (auto != null) setQuantite(auto)
+    setQuantite(nbPlantsCulture(longueur, nbRangs, espacement) ?? null)
   }, [nbRangs, longueur, espacement, quantiteEstManuelle])
 
   // La case « déjà fait » ne survit pas à une date devenue future ou vidée,
@@ -366,10 +410,15 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
       }
 
       const culture = await response.json()
-      toast({
-        title: "Culture créée",
-        description: `Culture #${culture.id} ajoutée sur ${plancheNom}`,
-      })
+      const avertissements = avertissementsReponse(culture)
+      if (avertissements.length > 0) {
+        toast({ title: "Culture créée, à vérifier", description: avertissements.join(" · "), duration: 15000 })
+      } else {
+        toast({
+          title: "Culture créée",
+          description: `Culture #${culture.id} ajoutée sur ${plancheNom}`,
+        })
+      }
       onOpenChange(false)
       onCreated()
     } catch (error) {
@@ -396,7 +445,7 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Nouvelle culture sur {plancheNom}</DialogTitle>
+          <DialogTitle>Nouvelle culture {annee} sur {plancheNom}</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Espece — Bug #12 + #31 combobox searchable + filtre maraîchage */}
@@ -413,6 +462,14 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
                 onCreate={handleCreateEspece}
               />
             </div>
+            {(especesEnErreur || detailEnErreur) && (
+              <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-red-700">
+                <span>{especesEnErreur ? "La liste des espèces n'a pas pu être chargée." : "Les variétés et itinéraires de cette espèce n'ont pas pu être chargés."}</span>
+                <Button type="button" variant="outline" size="sm" onClick={() => especesEnErreur ? void loadEspeces() : setEssaiDetail((n) => n + 1)}>
+                  Réessayer
+                </Button>
+              </div>
+            )}
           </div>
 
           {/* Conseils de rotation. Identifiant et non libellé : la création POST
@@ -461,7 +518,7 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
           )}
 
           {/* Dates */}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div>
               <Label className="text-xs">Semis</Label>
               <Input

@@ -6,6 +6,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { requireAuthApi } from "@/lib/auth-utils"
+import { corpsRefusStockPromis } from "@/lib/boutique/stock-promis"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { creerLotTransforme, listerLotsTransformes } from "@/lib/verger/transformation"
 
@@ -26,6 +27,8 @@ export async function POST(request: NextRequest) {
   try {
     return NextResponse.json(await creerLotTransforme(session!.user.id, await request.json()), { status: 201 })
   } catch (err) {
+    const promis = corpsRefusStockPromis(err)
+    if (promis) return NextResponse.json(promis.corps, { status: promis.status })
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     console.error("POST /api/arbres/transformations error:", err)
     return NextResponse.json({ error: "Erreur lors de l’enregistrement de la transformation" }, { status: 500 })

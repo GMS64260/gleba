@@ -34,11 +34,20 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    const soilData = await fetchSoilData(lat, lng)
+    let soilData
+    try {
+      soilData = await fetchSoilData(lat, lng)
+    } catch (err) {
+      console.error('SoilGrids indisponible :', err)
+      return NextResponse.json(
+        { error: 'Le service SoilGrids ne répond pas. Réessayez dans quelques minutes.' },
+        { status: 503 }
+      )
+    }
 
     if (!soilData) {
       return NextResponse.json(
-        { error: 'Données sol indisponibles pour ces coordonnées' },
+        { error: "SoilGrids ne décrit pas le sol de ce lieu (zone bâtie ou plan d'eau). Renseignez-le à la main." },
         { status: 404 }
       )
     }

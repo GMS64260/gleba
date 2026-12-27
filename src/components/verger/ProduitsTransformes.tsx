@@ -18,19 +18,26 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { FlaskConical, Plus, Trash2, RotateCcw } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
+import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
+import { EchecChargement } from "./EchecChargement"
 import { todayLocalISO, formatNombre } from "@/lib/format-utils"
 import { recolteArbreAVenir } from "@/lib/verger/statut-recolte-arbre"
+import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
+import { lignesTransformation, nombreSaisi, refusFruitsPerimes } from "@/lib/verger/saisie-transformation"
 import { UNITES_PRODUIT_TRANSFORME, TAUX_TVA_PRODUIT_TRANSFORME } from "@/lib/verger/transformation-options"
 
-interface LotFruit {
+interface LotFruit extends LigneCiblee {
   id: number
   date: string
   quantite: number
   statut: string
   numLot?: string | null
   stockDisponibleCommercial?: number | null
-  arbre: { nom: string; espece?: string | null }
+  datePeremption?: string | null
+  /** Délai avant récolte : le produit obtenu en garde le blocage. */
+  warnings?: string[]
 }
 
 interface LotTransforme {
@@ -47,15 +54,17 @@ interface LotTransforme {
   statutBioSnapshot: string | null
   notes: string | null
   annulable: boolean
-  sources: { id: string; quantite: number; unite: string; sourceNom: string; fruit: { id: number; numLot: string | null; date: string; arbre: { nom: string; espece: string | null } } | null }[]
+  sources: { id: string; quantite: number; unite: string; sourceNom: string; fruit: { id: number; numLot: string | null; date: string } & LigneCiblee | null }[]
+  /** Délai avant récolte de ses fruits. */
+  warnings?: string[]
 }
 
 const fmt = (n: number) => formatNombre(n, 3)
 const PRODUITS_SUGGERES = ["Jus", "Compote", "Confiture", "Cidre", "Purée", "Fruits séchés", "Coulis", "Gelée"]
-const nombre = (texte: string) => Number(texte.replace(",", ".").trim())
+const nombre = nombreSaisi
 const disponible = (lot: LotFruit) => lot.stockDisponibleCommercial ?? lot.quantite
 const nomLotFruit = (lot: LotFruit) =>
-  `${lot.arbre.espece || lot.arbre.nom} · ${lot.arbre.nom} · ${new Date(lot.date).toLocaleDateString("fr-FR")}${lot.numLot ? ` · ${lot.numLot}` : ""}`
+  `${cibleDe(lot).espece || cibleDe(lot).nom} · ${cibleDe(lot).nom} · ${new Date(lot.date).toLocaleDateString("fr-FR")}${lot.numLot ? ` · ${lot.numLot}` : ""}`
 
 function formulaireVierge(lotInitialId?: number | null) {
   return {
@@ -83,6 +92,7 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
   const [lots, setLots] = React.useState<LotFruit[]>([])
   const [form, setForm] = React.useState(() => formulaireVierge(lotInitialId))
   const [envoi, setEnvoi] = React.useState(false)
+  const [echec, setEchec] = React.useState(false)
   const cle = React.useRef("")
 
   React.useEffect(() => {
@@ -90,15 +100,17 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
     cle.current = crypto.randomUUID()
     const initial = formulaireVierge(lotInitialId)
     setForm(initial)
+    setControle(false)
     let actif = true
-    fetch("/api/arbres/recoltes?statut=en_stock").then(r => (r.ok ? r.json() : [])).then((liste: LotFruit[]) => {
+    setEchec(false)
+    fetch("/api/arbres/recoltes?statut=en_stock").then(r => (r.ok ? r.json() : Promise.reject(new Error()))).then((liste: LotFruit[]) => {
       if (!actif) return
       const enStock = liste.filter(l => disponible(l) > 0 && !recolteArbreAVenir(l))
       setLots(enStock)
       // Par défaut, tout le reliquat du lot choisi depuis sa ligne.
       const choisi = enStock.find(l => l.id === lotInitialId)
       if (choisi) setForm(f => ({ ...f, sources: [{ fruitId: String(choisi.id), quantite: String(disponible(choisi)) }] }))
-    }).catch(() => { if (actif) setLots([]) })
+    }).catch(() => { if (actif) { setLots([]); setEchec(true) } })
     return () => { actif = false }
   }, [open, lotInitialId])
 
@@ -112,21 +124,40 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
       return { ...s, quantite: valeur }
     }) }))
 
-  const kilos = form.sources.reduce((n, s) => n + (Number.isFinite(nombre(s.quantite)) ? nombre(s.quantite) : 0), 0)
+  const { sources, kilos, manque } = lignesTransformation(form.sources)
+  // Le refus reste sous la ligne fautive jusqu'à ce qu'elle soit complétée ou retirée.
+  const [controle, setControle] = React.useState(false)
+  const refus = controle ? manque : null
+  // Chaque lot est jugé à la date de transformation saisie, pas à aujourd'hui.
+  const perimes = form.sources.map(s => {
+    const lot = lots.find(l => String(l.id) === s.fruitId)
+    return refusFruitsPerimes(lot && { ...lot, nom: lot.numLot ?? `de ${cibleDe(lot).nom}` }, form.date)
+  })
+  const lotRefuse = (i: number) => perimes[i] != null || (refus?.index === i && refus.champ === "fruitId")
 
   const enregistrer = async (e: React.FormEvent) => {
     e.preventDefault()
     if (envoi) return
-    const sources = form.sources.filter(s => s.fruitId).map(s => ({ fruitId: Number(s.fruitId), quantite: nombre(s.quantite) }))
+    setControle(true)
+    if (manque) {
+      document.getElementById(`transfo-${manque.champ === "fruitId" ? "lot" : "kg"}-${manque.index}`)?.focus()
+      return
+    }
+    const perime = perimes.findIndex(Boolean)
+    if (perime >= 0) {
+      document.getElementById(`transfo-lot-${perime}`)?.focus()
+      return
+    }
     if (!sources.length) return toast({ variant: "destructive", title: "Choisissez au moins un lot de fruits" })
     if (!form.produit.trim() || !(nombre(form.quantite) > 0)) return toast({ variant: "destructive", title: "Indiquez le produit et la quantité obtenue" })
     setEnvoi(true)
     try {
-      const res = await fetch("/api/arbres/transformations", {
+      const reponse = await envoyerAvecConfirmationLait((_, confirmations) => fetch("/api/arbres/transformations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sources,
+          confirmerStockPromis: confirmations.stockPromis,
           produit: form.produit.trim(),
           quantite: nombre(form.quantite),
           unite: form.unite,
@@ -138,10 +169,13 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
           notes: form.notes.trim() || null,
           cleIdempotence: cle.current,
         }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || `Erreur ${res.status}`)
+      }), { libelleConfirmerStockPromis: "Transformer quand même" })
+      if (!reponse) return
+      const { res } = reponse
+      if (!res.ok) throw new Error(reponse.json.error || `Erreur ${res.status}`)
+      const data = reponse.json as unknown as Pick<LotTransforme, "produit" | "numLot" | "quantite" | "unite" | "warnings">
       toast({ title: "Produit transformé en stock", description: `${data.produit} · lot ${data.numLot} : ${fmt(data.quantite)} ${data.unite}. Vendez-le par BL ou facture depuis « Ajouter depuis mes stocks ».` })
+      if (data.warnings?.length) toast({ title: "Vente à vérifier", description: data.warnings.join(" "), variant: "destructive" })
       onOpenChange(false)
       onCree?.()
     } catch (err) {
@@ -163,12 +197,13 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
         <form onSubmit={enregistrer} noValidate className="space-y-4">
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Fruits utilisés</legend>
-            {lots.length === 0 && <p className="text-sm text-muted-foreground">Aucun lot de fruits en stock.</p>}
+            {echec && <p role="alert" className="text-sm text-red-600">Vos lots de fruits n’ont pas pu être chargés. Fermez puis rouvrez cette fenêtre.</p>}
+            {!echec && lots.length === 0 && <p className="text-sm text-muted-foreground">Aucun lot de fruits en stock.</p>}
             {form.sources.map((s, i) => (
               <div key={i} className="grid grid-cols-[1fr_7rem_auto] items-end gap-2">
                 <div>
                   <Label htmlFor={`transfo-lot-${i}`} className="text-xs">Lot</Label>
-                  <SelectNatif id={`transfo-lot-${i}`} value={s.fruitId} onChange={e => majSource(i, "fruitId", e.target.value)}>
+                  <SelectNatif id={`transfo-lot-${i}`} aria-invalid={lotRefuse(i)} aria-describedby={[refus?.index === i && `transfo-refus-${i}`, perimes[i] && `transfo-perime-${i}`].filter(Boolean).join(" ") || undefined} value={s.fruitId} onChange={e => majSource(i, "fruitId", e.target.value)}>
                     <option value="" disabled>Choisir un lot</option>
                     {lots.filter(l => String(l.id) === s.fruitId || !form.sources.some(x => x.fruitId === String(l.id))).map(l => (
                       <option key={l.id} value={l.id}>{nomLotFruit(l)} ({fmt(disponible(l))} kg)</option>
@@ -177,12 +212,15 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
                 </div>
                 <div>
                   <Label htmlFor={`transfo-kg-${i}`} className="text-xs">Kilos</Label>
-                  <Input id={`transfo-kg-${i}`} inputMode="decimal" value={s.quantite} onChange={e => majSource(i, "quantite", e.target.value)} />
+                  <Input id={`transfo-kg-${i}`} aria-invalid={refus?.index === i && refus.champ === "quantite"} aria-describedby={refus?.index === i ? `transfo-refus-${i}` : undefined} inputMode="decimal" value={s.quantite} onChange={e => majSource(i, "quantite", e.target.value)} />
                 </div>
                 <Button type="button" variant="ghost" size="sm" disabled={form.sources.length === 1}
-                  onClick={() => setForm(f => ({ ...f, sources: f.sources.filter((_, j) => j !== i) }))} title="Retirer ce lot">
+                  onClick={() => setForm(f => ({ ...f, sources: f.sources.filter((_, j) => j !== i) }))} title="Retirer ce lot" aria-label="Retirer ce lot">
                   <Trash2 className="h-4 w-4 text-red-500" />
                 </Button>
+                {perimes[i] && <p id={`transfo-perime-${i}`} role="alert" className="col-span-3 text-sm text-red-700">{perimes[i]}</p>}
+                {lots.find(l => String(l.id) === s.fruitId)?.warnings?.map(message => <p key={message} className="col-span-3 text-xs text-amber-800">{message}</p>)}
+                {refus?.index === i && <p id={`transfo-refus-${i}`} role="alert" className="col-span-3 text-xs text-red-700">{refus.message}</p>}
               </div>
             ))}
             <div className="flex items-center justify-between">
@@ -191,7 +229,7 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
                 <Plus className="h-4 w-4 mr-1" />
                 Ajouter un lot
               </Button>
-              <span className="text-xs text-muted-foreground">Total : {fmt(kilos)} kg</span>
+              <span className="text-xs text-muted-foreground" aria-live="polite">Total : {fmt(kilos)} kg</span>
             </div>
           </fieldset>
 
@@ -249,11 +287,13 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
 }
 
 export function ProduitsTransformesSubTab() {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [lots, setLots] = React.useState<LotTransforme[]>([])
   const [loading, setLoading] = React.useState(true)
   const [dialogue, setDialogue] = React.useState(false)
   const [annulation, setAnnulation] = React.useState(false)
+  const [echec, setEchec] = React.useState(false)
 
   const charger = React.useCallback(async () => {
     setLoading(true)
@@ -261,12 +301,13 @@ export function ProduitsTransformesSubTab() {
       const res = await fetch("/api/arbres/transformations")
       if (!res.ok) throw new Error()
       setLots(await res.json())
+      setEchec(false)
     } catch {
-      toast({ variant: "destructive", title: "Erreur", description: "Produits transformés indisponibles." })
+      setEchec(true)
     } finally {
       setLoading(false)
     }
-  }, [toast])
+  }, [])
 
   React.useEffect(() => { charger() }, [charger])
 
@@ -302,6 +343,8 @@ export function ProduitsTransformesSubTab() {
         <CardContent className="p-0">
           {loading ? (
             <p className="p-8 text-muted-foreground">Chargement...</p>
+          ) : echec ? (
+            <EchecChargement message="Les produits transformés n’ont pas pu être chargés." onReessayer={charger} />
           ) : lots.length === 0 ? (
             <p className="p-8 text-muted-foreground text-center">Aucun produit transformé. Utilisez « Transformer » sur un lot de fruits en stock.</p>
           ) : (
@@ -322,6 +365,7 @@ export function ProduitsTransformesSubTab() {
                     <TableCell>{new Date(lot.date).toLocaleDateString("fr-FR")}</TableCell>
                     <TableCell>
                       <div className="font-medium">{lot.produit}</div>
+                      {lot.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}
                       <div className="text-xs text-muted-foreground">Lot {lot.numLot}{lot.statutBioSnapshot ? ` · ${lot.statutBioSnapshot}` : ""}{lot.prixUnitaire != null ? ` · ${formatNombre(lot.prixUnitaire, 2)} € TTC / ${lot.unite}` : ""}</div>
                     </TableCell>
                     <TableCell className="text-right whitespace-nowrap">
@@ -330,7 +374,7 @@ export function ProduitsTransformesSubTab() {
                     </TableCell>
                     <TableCell className="text-sm">
                       {lot.sources.map(s => (
-                        <div key={s.id}>{fmt(s.quantite)} {s.unite} · {s.fruit ? `${s.fruit.arbre.espece || s.fruit.arbre.nom} (${s.fruit.numLot ?? s.sourceNom})` : s.sourceNom}</div>
+                        <div key={s.id}>{fmt(s.quantite)} {s.unite} · {s.fruit ? `${cibleDe(s.fruit).espece || cibleDe(s.fruit).nom} (${s.fruit.numLot ?? s.sourceNom})` : s.sourceNom}</div>
                       ))}
                     </TableCell>
                     <TableCell>{lot.datePeremption ? new Date(lot.datePeremption).toLocaleDateString("fr-FR") : "-"}</TableCell>
@@ -339,7 +383,7 @@ export function ProduitsTransformesSubTab() {
                         <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=transforme:${lot.id}`}>Préparer un BL</Link>
                       )}
                       {lot.annulable ? (
-                        <Button disabled={annulation} variant="ghost" size="sm" onClick={() => annuler(lot)} title="Annuler la transformation : les fruits reviennent en stock">
+                        <Button disabled={!peutEcrire || annulation} variant="ghost" size="sm" onClick={() => annuler(lot)} title="Annuler la transformation : les fruits reviennent en stock">
                           <RotateCcw className="h-4 w-4 mr-1" />
                           Annuler
                         </Button>

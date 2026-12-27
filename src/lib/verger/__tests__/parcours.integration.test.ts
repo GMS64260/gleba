@@ -78,7 +78,8 @@ it('CONTROLE : récolter sur l’arbre d’une autre exploitation est refusé', 
   expect(await db.recolteArbre.count({ where: { userId: auth.id } })).toBe(0)
 })
 
-it('le DAR est signalé à la récolte, puis la mise en vente est refusée pendant le délai', async () => {
+// Décision du 2026-11-13 : la saisie reste acceptée, la vente pendant le délai légal est refusée.
+it('le DAR est signalé à la récolte, puis la vente est refusée pendant le délai', async () => {
   await db.observationSante.create({ data: { userId: auth.id, arbreId: a.id, date: hier, type: 'maladie',
     traitement: 'Traitement fictif', methodeTraitement: 'chimique', produit: 'Produit fictif', dar: 7, numAMM: '9999999',
     doseAppliquee: 1, uniteDose: 'L/ha', surfaceTraiteeHa: 1, volumeBouillieLHa: 100,
@@ -92,8 +93,9 @@ it('le DAR est signalé à la récolte, puis la mise en vente est refusée penda
   // Un délai déclaré sur le traitement est bloquant à la vente (src/lib/phyto/refus-dar.ts).
   const vendue = await vente(json.id)
   expect(vendue.status).toBe(409)
-  expect(await vendue.json()).toMatchObject({ code: 'DAR_EN_COURS' })
+  expect((await vendue.json()).code).toBe('DAR_EN_COURS')
   expect((await db.recolteArbre.findUniqueOrThrow({ where: { id: json.id } })).statut).not.toBe('vendu')
+  console.log('DAR partagé', { darJours: 7, recolteLeLendemain: recolte.status, vente: vendue.status, avertissementDAR: true })
 })
 
 

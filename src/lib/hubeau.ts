@@ -198,9 +198,13 @@ async function fetchChroniques(codeBss: string, size: number = 30): Promise<Mesu
   }))
 }
 
+/** Écart minimal entre les deux groupes de relevés pour parler d'une tendance (jours). */
+const ECART_MIN_TENDANCE_JOURS = 3
+
 /**
- * Calcule la tendance du niveau de nappe
- * Compare les 5 premières mesures (récentes) vs les 5 dernières (anciennes)
+ * Calcule la tendance du niveau de nappe : moyenne des relevés récents contre
+ * celle des anciens. Deux groupes sans relevé commun (5 au plus chacun) : avec
+ * 5 à 9 relevés, ils se recouvraient et une nappe en baisse sortait « stable ».
  */
 function calculerTendance(toutes: MesureNappe[]): {
   tendance: NappeInfo['tendance']
@@ -211,19 +215,19 @@ function calculerTendance(toutes: MesureNappe[]): {
   const mesures = toutes.filter((m) => Number.isFinite(m.niveau_nappe_eau))
   if (mesures.length < 5) return { tendance: 'inconnue', variationMensuelle: null }
 
-  const recentes = mesures.slice(0, 5)
-  const anciennes = mesures.slice(-5)
+  const taille = Math.min(5, Math.floor(mesures.length / 2))
+  const recentes = mesures.slice(0, taille)
+  const anciennes = mesures.slice(-taille)
+  const moyenne = (valeurs: number[]) => valeurs.reduce((s, v) => s + v, 0) / valeurs.length
 
-  const moyRecentes = recentes.reduce((s, m) => s + m.niveau_nappe_eau, 0) / recentes.length
-  const moyAnciennes = anciennes.reduce((s, m) => s + m.niveau_nappe_eau, 0) / anciennes.length
+  // Écart entre les dates moyennes des deux groupes, comme leurs niveaux.
+  const jourMoyen = (groupe: MesureNappe[]) => moyenne(groupe.map((m) => new Date(m.date_mesure).getTime())) / (24 * 60 * 60 * 1000)
+  const joursEcart = jourMoyen(recentes) - jourMoyen(anciennes)
+  if (!(joursEcart >= ECART_MIN_TENDANCE_JOURS)) return { tendance: 'inconnue', variationMensuelle: null }
 
-  const variation = Math.round((moyRecentes - moyAnciennes) * 100) / 100
-
-  // Calculer la variation mensuelle (normaliser sur 30 jours)
-  const dateRecente = new Date(recentes[0].date_mesure)
-  const dateAncienne = new Date(anciennes[anciennes.length - 1].date_mesure)
-  const joursEcart = Math.max(1, (dateRecente.getTime() - dateAncienne.getTime()) / (24 * 60 * 60 * 1000))
-  const variationMensuelle = Math.round(variation * 30 / joursEcart * 100) / 100
+  const ecart = moyenne(recentes.map((m) => m.niveau_nappe_eau)) - moyenne(anciennes.map((m) => m.niveau_nappe_eau))
+  const variation = Math.round(ecart * 100) / 100
+  const variationMensuelle = Math.round(ecart * 30 / joursEcart * 100) / 100
 
   let tendance: NappeInfo['tendance']
   if (Math.abs(variation) < 0.1) {
@@ -308,10 +312,10 @@ async function _fetchNappeInfoLive(lat: number, lng: number): Promise<NappeInfo 
     }
   }
 
-  // Tous les relevés en panne : ce n'est pas « aucune station », et ce
-  // résultat ne doit pas être rangé six heures.
-  if (candidates.length > 0 && pannes === candidates.length) {
-    throw new HubEauIndisponibleError("Hub'Eau chroniques indisponibles pour toutes les stations proches")
+  // Une station en panne avait peut-être un relevé récent : ce n'est pas
+  // « aucune station », et ce résultat ne doit pas être rangé six heures.
+  if (pannes > 0) {
+    throw new HubEauIndisponibleError("Hub'Eau chroniques indisponibles pour des stations proches")
   }
   return null
 }

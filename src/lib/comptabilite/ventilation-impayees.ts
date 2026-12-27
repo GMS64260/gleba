@@ -55,6 +55,29 @@ export function monnaieImpayee(item: ImpayeeEnDevise, devise: Devise | null): De
   return devise
 }
 
+/** Lignes montrées au plus dans l'onglet Impayées. */
+export const IMPAYEES_DETAILLEES = 5000
+
+/** Onglet Impayées : `nombre` et `totaux` comptent toutes les créances, `data` les plus anciennes. */
+export interface DetailImpayees<T> {
+  nombre: number
+  totaux: Array<{ monnaie: string | null; montant: number }>
+  /** Devise résolue ligne à ligne ; `null` : devise historique inconnue. */
+  data: Array<T & { monnaie: Devise | null }>
+}
+
+/** Totaux complets et détail borné des créances, triées de la plus ancienne à la plus récente. */
+export function detaillerImpayees<T extends ImpayeeEnDevise>(
+  items: readonly T[], devise: Devise | null, limite = IMPAYEES_DETAILLEES,
+): DetailImpayees<T> {
+  return {
+    nombre: items.length,
+    totaux: ventilerImpayeesParDevise(items, devise),
+    // L'instantané de la facture (adresse, IBAN…) n'a servi qu'à lire la devise.
+    data: items.slice(0, limite).map((i) => ({ ...i, monnaie: monnaieImpayee(i, devise), emetteurSnapshot: undefined })),
+  }
+}
+
 /**
  * Porte sur chaque item la devise figée lue dans les pièces sources (instantané
  * de la facture, `monnaie` projetée par GET ventes-manuelles), sans écraser ce

@@ -6,10 +6,14 @@
 
 import { arrondiCentimes, arrondiEuros } from "@/lib/comptabilite/arrondi"
 import * as React from "react"
+import { useSearchParams } from "next/navigation"
 import { ReglementVente, paiementVenteInitial } from "./ReglementVente"
 import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
+import { EchecChargement } from './EchecChargement'
+import { envoyerAvecConfirmationLait } from '@/lib/elevage/confirmation-lait'
 import { MontantCommercial, PiecesCommerciales, QuantiteCommerciale, RevenusProductions } from './SuiviVenteCommerciale'
-import type { VenteCommercialeVerger } from '@/lib/verger/suivi-commercial-types'
+import type { MarcheDeCloture, VenteCommercialeVerger } from '@/lib/verger/suivi-commercial-types'
+import { envoyerAvecReclassement } from '@/lib/verger/demande-reclassement'
 import { montantVenteFruit } from '@/lib/verger/montant-vente'
 import { quantiteBois } from "@/lib/commercial/stock-types"
 import Link from "next/link"
@@ -27,6 +31,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SelectNatif } from "@/components/ui/select-natif"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { EtiquettesCaisses } from "@/components/etiquettes/EtiquettesCaisses"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
   Apple,
@@ -47,13 +52,19 @@ import {
 import { ProduitsTransformesSubTab, TransformationDialog } from "./ProduitsTransformes"
 import { Combobox } from "@/components/ui/combobox"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/hooks/use-version-fiche"
 import { AssistantPlantationDialog } from "./AssistantPlantationDialog"
 import { todayLocalISO, formatNombre } from '@/lib/format-utils'
 import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
-import { labelStatutRecolteArbre, recolteArbreAVenir, resteLotRecolteArbre } from '@/lib/verger/statut-recolte-arbre'
-import { refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
+import { estSortieDeCloture, labelStatutRecolteArbre, recolteArbreAVenir, resteLotRecolteArbre } from '@/lib/verger/statut-recolte-arbre'
+import { refusProductionBoisFuture, refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
 import { estTypeArbreFruitier } from '@/lib/verger/types-arbre'
+import { apresChangementDeChoix } from '@/lib/saisie/changement-de-choix'
+import { jourCivilStocke } from '@/lib/jour-civil'
+import { cibleDe, lireValeurCible, motifRefusEffectifSaisi, nombreArbres, valeurCible, type LigneCiblee } from '@/lib/verger/cible'
+import { lireNoterOuverture } from '@/lib/verger/noter-sur-lot'
+import { lireLotsArbres, lotChoisi, NomCible, OptionsCibles, PrecisionLot, type LotArbresChoix } from '@/components/verger/ChoixCible'
 // QA cmsjhmi58 puis cmvnp0dm9 — type et volume d'un lot de bois affichés par
 // la source partagée avec la facture (« Élagage », « 0,2 m³ »), jamais par la
 // valeur technique.
@@ -95,9 +106,19 @@ interface ParcelleOption {
 
 type Client = FicheAChoisir
 
-interface SortieVerger { id: string; nature: string; quantite: number; unite: string; date: string; notes: string | null }
+interface SortieVerger { id: string; nature: string; quantite: number; unite: string; date: string; notes: string | null; marche?: MarcheDeCloture }
 
-interface RecolteArbre {
+/** Sortie notée à la clôture d'un marché : définitive, elle se consulte dans le bilan de ce marché. */
+function SortieDeCloture({ marche }: { marche?: MarcheDeCloture }) {
+  return (
+    <span className="block text-xs text-muted-foreground">
+      {marche && <Link className="block text-primary underline" href={marche.href}>Bilan : {marche.nom}</Link>}
+      Clôture définitive, sans annulation
+    </span>
+  )
+}
+
+interface RecolteArbre extends LigneCiblee {
   /** Version de fiche, renvoyée à la modification. */
   version?: number
   ventesCommerciales?: VenteCommercialeVerger[]
@@ -108,7 +129,8 @@ interface RecolteArbre {
   warnings?: string[]
   stockDisponibleCommercial?: number | null
   id: number
-  arbreId: number
+  arbreId: number | null
+  lotArbresId?: number | null
   date: string
   quantite: number
   qualite: string | null
@@ -119,6 +141,8 @@ interface RecolteArbre {
   clientId: number | null
   clientNom: string | null
   factureId: number | null
+  /** Facture annulée ou couverte en entier par des avoirs. */
+  factureCouverte?: boolean
   datePeremption: string | null
   notes: string | null
   parcelleId?: string | null
@@ -127,14 +151,20 @@ interface RecolteArbre {
   categorieCommerciale?: string | null
   destinationCommerce?: string | null
   conditionnement?: string | null
-  arbre: Arbre
+  /** Un arbre, ou un lot d'arbres (`lotArbres`) : l'un des deux. */
+  arbre: Arbre | null
 }
+
+const valeurRecolte = (r: RecolteArbre) => valeurCible({ arbreId: r.arbreId, lotArbresId: r.lotArbresId ?? null })
 
 // Formulaire vierge d'une récolte (création) — une seule définition pour les
 // trois usages : état initial, remise à zéro après envoi, fermeture du dialogue.
 function formulaireRecolteVierge() {
   return {
-    arbreId: "",
+    /** « 12 » pour un arbre, « lot-3 » pour un lot (`valeurCible`). */
+    cible: "",
+    /** Arbres du lot concernés ; `null` tant que l'on n'y a pas touché : tout le lot. */
+    effectifConcerne: null as string | null,
     date: todayLocalISO(),
     quantite: "",
     qualite: "",
@@ -150,7 +180,7 @@ function formulaireRecolteVierge() {
   }
 }
 
-interface ProductionBois {
+interface ProductionBois extends LigneCiblee {
   ventesCommerciales?: VenteCommercialeVerger[]
   mouvementsCommerciaux?: SortieVerger[]
   /** Lot livré par BL ou facture : ni correction ni suppression (calculé par l'API). */
@@ -159,6 +189,7 @@ interface ProductionBois {
   stockDisponibleCommercial?: number | null
   id: number
   arbreId: number | null
+  lotArbresId?: number | null
   date: string
   type: string
   volumeM3: number | null
@@ -173,6 +204,8 @@ interface ProductionBois {
   clientId: number | null
   clientNom: string | null
   factureId: number | null
+  /** Facture annulée ou couverte en entier par des avoirs. */
+  factureCouverte?: boolean
   notes: string | null
   arbre: Arbre | null
 }
@@ -192,9 +225,26 @@ function labelDestinationBois(destination: string | null): string {
 // Main component
 // ============================================================
 
+const SOUS_ONGLETS: readonly string[] = ["recoltes", "bois", "transformes"]
+
 export function ProductionsTab() {
+  // Sous-onglet porté par l'adresse (`?sub=bois`) : le lien du guide vers le
+  // bois ouvrait les récoltes de fruits (FB-I21D3Q). Sans lui, le dernier
+  // sous-onglet consulté revient (mémoire de `Tabs`).
+  const demande = useSearchParams()?.get("sub") ?? ""
+  const [onglet, setOnglet] = React.useState(SOUS_ONGLETS.includes(demande) ? demande : "recoltes")
+  React.useEffect(() => {
+    if (SOUS_ONGLETS.includes(demande)) setOnglet(demande)
+  }, [demande])
+  const choisirOnglet = (choix: string) => {
+    setOnglet(choix)
+    const params = new URLSearchParams(window.location.search)
+    params.set("sub", choix)
+    updateDashboardSearchParams(params, "replace")
+  }
+
   return (
-    <Tabs defaultValue="recoltes" className="space-y-4">
+    <Tabs value={onglet} onValueChange={choisirOnglet} className="space-y-4">
       {/* Trois onglets dépassent 390 px : ils passent à la ligne plutôt que
           d'élargir la page (sonde de production du 2026-10-30). */}
       <TabsList className="flex-wrap h-auto gap-y-1">
@@ -230,9 +280,11 @@ export function ProductionsTab() {
 // ============================================================
 
 function RecoltesFruitsSubTab() {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [recoltes, setRecoltes] = React.useState<RecolteArbre[]>([])
   const [arbres, setArbres] = React.useState<Arbre[]>([])
+  const [lots, setLots] = React.useState<LotArbresChoix[]>([])
   const [clients, setClients] = React.useState<Client[]>([])
   const [loading, setLoading] = React.useState(true)
   const [activeTab, setActiveTab] = React.useState("stock")
@@ -258,17 +310,26 @@ function RecoltesFruitsSubTab() {
   // DEV3 #4 — Champs traçabilité AB (audit Marc 2026-05-14)
   const [newRecolte, setNewRecolte] = React.useState(formulaireRecolteVierge)
 
+  const [echec, setEchec] = React.useState(false)
+  const lotsCharges = React.useRef(false)
+
   const fetchData = React.useCallback(async () => {
     setLoading(true)
     try {
-      const [recoltesRes, arbresRes, clientsRes, parcellesRes] = await Promise.all([
+      const [recoltesRes, arbresRes, clientsRes, parcellesRes, lotsRes] = await Promise.all([
         fetch("/api/arbres/recoltes"),
         fetch("/api/arbres"),
         fetch("/api/comptabilite/clients?actif=true"),
         fetch("/api/carte"),
+        fetch("/api/arbres/lots"),
       ])
+      setEchec(!recoltesRes.ok)
       if (recoltesRes.ok) setRecoltes(await recoltesRes.json())
       if (arbresRes.ok) setArbres(await arbresRes.json())
+      const lotsLus = await lireLotsArbres(lotsRes)
+      lotsCharges.current = lotsLus !== null
+      if (lotsLus) setLots(lotsLus)
+      else toast({ variant: "destructive", title: "Impossible de charger les lots d’arbres", description: `Erreur ${lotsRes.status}` })
       if (parcellesRes.ok) {
         const brut = await parcellesRes.json()
         const liste: ParcelleOption[] = Array.isArray(brut?.data) ? brut.data : Array.isArray(brut) ? brut : []
@@ -279,7 +340,7 @@ function RecoltesFruitsSubTab() {
         setClients(result.data || [])
       }
     } catch {
-      toast({ variant: "destructive", title: "Erreur" })
+      setEchec(true)
     } finally {
       setLoading(false)
     }
@@ -297,8 +358,8 @@ function RecoltesFruitsSubTab() {
   const livraisonsFruits = recoltes.flatMap(lot => (lot.ventesCommerciales ?? []).map(vente => ({ lot, vente })))
   const nombreVentesFruits = venduRecoltes.length + livraisonsFruits.length
   const perteRecoltes = [
-    ...recoltes.filter(r => r.statut === "perte" || r.statut === "consomme").map(r => ({ ...r, cleHistorique: `lot-${r.id}`, sortieId: null as string | null })),
-    ...recoltes.flatMap(r => (r.mouvementsCommerciaux ?? []).map(m => ({ ...r, cleHistorique: m.id, sortieId: m.id as string | null,
+    ...recoltes.filter(r => r.statut === "perte" || r.statut === "consomme").map(r => ({ ...r, cleHistorique: `lot-${r.id}`, sortieId: null as string | null, marche: undefined as MarcheDeCloture | undefined })),
+    ...recoltes.flatMap(r => (r.mouvementsCommerciaux ?? []).map(m => ({ ...r, cleHistorique: m.id, sortieId: m.id as string | null, marche: m.marche,
       // D401 — la ligne prend la date de la sortie ; la saison, elle, se juge
       // toujours à la date de RÉCOLTE du lot.
       statut: m.nature, date: m.date, dateRecolte: r.date as string | undefined, quantite: m.quantite, notes: m.notes }))),
@@ -329,7 +390,7 @@ function RecoltesFruitsSubTab() {
   // route (revue du 2026-10-23) : elle suit la date corrigée, au lieu d'une
   // mention figée dans les notes.
   const alerteSaisonDe = (r: RecolteArbre & { dateRecolte?: string }) => {
-    const arbre = arbres.find((a) => a.id === r.arbreId)
+    const arbre = r.lotArbresId != null ? lots.find((l) => l.id === r.lotArbresId) : arbres.find((a) => a.id === r.arbreId)
     return arbre
       ? alerteSaisonRecolteArbre({ espece: arbre.espece, variete: arbre.periodeRecolteVariete, date: new Date(r.dateRecolte ?? r.date) })
       : null
@@ -390,8 +451,19 @@ function RecoltesFruitsSubTab() {
       String(champsSoumis.get("datePeremption") || "").trim() || newRecolte.datePeremption
     // Famille C — au lieu d'un bouton grisé muet, on valide explicitement
     // l'arbre requis avec un message clair.
-    if (!newRecolte.arbreId) {
-      toast({ title: "Sélectionnez un arbre", variant: "destructive" })
+    const cible = lireValeurCible(newRecolte.cible)
+    if (!cible) {
+      toast({ title: lots.length > 0 ? "Sélectionnez un arbre ou un lot" : "Sélectionnez un arbre", variant: "destructive" })
+      document.getElementById("recolte-arbre-arbre")?.focus()
+      return
+    }
+    const lot = lotChoisi(lots, newRecolte.cible)
+    const cibleChange = !editingRecolte || valeurRecolte(editingRecolte) !== newRecolte.cible
+    const refusEffectif = lot
+      ? motifRefusEffectifSaisi(newRecolte.effectifConcerne, lot.effectif, cibleChange ? null : editingRecolte?.effectifConcerne)
+      : null
+    if (refusEffectif) {
+      toast({ title: "Arbres concernés à corriger", description: refusEffectif, variant: "destructive" })
       return
     }
     // QA cmsw8t3wk (même famille) — noValidate + revalidation explicite :
@@ -405,11 +477,12 @@ function RecoltesFruitsSubTab() {
       })
       return
     }
-    // Même contrôle qu'au serveur, si la date ou l'arbre change (FB-EFZIYD, FB-LSBHGO).
-    const dateChange = !editingRecolte || editingRecolte.date.slice(0, 10) !== dateSoumise
-    const arbreChange = !editingRecolte || editingRecolte.arbreId.toString() !== newRecolte.arbreId
+    // Même contrôle qu'au serveur, si la date ou la cible change (FB-EFZIYD, FB-LSBHGO).
+    const dateChange = !editingRecolte || jourCivilStocke(editingRecolte.date) !== dateSoumise
     const refusDate = (dateChange && dateSoumise > todayLocalISO() ? refusRecolteArbreFuture(dateSoumise) ?? "Datez la récolte au plus tard aujourd’hui." : null)
-      ?? (dateSoumise && (dateChange || arbreChange) ? refusRecolteAvantPlantation(dateSoumise, arbres.find((a) => a.id.toString() === newRecolte.arbreId)?.datePlantation) : null)
+      ?? (dateSoumise && (dateChange || cibleChange)
+        ? refusRecolteAvantPlantation(dateSoumise, (lot ?? arbres.find((a) => a.id === cible.arbreId))?.datePlantation, lot ? "lot" : "arbre")
+        : null)
     if (refusDate) {
       toast({ title: "Date de récolte à corriger", description: refusDate, variant: "destructive" })
       return
@@ -418,7 +491,12 @@ function RecoltesFruitsSubTab() {
     const modification = editingRecolte !== null
     try {
       const corps = {
-        arbreId: parseInt(newRecolte.arbreId),
+        // Un lot reçoit UNE récolte : le poids est celui de l'ensemble.
+        ...(cible.lotArbresId != null
+          // En modification, l'effectif affiché part toujours : revenu au lot après
+          // un autre choix, le formulaire montrait 20 et l'ancien 12 restait.
+          ? { lotArbresId: cible.lotArbresId, ...(newRecolte.effectifConcerne ? { effectifConcerne: Number(newRecolte.effectifConcerne) } : modification && lot ? { effectifConcerne: lot.effectif } : {}) }
+          : { arbreId: cible.arbreId }),
         date: dateSoumise,
         quantite,
         qualite: newRecolte.qualite || null,
@@ -433,12 +511,12 @@ function RecoltesFruitsSubTab() {
         conditionnement: newRecolte.conditionnement || null,
       }
       const res = modification
-        ? await fetch(`/api/arbres/recoltes/${editingRecolte.id}`, {
+        ? await envoyerAvecReclassement((reclasserTransformes) => fetch(`/api/arbres/recoltes/${editingRecolte.id}`, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             // En modification la parcelle est envoyée telle quelle (vide = retirée).
-            body: JSON.stringify(avecVersionLigne({ ...corps, parcelleId: newRecolte.parcelleId || null }, editingRecolte)),
-          })
+            body: JSON.stringify(avecVersionLigne({ ...corps, parcelleId: newRecolte.parcelleId || null, ...(reclasserTransformes ? { reclasserTransformes } : {}) }, editingRecolte)),
+          }))
         : await fetch("/api/arbres/recoltes", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -450,6 +528,7 @@ function RecoltesFruitsSubTab() {
               ...(newRecolte.parcelleId ? { parcelleId: newRecolte.parcelleId } : {}),
             }),
           })
+      if (!res) return
       if (res.ok) {
         // Feedback Marc 2026-05-16 — Bug 08 : si l'API a retourné un
         // warning saisonnier, on l'affiche en plus du toast de succès
@@ -461,7 +540,7 @@ function RecoltesFruitsSubTab() {
         toast({ title: modification ? "Récolte modifiée" : "Récolte enregistrée" })
         if (payload?.warnings && payload.warnings.length > 0) {
           for (const w of payload.warnings) {
-            toast({ title: "Attention saison", description: w, variant: "destructive" })
+            toast({ title: "Récolte à vérifier", description: w, variant: "destructive" })
           }
         }
         // Avertissements de saisie (arbre sans parcelle, doublon récent) :
@@ -508,12 +587,13 @@ function RecoltesFruitsSubTab() {
   const ouvrirModification = (r: RecolteArbre) => {
     setEditingRecolte(r)
     setNewRecolte({
-      arbreId: r.arbreId.toString(),
-      date: r.date ? r.date.slice(0, 10) : todayLocalISO(),
+      cible: valeurRecolte(r),
+      effectifConcerne: r.effectifConcerne != null ? String(r.effectifConcerne) : null,
+      date: jourCivilStocke(r.date) ?? todayLocalISO(),
       quantite: String(r.quantite),
       qualite: r.qualite ?? "",
       prixKg: r.prixKg != null ? String(r.prixKg) : "",
-      datePeremption: r.datePeremption ? r.datePeremption.slice(0, 10) : "",
+      datePeremption: jourCivilStocke(r.datePeremption) ?? "",
       notes: retirerMarqueSaison(r.notes) ?? "",
       statutBioSnapshot: r.statutBioSnapshot ?? "",
       parcelleId: r.parcelleId ?? "",
@@ -525,19 +605,45 @@ function RecoltesFruitsSubTab() {
     setShowDialog(true)
   }
 
-  // Sélection d'un arbre : la parcelle d'origine suit celle de l'arbre, sauf
-  // si l'utilisateur en a déjà choisi une autre à la main.
-  const choisirArbre = (arbreId: string) => {
-    const arbre = arbresFruitiers.find((a) => a.id.toString() === arbreId)
-    const parcelleArbre = arbre?.parcelleGeo?.id ?? ""
+  // Sélection d'un arbre : la parcelle d'origine est la sienne. S'il n'en a pas,
+  // seule une parcelle choisie à la main reste : celle de l'arbre précédent
+  // donnait au lot un autre numéro et un autre statut bio.
+  const origineDe = (valeur: string) => lotChoisi(lots, valeur) ?? arbresFruitiers.find((a) => String(a.id) === valeur)
+  const choisirCible = (cible: string) => {
+    const parcelleDe = (valeur: string) => origineDe(valeur)?.parcelleGeo?.id ?? ""
     setNewRecolte((courant) => ({
       ...courant,
-      arbreId,
-      parcelleId: parcelleArbre || courant.parcelleId,
+      cible,
+      effectifConcerne: null,
+      parcelleId: parcelleDe(cible) || apresChangementDeChoix(courant.parcelleId, parcelleDe(courant.cible), ""),
     }))
   }
 
-  const arbreSelectionne = arbresFruitiers.find((a) => a.id.toString() === newRecolte.arbreId)
+  // « Noter une récolte » depuis la carte d'un lot : le formulaire s'ouvre une
+  // fois les lots lus, ce lot et sa parcelle déjà choisis.
+  const [cibleANoter, setCibleANoter] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    const { valeur, requete } = lireNoterOuverture(window.location.search)
+    if (requete === null) return
+    setCibleANoter(valeur)
+    updateDashboardSearchParams(requete, "replace")
+  }, [])
+  React.useEffect(() => {
+    // Lots non lus : la demande attend « Actualiser », l'échec est déjà dit.
+    if (!cibleANoter || loading || !lotsCharges.current) return
+    setCibleANoter(null)
+    const lot = lotChoisi(lots, cibleANoter)
+    if (!lot) {
+      toast({ variant: "destructive", title: "Lot d’arbres introuvable", description: "Il a peut-être été supprimé. Choisissez un arbre ou un lot dans la liste." })
+      return
+    }
+    setEditingRecolte(null)
+    setNewRecolte({ ...formulaireRecolteVierge(), cible: cibleANoter, parcelleId: lot.parcelleGeo.id })
+    setShowDialog(true)
+  }, [cibleANoter, loading, lots, toast])
+
+  const lotSelectionne = lotChoisi(lots, newRecolte.cible)
+  const arbreSelectionne = origineDe(newRecolte.cible)
   const arbreSansParcelle = Boolean(arbreSelectionne) && !arbreSelectionne?.parcelleGeo && !newRecolte.parcelleId
 
   const handleDelete = async (id: number) => {
@@ -580,11 +686,12 @@ function RecoltesFruitsSubTab() {
     if (!client && nomDePlusieursFiches(clients, venteData.client)) { toast({ title: "Client à préciser", description: CLIENT_HOMONYME_A_CHOISIR, variant: "destructive" }); return }
     setVenteEnCours(true)
     try {
-      const res = await fetch(`/api/arbres/recoltes/${selectedRecolte.id}`, {
+      const envoi = await envoyerAvecConfirmationLait((_, confirmations) => fetch(`/api/arbres/recoltes/${selectedRecolte.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           statut: "vendu",
+          confirmerStockPromis: confirmations.stockPromis,
           prixKg,
           prixTotal,
           clientId: client?.id ?? null,
@@ -594,14 +701,15 @@ function RecoltesFruitsSubTab() {
           modeReglement: venteData.modeReglement || null,
           datePaiement: venteData.paye ? venteData.datePaiement : undefined,
         }),
-      })
+      }), { libelleConfirmerStockPromis: "Vendre quand même" })
+      if (!envoi) return
+      const { res, json } = envoi
       if (res.ok) {
         setShowVenteDialog(false)
         toast({ title: "Vente enregistrée" })
         fetchData()
       } else {
-        const data = await res.json().catch(() => ({}))
-        toast({ title: "Échec de la vente", description: data.error || `Erreur ${res.status}`, variant: "destructive" })
+        toast({ title: "Échec de la vente", description: json.error || `Erreur ${res.status}`, variant: "destructive" })
       }
     } catch {
       toast({ title: "Erreur", variant: "destructive" })
@@ -628,7 +736,7 @@ function RecoltesFruitsSubTab() {
     if (sortieEnCours) return
     setSortieEnCours(true)
     try {
-      if (!(await confirmDialog(`Annuler ${sortie.statut === 'perte' ? 'cette perte' : 'cet usage interne'} de ${sortie.quantite} kg ? La quantité revient en stock.`))) return
+      if (!(await confirmDialog(`Annuler ${sortie.statut === 'perte' ? 'cette perte' : 'cet usage interne'} de ${formatNombre(sortie.quantite, 3)} kg ? La quantité revient en stock.`))) return
       const res = await fetch(`/api/arbres/recoltes/${lotId}/sorties/${encodeURIComponent(sortie.id)}`, { method: 'DELETE' })
       if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.error || `Erreur ${res.status}`) }
       toast({ title: 'Sortie annulée', description: 'La quantité est revenue en stock.' })
@@ -642,7 +750,7 @@ function RecoltesFruitsSubTab() {
     setSortieEnCours(true)
     try {
       const lot = stockRecoltes.find(r => r.id === id)
-      if (!lot || !(await confirmDialog(`Enregistrer ${lot.quantite} kg ${statut === 'perte' ? 'en perte' : 'en usage interne'} ? Cette sortie sera conservée dans l’historique.`))) return
+      if (!lot || !(await confirmDialog(`Enregistrer ${formatNombre(lot.quantite, 3)} kg ${statut === 'perte' ? 'en perte' : 'en usage interne'} ? Cette sortie sera conservée dans l’historique.`))) return
       const res = await fetch(`/api/arbres/recoltes/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ statut, quantite: lot.quantite, cleIdempotence: crypto.randomUUID() }) })
       if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.error || `Erreur ${res.status}`) }
@@ -651,6 +759,9 @@ function RecoltesFruitsSubTab() {
     } catch (e) { toast({ title: 'Sortie refusée', description: e instanceof Error ? e.message : 'Erreur', variant: 'destructive' }) }
     finally { setSortieEnCours(false) }
   }
+
+  // Les tuiles afficheraient « 0 kg » : rien n'est chiffré sans la liste.
+  if (echec && !loading) return <EchecChargement message="Les récoltes n’ont pas pu être chargées." onReessayer={fetchData} />
 
   return (
     <div className="space-y-4">
@@ -666,7 +777,7 @@ function RecoltesFruitsSubTab() {
           <CardContent className="pb-3 px-4">
             <p className="text-2xl font-bold">{formatNombre(stockKg, 2)} kg</p>
             {stockValeur > 0 && (
-              <p className="text-xs text-muted-foreground">{Math.round(stockValeur)} € estimé</p>
+              <p className="text-xs text-muted-foreground">{formatNombre(stockValeur)} € estimés</p>
             )}
           </CardContent>
         </Card>
@@ -770,7 +881,7 @@ function RecoltesFruitsSubTab() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Date</TableHead>
-                    <TableHead>Arbre</TableHead>
+                    <TableHead>Arbre ou lot</TableHead>
                     <TableHead className="text-right">Quantité</TableHead>
                     <TableHead>Qualité</TableHead>
                     <TableHead className="text-right">Prix/kg</TableHead>
@@ -782,10 +893,10 @@ function RecoltesFruitsSubTab() {
                   {stockRecoltes.map((r) => (
                     <TableRow key={r.id} className={r.datePeremption && joursAvantPeremptionLot(r.datePeremption, now) < 0 ? "bg-red-50" : ""}>
                       <TableCell>{celluleDate(r)}{recolteArbreAVenir(r) && <Badge variant="outline" className="ml-1 border-amber-300 bg-amber-50 text-xs text-amber-800">Date à venir</Badge>}</TableCell>
-                      <TableCell className="font-medium">{r.arbre.nom}{r.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}</TableCell>
-                      <TableCell className="text-right">{r.quantite} kg</TableCell>
+                      <TableCell className="font-medium"><NomCible ligne={r} />{r.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}</TableCell>
+                      <TableCell className="text-right">{formatNombre(r.quantite, 3)} kg</TableCell>
                       <TableCell className="capitalize">{r.qualite || "-"}</TableCell>
-                      <TableCell className="text-right">{r.prixKg ? `${r.prixKg} EUR` : "-"}</TableCell>
+                      <TableCell className="text-right">{r.prixKg ? `${formatNombre(r.prixKg, 2)} €` : "-"}</TableCell>
                       <TableCell>
                         {r.datePeremption ? (
                         <div className="flex items-center gap-2">
@@ -796,24 +907,32 @@ function RecoltesFruitsSubTab() {
                       </TableCell>
                       <TableCell className="text-right">
                         {!recolteArbreAVenir(r) && <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=fruit:${r.id}`}>Préparer un BL</Link>}
+                        {!recolteArbreAVenir(r) && (
+                          <EtiquettesCaisses
+                            api={`/api/arbres/recoltes/${r.id}`}
+                            quantite={r.quantite}
+                            nom={`${cibleDe(r).nom}, ${new Date(r.date).toLocaleDateString("fr-FR")}`}
+                            className="my-1"
+                          />
+                        )}
                         <div className="flex items-center gap-1 justify-end">
                           <Button disabled={r.stockDisponibleCommercial != null || recolteArbreAVenir(r)} variant="ghost" size="sm" onClick={() => openVenteDialog(r)} title="Vendre">
                             <Euro className="h-4 w-4 text-green-600" />
                           </Button>
-                          <Button disabled={sortieEnCours || recolteArbreAVenir(r)} variant="ghost" size="sm" onClick={() => handleSortie(r.id, "consomme")} title="Usage interne (auto-consommation)">
+                          <Button disabled={!peutEcrire || sortieEnCours || recolteArbreAVenir(r)} variant="ghost" size="sm" onClick={() => handleSortie(r.id, "consomme")} title="Usage interne (auto-consommation)">
                             <Home className="h-4 w-4 text-blue-600" />
                           </Button>
                           <Button disabled={sortieEnCours || recolteArbreAVenir(r)} variant="ghost" size="sm" onClick={() => setLotATransformer(r.id)} title="Transformer (jus, compote…) : le produit obtenu entre en stock">
                             <FlaskConical className="h-4 w-4 text-purple-600" />
                           </Button>
-                          <Button disabled={sortieEnCours || recolteArbreAVenir(r)} variant="ghost" size="sm" onClick={() => handleSortie(r.id, "perte")} title="Perte">
+                          <Button disabled={!peutEcrire || sortieEnCours || recolteArbreAVenir(r)} variant="ghost" size="sm" onClick={() => handleSortie(r.id, "perte")} title="Perte">
                             <AlertTriangle className="h-4 w-4 text-orange-500" />
                           </Button>
                           {/* La ligne affiche le reliquat : on corrige la récolte d'origine. */}
                           <Button disabled={!!r.figeCommercial} variant="ghost" size="sm" onClick={() => ouvrirModification(recoltes.find((x) => x.id === r.id) ?? r)} title="Modifier (date, quantité, parcelle…)">
                             <Pencil className="h-4 w-4 text-slate-600" />
                           </Button>
-                          <Button disabled={!!r.figeCommercial} variant="ghost" size="sm" onClick={() => handleDelete(r.id)} title="Supprimer">
+                          <Button disabled={!peutEcrire || !!r.figeCommercial} variant="ghost" size="sm" onClick={() => handleDelete(r.id)} title="Supprimer">
                             <Trash2 className="h-4 w-4 text-red-500" />
                           </Button>
                         </div>
@@ -838,7 +957,7 @@ function RecoltesFruitsSubTab() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Date récolte</TableHead>
-                    <TableHead>Arbre</TableHead>
+                    <TableHead>Arbre ou lot</TableHead>
                     <TableHead className="text-right">Quantité nette</TableHead>
                     <TableHead className="text-right">Prix/kg</TableHead>
                     <TableHead className="text-right">Total</TableHead>
@@ -851,22 +970,22 @@ function RecoltesFruitsSubTab() {
                   {venduRecoltes.map((r) => (
                     <TableRow key={r.id}>
                       <TableCell>{new Date(r.date).toLocaleDateString("fr-FR")}</TableCell>
-                      <TableCell className="font-medium">{r.arbre.nom}{r.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}</TableCell>
-                      <TableCell className="text-right">{r.quantite} kg</TableCell>
-                      <TableCell className="text-right">{r.prixKg ? `${r.prixKg} EUR` : "-"}</TableCell>
-                      <TableCell className="text-right font-bold">{r.prixTotal ? `${r.prixTotal.toFixed(2)} EUR` : "-"}</TableCell>
+                      <TableCell className="font-medium"><NomCible ligne={r} />{r.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}</TableCell>
+                      <TableCell className="text-right">{formatNombre(r.quantite, 3)} kg</TableCell>
+                      <TableCell className="text-right">{r.prixKg ? `${formatNombre(r.prixKg, 2)} €` : "-"}</TableCell>
+                      <TableCell className="text-right font-bold">{r.prixTotal ? `${formatNombre(r.prixTotal, 2)} €` : "-"}</TableCell>
                       <TableCell>{r.clientNom || "-"}</TableCell>
                       <TableCell>{r.dateVente ? new Date(r.dateVente).toLocaleDateString("fr-FR") : "-"}</TableCell>
                       <TableCell>
                         {r.factureId ? <><Link className="block text-sm text-primary underline" href={`/comptabilite/factures?id=${r.factureId}`}>Facture</Link><ReglementsDialog type="Facture" id={r.factureId} onChange={fetchData} /></> : r.ecriture ? <ReglementsDialog type="VenteManuelle" id={r.ecriture.id} onChange={fetchData} /> : "-"}
-                        {!r.factureId && <Button variant="ghost" size="sm" className="text-red-700" disabled={sortieEnCours} onClick={() => handleAnnulerVente(r.id)}>Annuler la vente</Button>}
+                        {(!r.factureId || r.factureCouverte) && <Button variant="ghost" size="sm" className="text-red-700" disabled={!peutEcrire || sortieEnCours} onClick={() => handleAnnulerVente(r.id)}>Annuler la vente</Button>}
                       </TableCell>
                     </TableRow>
                   ))}
                   {livraisonsFruits.map(({ lot, vente }) => (
                     <TableRow key={`commercial:${vente.cle}`}>
                       <TableCell>{new Date(lot.date).toLocaleDateString('fr-FR')}</TableCell>
-                      <TableCell className="font-medium">{lot.arbre.nom}<PiecesCommerciales vente={vente} /></TableCell>
+                      <TableCell className="font-medium"><NomCible ligne={lot} /><PiecesCommerciales vente={vente} /></TableCell>
                       <TableCell className="text-right"><QuantiteCommerciale vente={vente} /></TableCell>
                       <TableCell className="text-right">-</TableCell>
                       <TableCell className="text-right font-bold"><MontantCommercial vente={vente} /></TableCell>
@@ -893,7 +1012,7 @@ function RecoltesFruitsSubTab() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Date</TableHead>
-                    <TableHead>Arbre</TableHead>
+                    <TableHead>Arbre ou lot</TableHead>
                     <TableHead className="text-right">Quantité</TableHead>
                     <TableHead>Qualité</TableHead>
                     <TableHead>Statut</TableHead>
@@ -905,11 +1024,11 @@ function RecoltesFruitsSubTab() {
                   {perteRecoltes.map((r) => (
                     <TableRow key={r.cleHistorique}>
                       <TableCell>{celluleDate(r)}</TableCell>
-                      <TableCell className="font-medium">{r.arbre.nom}{r.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}</TableCell>
-                      <TableCell className="text-right">{r.quantite} kg</TableCell>
+                      <TableCell className="font-medium"><NomCible ligne={r} />{r.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}</TableCell>
+                      <TableCell className="text-right">{formatNombre(r.quantite, 3)} kg</TableCell>
                       <TableCell className="capitalize">{r.qualite || "-"}</TableCell>
                       <TableCell>
-                        <Badge variant={r.statut === "perte" ? "destructive" : "outline"}>
+                        <Badge variant={r.statut === "perte" || r.statut === "caisse_perte" ? "destructive" : "outline"}>
                           {labelStatutRecolteArbre(r.statut)}
                         </Badge>
                       </TableCell>
@@ -917,8 +1036,10 @@ function RecoltesFruitsSubTab() {
                       <TableCell className="text-right">
                         {r.sortieId && r.statut === "transforme" ? (
                           <span className="text-xs text-muted-foreground">Annulable depuis Produits transformés</span>
+                        ) : estSortieDeCloture(r.statut) ? (
+                          <SortieDeCloture marche={r.marche} />
                         ) : r.sortieId && (
-                          <Button disabled={sortieEnCours} variant="ghost" size="sm" onClick={() => handleAnnulerSortie(r.id, { id: r.sortieId!, quantite: r.quantite, statut: r.statut })} title="Annuler cette sortie : la quantité revient en stock">
+                          <Button disabled={!peutEcrire || sortieEnCours} variant="ghost" size="sm" onClick={() => handleAnnulerSortie(r.id, { id: r.sortieId!, quantite: r.quantite, statut: r.statut })} title="Annuler cette sortie : la quantité revient en stock">
                             <RotateCcw className="h-4 w-4 mr-1" />
                             Annuler
                           </Button>
@@ -945,34 +1066,36 @@ function RecoltesFruitsSubTab() {
               revalidation explicite dans handleSubmit. */}
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
             <div>
-              <Label htmlFor="recolte-arbre-arbre">Arbre *</Label>
+              <Label htmlFor="recolte-arbre-arbre">{lots.length > 0 ? "Arbre ou lot *" : "Arbre *"}</Label>
               {/* QA cmv2ebsdk — champ obligatoire en <select> natif : tout mode
                   de saisie passe par onChange (Select Radix : voir SelectNatif). */}
               <SelectNatif
                 id="recolte-arbre-arbre"
                 name="arbreId"
-                value={newRecolte.arbreId}
-                onChange={(e) => choisirArbre(e.target.value)}
+                value={newRecolte.cible}
+                onChange={(e) => choisirCible(e.target.value)}
               >
                 <option value="" disabled>
-                  Sélectionner un arbre
+                  {lots.length > 0 ? "Sélectionner un arbre ou un lot" : "Sélectionner un arbre"}
                 </option>
-                {arbresFruitiers.map((a) => (
-                  <option key={a.id} value={a.id.toString()}>
-                    {a.nom}
-                  </option>
-                ))}
+                <OptionsCibles arbres={arbresFruitiers} lots={lots} valeur={newRecolte.cible} />
                 {/* En modification, l'arbre d'origine reste affiché même s'il
                     n'est plus proposé (type changé) : un select natif sans
                     option correspondante paraîtrait vide. */}
-                {editingRecolte &&
-                  !arbresFruitiers.some((a) => a.id === editingRecolte.arbreId) && (
-                    <option value={editingRecolte.arbreId.toString()}>
-                      {editingRecolte.arbre?.nom ?? `Arbre n° ${editingRecolte.arbreId}`}
-                    </option>
-                  )}
+                {editingRecolte && !origineDe(valeurRecolte(editingRecolte)) && (
+                  <option value={valeurRecolte(editingRecolte)}>{cibleDe(editingRecolte).nom}</option>
+                )}
               </SelectNatif>
             </div>
+            {lotSelectionne && (
+              <PrecisionLot
+                lot={lotSelectionne}
+                valeur={newRecolte.effectifConcerne}
+                dejaNote={editingRecolte && valeurRecolte(editingRecolte) === newRecolte.cible ? editingRecolte.effectifConcerne : null}
+                onChange={(effectifConcerne) => setNewRecolte((courant) => ({ ...courant, effectifConcerne }))}
+                aide="La quantité ci-dessous est le poids total cueilli sur ces arbres : une seule récolte, une seule entrée en stock."
+              />
+            )}
             {/* QA cmsqn6n46 — même contrôle de fenêtre que la taille : une
                 récolte de Golden fin mai était acceptée sans un mot et rendait
                 le graphique mensuel inexploitable (pic en mai). Non bloquant :
@@ -980,7 +1103,7 @@ function RecoltesFruitsSubTab() {
                 QA cmvkoxe5o (2026-10-23) — période de la VARIÉTÉ d'abord,
                 espèce à défaut : même règle que la route. */}
             {(() => {
-              const arbre = arbresFruitiers.find((a) => a.id.toString() === newRecolte.arbreId)
+              const arbre = arbreSelectionne
               const w = arbre
                 ? alerteSaisonRecolteArbre({
                     espece: arbre.espece,
@@ -1018,8 +1141,8 @@ function RecoltesFruitsSubTab() {
                 />
               </div>
               <div>
-                <Label>Quantité (kg) *</Label>
-                <ChampNombre
+                <Label htmlFor="production-quantite">Quantité (kg) *</Label>
+                <ChampNombre id="production-quantite"
                   step="any"
                   min="0"
                   value={newRecolte.quantite}
@@ -1030,12 +1153,12 @@ function RecoltesFruitsSubTab() {
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Qualité</Label>
+                <Label htmlFor="production-qualite">Qualité</Label>
                 <Select
                   value={newRecolte.qualite}
                   onValueChange={(v) => setNewRecolte({ ...newRecolte, qualite: v })}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="production-qualite">
                     <SelectValue placeholder="Sélectionner" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1047,8 +1170,8 @@ function RecoltesFruitsSubTab() {
                 </Select>
               </div>
               <div>
-                <Label>Prix/kg</Label>
-                <ChampNombre
+                <Label htmlFor="production-prix-kg">Prix/kg</Label>
+                <ChampNombre id="production-prix-kg"
                   step="0.01"
                   min="0"
                   value={newRecolte.prixKg}
@@ -1085,12 +1208,12 @@ function RecoltesFruitsSubTab() {
                 Traçabilité Bio / HVE
               </legend>
               <div>
-                <Label className="text-xs">Parcelle d&apos;origine</Label>
+                <Label htmlFor="production-parcelle-d-origine" className="text-xs">Parcelle d&apos;origine</Label>
                 <Select
                   value={newRecolte.parcelleId}
                   onValueChange={(v) => setNewRecolte({ ...newRecolte, parcelleId: v === "__aucune__" ? "" : v })}
                 >
-                  <SelectTrigger><SelectValue placeholder={arbreSelectionne?.parcelleGeo ? `Auto : ${arbreSelectionne.parcelleGeo.nom}` : "Choisir la parcelle"} /></SelectTrigger>
+                  <SelectTrigger id="production-parcelle-d-origine"><SelectValue placeholder={arbreSelectionne?.parcelleGeo ? `Auto : ${arbreSelectionne.parcelleGeo.nom}` : "Choisir la parcelle"} /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="__aucune__">— Aucune —</SelectItem>
                     {parcelles.map((p) => (
@@ -1111,12 +1234,12 @@ function RecoltesFruitsSubTab() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <Label className="text-xs">Statut Bio</Label>
+                  <Label htmlFor="production-statut-bio" className="text-xs">Statut Bio</Label>
                   <Select
                     value={newRecolte.statutBioSnapshot}
                     onValueChange={(v) => setNewRecolte({ ...newRecolte, statutBioSnapshot: v })}
                   >
-                    <SelectTrigger><SelectValue placeholder="Auto (depuis parcelle)" /></SelectTrigger>
+                    <SelectTrigger id="production-statut-bio"><SelectValue placeholder="Auto (depuis parcelle)" /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="AB">AB</SelectItem>
                       <SelectItem value="C3">C3 (3e année conversion)</SelectItem>
@@ -1127,8 +1250,8 @@ function RecoltesFruitsSubTab() {
                   </Select>
                 </div>
                 <div>
-                  <Label className="text-xs">N° de lot</Label>
-                  <Input
+                  <Label htmlFor="production-n-de-lot" className="text-xs">N° de lot</Label>
+                  <Input id="production-n-de-lot"
                     placeholder="Auto YYYYMMDD-PARCELLE-ESPECE-NN"
                     value={newRecolte.numLot}
                     onChange={(e) => setNewRecolte({ ...newRecolte, numLot: e.target.value })}
@@ -1137,12 +1260,12 @@ function RecoltesFruitsSubTab() {
               </div>
               <div className="grid grid-cols-3 gap-4">
                 <div>
-                  <Label className="text-xs">Catégorie</Label>
+                  <Label htmlFor="production-categorie" className="text-xs">Catégorie</Label>
                   <Select
                     value={newRecolte.categorieCommerciale}
                     onValueChange={(v) => setNewRecolte({ ...newRecolte, categorieCommerciale: v })}
                   >
-                    <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+                    <SelectTrigger id="production-categorie"><SelectValue placeholder="—" /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="Cat I Extra">Cat I Extra</SelectItem>
                       <SelectItem value="Cat I">Cat I</SelectItem>
@@ -1153,12 +1276,12 @@ function RecoltesFruitsSubTab() {
                   </Select>
                 </div>
                 <div>
-                  <Label className="text-xs">Destination</Label>
+                  <Label htmlFor="production-destination" className="text-xs">Destination</Label>
                   <Select
                     value={newRecolte.destinationCommerce}
                     onValueChange={(v) => setNewRecolte({ ...newRecolte, destinationCommerce: v })}
                   >
-                    <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+                    <SelectTrigger id="production-destination"><SelectValue placeholder="—" /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="Frais marché">Frais marché</SelectItem>
                       <SelectItem value="Frais AMAP">Frais AMAP</SelectItem>
@@ -1171,12 +1294,12 @@ function RecoltesFruitsSubTab() {
                   </Select>
                 </div>
                 <div>
-                  <Label className="text-xs">Conditionnement</Label>
+                  <Label htmlFor="production-conditionnement" className="text-xs">Conditionnement</Label>
                   <Select
                     value={newRecolte.conditionnement}
                     onValueChange={(v) => setNewRecolte({ ...newRecolte, conditionnement: v })}
                   >
-                    <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+                    <SelectTrigger id="production-conditionnement"><SelectValue placeholder="—" /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="Vrac">Vrac</SelectItem>
                       <SelectItem value="Cagette 5kg">Cagette 5kg</SelectItem>
@@ -1190,8 +1313,8 @@ function RecoltesFruitsSubTab() {
             </fieldset>
 
             <div>
-              <Label>Notes</Label>
-              <Input
+              <Label htmlFor="production-notes">Notes</Label>
+              <Input id="production-notes"
                 value={newRecolte.notes}
                 onChange={(e) => setNewRecolte({ ...newRecolte, notes: e.target.value })}
               />
@@ -1212,11 +1335,12 @@ function RecoltesFruitsSubTab() {
           {selectedRecolte && (
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                {selectedRecolte.arbre.nom} - {selectedRecolte.quantite} kg
+                <NomCible ligne={selectedRecolte} />
+                {cibleDe(selectedRecolte).genre === "arbre" && " - "}{formatNombre(selectedRecolte.quantite, 3)} kg
               </p>
               <div>
-                <Label>Client</Label>
-                <Combobox
+                <Label htmlFor="production-client">Client</Label>
+                <Combobox id="production-client"
                   value={venteData.client}
                   onValueChange={(v) => setVenteData({ ...venteData, client: v })}
                   options={clientOptions}
@@ -1227,16 +1351,16 @@ function RecoltesFruitsSubTab() {
                 )}
               </div>
               <div>
-                <Label>Prix/kg</Label>
+                <Label htmlFor="production-prix-kg-2">Prix/kg</Label>
                 {/* D414 — « 24,60 » ne devient pas 2460 à la revente. */}
-                <ChampDecimal
+                <ChampDecimal id="production-prix-kg-2"
                   value={venteData.prixKg}
                   onValeur={(v) => setVenteData({ ...venteData, prixKg: v.replace(',', '.') })}
                 />
               </div>
               {venteData.prixKg && (
                 <p className="text-sm font-bold">
-                  Total : {arrondiEuros((parseFloat(venteData.prixKg) || 0) * selectedRecolte.quantite).toFixed(2)} EUR
+                  Total : {formatNombre(arrondiEuros((parseFloat(venteData.prixKg) || 0) * selectedRecolte.quantite), 2)} €
                 </p>
               )}
               {selectedRecolte.warnings?.map(message => <p key={message} role="alert" className="text-sm text-amber-800">{message}</p>)}
@@ -1271,7 +1395,23 @@ function RecoltesFruitsSubTab() {
 // Production Bois
 // ============================================================
 
+const productionBoisVierge = () => ({
+  /** Valeur de la liste : « 12 » pour un arbre, « lot-3 » pour un lot, vide sans rattachement. */
+  cible: "",
+  /** Arbres du lot concernés ; `null` tant que l'on n'y a pas touché : tout le lot. */
+  effectifConcerne: null as string | null,
+  date: todayLocalISO(),
+  type: "elagage",
+  volumeM3: "",
+  volumeStere: "",
+  poidsKg: "",
+  qualiteBois: "",
+  destination: "",
+  notes: "",
+})
+
 function ProductionBoisSubTab() {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [productions, setProductions] = React.useState<ProductionBois[]>([])
   const [arbres, setArbres] = React.useState<Arbre[]>([])
@@ -1285,17 +1425,9 @@ function ProductionBoisSubTab() {
   const [selectedProduction, setSelectedProduction] = React.useState<ProductionBois | null>(null)
 
   // DEV3 #4 — Champs traçabilité bois (audit Marc)
-  const [newProduction, setNewProduction] = React.useState({
-    arbreId: "",
-    date: todayLocalISO(),
-    type: "elagage",
-    volumeM3: "",
-    volumeStere: "",
-    poidsKg: "",
-    qualiteBois: "",
-    destination: "",
-    notes: "",
-  })
+  const [newProduction, setNewProduction] = React.useState(productionBoisVierge)
+  const [lots, setLots] = React.useState<LotArbresChoix[]>([])
+  const lotCoupe = lotChoisi(lots, newProduction.cible)
 
   const [venteData, setVenteData] = React.useState({
     clientId: "",
@@ -1313,27 +1445,35 @@ function ProductionBoisSubTab() {
   const [replanterPrefill, setReplanterPrefill] = React.useState<Record<string, string> | null>(null)
 
   const openReplanter = (p: ProductionBois) => {
-    const arbreNom = p.arbre?.nom || ""
+    const origine = p.arbre || p.lotArbres ? cibleDe(p) : null
+    const arbreNom = origine?.nom || ""
     setReplanterPrefill({
       nom: arbreNom ? `Replantation suite à coupe ${arbreNom}` : `Replantation suite à coupe du ${new Date(p.date).toLocaleDateString("fr-FR")}`,
       nature: "replantation_apres_coupe",
       cause: "coupe_programmee",
       // L'essence de l'arbre coupé, pas son nom : « Chêne », et non « Chêne du
       // portail » (équipe debug, D103). Vide si elle n'est pas renseignée.
-      essencePrecedente: p.arbre?.espece ?? "",
+      essencePrecedente: origine?.espece ?? "",
       productionBoisId: String(p.id),
     })
     setShowReplanter(true)
   }
 
+  const [echec, setEchec] = React.useState(false)
+
   const fetchData = React.useCallback(async () => {
     setLoading(true)
     try {
-      const [boisRes, arbresRes, clientsRes] = await Promise.all([
+      const [boisRes, arbresRes, clientsRes, lotsRes] = await Promise.all([
         fetch("/api/arbres/bois"),
         fetch("/api/arbres"),
         fetch("/api/comptabilite/clients?actif=true"),
+        fetch("/api/arbres/lots"),
       ])
+      const lotsLus = await lireLotsArbres(lotsRes)
+      if (lotsLus) setLots(lotsLus)
+      else toast({ variant: "destructive", title: "Impossible de charger les lots d’arbres", description: `Erreur ${lotsRes.status}` })
+      setEchec(!boisRes.ok)
       if (boisRes.ok) setProductions(await boisRes.json())
       if (arbresRes.ok) {
         const allArbres = await arbresRes.json()
@@ -1354,7 +1494,7 @@ function ProductionBoisSubTab() {
         setClients(data.data || [])
       }
     } catch {
-      toast({ variant: "destructive", title: "Erreur" })
+      setEchec(true)
     } finally {
       setLoading(false)
     }
@@ -1373,14 +1513,16 @@ function ProductionBoisSubTab() {
   const livraisonsBois = productions.flatMap(lot => (lot.ventesCommerciales ?? []).map(vente => ({ lot, vente })))
   const nombreVentesBois = venduProductions.length + livraisonsBois.length
   const utiliseProductions = [
-    ...productions.filter(p => p.statut === "utilise").map(p => ({ ...p, cleHistorique: `lot-${p.id}`, sortieId: null as string | null, dateUsage: null as string | null, quantiteUtilisee: quantiteBois(p) })),
+    ...productions.filter(p => p.statut === "utilise").map(p => ({ ...p, cleHistorique: `lot-${p.id}`, nature: null as string | null, marche: undefined as MarcheDeCloture | undefined, sortieId: null as string | null, dateUsage: null as string | null, quantiteUtilisee: quantiteBois(p) })),
     // La date de production reste celle du lot : la date de la sortie a sa
     // propre colonne (elle s'affichait sous « Date prod. », D218).
-    ...productions.flatMap(p => (p.mouvementsCommerciaux ?? []).map(m => ({ ...p, cleHistorique: m.id, sortieId: m.id as string | null, dateUsage: m.date as string | null,
+    ...productions.flatMap(p => (p.mouvementsCommerciaux ?? []).map(m => ({ ...p, cleHistorique: m.id, nature: m.nature as string | null, marche: m.marche, sortieId: m.id as string | null, dateUsage: m.date as string | null,
       destination: m.notes, quantiteUtilisee: { quantite: m.quantite, unite: m.unite } }))),
   ].sort((a, b) => (b.dateUsage ?? b.date).localeCompare(a.dateUsage ?? a.date))
 
   const stockVolume = stockProductions.reduce((sum, p) => sum + (p.volumeM3 || 0), 0)
+  // Un lot pesé, sans volume, ne se lit pas « 0 m³ ».
+  const stockPoids = stockProductions.reduce((sum, p) => sum + (p.volumeM3 ? 0 : p.poidsKg || 0), 0)
   const venduVolume = venduProductions.reduce((sum, p) => sum + (p.volumeM3 || 0), 0) + livraisonsBois.reduce((sum, { lot, vente }) => {
     const initial = quantiteBois(lot).quantite
     return sum + (initial > 0 ? (lot.volumeM3 ?? 0) * vente.quantiteNette / initial : 0)
@@ -1425,13 +1567,26 @@ function ProductionBoisSubTab() {
       return
     }
 
+    const refusEffectif = lotCoupe ? motifRefusEffectifSaisi(newProduction.effectifConcerne, lotCoupe.effectif) : null
+    if (refusEffectif) {
+      toast({ title: "Arbres concernés à corriger", description: refusEffectif, variant: "destructive" })
+      return
+    }
+
+    const refusDate = newProduction.date > todayLocalISO() ? refusProductionBoisFuture(newProduction.date) ?? "Datez la production au plus tard aujourd’hui." : null
+    if (refusDate) {
+      toast({ title: "Date de production à corriger", description: refusDate, variant: "destructive" })
+      return
+    }
+
     setIsSubmitting(true)
     try {
       const res = await fetch("/api/arbres/bois", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          arbreId: newProduction.arbreId ? parseInt(newProduction.arbreId) : null,
+          ...lireValeurCible(newProduction.cible),
+          effectifConcerne: lotCoupe ? newProduction.effectifConcerne : null,
           date: newProduction.date,
           type: newProduction.type,
           volumeM3,
@@ -1445,18 +1600,13 @@ function ProductionBoisSubTab() {
       })
       if (res.ok) {
         setShowDialog(false)
-        setNewProduction({
-          arbreId: "",
-          date: todayLocalISO(),
-          type: "elagage",
-          volumeM3: "",
-          volumeStere: "",
-          poidsKg: "",
-          qualiteBois: "",
-          destination: "",
-          notes: "",
+        setNewProduction(productionBoisVierge())
+        toast({
+          title: "Production enregistrée en stock",
+          // L'abattage n'enlève aucun arbre de lui-même : le bois d'une même coupe se note souvent en plusieurs fois.
+          description: lotCoupe && !lotCoupe.closLe && newProduction.type === "abattage"
+            ? `Le lot « ${lotCoupe.nom} » compte toujours ${nombreArbres(lotCoupe.effectif)} : corrigez son effectif ou clôturez-le dans l’onglet Arbres.` : undefined,
         })
-        toast({ title: "Production enregistrée en stock" })
         fetchData()
       } else {
         const data = await res.json().catch(() => ({}))
@@ -1598,6 +1748,8 @@ function ProductionBoisSubTab() {
     setShowUtiliseDialog(true)
   }
 
+  if (echec && !loading) return <EchecChargement message="Les lots de bois n’ont pas pu être chargés." onReessayer={fetchData} />
+
   return (
     <div className="space-y-4">
       {/* Stats */}
@@ -1608,7 +1760,8 @@ function ProductionBoisSubTab() {
               <Package className="h-4 w-4 text-amber-600" />
               <p className="text-sm text-amber-700">En stock</p>
             </div>
-            <p className="text-2xl font-bold text-amber-800">{libelleVolumeBois(stockVolume)}</p>
+            {(stockVolume > 0 || stockPoids === 0) && <p className="text-2xl font-bold text-amber-800">{libelleVolumeBois(stockVolume)}</p>}
+            {stockPoids > 0 && <p className={stockVolume > 0 ? "text-sm text-amber-700" : "text-2xl font-bold text-amber-800"}>{libellePoidsBois(stockPoids)}</p>}
             <p className="text-xs text-amber-600">{stockProductions.length} lot(s)</p>
           </CardContent>
         </Card>
@@ -1618,8 +1771,8 @@ function ProductionBoisSubTab() {
               <ShoppingCart className="h-4 w-4 text-green-600" />
               <p className="text-sm text-green-700">Vendu / livré</p>
             </div>
-            <p className="text-2xl font-bold text-green-800">{libelleVolumeBois(venduVolume)}</p>
-            {venduPoids > 0 && <p className="text-sm text-green-700">{libellePoidsBois(venduPoids)}</p>}
+            {(venduVolume > 0 || venduPoids === 0) && <p className="text-2xl font-bold text-green-800">{libelleVolumeBois(venduVolume)}</p>}
+            {venduPoids > 0 && <p className={venduVolume > 0 ? "text-sm text-green-700" : "text-2xl font-bold text-green-800"}>{libellePoidsBois(venduPoids)}</p>}
             <p className="text-xs text-green-600">{nombreVentesBois} vente(s) / livraison(s)</p>
           </CardContent>
         </Card>
@@ -1673,7 +1826,7 @@ function ProductionBoisSubTab() {
                   <TableRow>
                     <TableHead>Date</TableHead>
                     <TableHead>Type</TableHead>
-                    <TableHead>Arbre</TableHead>
+                    <TableHead>Arbre ou lot</TableHead>
                     <TableHead className="text-right">Volume</TableHead>
                     <TableHead className="text-right">Poids</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
@@ -1684,7 +1837,7 @@ function ProductionBoisSubTab() {
                     <TableRow key={p.id}>
                       <TableCell>{new Date(p.date).toLocaleDateString("fr-FR")}</TableCell>
                       <TableCell>{libelleTypeBois(p.type)}</TableCell>
-                      <TableCell>{p.arbre?.nom || "-"}</TableCell>
+                      <TableCell>{p.arbre || p.lotArbres ? <NomCible ligne={p} /> : "-"}</TableCell>
                       <TableCell className="text-right">{p.volumeM3 ? libelleVolumeBois(p.volumeM3) : "-"}</TableCell>
                       <TableCell className="text-right">{p.poidsKg ? libellePoidsBois(p.poidsKg) : "-"}</TableCell>
                       <TableCell className="text-right">
@@ -1709,7 +1862,7 @@ function ProductionBoisSubTab() {
                           <Button variant="ghost" size="sm" disabled={isSubmitting} onClick={() => openUtiliseDialog(p)}>
                             Utiliser
                           </Button>
-                          <Button variant="ghost" size="sm" disabled={!!p.figeCommercial} onClick={() => handleDelete(p.id)}>
+                          <Button variant="ghost" size="sm" disabled={!peutEcrire || !!p.figeCommercial} onClick={() => handleDelete(p.id)} aria-label={`Supprimer : ${libelleTypeBois(p.type)} du ${new Date(p.date).toLocaleDateString("fr-FR")}`}>
                             <Trash2 className="h-4 w-4 text-red-500" />
                           </Button>
                         </div>
@@ -1750,12 +1903,12 @@ function ProductionBoisSubTab() {
                       <TableCell className="text-right">{formatNombre(quantiteBois(p).quantite, 4)} {quantiteBois(p).unite}</TableCell>
                       <TableCell>{p.clientNom || "-"}</TableCell>
                       <TableCell className="text-right font-medium text-green-600">
-                        {p.prixVente ? `${p.prixVente} EUR` : "-"}
+                        {p.prixVente ? `${formatNombre(p.prixVente, 2)} €` : "-"}
                       </TableCell>
                       <TableCell>
                         {p.factureId ? (
                           <Link href={`/comptabilite/factures?id=${p.factureId}`}>
-                            <Button variant="ghost" size="sm">
+                            <Button variant="ghost" size="sm" aria-label={`Voir la facture de la vente : ${libelleTypeBois(p.type)}`}>
                               <FileText className="h-4 w-4" />
                             </Button>
                           </Link>
@@ -1763,7 +1916,7 @@ function ProductionBoisSubTab() {
                       </TableCell>
                       <TableCell>
                         {p.factureId ? <ReglementsDialog type="Facture" id={p.factureId} onChange={fetchData} /> : p.ecriture ? <ReglementsDialog type="VenteManuelle" id={p.ecriture.id} onChange={fetchData} /> : "-"}
-                        {!p.factureId && <Button variant="ghost" size="sm" className="text-red-700" disabled={isSubmitting} onClick={() => handleAnnulerVente(p.id)}>Annuler la vente</Button>}
+                        {(!p.factureId || p.factureCouverte) && <Button variant="ghost" size="sm" className="text-red-700" disabled={!peutEcrire || isSubmitting} onClick={() => handleAnnulerVente(p.id)}>Annuler la vente</Button>}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -1810,10 +1963,10 @@ function ProductionBoisSubTab() {
                       <TableCell>{p.dateUsage ? new Date(p.dateUsage).toLocaleDateString("fr-FR") : "—"}</TableCell>
                       <TableCell>{libelleTypeBois(p.type)}</TableCell>
                       <TableCell className="text-right">{p.quantiteUtilisee.quantite.toLocaleString("fr-FR")} {p.quantiteUtilisee.unite}</TableCell>
-                      <TableCell>{labelDestinationBois(p.destination)}</TableCell>
+                      <TableCell>{estSortieDeCloture(p.nature) ? labelStatutRecolteArbre(p.nature) : labelDestinationBois(p.destination)}</TableCell>
                       <TableCell className="text-right">
-                        {p.sortieId && (
-                          <Button disabled={isSubmitting} variant="ghost" size="sm" onClick={() => handleAnnulerUsage(p.id, { id: p.sortieId!, ...p.quantiteUtilisee })} title="Annuler cet usage : la quantité revient en stock">
+                        {estSortieDeCloture(p.nature) ? <SortieDeCloture marche={p.marche} /> : p.sortieId && (
+                          <Button disabled={!peutEcrire || isSubmitting} variant="ghost" size="sm" onClick={() => handleAnnulerUsage(p.id, { id: p.sortieId!, ...p.quantiteUtilisee })} title="Annuler cet usage : la quantité revient en stock">
                             <RotateCcw className="h-4 w-4 mr-1" />
                             Annuler
                           </Button>
@@ -1840,12 +1993,12 @@ function ProductionBoisSubTab() {
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Type *</Label>
+                <Label htmlFor="production-type">Type *</Label>
                 <Select
                   value={newProduction.type}
                   onValueChange={(v) => setNewProduction({ ...newProduction, type: v })}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="production-type">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1858,9 +2011,11 @@ function ProductionBoisSubTab() {
                 </Select>
               </div>
               <div>
-                <Label>Date</Label>
+                <Label htmlFor="production-bois-date">Date</Label>
                 <Input
+                  id="production-bois-date"
                   type="date"
+                  max={todayLocalISO()}
                   value={newProduction.date}
                   onChange={(e) => setNewProduction({ ...newProduction, date: e.target.value })}
                 />
@@ -1871,7 +2026,7 @@ function ProductionBoisSubTab() {
                   ou d'un abattage : le libellé « optionnel » et une liste vide
                   silencieuse laissaient créer des lignes orphelines. */}
               <Label htmlFor="production-bois-arbre">
-                Arbre{newProduction.type === "elagage" || newProduction.type === "abattage"
+                {lots.length > 0 ? "Arbre ou lot" : "Arbre"}{newProduction.type === "elagage" || newProduction.type === "abattage"
                   ? <span className="text-red-600"> *</span>
                   : " (optionnel)"}
               </Label>
@@ -1881,31 +2036,35 @@ function ProductionBoisSubTab() {
               <SelectNatif
                 id="production-bois-arbre"
                 name="arbreId"
-                value={newProduction.arbreId}
+                value={newProduction.cible}
                 onChange={(e) => {
-                  const arbreId = e.target.value
-                  setNewProduction((courant) => ({ ...courant, arbreId }))
+                  const cible = e.target.value
+                  setNewProduction((courant) => ({ ...courant, cible, effectifConcerne: null }))
                 }}
               >
                 <option value="">
-                  {arbres.length === 0 ? "Aucun arbre forestier ou de haie" : "Aucun arbre spécifique"}
+                  {lots.length > 0 ? "Aucun arbre ni lot précis" : arbres.length === 0 ? "Aucun arbre forestier ou de haie" : "Aucun arbre spécifique"}
                 </option>
-                {arbres.map((a) => (
-                  <option key={a.id} value={a.id.toString()}>
-                    {a.nom}
-                  </option>
-                ))}
+                <OptionsCibles arbres={arbres} lots={lots} valeur={newProduction.cible} avecClos />
               </SelectNatif>
-              {arbres.length === 0 && (
+              {arbres.length === 0 && lots.length === 0 && (
                 <p className="mt-1 text-xs text-muted-foreground">
                   Aucun arbre de type forestier ou haie n&apos;est disponible : créez-en un pour tracer la production.
                 </p>
               )}
             </div>
+            {lotCoupe && (
+              <PrecisionLot
+                lot={lotCoupe}
+                valeur={newProduction.effectifConcerne}
+                onChange={(effectifConcerne) => setNewProduction((courant) => ({ ...courant, effectifConcerne }))}
+                aide="Le volume ou le poids ci-dessous est celui de tous ces arbres réunis : une seule entrée en stock."
+              />
+            )}
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Volume (m³)</Label>
-                <ChampNombre
+                <Label htmlFor="production-volume">Volume (m³)</Label>
+                <ChampNombre id="production-volume"
                   step="any"
                   min="0"
                   value={newProduction.volumeM3}
@@ -1913,8 +2072,8 @@ function ProductionBoisSubTab() {
                 />
               </div>
               <div>
-                <Label>Poids (kg)</Label>
-                <ChampNombre
+                <Label htmlFor="production-poids">Poids (kg)</Label>
+                <ChampNombre id="production-poids"
                   step="any"
                   min="0"
                   value={newProduction.poidsKg}
@@ -1923,8 +2082,8 @@ function ProductionBoisSubTab() {
               </div>
             </div>
             <div>
-              <Label>Notes</Label>
-              <Input
+              <Label htmlFor="production-notes-2">Notes</Label>
+              <Input id="production-notes-2"
                 value={newProduction.notes}
                 onChange={(e) => setNewProduction({ ...newProduction, notes: e.target.value })}
               />
@@ -1947,11 +2106,11 @@ function ProductionBoisSubTab() {
               <div className="p-3 bg-amber-50 rounded-lg">
                 <p className="text-sm text-amber-700">
                   {resumeLotBois(selectedProduction)}
-                  {selectedProduction.arbre && ` (${selectedProduction.arbre.nom})`}
+                  {(selectedProduction.arbre || selectedProduction.lotArbres) && `, ${cibleDe(selectedProduction).libelle}`}
                 </p>
               </div>
               <div>
-                <Label>Client</Label>
+                <Label htmlFor="production-client-2">Client</Label>
                 <Select
                   value={venteData.clientId}
                   onValueChange={(v) => {
@@ -1963,7 +2122,7 @@ function ProductionBoisSubTab() {
                     })
                   }}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="production-client-2">
                     <SelectValue placeholder="Sélectionner un client" />
                   </SelectTrigger>
                   <SelectContent className="max-w-[--radix-select-content-available-width]">
@@ -1976,16 +2135,16 @@ function ProductionBoisSubTab() {
                 </Select>
               </div>
               <div>
-                <Label>Ou nom du client (si pas dans la liste)</Label>
-                <Input
+                <Label htmlFor="production-ou-nom-du-client">Ou nom du client (si pas dans la liste)</Label>
+                <Input id="production-ou-nom-du-client"
                   value={venteData.clientNom}
                   onChange={(e) => setVenteData({ ...venteData, clientNom: e.target.value, clientId: "" })}
                   placeholder="Nom du client"
                 />
               </div>
               <div>
-                <Label>Prix de vente (EUR) *</Label>
-                <ChampDecimal
+                <Label htmlFor="production-prix-de-vente">Prix de vente (€) *</Label>
+                <ChampDecimal id="production-prix-de-vente"
                   value={venteData.prixVente}
                   onValeur={(v) => setVenteData({ ...venteData, prixVente: v.replace(',', '.') })}
                   placeholder="Ex: 150.00"
@@ -2028,12 +2187,12 @@ function ProductionBoisSubTab() {
                 </p>
               </div>
               <div>
-                <Label>Destination</Label>
+                <Label htmlFor="production-destination-2">Destination</Label>
                 <Select
                   value={utiliseData.destination}
                   onValueChange={(v) => setUtiliseData({ ...utiliseData, destination: v })}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="production-destination-2">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

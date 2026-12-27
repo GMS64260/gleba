@@ -3,79 +3,27 @@
 import * as React from "react"
 
 import { formatDistance } from "@/lib/plan-fond-utils"
-import { abriPlanche, estAbri } from "@/lib/jardin/abris-plan"
+import { abriPlanche } from "@/lib/jardin/abris-plan"
 import { couleurObjet, typeObjet } from "@/lib/jardin/objets-plan"
-import { etiquettePlanche, largeurTexte } from "@/lib/jardin/etiquette-planche"
+import { etiquettePlanche } from "@/lib/jardin/etiquette-planche"
 import { empriseNomPlanche } from "@/lib/jardin/cadre-plan"
 import { COULEURS_TYPES_ARBRE } from "@/lib/verger/types-arbre"
+import { DEFAULT_LAYERS, type GardenLayers } from "@/lib/jardin/calques"
+import type { EauPlanche } from "@/lib/jardin/arrosage-plan"
+import { mentionEau, phraseEtatEau } from "@/lib/jardin/phrases-eau"
+import { CoucheArrosage } from "./arrosage/CoucheArrosage"
+import { TraceGoutte } from "./arrosage/GoutteEau"
+import { etatGoutte } from "./arrosage/tons"
+import { DessinArbre, envergureProjetee } from "./dessins/DessinArbre"
+import { DessinObjet } from "./dessins/DessinObjet"
+import { DessinPlanche } from "./dessins/DessinPlanche"
+import { colorId, shade } from "./dessins/outils"
+import type { Arbre, ObjetJardin, PlancheWithCulture } from "./dessins/types"
+import { formatNombre } from "@/lib/format-utils"
 
 export interface SelectionItem {
   type: 'planche' | 'objet' | 'arbre'
   id: string | number
-}
-
-interface PlancheWithCulture {
-  id: string
-  nom: string
-  largeur: number | null
-  longueur: number | null
-  posX: number | null
-  posY: number | null
-  rotation2D: number | null
-  ilot: string | null
-  type?: string | null // Serre, Tunnel, Châssis, Plein champ… (couvert translucide)
-  cultures: {
-    id: number
-    nbRangs: number | null
-    espacement: number | null
-    // Fraction de croissance à la date affichée (plan vivant) : 1 = adulte.
-    croissance?: number | null
-    itp: {
-      espacementRangs: number | null
-      espacement: number | null
-    } | null
-    espece: {
-      id: string
-      nom: string | null
-      couleur: string | null
-      etalement: number | null
-      famille: { id?: string; couleur: string | null } | null
-    }
-  }[]
-}
-
-interface ObjetJardin {
-  id: number
-  nom: string | null
-  type: string
-  largeur: number
-  longueur: number
-  posX: number
-  posY: number
-  rotation2D: number
-  couleur: string | null
-}
-
-interface Arbre {
-  id: number
-  nom: string
-  type: string
-  espece: string | null
-  variete: string | null
-  posX: number
-  posY: number
-  envergure: number
-  // Projection adulte : cercle pointillé. Priorité au champ de l'arbre,
-  // repli sur l'étalement de l'espèce du catalogue.
-  envergureAdulte?: number | null
-  especeEtalement?: number | null
-  couleur: string | null
-}
-
-/** Diamètre adulte projeté d'un arbre (m), ou null si inconnu/inférieur à l'actuel. */
-function envergureProjetee(arbre: Arbre): number | null {
-  const projetee = arbre.envergureAdulte ?? arbre.especeEtalement ?? null
-  return projetee && projetee > arbre.envergure ? projetee : null
 }
 
 // Les couleurs par défaut des objets viennent du catalogue partagé
@@ -97,262 +45,7 @@ interface BackgroundImageSettings {
   contour?: number[][][] | null
 }
 
-// ---- Rendu « organique » : helpers déterministes (stables entre renders) ----
-
-/** Pseudo-aléatoire déterministe 0..1 dérivé d'une graine entière. */
-function rnd(seed: number): number {
-  const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453
-  return x - Math.floor(x)
-}
-
-/** Mélange une couleur hex vers le blanc (amt > 0) ou le noir (amt < 0). */
-function shade(hex: string, amt: number): string {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex)
-  if (!m) return hex
-  const n = parseInt(m[1], 16)
-  const target = amt > 0 ? 255 : 0
-  const mix = (c: number) => Math.max(0, Math.min(255, Math.round(c + (target - c) * Math.abs(amt))))
-  const r = mix((n >> 16) & 255)
-  const g = mix((n >> 8) & 255)
-  const b = mix(n & 255)
-  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, "0")}`
-}
-
-/** Id d'élément SVG sûr dérivé d'une couleur (#22c55e → 22c55e). */
-const colorId = (hex: string) => hex.replace(/[^0-9a-zA-Z]/g, "")
-
-// ---- Silhouettes végétales par famille botanique -------------------------
-//
-// Chaque culture est dessinée avec une silhouette « vue de dessus » propre à
-// sa famille : un buisson de Solanacées ne ressemble pas à des fanes de
-// carotte ni à un plant d'ail. Tout est procédural (aucun asset) ; le jour où
-// un pack de sprites SVG existe, il suffira de remplacer le contenu du
-// symbole <defs> correspondant — les <use> instanciés ne changent pas.
-
-type Silhouette =
-  | 'rosette'      // défaut : salades, choux, épinards…
-  | 'buisson'      // Solanacées : feuillage vert + fruits colorés à maturité
-  | 'grandes-feuilles' // Cucurbitacées : larges lobes + gros fruit
-  | 'fanes'        // Apiacées : fanes fines plumeuses, collet coloré
-  | 'dressee'      // Alliacées : tiges fines en éventail
-  | 'folioles'     // Fabacées : petites folioles rondes + gousses
-  | 'lames'        // Poacées : longues lames croisées
-  | 'touffe'       // Lamiacées (aromatiques) : coussin dense
-
-const SILHOUETTES_FAMILLE: Record<string, Silhouette> = {
-  Solanaceae: 'buisson',
-  Cucurbitaceae: 'grandes-feuilles',
-  Apiaceae: 'fanes',
-  Alliaceae: 'dressee',
-  Amaryllidaceae: 'dressee',
-  Fabaceae: 'folioles',
-  Poaceae: 'lames',
-  Lamiaceae: 'touffe',
-}
-
-function silhouettePour(familleId: string | null | undefined): Silhouette {
-  return (familleId && SILHOUETTES_FAMILLE[familleId]) || 'rosette'
-}
-
-/** Ces silhouettes affichent des fruits/gousses quand la culture approche la maturité. */
-const SILHOUETTES_A_FRUITS: Silhouette[] = ['buisson', 'grandes-feuilles', 'folioles']
-
-const VERTS_FEUILLAGE = ['#4f7d2b', '#5c9134', '#436e23']
-
-/**
- * Contour de couronne organique : cercle de rayon r déformé par un bruit
- * déterministe (seed) puis lissé en courbes de Bézier (Catmull-Rom).
- */
-function blobPath(r: number, seed: number): string {
-  const n = 9
-  const pts: { x: number; y: number }[] = []
-  for (let i = 0; i < n; i++) {
-    const angle = (i / n) * Math.PI * 2
-    const rr = r * (0.88 + 0.22 * rnd(seed * 13 + i))
-    pts.push({ x: Math.cos(angle) * rr, y: Math.sin(angle) * rr })
-  }
-  let d = `M ${pts[0].x.toFixed(3)} ${pts[0].y.toFixed(3)}`
-  for (let i = 0; i < n; i++) {
-    const p0 = pts[(i - 1 + n) % n]
-    const p1 = pts[i]
-    const p2 = pts[(i + 1) % n]
-    const p3 = pts[(i + 2) % n]
-    const c1x = p1.x + (p2.x - p0.x) / 6
-    const c1y = p1.y + (p2.y - p0.y) / 6
-    const c2x = p2.x - (p3.x - p1.x) / 6
-    const c2y = p2.y - (p3.y - p1.y) / 6
-    d += ` C ${c1x.toFixed(3)} ${c1y.toFixed(3)}, ${c2x.toFixed(3)} ${c2y.toFixed(3)}, ${p2.x.toFixed(3)} ${p2.y.toFixed(3)}`
-  }
-  return d + " Z"
-}
-
-/** Ellipse orientée vers l'extérieur, à `dist` du centre sous l'angle `deg`. */
-function petale(deg: number, dist: number, rx: number, ry: number, fill: string, key?: number | string) {
-  const rad = (deg * Math.PI) / 180
-  const cx = Math.cos(rad) * dist
-  const cy = Math.sin(rad) * dist
-  return (
-    <ellipse
-      key={key ?? deg}
-      cx={cx}
-      cy={cy}
-      rx={rx}
-      ry={ry}
-      transform={`rotate(${deg} ${cx.toFixed(3)} ${cy.toFixed(3)})`}
-      fill={fill}
-    />
-  )
-}
-
-/**
- * Symboles <defs> d'une culture : `feuillage-<id>` (silhouette unitaire,
- * rayon ≈ 1) et, pour les familles fruitières, `fruits-<id>` superposé quand
- * la culture approche la maturité.
- */
-function defsCulture(cultureId: number, silhouette: Silhouette, couleur: string, seed: number) {
-  const vert = VERTS_FEUILLAGE[Math.floor(rnd(seed) * VERTS_FEUILLAGE.length)]
-  const vertFonce = shade(vert, -0.22)
-  const feuillageId = `feuillage-${cultureId}`
-  const fruitsId = `fruits-${cultureId}`
-  const strokeFruit = shade(couleur, -0.3)
-
-  switch (silhouette) {
-    case 'buisson': // Solanacées : buisson vert, fruits colorés
-      return (
-        <>
-          <g id={feuillageId}>
-            {[0, 51, 103, 154, 206, 257, 309].map(a => petale(a, 0.5, 0.58, 0.3, vert))}
-            <circle r={0.4} fill={vertFonce} />
-            <circle cx={-0.15} cy={-0.18} r={0.2} fill="#ffffff" opacity={0.15} />
-          </g>
-          <g id={fruitsId}>
-            <circle cx={0.28} cy={0.12} r={0.19} fill={couleur} stroke={strokeFruit} strokeWidth={0.03} />
-            <circle cx={-0.3} cy={0.22} r={0.16} fill={couleur} stroke={strokeFruit} strokeWidth={0.03} />
-            <circle cx={-0.05} cy={-0.32} r={0.17} fill={couleur} stroke={strokeFruit} strokeWidth={0.03} />
-          </g>
-        </>
-      )
-    case 'grandes-feuilles': // Cucurbitacées : larges lobes, gros fruit
-      return (
-        <>
-          <g id={feuillageId}>
-            {[20, 92, 164, 236, 308].map(a => {
-              const rad = (a * Math.PI) / 180
-              return (
-                <circle
-                  key={a}
-                  cx={Math.cos(rad) * 0.45}
-                  cy={Math.sin(rad) * 0.45}
-                  r={0.52}
-                  fill={vert}
-                />
-              )
-            })}
-            <circle r={0.34} fill={vertFonce} />
-            <circle cx={-0.18} cy={-0.2} r={0.22} fill="#ffffff" opacity={0.14} />
-          </g>
-          <g id={fruitsId}>
-            <circle cx={0.3} cy={0.28} r={0.3} fill={couleur} stroke={strokeFruit} strokeWidth={0.035} />
-            <circle cx={0.22} cy={0.2} r={0.09} fill="#ffffff" opacity={0.25} />
-          </g>
-        </>
-      )
-    case 'fanes': // Apiacées : fanes plumeuses, collet coloré au centre
-      return (
-        <g id={feuillageId}>
-          {Array.from({ length: 12 }).map((_, i) =>
-            petale(i * 30 + rnd(seed + i) * 12, 0.42, 0.5, 0.055, i % 2 ? vert : vertFonce, i)
-          )}
-          <circle r={0.16} fill={couleur} stroke={strokeFruit} strokeWidth={0.025} />
-        </g>
-      )
-    case 'dressee': // Alliacées : tiges fines en étoile
-      return (
-        <g id={feuillageId}>
-          {Array.from({ length: 8 }).map((_, i) =>
-            petale(i * 45 + rnd(seed + i) * 16, 0.4, 0.55, 0.07, i % 2 ? couleur : shade(couleur, -0.18), i)
-          )}
-          <circle r={0.12} fill={shade(couleur, -0.25)} />
-        </g>
-      )
-    case 'folioles': // Fabacées : folioles rondes, gousses à maturité
-      return (
-        <>
-          <g id={feuillageId}>
-            {Array.from({ length: 9 }).map((_, i) => {
-              const rad = ((i * 40 + rnd(seed + i) * 20) * Math.PI) / 180
-              const dist = i % 2 ? 0.62 : 0.32
-              return (
-                <circle
-                  key={i}
-                  cx={Math.cos(rad) * dist}
-                  cy={Math.sin(rad) * dist}
-                  r={0.26}
-                  fill={i % 3 ? vert : vertFonce}
-                />
-              )
-            })}
-          </g>
-          <g id={fruitsId}>
-            {[25, 145, 265].map(a => petale(a, 0.42, 0.3, 0.075, couleur))}
-          </g>
-        </>
-      )
-    case 'lames': // Poacées : longues lames croisées
-      return (
-        <g id={feuillageId}>
-          {[0, 45, 90, 135].map(a => petale(a, 0, 0.9, 0.09, a % 90 ? vertFonce : vert))}
-          <circle r={0.13} fill={couleur} />
-        </g>
-      )
-    case 'touffe': // Lamiacées : coussin dense
-      return (
-        <g id={feuillageId}>
-          {Array.from({ length: 11 }).map((_, i) => {
-            const rad = rnd(seed + i * 3) * Math.PI * 2
-            const dist = rnd(seed + i * 7) * 0.55
-            return (
-              <circle
-                key={i}
-                cx={Math.cos(rad) * dist}
-                cy={Math.sin(rad) * dist}
-                r={0.3}
-                fill={i % 3 === 2 ? shade(couleur, -0.18) : couleur}
-              />
-            )
-          })}
-          <circle cx={-0.12} cy={-0.15} r={0.18} fill="#ffffff" opacity={0.16} />
-        </g>
-      )
-    default: // rosette : 6 lobes orientés vers l'extérieur + cœur éclairci
-      return (
-        <g id={feuillageId}>
-          {[0, 60, 120, 180, 240, 300].map(a => petale(a, 0.52, 0.55, 0.38, couleur))}
-          <circle r={0.45} fill={shade(couleur, 0.15)} />
-          <circle cx={-0.15} cy={-0.18} r={0.22} fill="#ffffff" opacity={0.22} />
-        </g>
-      )
-  }
-}
-
 export type GardenTool = 'select' | 'measure' | 'calibrate' | 'fond'
-
-/** Calques d'affichage togglables du plan. */
-export interface GardenLayers {
-  fond: boolean
-  grille: boolean
-  etiquettes: boolean
-  projectionAdulte: boolean
-  associations: boolean
-}
-
-export const DEFAULT_LAYERS: GardenLayers = {
-  fond: true,
-  grille: true,
-  etiquettes: true,
-  projectionAdulte: true,
-  associations: false,
-}
 
 /** Liaison d'association entre deux planches (calque « associations »). */
 export interface LiaisonAssociation {
@@ -412,6 +105,8 @@ interface GardenViewProps {
   layers?: Partial<GardenLayers>
   // Liaisons d'association entre planches (rendues si layers.associations)
   liaisons?: LiaisonAssociation[]
+  /** Calque « Arrosage » : manque d'eau par planche. Absent, le plan reste tel quel. */
+  eau?: ReadonlyMap<string, EauPlanche>
 }
 
 export function GardenView({
@@ -440,6 +135,7 @@ export function GardenView({
   onFondMove,
   layers,
   liaisons,
+  eau,
 }: GardenViewProps) {
   const calques: GardenLayers = { ...DEFAULT_LAYERS, ...layers }
   // Valeurs simples pour le cadrage : `calques` est un objet neuf à chaque rendu.
@@ -749,6 +445,15 @@ export function GardenView({
 
     const alreadySelected = isItemSelected(type, id)
 
+    // Au doigt, faire défiler un plan couvert de planches en déplaçait une,
+    // enregistrée aussitôt : un élément se touche d'abord, puis se glisse.
+    if (e.pointerType === 'touch' && !alreadySelected) {
+      const scroller = scrollRef.current
+      panStart.current = { clientX: e.clientX, clientY: e.clientY, scrollLeft: scroller?.scrollLeft ?? 0, scrollTop: scroller?.scrollTop ?? 0 }
+      setPanning(true)
+      return
+    }
+
     if (alreadySelected && selection.length > 1) {
       // Start group drag
       setGroupDrag({ startX: svgP.x, startY: svgP.y, lastX: svgP.x, lastY: svgP.y })
@@ -945,10 +650,11 @@ export function GardenView({
     }
   }
 
-  const finishInteraction = () => {
-    // Fin du pan : un clic sans mouvement sur le fond désélectionne tout
+  const finishInteraction = (touche: SelectionItem[] | null) => {
+    // Fin du pan : un clic sans mouvement sur le fond désélectionne tout ;
+    // sur un élément touché au doigt, il le sélectionne.
     if (panStart.current) {
-      if (!hasMoved) onSelectionChange?.([])
+      if (!hasMoved) onSelectionChange?.(touche ?? [])
       panStart.current = null
       setPanning(false)
       setHasMoved(false)
@@ -1032,7 +738,7 @@ export function GardenView({
       return
     }
 
-    if (activePointers.current.size === 0) finishInteraction()
+    if (activePointers.current.size === 0) finishInteraction(activation)
     if (activation?.length) onSelectionActivate?.(activation)
   }
 
@@ -1347,7 +1053,7 @@ export function GardenView({
               transform={`translate(${objet.posX}, ${objet.posY}) rotate(${objet.rotation2D}, ${objet.largeur/2}, ${objet.longueur/2})`}
               onPointerDown={(e) => handleItemPointerDown(e, 'objet', objet.id)}
               filter="url(#garden-soft-shadow)"
-              style={{ cursor: editable ? (isDraggingThis ? "grabbing" : "grab") : "pointer" }}
+              style={{ cursor: editable && onObjetMove ? (isDraggingThis ? "grabbing" : "grab") : "pointer" }}
             >
               {/* Cible de saisie élargie des éléments fins : dessinée en
                   premier, donc sous la forme, et transparente (fill="none" ne
@@ -1361,314 +1067,7 @@ export function GardenView({
                   fill="transparent"
                 />
               )}
-              {/* Forme selon le type */}
-              {objet.type === 'allee' || objet.type === 'passage' ? (
-                // Allée/passage: gravier
-                <>
-                  <rect
-                    x={0}
-                    y={0}
-                    width={objet.largeur}
-                    height={objet.longueur}
-                    fill={color}
-                    stroke={isSelected ? "#3b82f6" : "#a8a29e"}
-                    strokeWidth={isSelected ? 0.08 : 0.02}
-                    strokeDasharray={objet.type === 'passage' ? "0.1 0.05" : undefined}
-                  />
-                  <rect
-                    x={0}
-                    y={0}
-                    width={objet.largeur}
-                    height={objet.longueur}
-                    fill="url(#tex-gravel)"
-                    style={{ pointerEvents: "none" }}
-                  />
-                </>
-              ) : objet.type === 'bordure' ? (
-                // Bordure: bois (veinage)
-                <>
-                  <rect
-                    x={0}
-                    y={0}
-                    width={objet.largeur}
-                    height={objet.longueur}
-                    fill={color}
-                    stroke={isSelected ? "#3b82f6" : "#57534e"}
-                    strokeWidth={isSelected ? 0.08 : 0.04}
-                  />
-                  <rect
-                    x={0}
-                    y={0}
-                    width={objet.largeur}
-                    height={objet.longueur}
-                    fill="url(#tex-wood)"
-                    style={{ pointerEvents: "none" }}
-                  />
-                </>
-              ) : objet.type === 'poteau' ? (
-                // Poteau : section pleine, contour marqué
-                <>
-                  <rect
-                    x={0}
-                    y={0}
-                    width={objet.largeur}
-                    height={objet.longueur}
-                    fill={color}
-                    stroke={isSelected ? "#3b82f6" : "#44403c"}
-                    strokeWidth={isSelected ? 0.08 : 0.04}
-                    rx={Math.min(objet.largeur, objet.longueur) * 0.2}
-                  />
-                  <circle
-                    cx={objet.largeur / 2}
-                    cy={objet.longueur / 2}
-                    r={Math.min(objet.largeur, objet.longueur) * 0.18}
-                    fill={shade(color, -0.35)}
-                    style={{ pointerEvents: "none" }}
-                  />
-                </>
-              ) : objet.type === 'mur' ? (
-                // Mur : maçonnerie, angles vifs, contour marqué
-                <>
-                  <rect
-                    x={0}
-                    y={0}
-                    width={objet.largeur}
-                    height={objet.longueur}
-                    fill={color}
-                    stroke={isSelected ? "#3b82f6" : "#4b5563"}
-                    strokeWidth={isSelected ? 0.08 : 0.03}
-                  />
-                  <rect
-                    x={0}
-                    y={0}
-                    width={objet.largeur}
-                    height={objet.longueur}
-                    fill="url(#tex-maconnerie)"
-                    style={{ pointerEvents: "none" }}
-                  />
-                </>
-              ) : objet.type === 'cloture' ? (
-                // Clôture : ligne continue et poteaux réguliers. Le pas suit la
-                // longueur pour rester lisible du portail au fond de parcelle,
-                // et reste borné pour ne pas dessiner 500 poteaux sur 1 km.
-                <>
-                  <rect
-                    x={0}
-                    y={0}
-                    width={objet.largeur}
-                    height={objet.longueur}
-                    fill={color}
-                    fillOpacity={0.35}
-                    stroke={isSelected ? "#3b82f6" : color}
-                    strokeWidth={isSelected ? 0.08 : 0.02}
-                  />
-                  <line
-                    x1={objet.largeur / 2}
-                    y1={0}
-                    x2={objet.largeur / 2}
-                    y2={objet.longueur}
-                    stroke={color}
-                    strokeWidth={Math.max(objet.largeur * 0.5, 0.04)}
-                    style={{ pointerEvents: "none" }}
-                  />
-                  {(() => {
-                    const pas = Math.max(objet.longueur / 40, 1.5)
-                    const nb = Math.max(Math.floor(objet.longueur / pas) + 1, 2)
-                    return Array.from({ length: nb }).map((_, i) => (
-                      <circle
-                        key={i}
-                        cx={objet.largeur / 2}
-                        cy={Math.min(i * pas, objet.longueur)}
-                        r={Math.max(objet.largeur * 0.75, 0.07)}
-                        fill={shade(color, -0.3)}
-                        style={{ pointerEvents: "none" }}
-                      />
-                    ))
-                  })()}
-                </>
-              ) : objet.type === 'batiment' ? (
-                // Bâtiment : emprise hachurée et murs épais, convention de plan
-                <>
-                  <rect
-                    x={0}
-                    y={0}
-                    width={objet.largeur}
-                    height={objet.longueur}
-                    fill={color}
-                    fillOpacity={0.5}
-                    stroke={isSelected ? "#3b82f6" : "#3f3f46"}
-                    strokeWidth={isSelected ? 0.1 : 0.06}
-                  />
-                  <rect
-                    x={0}
-                    y={0}
-                    width={objet.largeur}
-                    height={objet.longueur}
-                    fill="url(#tex-bati)"
-                    style={{ pointerEvents: "none" }}
-                  />
-                  {/* Trait de rive : lit la couverture sans modéliser le toit */}
-                  {objet.largeur > 1 && objet.longueur > 1 && (
-                    <line
-                      x1={objet.largeur / 2}
-                      y1={0.08}
-                      x2={objet.largeur / 2}
-                      y2={objet.longueur - 0.08}
-                      stroke="#3f3f46"
-                      strokeWidth={0.03}
-                      opacity={0.5}
-                      style={{ pointerEvents: "none" }}
-                    />
-                  )}
-                </>
-              ) : objet.type === 'haie' ? (
-                // Haie : masse végétale, contour souple
-                <>
-                  <rect
-                    x={0}
-                    y={0}
-                    width={objet.largeur}
-                    height={objet.longueur}
-                    fill={color}
-                    stroke={isSelected ? "#3b82f6" : "#3f6212"}
-                    strokeWidth={isSelected ? 0.08 : 0.03}
-                    rx={Math.min(objet.largeur, objet.longueur) / 2}
-                  />
-                  <rect
-                    x={0}
-                    y={0}
-                    width={objet.largeur}
-                    height={objet.longueur}
-                    fill="url(#tex-haie)"
-                    rx={Math.min(objet.largeur, objet.longueur) / 2}
-                    style={{ pointerEvents: "none" }}
-                  />
-                </>
-              ) : estAbri(objet) ? (
-                // Serre ou tunnel : forme semi-transparente (voile)
-                <>
-                  <rect
-                    x={0}
-                    y={0}
-                    width={objet.largeur}
-                    height={objet.longueur}
-                    fill={color}
-                    fillOpacity={0.3}
-                    stroke={isSelected ? "#3b82f6" : "#60a5fa"}
-                    strokeWidth={isSelected ? 0.08 : 0.04}
-                    rx={0.1}
-                  />
-                  {/* Arceaux */}
-                  {Array.from({ length: Math.floor(objet.longueur / 0.5) }).map((_, i) => (
-                    <line
-                      key={i}
-                      x1={0}
-                      y1={(i + 0.5) * 0.5}
-                      x2={objet.largeur}
-                      y2={(i + 0.5) * 0.5}
-                      stroke="#93c5fd"
-                      strokeWidth={0.02}
-                      style={{ pointerEvents: "none" }}
-                    />
-                  ))}
-                </>
-              ) : objet.type === 'eau' ? (
-                // Point d'eau: dégradé profondeur + reflets
-                <>
-                  <ellipse
-                    cx={objet.largeur / 2}
-                    cy={objet.longueur / 2}
-                    rx={objet.largeur / 2}
-                    ry={objet.longueur / 2}
-                    fill={objet.couleur ? color : "url(#grad-eau)"}
-                    fillOpacity={objet.couleur ? 0.6 : 1}
-                    stroke={isSelected ? "#3b82f6" : "#2563eb"}
-                    strokeWidth={isSelected ? 0.08 : 0.03}
-                  />
-                  <ellipse
-                    cx={objet.largeur / 2}
-                    cy={objet.longueur / 2}
-                    rx={objet.largeur * 0.32}
-                    ry={objet.longueur * 0.32}
-                    fill="none"
-                    stroke="#ffffff"
-                    strokeWidth={0.018}
-                    opacity={0.35}
-                    style={{ pointerEvents: "none" }}
-                  />
-                  <ellipse
-                    cx={objet.largeur / 2}
-                    cy={objet.longueur / 2}
-                    rx={objet.largeur * 0.16}
-                    ry={objet.longueur * 0.16}
-                    fill="none"
-                    stroke="#ffffff"
-                    strokeWidth={0.015}
-                    opacity={0.3}
-                    style={{ pointerEvents: "none" }}
-                  />
-                </>
-              ) : (
-                // Autres objets: rectangle (texture compost le cas échéant)
-                <>
-                  <rect
-                    x={0}
-                    y={0}
-                    width={objet.largeur}
-                    height={objet.longueur}
-                    fill={color}
-                    stroke={isSelected ? "#3b82f6" : "#6b7280"}
-                    strokeWidth={isSelected ? 0.08 : 0.03}
-                    rx={0.05}
-                  />
-                  {objet.type === 'compost' && (
-                    <rect
-                      x={0}
-                      y={0}
-                      width={objet.largeur}
-                      height={objet.longueur}
-                      fill="url(#tex-compost)"
-                      rx={0.05}
-                      style={{ pointerEvents: "none" }}
-                    />
-                  )}
-                </>
-              )}
-              {/* Halo de selection */}
-              {isSelected && (
-                <rect
-                  x={-0.05}
-                  y={-0.05}
-                  width={objet.largeur + 0.1}
-                  height={objet.longueur + 0.1}
-                  fill="none"
-                  stroke="#3b82f6"
-                  strokeWidth={0.05}
-                  strokeDasharray="0.2 0.1"
-                  rx={0.08}
-                />
-              )}
-              {/* Nom si présent. Sur un élément linéaire étroit, l'étiquette
-                  court le long de la longueur et se dimensionne sur elle : le
-                  calcul d'origine, basé sur la largeur, rendait un « Mur » de
-                  10 cm en corps 0,03 m, soit invisible à tout zoom utile. */}
-              {calques.etiquettes && objet.nom && (
-                <text
-                  {...(etiquetteLeLong
-                    ? { transform: `translate(${objet.largeur / 2}, ${objet.longueur / 2}) rotate(-90)` }
-                    : { x: objet.largeur / 2, y: objet.longueur / 2 })}
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                  fontSize={tailleEtiquette}
-                  fill="#374151"
-                  fontWeight="500"
-                  stroke="#ffffff"
-                  strokeWidth={tailleEtiquette * 0.16}
-                  style={{ pointerEvents: "none", paintOrder: "stroke" }}
-                >
-                  {objet.nom}
-                </text>
-              )}
+              <DessinObjet objet={objet} color={color} isSelected={isSelected} etiquette={calques.etiquettes} etiquetteLeLong={etiquetteLeLong} tailleEtiquette={tailleEtiquette} />
             </g>
           )
         })}
@@ -1678,14 +1077,6 @@ export function GardenView({
           const color = arbre.couleur || ARBRE_COLORS[arbre.type] || ARBRE_COLORS.fruitier
           const isSelected = selectedArbres.has(arbre.id)
           const isDraggingThis = dragging?.type === 'arbre' && dragging.id === arbre.id
-          const r = arbre.envergure / 2
-          const projetee = calques.projectionAdulte ? envergureProjetee(arbre) : null
-          const rAdulte = projetee ? projetee / 2 : null
-          // Le nom tient sous la couronne, même quand les arbres se touchent.
-          const corpsNom = Math.min(11 / scale, 2 * r / Math.max(3, largeurTexte(arbre.nom)))
-          // Couronne organique déterministe (stable d'un render à l'autre)
-          const couronne = blobPath(r, arbre.id + 1)
-          const feuillageInterne = blobPath(r * 0.55, arbre.id + 40)
 
           return (
             <g
@@ -1695,89 +1086,9 @@ export function GardenView({
               transform={`translate(${arbre.posX}, ${arbre.posY})`}
               onPointerDown={(e) => handleItemPointerDown(e, 'arbre', arbre.id)}
               filter="url(#garden-soft-shadow)"
-              style={{ cursor: editable ? (isDraggingThis ? "grabbing" : "grab") : "pointer" }}
+              style={{ cursor: editable && onArbreMove ? (isDraggingThis ? "grabbing" : "grab") : "pointer" }}
             >
-              {/* Projection de la couronne adulte (pointillés) */}
-              {rAdulte && (
-                <circle
-                  cx={0}
-                  cy={0}
-                  r={rAdulte}
-                  fill={color}
-                  fillOpacity={0.06}
-                  stroke={color}
-                  strokeWidth={0.04}
-                  strokeDasharray="0.18 0.12"
-                  strokeOpacity={0.8}
-                  style={{ pointerEvents: "none" }}
-                />
-              )}
-              {/* Ombre portée de la couronne */}
-              <path
-                d={couronne}
-                transform="translate(0.07, 0.09)"
-                fill="rgba(0,0,0,0.17)"
-              />
-              {/* Couronne organique en dégradé */}
-              <path
-                d={couronne}
-                fill={`url(#grad-arbre-${colorId(color)})`}
-                stroke={isSelected ? "#3b82f6" : isDraggingThis ? "#60a5fa" : shade(color, -0.4)}
-                strokeWidth={isSelected ? 0.1 : isDraggingThis ? 0.08 : 0.03}
-              />
-              {/* Masses de feuillage internes */}
-              <path
-                d={feuillageInterne}
-                transform={`translate(${r * 0.18}, ${r * 0.2})`}
-                fill={shade(color, -0.14)}
-                opacity={0.35}
-                style={{ pointerEvents: "none" }}
-              />
-              <path
-                d={blobPath(r * 0.4, arbre.id + 77)}
-                transform={`translate(${-r * 0.25}, ${-r * 0.22})`}
-                fill={shade(color, 0.2)}
-                opacity={0.4}
-                style={{ pointerEvents: "none" }}
-              />
-              {/* Point central (tronc) */}
-              <circle
-                cx={0}
-                cy={0}
-                r={Math.min(0.1, r * 0.18)}
-                fill="#78350f"
-                style={{ pointerEvents: "none" }}
-              />
-              {/* Halo de selection */}
-              {isSelected && (
-                <circle
-                  cx={0}
-                  cy={0}
-                  r={r + 0.1}
-                  fill="none"
-                  stroke="#3b82f6"
-                  strokeWidth={0.05}
-                  strokeDasharray="0.2 0.1"
-                />
-              )}
-              {/* Nom (sous la projection adulte si elle dépasse la couronne) */}
-              {calques.etiquettes && (
-                <text
-                  x={0}
-                  y={Math.max(r, rAdulte ?? 0) + corpsNom}
-                  textAnchor="middle"
-                  fontSize={corpsNom}
-                  fill="#1f2937"
-                  fontWeight="600"
-                  stroke="#ffffff"
-                  strokeWidth={corpsNom * 0.22}
-                  strokeLinejoin="round"
-                  paintOrder="stroke"
-                  style={{ pointerEvents: "none" }}
-                >
-                  {arbre.nom}
-                </text>
-              )}
+              <DessinArbre arbre={arbre} color={color} isSelected={isSelected} isDraggingThis={isDraggingThis} etiquette={calques.etiquettes} projectionAdulte={calques.projectionAdulte} scale={scale} />
             </g>
           )
         })}
@@ -1788,7 +1099,6 @@ export function GardenView({
           const y = planche.posY ?? 0
           const w = planche.largeur ?? 0.8
           const l = planche.longueur ?? 2
-          const abri = abriPlanche(planche, objets)
           const isDraggingThis = dragging?.type === 'planche' && dragging.id === planche.id
 
           return (
@@ -1797,230 +1107,15 @@ export function GardenView({
               transform={`translate(${x}, ${y}) rotate(${planche.rotation2D ?? 0}, ${w/2}, ${l/2})`}
               onPointerDown={(e) => handleItemPointerDown(e, 'planche', planche.id)}
               filter="url(#garden-soft-shadow)"
-              style={{ cursor: editable ? (isDraggingThis ? "grabbing" : "grab") : "pointer" }}
+              style={{ cursor: editable && onPlancheMove ? (isDraggingThis ? "grabbing" : "grab") : "pointer" }}
             >
-              {/* Ombre */}
-              <rect
-                x={0.05}
-                y={0.05}
-                width={w}
-                height={l}
-                fill="rgba(0,0,0,0.15)"
-                rx={0.05}
-              />
-              {/* Planche : terre nue texturée (les cultures apportent la couleur) */}
-              <rect
-                x={0}
-                y={0}
-                width={w}
-                height={l}
-                fill={plancheColor}
-                stroke={isDraggingThis ? selectedColor : shade(plancheColor, -0.35)}
-                strokeWidth={isDraggingThis ? 0.08 : 0.035}
-                rx={0.05}
-              />
-              <rect
-                x={0}
-                y={0}
-                width={w}
-                height={l}
-                fill="url(#tex-soil)"
-                rx={0.05}
-                style={{ pointerEvents: "none" }}
-              />
-              {/* Cultures en cours - sillons en pointillés */}
-              {planche.cultures.length > 0 && (
-                <>
-                  {/* Bandes de couleurs en haut pour identification rapide */}
-                  {planche.cultures.slice(0, 5).map((culture, idx) => {
-                    const bandHeight = Math.min(0.1, l * 0.03)
-                    const bandWidth = w / Math.min(planche.cultures.length, 5)
-                    return (
-                      <rect
-                        key={`band-${culture.id}`}
-                        x={idx * bandWidth}
-                        y={0}
-                        width={bandWidth}
-                        height={bandHeight}
-                        fill={culture.espece.couleur || culture.espece.famille?.couleur || "#22c55e"}
-                        opacity={0.8}
-                        style={{ pointerEvents: "none" }}
-                      />
-                    )
-                  })}
-
-                  {/* Cultures avec fond coloré + sillons centrés */}
-                  {planche.cultures.slice(0, 3).map((culture, cultureIdx) => {
-                    const nbRangs = culture.nbRangs || 3
-                    const couleur = culture.espece.couleur || culture.espece.famille?.couleur || "#22c55e"
-                    const largeurPlanche = planche.largeur || 0.8
-                    const marge = 0.1 // Marge de chaque côté
-
-                    // Si plusieurs cultures, diviser la planche en zones
-                    const nbCultures = Math.min(planche.cultures.length, 3)
-                    const zoneWidth = largeurPlanche / nbCultures
-                    const zoneStartX = cultureIdx * zoneWidth
-                    const zoneCenterX = zoneStartX + zoneWidth / 2
-
-                    // Espacement entre rangs en mètres
-                    const espacementRangsM = (culture.itp?.espacementRangs || 30) / 100
-
-                    // Largeur totale occupée par les rangs (du centre du 1er au centre du dernier)
-                    const largeurOccupee = (nbRangs - 1) * espacementRangsM
-
-                    // Calculer l'espacement et la position de départ pour centrer
-                    let spacing = espacementRangsM
-                    const largeurDisponible = zoneWidth - 2 * marge
-
-                    // Si ça dépasse la zone, ajuster l'espacement
-                    if (largeurOccupee > largeurDisponible) {
-                      spacing = nbRangs > 1 ? largeurDisponible / (nbRangs - 1) : 0
-                    }
-
-                    // Position du premier rang (centré)
-                    const startX = zoneCenterX - (nbRangs - 1) * spacing / 2
-
-                    // Empreinte des plantes à l'échelle : cercles au diamètre
-                    // `espece.etalement` (m), espacés selon la culture/l'ITP —
-                    // le pendant potager de l'envergure des arbres. Repli sur
-                    // les sillons seuls si la donnée manque ou si le semis est
-                    // trop dense pour rester lisible (ex. carottes en ligne).
-                    const etalement = culture.espece.etalement || 0
-                    const espacementPlantsM =
-                      ((culture.espacement ?? culture.itp?.espacement ?? etalement * 100) || 0) / 100
-                    const nbRangsDessines = Math.min(nbRangs, 10)
-                    let plantsParRang = 0
-                    let rayonPlant = 0
-                    let premierPlantY = 0
-                    if (etalement > 0 && espacementPlantsM >= 0.02) {
-                      rayonPlant = Math.min(etalement / 2, zoneWidth / 2 - 0.01, l / 2 - 0.01)
-                      const utile = l - 0.3 - 2 * rayonPlant
-                      if (rayonPlant > 0.008 && utile >= 0) {
-                        const n = Math.floor(utile / espacementPlantsM) + 1
-                        if (n * nbRangsDessines <= 400) {
-                          plantsParRang = n
-                          premierPlantY =
-                            0.15 + rayonPlant + (utile - (n - 1) * espacementPlantsM) / 2
-                        }
-                      }
-                    }
-                    // Zoom sémantique : sous 10 px/m une plante fait < 3 px,
-                    // on retombe sur la zone teintée (plus lisible et léger).
-                    const dessinePlants = plantsParRang > 0 && echelleRendu >= 10
-                    // Silhouette selon la famille botanique ; fruits/gousses
-                    // superposés quand la culture approche la maturité.
-                    const silhouette = silhouettePour(culture.espece.famille?.id)
-                    const fruitsVisibles =
-                      SILHOUETTES_A_FRUITS.includes(silhouette) && (culture.croissance ?? 1) >= 0.75
-
-                    return (
-                      <g key={`culture-${culture.id}`}>
-                        {/* Silhouette unitaire (rayon 1) de la famille botanique,
-                            instanciée par plante via <use>. */}
-                        {dessinePlants && <defs>{defsCulture(culture.id, silhouette, couleur, culture.id * 7)}</defs>}
-                        {/* Fond coloré de la zone culture (plus soutenu quand
-                            les plantes ne sont pas dessinées) */}
-                        <rect
-                          x={zoneStartX}
-                          y={0}
-                          width={zoneWidth}
-                          height={l}
-                          fill={couleur}
-                          opacity={dessinePlants ? 0.14 : 0.3}
-                          style={{ pointerEvents: "none" }}
-                        />
-
-                        {/* Sillons centrés (discrets quand les plantes sont dessinées) */}
-                        {Array.from({ length: nbRangsDessines }).map((_, rangIdx) => {
-                          const x = startX + rangIdx * spacing
-                          return (
-                            <line
-                              key={rangIdx}
-                              x1={x}
-                              y1={0.15}
-                              x2={x}
-                              y2={l - 0.15}
-                              stroke="#1f2937"
-                              strokeWidth={dessinePlants ? 0.03 : 0.08}
-                              strokeDasharray="0.2,0.12"
-                              opacity={dessinePlants ? 0.25 : 0.6}
-                              style={{ pointerEvents: "none" }}
-                            />
-                          )
-                        })}
-
-                        {/* Plantes à l'échelle (étalement à maturité) : rosettes
-                            de feuillage avec rotation/taille/position légèrement
-                            variées par un bruit déterministe — l'alignement
-                            reste net, l'aspect devient organique. */}
-                        {dessinePlants &&
-                          Array.from({ length: nbRangsDessines }).map((_, rangIdx) => {
-                            const x = startX + rangIdx * spacing
-                            return (
-                              <g key={`plants-${rangIdx}`} style={{ pointerEvents: "none" }}>
-                                {Array.from({ length: plantsParRang }).map((_, plantIdx) => {
-                                  const seed = culture.id * 131 + rangIdx * 17 + plantIdx
-                                  const rot = Math.round(rnd(seed) * 360)
-                                  // Plan vivant : la taille dessinée suit la croissance réelle
-                                  const sc = rayonPlant * (culture.croissance ?? 1) * (0.88 + 0.24 * rnd(seed + 3))
-                                  const dx = (rnd(seed + 7) - 0.5) * rayonPlant * 0.25
-                                  const dy = (rnd(seed + 11) - 0.5) * rayonPlant * 0.25
-                                  const px = x + dx
-                                  const py = premierPlantY + plantIdx * espacementPlantsM + dy
-                                  return (
-                                    <g
-                                      key={plantIdx}
-                                      transform={`translate(${px.toFixed(3)}, ${py.toFixed(3)}) rotate(${rot}) scale(${sc.toFixed(3)})`}
-                                    >
-                                      <use href={`#feuillage-${culture.id}`} />
-                                      {fruitsVisibles && <use href={`#fruits-${culture.id}`} />}
-                                    </g>
-                                  )
-                                })}
-                              </g>
-                            )
-                          })}
-
-                      </g>
-                    )
-                  })}
-
-                </>
-              )}
-
-              {/* Couvert translucide des planches sous abri (Serre/Tunnel/Châssis) */}
-              {abri && (
-                <g style={{ pointerEvents: "none" }}>
-                  <rect
-                    x={-0.06}
-                    y={-0.06}
-                    width={w + 0.12}
-                    height={l + 0.12}
-                    fill="#bfdbfe"
-                    fillOpacity={0.25}
-                    stroke="#60a5fa"
-                    strokeWidth={0.035}
-                    rx={0.1}
-                  />
-                  {abri === 'haut' &&
-                    Array.from({ length: Math.max(1, Math.floor(l / 0.7)) }).map((_, i) => (
-                      <line
-                        key={i}
-                        x1={-0.06}
-                        y1={(i + 0.5) * 0.7}
-                        x2={w + 0.06}
-                        y2={(i + 0.5) * 0.7}
-                        stroke="#93c5fd"
-                        strokeWidth={0.025}
-                        opacity={0.8}
-                      />
-                    ))}
-                  <circle cx={0.12} cy={0.12} r={0.05} fill="#ffffff" opacity={0.5} />
-                </g>
-              )}
+              <DessinPlanche planche={planche} abri={abriPlanche(planche, objets)} isDraggingThis={isDraggingThis} plancheColor={plancheColor} selectedColor={selectedColor} echelleRendu={echelleRendu} />
             </g>
           )
         })}
+
+        {/* Manque d'eau, par-dessus le feuillage et les abris. */}
+        {eau && <CoucheArrosage planches={planches} eau={eau} scale={scale} />}
 
         {/* Liseré au-dessus du feuillage et des abris, fixe en pixels même au dézoom. */}
         {planches.filter(p => selectedPlanches.has(p.id)).map(p => {
@@ -2039,14 +1134,21 @@ export function GardenView({
 
         {/* Une seule cible par planche, au-dessus des végétaux. Le contour natif
             du focus SVG serait agrandi par le zoom (5 px deviennent 5 mètres). */}
-        {calques.etiquettes && planches.map(planche => {
+        {(calques.etiquettes || eau) && planches.map(planche => {
           const w = planche.largeur ?? 0.8
           const l = planche.longueur ?? 2
           const nom = planche.nom || planche.id
           const cultures = planche.cultures.map(c => c.espece.nom || c.espece.id)
-          const titre = [nom, ...cultures].join(" · ")
-          const etiquette = etiquettePlanche(nom, cultures, w, l, planche.rotation2D ?? 0, scale)
-          const { corps, largeur, hauteur, angle, detail } = etiquette
+          const etatEau = eau?.get(planche.id)
+          const goutte = etatEau && etatEau.inconnu !== "sans-culture" ? etatEau : undefined
+          // Étiquettes masquées : ne garder que le manque d'eau et le besoin inconnu.
+          if (!calques.etiquettes && (!goutte || goutte.niveau === "bien" || goutte.inconnu === "exclue")) return null
+          const titre = [nom, ...cultures].join(" · ") + (goutte ? `. ${phraseEtatEau(goutte)}` : "")
+          const nomAffiche = calques.etiquettes ? nom : ""
+          const etiquette = etiquettePlanche(
+            nomAffiche, calques.etiquettes ? cultures : [], w, l, planche.rotation2D ?? 0, scale, goutte ? mentionEau(goutte) : undefined,
+          )
+          const { corps, largeur, hauteur, angle, mention, detail, goutteX, texteX } = etiquette
           const selectionnee = selectedPlanches.has(planche.id)
           const active = !toolActive && !!onSelectionChange
           const cx = (planche.posX ?? 0) + w / 2
@@ -2077,11 +1179,18 @@ export function GardenView({
                 stroke={selectionnee ? "#fffdf6" : "#425e45"} strokeOpacity={selectionnee ? 1 : 0.45}
                 strokeWidth={selectionnee ? 1.5 : 0.8} vectorEffect="non-scaling-stroke"
               />
+              {goutte && (
+                // Contre-tournée : la goutte reste droite quelle que soit la planche.
+                <g transform={`translate(${goutteX} 0) rotate(${-angle}) scale(${corps * 1.05})`} pointerEvents="none">
+                  <TraceGoutte etat={etatGoutte(goutte)} />
+                </g>
+              )}
+              {/* Sans arrondi des lettres au pixel : sous 10 px, le nom débordait de sa largeur estimée. */}
               <text
-                y={corps * 0.34} textAnchor="middle" fontSize={corps} fontWeight="700"
+                x={texteX} y={corps * 0.34} textAnchor="middle" fontSize={corps} fontWeight="700" textRendering="geometricPrecision"
                 fill={selectionnee ? "#ffffff" : "#1f2a24"} pointerEvents="none"
               >
-                {nom}<tspan fontWeight="500" fill={selectionnee ? "#edf5de" : "#405747"}>{detail}</tspan>
+                {nomAffiche}{mention}<tspan fontWeight="500" fill={selectionnee ? "#edf5de" : "#405747"}>{detail}</tspan>
               </text>
             </g>
           )
@@ -2204,7 +1313,7 @@ export function GardenView({
           >
             <rect y={-28} width={metres * scale + 16} height={28} fill="#fffdf6" fillOpacity={0.92} rx={5} />
             <path d={`M8 -10 v4 h${metres * scale} v-4`} stroke="#27452f" strokeWidth={1.5} fill="none" />
-            <text x={8 + metres * scale / 2} y={-13} textAnchor="middle" fontSize={11} fill="#27452f" fontWeight="600">{metres} m</text>
+            <text x={8 + metres * scale / 2} y={-13} textAnchor="middle" fontSize={11} fill="#27452f" fontWeight="600">{formatNombre(metres, 2)} m</text>
           </g>
         )}
       </svg>

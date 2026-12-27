@@ -8,6 +8,8 @@ const DEFAUTS = {
   defaultPlancheLargeur: 0.8,
   defaultPlancheLongueur: 10,
   plancheColor: "#8B5A2B",
+  plancheSelectedColor: "#22c55e",
+  gridColor: "#e5e7eb",
 }
 
 describe("réglages du plan du jardin (D344)", () => {
@@ -28,6 +30,15 @@ describe("réglages du plan du jardin (D344)", () => {
     expect(refusReglagesPlan({ ...DEFAUTS, planHeight: "30" })).toContain("hauteur du plan")
     expect(refusReglagesPlan({ ...DEFAUTS, defaultPlancheLongueur: null })).toContain("longueur par défaut")
     expect(refusReglagesPlan(null)).toBe("Réglages du plan illisibles.")
+  })
+
+  it.each(["vert", "#12", "", null, "#8B5A2B; x"])("refuse la couleur %s, et la lecture remet celle par défaut", (couleur) => {
+    expect(refusReglagesPlan({ plancheColor: couleur })).toBe(
+      "La couleur des planches n’est pas reconnue. Choisissez-la dans la pastille, ou écrivez un code comme #8B5A2B.",
+    )
+    expect(refusReglagesPlan({ plancheSelectedColor: couleur })).toContain("de la sélection")
+    expect(refusReglagesPlan({ gridColor: couleur })).toContain("de la grille")
+    expect(nettoyerReglagesPlan({ ...DEFAUTS, gridColor: couleur as string, plancheColor: "#123456" }, DEFAUTS)).toEqual({ ...DEFAUTS, plancheColor: "#123456" })
   })
 
   it("à la lecture, un réglage hors bornes reprend sa valeur par défaut et les autres restent", () => {

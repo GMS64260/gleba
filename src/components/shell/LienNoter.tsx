@@ -9,6 +9,7 @@ import { useAccesService } from "@/hooks/use-acces-service"
 import { useModules } from "@/hooks/use-modules"
 import { cn } from "@/lib/utils"
 import { destinationsNoter, estEntreeNavigationActive, universNoterCourant } from "@/lib/navigation-principale"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 /**
  * Bouton « Noter » : il ouvre la saisie de l'univers de la ferme (cultures,
@@ -21,6 +22,9 @@ export function LienNoter({ className, children }: { className?: string; childre
   const { modules, loading } = useModules()
   const { acces } = useAccesService()
   const [ouvert, setOuvert] = React.useState(false)
+  const peutEcrire = usePeutEcrire()
+
+  if (!peutEcrire) return null
 
   // Tant que les univers de la ferme ne sont pas lus, la liste est vide ou
   // complète par défaut : y mener enverrait un éleveur aux tâches du

@@ -66,7 +66,7 @@ function culture(id: number, plancheId: string, lat: number | null) {
 beforeEach(() => {
   vi.clearAllMocks()
   m.cultures.mockResolvedValue([culture(1, 'p1', 43.3)])
-  m.parcelle.mockResolvedValue({ centroidLat: 43.3, centroidLng: -0.4, typeSol: 'Limon' })
+  m.parcelle.mockResolvedValue({ id: 'nord', nom: 'Nord', centroidLat: 43.3, centroidLng: -0.4, typeSol: 'Limon' })
 })
 
 describe('GET /api/meteo/irrigation', () => {
@@ -125,5 +125,18 @@ describe('GET /api/meteo/irrigation', () => {
     expect(json).toMatchObject({ indisponible: false, zonesIndisponibles: 0, culturesSansMeteo: 0, totalCultures: 1, urgentes: 1 })
     expect(json.recommandations[0].sansMeteo).toBeNull()
     expect(m.cacheSet).toHaveBeenCalledTimes(1)
+  })
+
+  it('conseil d’une parcelle : les planches sans parcelle, calculées sur sa météo, y figurent', async () => {
+    // Planche jamais rattachée : la page Météo répondait « Aucune culture active ».
+    const orpheline = culture(1, 'p1', null)
+    m.meteo.mockResolvedValue(meteoSeche)
+    m.cultures.mockImplementation(async ({ where }: { where: { planche: unknown } }) =>
+      JSON.stringify(where.planche).includes('"parcelleGeoId":null') ? [orpheline] : [])
+    const lire = async (parcelleId: string) =>
+      (await GET(new NextRequest(`https://exemple.invalid/api/meteo/irrigation?parcelleId=${parcelleId}`))).json()
+    expect((await lire('nord')).recommandations).toHaveLength(1)
+    // Une autre parcelle n'est pas celle qui les calcule : elles n'y sont pas.
+    expect((await lire('sud')).recommandations).toHaveLength(0)
   })
 })

@@ -107,6 +107,7 @@ const LIBELLE_SOURCE: Record<string, string> = {
   consommation_aliment: "une consommation d'aliment",
   fertilisation: 'une fertilisation',
   intervention: 'une intervention culturale',
+  intervention_travail: 'une intervention culturale',
   operation_arbre: 'une opération du verger',
 }
 
@@ -118,6 +119,31 @@ export function libelleSource(sourceType: string | null | undefined): string {
 export interface EcritureDerivee {
   auto?: boolean | null
   sourceType?: string | null
+}
+
+/**
+ * Achats dont la source n'a pas de champ « taux de TVA » : Gleba en suppose un,
+ * personne ne l'a lu sur une facture (FB-OPPCS1).
+ */
+const SOURCES_A_TAUX_PRESUME = [
+  'achat_animal', 'achat_animal_individuel', 'achat_arbre', 'operation_arbre', 'campagne_plantation', 'intervention',
+]
+
+/**
+ * Le taux de TVA de cette dépense est-il supposé ? La source fait foi autant que
+ * la colonne : les écritures d'avant ce signalement y portent « non ». Un travail
+ * à 0 % (taille, greffe) n'a rien de supposé.
+ */
+export function tauxDepensePresume(d: EcritureDerivee & { tvaInferee?: boolean | null; tauxTVA?: number | null }): boolean {
+  return Boolean(d.tvaInferee) || (Boolean(d.auto) && d.tauxTVA !== 0 && SOURCES_A_TAUX_PRESUME.includes(d.sourceType ?? ''))
+}
+
+/** Même règle, en filtre sur `depenseManuelle`. */
+export const WHERE_TAUX_DEPENSE_PRESUME = { OR: [{ tvaInferee: true }, { auto: true, tauxTVA: { not: 0 }, sourceType: { in: SOURCES_A_TAUX_PRESUME } }] }
+
+/** Ce qu'il reste à vérifier dans la TVA déductible, et où : même phrase à l'écran et dans l'aide CA3. Le montant arrive déjà écrit dans sa monnaie. */
+export function phraseTvaDeductibleAVerifier(nombre: number, montant: string): string {
+  return `À vérifier : ${montant} de TVA déductible, sur ${nombre} dépense${nombre > 1 ? 's' : ''} dont Gleba a supposé le taux. Comparez avec vos factures d’achat (Comptabilité > Transactions) : sans facture, cette TVA ne se déduit pas. Elle est comprise dans le total.`
 }
 
 /**

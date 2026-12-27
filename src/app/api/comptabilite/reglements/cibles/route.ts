@@ -3,20 +3,35 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { chargerSoldesReglements } from '@/lib/comptabilite/reglements'
+import { chargerMonnaiesVentesBrutes, monnaieVenteBrute } from '@/lib/comptabilite/devise-ecritures'
+import { monnaieVente } from '@/lib/comptabilite/devise-vente'
 import {
   cleFacture,
   cleMiroirReglement,
   cleSourceReglement,
+  venteAnnuleePar,
 } from '@/lib/comptabilite/cle-reglement'
 import { enCentimes, soldeReglement } from '@/lib/comptabilite/monnaie'
-import { chargerNetsCommandesAnnulees, netCommandeAnnulee } from '@/lib/comptabilite/commandes-annulees'
+import { chargerNetsVentesAnnulees, netVenteAnnulee } from '@/lib/comptabilite/commandes-annulees'
 import { deviseDuTerritoire } from '@/lib/territoires'
+import { contientLitteral } from '@/lib/recherche/like'
+import { idsSansAccent } from '@/lib/recherche/sans-accent.server'
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
   const userId = session.user.id,
     q = (request.nextUrl.searchParams.get('q') || '').trim().slice(0, 100)
-  const contient = { contains: q, mode: 'insensitive' as const }
+  const contient = contientLitteral(q)
+  // « helene » retrouve la pièce d'Hélène : un relevé bancaire s'écrit sans accent (même cause que FB-8V5XOQ).
+  const trouves = await idsSansAccent(userId, q, ['facture', 'venteElevage', 'vente', 'client', 'depense'])
+  const parmi = (ids: string[]) => ({ id: { in: ids.map(Number) } })
+  // Le solde d'une réservation se règle ici ; son acompte se suit dans Élevage,
+  // sauf annulé : il est à rendre (FB-4CN36I). Écarté dans la requête, il ne
+  // prend la place d'aucune autre vente.
+  const acomptesAnnules = (await prisma.venteManuelle.findMany({
+    where: { userId, auto: true, sourceType: 'reservation_elevage', sourceRef: { endsWith: ':acompte:annulation' } },
+    select: { sourceType: true, sourceRef: true },
+  })).flatMap((a) => venteAnnuleePar(a)?.sourceRef ?? [])
   const [factures, elevage, ventes, depenses, exploitation] = await Promise.all([
     prisma.facture.findMany({
       where: {
@@ -26,8 +41,9 @@ export async function GET(request: NextRequest) {
         ...(q
           ? {
               OR: [
-                { numero: { contains: q, mode: 'insensitive' as const } },
-                { clientNom: { contains: q, mode: 'insensitive' as const } },
+                { numero: contient },
+                { clientNom: contient },
+                parmi(trouves.facture),
               ],
             }
           : {}),
@@ -43,8 +59,9 @@ export async function GET(request: NextRequest) {
         ...(q
           ? {
               OR: [
-                { description: { contains: q, mode: 'insensitive' as const } },
-                { client: { contains: q, mode: 'insensitive' as const } },
+                { description: contient },
+                { client: contient },
+                parmi(trouves.venteElevage),
               ],
             }
           : {}),
@@ -57,9 +74,10 @@ export async function GET(request: NextRequest) {
         userId,
         NOT: [
           { auto: true, sourceType: 'vente_produit' },
-          { auto: true, sourceType: 'reservation_elevage' },
-          // L'annulation d'une commande se règle sur la vente qu'elle annule.
+          // Une annulation se règle sur la vente qu'elle annule, comme la somme gardée en indemnité.
           { auto: true, sourceType: 'commande_boutique', sourceRef: { not: null } },
+          { auto: true, sourceType: 'reservation_elevage', sourceRef: { contains: ':annulation' } },
+          { auto: true, sourceType: 'reservation_elevage', sourceRef: { endsWith: ':acompte', notIn: acomptesAnnules } },
         ],
         // Le formulaire annonce une recherche par numéro, client ou libellé :
         // une recette manuelle se retrouve aussi par son client (saisi ou fiche
@@ -71,6 +89,8 @@ export async function GET(request: NextRequest) {
                 { clientNom: contient },
                 { numeroPiece: contient },
                 { client: { is: { userId, nom: contient } } },
+                parmi(trouves.vente),
+                { clientId: { in: trouves.client.map(Number) } },
               ],
             }
           : {}),
@@ -93,6 +113,7 @@ export async function GET(request: NextRequest) {
                 { fournisseurNom: contient },
                 { fournisseurId: contient },
                 { numeroPiece: contient },
+                parmi(trouves.depense),
               ],
             }
           : {}),
@@ -120,8 +141,13 @@ export async function GET(request: NextRequest) {
         a.factureOrigineId,
         (credits.get(a.factureOrigineId) || 0) + enCentimes(a.totalTTC),
       )
+  // Devise du moment : seulement pour une pièce qui n'en a pas figé une. Une
+  // devise illisible ne correspond à aucun compte : la pièce n'est pas proposée.
   const devise = deviseDuTerritoire(exploitation?.territoire)
-  const netsCommandes = await chargerNetsCommandesAnnulees(prisma, userId, ventes)
+  const [netsAnnulees, monnaiesElevage] = await Promise.all([
+    chargerNetsVentesAnnulees(prisma, userId, ventes),
+    chargerMonnaiesVentesBrutes(userId, elevage.map((v) => ({ sourceType: 'vente_produit' as const, id: v.id, factureId: null })), devise),
+  ])
   const cibles = [
     ...factures.map((f) => ({
       type: 'Facture',
@@ -135,7 +161,7 @@ export async function GET(request: NextRequest) {
     })),
     ...elevage.map((v) => ({
       type: 'VenteProduit',
-      devise,
+      devise: monnaieVenteBrute(monnaiesElevage, { sourceType: 'vente_produit', id: v.id }, devise) ?? '',
       id: v.id,
       cle: cleSourceReglement('vente', 'vente_produit', v.id),
       libelle: v.description || 'Vente ' + v.type + ' · ' + (v.client || ''),
@@ -145,7 +171,7 @@ export async function GET(request: NextRequest) {
     })),
     ...ventes.map((v) => ({
       type: 'VenteManuelle',
-      devise,
+      devise: monnaieVente(v, devise) ?? '',
       id: v.id,
       cle: cleMiroirReglement('vente', v),
       // Le libellé montre ce qui a pu être cherché (pièce, client) pour que la
@@ -158,7 +184,7 @@ export async function GET(request: NextRequest) {
         .filter(Boolean)
         .join(' · '),
       sens: 'encaissement',
-      total: netCommandeAnnulee(netsCommandes, v) ?? enCentimes(v.montant),
+      total: netVenteAnnulee(netsAnnulees, v) ?? enCentimes(v.montant),
       paye: v.paye,
     })),
     ...depenses.map((d) => ({
@@ -191,7 +217,8 @@ export async function GET(request: NextRequest) {
         id: c.id,
         libelle: c.libelle,
         sens: c.sens,
-        devise: s?.devise ?? c.devise,
+        // Une dépense n'a que la devise de son journal ; les autres pièces ont la leur.
+        devise: c.type === 'DepenseManuelle' ? (s?.devise ?? c.devise) : c.devise,
         ...soldeReglement(c.total, s?.regleCentimes ?? 0, c.paye, Boolean(s)),
       }
     }),

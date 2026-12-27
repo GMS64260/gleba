@@ -1,7 +1,7 @@
 "use client"
 
 import { formatSurface as formatSurfaceParcelle } from '@/components/parcelles/parcelle-constants'
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
 import { X, Save, Trash2, Camera, Loader2, ExternalLink, MoveRight, Copy } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -23,6 +23,8 @@ import {
 } from '@/lib/satellite-plan-utils'
 // Options de type de sol partagées avec le formulaire /parcelles.
 import { TYPE_SOL_OPTIONS } from '@/components/parcelles/parcelle-constants'
+import { champsParcelle, saisieModifiee, type ChampsParcelle } from './brouillon-parcelle'
+import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 
 interface ParcelleGeoData {
   id: string
@@ -49,6 +51,11 @@ interface ParcellePanelProps {
   parcelle: ParcelleGeoData | null
   isCreating: boolean
   newGeometry: string | null
+  /** Champs retouchés et pas encore enregistrés : gardés par la page, qui survit à la fermeture de la fiche. */
+  saisie: Partial<ChampsParcelle> | undefined
+  onSaisie: (champs: Partial<ChampsParcelle>) => void
+  onAnnulerSaisie: () => void
+  enregistrement: boolean
   onSave: (data: Partial<ParcelleGeoData>) => void
   onDelete: (id: string) => void
   /** Copie la parcelle (même tracé, posé à côté) — vigie5388, 2026-09-18. */
@@ -77,6 +84,10 @@ export default function ParcellePanel({
   parcelle,
   isCreating,
   newGeometry,
+  saisie,
+  onSaisie,
+  onAnnulerSaisie,
+  enregistrement,
   onSave,
   onDelete,
   onDuplicate,
@@ -84,32 +95,11 @@ export default function ParcellePanel({
   parcelles,
   onMovementComplete,
 }: ParcellePanelProps) {
-  const [nom, setNom] = useState('')
-  const [usages, setUsages] = useState<string[]>([])
-  const [typeSol, setTypeSol] = useState<string | undefined>(undefined)
-  const [couleur, setCouleur] = useState('#16a34a')
-  const [notes, setNotes] = useState('')
+  const { nom, usages, typeSol, couleur, notes } = { ...champsParcelle(parcelle), ...saisie }
   const [movingSubject, setMovingSubject] = useState<{ type: 'lot' | 'animal'; id: number } | null>(null)
   const [destinationId, setDestinationId] = useState('')
   const [isMoving, setIsMoving] = useState(false)
   const [movementError, setMovementError] = useState('')
-
-  // Reinitialiser les champs quand la parcelle change
-  useEffect(() => {
-    if (parcelle) {
-      setNom(parcelle.nom)
-      setUsages(parcelle.usage ? parcelle.usage.split(',').map(u => u.trim()) : [])
-      setTypeSol(parcelle.typeSol ?? undefined)
-      setCouleur(parcelle.couleur ?? '#16a34a')
-      setNotes(parcelle.notes ?? '')
-    } else if (isCreating) {
-      setNom('')
-      setUsages([])
-      setTypeSol(undefined)
-      setCouleur('#16a34a')
-      setNotes('')
-    }
-  }, [parcelle, isCreating])
 
   // Determiner si le panneau est visible
   const isVisible = parcelle !== null || (isCreating && newGeometry !== null)
@@ -195,6 +185,7 @@ export default function ParcellePanel({
         </Button>
       </div>
 
+      <ZoneSaisie classeAvis="mx-4 mt-4">
       {/* Contenu du formulaire */}
       <div className="flex-1 p-4 space-y-4">
         {/* Nom (obligatoire) */}
@@ -203,7 +194,7 @@ export default function ParcellePanel({
           <Input
             id="parcelle-nom"
             value={nom}
-            onChange={(e) => setNom(e.target.value)}
+            onChange={(e) => onSaisie({ nom: e.target.value })}
             placeholder="Nom de la parcelle"
             required
           />
@@ -219,11 +210,8 @@ export default function ParcellePanel({
                 <button
                   key={opt.value}
                   type="button"
-                  onClick={() => setUsages(prev =>
-                    prev.includes(opt.value)
-                      ? prev.filter(u => u !== opt.value)
-                      : [...prev, opt.value]
-                  )}
+                  aria-pressed={checked}
+                  onClick={() => onSaisie({ usages: checked ? usages.filter(u => u !== opt.value) : [...usages, opt.value] })}
                   className={`px-3 py-1.5 text-xs rounded-full border transition-colors ${
                     checked
                       ? 'bg-emerald-100 border-emerald-400 text-emerald-800 font-medium'
@@ -240,7 +228,7 @@ export default function ParcellePanel({
         {/* Type de sol */}
         <div className="space-y-2">
           <Label htmlFor="parcelle-sol">Type de sol</Label>
-          <Select value={typeSol} onValueChange={setTypeSol}>
+          <Select value={typeSol ?? ''} onValueChange={(v) => onSaisie({ typeSol: v })}>
             <SelectTrigger id="parcelle-sol">
               <SelectValue placeholder="Sélectionner un type de sol" />
             </SelectTrigger>
@@ -262,7 +250,7 @@ export default function ParcellePanel({
               id="parcelle-couleur"
               type="color"
               value={couleur}
-              onChange={(e) => setCouleur(e.target.value)}
+              onChange={(e) => onSaisie({ couleur: e.target.value })}
               className="h-9 w-12 rounded border border-input cursor-pointer"
             />
             <span className="text-sm text-muted-foreground">{couleur}</span>
@@ -275,7 +263,7 @@ export default function ParcellePanel({
           <Textarea
             id="parcelle-notes"
             value={notes}
-            onChange={(e) => setNotes(e.target.value)}
+            onChange={(e) => onSaisie({ notes: e.target.value })}
             placeholder="Notes libres..."
             rows={3}
           />
@@ -419,13 +407,21 @@ export default function ParcellePanel({
 
       {/* Boutons d'action */}
       <div className="p-4 border-t space-y-2">
+        {isEditMode && saisieModifiee(parcelle, saisie) && (
+          <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm text-amber-800">
+            <p>Modifications non enregistrées.</p>
+            <Button type="button" variant="link" className="min-h-11 px-0 text-amber-800 underline" disabled={enregistrement} onClick={onAnnulerSaisie}>
+              Les annuler
+            </Button>
+          </div>
+        )}
         <Button
           onClick={handleSave}
-          disabled={!nom.trim()}
+          disabled={!nom.trim() || enregistrement}
           className="w-full bg-green-600 hover:bg-green-700 text-white"
         >
           <Save className="h-4 w-4 mr-2" />
-          Enregistrer
+          {enregistrement ? 'Enregistrement…' : 'Enregistrer'}
         </Button>
 
         {isEditMode && parcelle && onDuplicate && (
@@ -455,6 +451,7 @@ export default function ParcellePanel({
 
       {/* Export satellite vers plan 2D */}
       {isEditMode && parcelle && <SatelliteExport geometry={parcelle.geometry} parcelleId={parcelle.id} />}
+      </ZoneSaisie>
     </div>
   )
 }

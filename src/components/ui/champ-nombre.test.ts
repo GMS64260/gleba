@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createElement, useState, type ChangeEvent } from "react"
 import { cleanup, fireEvent, render } from "@testing-library/react"
-import { ChampNombre } from "./champ-decimal"
+import { ChampDecimal, ChampNombre } from "./champ-decimal"
 
 afterEach(cleanup)
 
@@ -55,6 +55,18 @@ describe("ChampNombre : remplaçant d'un champ numérique natif", () => {
     expect(champ(container).validity.valid).toBe(false)
   })
 
+  it("arrête l'envoi d'une saisie illisible, même dans un formulaire en noValidate, et laisse passer le reste", () => {
+    const envoye = vi.fn((e: { preventDefault: () => void }) => e.preventDefault())
+    const { container } = render(createElement("form", { noValidate: true, onSubmit: envoye },
+      createElement(Temoin, { recu: vi.fn(), initiale: "48.2", max: "50" })))
+    const formulaire = container.querySelector("form")!
+    for (const [saisie, envois] of [["52,50.", 0], ["-", 0], ["12,5", 1], ["", 2], ["60", 3]] as const) {
+      fireEvent.change(champ(container), { target: { value: saisie } })
+      fireEvent.submit(formulaire)
+      expect(envoye, saisie).toHaveBeenCalledTimes(envois)
+    }
+  })
+
   it("affiche la valeur de l'état et se réaligne quand elle change d'ailleurs", () => {
     const { container, rerender } = render(createElement(ChampNombre, { value: 7, onChange: vi.fn() }))
     expect(champ(container).value).toBe("7")
@@ -62,6 +74,21 @@ describe("ChampNombre : remplaçant d'un champ numérique natif", () => {
     expect(champ(container).value).toBe("0")
     rerender(createElement(ChampNombre, { value: "", onChange: vi.fn() }))
     expect(champ(container).value).toBe("")
+  })
+
+  it("un nombre prérempli se lit avec la virgule, un nombre tapé reste comme il est tapé", () => {
+    // « 9.715 » prérempli se lisait neuf mille sept cent quinze (vu le 2026-12-26).
+    const { container } = render(createElement(Temoin, { recu: vi.fn(), initiale: "9.715" }))
+    expect(champ(container).value).toBe("9,715")
+    fireEvent.change(champ(container), { target: { value: "2.5" } })
+    expect(champ(container).value).toBe("2.5")
+
+    const Decimal = () => { const [v, setV] = useState("9.715"); return createElement(ChampDecimal, { value: v, onValeur: setV }) }
+    cleanup()
+    const decimal = render(createElement(Decimal)).container
+    expect(champ(decimal).value).toBe("9,715")
+    fireEvent.change(champ(decimal), { target: { value: "2.5" } })
+    expect(champ(decimal).value).toBe("2.5")
   })
 
   it("un champ entier garde la virgule tapée et refuse la valeur, sans la changer en silence", () => {
@@ -84,7 +111,7 @@ describe("ChampNombre : remplaçant d'un champ numérique natif", () => {
   it("une valeur négative légitime ouvre le clavier complet", () => {
     const { container } = render(createElement(ChampNombre, { negatif: true, value: "-0.37", onChange: vi.fn() }))
     expect(champ(container).getAttribute("inputmode")).toBe("text")
-    expect(champ(container).value).toBe("-0.37")
+    expect(champ(container).value).toBe("-0,37")
   })
 
   it("garde les bornes : un formulaire refuse une valeur hors bornes, avec un message en français", () => {

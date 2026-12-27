@@ -255,7 +255,9 @@ export async function GET(request: NextRequest) {
       LEFT JOIN lots_animaux l ON l.id = s.lot_id
       WHERE i.user_id = ${userId}
         AND (
-          (i.date_prevue >= ${start} AND i.date_prevue <= ${end})
+          -- Une injection faite se range au jour de sa réalisation, comme un soin fait.
+          (CASE WHEN i.statut = 'realisee' THEN COALESCE(i.date_realisee, i.date_prevue) ELSE i.date_prevue END
+            BETWEEN ${start} AND ${end})
           OR ${retards ? Prisma.sql`(i.statut = 'a_faire' AND i.date_prevue < ${start})` : Prisma.sql`FALSE`}
         )
         AND (i.statut <> 'a_faire' OR ${sqlSoinAnimalPresent})
@@ -410,7 +412,7 @@ export async function GET(request: NextRequest) {
           injectionId: i.injectionId,
           numeroInjection: i.numero,
           nombreInjections: i.nombreInjections,
-          date: i.datePrevue,
+          date: i.statut === 'realisee' ? i.dateRealisee ?? i.datePrevue : i.datePrevue,
           dateReelle: i.dateRealisee ?? i.datePrevue,
           datePrevue: i.datePrevue,
           type: i.type,

@@ -73,6 +73,29 @@ describe('ventilation d’un avoir multi-taux', () => {
     expect(refusPlafondsAvoir(HUIT, premier, reste)).toBeNull()
   })
 
+  // FB-X59O1W : deux avoirs de 14,76 € reprenaient chacun 13,99 + 0,77, soit
+  // 0,02 € de HT en moins et 0,02 € de TVA en trop face aux 28,00 + 1,52 facturés.
+  const DEUX_TAUX = [...HUIT, { tauxTVA: 20, montantHT: 10.42, montantTVA: 2.08, montantTTC: 12.5 }, { tauxTVA: 20, montantHT: 3.33, montantTVA: 0.67, montantTTC: 4 }]
+  const SUITES: Array<[string, typeof HUIT, Array<Record<string, number>>]> = [
+    ['deux moitiés', HUIT, [{ '5.5': 14.76 }, { '5.5': 14.76 }]],
+    ['trois tiers', HUIT, [{ '5.5': 9.84 }, { '5.5': 9.84 }, { '5.5': 9.84 }]],
+    ['petits puis grand', HUIT, [{ '5.5': 0.1 }, { '5.5': 3.69 }, { '5.5': 25.73 }]],
+    ['grand puis petits', HUIT, [{ '5.5': 25.73 }, { '5.5': 3.69 }, { '5.5': 0.1 }]],
+    ['presque tout, puis le reste', HUIT, [{ '5.5': 29.3 }, { '5.5': 0.22 }]],
+    ['deux taux soldés à des moments différents', DEUX_TAUX, [{ '5.5': 14.76, '20': 6.25 }, { '20': 10.25 }, { '5.5': 14.76 }]],
+  ]
+  it.each(SUITES)('avoirs successifs, %s : HT et TVA d’origine rendus exactement à chaque taux', (_cas, facture, avoirs) => {
+    const emis: ReturnType<typeof lignesAvoirVentile> = []
+    for (const ttcParTaux of avoirs) {
+      const lignes = lignesAvoirVentile(ventilationOrigine(facture, emis), ttcParTaux, 'Retour')
+      expect(refusPlafondsAvoir(facture, emis, lignes)).toBeNull()
+      emis.push(...lignes)
+    }
+    const parTaux = (lignes: typeof facture) => ventilationOrigine(lignes).map((t) => [t.taux, t.ht, t.tva, t.ttc])
+    expect(parTaux(emis)).toEqual(parTaux(facture))
+    expect(emis.every((l) => l.montantHT >= 0 && l.montantTVA >= 0 && Math.round((l.montantHT + l.montantTVA) * 100) === Math.round(l.montantTTC * 100))).toBe(true)
+  })
+
   it('un ancien avoir saisi au mauvais taux n’interdit pas un avoir juste sur un autre taux', () => {
     const ancien = [{ tauxTVA: 20, montantHT: 125, montantTVA: 25, montantTTC: 150 }]
     const reste = lignesAvoirVentile(ventilationOrigine(ORIGINE), { '5.5': 75.5 }, 'Solde')

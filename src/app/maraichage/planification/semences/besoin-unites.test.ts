@@ -46,12 +46,12 @@ describe("besoin de semences compté en unités", () => {
 
 describe("grammesCsv (D352)", () => {
   it("garde les milligrammes d'une petite série au lieu d'écrire un besoin nul", () => {
-    expect(grammesCsv(0.02)).toBe("0.02")
-    expect(grammesCsv(0.0004)).toBe("0.001")
+    expect(grammesCsv(0.02)).toBe(0.02)
+    expect(grammesCsv(0.0004)).toBe(0.001)
   })
   it("reste à une décimale dès 0,1 g, et à zéro quand il n'y a rien", () => {
-    expect(grammesCsv(0.1)).toBe("0.1")
-    expect(grammesCsv(12.34)).toBe("12.3")
-    expect(grammesCsv(0)).toBe("0.0")
+    expect(grammesCsv(0.1)).toBe(0.1)
+    expect(grammesCsv(12.34)).toBe(12.3)
+    expect(grammesCsv(0)).toBe(0)
   })
 })

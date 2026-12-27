@@ -17,6 +17,7 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import { statsAvisPourRefs } from '@/lib/avis/stats-liste'
 import { visibiliteReferentiel, attributionCreation, masquerEntree, originePourBadge } from '@/lib/referentiel-communaute'
 import { normalizeReferentielKey } from '@/lib/normalize'
+import { idsItpTexteSansAccent } from '@/lib/recherche/sans-accent.server'
 import {
   conflitNomItp,
   doublonVisibleItp,
@@ -28,7 +29,7 @@ import {
   nomItpDepuisSaisie,
 } from '@/lib/itp-nom'
 import { zoneEffectiveUser } from '@/lib/terroir'
-import { appliquerDecalageItp, decalageItpPourLecteur } from '@/lib/calendrier-climat'
+import { appliquerDecalageItp, decalageDansLAnnee, decalageItpPourLecteur } from '@/lib/calendrier-climat'
 import { especeDeLItineraire, whereItpApplicable, whereItpUtilisable } from '@/lib/itp-acces'
 
 const SORT_FIELDS = new Set([
@@ -157,10 +158,11 @@ export async function GET(request: NextRequest) {
       where.OR = [
         { id: { contains: search, mode: 'insensitive' } },
         { nom: { contains: search, mode: 'insensitive' } },
-        ...(cleNormalisee ? [{ nomNormalise: { contains: cleNormalisee } }] : []),
+        ...(cleNormalisee ? [{ nomNormalise: { contains: cleNormalisee } }, { espece: { nomNormalise: { contains: cleNormalisee } } }] : []),
         { notes: { contains: search, mode: 'insensitive' } },
         { sourceReference: { contains: search, mode: 'insensitive' } },
         { contexteClimatique: { contains: search, mode: 'insensitive' } },
+        { id: { in: await idsItpTexteSansAccent(search) } },
         { espece: { id: { contains: search, mode: 'insensitive' } } },
         { espece: { nom: { contains: search, mode: 'insensitive' } } },
       ]
@@ -246,7 +248,7 @@ export async function GET(request: NextRequest) {
         const decalage = decalageItpPourLecteur(itp, userZone, userId)
         return {
           ...appliquerDecalageItp(itp, decalage),
-          decalageClimatiqueApplique: decalage,
+          decalageClimatiqueApplique: decalageDansLAnnee(itp, decalage),
           zoneClimatCible: userZone,
         }
       })

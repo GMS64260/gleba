@@ -8,8 +8,10 @@
  */
 
 import * as React from "react"
+import { useSession } from "next-auth/react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
+import { saisonSuivie } from "@/lib/dashboard-year"
 import {
   ChevronLeft,
   ChevronRight,
@@ -102,6 +104,8 @@ export interface VarieteData {
   fournisseurId?: string | null
   userStockGraines?: number | null
   userStockPlants?: number | null
+  /** Nombre de graines comptées, indépendant du poids. */
+  userStockNbGraines?: number | null
   /** Graines par gramme : sans elle, un nombre de graines n'est pas convertible en grammes. */
   nbGrainesG?: number | null
   bio?: boolean
@@ -139,6 +143,8 @@ export interface AssistantState {
   plancheId: string | null
   /** Mode de saisie des dates de l'étape planning, persisté avec l'état. */
   dateMode: 'calculated' | 'manual'
+  /** L'année a été changée à la main : la saison du module ne la remplace plus. */
+  anneeChoisie?: boolean
 }
 
 const INITIAL_STATE: AssistantState = {
@@ -150,16 +156,37 @@ const INITIAL_STATE: AssistantState = {
   itp: null,
   variete: null,
   skipVariete: false,
-  culture: {
-    annee: new Date().getFullYear(),
-    decalage: 0,
-  },
+  // L'année vient à l'ouverture (`avecSaison`).
+  culture: { decalage: 0 },
   cultureId: null,
   plancheId: null,
   dateMode: 'calculated',
 }
 
-const STORAGE_KEY = 'gleba-assistant-state'
+/** Tant que l'étape Planning ne l'a pas montrée, l'année suit la saison du module (FB-019PAN). */
+const avecSaison = (etat: AssistantState): AssistantState =>
+  etat.step > 2 || etat.anneeChoisie ? etat : { ...etat, culture: { ...etat.culture, annee: saisonSuivie() } }
+
+/**
+ * Planning sans ce que l'itinéraire abandonné y avait posé : la plante suivante,
+ * sans itinéraire, partait sinon avec les dates et les rangs de la première. Une
+ * saisie manuelle reste.
+ */
+const sansValeursItp = ({ itp, culture, dateMode }: AssistantState): CultureData => {
+  if (!itp) return culture
+  return {
+    ...culture,
+    ...(dateMode === 'manual' ? {} : { dateSemis: undefined, datePlantation: undefined, dateRecolte: undefined }),
+    nbRangs: culture.nbRangs === itp.nbRangs ? undefined : culture.nbRangs,
+    espacement: itp.espacement && culture.espacement === Math.round(itp.espacement) ? undefined : culture.espacement,
+  }
+}
+
+/** Un brouillon par compte : la planche commencée dans la démo n'existe pas chez le suivant. */
+const cleBrouillon = (compte: string) => `gleba-assistant-state:${compte}`
+const effacerBrouillon = (compte: string | undefined) => {
+  if (compte) localStorage.removeItem(cleBrouillon(compte))
+}
 
 // ---- Steps definition ----
 
@@ -176,6 +203,12 @@ const STEPS = [
 interface AssistantDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /**
+   * Une culture (et parfois sa planche) vient d'être créée : l'écran resté
+   * derrière la fenêtre relit ses données. Sinon la culture n'y paraissait
+   * qu'après actualisation, et se saisissait deux fois (même cause que FB-21SQQS).
+   */
+  onCreation?: () => void
 }
 
 // ---- Serialisation helpers ----
@@ -200,13 +233,19 @@ function reviveDates(raw: unknown): AssistantState {
 
 // ---- Component ----
 
-export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
+export function AssistantDialog({ open, onOpenChange, onCreation }: AssistantDialogProps) {
+  const compte = useSession().data?.user?.id
   const [state, setState] = React.useState<AssistantState>(INITIAL_STATE)
   const [restored, setRestored] = React.useState(false)
 
   // Data fetched on mount
   const [especes, setEspeces] = React.useState<EspeceData[]>([])
   const [planches, setPlanches] = React.useState<PlancheOption[]>([])
+
+  // Relue à chaque ouverture : la saison a pu changer depuis la précédente.
+  React.useEffect(() => {
+    if (open) setState(avecSaison)
+  }, [open])
 
   // ---- Data fetching ----
 
@@ -227,33 +266,39 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
 
   // ---- localStorage Persistence ----
 
-  // Restore from localStorage on mount
+  // Brouillon lu une fois, au montage : la fenêtre est encore fermée. Lu à
+  // l'ouverture, il avait déjà été recouvert par l'état vide enregistré au
+  // montage, et l'étape 1 y remettait son nom et ses dimensions par défaut.
+  const [brouillonLu, setBrouillonLu] = React.useState(false)
   React.useEffect(() => {
-    if (!open) return
-    const saved = localStorage.getItem(STORAGE_KEY)
+    if (!compte) return
+    const saved = localStorage.getItem(cleBrouillon(compte))
     if (saved) {
       try {
-        const parsed = JSON.parse(saved)
-        const revived = reviveDates(parsed)
-        // Only restore if not on success step
-        if (revived.step < 5) {
-          setState(revived)
-          setRestored(true)
-        } else {
-          localStorage.removeItem(STORAGE_KEY)
-        }
+        const revived = reviveDates(JSON.parse(saved))
+        // Rien de choisi (étape 1) ou culture déjà créée (étape 5) : rien à reprendre.
+        if (revived.step > 1 && revived.step < 5) setState(prev => (prev.step > 1 ? prev : avecSaison(revived)))
+        else effacerBrouillon(compte)
       } catch {
-        localStorage.removeItem(STORAGE_KEY)
+        effacerBrouillon(compte)
       }
     }
-  }, [open])
+    setBrouillonLu(true)
+  }, [compte])
 
   // Save state on every change (except step 5)
   React.useEffect(() => {
-    if (state.step < 5) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+    if (compte && brouillonLu && state.step < 5) {
+      localStorage.setItem(cleBrouillon(compte), JSON.stringify(state))
     }
-  }, [state])
+  }, [compte, brouillonLu, state])
+
+  // À l'ouverture, une saisie déjà commencée est signalée, avec « Recommencer ».
+  const saisieCommencee = state.step > 1 && state.step < 5
+  React.useEffect(() => {
+    if (open) setRestored(saisieCommencee)
+    // Seule l'ouverture compte : avancer d'une étape n'affiche pas le bandeau.
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- Navigation ----
 
@@ -289,6 +334,16 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
     setState(prev => ({ ...prev, selectedPlancheId: id }))
   }, [])
 
+  // Planche créée au récapitulatif : elle existe, même si la culture est refusée.
+  const handlePlancheCreee = React.useCallback((id: string) => {
+    setState(prev => ({
+      ...prev,
+      mode: 'existing-planche',
+      selectedPlancheId: id,
+      planche: { ...prev.planche, id, isNew: false },
+    }))
+  }, [])
+
   const handleEspeceChange = React.useCallback((espece: EspeceData | null) => {
     setState(prev => ({
       ...prev,
@@ -296,7 +351,7 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
       itp: null,
       variete: null,
       culture: {
-        ...prev.culture,
+        ...sansValeursItp(prev),
         especeId: espece?.id,
         espece: espece || undefined,
         itpId: undefined,
@@ -308,17 +363,20 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
   }, [])
 
   const handleItpChange = React.useCallback((itp: ITPData | null) => {
-    setState(prev => ({
-      ...prev,
-      itp,
-      culture: {
-        ...prev.culture,
-        itpId: itp?.id,
-        itp: itp || undefined,
-        nbRangs: itp?.nbRangs || prev.culture.nbRangs,
-        espacement: itp?.espacement ? Math.round(itp.espacement) : prev.culture.espacement,
-      },
-    }))
+    setState(prev => {
+      const culture = sansValeursItp(prev)
+      return {
+        ...prev,
+        itp,
+        culture: {
+          ...culture,
+          itpId: itp?.id,
+          itp: itp || undefined,
+          nbRangs: itp?.nbRangs || culture.nbRangs,
+          espacement: itp?.espacement ? Math.round(itp.espacement) : culture.espacement,
+        },
+      }
+    })
   }, [])
 
   const handleVarieteChange = React.useCallback((variete: VarieteData | null) => {
@@ -341,6 +399,7 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
     setState(prev => ({
       ...prev,
       culture: { ...prev.culture, ...updates },
+      anneeChoisie: prev.anneeChoisie || updates.annee !== undefined,
     }))
   }, [])
 
@@ -372,8 +431,8 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
   // ---- Reset ----
 
   const reset = () => {
-    localStorage.removeItem(STORAGE_KEY)
-    setState(INITIAL_STATE)
+    effacerBrouillon(compte)
+    setState(avecSaison(INITIAL_STATE))
     setRestored(false)
   }
 
@@ -393,19 +452,20 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
   // ---- Success handler ----
 
   const handleSuccess = (plancheId?: string, cultureId?: number) => {
-    localStorage.removeItem(STORAGE_KEY)
+    effacerBrouillon(compte)
     setState(prev => ({
       ...prev,
       step: 5,
       plancheId: plancheId || null,
       cultureId: cultureId ? Number(cultureId) : null,
     }))
+    onCreation?.()
   }
 
   // ---- Close from success ----
 
   const handleCloseFromSuccess = () => {
-    localStorage.removeItem(STORAGE_KEY)
+    effacerBrouillon(compte)
     reset()
     onOpenChange(false)
   }
@@ -478,6 +538,7 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
                     key={stepDef.label}
                     type="button"
                     disabled={!isClickable}
+                    aria-current={isCurrent ? "step" : undefined}
                     onClick={() => isClickable && goToStep(stepNum)}
                     className={`flex flex-col items-center gap-1 text-xs transition-colors ${
                       isClickable ? 'cursor-pointer' : 'cursor-default'
@@ -504,7 +565,8 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
                         <stepDef.icon className="h-3 w-3" />
                       )}
                     </div>
-                    <span className="hidden sm:inline">{stepDef.label}</span>
+                    {/* Masqué au téléphone pour la place, mais toujours lu. */}
+                    <span className="sr-only sm:not-sr-only">{stepDef.label}</span>
                   </button>
                 )
               })}
@@ -563,6 +625,7 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
             {state.step === 4 && (
               <AssistantStepRecap
                 state={state}
+                onPlancheCreee={handlePlancheCreee}
                 onSuccess={handleSuccess}
               />
             )}
@@ -581,9 +644,12 @@ export function AssistantDialog({ open, onOpenChange }: AssistantDialogProps) {
                   const preservedMode = state.mode
                   const preservedPlanche = state.planche
                   const preservedSelectedPlancheId = state.selectedPlancheId
+                  const { anneeChoisie, culture: { annee } } = state
                   reset()
                   setState(prev => ({
                     ...prev,
+                    // Une année choisie à la main vaut aussi pour la culture suivante.
+                    ...(anneeChoisie ? { anneeChoisie, culture: { ...prev.culture, annee } } : {}),
                     mode: preservedMode,
                     planche: preservedPlanche,
                     selectedPlancheId: preservedSelectedPlancheId,

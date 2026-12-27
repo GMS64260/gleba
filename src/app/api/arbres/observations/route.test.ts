@@ -19,15 +19,18 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock("@/lib/observations-sante", () => ({ listerObservationsSante: vi.fn() }))
-vi.mock("@/lib/prisma", () => ({
-  default: {
+vi.mock("@/lib/prisma", () => {
+  const db: Record<string, unknown> = {
     arbre: { findFirst: mocks.arbreFindFirst },
     parcelleGeo: { findFirst: mocks.parcelleFindFirst },
     user: { findUnique: mocks.userFindUnique },
     membreExploitation: { findFirst: mocks.membreFindFirst },
     observationSante: { create: mocks.observationCreate },
-  },
-}))
+    $executeRaw: async () => 0,
+  }
+  db.$transaction = (fn: (tx: unknown) => unknown) => fn(db)
+  return { default: db }
+})
 
 import { POST } from "./route"
 import { operateurDansNotes } from "@/lib/tracabilite/projection-phyto"
@@ -169,5 +172,28 @@ describe("POST /api/arbres/observations — operateurId", () => {
     expect(res.status).toBe(201)
     expect(mocks.membreFindFirst).not.toHaveBeenCalled()
     expect(mocks.observationCreate.mock.calls[0][0].data.operateurId).toBe("user-1")
+  })
+
+  // Fiches du 2026-12-27.
+  it("refuse un traitement ou une observation datés de la semaine prochaine", async () => {
+    const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)
+    const traitement = await post(corpsEcran({ date }))
+    expect(traitement.status).toBe(400)
+    expect(await traitement.json()).toMatchObject({ champ: "date", error: expect.stringContaining("planifiez-le") })
+    expect((await post({ arbreId: "839", type: "vigueur", date })).status).toBe(400)
+    expect((await post({ arbreId: "839", type: "vigueur", date: "bientôt" })).status).toBe(400)
+    expect(mocks.observationCreate).not.toHaveBeenCalled()
+  })
+
+  it("une carence n'enregistre pas le traitement saisi avant de changer de type", async () => {
+    expect((await post(corpsEcran({ type: "carence" }))).status).toBe(201)
+    expect(mocks.observationCreate.mock.calls[0][0].data).toMatchObject({
+      type: "carence", methodeTraitement: null, produit: null, numAMM: null, doseAppliquee: null, dar: null, surfaceTraiteeHa: null, certiphytoNum: null,
+    })
+  })
+
+  it("une action mécanique n'emporte ni produit ni délai", async () => {
+    await post(corpsEcran({ methodeTraitement: "mecanique_manuel", traitement: "Piégeage" }))
+    expect(mocks.observationCreate.mock.calls[0][0].data).toMatchObject({ methodeTraitement: "mecanique_manuel", traitement: "Piégeage", produit: null, dar: null })
   })
 })

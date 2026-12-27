@@ -5,6 +5,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import FacturesPage from './page'
 import * as anciennete from '@/lib/comptabilite/anciennete-impayees'
+import { construireImpayees } from '@/lib/comptabilite/impayees'
+import { detaillerImpayees, projeterDevisesImpayees } from '@/lib/comptabilite/ventilation-impayees'
+import type { Devise } from '@/lib/territoires'
+import { refusPlafondsAvoir } from '@/lib/comptabilite/plafonds-avoir'
+import { dateIsoFacture } from '@/lib/facture-regles'
 
 const { toast, ouvrirApercu } = vi.hoisted(() => ({ toast: vi.fn(), ouvrirApercu: vi.fn() }))
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
@@ -36,12 +41,14 @@ interface FactureFictive {
   factureOrigineId?: number
   emetteurSnapshot: { devise: string; territoire: string }
   mouvementsStock?: Array<{ quantite: number }>
+  lignes?: Array<{ tauxTVA: number; montantHT: number; montantTVA: number; montantTTC: number }>
 }
 
 function facture(): FactureFictive {
   return {
     id: 1, numero: 'TEST-F-001', type: 'facture', statut: 'emise',
-    date: `${new Date().getFullYear()}-01-05`, dateEcheance: null,
+    // Premier jour de l'année : un avoir daté du jour ne la précède jamais.
+    date: `${new Date().getFullYear()}-01-01`, dateEcheance: null,
     clientNom: 'Client fictif', totalHT: 100, totalTTC: 100, montantRegle: 0,
     emetteurSnapshot: { devise: 'EUR', territoire: 'FR' },
   }
@@ -50,9 +57,14 @@ function facture(): FactureFictive {
 const fetchMock = vi.fn<typeof fetch>()
 let factures: FactureFictive[]
 let ventes: Array<{ id: number; date: string; type: string; description: string; prixTotal: number; client: string }>
-let ventesManuelles: Array<{ id: number; date: string; categorie: string; description: string; montant: number; monnaie: string; client: string }>
+let ventesManuelles: Array<{ id: number; date: string; categorie: string; description: string; montant: number; monnaie: Devise; client: string }>
 let refus: string | null
-const lecturesImpayees = () => fetchMock.mock.calls.filter(([url]) => url === '/api/comptabilite/factures?year=all').length
+/** Réponse de GET /api/comptabilite/impayees, avec les fonctions du serveur. */
+const reponseImpayees = () => {
+  const { items } = construireImpayees({ factures, ventes, ventesManuelles })
+  return detaillerImpayees(projeterDevisesImpayees(items, { factures, ventesManuelles }), 'XPF')
+}
+const lecturesImpayees = () => fetchMock.mock.calls.filter(([url]) => url === '/api/comptabilite/impayees').length
 const lecturesEmises = () => fetchMock.mock.calls.filter(([url]) => url === `/api/comptabilite/factures?year=${new Date().getFullYear()}`).length
 
 beforeEach(() => {
@@ -80,7 +92,12 @@ beforeEach(() => {
       factures = [...factures, piece]
       return Response.json({ data: piece }, { status: 201 })
     }
-    if (chemin.startsWith('/api/comptabilite/factures?')) return Response.json({ data: factures })
+    if (chemin === '/api/comptabilite/impayees') return Response.json(reponseImpayees())
+    if (chemin.startsWith('/api/comptabilite/factures?')) {
+      const filtre = new URL(chemin, 'http://localhost').searchParams
+      const annee = filtre.get('year')!
+      return Response.json({ data: factures.filter(f => (annee === 'all' || f.date.startsWith(annee)) && f.type === (filtre.get('type') ?? f.type)) })
+    }
     if (chemin.endsWith('/stock') && init?.method === 'POST') {
       factures = factures.map(f => ({ ...f, mouvementsStock: [{ quantite: -1 }, { quantite: 1 }] }))
       return Response.json({})
@@ -101,8 +118,6 @@ beforeEach(() => {
       })
     }
     if (chemin === '/api/exploitation') return Response.json({ data: { regimeTva: 'franchise' } })
-    if (chemin.startsWith('/api/elevage/ventes?')) return Response.json({ data: ventes })
-    if (chemin.startsWith('/api/comptabilite/ventes-manuelles?')) return Response.json({ data: ventesManuelles })
     if (chemin.startsWith('/api/comptabilite/clients')) return Response.json({ data: [] })
     throw new Error(`Requête inattendue : ${chemin}`)
   })
@@ -137,12 +152,23 @@ async function montantDu(montant: string) {
   return panneau
 }
 
-async function creerAvoir() {
+/** Onglet Avoir, facture d'origine choisie et motif écrit. */
+async function commencerAvoir() {
   const panneau = onglet('Avoir')
   fireEvent.keyDown(panneau.getAllByRole('combobox')[0], { key: 'ArrowDown' })
   fireEvent.click(await screen.findByRole('option', { name: /TEST-F-001/ }))
-  fireEvent.change(panneau.getByPlaceholderText('0.00'), { target: { value: '25' } })
   fireEvent.change(panneau.getByPlaceholderText('Ex: Marchandise retournée, erreur de facturation…'), { target: { value: 'Remise fictive' } })
+  return panneau
+}
+
+async function remplirAvoir(montant: string) {
+  const panneau = await commencerAvoir()
+  fireEvent.change(panneau.getByPlaceholderText('0.00'), { target: { value: montant } })
+  return panneau
+}
+
+async function creerAvoir(montant = '25') {
+  const panneau = await remplirAvoir(montant)
   fireEvent.click(panneau.getByRole('button', { name: "Créer l'avoir" }))
   await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Avoir créé' })))
 }
@@ -198,6 +224,102 @@ describe('Impayées : ancienneté civile dans le tableau réel', () => {
       expect(fetchMock.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true)
     },
   )
+})
+
+describe('Avoir : répartition annoncée et date', () => {
+  it('le second avoir qui solde la facture annonce et envoie le HT et la TVA qui restent (FB-X59O1W)', async () => {
+    const montants = (montantHT: number, montantTVA: number, montantTTC: number) => ({ tauxTVA: 5.5, montantHT, montantTVA, montantTTC })
+    factures = [
+      { ...facture(), totalHT: 28, totalTTC: 29.52, lignes: Array.from({ length: 8 }, () => montants(3.5, 0.19, 3.69)) },
+      // Premier avoir émis l'année d'après : hors de la liste de l'exercice affiché.
+      { ...facture(), id: 2, numero: 'TEST-AV-000', type: 'avoir', factureOrigineId: 1, date: `${new Date().getFullYear() + 1}-01-01`, totalHT: 13.99, totalTTC: 14.76, lignes: [montants(13.99, 0.77, 14.76)] },
+    ]
+    await ouvrir()
+    const panneau = await remplirAvoir('14.76')
+    const apercu = panneau.getByLabelText("Aperçu de l'avoir").textContent?.replace(/\s/g, ' ')
+    expect(apercu).toBe("Total HT : 14,01 €TVA : 0,75 €Total TTC de l'avoir : 14,76 €")
+    await creerAvoir('14.76')
+    const envoi = fetchMock.mock.calls.find(([url, init]) => url === '/api/comptabilite/factures' && init?.method === 'POST')!
+    expect(JSON.parse(envoi[1]!.body as string)).toMatchObject({
+      totalHT: 14.01, totalTVA: 0.75, totalTTC: 14.76, lignes: [montants(14.01, 0.75, 14.76)],
+    })
+  })
+
+  it('lit « 1 500,50 » en entier, et n’envoie rien tant qu’un montant ne se lit pas', async () => {
+    factures = [{ ...facture(), totalHT: 2000, totalTTC: 2110, lignes: [{ tauxTVA: 5.5, montantHT: 2000, montantTVA: 110, montantTTC: 2110 }] }]
+    await ouvrir()
+    const panneau = await remplirAvoir('1 500,50')
+    expect(panneau.getByLabelText("Aperçu de l'avoir").textContent?.replace(/\s/g, ' ')).toContain("Total TTC de l'avoir : 1 500,50 €")
+    const montant = panneau.getByPlaceholderText<HTMLInputElement>('0.00')
+    fireEvent.change(montant, { target: { value: '1500,50,' } })
+    const creer = panneau.getByRole<HTMLButtonElement>('button', { name: "Créer l'avoir" })
+    expect([montant.getAttribute('aria-invalid'), creer.disabled, panneau.getByRole('alert').textContent]).toEqual(['true', true, 'Un montant ne se lit pas. Exemple : 1500,50.'])
+  })
+
+  const auTaux = (tauxTVA: number, montantHT: number, montantTVA: number) => ({ tauxTVA, montantHT, montantTVA, montantTTC: montantHT + montantTVA })
+  const aDeuxTaux = () => ({ ...facture(), totalHT: 200, totalTTC: 225.5, lignes: [auTaux(20, 100, 20), auTaux(5.5, 100, 5.5)] })
+
+  it('à deux taux, reprend la facture entière tant qu’aucun avoir n’existe', async () => {
+    factures = [aDeuxTaux()]
+    await ouvrir()
+    const panneau = await commencerAvoir()
+    fireEvent.click(panneau.getByRole('button', { name: 'Reprendre la facture entière' }))
+    expect(panneau.getByLabelText<HTMLInputElement>('TVA 20 % (origine 120,00 EUR TTC)').value).toBe('120,00')
+    expect(panneau.getByLabelText<HTMLInputElement>('TVA 5,5 % (origine 105,50 EUR TTC)').value).toBe('105,50')
+    // Un taux illisible valait zéro : l'avoir partait sans lui.
+    const creer = panneau.getByRole<HTMLButtonElement>('button', { name: "Créer l'avoir" })
+    expect(creer.disabled).toBe(false)
+    fireEvent.change(panneau.getByLabelText('TVA 20 % (origine 120,00 EUR TTC)'), { target: { value: '52,50.' } })
+    expect(creer.disabled).toBe(true)
+  })
+
+  it('après un premier avoir, reprend ce qui reste à chaque taux : le serveur l’accepte', async () => {
+    const premier = [auTaux(20, 50, 10)]
+    factures = [
+      aDeuxTaux(),
+      { ...facture(), id: 2, numero: 'TEST-AV-000', type: 'avoir', factureOrigineId: 1, totalHT: 50, totalTTC: 60, lignes: premier },
+    ]
+    await ouvrir()
+    const panneau = await commencerAvoir()
+    fireEvent.click(panneau.getByRole('button', { name: 'Reprendre tout ce qui reste' }))
+    const reste20 = panneau.getByLabelText<HTMLInputElement>('TVA 20 % (reste 60,00 EUR TTC)')
+    expect([reste20.value, panneau.getByLabelText<HTMLInputElement>('TVA 5,5 % (origine 105,50 EUR TTC)').value]).toEqual(['60,00', '105,50'])
+
+    fireEvent.click(panneau.getByRole('button', { name: "Créer l'avoir" }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Avoir créé' })))
+    const envoi = fetchMock.mock.calls.find(([url, init]) => url === '/api/comptabilite/factures' && init?.method === 'POST')!
+    const corps = JSON.parse(envoi[1]!.body as string)
+    expect(corps).toMatchObject({ totalHT: 150, totalTVA: 15.5, totalTTC: 165.5 })
+    expect(refusPlafondsAvoir(aDeuxTaux().lignes, premier, corps.lignes)).toBeNull()
+  })
+
+  it('ne laisse pas dater un avoir avant sa facture, et dit pourquoi (FB-0L823C)', async () => {
+    const annee = new Date().getFullYear()
+    factures = [facture()]
+    await ouvrir()
+    const panneau = await remplirAvoir('25')
+    const date = panneau.getByLabelText<HTMLInputElement>('Date')
+    const creer = panneau.getByRole<HTMLButtonElement>('button', { name: "Créer l'avoir" })
+    expect([date.min, creer.disabled]).toEqual([`${annee}-01-01`, false])
+    fireEvent.change(date, { target: { value: `${annee - 1}-12-31` } })
+    expect(panneau.getByRole('alert').textContent).toBe(`La facture TEST-F-001 est datée du 01/01/${annee} : son avoir ne peut pas porter une date antérieure.`)
+    expect(creer.disabled).toBe(true)
+    // Année trop longue en cours de frappe : `new Date` ne la lit pas, l'écran reste ouvert.
+    fireEvent.change(date, { target: { value: '275761-01-01' } })
+    expect(panneau.queryByRole('alert')).toBeNull()
+    fireEvent.change(date, { target: { value: `${annee}-01-01` } })
+    expect(panneau.queryByRole('alert')).toBeNull()
+    expect(creer.disabled).toBe(false)
+  })
+  it('émise le soir en Martinique, la facture porte déjà le lendemain : l’avoir proposé part de cette date', async () => {
+    const demain = new Date(Date.now() + 24 * 3_600_000).toISOString()
+    factures = [{ ...facture(), date: demain }]
+    await ouvrir()
+    const panneau = await remplirAvoir('25')
+    expect(panneau.getByLabelText<HTMLInputElement>('Date').value).toBe(dateIsoFacture(demain))
+    expect(panneau.queryByRole('alert')).toBeNull()
+    expect(panneau.getByRole<HTMLButtonElement>('button', { name: "Créer l'avoir" }).disabled).toBe(false)
+  })
 })
 
 describe('Factures : actualisation des créances après mutation', () => {
@@ -357,9 +479,9 @@ describe('Factures : actualisation des créances après mutation', () => {
     const retenues: Array<() => void> = []
     const sansRetenue = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation(async (url, init) => {
-      if (url !== '/api/comptabilite/factures?year=all') return sansRetenue(url, init)
-      const instantane = factures.map(f => ({ ...f }))
-      return new Promise<Response>(resoudre => { retenues.push(() => resoudre(Response.json({ data: instantane }))) })
+      if (url !== '/api/comptabilite/impayees') return sansRetenue(url, init)
+      const instantane = reponseImpayees()
+      return new Promise<Response>(resoudre => { retenues.push(() => resoudre(Response.json(instantane))) })
     })
     const totalDu = () => screen.getByText('Montant total dû').parentElement!.parentElement!.textContent?.replace(/\s/g, ' ')
     fireEvent.click(onglet('Impayées').getByRole('button', { name: 'Règlements' }))
@@ -387,9 +509,9 @@ describe('Factures : actualisation des créances après mutation', () => {
     const retenues: Array<() => void> = []
     const sansRetenue = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation(async (url, init) => {
-      if (url !== '/api/comptabilite/factures?year=all') return sansRetenue(url, init)
-      const instantane = factures.map(f => ({ ...f }))
-      return new Promise<Response>(resoudre => { retenues.push(() => resoudre(Response.json({ data: instantane }))) })
+      if (url !== '/api/comptabilite/impayees') return sansRetenue(url, init)
+      const instantane = reponseImpayees()
+      return new Promise<Response>(resoudre => { retenues.push(() => resoudre(Response.json(instantane))) })
     })
     fireEvent.click(onglet('Impayées').getByRole('button', { name: 'Règlements' }))
     const dialogue = within(await screen.findByRole('dialog'))
@@ -401,7 +523,7 @@ describe('Factures : actualisation des créances après mutation', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     // Fenêtre fermée, la relecture d'après règlement toujours en route,
     // l'utilisateur actualise la page : lecture avec squelette.
-    fireEvent.click(document.querySelector('svg.lucide-refresh-cw')!.closest('button')!)
+    fireEvent.click(screen.getByRole('button', { name: 'Actualiser' }))
     await waitFor(() => expect(retenues).toHaveLength(2))
     const squelette = () => screen.getByRole('tabpanel').querySelectorAll('.animate-pulse').length > 0
     expect(squelette()).toBe(true)
@@ -450,5 +572,162 @@ describe('Factures : actualisation des créances après mutation', () => {
     await montantDu('100,00')
     expect(lecturesImpayees()).toBe(1)
     expect(lecturesEmises()).toBe(2)
+  })
+})
+
+describe('Factures : listes des créances et des factures émises', () => {
+  it('affiche le total et le nombre du serveur, et dit quand la liste est incomplète (FB-IBPVRH)', async () => {
+    const date = `${new Date().getFullYear()}-01-05T00:00:00.000Z`
+    ventesManuelles = Array.from({ length: 5001 }, (_, i) => ({
+      id: i + 1, date, categorie: 'legumes', description: `Panier fictif ${i + 1}`, montant: i ? 10 : 100, monnaie: 'EUR', client: `Restaurant fictif ${i + 1}`,
+    }))
+    const { data, ...compte } = reponseImpayees()
+    const habituel = fetchMock.getMockImplementation()!
+    // Trois lignes suffisent à l'écran : seuls comptent le nombre et le total rendus.
+    fetchMock.mockImplementation(async (url, init) =>
+      url === '/api/comptabilite/impayees' ? Response.json({ ...compte, data: data.slice(0, 3) }) : habituel(url, init))
+    await ouvrir()
+    const panneau = await montantDu('50 100,00')
+    const texte = (e: Element) => e.textContent?.replace(/\s/g, ' ')
+    expect(texte(panneau.getByText('Créances en attente').parentElement!.parentElement!)).toBe('Créances en attente5 001')
+    expect(texte(screen.getByRole('tab', { name: /^Impayées/ }))).toContain('5 001')
+    expect(texte(panneau.getByText(/lignes affichées/))).toBe('3 lignes affichées sur 5 001, les plus anciennes d’abord. Le total compte toutes les créances.')
+  })
+
+  it('ne parle pas de lignes affichées quand la liste est complète', async () => {
+    ventesManuelles = [{ id: 1, date: facture().date, categorie: 'legumes', description: 'Panier fictif', montant: 20, monnaie: 'EUR', client: 'Restaurant fictif' }]
+    await ouvrir()
+    const panneau = await montantDu('20,00')
+    expect(panneau.getByRole('row', { name: /Restaurant fictif/ })).toBeTruthy()
+    expect(panneau.queryByText(/lignes affichées/)).toBeNull()
+  })
+
+  it.each([['/api/comptabilite/impayees'], ['/api/comptabilite/factures?year=all']])('ne dit pas « tout est payé » quand %s n’a pas répondu', async (panne) => {
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) =>
+      String(url).startsWith(panne) ? Response.json({ error: 'Panne fictive' }, { status: 500 }) : habituel(url, init))
+    render(createElement(FacturesPage))
+    expect(await screen.findByText('Impossible de charger les créances. Actualisez la page.')).toBeTruthy()
+    expect(screen.queryByText('Toutes les factures sont payées !')).toBeNull()
+    const carte = screen.getByText('Montant total dû').parentElement!.parentElement!
+    expect(carte.textContent).toContain('—')
+  })
+
+  it('garde toutes les créances d’un membre à qui l’élevage est fermé, ventes d’élevage comprises', async () => {
+    factures = [facture()]
+    ventes = [{ id: 7, date: facture().date, type: 'fromage', description: 'Tommes fictives', prixTotal: 240, client: 'Client fictif' }]
+    // La comptabilité lui est ouverte : rien ne se lit dans l'élevage.
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) =>
+      String(url).startsWith('/api/elevage/') ? Response.json({ error: 'Module fermé' }, { status: 403 }) : habituel(url, init))
+    await ouvrir()
+    await montantDu('100,00')
+    fireEvent.click(within(screen.getByText('Tommes fictives').closest('tr')!).getByRole('button', { name: 'Règlements' }))
+    await waitFor(() => expect(fetchMock.mock.calls.map(([url]) => String(url)))
+      .toContain('/api/comptabilite/reglements?type=VenteProduit&id=7'))
+  })
+
+  it('ne dit pas « aucune facture » quand la liste de l’année n’a pas pu être lue', async () => {
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) =>
+      String(url) === `/api/comptabilite/factures?year=${new Date().getFullYear()}`
+        ? Response.json({ error: 'Panne fictive' }, { status: 500 }) : habituel(url, init))
+    await ouvrir()
+    const panneau = onglet('Factures émises')
+    expect(await panneau.findByText('Impossible de charger les factures. Actualisez la page.')).toBeTruthy()
+    expect(panneau.queryByText('Aucune facture émise cette année.')).toBeNull()
+  })
+
+  it('d’un client à l’autre, l’adresse et la livraison du premier ne suivent pas (FB-T3HXAO)', async () => {
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => String(url).startsWith('/api/comptabilite/clients')
+      ? Response.json({ data: [
+          { id: 1, nom: 'Auberge fictive', type: 'particulier', adresse: '1 rue des Tests', codePostal: '64000', ville: 'Pau' },
+          { id: 2, nom: 'Bistrot fictif', type: 'particulier', adresse: null, codePostal: null, ville: null },
+        ] })
+      : habituel(url, init))
+    await ouvrir()
+    const panneau = onglet('Nouvelle facture')
+    const fiche = await panneau.findByLabelText<HTMLSelectElement>('Fiche client')
+    const adresse = () => panneau.getByLabelText<HTMLInputElement>('Adresse')
+    await waitFor(() => expect(fiche.options.length).toBe(3))
+    fireEvent.change(fiche, { target: { value: '1' } })
+    expect(adresse().value).toBe('1 rue des Tests, 64000, Pau')
+    fireEvent.click(panneau.getByLabelText('Adresse de livraison différente de celle du client'))
+    fireEvent.change(fiche, { target: { value: '2' } })
+    expect(adresse().value).toBe('')
+    expect(panneau.getByLabelText<HTMLInputElement>('Adresse de livraison différente de celle du client').checked).toBe(false)
+    // Saisie pour ce client-ci : elle reste s'il est choisi à nouveau, et part avec « Sans fiche » seulement si elle vient de la fiche.
+    fireEvent.change(adresse(), { target: { value: '2 chemin saisi' } })
+    fireEvent.change(fiche, { target: { value: '2' } })
+    expect(adresse().value).toBe('2 chemin saisi')
+    fireEvent.change(fiche, { target: { value: '' } })
+    expect(adresse().value).toBe('2 chemin saisi')
+    fireEvent.change(fiche, { target: { value: '1' } })
+    fireEvent.change(fiche, { target: { value: '' } })
+    expect(adresse().value).toBe('')
+  })
+
+  it('le nom d’un autre client tapé à la main retire aussi l’adresse et la livraison du premier (suites de FB-T3HXAO)', async () => {
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => String(url).startsWith('/api/comptabilite/clients')
+      ? Response.json({ data: [
+          { id: 1, nom: 'Auberge fictive', type: 'particulier', adresse: null, codePostal: null, ville: null },
+          { id: 2, nom: 'Bistrot fictif', type: 'particulier', adresse: null, codePostal: null, ville: null },
+        ] })
+      : habituel(url, init))
+    await ouvrir()
+    const panneau = onglet('Nouvelle facture')
+    await waitFor(() => expect(panneau.getByLabelText<HTMLSelectElement>('Fiche client').options.length).toBe(3))
+    const adresse = panneau.getByLabelText<HTMLInputElement>('Adresse')
+    const livraison = panneau.getByLabelText<HTMLInputElement>('Adresse de livraison différente de celle du client')
+    /** Le nom se tape lettre à lettre : entre deux clients, aucune fiche ne correspond. */
+    const taper = (nom: string) => {
+      const champ = panneau.getByLabelText('Nom du client *')
+      for (const saisie of ['', nom.slice(0, 4), nom]) fireEvent.change(champ, { target: { value: saisie } })
+      fireEvent.blur(champ)
+    }
+    taper('Auberge fictive')
+    fireEvent.change(adresse, { target: { value: '1 rue des Tests' } })
+    fireEvent.click(livraison)
+    // Le même nom retapé garde la saisie, un autre client la retire.
+    taper('auberge fictive')
+    expect(adresse.value).toBe('1 rue des Tests')
+    taper('Bistrot fictif')
+    expect(adresse.value).toBe('')
+    expect(livraison.checked).toBe(false)
+    // Une adresse tapée sans fiche affichée est celle du client qui vient.
+    taper('Client de passage')
+    fireEvent.change(adresse, { target: { value: '3 chemin saisi' } })
+    taper('Auberge fictive')
+    expect(adresse.value).toBe('3 chemin saisi')
+    // Un nom sans fiche est aussi un autre client.
+    fireEvent.click(livraison)
+    taper('Autre passant')
+    expect(adresse.value).toBe('')
+    expect(livraison.checked).toBe(false)
+    // « Sans fiche » garde le client, donc sa livraison ; un autre nom la retire.
+    taper('Bistrot fictif')
+    fireEvent.click(livraison)
+    fireEvent.change(panneau.getByLabelText('Fiche client'), { target: { value: '' } })
+    fireEvent.blur(panneau.getByLabelText('Nom du client *'))
+    expect(livraison.checked).toBe(true)
+    taper('Troisième passant')
+    expect(livraison.checked).toBe(false)
+  })
+
+  it('un lien vers une facture l’affiche, même réglée et d’un autre exercice (FB-T3HXAO)', async () => {
+    const passee = new Date().getFullYear() - 1
+    factures = [{ ...facture(), id: 41, numero: 'TEST-F-041', date: `${passee}-03-10`, montantRegle: 100 }]
+    window.history.replaceState(null, '', '/comptabilite/factures?id=41')
+    const habituel = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, init) => String(url) === '/api/comptabilite/factures?id=41'
+      ? Response.json({ data: factures }) : habituel(url, init))
+    render(createElement(FacturesPage))
+    const ligne = (await screen.findByText('TEST-F-041')).closest('tr')!
+    expect(ligne.className).toContain('bg-amber-50')
+    expect(screen.getByRole('tab', { name: /^Factures émises/ }).getAttribute('aria-selected')).toBe('true')
+    // Rechargée, la page montre la même liste ; le lien n'agit qu'une fois.
+    expect(window.location.search).toBe(`?tab=emises&annee=${passee}`)
   })
 })

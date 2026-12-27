@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { etatLotRecolteArbre, labelStatutRecolteArbre } from "../statut-recolte-arbre"
+import { estSortieDeCloture, etatLotRecolteArbre, labelStatutRecolteArbre } from "../statut-recolte-arbre"
 
 describe("labelStatutRecolteArbre (ticket cmv292iae)", () => {
   it("rend « En stock » et non le code en_stock", () => {
@@ -21,6 +21,13 @@ describe("labelStatutRecolteArbre (ticket cmv292iae)", () => {
     expect(labelStatutRecolteArbre("en_transformation")).toBe("en transformation")
   })
 })
+
+it.each([["caisse_don", "Don en clôture de marché"], ["caisse_perte", "Perte en clôture de marché"], ["caisse_personnel", "Usage personnel en clôture de marché"], ["caisse_transformation", "Transformation en clôture de marché"]])(
+  "%s se lit en français (fiche du 2026-12-27)", (nature, libelle) => {
+    expect(labelStatutRecolteArbre(nature)).toBe(libelle)
+    expect(estSortieDeCloture(nature)).toBe(true)
+    expect(estSortieDeCloture(nature.replace("caisse_", ""))).toBe(false)
+  })
 
 describe("etatLotRecolteArbre (FB-3VOHGC)", () => {
   const maintenant = new Date("2026-12-24T10:00:00Z")

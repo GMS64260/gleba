@@ -8,7 +8,8 @@
  *
  *   { etape: "exploitation", nomExploitation?, commune?, zoneClimat? }
  *      → Exploitation minimale (codePostal/ville), parcelle géolocalisée à la
- *        commune (créée, ou RECALÉE si le compte n'a que le décor Paris),
+ *        commune (créée, ou RECALÉE si le compte n'a que le décor Paris
+ *        ou la parcelle posée par un premier passage de cette étape),
  *        surcharge éventuelle de la zone climatique.
  *   { etape: "production", planche?, arbre?, cheptel? }
  *      → crée réellement ce que l'ancien wizard collectait puis jetait.
@@ -19,6 +20,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
+import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { refusSiLectureSeule } from '@/lib/exploitation/garde-session'
@@ -26,10 +28,10 @@ import { ZONES_CLIMAT, type ZoneClimat } from '@/lib/terroir'
 import { estCentroidExemple } from '@/lib/localisation-exemple'
 import { normaliserLibelle } from '@/lib/libelle-libre'
 import { sanitizeModulesActifs } from '@/lib/modules'
+import { visibiliteReferentiel } from '@/lib/referentiel-communaute'
 import {
   CHEPTEL_ONBOARDING,
   coordonneesValides,
-  libelleCheptel,
   parcelleCarreeAutour,
   TYPES_SOL_ONBOARDING,
 } from '@/lib/onboarding-config'
@@ -114,6 +116,9 @@ export async function POST(request: NextRequest) {
     }
     return NextResponse.json(await etapeExemple(userId, d.avecExemple))
   } catch (err) {
+    if (err instanceof RefusConfiguration) {
+      return NextResponse.json({ error: err.message, champ: err.champ }, { status: 409 })
+    }
     console.error('POST /api/onboarding/configurer error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
   }
@@ -122,6 +127,14 @@ export async function POST(request: NextRequest) {
 // ---------------------------------------------------------------------------
 // Étape « exploitation » : nom, commune, zone climatique
 // ---------------------------------------------------------------------------
+
+const DEBUT_NOTES_APPROXIMATIVES = 'Position approximative : '
+
+/** Parcelle encore exactement au carré posé au centre de la commune. */
+function estCarreDuParcours(p: { geometry: string; notes: string | null; centroidLat: number | null; centroidLng: number | null }): boolean {
+  if (p.centroidLat == null || p.centroidLng == null || !p.notes?.startsWith(DEBUT_NOTES_APPROXIMATIVES)) return false
+  return p.geometry === parcelleCarreeAutour(p.centroidLat, p.centroidLng).geometry
+}
 
 async function etapeExploitation(
   userId: string,
@@ -158,10 +171,19 @@ async function etapeExploitation(
         },
       })
     } else {
+      // Fiche encore telle que le parcours l'a créée (ni adresse, ni identifiant) :
+      // revenir corriger le nom ou la commune la met à jour. L'écran annonçait
+      // la nouvelle commune alors que la zone climatique restait sur l'ancienne.
+      const ficheDuParcours = existante.adresseSiege === '' && !existante.siret && !existante.identifiantLegal
       const data: Record<string, string> = {}
-      if (nom && !existante.raisonSociale?.trim()) data.raisonSociale = nom
-      if (commune?.codePostal && !existante.codePostal?.trim()) data.codePostal = commune.codePostal
-      if (commune?.nom && !existante.ville?.trim()) data.ville = commune.nom
+      if (nom && (ficheDuParcours || !existante.raisonSociale?.trim())) data.raisonSociale = nom
+      if (commune && ficheDuParcours) {
+        data.codePostal = commune.codePostal ?? ''
+        data.ville = commune.nom
+      } else {
+        if (commune?.codePostal && !existante.codePostal?.trim()) data.codePostal = commune.codePostal
+        if (commune?.nom && !existante.ville?.trim()) data.ville = commune.nom
+      }
       if (Object.keys(data).length > 0) {
         await tx.exploitation.update({ where: { userId }, data })
       }
@@ -173,12 +195,15 @@ async function etapeExploitation(
     // refonte qui repassent ici), on le recale au lieu d'en créer une seconde.
     if (commune && coordonneesValides(commune.lat, commune.lng)) {
       const carre = parcelleCarreeAutour(commune.lat, commune.lng)
-      const notes = `Position approximative : centre de ${commune.nom}. Affinez le contour depuis la carte.`
+      const notes = `${DEBUT_NOTES_APPROXIMATIVES}centre de ${commune.nom}. Affinez le contour depuis la carte.`
       const parcelles = await tx.parcelleGeo.findMany({
         where: { userId },
-        select: { id: true, nom: true, centroidLat: true, centroidLng: true },
+        select: { id: true, nom: true, geometry: true, notes: true, centroidLat: true, centroidLng: true },
       })
       const decorParis = parcelles.find((p) => estCentroidExemple(p.centroidLat, p.centroidLng))
+      // Seule parcelle du compte, encore au carré posé par ce parcours : elle
+      // suit la commune corrigée. Un contour repris sur la carte ne bouge pas.
+      const poseeParLeParcours = parcelles.length === 1 && estCarreDuParcours(parcelles[0]) ? parcelles[0] : null
 
       if (parcelles.length === 0) {
         const creee = await tx.parcelleGeo.create({
@@ -210,6 +235,22 @@ async function etapeExploitation(
           },
         })
         resultat.parcelle = { id: decorParis.id, nom: decorParis.nom, action: 'recalee' }
+      } else if (poseeParLeParcours) {
+        // Un nom de parcelle choisi par l'utilisateur reste ; celui repris de l'exploitation suit.
+        const nomRepris = poseeParLeParcours.nom === 'Mon exploitation' || poseeParLeParcours.nom === existante?.raisonSociale
+        const nomParcelle = nom && nomRepris ? nom : poseeParLeParcours.nom
+        await tx.parcelleGeo.update({
+          where: { id: poseeParLeParcours.id },
+          data: {
+            nom: nomParcelle,
+            geometry: carre.geometry,
+            centroidLat: carre.centroidLat,
+            centroidLng: carre.centroidLng,
+            commune: commune.nom,
+            notes,
+          },
+        })
+        resultat.parcelle = { id: poseeParLeParcours.id, nom: nomParcelle, action: 'recalee' }
       } else {
         // Des parcelles réelles existent déjà : on ne touche à rien.
         resultat.parcelle = { id: parcelles[0].id, nom: parcelles[0].nom, action: 'existante' }
@@ -231,15 +272,64 @@ async function etapeExploitation(
 // Étape « production » : planche / arbre / cheptel réellement créés
 // ---------------------------------------------------------------------------
 
-async function etapeProduction(userId: string, d: z.infer<typeof productionSchema>) {
+/** Refus dit à l'utilisateur, avec le champ en cause ; rien n'a été écrit. */
+class RefusConfiguration extends Error {
+  constructor(message: string, readonly champ: string) {
+    super(message)
+  }
+}
+
+/**
+ * Tout ou rien (FB-3XVMZ7) : un cheptel refusé laissait derrière lui la planche
+ * et l'arbre de la même saisie. Le verrou sérialise deux envois rapprochés, qui
+ * passeraient sinon ensemble les gardes « aucun encore créé ».
+ */
+function etapeProduction(userId: string, d: z.infer<typeof productionSchema>) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:onboarding-production:${userId}`}))`
+    return creerProduction(tx, userId, d)
+  })
+}
+
+/** Espèces cochées, après avoir vérifié que cette installation les connaît. */
+async function especesDuCheptel(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  cheptel: z.infer<typeof productionSchema>['cheptel'],
+) {
+  // Hors catalogue express : ignoré, pas d'erreur.
+  const demandes = (cheptel ?? []).flatMap((entree) => {
+    const catalogue = CHEPTEL_ONBOARDING.find((c) => c.especeAnimaleId === entree.especeAnimaleId)
+    return catalogue ? [{ ...catalogue, effectif: entree.effectif }] : []
+  })
+  if (demandes.length === 0) return []
+  const connues = await tx.especeAnimale.findMany({
+    where: { AND: [{ id: { in: demandes.map((c) => c.especeAnimaleId) } }, visibiliteReferentiel(userId)] },
+    select: { id: true },
+  })
+  const absentes = demandes.filter((c) => !connues.some((e) => e.id === c.especeAnimaleId))
+  if (absentes.length > 0) {
+    const noms = absentes.map((c) => `« ${c.libelle} »`).join(', ')
+    throw new RefusConfiguration(
+      `${noms} : ${absentes.length > 1 ? 'espèces absentes' : 'espèce absente'} du catalogue de cette installation. Décochez ${absentes.length > 1 ? 'ces animaux' : 'cet animal'} pour continuer, puis ajoutez-${absentes.length > 1 ? 'les' : 'le'} depuis Élevage, onglet Animaux. Rien n'a été enregistré.`,
+      'cheptel',
+    )
+  }
+  return demandes
+}
+
+async function creerProduction(tx: Prisma.TransactionClient, userId: string, d: z.infer<typeof productionSchema>) {
   const resultat = {
     planche: null as null | { id: string; nom: string },
     arbre: null as null | { id: number; nom: string },
     lots: [] as { id: number; nom: string; effectif: number }[],
   }
 
+  // Avant toute écriture : le refus dit quelle espèce manque.
+  const cheptel = await especesDuCheptel(tx, userId, d.cheptel)
+
   // Parcelle d'ancrage (créée à l'étape exploitation, s'il y en a une).
-  const parcelle = await prisma.parcelleGeo.findFirst({
+  const parcelle = await tx.parcelleGeo.findFirst({
     where: { userId },
     orderBy: { id: 'asc' },
     select: { id: true },
@@ -248,11 +338,11 @@ async function etapeProduction(userId: string, d: z.infer<typeof productionSchem
   // Planche — seulement si le compte n'en a encore aucune (garde de reprise).
   if (d.planche) {
     const nomPlanche = normaliserLibelle(d.planche.nom)
-    const dejaUnePlanche = await prisma.planche.count({ where: { userId } })
+    const dejaUnePlanche = await tx.planche.count({ where: { userId } })
     if (nomPlanche && dejaUnePlanche === 0) {
       const longueur = d.planche.longueur ?? null
       const largeur = d.planche.largeur ?? null
-      const creee = await prisma.planche.create({
+      const creee = await tx.planche.create({
         data: {
           userId,
           nom: nomPlanche,
@@ -270,14 +360,14 @@ async function etapeProduction(userId: string, d: z.infer<typeof productionSchem
   // Arbre — l'ancien wizard collectait l'espèce puis la jetait.
   if (d.arbre) {
     const espece = normaliserLibelle(d.arbre.espece)
-    const dejaUnArbre = await prisma.arbre.count({ where: { userId } })
+    const dejaUnArbre = await tx.arbre.count({ where: { userId } })
     if (espece && dejaUnArbre === 0) {
       // Rattacher au référentiel officiel quand l'espèce y figure (id = nom).
-      const officielle = await prisma.espece.findFirst({
+      const officielle = await tx.espece.findFirst({
         where: { id: espece, userId: null },
         select: { id: true },
       })
-      const creee = await prisma.arbre.create({
+      const creee = await tx.arbre.create({
         data: {
           userId,
           nom: normaliserLibelle(d.arbre.nom) || espece,
@@ -298,28 +388,22 @@ async function etapeProduction(userId: string, d: z.infer<typeof productionSchem
   }
 
   // Cheptel — un lot par espèce cochée, avec effectif. Garde par espèce.
-  for (const entree of d.cheptel ?? []) {
-    const catalogue = CHEPTEL_ONBOARDING.find(
-      (c) => c.especeAnimaleId === entree.especeAnimaleId,
-    )
-    if (!catalogue) continue // hors catalogue express : ignoré, pas d'erreur
-    const dejaUnLot = await prisma.lotAnimaux.count({
-      where: { userId, especeAnimaleId: catalogue.especeAnimaleId },
-    })
+  for (const { especeAnimaleId, libelle, effectif } of cheptel) {
+    const dejaUnLot = await tx.lotAnimaux.count({ where: { userId, especeAnimaleId } })
     if (dejaUnLot > 0) continue
-    const lot = await prisma.lotAnimaux.create({
+    const lot = await tx.lotAnimaux.create({
       data: {
         userId,
-        especeAnimaleId: catalogue.especeAnimaleId,
-        nom: catalogue.libelle,
-        quantiteInitiale: entree.effectif,
-        quantiteActuelle: entree.effectif,
+        especeAnimaleId,
+        nom: libelle,
+        quantiteInitiale: effectif,
+        quantiteActuelle: effectif,
         statut: 'actif',
         dateArrivee: new Date(),
-        notes: `Créé à la configuration initiale (${libelleCheptel(catalogue.especeAnimaleId)}). Affinez la race depuis la fiche du lot.`,
+        notes: `Créé à la configuration initiale (${libelle}). Affinez la race depuis la fiche du lot.`,
       },
     })
-    resultat.lots.push({ id: lot.id, nom: lot.nom ?? catalogue.libelle, effectif: entree.effectif })
+    resultat.lots.push({ id: lot.id, nom: lot.nom ?? libelle, effectif })
   }
 
   return resultat

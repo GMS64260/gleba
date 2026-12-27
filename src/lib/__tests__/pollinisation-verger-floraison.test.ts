@@ -115,7 +115,7 @@ describe("computePollinisationVerger — floraisons des variétés personnelles"
     const a835 = resultat.arbres.find((a) => a.id === 835)!
 
     expect(a835.nombrePollinisateursValides).toBe(0)
-    expect(a835.pollinisateursCompat[0].floraisonIncompatible).toContain("sans semaine commune")
+    expect(a835.pollinisateursCompat[0].motifRevision).toContain("sans semaine commune")
     expect(resultat.alertes.map((a) => a.id)).toContain(835)
   })
 
@@ -136,7 +136,7 @@ describe("computePollinisationVerger — floraisons des variétés personnelles"
     const a835 = resultat.arbres.find((a) => a.id === 835)!
 
     expect(a835.nombrePollinisateursValides).toBe(1)
-    expect(a835.pollinisateursCompat[0].floraisonIncompatible).toBeNull()
+    expect(a835.pollinisateursCompat[0].motifRevision).toBeNull()
     expect(resultat.alertes.map((a) => a.id)).not.toContain(835)
   })
 
@@ -156,7 +156,7 @@ describe("computePollinisationVerger — floraisons des variétés personnelles"
     const a835 = resultat.arbres.find((a) => a.id === 835)!
 
     expect(a835.nombrePollinisateursValides).toBe(1)
-    expect(a835.pollinisateursCompat[0].floraisonIncompatible).toBeNull()
+    expect(a835.pollinisateursCompat[0].motifRevision).toBeNull()
     expect(resultat.alertes.map((a) => a.id)).not.toContain(835)
   })
 
@@ -186,5 +186,40 @@ describe("computePollinisationVerger — floraisons des variétés personnelles"
     const resultat = await computePollinisationVerger(USER)
 
     expect(resultat.arbres[0].hasPollinisateurDerive).toBe(false)
+  })
+
+  it.each([
+    ["même variété", { variete: "Prune A" }, {}, /même variété sont des clones/],
+    ["pollen stérile", {}, { ploidie: "Triploïde" }, /triploïde/],
+    ["espèce corrigée", { espece: "Poirier", especeId: "Poirier" }, {}, /d'espèces différentes/],
+    ["espèce effacée", { espece: null, especeId: null }, {}, /n'a pas d'espèce/],
+  ])("%s après coup : l'association reste, avec son motif, sans compter", async (_, donneur, varieteDuDonneur, motif) => {
+    const pollinisateur = arbre(836, "Prunier B", "Prune B", donneur)
+    mocks.arbreFindMany.mockResolvedValue([
+      arbre(835, "Prunier A", "Prune A", { pollinisateursCompat: [{ id: 25, arbrePollinisateurId: 836, arbrePollinisateur: pollinisateur }] }),
+      pollinisateur,
+    ])
+    mocks.varieteFindMany.mockResolvedValue([
+      variete("ckpersoa", "Prune A", 14, 3),
+      { ...variete("ckpersob", "Prune B", 14, 3), ...varieteDuDonneur },
+    ])
+
+    const resultat = await computePollinisationVerger(USER)
+    const a835 = resultat.arbres.find((a) => a.id === 835)!
+
+    expect(a835.pollinisateursCompat).toHaveLength(1)
+    expect(a835.pollinisateursCompat[0].motifRevision).toMatch(motif)
+    expect(a835.nombrePollinisateursValides).toBe(0)
+    expect(resultat.alertes.map((a) => a.id)).toContain(835)
+  })
+
+  it("juge aussi un pollinisateur d'un autre type, absent de la liste des fruitiers", async () => {
+    const ornement = arbre(900, "Prunier d'ornement", "Prune B")
+    mocks.arbreFindMany.mockResolvedValue([
+      arbre(835, "Prunier A", "Prune A", { pollinisateursCompat: [{ id: 25, arbrePollinisateurId: 900, arbrePollinisateur: ornement }] }),
+    ])
+    mocks.varieteFindMany.mockResolvedValue([variete("ckpersoa", "Prune A", 14, 3), variete("ckpersob", "Prune B", 23, 3)])
+    const [a835] = (await computePollinisationVerger(USER)).arbres
+    expect(a835.pollinisateursCompat[0].motifRevision).toContain("sans semaine commune")
   })
 })

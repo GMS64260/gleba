@@ -4,9 +4,17 @@
  */
 
 import { messageErreurReponse } from "@/lib/api-erreur"
+import { PAS_DE_CONNEXION } from "@/lib/reseau-fr"
 
 import type { MutationLigne } from "./mutations"
 import type { SaisieRecolte } from "./types"
+
+export { PAS_DE_CONNEXION }
+
+/** Message d'une lecture en échec : `fetch` lève un `TypeError` quand le réseau manque. */
+export function messageLecture(e: unknown): string {
+  return e instanceof Error && !(e instanceof TypeError) ? e.message : PAS_DE_CONNEXION
+}
 
 async function patch(url: string, corps: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> {
   try {
@@ -17,8 +25,8 @@ async function patch(url: string, corps: Record<string, unknown>): Promise<{ ok:
     })
     if (!res.ok) return { ok: false, error: await messageErreurReponse(res) }
     return { ok: true }
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Erreur réseau" }
+  } catch {
+    return { ok: false, error: PAS_DE_CONNEXION }
   }
 }
 
@@ -33,28 +41,36 @@ export function annulerMutation(m: MutationLigne) {
 }
 
 /**
- * Note une récolte depuis l'accueil : création dans le registre (l'unité est
- * figée côté serveur) puis culture marquée récoltée, comme la page Tâches.
+ * Note une récolte depuis l'accueil ou le calendrier : création dans le registre
+ * (l'unité est figée côté serveur) puis culture marquée récoltée, comme la page
+ * Tâches. `reponse` est celle du serveur : unité figée, délai avant récolte.
  * Le succès est vérifié avant de marquer « fait » (pas de faux succès).
+ * Une fois la récolte créée, la réponse est toujours un succès : la dire
+ * refusée faisait ressaisir la même quantité. Le serveur marque déjà la
+ * culture à la création : si le second appel échoue, `avertissement` dit
+ * seulement de ne pas ressaisir.
  */
 export async function noterRecolte(
-  saisie: SaisieRecolte,
+  saisie: Pick<SaisieRecolte, "cultureId" | "especeId">,
   quantite: number,
-): Promise<{ ok: true; recolteId: number | null } | { ok: false; error: string }> {
+  jour: Date = new Date(),
+): Promise<{ ok: true; recolteId: number | null; reponse: unknown; avertissement?: string } | { ok: false; error: string }> {
   try {
     const res = await fetch("/api/recoltes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cultureId: saisie.cultureId, especeId: saisie.especeId, date: new Date().toISOString(), quantite }),
+      body: JSON.stringify({ cultureId: saisie.cultureId, especeId: saisie.especeId, date: jour.toISOString(), quantite }),
     })
     if (!res.ok) return { ok: false, error: await messageErreurReponse(res) }
     const json = await res.json().catch(() => null)
     const recolteId: number | null = json?.data?.id ?? json?.id ?? null
     const marque = await patch(`/api/cultures/${saisie.cultureId}`, { recolteFaite: true })
-    if (!marque.ok) return { ok: false, error: `Récolte enregistrée, mais la culture n'a pas pu être marquée récoltée : ${marque.error ?? ""}` }
-    return { ok: true, recolteId }
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Erreur réseau" }
+    if (!marque.ok) {
+      return { ok: true, recolteId, reponse: json, avertissement: "La quantité est bien enregistrée. Ne la saisissez pas une seconde fois." }
+    }
+    return { ok: true, recolteId, reponse: json }
+  } catch {
+    return { ok: false, error: PAS_DE_CONNEXION }
   }
 }
 
@@ -66,8 +82,8 @@ export async function annulerRecolte(saisie: SaisieRecolte, recolteId: number | 
       if (!res.ok) return { ok: false, error: await messageErreurReponse(res) }
     }
     return patch(`/api/cultures/${saisie.cultureId}`, { recolteFaite: false })
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Erreur réseau" }
+  } catch {
+    return { ok: false, error: PAS_DE_CONNEXION }
   }
 }
 

@@ -12,6 +12,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { lignesAuCentime } from '@/lib/comptabilite/arrondi'
 import prisma from '@/lib/prisma'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 
@@ -75,7 +76,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
     const soinIds = soins.map((item) => item.id)
     const consommationIds = consommations.map((item) => item.id)
     const abattageIds = abattages.map((item) => item.id)
-    const [depenses, recettes] = await Promise.all([
+    const [depensesLues, recettesLues] = await Promise.all([
       prisma.depenseManuelle.findMany({
         where: {
           userId: session.user.id,
@@ -100,6 +101,8 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
           })
         : Promise.resolve([]),
     ])
+    const depenses = lignesAuCentime(depensesLues, 'montant')
+    const recettes = lignesAuCentime(recettesLues, 'montant')
     const mouvementsEconomiques = [
       ...depenses.map((item) => ({
         id: `depense-${item.id}`,
@@ -123,7 +126,8 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
     const animauxActifs = lot.animaux.filter((a) => a.statut === 'actif').length
     const effectifs = await reconstituerEffectifsLots(session.user.id, [lot])
     const effectif = effectifs.get(lot.id)
-    const effectifReel = effectif?.effectifCalcule ?? lot.quantiteActuelle
+    // Un lot réformé ou terminé ne garde que ses fiches encore actives.
+    const effectifReel = lot.statut === 'actif' ? effectif?.effectifCalcule ?? lot.quantiteActuelle : animauxActifs
 
     return NextResponse.json({
       data: {
@@ -132,7 +136,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
         animauxNominatifsActifs: animauxActifs,
         // Part collective : même valeur que GET /api/elevage/lots et le plafond
         // d'abattage de lot (`effectifCollectif` du helper, 2026-10-20).
-        effectifCollectif: effectif?.effectifCollectif ?? Math.max(0, effectifReel - animauxActifs),
+        effectifCollectif: Math.max(0, effectifReel - animauxActifs),
         prixAchatParAnimal:
           lot.prixAchatTotal != null && lot.quantiteInitiale > 0
             ? lot.prixAchatTotal / lot.quantiteInitiale

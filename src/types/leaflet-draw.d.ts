@@ -31,6 +31,16 @@ declare module 'leaflet' {
     }
   }
 
+  /** Textes d'aide de Leaflet.draw : seuls ceux que Gleba traduit. */
+  const drawLocal: {
+    draw: {
+      handlers: {
+        polygon: { tooltip: { start: string; cont: string; end: string } }
+        polyline: { error: string }
+      }
+    }
+  }
+
   namespace Draw {
     namespace Event {
       const CREATED: string

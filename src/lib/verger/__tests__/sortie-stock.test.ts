@@ -56,7 +56,7 @@ vi.mock('@/lib/prisma', () => {
   return { default: { $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } }
 })
 
-import { annulerSortieVerger, etatSortiesLotVerger, lotVergerFige, reliquatApresCorrection } from '../sortie-stock'
+import { annulerSortieVerger, etatSortiesLotVerger, lotVergerFige, lotVergerFigeEnListe, reliquatApresCorrection } from '../sortie-stock'
 import type { Prisma } from '@prisma/client'
 
 const jour = new Date('2026-10-20T12:00:00Z')
@@ -83,6 +83,23 @@ describe('lot figé par un document commercial uniquement', () => {
     expect(lotVergerFige(production, 4, [{ quantite: 2, unite: 'kg' }], 1)).toBe(true)
     expect(lotVergerFige(production, 6, [], 0)).toBe(true)
     expect(lotVergerFige(production, 5, [{ quantite: 2, unite: 'kg' }], 0)).toBe(true)
+  })
+})
+
+// Fiche du 2026-12-27 : la liste comptait un don de clôture comme une perte et proposait de l'annuler.
+describe('sorties notées à la clôture d’un marché', () => {
+  it.each(['caisse_don', 'caisse_perte', 'caisse_personnel', 'caisse_transformation'])('%s fige le lot en liste comme au serveur, et s’explique', async nature => {
+    const don = mouvement({ id: 'cloture-1', nature })
+    etat.lots = [lot({ stockDisponibleCommercial: 8 })]
+    etat.mouvements = [don]
+    const serveur = await etatSortiesLotVerger({ mouvementStockCommercial: { findMany: async () => etat.mouvements } } as unknown as Prisma.TransactionClient, 'u1', 'fruit', etat.lots[0] as never)
+    expect(serveur.fige).toBe(true)
+    expect(lotVergerFigeEnListe('fruit', { quantite: 10, unite: 'kg' }, 8, [don], 0)).toBe(true)
+    await expect(annulerSortieVerger('fruit', 'u1', 1, 'cloture-1')).rejects.toThrow(/clôture d’un marché/)
+    expect(etat.mouvements).toHaveLength(1)
+  })
+  it('une perte notée au verger ne fige toujours rien', () => {
+    expect(lotVergerFigeEnListe('fruit', { quantite: 10, unite: 'kg' }, 8, [mouvement()], 0)).toBe(false)
   })
 })
 

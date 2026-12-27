@@ -1,12 +1,12 @@
 /**
  * Refus d'une restauration sur un compte qui a déjà des données de ferme.
  *
- * « Supprimer mes données de culture » n'enlève que les quatre premiers
+ * « Supprimer mes données de culture » n'enlève que les cinq premiers
  * modèles. Le conseiller à un compte qui a aussi une vente ou une dépense
  * (créée d'office par la vente d'une récolte ou le prix d'achat d'un arbre)
  * lui faisait tout effacer pour retrouver le même refus.
  */
-const EFFACES_AVEC_LES_CULTURES = new Set(['planche', 'culture', 'recolte', 'arbre'])
+const EFFACES_AVEC_LES_CULTURES = new Set(['planche', 'culture', 'recolte', 'arbre', 'lotArbres'])
 
 const LIBELLES: Readonly<Record<string, string>> = {
   animal: 'des animaux',

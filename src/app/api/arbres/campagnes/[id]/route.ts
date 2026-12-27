@@ -1,6 +1,8 @@
+import { accepteChampsFruitiers, champsFruitiers } from "@/lib/verger/champs-fruitiers"
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { verifierReferencesCampagne, masquerReferencesCampagnes } from "@/lib/verger/references-campagne"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { lireNombresCampagne } from "@/lib/verger/saisie-campagne"
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
@@ -40,7 +42,7 @@ export async function GET(_request: NextRequest, { params }: Params) {
         espece: { select: { id: true, nom: true, nomLatin: true } },
         // QA cmsqn6gds — porte-greffe saisi dans l'assistant mais jamais restitué.
         porteGreffe: { select: { id: true, nom: true, vigueur: true } },
-        productionBois: { include: { arbre: { select: { id: true, nom: true } } } },
+        productionBois: { include: { arbre: { select: { id: true, nom: true } }, lotArbres: { select: SELECT_LOT_CIBLE } } },
         etapes: { orderBy: [{ ordre: "asc" }, { datePrevue: "asc" }] },
         observations: { orderBy: { date: "desc" } },
       },
@@ -86,6 +88,11 @@ export async function PUT(request: NextRequest, { params }: Params) {
 
     await verifierReferencesCampagne(prisma, session!.user.id, body)
 
+    // Une campagne qui quitte le verger perd ses champs fruitiers, même non renvoyés.
+    const formation = body.typeFormation !== undefined ? body.typeFormation : existing.typeFormation
+    const quitteLeVerger = body.typeFormation !== undefined && !accepteChampsFruitiers(formation)
+    const fruitiers = champsFruitiers(formation, body)
+
     const campagne = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
       const campagne = await tx.campagnePlantation.update({
@@ -106,9 +113,9 @@ export async function PUT(request: NextRequest, { params }: Params) {
         especeId: body.especeId !== undefined ? (body.especeId || null) : undefined,
         essenceLibre: body.essenceLibre !== undefined ? (body.essenceLibre || null) : undefined,
         varieteOuProvenance: body.varieteOuProvenance !== undefined ? (body.varieteOuProvenance || null) : undefined,
-        porteGreffeId: body.porteGreffeId !== undefined ? (body.porteGreffeId || null) : undefined,
-        typePlant: body.typePlant !== undefined ? (body.typePlant || null) : undefined,
-        conduite: body.conduite !== undefined ? (body.conduite || null) : undefined,
+        porteGreffeId: body.porteGreffeId !== undefined || quitteLeVerger ? fruitiers.porteGreffeId : undefined,
+        typePlant: body.typePlant !== undefined || quitteLeVerger ? fruitiers.typePlant : undefined,
+        conduite: body.conduite !== undefined || quitteLeVerger ? fruitiers.conduite : undefined,
         labelProvenance: body.labelProvenance !== undefined ? (body.labelProvenance || null) : undefined,
         nombrePlants: nombres.nombrePlants,
         densitePlantsParHa: nombres.densitePlantsParHa,

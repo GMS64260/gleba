@@ -10,6 +10,21 @@ export function formatNombre(valeur: number, decimales = 0): string {
   return new Intl.NumberFormat("fr-FR", { maximumFractionDigits: decimales }).format(valeur)
 }
 
+/**
+ * Texte prêt pour un PDF. Les polices standard de pdfkit (Helvetica, codage
+ * WinAnsi) n'ont pas l'espace fine insécable que le français met entre les
+ * milliers : 1 200 kg s'imprimait « 1 /200 kg ». L'espace insécable classique
+ * existe en WinAnsi et garde le nombre sur une ligne.
+ */
+export function sansEspaceFine(texte: string): string {
+  return texte.replace(/[\u202f\u2009]/g, "\u00a0")
+}
+
+/** `formatNombre` dans un PDF. */
+export function formatNombrePdf(valeur: number, decimales = 0): string {
+  return sansEspaceFine(formatNombre(valeur, decimales))
+}
+
 const euroFormatter = new Intl.NumberFormat("fr-FR", {
   style: "currency",
   currency: "EUR",
@@ -35,6 +50,11 @@ export function formatMontantDevise(montant: number, devise: Devise, decimales =
   return decimales === 2 ? euroFormatter.format(safe) : new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: decimales }).format(safe)
 }
 
+/** `formatMontantDevise` dans un PDF. */
+export function formatMontantPdf(montant: number, devise: Devise): string {
+  return sansEspaceFine(formatMontantDevise(montant, devise))
+}
+
 /**
  * Date du jour au format "YYYY-MM-DD" dans le fuseau LOCAL de l'utilisateur.
  *
@@ -50,4 +70,10 @@ export function todayLocalISO(): string {
   const m = String(d.getMonth() + 1).padStart(2, "0")
   const day = String(d.getDate()).padStart(2, "0")
   return `${y}-${m}-${day}`
+}
+
+/** Jour civil de demain, au même format : limite d'une vente préparée la veille. */
+export function demainLocalISO(): string {
+  const d = new Date()
+  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate() + 1)).toISOString().slice(0, 10)
 }

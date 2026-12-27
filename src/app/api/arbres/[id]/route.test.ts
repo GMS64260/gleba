@@ -173,12 +173,23 @@ describe("PUT /api/arbres/[id]", () => {
     expect(mocks.lotArbresFindFirst).toHaveBeenCalledWith({
       where: {
         userId: "user-1",
+        closLe: null,
         parcelleGeoId: "parcelle-1",
         espece: { in: ["Pêcher"], mode: "insensitive" },
       },
       select: { id: true },
     })
     expect(mocks.arbreUpdate).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["mort et déplacé, il ne gêne pas le lot", { etat: "mort", parcelleGeoId: null }, { parcelleGeoId: "parcelle-1" }, 200],
+    ["mort, il redevient vivant face au lot : refus", { etat: "mort", parcelleGeoId: "parcelle-1" }, { etat: "bon" }, 409],
+    ["vivant, il est archivé comme mort", { etat: "bon", parcelleGeoId: "parcelle-1" }, { etat: "mort" }, 200],
+  ])("arbre archivé et lot de la même espèce : %s", async (_, avant, saisie, statut) => {
+    mocks.arbreFindUnique.mockResolvedValue({ id: 42, userId: "user-1", espece: "Pêcher", ...avant })
+    mocks.lotArbresFindFirst.mockResolvedValue({ id: 8 })
+    expect((await PUT(request(saisie) as never, params)).status).toBe(statut)
   })
 
   it("tolère un conflit historique quand le couple relu sous verrou reste inchangé", async () => {

@@ -7,6 +7,8 @@
 
 import * as React from "react"
 import { alertDialog } from "@/lib/global-dialog"
+import { messageErreurReponse } from "@/lib/api-erreur"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 interface EditableSelectCellProps {
   plancheId: string
@@ -25,6 +27,7 @@ export function EditableSelectCell({
   placeholder = "-",
   onUpdate,
 }: EditableSelectCellProps) {
+  const peutEcrire = usePeutEcrire()
   const [editing, setEditing] = React.useState(false)
   const [localValue, setLocalValue] = React.useState(value || '')
   const [saving, setSaving] = React.useState(false)
@@ -49,14 +52,14 @@ export function EditableSelectCell({
       })
 
       if (!res.ok) {
-        throw new Error('Erreur sauvegarde')
+        throw new Error(await messageErreurReponse(res))
       }
 
       // Rafraîchir les données
       onUpdate()
     } catch (error) {
       console.error('Erreur:', error)
-      await alertDialog('Erreur lors de la sauvegarde')
+      await alertDialog(error instanceof Error ? error.message : 'Erreur lors de la sauvegarde')
       // Revenir à l'ancienne valeur
       setLocalValue(value || '')
     } finally {
@@ -81,6 +84,9 @@ export function EditableSelectCell({
   const displayValue = currentOption
     ? `${currentOption.icon || ''} ${currentOption.label}`.trim()
     : (value || placeholder)
+
+  // « Définir » invitait à une saisie que le serveur refuse (FB-MEN7W7).
+  if (!peutEcrire) return <span className="px-2 py-1 text-xs">{value ? displayValue : "-"}</span>
 
   if (editing) {
     return (

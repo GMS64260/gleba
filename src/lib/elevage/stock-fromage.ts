@@ -2,6 +2,7 @@ import { lotsReservesCaisse, resteLot } from '@/lib/caisse/reservations'
 import {verrouillerStockCommercial} from '@/lib/stocks/verrou-commercial'
 import type { Prisma } from '@prisma/client'
 import { EPSILON_KG, arrondirKg, poidsPiecesSansPeseeKg, stockLotFromage, type StockLotFromage } from './cave-fromage'
+import { formatNombre } from '@/lib/format-utils'
 
 export class StockFromageError extends Error {
   constructor(message: string, public readonly status = 409) {
@@ -126,7 +127,7 @@ export function refusStockFromage(stock: StockLotFromage, nbPieces: number, poid
     return `Stock insuffisant : ${stock.restantPieces} pièce(s) en cave, ${nbPieces} demandée(s).`
   }
   if (poidsKg > stock.restantKg + EPSILON_KG) {
-    return `Stock insuffisant : ${stock.restantKg} kg en cave, ${poidsKg} kg demandé(s).`
+    return `Stock insuffisant : ${formatNombre(stock.restantKg, 3)} kg en cave, ${formatNombre(poidsKg, 3)} kg demandé(s).`
   }
   return null
 }

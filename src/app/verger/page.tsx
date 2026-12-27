@@ -77,6 +77,10 @@ function VergerPageInner() {
   const [showChat, setShowChat] = React.useState(false)
   const [isChatExpanded, setIsChatExpanded] = React.useState(false)
   const [showAssistant, setShowAssistant] = React.useState(false)
+  // Change après chaque campagne créée depuis l'en-tête : l'onglet Plantations,
+  // déjà ouvert, se remonte (liste et totaux relus, filtres levés). Sinon la
+  // nouvelle campagne n'y paraissait pas et se saisissait deux fois (FB-21SQQS).
+  const [versionPlantations, setVersionPlantations] = React.useState(0)
 
   // Palier 2 (unification onglets) : l'URL est la source de vérité, comme
   // sur MaraichageHome — chaque onglet devient partageable en deep-link.
@@ -86,6 +90,7 @@ function VergerPageInner() {
   const setActiveTab = React.useCallback(
     (tab: TabId) => {
       const params = new URLSearchParams(searchParams.toString())
+      params.delete("sub") // Sous-onglet de l'onglet quitté.
       if (tab === "calendrier") {
         params.delete("tab")
       } else {
@@ -103,9 +108,13 @@ function VergerPageInner() {
   // POSTREVIEW — ?action=plantation ouvre le dialog AssistantPlantation
   // (utilisé par le bandeau "Premiers pas" pour ce step)
   React.useEffect(() => {
-    if (searchParams.get("action") === "plantation") {
-      setShowAssistant(true)
-    }
+    if (searchParams.get("action") !== "plantation") return
+    setShowAssistant(true)
+    // Un lien ne s'ouvre qu'une fois : gardé dans l'adresse, l'assistant se
+    // rouvrait à chaque changement d'onglet ou d'année, et au rechargement.
+    const params = new URLSearchParams(searchParams.toString())
+    params.delete("action")
+    updateDashboardSearchParams(params, "replace")
   }, [searchParams])
 
   return (
@@ -216,7 +225,7 @@ function VergerPageInner() {
             avant la lecture de gleba_verger_year, sinon il fetche l'année par
             défaut puis refetche (fetch fantôme déjà mordu sur 4 écrans). */}
         {activeTab === "calendrier" && yearHydrated && <CalendrierTab year={selectedYear} />}
-        {activeTab === "plantations" && <PlantationsTab />}
+        {activeTab === "plantations" && <PlantationsTab key={versionPlantations} />}
         {activeTab === "arbres" && <ArbresTab />}
         {activeTab === "productions" && <ProductionsTab />}
         {activeTab === "operations" && yearHydrated && <OperationsTab annee={selectedYear} />}
@@ -228,7 +237,10 @@ function VergerPageInner() {
       <AssistantPlantationDialog
         open={showAssistant}
         onOpenChange={setShowAssistant}
-        onSuccess={() => setActiveTab("plantations")}
+        onSuccess={() => {
+          setVersionPlantations((v) => v + 1)
+          setActiveTab("plantations")
+        }}
       />
 
       {/* Footer */}

@@ -2,16 +2,22 @@ import { z } from 'zod'
 import type { RecolteArbre } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
+import { indisponibiliteLotVerger } from './disponibilite-lot'
+import { chargerVerdictsDarTransformes } from './dar'
 import { normaliserStock, quantiteCanonique, retirerDuStock, stockCouvre } from '@/lib/stocks/milliemes'
+import { controlerPromessesBoutique, lirePromessesBoutique } from '@/lib/boutique/stock-promis'
 import { stockEstDenombrable } from '@/lib/commercial/stock-types'
 import { dateIsoFacture } from '@/lib/facture-regles'
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { STATUTS_BIO, type StatutBio } from '@/lib/statut-bio'
 import { dateRecolteApi } from './creation-recolte'
+import { SELECT_LOT_CIBLE } from './cible'
 import { ErreurVerger } from './erreur'
+import { messageFruitsPerimes } from './saisie-transformation'
 import { prochainNumeroLotVerger } from './numero-lot'
 import { NATURE_TRANSFORMATION, restituerSortieVerger, verrouillerLotVerger } from './sortie-stock'
 import { TAUX_TVA_PRODUIT_TRANSFORME, UNITES_PRODUIT_TRANSFORME } from './transformation-options'
+import { formatNombre } from '@/lib/format-utils'
 
 /**
  * Produits transformés du verger (2026-10-30, retour FB-8CXUUN) : la sortie
@@ -34,14 +40,13 @@ const saisieSchema = z.object({
   numLot: z.string().trim().max(60, 'Numéro de lot trop long.').nullable().optional(),
   notes: z.string().trim().max(2000, 'Notes trop longues.').nullable().optional(),
   cleIdempotence: z.string({ error: 'Actualisez la page avant d’enregistrer cette transformation.' }).min(8, 'Actualisez la page avant d’enregistrer cette transformation.').max(100),
+  confirmerStockPromis: z.boolean().optional(),
   sources: z.array(z.object({
     fruitId: z.number({ error: 'Lot de fruits invalide.' }).int().positive(),
     quantite: z.number({ error: 'Indiquez les kilos de fruits utilisés.' }).finite().positive('Indiquez les kilos de fruits utilisés.')
       .refine(q => quantiteCanonique(q) > 0, 'Indiquez les kilos de fruits utilisés.'),
   }), { error: 'Choisissez au moins un lot de fruits.' }).min(1, 'Choisissez au moins un lot de fruits.').max(20),
 })
-
-const arrondi = (n: number) => Math.round(n * 1e6) / 1e6
 
 /** Le plus bas statut de ses fruits : un mélange AB et conventionnel n'est pas bio. Inconnu si une source l'est. */
 export function statutBioDesSources(statuts: (string | null | undefined)[]): StatutBio | null {
@@ -82,6 +87,8 @@ export async function creerLotTransforme(userId: string, brut: unknown) {
       }
       return precedent
     }
+    // Fruits promis à une commande de la boutique : confirmation demandée, comme pour une vente.
+    const promesses = saisie.confirmerStockPromis ? null : await lirePromessesBoutique(tx, userId, ['fruit'])
     // Verrous des lots dans un ordre stable, comme les ventes de plusieurs lots.
     const fruits = []
     for (const source of [...saisie.sources].sort((a, b) => a.fruitId - b.fruitId)) {
@@ -91,9 +98,13 @@ export async function creerLotTransforme(userId: string, brut: unknown) {
       if (fruit.statut !== 'en_stock' || fruit.factureId) throw new ErreurVerger(`Le lot ${nom} n’est plus en stock.`, 409, 'sources')
       const disponible = fruit.stockDisponibleCommercial ?? fruit.quantite
       if (source.quantite > disponible + 1e-6) {
-        throw new ErreurVerger(`Le lot ${nom} n’a plus que ${arrondi(disponible)} kg en stock.`, 409, 'sources')
+        throw new ErreurVerger(`Le lot ${nom} n’a plus que ${formatNombre(disponible, 3)} kg en stock.`, 409, 'sources')
       }
       if (dateIsoFacture(jour) < dateIsoFacture(fruit.date)) throw new ErreurVerger(`La transformation ne peut pas précéder la récolte du lot ${nom}.`, 400, 'date')
+      // Même règle que la vente du fruit, jugée au jour de la fabrication : une saisie tardive reste possible.
+      if (indisponibiliteLotVerger(fruit, jour) === 'perime') {
+        throw new ErreurVerger(messageFruitsPerimes(nom, fruit.datePeremption!, jour), 409, 'sources')
+      }
       // Même quantité pour le débit et la trace que l'annulation rendra (au plus le reliquat).
       fruits.push({ fruit, disponible, quantite: stockCouvre(disponible, source.quantite) ? quantiteCanonique(source.quantite) : normaliserStock(disponible) })
     }
@@ -115,10 +126,12 @@ export async function creerLotTransforme(userId: string, brut: unknown) {
         sourceNom: fruit.numLot ?? `Récolte #${fruit.id}`, unite: 'kg', quantite, date: jour, fruitId: fruit.id, transformationId: cree.id,
       } })
     }
+    await controlerPromessesBoutique(tx, userId, promesses)
     return cree
   })
   invalidateKpi(userId)
-  return lot
+  const warnings = (await chargerVerdictsDarTransformes(prisma, userId, [lot.id])).get(lot.id)?.avertissements ?? []
+  return warnings.length ? { ...lot, warnings } : lot
 }
 
 /** Liste de l'écran : sources tracées, part vendue, annulation possible tant que rien n'est sorti. */
@@ -127,11 +140,12 @@ export async function listerLotsTransformes(userId: string) {
     where: { userId },
     orderBy: [{ date: 'desc' }, { id: 'desc' }],
     include: {
-      sources: { select: { id: true, quantite: true, unite: true, sourceNom: true, fruit: { select: { id: true, numLot: true, date: true, arbre: { select: { nom: true, espece: true } } } } } },
+      sources: { select: { id: true, quantite: true, unite: true, sourceNom: true, fruit: { select: { id: true, numLot: true, date: true, effectifConcerne: true, arbre: { select: { id: true, nom: true, espece: true } }, lotArbres: { select: SELECT_LOT_CIBLE } } } } },
       _count: { select: { mouvements: true } },
     },
   })
-  return lots.map(({ _count, ...lot }) => ({ ...lot, annulable: _count.mouvements === 0 }))
+  const verdicts = await chargerVerdictsDarTransformes(prisma, userId, lots.map(l => l.id))
+  return lots.map(({ _count, ...lot }) => ({ ...lot, annulable: _count.mouvements === 0, warnings: verdicts.get(lot.id)?.avertissements ?? [] }))
 }
 
 /**

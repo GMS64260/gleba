@@ -5,17 +5,17 @@
 import { z } from 'zod'
 
 export const plancheSchema = z.object({
-  nom: z.string().min(1, "Le nom de la planche est requis").max(50),
+  nom: z.string().min(1, "Le nom de la planche est requis").max(50, "Le nom de la planche ne peut pas dépasser 50 caractères"),
   rotationId: z.string().nullable().optional(),
-  largeur: z.number().min(0).max(10).nullable().optional(),
-  longueur: z.number().min(0).max(100).nullable().optional(),
+  largeur: z.number().min(0).max(10, "La largeur d'une planche ne peut pas dépasser 10 m").nullable().optional(),
+  longueur: z.number().min(0).max(100, "La longueur d'une planche ne peut pas dépasser 100 m").nullable().optional(),
   surface: z.number().min(0).nullable().optional(),
   // Position sur le plan du jardin
   posX: z.number().min(-100).max(100).nullable().optional(),
   posY: z.number().min(-100).max(100).nullable().optional(),
   rotation2D: z.number().min(0).max(360).nullable().optional(),
   planchesInfluencees: z.string().nullable().optional(),
-  ilot: z.string().max(50).nullable().optional(),
+  ilot: z.string().max(50, "Le nom de l'îlot ne peut pas dépasser 50 caractères").nullable().optional(),
   notes: z.string().max(5000).nullable().optional(),
   // Champs métier complémentaires
   type: z.string().max(50).nullable().optional(),

@@ -7,7 +7,8 @@ import {
   type FecInputMouvementInterne,
 } from '../fec'
 import { enCentimes, entierCentimes, ErreurReglement } from '../monnaie'
-import { cleFacture } from '../cle-reglement'
+import { cleFacture, pieceDuDossier } from '../cle-reglement'
+import { lireFacturesNeesDUneVente } from '../facture-nee-d-une-vente'
 import { monnaieFacture } from '../devise-reglement'
 import { reglementDepuisModePaiement } from '@/lib/validations/reglement'
 import { deviseDuTerritoire } from '@/lib/territoires'
@@ -94,7 +95,8 @@ export type DbFecReglements = Pick<Prisma.TransactionClient, 'exploitation' | 'r
  * - Dès qu'un règlement est détaillé, sa cible existe et il prend seul le relais.
  * - Mode inconnu ou à crédit : la créance reste au 411, comme avant la facture.
  * - Montant net des avoirs émis à la clôture, comme les créances
- *   (`chargerEncoursCompta`).
+ *   (`chargerEncoursCompta`). Un avoir d'une année suivante laisse le client
+ *   créditeur : le bilan le lui doit (`aRendre`).
  * - L'origine reste écrite sur la facture : une vente effacée ou remise en
  *   stock ne retire pas l'encaissement d'un exercice déjà exporté.
  * - Une facture saisie directement et déclarée payée n'avait aucun encaissement
@@ -109,8 +111,7 @@ async function encaissementsDeclares(userId: string, debut: Date, fin: Date, dev
     },
     select: {
       id: true, numero: true, objet: true, date: true, datePaiement: true, modePaiement: true, totalTTC: true,
-      clientId: true, clientNom: true, emetteurSnapshot: true, neeDUneVente: true,
-      _count: { select: { ventesProduits: true, abattages: true, recoltesArbres: true, productionsBois: true } },
+      clientId: true, clientNom: true, emetteurSnapshot: true,
     },
     orderBy: [{ date: 'asc' }, { id: 'asc' }],
   })
@@ -120,20 +121,17 @@ async function encaissementsDeclares(userId: string, debut: Date, fin: Date, dev
   })
   if (!declarees.length) return []
   const ids = declarees.map((f) => f.id)
-  const [suivies, recoltes, avoirs] = await Promise.all([
+  const [suivies, nees, avoirs] = await Promise.all([
     db.cibleReglement.findMany({ where: { userId, cle: { in: ids.map(cleFacture) } }, select: { cle: true } }),
-    // `Recolte.factureId` n'a pas de relation Prisma vers la facture.
-    db.recolte.findMany({ where: { userId, factureId: { in: ids } }, select: { factureId: true } }),
+    lireFacturesNeesDUneVente(db, userId, ids),
     db.facture.findMany({
       where: { userId, type: 'avoir', statut: { in: ['emise', 'payee'] }, factureOrigineId: { in: ids }, date: { lte: fin } },
       select: { factureOrigineId: true, totalTTC: true },
     }),
   ])
   const detaillees = new Set(suivies.map((c) => c.cle))
-  const deRecolte = new Set(recoltes.map((r) => r.factureId))
   return declarees.flatMap((f): FecInputReglement[] => {
-    const neeDUneVente = f.neeDUneVente || deRecolte.has(f.id) || Object.values(f._count).some((n) => n > 0)
-    if (!neeDUneVente || detaillees.has(cleFacture(f.id))) return []
+    if (!nees.has(f.id) || detaillees.has(cleFacture(f.id))) return []
     const credite = avoirs.filter((a) => a.factureOrigineId === f.id).reduce((n, a) => n + enCentimes(a.totalTTC), 0)
     const centimes = enCentimes(f.totalTTC) - credite
     if (centimes <= 0) return []
@@ -167,7 +165,7 @@ export async function chargerFecReglements(userId: string, debut: Date, fin: Dat
     include: {
       dossier: {
         include: {
-          cibles: { where: { userId, type: 'Facture' } },
+          cibles: { where: { userId } },
           _count: { select: { cibles: true } },
         },
       },
@@ -180,13 +178,16 @@ export async function chargerFecReglements(userId: string, debut: Date, fin: Dat
   // sortie de banque était comptée deux fois quand l'annulation tombait sur un
   // autre exercice. Le détachement est définitif : une nouvelle saisie sur la
   // pièce ouvre un autre dossier et ne les fait pas revenir.
+  // Saisie annulée dans une autre devise (FB-UNVER4) : elle n'est jamais entrée
+  // dans ce journal, son annulation non plus.
   const reglements = reglementsLus.filter(
-    (r) => !(r.dossier.historiqueDeclarePaye && r.dossier._count?.cibles === 0),
+    (r) => !(r.dossier.historiqueDeclarePaye && r.dossier._count?.cibles === 0)
+      && !(r.annuleLe && r.dossier.devise !== deviseComptable),
   )
   const idsFactures = [
     ...new Set(
       reglements
-        .flatMap((r) => r.dossier.cibles.map((c) => Number(c.reference)))
+        .flatMap((r) => r.dossier.cibles.filter((c) => c.type === 'Facture').map((c) => Number(c.reference)))
         .filter((id) => Number.isSafeInteger(id) && id > 0),
     ),
   ]
@@ -210,14 +211,14 @@ export async function chargerFecReglements(userId: string, debut: Date, fin: Dat
           'Un virement entre comptes porte encore un règlement commercial. Corrigez ce rapprochement avant l’export FEC.',
         )
     }
-    const f = parFacture.get(Number(r.dossier.cibles[0]?.reference))
+    const f = parFacture.get(Number(r.dossier.cibles.find((c) => c.type === 'Facture')?.reference))
     return {
       id: r.id,
       date: r.date,
       montant: entierCentimes(r.montantCentimes) / 100,
       sens: r.dossier.sens,
       modeReglement: r.modeReglement,
-      piece: r.reference || r.dossier.referencePiece,
+      piece: r.reference || pieceDuDossier(r.dossier),
       libelle: r.dossier.libelle,
       annuleLe: r.annuleLe,
       tiers: f

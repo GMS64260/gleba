@@ -75,9 +75,6 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         select: {
           ...SELECT_ETAT_OCCUPATION,
           aIrriguer: true,
-          semisFait: true,
-          plantationFaite: true,
-          recolteFaite: true,
           ...SELECT_ETAPES,
         },
       })

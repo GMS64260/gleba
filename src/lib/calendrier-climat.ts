@@ -210,20 +210,34 @@ export interface ItpSemaines {
 }
 
 /**
+ * Décalage qui laisse le début du cycle dans son année.
+ *
+ * Une plantation S01 avancée d'une semaine devenait S52 de la MÊME année, donc
+ * onze mois trop tard ; un semis S52 retardé devenait S01, onze mois trop tôt.
+ * Le début s'arrête au bord de l'année, et tout le cycle suit ce décalage.
+ */
+export function decalageDansLAnnee(itp: ItpSemaines, decalage: number): number {
+  const debut = itp.semaineSemis || itp.semainePlantation || itp.semaineImplantationDebut
+  if (!debut) return decalage
+  return Math.min(52, Math.max(1, Math.round(debut) + decalage)) - Math.round(debut)
+}
+
+/**
  * Applique un décalage (zone + réglage fin) aux semaines d'un ITP, sans toucher
  * aux autres champs. L'ITP de référence en base reste intact : on ne décale que
  * pour l'affichage.
  */
 export function appliquerDecalageItp<T extends ItpSemaines>(itp: T, decalage: number): T {
-  if (!decalage) return itp
+  const effectif = decalageDansLAnnee(itp, decalage)
+  if (!effectif) return itp
   return {
     ...itp,
-    semaineSemis: decalerSemaine(itp.semaineSemis, decalage),
-    semainePlantation: decalerSemaine(itp.semainePlantation, decalage),
-    semaineRecolte: decalerSemaine(itp.semaineRecolte, decalage),
-    semaineImplantationDebut: decalerSemaine(itp.semaineImplantationDebut, decalage),
-    semaineImplantationFin: decalerSemaine(itp.semaineImplantationFin, decalage),
-    semaineRecolteFin: decalerSemaine(itp.semaineRecolteFin, decalage),
+    semaineSemis: decalerSemaine(itp.semaineSemis, effectif),
+    semainePlantation: decalerSemaine(itp.semainePlantation, effectif),
+    semaineRecolte: decalerSemaine(itp.semaineRecolte, effectif),
+    semaineImplantationDebut: decalerSemaine(itp.semaineImplantationDebut, effectif),
+    semaineImplantationFin: decalerSemaine(itp.semaineImplantationFin, effectif),
+    semaineRecolteFin: decalerSemaine(itp.semaineRecolteFin, effectif),
   }
 }
 

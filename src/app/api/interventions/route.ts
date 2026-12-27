@@ -17,9 +17,12 @@ import { invalidateKpi } from '@/lib/kpi'
 import { whereArrosageNote } from '@/lib/irrigation/arrosages-notes'
 import { apresDemain, MESSAGE_REALISEE_FUTURE } from '@/lib/interventions/date-realisee'
 import { calculerStatsInterventions } from '@/lib/interventions/stats'
+import { coutTotalCorrige, coutTotalIntervention, SOURCES_DEPENSE_INTERVENTION, type CoutsIntervention } from '@/lib/interventions/couts'
+import { selectPrixFertilisant, valeurFertilisation } from '@/lib/comptabilite/valorisation-fertilisation'
 import { irrigationCache } from '@/lib/irrigation-cache'
 import { supprimerArrosageNote } from '@/lib/irrigation-recording'
 import { lireAnnee } from '@/lib/api/annee'
+import { refusDatesFiltre } from '@/lib/api/dates-filtre'
 import { createDepenseFromIntervention, deleteAutoEntry } from '@/lib/auto-compta'
 import { createInterventionSchema, updateInterventionSchema } from '@/lib/validations/intervention'
 import { verifierReferencesIntervention } from '@/lib/interventions/references'
@@ -37,8 +40,12 @@ import {
   journaliserRectificationPhyto,
   motifRectification,
 } from '@/lib/tracabilite/historique-phyto'
+import { nomAnimal, nomLot } from '@/lib/elevage/cible'
 import type { Prisma } from '@prisma/client'
 import type { ZodError } from 'zod'
+import { formatNombre } from '@/lib/format-utils'
+import { filtreOperationsArbresVisibles } from '@/lib/verger/arbres-vivants'
+import { cibleDe, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
 
 /**
  * Un refus de validation nomme le champ fautif : « Données invalides » seul
@@ -81,6 +88,9 @@ type EntreeRegistre = Record<string, unknown> & {
   source: string
 }
 
+/** Lignes rendues à l'écran, les plus récentes ; `total` et `stats` portent sur toutes. */
+const LIGNES_RENDUES = 500
+
 /**
  * Espèce et variété d'une culture, réduites à ce que le registre affiche :
  * la ligne complète portait l'id de l'auteur d'une entrée partagée par un
@@ -99,11 +109,22 @@ export async function GET(request: NextRequest) {
     const dateFrom = searchParams.get('dateFrom')
     const dateTo = searchParams.get('dateTo')
     const fait = searchParams.get('fait')
+    const refusDates = refusDatesFiltre(searchParams, 'dateFrom', 'dateTo')
+    if (refusDates) return refusDates
     // Revue 2026-09-28 : `annee=all` (registre phyto du verger, qui n'a pas
     // d'exercice et perdait ses traitements de l'an passé au 1er janvier).
     const { annee, bornes } = lireAnnee(searchParams)
-    const yearStart = bornes?.gte ?? new Date(annee, 0, 1)
-    const yearEnd = bornes?.lte ?? new Date(annee, 11, 31, 23, 59, 59)
+    // Dates saisies (« du… au… ») : elles remplacent l'année, pour toutes les
+    // sources. Lues avec un jour de marge, puis triées au jour local plus bas.
+    const JOUR_MS = 86_400_000
+    const periodeSaisie = dateFrom || dateTo
+      ? {
+          ...(dateFrom ? { gte: new Date(new Date(dateFrom).getTime() - JOUR_MS) } : {}),
+          ...(dateTo ? { lte: new Date(new Date(dateTo + 'T23:59:59').getTime() + JOUR_MS) } : {}),
+        }
+      : null
+    const periode: { gte?: Date; lte?: Date } =
+      periodeSaisie ?? bornes ?? { gte: new Date(annee, 0, 1), lte: new Date(annee, 11, 31, 23, 59, 59) }
 
     // Build where clause for manual interventions
     const where: Prisma.InterventionWhereInput = { userId }
@@ -111,20 +132,12 @@ export async function GET(request: NextRequest) {
     if (fait === 'true') where.fait = true
     else if (fait === 'false') where.fait = false
 
-    if (dateFrom || dateTo) {
-      where.date = {
-        ...(dateFrom ? { gte: new Date(dateFrom) } : {}),
-        ...(dateTo ? { lte: new Date(dateTo + 'T23:59:59') } : {}),
-      }
-    } else if (bornes) {
-      where.date = { gte: yearStart, lte: yearEnd }
-    }
+    if (periodeSaisie || bornes) where.date = periode
 
     // === 1. Interventions manuelles (table Intervention) avec résolution noms ===
     const manualInterventions = await prisma.intervention.findMany({
       where,
       orderBy: { date: 'desc' },
-      take: 500,
     })
 
     // Résoudre les noms des cultures et planches liées
@@ -169,10 +182,12 @@ export async function GET(request: NextRequest) {
     })
 
     // === 2. Cultures : semis et plantations planifiés + réalisés ===
+    // Chaque étape va dans l'année de SA date : l'ail planté en octobre 2026 se
+    // récolte au registre de 2027, quelle que soit la saison de la culture.
     const cultures = await prisma.culture.findMany({
       where: {
         userId,
-        annee,
+        OR: [{ dateSemis: periode }, { datePlantation: periode }, { dateRecolte: periode }],
       },
       include: {
         espece: SELECT_LIBELLE_REFERENTIEL,
@@ -181,13 +196,15 @@ export async function GET(request: NextRequest) {
       },
     })
 
+    const dansPeriode = (date: Date | null): date is Date =>
+      date !== null && (!periode.gte || date >= periode.gte) && (!periode.lte || date <= periode.lte)
     const cultureEntries: EntreeRegistre[] = []
     for (const c of cultures) {
       const cultureLabel = `${c.espece?.nom ?? c.espece?.id ?? '?'}${c.variete ? ' - ' + (c.variete.nom ?? c.variete.id) : ''}`
       const plancheLabel = c.planche?.nom || null
 
       // Semis planifié ou réalisé
-      if (c.dateSemis) {
+      if (dansPeriode(c.dateSemis)) {
         const entry = {
           id: c.id * 100000 + 1, // virtual ID
           date: c.dateSemis,
@@ -219,7 +236,7 @@ export async function GET(request: NextRequest) {
       }
 
       // Plantation planifiée ou réalisée
-      if (c.datePlantation) {
+      if (dansPeriode(c.datePlantation)) {
         const entry = {
           id: c.id * 100000 + 2,
           date: c.datePlantation,
@@ -251,7 +268,7 @@ export async function GET(request: NextRequest) {
       }
 
       // Récolte planifiée ou réalisée
-      if (c.dateRecolte) {
+      if (dansPeriode(c.dateRecolte)) {
         const entry = {
           id: c.id * 100000 + 3,
           date: c.dateRecolte,
@@ -291,10 +308,10 @@ export async function GET(request: NextRequest) {
     const irrigations = await prisma.irrigationPlanifiee.findMany({
       where: {
         userId,
-        AND: [whereArrosageNote(), { datePrevue: { gte: yearStart, lte: yearEnd } }],
+        AND: [whereArrosageNote(), { datePrevue: periode }],
       },
       include: {
-        culture: { include: { espece: { select: { id: true } }, planche: true } },
+        culture: { include: { espece: SELECT_LIBELLE_REFERENTIEL, planche: true } },
       },
     })
 
@@ -305,7 +322,7 @@ export async function GET(request: NextRequest) {
       cultureId: ir.cultureId,
       plancheId: ir.culture?.plancheId || null,
       arbreId: null,
-      description: `Irrigation ${ir.culture?.espece?.id || 'culture #' + ir.cultureId}${ir.culture?.planche ? ' sur ' + ir.culture.planche.nom : ''}`,
+      description: `Irrigation ${ir.culture?.espece?.nom || ir.culture?.espece?.id || 'culture #' + ir.cultureId}${ir.culture?.planche ? ' sur ' + ir.culture.planche.nom : ''}`,
       dureeMinutes: null,
       nbPersonnes: null,
       coutMainOeuvre: null,
@@ -328,7 +345,7 @@ export async function GET(request: NextRequest) {
       // Trace « Noter » : modifiable (complétée en intervention) ou supprimable
       // depuis le registre (ticket QA cmv2rfmzl).
       irrigationId: ir.id,
-      cultureNom: ir.culture?.espece?.id || null,
+      cultureNom: ir.culture?.espece?.nom || ir.culture?.espece?.id || null,
       plancheNom: ir.culture?.planche?.nom || null,
     }))
 
@@ -336,11 +353,11 @@ export async function GET(request: NextRequest) {
     const fertilisations = await prisma.fertilisation.findMany({
       where: {
         userId,
-        date: { gte: yearStart, lte: yearEnd },
+        date: periode,
       },
       include: {
         planche: true,
-        fertilisant: true,
+        fertilisant: { select: { id: true, type: true, ...selectPrixFertilisant(userId) } },
       },
     })
 
@@ -351,11 +368,11 @@ export async function GET(request: NextRequest) {
       cultureId: null,
       plancheId: f.plancheId,
       arbreId: null,
-      description: `${f.fertilisant?.id || 'Fertilisation'} - ${f.quantite}${f.fertilisant?.type === 'liquide' ? 'L' : 'kg'} sur ${f.planche?.nom || '?'}`,
+      description: `${f.fertilisant?.id || 'Fertilisation'} - ${formatNombre(f.quantite, 3)} ${f.fertilisant?.type === 'liquide' ? 'L' : 'kg'} sur ${f.planche?.nom || '?'}`,
       dureeMinutes: null,
       nbPersonnes: null,
       coutMainOeuvre: null,
-      coutTotal: f.fertilisant?.prix ? f.quantite * f.fertilisant.prix : null,
+      coutTotal: valeurFertilisation(f),
       datePrevue: null,
       fait: true,
       produitPhyto: null, numAMM: null, cibleTraitement: null,
@@ -364,7 +381,7 @@ export async function GET(request: NextRequest) {
       intrantNom: f.fertilisant?.id || null,
       intrantQuantite: f.quantite,
       intrantUnite: f.fertilisant?.type === 'liquide' ? 'L' : 'kg',
-      intrantCout: f.fertilisant?.prix ? f.quantite * f.fertilisant.prix : null,
+      intrantCout: valeurFertilisation(f),
       intrantNumLot: null,
       notes: f.notes,
       createdAt: f.createdAt,
@@ -376,12 +393,14 @@ export async function GET(request: NextRequest) {
     }))
 
     // === 5. Operations arbres ===
+    // Même liste que Verger > Opérations : un travail prévu sur un arbre mort ou
+    // un lot clos n'attend plus rien.
     const opsArbres = await prisma.operationArbre.findMany({
       where: {
-        userId,
-        date: { gte: yearStart, lte: yearEnd },
+        ...filtreOperationsArbresVisibles(userId),
+        date: periode,
       },
-      include: { arbre: true },
+      include: { arbre: { select: { id: true, nom: true } }, lotArbres: { select: SELECT_LOT_CIBLE } },
     })
 
     const arbreEntries = opsArbres.map((op) => ({
@@ -391,7 +410,7 @@ export async function GET(request: NextRequest) {
       cultureId: null,
       plancheId: null,
       arbreId: op.arbreId,
-      description: `${op.description || op.type} - ${op.arbre?.nom || 'Arbre #' + op.arbreId}`,
+      description: `${op.description || op.type} - ${cibleDe(op).libelle}`,
       dureeMinutes: null,
       nbPersonnes: null,
       coutMainOeuvre: null,
@@ -422,7 +441,7 @@ export async function GET(request: NextRequest) {
     const soins = await prisma.soinAnimal.findMany({
       where: {
         userId,
-        date: { gte: yearStart, lte: yearEnd },
+        date: periode,
       },
       include: {
         animal: true,
@@ -437,7 +456,7 @@ export async function GET(request: NextRequest) {
       cultureId: null,
       plancheId: null,
       arbreId: null,
-      description: `Soin ${s.type} - ${s.animal?.nom || s.lot?.nom || 'Animal'}${s.description ? ' : ' + s.description : ''}`,
+      description: `Soin ${s.type} - ${s.animal ? nomAnimal(s.animal) : s.lot ? nomLot(s.lot) : 'Animal'}${s.description ? ' : ' + s.description : ''}`,
       dureeMinutes: null,
       nbPersonnes: null,
       coutMainOeuvre: null,
@@ -451,7 +470,7 @@ export async function GET(request: NextRequest) {
       intrantQuantite: s.quantite,
       intrantUnite: s.unite,
       intrantCout: s.cout,
-      intrantNumLot: null,
+      intrantNumLot: s.numeroLotMedicament,
       notes: s.notes,
       createdAt: s.createdAt,
       updatedAt: s.createdAt,
@@ -534,7 +553,7 @@ export async function GET(request: NextRequest) {
 
     const stats = calculerStatsInterventions(allEntries)
 
-    return NextResponse.json({ data: allEntries.slice(0, 500), stats })
+    return NextResponse.json({ data: allEntries.slice(0, LIGNES_RENDUES), stats, total: allEntries.length })
   } catch (err) {
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error('Erreur GET /api/interventions:', err)
@@ -612,7 +631,7 @@ export async function POST(request: NextRequest) {
           dureeMinutes: d.dureeMinutes ?? null,
           nbPersonnes: d.nbPersonnes,
           coutMainOeuvre: d.coutMainOeuvre ?? null,
-          coutTotal: d.coutTotal ?? null,
+          coutTotal: coutTotalIntervention(d),
           datePrevue: d.datePrevue ?? null,
           fait: d.fait,
           // Phyto fields
@@ -866,6 +885,12 @@ export async function PATCH(request: NextRequest) {
         ;(data as Record<string, unknown>)[champ] =
           typeof valeur === 'string' && valeur.trim() === '' ? null : valeur ?? null
       }
+      // Le total suit les coûts finaux, même si un seul est envoyé (FB-9TU9GV).
+      const coutsEnvoyes: CoutsIntervention = {}
+      for (const champ of ['intrantCout', 'coutMainOeuvre', 'coutTotal'] as const) {
+        if (present(champ)) coutsEnvoyes[champ] = v[champ] ?? null
+      }
+      if (Object.keys(coutsEnvoyes).length) data.coutTotal = coutTotalCorrige(existing, coutsEnvoyes)
       // Un délai changé ou expressément confirmé ici est celui de l'exploitant :
       // il cesse d'être l'indication recopiée du catalogue. Le même délai renvoyé
       // par le formulaire (correction des notes) reste une indication (ADV221).
@@ -987,7 +1012,7 @@ export async function PATCH(request: NextRequest) {
         })
       }
       // Le helper retire aussi le miroir d'une intervention planifiée ou sans coût.
-      await createDepenseFromIntervention(userId, updated, tx)
+      await createDepenseFromIntervention(userId, updated, tx, existing)
       return updated
     })
 
@@ -1048,7 +1073,7 @@ export async function DELETE(request: NextRequest) {
           auteurId: session!.user.id,
         })
       }
-      await deleteAutoEntry('intervention', courante.id, 'depense', userId, tx)
+      for (const source of SOURCES_DEPENSE_INTERVENTION) await deleteAutoEntry(source, courante.id, 'depense', userId, tx)
       await tx.intervention.delete({ where: { id: courante.id, userId } })
       return true
     })

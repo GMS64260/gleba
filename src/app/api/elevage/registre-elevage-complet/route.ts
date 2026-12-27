@@ -10,6 +10,7 @@ import path from "node:path"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { refusSiLectureSeule } from "@/lib/exploitation/garde-session"
 import { reconstituerEffectifsLots } from "@/lib/elevage/effectif"
+import { cleTypeSoin, TYPES_SOIN_MEDICAMENTEUX } from "@/lib/elevage/types-soin"
 import prisma from "@/lib/prisma"
 import {
   construireArchiveRegistre,
@@ -38,6 +39,7 @@ import {
   type TypeJustificatifEquarrissage,
 } from "@/lib/elevage/justificatifs-equarrissage"
 import { identifiantLegalAffichage } from "@/lib/territoires"
+import { formatNombrePdf } from "@/lib/format-utils"
 
 const currentYear = () => new Date().getUTCFullYear()
 const yearSchema = z.coerce.number().int().min(1990).max(currentYear() + 1)
@@ -65,7 +67,7 @@ function resumeInstantaneSoin(instantane: unknown): string {
   const cible = animal
     ? animal.identifiant || animal.nom || "animal"
     : lot ? lot.nom || `Lot #${lot.id}` : "cible non renseignée"
-  const quantite = soin.quantite != null ? ` · ${soin.quantite} ${soin.unite ?? ""}`.trimEnd() : ""
+  const quantite = soin.quantite != null ? ` · ${formatNombrePdf(Number(soin.quantite), 3)} ${soin.unite ?? ""}`.trimEnd() : ""
   return `original : ${formatDate(soin.date as string | undefined)} · ${soin.type ?? "type ?"} · ${cible} · ${produit}${quantite}`
 }
 
@@ -530,8 +532,10 @@ export async function GET(request: NextRequest) {
     })),
   ]
 
+  // Dose et voie ne s'attendent que d'un médicament : une tonte ou un parage n'en a pas.
   const traitementsIncomplets = soins.filter((soin) =>
-    soin.fait && (!soin.dose || !soin.voie),
+    soin.fait && (!soin.dose || !soin.voie) &&
+    (TYPES_SOIN_MEDICAMENTEUX.has(cleTypeSoin(soin.type)) || soin.produitVeterinaire || soin.produit?.trim()),
   ).length
   const ordonnancesManquantes = soins.filter((soin) =>
     soin.fait && soin.produitVeterinaire?.ordonnanceObligatoire && !soin.ordonnanceUrl,
@@ -762,7 +766,7 @@ export async function GET(request: NextRequest) {
         ? ` · injections ${soin.injections.filter((injection) => injection.dateRealisee).length}/${soin.injections.length}`
         : ""
       ligne(
-        `${formatDate(dateRegistreSoin(soin))} · ${soin.fait ? soin.type : `${soin.type} (prévu)`} · ${cible} · ${produit}${soin.produitVeterinaire?.amm ? ` (AMM ${soin.produitVeterinaire.amm})` : ""} · dose ${soin.dose || "—"} · voie ${soin.voie || "—"}${injections} · attente lait ${formatDate(soin.finAttenteLait)} · viande ${formatDate(soin.finAttenteViande)} · vétérinaire ${soin.veterinaire || "—"} · ordonnance ${soin.ordonnanceUrl ? "référencée" : "non référencée"}`,
+        `${formatDate(dateRegistreSoin(soin))} · ${soin.fait ? soin.type : `${soin.type} (prévu)`} · ${cible} · ${produit}${soin.produitVeterinaire?.amm ? ` (AMM ${soin.produitVeterinaire.amm})` : ""} · dose ${soin.dose || "—"} · voie ${soin.voie || "—"}${injections} · attente lait ${formatDate(soin.finAttenteLait)} · œufs ${formatDate(soin.finAttenteOeufs)} · viande ${formatDate(soin.finAttenteViande)} · vétérinaire ${soin.veterinaire || "—"} · ordonnance ${soin.ordonnanceUrl ? "référencée" : "non référencée"}`,
       )
     }
     if (!soins.length) vide("Aucun soin enregistré sur la période.")
@@ -789,7 +793,7 @@ export async function GET(request: NextRequest) {
         ? consommation.animal.identifiant || consommation.animal.nom || `Animal #${consommation.animal.id}`
         : consommation.lot?.nom || (consommation.lot ? `Lot #${consommation.lot.id}` : "Cheptel non précisé")
       ligne(
-        `${formatDate(consommation.date)} · ${consommation.aliment.nom} · ${consommation.quantite} kg · ${cible}${consommation.notes ? ` · ${consommation.notes}` : ""}`,
+        `${formatDate(consommation.date)} · ${consommation.aliment.nom} · ${formatNombrePdf(consommation.quantite, 3)} kg · ${cible}${consommation.notes ? ` · ${consommation.notes}` : ""}`,
       )
     }
     if (!consommationsAliments.length) vide("Aucune distribution d’aliment enregistrée sur la période.")
@@ -809,7 +813,7 @@ export async function GET(request: NextRequest) {
     nouvellePage("7. Pharmacie d’élevage")
     for (const stock of pharmacie) {
       ligne(
-        `${stock.produit?.nom || stock.produitId}${stock.produit?.amm ? ` · ${stock.produit.amm}` : ""} · lot ${stock.numeroLot} · ${stock.quantite} ${stock.unite} · péremption ${formatDate(stock.datePeremption)} · fournisseur ${stock.fournisseur || "—"} · ordonnance ${stock.ordonnanceUrl ? "référencée" : "non référencée"}`,
+        `${stock.produit?.nom || stock.produitId}${stock.produit?.amm ? ` · ${stock.produit.amm}` : ""} · lot ${stock.numeroLot} · ${formatNombrePdf(Number(stock.quantite), 3)} ${stock.unite} · péremption ${formatDate(stock.datePeremption)} · fournisseur ${stock.fournisseur || "—"} · ordonnance ${stock.ordonnanceUrl ? "référencée" : "non référencée"}`,
       )
     }
     if (!pharmacie.length) vide("Aucun stock de médicament enregistré.")

@@ -18,3 +18,16 @@ export function arrondiCentimes(valeur: number): number {
 export function arrondiEuros(valeur: number): number {
   return Number.isFinite(valeur) ? arrondiCentimes(valeur) / 100 : valeur
 }
+
+/**
+ * Écritures relues avec ces montants au centime, une par une et avant toute
+ * somme, comme le FEC. Une écriture d'avant la règle peut en porter davantage
+ * en base : elle n'est pas réécrite, sa lecture l'arrondit (FB-88N2JL).
+ */
+export function lignesAuCentime<K extends string, T extends { [P in K]: number | null }>(lignes: readonly T[], ...champs: K[]): T[] {
+  const auCentime = (ligne: T, champ: K): T => {
+    const montant: number | null = ligne[champ]
+    return montant === null ? ligne : { ...ligne, [champ]: arrondiEuros(montant) }
+  }
+  return lignes.map((ligne) => champs.reduce(auCentime, ligne))
+}

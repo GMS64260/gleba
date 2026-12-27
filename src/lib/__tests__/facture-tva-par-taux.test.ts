@@ -42,6 +42,12 @@ describe('ventilation de la TVA par taux des factures structurées', () => {
     expect(ventilerTvaParTaux([l(1, 5.5), l(1, 5.5), l(1, 5.5)], 0.2)).toBeNull()
   })
 
+  it('garde par taux la TVA enregistrée des lignes, quand elle est donnée (avoir)', () => {
+    const lignes = [{ netAmount: 14.01, vatRate: 5.5, vatAmount: 0.75 }, { netAmount: 5.2, vatRate: 20, vatAmount: 1.06 }]
+    expect(ventilerTvaParTaux(lignes, 1.81)).toEqual([{ taux: 5.5, base: 14.01, tva: 0.75 }, { taux: 20, base: 5.2, tva: 1.06 }])
+    expect(ventilerTvaParTaux(lignes, 1.9)).toBeNull()
+  })
+
   it('franchise : taux nul, TVA nulle', () => {
     expect(ventilerTvaParTaux([l(40, 0), l(2.5, 0)], 0)).toEqual([{ taux: 0, base: 42.5, tva: 0 }])
   })

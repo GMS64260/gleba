@@ -1,4 +1,4 @@
-import { filtreArbresVivants, filtreOperationsArbresVisibles } from "@/lib/verger/arbres-vivants"
+import { filtreCiblesVivantes, filtreOperationsArbresVisibles } from "@/lib/verger/arbres-vivants"
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
@@ -18,6 +18,10 @@ import { whereOperationsArbreAnnee } from "@/lib/verger/annee-operation"
 import { resoudreOperateurExploitation } from "@/lib/tracabilite/operateur-exploitation"
 import { lireDelaiEtNatureDeclares } from "@/lib/phyto/delai-avant-recolte"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
+import { lireEffectifConcerne, lireRefCible, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
+import { ErreurVerger } from "@/lib/verger/erreur"
+import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
+import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
 
 // Types d'opérations
 export const TYPES_OPERATIONS = [
@@ -41,6 +45,7 @@ export async function GET(request: NextRequest) {
 
     // Filtres
     const arbreId = searchParams.get("arbreId")
+    const lotArbresId = searchParams.get("lotArbresId")
     const type = searchParams.get("type")
     const fait = searchParams.get("fait")
     const parametreAnnee = searchParams.has("annee") ? "annee" : searchParams.has("year") ? "year" : null
@@ -50,6 +55,7 @@ export async function GET(request: NextRequest) {
     if (arbreId) {
       where.arbreId = parseInt(arbreId)
     }
+    if (lotArbresId) where.lotArbresId = parseInt(lotArbresId)
 
     if (type) {
       where.type = type
@@ -57,7 +63,7 @@ export async function GET(request: NextRequest) {
 
     if (fait !== null && fait !== undefined) {
       where.fait = fait === "true"
-      if (fait !== "true") where.arbre = filtreArbresVivants(userId)
+      if (fait !== "true") (where.AND as unknown[]).push(filtreCiblesVivantes(userId))
     }
 
     if (parametreAnnee) {
@@ -79,8 +85,10 @@ export async function GET(request: NextRequest) {
             nom: true,
             type: true,
             espece: true,
+            parcelleGeo: { select: { nom: true } },
           },
         },
+        lotArbres: { select: SELECT_LOT_CIBLE },
       },
       orderBy: [
         { fait: "asc" }, // Non faites en premier
@@ -89,7 +97,6 @@ export async function GET(request: NextRequest) {
       ],
     })
 
-    invalidateKpi(session!.user.id)
     return NextResponse.json(operations)
   } catch (err) {
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
@@ -110,10 +117,11 @@ export async function POST(request: NextRequest) {
     const userId = session!.user.id
     const body = await request.json()
 
-    // Validation
-    if (!body.arbreId) {
+    // Validation : un arbre suivi un par un, ou un lot d'arbres.
+    const cible = lireRefCible(body)
+    if (!cible) {
       return NextResponse.json(
-        { error: "L'arbre est requis" },
+        { error: "Choisissez l'arbre ou le lot d'arbres concerné", champ: "arbreId" },
         { status: 400 }
       )
     }
@@ -122,18 +130,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "Le type d'opération est requis" },
         { status: 400 }
-      )
-    }
-
-    // Vérifier que l'arbre appartient à l'utilisateur
-    const arbre = await prisma.arbre.findFirst({
-      where: { id: body.arbreId, userId },
-    })
-
-    if (!arbre) {
-      return NextResponse.json(
-        { error: "Arbre non trouvé" },
-        { status: 404 }
       )
     }
 
@@ -175,15 +171,34 @@ export async function POST(request: NextRequest) {
     if (Number.isNaN(date.getTime())) {
       return NextResponse.json({ error: "Date de réalisation invalide" }, { status: 400 })
     }
+    // Réalisée, elle porte une dépense et, pour un traitement, une ligne du registre.
+    if (fait && apresDemain(date)) {
+      return NextResponse.json({ error: MESSAGE_REALISEE_FUTURE, champ: "date" }, { status: 400 })
+    }
 
     const operation = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, userId)
+    // L'arbre, ou le lot, du compte. Lu SOUS le verrou que prennent aussi la
+    // baisse d'effectif et la suppression d'un lot : l'opération ne porte jamais
+    // plus d'arbres que le lot n'en a.
+    const lot = cible.lotArbresId != null
+      ? await tx.lotArbres.findFirst({ where: { id: cible.lotArbresId, userId }, select: { nom: true, closLe: true, effectif: true } })
+      : null
+    const arbre = cible.arbreId != null
+      ? await tx.arbre.findFirst({ where: { id: cible.arbreId, userId }, select: { id: true } })
+      : null
+    if (!arbre && !lot) throw new ErreurVerger(cible.lotArbresId != null ? "Lot d'arbres introuvable" : "Arbre non trouvé", 404)
+    exigerLotEnPlace(lot, date)
+    const effectifSaisi = lot ? lireEffectifConcerne(body.effectifConcerne, lot.effectif) : null
+    // Prévue sur tout le lot : l'effectif se fixe à la réalisation, pas à la planification.
+    const effectifConcerne = !fait && effectifSaisi === lot?.effectif ? null : effectifSaisi
     // Traitement réalisé : contexte du registre figé à la saisie (CR-PHY-03).
-    const contexte = await contexteOperationTraitement(tx, userId, { type: body.type, fait, arbreId: body.arbreId, date })
+    const contexte = await contexteOperationTraitement(tx, userId, { type: body.type, fait, ...cible, effectifConcerne, date })
     const operation = await tx.operationArbre.create({
       data: {
         userId,
-        arbreId: body.arbreId,
+        ...cible,
+        effectifConcerne,
         date,
         type: body.type,
         description: body.description || null,
@@ -219,6 +234,7 @@ export async function POST(request: NextRequest) {
             type: true,
           },
         },
+        lotArbres: { select: SELECT_LOT_CIBLE },
       },
     })
 
@@ -229,6 +245,7 @@ export async function POST(request: NextRequest) {
     invalidateKpi(session!.user.id)
     return NextResponse.json(operation, { status: 201 })
   } catch (err) {
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("POST /api/arbres/operations error:", err)
     return NextResponse.json(

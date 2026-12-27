@@ -14,10 +14,15 @@
  *
  * La ventilation retenue est celle dont la somme égale le total enregistré de
  * la facture ; `null` si aucune des deux ne le retrouve.
+ *
+ * La TVA enregistrée des lignes (`vatAmount`) passe avant quand elle est
+ * donnée : une vente saisie TTC porte la sienne par différence (FB-E1G6DS), un
+ * avoir qui solde un taux le reste exact de sa facture, à quelques centimes du
+ * taux (FB-X59O1W).
  */
 import { arrondiCentimes } from "@/lib/comptabilite/arrondi"
 
-export type LigneTva = { netAmount: number; vatRate: number }
+export type LigneTva = { netAmount: number; vatRate: number; vatAmount?: number }
 export type VentilationTva = { taux: number; base: number; tva: number }[]
 
 // Arrondi décimal, pas binaire : 23 × 5,5 % vaut 1,265 et s'arrondit à 1,27
@@ -29,20 +34,23 @@ const centimes = arrondiCentimes
 const centimesBinaires = (valeur: number): number => Math.round(valeur * 100)
 
 export function ventilerTvaParTaux(lignes: LigneTva[], totalTva: number): VentilationTva | null {
-  type Cumul = { base: number; brut: number; parLigne: number; parLigneBinaire: number }
+  type Cumul = { base: number; brut: number; parLigne: number; parLigneBinaire: number; enregistre: number }
   const parTaux = new Map<number, Cumul>()
   for (const ligne of lignes) {
-    const cumul = parTaux.get(ligne.vatRate) ?? { base: 0, brut: 0, parLigne: 0, parLigneBinaire: 0 }
+    const cumul = parTaux.get(ligne.vatRate) ?? { base: 0, brut: 0, parLigne: 0, parLigneBinaire: 0, enregistre: 0 }
     const tva = (ligne.netAmount * ligne.vatRate) / 100
     cumul.base += ligne.netAmount
     cumul.brut += tva
     cumul.parLigne += centimes(tva)
     cumul.parLigneBinaire += centimesBinaires(tva)
+    // Sans TVA donnée : NaN, égal à aucun total.
+    cumul.enregistre += centimes(ligne.vatAmount ?? NaN)
     parTaux.set(ligne.vatRate, cumul)
   }
   const taux = [...parTaux.entries()].sort((a, b) => a[0] - b[0])
   const attendu = centimes(totalTva)
   const methodes: ((c: Cumul) => number)[] = [
+    (c) => c.enregistre,
     (c) => centimes(c.brut),
     (c) => c.parLigne,
     (c) => centimesBinaires(c.brut),

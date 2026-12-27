@@ -21,6 +21,7 @@ import {
   Sprout,
   Leaf,
   Apple,
+  Plus,
   RefreshCw,
   Search,
   TrendingDown,
@@ -41,12 +42,16 @@ import {
 } from "@/components/ui/table"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { ConsommationsTab } from "@/components/stocks/ConsommationsTab"
 import { AlertTriangle } from "lucide-react"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
+import { lienFicheEspece, lienVarieteFicheEspece } from "@/lib/especes/fiche-url"
+import { accorderGraines, estEnStockSemences } from "@/lib/stocks/affichage-stock-variete"
+import { formatNombre } from "@/lib/format-utils"
 import { formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
 
 interface VarieteStock {
@@ -55,6 +60,7 @@ interface VarieteStock {
   especeId: string
   especeNom?: string
   stockGraines: number | null
+  stockNbGraines: number | null
   stockPlants: number | null
   dateStock: string | null
   nbGrainesG: number | null
@@ -109,6 +115,9 @@ function matchesSearch(query: string, values: Array<string | null | undefined>) 
   )
 }
 
+/** Un mot mal tapé ne doit pas faire croire le stock vide, et racheter. */
+const RECHERCHE_SANS_RESULTAT = "Aucune ligne ne correspond à cette recherche"
+
 function StockSearchInput({
   label,
   value,
@@ -136,8 +145,27 @@ function StockSearchInput({
   )
 }
 
+/** Colonnes secondaires : au téléphone, leur contenu passe sous le nom (`SousNom`). */
+const GRAND_ECRAN = "hidden md:table-cell"
+/** Au téléphone, le nom et les quantités tiennent ensemble dans la largeur (fiche du 2026-12-27). */
+const TABLEAU_STOCK = "max-md:[&_td]:px-1.5 max-md:[&_th]:px-1.5"
+
+const dateCourte = (date: string | null | undefined) => (date ? new Date(date).toLocaleDateString("fr-FR") : null)
+
+function SousNom({ details }: { details: (string | null | undefined | false)[] }) {
+  const lignes = details.filter(Boolean)
+  return lignes.length > 0 ? <span className="mt-0.5 block text-xs font-normal text-muted-foreground md:hidden">{lignes.join(", ")}</span> : null
+}
+
+/** « Nantaise 2 (Carotte) » : deux espèces peuvent avoir une variété du même nom. */
+const nomVariete = (v: { id: string; varieteNom?: string | null; especeId: string; especeNom?: string | null }) =>
+  `${v.varieteNom ?? v.id} (${v.especeNom ?? v.especeId})`
+
+const accorderPlants = (n: number | null) => (n !== null && Math.abs(n) < 2 ? "plant" : "plants")
+
 // Composant pour editer un stock inline
 function StockInput({
+  quoi,
   value,
   onChange,
   onSave,
@@ -145,15 +173,23 @@ function StockInput({
   isInteger = false,
   comptage = false,
 }: {
+  /**
+   * Ce que la cellule compte : « Nantaise 2 (Carotte), stock en grammes ».
+   * Toutes les cellules vides s'appelaient « Cliquer pour ajouter », sans dire
+   * de quelle variété ni dans quelle unité.
+   */
+  quoi: string
   /** Cellule de comptage : une saisie égale à la valeur affichée s'enregistre aussi, elle date l'inventaire (D259). */
   comptage?: boolean
   value: number | null
   onChange: (val: number | null) => void
   onSave: (value: number | null) => void
-  unit?: string
+  /** Une fonction accorde l'unité au nombre, y compris pendant la frappe : « 1 graine », « 35 graines ». */
+  unit?: string | ((n: number | null) => string)
   isInteger?: boolean
 }) {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const [editing, setEditing] = React.useState(false)
   const [localValue, setLocalValue] = React.useState(versChampNombre(value))
   const inputRef = React.useRef<HTMLInputElement>(null)
@@ -201,26 +237,36 @@ function StockInput({
     }
   }
 
+  const uniteDe = (n: number | null) => (typeof unit === "function" ? unit(n) : unit)
   if (editing) {
+    const enCours = lireNombreSaisi(localValue)
+    const uniteEnCours = uniteDe(Number.isNaN(enCours) ? null : enCours)
     return (
-      <ChampDecimal
-        ref={inputRef}
-        value={localValue}
-        onValeur={(v) => { saisi.current = true; setLocalValue(v) }}
-        onBlur={handleBlur}
-        onKeyDown={handleKeyDown}
-        className="w-24 h-8"
-        autoFocus
-      />
+      <span className="inline-flex items-center gap-1">
+        <ChampDecimal
+          ref={inputRef}
+          aria-label={quoi}
+          value={localValue}
+          onValeur={(v) => { saisi.current = true; setLocalValue(v) }}
+          onBlur={handleBlur}
+          onKeyDown={handleKeyDown}
+          className="h-11 w-16 px-2 md:h-8 md:w-24 md:px-3"
+          autoFocus
+        />
+        {uniteEnCours && <span className="text-xs text-muted-foreground" aria-hidden="true">{uniteEnCours}</span>}
+      </span>
     )
   }
 
   const isNegative = value !== null && value < 0
+  if (!peutEcrire) return <span className={isNegative ? "text-red-600 font-bold" : ""}>{value !== null ? `${formatNombre(value, 3)} ${uniteDe(value)}` : "-"}</span>
 
   return (
     <button
+      type="button"
       onClick={() => setEditing(true)}
-      className={`px-2 py-1 rounded hover:bg-green-50 hover:ring-1 hover:ring-green-300 min-w-[60px] text-left transition-all group relative ${isNegative ? "bg-red-50 ring-1 ring-red-300" : ""}`}
+      aria-label={value !== null ? `${quoi} : ${formatNombre(value, 3)} ${uniteDe(value)}`.trim() : `Cliquer pour ajouter : ${quoi}`}
+      className={`max-md:min-h-11 px-2 py-1 rounded hover:bg-green-50 hover:ring-1 hover:ring-green-300 min-w-[60px] text-left transition-all group relative ${isNegative ? "bg-red-50 ring-1 ring-red-300" : ""}`}
       title={isNegative ? "Stock négatif — vérifier les consommations" : "Cliquer pour éditer"}
     >
       <span
@@ -233,7 +279,12 @@ function StockInput({
         }
       >
         {isNegative && "⚠️ "}
-        {value !== null ? `${value} ${unit}` : "Cliquer pour ajouter"}
+        {value !== null ? `${formatNombre(value, 3)} ${uniteDe(value)}` : (
+          <>
+            <span className="underline decoration-dotted underline-offset-4 md:hidden">Ajouter</span>
+            <span className="hidden md:inline">Cliquer pour ajouter</span>
+          </>
+        )}
       </span>
       <span className="absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity">
         ✏️
@@ -323,7 +374,12 @@ function StocksPageContent() {
     fetchData()
   }, [fetchData])
 
-  const saveStock = async (type: string, id: string, stock: number | null) => {
+  /**
+   * `libelle` : ce qui vient d'être compté, rappelé dans la confirmation.
+   * `efface` : ce que retire une case vidée. Une variété a un poids ET un nombre
+   * de graines : « stock effacé » laissait croire les deux partis.
+   */
+  const saveStock = async (type: string, id: string, stock: number | null, libelle: string, unite: string, efface = "stock effacé") => {
     setIsSaving(true)
     try {
       const response = await fetch("/api/stocks", {
@@ -342,7 +398,9 @@ function StocksPageContent() {
       const corps = await response.json().catch(() => null)
       toast({
         title: "Stock mis à jour",
-        description: typeof corps?.data?.message === "string" ? corps.data.message : "Le stock a été enregistré",
+        description: typeof corps?.data?.message === "string"
+          ? corps.data.message
+          : `${libelle} : ${stock === null ? efface : `${formatNombre(stock, 3)} ${unite}`.trim()}`,
       })
       // Un comptage change la date d'inventaire et le stock des lots, tout
       // enregistrement change la « Date MAJ » : l'écran reprend ce que le
@@ -571,7 +629,7 @@ function StocksPageContent() {
               <CardContent>
                 {/* QA 2026-09-28 — « 375 variétés en stock » comptait les lignes du
                     référentiel, dont 374 « Cliquer pour ajouter ». */}
-                <p className="text-2xl font-bold">{data.graines.filter((g) => (g.stockGraines ?? 0) > 0).length}</p>
+                <p className="text-2xl font-bold">{data.graines.filter(estEnStockSemences).length}</p>
                 <p className="text-sm text-muted-foreground">variétés en stock sur {data.graines.length} au référentiel</p>
               </CardContent>
             </Card>
@@ -607,8 +665,12 @@ function StocksPageContent() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-2xl font-bold">{data.recoltes.length}</p>
-                <p className="text-sm text-muted-foreground">espèces en stock</p>
+                {/* Même règle que Semences et Plants (FB-7Y03R1) : une ligne « Cliquer
+                    pour ajouter » n'est pas un stock. Les lots d'une ancienne unité comptent. */}
+                <p className="text-2xl font-bold">
+                  {data.recoltes.filter((e) => (e.inventaire ?? 0) > 0 || Object.values(e.autresUnites ?? {}).some((q) => (q ?? 0) > 0)).length}
+                </p>
+                <p className="text-sm text-muted-foreground">espèces en stock sur {data.recoltes.length} listées</p>
               </CardContent>
             </Card>
           </div>
@@ -650,10 +712,25 @@ function StocksPageContent() {
           <TabsContent value="graines">
             <Card>
               <CardHeader>
-                <CardTitle>Stock de semences</CardTitle>
-                <CardDescription>
-                  Cliquez sur une valeur pour la modifier. Les modifications sont sauvegardées automatiquement.
-                </CardDescription>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-1.5">
+                    <CardTitle>Stock de semences</CardTitle>
+                    <CardDescription>
+                      Cliquez sur une valeur pour la modifier. Les modifications sont sauvegardées automatiquement.
+                    </CardDescription>
+                  </div>
+                  <div className="flex flex-col items-end gap-1">
+                    <Button size="sm" asChild>
+                      <Link href="/maraichage/especes">
+                        <Plus className="h-4 w-4 mr-2" />
+                        Ajouter une variété
+                      </Link>
+                    </Button>
+                    <p className="text-xs text-muted-foreground">
+                      Les variétés se créent depuis la fiche de leur espèce
+                    </p>
+                  </div>
+                </div>
               </CardHeader>
               <CardContent>
                 <StockSearchInput
@@ -661,44 +738,60 @@ function StocksPageContent() {
                   value={searches.graines}
                   onChange={(value) => updateSearch("graines", value)}
                 />
-                <Table>
+                <Table className={TABLEAU_STOCK}>
                   <TableHeader>
                     <TableRow>
                       <TableHead>Variété</TableHead>
-                      <TableHead>Espèce</TableHead>
-                      <TableHead>Graines/g</TableHead>
+                      <TableHead className={GRAND_ECRAN}>Espèce</TableHead>
+                      <TableHead className={GRAND_ECRAN}>Graines/g</TableHead>
                       <TableHead>Stock (g)</TableHead>
-                      <TableHead>Fournisseur</TableHead>
-                      <TableHead>Date MAJ</TableHead>
+                      <TableHead>Nombre de graines</TableHead>
+                      <TableHead className={GRAND_ECRAN}>Fournisseur</TableHead>
+                      <TableHead className={GRAND_ECRAN}>Date MAJ</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {grainesAffichees.visibles.map((v) => (
                       <TableRow key={v.id}>
-                        <TableCell className="font-medium">{v.varieteNom ?? v.id}</TableCell>
-                        <TableCell>{v.especeNom ?? v.especeId}</TableCell>
-                        <TableCell>{v.nbGrainesG || "-"}</TableCell>
+                        <TableCell className="font-medium">
+                          <Link href={lienVarieteFicheEspece(v.especeId, v.id)} className="hover:underline" title="Ouvrir la fiche de la variété">
+                            {v.varieteNom ?? v.id}
+                          </Link>
+                          <SousNom details={[v.especeNom ?? v.especeId, !!v.nbGrainesG && `${formatNombre(v.nbGrainesG, 2)} graines/g`, v.fournisseurId, v.dateStock && `noté le ${dateCourte(v.dateStock)}`]} />
+                        </TableCell>
+                        <TableCell className={GRAND_ECRAN}>
+                          <Link href={lienFicheEspece(v.especeId)} className="hover:underline">
+                            {v.especeNom ?? v.especeId}
+                          </Link>
+                        </TableCell>
+                        <TableCell className={GRAND_ECRAN}>{v.nbGrainesG ? formatNombre(v.nbGrainesG, 2) : "-"}</TableCell>
                         <TableCell>
                           <StockInput
+                            quoi={`${nomVariete(v)}, stock en grammes`}
                             value={v.stockGraines}
                             onChange={(val) => updateLocalStock("graines", v.id, "stockGraines", val)}
-                            onSave={(val) => saveStock("graines", v.id, val)}
+                            onSave={(val) => saveStock("graines", v.id, val, nomVariete(v), "g", "stock en grammes effacé")}
                             unit="g"
                           />
                         </TableCell>
-                        <TableCell>{v.fournisseurId || "-"}</TableCell>
                         <TableCell>
-                          {v.dateStock
-                            ? new Date(v.dateStock).toLocaleDateString("fr-FR")
-                            : "-"
-                          }
+                          <StockInput
+                            quoi={`${nomVariete(v)}, nombre de graines`}
+                            value={v.stockNbGraines}
+                            onChange={(val) => updateLocalStock("graines", v.id, "stockNbGraines", val)}
+                            onSave={(val) => saveStock("nbGraines", v.id, val, nomVariete(v), accorderGraines(val), "nombre de graines effacé")}
+                            isInteger
+                            unit={accorderGraines}
+                          />
                         </TableCell>
+                        <TableCell className={GRAND_ECRAN}>{v.fournisseurId || "-"}</TableCell>
+                        <TableCell className={GRAND_ECRAN}>{dateCourte(v.dateStock) ?? "-"}</TableCell>
                       </TableRow>
                     ))}
                     {filteredGraines.length === 0 && (
                       <TableRow>
-                        <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
-                          Aucune semence en stock
+                        <TableCell colSpan={7} className="text-center text-muted-foreground py-8">
+                          {searches.graines.trim() && data.graines.length ? RECHERCHE_SANS_RESULTAT : "Aucune semence en stock"}
                         </TableCell>
                       </TableRow>
                     )}
@@ -724,42 +817,42 @@ function StocksPageContent() {
                   value={searches.plants}
                   onChange={(value) => updateSearch("plants", value)}
                 />
-                <Table>
+                <Table className={TABLEAU_STOCK}>
                   <TableHeader>
                     <TableRow>
                       <TableHead>Variété</TableHead>
-                      <TableHead>Espèce</TableHead>
+                      <TableHead className={GRAND_ECRAN}>Espèce</TableHead>
                       <TableHead>Stock (plants)</TableHead>
-                      <TableHead>Fournisseur</TableHead>
-                      <TableHead>Date MAJ</TableHead>
+                      <TableHead className={GRAND_ECRAN}>Fournisseur</TableHead>
+                      <TableHead className={GRAND_ECRAN}>Date MAJ</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {plantsAffiches.visibles.map((v) => (
                       <TableRow key={v.id}>
-                        <TableCell className="font-medium">{v.varieteNom ?? v.id}</TableCell>
-                        <TableCell>{v.especeNom ?? v.especeId}</TableCell>
+                        <TableCell className="font-medium">
+                          {v.varieteNom ?? v.id}
+                          <SousNom details={[v.especeNom ?? v.especeId, v.fournisseurId, v.dateStock && `noté le ${dateCourte(v.dateStock)}`]} />
+                        </TableCell>
+                        <TableCell className={GRAND_ECRAN}>{v.especeNom ?? v.especeId}</TableCell>
                         <TableCell>
                           <StockInput
+                            quoi={`${nomVariete(v)}, nombre de plants`}
                             value={v.stockPlants}
                             onChange={(val) => updateLocalStock("plants", v.id, "stockPlants", val)}
-                            onSave={(val) => saveStock("plants", v.id, val)}
+                            onSave={(val) => saveStock("plants", v.id, val, nomVariete(v), accorderPlants(val), "nombre de plants effacé")}
                             isInteger
+                            unit={accorderPlants}
                           />
                         </TableCell>
-                        <TableCell>{v.fournisseurId || "-"}</TableCell>
-                        <TableCell>
-                          {v.dateStock
-                            ? new Date(v.dateStock).toLocaleDateString("fr-FR")
-                            : "-"
-                          }
-                        </TableCell>
+                        <TableCell className={GRAND_ECRAN}>{v.fournisseurId || "-"}</TableCell>
+                        <TableCell className={GRAND_ECRAN}>{dateCourte(v.dateStock) ?? "-"}</TableCell>
                       </TableRow>
                     ))}
                     {filteredPlants.length === 0 && (
                       <TableRow>
                         <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
-                          Aucun plant en stock
+                          {searches.plants.trim() && data.plants.length ? RECHERCHE_SANS_RESULTAT : "Aucun plant en stock"}
                         </TableCell>
                       </TableRow>
                     )}
@@ -785,42 +878,41 @@ function StocksPageContent() {
                   value={searches.fertilisants}
                   onChange={(value) => updateSearch("fertilisants", value)}
                 />
-                <Table>
+                <Table className={TABLEAU_STOCK}>
                   <TableHeader>
                     <TableRow>
                       <TableHead>Fertilisant</TableHead>
-                      <TableHead>Type</TableHead>
+                      <TableHead className={GRAND_ECRAN}>Type</TableHead>
                       <TableHead>Stock (kg/L)</TableHead>
-                      <TableHead>Prix (euro/kg)</TableHead>
-                      <TableHead>Date MAJ</TableHead>
+                      <TableHead className={GRAND_ECRAN}>Prix (euro/kg)</TableHead>
+                      <TableHead className={GRAND_ECRAN}>Date MAJ</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {filteredFertilisants.map((f) => (
                       <TableRow key={f.id}>
-                        <TableCell className="font-medium">{f.id}</TableCell>
-                        <TableCell>{f.type || "-"}</TableCell>
+                        <TableCell className="font-medium">
+                          {f.id}
+                          <SousNom details={[f.type, !!f.prix && `${formatNombre(f.prix, 2)} €/kg`, f.dateStock && `noté le ${dateCourte(f.dateStock)}`]} />
+                        </TableCell>
+                        <TableCell className={GRAND_ECRAN}>{f.type || "-"}</TableCell>
                         <TableCell>
                           <StockInput
+                            quoi={`${f.id}, stock en kg`}
                             value={f.stock}
                             onChange={(val) => updateLocalStock("fertilisants", f.id, "stock", val)}
-                            onSave={(val) => saveStock("fertilisant", f.id, val)}
+                            onSave={(val) => saveStock("fertilisant", f.id, val, f.id, "kg")}
                             unit="kg"
                           />
                         </TableCell>
-                        <TableCell>{f.prix ? `${f.prix} euro` : "-"}</TableCell>
-                        <TableCell>
-                          {f.dateStock
-                            ? new Date(f.dateStock).toLocaleDateString("fr-FR")
-                            : "-"
-                          }
-                        </TableCell>
+                        <TableCell className={GRAND_ECRAN}>{f.prix ? `${formatNombre(f.prix, 2)} euro${f.prix >= 2 ? "s" : ""}` : "-"}</TableCell>
+                        <TableCell className={GRAND_ECRAN}>{dateCourte(f.dateStock) ?? "-"}</TableCell>
                       </TableRow>
                     ))}
                     {filteredFertilisants.length === 0 && (
                       <TableRow>
                         <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
-                          Aucun fertilisant enregistré
+                          {searches.fertilisants.trim() && data.fertilisants.length ? RECHERCHE_SANS_RESULTAT : "Aucun fertilisant enregistré"}
                         </TableCell>
                       </TableRow>
                     )}
@@ -848,13 +940,13 @@ function StocksPageContent() {
                   value={searches.recoltes}
                   onChange={(value) => updateSearch("recoltes", value)}
                 />
-                <Table>
+                <Table className={TABLEAU_STOCK}>
                   <TableHeader>
                     <TableRow>
                       <TableHead>Espèce</TableHead>
-                      <TableHead>Famille</TableHead>
+                      <TableHead className={GRAND_ECRAN}>Famille</TableHead>
                       <TableHead>Stock</TableHead>
-                      <TableHead>Date inventaire</TableHead>
+                      <TableHead className={GRAND_ECRAN}>Date inventaire</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -864,25 +956,27 @@ function StocksPageContent() {
                           <div className="flex items-center gap-2">
                             {e.couleur && (
                               <div
-                                className="w-3 h-3 rounded-full"
+                                className="w-3 h-3 shrink-0 rounded-full"
                                 style={{ backgroundColor: e.couleur }}
                               />
                             )}
                             {e.nom ?? e.id}
                           </div>
+                          <SousNom details={[e.familleId, e.dateInventaire && `compté le ${dateCourte(e.dateInventaire)}`]} />
                         </TableCell>
-                        <TableCell>{e.familleId || "-"}</TableCell>
+                        <TableCell className={GRAND_ECRAN}>{e.familleId || "-"}</TableCell>
                         <TableCell>
                           {/* Unité de l'espèce (2026-08-20) : « kg » en dur
                               était faux dès qu'une espèce se compte en tiges,
                               en pièces ou en bottes. */}
                           <StockInput
+                            quoi={`${e.nom ?? e.id}, stock récolté en ${libelleUniteQuantite((e.unite ?? "kg") as UniteQuantite)}`}
                             value={e.inventaire}
                             // Vider le champ efface le comptage, pas le stock des lots affiché.
                             onChange={(val) => { if (val !== null) updateLocalStock("recoltes", e.id, "inventaire", val) }}
-                            onSave={(val) => saveStock("recolte", e.id, val)}
+                            onSave={(val) => saveStock("recolte", e.id, val, e.nom ?? e.id, libelleUniteQuantite((e.unite ?? "kg") as UniteQuantite, val ?? 2), "comptage effacé, le stock reste la somme des lots")}
                             comptage
-                            unit={libelleUniteQuantite((e.unite ?? "kg") as UniteQuantite)}
+                            unit={(n) => libelleUniteQuantite((e.unite ?? "kg") as UniteQuantite, n ?? 2)}
                           />
                           {/* Les lots d'une ancienne unité restent en stock : ils
                               disparaissaient de l'écran au changement d'unité (D123). */}
@@ -892,18 +986,13 @@ function StocksPageContent() {
                             </p>
                           )}
                         </TableCell>
-                        <TableCell>
-                          {e.dateInventaire
-                            ? new Date(e.dateInventaire).toLocaleDateString("fr-FR")
-                            : "-"
-                          }
-                        </TableCell>
+                        <TableCell className={GRAND_ECRAN}>{dateCourte(e.dateInventaire) ?? "-"}</TableCell>
                       </TableRow>
                     ))}
                     {filteredRecoltes.length === 0 && (
                       <TableRow>
                         <TableCell colSpan={4} className="text-center text-muted-foreground py-8">
-                          Aucune récolte en stock
+                          {searches.recoltes.trim() && data.recoltes.length ? RECHERCHE_SANS_RESULTAT : "Aucune récolte en stock"}
                         </TableCell>
                       </TableRow>
                     )}
@@ -915,7 +1004,8 @@ function StocksPageContent() {
 
           {/* Consommations */}
           <TabsContent value="consommations">
-            <ConsommationsTab />
+            {/* FB-Q00ECF : l'onglet Récoltes gardait l'inventaire d'avant la sortie. */}
+            <ConsommationsTab onStockModifie={() => void fetchData(true)} />
           </TabsContent>
         </Tabs>
       </main>

@@ -17,6 +17,10 @@ import { createDepenseFromConsommationAliment, deleteAutoEntry } from '@/lib/aut
 import { invalidateKpi } from '@/lib/kpi'
 import { consommationAlimentSchema } from '@/lib/validations/consommation-aliment'
 import { MESSAGE_ALIMENT_INACCESSIBLE, alimentAccessible } from '@/lib/elevage/aliment-accessible'
+import { jourChange } from '@/lib/elevage/chronologie'
+import { apresDemain, MESSAGE_CONSOMMATION_ALIMENT_FUTURE } from '@/lib/interventions/date-realisee'
+import { formatNombre } from '@/lib/format-utils'
+import { refusDatesFiltre } from '@/lib/api/dates-filtre'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -30,6 +34,8 @@ export async function GET(request: NextRequest) {
     const animalId = searchParams.get('animalId')
     const dateDebut = searchParams.get('dateDebut')
     const dateFin = searchParams.get('dateFin')
+    const refusDates = refusDatesFiltre(searchParams, 'dateDebut', 'dateFin')
+    if (refusDates) return refusDates
     const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), 1000)
     // Revue 2026-09-28 : `annee=all` pour la liste de gestion d'un historique.
     const { annee, bornes } = lireAnnee(searchParams)
@@ -131,6 +137,9 @@ export async function POST(request: NextRequest) {
 
     const { alimentId, lotId, animalId, date, quantite, notes } = result.data
     const overrideStock = (body as { overrideStock?: boolean })?.overrideStock === true
+    if (apresDemain(date)) {
+      return NextResponse.json({ error: MESSAGE_CONSOMMATION_ALIMENT_FUTURE, champ: 'date' }, { status: 422 })
+    }
 
     // Review caprin 2026-07-21 — valider l'appartenance du lot (IDOR-lite) :
     // sans ça, une conso pouvait être affectée au lot d'un autre compte ou à un
@@ -189,7 +198,7 @@ export async function POST(request: NextRequest) {
               stockActuel,
               quantiteDemandee: quantite,
               manque: Math.round((quantite - stockActuel) * 100) / 100,
-              message: `Stock actuel : ${stockActuel} — ${quantite} consommé(s) ferait passer le stock à ${stockActuel - quantite}. Approvisionnez le stock ou cochez « forcer » pour confirmer.`,
+              message: `Stock actuel : ${formatNombre(stockActuel, 3)} — ${formatNombre(quantite, 3)} consommé(s) ferait passer le stock à ${formatNombre(stockActuel - quantite, 3)}. Approvisionnez le stock ou cochez « forcer » pour confirmer.`,
             },
           },
           { status: 422 }
@@ -289,6 +298,10 @@ export async function PATCH(request: NextRequest) {
       )
     }
     const { alimentId, lotId, animalId, date, quantite, notes } = result.data
+    // Une consommation déjà enregistrée plus tard se corrige sur ses autres champs.
+    if (apresDemain(date) && jourChange(date, avant.date)) {
+      return NextResponse.json({ error: MESSAGE_CONSOMMATION_ALIMENT_FUTURE, champ: 'date' }, { status: 422 })
+    }
 
     // Review caprin 2026-07-21 — valider l'appartenance du lot (cf. POST).
     if (lotId != null) {
@@ -341,7 +354,7 @@ export async function PATCH(request: NextRequest) {
               stockActuel,
               quantiteDemandee: deduction,
               manque: Math.round((deduction - stockActuel) * 100) / 100,
-              message: `Stock actuel : ${stockActuel} — cette correction en retire ${deduction} de plus et ferait passer le stock à ${Math.round((stockActuel - deduction) * 100) / 100}. Approvisionnez le stock ou confirmez pour forcer.`,
+              message: `Stock actuel : ${formatNombre(stockActuel, 3)} — cette correction en retire ${formatNombre(deduction, 3)} de plus et ferait passer le stock à ${formatNombre(stockActuel - deduction, 3)}. Approvisionnez le stock ou confirmez pour forcer.`,
             },
           })
         }

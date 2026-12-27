@@ -5,6 +5,7 @@
  * Liste des ITPs avec filtrage par espece
  */
 
+import { telechargerCsv } from "@/app/maraichage/planification/export-csv"
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -26,6 +27,7 @@ import { DataTable } from "@/components/tables/DataTable"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { AvisDialog } from "@/components/avis/AvisDialog"
 import { AvisCell } from "@/components/avis/AvisCell"
@@ -90,7 +92,8 @@ const formatItpLabel = (itp: ITPWithRelations): string => nomAffichableItp(itp)
 function colonnes(zoneUser: ZoneClimat | null): ColumnDef<ITPWithRelations>[] {
   return [
   {
-    accessorKey: "id",
+    id: "itp",
+    accessorFn: formatItpLabel,
     header: "ITP",
     cell: ({ row }) => {
       const itp = row.original
@@ -122,7 +125,8 @@ function colonnes(zoneUser: ZoneClimat | null): ColumnDef<ITPWithRelations>[] {
     },
   },
   {
-    accessorKey: "espece.id",
+    id: "espece",
+    accessorFn: (itp) => itp.espece?.nom ?? itp.espece?.id ?? "",
     header: "Espèce",
     cell: ({ row }) => row.original.espece?.nom ?? row.original.espece?.id ?? "-",
   },
@@ -234,6 +238,7 @@ function colonnes(zoneUser: ZoneClimat | null): ColumnDef<ITPWithRelations>[] {
 }
 
 export default function ITPsPage() {
+  const peutEcrire = usePeutEcrire()
   const router = useRouter()
   const { toast } = useToast()
   const { data: session } = useSession()
@@ -423,16 +428,27 @@ export default function ITPsPage() {
   // nom lisible en plus de l'identifiant technique.
   const handleExport = async () => {
     let lignes = data
+    let complet = pageCount <= 1
     try {
       const params = new URLSearchParams({ page: "1", pageSize: "1000", calibre: "1" })
       if (deferredSearch.trim()) params.set("search", deferredSearch.trim())
       const res = await fetch(`/api/itps?${params.toString()}`)
       if (res.ok) {
         const tout = await res.json()
-        if (Array.isArray(tout?.data)) lignes = tout.data as ITPWithRelations[]
+        if (Array.isArray(tout?.data)) {
+          lignes = tout.data as ITPWithRelations[]
+          complet = true
+        }
       }
     } catch {
       // Réseau indisponible : on exporte au moins ce qui est à l'écran.
+    }
+    if (!complet) {
+      toast({
+        variant: "destructive",
+        title: "Export incomplet",
+        description: `La liste entière n'a pas pu être lue : le fichier ne contient que les ${lignes.length} ITP affichés.`,
+      })
     }
 
     const headers = ["ITP", "Identifiant technique", "Espèce", "Début implantation", "Fin implantation", "Début récolte", "Fin récolte", "Conduite", "Qualité", "Zone de calage", "Source"]
@@ -448,16 +464,9 @@ export default function ITPsPage() {
       i.statutValidation,
       i.zoneClimat || "",
       i.sourceReference || "",
-    ].map(champ => /[";\n]/.test(champ) ? `"${champ.replace(/"/g, '""')}"` : champ))
+    ])
 
-    const csv = [headers, ...rows].map(r => r.join(";")).join("\n")
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement("a")
-    link.href = url
-    link.download = "itps.csv"
-    link.click()
-    URL.revokeObjectURL(url)
+    telechargerCsv("itps.csv", [headers, ...rows])
   }
 
   const columnsAvecAvis = React.useMemo<ColumnDef<ITPWithRelations>[]>(
@@ -500,6 +509,7 @@ export default function ITPsPage() {
                     size="sm"
                     className="h-8 w-8 p-0 hover:bg-emerald-100 hover:text-emerald-700"
                     title={itp.partageCommunaute ? "Rendre privé (retirer de la communauté)" : "Proposer à la communauté"}
+                    disabled={!peutEcrire}
                     onClick={() => handleTogglePartage(itp)}
                   >
                     {itp.partageCommunaute ? <Lock className="h-4 w-4" /> : <Share2 className="h-4 w-4" />}
@@ -509,6 +519,7 @@ export default function ITPsPage() {
                     size="sm"
                     className="h-8 w-8 p-0 hover:bg-red-100 hover:text-red-600"
                     title="Supprimer"
+                    disabled={!peutEcrire}
                     onClick={() => handlePersoDelete(itp)}
                   >
                     <Trash2 className="h-4 w-4" />
@@ -594,7 +605,7 @@ export default function ITPsPage() {
           searchPlaceholder="Rechercher un ITP..."
           emptyMessage={
             erreurChargement
-              ? "Les ITP n'ont pas pu être chargés. Réessayez avec le bouton d'actualisation."
+              ? "Les ITP n'ont pas pu être chargés. Utilisez Actualiser pour réessayer."
               : search.trim()
                 ? "Aucun ITP ne correspond à cette recherche."
                 : "Aucun ITP trouvé. Cliquez sur + pour en créer un."

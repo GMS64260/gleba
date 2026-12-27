@@ -37,10 +37,13 @@ import { chargerSuiviDesSources, cleSource } from '@/lib/comptabilite/suivi-ecri
 import { ReglementVenteError } from '@/lib/comptabilite/reglement-vente'
 import { cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
 import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { verifierPointageDetaille } from '@/lib/comptabilite/suivi-reglement-source'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { invalidateKpi } from '@/lib/kpi'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { jourChange } from '@/lib/elevage/chronologie'
+import { MESSAGE_VENTE_FUTURE, venteTropEnAvance } from '@/lib/interventions/date-realisee'
 import { corpsLaitIndisponible, estVenteEnLitres, jourParis, LaitIndisponibleError, verifierDisponibiliteLait } from '@/lib/elevage/bilan-lait'
 import { CODE_FROMAGE_LAIT_ECARTE } from '@/lib/elevage/lait-indisponible'
 import {
@@ -58,7 +61,9 @@ import {
   tauxTvaVenteProduitParDefaut,
 } from '@/lib/elevage/produits-ruche'
 import { libelleTypeVente } from '@/lib/elevage/types-vente'
+import { formatNombre } from '@/lib/format-utils'
 import { avertissementAttenteLaitVente } from '@/lib/elevage/avertissement-lait-vente'
+import { STATUT_ACTIF, effacementSortieSiActif } from '@/lib/elevage/sortie-animal'
 
 // Plafond d'une vente unitaire, à la saisie comme à la correction.
 const SEUIL_VENTE_PRODUIT = 100_000
@@ -166,6 +171,7 @@ export async function POST(request: NextRequest) {
     }
 
     const { date, type, description, quantite, unite, prixUnitaire, client, destinationId, paye, tauxTVA, cessionGratuite } = parsed.data
+    if (date && venteTropEnAvance(date)) return NextResponse.json({ error: MESSAGE_VENTE_FUTURE, champ: 'date' }, { status: 422 })
     const tauxTVAFinal = tauxTVA ?? tauxTvaVenteProduitParDefaut(type)
     let notes = parsed.data.notes ?? null
     // Au centime : 0,347 kg × 24,90 € donnait 8,6403 €, repris tel quel par le
@@ -290,7 +296,7 @@ export async function POST(request: NextRequest) {
     if (prixTotal > SEUIL_VENTE_PRODUIT) {
       return NextResponse.json(
         {
-          error: `Saisie aberrante : ${quantite} ${unite ?? 'unités'} × ${prixUnitaire} € = ${prixTotal.toFixed(2)} €. Au-dessus de ${SEUIL_VENTE_PRODUIT} €, contactez l'administrateur ou découpez la saisie.`,
+          error: `Saisie aberrante : ${formatNombre(quantite, 3)} ${unite ?? 'unités'} × ${formatNombre(prixUnitaire, 2)} € = ${formatNombre(prixTotal, 2)} €. Au-dessus de ${formatNombre(SEUIL_VENTE_PRODUIT)} €, contactez l'administrateur ou découpez la saisie.`,
         },
         { status: 400 }
       )
@@ -516,7 +522,7 @@ export async function DELETE(request: NextRequest) {
       if (!courante || courante.annule) throw new ErreurElevage('Vente déjà annulée ou introuvable. Rechargez la liste.')
       // Symétrie annulation ↔ facture + miroir dans la même transaction.
       if (courante.factureId) {
-        const liee = await annulerFactureLiee(tx, session.user.id, courante.factureId)
+        const liee = await annulerFactureLiee(tx, session.user.id, courante.factureId, searchParams.get('prudent') === '1')
         if (!liee.ok) return liee
       }
       await deleteAutoEntry('vente_produit', existing.id, 'vente', session.user.id, tx)
@@ -547,7 +553,7 @@ export async function DELETE(request: NextRequest) {
         if (!autreVente) {
           await tx.animal.updateMany({
             where: { id: courante.animalId, userId: session.user.id, statut: 'vendu' },
-            data: { statut: 'actif', dateSortie: null, causeSortie: null },
+            data: { statut: STATUT_ACTIF, ...effacementSortieSiActif(STATUT_ACTIF) },
           })
         }
       }
@@ -662,6 +668,8 @@ export async function PATCH(request: NextRequest) {
     if (body.date !== undefined) {
       const date = new Date(body.date)
       if (!Number.isFinite(date.getTime())) return NextResponse.json({ error: 'Date invalide' }, { status: 400 })
+      // Seulement si le jour change : une vente déjà datée d'avance reste modifiable.
+      if (venteTropEnAvance(date) && jourChange(date, existing.date)) return NextResponse.json({ error: MESSAGE_VENTE_FUTURE, champ: 'date' }, { status: 422 })
       updateData.date = date
     }
     if (body.type !== undefined) {
@@ -714,7 +722,7 @@ export async function PATCH(request: NextRequest) {
     }
     if (updateData.prixTotal !== undefined && updateData.prixTotal > SEUIL_VENTE_PRODUIT) {
       return NextResponse.json(
-        { error: `Saisie aberrante : le total de ${updateData.prixTotal.toFixed(2)} € dépasse ${SEUIL_VENTE_PRODUIT} €. Découpez la saisie.` },
+        { error: `Saisie aberrante : le total de ${formatNombre(updateData.prixTotal, 2)} € dépasse ${formatNombre(SEUIL_VENTE_PRODUIT)} €. Découpez la saisie.` },
         { status: 400 },
       )
     }
@@ -830,13 +838,14 @@ export async function PATCH(request: NextRequest) {
         if (refusDate) throw new StockFromageError(refusDate)
       }
       if (!courante.factureId) {
-        const projection = await verifierPointageDetaille(tx, userId, cleSourceReglement('vente', 'vente_produit', courante.id), updateData.prixTotal ?? courante.prixTotal, typeof updateData.paye === 'boolean' ? updateData.paye : undefined)
+        const recette = mode.data ? await tx.venteManuelle.findFirst({ where: { userId, auto: true, sourceType: 'vente_produit', sourceId: courante.id }, select: { modeReglement: true } }) : null
+        const projection = await verifierPointageDetaille(tx, userId, cleSourceReglement('vente', 'vente_produit', courante.id), updateData.prixTotal ?? courante.prixTotal, typeof updateData.paye === 'boolean' ? updateData.paye : undefined, { voulu: mode.data, actuel: recette?.modeReglement })
         Object.assign(updateData, projection)
       }
       // Revue élevage 2026-07-21 — la facture était construite sur les ANCIENNES
       // valeurs (existing.*) même quand le même PATCH modifiait prix/quantité →
       // document légal ≠ vente ≠ compta. On facture sur les valeurs FINALES.
-      const totalFinal = updateData.prixTotal ?? existing.prixTotal
+      const totalFinal = arrondiEuros(updateData.prixTotal ?? existing.prixTotal)
       if (body.creerFacture && totalFinal) {
         const typeF = updateData.type ?? existing.type
         const descF = updateData.description ?? existing.description
@@ -847,8 +856,8 @@ export async function PATCH(request: NextRequest) {
         // Audit #25 : `|| 5.5` transformait un taux 0 % explicite (exonéré) en
         // 5,5 %. On ne retombe sur 5,5 que si le taux est réellement absent.
         const tva = updateData.tauxTVA ?? existing.tauxTVA ?? 5.5
-        const totalHT = totalFinal / (1 + tva / 100)
-        const totalTVA = totalFinal - totalHT
+        // Même ventilation que la vente directe, l'aide CA3 et le FEC (FB-E1G6DS).
+        const { montantHT: totalHT, montantTVA: totalTVA } = ventilerTTC(totalFinal, tva)
 
         const facture = await creerFacture(tx, {
           userId,

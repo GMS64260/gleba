@@ -15,8 +15,9 @@
  */
 
 import { MODULES_COMPTA, bucketModuleCompta, ventilationVide, type ModuleCompta } from './modules'
+import { repartirAvoirSurOrigine, type MontantAuTaux } from './repartition-avoir'
 
-/** Part d'un atelier dans une vente. */
+/** Part d'un atelier dans une vente ou une facture. */
 export interface PartAtelier { module: ModuleCompta; montant: number }
 
 /** Une vente comptée au total des revenus (une ligne `VenteManuelle`). */
@@ -24,7 +25,7 @@ export interface VenteAVentiler {
   montant: number
   module?: string | null
   categorie?: string | null
-  /** Vente en ligne : part de chaque atelier d'où viennent ses lignes, de somme `montant` (`ventes-en-ligne.ts`). */
+  /** Vente de plusieurs produits : part de chaque atelier d'où ils viennent, de somme `montant` (`ventes-en-ligne.ts`). */
   ateliers?: readonly PartAtelier[]
 }
 
@@ -44,10 +45,13 @@ export interface FactureAVentiler {
   type: string
   totalTTC: number
   /**
-   * Module de la vente métier que la facture porte ; pour un avoir, celui de
-   * sa facture d'origine. `null` : facture saisie à la main, sans vente.
+   * Module de la vente métier que la facture porte, ou de ses lignes prises
+   * dans les stocks (le plus fort s'il y en a plusieurs) ; pour un avoir, celui
+   * de sa facture d'origine. `null` : facture saisie à la main, sans vente.
    */
   moduleSource: ModuleCompta | null
+  /** Pièce de plusieurs ateliers : la part signée de chacun (`partsFacture`). */
+  ateliers?: readonly PartAtelier[]
 }
 
 /** D'où vient le total : la somme des quatre rubriques est le total. */
@@ -85,9 +89,42 @@ export function moduleDeVente(vente: Pick<VenteAVentiler, 'module' | 'categorie'
   return (vente.categorie ?? '').trim().toLowerCase() === 'legumes' ? 'potager' : 'autre'
 }
 
-/** Ateliers d'une vente et leur part : un seul, sauf pour un panier en ligne qui en mêle plusieurs. */
+/** Ateliers d'une vente et leur part : un seul, sauf pour un panier qui en mêle plusieurs. */
 export function ateliersDeVente(vente: VenteAVentiler): readonly PartAtelier[] {
   return vente.ateliers?.length ? vente.ateliers : [{ module: moduleDeVente(vente), montant: Number(vente.montant) || 0 }]
+}
+
+/** Ateliers d'une facture et leur part, négative pour un avoir : même lecture que `ateliersDeVente`. */
+export function ateliersDeFacture(facture: FactureAVentiler): readonly PartAtelier[] {
+  if (facture.ateliers?.length) return facture.ateliers
+  return [{ module: facture.moduleSource ?? 'autre', montant: (facture.type === 'avoir' ? -1 : 1) * (Number(facture.totalTTC) || 0) }]
+}
+
+/** Atelier le plus fort, celui qu'on affiche quand il n'en faut qu'un. */
+export function atelierPrincipal(parts: readonly PartAtelier[]): ModuleCompta | undefined {
+  return [...parts].sort((a, b) => Math.abs(b.montant) - Math.abs(a.montant))[0]?.module
+}
+
+/**
+ * Part signée de chaque atelier dans une facture qui en mêle plusieurs, de
+ * somme exactement égale à la pièce (FB-T6US3I). Vide quand toutes les lignes
+ * viennent du même atelier. Un avoir rend à chacun sa part des lignes de la
+ * facture corrigée, au même taux (`repartition-avoir.ts`) : `lignes` sont alors
+ * celles de cette facture.
+ */
+export function partsFacture(
+  piece: { type: string; totalTTC: number; lignes: ReadonlyArray<MontantAuTaux> },
+  lignes: ReadonlyArray<MontantAuTaux & { atelier: ModuleCompta }>,
+): PartAtelier[] {
+  if (new Set(lignes.map((l) => l.atelier)).size < 2) return []
+  const avoir = piece.type === 'avoir'
+  const montants = avoir ? repartirAvoirSurOrigine(piece, lignes) : lignes.map((l) => Number(l.montantTTC) || 0)
+  const parModule = ventilationVide()
+  lignes.forEach((l, i) => { parModule[l.atelier] += montants[i] })
+  // Lignes sans aucun montant (pièce offerte) : rien à partager.
+  if (MODULES_COMPTA.every((m) => parModule[m] === 0)) return []
+  const parts = arrondirEnConservantLeTotal(parModule, MODULES_COMPTA, round2(Number(piece.totalTTC) || 0))
+  return MODULES_COMPTA.flatMap((module) => (parts[module] ? [{ module, montant: (avoir ? -1 : 1) * parts[module] }] : []))
 }
 
 /** Module de la vente métier portée par une facture, `null` si elle n'en porte aucune. */
@@ -131,7 +168,7 @@ export function ventilerRevenus(ventes: readonly VenteAVentiler[], factures: rea
   for (const f of factures) {
     const estAvoir = f.type === 'avoir'
     const montant = (estAvoir ? -1 : 1) * (Number(f.totalTTC) || 0)
-    parModule[f.moduleSource ?? 'autre'] += montant
+    for (const part of ateliersDeFacture(f)) parModule[part.module] += part.montant
     if (estAvoir) composition.avoirs += montant
     else if (f.moduleSource) composition.facturesRattachees += montant
     else composition.facturesSansVente += montant
