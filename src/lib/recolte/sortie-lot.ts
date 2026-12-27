@@ -9,12 +9,21 @@
  */
 import { dateIsoFacture } from '@/lib/facture-regles'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
-import { estAuMillieme } from '@/lib/stocks/milliemes'
+import { estAuMillieme, milliemesDuReste } from '@/lib/stocks/milliemes'
 
 const EPSILON = 1e-9
 
 /** Une quantité plus fine ferait un lot que la boutique et la caisse ne savent pas publier. */
 export const MESSAGE_PRECISION_LOT = 'Indiquez une quantité avec trois décimales au plus.'
+
+/**
+ * Quantité réellement prise sur un lot. Au gramme près, c'est le lot entier : un
+ * ancien lot de 2,00049 kg se lit « 2 kg », et sortir 2 kg le vide au lieu de
+ * laisser un reste invisible.
+ */
+export function quantiteDuLot(saisie: number, lot: number): number {
+  return Math.abs(saisie - lot) <= EPSILON || milliemesDuReste(saisie) === milliemesDuReste(lot) ? lot : saisie
+}
 
 /**
  * Date enregistrée d'une sortie du jour `jour` : l'instant présent si c'est
@@ -47,15 +56,15 @@ export function preparerSortieLot(
   saisie: { quantiteSortie?: number | null; dateSortie?: Date | null },
   maintenant: Date = new Date(),
 ): SortieLotPreparee {
-  let quantite = saisie.quantiteSortie ?? lot.quantite
-  if (!(Number.isFinite(quantite) && quantite > 0)) {
+  const saisi = saisie.quantiteSortie ?? lot.quantite
+  if (!(Number.isFinite(saisi) && saisi > 0)) {
     return { ok: false, error: 'Indiquez une quantité supérieure à zéro.', champ: 'quantiteSortie' }
   }
-  if (quantite > lot.quantite + EPSILON) {
+  const quantite = quantiteDuLot(saisi, lot.quantite)
+  if (quantite > lot.quantite) {
     return { ok: false, error: 'La quantité sortie dépasse la quantité disponible du lot.', champ: 'quantiteSortie' }
   }
-  const lotEntier = Math.abs(quantite - lot.quantite) <= EPSILON
-  if (lotEntier) quantite = lot.quantite
+  const lotEntier = quantite === lot.quantite
   const unite = (lot.unite ?? 'kg') as UniteQuantite
   if (unite !== 'kg' && !Number.isInteger(quantite)) {
     return { ok: false, error: `Un nombre entier de ${libelleUniteQuantite(unite, 2)} est attendu.`, champ: 'quantiteSortie' }

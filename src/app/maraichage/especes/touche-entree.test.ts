@@ -55,3 +55,20 @@ describe("Touche Entrée dans les formulaires d'espèce", () => {
     expect(boutonDeLaToucheEntree(await screen.findByLabelText("Nom latin"))).toBe("Enregistrer")
   })
 })
+
+// « Ajouter » depuis Fleurs passait `?type=fleur`, que la page ne lisait pas : la fleur naissait légume.
+describe("Type repris de la liste", () => {
+  afterEach(() => window.history.replaceState(null, "", "/"))
+  const type = async (adresse: string) => {
+    window.history.replaceState(null, "", adresse)
+    render(React.createElement(NewEspecePage))
+    await screen.findByLabelText("Nom de l'espèce *")
+    return screen.getAllByRole("combobox")[0].textContent
+  }
+
+  it("fleur, puis type inconnu : la valeur par défaut", async () => {
+    expect(await type("/maraichage/especes/new?type=fleur")).toMatch(/^Fleur/)
+    cleanup()
+    expect(await type("/maraichage/especes/new?type=inconnu")).toMatch(/^Légume/)
+  })
+})

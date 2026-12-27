@@ -20,6 +20,7 @@
  */
 
 import { etatsStocksLiesDuCatalogue } from '@/lib/boutique/stock-lie-disponible'
+import { formatNombre } from '@/lib/format-utils'
 import type { Prisma, PrismaClient } from "@prisma/client"
 import prisma from "@/lib/prisma"
 import { ensureClientForUser } from "@/lib/comptabilite/ensure-client"
@@ -325,7 +326,7 @@ async function sortirStockLieCommande(
     // Le stock de fruits se reconnaît à l'arbre : renommé depuis, il paraît vide.
     const arbreModifie = restantes.some(({ ligne, lie }) => lie.type === 'fruit' && !catalogue.has(cleStockLie(lie)) && manquantes.some((m) => m.ligneId === ligne.id))
       ? ' Si l’espèce ou la variété de l’arbre a été modifiée depuis la commande, remettez l’ancienne le temps de la livrer.' : ''
-    const detail = manquantes.map((m) => `${m.nom} : ${m.demande} ${m.unite ?? ''} à sortir, ${m.disponible} disponible(s) une fois servi ce que d'autres commandes ont retenu`.replace('  ', ' ')).join(' ; ')
+    const detail = manquantes.map((m) => `${m.nom} : ${formatNombre(m.demande, 3)} ${m.unite ?? ''} à sortir, ${formatNombre(m.disponible, 3)} disponible(s) une fois servi ce que d'autres commandes ont retenu`.replace('  ', ' ')).join(' ; ')
     throw new ErreurCommandeBoutique(
       `Stock insuffisant pour livrer cette commande (${detail}). Enregistrez la production manquante ou corrigez le stock, puis livrez à nouveau.${arbreModifie}`,
     )

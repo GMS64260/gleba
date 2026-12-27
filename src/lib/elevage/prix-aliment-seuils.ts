@@ -16,6 +16,8 @@
  * connue → pas de seuil, pas d'avertissement.
  */
 
+import { formatNombre } from "@/lib/format-utils"
+
 export type CategorieAliment =
   | "granules"
   | "cereales"
@@ -67,7 +69,7 @@ export function verifierPrixAliment(
   return {
     ok: false,
     seuil,
-    message: `Prix inhabituellement élevé pour cette catégorie (${prix.toFixed(2)} €/kg ; ordre de grandeur attendu ≤ ${seuil.toFixed(2)} €/kg). Confirmez-vous ?`,
+    message: `Prix inhabituellement élevé pour cette catégorie (${formatNombre(prix, 2)} €/kg ; ordre de grandeur attendu ≤ ${formatNombre(seuil, 2)} €/kg). Confirmez-vous ?`,
   }
 }
 

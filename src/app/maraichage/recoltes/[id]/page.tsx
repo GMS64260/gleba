@@ -36,6 +36,7 @@ import {
   UNITES_QUANTITE,
   type UniteQuantite,
 } from "@/lib/recolte/projection"
+import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 
 interface RecolteFormData {
   date: string
@@ -46,6 +47,7 @@ interface RecolteFormData {
 }
 
 export default function EditRecoltePage() {
+  const peutEcrire = usePeutEcrire()
   const router = useRouter()
   const params = useParams()
   const recolteId = params.id as string
@@ -243,20 +245,21 @@ export default function EditRecoltePage() {
           </Link>
           <div className="flex items-center gap-2">
             <BarChart3 className="h-6 w-6 text-blue-600" />
-            <h1 className="text-xl font-bold">Modifier récolte #{recolteId}</h1>
+            <h1 className="text-xl font-bold">{peutEcrire ? "Modifier récolte" : "Récolte"} #{recolteId}</h1>
           </div>
         </div>
-        <Button variant="destructive" size="sm" onClick={handleDelete}>
+        {peutEcrire && <Button variant="destructive" size="sm" onClick={handleDelete}>
           <Trash2 className="h-4 w-4 mr-2" />
           Supprimer
-        </Button>
+        </Button>}
       </PageToolbar>
 
       {/* Form */}
       <main className="container mx-auto px-4 py-6 max-w-md">
         <div className="mb-4 flex justify-end"><BoutonPartagerRecolte recolteId={Number(recolteId)} /></div>
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+          <form onSubmit={form.handleSubmit(onSubmit)} onChange={() => setSubmitError(null)} className="space-y-6">
+            <ZoneSaisie espace="space-y-6">
             <Card>
               <CardHeader>
                 <CardTitle>Détails de la récolte</CardTitle>
@@ -363,18 +366,20 @@ export default function EditRecoltePage() {
               </CardContent>
             </Card>
 
+            </ZoneSaisie>
+
             {submitError && (
               <p role="alert" className="text-sm text-red-600">{submitError}</p>
             )}
 
             <div className="flex justify-end gap-4">
               <Link href="/maraichage/recoltes">
-                <Button variant="outline">Annuler</Button>
+                <Button type="button" variant="outline">{peutEcrire ? "Annuler" : "Retour"}</Button>
               </Link>
-              <Button type="submit" disabled={isSubmitting}>
+              {peutEcrire && <Button type="submit" disabled={isSubmitting}>
                 <Save className="h-4 w-4 mr-2" />
                 {isSubmitting ? "Enregistrement..." : "Enregistrer"}
-              </Button>
+              </Button>}
             </div>
           </form>
         </Form>

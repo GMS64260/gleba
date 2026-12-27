@@ -410,7 +410,7 @@ export async function composerAujourdhui(
         etat: d.statut === "HORS_DELAI" ? "critique" : etatPourRetard(retard, { critiqueApres: 0 }),
         titre: `Déclarer ${d.libelle}`,
         meta: [d.organisme, retard > 0 ? `hors délai depuis ${retard} j` : d.joursRestants === 0 ? "dernier jour" : `sous ${d.joursRestants} j`],
-        action: { libelle: "Ouvrir", href: "/elevage?tab=alimentation&sub=registre" },
+        action: { libelle: "Ouvrir", href: `/elevage?tab=alimentation&sub=registre&annee=${annee}` },
         retardJours: retard,
         plancheIds: [],
       })
@@ -429,7 +429,8 @@ export async function composerAujourdhui(
         etat: "ok",
         titre: `Facture ${f.clientNom}`,
         meta: ["brouillon prêt", montant],
-        action: { libelle: "Envoyer", href: "/comptabilite/factures" },
+        // La facture elle-même, quel que soit son exercice : la page s'ouvrait sur les impayées de l'année en cours.
+        action: { libelle: "Ouvrir", href: `/comptabilite/factures?id=${f.id}` },
         retardJours: 0,
         plancheIds: [],
       })
@@ -448,7 +449,7 @@ export async function composerAujourdhui(
       etat: etatPourRetard(retard, { critiqueApres: 30 }),
       titre: `Relancer ${f.clientNom}`,
       meta: [f.numero, `échue depuis ${retard} j`, montantPiece(resteDu, monnaieParFacture.get(f.id) ?? null)],
-      action: { libelle: "Ouvrir", href: "/comptabilite/factures" },
+      action: { libelle: "Ouvrir", href: `/comptabilite/factures?id=${f.id}` },
       retardJours: retard,
       plancheIds: [],
     })

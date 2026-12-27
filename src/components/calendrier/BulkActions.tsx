@@ -13,6 +13,7 @@
 
 import * as React from "react"
 import { CheckCheck, CalendarClock } from "lucide-react"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -40,6 +41,7 @@ export interface BulkActionsProps {
 }
 
 export function BulkActions(props: BulkActionsProps) {
+  const peutEcrire = usePeutEcrire()
   const [open, setOpen] = React.useState(false)
   const [customOpen, setCustomOpen] = React.useState(false)
   const [customDate, setCustomDate] = React.useState("")
@@ -51,7 +53,7 @@ export function BulkActions(props: BulkActionsProps) {
     if (customOpen && !open) champDate.current?.focus()
   }, [customOpen, open])
 
-  if (props.count === 0) return null
+  if (props.count === 0 || !peutEcrire) return null
 
   return (
     <div className="relative flex items-center gap-2">

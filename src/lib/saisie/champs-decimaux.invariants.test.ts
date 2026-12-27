@@ -92,3 +92,23 @@ describe("aucun champ numérique natif dans l'application", () => {
   })
 })
 
+
+/**
+ * Un pas grossier avec un minimum refuse des valeurs justes : minimum 0,01 et
+ * pas 0,1 n'admettent que 0,11, 0,21… et « 0,75 m » ou « 9,715 kg » ne passaient
+ * pas. Le pas ne sert qu'aux flèches : `step="any"`.
+ */
+describe("pas de saisie qui refuse une valeur juste", () => {
+  const racine = join(process.cwd(), "src")
+  it("aucun champ ne combine un minimum et un pas de 0,05, 0,1, 0,25 ou 0,5", () => {
+    const fautes: string[] = []
+    for (const chemin of fichiersTsx(racine)) {
+      const source = readFileSync(chemin, "utf8")
+      for (const m of source.matchAll(/<(?:ChampNombre|ChampDecimal|ChampDecimalNombre|Input)\b[\s\S]*?\/>/g)) {
+        const pas = m[0].match(/\bstep=(?:"|\{)(0\.(?:05|1|25|5))(?:"|\})/)?.[1]
+        if (pas && /\bmin=/.test(m[0])) fautes.push(`${relative(racine, chemin)}:${source.slice(0, m.index).split("\n").length} pas ${pas}`)
+      }
+    }
+    expect(fautes, 'utilisez step="any"').toEqual([])
+  })
+})

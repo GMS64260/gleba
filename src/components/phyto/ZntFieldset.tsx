@@ -14,6 +14,7 @@ import { Waves } from "lucide-react"
 import { Label } from "@/components/ui/label"
 import { ARRETE_PHYTO } from "@/lib/phyto/mentions-legales"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { formatNombre } from "@/lib/format-utils"
 
 interface ZntFieldsetProps {
   /** Distance ZNT effective déclarée par l'opérateur (m). */
@@ -44,7 +45,7 @@ export function ZntFieldset({ distanceM, respectee, onChange, zntProduitM, requi
           <Label className="text-xs">Distance effective (m)</Label>
           <ChampNombre
             min={0}
-            step="0.5"
+            step="any"
             value={distanceM ?? ""}
             onChange={(e) => {
               const v = e.target.value === "" ? null : parseFloat(e.target.value)
@@ -101,7 +102,7 @@ export function ZntFieldset({ distanceM, respectee, onChange, zntProduitM, requi
       </div>
       {zntProduitM != null && (
         <p className="mt-2 text-[10px] text-slate-500 italic">
-          ZNT imposée par l&apos;AMM produit : <strong>{zntProduitM} m</strong>.
+          ZNT imposée par l&apos;AMM produit : <strong>{formatNombre(zntProduitM, 2)} m</strong>.
         </p>
       )}
       {effectif === false && (

@@ -204,12 +204,17 @@ interface EtatPaiement {
   rembourse?: boolean
 }
 
-/** État de la pièce d'après les versements actifs de son dossier : seul ce journal compte, pas l'ordre de saisie. */
+/**
+ * État de la pièce d'après les versements actifs de son dossier : seul ce journal
+ * compte, pas l'ordre de saisie. `modeSansVersement` : le mode à rendre à la
+ * pièce quand l'annulation d'une saisie vide le journal (FB-2XUJ87).
+ */
 export async function projeterEtatReglement(
   db: DbReglement,
   userId: string,
   cible: CibleResolue,
   dossierId: string,
+  modeSansVersement?: string | null,
 ) {
   const versements = await lireVersementsActifs(db, userId, dossierId)
   const regle = versements.reduce((n, v) => n + entierCentimes(v.montantCentimes), 0)
@@ -220,7 +225,7 @@ export async function projeterEtatReglement(
     // Une facture créditée en entier sans rien avoir encaissé est soldée, pas payée.
     paye: cible.type === 'Facture' ? !!solde : regle >= cible.total,
     date: solde?.date ?? null,
-    mode: affiche?.modeReglement,
+    mode: affiche ? affiche.modeReglement : modeSansVersement,
     rembourse: regle === 0 && versements.length > 0,
   })
 }

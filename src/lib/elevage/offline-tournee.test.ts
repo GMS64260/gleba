@@ -136,7 +136,7 @@ describe('ELEV-03 — file des acquittements', () => {
     await t.ajouterOperation(op('A'))
     await t.ajouterOperation(op('A'))
     vi.stubGlobal('fetch', repondre(500))
-    expect(await t.synchroniserOperations()).toEqual({ envoyees: 0, restantes: 1, rejetees: 0 })
+    expect(await t.synchroniserOperations()).toMatchObject({ envoyees: 0, restantes: 1, rejetees: 0 })
     vi.stubGlobal('fetch', repondre(409))
     expect(await t.synchroniserOperations()).toEqual({ envoyees: 1, restantes: 0, rejetees: 0 })
   })
@@ -165,10 +165,23 @@ describe('D92 — une tâche acquittée hors ligne ne se repropose pas', () => {
     await t.sauverTaches(A, [tache('A'), tache('B')])
     await t.ajouterOperation(op('A'))
     vi.stubGlobal('fetch', repondre(404))
-    expect(await t.synchroniserOperations()).toEqual({ envoyees: 0, restantes: 0, rejetees: 1 })
+    expect(await t.synchroniserOperations()).toMatchObject({ envoyees: 0, restantes: 0, rejetees: 1 })
     await t.ajouterOperation(op('B'))
     vi.stubGlobal('fetch', repondre(500))
-    expect(await t.synchroniserOperations()).toEqual({ envoyees: 0, restantes: 1, rejetees: 0 })
+    expect(await t.synchroniserOperations()).toEqual({ envoyees: 0, restantes: 1, rejetees: 0, attente: { statut: 500, message: null } })
+  })
+
+  it('un refus de rôle quitte la file avec sa raison, un abonnement à régler y reste (FB-MEN7W7)', async () => {
+    const t = await charger()
+    await t.sauverTaches(A, [tache('A')])
+    await t.ajouterOperation(op('A'))
+    const refuser = (code: string) => vi.fn(async () => Response.json({ error: `Refus ${code}`, code }, { status: 403 }))
+    vi.stubGlobal('fetch', refuser('FORMULE_INSUFFISANTE'))
+    expect(await t.synchroniserOperations()).toEqual({ envoyees: 0, restantes: 1, rejetees: 0, attente: { statut: 403, message: 'Refus FORMULE_INSUFFISANTE' } })
+    vi.stubGlobal('fetch', refuser('LECTURE_SEULE'))
+    expect(await t.synchroniserOperations()).toEqual({
+      envoyees: 0, restantes: 0, rejetees: 1, refus: [{ clientOperationId: op('A').clientOperationId, message: 'Refus LECTURE_SEULE' }],
+    })
   })
 })
 

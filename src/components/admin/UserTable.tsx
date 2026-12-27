@@ -164,7 +164,7 @@ export function UserTable({ users }: UserTableProps) {
       if (!res.ok) throw new Error("Erreur")
 
       toast({
-        title: `Role modifie en ${newRole}`,
+        title: `Rôle modifié en ${newRole}`,
       })
       router.refresh()
     } catch {
@@ -268,7 +268,7 @@ export function UserTable({ users }: UserTableProps) {
               <TableCell>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="sm" disabled={loading === user.id}>
+                    <Button variant="ghost" size="sm" disabled={loading === user.id} aria-label={`Actions pour ${user.name || user.email}`}>
                       <MoreHorizontal className="h-4 w-4" />
                     </Button>
                   </DropdownMenuTrigger>
@@ -372,6 +372,7 @@ export function UserTable({ users }: UserTableProps) {
               <Button
                 type="button"
                 variant="outline"
+                aria-label="Copier le lien"
                 onClick={() => {
                   navigator.clipboard?.writeText(impersonation.url)
                   toast({ title: "Lien copié" })

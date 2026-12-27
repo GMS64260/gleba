@@ -14,12 +14,17 @@ import {
 import { enCentimes, soldeReglement } from '@/lib/comptabilite/monnaie'
 import { chargerNetsVentesAnnulees, netVenteAnnulee } from '@/lib/comptabilite/commandes-annulees'
 import { deviseDuTerritoire } from '@/lib/territoires'
+import { contientLitteral } from '@/lib/recherche/like'
+import { idsSansAccent } from '@/lib/recherche/sans-accent.server'
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
   const userId = session.user.id,
     q = (request.nextUrl.searchParams.get('q') || '').trim().slice(0, 100)
-  const contient = { contains: q, mode: 'insensitive' as const }
+  const contient = contientLitteral(q)
+  // « helene » retrouve la pièce d'Hélène : un relevé bancaire s'écrit sans accent (même cause que FB-8V5XOQ).
+  const trouves = await idsSansAccent(userId, q, ['facture', 'venteElevage', 'vente', 'client', 'depense'])
+  const parmi = (ids: string[]) => ({ id: { in: ids.map(Number) } })
   // Le solde d'une réservation se règle ici ; son acompte se suit dans Élevage,
   // sauf annulé : il est à rendre (FB-4CN36I). Écarté dans la requête, il ne
   // prend la place d'aucune autre vente.
@@ -36,8 +41,9 @@ export async function GET(request: NextRequest) {
         ...(q
           ? {
               OR: [
-                { numero: { contains: q, mode: 'insensitive' as const } },
-                { clientNom: { contains: q, mode: 'insensitive' as const } },
+                { numero: contient },
+                { clientNom: contient },
+                parmi(trouves.facture),
               ],
             }
           : {}),
@@ -53,8 +59,9 @@ export async function GET(request: NextRequest) {
         ...(q
           ? {
               OR: [
-                { description: { contains: q, mode: 'insensitive' as const } },
-                { client: { contains: q, mode: 'insensitive' as const } },
+                { description: contient },
+                { client: contient },
+                parmi(trouves.venteElevage),
               ],
             }
           : {}),
@@ -82,6 +89,8 @@ export async function GET(request: NextRequest) {
                 { clientNom: contient },
                 { numeroPiece: contient },
                 { client: { is: { userId, nom: contient } } },
+                parmi(trouves.vente),
+                { clientId: { in: trouves.client.map(Number) } },
               ],
             }
           : {}),
@@ -104,6 +113,7 @@ export async function GET(request: NextRequest) {
                 { fournisseurNom: contient },
                 { fournisseurId: contient },
                 { numeroPiece: contient },
+                parmi(trouves.depense),
               ],
             }
           : {}),

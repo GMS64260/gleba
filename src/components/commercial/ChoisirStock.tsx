@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { SelectNatif } from '@/components/ui/select-natif'
 import { cleArticle, type ArticleStockCommercial } from '@/lib/commercial/stock-types'
+import { contientTexte } from '@/lib/recherche/texte'
 
 export function prixHTDuStock(a: ArticleStockCommercial, sansTaxe: boolean) {
   return a.prixTTC == null ? null : Math.round(a.prixTTC / (sansTaxe ? 1 : 1 + a.tauxTVA / 100) * 10000) / 10000
@@ -35,7 +36,8 @@ export function ChoisirStock({ onChoisir, preselection, dateEffet }: { onChoisir
       .finally(() => { if (!controller.signal.aborted) setCharge(false) })
     return () => controller.abort()
   }, [version, preselection, dateEffet])
-  const visibles = articles.filter((a) => `${a.nom} ${a.categorie} ${a.dateLot || ''}`.toLocaleLowerCase('fr-FR').includes(recherche.toLocaleLowerCase('fr-FR')))
+  // La date se cherche comme elle s'affiche, et le numéro du lot comme il est étiqueté.
+  const visibles = articles.filter((a) => contientTexte(`${a.nom} ${a.categorie} ${a.dateLot ? a.dateLot.split('-').reverse().join('/') : ''} ${a.numLot ?? ''}`, recherche))
   const selection = articles.find((a) => cleArticle(a) === choix)
   return <div className="space-y-3 rounded-lg border border-green-200 bg-green-50/50 p-3">
     <p className="font-medium">Ajouter depuis mes stocks</p>

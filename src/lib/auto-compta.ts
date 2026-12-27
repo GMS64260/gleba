@@ -28,6 +28,7 @@ import { cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
 import { suiviReglementActif, synchroniserReglementSource, verifierSuppressionSourceReglee, rattacherReglementsFacture } from '@/lib/comptabilite/suivi-reglement-source'
 import { selectPrixFertilisant, valeurFertilisation } from '@/lib/comptabilite/valorisation-fertilisation'
 import { depensesIntervention, libelleDepenseIntervention, SOURCES_DEPENSE_INTERVENTION, type CoutsIntervention, type DepenseIntervention } from '@/lib/interventions/couts'
+import { formatNombre } from '@/lib/format-utils'
 
 // ============================================================
 // HELPERS
@@ -323,7 +324,7 @@ export async function createVenteFromRecolteArbre(
         userId,
         date,
         categorie: 'fruits',
-        description: `Vente ${arbreNom}${especeNom ? ` (${especeNom})` : ''} - ${recolteArbre.quantite} kg`,
+        description: `Vente ${arbreNom}${especeNom ? ` (${especeNom})` : ''} - ${formatNombre(recolteArbre.quantite, 3)} kg`,
         quantite: recolteArbre.quantite,
         unite: 'kg',
         prixUnitaire: recolteArbre.prixKg || null,
@@ -627,7 +628,7 @@ export async function createVenteFromAbattage(
         userId,
         date,
         categorie: 'viande',
-        description: `Vente abattage - ${animalInfo}${abattage.poidsCarcasse ? ` (${abattage.poidsCarcasse} kg carcasse)` : ''}`,
+        description: `Vente abattage - ${animalInfo}${abattage.poidsCarcasse ? ` (${formatNombre(abattage.poidsCarcasse, 3)} kg carcasse)` : ''}`,
         quantite: abattage.poidsCarcasse || abattage.quantite || null,
         unite: abattage.poidsCarcasse ? 'kg' : 'animal',
         tauxTVA,
@@ -911,7 +912,7 @@ export async function createDepenseFromConsommationAliment(
         userId,
         date: consommation.date ? new Date(consommation.date) : new Date(),
         categorie: 'alimentation',
-        description: `Consommation aliment - ${aliment?.nom || consommation.alimentId} (${consommation.quantite} kg)`,
+        description: `Consommation aliment - ${aliment?.nom || consommation.alimentId} (${formatNombre(consommation.quantite, 3)} kg)`,
         tauxTVA: 10,
         montantHT,
         montantTVA,
@@ -1177,7 +1178,7 @@ export async function createDepenseFromFertilisation(
         userId,
         date: fertilisation.date ? new Date(fertilisation.date) : new Date(),
         categorie: 'intrants',
-        description: `Fertilisation - ${fertilisation.fertilisantId} (${fertilisation.quantite} kg)`,
+        description: `Fertilisation - ${fertilisation.fertilisantId} (${formatNombre(fertilisation.quantite, 3)} kg)`,
         tauxTVA: 20,
         montantHT,
         montantTVA,

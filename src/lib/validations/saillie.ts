@@ -27,6 +27,11 @@ export const updateSaillieSchema = z.object({
   // POSTREVIEW Sprint 5 — Autoriser la modification de la date pour recalculer
   // dateMiseBasAttendue (avant : impossible sans DELETE+POST)
   date: z.coerce.date().optional(),
+  // Proposés par la fiche « Modifier la saillie » : absents d'ici, ils étaient
+  // retirés de l'envoi et la correction était annoncée puis perdue.
+  femelleId: z.coerce.number().int().positive().optional(),
+  maleId: z.coerce.number().int().positive().nullable().optional(),
+  type: z.enum(TYPES_SAILLIE).optional(),
   confirmationGestation: z.coerce.date().nullable().optional(),
   statut: z.enum(STATUTS_SAILLIE).optional(),
   notes: z.string().max(2000).nullable().optional(),

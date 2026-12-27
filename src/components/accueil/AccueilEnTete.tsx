@@ -7,6 +7,7 @@ import { LienNoter } from "@/components/shell/LienNoter"
 import { PageEntete } from "@/components/shell/PageEntete"
 
 import { CLASSES_BOUTON, CLASSES_BOUTON_PRINCIPAL } from "./boutons"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 /**
  * En-tête commun du carnet : date locale et fenêtre de travail en métadonnées,
@@ -41,6 +42,7 @@ export function libelleDate(dateIso: string): string {
 }
 
 export function AccueilEnTete({ date, fenetre, chargementFenetre = false, erreurFenetre = false, sansMeteo = false, temperature, actions, className }: AccueilEnTeteProps) {
+  const peutEcrire = usePeutEcrire()
   return (
     <PageEntete id="aujourdhui" className={className} description={<div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className="min-h-6 font-medium text-encre">
@@ -82,9 +84,9 @@ export function AccueilEnTete({ date, fenetre, chargementFenetre = false, erreur
         <LienNoter className={CLASSES_BOUTON}>
           Noter
         </LienNoter>
-        <Link href="/maraichage/recoltes" className={CLASSES_BOUTON_PRINCIPAL}>
+        {peutEcrire && <Link href="/maraichage/recoltes" className={CLASSES_BOUTON_PRINCIPAL}>
           + Récolte
-        </Link>
+        </Link>}
         {actions}
       </>} />
   )

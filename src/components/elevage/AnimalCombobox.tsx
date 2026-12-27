@@ -10,9 +10,11 @@
 import * as React from "react"
 import { Check, ChevronsUpDown } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { contientTexte } from "@/lib/recherche/texte"
 import { Button } from "@/components/ui/button"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { jourCivilStocke } from "@/lib/jour-civil"
 
 export type AnimalOption = {
   id: number
@@ -38,7 +40,7 @@ export function labelAnimal(a: AnimalOption): string {
   const base = boucle && nom ? `${boucle} — ${nom}` : boucle || nom || `#${a.id}`
   if (!a.statut || a.statut === "actif") return base
   const etat = (a.sexe === "male" ? SORTIE_MASCULIN : SORTIE_FEMININ)[a.statut] ?? "sorti"
-  const date = a.dateSortie ? ` le ${a.dateSortie.slice(0, 10).split("-").reverse().join("/")}` : ""
+  const date = a.dateSortie ? ` le ${(jourCivilStocke(a.dateSortie) ?? "").split("-").reverse().join("/")}` : ""
   return `${base} (${etat}${date})`
 }
 
@@ -85,7 +87,7 @@ export function AnimalCombobox({
         <Command
           filter={(itemValue, search) => {
             // itemValue contient boucle + nom + espèce (voir CommandItem value)
-            return itemValue.toLowerCase().includes(search.toLowerCase()) ? 1 : 0
+            return contientTexte(itemValue, search) ? 1 : 0
           }}
         >
           <CommandInput placeholder={placeholder} className="h-9 text-sm" />

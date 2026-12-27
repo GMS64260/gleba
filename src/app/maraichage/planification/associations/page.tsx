@@ -18,17 +18,21 @@ import { DataTable } from "@/components/tables/DataTable"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
+import { lienPlanche } from "@/lib/planches/lien"
 import { useToast } from "@/hooks/use-toast"
 import { telechargerCsv } from "@/app/maraichage/planification/export-csv"
 import { libelleBilan, lignesCsvVoisinage, texteCulturesVoisines } from "./texte-voisinage"
 
 interface AssociationCulture {
   plancheId: string
+  plancheRef?: string | null
   ilot: string | null
   cultureEspeceId: string | null
   cultureEspeceNom?: string | null
   cultureSemaine: number | null
   planchesVoisines: string[]
+  /** Identifiant de chaque planche voisine, par nom. */
+  refsVoisines?: Record<string, string>
   culturesVoisines: {
     plancheId: string
     especeId: string | null
@@ -45,7 +49,7 @@ const columns: ColumnDef<AssociationCulture>[] = [
     accessorKey: "plancheId",
     header: "Planche",
     cell: ({ row }) => (
-      <Link href={`/maraichage/planches/${encodeURIComponent(row.original.plancheId)}`}>
+      <Link href={lienPlanche(row.original)}>
         <Badge variant="default" className="cursor-pointer">
           {row.original.plancheId}
         </Badge>
@@ -86,7 +90,7 @@ const columns: ColumnDef<AssociationCulture>[] = [
       return (
         <div className="flex flex-wrap gap-1">
           {voisines.map((p) => (
-            <Link key={p} href={`/maraichage/planches/${encodeURIComponent(p)}`}>
+            <Link key={p} href={lienPlanche({ plancheRef: row.original.refsVoisines?.[p], plancheId: p })}>
               <Badge variant="secondary" className="text-xs cursor-pointer hover:bg-slate-200">
                 {p}
               </Badge>
@@ -199,8 +203,8 @@ function AssociationsContent() {
     void fetchData()
   }, [anneePrete, fetchData, chargerAssociations])
 
-  const handleExport = () => {
-    telechargerCsv(`associations-${annee}.csv`, lignesCsvVoisinage(data))
+  const handleExport = (lignes: AssociationCulture[]) => {
+    telechargerCsv(`associations-${annee}.csv`, lignesCsvVoisinage(lignes))
   }
 
   return (

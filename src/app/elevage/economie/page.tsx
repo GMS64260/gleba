@@ -1,17 +1,22 @@
 "use client"
 
 import { useDevise } from "@/hooks/use-devise"
-import { formatMontantDevise } from "@/lib/format-utils"
+import { formatNombre, formatMontantDevise } from "@/lib/format-utils"
 
 import * as React from "react"
 import Link from "next/link"
 import { ArrowLeft, AlertTriangle, CheckCircle2 } from "lucide-react"
 import { AppHeader } from "@/components/shell/AppHeader"
+import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
+import { getAvailableYears } from "@/components/year-selector"
+import { resolveDashboardYear } from "@/lib/dashboard-year"
+import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 
 type Atelier = { code: string; libelle: string; effectif: number; couts: { total: number }; revenus: { total: number }; marge: number; production: { oeufs: number; litresLivres: number; kgCarcasse: number; kgMiel?: number }; metriques: { coutParOeuf: number | null; coutParKgCarcasse: number | null; coutParLitre: number | null; coutParKgMiel?: number | null } }
 type Rapprochement = { mois: number; litresLivres: number; litresPayes: number; ecartLitres: number; montantHT: number; statut: string }
@@ -28,6 +33,8 @@ const coutUnitaire = (atelier: Atelier, formatUnitaire: (value: number) => strin
   if (coutParKgMiel != null) parts.push(`${formatUnitaire(coutParKgMiel)} / kg de miel`)
   return parts.length ? parts.join(" · ") : "—"
 }
+/** Année choisie en tête du module d'élevage, dans le navigateur. */
+const CLE_ANNEE_ELEVAGE = "gleba_elevage_year"
 const mois = ["Jan.", "Fév.", "Mars", "Avr.", "Mai", "Juin", "Juil.", "Août", "Sept.", "Oct.", "Nov.", "Déc."]
 
 export default function EconomieElevagePage() {
@@ -43,7 +50,30 @@ export default function EconomieElevagePage() {
   const [contrat, setContrat] = React.useState({ client: "", production: "", dateDebut: "", dateFin: "", prix: "" })
   const refreshAdmin = React.useCallback(() => fetch('/api/elevage/administration').then(r => r.json()).then(r => setAdmin(r.data)), [])
   React.useEffect(() => { refreshAdmin().catch(() => undefined) }, [refreshAdmin])
+  // L'année du module d'élevage vaut aussi ici, et celle d'un lien l'emporte :
+  // sous un en-tête réglé sur l'an dernier, la page ouvrait les marges de l'année.
+  const [anneeLue, setAnneeLue] = React.useState(false)
   React.useEffect(() => {
+    let memoire: string | null = null
+    try { memoire = lireAnneeMemorisee(localStorage.getItem(CLE_ANNEE_ELEVAGE)) } catch { /* stockage indisponible : année en cours */ }
+    setAnnee(resolveDashboardYear({
+      queryValue: new URLSearchParams(window.location.search).get("annee"),
+      storedValue: memoire,
+      fallbackYear: new Date().getFullYear(),
+      allowedYears: getAvailableYears(),
+    }))
+    setAnneeLue(true)
+  }, [])
+  const changerAnnee = (valeur: number) => {
+    setAnnee(valeur)
+    if (!getAvailableYears().includes(valeur)) return
+    try { localStorage.setItem(CLE_ANNEE_ELEVAGE, anneeAMemoriser(valeur)) } catch { /* stockage indisponible */ }
+    const params = new URLSearchParams(window.location.search)
+    params.set("annee", String(valeur))
+    updateDashboardSearchParams(params, "replace")
+  }
+  React.useEffect(() => {
+    if (!anneeLue) return
     const controller = new AbortController()
     setLoading(true)
     setErreurAdmin(erreur => (erreur?.entity === 'analyse' ? null : erreur))
@@ -63,7 +93,7 @@ export default function EconomieElevagePage() {
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [annee])
+  }, [annee, anneeLue])
   // Un refus s'affiche et laisse la saisie en place : il était avalé et le
   // formulaire vidé (D174). Un seul envoi à la fois : un double clic créait
   // deux fois la même échéance (D175).
@@ -99,7 +129,7 @@ export default function EconomieElevagePage() {
     <main className="mx-auto max-w-7xl p-4 space-y-4">
       <div className="flex items-center justify-between gap-3">
         <div><h1 className="text-2xl font-bold">Économie de l’élevage</h1><p className="text-sm text-muted-foreground">Marges par atelier et contrôle de la paie du lait.</p></div>
-        <div className="flex gap-2"><ChampNombre entier aria-label="Année" className="w-24" value={annee} onChange={e => setAnnee(Number(e.target.value))} /><Button asChild variant="outline"><Link href="/elevage"><ArrowLeft className="h-4 w-4 mr-1" />Retour</Link></Button></div>
+        <div className="flex gap-2"><ChampNombre entier aria-label="Année" className="w-24" value={annee} onChange={e => changerAnnee(Number(e.target.value))} /><Button asChild variant="outline"><Link href="/elevage"><ArrowLeft className="h-4 w-4 mr-1" />Retour</Link></Button></div>
       </div>
       {erreurAdmin?.entity === 'analyse' ? <Card role="alert"><CardContent className="p-8 text-center text-red-700">Année {annee} : {erreurAdmin.message}</CardContent></Card> : loading || !analyse ? <Card><CardContent className="p-8 text-center">Calcul en cours…</CardContent></Card> : <>
         <div className="grid gap-3 sm:grid-cols-3">
@@ -108,8 +138,9 @@ export default function EconomieElevagePage() {
           <Card><CardHeader><CardTitle className="text-sm">Marge</CardTitle></CardHeader><CardContent className={`text-2xl font-bold ${analyse.stats.margeGlobale < 0 ? "text-red-600" : "text-emerald-700"}`}>{formatMontant(analyse.stats.margeGlobale)}</CardContent></Card>
         </div>
         <Card><CardHeader><CardTitle>Ateliers</CardTitle></CardHeader><CardContent className="p-0"><Table><TableHeader><TableRow><TableHead>Atelier</TableHead><TableHead className="text-right">Effectif</TableHead><TableHead className="text-right">Coûts</TableHead><TableHead className="text-right">Revenus</TableHead><TableHead className="text-right">Marge</TableHead><TableHead className="text-right">Coût unitaire</TableHead></TableRow></TableHeader><TableBody>{analyse.ateliers.map(a => <TableRow key={a.code}><TableCell className="font-medium">{a.libelle}</TableCell><TableCell className="text-right">{a.effectif || "—"}</TableCell><TableCell className="text-right">{formatMontant(a.couts.total)}</TableCell><TableCell className="text-right">{formatMontant(a.revenus.total)}</TableCell><TableCell className={`text-right font-semibold ${a.marge < 0 ? "text-red-600" : "text-emerald-700"}`}>{formatMontant(a.marge)}</TableCell><TableCell className="text-right whitespace-nowrap text-sm text-muted-foreground">{coutUnitaire(a, formatUnitaire)}</TableCell></TableRow>)}</TableBody></Table></CardContent></Card>
-        <Card><CardHeader><CardTitle>Rapprochement livraisons / paies du lait</CardTitle></CardHeader><CardContent className="p-0"><Table><TableHeader><TableRow><TableHead>Mois</TableHead><TableHead className="text-right">Livré</TableHead><TableHead className="text-right">Payé</TableHead><TableHead className="text-right">Écart</TableHead><TableHead className="text-right">Montant HT</TableHead><TableHead>Contrôle</TableHead></TableRow></TableHeader><TableBody>{analyse.rapprochementLait.filter(r => r.litresLivres || r.litresPayes).map(r => <TableRow key={r.mois}><TableCell>{mois[r.mois - 1]}</TableCell><TableCell className="text-right">{r.litresLivres} L</TableCell><TableCell className="text-right">{r.litresPayes} L</TableCell><TableCell className="text-right">{r.ecartLitres} L</TableCell><TableCell className="text-right">{formatMontant(r.montantHT)}</TableCell><TableCell>{r.statut === "ok" ? <span className="text-emerald-700 flex gap-1"><CheckCircle2 className="h-4 w-4" />OK</span> : <span className="text-amber-700 flex gap-1"><AlertTriangle className="h-4 w-4" />À vérifier</span>}</TableCell></TableRow>)}</TableBody></Table></CardContent></Card>
+        <Card><CardHeader><CardTitle>Rapprochement livraisons / paies du lait</CardTitle></CardHeader><CardContent className="p-0"><Table><TableHeader><TableRow><TableHead>Mois</TableHead><TableHead className="text-right">Livré</TableHead><TableHead className="text-right">Payé</TableHead><TableHead className="text-right">Écart</TableHead><TableHead className="text-right">Montant HT</TableHead><TableHead>Contrôle</TableHead></TableRow></TableHeader><TableBody>{analyse.rapprochementLait.filter(r => r.litresLivres || r.litresPayes).map(r => <TableRow key={r.mois}><TableCell>{mois[r.mois - 1]}</TableCell><TableCell className="text-right">{formatNombre(r.litresLivres, 3)} L</TableCell><TableCell className="text-right">{formatNombre(r.litresPayes, 3)} L</TableCell><TableCell className="text-right">{formatNombre(r.ecartLitres, 3)} L</TableCell><TableCell className="text-right">{formatMontant(r.montantHT)}</TableCell><TableCell>{r.statut === "ok" ? <span className="text-emerald-700 flex gap-1"><CheckCircle2 className="h-4 w-4" />OK</span> : <span className="text-amber-700 flex gap-1"><AlertTriangle className="h-4 w-4" />À vérifier</span>}</TableCell></TableRow>)}</TableBody></Table></CardContent></Card>
         <Card><CardHeader><CardTitle>Méthode de calcul</CardTitle></CardHeader><CardContent className="space-y-1 text-sm text-muted-foreground">{Object.values(analyse.methode).map(text => <p key={text}>• {text}</p>)}</CardContent></Card>
+        <ZoneSaisie espace="space-y-4">
         <div className="grid gap-4 lg:grid-cols-2">
           <Card><CardHeader><CardTitle>Échéances et aides</CardTitle></CardHeader><CardContent className="space-y-3">
             <form className="grid gap-2 sm:grid-cols-4" onSubmit={async e => { e.preventDefault(); if (await createAdmin({ entity: 'echeance', ...echeance })) setEcheance({ libelle: '', categorie: 'PAC', dateEcheance: '' }) }}>
@@ -134,6 +165,7 @@ export default function EconomieElevagePage() {
             {admin.contrats.map(item => <div key={item.id} className="flex justify-between border-t pt-2 text-sm"><span>{item.client} · {item.production}</span><span>{item.dateFin ? `fin ${new Date(item.dateFin).toLocaleDateString('fr-FR')}` : 'sans échéance'}</span></div>)}
           </CardContent></Card>
         </div>
+        </ZoneSaisie>
       </>}
     </main>
   </div>

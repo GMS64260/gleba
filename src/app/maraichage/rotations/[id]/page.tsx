@@ -36,11 +36,13 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
+import { decoderSegment } from "@/lib/segment-adresse"
 import { nomAffichableItpAvecFenetre } from "@/lib/itp-label"
 import { confirmDialog } from "@/lib/global-dialog"
 import { MESSAGE_FICHE_NON_ENREGISTREE, envoyerFiche, useVersionFiche } from "@/hooks/use-version-fiche"
 import { updateRotationSchema, type UpdateRotationInput } from "@/lib/validations"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
+import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 
 interface ITP {
   id: string
@@ -85,12 +87,13 @@ interface RotationData {
 export default function EditRotationPage() {
   const router = useRouter()
   const params = useParams()
-  const id = decodeURIComponent(params.id as string)
+  const id = decoderSegment(params.id as string)
   const { toast } = useToast()
   const { data: session } = useSession()
   // Référentiel global : seul un administrateur peut modifier ou supprimer le
   // plan (la route répond 403 aux autres) ; rattacher ses planches reste ouvert.
   const peutModifier = session?.user?.role === "ADMIN"
+  const peutEcrire = usePeutEcrire()
 
   const [isLoading, setIsLoading] = React.useState(true)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
@@ -355,6 +358,8 @@ export default function EditRotationPage() {
       <main className="container mx-auto px-4 py-6 max-w-3xl">
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+            {/* Le texte du bas arrivait après la saisie : la fiche se dit verrouillée dès le haut. */}
+            <ZoneSaisie espace="space-y-6" permis={peutModifier} phrase={`Ce plan de rotation est partagé entre toutes les fermes : il se consulte seulement.${peutEcrire ? " Cochez plus bas les planches qui le suivent." : ""}`}>
             {/* Identification */}
             <Card>
               <CardHeader>
@@ -501,6 +506,36 @@ export default function EditRotationPage() {
               </CardContent>
             </Card>
 
+            {/* Notes */}
+            <Card>
+              <CardHeader>
+                <CardTitle>Notes</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <FormField
+                  control={form.control}
+                  name="notes"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormControl>
+                        <Textarea
+                          placeholder="Notes, objectifs de la rotation..."
+                          className="min-h-[100px]"
+                          {...field}
+                          value={field.value ?? ""}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </CardContent>
+            </Card>
+
+            </ZoneSaisie>
+
+            {/* Rattacher ses planches suit le droit d'écrire ordinaire, pas celui du plan. */}
+            <ZoneSaisie espace="space-y-6">
             {/* Planches utilisant cette rotation (PROMPT 12 — gestion multi-planches) */}
             <Card>
               <CardHeader>
@@ -577,32 +612,7 @@ export default function EditRotationPage() {
                 </div>
               </CardContent>
             </Card>
-
-            {/* Notes */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Notes</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <FormField
-                  control={form.control}
-                  name="notes"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormControl>
-                        <Textarea
-                          placeholder="Notes, objectifs de la rotation..."
-                          className="min-h-[100px]"
-                          {...field}
-                          value={field.value ?? ""}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </CardContent>
-            </Card>
+            </ZoneSaisie>
 
             {/* Actions */}
             {peutModifier ? (
@@ -632,8 +642,8 @@ export default function EditRotationPage() {
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-muted-foreground">
-                  Les plans de rotation sont un référentiel partagé, géré par l&apos;équipe Gleba : vous
-                  pouvez y rattacher vos planches, pas modifier le plan.
+                  Les plans de rotation sont un référentiel partagé, géré par l&apos;équipe Gleba
+                  {peutEcrire ? " : vous pouvez y rattacher vos planches, pas modifier le plan." : "."}
                 </p>
                 <Link href="/maraichage/rotations">
                   <Button variant="outline" type="button">

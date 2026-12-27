@@ -17,6 +17,7 @@ import { applicateurPhyto } from "@/lib/tracabilite/projection-phyto"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
 import { classifierProduitHeuristique } from "@/lib/tracabilite/registre-phyto"
 import { celluleCsv } from "@/lib/csv-cellule"
+import { contientTexte } from "@/lib/recherche/texte"
 import { METHODES_OBSERVATION_REGISTRE } from "@/lib/tracabilite/conformite-observation-phyto"
 import { lireContexteRegistre, type ContexteRegistre, type LigneAvecContexte, type ReferencesLieu } from "@/lib/tracabilite/contexte-registre"
 import { LIBELLES_SOURCE, type SourceRegistre } from "@/lib/tracabilite/historique-phyto"
@@ -26,6 +27,7 @@ import {
   mentionsSemences,
   typeUtilisation,
 } from "@/lib/tracabilite/utilisation-semences"
+import { formatNombrePdf } from "@/lib/format-utils"
 
 type Format = "pdf" | "csv"
 
@@ -63,7 +65,7 @@ export async function GET(request: NextRequest) {
   const userId = session!.user.id
   // DEV3 #2 — filtres supplémentaires (méthode + recherche produit)
   const methodeFilter = sp.get("methode")
-  const produitFilter = sp.get("produit")?.toLowerCase()
+  const produitFilter = sp.get("produit")
 
   const [user, exploitation, interventions, observations, operationsArbres] = await Promise.all([
     prisma.user.findUnique({
@@ -231,7 +233,7 @@ export async function GET(request: NextRequest) {
       substance: i.substancesActives ?? ref?.substanceActive ?? null,
       classification: ref?.classification ?? null,
       autoriseAB: ref?.autoriseAB ?? null,
-      dose: i.doseAppliquee != null ? `${i.doseAppliquee} ${i.uniteDose ?? ""}`.trim() : null,
+      dose: i.doseAppliquee != null ? `${formatNombrePdf(i.doseAppliquee, 6)} ${i.uniteDose ?? ""}`.trim() : null,
       doseValeur: i.doseAppliquee ?? null,
       doseUnite: i.uniteDose ?? null,
       volumeBouillie: i.volumeBouillieLHa ?? null,
@@ -279,7 +281,7 @@ export async function GET(request: NextRequest) {
     substance: null as string | null,
     classification: o.methodeTraitement ?? null,
     autoriseAB: null as boolean | null,
-    dose: o.doseAppliquee != null ? `${o.doseAppliquee} ${o.uniteDose ?? ""}`.trim() : null,
+    dose: o.doseAppliquee != null ? `${formatNombrePdf(o.doseAppliquee, 6)} ${o.uniteDose ?? ""}`.trim() : null,
     doseValeur: o.doseAppliquee ?? null,
     doseUnite: o.uniteDose ?? null,
     volumeBouillie: o.volumeBouillieLHa ?? null,
@@ -319,7 +321,7 @@ export async function GET(request: NextRequest) {
       substance: null as string | null,
       classification,
       autoriseAB: null as boolean | null,
-      dose: op.quantite != null ? `${op.quantite} ${op.unite ?? ""}`.trim() : null,
+      dose: op.quantite != null ? `${formatNombrePdf(op.quantite, 6)} ${op.unite ?? ""}`.trim() : null,
       doseValeur: op.quantite ?? null,
       doseUnite: op.unite ?? null,
       volumeBouillie: null as number | null,
@@ -346,7 +348,7 @@ export async function GET(request: NextRequest) {
   const lignes = [...lignesIntervention, ...lignesObservation, ...lignesOperation]
     .filter((l) => !especeId || l.espece === especeId)
     .filter((l) => !methodeFilter || l.methode === methodeFilter)
-    .filter((l) => !produitFilter || (l.produit?.toLowerCase().includes(produitFilter)))
+    .filter((l) => !produitFilter || contientTexte(l.produit, produitFilter))
     .sort((a, b) => a.date.localeCompare(b.date))
 
   // Rectifications et suppressions (arrêté du 24 décembre 2025, art. 3 :
@@ -485,9 +487,9 @@ function texteEtatOriginal(r: Rectification): string {
     `utilisé le ${e.dateUtilisation}${e.horaires ? ` (${e.horaires})` : ""}`,
     `${e.produit ?? "—"}${e.amm ? ` (AMM ${e.amm})` : ""}`,
     semences && e.substancesActives ? `substance(s) : ${e.substancesActives}` : null,
-    e.dose != null ? `${e.dose} ${e.unite ?? ""}`.trim() : null,
-    e.surfaceHa != null ? `${e.surfaceHa} ha` : null,
-    e.surfaceSemeeHa != null ? `surface semée : ${e.surfaceSemeeHa} ha` : null,
+    e.dose != null ? `${formatNombrePdf(e.dose, 6)} ${e.unite ?? ""}`.trim() : null,
+    e.surfaceHa != null ? `${formatNombrePdf(e.surfaceHa, 4)} ha` : null,
+    e.surfaceSemeeHa != null ? `surface semée : ${formatNombrePdf(e.surfaceSemeeHa, 4)} ha` : null,
     e.quantiteSemencesTexte ? `quantité traitée : ${e.quantiteSemencesTexte}` : null,
     e.densiteSemisTexte ? `densité : ${e.densiteSemisTexte}` : null,
     semences && e.numLot ? `lot ${e.numLot}` : null,
@@ -962,13 +964,13 @@ async function buildPdf(
         culture: `${culture}${l.stadeBBCH ? ` (BBCH ${l.stadeBBCH})` : ""}`,
         localisation: localisation || "—",
         bio: ouiNon(l.conduiteBio) ?? "—",
-        surfaceHa: l.surfaceHa != null ? String(l.surfaceHa) : l.surfaceSemeeHa != null ? `${l.surfaceSemeeHa} (semée)` : "—",
+        surfaceHa: l.surfaceHa != null ? formatNombrePdf(Number(l.surfaceHa), 4) : l.surfaceSemeeHa != null ? `${formatNombrePdf(Number(l.surfaceSemeeHa), 4)} (semée)` : "—",
         cible: String(l.cible ?? "—"),
         produit: produitAmm,
         substance: String(l.substance ?? "—"),
         classification: String(l.classification ?? "—"),
         dose: String(l.dose ?? "—"),
-        volumeBouillie: l.volumeBouillie != null ? String(l.volumeBouillie) : "—",
+        volumeBouillie: l.volumeBouillie != null ? formatNombrePdf(Number(l.volumeBouillie), 3) : "—",
         dar: l.dar != null ? `${l.dar}${"darIndicatif" in l && l.darIndicatif ? " (indicatif)" : ""}` : "—",
         meteo,
         operateur: operateurCol,

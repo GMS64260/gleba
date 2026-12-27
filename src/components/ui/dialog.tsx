@@ -4,6 +4,7 @@ import * as React from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { X } from "lucide-react"
 
+import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { cn } from "@/lib/utils"
 import {
   SignalDescriptionContext,
@@ -36,8 +37,15 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
 
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => {
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
+    /**
+     * Dialogue qui se lit, ou qui n'écrit rien dans l'exploitation (avis, forum,
+     * compte, confirmation). Sans elle, un accès en consultation trouve le
+     * dialogue expliqué et verrouillé avant d'y saisir quoi que ce soit.
+     */
+    lecture?: boolean
+  }
+>(({ className, children, lecture = false, ...props }, ref) => {
   // Sans DialogDescription rendue : aria-describedby={undefined} (cmv29k7ub).
   const { signaler, ariaDescribedBy } = usePresenceDescription(props)
   return (
@@ -61,7 +69,8 @@ const DialogContent = React.forwardRef<
         {...props}
       >
         <SignalDescriptionContext.Provider value={signaler}>
-          {children}
+          {/* Marge à droite de l'avis : la place de la croix. */}
+          {lecture ? children : <ZoneSaisie classeAvis="mr-6">{children}</ZoneSaisie>}
         </SignalDescriptionContext.Provider>
         <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
           <X className="h-4 w-4" />

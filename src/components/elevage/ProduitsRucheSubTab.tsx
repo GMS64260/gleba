@@ -34,6 +34,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import {
   PRODUITS_RUCHE,
@@ -45,6 +46,7 @@ import { todayLocalISO } from "@/lib/format-utils"
 import { rangeeAilleurs } from "@/lib/rangement-annee"
 import { confirmDialog } from "@/lib/global-dialog"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { jourCivilStocke } from "@/lib/jour-civil"
 
 interface ProductionRuche {
   /** Version de fiche, renvoyée à la modification. */
@@ -146,6 +148,7 @@ const formatQuantite = (quantite: number) =>
   quantite.toLocaleString("fr-FR", { maximumFractionDigits: 3 })
 
 export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
+  const peutEcrire = usePeutEcrire()
   const effectiveYear = year ?? new Date().getFullYear()
   const { toast } = useToast()
   const [isLoading, setIsLoading] = React.useState(true)
@@ -204,7 +207,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
     setEditingId(production.id)
     versionLigne.retenir(production)
     setFormData({
-      date: production.date.slice(0, 10),
+      date: jourCivilStocke(production.date) ?? "",
       produit: production.produit,
       quantite: String(production.quantite),
       unite: production.unite,
@@ -352,6 +355,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
         variant="ghost"
         size="icon"
         aria-label={`Supprimer la récolte de ${PRODUITS_RUCHE_LABELS[production.produit]}`}
+        disabled={!peutEcrire}
         onClick={() => handleDelete(production.id)}
       >
         <Trash2 className="h-4 w-4 text-red-600" />
@@ -445,6 +449,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                   <Input
                     id="sortie-ruche-date"
                     type="date"
+                    max={todayLocalISO()}
                     required
                     value={sortieData.date}
                     onChange={(event) => setSortieData((current) => ({
@@ -812,7 +817,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                   variant="ghost"
                   size="icon"
                   aria-label="Supprimer la sortie et restaurer le stock"
-                  disabled={mouvement.documentCommercial} onClick={() => handleDeleteSortie(mouvement.operationId)}
+                  disabled={!peutEcrire || mouvement.documentCommercial} onClick={() => handleDeleteSortie(mouvement.operationId)}
                 >
                   <Trash2 className="h-4 w-4 text-red-600" />
                 </Button>

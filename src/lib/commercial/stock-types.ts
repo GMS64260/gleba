@@ -20,6 +20,8 @@ export interface ArticleStockCommercial {
   statutBio: string | null
   href: string
   dateLot?: string
+  /** Numéro porté par l'étiquette du lot, cherché dans la liste mais absent du nom. */
+  numLot?: string
   /** Regroupement des lots d'un même produit (type de fromage, espèce et variété de fruits) : la boutique le vend sans désigner le lot. */
   groupe?: string
   /** Pièces encore entières d'un lot de fromage sorti en partie au poids ; absent quand le compte fait foi. La boutique en ligne ne vend que celles-là. */

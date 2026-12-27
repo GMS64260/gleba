@@ -9,6 +9,7 @@ import { CultureHistory, PlancheHistory as PlancheHistoryType } from '@/lib/rota
 import { FamilyBadge } from './RotationBadge'
 import { format } from 'date-fns'
 import { fr } from 'date-fns/locale'
+import { formatNombre } from '@/lib/format-utils'
 
 interface PlancheHistoryProps {
   plancheId: string
@@ -165,9 +166,9 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
                       {formatDate(f.date)}
                     </td>
                     <td className="px-4 py-2 text-sm text-slate-900">{f.fertilisantNom}</td>
-                    <td className="px-4 py-2 text-sm text-slate-900">{f.quantite} kg</td>
+                    <td className="px-4 py-2 text-sm text-slate-900">{formatNombre(f.quantite, 3)} kg</td>
                     <td className="px-4 py-2 text-sm text-slate-500">
-                      {f.n ?? '-'}-{f.p ?? '-'}-{f.k ?? '-'}
+                      {[f.n, f.p, f.k].map((v) => (v == null ? '?' : formatNombre(v, 2))).join('-')}
                     </td>
                   </tr>
                 ))}
@@ -214,7 +215,7 @@ function CultureCard({ culture }: { culture: CultureHistory }) {
       {culture.recoltes.length > 0 && (
         <div className="shrink-0 text-right">
           <div className="text-lg font-semibold text-green-600">
-            {culture.totalRecolteTexte ?? `${culture.totalRecolte} kg`}
+            {culture.totalRecolteTexte ?? `${formatNombre(culture.totalRecolte, 3)} kg`}
           </div>
           <div className="text-xs text-slate-500">
             {culture.nombreRecoltes ?? culture.recoltes.length} récolte{(culture.nombreRecoltes ?? culture.recoltes.length) > 1 ? 's' : ''}

@@ -107,6 +107,12 @@ describe('GET /api/elevage/animaux/[id] — soins du lot fusionnés', () => {
     expect(data.soins[1].viaLot).toBeUndefined()
   })
 
+  it('un abattage annulé ne figure pas dans l’historique de l’animal', async () => {
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, lotId: null, soins: [] })
+    await callGet()
+    expect(mocks.animalFindFirst.mock.calls[0][0].include.abattages).toEqual({ where: { annule: false } })
+  })
+
   it('rend tout le carnet : ni l’include ni la fusion ne bornent les soins à 20', async () => {
     const soinsAnimal = Array.from({ length: 25 }, (_, i) => ({
       id: i + 1,
@@ -349,6 +355,21 @@ describe('sorties et filiation — /api/elevage/animaux/[id]', () => {
     const data = mocks.animalUpdate.mock.calls[0][0].data
     expect(data.dateSortie).toEqual(new Date('2026-03-15'))
     expect(data.causeSortie).toBe('Mort')
+  })
+
+  it("refuse (422) un décès, un abattage ou une vente datés d'avance, mais laisse noter la vente de demain (FB-Z6ZX12)", async () => {
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, statut: 'actif', dateSortie: null, dateArrivee: new Date('2026-01-10'), notes: null })
+    const dansDixJours = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10)
+
+    const refus = await callPatch({ statut: 'mort', dateSortie: dansDixJours, causeSortie: 'Mort' })
+    expect(refus.status).toBe(422)
+    expect((await refus.json()).error).toContain("au plus tard aujourd'hui")
+    expect((await callPatch({ statut: 'abattu', dateSortie: dansDixJours, causeSortie: 'Abattage' })).status).toBe(422)
+    expect((await callPatch({ statut: 'vendu', dateSortie: dansDixJours, causeSortie: 'Vente' })).status).toBe(422)
+    expect(mocks.animalUpdate).not.toHaveBeenCalled()
+
+    const demain = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
+    expect((await callPatch({ statut: 'vendu', dateSortie: demain, causeSortie: 'Vente' })).status).toBe(200)
   })
 
   it("refuse (422) un décès daté avant l'arrivée de l'animal, sans rien écrire (D278)", async () => {

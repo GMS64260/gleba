@@ -26,6 +26,7 @@ import { EVENEMENT_OUVRIR_RECHERCHE, ouvrirAssistant, ouvrirNouvelleIntervention
 import { useRouter, usePathname } from "next/navigation"
 import { Command } from "cmdk"
 import { Search, Loader2, ArrowRight } from "lucide-react"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 interface SearchItem {
   id: string
@@ -41,6 +42,7 @@ export function GlobalSearch() {
   const { acces } = useAccesService()
   const router = useRouter()
   const pathname = usePathname()
+  const peutEcrire = usePeutEcrire()
   const [open, setOpen] = React.useState(false)
   const [query, setQuery] = React.useState("")
   /** Dernière réponse, avec le texte cherché : une autre saisie est encore en attente. */
@@ -245,7 +247,7 @@ export function GlobalSearch() {
                     { id: "plan", label: "Ouvrir le plan de la ferme", sub: "Planches, arbres, objets", href: "/jardin" },
                     // Ticket QA cmv4zb9yy — le calendrier lunaire complet vit sur la page Météo (2026-10-12).
                     { id: "lune", label: "Calendrier lunaire", sub: "Phase du jour, jours feuille, fruit, racine, fleur", href: LIEN_CALENDRIER_LUNAIRE },
-                  ].filter(action => action.id === "assistant" ? acces?.ia : Boolean(acces && (!action.href || operationPermise(acces, action.href, "GET")))).map((a) => (
+                  ].filter(action => peutEcrire || !["tache", "recolte", "intervention"].includes(action.id)).filter(action => action.id === "assistant" ? acces?.ia : Boolean(acces && (!action.href || operationPermise(acces, action.href, "GET")))).map((a) => (
                     <Command.Item
                       key={a.id}
                       value={`action ${a.label} ${a.sub}`}

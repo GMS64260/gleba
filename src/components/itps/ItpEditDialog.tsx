@@ -98,7 +98,7 @@ export function ItpEditDialog({
     const decalageLu = decalageDansLAnnee(itp, decalage)
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent lecture className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{nomAffichableItp(itp)}</DialogTitle>
             <DialogDescription>

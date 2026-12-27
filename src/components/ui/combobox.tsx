@@ -1,7 +1,9 @@
 "use client"
 
 import * as React from "react"
+import { defaultFilter } from "cmdk"
 import { Check } from "lucide-react"
+import { normalizeReferentielKey } from "@/lib/normalize"
 import { cn } from "@/lib/utils"
 import {
   Command,
@@ -16,6 +18,10 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+
+/** Le classement habituel de la liste, sans tenir compte des accents ni des tirets. */
+const classerSansAccent = (libelle: string, saisie: string) =>
+  defaultFilter(normalizeReferentielKey(libelle), normalizeReferentielKey(saisie))
 
 export interface ComboboxOption {
   value: string
@@ -102,7 +108,7 @@ export function Combobox({
           champ.focus({ preventScroll: true })
         }}
       >
-        <Command shouldFilter={true}>
+        <Command filter={classerSansAccent}>
           <CommandInput
             value={inputValue}
             onValueChange={(v) => {

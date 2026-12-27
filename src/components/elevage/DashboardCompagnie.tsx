@@ -17,6 +17,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { PawPrint, Baby, HeartPulse, Stethoscope, Search, Plus } from "lucide-react"
+import { echeanceSoinAFaire } from "@/lib/elevage/echeances-soins"
 import { useFiliereSelection, filiereMatch } from "@/lib/elevage/filiere-context"
 import { FILIERE_LABELS, type Filiere } from "@/lib/elevage/filiere"
 import { kpiCardClass, kpiSubtleClass } from "@/lib/kpi-theme"
@@ -99,8 +100,10 @@ export function DashboardCompagnie({ year }: { year: number }) {
   const petitsVivants = statsNaissances.totalVivants
   const gestantes = sailliesF.filter((s) => s.statut === "Gestante")
   const misesBasAVenir = gestantes.filter((s) => s.dateMiseBasAttendue && new Date(s.dateMiseBasAttendue) >= auj)
-  const rappels = soinsF.filter((s) => !s.fait && s.datePrevue && new Date(s.datePrevue) >= auj)
-  const rappelsEnRetard = soinsF.filter((s) => !s.fait && s.datePrevue && new Date(s.datePrevue) < auj)
+  // Un soin à faire sans rappel est dû à sa propre date : sans elle, il n'apparaissait nulle part ici.
+  const echeance = (s: Row) => new Date(echeanceSoinAFaire(s) ?? 0)
+  const rappels = soinsF.filter((s) => !s.fait && echeance(s) >= auj)
+  const rappelsEnRetard = soinsF.filter((s) => !s.fait && echeance(s) < auj)
 
   const label = filiereSel !== "toutes" ? FILIERE_LABELS[filiereSel as Filiere] : "Compagnie"
   const dateLabel = auj.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })
@@ -228,10 +231,10 @@ export function DashboardCompagnie({ year }: { year: number }) {
           <CardContent className="pt-0">
             <ul className="text-sm divide-y">
               {[...rappelsEnRetard, ...rappels]
-                .sort((a, b) => new Date(a.datePrevue).getTime() - new Date(b.datePrevue).getTime())
+                .sort((a, b) => echeance(a).getTime() - echeance(b).getTime())
                 .slice(0, 10)
                 .map((s) => {
-                  const enRetard = new Date(s.datePrevue) < auj
+                  const enRetard = echeance(s) < auj
                   return (
                     <li key={s.id} className="flex items-center justify-between py-1.5">
                       <span>
@@ -239,7 +242,7 @@ export function DashboardCompagnie({ year }: { year: number }) {
                         <span className="text-muted-foreground"> · {s.type}{s.produit ? ` (${s.produit})` : ""}</span>
                       </span>
                       <span className={enRetard ? "text-red-700 font-medium" : "text-muted-foreground"}>
-                        {new Date(s.datePrevue).toLocaleDateString("fr-FR")}
+                        {echeance(s).toLocaleDateString("fr-FR")}
                       </span>
                     </li>
                   )

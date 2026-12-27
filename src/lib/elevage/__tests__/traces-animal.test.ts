@@ -58,6 +58,14 @@ describe('compterTracesAnimal', () => {
     expect(aDesTracesAnimal(traces)).toBe(false)
   })
 
+  it('ne compte ni une vente ni un abattage annulés', async () => {
+    const base = baseFactice()
+    await compterTracesAnimal(base as never, 7, 'user-1')
+    for (const table of [base.venteProduit, base.abattage]) {
+      expect(table.count).toHaveBeenCalledWith({ where: { userId: 'user-1', animalId: 7, annule: false } })
+    }
+  })
+
   it('ne compte pas l’affectation initiale que la création écrit seule', async () => {
     const traces = await compterTracesAnimal(
       baseFactice({ mouvementCheptel: 1 }, 1) as never,

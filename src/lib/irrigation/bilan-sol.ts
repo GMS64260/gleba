@@ -608,7 +608,7 @@ export function bilanReserveSol(e: EntreeBilanSol): ResultatBilanSol {
       ? dernierApport.mm === null
         ? `dernier arrosage noté le ${formatJour(dernierApport.date)}`
         : `dernier arrosage le ${formatJour(dernierApport.date)} (${formatNombre(dernierApport.mm, 1)} mm au sol)`
-      : `dernière pluie utile ${dernierApport.mm} mm le ${formatJour(dernierApport.date)}`
+      : `dernière pluie utile ${dernierApport.mm === null ? '?' : formatNombre(dernierApport.mm, 1)} mm le ${formatJour(dernierApport.date)}`
     : `aucun apport notable depuis ${depuis}`
   const reserve = taux < 1
     ? `réserve facile consommée à ${Math.round(taux * 100)} % (${Math.round(depletion)} mm sur ${Math.round(raw)} mm)`

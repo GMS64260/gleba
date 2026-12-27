@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { convertirQuantitePharmacie } from '@/lib/elevage/unite-pharmacie'
+import { formatNombre } from '@/lib/format-utils'
 
 const schema = z.object({
   produitId: z.string().min(1),
@@ -118,7 +119,7 @@ export async function PATCH(request: NextRequest) {
   if (rebut) {
     const jour = new Date().toLocaleDateString('fr-FR')
     data.quantite = 0
-    data.notes = [stock.notes, `Mis au rebut le ${jour} (${stock.quantite} ${stock.unite} restants).`].filter(Boolean).join('\n')
+    data.notes = [stock.notes, `Mis au rebut le ${jour} (${formatNombre(Number(stock.quantite), 3)} ${stock.unite} restants).`].filter(Boolean).join('\n')
   }
   if (Object.keys(data).length === 0) return NextResponse.json({ error: 'Aucune modification' }, { status: 400 })
   const maj = await prisma.stockMedicamentElevage.update({

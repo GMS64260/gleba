@@ -30,12 +30,18 @@ const fr = (d: Date) => `${String(d.getDate()).padStart(2, "0")}/${String(d.getM
 describe.skipIf(!active)("retards et tâches du jour des notifications", () => {
   let userId = ""
   let especeId = ""
+  const comptes: string[] = []
   beforeEach(async () => {
     userId = randomUUID()
+    comptes.push(userId)
     await prisma.user.create({ data: { id: userId, email: `${userId}@example.invalid` } })
     especeId = (await prisma.espece.create({ data: { userId, nom: "Tomate" } })).id
   })
-  afterAll(() => prisma.$disconnect())
+  // Une « Tomate » laissée ici était prise pour celle du catalogue par une autre suite.
+  afterAll(async () => {
+    await prisma.user.deleteMany({ where: { id: { in: comptes } } })
+    await prisma.$disconnect()
+  })
   const culture = (data: object) => prisma.culture.create({ data: { userId, especeId, annee: new Date().getFullYear(), ...data } })
   const compterEcran = async () => {
     const debut = jourCalcule(0)

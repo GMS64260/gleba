@@ -72,7 +72,7 @@ export function ChampsStockVariete({ valeurs, onChange, catalogueVerrouille = fa
             <Label htmlFor={`${id}-nbGrainesG`}>Graines/gramme</Label>
             <ChampNombre
               id={`${id}-nbGrainesG`}
-              step="0.1"
+              step="any"
               min="0"
               value={valeurs.nbGrainesG}
               onChange={(e) => onChange("nbGrainesG", e.target.value)}
@@ -139,7 +139,7 @@ export function ChampsStockVariete({ valeurs, onChange, catalogueVerrouille = fa
             <Label htmlFor={`${id}-stockGraines`} title="Mon stock de graines, en grammes">Poids (g)</Label>
             <ChampNombre
               id={`${id}-stockGraines`}
-              step="0.1"
+              step="any"
               min="0"
               value={valeurs.stockGraines}
               onChange={(e) => onChange("stockGraines", e.target.value)}

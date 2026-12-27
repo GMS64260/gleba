@@ -21,6 +21,7 @@ import { TuileElevage } from "./TuileElevage"
 import { TuileCarte, TuileJournal, TuileRaccourcis, TuileStocks, TuileTresorerie, TuileVentes, TuileVerger } from "./TuilesCatalogue"
 import { TuilePlan, TuilePlanVide } from "./TuilePlan"
 import { TuileSemaine } from "./TuileSemaine"
+import { ContexteDroitEcriture } from "@/components/exploitation/ZoneSaisie"
 import type { ElementAujourdhui, PlanVignetteDonnees } from "@/lib/accueil/types"
 
 const element = (p: Partial<ElementAujourdhui> & Pick<ElementAujourdhui, "id" | "etat" | "titre">): ElementAujourdhui => ({
@@ -371,5 +372,27 @@ describe("tuiles du catalogue", () => {
     expect(carte).toContain("<polygon")
     expect(carte).toContain("1 parcelle · 0,5 ha")
     expect(carte).toContain("Le Clos")
+  })
+})
+
+describe("accueil d'un accès en consultation (FB-MEN7W7)", () => {
+  const consulter = (noeud: React.ReactElement) => renderToStaticMarkup(createElement(ContexteDroitEcriture.Provider, { value: false }, noeud))
+
+  it("ne propose aucune saisie, et garde la lecture", () => {
+    expect(consulter(createElement(AccueilEnTete, { date: "2026-08-17", fenetre: null }))).not.toMatch(/Noter|Récolte/)
+    const raccourcis = consulter(createElement(TuileRaccourcis, { modules: ["maraichage", "verger", "elevage", "comptabilite"] }))
+    expect(raccourcis).not.toMatch(/Noter|nouvelle=1|action=nouveau|tab=saisie|href="\/taches"/)
+    expect(raccourcis).toContain("href=")
+    expect(consulter(createElement(TuileJournal, { chargement: false, journal: { entrees: [] } }))).not.toContain("Noter une intervention")
+  })
+
+  it("une ligne du jour s'ouvre au lieu de se marquer faite", () => {
+    const html = consulter(createElement(TuileAujourdhui, {
+      elements: [element({ id: "m", etat: "attention", titre: "Semis carotte", action: { libelle: "Fait", href: "/taches", mutation: { methode: "PATCH", url: "/api/cultures/1", corps: {} } } as never })],
+      sourcesEnErreur: [], chargement: false, erreur: null,
+    }))
+    expect(html).toContain("Semis carotte")
+    expect(html).toMatch(/<a [^>]*href="\/taches"[^>]*>[^<]*Ouvrir/)
+    expect(html).not.toContain("Fait</button>")
   })
 })

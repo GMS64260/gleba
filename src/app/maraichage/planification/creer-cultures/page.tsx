@@ -26,6 +26,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { Skeleton } from "@/components/ui/skeleton"
+import { lienPlanche } from "@/lib/planches/lien"
 import { useToast } from "@/hooks/use-toast"
 import { formatNombre } from "@/lib/format-utils"
 
@@ -293,7 +294,7 @@ function CreerCulturesContent() {
                       ) : null}
                       <div className="min-w-0 flex-1">
                         <p className="font-medium">
-                          <Link href={`/maraichage/planches/${encodeURIComponent(e.plancheId)}`} className="underline-offset-2 hover:underline">
+                          <Link href={lienPlanche(e)} className="underline-offset-2 hover:underline">
                             {e.plancheId}
                           </Link>
                           {" · "}étape {e.rotationAnnee}/{e.rotationNbAnnees} : {e.itineraireIndisponible ? "itinéraire indisponible" : e.especeNom ?? e.especeId ?? "espèce inconnue"}
@@ -417,7 +418,7 @@ function CreerCulturesContent() {
                           />
                         </TableCell>
                         <TableCell>
-                          <Link href={`/maraichage/planches/${encodeURIComponent(c.plancheId)}`}>
+                          <Link href={lienPlanche(c)}>
                             <Badge variant="outline" className="cursor-pointer hover:bg-slate-100">
                               {c.plancheId}
                             </Badge>

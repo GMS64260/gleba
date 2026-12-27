@@ -113,7 +113,18 @@ export const GanttRow = React.memo(function GanttRow({
             />
           )}
           <div className="min-w-0 flex-1">
-            <div className="font-medium text-sm truncate">{nomAffichableItp(itp)}</div>
+            {isEditable ? (
+              // Pour le clavier : son clic remonte à la ligne, qui ouvre la modification.
+              <button
+                type="button"
+                title="Modifier cet itinéraire"
+                className="block max-w-full truncate rounded text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {nomAffichableItp(itp)}
+              </button>
+            ) : (
+              <div className="font-medium text-sm truncate">{nomAffichableItp(itp)}</div>
+            )}
             {itp.especeId && (
               <div className="text-xs text-muted-foreground truncate">{itp.espece?.nom ?? itp.espece?.id ?? itp.especeId}</div>
             )}

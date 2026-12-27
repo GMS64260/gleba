@@ -261,7 +261,7 @@ export async function POST(request: NextRequest) {
       // Unicité globale sur le nom (exact + "mou").
       const existing = await prisma.espece.findUnique({ where: { id: nomSaisi } })
       if (existing) {
-        return NextResponse.json({ error: `L'espece "${nomSaisi}" existe déjà` }, { status: 409 })
+        return NextResponse.json({ error: `L'espèce "${nomSaisi}" existe déjà` }, { status: 409 })
       }
       const officiels = await prisma.espece.findMany({
         where: { userId: null },
@@ -271,7 +271,7 @@ export async function POST(request: NextRequest) {
       if (conflit) {
         return NextResponse.json(
           {
-            error: `Une espece similaire existe déjà : "${conflit.id}". Si c'est la même espece, utilisez-la ; sinon, choisissez un nom plus distinctif.`,
+            error: `Une espèce similaire existe déjà : "${conflit.id}". Si c'est la même espèce, utilisez-la ; sinon, choisissez un nom plus distinctif.`,
             conflit: conflit.id,
           },
           { status: 409 }

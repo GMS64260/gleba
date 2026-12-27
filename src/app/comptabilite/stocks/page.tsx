@@ -178,7 +178,7 @@ export default function StocksPage() {
                 <SelectItem value="autre">Autres stocks</SelectItem>
               </SelectContent>
             </Select>
-            <Button variant="outline" size="sm" onClick={fetchData}><RefreshCw className="h-4 w-4" /></Button>
+            <Button variant="outline" size="sm" onClick={fetchData} aria-label="Actualiser" title="Actualiser"><RefreshCw className="h-4 w-4" /></Button>
           </div>
         </div>
       </header>
@@ -310,7 +310,6 @@ export default function StocksPage() {
           </Card>
         )}
 
-        {stats && !isLoading && alertesSeulement && filteredStocks.length === 0 && <p className="rounded-lg border bg-white p-5 text-sm text-muted-foreground">Aucun article sous le seuil minimum pour ce filtre.</p>}
         {illisible && !isLoading && (
           <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">Impossible de charger les stocks. Actualisez la page.</p>
         )}
@@ -377,7 +376,10 @@ export default function StocksPage() {
             {!illisible && Object.keys(stocksByCategory).length === 0 && (
               <Card>
                 <CardContent className="py-8 text-center text-muted-foreground">
-                  Aucun stock enregistré
+                  {/* Un filtre sans article n'est pas un stock vide (FB-1SJ7DV). */}
+                  {stocks.length === 0 ? "Aucun stock enregistré"
+                    : alertesSeulement ? "Aucun article sous le seuil minimum pour ce filtre."
+                    : "Aucun article dans ce module."}
                 </CardContent>
               </Card>
             )}

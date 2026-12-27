@@ -37,6 +37,7 @@ import {
   Pencil,
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { EchecChargement } from "./EchecChargement"
 import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/hooks/use-version-fiche"
 import { ImageUploader } from "@/components/ui/image-uploader"
@@ -47,7 +48,7 @@ import { EpiFieldset } from "@/components/phyto/EpiFieldset"
 import { ZntFieldset } from "@/components/phyto/ZntFieldset"
 import { ExportPhytoButton } from "@/components/phyto/ExportPhytoButton"
 import { CuivreCounterCard } from "@/components/phyto/CuivreCounterCard"
-import { todayLocalISO } from '@/lib/format-utils'
+import { formatNombre, todayLocalISO } from '@/lib/format-utils'
 import { doitSignalerSansPollinisateur } from "@/lib/pollinisation"
 import {
   AIDE_COMPATIBILITE_FLORAISON,
@@ -64,6 +65,7 @@ import { observationAuRegistre } from "@/lib/tracabilite/historique-phyto"
 import { DarField } from "@/components/phyto/DarField"
 import { MotifRectificationField } from "@/components/phyto/MotifRectificationField"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { jourCivilStocke } from "@/lib/jour-civil"
 
 interface Arbre {
   id: number
@@ -161,6 +163,14 @@ const TYPES_OBS = [
   { value: "vigueur", label: "Vigueur", color: "bg-green-100 text-green-700" },
 ]
 
+/** Nom d'une observation, pour les boutons-icônes de sa ligne : « Maladie, Pommier du fond, 12/02/2026 ». */
+const nomObservation = (obs: Observation) =>
+  [
+    TYPES_OBS.find((t) => t.value === obs.type)?.label ?? obs.type,
+    obs.arbre.nom,
+    new Date(obs.date).toLocaleDateString("fr-FR"),
+  ].join(", ")
+
 const GRAVITES = [
   { value: "faible", label: "Faible", color: "bg-green-100 text-green-700" },
   { value: "moyenne", label: "Moyenne", color: "bg-yellow-100 text-yellow-700" },
@@ -213,6 +223,7 @@ export function SanteTab() {
 // ============================================================
 
 function ObservationsSubTab() {
+  const peutEcrire = usePeutEcrire()
   const router = useRouter()
   const { toast } = useToast()
   const [observations, setObservations] = React.useState<Observation[]>([])
@@ -294,7 +305,7 @@ function ObservationsSubTab() {
     setEditingObs(obs)
     setFormData({
       arbreId: obs.arbreId.toString(),
-      date: obs.date.split("T")[0],
+      date: jourCivilStocke(obs.date) ?? "",
       type: obs.type,
       symptome: obs.symptome || "",
       diagnostic: obs.diagnostic || "",
@@ -513,7 +524,7 @@ function ObservationsSubTab() {
           ) : observations.length === 0 ? (
             <div className="p-8 text-center text-muted-foreground">
               <HeartPulse className="h-8 w-8 mx-auto mb-2 opacity-50" />
-              <p>Aucune observation</p>
+              <p>{[filterType, filterGravite, filterResolu].some((f) => f !== "all") ? "Aucune observation pour ces filtres" : "Aucune observation"}</p>
             </div>
           ) : (
             <Table>
@@ -549,7 +560,11 @@ function ObservationsSubTab() {
                         <Button
                           variant="ghost"
                           size="sm"
+                          disabled={!peutEcrire}
                           onClick={() => toggleResolu(obs)}
+                          aria-pressed={obs.resolu}
+                          aria-label={`Résolu : ${nomObservation(obs)}`}
+                          title={obs.resolu ? "Rouvrir cette observation" : "Marquer comme résolu"}
                           className={obs.resolu ? "text-green-600" : "text-slate-400"}
                         >
                           {obs.resolu ? <Check className="h-4 w-4" /> : <X className="h-4 w-4" />}
@@ -561,16 +576,17 @@ function ObservationsSubTab() {
                           <Button
                             variant="ghost"
                             size="sm"
+                            disabled={!peutEcrire}
                             onClick={() => triggerTraitement(obs)}
                             title="Déclencher un traitement phyto pré-rempli"
                           >
                             <Shield className="h-4 w-4 text-orange-600" />
                           </Button>
                         )}
-                        <Button variant="ghost" size="sm" onClick={() => openEdit(obs)}>
+                        <Button variant="ghost" size="sm" onClick={() => openEdit(obs)} aria-label={`Modifier : ${nomObservation(obs)}`}>
                           <Pencil className="h-4 w-4 text-lime-600" />
                         </Button>
-                        <Button variant="ghost" size="sm" onClick={() => handleDelete(obs.id)}>
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => handleDelete(obs.id)} aria-label={`Supprimer : ${nomObservation(obs)}`}>
                           <Trash2 className="h-4 w-4 text-red-500" />
                         </Button>
                       </TableCell>
@@ -910,6 +926,8 @@ function RegistrePhytoSubTab() {
   const [addWeather, setAddWeather] = React.useState<WeatherData>(EMPTY_WEATHER)
   const [addEpi, setAddEpi] = React.useState<string[]>([])
   const [parcelles, setParcelles] = React.useState<{ id: string; nom: string }[]>([])
+  // Un traitement ajouté ou rectifié change le cumul : le compteur cuivre se relit.
+  const [versionCuivre, setVersionCuivre] = React.useState(0)
 
   // Charge la liste des parcelles pour le dropdown
   React.useEffect(() => {
@@ -1146,6 +1164,7 @@ function RegistrePhytoSubTab() {
         setEditingObs(null)
         toast({ title: "Traitement mis à jour" })
         fetchData()
+        setVersionCuivre((v) => v + 1)
       } else {
         const conflit = await conflitDansDialogue(res, editingObs)
         if (conflit) {
@@ -1239,6 +1258,7 @@ function RegistrePhytoSubTab() {
         setAddEpi([])
         toast({ title: "Traitement enregistré" })
         fetchData()
+        setVersionCuivre((v) => v + 1)
       } else {
         // Bug R22 : échec rendu VISIBLE et actionnable (le dialog reste ouvert) —
         // avant, la liste des champs manquants passait en titre tronqué peu lisible.
@@ -1314,7 +1334,7 @@ function RegistrePhytoSubTab() {
       </Card>
 
       {/* DEV3 #7 — Widget compteur cuivre Bio (plafonds 4 kg/ha/an et 28 kg/ha/7 ans) */}
-      <CuivreCounterCard />
+      <CuivreCounterCard version={versionCuivre} />
 
       {/* Stats */}
       <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
@@ -1434,7 +1454,7 @@ function RegistrePhytoSubTab() {
                         )}
                       </TableCell>
                       <TableCell className="text-sm">
-                        {obs.doseAppliquee ? `${obs.doseAppliquee} ${obs.uniteDose || ""}` : needsDose ? (
+                        {obs.doseAppliquee ? `${formatNombre(obs.doseAppliquee, 6)} ${obs.uniteDose || ""}` : needsDose ? (
                           <Badge variant="destructive" className="text-xs">Manquant</Badge>
                         ) : (
                           <span className="text-xs text-muted-foreground">—</span>
@@ -1454,7 +1474,7 @@ function RegistrePhytoSubTab() {
                             du registre à l'écran. */}
                         {obs.zntDistanceM != null || obs.zntRespectee != null ? (
                           <span className="text-sm whitespace-nowrap">
-                            {obs.zntDistanceM != null ? `${obs.zntDistanceM} m` : ""}
+                            {obs.zntDistanceM != null ? `${formatNombre(obs.zntDistanceM, 2)} m` : ""}
                             {obs.zntRespectee != null && (
                               <Badge
                                 variant="outline"
@@ -1472,7 +1492,7 @@ function RegistrePhytoSubTab() {
                         {/* id < 0 = pseudo-ligne issue d'une OperationArbre :
                             pas éditable via l'API observations. */}
                         {obs.id > 0 && (
-                          <Button variant="ghost" size="sm" onClick={() => openEdit(obs)}>
+                          <Button variant="ghost" size="sm" onClick={() => openEdit(obs)} aria-label={`Modifier le traitement : ${nomObservation(obs)}`}>
                             <Pencil className="h-4 w-4 text-lime-600" />
                           </Button>
                         )}
@@ -1561,7 +1581,7 @@ function RegistrePhytoSubTab() {
                     </Label>
                     <ChampNombre
                       id="edition-surface-ha"
-                      step="0.01"
+                      step="any"
                       min="0"
                       value={editForm.surfaceTraiteeHa}
                       onChange={(e) => setEditForm({ ...editForm, surfaceTraiteeHa: e.target.value })}
@@ -1705,7 +1725,7 @@ function RegistrePhytoSubTab() {
               <Card>
                 <CardContent className="pt-4">
                   <Label htmlFor="ajout-surface-traitee">Surface traitée (ha) <span className="text-red-600">*</span></Label>
-                  <ChampNombre id="ajout-surface-traitee" step="0.01" min="0" value={addForm.surfaceTraiteeHa}
+                  <ChampNombre id="ajout-surface-traitee" step="any" min="0" value={addForm.surfaceTraiteeHa}
                     onChange={(e) => setAddForm((f) => majBouillie({ ...f, surfaceTraiteeHa: e.target.value }))} placeholder="0.5" />
                 </CardContent>
               </Card>
@@ -1802,6 +1822,7 @@ function RegistrePhytoSubTab() {
 // ============================================================
 
 function PollinisationSubTab() {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [data, setData] = React.useState<PollinisationData | null>(null)
   const [loading, setLoading] = React.useState(true)
@@ -2165,6 +2186,7 @@ function PollinisationSubTab() {
                                 type="button"
                                 className="ml-1 text-muted-foreground hover:text-red-600"
                                 title="Supprimer cette association"
+                                disabled={!peutEcrire}
                                 onClick={async () => {
                                   if (await confirmDialog("Supprimer cette association de pollinisation ?")) {
                                     handleDelete(p.id)

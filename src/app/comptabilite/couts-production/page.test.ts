@@ -78,6 +78,31 @@ describe('« Répartition des coûts » (FB-4JHEVT)', () => {
   })
 })
 
+describe('tri des colonnes (FB-PIY8QW)', () => {
+  const entete = (nom: string) => screen.getByRole('columnheader', { name: nom })
+  const especes = () => screen.getAllByRole('button', { name: /^Détail des cultures de/ }).map((b) => b.getAttribute('aria-label')!.split(' de ')[1])
+
+  it('se fait par un bouton de l’en-tête, qui dit la colonne et le sens', async () => {
+    await afficher(reponse({ coutSemences: 2 }, [
+      espece({ especeId: 'a', especeNom: 'Ail', revenus: 10, surface: 30 }),
+      espece({ especeId: 'b', especeNom: 'Betterave', revenus: 50, surface: 5 }),
+    ]))
+    expect([especes(), entete('Revenus').getAttribute('aria-sort')]).toEqual([['Betterave', 'Ail'], 'descending'])
+
+    const bouton = within(entete('Surface (m²)')).getByRole('button')
+    bouton.focus()
+    fireEvent.click(bouton)
+    expect(especes()).toEqual(['Ail', 'Betterave'])
+    expect(entete('Surface (m²)').getAttribute('aria-sort')).toBe('descending')
+    // Une seule colonne se dit triée, et le clavier garde sa place.
+    expect(entete('Revenus').hasAttribute('aria-sort')).toBe(false)
+    expect(document.activeElement).toBe(bouton)
+
+    fireEvent.click(bouton)
+    expect([especes(), entete('Surface (m²)').getAttribute('aria-sort')]).toEqual([['Betterave', 'Ail'], 'ascending'])
+  })
+})
+
 describe('rentabilité par espèce', () => {
   const ligneTomate = () => screen.getByRole('button', { name: 'Détail des cultures de Tomate' }).closest('tr')!
 
@@ -131,5 +156,34 @@ describe('rentabilité par espèce', () => {
   it('un coût de semences sûr ne demande rien', async () => {
     await afficher(reponse({ coutSemences: 2 }, [espece()], [culture(1)]))
     expect(screen.queryByText(/^Coût des semences/)).toBeNull()
+  })
+
+  it('trie par nom affiché, accents compris, dans les deux sens (FB-MOTQG6)', async () => {
+    const noms = () => screen.getAllByRole('button', { name: /^Détail des cultures de/ }).map((b) => b.getAttribute('aria-label')!.replace('Détail des cultures de ', ''))
+    await afficher(reponse({ coutSemences: 2 }, [
+      espece({ especeId: 'zz-1', especeNom: 'Aubergine', revenus: 10 }), espece({ especeId: 'aa-2', especeNom: 'Oignon', revenus: 30 }), espece({ especeId: 'mm-3', especeNom: 'Épinard', revenus: 20 }),
+    ]))
+    const entete = screen.getByRole('button', { name: /^Espèce/ })
+    fireEvent.click(entete)
+    const premier = noms()
+    fireEvent.click(entete)
+    expect([premier, noms()]).toEqual(expect.arrayContaining([['Aubergine', 'Épinard', 'Oignon'], ['Oignon', 'Épinard', 'Aubergine']]))
+  })
+})
+
+describe('taux de marge sans recette (FB-9IVY7V)', () => {
+  const carte = () => propre(screen.getByText('Marge %', { selector: '.text-sm' }).closest('.rounded-xl')!.textContent)
+
+  it('ne juge pas la rentabilité d’une année sans vente', async () => {
+    const sans = reponse({ coutVerger: 120 })
+    await afficher({ ...sans, totaux: { ...sans.totaux, margePercent: null } })
+    expect(carte()).toBe('Marge %—Sans recette, le taux ne se calcule pas')
+    expect(document.body.textContent).not.toContain('Rentabilité faible')
+  })
+
+  it('garde l’alerte d’une vraie perte', async () => {
+    const perte = reponse({ coutVerger: 120 })
+    await afficher({ ...perte, totaux: { ...perte.totaux, revenus: 100, margePercent: -20 } })
+    expect(carte()).toBe('Marge %-20 %Rentabilité faible')
   })
 })

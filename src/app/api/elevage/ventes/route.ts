@@ -42,6 +42,8 @@ import { verifierPointageDetaille } from '@/lib/comptabilite/suivi-reglement-sou
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { invalidateKpi } from '@/lib/kpi'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { jourChange } from '@/lib/elevage/chronologie'
+import { MESSAGE_VENTE_FUTURE, venteTropEnAvance } from '@/lib/interventions/date-realisee'
 import { corpsLaitIndisponible, estVenteEnLitres, jourParis, LaitIndisponibleError, verifierDisponibiliteLait } from '@/lib/elevage/bilan-lait'
 import { CODE_FROMAGE_LAIT_ECARTE } from '@/lib/elevage/lait-indisponible'
 import {
@@ -59,7 +61,9 @@ import {
   tauxTvaVenteProduitParDefaut,
 } from '@/lib/elevage/produits-ruche'
 import { libelleTypeVente } from '@/lib/elevage/types-vente'
+import { formatNombre } from '@/lib/format-utils'
 import { avertissementAttenteLaitVente } from '@/lib/elevage/avertissement-lait-vente'
+import { STATUT_ACTIF, effacementSortieSiActif } from '@/lib/elevage/sortie-animal'
 
 // Plafond d'une vente unitaire, à la saisie comme à la correction.
 const SEUIL_VENTE_PRODUIT = 100_000
@@ -167,6 +171,7 @@ export async function POST(request: NextRequest) {
     }
 
     const { date, type, description, quantite, unite, prixUnitaire, client, destinationId, paye, tauxTVA, cessionGratuite } = parsed.data
+    if (date && venteTropEnAvance(date)) return NextResponse.json({ error: MESSAGE_VENTE_FUTURE, champ: 'date' }, { status: 422 })
     const tauxTVAFinal = tauxTVA ?? tauxTvaVenteProduitParDefaut(type)
     let notes = parsed.data.notes ?? null
     // Au centime : 0,347 kg × 24,90 € donnait 8,6403 €, repris tel quel par le
@@ -291,7 +296,7 @@ export async function POST(request: NextRequest) {
     if (prixTotal > SEUIL_VENTE_PRODUIT) {
       return NextResponse.json(
         {
-          error: `Saisie aberrante : ${quantite} ${unite ?? 'unités'} × ${prixUnitaire} € = ${prixTotal.toFixed(2)} €. Au-dessus de ${SEUIL_VENTE_PRODUIT} €, contactez l'administrateur ou découpez la saisie.`,
+          error: `Saisie aberrante : ${formatNombre(quantite, 3)} ${unite ?? 'unités'} × ${formatNombre(prixUnitaire, 2)} € = ${formatNombre(prixTotal, 2)} €. Au-dessus de ${formatNombre(SEUIL_VENTE_PRODUIT)} €, contactez l'administrateur ou découpez la saisie.`,
         },
         { status: 400 }
       )
@@ -548,7 +553,7 @@ export async function DELETE(request: NextRequest) {
         if (!autreVente) {
           await tx.animal.updateMany({
             where: { id: courante.animalId, userId: session.user.id, statut: 'vendu' },
-            data: { statut: 'actif', dateSortie: null, causeSortie: null },
+            data: { statut: STATUT_ACTIF, ...effacementSortieSiActif(STATUT_ACTIF) },
           })
         }
       }
@@ -663,6 +668,8 @@ export async function PATCH(request: NextRequest) {
     if (body.date !== undefined) {
       const date = new Date(body.date)
       if (!Number.isFinite(date.getTime())) return NextResponse.json({ error: 'Date invalide' }, { status: 400 })
+      // Seulement si le jour change : une vente déjà datée d'avance reste modifiable.
+      if (venteTropEnAvance(date) && jourChange(date, existing.date)) return NextResponse.json({ error: MESSAGE_VENTE_FUTURE, champ: 'date' }, { status: 422 })
       updateData.date = date
     }
     if (body.type !== undefined) {
@@ -715,7 +722,7 @@ export async function PATCH(request: NextRequest) {
     }
     if (updateData.prixTotal !== undefined && updateData.prixTotal > SEUIL_VENTE_PRODUIT) {
       return NextResponse.json(
-        { error: `Saisie aberrante : le total de ${updateData.prixTotal.toFixed(2)} € dépasse ${SEUIL_VENTE_PRODUIT} €. Découpez la saisie.` },
+        { error: `Saisie aberrante : le total de ${formatNombre(updateData.prixTotal, 2)} € dépasse ${formatNombre(SEUIL_VENTE_PRODUIT)} €. Découpez la saisie.` },
         { status: 400 },
       )
     }

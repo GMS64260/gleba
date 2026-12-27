@@ -119,3 +119,33 @@ it('écran TVA : la taxe déduite d’un taux supposé est chiffrée, avec quoi 
   expect((await screen.findByText(/À vérifier : 30,00 € de TVA déductible, sur 2 dépenses/)).textContent).toContain('Comparez avec vos factures d’achat (Comptabilité > Transactions)')
   expect(screen.getByRole('link', { name: 'Voir ces dépenses' }).getAttribute('href')).toBe('/comptabilite/transactions?tab=depenses&taux=suppose')
 })
+
+const avecCoutsInternes = {
+  ...stats,
+  depensesParModuleParDevise: [{ monnaie: 'EUR', parModule: modules(12.25, 60) }],
+  coherenceCheck: { depensesAnalytiques: 12.25, depensesAnalytiquesParDevise: [{ monnaie: 'EUR', total: 12.25, count: 1 }] },
+}
+const servir = (servies: object) => {
+  const habituel = vi.mocked(fetch).getMockImplementation()!
+  vi.mocked(fetch).mockImplementation(async (url, init) => String(url).startsWith('/api/comptabilite/stats?')
+    ? Response.json({ stats: servies, charts: { mensuel: [], revenusParCategorie: [], depensesParCategorie: [], parModule: [] } })
+    : habituel(url, init))
+}
+
+it('compte de résultat : les modules se rapprochent des dépenses totales, coûts internes nommés (FB-II0WUB)', async () => {
+  servir(avecCoutsInternes)
+  const lignes = await exporter(0)
+  const debut = lignes.indexOf('Total des modules;EUR;72,25')
+  expect(lignes.slice(debut, debut + 3)).toEqual([
+    'Total des modules;EUR;72,25',
+    'Dont coûts internes (soins, aliments, fertilisation);EUR;12,25',
+    'Dépenses totales;EUR;60,00',
+  ])
+  expect(lignes[debut + 3]).toContain('ils ne comptent pas dans les dépenses totales')
+  expect(lignes.some((l) => l.startsWith('Écart non expliqué'))).toBe(false)
+})
+
+it('compte de résultat : un écart que les coûts internes n’expliquent pas est dit', async () => {
+  servir({ ...avecCoutsInternes, coherenceCheck: { depensesAnalytiques: 10, depensesAnalytiquesParDevise: [{ monnaie: 'EUR', total: 10, count: 1 }] } })
+  expect(await exporter(0)).toContain('Écart non expliqué;EUR;2,25')
+})

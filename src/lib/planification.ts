@@ -268,6 +268,7 @@ export interface BesoinPlant {
   aCommander: number
   cultures: {
     plancheId: string
+    plancheRef?: string | null
     surface: number
     nbPlants: number
   }[]
@@ -275,12 +276,16 @@ export interface BesoinPlant {
 
 export interface AssociationCulture {
   plancheId: string
+  /** Identifiant de la planche (voir `CulturePrevue.plancheRef`). */
+  plancheRef?: string | null
   ilot: string | null
   cultureEspeceId: string | null
   /** Nom de l'espèce : l'identifiant d'une espèce personnelle est technique. */
   cultureEspeceNom?: string | null
   cultureSemaine: number | null
   planchesVoisines: string[]
+  /** Identifiant de chaque planche voisine, par nom. */
+  refsVoisines?: Record<string, string>
   culturesVoisines: {
     plancheId: string
     especeId: string | null
@@ -1619,6 +1624,7 @@ export async function getBesoinsPlants(
     besoin.nbPlants += nbPlants
     besoin.cultures.push({
       plancheId: culture.plancheId,
+      plancheRef: culture.plancheRef ?? null,
       surface: Math.round(surfaceEffective * 10) / 10,
       nbPlants,
     })
@@ -1726,6 +1732,7 @@ export async function getAssociations(
   return assemblerAssociations(
     culturesPrevues.map(c => ({
       plancheId: c.plancheId,
+      plancheRef: c.plancheRef,
       ilot: c.ilot,
       especeId: c.especeId,
       semaineSemis: c.semaineSemis,

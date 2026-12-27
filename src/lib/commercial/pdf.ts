@@ -3,6 +3,7 @@ import { terminerPdf } from '@/lib/facturx/pdfa'
 import type { EmetteurSnapshot } from '@/lib/facture-utils'
 import { dateIsoFacture } from '@/lib/facture-regles'
 import { formatPrixUnitaire } from '@/lib/comptabilite/prix-unitaire'
+import { formatNombrePdf, sansEspaceFine } from '@/lib/format-utils'
 import { mentionFiscale } from '@/lib/territoires'
 import { LABELS_STATUT, STATUTS_LIVRAISON_EFFECTUEE } from './regles'
 import type { DocumentComplet } from './service'
@@ -11,7 +12,7 @@ import type { DocumentComplet } from './service'
 export function genererPdfCommercial(d: DocumentComplet): Promise<Buffer> {
   const e = d.emetteurSnapshot as unknown as EmetteurSnapshot
   const devise = e.devise || 'EUR'
-  const montant = (n: number) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: devise }).format(n).replace(/\u202f/g, ' ')
+  const montant = (n: number) => sansEspaceFine(new Intl.NumberFormat('fr-FR', { style: 'currency', currency: devise }).format(n))
   const date = (v: Date) => dateIsoFacture(v).split('-').reverse().join('/')
   const titre = d.type === 'devis' ? 'DEVIS' : 'BON DE LIVRAISON'
   const doc = new PDFDocument({ size: 'A4', margin: 45, info: { Title: `${titre} ${d.numero}`, Author: e.raisonSociale } })
@@ -61,9 +62,9 @@ export function genererPdfCommercial(d: DocumentComplet): Promise<Buffer> {
       if (y + h > 760) { doc.addPage(); y = 45; entete() }
       doc.font('Helvetica').fontSize(9)
       doc.fillColor('#1e293b').text(l.description, 50, y, { width: 205 })
-      doc.text(`${l.quantite.toLocaleString('fr-FR', { maximumFractionDigits: 4 })} ${l.unite}`, 260, y, { width: 65, align: 'right' })
-      doc.text(formatPrixUnitaire(l.prixUnitaire, devise), 330, y, { width: 65, align: 'right' })
-      doc.text(`${l.tauxTVA.toLocaleString('fr-FR')} %`, 400, y, { width: 45, align: 'right' })
+      doc.text(`${formatNombrePdf(l.quantite, 4)} ${l.unite}`, 260, y, { width: 65, align: 'right' })
+      doc.text(sansEspaceFine(formatPrixUnitaire(l.prixUnitaire, devise)), 330, y, { width: 65, align: 'right' })
+      doc.text(`${formatNombrePdf(l.tauxTVA, 3)} %`, 400, y, { width: 45, align: 'right' })
       doc.text(montant(l.montantTTC), 450, y, { width: 95, align: 'right' })
       y += h
       doc.moveTo(45, y - 5).lineTo(550, y - 5).strokeColor('#e2e8f0').stroke()

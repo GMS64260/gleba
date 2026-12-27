@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
+import { lienPlanche } from "@/lib/planches/lien"
 
 interface BesoinPlant {
   especeId: string
@@ -32,7 +33,7 @@ interface BesoinPlant {
   semainePlantation: number | null
   stockActuel: number
   aCommander: number
-  cultures: { plancheId: string; surface: number; nbPlants: number }[]
+  cultures: { plancheId: string; plancheRef?: string | null; surface: number; nbPlants: number }[]
 }
 
 interface Stats {
@@ -138,7 +139,7 @@ const columns: ColumnDef<BesoinPlant>[] = [
               planche n'a ni badge vide ni lien vers une fiche inexistante. */}
           {cultures.slice(0, 4).map((c, i) =>
             c.plancheId ? (
-              <Link key={`${c.plancheId}-${i}`} href={`/maraichage/planches/${encodeURIComponent(c.plancheId)}`}>
+              <Link key={`${c.plancheId}-${i}`} href={lienPlanche(c)}>
                 <Badge variant="secondary" className="text-xs cursor-pointer hover:bg-slate-200">
                   {c.plancheId} ({c.nbPlants})
                 </Badge>
@@ -178,10 +179,10 @@ function PlantsContent() {
   const data = resultat?.data ?? AUCUN_BESOIN
   const stats = resultat?.stats ?? null
 
-  const handleExport = () => {
+  const handleExport = (lignes: BesoinPlant[]) => {
     telechargerCsv(`plants-necessaires-${annee}.csv`, [
       ["Espèce", "Variété", "Semaine plantation", "Nb plants", "Stock", "À commander", "Planches"],
-      ...data.map((b) => [
+      ...lignes.map((b) => [
         b.especeNom ?? b.especeId,
         b.varieteNom ?? b.varieteId ?? "",
         b.semainePlantation?.toString() || "",

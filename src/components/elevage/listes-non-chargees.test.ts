@@ -88,3 +88,13 @@ it("la traite reste fermée quand les délais d'attente n'ont pas été lus", as
   render(createElement(LaitSubTab))
   await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Collectes non chargées" })))
 })
+
+describe("registre d'élevage (FB-BT79N3)", () => {
+  it("s'ouvre sur l'année choisie en tête de page, et la nomme", async () => {
+    enEchec = null
+    m.recherche = new URLSearchParams("tab=animaux&sub=animaux")
+    render(createElement(AnimauxTab as ComponentType<{ year: number }>, { year: 2025 }))
+    const bouton = await screen.findByRole("button", { name: /Registre 2025/ })
+    expect(decodeURIComponent(bouton.closest("a")!.getAttribute("href")!)).toContain("/api/elevage/registre-elevage?year=2025")
+  })
+})

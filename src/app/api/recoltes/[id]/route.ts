@@ -20,7 +20,7 @@ import prisma from '@/lib/prisma'
 import { modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { updateRecolteSchema, recoltePatchSchema } from '@/lib/validations'
 import { estSortieRecolte, STATUT_ECART_INVENTAIRE } from '@/lib/validations/recolte'
-import { MESSAGE_PRECISION_LOT, instantSortie, jourSortie, lendemain, preparerSortieLot } from '@/lib/recolte/sortie-lot'
+import { MESSAGE_PRECISION_LOT, instantSortie, jourSortie, lendemain, preparerSortieLot, quantiteDuLot } from '@/lib/recolte/sortie-lot'
 import { estAuMillieme, retirerDuStock } from '@/lib/stocks/milliemes'
 import { dateIsoFacture } from '@/lib/facture-regles'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -329,7 +329,8 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       if (donnees.quantiteVendue != null && (body.statut !== 'vendu' || existing.statut !== 'en_stock')) {
         return refuser('Ce lot est déjà sorti du stock ou ne fait pas l’objet d’une vente. Actualisez les récoltes.', 409)
       }
-      if (donnees.quantiteVendue != null && donnees.quantiteVendue > existing.quantite + 1e-9) {
+      const quantiteVendue = quantiteDuLot(donnees.quantiteVendue ?? existing.quantite, existing.quantite)
+      if (quantiteVendue > existing.quantite) {
         return refuser('La quantité vendue dépasse la quantité disponible du lot.', 400, { champ: 'quantiteVendue' })
       }
       // Sortie hors vente (perte, consommation personnelle, don) : en tout ou
@@ -358,8 +359,6 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       }
       const sortie = nouvelleSortie ? preparerSortieLot(existing, donnees) : null
       if (sortie && !sortie.ok) return refuser(sortie.error, 400, { champ: sortie.champ })
-      let quantiteVendue = donnees.quantiteVendue ?? existing.quantite
-      if (Math.abs(quantiteVendue - existing.quantite) <= 1e-9) quantiteVendue = existing.quantite
       if (statut === 'vendu' && (existing.unite ?? 'kg') !== 'kg' && !Number.isInteger(quantiteVendue)) {
         return refuser(`Un nombre entier de ${libelleUniteQuantite(existing.unite as UniteQuantite, 2)} est attendu.`, 400, { champ: 'quantiteVendue' })
       }

@@ -39,6 +39,7 @@ vi.mock('@/lib/prisma', () => {
 })
 
 import { DELETE, POST } from './route'
+import { MESSAGE_SORTIE_STOCK_FUTURE } from '@/lib/interventions/date-realisee'
 
 const sortir = (corps: Record<string, unknown>) => POST(new NextRequest('http://localhost/api/elevage/mouvements-fromage', {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -58,7 +59,7 @@ describe('POST /api/elevage/mouvements-fromage', () => {
     ['de moins d’un gramme', { poidsKg: 0.0004 }, 400, 'nombre de pièces ou le poids'],
     ['datée avant la fabrication', { nbPieces: 1, date: '2026-12-12' }, 409, 'fabriqué le 15/12/2026'],
     ['de plus de pièces que le stock', { nbPieces: 5 }, 409, '4 pièce(s) en cave, 5 demandée(s)'],
-    ['de plus de poids que le stock', { poidsKg: 1.3 }, 409, '1.2 kg en cave, 1.3 kg demandé(s)'],
+    ['de plus de poids que le stock', { poidsKg: 1.3 }, 409, '1,2 kg en cave, 1,3 kg demandé(s)'],
     ['d’ajustement au-delà du stock', { type: 'ajustement', nbPieces: 50 }, 409, '4 pièce(s) en cave, 50 demandée(s)'],
   ])('refuse une sortie %s sans rien écrire', async (_cas, corps, statut, extrait) => {
     const reponse = await sortir(corps)
@@ -66,6 +67,13 @@ describe('POST /api/elevage/mouvements-fromage', () => {
     expect((await reponse.json()).error).toContain(extrait)
     expect(h.mouvements).toEqual([])
     expect(h.lot.etat).toBe('pret')
+  })
+
+  it('refuse une perte à venir, qui viderait la cave dès aujourd’hui (FB-KY5BSB)', async () => {
+    const reponse = await sortir({ nbPieces: 3, date: '2099-12-29' })
+    expect(reponse.status).toBe(422)
+    expect(await reponse.json()).toMatchObject({ error: MESSAGE_SORTIE_STOCK_FUTURE, champ: 'date' })
+    expect(h.mouvements).toEqual([])
   })
 
   it('accepte une perte le jour de la fabrication, et le retrait de tout un lot périmé', async () => {

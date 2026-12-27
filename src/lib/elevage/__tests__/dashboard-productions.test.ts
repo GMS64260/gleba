@@ -77,7 +77,7 @@ describe("construireProductionsDashboard", () => {
       viandeKg: 32.555,
     })).toEqual([
       { type: "lait", label: "Lait collecté", quantite: 123.46, unite: "L" },
-      { type: "fromage", label: "Fromages fabriqués", quantite: 48, unite: "pièces", detail: "9.88 kg au total" },
+      { type: "fromage", label: "Fromages fabriqués", quantite: 48, unite: "pièces", detail: "9,88 kg au total" },
       { type: "viande", label: "Viande (carcasse)", quantite: 32.56, unite: "kg" },
     ])
   })

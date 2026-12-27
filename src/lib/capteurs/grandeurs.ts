@@ -9,6 +9,8 @@
  * bornes est refusée et montrée, jamais corrigée en silence.
  */
 
+import { formatNombre } from "@/lib/format-utils"
+
 export const GRANDEURS = {
   temperature_air: { libelle: "Température de l'air", unite: "°C", min: -60, max: 70 },
   humidite_air: { libelle: "Humidité de l'air", unite: "%", min: 0, max: 100 },
@@ -51,7 +53,7 @@ export function controlerValeur(grandeur: Grandeur, valeur: number): ControleVal
   if (!Number.isFinite(valeur)) return { ok: false, raison: "valeur non numérique" }
   const { min, max, unite } = GRANDEURS[grandeur]
   if (valeur < min || valeur > max) {
-    return { ok: false, raison: `hors bornes (${min} à ${max} ${unite})` }
+    return { ok: false, raison: `hors bornes (${formatNombre(min, 2)} à ${formatNombre(max, 2)} ${unite})` }
   }
   return { ok: true, valeur }
 }

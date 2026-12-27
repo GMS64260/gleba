@@ -1,4 +1,5 @@
 import { getAvailableYears } from "@/components/year-selector"
+import { lireAnneeMemorisee } from "@/lib/annee-memorisee"
 
 export const DASHBOARD_YEAR_STORAGE_KEY = "gleba_dashboard_year"
 
@@ -56,4 +57,25 @@ export function resolveDashboardYear({
   }
 
   return fallbackYear
+}
+
+/**
+ * Saison suivie en Maraîchage, proposée à la création d'une culture : celle de
+ * l'adresse, sinon celle choisie dans le module, sinon l'année courante.
+ * Semer partait toujours de l'année courante, même ouvert depuis 2027 (FB-019PAN).
+ *
+ * À lire dans un effet ou un clic, jamais pendant le rendu (`localStorage`).
+ */
+export function saisonSuivie(): number {
+  let memorisee: string | null = null
+  try {
+    memorisee = lireAnneeMemorisee(localStorage.getItem(DASHBOARD_YEAR_STORAGE_KEY))
+  } catch {
+    // Stockage indisponible : l'adresse ou l'année courante suffisent.
+  }
+  return resolveDashboardYear({
+    queryValue: new URLSearchParams(window.location.search).get("annee"),
+    storedValue: memorisee,
+    fallbackYear: new Date().getFullYear(),
+  })
 }

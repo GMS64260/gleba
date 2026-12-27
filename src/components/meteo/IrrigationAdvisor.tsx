@@ -3,6 +3,7 @@
 import { useAccesService } from "@/hooks/use-acces-service"
 
 import * as React from "react"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import {
   Droplets,
   Loader2,
@@ -450,7 +451,7 @@ function BlocNappe({ data: nappeData, indisponible }: { data: NappeData | null; 
               <div>
                 <p className={`text-xs font-medium ${isStale ? 'text-amber-800' : 'text-cyan-800'}`}>
                   Nappe : {nappeData.station.commune}
-                  <span className={`font-normal ml-1 ${isStale ? 'text-amber-500' : 'text-cyan-500'}`}>({nappeData.station.distance_km} km)</span>
+                  <span className={`font-normal ml-1 ${isStale ? 'text-amber-500' : 'text-cyan-500'}`}>({formatNombre(nappeData.station.distance_km, 1)} km)</span>
                   {isStale && (
                     <span className="ml-2 text-[10px] uppercase tracking-wide font-bold text-amber-700">⚠ Donnée périmée</span>
                   )}
@@ -483,7 +484,7 @@ function BlocNappe({ data: nappeData, indisponible }: { data: NappeData | null; 
                   nappeData.nappe.variationMensuelle < -0.5 ? "text-red-500" :
                   nappeData.nappe.variationMensuelle > 0.5 ? "text-green-600" : "text-slate-400"
                 }`}>
-                  {nappeData.nappe.variationMensuelle > 0 ? "+" : ""}{nappeData.nappe.variationMensuelle}m/mois
+                  {nappeData.nappe.variationMensuelle > 0 ? "+" : ""}{formatNombre(nappeData.nappe.variationMensuelle, 2)} m/mois
                 </span>
               )}
             </div>
@@ -536,6 +537,7 @@ function RecoRow({
   const [expanded, setExpanded] = React.useState(false)
   /** Litres en cours de saisie ; null : formulaire fermé. */
   const [litres, setLitres] = React.useState<string | null>(null)
+  const peutEcrire = usePeutEcrire()
 
   // P4 « une liste est un registre » (2026-10-09) : l'urgence se lit en
   // verbe dans une pastille, plus en fond rouge ni en badge « Critique ».
@@ -588,7 +590,7 @@ function RecoRow({
         ]}
         pastille={<PastilleEtat etat={etat} libelle={libelle} className="hidden sm:inline-flex" />}
         action={
-          arroseeAujourdhui && !aArroser
+          !peutEcrire || (arroseeAujourdhui && !aArroser)
             ? undefined
             : {
                 libelle: saving ? "…" : "Noter",

@@ -47,8 +47,7 @@ describe("détail d'une campagne", () => {
 
   it("prévient la liste après une suppression (FB-MVU5EI)", async () => {
     await ouvrir(/^Étapes/)
-    const poubelles = [...document.querySelectorAll<HTMLElement>("button:has(svg.lucide-trash-2)")]
-    fireEvent.click(poubelles[0])
+    fireEvent.click(screen.getAllByRole("button", { name: /^Supprimer l'étape/ })[0])
     await screen.findByRole("tab", { name: "Étapes (1)" })
     expect(onUpdate).toHaveBeenCalledOnce()
   })
@@ -56,7 +55,7 @@ describe("détail d'une campagne", () => {
   it("ne propose pas de supprimer l'unique étape de plantation (FB-BA8KU8)", async () => {
     await ouvrir(/^Étapes/)
     expect(screen.getByText("Mise en terre")).toBeTruthy()
-    expect(document.querySelectorAll("button:has(svg.lucide-trash-2)")).toHaveLength(1)
+    expect(screen.getAllByRole("button", { name: /^Supprimer l'étape/ })).toHaveLength(1)
   })
 
   it("rétablit l'étape manquante et enregistre la date réelle depuis le suivi (FB-BA8KU8)", async () => {
@@ -86,11 +85,11 @@ describe("assistant de plantation", () => {
     ouvrir(prefill)
     saisir("Prix unitaire (€/plant)", "12,50")
     const budget = () => champ("Budget total prévu (€)").value
-    await waitFor(() => expect(budget()).toBe("625.00"))
+    await waitFor(() => expect(budget()).toBe("625,00"))
     saisir("Prix unitaire (€/plant)", "0")
-    await waitFor(() => expect(budget()).toBe("0.00"))
+    await waitFor(() => expect(budget()).toBe("0,00"))
     saisir("Prix unitaire (€/plant)", "2")
-    await waitFor(() => expect(budget()).toBe("100.00"))
+    await waitFor(() => expect(budget()).toBe("100,00"))
     saisir("Prix unitaire (€/plant)", "")
     await waitFor(() => expect(budget()).toBe(""))
     saisir("Budget total prévu (€)", "300")
@@ -111,6 +110,23 @@ describe("assistant de plantation", () => {
     expect(screen.queryByRole("alert")).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "Suivant" }))
     expect(screen.getByText("Nombre total de plants")).toBeTruthy()
+  })
+
+  it("après une densité saisie à la main, « Nouvelle campagne » propose de nouveau densité et nombre de plants", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_: string, init?: RequestInit) => Response.json(init?.method === "POST" ? { id: 1 } : [])))
+    // Objet stable, comme dans l'écran : un objet neuf à chaque rendu remettrait la saisie à zéro.
+    const prefill = { nom: "Verger fictif", surfaceHa: "0.25", essenceLibre: "Pommier", datePlantationPrevue: "2027-01-15" }
+    ouvrir(prefill)
+    const densite = () => champ("Densité (plants/ha)")
+    const choisirLeVerger = () => { for (const bouton of [/^Verger fruitier/, "Suivant", "Suivant"]) fireEvent.click(screen.getByRole("button", { name: bouton })) }
+    choisirLeVerger()
+    await waitFor(() => expect(densite().value).toBe("500"))
+    fireEvent.change(densite(), { target: { value: "400" } })
+    for (const bouton of ["Suivant", "Suivant", "Créer la campagne"]) fireEvent.click(screen.getByRole("button", { name: bouton }))
+    fireEvent.click(await screen.findByRole("button", { name: "Nouvelle campagne" }))
+    choisirLeVerger()
+    await waitFor(() => expect(densite().value).toBe("500"))
+    await waitFor(() => expect(champ("Nombre total de plants").value).toBe("125"))
   })
 
   it("efface la bulle de l'assistant sur téléphone (FB-H46NTT)", () => {

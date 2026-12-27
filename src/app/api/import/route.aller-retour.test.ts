@@ -24,6 +24,7 @@ vi.mock('@/lib/auth-utils', () => ({
 vi.mock('@/lib/exploitation/garde-session', () => ({ refusSiPasProprietaire: () => null }))
 vi.mock('@/lib/demo-garde', () => ({ MESSAGES_REFUS_DEMO: { importer: 'refus' }, refusSiCompteDemo: async () => null }))
 vi.mock('@/lib/kpi', () => ({ invalidateKpi: vi.fn() }))
+vi.mock('@/lib/stocks/verrou-commercial', () => ({ verrouillerStockCommercial: vi.fn() }))
 vi.mock('@/lib/auto-compta', () => ({ createDepenseFromFertilisation: vi.fn() }))
 vi.mock('@/lib/prisma', () => {
   const client: object = new Proxy({}, {
@@ -44,6 +45,7 @@ vi.mock('@/lib/prisma', () => {
         findUnique: chercher,
         findFirst: chercher,
         findMany: async () => [],
+        count: async () => 0,
         update: async ({ data }: { data: Ligne }) => data,
         upsert: async ({ create, update }: { create: Ligne; update: Ligne }) => {
           base.creations.push({ modele, data: create, maj: update })
@@ -147,6 +149,30 @@ describe('POST /api/import, aller-retour de l’export partiel', () => {
     })
 
     expect(creees('fertilisation')).toEqual([expect.objectContaining({ plancheId: base.planches[0].id })])
+  })
+
+  it('refuse un fichier qui n’est pas un export partiel, au lieu d’annoncer un import de zéro ligne (FB-9HDSM6)', async () => {
+    const sauvegarde = await importer({ format: 'gleba-account-export', data: { Arbre: [{ id: 1 }] } })
+    expect(sauvegarde.statut).toBe(400)
+    expect(sauvegarde.corps.error).toContain('« Restaurer une sauvegarde »')
+    for (const contenu of [null, [], {}, { planche: [] }]) {
+      const { statut, corps } = await importer(contenu)
+      expect(statut).toBe(400)
+      expect(corps.error).toContain('ne contient aucune donnée que Gleba sache relire')
+    }
+    expect(base.creations).toEqual([])
+  })
+
+  it('une ligne sans date lisible ou sans dimensions est ignorée, le reste du fichier passe', async () => {
+    const { statut, corps } = await importer({
+      ...fichierExporte,
+      fertilisations: [...fichierExporte.fertilisations, { id: 4, plancheId: 'ancien-cuid', fertilisantId: 'fumier', date: 'hier', quantite: 1 }],
+      objetsJardin: [{ id: 1, type: 'serre', largeur: 6, longueur: 20, posX: 0, posY: 0 }, { id: 2, type: 'mur' }],
+    })
+    expect(statut).toBe(200)
+    expect(creees('fertilisation')).toHaveLength(1)
+    expect(creees('objetJardin')).toEqual([expect.objectContaining({ type: 'serre', longueur: 20 })])
+    expect(corps.ignores).toBe(2)
   })
 
   it('ne rattache rien à un identifiant de planche inconnu du fichier et du compte', async () => {

@@ -71,6 +71,29 @@ describe('stocks unifiés — tuile Répartition (D389)', () => {
   })
 })
 
+describe('stocks unifiés — un seul message quand rien ne s’affiche (FB-1SJ7DV)', () => {
+  const lire = async (data: object[]) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data, alertes: [], stats: { totalItems: data.length, alertes: 0, valeurTotale: 0, parModule: {} }, reconciliationPotager: null })))
+    render(createElement(StocksPage))
+  }
+
+  it('filtre sans article bas : le stock n’est pas dit vide', async () => {
+    await lire([ligne('e1', 'elevage', 10)])
+    await screen.findByText('Article fictif e1')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Uniquement les stocks bas' }))
+    expect(screen.getByText('Aucun article sous le seuil minimum pour ce filtre.')).toBeTruthy()
+    expect(screen.queryByText('Aucun stock enregistré')).toBeNull()
+  })
+
+  it('sans aucun article : le stock est vide, filtre coché ou non', async () => {
+    await lire([])
+    await screen.findByText('Aucun stock enregistré')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Uniquement les stocks bas' }))
+    expect(screen.getByText('Aucun stock enregistré')).toBeTruthy()
+    expect(screen.queryByText(/sous le seuil minimum/)).toBeNull()
+  })
+})
+
 describe('stocks unifiés — ce qui est affiché', () => {
   it('dit que les stocks n’ont pas été lus au lieu d’« Aucun stock enregistré »', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Panne fictive' }, { status: 500 })))

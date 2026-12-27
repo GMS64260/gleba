@@ -27,6 +27,7 @@ import {
   estLotCollectableLait,
   plafondCollecteLait,
 } from '@/lib/elevage/cibles-collecte-lait'
+import { formatNombre } from '@/lib/format-utils'
 
 /**
  * Refus d'un lot de fromage qui n'appartient pas au compte, sinon `null`.
@@ -129,7 +130,7 @@ function refusVolumeInhabituel(cible: CibleCollecte, quantite: number, confirme:
   if (quantite <= plafond || confirme) return null
   return NextResponse.json(
     {
-      error: `Volume inhabituel : ${quantite} L dépasse le plafond indicatif de ${plafond} L pour cette traite. Confirmez explicitement pour l’enregistrer.`,
+      error: `Volume inhabituel : ${formatNombre(quantite, 3)} L dépasse le plafond indicatif de ${formatNombre(plafond, 1)} L pour cette traite. Confirmez explicitement pour l’enregistrer.`,
       code: 'VOLUME_LAIT_INHABITUEL',
       details: { plafond, quantite, espece: cible.nomEspece },
     },

@@ -5,6 +5,8 @@
  */
 
 import { contientLitteral } from '@/lib/recherche/like'
+import { idsSansAccent } from '@/lib/recherche/sans-accent.server'
+import { normalizeReferentielKey } from '@/lib/normalize'
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { createCultureSchema, normaliserDatesCreationCulture, validateCultureDates } from '@/lib/validations'
@@ -81,13 +83,17 @@ export async function GET(request: NextRequest) {
     if (search) {
       // Texte littéral : « % » et « _ » saisis ne sont pas des jokers (D229).
       const motif = contientLitteral(search)
+      const cle = normalizeReferentielKey(search)
       where.OR = [
         { espece: { id: motif } },
         { variete: { id: motif } },
         // Espèce ou variété personnelle : identifiant opaque, le nom vit dans `nom`.
         { espece: { nom: motif } },
         { variete: { nom: motif } },
+        // « epinard » sans accent, « chou fleur » sans tiret (FB-8V5XOQ).
+        ...(cle ? [{ espece: { nomNormalise: contientLitteral(cle) } }, { variete: { nomNormalise: contientLitteral(cle) } }] : []),
         { planche: { nom: motif } },
+        { plancheId: { in: (await idsSansAccent(session!.user.id, search, ['planche'])).planche } },
         { notes: motif },
       ]
     }

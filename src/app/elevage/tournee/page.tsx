@@ -15,24 +15,25 @@ import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useSession } from "next-auth/react"
-import { ajouterOperation, lireFile, lireTachesCachees, oublierAutreActeur, sansTachesEnFile, sauverTaches, synchroniserOperations, type PorteeTournee, type TacheTournee } from "@/lib/elevage/offline-tournee"
+import { ajouterOperation, lireFile, lireTachesCachees, oublierAutreActeur, sansTachesEnFile, sauverTaches, synchroniserOperations, type BilanSynchronisation, type PorteeTournee, type RefusTournee, type TacheTournee } from "@/lib/elevage/offline-tournee"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { CATEGORIES_TACHE, CIBLE_EXPLOITATION, cibleTache, nomAnimal, nomLot } from "@/lib/elevage/cible"
 
-const CATEGORIES: Record<string, string> = {
-  alimentation: 'Alimentation',
-  traite: 'Traite',
-  soin: 'Soin',
-  reproduction: 'Reproduction',
-  paturage: 'Pâturage',
-  controle: 'Contrôle',
-  autre: 'Autre',
-}
 const PRIORITES: Record<string, string> = {
   basse: 'Basse',
   normale: 'Normale',
   haute: 'Haute',
   urgente: 'Urgente',
+}
+
+/** Pourquoi une tâche reste en file alors que le réseau est là. */
+function raisonAttente(attente: BilanSynchronisation['attente']): string {
+  if (!attente) return 'Le serveur n’a pas répondu. Touchez « Actualiser » pour réessayer.'
+  if (attente.statut === 401) return 'Votre session a expiré. Reconnectez-vous, puis rouvrez la tournée : la tâche partira.'
+  if (attente.statut === 403 && attente.message) return attente.message
+  return 'Le serveur ne l’a pas enregistrée. Touchez « Actualiser » pour réessayer.'
 }
 
 const localDateTime = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16) }
@@ -55,6 +56,7 @@ const KINDS_TOURNEE = new Set(['soin_retard', 'soin_planifie', 'mise_bas', 'fene
 
 export default function TourneePage() {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const id = React.useId()
   const [tasks, setTasks] = React.useState<TacheTournee[]>([])
   const [echeances, setEcheances] = React.useState<EcheanceAgenda[]>([])
@@ -67,6 +69,7 @@ export default function TourneePage() {
   const [animaux, setAnimaux] = React.useState<Array<{ id: number; nom: string | null; identifiant: string | null }>>([])
   const [scanCode, setScanCode] = React.useState('')
   const [scanResult, setScanResult] = React.useState<{ id: number; nom: string | null; identifiant: string | null; especeAnimale: { nom: string } } | null>(null)
+  const [scanEchec, setScanEchec] = React.useState<string | null>(null)
   const [form, setForm] = React.useState({ titre: '', description: '', categorie: 'controle', priorite: 'normale', prochaineEcheance: localDateTime(), recurrenceJours: '', cible: 'aucune', cibleId: '' })
 
   // Cache hors connexion rattaché à la personne connectée (revue Codex SEC-02) :
@@ -103,11 +106,17 @@ export default function TourneePage() {
   // ne relance pas le chargement de la tournée.
   const toastRef = React.useRef(toast)
   toastRef.current = toast
-  const annoncerRejets = React.useCallback((n: number) => {
+  // Un envoi emporte toute la file : le refus d'une tâche peut revenir à l'appui
+  // suivant. Celui de la tâche refusée ne doit pas alors annoncer un succès.
+  const refusees = React.useRef(new Set<string>())
+  const annoncerRejets = React.useCallback((refus: RefusTournee[]) => {
+    refus.forEach((r) => refusees.current.add(r.clientOperationId))
+    const n = refus.length
+    const raisons = [...new Set(refus.map((r) => r.message))]
     toastRef.current({
       variant: 'destructive',
-      title: n > 1 ? `${n} acquittements refusés` : 'Un acquittement refusé',
-      description: 'La tâche a été supprimée ou modifiée entre-temps. Vérifiez la tournée.',
+      title: n > 1 ? `${n} tâches non enregistrées` : 'Tâche non enregistrée',
+      description: (raisons.length === 1 && raisons[0]) || 'La tâche a été supprimée ou modifiée entre-temps. Vérifiez la tournée.',
     })
   }, [])
 
@@ -118,9 +127,9 @@ export default function TourneePage() {
     await refresh()
     if (!navigator.onLine) return
     try {
-      const { envoyees, rejetees } = await synchroniserOperations()
-      if (rejetees > 0) annoncerRejets(rejetees)
-      if (envoyees > 0 || rejetees > 0) await refresh()
+      const { envoyees, refus = [] } = await synchroniserOperations()
+      if (refus.length > 0) annoncerRejets(refus)
+      if (envoyees > 0 || refus.length > 0) await refresh()
     } catch { /* base locale illisible : la file reste pour la prochaine fois */ }
   }, [refresh, annoncerRejets])
 
@@ -133,12 +142,15 @@ export default function TourneePage() {
   React.useEffect(() => {
     setOnline(navigator.onLine)
     void actualiser()
-    void Promise.all([fetch('/api/elevage/lots'), fetch('/api/elevage/animaux?statut=actif')]).then(async ([l, a]) => {
+    // Cibles du formulaire « Nouvelle tâche » : relues au retour du réseau, sinon
+    // une page ouverte hors connexion gardait deux listes vides.
+    const lireCibles = () => void Promise.all([fetch('/api/elevage/lots'), fetch('/api/elevage/animaux?statut=actif')]).then(async ([l, a]) => {
       if (l.ok) setLots((await l.json()).data)
       if (a.ok) setAnimaux((await a.json()).data)
-    })
+    }).catch(() => { /* hors réseau : la création est refusée de toute façon */ })
+    lireCibles()
     if ('serviceWorker' in navigator) void navigator.serviceWorker.register('/sw-elevage.js')
-    const onOnline = () => { setOnline(true); void actualiser() }
+    const onOnline = () => { setOnline(true); void actualiser(); lireCibles() }
     const onOffline = () => setOnline(false)
     window.addEventListener('online', onOnline); window.addEventListener('offline', onOffline)
     return () => { window.removeEventListener('online', onOnline); window.removeEventListener('offline', onOffline) }
@@ -185,12 +197,16 @@ export default function TourneePage() {
       return
     }
     setTasks(current => current.filter(t => t.id !== task.id))
-    if (online) {
-      const { rejetees } = await synchroniserOperations()
-      if (rejetees > 0) annoncerRejets(rejetees)
-    }
-    setQueued((await lireFile(acteurRef.current)).length)
-    toast({ title: online ? 'Tâche acquittée' : 'Tâche conservée hors connexion', description: online ? undefined : 'Elle sera synchronisée au retour du réseau.' })
+    const { refus = [], attente } = online ? await synchroniserOperations() : {}
+    if (refus.length > 0) annoncerRejets(refus)
+    const file = await lireFile(acteurRef.current)
+    setQueued(file.length)
+    // Le succès se lit dans la file : « Tâche acquittée » s'affichait aussi quand
+    // le serveur l'avait refusée ou n'avait pas répondu (FB-MEN7W7).
+    if (refus.length > 0 || refusees.current.has(op.clientOperationId)) { /* refus déjà annoncé */ }
+    else if (!online) toast({ title: 'Tâche conservée hors connexion', description: 'Elle sera synchronisée au retour du réseau.' })
+    else if (file.some((o) => o.clientOperationId === op.clientOperationId)) toast({ title: 'Tâche conservée, pas encore envoyée', description: raisonAttente(attente) })
+    else toast({ title: 'Tâche acquittée' })
     if (online) await refresh()
   }
 
@@ -203,16 +219,37 @@ export default function TourneePage() {
       const res = await fetch('/api/elevage/taches-terrain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, cible: undefined, cibleId: undefined, animalId: form.cible === 'animal' ? Number(form.cibleId) : null, lotId: form.cible === 'lot' ? Number(form.cibleId) : null, recurrenceJours: form.recurrenceJours ? Number(form.recurrenceJours) : null, actif: true }) })
       if (!res.ok) return toast({ variant: 'destructive', title: 'Tâche non créée', description: (await res.json()).error })
       setOpen(false); await refresh()
+    } catch {
+      toast({ variant: 'destructive', title: 'Connexion interrompue', description: 'La tâche n’a peut-être pas été créée : vérifiez la liste avant de recommencer.' })
     } finally {
       setIsSubmitting(false)
     }
   }
 
+  // FB-9Z6PIX : le résultat ne vaut que pour le numéro cherché. Après une
+  // coupure, le champ montrait un numéro et le lien ouvrait encore la fiche de
+  // l'animal d'avant. Changer le numéro retire donc le résultat, une réponse en
+  // retard est ignorée, et une recherche qui échoue le dit.
+  const recherche = React.useRef(0)
+  function changerCode(code: string) {
+    recherche.current += 1
+    setScanCode(code); setScanResult(null); setScanEchec(null)
+  }
   async function rechercherCode(code = scanCode) {
-    if (!code.trim()) return
-    const res = await fetch(`/api/elevage/scan?code=${encodeURIComponent(code.trim())}`)
-    if (!res.ok) { setScanResult(null); return toast({ variant: 'destructive', title: 'Animal introuvable' }) }
-    setScanResult((await res.json()).data)
+    const cherche = code.trim()
+    if (!cherche) return
+    const tour = ++recherche.current
+    setScanResult(null); setScanEchec(null)
+    try {
+      const res = await fetch(`/api/elevage/scan?code=${encodeURIComponent(cherche)}`)
+      const data = res.ok ? (await res.json()).data : null
+      if (tour !== recherche.current) return
+      if (data) setScanResult(data)
+      else if (res.status === 404) setScanEchec(`Aucun animal ne porte le numéro ${cherche}.`)
+      else throw new Error()
+    } catch {
+      if (tour === recherche.current) setScanEchec('Recherche impossible pour le moment. Vérifiez le réseau puis recommencez.')
+    }
   }
 
   async function lireNfc() {
@@ -224,7 +261,7 @@ export default function TourneePage() {
         const record = event.message.records[0]
         if (!record) return
         const code = new TextDecoder().decode(record.data)
-        setScanCode(code); void rechercherCode(code)
+        changerCode(code); void rechercherCode(code)
       })
       toast({ title: 'Approchez la boucle ou l’étiquette NFC' })
     } catch { toast({ variant: 'destructive', title: 'Lecture NFC refusée' }) }
@@ -253,7 +290,7 @@ export default function TourneePage() {
                 <Label id={`${id}-categorie-label`} htmlFor={`${id}-categorie`}>Catégorie</Label>
                 <Select value={form.categorie} onValueChange={v => setForm(f => ({ ...f, categorie: v }))}>
                   <SelectTrigger id={`${id}-categorie`} aria-labelledby={`${id}-categorie-label`}><SelectValue /></SelectTrigger>
-                  <SelectContent>{Object.entries(CATEGORIES).map(([valeur, libelle]) => <SelectItem value={valeur} key={valeur}>{libelle}</SelectItem>)}</SelectContent>
+                  <SelectContent>{Object.entries(CATEGORIES_TACHE).map(([valeur, libelle]) => <SelectItem value={valeur} key={valeur}>{libelle}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div>
@@ -270,7 +307,7 @@ export default function TourneePage() {
                 <Select value={form.cible} onValueChange={v => setForm(f => ({ ...f, cible: v, cibleId: '' }))}>
                   <SelectTrigger id={`${id}-cible`} aria-labelledby={`${id}-cible-label`}><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="aucune">Toute l’exploitation</SelectItem>
+                    <SelectItem value="aucune">{CIBLE_EXPLOITATION}</SelectItem>
                     <SelectItem value="lot">Un lot</SelectItem>
                     <SelectItem value="animal">Un animal</SelectItem>
                   </SelectContent>
@@ -280,7 +317,7 @@ export default function TourneePage() {
                 <Label id={`${id}-cibleId-label`} htmlFor={`${id}-cibleId`}>{form.cible === 'lot' ? 'Lot' : 'Animal'}</Label>
                 <Select value={form.cibleId} onValueChange={v => setForm(f => ({ ...f, cibleId: v }))}>
                   <SelectTrigger id={`${id}-cibleId`} aria-labelledby={`${id}-cibleId-label`}><SelectValue placeholder="Choisir" /></SelectTrigger>
-                  <SelectContent>{form.cible === 'lot' ? lots.map(l => <SelectItem key={l.id} value={String(l.id)}>{l.nom || `Lot #${l.id}`}</SelectItem>) : animaux.map(a => <SelectItem key={a.id} value={String(a.id)}>{a.nom || a.identifiant || `#${a.id}`}</SelectItem>)}</SelectContent>
+                  <SelectContent>{form.cible === 'lot' ? lots.map(l => <SelectItem key={l.id} value={String(l.id)}>{nomLot(l)}</SelectItem>) : animaux.map(a => <SelectItem key={a.id} value={String(a.id)}>{nomAnimal(a)}</SelectItem>)}</SelectContent>
                 </Select>
               </div>}
             </div>
@@ -303,11 +340,14 @@ export default function TourneePage() {
       <CardContent>
         <Label htmlFor={`${id}-scan`}>N° de boucle / RFID</Label>
         <div className="flex gap-2">
-          <Input id={`${id}-scan`} className="min-w-0 flex-1" value={scanCode} onChange={e => setScanCode(e.target.value)} onKeyDown={e => e.key === 'Enter' && rechercherCode()} placeholder="N° de boucle / RFID" />
+          <Input id={`${id}-scan`} className="min-w-0 flex-1" value={scanCode} onChange={e => changerCode(e.target.value)} onKeyDown={e => e.key === 'Enter' && rechercherCode()} placeholder="N° de boucle / RFID" />
           <Button variant="outline" aria-label="Rechercher l’animal" onClick={() => rechercherCode()}><ScanLine aria-hidden="true" className="h-4 w-4" /></Button>
           <Button variant="outline" onClick={lireNfc}>NFC</Button>
         </div>
-        {scanResult && <div className="mt-3 rounded-lg bg-emerald-50 p-3"><Link className="font-medium underline" href={`/elevage/animaux/${scanResult.id}`}>{scanResult.nom || scanResult.identifiant} · {scanResult.especeAnimale.nom}</Link></div>}
+        <div role="status">
+          {scanResult && <div className="mt-3 rounded-lg bg-emerald-50 p-3"><Link className="break-words font-medium underline" href={`/elevage/animaux/${scanResult.id}`}>{nomAnimal(scanResult)} · {scanResult.especeAnimale.nom}</Link></div>}
+          {scanEchec && <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{scanEchec}</p>}
+        </div>
       </CardContent>
     </Card>
     {echeancesNonChargees && <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">Les soins, les injections et les délais d&apos;attente n&apos;ont pas pu être chargés. Actualisez la tournée quand le réseau revient.</p>}
@@ -328,10 +368,10 @@ export default function TourneePage() {
               </Badge>
             </div>
           </CardHeader>
-          {e.action?.soinId && (
+          {peutEcrire && e.action?.soinId && (
             <CardContent className="pt-0">
-              <Button className="w-full min-h-12" variant="outline" onClick={() => validerEcheance(e)}>
-                <Check className="h-5 w-5 mr-2" />{e.action.injectionId ? 'Injection faite' : 'Marquer fait'}
+              <Button className="w-full min-h-12" variant="outline" aria-label={`${e.action.injectionId ? 'Injection faite' : 'Soin fait'} : ${e.titre}`} onClick={() => validerEcheance(e)}>
+                <Check aria-hidden="true" className="h-5 w-5 mr-2" />{e.action.injectionId ? 'Injection faite' : 'Soin fait'}
               </Button>
             </CardContent>
           )}
@@ -340,6 +380,6 @@ export default function TourneePage() {
     </div>}
     <div className="space-y-3">
     <h2 className="text-lg font-semibold">Tâches terrain</h2>
-    {tasks.map(task => <Card key={task.id} className={task.priorite === 'urgente' ? 'border-red-400' : ''}><CardHeader className="pb-2"><div className="flex justify-between gap-3"><div><CardTitle className="text-lg">{task.titre}</CardTitle><CardDescription>{new Date(task.prochaineEcheance).toLocaleString('fr-FR')} · {CATEGORIES[task.categorie] ?? task.categorie}{task.recurrenceJours ? ` · tous les ${task.recurrenceJours} j` : ''}</CardDescription></div><Badge variant={task.priorite === 'urgente' ? 'destructive' : 'outline'}>{PRIORITES[task.priorite] ?? task.priorite}</Badge></div></CardHeader><CardContent><p className="mb-3 text-sm">{task.description}</p><Button className="w-full min-h-12" onClick={() => terminer(task)}><Check className="h-5 w-5 mr-2" />Fait</Button></CardContent></Card>)}{!tasks.length && <Card><CardContent className="py-12 text-center text-muted-foreground">{echeances.length > 0 ? 'Aucune tâche terrain planifiée — voir les échéances ci-dessus.' : echeancesNonChargees ? 'Aucune tâche terrain planifiée.' : 'Aucune tâche à réaliser dans les sept prochains jours.'}</CardContent></Card>}</div>
+    {tasks.map(task => <Card key={task.id} className={task.priorite === 'urgente' ? 'border-red-400' : ''}><CardHeader className="pb-2"><div className="flex justify-between gap-3"><div className="min-w-0"><CardTitle className="break-words text-lg">{task.titre}</CardTitle><p className="break-words font-medium">{cibleTache(task)}</p><CardDescription>{new Date(task.prochaineEcheance).toLocaleString('fr-FR')} · {CATEGORIES_TACHE[task.categorie] ?? task.categorie}{task.recurrenceJours ? ` · tous les ${task.recurrenceJours} j` : ''}</CardDescription></div><Badge variant={task.priorite === 'urgente' ? 'destructive' : 'outline'}>{PRIORITES[task.priorite] ?? task.priorite}</Badge></div></CardHeader><CardContent><p className="mb-3 text-sm">{task.description}</p>{peutEcrire && <Button className="w-full min-h-12" aria-label={`Fait : ${task.titre}, ${cibleTache(task)}`} onClick={() => terminer(task)}><Check aria-hidden="true" className="h-5 w-5 mr-2" />Fait</Button>}</CardContent></Card>)}{!tasks.length && <Card><CardContent className="py-12 text-center text-muted-foreground">{echeances.length > 0 ? 'Aucune tâche terrain planifiée — voir les échéances ci-dessus.' : echeancesNonChargees ? 'Aucune tâche terrain planifiée.' : 'Aucune tâche à réaliser dans les sept prochains jours.'}</CardContent></Card>}</div>
   </main></div>
 }

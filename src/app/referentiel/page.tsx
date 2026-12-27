@@ -9,6 +9,7 @@ import { Breadcrumb } from "@/components/seo/Breadcrumb";
 import { CLASSES_CTA, FOCUS } from "@/components/seo/MarketingShell";
 import prisma from "@/lib/prisma";
 import { nomPublic, originePublique, visibiliteEnfantPublic, visibiliteReferentielPublic } from "@/lib/referentiel-public";
+import { planteNommee } from "@/lib/encyclopedie/catalogue";
 import { ESPECE_TYPES, libelleTypeEspece } from "@/lib/validations/espece";
 import { ogBase } from "@/lib/seo/og";
 import { cheminFicheVegetal } from "@/lib/referentiel/url-fiche"
@@ -68,15 +69,7 @@ export default async function ReferentielPage({ searchParams }: PageProps) {
     AND: [
       visibiliteReferentielPublic,
       type ? { type } : {},
-      q
-        ? {
-            OR: [
-              { nom: { contains: q, mode: "insensitive" as const } },
-              { id: { contains: q, mode: "insensitive" as const } },
-              { nomLatin: { contains: q, mode: "insensitive" as const } },
-            ],
-          }
-        : {},
+      q ? planteNommee(q) : {},
     ],
   };
 
@@ -184,7 +177,7 @@ export default async function ReferentielPage({ searchParams }: PageProps) {
                       )}
                       <span className="min-w-0">
                         <span className="block break-words text-[16px] font-semibold leading-snug text-encre">{nomPublic(espece)}</span>
-                        {espece.nomLatin && <span className="mt-0.5 block text-[14px] italic leading-snug text-ardoise">{espece.nomLatin}</span>}
+                        {espece.nomLatin && <span className="mt-0.5 block break-words text-[14px] italic leading-snug text-ardoise">{espece.nomLatin}</span>}
                         {originePublique(espece) === "Communauté" && <span className="mt-0.5 block text-[14px] leading-snug text-ardoise">Partagée par un membre</span>}
                       </span>
                     </Link>

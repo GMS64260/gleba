@@ -30,6 +30,7 @@ import { Loader2, MapPin, Search, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 export interface LocalisationExempleInfo {
   aRecaler: boolean
@@ -61,6 +62,7 @@ export default function BandeauLocalisationExemple({
   onOuvrirSurCarte,
 }: BandeauLocalisationExempleProps) {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const [masque, setMasque] = React.useState(false)
   // « Masquer pour cette session » tient jusqu'à la fermeture de l'onglet : gardé
   // en état React seul, le rappel revenait à chaque rechargement, et sur la
@@ -83,24 +85,42 @@ export default function BandeauLocalisationExemple({
   const [recherche, setRecherche] = React.useState("")
   const [suggestions, setSuggestions] = React.useState<CommuneApi[]>([])
   const [cherche, setCherche] = React.useState(false)
+  const [message, setMessage] = React.useState<string | null>(null)
   const [enregistre, setEnregistre] = React.useState(false)
 
   // Auto-complétion commune, même source que le parcours d'onboarding.
   React.useEffect(() => {
     const q = recherche.trim()
+    setMessage(null)
     if (q.length < 2) {
       setSuggestions([])
+      setCherche(false)
       return
     }
     setCherche(true)
+    // Un clic sur une suggestion déplace aussitôt la parcelle : la réponse d'une
+    // recherche dépassée ne doit pas remplacer la liste de la nouvelle.
+    let actuelle = true
     const t = setTimeout(() => {
       fetch(`/api/carte/communes?q=${encodeURIComponent(q)}`)
-        .then((r) => (r.ok ? r.json() : []))
-        .then((rows: CommuneApi[]) => setSuggestions(Array.isArray(rows) ? rows.slice(0, 6) : []))
-        .catch(() => setSuggestions([]))
-        .finally(() => setCherche(false))
+        .then((r) => {
+          if (!r.ok) throw new Error("recherche indisponible")
+          return r.json()
+        })
+        .then((rows: CommuneApi[]) => {
+          if (!actuelle) return
+          const trouvees = Array.isArray(rows) ? rows.slice(0, 6) : []
+          setSuggestions(trouvees)
+          if (trouvees.length === 0) setMessage("Aucune commune trouvée : vérifiez l'orthographe.")
+        })
+        .catch(() => {
+          if (!actuelle) return
+          setSuggestions([])
+          setMessage("Recherche de commune indisponible pour le moment. Réessayez dans un instant.")
+        })
+        .finally(() => { if (actuelle) setCherche(false) })
     }, 300)
-    return () => clearTimeout(t)
+    return () => { actuelle = false; clearTimeout(t) }
   }, [recherche])
 
   const recaler = async (c: CommuneApi) => {
@@ -136,7 +156,7 @@ export default function BandeauLocalisationExemple({
   }
 
   const visible = info?.surDecorExemple ?? info?.aRecaler
-  if (!visible || !info?.parcelleId || masque) return null
+  if (!visible || !info?.parcelleId || masque || !peutEcrire) return null
 
   const nom = info.parcelleNom || "Potager"
   const volumes = [
@@ -161,12 +181,13 @@ export default function BandeauLocalisationExemple({
             ces conseils décrivent le climat parisien, pas le vôtre.
           </p>
           <div className="mt-2">
-            <label className="block text-xs font-medium text-amber-900 mb-1">
-              Indiquez votre commune — le recalage est immédiat
+            <label htmlFor="bandeau-commune" className="block text-xs font-medium text-amber-900 mb-1">
+              Indiquez votre commune : la parcelle est déplacée aussitôt
             </label>
             <div className="relative max-w-md">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-amber-600" />
               <Input
+                id="bandeau-commune"
                 className="h-9 pl-8 bg-white border-amber-300"
                 value={recherche}
                 onChange={(e) => setRecherche(e.target.value)}
@@ -195,6 +216,7 @@ export default function BandeauLocalisationExemple({
                 </div>
               )}
             </div>
+            {message && <p role="status" className="mt-1 text-xs text-amber-900">{message}</p>}
             {onOuvrirSurCarte && (
               <Button
                 variant="link"

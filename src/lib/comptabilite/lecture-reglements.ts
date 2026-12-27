@@ -8,7 +8,7 @@ export async function chargerSoldesReglements(
   db: DbReglement = prisma,
   borne?: Date,
 ) {
-  const resultat = new Map<string, { dossierId: string; regleCentimes: number; devise: string }>()
+  const resultat = new Map<string, { dossierId: string; regleCentimes: number; rendusCentimes: number; devise: string }>()
   if (!cles.length) return resultat
   const aliases = await db.cibleReglement.findMany({
     where: { userId, cle: { in: [...new Set(cles)] } },
@@ -36,6 +36,8 @@ export async function chargerSoldesReglements(
         (n, r) => entierCentimes(n + entierCentimes(r.montantCentimes)),
         0,
       ),
+      // Part rendue au client, comptée à part : le réglé, lui, est net des remboursements.
+      rendusCentimes: a.dossier.reglements.reduce((n, r) => entierCentimes(n + Math.max(0, -entierCentimes(r.montantCentimes))), 0),
     })
   return resultat
 }

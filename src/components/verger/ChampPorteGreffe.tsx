@@ -23,6 +23,7 @@ import { Combobox } from "@/components/ui/combobox"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { valeurDepuisSaisieLibre, type ValeurPorteGreffe } from "@/lib/verger/porte-greffe-saisie"
+import { comparerTexte } from "@/lib/recherche/texte"
 
 export interface PorteGreffeCatalogue {
   id: string
@@ -112,7 +113,7 @@ export function ChampPorteGreffe({
           )
         }
         options={[...new Set([...suggestions, ...(libelle ? [libelle] : [])])]
-          .sort()
+          .sort(comparerTexte)
           .map((v) => ({ value: v, label: v }))}
         placeholder="Ex: M26"
         className={className}

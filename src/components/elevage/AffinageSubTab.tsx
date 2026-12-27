@@ -19,8 +19,10 @@ import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
-import { todayLocalISO } from "@/lib/format-utils"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { demainLocalISO, formatNombre, todayLocalISO } from "@/lib/format-utils"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
+import { MESSAGE_SORTIE_STOCK_FUTURE, MESSAGE_VENTE_FUTURE } from "@/lib/interventions/date-realisee"
 import { jourCivilStocke, libelleJourCivil } from "@/lib/jour-civil"
 import { correctionDateLimite, dateLimiteDuLot, dluoMasquee, erreurSaisieDateLimite, jourFrancais, libelleDateLimite, type TypeDateLimite } from "@/lib/elevage/date-limite-fromage"
 import { formatSortieFromage, type SortieFromageFaite } from "@/lib/elevage/message-fromages-ecartes"
@@ -71,6 +73,7 @@ const piecesEntieresLisibles = (n: number) =>
 
 export function AffinageSubTab() {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const [lots, setLots] = React.useState<LotCave[]>([])
   const [stats, setStats] = React.useState<{ nbLots: number; nbLotsMasques?: number; nbLotsMasquesLaitEcarte?: number; stockPiecesTotal: number; stockKgTotal: number; valorisationTotale: number; nbAlerteDlc: number } | null>(null)
   const [inclureEcoules, setInclureEcoules] = React.useState(false)
@@ -142,6 +145,7 @@ export function AffinageSubTab() {
       const enKg = poidsKg > 0
       const quantite = enKg ? poidsKg : nbPieces
       if (!(quantite > 0)) { toast({ variant: "destructive", title: "Quantité requise", description: "Indiquez les pièces ou le poids vendus." }); return }
+      if (form.date > demainLocalISO()) { toast({ variant: "destructive", title: "Date à corriger", description: MESSAGE_VENTE_FUTURE }); return }
       // Un lot qui contient du lait écarté, ou promis à la boutique, demande une
       // confirmation (422 `FROMAGE_LAIT_ECARTE`, `STOCK_PROMIS_BOUTIQUE`) : la
       // vente repart confirmée, ou la saisie reste ouverte.
@@ -165,12 +169,16 @@ export function AffinageSubTab() {
       if (!envoi) return
       const { res, json: j } = envoi
       if (!res.ok) { toast({ variant: "destructive", title: "Erreur", description: j.error }); return }
-      toast({ title: "Vente enregistrée", description: `${quantite} ${enKg ? "kg" : "pièce(s)"} · ${arrondiEuros(quantite * prixUnitaire).toLocaleString("fr-FR")} €` })
+      toast({ title: "Vente enregistrée", description: `${formatNombre(quantite, 3)} ${enKg ? "kg" : "pièce(s)"} · ${arrondiEuros(quantite * prixUnitaire).toLocaleString("fr-FR")} €` })
       setSortie(null); resetForm(); reload()
       return
     }
 
     if (!(nbPieces > 0 || poidsKg > 0)) { toast({ variant: "destructive", title: "Quantité requise", description: "Indiquez les pièces ou le poids sortis de la cave." }); return }
+    // FB-KY5BSB : hors d'un formulaire, la limite du champ n'arrête rien. Une
+    // perte datée de demain partait, et le serveur, qui garde un jour de marge
+    // pour l'Outre-mer, l'acceptait : la cave baissait dès aujourd'hui.
+    if (form.date > todayLocalISO()) { toast({ variant: "destructive", title: "Date à corriger", description: MESSAGE_SORTIE_STOCK_FUTURE }); return }
     const res = await fetch("/api/elevage/mouvements-fromage", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ lotFromageId: sortie.id, date: form.date, type: form.type, nbPieces, poidsKg, notes: form.notes || null }),
@@ -209,7 +217,7 @@ export function AffinageSubTab() {
         {stats && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <div className="rounded-lg border p-3"><div className="text-xs text-slate-500">Lots en stock</div><div className="text-xl font-semibold">{stats.nbLots}</div></div>
-            <div className="rounded-lg border p-3"><div className="text-xs text-slate-500">Pièces / poids</div><div className="text-xl font-semibold">{stats.stockPiecesTotal} <span className="text-sm text-slate-400">pc</span> · {stats.stockKgTotal} <span className="text-sm text-slate-400">kg</span></div></div>
+            <div className="rounded-lg border p-3"><div className="text-xs text-slate-500">Pièces / poids</div><div className="text-xl font-semibold">{stats.stockPiecesTotal} <span className="text-sm text-slate-400">pc</span> · {formatNombre(stats.stockKgTotal, 3)} <span className="text-sm text-slate-400">kg</span></div></div>
             <div className="rounded-lg border p-3"><div className="text-xs text-slate-500">Valorisation stock</div><div className="text-xl font-semibold">{stats.valorisationTotale.toLocaleString("fr-FR")} €</div></div>
             <div className={`rounded-lg border p-3 ${stats.nbAlerteDlc > 0 ? "border-red-200 bg-red-50" : ""}`}><div className="text-xs text-slate-500 flex items-center gap-1">{stats.nbAlerteDlc > 0 && <AlertTriangle className="h-3 w-3 text-red-600" />}Échéance ≤ 7 j</div><div className={`text-xl font-semibold ${stats.nbAlerteDlc > 0 ? "text-red-700" : ""}`}>{stats.nbAlerteDlc}</div></div>
           </div>
@@ -253,13 +261,15 @@ export function AffinageSubTab() {
                       <select
                         className={`text-xs rounded border px-1 py-0.5 ${ETAT_BADGE[l.etat] || ""}`}
                         value={l.etat}
+                        aria-label={`État du lot ${l.numeroLot}`}
+                        disabled={!peutEcrire}
                         onChange={(e) => changerEtat(l, e.target.value)}
                       >
                         {Object.keys(ETAT_LABEL).map((k) => <option key={k} value={k}>{ETAT_LABEL[k]}</option>)}
                       </select>
                     </td>
                     <td className="p-2 text-right">
-                      {l.stockPieces} pc · {l.stockKg} kg
+                      {l.stockPieces} pc · {formatNombre(l.stockKg, 3)} kg
                       {l.piecesEntieres != null && l.stockPieces > 0 && (
                         <span className="block text-xs text-amber-700" data-testid="pieces-entieres">{piecesEntieresLisibles(l.piecesEntieres)}</span>
                       )}
@@ -308,21 +318,21 @@ export function AffinageSubTab() {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Sortie de cave — {sortie?.numeroLot}</DialogTitle>
-            <DialogDescription>Stock restant : {sortie?.stockPieces} pièces · {sortie?.stockKg} kg</DialogDescription>
+            <DialogDescription>Stock restant : {sortie?.stockPieces} pièces · {formatNombre(sortie?.stockKg ?? 0, 3)} kg</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
             <div className="grid grid-cols-2 gap-3">
-              <div><Label>Date</Label><Input type="date" min={sortie ? jourCivilStocke(sortie.dateFabrication) ?? undefined : undefined} value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
-              <div><Label>Type</Label><select className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white" value={form.type} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value }))}>{TYPES_SORTIE.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}</select></div>
+              <div><Label htmlFor="sortie-cave-date">Date</Label><Input id="sortie-cave-date" type="date" min={sortie ? jourCivilStocke(sortie.dateFabrication) ?? undefined : undefined} max={form.type === "sortie_vente" ? demainLocalISO() : todayLocalISO()} value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
+              <div><Label htmlFor="sortie-cave-type">Type</Label><select id="sortie-cave-type" className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white" value={form.type} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value }))}>{TYPES_SORTIE.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}</select></div>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div><Label>Pièces</Label><ChampNombre entier min="0" value={form.nbPieces} onChange={(e) => setForm((f) => ({ ...f, nbPieces: e.target.value }))} /></div>
-              <div><Label>Poids (kg)</Label><ChampDecimal name="poidsKg" value={form.poidsKg} onValeur={(v) => setForm((f) => ({ ...f, poidsKg: v }))} /></div>
+              <div><Label htmlFor="sortie-cave-pieces">Pièces</Label><ChampNombre id="sortie-cave-pieces" entier min="0" value={form.nbPieces} onChange={(e) => setForm((f) => ({ ...f, nbPieces: e.target.value }))} /></div>
+              <div><Label htmlFor="sortie-cave-poids">Poids (kg)</Label><ChampDecimal id="sortie-cave-poids" name="poidsKg" value={form.poidsKg} onValeur={(v) => setForm((f) => ({ ...f, poidsKg: v }))} /></div>
             </div>
             {form.type === "sortie_vente" ? (
               <>
                 <div className="grid grid-cols-2 gap-3">
-                  <div><Label>Prix unitaire (€)</Label><ChampDecimal name="prixUnitaire" placeholder="par pièce ou par kg" value={form.prixUnitaire} onValeur={(v) => setForm((f) => ({ ...f, prixUnitaire: v }))} /></div>
+                  <div><Label htmlFor="sortie-cave-prix">Prix unitaire (€)</Label><ChampDecimal id="sortie-cave-prix" name="prixUnitaire" placeholder="par pièce ou par kg" value={form.prixUnitaire} onValeur={(v) => setForm((f) => ({ ...f, prixUnitaire: v }))} /></div>
                   <div><Label>Client (optionnel)</Label><Input value={form.client} onChange={(e) => setForm((f) => ({ ...f, client: e.target.value }))} /></div>
                 </div>
                 {/* Revue du 2026-12-19 : ressaisir ici une commande en ligne déjà

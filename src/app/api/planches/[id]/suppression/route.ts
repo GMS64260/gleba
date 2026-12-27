@@ -17,6 +17,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { decoderSegment } from '@/lib/segment-adresse'
 import { resoudreIdPlanche } from '@/lib/planches/resolution'
 import { compterTracesPlanches, refusSuppressionPlanche } from '@/lib/planches/traces'
 
@@ -29,7 +30,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
 
   try {
     const { id } = await params
-    const reference = decodeURIComponent(id)
+    const reference = decoderSegment(id)
     const plancheId = await resoudreIdPlanche(prisma, reference, userId)
     const planche = plancheId
       ? await prisma.planche.findUnique({

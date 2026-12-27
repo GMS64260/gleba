@@ -80,7 +80,7 @@ export function formatSurface(ha: number | null): string {
   if (ha == null) return "-"
   const m2 = ha * 10000
   return m2 >= 10000
-    ? `${ha.toFixed(2)} ha`
+    ? `${ha.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ha`
     : `${Math.round(m2)} m\u00B2`
 }
 

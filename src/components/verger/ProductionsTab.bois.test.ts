@@ -7,6 +7,7 @@ import { ProductionsTab } from "./ProductionsTab"
 
 const stables = vi.hoisted(() => ({ toast: vi.fn() }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: stables.toast }) }))
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), usePathname: () => "/verger" }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: "acteur-fictif" } }, status: "authenticated" }) }))
 
 const arbre = { id: 9, nom: "Chêne fictif", type: "forestier", espece: "Chêne" }
@@ -37,7 +38,7 @@ beforeEach(() => {
     return Response.json({ data: [] })
   }))
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/") })
 
 const ouvrirBois = async () => {
   render(createElement(ProductionsTab))
@@ -83,4 +84,14 @@ it.each([
   etats = {}
   fireEvent.click(screen.getByRole("button", { name: "Réessayer" }))
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+})
+
+it("un lien vers le bois ouvre le bois, pas les récoltes de fruits (FB-I21D3Q)", async () => {
+  window.history.replaceState(null, "", "/verger?tab=productions&sub=bois")
+  render(createElement(ProductionsTab))
+  expect((await screen.findByRole("tab", { name: /Production Bois/ })).getAttribute("aria-selected")).toBe("true")
+  expect(await screen.findByText("En stock")).toBeTruthy()
+  const fruits = screen.getByRole("tab", { name: /Récolte/ })
+  fireEvent.mouseDown(fruits); fireEvent.click(fruits)
+  await waitFor(() => expect(window.location.search).toBe("?tab=productions&sub=recoltes"))
 })

@@ -16,6 +16,16 @@
 export type StadeGestation = 'aucune' | 'gestation_moyenne' | 'gestation_finale'
 export type ProfilEspeceRation = 'caprin' | 'ovin' | 'bovin' | 'porcin' | 'volaille' | 'lapin'
 
+/** Ruminants : la ration se compte en UFL et PDI. Les autres se comptent en énergie et protéines. */
+export function estProfilRuminant(profil: ProfilEspeceRation): profil is 'caprin' | 'ovin' | 'bovin' {
+  return profil === 'caprin' || profil === 'ovin' || profil === 'bovin'
+}
+
+/** Poids vif courant d'un adulte, montré en exemple dans le champ vide : il n'entre dans aucun calcul. */
+export const POIDS_VIF_EXEMPLE: Record<ProfilEspeceRation, string> = {
+  caprin: '60', ovin: '70', bovin: '650', porcin: '100', volaille: '2,2', lapin: '4',
+}
+
 export type BesoinsInput = {
   poidsVif: number // kg
   litresLait: number // L/jour
@@ -66,6 +76,9 @@ const COEFF_RUMINANTS: Record<'caprin' | 'ovin' | 'bovin', { entretienUfl: numbe
   bovin: { entretienUfl: 0.041, entretienPdi: 3.25, laitUfl: 0.44, laitPdi: 48, tbRef: 40 },
 }
 
+/** Taux butyreux de référence, celui qui n'apporte aucune correction au coût du litre. */
+export const tauxButyreuxReference = (profil: 'caprin' | 'ovin' | 'bovin') => COEFF_RUMINANTS[profil].tbRef
+
 export function besoinsRuminant(profil: 'caprin' | 'ovin' | 'bovin', x: BesoinsInput): Besoins {
   if (profil === 'caprin') return besoinsChevre(x)
   const c = COEFF_RUMINANTS[profil]
@@ -92,6 +105,7 @@ export function besoinsMonogastrique(profil: 'porcin' | 'volaille' | 'lapin', po
 }
 
 export type LigneRation = {
+  nom?: string
   ufl?: number | null
   pdin?: number | null
   pdie?: number | null
@@ -102,6 +116,28 @@ export type LigneRation = {
   quantiteKg: number
 }
 
+/**
+ * Aliments de la ration dont une valeur n'est pas renseignée. Comptée zéro sans
+ * le dire, elle faisait passer un total partiel pour un apport complet
+ * (FB-B5YHNA : 1 kg d'orge affichait 0 kcal). Un total incomplet n'a pas de
+ * couverture : le pourcentage serait faux.
+ */
+function sansValeur(lignes: LigneRation[], ...cles: Array<'ufl' | 'pdin' | 'pdie' | 'prix' | 'energie' | 'proteines'>): string[] {
+  return lignes
+    .filter((l) => l.quantiteKg > 0 && cles.some((cle) => l[cle] == null))
+    .map((l) => l.nom ?? 'un aliment')
+}
+
+/** L'aliment porte au moins une des valeurs que ce profil sait lire. */
+export function alimentUtilePourProfil(
+  aliment: Pick<LigneRation, 'ufl' | 'pdin' | 'pdie' | 'energie' | 'proteines'>,
+  profil: ProfilEspeceRation,
+): boolean {
+  return estProfilRuminant(profil)
+    ? aliment.ufl != null || aliment.pdin != null || aliment.pdie != null
+    : aliment.energie != null || aliment.proteines != null
+}
+
 export function bilanRationMonogastrique(lignes: LigneRation[], besoins: BesoinsMonogastrique) {
   const total = lignes.reduce((a, l) => ({
     kg: a.kg + l.quantiteKg,
@@ -109,7 +145,16 @@ export function bilanRationMonogastrique(lignes: LigneRation[], besoins: Besoins
     proteines: a.proteines + ((l.proteines || 0) / 100) * l.quantiteKg * 1000,
     cout: a.cout + (l.prix || 0) * l.quantiteKg,
   }), { kg: 0, energie: 0, proteines: 0, cout: 0 })
-  return { ingestionKg: r2(total.kg), energieKcal: r0(total.energie), proteinesG: r0(total.proteines), cout: r2(total.cout), couvertureEnergie: besoins.energieKcal ? r0(total.energie / besoins.energieKcal * 100) : null, couvertureProteines: besoins.proteinesG ? r0(total.proteines / besoins.proteinesG * 100) : null }
+  const inconnus = { energie: sansValeur(lignes, 'energie'), proteines: sansValeur(lignes, 'proteines'), prix: sansValeur(lignes, 'prix') }
+  return {
+    ingestionKg: r2(total.kg),
+    energieKcal: r0(total.energie),
+    proteinesG: r0(total.proteines),
+    cout: r2(total.cout),
+    couvertureEnergie: besoins.energieKcal && !inconnus.energie.length ? r0(total.energie / besoins.energieKcal * 100) : null,
+    couvertureProteines: besoins.proteinesG && !inconnus.proteines.length ? r0(total.proteines / besoins.proteinesG * 100) : null,
+    inconnus,
+  }
 }
 
 export type BilanRation = {
@@ -122,6 +167,8 @@ export type BilanRation = {
   couvertureUFL: number | null // %
   couverturePDI: number | null // %
   equilibrePDIN_PDIE: 'PDIN' | 'PDIE' | 'équilibré' // facteur limitant
+  /** Aliments sans la valeur demandée (voir `sansValeur`). */
+  inconnus: { ufl: string[]; pdi: string[]; prix: string[] }
 }
 
 export function bilanRation(lignes: LigneRation[], besoins: Besoins): BilanRation {
@@ -137,6 +184,7 @@ export function bilanRation(lignes: LigneRation[], besoins: Besoins): BilanRatio
   const pdi = Math.min(pdin, pdie)
   const ecart = pdin - pdie
   const equilibre = Math.abs(ecart) < 5 ? 'équilibré' : ecart < 0 ? 'PDIN' : 'PDIE'
+  const inconnus = { ufl: sansValeur(lignes, 'ufl'), pdi: sansValeur(lignes, 'pdin', 'pdie'), prix: sansValeur(lignes, 'prix') }
   return {
     ufl: r2(ufl),
     pdin: r0(pdin),
@@ -144,8 +192,9 @@ export function bilanRation(lignes: LigneRation[], besoins: Besoins): BilanRatio
     pdi: r0(pdi),
     uel: r2(uel),
     cout: r2(cout),
-    couvertureUFL: besoins.ufl > 0 ? Math.round((ufl / besoins.ufl) * 100) : null,
-    couverturePDI: besoins.pdi > 0 ? Math.round((pdi / besoins.pdi) * 100) : null,
+    couvertureUFL: besoins.ufl > 0 && !inconnus.ufl.length ? Math.round((ufl / besoins.ufl) * 100) : null,
+    couverturePDI: besoins.pdi > 0 && !inconnus.pdi.length ? Math.round((pdi / besoins.pdi) * 100) : null,
     equilibrePDIN_PDIE: equilibre,
+    inconnus,
   }
 }

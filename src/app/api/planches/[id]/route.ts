@@ -12,6 +12,7 @@ import { updatePlancheSchema } from '@/lib/validations'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { invalidateKpi } from '@/lib/kpi'
 import { resoudreIdPlanche } from '@/lib/planches/resolution'
+import { decoderSegment } from '@/lib/segment-adresse'
 import { compterTracesPlanches, refusSuppressionPlanche } from '@/lib/planches/traces'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { masquerItinerairesPrives } from '@/lib/rotations/itp-etapes'
@@ -32,7 +33,7 @@ export async function GET(
 
   try {
     const { id } = await params
-    const reference = decodeURIComponent(id)
+    const reference = decoderSegment(id)
     const plancheId = await resoudreIdPlanche(prisma, reference, session!.user.id)
 
     const planche = plancheId ? await prisma.planche.findUnique({
@@ -104,7 +105,7 @@ export async function PUT(
 
   try {
     const { id } = await params
-    const reference = decodeURIComponent(id)
+    const reference = decoderSegment(id)
     const body = await request.json()
 
     // Validation
@@ -205,7 +206,7 @@ export async function DELETE(
 
   try {
     const { id } = await params
-    const reference = decodeURIComponent(id)
+    const reference = decoderSegment(id)
 
     // Vérifier existence, propriété et dépendances
     const plancheId = await resoudreIdPlanche(prisma, reference, session!.user.id)

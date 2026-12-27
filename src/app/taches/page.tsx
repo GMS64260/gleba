@@ -36,6 +36,7 @@ import { useToast } from "@/hooks/use-toast"
 import { format, startOfWeek, endOfWeek, addWeeks } from "date-fns"
 import { fr } from "date-fns/locale"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
+import { saisieQuantite } from "@/lib/recolte/quantites"
 import type { ArrosageDuJour } from "@/lib/irrigation/a-arroser"
 import { annulerArrosage, noterArrosage } from "@/lib/irrigation/noter-arrosage"
 import { detailArrosageNote } from "@/lib/irrigation/quantite-versee"
@@ -44,6 +45,7 @@ import { notifierEnregistrement } from "@/lib/notifications-ecran"
 import { LigneArrosage, LigneTache } from "@/components/potager/LigneTache"
 import { SaisieArrosage } from "@/components/potager/SaisieArrosage"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { formatNombre } from "@/lib/format-utils"
 
 interface TacheItem {
   id: number
@@ -224,7 +226,7 @@ function TachesContent() {
 
         toast({
           title: "Récolte enregistrée",
-          description: `${quantite} ${libelleUniteQuantite(pendingAction?.unite ?? "kg", quantite)}`,
+          description: `${formatNombre(quantite, 3)} ${libelleUniteQuantite(pendingAction?.unite ?? "kg", quantite)}`,
         })
         setPendingAction(null)
         fetchData() // Recharger
@@ -759,9 +761,7 @@ function TachesContent() {
                 <div className="relative">
                   <ChampNombre
                     id="task-recolte-quantite"
-                    inputMode="decimal"
-                    min="0.01"
-                    step="0.01"
+                    {...saisieQuantite(pendingAction.unite ?? "kg")}
                     autoFocus
                     value={actionValue}
                     onChange={(e) => setActionValue(e.target.value)}

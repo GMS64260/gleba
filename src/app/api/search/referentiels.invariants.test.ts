@@ -30,6 +30,8 @@ describe('invariants de visibilité des noms recherchés', () => {
     for (const modele of ['arbre', 'animal', 'lotAnimaux', 'client', 'facture', 'documentCommercial', 'planche', 'parcelleGeo', 'soinAnimal', 'produitBoutique']) {
       mocks.db[modele] = delegueMemoire([])
     }
+    mocks.db.$queryRaw = async () => []
+    mocks.db.exploitation = { findUnique: async () => null }
     for (let cas = 0; cas < 384; cas++) {
       const origineEspece = origines[alea(4)]
       const origineVariete = origines[alea(4)]

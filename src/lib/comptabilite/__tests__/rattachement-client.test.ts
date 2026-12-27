@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { acheteurDeFacture, adresseDeFiche, clientChoisi, clientDesigneParNom, identiteAcheteur, instantaneAcheteur, nomDePlusieursFiches, normaliserNomClient, optionsClients } from '../rattachement-client'
+import { acheteurDeFacture, adresseApresChoix, adresseDeFiche, clientChoisi, clientDesigneParNom, identiteAcheteur, instantaneAcheteur, nomDePlusieursFiches, normaliserNomClient, optionsClients } from '../rattachement-client'
 
 describe('normaliserNomClient', () => {
   it('ignore casse, accents et espaces superflus', () => {
@@ -139,5 +139,17 @@ describe('acheteur figé', () => {
       email: null, codePostal: null, ville: null, pays: null, type: null, fige: false,
     })
     expect(acheteurDeFacture({ ...ancienne, client: null }).fige).toBe(false)
+  })
+})
+
+describe('adresseApresChoix (FB-T3HXAO)', () => {
+  const sansAdresse = { id: 2, adresse: null, codePostal: null, ville: ' ' }
+  it('prend l’adresse de la fiche choisie', () => {
+    expect(adresseApresChoix({ id: 1, adresse: '1 rue des Tests', codePostal: '64000', ville: 'Pau' }, { ficheId: 2, adresse: 'Ancienne' })).toBe('1 rue des Tests, 64000, Pau')
+  })
+  it('ne garde l’adresse saisie que pour le même client', () => {
+    expect(adresseApresChoix(sansAdresse, { ficheId: 2, adresse: 'Saisie pour lui' })).toBe('Saisie pour lui')
+    expect(adresseApresChoix(sansAdresse, { ficheId: 1, adresse: '1 rue des Tests' })).toBe('')
+    expect(adresseApresChoix(sansAdresse, { ficheId: null, adresse: 'Saisie sans fiche' })).toBe('')
   })
 })

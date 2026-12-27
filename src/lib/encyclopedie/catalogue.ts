@@ -1,4 +1,6 @@
 import type { Prisma } from "@prisma/client"
+import { normalizeReferentielKey } from "@/lib/normalize"
+import { contientLitteral } from "@/lib/recherche/like"
 import { visibiliteReferentielPublic } from "@/lib/referentiel-public"
 import { ESPECE_TYPES, libelleTypeEspece } from "@/lib/validations/espece"
 
@@ -55,17 +57,23 @@ export function lireRechercheCatalogue(params: Pick<URLSearchParams, "get">): Re
   }
 }
 
+/**
+ * Une plante par son nom ou son nom latin. Au téléphone, « epinard » et « mache »
+ * se tapent sans accent : `nomNormalise` les retrouve (FB-8V5XOQ).
+ */
+export function planteNommee(q: string): Prisma.EspeceWhereInput {
+  const cle = normalizeReferentielKey(q)
+  const texte = contientLitteral(q)
+  return { OR: [{ nom: texte }, { nomLatin: texte }, { id: texte }, ...(cle ? [{ nomNormalise: contientLitteral(cle) }] : [])] }
+}
+
 export function filtreCatalogue(recherche: RechercheCatalogue): Prisma.EspeceWhereInput {
   return {
     AND: [
       visibiliteReferentielPublic,
       ...(recherche.type ? [{ type: recherche.type }] : []),
       ...(recherche.sansPhoto ? [{ medias: { none: { statut: "VALIDE" as const } } }] : []),
-      ...(recherche.q ? [{ OR: [
-        { nom: { contains: recherche.q, mode: "insensitive" as const } },
-        { nomLatin: { contains: recherche.q, mode: "insensitive" as const } },
-        { id: { contains: recherche.q, mode: "insensitive" as const } },
-      ] }] : []),
+      ...(recherche.q ? [planteNommee(recherche.q)] : []),
     ],
   }
 }

@@ -26,7 +26,7 @@ import { suiviReglementActif, suiviReglementParCle } from '@/lib/comptabilite/su
 import { projeterFactureCorrigee } from '@/lib/comptabilite/facture-corrigee'
 import { enCentimes } from '@/lib/comptabilite/monnaie'
 import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
-import { formatMontantDevise } from '@/lib/format-utils'
+import { formatNombre, formatMontantDevise } from '@/lib/format-utils'
 import { sommerParDevise, totalSiUneDevise } from '@/lib/comptabilite/totaux-devise'
 import { refusFiscaliteChangee } from '@/lib/comptabilite/fiscalite-emission'
 import { classementsAGarder } from '@/lib/comptabilite/categorie-fec-lecture'
@@ -119,11 +119,17 @@ export async function GET(request: NextRequest) {
     const type = searchParams.get('type')
     const clientId = searchParams.get('clientId')
     const limite = parseInt(searchParams.get('limit') ?? '', 10)
+    // Une facture désignée (`?id=`) se retrouve quel que soit son exercice.
+    const id = searchParams.get('id')
+    if (id !== null && !/^[1-9]\d{0,8}$/.test(id)) {
+      return NextResponse.json({ error: 'Facture inconnue' }, { status: 400 })
+    }
 
     const userId = session.user.id
 
     const where: Prisma.FactureWhereInput = { userId }
-    if (bornes) where.date = { ...bornes }
+    if (id !== null) where.id = Number(id)
+    else if (bornes) where.date = { ...bornes }
     if (statut) where.statut = statut
     if (type) where.type = type
     if (clientId) where.clientId = parseInt(clientId)
@@ -274,7 +280,7 @@ export async function POST(request: NextRequest) {
       if (tauxEtranger !== null) {
         return NextResponse.json(
           {
-            error: `Le taux de TVA d'un avoir est celui de la facture d'origine (${tauxOrigine.map((t) => `${t} %`).join(', ')}), pas ${tauxEtranger} %.`,
+            error: `Le taux de TVA d'un avoir est celui de la facture d'origine (${tauxOrigine.map((t) => `${formatNombre(t, 2)} %`).join(', ')}), pas ${formatNombre(tauxEtranger, 2)} %.`,
             champ: 'tauxTVA',
             tauxFactureOrigine: tauxOrigine,
           },

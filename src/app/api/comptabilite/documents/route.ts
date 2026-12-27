@@ -1,4 +1,6 @@
+import type { Prisma } from '@prisma/client'
 import { contientLitteral } from '@/lib/recherche/like'
+import { idsSansAccent } from '@/lib/recherche/sans-accent.server'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
@@ -19,9 +21,11 @@ export async function GET(request: NextRequest) {
     const recherche = q.get('q')?.trim().slice(0, 100)
     const statut = q.get('statut')
     const id = q.get('id')?.slice(0, 80)
+    // « helene » retrouve le devis d'Hélène (même cause que FB-8V5XOQ).
+    const sansAccent = recherche ? (await idsSansAccent(session.user.id, recherche, ['document'])).document : []
     const where = {
       userId: session.user.id, ...(type ? { type } : {}), ...(id ? { id } : bornes ? { date: bornes } : {}),
-      ...(recherche ? { OR: ['numero', 'clientNom', 'objet'].map((champ) => ({ [champ]: contientLitteral(recherche) })) } : {}),
+      ...(recherche ? { OR: ['numero', 'clientNom', 'objet'].map((champ): Prisma.DocumentCommercialWhereInput => ({ [champ]: contientLitteral(recherche) })).concat(sansAccent.length ? { id: { in: sansAccent } } : []) } : {}),
       ...(statut === 'a_facturer' ? { statut: 'livre', factureId: null } : statut ? { statut } : {}),
     }
     const [data, total] = await Promise.all([

@@ -22,6 +22,7 @@ import { selectPrixFertilisant, valeurFertilisation } from '@/lib/comptabilite/v
 import { irrigationCache } from '@/lib/irrigation-cache'
 import { supprimerArrosageNote } from '@/lib/irrigation-recording'
 import { lireAnnee } from '@/lib/api/annee'
+import { refusDatesFiltre } from '@/lib/api/dates-filtre'
 import { createDepenseFromIntervention, deleteAutoEntry } from '@/lib/auto-compta'
 import { createInterventionSchema, updateInterventionSchema } from '@/lib/validations/intervention'
 import { verifierReferencesIntervention } from '@/lib/interventions/references'
@@ -39,8 +40,10 @@ import {
   journaliserRectificationPhyto,
   motifRectification,
 } from '@/lib/tracabilite/historique-phyto'
+import { nomAnimal, nomLot } from '@/lib/elevage/cible'
 import type { Prisma } from '@prisma/client'
 import type { ZodError } from 'zod'
+import { formatNombre } from '@/lib/format-utils'
 
 /**
  * Un refus de validation nomme le champ fautif : « Données invalides » seul
@@ -101,6 +104,8 @@ export async function GET(request: NextRequest) {
     const dateFrom = searchParams.get('dateFrom')
     const dateTo = searchParams.get('dateTo')
     const fait = searchParams.get('fait')
+    const refusDates = refusDatesFiltre(searchParams, 'dateFrom', 'dateTo')
+    if (refusDates) return refusDates
     // Revue 2026-09-28 : `annee=all` (registre phyto du verger, qui n'a pas
     // d'exercice et perdait ses traitements de l'an passé au 1er janvier).
     const { annee, bornes } = lireAnnee(searchParams)
@@ -359,7 +364,7 @@ export async function GET(request: NextRequest) {
       cultureId: null,
       plancheId: f.plancheId,
       arbreId: null,
-      description: `${f.fertilisant?.id || 'Fertilisation'} - ${f.quantite}${f.fertilisant?.type === 'liquide' ? 'L' : 'kg'} sur ${f.planche?.nom || '?'}`,
+      description: `${f.fertilisant?.id || 'Fertilisation'} - ${formatNombre(f.quantite, 3)} ${f.fertilisant?.type === 'liquide' ? 'L' : 'kg'} sur ${f.planche?.nom || '?'}`,
       dureeMinutes: null,
       nbPersonnes: null,
       coutMainOeuvre: null,
@@ -445,7 +450,7 @@ export async function GET(request: NextRequest) {
       cultureId: null,
       plancheId: null,
       arbreId: null,
-      description: `Soin ${s.type} - ${s.animal?.nom || s.lot?.nom || 'Animal'}${s.description ? ' : ' + s.description : ''}`,
+      description: `Soin ${s.type} - ${s.animal ? nomAnimal(s.animal) : s.lot ? nomLot(s.lot) : 'Animal'}${s.description ? ' : ' + s.description : ''}`,
       dureeMinutes: null,
       nbPersonnes: null,
       coutMainOeuvre: null,
@@ -459,7 +464,7 @@ export async function GET(request: NextRequest) {
       intrantQuantite: s.quantite,
       intrantUnite: s.unite,
       intrantCout: s.cout,
-      intrantNumLot: null,
+      intrantNumLot: s.numeroLotMedicament,
       notes: s.notes,
       createdAt: s.createdAt,
       updatedAt: s.createdAt,

@@ -115,7 +115,7 @@ describe("POST /api/cultures — refus de largeur de planche", () => {
     const res = await creer(3)
     expect(res.status).toBe(400)
     const corps = await res.json()
-    expect(corps.error).toMatch(/besoin de 0\.70m, disponible 0\.50m/)
+    expect(corps.error).toMatch(/besoin de 0,7 m, disponible 0,5 m/)
     expect(corps.ajustements).toContainEqual(
       expect.objectContaining({ reduireRangs: 2, message: "Réduire à 2 rangs (au lieu de 3)" })
     )

@@ -10,6 +10,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { conseilRotationPlanche } from '@/lib/rotation/planche-advice'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { decoderSegment } from '@/lib/segment-adresse'
 
 interface Params {
   params: Promise<{ id: string }>
@@ -21,7 +22,7 @@ export async function GET(request: NextRequest, { params }: Params) {
 
   try {
     const { id } = await params
-    const plancheId = decodeURIComponent(id)
+    const plancheId = decoderSegment(id)
 
     const { searchParams } = new URL(request.url)
     const targetYear = parseInt(searchParams.get('year') || String(new Date().getFullYear()), 10)

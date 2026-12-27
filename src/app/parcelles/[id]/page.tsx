@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { MapPin, ArrowLeft, AlertTriangle } from 'lucide-react'
 import { formatSurface } from '@/components/parcelles/parcelle-constants'
 import { libelleIrrigation } from '@/lib/planches/libelle-irrigation'
+import { formatNombre } from '@/lib/format-utils'
 
 interface ParcellePlanche {
   id: string
@@ -213,7 +214,7 @@ export default function ParcelleDetailPage({ params }: PageProps) {
                         {p.nom || p.id}
                       </Link>
                     </td>
-                    <td className="py-2">{p.surface != null ? `${p.surface} m²` : '-'}</td>
+                    <td className="py-2">{p.surface != null ? `${formatNombre(p.surface, 3)} m²` : '-'}</td>
                     <td className="py-2">{p.type || '-'}</td>
                     <td className="py-2">{libelleIrrigation(p.irrigation) || '-'}</td>
                   </tr>

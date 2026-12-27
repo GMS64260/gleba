@@ -1,4 +1,4 @@
 espece;identifiant;type_identifiant;nom;race;sexe;date_naissance;date_arrivee;provenance;orientation;prix_achat;poids_kg;notes
 brebis;FR64123412345;IPG ovin;;Mérinos;femelle;2022;16/01/2026;GAEC du Causse;laine;180;60;
-chevre_alpine;FR12345661234;IPG caprin;Neige;Alpine;femelle;2023-02-15;2023-05-20;Ferme voisine;lait;350;55;Lactation en cours
+chevre_laitiere;FR12345661234;IPG caprin;Neige;Alpine;femelle;2023-02-15;2023-05-20;Ferme voisine;lait;350;55;Lactation en cours
 poule_pondeuse;AB-2026-001;Bague volière;;Sussex;femelle;2025-03-01;;;oeufs;;2;

@@ -85,7 +85,7 @@ describe("resoudreMesures", () => {
   it("refuse une valeur hors bornes au lieu de la corriger (pression en Pa prise pour des hPa)", () => {
     const r = resoudreMesures([["barometric_pressure", 101325]], {})
     expect(r.mesures).toEqual([])
-    expect(r.refus).toEqual([{ cle: "barometric_pressure", valeur: 101325, raison: "hors bornes (300 à 1100 hPa)" }])
+    expect(r.refus).toEqual([{ cle: "barometric_pressure", valeur: 101325, raison: "hors bornes (300 à 1\u202f100 hPa)" }])
   })
 
   it("une grandeur fournie deux fois dans la trame garde la première clé", () => {

@@ -10,6 +10,7 @@
  * borné aux modules qu'il a activés (un éleveur pur ne reçoit pas 4 cultures).
  */
 
+import type { Prisma } from "@prisma/client"
 import prisma from "@/lib/prisma"
 import { PARCELLE_EXEMPLE } from "@/lib/localisation-exemple"
 import { productifParDefaut } from "@/lib/tree-care-calendar"
@@ -28,10 +29,19 @@ export interface SampleDataOptions {
   avecVerger?: boolean
 }
 
+/**
+ * Tout le décor, ou rien : interrompu au milieu, il laissait un arbre ou une
+ * planche seuls, que le parcours prenait ensuite pour une ferme commencée et
+ * refusait de compléter.
+ */
 export async function createSampleDataForUser(
   userId: string,
   options: SampleDataOptions = {},
 ): Promise<void> {
+  await prisma.$transaction((tx) => creerDecor(tx, userId, options), { timeout: 30_000 })
+}
+
+async function creerDecor(db: Prisma.TransactionClient, userId: string, options: SampleDataOptions): Promise<void> {
   const avecMaraichage = options.avecMaraichage !== false
   const avecVerger = options.avecVerger !== false
   const currentYear = new Date().getFullYear()
@@ -53,7 +63,7 @@ export async function createSampleDataForUser(
   const datePlantationArbres = jour(lastYear, 10, 15)
 
   if (avecVerger) {
-    await creerArbresExemple(userId, options.parcelleGeoId ?? null, datePlantationArbres)
+    await creerArbresExemple(db, userId, options.parcelleGeoId ?? null, datePlantationArbres)
   }
   if (!avecMaraichage) return
 
@@ -64,7 +74,7 @@ export async function createSampleDataForUser(
   // dessus sans les recaler, la météo, la pluie et Hub'Eau en dépendant.
   const parcellePotager = options.parcelleGeoId
     ? { id: options.parcelleGeoId }
-    : await prisma.parcelleGeo.create({
+    : await db.parcelleGeo.create({
         data: {
           userId,
           ...PARCELLE_EXEMPLE,
@@ -72,7 +82,7 @@ export async function createSampleDataForUser(
       })
 
   // Créer 2 planches
-  const planche1 = await prisma.planche.create({
+  const planche1 = await db.planche.create({
     data: {
       nom: "Planche A",
       userId,
@@ -88,7 +98,7 @@ export async function createSampleDataForUser(
     },
   })
 
-  const planche2 = await prisma.planche.create({
+  const planche2 = await db.planche.create({
     data: {
       nom: "Planche B",
       userId,
@@ -106,7 +116,7 @@ export async function createSampleDataForUser(
 
   // Créer 2 cultures récoltées (terminées)
   // Culture 1 : Tomates de l'annee dernière
-  const culture1 = await prisma.culture.create({
+  const culture1 = await db.culture.create({
     data: {
       userId,
       especeId: "Tomate",
@@ -127,7 +137,7 @@ export async function createSampleDataForUser(
   })
 
   // Ajouter une recolte pour la culture 1
-  await prisma.recolte.create({
+  await db.recolte.create({
     data: {
       userId,
       especeId: "Tomate",
@@ -139,7 +149,7 @@ export async function createSampleDataForUser(
   })
 
   // Culture 2 : Carottes de l'annee dernière
-  const culture2 = await prisma.culture.create({
+  const culture2 = await db.culture.create({
     data: {
       userId,
       especeId: "Carotte",
@@ -159,7 +169,7 @@ export async function createSampleDataForUser(
   })
 
   // Ajouter une recolte pour la culture 2
-  await prisma.recolte.create({
+  await db.recolte.create({
     data: {
       userId,
       especeId: "Carotte",
@@ -172,7 +182,7 @@ export async function createSampleDataForUser(
 
   // Créer 2 cultures en cours (annee actuelle)
   // Culture 3 : Tomates en cours
-  const culture3 = await prisma.culture.create({
+  const culture3 = await db.culture.create({
     data: {
       userId,
       especeId: "Tomate",
@@ -196,7 +206,7 @@ export async function createSampleDataForUser(
   })
 
   // Culture 4 : Courgettes en cours
-  const culture4 = await prisma.culture.create({
+  const culture4 = await db.culture.create({
     data: {
       userId,
       especeId: "Courgette",
@@ -217,7 +227,7 @@ export async function createSampleDataForUser(
   })
 
   // Ajouter des recoltes pour l'annee en cours (pour que le dashboard ait des données)
-  await prisma.recolte.create({
+  await db.recolte.create({
     data: {
       userId,
       especeId: "Tomate",
@@ -228,7 +238,7 @@ export async function createSampleDataForUser(
     },
   })
 
-  await prisma.recolte.create({
+  await db.recolte.create({
     data: {
       userId,
       especeId: "Tomate",
@@ -239,7 +249,7 @@ export async function createSampleDataForUser(
     },
   })
 
-  await prisma.recolte.create({
+  await db.recolte.create({
     data: {
       userId,
       especeId: "Courgette",
@@ -251,15 +261,20 @@ export async function createSampleDataForUser(
   })
 }
 
-async function creerArbresExemple(userId: string, parcelleGeoId: string | null, datePlantationArbres: Date): Promise<void> {
+async function creerArbresExemple(db: Prisma.TransactionClient, userId: string, parcelleGeoId: string | null, datePlantationArbres: Date): Promise<void> {
+  // Le catalogue d'une installation neuve n'a pas toutes les espèces : l'arbre
+  // garde alors son nom d'espèce, sans lien vers une fiche.
+  const auCatalogue = new Set(
+    (await db.espece.findMany({ where: { id: { in: ["Pommier", "Cerisier"] } }, select: { id: true } })).map((e) => e.id),
+  )
   // Créer 2 arbres fruitiers
-  await prisma.arbre.create({
+  await db.arbre.create({
     data: {
       userId,
       parcelleGeoId,
       nom: "Pommier Golden",
       type: "fruitier",
-      especeId: "Pommier",
+      especeId: auCatalogue.has("Pommier") ? "Pommier" : null,
       espece: "Pommier",
       variete: "Golden Delicious",
       datePlantation: datePlantationArbres,
@@ -276,13 +291,13 @@ async function creerArbresExemple(userId: string, parcelleGeoId: string | null, 
     },
   })
 
-  await prisma.arbre.create({
+  await db.arbre.create({
     data: {
       userId,
       parcelleGeoId,
       nom: "Cerisier Burlat",
       type: "fruitier",
-      especeId: "Cerisier",
+      especeId: auCatalogue.has("Cerisier") ? "Cerisier" : null,
       espece: "Cerisier",
       variete: "Burlat",
       datePlantation: datePlantationArbres,

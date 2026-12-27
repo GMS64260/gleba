@@ -1,7 +1,9 @@
 "use client"
 
 /**
- * Détail d'un soin + action EXPLICITE « Injection faite maintenant ».
+ * Détail d'un soin + action EXPLICITE : « Injection faite maintenant » pour un
+ * protocole, « Soin fait maintenant » pour un acte simple (FB-Q6K7A6 : un parage
+ * d'onglons proposait « Injection faite »).
  *
  * QA #5 / #8 (2026-07-24) : sur le Calendrier et le Dashboard, toucher une carte
  * de soin la marquait silencieusement « fait » (validation accidentelle d'une
@@ -21,7 +23,9 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
+import { nomAnimal, nomLot } from "@/lib/elevage/cible"
 import { libelleTypeSoin } from "@/lib/elevage/types-soin"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 export interface SoinDetailItem {
   id: number
@@ -67,14 +71,15 @@ export function SoinDetailDialog({
   onMarquerFait: (soin: SoinDetailItem) => void | Promise<void>
   onRouvrir?: (soin: SoinDetailItem) => void | Promise<void>
 }) {
+  const peutEcrire = usePeutEcrire()
   const [submitting, setSubmitting] = React.useState(false)
 
   if (!soin) return null
 
   const cible = soin.animal
-    ? soin.animal.identifiant || soin.animal.nom || `#${soin.animal.id}`
+    ? nomAnimal(soin.animal)
     : soin.lot
-      ? soin.lot.nom || `Lot #${soin.lot.id}`
+      ? nomLot(soin.lot)
       : "—"
   const typeLabel = libelleTypeSoin(soin.type)
   const rappel = soin.datePrevue ? new Date(soin.datePrevue) : null
@@ -100,7 +105,7 @@ export function SoinDetailDialog({
 
   return (
     <Dialog open={soin != null} onOpenChange={(o) => { if (!o) onClose() }}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent lecture className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Stethoscope className="h-5 w-5 text-blue-600" />
@@ -188,7 +193,7 @@ export function SoinDetailDialog({
           <Button variant="outline" onClick={onClose} disabled={submitting}>
             Fermer
           </Button>
-          {soin.fait
+          {!peutEcrire ? null : soin.fait
             ? onRouvrir && (
                 <Button variant="outline" onClick={handleRouvrir} disabled={submitting}>
                   {submitting ? "…" : "Rouvrir le soin"}
@@ -196,8 +201,8 @@ export function SoinDetailDialog({
               )
             : (
                 <Button onClick={handleFait} disabled={submitting} className="bg-blue-600 hover:bg-blue-700">
-                  <Syringe className="h-4 w-4 mr-1.5" />
-                  {submitting ? "Enregistrement…" : "Injection faite maintenant"}
+                  {soin.injectionId ? <Syringe className="h-4 w-4 mr-1.5" /> : <Check className="h-4 w-4 mr-1.5" />}
+                  {submitting ? "Enregistrement…" : soin.injectionId ? "Injection faite maintenant" : "Soin fait maintenant"}
                 </Button>
               )}
         </DialogFooter>

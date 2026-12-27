@@ -35,15 +35,14 @@ function categorieDe(esp: {
 }): Categorie | null {
   const c = (esp.categorieReglementaire || '').toLowerCase()
   const s = `${esp.id} ${esp.nom} ${esp.type} ${esp.production} ${c}`.toLowerCase()
-  if (c.includes('volaille') || /poule|poulet|coq|volaille|pondeuse|chair/.test(s)) {
-    if (/poule|poulet|coq|volaille|pondeuse|ponte|chair/.test(s)) return 'volaille'
-  }
+  // Avant les volailles : « Lapin de chair » portait des races de poule.
+  if (c.includes('cunicul') || /lapin/.test(s)) return 'lapin'
+  // Des races de poule seulement : une oie ou une dinde n'est ni Sussex ni Marans.
+  if (/poule|poulet|coq|pondeuse/.test(s)) return 'volaille'
   if (c.includes('bovin') || /vache|bovin|boeuf|bœuf|veau|génisse|taureau/.test(s)) return 'bovin'
   if (c.includes('ovin') || /mouton|ovin|brebis|agneau|b[eé]lier/.test(s)) return 'ovin'
   if (c.includes('caprin') || /ch[eè]vre|caprin|bouc|chevreau/.test(s)) return 'caprin'
-  if (c.includes('cunicul') || /lapin/.test(s)) return 'lapin'
   if (c.includes('porc') || /porc|cochon|truie|verrat/.test(s)) return 'porc'
-  if (c.includes('volaille') || /volaille/.test(s)) return 'volaille'
   return null
 }
 

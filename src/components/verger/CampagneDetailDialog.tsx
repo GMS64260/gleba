@@ -44,6 +44,7 @@ import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { jourLocalISO } from "@/lib/jour-civil"
 import { NATURE_LIBELLES, labelStatut, labelTypeFormation } from "@/lib/verger/libelles-campagne"
+import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 
 const ETAPE_LIBELLES: Record<string, string> = {
   preparation_sol: "Préparation du sol",
@@ -141,6 +142,7 @@ interface Props {
 }
 
 export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate }: Props) {
+  const peutEcrire = usePeutEcrire()
   const devise = useDevise()
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
   const { toast } = useToast()
@@ -339,7 +341,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[900px] max-h-[90dvh] overflow-y-auto">
+      <DialogContent lecture className="sm:max-w-[900px] max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <TreeDeciduous className="h-5 w-5 text-lime-600" />
@@ -395,16 +397,16 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                             <SelectItem value="echec">Échec</SelectItem>
                           </SelectContent>
                         </Select>
-                        <Button variant="ghost" size="sm" onClick={() => setEditingStatut(false)}><X className="h-3 w-3" /></Button>
+                        <Button variant="ghost" size="sm" onClick={() => setEditingStatut(false)} aria-label="Garder le statut actuel"><X className="h-3 w-3" /></Button>
                       </div>
                     ) : (
                       <div className="flex items-center gap-1">
                         <Badge>{labelStatut(campagne.statut)}</Badge>
-                        <Button variant="ghost" size="sm" onClick={() => setEditingStatut(true)}><Edit2 className="h-3 w-3" /></Button>
+                        {peutEcrire && <Button variant="ghost" size="sm" onClick={() => setEditingStatut(true)} aria-label="Changer le statut"><Edit2 className="h-3 w-3" /></Button>}
                       </div>
                     )}
                   </div>
-                  <Info label="Surface" value={campagne.surfaceHa != null ? `${campagne.surfaceHa} ha` : "—"} />
+                  <Info label="Surface" value={campagne.surfaceHa != null ? `${formatNombre(campagne.surfaceHa, 4)} ha` : "—"} />
                   <Info label="Plants prévus" value={campagne.nombrePlants != null ? campagne.nombrePlants.toLocaleString("fr-FR") : "—"} />
                   <Info label="Densité" value={campagne.densitePlantsParHa != null ? `${Math.round(campagne.densitePlantsParHa)}/ha` : "—"} />
                   <Info label="Essence" value={nomEssenceCampagne(campagne) || "—"} />
@@ -442,7 +444,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                       <Info label="Cause" value={campagne.cause ? (CAUSE_LIBELLES[campagne.cause] || campagne.cause) : "—"} />
                       <Info label="Essence précédente" value={campagne.essencePrecedente || "—"} />
                       <Info label="Âge à la coupe" value={campagne.ageAvantCoupe ? `${campagne.ageAvantCoupe} ans` : "—"} />
-                      <Info label="Surface initiale" value={campagne.surfacePrecedenteHa != null ? `${campagne.surfacePrecedenteHa} ha` : "—"} />
+                      <Info label="Surface initiale" value={campagne.surfacePrecedenteHa != null ? `${formatNombre(campagne.surfacePrecedenteHa, 4)} ha` : "—"} />
                       {campagne.productionBois && (
                         <div className="col-span-2 md:col-span-3">
                           <p className="text-xs text-muted-foreground">Coupe d&apos;origine</p>
@@ -483,9 +485,9 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                       Cette campagne n&apos;a pas d&apos;étape de plantation. Elle est nécessaire pour
                       enregistrer la date réelle et suivre la reprise.
                     </p>
-                    <Button type="button" variant="outline" className="h-11" disabled={plantationEnCours} onClick={() => enregistrerPlantation()}>
+                    {peutEcrire && <Button type="button" variant="outline" className="h-11" disabled={plantationEnCours} onClick={() => enregistrerPlantation()}>
                       <Plus className="h-4 w-4" />Rétablir l&apos;étape de plantation
-                    </Button>
+                    </Button>}
                   </CardContent>
                 </Card>
               )}
@@ -500,6 +502,10 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                           variant="ghost"
                           size="sm"
                           onClick={() => toggleEtape(etape)}
+                          disabled={!peutEcrire}
+                          aria-pressed={etape.fait}
+                          aria-label={`Fait : ${etape.description || ETAPE_LIBELLES[etape.type] || etape.type}`}
+                          title={etape.fait ? "Annuler « fait »" : "Marquer comme fait"}
                           className="flex-shrink-0"
                         >
                           {etape.fait ? (
@@ -548,7 +554,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                               )
                             })()}
                         </div>
-                        {!(etape.type === "plantation" && etapesPlantation.length === 1) && (
+                        {peutEcrire && !(etape.type === "plantation" && etapesPlantation.length === 1) && (
                           <Button
                             variant="ghost"
                             className="h-11 w-11 flex-shrink-0 p-0"
@@ -581,6 +587,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                         {etapesPlantation.length === 0 && " L'étape de plantation, absente de cette campagne, sera rétablie."}
                       </span>
                     </div>
+                    <ZoneSaisie espace="space-y-3">
                     <form
                       className="flex flex-wrap items-end gap-2"
                       onSubmit={(e) => {
@@ -604,11 +611,12 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                         <Save className="h-4 w-4" />{plantationEnCours ? "Enregistrement..." : "Enregistrer la plantation"}
                       </Button>
                     </form>
+                    </ZoneSaisie>
                   </CardContent>
                 </Card>
               )}
-              {/* Form nouvelle observation */}
-              <Card>
+              {/* Form nouvelle observation : retiré en consultation, les observations restent lisibles dessous. */}
+              {peutEcrire && <Card>
                 <CardContent className="p-4">
                   <form onSubmit={submitObservation}>
                     <fieldset disabled={!campagne.datePlantationReelle} className="space-y-3 disabled:opacity-60">
@@ -671,7 +679,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                     </fieldset>
                   </form>
                 </CardContent>
-              </Card>
+              </Card>}
 
               {/* Liste observations */}
               {campagne.observations.length === 0 ? (
@@ -693,7 +701,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                           {obs.nbVivants !== null && <span>✓ {obs.nbVivants} vivants</span>}
                           {obs.nbMorts !== null && <span>✗ {obs.nbMorts} morts</span>}
                           {obs.nbManquants !== null && <span>? {obs.nbManquants} manquants</span>}
-                          {obs.hauteurMoyenneCm !== null && <span>📏 {obs.hauteurMoyenneCm} cm</span>}
+                          {obs.hauteurMoyenneCm !== null && <span>📏 {formatNombre(obs.hauteurMoyenneCm, 3)} cm</span>}
                           {obs.vigueur && <span>💪 {obs.vigueur}</span>}
                           {obs.problemes && <span>⚠️ {obs.problemes}</span>}
                         </div>

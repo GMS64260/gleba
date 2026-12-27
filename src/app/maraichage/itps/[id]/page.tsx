@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/select"
 import { SelectNatif } from "@/components/ui/select-natif"
 import { useToast } from "@/hooks/use-toast"
+import { decoderSegment } from "@/lib/segment-adresse"
 import { confirmDialog } from "@/lib/global-dialog"
 import { MESSAGE_FICHE_NON_ENREGISTREE, envoyerFiche, useVersionFiche } from "@/hooks/use-version-fiche"
 import { updateITPSchema, type UpdateITPInput, ITP_TYPE_PLANCHE } from "@/lib/validations/itp"
@@ -97,7 +98,7 @@ interface ITPData {
 export default function EditITPPage() {
   const router = useRouter()
   const params = useParams()
-  const id = decodeURIComponent(params.id as string)
+  const id = decoderSegment(params.id as string)
   const { toast } = useToast()
   const { data: session } = useSession()
   const { contexte } = useExploitation()
@@ -865,7 +866,7 @@ export default function EditITPPage() {
                           <ChampNombre
                             min={1}
                             max={200}
-                            step={0.5}
+                            step="any"
                             placeholder="Sur le rang"
                             {...field}
                             value={field.value ?? ""}
@@ -909,7 +910,7 @@ export default function EditITPPage() {
                         <FormControl>
                           <ChampNombre
                             min={0}
-                            step={0.1}
+                            step="any"
                             placeholder="Ex: 2"
                             {...field}
                             value={field.value ?? ""}
@@ -931,7 +932,7 @@ export default function EditITPPage() {
                         <FormControl>
                           <ChampNombre
                             min={0}
-                            step={0.1}
+                            step="any"
                             placeholder="Ex: 3"
                             {...field}
                             value={field.value ?? ""}

@@ -108,7 +108,7 @@ export function FormContribution({ especeId, nom, open, initial, sections, onOpe
 
   return (
     <Dialog open={open} onOpenChange={value => { if (!sending) onOpenChange(value) }}>
-      <DialogContent className="max-h-[90dvh] max-w-3xl overflow-y-auto border-lin bg-craie">
+      <DialogContent lecture className="max-h-[90dvh] max-w-3xl overflow-y-auto border-lin bg-craie">
         <DialogHeader>
           <DialogTitle className="font-display text-2xl text-foret">{sent ? "Votre proposition est enregistrée" : `Améliorer la fiche ${nom}`}</DialogTitle>
           <DialogDescription>{sent ? "L’équipe pourra la relire avant de publier une nouvelle version de la fiche." : "Apportez une précision et sa source. Votre texte sera relu avant publication."}</DialogDescription>

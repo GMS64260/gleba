@@ -82,7 +82,8 @@ beforeEach(() => {
   mocks.index = 0
   // Le sous-onglet est réellement celui monté par le module Élevage.
   const animaux = trouver(AnimauxTab(), (element) => element.type === TabsContent && element.props.value === "animaux")
-  formulaire = (animaux.props.children as ReactElement).type as () => ReactNode
+  const sousOnglet = animaux.props.children as ReactElement
+  formulaire = () => (sousOnglet.type as (props: unknown) => ReactNode)(sousOnglet.props)
   mocks.states = []
   vi.stubGlobal("fetch", mocks.fetch)
   mocks.fetch.mockImplementation(async (_url: string, options?: RequestInit) => {
@@ -137,6 +138,25 @@ describe("formulaire complet des animaux (FRONT-09)", () => {
 
     expect(trouver(rendre(), (element) => element.props.role === "alert").props.children)
       .toBe("identifiant : Identifiant invalide pour le type sélectionné")
+  })
+
+  it("lot retiré après le prix : la case qui n'est plus à l'écran ne fait pas refuser l'animal", async () => {
+    const choisirLot = (valeur: string) => {
+      const liste = trouver(rendre(), (element) => typeof element.props.onValueChange === "function"
+        && elements(element.props.children as ReactNode).some((e) => e.props.children === "Aucun lot"))
+      ;(liste.props.onValueChange as (v: string) => void)(valeur)
+    }
+    const caseIncluse = () => elements(rendre()).find((element) => element.props.type === "checkbox"
+      && element.props.className === "mt-1")
+    choisirLot("4")
+    const prix = trouver(rendre(), (element) => element.props.id === "animal-prix-achat")
+    ;(prix.props.onChange as (e: unknown) => void)({ target: { value: "200" } })
+    ;(caseIncluse()!.props.onChange as (e: unknown) => void)({ target: { checked: true } })
+    choisirLot("__none__")
+    expect(caseIncluse()).toBeUndefined()
+
+    await soumettre()
+    expect(JSON.parse(mocks.fetch.mock.calls[0][1].body)).toMatchObject({ lotId: null, prixAchat: 200, prixAchatInclusDansLot: false })
   })
 
   it("permet de choisir un identifiant auxiliaire pour créer le bovin", async () => {

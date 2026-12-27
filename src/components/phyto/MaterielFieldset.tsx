@@ -13,6 +13,7 @@ import * as React from "react"
 import { X, Wrench, Plus } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
+import { contientTexte } from "@/lib/recherche/texte"
 
 const SUGGESTIONS_MATERIEL = [
   "Pulvérisateur dorsal",
@@ -55,7 +56,7 @@ export function MaterielFieldset({ value, onChange, legend = "Matériel utilisé
   }
 
   const suggestions = SUGGESTIONS_MATERIEL.filter(
-    (s) => !value.includes(s) && (input === "" || s.toLowerCase().includes(input.toLowerCase()))
+    (s) => !value.includes(s) && contientTexte(s, input)
   )
 
   return (
@@ -71,11 +72,17 @@ export function MaterielFieldset({ value, onChange, legend = "Matériel utilisé
             <Badge
               key={m}
               variant="secondary"
-              className="text-xs gap-1 cursor-pointer hover:bg-slate-200"
-              onClick={() => removeMateriel(m)}
+              className="text-xs gap-1"
             >
               {m}
-              <X className="h-3 w-3" />
+              <button
+                type="button"
+                aria-label={`Retirer ${m}`}
+                onClick={() => removeMateriel(m)}
+                className="-mr-1 rounded p-0.5 hover:bg-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="h-3 w-3" />
+              </button>
             </Badge>
           ))}
         </div>

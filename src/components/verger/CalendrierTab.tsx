@@ -41,6 +41,7 @@ import {
   ChevronRight,
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { EchecChargement } from "./EchecChargement"
 import { VergerCalendarView } from "./VergerCalendarView"
 import { TreeCareGantt, type EspeceArbreGantt } from "./TreeCareGantt"
@@ -181,6 +182,7 @@ function LotCard({
   onMarquerFait,
 }: LotCardProps) {
   const nb = lot.operations.length
+  const peutEcrire = usePeutEcrire()
   const occupe = enCours !== null
   // P4 « une liste est un registre » (2026-10-09) : le lot est une ligne de
   // registre (liseré, verbe, une action « Fait sur les N »), la liste des
@@ -214,7 +216,7 @@ function LotCard({
         ]}
         pastille={<PastilleEtat etat={etat} libelle={libelle} className="hidden sm:inline-flex" />}
         secondaire={
-          variante === "depassee" ? (
+          peutEcrire && variante === "depassee" ? (
             <button
               type="button"
               disabled={occupe}
@@ -244,7 +246,7 @@ function LotCard({
                 >
                   {operation.arbre.nom}
                 </Link>
-                <button
+                {peutEcrire && <button
                   type="button"
                   className={CLASSES_FAIT_ARBRE}
                   disabled={occupe}
@@ -253,7 +255,7 @@ function LotCard({
                   onClick={(e) => { if (e.detail > 1) return; onMarquerFait(operation) }}
                 >
                   <Check className="h-4 w-4" aria-hidden />
-                </button>
+                </button>}
               </li>
             ))}
           </ul>
@@ -312,6 +314,7 @@ function regrouperOperations(operations: OperationArbre[]): LotOperations[] {
 }
 
 export function CalendrierTab({ year }: CalendrierTabProps) {
+  const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [data, setData] = React.useState<DashboardArbresData | null>(null)
   const [loading, setLoading] = React.useState(true)
@@ -570,7 +573,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           <CardHeader className="pb-1 pt-3 px-4">
             <CardDescription className={`${kpiSubtleClass("neutre")} text-xs`}>Surface verger</CardDescription>
             <CardTitle className="text-2xl">
-              {loading ? <Skeleton className="h-8 w-16 bg-slate-500" /> : `${data?.stats.surfaceVergerHa ?? 0} ha`}
+              {loading ? <Skeleton className="h-8 w-16 bg-slate-500" /> : `${formatNombre(data?.stats.surfaceVergerHa ?? 0, 4)} ha`}
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
@@ -599,7 +602,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           <CardHeader className="pb-1 pt-3 px-4">
             <CardDescription className={`${kpiSubtleClass("revenu")} text-xs`}>Récoltes fruits {year}</CardDescription>
             <CardTitle className="text-2xl">
-              {loading ? <Skeleton className="h-8 w-16 bg-emerald-400" /> : `${data?.stats.recoltesFruitsAnnee || 0} kg`}
+              {loading ? <Skeleton className="h-8 w-16 bg-emerald-400" /> : `${formatNombre(data?.stats.recoltesFruitsAnnee ?? 0, 3)} kg`}
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
@@ -819,7 +822,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                     <XAxis dataKey="mois" tick={{ fontSize: 10 }} interval={0} />
                     <YAxis tick={{ fontSize: 12 }} />
                     <Tooltip
-                      formatter={(value) => [`${value} kg`, "Récolte"]}
+                      formatter={(value) => [`${formatNombre(Number(value), 3)} kg`, "Récolte"]}
                       labelStyle={{ fontWeight: "bold" }}
                     />
                     <Area
@@ -853,7 +856,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                     <XAxis dataKey="mois" tick={{ fontSize: 10 }} interval={0} />
                     <YAxis tick={{ fontSize: 12 }} />
                     <Tooltip
-                      formatter={(value) => [`${value} m³`, "Volume"]}
+                      formatter={(value) => [`${formatNombre(Number(value), 3)} m³`, "Volume"]}
                       labelStyle={{ fontWeight: "bold" }}
                     />
                     <Bar dataKey="volumeM3" fill="#d97706" radius={[4, 4, 0, 0]} />
@@ -928,7 +931,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                       width={100}
                     />
                     <Tooltip
-                      formatter={(value) => [`${value} kg`, "Récolte"]}
+                      formatter={(value) => [`${formatNombre(Number(value), 3)} kg`, "Récolte"]}
                     />
                     <Bar dataKey="quantite" fill="#22c55e" radius={[0, 4, 4, 0]} />
                   </BarChart>
@@ -1038,6 +1041,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                   variant="ghost"
                   size="sm"
                   className="text-muted-foreground"
+                  aria-expanded={fenetresDepasseesDepliees}
                   onClick={() => setFenetresDepasseesDepliees((prev) => !prev)}
                 >
                   {fenetresDepasseesDepliees ? (
@@ -1050,7 +1054,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={enCours !== null}
+                  disabled={!peutEcrire || enCours !== null}
                   onClick={solderToutesFenetresDepassees}
                 >
                   <Archive className="h-4 w-4 mr-1" />

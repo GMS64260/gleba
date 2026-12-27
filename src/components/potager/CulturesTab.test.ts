@@ -228,6 +228,26 @@ describe("CulturesTab : dates des actions rapides", () => {
   })
 })
 
+// Une espèce personnelle a un identifiant technique : ni la recherche ni le tri ne s'y lisent.
+it("CulturesTab : cherche et trie l'espèce sous son nom affiché (FB-MOTQG6)", async () => {
+  const autre = (id: number, especeId: string, nom: string) => ({ ...cultureListe, id, especeId, espece: { id: especeId, nom, famille: null } })
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(String(url).startsWith("/api/cultures?")
+    ? { data: [autre(1, "zz-9f3", "Aubergine témoin"), autre(2, "aa-1c4", "Oignon témoin"), autre(3, "mm-7b2", "Épinard témoin")], totalPages: 1 }
+    : [])))
+  render(createElement<{ year?: number }>(CulturesTab, { year: 2027 }))
+  await screen.findByText("Aubergine témoin")
+  const especes = () => screen.getAllByText(/ témoin$/).map((n) => n.textContent!).filter((t) => /^(Aubergine|Oignon|Épinard)/.test(t))
+  const entete = screen.getByRole("button", { name: /^Espèce/ })
+  fireEvent.click(entete)
+  const premier = especes()
+  fireEvent.click(entete)
+  expect([premier, especes()]).toEqual(expect.arrayContaining([
+    ["Aubergine témoin", "Épinard témoin", "Oignon témoin"], ["Oignon témoin", "Épinard témoin", "Aubergine témoin"],
+  ]))
+  fireEvent.change(screen.getByPlaceholderText("Rechercher une culture..."), { target: { value: "epinard" } })
+  await waitFor(() => expect(especes()).toEqual(["Épinard témoin"]))
+})
+
 describe("CulturesTab : bandeau de pluie", () => {
   it.each([
     [1, null],
@@ -236,7 +256,7 @@ describe("CulturesTab : bandeau de pluie", () => {
     mocks.meteo = true
     mocks.joursSansPluie = jours
     await afficherCulture()
-    const bandeau = (await screen.findByText("18.4 mm")).parentElement!
+    const bandeau = (await screen.findByText("18,4 mm")).parentElement!
     if (attendu) expect(bandeau.textContent).toContain(attendu)
     else expect(bandeau.textContent).not.toContain("sans pluie")
   })

@@ -16,7 +16,8 @@ import { RevenusADeduire, type CategorieADeduire } from "@/components/comptabili
 import { deviseCommuneDesSeries, libellesTotauxParDevise, soustraireParDevise, type TotalDevise } from "@/lib/comptabilite/totaux-devise"
 import { phraseTvaDeductibleAVerifier } from "@/lib/comptabilite/ecriture-derivee"
 import { chargerStatsComptables } from "@/lib/comptabilite/stats-client"
-import { groupesRapport, libelleDevise, MODULES_RAPPORT, type GroupeRapport, type StatsRapport } from "@/lib/comptabilite/rapport-devises"
+import { raisonSansMarge } from "@/lib/comptabilite/taux-marge"
+import { groupesRapport, libelleDevise, MODULES_RAPPORT, mentionCoutsInternes, rapprochementDepenses, type GroupeRapport, type StatsRapport } from "@/lib/comptabilite/rapport-devises"
 import type { Devise } from "@/lib/territoires"
 import { urlApercu } from "@/lib/apercu-document"
 import Link from "next/link"
@@ -431,6 +432,17 @@ export default function RapportsPage() {
           for (const m of MODULES_RAPPORT) csv += `${libelleModule(m)};${libelleDevise(g.monnaie)};${montantCsv(g.revenusParModule[m])}\n`
           csv += `\nDépenses par module;${libelleDevise(g.monnaie)};\n`
           for (const m of MODULES_RAPPORT) csv += `${libelleModule(m)};${libelleDevise(g.monnaie)};${montantCsv(g.depensesParModule[m])}\n`
+          // Sans ces lignes, la somme des modules dépassait les dépenses totales
+          // sans explication dans le fichier (FB-II0WUB).
+          const d = libelleDevise(g.monnaie)
+          const { modules, coutsInternes, reste } = rapprochementDepenses(g)
+          csv += `Total des modules;${d};${montantCsv(modules)}\n`
+          if (coutsInternes !== 0 || reste !== 0) {
+            csv += `Dont coûts internes (soins, aliments, fertilisation);${d};${montantCsv(coutsInternes)}\n`
+            if (reste !== 0) csv += `Écart non expliqué;${d};${montantCsv(reste)}\n`
+            csv += `Dépenses totales${ttc};${d};${montantCsv(g.depenses)}\n`
+            csv += `Note;;Les coûts internes chiffrent ce que la ferme consomme sur ses propres stocks. Ce ne sont pas des charges comptables : ils ne comptent pas dans les dépenses totales.\n`
+          }
         }
       }
       filename = `compte-de-resultat_${selectedYear}.csv`
@@ -475,7 +487,7 @@ export default function RapportsPage() {
           </div>
           <div className="flex items-center gap-2">
             <Select value={selectedYear.toString()} onValueChange={(v) => setSelectedYear(parseInt(v))}>
-              <SelectTrigger className="w-[100px]">
+              <SelectTrigger className="w-[116px]">
                 <Calendar className="h-4 w-4 mr-2" />
                 <SelectValue />
               </SelectTrigger>
@@ -483,7 +495,7 @@ export default function RapportsPage() {
                 {years.map(y => <SelectItem key={y} value={y.toString()}>{y}</SelectItem>)}
               </SelectContent>
             </Select>
-            <Button variant="outline" size="sm" onClick={fetchData}><RefreshCw className="h-4 w-4" /></Button>
+            <Button variant="outline" size="sm" onClick={fetchData} aria-label="Actualiser" title="Actualiser"><RefreshCw className="h-4 w-4" /></Button>
           </div>
         </div>
       </header>
@@ -659,7 +671,7 @@ export default function RapportsPage() {
                       {stats.margePercent === null ? (
                         <>
                           <p className="text-xl md:text-3xl font-bold">—</p>
-                          <p className="text-xs text-muted-foreground">Indisponible : revenus et dépenses en devises différentes</p>
+                          <p className="text-xs text-muted-foreground">{raisonSansMarge(stats)}</p>
                         </>
                       ) : (
                         <p className="text-xl md:text-3xl font-bold">{formatNombre(stats.margePercent, 1)} %</p>
@@ -1447,6 +1459,7 @@ export default function RapportsPage() {
                       <BarChart3 className="h-5 w-5 text-blue-600" />
                       Comparaison par module
                     </CardTitle>
+                    {mentionCoutsInternes(stats?.coherenceCheck) && <CardDescription>{mentionCoutsInternes(stats?.coherenceCheck)}</CardDescription>}
                   </CardHeader>
                   <CardContent>
                     {groupeUnique === undefined ? null : groupeUnique === null ? (

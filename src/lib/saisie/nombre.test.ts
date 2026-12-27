@@ -86,11 +86,14 @@ describe('champ numérique en texte (ChampNombre)', () => {
     expect(valeurDeSaisie('-')).toBe('')
   })
 
-  it('affiche la valeur de l’état telle quelle, zéro compris', async () => {
+  it('affiche la valeur de l’état avec la virgule, zéro compris, et laisse tout autre texte', async () => {
     const { versSaisieNombre } = await import('./nombre')
     expect(versSaisieNombre(0)).toBe('0')
-    expect(versSaisieNombre(2.5)).toBe('2.5')
-    expect(versSaisieNombre('2.50')).toBe('2.50')
+    expect(versSaisieNombre(2.5)).toBe('2,5')
+    expect(versSaisieNombre('2.50')).toBe('2,50')
+    expect(versSaisieNombre('-0.37')).toBe('-0,37')
+    expect(versSaisieNombre('2,')).toBe('2,')
+    expect(versSaisieNombre('1.234,56')).toBe('1.234,56')
     expect(versSaisieNombre(null)).toBe('')
     expect(versSaisieNombre(NaN)).toBe('')
   })
@@ -106,7 +109,10 @@ describe('champ numérique en texte (ChampNombre)', () => {
     expect(motifRefusNombre('2,5', { min: '0', step: '1' })).toBe('Indiquez un nombre entier.')
     expect(motifRefusNombre('2,5', { entier: true })).toBe('Indiquez un nombre entier.')
     expect(motifRefusNombre('25', { entier: true })).toBe('')
-    expect(motifRefusNombre('0,25', { min: 0, step: '0.1' })).toBe('Valeur non admise : le pas est de 0,1.')
+    expect(motifRefusNombre('0,25', { min: 0, step: '0.1' })).toBe('Indiquez une décimale au plus.')
+    expect(motifRefusNombre('2,505', { min: '0', step: '0.01' })).toBe('Indiquez deux décimales au plus.')
+    expect(motifRefusNombre('1,2345', { min: '0', step: '0.001' })).toBe('Indiquez trois décimales au plus.')
+    expect(motifRefusNombre('0,3', { min: '0', step: '0.25' })).toBe('Valeur non admise : le pas est de 0,25.')
     expect(motifRefusNombre('0,25', { min: 0, step: 'any' })).toBe('')
     // Sans min, le pas ne refuse rien : dose de 0,075 au pas de 0,01, température de 12,3 au pas de 0,5.
     expect(motifRefusNombre('0,075', { step: '0.01' })).toBe('')

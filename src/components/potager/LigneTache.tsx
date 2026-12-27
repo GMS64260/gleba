@@ -13,6 +13,7 @@
 import * as React from "react"
 import { CalendarClock } from "lucide-react"
 
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { LigneRegistre } from "@/components/accueil/LigneRegistre"
 import { PastilleEtat } from "@/components/accueil/PastilleEtat"
 import {
@@ -72,6 +73,7 @@ export function LigneTache({
   onReporter,
   disabled,
 }: LigneTacheProps) {
+  const peutEcrire = usePeutEcrire()
   const { etat, libelle } = etatTache({ type, fait, retardJours })
   const datePrevue = date ? new Date(date) : null
   const dateLisible =
@@ -86,7 +88,7 @@ export function LigneTache({
       meta={[varieteAffichable(varieteNom), plancheNom ?? "", dateLisible, fait ? "" : libelleRetard(retardJours ?? 0)]}
       pastille={<PastilleEtat etat={etat} libelle={libelle} className="hidden sm:inline-flex" />}
       secondaire={
-        !fait && onReporter ? (
+        peutEcrire && !fait && onReporter ? (
           <button
             type="button"
             className={CLASSES_SECONDAIRE}

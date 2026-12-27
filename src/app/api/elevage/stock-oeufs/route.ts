@@ -5,6 +5,7 @@ import prisma from "@/lib/prisma"
 import { stockRestantLotOeufs } from "@/lib/elevage/stock-oeufs"
 import { computeStockOeufsParLots } from "@/lib/elevage/stock-oeufs-lots"
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
+import { apresDemain, MESSAGE_SORTIE_STOCK_FUTURE } from '@/lib/interventions/date-realisee'
 
 const sortieSchema = z.object({
   productionId: z.coerce.number().int().positive(),
@@ -44,6 +45,9 @@ export async function POST(request: NextRequest) {
       },
       { status: 400 },
     )
+  }
+  if (input.date && apresDemain(input.date)) {
+    return NextResponse.json({ error: MESSAGE_SORTIE_STOCK_FUTURE, champ: "date" }, { status: 422 })
   }
   try {
   return await prisma.$transaction(async (tx) => {

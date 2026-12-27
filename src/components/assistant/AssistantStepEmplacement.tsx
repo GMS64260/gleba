@@ -8,6 +8,7 @@
 
 import * as React from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { ListeCartes } from "@/components/ui/liste-cartes"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -16,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { contientTexte } from "@/lib/recherche/texte"
 import {
   Plus,
   Zap,
@@ -201,13 +203,7 @@ export function AssistantStepEmplacement({
 
   // Filtered planches for search
   const filteredPlanches = React.useMemo(() => {
-    if (!searchQuery.trim()) return planches
-    const q = searchQuery.toLowerCase()
-    return planches.filter(
-      (p) =>
-        (p.nom || p.id).toLowerCase().includes(q) ||
-        (p.ilot && p.ilot.toLowerCase().includes(q))
-    )
+    return planches.filter((p) => contientTexte(p.nom || p.id, searchQuery) || contientTexte(p.ilot, searchQuery))
   }, [planches, searchQuery])
 
   // ---------- Handlers ----------
@@ -237,21 +233,18 @@ export function AssistantStepEmplacement({
       <div className="space-y-6">
         {/* ===== Section 1: Mode de création ===== */}
         <div className="space-y-3">
-          <div className="flex items-center gap-2">
-            <Label className="text-sm font-semibold">Mode de création</Label>
-          </div>
+          <p className="text-sm font-semibold">Mode de création</p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {MODES.map((m) => (
-              <Card
-                key={m.value}
-                className={`cursor-pointer transition-all ${m.color} ${
-                  mode === m.value
-                    ? `ring-2 ring-offset-2 ${m.ringColor}`
-                    : ""
-                }`}
-                onClick={() => onModeChange(m.value)}
-              >
+          <ListeCartes
+            nom="Mode de création"
+            className="grid grid-cols-1 sm:grid-cols-3 gap-3"
+            elements={MODES}
+            cle={(m) => m.value}
+            choisi={mode}
+            onChoisir={(m) => onModeChange(m.value)}
+            classeCarte={(m, choisie) => `${m.color} ${choisie ? `ring-2 ring-offset-2 ${m.ringColor}` : ""}`}
+          >
+            {(m) => (
                 <CardHeader className="p-3">
                   <div className="flex flex-col items-center text-center gap-2">
                     <div
@@ -269,9 +262,8 @@ export function AssistantStepEmplacement({
                     </div>
                   </div>
                 </CardHeader>
-              </Card>
-            ))}
-          </div>
+            )}
+          </ListeCartes>
         </div>
 
         <Separator />
@@ -363,7 +355,7 @@ function NewPlancheForm({
             <span className="text-red-500">*</span>
           </Label>
           <Tooltip>
-            <TooltipTrigger>
+            <TooltipTrigger type="button" aria-label="Aide : Nom de la planche">
               <HelpCircle className="h-4 w-4 text-muted-foreground" />
             </TooltipTrigger>
             <TooltipContent>
@@ -415,7 +407,7 @@ function NewPlancheForm({
               <span className="text-red-500">*</span>
             </Label>
             <Tooltip>
-              <TooltipTrigger>
+              <TooltipTrigger type="button" aria-label="Aide : Largeur (m)">
                 <HelpCircle className="h-4 w-4 text-muted-foreground" />
               </TooltipTrigger>
               <TooltipContent>
@@ -428,7 +420,7 @@ function NewPlancheForm({
           </div>
           <ChampNombre
             id="planche-largeur"
-            step="0.1"
+            step="any"
             min="0.1"
             value={planche.largeur || ""}
             onChange={(e) =>
@@ -449,7 +441,7 @@ function NewPlancheForm({
               <span className="text-red-500">*</span>
             </Label>
             <Tooltip>
-              <TooltipTrigger>
+              <TooltipTrigger type="button" aria-label="Aide : Longueur (m)">
                 <HelpCircle className="h-4 w-4 text-muted-foreground" />
               </TooltipTrigger>
               <TooltipContent>
@@ -461,7 +453,7 @@ function NewPlancheForm({
           </div>
           <ChampNombre
             id="planche-longueur"
-            step="0.5"
+            step="any"
             min="0.5"
             value={planche.longueur || ""}
             onChange={(e) =>
@@ -486,7 +478,7 @@ function NewPlancheForm({
               Surface : {formatNombre(calculatedSurface, 1)} m²
             </span>
             <span className="text-sm text-muted-foreground ml-2">
-              ({planche.largeur} x {planche.longueur} m)
+              ({formatNombre(planche.largeur ?? 0, 2)} × {formatNombre(planche.longueur ?? 0, 2)} m)
             </span>
           </div>
         </div>
@@ -497,7 +489,7 @@ function NewPlancheForm({
         <div className="flex items-center gap-2">
           <Label htmlFor="planche-ilot">Îlot / Zone (optionnel)</Label>
           <Tooltip>
-            <TooltipTrigger>
+            <TooltipTrigger type="button" aria-label="Aide : Îlot / Zone (optionnel)">
               <HelpCircle className="h-4 w-4 text-muted-foreground" />
             </TooltipTrigger>
             <TooltipContent>
@@ -530,7 +522,7 @@ function NewPlancheForm({
           <div className="flex items-center gap-2">
             <Label htmlFor="planche-type">Type</Label>
             <Tooltip>
-              <TooltipTrigger>
+              <TooltipTrigger type="button" aria-label="Aide : Type">
                 <HelpCircle className="h-4 w-4 text-muted-foreground" />
               </TooltipTrigger>
               <TooltipContent>
@@ -562,7 +554,7 @@ function NewPlancheForm({
           <div className="flex items-center gap-2">
             <Label htmlFor="planche-irrigation">Irrigation</Label>
             <Tooltip>
-              <TooltipTrigger>
+              <TooltipTrigger type="button" aria-label="Aide : Irrigation">
                 <HelpCircle className="h-4 w-4 text-muted-foreground" />
               </TooltipTrigger>
               <TooltipContent>
@@ -595,6 +587,7 @@ function NewPlancheForm({
         <button
           type="button"
           className="flex items-center justify-between w-full px-4 py-3 text-sm font-medium text-left hover:bg-muted/50 transition-colors rounded-lg"
+          aria-expanded={solOpen}
           onClick={onSolToggle}
         >
           <div className="flex items-center gap-2">
@@ -853,7 +846,7 @@ function ExistingPlancheSelector({
                 <div>
                   <span className="text-muted-foreground">Dimensions :</span>{" "}
                   <span className="font-medium">
-                    {selectedPlanche.largeur} x {selectedPlanche.longueur} m
+                    {formatNombre(selectedPlanche.largeur, 2)} × {formatNombre(selectedPlanche.longueur, 2)} m
                   </span>
                 </div>
               )}

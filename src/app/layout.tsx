@@ -15,6 +15,7 @@ import { MesureAudience } from "@/components/mesure-audience/MesureAudience";
 import { GlobalDialogHost } from "@/components/ui/global-dialog-host";
 import { ImpersonationBanner } from "@/components/admin/ImpersonationBanner";
 import { BandeauExploitation } from "@/components/exploitation/BandeauExploitation";
+import { DroitEcriture, GardePageSaisie } from "@/components/exploitation/DroitEcriture";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import { PushRegister } from "@/components/notifications/push-register";
 import { CoquilleV2 } from "@/components/accueil/CoquilleV2";
@@ -179,13 +180,14 @@ export default function RootLayout({
         className={`${jetbrainsMono.variable} ${geist.variable} ${fraunces.variable} font-sans antialiased`}
       >
         <SessionProvider>
+          <DroitEcriture>
           <GuidageNavigationProvider>
           <ImpersonationBanner />
           <BandeauExploitation />
           <OnboardingRedirect />
           <CoquilleV2 />
           <BandeauService />
-          <GardePageService>{children}</GardePageService>
+          <GardePageService><GardePageSaisie>{children}</GardePageSaisie></GardePageService>
           <FonctionService fonction="ia"><ChatBubble /></FonctionService>
           <GlobalSearch />
           <Toaster />
@@ -197,6 +199,7 @@ export default function RootLayout({
           <MesureAudience />
           <PushRegister />
           </GuidageNavigationProvider>
+          </DroitEcriture>
         </SessionProvider>
       </body>
     </html>

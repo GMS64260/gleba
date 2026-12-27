@@ -231,6 +231,8 @@ export function RotationAdviceCompact({
   const targetYear = year || new Date().getFullYear()
 
   useEffect(() => {
+    // La réponse lente de l'espèce choisie avant ne remplace pas celle affichée.
+    let actuelle = true
     async function fetchAdvice() {
       try {
         setLoading(true)
@@ -244,16 +246,18 @@ export function RotationAdviceCompact({
         const res = await fetch(url)
         if (!res.ok) throw new Error(`Lecture impossible (${res.status})`)
         const data = await res.json()
+        if (!actuelle) return
         setAdvice(data)
         onAdviceLoaded?.(data)
       } catch {
         // Sans réponse, aucun conseil : celui de l'espèce choisie avant restait affiché.
-        setAdvice(null)
+        if (actuelle) setAdvice(null)
       } finally {
-        setLoading(false)
+        if (actuelle) setLoading(false)
       }
     }
     fetchAdvice()
+    return () => { actuelle = false }
   }, [plancheId, especeId, targetYear, onAdviceLoaded])
 
   if (loading || !advice) return null

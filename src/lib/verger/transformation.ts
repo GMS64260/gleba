@@ -13,6 +13,7 @@ import { ErreurVerger } from './erreur'
 import { prochainNumeroLotVerger } from './numero-lot'
 import { NATURE_TRANSFORMATION, restituerSortieVerger, verrouillerLotVerger } from './sortie-stock'
 import { TAUX_TVA_PRODUIT_TRANSFORME, UNITES_PRODUIT_TRANSFORME } from './transformation-options'
+import { formatNombre } from '@/lib/format-utils'
 
 /**
  * Produits transformés du verger (2026-10-30, retour FB-8CXUUN) : la sortie
@@ -42,8 +43,6 @@ const saisieSchema = z.object({
       .refine(q => quantiteCanonique(q) > 0, 'Indiquez les kilos de fruits utilisés.'),
   }), { error: 'Choisissez au moins un lot de fruits.' }).min(1, 'Choisissez au moins un lot de fruits.').max(20),
 })
-
-const arrondi = (n: number) => Math.round(n * 1e6) / 1e6
 
 /** Le plus bas statut de ses fruits : un mélange AB et conventionnel n'est pas bio. Inconnu si une source l'est. */
 export function statutBioDesSources(statuts: (string | null | undefined)[]): StatutBio | null {
@@ -95,7 +94,7 @@ export async function creerLotTransforme(userId: string, brut: unknown) {
       if (fruit.statut !== 'en_stock' || fruit.factureId) throw new ErreurVerger(`Le lot ${nom} n’est plus en stock.`, 409, 'sources')
       const disponible = fruit.stockDisponibleCommercial ?? fruit.quantite
       if (source.quantite > disponible + 1e-6) {
-        throw new ErreurVerger(`Le lot ${nom} n’a plus que ${arrondi(disponible)} kg en stock.`, 409, 'sources')
+        throw new ErreurVerger(`Le lot ${nom} n’a plus que ${formatNombre(disponible, 3)} kg en stock.`, 409, 'sources')
       }
       if (dateIsoFacture(jour) < dateIsoFacture(fruit.date)) throw new ErreurVerger(`La transformation ne peut pas précéder la récolte du lot ${nom}.`, 400, 'date')
       // Même quantité pour le débit et la trace que l'annulation rendra (au plus le reliquat).

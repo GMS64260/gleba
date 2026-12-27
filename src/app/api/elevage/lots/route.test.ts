@@ -42,7 +42,7 @@ vi.mock('@/lib/prisma', () => ({
   },
 }))
 
-import { GET, PATCH } from './route'
+import { GET, PATCH, POST } from './route'
 
 const request = (body: object) => new NextRequest('http://localhost/api/elevage/lots', {
   method: 'PATCH',
@@ -92,6 +92,18 @@ describe('PATCH /api/elevage/lots (édition complète + resync compta)', () => {
       where: expect.objectContaining({ id: 'espece-privee-autre' }),
     }))
     expect(mocks.lotUpdate).not.toHaveBeenCalled()
+  })
+
+  it("refuse une arrivée datée d'avance, à la création comme à la correction ; un lot déjà daté ainsi reste modifiable", async () => {
+    const dateArrivee = new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10)
+    const creation = await POST(new NextRequest('http://localhost/api/elevage/lots', { method: 'POST', body: JSON.stringify({ especeAnimaleId: 'poule', dateArrivee, quantiteInitiale: 20 }) }))
+    for (const res of [creation, await PATCH(request({ id: 5, dateArrivee }))]) {
+      expect(res.status).toBe(422)
+      expect(await res.json()).toMatchObject({ champ: 'dateArrivee', error: expect.stringContaining("au plus tard aujourd'hui") })
+    }
+    expect(mocks.lotUpdate).not.toHaveBeenCalled()
+    mocks.lotFindFirst.mockResolvedValue({ id: 5, userId: 'user-1', parcelleGeoId: null, dateArrivee: new Date(`${dateArrivee}T00:00:00.000Z`) })
+    expect((await PATCH(request({ id: 5, dateArrivee, nom: 'Poules' }))).status).toBe(200)
   })
 
   it('rejette une date d’arrivée hors bornes (faute d’année type 0204)', async () => {

@@ -34,6 +34,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { useToast } from "@/hooks/use-toast"
 import { createPlancheSchema, type CreatePlancheInput } from "@/lib/validations"
+import { comparerTexte } from "@/lib/recherche/texte"
 import { TYPES_PLANCHE, TYPES_IRRIGATION, PRESETS_DIMENSIONS_PLANCHE } from "@/lib/assistant-helpers"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { ChampNombre } from "@/components/ui/champ-decimal"
@@ -71,7 +72,7 @@ export default function NewPlanchePage() {
     fetch("/api/planches?pageSize=500").then(r => r.json()).then(planchesData => {
       const planches = planchesData.data || planchesData || []
       const unique = [...new Set(planches.map((p: { ilot?: string | null }) => p.ilot).filter(Boolean))] as string[]
-      setIlotOptions(unique.sort().map(v => ({ value: v, label: v })))
+      setIlotOptions(unique.sort(comparerTexte).map(v => ({ value: v, label: v })))
     }).catch(() => {})
     fetch("/api/carte").then(r => (r.ok ? r.json() : null)).then(liste => {
       if (!Array.isArray(liste)) return
@@ -113,8 +114,9 @@ export default function NewPlanchePage() {
 
   // Appliquer un preset de dimensions
   const applyPreset = (preset: typeof PRESETS_DIMENSIONS_PLANCHE[number]) => {
-    form.setValue('largeur', preset.largeur)
-    form.setValue('longueur', preset.longueur)
+    // Choix de l'exploitant : les réglages lus ensuite ne le remplacent pas.
+    form.setValue('largeur', preset.largeur, { shouldDirty: true })
+    form.setValue('longueur', preset.longueur, { shouldDirty: true })
   }
 
   const largeur = form.watch("largeur")
@@ -291,7 +293,7 @@ export default function NewPlanchePage() {
                         <FormLabel>Largeur (m)</FormLabel>
                         <FormControl>
                           <ChampNombre
-                            step="0.1"
+                            step="any"
                             min="0"
                             {...field}
                             value={field.value ?? ""}
@@ -315,7 +317,7 @@ export default function NewPlanchePage() {
                         <FormLabel>Longueur (m)</FormLabel>
                         <FormControl>
                           <ChampNombre
-                            step="0.1"
+                            step="any"
                             min="0"
                             {...field}
                             value={field.value ?? ""}

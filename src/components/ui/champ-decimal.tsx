@@ -4,6 +4,7 @@ import * as React from "react"
 
 import { Input } from "@/components/ui/input"
 import {
+  enVirgule,
   filtrerSaisieDecimale,
   lireNombreSaisi,
   motifRefusNombre,
@@ -30,19 +31,27 @@ type Props = Omit<React.ComponentProps<"input">, "type" | "value" | "onChange" |
  * `lireNombreSaisi` la convertit à l'envoi.
  */
 export const ChampDecimal = React.forwardRef<HTMLInputElement, Props>(
-  ({ value, onValeur, negatif, ...props }, ref) => (
-    <Input
-      ref={ref}
-      type="text"
-      inputMode="decimal"
-      autoComplete="off"
-      // Un nombre négatif saisi là où il n'a pas de sens reste visible et signalé (D114).
-      aria-invalid={!negatif && String(value ?? "").trim().startsWith("-") ? true : undefined}
-      {...props}
-      value={value}
-      onChange={(e) => onValeur(filtrerSaisieDecimale(e.target.value))}
-    />
-  ),
+  ({ value, onValeur, negatif, ...props }, ref) => {
+    // Le texte tapé reste tel quel ; une valeur venue d'ailleurs prend la virgule.
+    const [tapee, setTapee] = React.useState<string | null>(null)
+    return (
+      <Input
+        ref={ref}
+        type="text"
+        inputMode="decimal"
+        autoComplete="off"
+        // Un nombre négatif saisi là où il n'a pas de sens reste visible et signalé (D114).
+        aria-invalid={!negatif && String(value ?? "").trim().startsWith("-") ? true : undefined}
+        {...props}
+        value={typeof value === "string" && value !== tapee ? enVirgule(value) : value}
+        onChange={(e) => {
+          const texte = filtrerSaisieDecimale(e.target.value)
+          setTapee(texte)
+          onValeur(texte)
+        }}
+      />
+    )
+  },
 )
 ChampDecimal.displayName = "ChampDecimal"
 

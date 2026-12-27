@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { cleFiltreEspece, especeBaseId, especeBaseLabel, libelleEspeceAnimale, libellePetit, listEspecesBasePresentes, naitParEclosion } from "../espece-base"
+import { cleFiltreEspece, especeBaseId, especeBaseLabel, libelleEspeceAnimale, libellePetit, listEspecesBasePresentes, naitParEclosion, peuventSeReproduire } from "../espece-base"
 
 describe("especeBaseId", () => {
   it("extrait l'espèce avant '_'", () => {
@@ -17,6 +17,22 @@ describe("especeBaseId", () => {
     expect(especeBaseId("ferme_canard")).toBe("ferme_canard")
     expect(especeBaseId("ferme_poule")).toBe("ferme_poule")
     expect(especeBaseId("constructor_profil")).toBe("constructor_profil")
+  })
+})
+
+describe("peuventSeReproduire", () => {
+  it.each([
+    ["chat", "chat_siamois"], ["brebis_lacaune", "belier"], ["chevres_alpines", "bouc_saanen"], ["vache_normande", "taureau"],
+    ["cheval", "poney_shetland"], ["cheval_comtois", "ane"], ["mulet", "ane"], ["canard_barbarie", "canard_pekin"],
+    // Espèce inconnue de Gleba : on ne refuse pas ce qu'on ne sait pas juger.
+    ["mes_canards", "poule_marans"], ["", "chien"], [null, "chien"],
+  ])("%s et %s vont ensemble", (a, b) => {
+    expect(peuventSeReproduire(a, b)).toBe(true)
+    expect(peuventSeReproduire(b, a)).toBe(true)
+  })
+  it.each([["chat", "chien"], ["brebis_lacaune", "bouc"], ["cheval", "vache"], ["poule_marans", "canard"], ["lapin", "cobaye"]])("%s et %s ne vont pas ensemble", (a, b) => {
+    expect(peuventSeReproduire(a, b)).toBe(false)
+    expect(peuventSeReproduire(b, a)).toBe(false)
   })
 })
 

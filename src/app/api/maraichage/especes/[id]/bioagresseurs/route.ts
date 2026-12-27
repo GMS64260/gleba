@@ -5,6 +5,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { requireAuthApi } from "@/lib/auth-utils"
+import { decoderSegment } from "@/lib/segment-adresse"
 import prisma from "@/lib/prisma"
 
 interface Params {
@@ -15,7 +16,7 @@ export async function GET(_request: NextRequest, { params }: Params) {
   const { error } = await requireAuthApi()
   if (error) return error
   const { id } = await params
-  const especeId = decodeURIComponent(id)
+  const especeId = decoderSegment(id)
 
   const rels = await prisma.bioagresseurEspece.findMany({
     where: { especeId },

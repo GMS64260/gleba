@@ -9,7 +9,6 @@ import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ArrowLeft, Sprout, Save } from "lucide-react"
-import { lireAnneeMemorisee } from "@/lib/annee-memorisee"
 import { formatSemaine } from "@/lib/assistant-helpers"
 import { useForm, type FieldErrors } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -55,10 +54,7 @@ import { EspeceCombobox, type EspeceOption } from "@/components/especes/EspeceCo
 import { datesCalculeesEnJoursSeuls, valeurChampDate } from "@/lib/cultures/champ-date"
 import { ErreurChargementPlanification } from "@/components/maraichage/SelecteurAnneePlanification"
 import { AdjacenceAdvisor } from "@/components/cultures/AdjacenceAdvisor"
-import {
-  DASHBOARD_YEAR_STORAGE_KEY,
-  resolveDashboardYear,
-} from "@/lib/dashboard-year"
+import { saisonSuivie } from "@/lib/dashboard-year"
 import { nomAffichableItp, nomAffichableItpAvecFenetre } from "@/lib/itp-label"
 import { choisirItpParDefaut, type MotifProposition } from "@/lib/cultures/itp-planche"
 import { AvisItpPlanche } from "@/components/cultures/AvisItpPlanche"
@@ -70,6 +66,7 @@ import { cocherApresSaisieManuelle, etapeDejaRealisable } from "@/lib/cultures/d
 import { ecartJoursCivils } from "@/lib/dates/jours-civils"
 import { alerteSaisonCulture } from "@/lib/cultures/saison-culture"
 import { avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
+import { formatNombre } from "@/lib/format-utils"
 
 // Bug #1 — payload de violation renvoyé par POST /api/cultures (status 409).
 type RotationViolation = {
@@ -258,19 +255,7 @@ export default function NewCulturePage() {
   })
 
   React.useEffect(() => {
-    let storedYear: string | null = null
-    try {
-      storedYear = lireAnneeMemorisee(localStorage.getItem(DASHBOARD_YEAR_STORAGE_KEY))
-    } catch {
-      // Stockage indisponible : le deep-link ou l'année courante suffisent.
-    }
-
-    const queryYear = new URLSearchParams(window.location.search).get("annee")
-    form.setValue("annee", resolveDashboardYear({
-      queryValue: queryYear,
-      storedValue: storedYear,
-      fallbackYear: new Date().getFullYear(),
-    }))
+    form.setValue("annee", saisonSuivie())
   }, [form])
 
   const selectedEspece = form.watch("especeId")
@@ -1355,7 +1340,7 @@ export default function NewCulturePage() {
                             d'une valeur figée depuis l'ITP. */}
                         {watchedLongueur && watchedNbRangs && watchedEspacement && watchedEspacement > 0 && (
                           <p className="text-xs text-slate-500">
-                            = {watchedNbRangs} rang(s) × ⌊{watchedLongueur} m ÷ {watchedEspacement} cm⌋
+                            = {watchedNbRangs} rang(s) × ⌊{formatNombre(watchedLongueur, 2)} m ÷ {formatNombre(watchedEspacement, 2)} cm⌋
                             = {estimerNombrePlantsStrict(watchedLongueur, watchedNbRangs, watchedEspacement)}
                           </p>
                         )}

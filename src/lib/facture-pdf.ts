@@ -6,7 +6,8 @@ import { attacherFacturX, creerDocumentPdfA3, terminerPdf, type ProfilFacturX } 
 import { LABELS_CATEGORIE_OPERATION, MENTION_OPTION_DEBITS, mentionsCodifiees, type CategorieOperation } from "@/lib/facture-regles"
 import { formatPrixUnitaire, mentionPrixUnitaireTTC } from "@/lib/comptabilite/prix-unitaire"
 import { uniteAccordee } from "@/lib/comptabilite/unites-facture"
-import { symboleDevise } from "@/lib/format-utils"
+import type { EncaissementFacture } from "@/lib/comptabilite/encaissement-facture"
+import { sansEspaceFine, symboleDevise } from "@/lib/format-utils"
 import { formatSiren, formatSiret } from "@/lib/siret"
 import { acheteurDeFacture } from "@/lib/comptabilite/rattachement-client"
 import { labelMentionAB, mentionABFacture } from "@/lib/statut-bio"
@@ -64,7 +65,7 @@ export function blocAcheteurPdf(facture: FacturePourExport): { nom: string; lign
   return { nom: acheteur.nom || "—", lignes }
 }
 
-export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExport, emetteur: EmetteurSnapshot | null): void {
+export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExport, emetteur: EmetteurSnapshot | null, encaissement: EncaissementFacture | null = null): void {
   const typeLabel = TYPE_LABELS[facture.type] || facture.type.toUpperCase()
   // Bas utile de la page : un texte posé plus bas ferait ouvrir une page à
   // pdfkit (cf. le pied « Document généré le… » plus bas).
@@ -113,7 +114,7 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
       y += 12
     }
   } else {
-    doc.fillColor("#dc2626").text("⚠ Identité légale non configurée — /parametres/exploitation", 50, y, { width: 280 })
+    doc.fillColor("#dc2626").text("Identité légale non configurée — /parametres/exploitation", 50, y, { width: 280 })
     y += 24
   }
 
@@ -179,14 +180,14 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
   // TABLEAU LIGNES
   // ============================================================
   const tableTop = Math.max(y + 12, 270)
-  // Colonnes : Désignation (50) | Qté (290) | PU HT (340) | TVA% (400) | HT (445) | TTC (505)
+  // La dernière colonne finit à 540, dans le cadre (545) : à 550, « Total TTC » perdait sa dernière lettre.
   const cols = {
     desc: 50,
-    qte: 290,
-    pu: 340,
-    tva: 400,
-    ht: 445,
-    ttc: 505,
+    qte: 284,
+    pu: 332,
+    tva: 390,
+    ht: 432,
+    ttc: 490,
   }
 
   doc.rect(50, tableTop, 495, 22).fillColor("#0d9488").fill()
@@ -196,7 +197,7 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
   doc.text("PU HT", cols.pu, tableTop + 7, { width: 55, align: "right" })
   doc.text("TVA", cols.tva, tableTop + 7, { width: 40, align: "right" })
   doc.text("Total HT", cols.ht, tableTop + 7, { width: 55, align: "right" })
-  doc.text("Total TTC", cols.ttc, tableTop + 7, { width: 45, align: "right" })
+  doc.text("Total TTC", cols.ttc, tableTop + 7, { width: 50, align: "right" })
 
   let ly = tableTop + 26
   doc.font("Helvetica").fontSize(9)
@@ -206,7 +207,7 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
     const descHeight = doc.heightOfString(desc, { width: 230 })
     // Ticket cmvnuxvax — vente saisie TTC : le PU HT exact (1,20 / 1,055)
     // est suivi du PU TTC saisi, sur une seconde ligne de la colonne.
-    const mentionTtc = mentionPrixUnitaireTTC(ligne, devise)
+    const mentionTtc = sansEspaceFine(mentionPrixUnitaireTTC(ligne, devise) ?? "")
     const quantite = `${formatNumber(ligne.quantite)} ${uniteAccordee(ligne.unite, ligne.quantite)}`.trim()
     // « 120 barquettes » passe sur deux lignes dans sa colonne.
     const rowH = Math.max(mentionTtc ? 22 : 18, descHeight + 4, doc.heightOfString(quantite, { width: 45 }) + 4)
@@ -228,11 +229,11 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
     // « 1,14 ») : toujours un arrondi, la référence exacte d'une vente saisie
     // TTC est la mention TTC (quantité × PU TTC = total TTC). Les totaux
     // restent ceux stockés, calculés sur la valeur exacte.
-    doc.text(formatPrixUnitaire(ligne.prixUnitaire, devise), cols.pu, ly, { width: 55, align: "right" })
+    doc.text(sansEspaceFine(formatPrixUnitaire(ligne.prixUnitaire, devise)), cols.pu, ly, { width: 55, align: "right" })
     doc.text(`${formatNumber(ligne.tauxTVA)} %`, cols.tva, ly, { width: 40, align: "right" })
     doc.fillColor("#1e293b")
     doc.text(formatMontant(ligne.montantHT, devise), cols.ht, ly, { width: 55, align: "right" })
-    doc.text(formatMontant(ligne.montantTTC, devise), cols.ttc, ly, { width: 45, align: "right" })
+    doc.text(formatMontant(ligne.montantTTC, devise), cols.ttc, ly, { width: 50, align: "right" })
     if (mentionTtc) {
       doc.fillColor("#64748b").fontSize(7)
       doc.text(mentionTtc, cols.pu - 15, ly + 11, { width: 70, align: "right" })
@@ -246,7 +247,9 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
   // ============================================================
   // VENTILATION TVA PAR TAUX
   // ============================================================
-  if (ly > 600) {
+  // Facture réglée en partie : ces lignes s'ajoutent sous le total.
+  const reglements = encaissement ? lignesEncaissement(encaissement) : []
+  if (ly > 600 - reglements.length * 16) {
     doc.addPage()
     ly = 50
   }
@@ -280,11 +283,23 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
   doc.fillColor("#475569").text(libelleTaxe, 350, ly, { width: 100, align: "right" })
   doc.fillColor("#1e293b").text(`${formatMontant(facture.totalTVA, devise)} ${sym}`, 460, ly, { width: 85, align: "right" })
 
+  if (encaissement) {
+    ly += 16
+    doc.fillColor("#475569").text("Total TTC", 350, ly, { width: 100, align: "right" })
+    doc.fillColor("#1e293b").text(`${formatMontant(facture.totalTTC, devise)} ${sym}`, 460, ly, { width: 85, align: "right" })
+    for (const { libelle, centimes } of reglements) {
+      ly += 16
+      doc.fillColor("#475569").text(libelle, 250, ly, { width: 200, align: "right" })
+      doc.fillColor("#1e293b").text(`- ${formatMontant(centimes / 100, devise)} ${sym}`, 460, ly, { width: 85, align: "right" })
+    }
+  }
+
+  // Le cadre vert porte toujours la somme encore attendue du client.
   ly += 18
   doc.rect(350, ly - 4, 195, 26).fillColor("#0d9488").fill()
   doc.fillColor("#ffffff").font("Helvetica-Bold").fontSize(11)
-  doc.text("Net à payer TTC", 350, ly + 4, { width: 100, align: "right" })
-  doc.text(`${formatMontant(facture.totalTTC, devise)} ${sym}`, 460, ly + 4, { width: 85, align: "right" })
+  doc.text(encaissement ? "Reste à payer" : "Net à payer TTC", 350, ly + 4, { width: 100, align: "right" })
+  doc.text(`${formatMontant(encaissement ? encaissement.reste / 100 : facture.totalTTC, devise)} ${sym}`, 460, ly + 4, { width: 85, align: "right" })
 
   ly += 38
   doc.font("Helvetica").fontSize(9).fillColor("#475569")
@@ -440,6 +455,8 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
 export interface OptionsPdfFacture {
   /** XML CII à incorporer : le PDF devient un PDF/A-3 Factur-X. */
   facturX?: { xml: string; profil: ProfilFacturX } | null
+  /** Acompte déjà reçu (`lireEncaissementFacture`). Jamais avec `facturX` : le PDF contredirait son XML. */
+  encaissement?: EncaissementFacture | null
 }
 
 export function genererPdfFacture(facture: FacturePourExport, emetteur: EmetteurSnapshot | null, options: OptionsPdfFacture = {}): Promise<Buffer> {
@@ -448,25 +465,20 @@ export function genererPdfFacture(facture: FacturePourExport, emetteur: Emetteur
     ? creerDocumentPdfA3({ titre, auteur: emetteur?.raisonSociale, sujet: `${titre} — ${facture.clientNom}` })
     : new PDFDocument({ size: "A4", margin: 50 })
   return terminerPdf(doc, () => {
-    dessinerFacture(doc, facture, emetteur)
+    dessinerFacture(doc, facture, emetteur, options.facturX ? null : options.encaissement)
     if (options.facturX) attacherFacturX(doc, options.facturX.xml, options.facturX.profil)
   })
 }
 
-function formatDate(d: Date | string): string {
-  return new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" })
+/** « Déjà réglé le 12/12/2026 (Virement) », puis les avoirs s'il y en a : le reste à payer se refait à la main. */
+function lignesEncaissement({ regle, avoirs, versement, rembourse }: EncaissementFacture): { libelle: string; centimes: number }[] {
+  const reglement = versement ? `Déjà réglé le ${formatDate(versement.date)} (${versement.modeReglement})`
+    : rembourse ? "Déjà réglé, remboursement déduit" : "Déjà réglé en plusieurs fois"
+  return [{ libelle: reglement, centimes: regle }, ...(avoirs > 0 ? [{ libelle: "Avoir déduit", centimes: avoirs }] : [])]
 }
 
-/**
- * Les polices standard de pdfkit (Helvetica, codage WinAnsi) n'ont pas
- * l'espace fine insécable (U+202F) que `toLocaleString("fr-FR")` met entre les
- * milliers : pdfkit l'écrivait « espace + / », et une facture de 1 234,56 €
- * s'imprimait « 1 /234,56 € » (revue du 2026-11-04). L'espace insécable
- * classique (U+00A0) existe en WinAnsi et garde le nombre sur une ligne. Pour
- * la même raison, ni « ✓ » ni « ✗ » n'apparaissent dans ce document.
- */
-function sansEspaceFine(texte: string): string {
-  return texte.replace(/[\u202f\u2009]/g, "\u00a0")
+function formatDate(d: Date | string): string {
+  return new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" })
 }
 
 function formatMontant(n: number, devise: string = "EUR"): string {

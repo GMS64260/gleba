@@ -28,6 +28,7 @@ import {
   lignePdfEstTronquee,
   type ColonnePdf,
 } from '@/lib/pdf-table'
+import { formatNombrePdf } from '@/lib/format-utils'
 
 type LigneSoin = {
   date: string
@@ -310,7 +311,7 @@ export async function GET(request: NextRequest) {
     for (const s of pharmacie) {
       const peremption = s.datePeremption ? s.datePeremption.toLocaleDateString('fr-FR') : 'non renseignée'
       ligneListe(
-        `${s.produit?.nom || s.produitId}${s.produit?.amm ? ` · ${s.produit.amm}` : ''} · lot ${s.numeroLot} · ${s.quantite} ${s.unite} · péremption ${peremption} · ordonnance ${s.ordonnanceUrl ? 'oui' : 'non'}`,
+        `${s.produit?.nom || s.produitId}${s.produit?.amm ? ` · ${s.produit.amm}` : ''} · lot ${s.numeroLot} · ${formatNombrePdf(Number(s.quantite), 3)} ${s.unite} · péremption ${peremption} · ordonnance ${s.ordonnanceUrl ? 'oui' : 'non'}`,
         `Inventaire de la pharmacie ${year} · suite`,
       )
     }

@@ -11,6 +11,7 @@ import type { ArrosageSaisi } from './irrigation/arrosages-saisis'
 import { joursSansPluieRecue, pluieSeptDerniersJours, type MeteoBilan } from './irrigation/meteo-bilan'
 import { SEUIL_PLUIE_SIGNIFICATIVE } from './irrigation/seuils'
 import { jourCivilLocalISO } from './irrigation-meteo-decision'
+import { formatNombre } from '@/lib/format-utils'
 
 // ============================================================
 // TYPES
@@ -243,7 +244,7 @@ export function genererAlertesMeteo(
         type: 'gel',
         niveau: jour.tempMin <= -3 ? 'danger' : 'attention',
         date: jour.date,
-        message: `Risque de gel : ${jour.tempMin}°C prévu`,
+        message: `Risque de gel : ${formatNombre(jour.tempMin, 1)}°C prévu`,
         details: jour.tempMin <= -3
           ? 'Gel sévère. Protéger les cultures sensibles (voiles, paillage, serres). Risque pour les arbres fruitiers en floraison.'
           : 'Gel léger possible. Surveiller les cultures non protégées et les semis récents.',
@@ -256,7 +257,7 @@ export function genererAlertesMeteo(
         type: 'canicule',
         niveau: jour.tempMax >= 40 ? 'danger' : 'attention',
         date: jour.date,
-        message: `Canicule : ${jour.tempMax}°C prévu`,
+        message: `Canicule : ${formatNombre(jour.tempMax, 1)}°C prévu`,
         details: 'Augmenter la fréquence d\'irrigation. Ombrer les cultures sensibles (salades, épinards). Arroser tôt le matin ou le soir.',
       })
     }

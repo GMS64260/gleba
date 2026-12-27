@@ -9,13 +9,9 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { AppHeader } from "@/components/shell/AppHeader"
 import { ModuleTabBar } from "@/components/shell/ModuleTabBar"
-import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
-import {
-  DASHBOARD_YEAR_STORAGE_KEY,
-  anneesMaraichage,
-  resolveDashboardYear,
-} from "@/lib/dashboard-year"
+import { DASHBOARD_YEAR_STORAGE_KEY, anneesMaraichage } from "@/lib/dashboard-year"
+import { useAnneeModule } from "@/hooks/use-annee-module"
 import {
   Sprout,
   LayoutGrid,
@@ -53,8 +49,7 @@ type TabId = (typeof TABS)[number]["id"]
 // (jusqu’à N+5), pas seulement N+1 : une culture 2028 matérialisée depuis une
 // rotation restait inaccessible faute d'année dans le sélecteur. Même plage
 // que les écrans de planification (voir anneesMaraichage).
-const currentYearNow = new Date().getFullYear()
-const availableYears = anneesMaraichage(currentYearNow)
+const availableYears = anneesMaraichage()
 
 export function MaraichageHome() {
   return (
@@ -67,37 +62,18 @@ export function MaraichageHome() {
 function HomeContent() {
   const { data: session } = useSession()
   const searchParams = useSearchParams()
-  // BUG #9 — le choix d'année du dashboard n'était pas persisté (revenait à
-  // l'année courante après F5). On le lit/écrit dans localStorage, sur le
-  // même pattern que la compta (`gleba_compta_year`).
-  const [selectedYear, setSelectedYear] = React.useState(currentYearNow)
-  const [isYearReady, setIsYearReady] = React.useState(false)
-  React.useEffect(() => {
-    try {
-      setSelectedYear(resolveDashboardYear({
-        storedValue: lireAnneeMemorisee(localStorage.getItem(DASHBOARD_YEAR_STORAGE_KEY)),
-        fallbackYear: currentYearNow,
-        allowedYears: availableYears,
-      }))
-    } catch {
-      // localStorage indisponible (mode privé, quota) — on garde le défaut
-    } finally {
-      // Les vues dépendantes de l'année ne sont montées qu'après restauration.
-      // Cela empêche une requête de l'année courante de finir plus tard et
-      // d'écraser les données de la saison mémorisée.
-      setIsYearReady(true)
-    }
-  }, [])
-  const handleYearChange = React.useCallback((value: string) => {
-    const y = parseInt(value, 10)
-    setSelectedYear(y)
-    try {
-      localStorage.setItem(DASHBOARD_YEAR_STORAGE_KEY, anneeAMemoriser(y))
-    } catch {
-      // ignore
-    }
-  }, [])
+  // Adresse d'abord (`?annee=`), préférence du module ensuite. L'année ne vivait
+  // que dans le navigateur : un lien vers 2027 affichait la saison courante. Les
+  // vues ne se montent qu'une fois l'année connue (`pret`), pour qu'une réponse
+  // de l'année courante n'écrase pas celle de la saison choisie.
+  const { annee: selectedYear, definirAnnee, pret: isYearReady } = useAnneeModule({
+    cleStockage: DASHBOARD_YEAR_STORAGE_KEY,
+    annees: availableYears,
+    memoriserLien: true,
+  })
   const [showAssistant, setShowAssistant] = React.useState(false)
+  // Change après chaque création par l'assistant : l'onglet ouvert derrière lui se remonte et se relit.
+  const [versionCultures, setVersionCultures] = React.useState(0)
   const [showChat, setShowChat] = React.useState(false)
   const [isChatExpanded, setIsChatExpanded] = React.useState(false)
   const [showPluieBanner, setShowPluieBanner] = React.useState(false)
@@ -175,7 +151,11 @@ function HomeContent() {
     <div className="min-h-screen bg-gris-nuage aurora-bg-subtle">
       <div className="fixed inset-0 dot-grid opacity-40 pointer-events-none" aria-hidden="true" />
       {/* Assistant culture */}
-      <AssistantDialog open={showAssistant} onOpenChange={handleAssistantOpenChange} />
+      <AssistantDialog
+        open={showAssistant}
+        onOpenChange={handleAssistantOpenChange}
+        onCreation={() => setVersionCultures((v) => v + 1)}
+      />
 
       {/* Assistant IA */}
       {showChat && (
@@ -239,7 +219,7 @@ function HomeContent() {
             </Link>
             <Select
               value={selectedYear.toString()}
-              onValueChange={handleYearChange}
+              onValueChange={(annee) => definirAnnee(parseInt(annee, 10))}
             >
               <SelectTrigger className="w-[100px] h-8" aria-label="Année affichée">
                 <Calendar className="h-3.5 w-3.5 mr-1 text-muted-foreground" />
@@ -305,14 +285,14 @@ function HomeContent() {
           <div className="h-40 animate-pulse rounded-xl border bg-white/70" aria-label="Chargement de la saison" />
         )}
         {isYearReady && activeTab === "calendrier" && (
-          <CalendrierTab key={`calendrier-${selectedYear}`} year={selectedYear} />
+          <CalendrierTab key={`calendrier-${selectedYear}-${versionCultures}`} year={selectedYear} />
         )}
         {isYearReady && activeTab === "cultures" && (
-          <CulturesTab key={`cultures-${selectedYear}`} year={selectedYear} />
+          <CulturesTab key={`cultures-${selectedYear}-${versionCultures}`} year={selectedYear} />
         )}
-        {activeTab === "terrain" && <TerrainTab />}
+        {activeTab === "terrain" && <TerrainTab key={`terrain-${versionCultures}`} />}
         {isYearReady && activeTab === "planification" && (
-          <PlanificationTab key={`planification-${selectedYear}`} year={selectedYear} />
+          <PlanificationTab key={`planification-${selectedYear}-${versionCultures}`} year={selectedYear} />
         )}
         {isYearReady && activeTab === "referentiel" && (
           <ReferentielTab key={`referentiel-${selectedYear}`} year={selectedYear} />

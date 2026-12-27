@@ -13,6 +13,8 @@
  * sont dans le sitemap et dans l'index des moteurs de recherche.
  */
 
+import { decoderSegment } from "@/lib/segment-adresse"
+
 const BASE_FICHE = "/referentiel/vegetaux"
 
 /** Minuscules, sans accent ni ligature, tout autre signe remplacé par un tiret. */
@@ -43,14 +45,7 @@ export function cheminFicheVegetal(id: string, suite = ""): string {
   return `${BASE_FICHE}/${segmentFicheVegetal(id)}${suite}`
 }
 
-/** Décode un segment d'adresse sans lever sur un `%` isolé. */
-export function decoderSegmentFiche(segment: string): string {
-  try {
-    return decodeURIComponent(segment)
-  } catch {
-    return segment
-  }
-}
+export { decoderSegment as decoderSegmentFiche }
 
 export type FicheResolue = {
   id: string
@@ -76,7 +71,7 @@ export function resoudreFicheVegetal(
     // Comparaison sur la forme décodée : le segment reçu l'est déjà, et le repli
     // encodé d'un identifiant sans caractère latin ne s'y retrouverait pas
     // (redirection sans fin vers sa propre adresse).
-    .filter((espece) => decoderSegmentFiche(segmentFicheVegetal(espece.id)) === segment)
+    .filter((espece) => decoderSegment(segmentFicheVegetal(espece.id)) === segment)
     .sort((a, b) => Number(a.userId !== null) - Number(b.userId !== null) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   if (candidates.length > 0) return { id: candidates[0].id, canonique: true }
   if (idExact) return { id: segment, canonique: false }

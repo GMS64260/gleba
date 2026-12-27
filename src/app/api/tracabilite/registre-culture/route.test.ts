@@ -421,3 +421,22 @@ describe("Registre de culture : interventions saisies sur la planche seule", () 
     expect(await traites()).toEqual([])
   })
 })
+
+describe("Registre de culture : produit, quantité et lot employés (FB-ZXSYC3)", () => {
+  it("les montre pour un apport noté en intervention et pour un traitement, sans texte vide", async () => {
+    mocks.cultureFindMany.mockResolvedValue([ligneRegistre(1, "Radis témoin", { dateSemis: null, datePlantation: null })])
+    const vide = { description: null, produitPhyto: null, numAMM: null, doseAppliquee: null, uniteDose: null, surfaceTraitee: null, dar: null, cibleTraitement: null, conditionsMeteo: null, intrantNom: null, intrantQuantite: null, intrantUnite: null, intrantNumLot: null, dureeMinutes: null, notes: null }
+    const le = (jour: string) => new Date(`2027-${jour}T00:00:00.000Z`)
+    mocks.interventionFindMany.mockImplementation(async (args: { distinct?: unknown }) => (args.distinct ? [] : [
+      { ...vide, id: 1, date: le("03-01"), type: "fertilisation", intrantNom: "Compost forestier", intrantQuantite: 4.5, intrantUnite: "kg", intrantNumLot: "LOT-FICTIF" },
+      { ...vide, id: 2, date: le("03-02"), type: "desherbage" },
+      { ...vide, id: 3, date: le("03-03"), type: "traitement_phyto", produitPhyto: "Produit fictif", doseAppliquee: 2.5, uniteDose: "L/ha", numAMM: "0000000" },
+    ]))
+    const { registre } = await lireRegistre2027()
+    expect(registre[0].chronologie.map((e: { description: string; precision?: string }) => [e.description, e.precision])).toEqual([
+      ["Fertilisation", "Compost forestier, 4,5 kg, lot LOT-FICTIF"],
+      ["Désherbage", undefined],
+      ["Produit fictif", "AMM 0000000, 2,5 L/ha"],
+    ])
+  })
+})

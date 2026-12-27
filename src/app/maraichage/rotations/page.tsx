@@ -242,9 +242,9 @@ export default function RotationsPage() {
   }
 
   // Export CSV
-  const handleExport = () => {
+  const handleExport = (lignes: RotationWithRelations[]) => {
     const headers = ["Rotation", "Active", "Nb Années", "Planches", "Détails"]
-    const rows = data.map(r => [
+    const rows = lignes.map(r => [
       r.id,
       r.active ? "Oui" : "Non",
       r.nbAnnees?.toString() || "",

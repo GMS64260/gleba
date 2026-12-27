@@ -109,6 +109,22 @@ beforeEach(() => {
 })
 
 describe('Fiabilité des ventes élevage', () => {
+  // Une ferme saisit le soir les ventes du lendemain ; au-delà, le stock baisserait des jours trop tôt.
+  it('une vente se date de demain au plus tard, à la saisie comme à la correction', async () => {
+    const jour = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+    const vente = (date: string) => POST(request('POST', { date, type: 'oeufs', quantite: 1, unite: 'douzaine', prixUnitaire: 4 }))
+    const refus = await vente(jour(4))
+    expect(refus.status).toBe(422)
+    expect(await refus.json()).toMatchObject({ champ: 'date', error: expect.stringContaining('de demain au plus tard') })
+    expect((await PATCH(request('PATCH', { id: 11, date: jour(4) }))).status).toBe(422)
+    expect(m.transaction).not.toHaveBeenCalled()
+    expect((await vente(jour(1))).status).toBe(201)
+
+    // Déjà enregistrée plus loin : ses autres champs restent modifiables.
+    courante.date = new Date(`${jour(9)}T00:00:00.000Z`)
+    expect((await PATCH(request('PATCH', { id: 11, date: jour(9), client: 'Autre client' }))).status).toBe(200)
+  })
+
   it('P1 : refuse de convertir une vente d’œufs en fromage sans modifier le stock', async () => {
     const res = await PATCH(request('PATCH', { id: 11, type: 'fromage', unite: 'piece' }))
     expect(res.status).toBe(409)

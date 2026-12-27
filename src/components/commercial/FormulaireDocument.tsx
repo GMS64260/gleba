@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { SelectNatif } from '@/components/ui/select-natif'
 import { calculerDocument, contenuDocumentSchema, factureSansTaxe, type ContenuDocument } from '@/lib/commercial/regles'
-import { aujourdhuiPiece } from '@/lib/facture-regles'
+import { aujourdhuiPiece, dateIsoFacture } from '@/lib/facture-regles'
 import { optionsClients, type FicheAChoisir } from '@/lib/comptabilite/rattachement-client'
 import { ChoisirStock, prixHTDuStock } from './ChoisirStock'
 import type { ArticleStockCommercial, TypeStockCommercial } from '@/lib/commercial/stock-types'
@@ -29,13 +29,16 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
   const [charge, setCharge] = React.useState(true)
   const [erreur, setErreur] = React.useState('')
   const [clientId, setClientId] = React.useState(String(initial?.clientId || ''))
+  const [adresseLivraison, setAdresseLivraison] = React.useState(initial?.adresseLivraison || '')
   const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, prixUnitaire: String(l.prixUnitaire), tauxTVA: String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId })) || [nouvelleLigne()])
   const verrou = React.useRef(false)
   const [sauve, setSauve] = React.useState(false)
-  // Jour de Paris, celui que le serveur compare aux pièces (D312).
+  // Jour de Paris, celui que le serveur compare aux pièces (D312). Une pièce est
+  // rangée à midi UTC : lue à l'heure de Wallis-et-Futuna, elle serait du lendemain.
   const today = aujourdhuiPiece()
-  const [dateBrouillon, setDateBrouillon] = React.useState(copie ? today : initial?.date.slice(0, 10) || today)
-  const [dateLivraison, setDateLivraison] = React.useState(copie ? '' : initial?.dateLivraison?.slice(0, 10) || '')
+  const jourPiece = (d: string | null | undefined, defaut: string) => (d ? dateIsoFacture(d) : defaut)
+  const [dateBrouillon, setDateBrouillon] = React.useState(copie ? today : jourPiece(initial?.date, today))
+  const [dateLivraison, setDateLivraison] = React.useState(copie ? '' : jourPiece(initial?.dateLivraison, ''))
   // Trente jours après « aujourd'hui à Paris », en jours civils.
   const dans30jours = new Date(Date.parse(`${today}T00:00:00Z`) + 30 * 86_400_000).toISOString().slice(0, 10)
   const sansTaxe = factureSansTaxe(regime) || !!clients.find((c) => c.id === Number(clientId))?.exonererTVA
@@ -87,14 +90,18 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
     <h3 className="text-lg font-semibold">{initial && !copie ? 'Modifier le brouillon' : type === 'devis' ? 'Nouveau devis' : 'Nouveau bon de livraison'}</h3>
     <p className="text-sm text-muted-foreground">Enregistrez un brouillon, vérifiez son PDF puis émettez-le pour lui attribuer un numéro. Les prix sont saisis hors taxes.</p>
     <div className="grid gap-4 sm:grid-cols-2">
-      <div><Label htmlFor="doc-client">Fiche client *</Label><SelectNatif id="doc-client" name="clientId" required value={clientId} onChange={(e) => setClientId(e.target.value)}><option value="">Choisir un client</option>{optionsClients(clients).map(({ client: c, label }) => <option key={c.id} value={c.id}>{label}</option>)}</SelectNatif><Link href="/comptabilite/clients" className="text-sm text-primary underline">Gérer les fiches clients</Link></div>
+      <div><Label htmlFor="doc-client">Fiche client *</Label><SelectNatif id="doc-client" name="clientId" required value={clientId} onChange={(e) => {
+        // D'un client à l'autre, l'adresse du premier ne suit pas : vide, celle de la fiche est reprise.
+        if (clientId) setAdresseLivraison('')
+        setClientId(e.target.value)
+      }}><option value="">Choisir un client</option>{optionsClients(clients).map(({ client: c, label }) => <option key={c.id} value={c.id}>{label}</option>)}</SelectNatif><Link href="/comptabilite/clients" className="text-sm text-primary underline">Gérer les fiches clients</Link></div>
       <div><Label htmlFor="doc-objet">Objet *</Label><Input id="doc-objet" name="objet" required maxLength={500} defaultValue={initial?.objet || ''} placeholder="Légumes pour le restaurant" /></div>
       <div><Label htmlFor="doc-date">Date du brouillon *</Label><Input id="doc-date" name="date" type="date" required value={dateBrouillon} onChange={e => setDateBrouillon(e.target.value)} /></div>
-      {type === 'devis' && <div><Label htmlFor="doc-validite">Valable jusqu’au *</Label><Input id="doc-validite" name="dateValidite" type="date" required defaultValue={copie ? dans30jours : initial?.dateValidite?.slice(0, 10) || dans30jours} /></div>}
+      {type === 'devis' && <div><Label htmlFor="doc-validite">Valable jusqu’au *</Label><Input id="doc-validite" name="dateValidite" type="date" required defaultValue={copie ? dans30jours : jourPiece(initial?.dateValidite, dans30jours)} /></div>}
       <div><Label htmlFor="doc-livraison">Livraison prévue le</Label><Input id="doc-livraison" name="dateLivraison" type="date" value={dateLivraison} onChange={e => setDateLivraison(e.target.value)} /></div>
       <div><Label htmlFor="doc-categorie">Nature de l’opération</Label><SelectNatif id="doc-categorie" name="categorieOperation" defaultValue={type === 'livraison' ? 'biens' : initial?.categorieOperation || 'biens'} disabled={type === 'livraison'}><option value="biens">Livraison de biens</option><option value="services">Prestation de services</option><option value="mixte">Biens et services</option></SelectNatif></div>
     </div>
-    <div><Label htmlFor="doc-adresse">Adresse de livraison</Label><Textarea id="doc-adresse" name="adresseLivraison" maxLength={500} defaultValue={initial?.adresseLivraison || ''} placeholder="Laisser vide pour reprendre l’adresse de la fiche client" /></div>
+    <div><Label htmlFor="doc-adresse">Adresse de livraison</Label><Textarea id="doc-adresse" name="adresseLivraison" maxLength={500} value={adresseLivraison} onChange={(e) => setAdresseLivraison(e.target.value)} placeholder="Laisser vide pour reprendre l’adresse de la fiche client" /></div>
     {sansTaxe && <p className="rounded-md bg-amber-50 p-3 text-sm">TVA à 0 % : régime de l’exploitation ou exonération de la fiche client. Les prix HT saisis restent les prix à payer.</p>}
     {!charge && <ChoisirStock dateEffet={dateLivraison || dateBrouillon} onChoisir={ajouterStock} preselection={preselection} />}
     <p className="text-sm text-muted-foreground">{type === 'devis' ? 'Les quantités restent disponibles jusqu’à la livraison ou la facturation directe du devis.' : 'Les produits liés au stock seront déduits lorsque vous confirmerez la livraison.'} Les lignes libres restent possibles pour les prestations et produits sans stock suivi.</p>

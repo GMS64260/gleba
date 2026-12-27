@@ -43,6 +43,7 @@ import { whereSoinAnimalPresent } from '@/lib/elevage/soins-a-faire'
 import { effectifTraiteAuJour } from '@/lib/elevage/effectif-traite'
 import { TYPES_SOIN_MEDICAMENTEUX } from '@/lib/elevage/types-soin'
 import { refusDelaisValidationSoin, RefusDelaisSousVerrou } from '@/lib/elevage/delais-validation-soin'
+import { formatNombre } from '@/lib/format-utils'
 
 function addDays(d: Date, n: number): Date {
   const r = new Date(d)
@@ -83,7 +84,7 @@ export async function GET(request: NextRequest) {
     // précédente ou une échéance de l'année suivante. Le GET historique garde
     // son filtre annuel et sa pagination existants.
     const where: Prisma.SoinAnimalWhereInput = rappels
-      ? { userId: session.user.id, fait: false, datePrevue: { not: null } }
+      ? { userId: session.user.id, fait: false }
       : toutesAnnees
         ? { userId: session.user.id }
         : { userId: session.user.id, date: { gte: yearStart, lte: yearEnd } }
@@ -650,7 +651,7 @@ export async function PATCH(request: NextRequest) {
     console.error('PATCH /api/elevage/soins error:', error)
     if (error instanceof Error && error.message.startsWith('STOCK_MEDICAMENT_INSUFFISANT:')) {
       return NextResponse.json(
-        { error: `Stock insuffisant : ${error.message.split(':')[1]} disponible(s).`, code: 'STOCK_MEDICAMENT_INSUFFISANT' },
+        { error: `Stock insuffisant : ${formatNombre(Number(error.message.split(':')[1]), 3)} disponible(s).`, code: 'STOCK_MEDICAMENT_INSUFFISANT' },
         { status: 422 },
       )
     }

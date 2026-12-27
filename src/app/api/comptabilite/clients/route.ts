@@ -11,6 +11,7 @@ import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVe
 import { Prisma } from '@prisma/client'
 import { createClientSchema, updateClientSchema } from '@/lib/validations/client'
 import { compterVentesParClient } from '@/lib/comptabilite/ventes-client'
+import { contientTexte } from '@/lib/recherche/texte'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -27,18 +28,12 @@ export async function GET(request: NextRequest) {
     const where: Prisma.ClientWhereInput = { userId }
     if (type) where.type = type
     if (actif !== null && actif !== '') where.actif = actif === 'true'
-    if (search) {
-      where.OR = [
-        { nom: { contains: search, mode: 'insensitive' } },
-        { email: { contains: search, mode: 'insensitive' } },
-        { ville: { contains: search, mode: 'insensitive' } },
-      ]
-    }
 
-    const fiches = await prisma.client.findMany({
+    // Texte comparé ici, sans accents : « helene » retrouve « Hélène ».
+    const fiches = (await prisma.client.findMany({
       where,
       orderBy: { nom: 'asc' },
-    })
+    })).filter((c) => !search || [c.nom, c.email, c.ville].some((texte) => contientTexte(texte, search)))
 
     // Ticket cmvgeecem (2026-10-20) — `nbVentes` compte toutes les ventes
     // rattachées par `clientId` (écritures et factures, dont une vente de

@@ -19,7 +19,7 @@ import prisma from '@/lib/prisma'
 import { GET as fecRoute } from '@/app/api/comptabilite/export/fec/route'
 import { annulerCommandeBoutique, confirmCommandeBoutique, livrerCommandeBoutique } from '@/lib/commande-boutique'
 import { annulerReglement, enregistrerReglement, lireReglements } from '@/lib/comptabilite/reglements'
-import type { MouvementCommande } from '@/lib/comptabilite/vente-commande'
+import { encaissementsCommandes, type MouvementCommande } from '@/lib/comptabilite/vente-commande'
 import { tauxFiges } from './helpers/taux-figes'
 
 const url = process.env.DATABASE_URL
@@ -49,9 +49,15 @@ describe.skipIf(!active)('vente d’une commande de boutique : paiement et annul
     const annuler = (remboursement?: MouvementCommande) => prisma.$transaction((tx) => annulerCommandeBoutique(id, 'Annulé', tx, { remboursement }), { timeout: 30_000 })
     const commande = () => prisma.commandeBoutique.findUniqueOrThrow({ where: { id }, select: { statut: true, paiementStatut: true } })
     const ventes = async () => (await prisma.venteManuelle.findMany({ where: { userId }, orderBy: { id: 'asc' } }))
+    /** Ce que le courriel et le suivi disent au client de son argent. */
+    const argent = async () => {
+      const c = await prisma.commandeBoutique.findUniqueOrThrow({ where: { id }, include: { venteManuelle: true } })
+      const { aRembourser, rembourse, payeeSansMode } = (await encaissementsCommandes(prisma, userId, [c])).get(id)!
+      return { aRembourser, rembourse, payeeSansMode }
+    }
     const journal = async () => (await prisma.reglement.findMany({ where: { userId, annuleLe: null }, orderBy: { date: 'asc' } })).map((r) => [r.date.toISOString().slice(0, 10), Number(r.montantCentimes), r.modeReglement])
     const stock = async () => (await prisma.produitBoutique.findUniqueOrThrow({ where: { id: produit.id } })).stockDispo
-    return { userId, id, payer, annuler, commande, ventes, journal, stock }
+    return { userId, id, payer, annuler, commande, ventes, journal, stock, argent }
   }
   /** Soldes en centimes par famille de comptes, sur un exercice du FEC. */
   async function soldesFec(exercice: number, comptes: string[]) {
@@ -75,6 +81,7 @@ describe.skipIf(!active)('vente d’une commande de boutique : paiement et annul
 
     await f.annuler({ date: jour('2027-01-04'), modeReglement: 'Virement' })
     expect(await f.commande()).toEqual({ statut: 'annulee', paiementStatut: 'Remboursé' })
+    expect(await f.argent()).toEqual({ aRembourser: 0, rembourse: 21.1, payeeSansMode: false })
     const [vente, inverse] = await f.ventes()
     expect([vente.date.toISOString().slice(0, 10), vente.montant, inverse.date.toISOString().slice(0, 10), inverse.montant]).toEqual(['2026-12-24', 21.1, '2027-01-05', -21.1])
     expect(await f.journal()).toEqual([['2027-01-03', 2110, 'Virement'], ['2027-01-04', -2110, 'Virement']])
@@ -92,6 +99,7 @@ describe.skipIf(!active)('vente d’une commande de boutique : paiement et annul
     expect((await f.ventes()).map((v) => v.montant)).toEqual([21.1])
     await f.annuler()
     await f.annuler()
+    expect(await f.argent()).toEqual({ aRembourser: 0, rembourse: 0, payeeSansMode: false })
     const ventes = await f.ventes()
     expect(ventes.map((v) => v.montant)).toEqual([21.1, -21.1])
     for (const v of ventes) expect(await lireReglements(f.userId, { type: 'VenteManuelle', id: v.id })).toMatchObject({ resteAPayer: 0, tropPercu: 0 })
@@ -108,10 +116,13 @@ describe.skipIf(!active)('vente d’une commande de boutique : paiement et annul
     const [vente] = await f.ventes()
     const piece = { type: 'VenteManuelle' as const, id: vente.id }
     expect(await lireReglements(f.userId, piece)).toMatchObject({ resteAPayer: 0, tropPercu: 21.1 })
+    expect(await f.argent()).toEqual({ aRembourser: 21.1, rembourse: 0, payeeSansMode: false })
     const r = await enregistrerReglement(f.userId, f.userId, { ...piece, montant: 21.1, date: jour('2027-01-05'), modeReglement: 'Espèces', remboursement: true, cleIdempotence: `essai-remboursement-${f.id}` })
     expect(await f.commande()).toEqual({ statut: 'annulee', paiementStatut: 'Remboursé' })
+    expect(await f.argent()).toEqual({ aRembourser: 0, rembourse: 21.1, payeeSansMode: false })
     await annulerReglement(f.userId, f.userId, r.id, 'Saisie erronée')
     expect(await f.commande()).toEqual({ statut: 'annulee', paiementStatut: 'Annulé' })
+    expect(await f.argent()).toEqual({ aRembourser: 21.1, rembourse: 0, payeeSansMode: false })
   })
 
   it('payée sans mode précisé : pointée, sans mouvement de banque ni de caisse', async () => {
@@ -120,5 +131,10 @@ describe.skipIf(!active)('vente d’une commande de boutique : paiement et annul
     expect(await f.commande()).toEqual({ statut: 'livree', paiementStatut: 'Confirmé' })
     expect(await f.journal()).toEqual([])
     expect((await f.ventes()).map((v) => [v.paye, v.modeReglement])).toEqual([[true, null]])
+    expect((await f.argent()).payeeSansMode).toBe(false)
+
+    // Annulée : aucun compte n'a reçu la somme, mais le client, lui, a payé.
+    await f.annuler()
+    expect(await f.argent()).toEqual({ aRembourser: 0, rembourse: 0, payeeSansMode: true })
   })
 })

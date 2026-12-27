@@ -267,6 +267,7 @@ function LoginLogsPanel() {
                     variant="outline"
                     size="sm"
                     disabled={page <= 1}
+                    aria-label="Page précédente"
                     onClick={() => fetchLogs(page - 1, emailApplique || undefined)}
                   >
                     <ChevronLeft className="h-4 w-4" />
@@ -275,6 +276,7 @@ function LoginLogsPanel() {
                     variant="outline"
                     size="sm"
                     disabled={page >= pages}
+                    aria-label="Page suivante"
                     onClick={() => fetchLogs(page + 1, emailApplique || undefined)}
                   >
                     <ChevronRight className="h-4 w-4" />

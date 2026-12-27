@@ -16,6 +16,7 @@ import { getKpiCompta } from '@/lib/kpi'
 import { bornesExerciceKpi, whereDepensesComptables } from '@/lib/kpi/compta'
 import { chargerMontantsFigesConsommations, coutConsommation } from '@/lib/elevage/cout-consommation'
 import { depensesIntervention, type CoutsIntervention } from '@/lib/interventions/couts'
+import { tauxMarge } from './taux-marge'
 import { ErreurDevisesIncompatibles, verifierDeviseCalcul } from './totaux-devise'
 import { uniteQuantiteRecolte, type UniteQuantite } from '@/lib/recolte/projection'
 import {
@@ -57,7 +58,8 @@ export interface CultureCost {
   coutMainOeuvre: number
   coutTotal: number
   margeBrute: number
-  margePercent: number
+  /** `null` sans recette (cf. `tauxMarge`). */
+  margePercent: number | null
   /**
    * Unité de `production`, `quantiteVendue` et des deux ratios ci-dessous —
    * celle de l'espèce chez cet utilisateur (2026-08-20). Une culture de fleurs
@@ -94,7 +96,8 @@ export interface EspeceAgg {
   coutMainOeuvre: number
   coutTotal: number
   margeBrute: number
-  margePercent: number
+  /** `null` sans recette (cf. `tauxMarge`). */
+  margePercent: number | null
   /** Unité des quantités et des ratios de cette espèce (cf. CultureCost). */
   unite: UniteQuantite
   coutUnitaire: number | null
@@ -321,7 +324,6 @@ export async function computeCoutsProduction(userId: string, year: number) {
 
     const coutTotal = coutSemences + coutIntrants + coutFertilisation + coutMainOeuvre
     const margeBrute = revenus - coutTotal
-    const margePercent = revenus > 0 ? (margeBrute / revenus) * 100 : (coutTotal > 0 ? -100 : 0)
 
     cultureCosts.push({
       cultureId: culture.id,
@@ -343,7 +345,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
       coutMainOeuvre: round2(coutMainOeuvre),
       coutTotal: round2(coutTotal),
       margeBrute: round2(margeBrute),
-      margePercent: Math.round(margePercent * 10) / 10,
+      margePercent: tauxMarge(revenus, margeBrute),
       unite: uniteCulture,
       // Récoltée au kilo et à la pièce, elle n'a pas un coût du kilo : tout son coût y tomberait.
       coutUnitaire: culture.recoltes.some((r) => !estUniteCourante(r) && r.quantite > 0) ? null : round2(production > 0 ? coutTotal / production : 0),
@@ -426,7 +428,6 @@ export async function computeCoutsProduction(userId: string, year: number) {
     const coutMainOeuvre = costs.reduce((s, c) => s + c.coutMainOeuvre, 0)
     const coutTotal = coutSemences + coutIntrants + coutFertilisation + coutMainOeuvre
     const margeBrute = revenus - coutTotal
-    const margePercent = revenus > 0 ? (margeBrute / revenus) * 100 : (coutTotal > 0 ? -100 : 0)
     const minutesTravaillees = costs.reduce((s, c) => s + c.minutesTravaillees, 0)
 
     parEspece.push({
@@ -446,7 +447,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
       coutMainOeuvre: round2(coutMainOeuvre),
       coutTotal: round2(coutTotal),
       margeBrute: round2(margeBrute),
-      margePercent: Math.round(margePercent * 10) / 10,
+      margePercent: tauxMarge(revenus, margeBrute),
       // Toutes les cultures d'une espèce partagent son unité.
       unite: costs[0]?.unite ?? 'kg',
       coutUnitaire: costs.some((c) => c.coutUnitaire === null) ? null : round2(production > 0 ? coutTotal / production : 0),
@@ -497,7 +498,6 @@ export async function computeCoutsProduction(userId: string, year: number) {
   const revenusPotagerComptables = kpiCompta.revenusParModuleYtd.parModule.potager
 
   const totalMarge = totalRevenus - totalCouts
-  const totalMargePercent = totalRevenus > 0 ? (totalMarge / totalRevenus) * 100 : 0
 
   // QA cmsno0ixf / cmsnogwaz — la ligne TOTAL du tableau « Rentabilité par
   // espèce » reprenait les KPI ferme (SSOT) sans que rien à l'écran
@@ -517,7 +517,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
     revenus: round2(especesRevenus),
     coutTotal: round2(especesCouts),
     margeBrute: round2(especesMarge),
-    margePercent: especesRevenus > 0 ? Math.round((especesMarge / especesRevenus) * 1000) / 10 : 0,
+    margePercent: tauxMarge(especesRevenus, especesMarge),
     // Part en kilos, et ventilation complète : sommer les productions de toutes
     // les espèces mêlerait les tiges aux kilos (2026-08-20).
     production: partKg(productionEspecesParUnite),
@@ -580,7 +580,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
       coutAlimentation: elevageCoutAlim,
       coutSoins: elevageCoutSoins,
       margeBrute: round2(totalMarge),
-      margePercent: Math.round(totalMargePercent * 10) / 10,
+      margePercent: tauxMarge(totalRevenus, totalMarge),
       // Part en kilos seulement ; la ventilation complète est à côté.
       production: partKg(productionFermeParUnite),
       productionParUnite: productionFermeParUnite,

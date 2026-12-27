@@ -868,6 +868,18 @@ ON CONFLICT DO NOTHING;
 
 
 -- ============================================================
+-- 4. NOM ET CLÉ DE RECHERCHE
+-- ============================================================
+-- Les espèces officielles créées ici et par prisma/seed.ts naissaient sans nom ni
+-- clé : « murier » ou « phacelie » ne trouvaient rien. Rejoué à chaque démarrage,
+-- sans effet quand la clé existe.
+
+UPDATE especes
+   SET nom = COALESCE(nom, espece), nom_normalise = gleba_cle_referentiel(COALESCE(nom, espece))
+ WHERE user_id IS NULL AND nom_normalise IS NULL;
+
+
+-- ============================================================
 -- RÉSUMÉ : 15 espèces, 56 variétés
 -- ============================================================
 -- Framboisier:    6 variétés (Meeker, Heritage, Tulameen, Autumn Bliss, Maravilla, Glen Ample)

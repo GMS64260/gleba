@@ -22,6 +22,7 @@ vi.mock("react", async (importOriginal) => {
 vi.mock("@/hooks/use-devise", () => ({ useDevise: () => m.devise }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock("@/hooks/use-exploitation", () => ({ useExploitation: () => ({ peutEcrire: true }) }))
+vi.mock("@/components/exploitation/ZoneSaisie", async (importOriginal) => ({ ...(await importOriginal<object>()), usePeutEcrire: () => true }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: "acteur-fictif" } }, status: "authenticated" }) }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({}), usePathname: () => "/verger", useSearchParams: () => new URLSearchParams() }))
 vi.mock("lucide-react", () => import("@/lib/phosphor-icons"))

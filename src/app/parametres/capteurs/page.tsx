@@ -28,6 +28,7 @@ import {
 import { GRANDEURS, GRANDEURS_IDS, estGrandeur } from "@/lib/capteurs/grandeurs"
 import { LIBELLES_PROFILS, PROFILS_IDS, lireCorrespondances, regleDe, type SourceRegle } from "@/lib/capteurs/decodage"
 import { TYPES_CIBLE, type Cible, type OptionCible, type TypeCible } from "@/lib/capteurs/rattachement-types"
+import { formatNombre } from "@/lib/format-utils"
 
 /** « 50 000 » formaté à la main : identique au rendu serveur et navigateur (pas d'écart d'hydratation). */
 const SEUIL_EXPORT_AFFICHE = String(SEUIL_MESURES_BRUTES_EXPORT).replace(/\B(?=(\d{3})+(?!\d))/g, "\u202f")
@@ -450,7 +451,7 @@ function FicheCapteur({
       <p className="text-xs text-slate-500">
         <code>{capteur.identifiantExterne}</code> · vu le {quand(capteur.derniereVueA)}
         {capteur.batterie !== null && ` · batterie ${Math.round(capteur.batterie)} %`}
-        {capteur.rssi !== null && ` · signal ${capteur.rssi} dBm${capteur.snr !== null ? `, SNR ${capteur.snr} dB` : ""}`}
+        {capteur.rssi !== null && ` · signal ${capteur.rssi} dBm${capteur.snr !== null ? `, SNR ${formatNombre(capteur.snr, 1)} dB` : ""}`}
       </p>
       {capteur.avertissement && (
         <p className="rounded bg-amber-50 p-2 text-sm text-amber-900" role="note">
@@ -470,7 +471,7 @@ function FicheCapteur({
             >
               <span className="block text-xs text-slate-500">{estGrandeur(v.grandeur) ? GRANDEURS[v.grandeur].libelle : v.grandeur}</span>
               <span className="font-medium">
-                {v.valeur} {v.unite}
+                {formatNombre(v.valeur, 2)} {v.unite}
               </span>
               <span className="block text-xs text-slate-400">{quand(v.mesureeA)} · voir la courbe</span>
             </button>
@@ -605,7 +606,7 @@ function FicheCapteur({
           <ul className="mt-1 space-y-0.5">
             {capteur.refus.map((r, i) => (
               <li key={i}>
-                {quand(r.a)} · <code>{r.cle}</code> = {r.valeur} : {r.raison}
+                {quand(r.a)} · <code>{r.cle}</code> = {formatNombre(r.valeur, 3)} : {r.raison}
               </li>
             ))}
           </ul>

@@ -14,6 +14,7 @@ import { mentionEau, phraseEtatEau } from "@/lib/jardin/phrases-eau"
 import { CoucheArrosage } from "./arrosage/CoucheArrosage"
 import { TraceGoutte } from "./arrosage/GoutteEau"
 import { etatGoutte } from "./arrosage/tons"
+import { formatNombre } from "@/lib/format-utils"
 
 export interface SelectionItem {
   type: 'planche' | 'objet' | 'arbre'
@@ -1349,7 +1350,7 @@ export function GardenView({
               transform={`translate(${objet.posX}, ${objet.posY}) rotate(${objet.rotation2D}, ${objet.largeur/2}, ${objet.longueur/2})`}
               onPointerDown={(e) => handleItemPointerDown(e, 'objet', objet.id)}
               filter="url(#garden-soft-shadow)"
-              style={{ cursor: editable ? (isDraggingThis ? "grabbing" : "grab") : "pointer" }}
+              style={{ cursor: editable && onObjetMove ? (isDraggingThis ? "grabbing" : "grab") : "pointer" }}
             >
               {/* Cible de saisie élargie des éléments fins : dessinée en
                   premier, donc sous la forme, et transparente (fill="none" ne
@@ -1697,7 +1698,7 @@ export function GardenView({
               transform={`translate(${arbre.posX}, ${arbre.posY})`}
               onPointerDown={(e) => handleItemPointerDown(e, 'arbre', arbre.id)}
               filter="url(#garden-soft-shadow)"
-              style={{ cursor: editable ? (isDraggingThis ? "grabbing" : "grab") : "pointer" }}
+              style={{ cursor: editable && onArbreMove ? (isDraggingThis ? "grabbing" : "grab") : "pointer" }}
             >
               {/* Projection de la couronne adulte (pointillés) */}
               {rAdulte && (
@@ -1799,7 +1800,7 @@ export function GardenView({
               transform={`translate(${x}, ${y}) rotate(${planche.rotation2D ?? 0}, ${w/2}, ${l/2})`}
               onPointerDown={(e) => handleItemPointerDown(e, 'planche', planche.id)}
               filter="url(#garden-soft-shadow)"
-              style={{ cursor: editable ? (isDraggingThis ? "grabbing" : "grab") : "pointer" }}
+              style={{ cursor: editable && onPlancheMove ? (isDraggingThis ? "grabbing" : "grab") : "pointer" }}
             >
               {/* Ombre */}
               <rect
@@ -2223,7 +2224,7 @@ export function GardenView({
           >
             <rect y={-28} width={metres * scale + 16} height={28} fill="#fffdf6" fillOpacity={0.92} rx={5} />
             <path d={`M8 -10 v4 h${metres * scale} v-4`} stroke="#27452f" strokeWidth={1.5} fill="none" />
-            <text x={8 + metres * scale / 2} y={-13} textAnchor="middle" fontSize={11} fill="#27452f" fontWeight="600">{metres} m</text>
+            <text x={8 + metres * scale / 2} y={-13} textAnchor="middle" fontSize={11} fill="#27452f" fontWeight="600">{formatNombre(metres, 2)} m</text>
           </g>
         )}
       </svg>
