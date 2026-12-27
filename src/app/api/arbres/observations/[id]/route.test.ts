@@ -17,9 +17,14 @@ const mocks = vi.hoisted(() => ({
   arbreFindFirst: vi.fn(),
   parcelleFindFirst: vi.fn(),
   membreFindFirst: vi.fn(),
+  contexte: vi.fn(async () => ({ cultureRegistre: "Fiche du jour", localisationRegistre: "Fiche du jour", conduiteBio: null })),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
+vi.mock("@/lib/tracabilite/contexte-registre", async (original) => ({
+  ...(await original<object>()),
+  chargerContexteRegistre: mocks.contexte,
+}))
 vi.mock("@/lib/prisma", () => {
   const db: Record<string, unknown> = {
     observationSante: { findFirst: mocks.observationFindFirst, update: mocks.observationUpdate, delete: mocks.observationDelete },
@@ -50,6 +55,14 @@ const put = (body: unknown) =>
 const complet = {
   id: 70,
   userId: "user-1",
+  arbreId: 839,
+  parcelleId: null,
+  date: new Date("2026-10-20T00:00:00.000Z"),
+  type: "ravageur",
+  // Contexte déjà figé sur le traitement.
+  cultureRegistre: "Pommier — Pommier du fond",
+  localisationRegistre: "Arbre Pommier du fond",
+  conduiteBio: null,
   methodeTraitement: "chimique_conventionnel",
   produit: "Produit test",
   numAMM: "9999999",
@@ -133,7 +146,7 @@ describe("PUT /api/arbres/observations/[id] — conformité réglementaire", () 
 
 describe("PUT /api/arbres/observations/[id] — champs de texte laissés vides (D328)", () => {
   it("corriger la gravité d'un simple diagnostic ne lui invente pas un traitement : les textes vides restent NULL", async () => {
-    const diagnostic = { id: 70, userId: "user-1", type: "maladie", gravite: "critique", diagnostic: "Chancre fictif", methodeTraitement: null, produit: null, numAMM: null, traitement: null, uniteDose: null, dateResolution: null }
+    const diagnostic = { id: 70, userId: "user-1", date: new Date("2026-10-20T00:00:00.000Z"), type: "maladie", gravite: "critique", diagnostic: "Chancre fictif", methodeTraitement: null, produit: null, numAMM: null, traitement: null, uniteDose: null, dateResolution: null }
     mocks.observationFindFirst.mockResolvedValue(diagnostic)
     const res = await put({ type: "maladie", gravite: "grave", diagnostic: "Chancre fictif", symptome: "", organe: "", traitement: "", methodeTraitement: "", produit: "  ", uniteDose: "", numAMM: "", doseAppliquee: null, dar: null })
     expect(res.status).toBe(200)
@@ -194,5 +207,64 @@ describe("historique des rectifications d'un traitement du verger", () => {
       params: Promise.resolve({ id: "70" }),
     })
     expect(mocks.historiqueCreate).not.toHaveBeenCalled()
+  })
+})
+
+// Fiches du 2026-12-27.
+describe("corriger une observation sans réécrire ce qui n'a pas changé", () => {
+  /** Ce que le formulaire Observations renvoie toujours avec la gravité. */
+  const inchange = { gravite: "grave", date: "2026-10-20", arbreId: "839", type: "ravageur", parcelleId: null, motif: "Gravité" }
+  const donnees = () => mocks.observationUpdate.mock.calls[0][0].data
+
+  it("la gravité seule garde culture et localisation figées", async () => {
+    expect((await put(inchange)).status).toBe(200)
+    expect(mocks.contexte).not.toHaveBeenCalled()
+    for (const champ of ["date", "arbreId", "parcelleId", "cultureRegistre", "localisationRegistre"]) expect(donnees()).not.toHaveProperty(champ)
+  })
+
+  it("une date saisie avec son heure, renvoyée au jour, garde son heure", async () => {
+    mocks.observationFindFirst.mockResolvedValue({ ...complet, date: new Date(2026, 9, 20, 0, 30) })
+    await put(inchange)
+    expect(donnees()).not.toHaveProperty("date")
+  })
+
+  it.each([
+    ["l'arbre", { arbreId: "840" }, { arbreId: 840 }],
+    ["la date", { date: "2026-10-19" }, { date: new Date("2026-10-19") }],
+    ["la parcelle", { parcelleId: "parcelle-2" }, { parcelleId: "parcelle-2" }],
+  ])("changer vraiment %s refige le contexte et garde l'état d'avant", async (_, change, attendu) => {
+    mocks.arbreFindFirst.mockResolvedValue({ id: 840 })
+    mocks.parcelleFindFirst.mockResolvedValue({ id: "parcelle-2" })
+    expect((await put({ ...inchange, ...change })).status).toBe(200)
+    expect(donnees()).toMatchObject({ ...attendu, cultureRegistre: "Fiche du jour" })
+    expect(mocks.historiqueCreate.mock.calls[0][0].data.avant.cultureRegistre).toBe("Pommier — Pommier du fond")
+  })
+
+  it("maladie corrigée en carence : méthode, produit et délai s'en vont, l'état d'avant reste", async () => {
+    expect((await put({ type: "carence", methodeTraitement: "chimique_conventionnel", produit: "Produit test", motif: "Erreur de type" })).status).toBe(200)
+    expect(donnees()).toMatchObject({ type: "carence", methodeTraitement: null, produit: null, numAMM: null, doseAppliquee: null, dar: null })
+    expect(mocks.historiqueCreate.mock.calls[0][0].data).toMatchObject({ motif: "Erreur de type", avant: { produit: "Produit test" } })
+  })
+
+  it("chimique corrigé en mécanique : plus de produit ni de délai avant récolte", async () => {
+    await put(corpsEdition({ methodeTraitement: "mecanique_manuel", traitement: "Rameaux coupés" }))
+    expect(donnees()).toMatchObject({ methodeTraitement: "mecanique_manuel", traitement: "Rameaux coupés", produit: null, dar: null, certiphytoNum: null })
+  })
+
+  it("marquer résolu ne touche pas une ancienne ligne incohérente", async () => {
+    mocks.observationFindFirst.mockResolvedValue({ ...complet, type: "carence" })
+    await put({ resolu: true })
+    expect(donnees()).not.toHaveProperty("produit")
+  })
+
+  it("refuse une date à venir, mais laisse corriger le reste d'une ligne déjà datée ainsi", async () => {
+    const avenir = new Date(Date.now() + 7 * 86_400_000)
+    const refus = await put({ ...inchange, date: avenir.toISOString().slice(0, 10) })
+    expect(refus.status).toBe(400)
+    expect(await refus.json()).toMatchObject({ champ: "date", error: expect.stringContaining("planifiez-le") })
+    expect(mocks.observationUpdate).not.toHaveBeenCalled()
+
+    mocks.observationFindFirst.mockResolvedValue({ ...complet, date: avenir })
+    expect((await put({ gravite: "grave" })).status).toBe(200)
   })
 })

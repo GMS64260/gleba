@@ -68,18 +68,24 @@ export function ReleveGpsDialog({ open, onOpenChange, arbres, onSaved }: ReleveG
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
-  // Position en continu tant que la modale est ouverte : la précision
-  // s'affine pendant qu'on marche, pas de démarrage GPS à froid par arbre.
+  const current = index < queue.length ? queue[index] : null
+  const arbreCourant = open ? current?.id ?? null : null
+
+  // Position en continu, reprise à chaque arbre : une mesure prise au pied du
+  // précédent, ou d'avant la perte du signal, ne vaut jamais pour celui-ci.
+  // Tant qu'aucune mesure neuve n'arrive, le bouton reste inactif.
   React.useEffect(() => {
-    if (!open) return
+    setFix(null)
+    setGeoError(null)
+    if (arbreCourant === null) return
     if (typeof navigator === "undefined" || !navigator.geolocation) {
       setGeoError("La géolocalisation n'est pas supportée par votre navigateur.")
       return
     }
-    setGeoError(null)
-    setFix(null)
+    let actif = true
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
+        if (!actif) return
         setGeoError(null)
         setFix({
           lat: position.coords.latitude,
@@ -87,13 +93,19 @@ export function ReleveGpsDialog({ open, onOpenChange, arbres, onSaved }: ReleveG
           accuracy: position.coords.accuracy,
         })
       },
-      (error) => setGeoError(geolocationErrorMessage(error)),
+      (error) => {
+        if (!actif) return
+        setFix(null)
+        setGeoError(geolocationErrorMessage(error))
+      },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
     )
-    return () => navigator.geolocation.clearWatch(watchId)
-  }, [open])
+    return () => {
+      actif = false
+      navigator.geolocation.clearWatch(watchId)
+    }
+  }, [arbreCourant])
 
-  const current = index < queue.length ? queue[index] : null
   const done = queue.length > 0 && index >= queue.length
 
   const handleSave = async () => {

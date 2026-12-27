@@ -39,6 +39,7 @@
  */
 
 import { methodeExigeCertiphyto } from "@/lib/phyto/methodes"
+import { LIBELLES_MENTIONS_SEMENCES } from "@/lib/tracabilite/utilisation-semences"
 
 /** Méthodes d'une observation santé qui la font figurer au registre (registre, export, historique). */
 export const METHODES_OBSERVATION_REGISTRE = [
@@ -144,6 +145,19 @@ export function champsManquantsRegistreObservation(o: ObservationPhyto): ChampOb
     if (mention.manque(o) && !manquants.some((m) => m.cle === mention.cle)) manquants.push(mention)
   }
   return manquants
+}
+
+/** Libellé lisible d'une mention manquante, quelle que soit la source de la ligne. */
+const AUTRES_LIBELLES: Record<string, string> = {
+  "numAMM invalide": "N° AMM invalide (7 chiffres)",
+  "culture/parcelle": "Culture ou parcelle",
+  dateFuture: "Date à venir",
+}
+export function libelleChampRegistre(cle: string): string {
+  return [...CHAMPS_OBLIGATOIRES_CHIMIQUE, ...MENTIONS_PRODUIT_ANNEXE_I].find((c) => c.cle === cle)?.libelle
+    ?? AUTRES_LIBELLES[cle]
+    ?? LIBELLES_MENTIONS_SEMENCES[cle]
+    ?? cle
 }
 
 /** Champs bloquants à la saisie d'une observation, vides hors méthode chimique. */

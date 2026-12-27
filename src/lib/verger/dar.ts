@@ -65,6 +65,35 @@ export async function chargerVerdictsDarFruits(db: Db, userId: string, lots: Lot
   return resultat
 }
 
+/**
+ * Un produit transformé porte le verdict de ses fruits, relu à chaque appel :
+ * un traitement noté après la fabrication compte aussi. Chaque message nomme
+ * le lot de fruits en cause (fiche du 2026-12-27 : un lot bloqué redevenait
+ * vendable une fois pressé).
+ */
+export async function chargerVerdictsDarTransformes(db: Db & Pick<Prisma.TransactionClient, 'mouvementStockCommercial'>, userId: string, ids: number[]) {
+  const resultat = new Map<number, VerdictDarLot>()
+  if (!ids.length) return resultat
+  const sources = await db.mouvementStockCommercial.findMany({
+    where: { userId, transformationId: { in: ids }, fruitId: { not: null } },
+    select: { transformationId: true, fruit: { select: { id: true, arbreId: true, parcelleId: true, date: true, numLot: true, arbre: { select: { nom: true } } } } },
+    orderBy: { id: 'asc' },
+  })
+  const fruits = new Map(sources.flatMap(s => s.fruit ? [[s.fruit.id, s.fruit] as const] : []))
+  const verdicts = await chargerVerdictsDarFruits(db, userId, [...fruits.values()])
+  for (const id of ids) {
+    const lots = new Set(sources.flatMap(s => s.transformationId === id && s.fruit ? [s.fruit.id] : []))
+    const nommes = [...lots].map(fruitId => {
+      const fruit = fruits.get(fruitId)!, v = verdicts.get(fruitId) ?? VERDICT_DAR_LOT_RIEN
+      const nommer = (m: string) => `Fruits ${fruit.numLot ? `du lot ${fruit.numLot}` : `de ${fruit.arbre.nom}`} : ${m}`
+      return { blocages: v.blocages.map(nommer), rappels: v.rappels.map(nommer), traitements: v.traitements }
+    })
+    const blocages = nommes.flatMap(v => v.blocages), rappels = nommes.flatMap(v => v.rappels)
+    resultat.set(id, { niveau: blocages.length ? 'bloquant' : rappels.length ? 'informatif' : 'rien', avertissements: [...blocages, ...rappels], blocages, rappels, traitements: nommes.flatMap(v => v.traitements) })
+  }
+  return resultat
+}
+
 /** Les messages seuls, pour les surfaces de saisie. */
 export async function chargerAvertissementsDarFruits(db: Db, userId: string, lots: Lot[]) {
   const verdicts = await chargerVerdictsDarFruits(db, userId, lots)

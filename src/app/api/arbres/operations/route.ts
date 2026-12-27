@@ -80,6 +80,7 @@ export async function GET(request: NextRequest) {
             nom: true,
             type: true,
             espece: true,
+            parcelleGeo: { select: { nom: true } },
           },
         },
       },

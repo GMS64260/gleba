@@ -219,8 +219,10 @@ export interface BesoinSemence {
   stockNbGraines: number | null
   /** Message d'avertissement sur le stock (graines/g manquant), sinon null. */
   stockMessage: string | null
-  /** Stock actuel en plants/caieux (modes bulbe_caieu / bouture). */
+  /** Stock compté dans l'unité de `besoinCaieux` : plants, caïeux, ou graines d'un plant à repiquer. */
   stockUnites: number
+  /** Plants de la variété déjà en stock : ils ne sont pas des graines à semer. */
+  stockPlants: number
   /** Nombre de graines par gramme. Valeur de la variété, ou fallback par espèce
    *  si non saisie (cf. nbGrainesGEstime). */
   nbGrainesG: number | null
@@ -248,6 +250,13 @@ export interface BesoinSemence {
    */
   besoinCaieuxSansMarge: number
   caieuxACommanderSansMarge: number
+  grainesNecessairesSansMarge: number
+  aCommanderSansMarge: number
+  /** Nombre de graines des plants à repiquer (`calculerBesoin`), null si le besoin ne se compte pas en graines. */
+  besoinGraines: number | null
+  grainesACommander: number | null
+  besoinGrainesSansMarge: number | null
+  grainesACommanderSansMarge: number | null
   statutSansMarge: BesoinSemence['statut']
   /**
    * Statut métier : OK / LOW / MISSING / IGNORE / DONNEE_MANQUANTE
@@ -1462,7 +1471,9 @@ export async function getBesoinsSemences(
       grainesParGramme,
       margeSecuritePct: espece?.margeSecuritePct ?? 15,
       stockGrammes: stockEffectif.grammes,
-      stockUnites: stock?.stockPlants ?? 0,
+      grainesComptees: stockEffectif.source === 'mesure' ? null : stock?.stockNbGraines ?? null,
+      // Un plant à repiquer se sème : des plants prêts n'en sont pas les graines.
+      stockUnites: (espece?.modeSemis === 'plant_repique' ? stock?.stockNbGraines : stock?.stockPlants) ?? 0,
     }
     const calc = calculerBesoin({ ...entree, doseGParM2: doseEffective })
     const calcSansMarge = calculerBesoin({ ...entree, margeSecuritePct: 0, doseGParM2: doseEffective })
@@ -1496,6 +1507,7 @@ export async function getBesoinsSemences(
       stockNbGraines: stock?.stockNbGraines ?? null,
       stockMessage: stockEffectif.message,
       stockUnites: calc.stockUnites,
+      stockPlants: stock?.stockPlants ?? 0,
       // Bug #7 (testeur Marc) : on retournait null alors que le calcul utilise le
       // fallback par espèce → l'UI affichait « - » avec un besoin pourtant calculé.
       // On expose la valeur réellement utilisée + un flag « estimé » pour la transparence.
@@ -1511,6 +1523,12 @@ export async function getBesoinsSemences(
       caieuxACommander: calc.manqueCaieux,
       besoinCaieuxSansMarge: calcSansMarge.besoinCaieux,
       caieuxACommanderSansMarge: calcSansMarge.manqueCaieux,
+      grainesNecessairesSansMarge: calcSansMarge.besoinGrammes,
+      aCommanderSansMarge: calcSansMarge.manqueGrammes,
+      besoinGraines: calc.besoinGraines,
+      grainesACommander: calc.manqueGraines,
+      besoinGrainesSansMarge: calcSansMarge.besoinGraines,
+      grainesACommanderSansMarge: calcSansMarge.manqueGraines,
       statutSansMarge: besoinPartiel ? 'DONNEE_MANQUANTE' : manqueSansDimension ?? calcSansMarge.statut,
       statut: besoinPartiel ? 'DONNEE_MANQUANTE' : manqueSansDimension ?? calc.statut,
       stockDateMaj: stock?.dateStock?.toISOString() ?? null,

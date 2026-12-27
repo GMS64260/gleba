@@ -74,7 +74,8 @@ interface OperationEvent {
 
 interface VergerCalendarViewProps {
   year: number
-  onToggleFait?: (op: OperationEvent) => void
+  /** Appelé quand le serveur a validé ou annulé une opération : les listes voisines se relisent. */
+  onToggleFait?: () => void
   /** Compteur du parent : chaque changement fait relire les opérations (D365). */
   rafraichir?: number
 }
@@ -90,7 +91,7 @@ const TYPE_CONFIG: Record<string, { icon: React.ComponentType<{ className?: stri
 
 const WEEK_DAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
 
-export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewProps) {
+export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: VergerCalendarViewProps) {
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [currentMonth, setCurrentMonth] = React.useState(() => {
@@ -158,6 +159,7 @@ export function VergerCalendarView({ year, rafraichir = 0 }: VergerCalendarViewP
             ? { ...o, fait: maj?.fait ?? !op.fait, date: maj?.date ?? o.date, datePrevue: maj?.datePrevue !== undefined ? maj.datePrevue : o.datePrevue }
             : o))
         )
+        onToggleFait?.()
         toast({ title: op.fait ? "Remis en attente" : "Fait !" })
         // Traitement coché « fait » sans délai : on le demande sur place.
         if (!op.fait && maj && delaiTraitementASaisir(maj)) setDelaiOp(maj)

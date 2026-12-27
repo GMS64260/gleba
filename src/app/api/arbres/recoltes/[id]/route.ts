@@ -6,6 +6,7 @@ import { avertissementsDarFruit } from "@/lib/verger/dar"
 import { modifierVenteVerger } from "@/lib/verger/vente"
 import { corpsRefusDar } from '@/lib/phyto/refus-dar'
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { TransformesAReclasser, reclasserTransformes } from "@/lib/verger/statut-transformes"
 import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
 import { refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
 import { jourCivilStocke } from '@/lib/jour-civil'
@@ -238,6 +239,11 @@ export async function PUT(request: NextRequest, { params }: Params) {
         },
       })
 
+      // Avant toute écriture : les produits faits avec ces fruits suivent leur statut, une fois confirmés.
+      if (statutBioSnapshot !== undefined && statutBioSnapshot !== existing.statutBioSnapshot) {
+        await reclasserTransformes(tx, userId, recolteId, statutBioSnapshot, body.reclasserTransformes === true)
+      }
+
       // Numéro de lot : un numéro saisi explicitement gagne toujours. Sinon, si
       // la date, la parcelle ou l'espèce change et que le lot courant est
       // automatique, on le régénère (le lot encode date, parcelle et espèce) ; un
@@ -341,6 +347,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
     })
   } catch (err) {
     if (err instanceof FicheModifieeAilleurs) return err.reponse()
+    if (err instanceof TransformesAReclasser) return NextResponse.json({ error: err.message, code: err.code, produits: err.produits, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurCommerciale) return NextResponse.json({ error: err.message }, { status: err.status })
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })

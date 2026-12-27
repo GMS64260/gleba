@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
-import { chargerAvertissementsDarFruits } from '@/lib/verger/dar'
+import { chargerAvertissementsDarFruits, chargerVerdictsDarTransformes } from '@/lib/verger/dar'
 import { chargerAvertissementsDarLegumes } from '@/lib/recolte/dar'
 import { dateIsoFacture } from '@/lib/facture-regles'
 import { chargerPrixVentesMoyens, prixProposeDeVente, valoriserLot } from '@/lib/recolte/valorisation'
@@ -98,9 +98,10 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
     articles.push({ type: 'fromage', id: f.id, nom: `${f.typeFromage} · ${f.numeroLot}`, categorie: 'Fromages prêts', disponible: stock.restantPieces, unite: 'pièce', prixTTC: prix, tauxTVA: 5.5, statutBio: f.statutBioSnapshot, href: '/elevage?tab=production&sub=cave', groupe: f.typeFromage.trim(),
       ...(stock.entame ? { piecesEntieres: stock.piecesEntieres, avertissements: [messageLotEntame(stock.piecesEntieres)] } : {}) })
   }
+  const verdictsTransformes = await chargerVerdictsDarTransformes(db, userId, transformes.map(t => t.id))
   for (const t of transformes) {
     if (!frais(t.datePeremption)) continue
-    articles.push({ type: 'transforme', id: String(t.id), nom: `${t.produit} · ${t.numLot}`, categorie: 'Produits transformés', disponible: t.stockDisponibleCommercial, unite: t.unite, prixTTC: t.prixUnitaire, tauxTVA: t.tauxTVA, statutBio: t.statutBioSnapshot, dateLot: dateIsoFacture(t.date), href: '/verger?tab=productions&sub=transformes' })
+    articles.push({ type: 'transforme', id: String(t.id), nom: `${t.produit} · ${t.numLot}`, categorie: 'Produits transformés', disponible: t.stockDisponibleCommercial, unite: t.unite, prixTTC: t.prixUnitaire, tauxTVA: t.tauxTVA, statutBio: t.statutBioSnapshot, dateLot: dateIsoFacture(t.date), href: '/verger?tab=productions&sub=transformes', avertissements: verdictsTransformes.get(t.id)?.avertissements })
   }
   return articles
 }

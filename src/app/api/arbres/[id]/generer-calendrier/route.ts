@@ -9,10 +9,17 @@ import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { findTreeCareProfile } from "@/lib/tree-care-calendar"
 import { jourDePlantation, planCalendrierEntretien } from "@/lib/verger/creation-arbre"
+import { deviseDuTerritoire } from "@/lib/territoires"
+import { ErreurVerger } from "@/lib/verger/erreur"
+import { libelleGeste, rapprocherGestes } from "@/lib/verger/recalcul-calendrier"
 
 /** Bornes d'une année demandée explicitement (rattrapage ou anticipation). */
 const ANNEE_MIN = 1900
 const ECART_ANNEE_MAX = 5
+
+/** Un arbre archivé garde son historique : son calendrier ne se recalcule qu'une fois redevenu vivant. */
+const MESSAGE_ARBRE_MORT = "Cet arbre est classé mort : son calendrier ne se recalcule pas. Changez d’abord son état dans sa fiche."
+const estArchive = (arbre: { etat: string | null; dateSuppression?: Date | null }) => arbre.etat === "mort" || Boolean(arbre.dateSuppression)
 
 export async function POST(
   request: NextRequest,
@@ -34,6 +41,10 @@ export async function POST(
 
     if (!arbre) {
       return NextResponse.json({ error: "Arbre non trouvé" }, { status: 404 })
+    }
+
+    if (estArchive(arbre)) {
+      return NextResponse.json({ error: MESSAGE_ARBRE_MORT }, { status: 409 })
     }
 
     if (!arbre.espece) {
@@ -90,8 +101,12 @@ export async function POST(
     const endOfYear = new Date(year, 11, 31, 23, 59, 59, 999)
     const plantation = jourDePlantation(arbre.datePlantation)
 
-    const restantes = await prisma.$transaction(async tx => {
+    const resultat = await prisma.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:calendrier:${session!.user.id}:${arbreId}`}))`
+      // Archivé dans un autre onglet pendant la demande : relu sous le verrou de sa fiche.
+      await tx.$queryRaw`SELECT id FROM arbres WHERE id = ${arbreId} AND user_id = ${session!.user.id} FOR UPDATE`
+      const courant = await tx.arbre.findFirst({ where: { id: arbreId, userId: session!.user.id }, select: { etat: true, dateSuppression: true } })
+      if (!courant || estArchive(courant)) throw new ErreurVerger(MESSAGE_ARBRE_MORT, 409)
       await tx.$queryRaw`SELECT id FROM operations_arbres WHERE arbre_id = ${arbreId} AND user_id = ${session!.user.id} AND notes = 'auto:calendrier' FOR UPDATE`
       const soldes = await tx.operationArbre.findMany({ where: { arbreId, userId: session!.user.id, notes: 'auto:calendrier',
         OR: [{ fait: true }, { abandonneeLe: { not: null } }] },
@@ -119,39 +134,67 @@ export async function POST(
         if (candidat) dejaSoldes.add(candidat)
       }
       const restantes = operations.filter(op => !dejaSoldes.has(op))
-      await tx.operationArbre.deleteMany({
-        where: {
-          arbreId,
-          userId: session!.user.id,
-          notes: "auto:calendrier",
-          // On ne supprime que les opérations non faites : les ops
-          // auto-générées déjà réalisées sont de l'historique à préserver.
-          fait: false,
-          // Une fenêtre soldée explicitement ne doit pas être ressuscitée par une
-          // régénération : l'utilisateur a acté qu'il ne la ferait pas cette année.
-          abandonneeLe: null,
-          OR: [
-            { fenetreDebut: { gte: startOfYear, lte: endOfYear } },
-            // Une récolte de janvier peut appartenir à l'hiver commencé
-            // l'année précédente. Les anciennes lignes sans fenêtre sont
-            // remplacées seulement dans les fenêtres de l'année générée.
-            ...operations.map(op => ({
-              type: op.type, fenetreDebut: null,
-              datePrevue: { gte: startOfDay(op.fenetreDebut), lte: endOfDay(op.dateLimite) },
-            })),
-            ...(plantation ? [{ datePrevue: { lt: plantation } }] : []),
-          ],
-        },
-      })
-
-      if (restantes.length > 0) {
-        await tx.operationArbre.createMany({ data: restantes })
+      const aRemplacer = {
+        arbreId,
+        userId: session!.user.id,
+        notes: "auto:calendrier",
+        // On ne supprime que les opérations non faites : les ops
+        // auto-générées déjà réalisées sont de l'historique à préserver.
+        fait: false,
+        // Une fenêtre soldée explicitement ne doit pas être ressuscitée par une
+        // régénération : l'utilisateur a acté qu'il ne la ferait pas cette année.
+        abandonneeLe: null,
+        OR: [
+          { fenetreDebut: { gte: startOfYear, lte: endOfYear } },
+          // Une récolte de janvier peut appartenir à l'hiver commencé
+          // l'année précédente. Les anciennes lignes sans fenêtre sont
+          // remplacées seulement dans les fenêtres de l'année générée.
+          ...operations.map(op => ({
+            type: op.type, fenetreDebut: null,
+            datePrevue: { gte: startOfDay(op.fenetreDebut), lte: endOfDay(op.dateLimite) },
+          })),
+          ...(plantation ? [{ datePrevue: { lt: plantation } }] : []),
+        ],
       }
+      const anciennes = await tx.operationArbre.findMany({
+        where: aRemplacer,
+        select: { id: true, type: true, description: true, date: true, datePrevue: true, fenetreDebut: true, dateLimite: true, cout: true },
+        orderBy: { id: "asc" },
+      })
+      const { reconduits, retires, aCreer } = rapprocherGestes(anciennes, restantes)
+      const coutsPerdus = retires.filter((op) => op.cout).map((op) => ({
+        libelle: libelleGeste(op.description) ?? op.type, date: op.datePrevue ?? op.date, cout: op.cout!,
+      }))
+      if (coutsPerdus.length > 0 && body?.accepterPerteCouts !== true) return { coutsPerdus }
 
-      return restantes
+      // Un geste reconduit garde sa ligne et tout ce qui y a été saisi ; seul le calendrier change.
+      for (const { ancien, nouveau } of reconduits) {
+        await tx.operationArbre.update({
+          where: { id: ancien.id, userId: session!.user.id },
+          data: {
+            description: nouveau.description, date: nouveau.date, datePrevue: nouveau.datePrevue,
+            fenetreDebut: nouveau.fenetreDebut, dateLimite: nouveau.dateLimite,
+            recurrence: nouveau.recurrence, saisonRecommandee: nouveau.saisonRecommandee,
+          },
+        })
+      }
+      await tx.operationArbre.deleteMany({ where: { ...aRemplacer, id: { notIn: reconduits.map((r) => r.ancien.id) } } })
+      if (aCreer.length > 0) await tx.operationArbre.createMany({ data: aCreer })
+
+      return { restantes }
     })
+    if (resultat.coutsPerdus) {
+      const exploitation = await prisma.exploitation.findUnique({ where: { userId: session!.user.id }, select: { territoire: true } })
+      return NextResponse.json({
+        error: "Des coûts saisis seraient effacés par ce recalcul.",
+        coutsPerdus: resultat.coutsPerdus,
+        devise: deviseDuTerritoire(exploitation?.territoire),
+      }, { status: 409 })
+    }
+    const { restantes } = resultat
     return NextResponse.json({ count: restantes.length, espece: profile.espece, year, operations: restantes })
   } catch (err) {
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("POST /api/arbres/[id]/generer-calendrier error:", err)
     return NextResponse.json(
       { error: "Erreur lors de la génération du calendrier" },

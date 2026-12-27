@@ -20,8 +20,9 @@ import {
   ErreurChargementPlanification,
   SelecteurAnneePlanification,
 } from "@/components/maraichage/SelecteurAnneePlanification"
-import { telechargerCsv, uneDecimale } from "../export-csv"
-import { besoinEnUnites, formatUnites, grammesCsv } from "./besoin-unites"
+import { telechargerCsv } from "../export-csv"
+import { besoinEnUnites, formatGraines, formatPlants, formatUnites, selonMarge, type QuantitesSemences } from "./besoin-unites"
+import { lignesCsvSemences, type OngletSemences } from "./colonnes-csv"
 import { ColumnDef } from "@tanstack/react-table"
 import { ArrowLeft, Sprout, AlertTriangle, Package, Clock } from "lucide-react"
 
@@ -35,16 +36,12 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Label } from "@/components/ui/label"
-import {
-  besoinGrainesSansMarge,
-  statutSelonMarge,
-  totalGrainesACommander,
-} from "@/lib/semences/calcul"
+import type { StatutSemence } from "@/lib/semences/calcul"
 import { computeManquantsBreakdown } from "@/lib/semences/manquants"
 import { libelleStockEstime, type SourceStockSemences } from "@/lib/semences/stock-effectif"
 import { formatNombre } from "@/lib/format-utils"
 
-interface BesoinSemence {
+interface BesoinSemence extends QuantitesSemences<StatutSemence> {
   especeId: string
   especeNom?: string
   especeCouleur: string | null
@@ -53,14 +50,14 @@ interface BesoinSemence {
   surfaceTotale: number
   nbPlants: number
   mode: "graine_directe" | "plant_repique" | "bulbe_caieu" | "bouture"
-  grainesNecessaires: number
-  besoinCaieux: number
   margeSecuritePct: number
   stockActuel: number
   stockSource?: SourceStockSemences
   stockNbGraines?: number | null
   stockMessage?: string | null
   stockUnites: number
+  /** Plants déjà en stock : ils ne se confondent pas avec les graines à semer. */
+  stockPlants: number
   nbGrainesG: number | null
   nbGrainesGEstime?: boolean
   doseSemis: number | null
@@ -69,13 +66,6 @@ interface BesoinSemence {
   besoinPartiel?: boolean
   uniteDose: "g_m2" | "pieces_m2" | "graines_plant" | "caieux_m2" | null
   tauxGerminationPct: number | null
-  aCommander: number
-  caieuxACommander: number
-  /** Sans la marge de sécurité (réglage désactivé). */
-  besoinCaieuxSansMarge?: number
-  caieuxACommanderSansMarge?: number
-  statutSansMarge?: "OK" | "LOW" | "MISSING" | "IGNORE" | "DONNEE_MANQUANTE" | "SURFACE_MANQUANTE"
-  statut: "OK" | "LOW" | "MISSING" | "IGNORE" | "DONNEE_MANQUANTE" | "SURFACE_MANQUANTE"
   stockDateMaj: string | null
 }
 
@@ -229,17 +219,6 @@ function uniteLabel(u: BesoinSemence["uniteDose"]): string {
   }
 }
 
-// Statut cohérent avec le réglage « Marge sécurité » (D91) : même règle pour
-// le tableau, le fichier CSV et la carte « À commander ».
-function statutAffiche(b: BesoinSemence, appliquerMarge: boolean): BesoinSemence["statut"] {
-  return statutSelonMarge(b, appliquerMarge, Boolean(besoinEnUnites(b)))
-}
-
-// Besoin brut sans marge (réversion du calcul stocké côté API).
-function brutGraines(b: BesoinSemence): number {
-  return besoinGrainesSansMarge(b)
-}
-
 // Bug feedback testeur 2026-05-25 (cmplkcdec) — Pour les très petites
 // quantités (ex. 3 plants tomate à 325 graines/g = 0.009 g), un toFixed(1)
 // affichait "0.0 g" et faisait croire à 0 graines. On affiche « < 0,1 g »
@@ -250,45 +229,70 @@ function formatGrammes(v: number): string {
   return `${formatNombre(v, 1)} g`
 }
 
-// Stock en g : la valeur estimée à partir du nombre de graines et l'avertissement
-// « graines/g manquant » restent visibles sous la quantité.
-function CelluleStockGraines({ b, texte }: { b: BesoinSemence; texte: string }) {
+// Stock opposé au besoin. Les graines comptées, leur poids estimé et
+// l'avertissement « graines/g manquant » restent lisibles sous la quantité.
+function CelluleStock({ b }: { b: BesoinSemence }) {
+  const unites = besoinEnUnites(b)
+  const sousLigne = (texte: string, alerte = false) => (
+    <div className={`text-xs ${alerte ? "text-amber-600" : "text-muted-foreground"}`}>{texte}</div>
+  )
+  // Des plants prêts ne remplacent pas des graines : ils se disent à part.
+  const plantsPrets = b.mode === "plant_repique" && b.stockPlants > 0
+    ? sousLigne(`et ${formatPlants(b.stockPlants)} en stock`)
+    : null
+  if (unites && b.mode === "plant_repique") {
+    return (
+      <div>
+        <div>{b.stockUnites > 0 ? formatGraines(b.stockUnites) : "—"}</div>
+        {b.stockSource === "mesure" && sousLigne(`${formatGrammes(b.stockActuel)} en stock : graines/g manquant pour les compter`, true)}
+        {plantsPrets}
+      </div>
+    )
+  }
+  if (unites) return <>{b.stockPlants > 0 ? formatPlants(b.stockPlants) : "—"}</>
   if (b.stockSource === "estime" && b.stockNbGraines) {
     return (
       <div>
-        <div className="text-xs text-muted-foreground">
-          {libelleStockEstime(b.stockActuel, b.stockNbGraines)}
-        </div>
+        {b.besoinGraines !== null && <div>{formatGraines(b.stockNbGraines)}</div>}
+        {sousLigne(libelleStockEstime(b.stockActuel, b.stockNbGraines))}
+        {plantsPrets}
       </div>
     )
   }
-  if (b.stockSource === "non_convertible" && b.stockMessage) {
-    return (
-      <div>
-        <div>{texte}</div>
-        <div className="text-xs text-amber-600">{b.stockMessage}</div>
-      </div>
-    )
-  }
-  return <>{texte}</>
+  return (
+    <div>
+      <div>{formatGrammes(b.stockActuel)}</div>
+      {b.stockSource === "non_convertible" && b.stockMessage && sousLigne(b.stockMessage, true)}
+      {plantsPrets}
+    </div>
+  )
 }
 
-// Besoin compté en unités (cf. `besoinEnUnites`) : le nombre, marge comprise,
-// à la place d'un « 0 g » qui laissait croire qu'il n'y avait rien à prévoir.
-function CelluleUnites({ texte }: { texte: string }) {
-  return <span title="Compté en unités, marge de sécurité comprise">{texte}</span>
+// Besoin compté en unités (cf. `besoinEnUnites`) : le nombre, à la place d'un
+// « 0 g » qui laissait croire qu'il n'y avait rien à prévoir.
+function CelluleUnites({ texte, appliquerMarge }: { texte: string; appliquerMarge: boolean }) {
+  return <span title={`Compté en unités, ${appliquerMarge ? "marge de sécurité comprise" : "sans marge de sécurité"}`}>{texte}</span>
 }
 
-// Le stock opposé à un besoin en unités est le stock de plants de la variété.
-function formatStockPlants(n: number): string {
-  return n > 0 ? `${n.toLocaleString("fr-FR")} plant${n > 1 ? "s" : ""}` : "—"
+/** À commander : en grammes, et en graines pour un plant à repiquer (les sachets se vendent au nombre). */
+function CelluleACommander({ b, appliquerMarge }: { b: BesoinSemence; appliquerMarge: boolean }) {
+  const unites = besoinEnUnites(b, appliquerMarge)
+  if (unites) return <>{unites.aCommander > 0 ? formatUnites(unites.aCommander, unites) : "—"}</>
+  const { grammesACommander, grainesACommander } = selonMarge(b, appliquerMarge)
+  if (!(grammesACommander > 0)) return <>—</>
+  return (
+    <div>
+      <div>{formatGrammes(grammesACommander)}</div>
+      {grainesACommander ? <div className="text-xs text-muted-foreground">{formatGraines(grainesACommander)}</div> : null}
+    </div>
+  )
 }
 
 // Audit Marc BUG-01 — Tooltip explicite : dose × surface, puis marge,
 // puis total. Le toggle « appliquer la marge » dans le header bascule entre
 // affichage brut et total.
 function GrainesTooltip({ b, appliquerMarge }: { b: BesoinSemence; appliquerMarge: boolean }) {
-  const brut = brutGraines(b)
+  const brut = b.grainesNecessairesSansMarge
   const valeurAffichee = appliquerMarge ? b.grainesNecessaires : brut
   const margeG = b.grainesNecessaires - brut
   return (
@@ -344,36 +348,27 @@ function makeGrainesColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[]
     },
     {
       accessorKey: "grainesNecessaires",
-      header: appliquerMarge ? "Graines (g) avec marge" : "Graines (g) sans marge",
+      header: appliquerMarge ? "Graines, avec marge" : "Graines, sans marge",
       cell: ({ row }) => {
-        const unites = besoinEnUnites(row.original)
-        if (unites) return <CelluleUnites texte={formatUnites(unites.quantite, unites)} />
+        const unites = besoinEnUnites(row.original, appliquerMarge)
+        if (unites) return <CelluleUnites texte={formatUnites(unites.quantite, unites)} appliquerMarge={appliquerMarge} />
         return <GrainesTooltip b={row.original} appliquerMarge={appliquerMarge} />
       },
     },
     {
       accessorKey: "stockActuel",
-      header: "Stock (g)",
-      cell: ({ row }) =>
-        besoinEnUnites(row.original)
-          ? formatStockPlants(row.original.stockUnites)
-          : <CelluleStockGraines b={row.original} texte={formatGrammes(row.original.stockActuel)} />,
+      header: "Stock",
+      cell: ({ row }) => <CelluleStock b={row.original} />,
     },
     {
       accessorKey: "aCommander",
       header: "À commander",
-      cell: ({ row }) => {
-        const unites = besoinEnUnites(row.original)
-        if (unites) return unites.aCommander > 0 ? formatUnites(unites.aCommander, unites) : "—"
-        const cible = appliquerMarge ? row.original.grainesNecessaires : brutGraines(row.original)
-        const v = Math.max(0, cible - row.original.stockActuel)
-        return v > 0 ? formatGrammes(v) : "—"
-      },
+      cell: ({ row }) => <CelluleACommander b={row.original} appliquerMarge={appliquerMarge} />,
     },
     {
       accessorKey: "statut",
       header: "Statut",
-      cell: ({ row }) => <StatutBadge statut={statutAffiche(row.original, appliquerMarge)} partiel={row.original.besoinPartiel} />,
+      cell: ({ row }) => <StatutBadge statut={selonMarge(row.original, appliquerMarge).statut} partiel={row.original.besoinPartiel} />,
     },
   ]
 }
@@ -395,37 +390,34 @@ function makePlantsColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
     },
     {
       accessorKey: "grainesNecessaires",
-      header: appliquerMarge ? "Graines (g) avec marge" : "Graines (g) sans marge",
+      header: appliquerMarge ? "Graines, avec marge" : "Graines, sans marge",
       cell: ({ row }) => {
-        const unites = besoinEnUnites(row.original)
-        if (unites) return <CelluleUnites texte={formatUnites(unites.quantite, unites)} />
-        const v = appliquerMarge ? row.original.grainesNecessaires : brutGraines(row.original)
-        return formatGrammes(v)
+        const unites = besoinEnUnites(row.original, appliquerMarge)
+        if (unites) return <CelluleUnites texte={formatUnites(unites.quantite, unites)} appliquerMarge={appliquerMarge} />
+        const { grammes, graines } = selonMarge(row.original, appliquerMarge)
+        if (!graines) return formatGrammes(grammes)
+        return (
+          <div>
+            <div>{formatGrammes(grammes)}</div>
+            <div className="text-xs text-muted-foreground">{formatGraines(graines)}</div>
+          </div>
+        )
       },
     },
     {
       accessorKey: "stockActuel",
-      header: "Stock (g)",
-      cell: ({ row }) =>
-        besoinEnUnites(row.original)
-          ? formatStockPlants(row.original.stockUnites)
-          : <CelluleStockGraines b={row.original} texte={formatGrammes(row.original.stockActuel)} />,
+      header: "Stock",
+      cell: ({ row }) => <CelluleStock b={row.original} />,
     },
     {
       accessorKey: "aCommander",
       header: "À commander",
-      cell: ({ row }) => {
-        const unites = besoinEnUnites(row.original)
-        if (unites) return unites.aCommander > 0 ? formatUnites(unites.aCommander, unites) : "—"
-        const cible = appliquerMarge ? row.original.grainesNecessaires : brutGraines(row.original)
-        const v = Math.max(0, cible - row.original.stockActuel)
-        return v > 0 ? formatGrammes(v) : "—"
-      },
+      cell: ({ row }) => <CelluleACommander b={row.original} appliquerMarge={appliquerMarge} />,
     },
     {
       accessorKey: "statut",
       header: "Statut",
-      cell: ({ row }) => <StatutBadge statut={statutAffiche(row.original, appliquerMarge)} partiel={row.original.besoinPartiel} />,
+      cell: ({ row }) => <StatutBadge statut={selonMarge(row.original, appliquerMarge).statut} partiel={row.original.besoinPartiel} />,
     },
   ]
 }
@@ -462,22 +454,13 @@ const uniteSemence = (nom: string): string => {
   return "unités"
 }
 
-// Caïeux, bulbilles, tubercules : mêmes colonnes selon le réglage « Marge
-// sécurité ». Elles restaient majorées quand la marge était désactivée (D107).
-const besoinCaieuxAffiche = (b: BesoinSemence, appliquerMarge: boolean) =>
-  appliquerMarge ? b.besoinCaieux : b.besoinCaieuxSansMarge ?? b.besoinCaieux
-const caieuxACommanderAffiches = (b: BesoinSemence, appliquerMarge: boolean) =>
-  appliquerMarge ? b.caieuxACommander : b.caieuxACommanderSansMarge ?? b.caieuxACommander
-const statutCaieuxAffiche = (b: BesoinSemence, appliquerMarge: boolean) =>
-  appliquerMarge ? b.statut : b.statutSansMarge ?? b.statut
-
 const makeCaieuxColumns = (appliquerMarge: boolean): ColumnDef<BesoinSemence>[] => [
   ...baseColumns,
   {
     accessorKey: "besoinCaieux",
     header: appliquerMarge ? "Bulbilles / tubercules nécessaires, marge comprise" : "Bulbilles / tubercules nécessaires, sans marge",
     cell: ({ row }) => {
-      const v = besoinCaieuxAffiche(row.original, appliquerMarge)
+      const v = selonMarge(row.original, appliquerMarge).unites
       return `${v.toLocaleString()} ${uniteSemence(row.original.especeNom ?? row.original.especeId)}`
     },
   },
@@ -490,14 +473,14 @@ const makeCaieuxColumns = (appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
     accessorKey: "caieuxACommander",
     header: "À commander",
     cell: ({ row }) => {
-      const v = caieuxACommanderAffiches(row.original, appliquerMarge)
+      const v = selonMarge(row.original, appliquerMarge).unitesACommander
       return v > 0 ? `${v.toLocaleString()} ${uniteSemence(row.original.especeNom ?? row.original.especeId)}` : "—"
     },
   },
   {
     accessorKey: "statut",
     header: "Statut",
-    cell: ({ row }) => <StatutBadge statut={statutCaieuxAffiche(row.original, appliquerMarge)} partiel={row.original.besoinPartiel} />,
+    cell: ({ row }) => <StatutBadge statut={selonMarge(row.original, appliquerMarge).statut} partiel={row.original.besoinPartiel} />,
   },
 ]
 
@@ -540,39 +523,11 @@ function SemencesContent() {
 
   // Le fichier porte l'onglet affiché et sa recherche (FB-R7VW9Y) : il mêlait
   // graines, plants à repiquer et bulbilles, quoi que montre l'écran.
-  const exporter = (onglet: "graines" | "plants" | "bulbilles") => (lignes: BesoinSemence[]) => {
-    telechargerCsv(`semences-necessaires-${annee}-${onglet}.csv`, [
-      [
-        "Espèce",
-        "Variété",
-        "Mode",
-        "Surface (m²)",
-        "Nb plants",
-        appliquerMarge ? "Graines nec. (g), marge comprise" : "Graines nec. (g), sans marge",
-        "Caïeux nec.",
-        "Stock (g)",
-        "Stock (unités)",
-        "À commander (g)",
-        "À commander (caïeux)",
-        "Statut",
-      ],
-      // FB-Z16HNP : le fichier suit le réglage « Marge sécurité » de l'écran.
-      // Un besoin compté en unités (caïeux, plants) n'a pas de marge à retirer.
-      ...lignes.map((b) => ({ b, graines: appliquerMarge || besoinEnUnites(b) ? b.grainesNecessaires : brutGraines(b) })).map(({ b, graines }) => [
-        b.especeNom ?? b.especeId,
-        b.varieteNom ?? b.varieteId ?? "",
-        LIBELLE_MODE[b.mode] ?? b.mode,
-        uneDecimale(b.surfaceTotale),
-        b.nbPlants,
-        grammesCsv(graines),
-        b.mode === "bulbe_caieu" ? besoinCaieuxAffiche(b, appliquerMarge) : b.besoinCaieux,
-        grammesCsv(b.stockActuel),
-        b.stockUnites,
-        grammesCsv(appliquerMarge || besoinEnUnites(b) ? b.aCommander : Math.max(0, graines - b.stockActuel)),
-        b.mode === "bulbe_caieu" ? caieuxACommanderAffiches(b, appliquerMarge) : b.caieuxACommander,
-        libelleStatut(b.mode === "bulbe_caieu" ? statutCaieuxAffiche(b, appliquerMarge) : statutAffiche(b, appliquerMarge), b.besoinPartiel),
-      ]),
-    ])
+  const exporter = (onglet: OngletSemences) => (lignes: BesoinSemence[]) => {
+    telechargerCsv(`semences-necessaires-${annee}-${onglet}.csv`, lignesCsvSemences(onglet, lignes, appliquerMarge, {
+      mode: (b) => LIBELLE_MODE[b.mode] ?? b.mode,
+      statut: (b) => libelleStatut(selonMarge(b, appliquerMarge).statut, b.besoinPartiel),
+    }))
   }
 
   // Bug #10 — Aligner le filtrage table avec le compteur d'onglet :
@@ -584,56 +539,42 @@ function SemencesContent() {
   // Une ligne « Besoin partiel » compte ses cultures dosées dans les totaux.
   const avecBesoinPartiel = data.some(b => b.besoinPartiel)
 
-  // BUG-01 : total brut sommé ligne à ligne (chaque espèce peut avoir une
-  // marge différente). Le serveur ne renvoie que le total majoré.
-  const totalGrainesDirectesMarge = graineDirecte.reduce(
-    (s, b) => s + b.grainesNecessaires,
-    0,
-  )
-  const totalGrainesPlantsMarge = plantRepique.reduce(
-    (s, b) => s + b.grainesNecessaires,
-    0,
-  )
-  const totalGrainesDirectesBrut = graineDirecte.reduce(
-    (s, b) => s + brutGraines(b),
-    0,
-  )
-  const totalGrainesPlantsBrut = plantRepique.reduce(
-    (s, b) => s + brutGraines(b),
-    0,
-  )
-  const totalGrainesMarge = totalGrainesDirectesMarge + totalGrainesPlantsMarge
-  const totalGrainesBrut = totalGrainesDirectesBrut + totalGrainesPlantsBrut
-  const grainesAffichees = appliquerMarge ? totalGrainesMarge : totalGrainesBrut
-  const grainesDirectesAffichees = appliquerMarge
-    ? totalGrainesDirectesMarge
-    : totalGrainesDirectesBrut
-  const grainesPlantsAffichees = appliquerMarge
-    ? totalGrainesPlantsMarge
-    : totalGrainesPlantsBrut
+  // Totaux de l'écran, avec ou sans marge : les mêmes quantités que les lignes.
+  const total = (lignes: BesoinSemence[], marge: boolean, quantite: (q: ReturnType<typeof selonMarge>) => number | null) =>
+    lignes.reduce((somme, b) => somme + (quantite(selonMarge(b, marge)) ?? 0), 0)
+  const enGraines = [...graineDirecte, ...plantRepique]
+  const totalGrainesMarge = total(enGraines, true, (q) => q.grammes)
+  const totalGrainesBrut = total(enGraines, false, (q) => q.grammes)
+  const grainesDirectesAffichees = total(graineDirecte, appliquerMarge, (q) => q.grammes)
+  const grainesPlantsAffichees = total(plantRepique, appliquerMarge, (q) => q.grammes)
+  const grainesAffichees = grainesDirectesAffichees + grainesPlantsAffichees
   const margeCumulee = Math.max(0, totalGrainesMarge - totalGrainesBrut)
+  // Comptés à la pièce, sans grammes : ils manquaient aux deux cartes.
+  const grainesComptees = plantRepique.filter((b) => besoinEnUnites(b))
+  const plantsComptes = graineDirecte.filter((b) => besoinEnUnites(b))
+  const totauxALaPiece = (quantite: (q: ReturnType<typeof selonMarge>) => number | null) => [
+    { nombre: total(grainesComptees, appliquerMarge, quantite), texte: formatGraines },
+    { nombre: total(plantsComptes, appliquerMarge, quantite), texte: formatPlants },
+  ].filter(({ nombre }) => nombre > 0).map(({ nombre, texte }) => ` + ${texte(nombre)}`).join("")
   // Compteurs de la carte « À commander » : ceux du serveur comptent la
   // marge ; marge désactivée, ils sont recomptés sur les statuts affichés.
   const stats = React.useMemo(() => {
     if (!statsServeur || appliquerMarge) return statsServeur
     // Mêmes lignes que le serveur : celles des trois onglets.
     const listees = data.filter((b) => b.statut !== "IGNORE" && (b.mode === "graine_directe" || b.mode === "plant_repique" || b.mode === "bulbe_caieu"))
-    const lignes = listees.map((b) => ({ mode: b.mode, statut: b.mode === "bulbe_caieu" ? statutCaieuxAffiche(b, false) : statutAffiche(b, false) }))
+    const lignes = listees.map((b) => ({ mode: b.mode, statut: b.statutSansMarge }))
     const detail = computeManquantsBreakdown(lignes)
     const caieux = listees.filter((b) => b.mode === "bulbe_caieu")
     return {
       ...statsServeur,
       ...detail,
-      totalCaieux: caieux.reduce((somme, b) => somme + besoinCaieuxAffiche(b, false), 0),
-      totalCaieuxACommander: caieux.reduce((somme, b) => somme + caieuxACommanderAffiches(b, false), 0),
+      totalCaieux: caieux.reduce((somme, b) => somme + b.besoinCaieuxSansMarge, 0),
+      totalCaieuxACommander: caieux.reduce((somme, b) => somme + b.caieuxACommanderSansMarge, 0),
       nbMissing: lignes.filter((l) => l.statut === "MISSING").length,
       nbLow: lignes.filter((l) => l.statut === "LOW").length,
     }
   }, [statsServeur, appliquerMarge, data])
-  const totalACommanderAffiche = totalGrainesACommander(
-    [...graineDirecte, ...plantRepique],
-    appliquerMarge,
-  )
+  const totalACommanderAffiche = total(enGraines, appliquerMarge, (q) => q.grammesACommander)
 
   return (
     <div>
@@ -819,7 +760,10 @@ function SemencesContent() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-2xl font-bold">{formatGrammes(grainesAffichees)}</p>
+                <p className="text-2xl font-bold">
+                  {formatGrammes(grainesAffichees)}
+                  <span className="text-base font-normal">{totauxALaPiece((q) => q.unites)}</span>
+                </p>
                 <p className="text-xs text-muted-foreground">
                   semis direct {formatGrammes(grainesDirectesAffichees)}
                   {" · "}
@@ -862,6 +806,7 @@ function SemencesContent() {
               <CardContent>
                 <p className="text-2xl font-bold">
                   {formatGrammes(totalACommanderAffiche)}
+                  <span className="text-base font-normal">{totauxALaPiece((q) => q.unitesACommander)}</span>
                   {stats.totalCaieuxACommander > 0 && (
                     <span className="text-base font-normal">
                       {" "}

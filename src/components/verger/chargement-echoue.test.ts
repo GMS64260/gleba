@@ -18,6 +18,8 @@ vi.mock("./TreeCareGantt", () => ({ TreeCareGantt: () => null }))
 
 let enPanne = ""
 const chiffres = { stats: { arbresTotal: 1, arbresLianes: 0, productionBoisAnnee: 0, productionBoisKg: 0, venteBoisAnnee: 0 }, charts: {}, activity: { prochainesOperations: [], arbresAttention: [] }, meta: {} }
+const famille = { total: 0, aCompleter: 0 }
+const registreVide = { lignes: [], page: 1, pages: 1, nombre: 0, stats: { total: 0, aCompleter: 0, futurs: 0, familles: { chimique: famille, biologique: famille, mecanique: famille, autre: famille } } }
 beforeAll(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver
   Element.prototype.scrollIntoView ??= () => {}
@@ -27,6 +29,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (enPanne && url.startsWith(enPanne)) return Response.json({ error: "Indisponible" }, { status: 500 })
     if (url.includes("/arbres/stats")) return Response.json(chiffres)
+    if (url.startsWith("/api/verger/registre-phyto")) return Response.json(registreVide)
     return Response.json(/interventions|parcelles|phyto/.test(url) ? { data: [] } : [])
   }))
 })
@@ -42,7 +45,7 @@ it.each([
   ["les tâches du jour", "/api/arbres/operations", async () => { render(createElement(CalendrierTab, { year: 2026 })) }, /Rien à faire aujourd/],
   ["les campagnes de plantation", "/api/arbres/campagnes", async () => { render(createElement(PlantationsTab)) }, /Aucune campagne de plantation/],
   ["les observations de santé", "/api/arbres/observations", async () => { render(createElement(SanteTab)) }, /Aucune observation/],
-  ["les traitements saisis en opération", "/api/arbres/operations?type=traitement", ongletPhyto, /Aucun traitement enregistré/],
+  ["le registre phyto du verger", "/api/verger/registre-phyto", ongletPhyto, /Aucun traitement enregistré/],
 ])("%s : l'échec s'affiche, puis « Réessayer » recharge", async (_nom, url, ouvrir, vide) => {
   enPanne = url
   await ouvrir()

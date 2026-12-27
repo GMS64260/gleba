@@ -24,6 +24,7 @@ import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { EchecChargement } from "./EchecChargement"
 import { todayLocalISO, formatNombre } from "@/lib/format-utils"
 import { recolteArbreAVenir } from "@/lib/verger/statut-recolte-arbre"
+import { lignesTransformation, nombreSaisi, refusFruitsPerimes } from "@/lib/verger/saisie-transformation"
 import { UNITES_PRODUIT_TRANSFORME, TAUX_TVA_PRODUIT_TRANSFORME } from "@/lib/verger/transformation-options"
 
 interface LotFruit {
@@ -33,6 +34,9 @@ interface LotFruit {
   statut: string
   numLot?: string | null
   stockDisponibleCommercial?: number | null
+  datePeremption?: string | null
+  /** Délai avant récolte : le produit obtenu en garde le blocage. */
+  warnings?: string[]
   arbre: { nom: string; espece?: string | null }
 }
 
@@ -51,11 +55,13 @@ interface LotTransforme {
   notes: string | null
   annulable: boolean
   sources: { id: string; quantite: number; unite: string; sourceNom: string; fruit: { id: number; numLot: string | null; date: string; arbre: { nom: string; espece: string | null } } | null }[]
+  /** Délai avant récolte de ses fruits. */
+  warnings?: string[]
 }
 
 const fmt = (n: number) => formatNombre(n, 3)
 const PRODUITS_SUGGERES = ["Jus", "Compote", "Confiture", "Cidre", "Purée", "Fruits séchés", "Coulis", "Gelée"]
-const nombre = (texte: string) => Number(texte.replace(",", ".").trim())
+const nombre = nombreSaisi
 const disponible = (lot: LotFruit) => lot.stockDisponibleCommercial ?? lot.quantite
 const nomLotFruit = (lot: LotFruit) =>
   `${lot.arbre.espece || lot.arbre.nom} · ${lot.arbre.nom} · ${new Date(lot.date).toLocaleDateString("fr-FR")}${lot.numLot ? ` · ${lot.numLot}` : ""}`
@@ -94,6 +100,7 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
     cle.current = crypto.randomUUID()
     const initial = formulaireVierge(lotInitialId)
     setForm(initial)
+    setControle(false)
     let actif = true
     setEchec(false)
     fetch("/api/arbres/recoltes?statut=en_stock").then(r => (r.ok ? r.json() : Promise.reject(new Error()))).then((liste: LotFruit[]) => {
@@ -117,12 +124,30 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
       return { ...s, quantite: valeur }
     }) }))
 
-  const kilos = form.sources.reduce((n, s) => n + (Number.isFinite(nombre(s.quantite)) ? nombre(s.quantite) : 0), 0)
+  const { sources, kilos, manque } = lignesTransformation(form.sources)
+  // Le refus reste sous la ligne fautive jusqu'à ce qu'elle soit complétée ou retirée.
+  const [controle, setControle] = React.useState(false)
+  const refus = controle ? manque : null
+  // Chaque lot est jugé à la date de transformation saisie, pas à aujourd'hui.
+  const perimes = form.sources.map(s => {
+    const lot = lots.find(l => String(l.id) === s.fruitId)
+    return refusFruitsPerimes(lot && { ...lot, nom: lot.numLot ?? `de ${lot.arbre.nom}` }, form.date)
+  })
+  const lotRefuse = (i: number) => perimes[i] != null || (refus?.index === i && refus.champ === "fruitId")
 
   const enregistrer = async (e: React.FormEvent) => {
     e.preventDefault()
     if (envoi) return
-    const sources = form.sources.filter(s => s.fruitId).map(s => ({ fruitId: Number(s.fruitId), quantite: nombre(s.quantite) }))
+    setControle(true)
+    if (manque) {
+      document.getElementById(`transfo-${manque.champ === "fruitId" ? "lot" : "kg"}-${manque.index}`)?.focus()
+      return
+    }
+    const perime = perimes.findIndex(Boolean)
+    if (perime >= 0) {
+      document.getElementById(`transfo-lot-${perime}`)?.focus()
+      return
+    }
     if (!sources.length) return toast({ variant: "destructive", title: "Choisissez au moins un lot de fruits" })
     if (!form.produit.trim() || !(nombre(form.quantite) > 0)) return toast({ variant: "destructive", title: "Indiquez le produit et la quantité obtenue" })
     setEnvoi(true)
@@ -148,8 +173,9 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
       if (!reponse) return
       const { res } = reponse
       if (!res.ok) throw new Error(reponse.json.error || `Erreur ${res.status}`)
-      const data = reponse.json as unknown as Pick<LotTransforme, "produit" | "numLot" | "quantite" | "unite">
+      const data = reponse.json as unknown as Pick<LotTransforme, "produit" | "numLot" | "quantite" | "unite" | "warnings">
       toast({ title: "Produit transformé en stock", description: `${data.produit} · lot ${data.numLot} : ${fmt(data.quantite)} ${data.unite}. Vendez-le par BL ou facture depuis « Ajouter depuis mes stocks ».` })
+      if (data.warnings?.length) toast({ title: "Vente à vérifier", description: data.warnings.join(" "), variant: "destructive" })
       onOpenChange(false)
       onCree?.()
     } catch (err) {
@@ -177,7 +203,7 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
               <div key={i} className="grid grid-cols-[1fr_7rem_auto] items-end gap-2">
                 <div>
                   <Label htmlFor={`transfo-lot-${i}`} className="text-xs">Lot</Label>
-                  <SelectNatif id={`transfo-lot-${i}`} value={s.fruitId} onChange={e => majSource(i, "fruitId", e.target.value)}>
+                  <SelectNatif id={`transfo-lot-${i}`} aria-invalid={lotRefuse(i)} aria-describedby={[refus?.index === i && `transfo-refus-${i}`, perimes[i] && `transfo-perime-${i}`].filter(Boolean).join(" ") || undefined} value={s.fruitId} onChange={e => majSource(i, "fruitId", e.target.value)}>
                     <option value="" disabled>Choisir un lot</option>
                     {lots.filter(l => String(l.id) === s.fruitId || !form.sources.some(x => x.fruitId === String(l.id))).map(l => (
                       <option key={l.id} value={l.id}>{nomLotFruit(l)} ({fmt(disponible(l))} kg)</option>
@@ -186,12 +212,15 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
                 </div>
                 <div>
                   <Label htmlFor={`transfo-kg-${i}`} className="text-xs">Kilos</Label>
-                  <Input id={`transfo-kg-${i}`} inputMode="decimal" value={s.quantite} onChange={e => majSource(i, "quantite", e.target.value)} />
+                  <Input id={`transfo-kg-${i}`} aria-invalid={refus?.index === i && refus.champ === "quantite"} aria-describedby={refus?.index === i ? `transfo-refus-${i}` : undefined} inputMode="decimal" value={s.quantite} onChange={e => majSource(i, "quantite", e.target.value)} />
                 </div>
                 <Button type="button" variant="ghost" size="sm" disabled={form.sources.length === 1}
-                  onClick={() => setForm(f => ({ ...f, sources: f.sources.filter((_, j) => j !== i) }))} title="Retirer ce lot">
+                  onClick={() => setForm(f => ({ ...f, sources: f.sources.filter((_, j) => j !== i) }))} title="Retirer ce lot" aria-label="Retirer ce lot">
                   <Trash2 className="h-4 w-4 text-red-500" />
                 </Button>
+                {perimes[i] && <p id={`transfo-perime-${i}`} role="alert" className="col-span-3 text-sm text-red-700">{perimes[i]}</p>}
+                {lots.find(l => String(l.id) === s.fruitId)?.warnings?.map(message => <p key={message} className="col-span-3 text-xs text-amber-800">{message}</p>)}
+                {refus?.index === i && <p id={`transfo-refus-${i}`} role="alert" className="col-span-3 text-xs text-red-700">{refus.message}</p>}
               </div>
             ))}
             <div className="flex items-center justify-between">
@@ -200,7 +229,7 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
                 <Plus className="h-4 w-4 mr-1" />
                 Ajouter un lot
               </Button>
-              <span className="text-xs text-muted-foreground">Total : {fmt(kilos)} kg</span>
+              <span className="text-xs text-muted-foreground" aria-live="polite">Total : {fmt(kilos)} kg</span>
             </div>
           </fieldset>
 
@@ -336,6 +365,7 @@ export function ProduitsTransformesSubTab() {
                     <TableCell>{new Date(lot.date).toLocaleDateString("fr-FR")}</TableCell>
                     <TableCell>
                       <div className="font-medium">{lot.produit}</div>
+                      {lot.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}
                       <div className="text-xs text-muted-foreground">Lot {lot.numLot}{lot.statutBioSnapshot ? ` · ${lot.statutBioSnapshot}` : ""}{lot.prixUnitaire != null ? ` · ${formatNombre(lot.prixUnitaire, 2)} € TTC / ${lot.unite}` : ""}</div>
                     </TableCell>
                     <TableCell className="text-right whitespace-nowrap">

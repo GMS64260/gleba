@@ -22,6 +22,7 @@
 import prisma from '@/lib/prisma'
 import { resoudreIdPlanche } from '@/lib/planches/resolution'
 import { jourCivilStocke } from '@/lib/jour-civil'
+import { apresDemain } from '@/lib/interventions/date-realisee'
 import { numAMMValide } from '@/lib/tracabilite/amm'
 import {
   METHODES_OBSERVATION_REGISTRE,
@@ -74,6 +75,7 @@ const CLASSIFICATIONS_SANS_AMM = new Set([
   'Mécanique',
   'Mécanique/Manuel',
   'Prophylaxie',
+  'Biostimulant',
 ])
 export function ammExigee(classification: string | null | undefined): boolean {
   return !classification || !CLASSIFICATIONS_SANS_AMM.has(classification)
@@ -84,7 +86,7 @@ export function ammExigee(classification: string | null | undefined): boolean {
  * Les observations santé du verger suivent la règle de leur saisie
  * (`champsManquantsObservationPhyto`, conformite-observation-phyto.ts).
  */
-function champsManquantsRegistre(ligne: {
+export function champsManquantsRegistre(ligne: {
   produit: string | null | undefined
   numAMM: string | null | undefined
   doseAppliquee: number | null | undefined
@@ -93,6 +95,8 @@ function champsManquantsRegistre(ligne: {
   dar: number | null | undefined
   localise: boolean
   ammExigee: boolean
+  /** Un biostimulant déclaré n'est pas un produit phytopharmaceutique : aucun délai à saisir. */
+  delaiExige?: boolean
 }): string[] {
   const champsMissing: string[] = []
   if (!ligne.produit) champsMissing.push('produitPhyto')
@@ -103,7 +107,7 @@ function champsManquantsRegistre(ligne: {
   if (!ligne.doseAppliquee) champsMissing.push('doseAppliquee')
   else if (!ligne.uniteDose?.trim()) champsMissing.push('uniteDose')
   if (!ligne.surfaceM2) champsMissing.push('surfaceTraitee')
-  if (ligne.dar === null || ligne.dar === undefined) champsMissing.push('dar')
+  if (ligne.delaiExige !== false && ligne.dar == null) champsMissing.push('dar')
   if (!ligne.localise) champsMissing.push('culture/parcelle')
   return champsMissing
 }
@@ -125,6 +129,25 @@ function champsManquantsRegistre(ligne: {
 function arbreSnapshote(notes: string | null): string | null {
   const trouve = notes?.match(/\[Arbre supprimé\s*:\s*([^\]]+)\]/)
   return trouve ? trouve[1].trim() : null
+}
+
+/**
+ * Classification d'un produit, par ordre de confiance : le référentiel, la
+ * nature déclarée à la saisie, puis le libellé, indicatif. Un biostimulant
+ * déclaré était classé d'après son seul nom (fiche du 2026-12-27).
+ */
+export function classifierProduit(p: {
+  referentiel?: string | null
+  natureProduit?: string | null
+  nom: string | null
+}): { classification: string | null; source: 'referentiel' | 'declaree' | 'heuristique' | null } {
+  if (p.referentiel) return { classification: p.referentiel, source: 'referentiel' }
+  if (p.natureProduit === 'biostimulant') return { classification: 'Biostimulant', source: 'declaree' }
+  if (p.natureProduit === 'substance_base') return { classification: 'Substance de base / PNPP', source: 'declaree' }
+  const deduite = classifierProduitHeuristique(p.nom)
+  // « Produit avec AMM » déclaré : un nom évoquant un purin ou un piège ne le contredit pas.
+  if (!deduite || (p.natureProduit === 'amm' && !ammExigee(deduite))) return { classification: null, source: null }
+  return { classification: deduite, source: 'heuristique' }
 }
 
 /**
@@ -183,6 +206,24 @@ function mentionsAnnexe(
     rentreeAnticipee: m.rentreeAnticipee ?? null,
     siretBeneficiaire: m.siretBeneficiaire ?? null,
   }
+}
+
+/** Mentions manquantes d'une opération d'arbre : l'AMM et la surface n'y sont jamais saisies. */
+export function champsManquantsOperation(
+  op: { produit: string | null; quantite: number | null; unite: string | null; dar: number | null },
+  classification: string | null,
+): string[] {
+  return champsManquantsRegistre({
+    produit: op.produit,
+    numAMM: null,
+    doseAppliquee: op.quantite,
+    uniteDose: op.unite,
+    surfaceM2: null,
+    dar: op.dar,
+    localise: true, // l'arbre est obligatoire sur une opération
+    ammExigee: ammExigee(classification),
+    delaiExige: classification !== 'Biostimulant',
+  })
 }
 
 export type RegistrePhyto = Awaited<ReturnType<typeof genererRegistrePhyto>>
@@ -294,8 +335,9 @@ export async function genererRegistrePhyto(userId: string, annee: number) {
       const ref = intervention.produitPhytoRef
       const numAMMRetenu = intervention.numAMM || ref?.amm || null
       const produitNom = intervention.produitPhyto ?? ref?.nomCommercial ?? null
-      const classification = ref?.classification ?? classifierProduitHeuristique(produitNom)
-      const classificationSource = ref?.classification ? ('referentiel' as const) : classification ? ('heuristique' as const) : null
+      const { classification, source: classificationSource } = classifierProduit({
+        referentiel: ref?.classification, natureProduit: intervention.natureProduit, nom: produitNom,
+      })
       const autoriseAB = ref?.autoriseAB ?? null
       const contexte = await contexteLigne(intervention, userId, {
         cultureId: intervention.cultureId,
@@ -327,6 +369,7 @@ export async function genererRegistrePhyto(userId: string, annee: number) {
             dar: intervention.dar,
             localise: Boolean(cultureNom || plancheNom || contexte.localisationRegistre),
             ammExigee: ammExigee(classification),
+            delaiExige: classification !== 'Biostimulant',
           })
         : champsManquantsSemences({
             ...intervention,
@@ -509,17 +552,8 @@ export async function genererRegistrePhyto(userId: string, annee: number) {
     const produitNom = op.produit ?? null
     // AMM et surface sont absents du modèle OperationArbre : toujours manquants.
     // Le DAR est celui saisi sur l'opération (manquant s'il ne l'est pas).
-    const classificationOp = classifierProduitHeuristique(produitNom)
-    const champsMissing = champsManquantsRegistre({
-      produit: op.produit,
-      numAMM: null,
-      doseAppliquee: op.quantite,
-      uniteDose: op.unite,
-      surfaceM2: null,
-      dar: op.dar ?? null,
-      localise: Boolean(op.arbre?.nom),
-      ammExigee: ammExigee(classificationOp),
-    })
+    const { classification: classificationOp, source: classificationSourceOp } = classifierProduit({ natureProduit: op.natureProduit, nom: produitNom })
+    const champsMissing = champsManquantsOperation(op, classificationOp)
     // Contexte figé à la réalisation (CR-PHY-03), sinon relu des fiches actuelles.
     const contexte = await contexteLigne(op, userId, { arbreId: op.arbreId })
     entries.push({
@@ -536,7 +570,7 @@ export async function genererRegistrePhyto(userId: string, annee: number) {
       produitId: null,
       substanceActive: null,
       classification: classificationOp,
-      classificationSource: classificationOp ? ('heuristique' as const) : null,
+      classificationSource: classificationSourceOp,
       autoriseAB: null,
       numAMM: null,
       doseAppliquee: op.quantite ?? null,
@@ -567,6 +601,12 @@ export async function genererRegistrePhyto(userId: string, annee: number) {
       champsManquants: champsMissing,
       complet: champsMissing.length === 0,
     })
+  }
+  // Ligne ancienne enregistrée « faite » à une date à venir : signalée, à corriger.
+  for (const e of entries) {
+    if (!apresDemain(new Date(e.date))) continue
+    e.champsManquants.push('date à venir')
+    e.complet = false
   }
   entries.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
 

@@ -33,6 +33,7 @@ beforeEach(() => {
     return Response.json([])
   })
   vi.stubGlobal("fetch", fetchMock)
+  Element.prototype.scrollIntoView = () => {}
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -127,6 +128,80 @@ describe("assistant de plantation", () => {
     choisirLeVerger()
     await waitFor(() => expect(densite().value).toBe("500"))
     await waitFor(() => expect(champ("Nombre total de plants").value).toBe("125"))
+  })
+
+  /** Étape 3 d'un verger, avec un catalogue de deux essences et leurs porte-greffes. */
+  const etapeEssences = async () => {
+    const corps: Record<string, unknown>[] = []
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") { if (url.endsWith("/campagnes")) corps.push(JSON.parse(String(init.body))); return Response.json({ id: "Pommier maison" }) }
+      if (url.includes("essences-disponibles")) return Response.json({ data: ["Pommier", "Poirier"].map((nom) => ({ source: "fruitier", id: `fruitier::${nom}`, nom, nomLatin: "" })) })
+      if (url.includes("porte-greffes?especeId=Pommier")) return Response.json({ data: [{ id: "m9", nom: "Pommier M9", vigueur: 1, precocite: 5 }] })
+      return Response.json([])
+    }))
+    ouvrir(prefillEssences)
+    fireEvent.click(screen.getByRole("button", { name: /^Verger fruitier/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Suivant" }))
+    fireEvent.click(screen.getByRole("button", { name: "Suivant" }))
+    fireEvent.click(await screen.findByRole("button", { name: /^Pommier/ }))
+    return corps
+  }
+  const prefillEssences = { nom: "Verger fictif", datePlantationPrevue: "2027-01-15" }
+  const choisir = async (liste: string, option: RegExp) => {
+    fireEvent.keyDown(screen.getByRole("combobox", { name: liste }), { key: "ArrowDown" })
+    fireEvent.keyDown(await screen.findByRole("option", { name: option }), { key: "Enter" })
+  }
+  const valeur = (liste: string) => screen.getByRole("combobox", { name: liste }).textContent
+
+  it("retoucher la même essence garde le porte-greffe, en changer le retire en le disant", async () => {
+    await etapeEssences()
+    await waitFor(() => expect(valeur("Porte-greffe")).toBe("Choisir un porte-greffe"))
+    await choisir("Porte-greffe", /Pommier M9/)
+    expect(valeur("Porte-greffe")).toContain("Pommier M9")
+    fireEvent.click(screen.getByRole("button", { name: /^Pommier/ }))
+    expect(valeur("Porte-greffe")).toContain("Pommier M9")
+    fireEvent.click(screen.getByRole("button", { name: /^Poirier/ }))
+    expect(valeur("Porte-greffe")).not.toContain("M9")
+    expect(screen.getByText(/« Pommier M9 » a été retiré/)).toBeTruthy()
+  })
+
+  it.each([
+    ["essence libre dans un verger : elles restent visibles et partent", false, "Scion", "Palmette"],
+    ["passage en futaie : elles ne partent pas", true, null, null],
+  ])("type de plant et conduite, %s", async (_, enFutaie, typePlant, conduite) => {
+    const corps = await etapeEssences()
+    await choisir("Type de plant", /Scion/)
+    await choisir("Conduite", /Palmette/)
+    if (enFutaie) {
+      fireEvent.click(screen.getByRole("button", { name: "Retour" }))
+      fireEvent.click(screen.getByRole("button", { name: "Retour" }))
+      fireEvent.click(screen.getByRole("button", { name: /futaie/i }))
+      fireEvent.click(screen.getByRole("button", { name: "Suivant" }))
+      fireEvent.click(screen.getByRole("button", { name: "Suivant" }))
+    }
+    saisir("Ou saisir une essence libre", "Pommier maison")
+    expect(screen.queryByRole("combobox", { name: "Conduite" }) === null).toBe(enFutaie)
+    expect(screen.queryByRole("combobox", { name: "Porte-greffe" })).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Suivant" }))
+    fireEvent.click(screen.getByRole("button", { name: "Suivant" }))
+    // Le récapitulatif dit ce qui part.
+    expect(screen.queryByText("Palmette") === null).toBe(enFutaie)
+    fireEvent.click(screen.getByRole("button", { name: "Créer la campagne" }))
+    await screen.findByRole("button", { name: "Nouvelle campagne" })
+    expect(corps).toHaveLength(1)
+    expect(corps[0]).toMatchObject({ essenceLibre: "Pommier maison", typePlant, conduite, porteGreffeId: null })
+  })
+
+  it("chaque étape s'ouvre à son début, titre annoncé, au retour aussi", async () => {
+    const prefill = { step: 1, nom: "Verger fictif", typeFormation: "verger" as const }
+    ouvrir(prefill)
+    const zone = () => screen.getByRole("heading", { name: /^Étape/ }).parentElement!
+    for (const [bouton, titre] of [["Suivant", "Étape 2 sur 5 : localisation"], ["Suivant", "Étape 3 sur 5 : essences et densité"], ["Retour", "Étape 2 sur 5 : localisation"]]) {
+      zone().scrollTop = 233
+      fireEvent.click(screen.getByRole("button", { name: bouton }))
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: titre })))
+      expect(zone().scrollTop).toBe(0)
+    }
   })
 
   it("efface la bulle de l'assistant sur téléphone (FB-H46NTT)", () => {

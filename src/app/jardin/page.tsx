@@ -126,7 +126,9 @@ import { parcelleCompatibleVerger } from "@/lib/verger/lot-arbres"
 import { parcelleAutoSelectionnee } from "@/lib/jardin/auto-selection"
 import { CONDUITES_ARBRE, ETATS_ARBRE } from "@/lib/verger/arbre-constants"
 import { TYPES_ARBRE, couleurTypeArbre } from "@/lib/verger/types-arbre"
-import { libelleVarieteOption } from "@/lib/verger/variete-arbre"
+import { varieteAConfirmer, varietesAProposer } from "@/lib/verger/variete-arbre"
+import { VarieteAConfirmer } from "@/components/verger/VarieteAConfirmer"
+import { nomEspeceArbre, type EspeceCandidate } from "@/lib/verger/espece-arbre"
 import { ChampPorteGreffe } from "@/components/verger/ChampPorteGreffe"
 import { MenuDuplicationArbre } from "@/components/verger/MenuDuplicationArbre"
 import { rangJourAnnee } from "@/lib/dates/jours-civils"
@@ -228,17 +230,19 @@ interface Arbre {
  * d'édition — les deux ne peuvent plus diverger.
  */
 function SelectTypeObjet({
+  id,
   value,
   onValueChange,
   className,
 }: {
+  id?: string
   value: string
   onValueChange: (v: string) => void
   className?: string
 }) {
   return (
     <Select value={value} onValueChange={onValueChange}>
-      <SelectTrigger className={className}>
+      <SelectTrigger id={id} className={className}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -372,10 +376,10 @@ function JardinExploitation() {
   }
   // Les données et les éditions en attente ne traversent jamais un changement
   // d'exploitation, même si les deux exploitations ont des identifiants communs.
-  return <JardinContent key={contexte.tenantId} envoiAuDepartRef={envoiAuDepartRef} peutEcrire={contexte.peutEcrire} />
+  return <JardinContent key={contexte.tenantId} tenantId={contexte.tenantId} envoiAuDepartRef={envoiAuDepartRef} peutEcrire={contexte.peutEcrire} />
 }
 
-function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: React.MutableRefObject<EnvoiPlan | null>; peutEcrire: boolean }) {
+function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: string; envoiAuDepartRef: React.MutableRefObject<EnvoiPlan | null>; peutEcrire: boolean }) {
   const { toast } = useToast()
   const racinePlanRef = React.useRef<HTMLDivElement>(null)
   const entetePlanRef = React.useRef<HTMLDivElement>(null)
@@ -1014,8 +1018,8 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
     }
   }
 
-  const [arbreEspecesRef, setArbreEspecesRef] = React.useState<string[]>([])
-  const [arbreVarietesRef, setArbreVarietesRef] = React.useState<string[]>([])
+  const [arbreEspecesRef, setArbreEspecesRef] = React.useState<EspeceCandidate[]>([])
+  const [arbreVarietesRef, setArbreVarietesRef] = React.useState<{ id: string; nom?: string | null; especeId: string }[]>([])
   const [arbreFournisseursRef, setArbreFournisseursRef] = React.useState<string[]>([])
 
   React.useEffect(() => {
@@ -1024,16 +1028,11 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
       fetch("/api/varietes?pageSize=1000").then(r => r.json()).catch(() => null),
       fetch("/api/comptabilite/fournisseurs?actif=true").then(r => r.json()).catch(() => null),
     ]).then(([especesRes, varietesRes, fournisseursRes]) => {
-      const especes: string[] = (especesRes?.data || []).map((e: { id: string }) => e.id).filter(Boolean)
+      const especes: EspeceCandidate[] = Array.isArray(especesRes?.data) ? especesRes.data : []
       setArbreEspecesRef(especes)
-      const especesSet = new Set(especes)
-      // QA 2026-10-19 — une variété personnelle se propose sous son nom,
-      // pas sous son id technique (voir src/lib/verger/variete-arbre.ts).
-      const varietes = (varietesRes?.data || [])
-        .filter((v: { especeId: string }) => especesSet.has(v.especeId))
-        .map((v: { id: string; nom?: string | null }) => libelleVarieteOption(v))
-        .filter(Boolean)
-      setArbreVarietesRef(varietes)
+      const especesSet = new Set(especes.map((e) => e.id))
+      const varietes: { id: string; nom?: string | null; especeId: string }[] = Array.isArray(varietesRes?.data) ? varietesRes.data : []
+      setArbreVarietesRef(varietes.filter((v) => especesSet.has(v.especeId)))
       const fournisseurs: string[] = (fournisseursRes?.data || []).map((f: { id: string }) => f.id).filter(Boolean)
       setArbreFournisseursRef(fournisseurs)
     })
@@ -1041,17 +1040,25 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
 
   const arbreEspeceOptions = React.useMemo(() => {
     const userEspeces = arbres.map(a => a.espece).filter(Boolean) as string[]
-    return [...new Set([...arbreEspecesRef, ...userEspeces])]
+    return [...new Set([...arbreEspecesRef.map(nomEspeceArbre), ...userEspeces])]
       .sort(comparerTexte)
       .map(v => ({ value: v, label: v }))
   }, [arbres, arbreEspecesRef])
 
-  const arbreVarieteOptions = React.useMemo(() => {
-    const userVarietes = arbres.map(a => a.variete).filter(Boolean) as string[]
-    return [...new Set([...arbreVarietesRef, ...userVarietes])]
+  // Variétés de l'espèce en cours seulement, comme la fiche et l'onglet Arbres.
+  const varietesPour = React.useCallback((espece: string | null | undefined) =>
+    varietesAProposer({ espece, referentiel: arbreVarietesRef, arbres, especes: arbreEspecesRef, userId: tenantId })
       .sort(comparerTexte)
-      .map(v => ({ value: v, label: v }))
-  }, [arbres, arbreVarietesRef])
+      .map((v) => ({ value: v, label: v })),
+  [arbreVarietesRef, arbres, arbreEspecesRef, tenantId])
+  const varietesNouvelArbre = React.useMemo(() => showNewArbreDialog ? varietesPour(newArbre.espece) : [], [showNewArbreDialog, varietesPour, newArbre.espece])
+  const especeSelection = selectedArbre === null ? undefined : arbres.find((a) => a.id === selectedArbre)?.espece
+  const varietesSelection = React.useMemo(() => especeSelection === undefined ? [] : varietesPour(especeSelection), [varietesPour, especeSelection])
+  // Espèce affichée quand la variété a été choisie, par arbre ("nouveau" pour le
+  // dialogue) : la changer demande de confirmer la variété.
+  const [varieteChoisiePour, setVarieteChoisiePour] = React.useState<Record<string, string>>({})
+  const varieteIncertaine = (cle: string | number, variete: string | null, espece: string | null, proposees: { value: string }[]) =>
+    varieteAConfirmer({ variete, choisiePour: varieteChoisiePour[cle], espece, proposees: proposees.map((v) => v.value), especes: arbreEspecesRef, userId: tenantId })
 
   const arbreFournisseurOptions = React.useMemo(() => {
     const userFournisseurs = arbres.map(a => a.fournisseur).filter(Boolean) as string[]
@@ -3643,6 +3650,8 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                           <Combobox
                             value={selectedArbreData.espece || ""}
                             onValueChange={(v) => {
+                              const avant = selectedArbreData.espece ?? ""
+                              setVarieteChoisiePour((m) => ({ [selectedArbreData.id]: avant, ...m }))
                               setArbres(prev => prev.map(a =>
                                 a.id === selectedArbre ? { ...a, espece: v || null } : a
                               ))
@@ -3658,15 +3667,28 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                           <Combobox
                             value={selectedArbreData.variete || ""}
                             onValueChange={(v) => {
+                              setVarieteChoisiePour((m) => ({ ...m, [selectedArbreData.id]: selectedArbreData.espece ?? "" }))
                               setArbres(prev => prev.map(a =>
                                 a.id === selectedArbre ? { ...a, variete: v || null } : a
                               ))
                               marquerChangement()
                             }}
-                            options={arbreVarieteOptions}
+                            options={varietesSelection}
                             placeholder="Ex: Golden"
                             className="h-8 text-sm"
                           />
+                          {varieteIncertaine(selectedArbreData.id, selectedArbreData.variete, selectedArbreData.espece, varietesSelection) && (
+                            <VarieteAConfirmer
+                              variete={selectedArbreData.variete ?? ""}
+                              choisiePour={varieteChoisiePour[selectedArbreData.id]}
+                              espece={selectedArbreData.espece ?? ""}
+                              onGarder={() => setVarieteChoisiePour((m) => ({ ...m, [selectedArbreData.id]: selectedArbreData.espece ?? "" }))}
+                              onRetirer={() => {
+                                setArbres(prev => prev.map(a => a.id === selectedArbre ? { ...a, variete: null } : a))
+                                marquerChangement()
+                              }}
+                            />
+                          )}
                         </div>
                       </div>
 
@@ -4014,7 +4036,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                             ))
                             marquerChangement()
                           }}
-                          options={arbreVarieteOptions}
+                          options={varietesSelection}
                           placeholder="Ex: Granny Smith"
                           className="h-8 text-sm"
                         />
@@ -4344,6 +4366,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                   crédible, on recrée un modèle par dimension au lieu d'en
                   redimensionner un. Les champs restent libres. */}
               <SelectTypeObjet
+                id="objet-type"
                 value={newObjet.type}
                 onValueChange={v => setNewObjet(o => ({ ...o, type: v, ...gabaritObjet(v) }))}
               />
@@ -4423,7 +4446,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
             <div>
               <Label htmlFor="arbre-type">Type</Label>
               <Select value={newArbre.type} onValueChange={v => setNewArbre(a => ({ ...a, type: v }))}>
-                <SelectTrigger>
+                <SelectTrigger id="arbre-type">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -4442,6 +4465,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
               <div>
                 <Label htmlFor="arbre-espece">Espèce *</Label>
                 <Combobox
+                  id="arbre-espece"
                   value={newArbre.espece}
                   onValueChange={v => setNewArbre(a => ({ ...a, espece: v }))}
                   options={arbreEspeceOptions}
@@ -4452,16 +4476,30 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
               <div>
                 <Label htmlFor="arbre-variete">Variété</Label>
                 <Combobox
+                  id="arbre-variete"
                   value={newArbre.variete}
-                  onValueChange={v => setNewArbre(a => ({ ...a, variete: v }))}
-                  options={arbreVarieteOptions}
+                  onValueChange={v => {
+                    setNewArbre(a => ({ ...a, variete: v }))
+                    setVarieteChoisiePour((m) => ({ ...m, nouveau: newArbre.espece }))
+                  }}
+                  options={varietesNouvelArbre}
                   placeholder="Ex: Golden"
                 />
+                {varieteIncertaine("nouveau", newArbre.variete, newArbre.espece, varietesNouvelArbre) && (
+                  <VarieteAConfirmer
+                    variete={newArbre.variete}
+                    choisiePour={varieteChoisiePour.nouveau}
+                    espece={newArbre.espece}
+                    onGarder={() => setVarieteChoisiePour((m) => ({ ...m, nouveau: newArbre.espece }))}
+                    onRetirer={() => setNewArbre(a => ({ ...a, variete: "" }))}
+                  />
+                )}
               </div>
             </div>
             <div>
               <Label htmlFor="arbre-fournisseur">Fournisseur / Lieu d&apos;achat</Label>
               <Combobox
+                id="arbre-fournisseur"
                 value={newArbre.fournisseur}
                 onValueChange={v => setNewArbre(a => ({ ...a, fournisseur: v }))}
                 options={arbreFournisseurOptions}

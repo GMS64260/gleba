@@ -8,6 +8,7 @@ import { useDernierChargeur } from "@/hooks/use-chargement"
 import * as React from "react"
 import { urlApercu } from "@/lib/apercu-document"
 import { comparerTexte } from "@/lib/recherche/texte"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { ColumnDef } from "@tanstack/react-table"
@@ -37,6 +38,7 @@ import { GpsMapPickerDialog } from "@/components/gps/GpsMapPickerDialog"
 import { ReleveGpsDialog } from "@/components/verger/ReleveGpsDialog"
 import { roundCoord } from "@/lib/geolocation"
 import { adequationEspece } from "@/lib/adequation-zone"
+import { demanderRecalculCalendrier } from "@/lib/verger/demande-recalcul"
 import { avertissementSuppressionArbre, CONDUITES_ARBRE } from "@/lib/verger/arbre-constants"
 import {
   TYPES_ARBRE,
@@ -46,7 +48,8 @@ import {
   typeArbrePourCategorieEspece,
   type TypeArbre,
 } from "@/lib/verger/types-arbre"
-import { libelleVarieteOption } from "@/lib/verger/variete-arbre"
+import { varieteAConfirmer, varietesAProposer } from "@/lib/verger/variete-arbre"
+import { VarieteAConfirmer } from "@/components/verger/VarieteAConfirmer"
 import { choisirEspeceArbre, nomEspeceArbre } from "@/lib/verger/espece-arbre"
 import type { ZoneClimat } from "@/lib/terroir"
 import { Snowflake } from "lucide-react"
@@ -93,6 +96,7 @@ interface Arbre {
   nom: string
   type: string
   espece: string | null
+  especeId?: string | null
   variete: string | null
   datePlantation: string | null
   etat: string | null
@@ -151,8 +155,8 @@ interface EspeceRef {
 
 interface VarieteRef {
   id: string
-  /** Libellé proposé : le nom affiché (une variété personnelle a un cuid pour id). */
-  libelle: string
+  /** Nom affiché ; une variété personnelle a un cuid pour id. */
+  nom?: string | null
   especeId: string
 }
 
@@ -189,7 +193,7 @@ function ActionsArbre({ arbre, onGenererCalendrier, onDupliquer, mobile = false 
           {mobile && <span className="ml-2">Dupliquer</span>}
         </Button>
       </MenuDuplicationArbre>
-      {arbre.espece && (
+      {arbre.espece && arbre.etat !== "mort" && (
         <Button
           variant="ghost"
           size="sm"
@@ -415,6 +419,8 @@ export function ArbresTab() {
   })
   // PROMPT 10 — mode batch "N arbres identiques"
   const [batchMode, setBatchMode] = React.useState(false)
+  // Espèce affichée quand la variété a été choisie : la changer demande de confirmer la variété.
+  const [varieteChoisiePour, setVarieteChoisiePour] = React.useState("")
   const [batchPrefix, setBatchPrefix] = React.useState("")
   const [batchCount, setBatchCount] = React.useState("5")
   const [isSubmitting, setIsSubmitting] = React.useState(false)
@@ -430,29 +436,8 @@ export function ArbresTab() {
     if (generatingRef.current.has(arbre.id)) return
     generatingRef.current.add(arbre.id)
     try {
-      const res = await fetch(`/api/arbres/${arbre.id}/generer-calendrier`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      })
-      if (res.ok) {
-        const data = await res.json()
-        // Ticket cmvnopnsu — le bouton recalcule ; l'année dite est celle
-        // réellement régénérée (celle de la plantation si elle est à venir).
-        const count = Number(data.count) || 0
-        toast({
-          title: `Calendrier recalculé pour ${data.espece} (${data.year})`,
-          description:
-            count === 0
-              ? "Aucune opération à prévoir."
-              : count === 1
-                ? "1 opération créée."
-                : `${count} opérations créées.`,
-        })
-      } else {
-        const err = await res.json()
-        toast({ title: "Calendrier non disponible", description: err.error, variant: "destructive" })
-      }
+      const resultat = await demanderRecalculCalendrier(arbre.id)
+      if (resultat) toast({ title: resultat.titre, description: resultat.description, variant: resultat.refus ? "destructive" : "default" })
     } catch {
       toast({ title: "Erreur", variant: "destructive" })
     } finally {
@@ -597,22 +582,36 @@ export function ArbresTab() {
       fetch("/api/especes?type=all_arbres&pageSize=500").then(r => r.json()).catch(() => null),
       fetch("/api/varietes?pageSize=1000").then(r => r.json()).catch(() => null),
       fetch("/api/comptabilite/fournisseurs?actif=true").then(r => r.json()).catch(() => null),
-      fetch("/api/carte").then(r => r.json()).catch(() => []),
-    ]).then(([especesRes, varietesRes, fournisseursRes, parcellesRes]) => {
+    ]).then(([especesRes, varietesRes, fournisseursRes]) => {
       const especes = (especesRes?.data || []) as EspeceApi[]
       setEspecesRef(especes.map((e) => ({ id: e.id, nom: e.nom ?? null, userId: e.userId ?? null, type: e.type, zonesAdaptees: e.zonesAdaptees, besoinFroid: e.besoinFroid })))
       const especesIds = new Set(especes.map((e) => e.id))
       const varietes = ((varietesRes?.data || []) as VarieteApi[])
         .filter((v) => especesIds.has(v.especeId))
-        .map((v) => ({ id: v.id, libelle: libelleVarieteOption(v), especeId: v.especeId }))
+        .map((v) => ({ id: v.id, nom: v.nom, especeId: v.especeId }))
       setVarietesRef(varietes)
       const fournisseurs = ((fournisseursRes?.data || []) as { id: string }[])
         .map((f) => f.id)
         .filter(Boolean)
       setFournisseursRef(fournisseurs)
-      setParcelles((Array.isArray(parcellesRes) ? parcellesRes : []).map((p: ParcelleVerger) => ({ id: p.id, nom: p.nom, usage: p.usage, couches: p.couches ?? [] })))
     })
   }, [])
+
+  const chargerParcelles = React.useCallback(() => {
+    fetch("/api/carte")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((lues) => {
+        if (Array.isArray(lues)) setParcelles(lues.map((p: ParcelleVerger) => ({ id: p.id, nom: p.nom, usage: p.usage, couches: p.couches ?? [] })))
+      })
+      .catch(() => {})
+  }, [])
+  React.useEffect(chargerParcelles, [chargerParcelles])
+  // Un lot exige une parcelle : créée dans un autre onglet, elle est relue au retour.
+  React.useEffect(() => {
+    if (!showDialog) return
+    window.addEventListener("focus", chargerParcelles)
+    return () => window.removeEventListener("focus", chargerParcelles)
+  }, [showDialog, chargerParcelles])
 
   const filteredData = React.useMemo(() => {
     let filtered = data
@@ -682,17 +681,18 @@ export function ArbresTab() {
     return unique.sort(comparerTexte).map(v => ({ value: v, label: v }))
   }, [data, especesRef, newArbre.type])
 
-  const varieteOptions = React.useMemo(() => {
-    // QA 2026-10-19 — une variété personnelle était proposée sous son id
-    // technique (cuid) : on propose son nom, que la matrice de pollinisation
-    // sait relier à la variété (src/lib/verger/variete-arbre.ts).
-    const refVarietes = especeCle
-      ? varietesRef.filter(v => v.especeId === especeCle).map(v => v.libelle)
-      : varietesRef.map(v => v.libelle)
-    const userVarietes = data.map(a => a.variete).filter(Boolean) as string[]
-    const unique = [...new Set([...refVarietes, ...userVarietes])]
-    return unique.sort(comparerTexte).map(v => ({ value: v, label: v }))
-  }, [data, varietesRef, especeCle])
+  // QA 2026-10-19 — une variété personnelle se propose sous son nom, jamais
+  // sous son id technique. Celles du verger se limitent à l'espèce choisie.
+  const moi = session?.user?.id ?? ""
+  const varietesProposees = React.useMemo(
+    () => varietesAProposer({ espece: newArbre.espece, referentiel: varietesRef, arbres: data, especes: especesRef, userId: moi }),
+    [newArbre.espece, varietesRef, data, especesRef, moi])
+  const varieteOptions = React.useMemo(
+    () => [...varietesProposees].sort(comparerTexte).map(v => ({ value: v, label: v })), [varietesProposees])
+  const varieteIncertaine = varieteAConfirmer({
+    variete: newArbre.variete, choisiePour: varieteChoisiePour, espece: newArbre.espece,
+    proposees: varietesProposees, especes: especesRef, userId: moi,
+  })
 
   // Avertissement d'adéquation : l'espèce sélectionnée est-elle peu adaptée à la
   // zone de l'utilisateur ? (ex : fruitier à besoin de froid en climat tropical).
@@ -774,6 +774,7 @@ export function ArbresTab() {
       parcelleGeoId: "",
     })
     setBatchMode(false)
+    setVarieteChoisiePour("")
     setBatchPrefix("")
     setBatchCount("5")
     setNewArbreGpsAccuracy(null)
@@ -871,11 +872,24 @@ export function ArbresTab() {
       })
       return
     }
+    if (varieteIncertaine) {
+      const message = `Gardez ou retirez la variété « ${newArbre.variete} » : elle a été choisie pour ${varieteChoisiePour}.`
+      setSubmitError(message)
+      toast({ title: "Variété à confirmer", description: message, variant: "destructive" })
+      return
+    }
     if (batchMode) {
-      const n = parseInt(batchCount)
-      if (!batchPrefix.trim() || !n || n < 1 || n > 200) {
-        setSubmitError("Préfixe + quantité (1-200) requis pour la création en lot.")
-        toast({ title: "Préfixe + quantité (1-200) requis pour la création en lot", variant: "destructive" })
+      const n = Number(batchCount)
+      const manque = !batchPrefix.trim()
+        ? "Le nom du lot est requis."
+        : !Number.isInteger(n) || n < 1 || n > 200
+          ? "Le nombre d'arbres du lot doit être compris entre 1 et 200."
+          : !newArbre.parcelleGeoId
+            ? "Choisissez la parcelle du verger : un lot est toujours rattaché à une parcelle."
+            : null
+      if (manque) {
+        setSubmitError(manque)
+        toast({ title: "Lot incomplet", description: manque, variant: "destructive" })
         return
       }
     }
@@ -934,6 +948,34 @@ export function ArbresTab() {
       setIsSubmitting(false)
     }
   }
+
+  const parcellesVerger = parcelles.filter(estParcelleVerger)
+  const champParcelle = (
+    <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
+      <Label htmlFor="arbre-parcelle">{batchMode ? "Parcelle du verger *" : "Parcelle du verger (optionnel)"}</Label>
+      <Select
+        value={newArbre.parcelleGeoId || (batchMode ? "" : "__none__")}
+        onValueChange={(v) => setNewArbre((current) => ({ ...current, parcelleGeoId: v === "__none__" ? "" : v }))}
+      >
+        <SelectTrigger id="arbre-parcelle"><SelectValue placeholder={batchMode ? "Choisir une parcelle" : "Aucune parcelle"} /></SelectTrigger>
+        <SelectContent>
+          {!batchMode && <SelectItem value="__none__">Aucune parcelle</SelectItem>}
+          {parcellesVerger.map((p) => (
+            <SelectItem key={p.id} value={p.id}>
+              {p.nom}{p.usage ? ` — ${p.usage}` : ""}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {batchMode && parcellesVerger.length === 0 && (
+        <p className="text-xs text-amber-900">
+          Aucune de vos parcelles n&apos;est classée Verger.{" "}
+          <Link href="/parcelles" target="_blank" className="font-medium underline underline-offset-2">Créer ou classer une parcelle</Link>
+          {" "}dans un nouvel onglet : elle apparaîtra ici à votre retour.
+        </p>
+      )}
+    </div>
+  )
 
   return (
     <div className="space-y-4">
@@ -1176,10 +1218,11 @@ export function ArbresTab() {
         open={arbreToRecalculer !== null}
         onOpenChange={(open) => { if (!open) setArbreToRecalculer(null) }}
         title="Recalculer le calendrier d'entretien ?"
-        description={`Le calendrier de ${arbreToRecalculer?.nom ?? "cet arbre"} sera recalculé. Les opérations automatiques non réalisées concernées seront remplacées ; les opérations réalisées ou abandonnées seront conservées.`}
+        description={`Le calendrier de ${arbreToRecalculer?.nom ?? "cet arbre"} sera recalculé. Les opérations automatiques à faire seront mises à jour et gardent les coûts saisis ; les opérations réalisées ou abandonnées seront conservées.`}
         confirmLabel="Recalculer"
         variant="warning"
-        onConfirm={async () => { if (arbreToRecalculer) await handleGenererCalendrier(arbreToRecalculer) }}
+        // Pas d'attente : une seconde question (coûts perdus) ne s'empile pas sur celle-ci.
+        onConfirm={() => { if (arbreToRecalculer) void handleGenererCalendrier(arbreToRecalculer) }}
       />
 
       {/* Confirmation suppression avec dépendances + alternative d'archivage
@@ -1237,26 +1280,76 @@ export function ArbresTab() {
               « Ajouter l'arbre » muet (QA cmsp5gx9u). handleSubmit valide et
               affiche l'erreur. Même traitement qu'AnimauxTab. */}
           <form onSubmit={handleSubmit} noValidate onChange={() => setSubmitError(null)} className="space-y-4">
-            <div>
-              <Label>Nom *</Label>
-              <Input
-                name="nom"
-                value={newArbre.nom}
-                onChange={(e) => {
-                  const value = e.currentTarget.value
-                  setNewArbre((current) => ({ ...current, nom: value }))
-                }}
-                placeholder="Ex: Pommier du verger nord"
-              />
-            </div>
+            <fieldset>
+              <legend className="mb-1.5 text-sm font-medium">Que voulez-vous suivre ?</legend>
+              <div className="grid grid-cols-2 gap-2">
+                {([
+                  [false, "Un arbre", "Une fiche, son calendrier et ses récoltes"],
+                  [true, "Un lot d'arbres identiques", "Une seule ligne, avec le nombre d'arbres"],
+                ] as const).map(([lot, titre, aide]) => (
+                  <label
+                    key={titre}
+                    className={`flex cursor-pointer items-start gap-2 rounded-lg border p-3 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring ${batchMode === lot ? "border-lime-600 bg-lime-50" : "border-slate-200"}`}
+                  >
+                    <input
+                      type="radio"
+                      name="suivi"
+                      checked={batchMode === lot}
+                      onChange={() => setBatchMode(lot)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-lime-700"
+                    />
+                    <span>
+                      <span className="font-medium">{titre}</span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">{aide}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            {batchMode ? (
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <Label htmlFor="lot-nom">Nom du lot *</Label>
+                  <Input
+                    id="lot-nom"
+                    value={batchPrefix}
+                    onChange={(e) => setBatchPrefix(e.target.value)}
+                    placeholder="Ex : Haie de pommiers"
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="lot-effectif">Nombre d&apos;arbres *</Label>
+                  <ChampNombre entier
+                    id="lot-effectif"
+                    min="1" max="200"
+                    value={batchCount}
+                    onChange={(e) => setBatchCount(e.target.value)}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div>
+                <Label htmlFor="arbre-nom">Nom *</Label>
+                <Input
+                  id="arbre-nom"
+                  name="nom"
+                  value={newArbre.nom}
+                  onChange={(e) => {
+                    const value = e.currentTarget.value
+                    setNewArbre((current) => ({ ...current, nom: value }))
+                  }}
+                  placeholder="Ex: Pommier du verger nord"
+                />
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Type *</Label>
+                <Label htmlFor="arbre-type">Type *</Label>
                 <Select
                   value={newArbre.type}
                   onValueChange={(v) => setNewArbre((current) => ({ ...current, type: v }))}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="arbre-type">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1268,29 +1361,32 @@ export function ArbresTab() {
                   </SelectContent>
                 </Select>
               </div>
-              <div>
-                <Label>État</Label>
-                <Select
-                  value={newArbre.etat}
-                  onValueChange={(v) => setNewArbre((current) => ({ ...current, etat: v }))}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ETATS_ARBRE.map((e) => (
-                      <SelectItem key={e.value} value={e.value}>
-                        {e.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              {!batchMode && (
+                <div>
+                  <Label htmlFor="arbre-etat">État</Label>
+                  <Select
+                    value={newArbre.etat}
+                    onValueChange={(v) => setNewArbre((current) => ({ ...current, etat: v }))}
+                  >
+                    <SelectTrigger id="arbre-etat">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {ETATS_ARBRE.map((e) => (
+                        <SelectItem key={e.value} value={e.value}>
+                          {e.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Espèce *</Label>
+                <Label htmlFor="arbre-espece">Espèce *</Label>
                 <Combobox
+                  id="arbre-espece"
                   value={newArbre.espece}
                   onValueChange={(v) => setNewArbre((current) => ({ ...current, espece: v }))}
                   options={especeOptions}
@@ -1316,55 +1412,33 @@ export function ArbresTab() {
                 )}
               </div>
               <div>
-                <Label>Variété</Label>
+                <Label htmlFor="arbre-variete">Variété</Label>
                 <Combobox
+                  id="arbre-variete"
                   value={newArbre.variete}
-                  onValueChange={(v) => setNewArbre((current) => ({ ...current, variete: v }))}
+                  onValueChange={(v) => {
+                    setNewArbre((current) => ({ ...current, variete: v }))
+                    setVarieteChoisiePour(newArbre.espece)
+                  }}
                   options={varieteOptions}
                   placeholder="Ex: Golden, Sessile..."
                 />
+                {varieteIncertaine && (
+                  <VarieteAConfirmer
+                    variete={newArbre.variete}
+                    choisiePour={varieteChoisiePour}
+                    espece={newArbre.espece}
+                    onGarder={() => setVarieteChoisiePour(newArbre.espece)}
+                    onRetirer={() => setNewArbre((current) => ({ ...current, variete: "" }))}
+                  />
+                )}
               </div>
             </div>
+            {batchMode && champParcelle}
             <div>
-              <Label>Fournisseur / Pépinière</Label>
-              <Combobox
-                value={newArbre.fournisseur}
-                onValueChange={(v) => setNewArbre((current) => ({ ...current, fournisseur: v }))}
-                options={fournisseurOptions}
-                placeholder="Ex: Pépinière du Morvan"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <Label>Date d&apos;achat</Label>
-                <Input
-                  type="date"
-                  name="dateAchat"
-                  value={newArbre.dateAchat}
-                  onChange={(e) => {
-                    const value = e.currentTarget.value
-                    setNewArbre((current) => ({ ...current, dateAchat: value }))
-                  }}
-                  onBlur={(e) => {
-                    const value = e.currentTarget.value
-                    if (value) setNewArbre((current) => (current.dateAchat === value ? current : { ...current, dateAchat: value }))
-                  }}
-                />
-              </div>
-              <div>
-                <Label>Prix d&apos;achat (€)</Label>
-                <ChampNombre
-                  step="0.01"
-                  min="0"
-                  value={newArbre.prixAchat}
-                  onChange={(e) => setNewArbre((current) => ({ ...current, prixAchat: e.target.value }))}
-                  placeholder="0.00"
-                />
-              </div>
-            </div>
-            <div>
-              <Label>Date de plantation *</Label>
+              <Label htmlFor="arbre-date-plantation">Date de plantation *</Label>
               <Input
+                id="arbre-date-plantation"
                 type="date"
                 name="datePlantation"
                 required
@@ -1389,12 +1463,57 @@ export function ArbresTab() {
               )}
             </div>
 
+            {batchMode && (
+              <p className="border-t pt-4 text-sm text-muted-foreground">
+                Les champs suivants n&apos;ont pas de colonne dans un lot : ce que vous y saisissez est gardé dans sa note.
+              </p>
+            )}
+            <div>
+              <Label htmlFor="arbre-fournisseur">Fournisseur / Pépinière</Label>
+              <Combobox
+                id="arbre-fournisseur"
+                value={newArbre.fournisseur}
+                onValueChange={(v) => setNewArbre((current) => ({ ...current, fournisseur: v }))}
+                options={fournisseurOptions}
+                placeholder="Ex: Pépinière du Morvan"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <Label htmlFor="arbre-date-achat">Date d&apos;achat</Label>
+                <Input
+                  id="arbre-date-achat"
+                  type="date"
+                  name="dateAchat"
+                  value={newArbre.dateAchat}
+                  onChange={(e) => {
+                    const value = e.currentTarget.value
+                    setNewArbre((current) => ({ ...current, dateAchat: value }))
+                  }}
+                  onBlur={(e) => {
+                    const value = e.currentTarget.value
+                    if (value) setNewArbre((current) => (current.dateAchat === value ? current : { ...current, dateAchat: value }))
+                  }}
+                />
+              </div>
+              <div>
+                <Label htmlFor="arbre-prix-achat">Prix d&apos;achat (€)</Label>
+                <ChampNombre
+                  id="arbre-prix-achat"
+                  step="0.01"
+                  min="0"
+                  value={newArbre.prixAchat}
+                  onChange={(e) => setNewArbre((current) => ({ ...current, prixAchat: e.target.value }))}
+                  placeholder="0.00"
+                />
+              </div>
+            </div>
             {/* PROMPT 10 — Spécificités fruitier / agroforesterie */}
             {estTypeArbreFruitier(newArbre.type) && (
               <div className="space-y-3 rounded-lg border border-rose-200 bg-rose-50/40 p-3">
-                <Label className="text-sm font-medium text-rose-900">Porte-greffe & conduite</Label>
+                <p className="text-sm font-medium text-rose-900">Porte-greffe et conduite</p>
                 <div>
-                  <Label className="text-xs">Porte-greffe</Label>
+                  <Label htmlFor="arbre-porte-greffe" className="text-xs">Porte-greffe</Label>
                   <Select
                     // Radix Select contrôlé : une valeur "" ne correspond à aucun
                     // SelectItem et empêche la sélection de s'afficher. On utilise
@@ -1402,7 +1521,7 @@ export function ArbresTab() {
                     value={porteGreffeChoisi?.id ?? "_none"}
                     onValueChange={(v) => setNewArbre((current) => ({ ...current, porteGreffeId: v === "_none" ? "" : v }))}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger id="arbre-porte-greffe">
                       <SelectValue placeholder={
                         portesGreffeOptions.length === 0
                           ? newArbre.espece ? "Aucun porte-greffe au référentiel pour cette espèce" : "Choisissez d'abord l'espèce"
@@ -1420,187 +1539,140 @@ export function ArbresTab() {
                   </Select>
                 </div>
                 <div>
-                  <Label className="text-xs">Conduite</Label>
+                  <Label htmlFor="arbre-conduite" className="text-xs">Conduite</Label>
                   <Select
                     // Même sentinel "_none" que le Select porte-greffe ci-dessus :
                     // permet de revenir à « aucune » après avoir choisi une conduite.
                     value={newArbre.conduite || "_none"}
                     onValueChange={(v) => setNewArbre((current) => ({ ...current, conduite: v === "_none" ? "" : v }))}
                   >
-                    <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+                    <SelectTrigger id="arbre-conduite"><SelectValue placeholder="—" /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="_none">— Aucune</SelectItem>
                       {CONDUITES_ARBRE.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
                     </SelectContent>
                   </Select>
                 </div>
-                <div>
-                  <Label className="text-xs">Variété pollinisatrice</Label>
-                  <Input
-                    value={newArbre.pollinisateur}
-                    onChange={(e) => setNewArbre((current) => ({ ...current, pollinisateur: e.target.value }))}
-                    placeholder="ex: Granny Smith (pour Golden)"
-                  />
-                </div>
+                {!batchMode && (
+                  <div>
+                    <Label htmlFor="arbre-pollinisateur" className="text-xs">Variété pollinisatrice</Label>
+                    <Input
+                      id="arbre-pollinisateur"
+                      value={newArbre.pollinisateur}
+                      onChange={(e) => setNewArbre((current) => ({ ...current, pollinisateur: e.target.value }))}
+                      placeholder="ex: Granny Smith (pour Golden)"
+                    />
+                  </div>
+                )}
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <Label>Envergure (m)</Label>
-                <ChampNombre
-                  step="any" min="0"
-                  value={newArbre.envergure}
-                  onChange={(e) => setNewArbre((current) => ({ ...current, envergure: e.target.value }))}
-                  placeholder="2.5"
-                />
-              </div>
-              <div>
-                <Label>Hauteur (m)</Label>
-                <ChampNombre
-                  step="any" min="0"
-                  value={newArbre.hauteur}
-                  onChange={(e) => setNewArbre((current) => ({ ...current, hauteur: e.target.value }))}
-                  placeholder="3"
-                />
-              </div>
-              <div>
-                <Label>Circonférence tronc (cm)</Label>
-                <ChampNombre
-                  step="any" min="0"
-                  value={newArbre.circonferenceCm}
-                  onChange={(e) => setNewArbre((current) => ({ ...current, circonferenceCm: e.target.value }))}
-                  placeholder="ex: 15 (utile PCAE/HVE)"
-                />
-              </div>
-              <div>
-                <Label>1ère année de production</Label>
-                <ChampNombre entier
-                  min="1900" max="2100"
-                  value={newArbre.anneeProduction}
-                  onChange={(e) => setNewArbre((current) => ({ ...current, anneeProduction: e.target.value }))}
-                  placeholder="2028"
-                />
-              </div>
-              <div className="col-span-2">
-                <Label>Rendement moyen attendu (kg/an)</Label>
-                <ChampNombre
-                  step="any" min="0"
-                  value={newArbre.rendementMoyen}
-                  onChange={(e) => setNewArbre((current) => ({ ...current, rendementMoyen: e.target.value }))}
-                  placeholder="ex: 50"
-                />
-              </div>
-              <div>
-                <Label>Latitude GPS</Label>
-                <ChampNombre negatif
-                  step="0.000001"
-                  value={newArbre.gpsLat}
-                  onChange={(e) => {
-                    setNewArbre((current) => ({ ...current, gpsLat: e.target.value }))
-                    setNewArbreGpsAccuracy(null)
-                  }}
-                  placeholder="48.8566"
-                />
-              </div>
-              <div>
-                <Label>Longitude GPS</Label>
-                <ChampNombre negatif
-                  step="0.000001"
-                  value={newArbre.gpsLng}
-                  onChange={(e) => {
-                    setNewArbre((current) => ({ ...current, gpsLng: e.target.value }))
-                    setNewArbreGpsAccuracy(null)
-                  }}
-                  placeholder="2.3522"
-                />
-              </div>
-              {/* Feedback LVBB40430 — plus de recopie manuelle : géolocalisation
-                  en un tap ou pointage sur l'orthophoto IGN. */}
-              <div className="col-span-2 flex flex-wrap items-center gap-2">
-                <GpsPositionButton
-                  onPosition={(fix) => {
-                    setNewArbre((prev) => ({
-                      ...prev,
-                      gpsLat: String(roundCoord(fix.lat)),
-                      gpsLng: String(roundCoord(fix.lng)),
-                    }))
-                    setNewArbreGpsAccuracy(fix.accuracy)
-                  }}
-                />
-                <Button type="button" variant="outline" size="sm" onClick={() => setMapPickerOpen(true)}>
-                  <MapIcon className="h-4 w-4 mr-1.5" />
-                  Choisir sur la carte
-                </Button>
-                {newArbreGpsAccuracy != null && (
-                  <span className="text-xs text-muted-foreground">
-                    précision ± {Math.round(newArbreGpsAccuracy)} m
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
-              <Label>Parcelle du verger (optionnel)</Label>
-              <Select
-                value={newArbre.parcelleGeoId || "__none__"}
-                onValueChange={(v) => setNewArbre((current) => ({ ...current, parcelleGeoId: v === "__none__" ? "" : v }))}
-              >
-                <SelectTrigger><SelectValue placeholder="Aucune parcelle" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">Aucune parcelle</SelectItem>
-                  {parcelles.filter(estParcelleVerger).map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.nom}{p.usage ? ` — ${p.usage}` : ""}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                En mode lot agrégé, cet effectif sera rattaché à la parcelle sans créer d’arbres individuels.
-              </p>
-            </div>
-
-            {/* PROMPT 10 — Mode batch */}
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
-              <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={batchMode}
-                  onChange={(e) => setBatchMode(e.target.checked)}
-                  className="h-4 w-4"
-                />
-                Créer un lot d&apos;arbres identiques
-              </label>
-              {batchMode && (
-                <>
-                  <p className="text-xs text-muted-foreground">
-                    Un seul lot est créé, sous le nom ci-dessous, avec l&apos;effectif indiqué. Aucune fiche
-                    d&apos;arbre individuelle n&apos;est générée et le champ « Nom » est ignoré. Le porte-greffe,
-                    la conduite, le fournisseur, la date et le prix d&apos;achat saisis sont gardés dans la
-                    note du lot ; les autres champs de la fiche (dimensions, position) ne s&apos;appliquent pas à un lot.
-                  </p>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <Label className="text-xs">Nom du lot (ex : P-RR-2026)</Label>
-                      <Input
-                        value={batchPrefix}
-                        onChange={(e) => setBatchPrefix(e.target.value)}
-                        placeholder="P-RR-2026"
-                      />
-                    </div>
-                    <div>
-                      <Label className="text-xs">Quantité (1-200)</Label>
-                      <ChampNombre entier
-                        min="1" max="200"
-                        value={batchCount}
-                        onChange={(e) => setBatchCount(e.target.value)}
-                      />
-                    </div>
+            {!batchMode && (
+              <>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <Label htmlFor="arbre-envergure">Envergure (m)</Label>
+                    <ChampNombre
+                      id="arbre-envergure"
+                      step="any" min="0"
+                      value={newArbre.envergure}
+                      onChange={(e) => setNewArbre((current) => ({ ...current, envergure: e.target.value }))}
+                      placeholder="2.5"
+                    />
                   </div>
-                </>
-              )}
-            </div>
+                  <div>
+                    <Label htmlFor="arbre-hauteur">Hauteur (m)</Label>
+                    <ChampNombre
+                      id="arbre-hauteur"
+                      step="any" min="0"
+                      value={newArbre.hauteur}
+                      onChange={(e) => setNewArbre((current) => ({ ...current, hauteur: e.target.value }))}
+                      placeholder="3"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="arbre-circonference">Circonférence tronc (cm)</Label>
+                    <ChampNombre
+                      id="arbre-circonference"
+                      step="any" min="0"
+                      value={newArbre.circonferenceCm}
+                      onChange={(e) => setNewArbre((current) => ({ ...current, circonferenceCm: e.target.value }))}
+                      placeholder="ex: 15 (utile PCAE/HVE)"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="arbre-annee-production">1ère année de production</Label>
+                    <ChampNombre entier
+                      id="arbre-annee-production"
+                      min="1900" max="2100"
+                      value={newArbre.anneeProduction}
+                      onChange={(e) => setNewArbre((current) => ({ ...current, anneeProduction: e.target.value }))}
+                      placeholder="2028"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <Label htmlFor="arbre-rendement">Rendement moyen attendu (kg/an)</Label>
+                    <ChampNombre
+                      id="arbre-rendement"
+                      step="any" min="0"
+                      value={newArbre.rendementMoyen}
+                      onChange={(e) => setNewArbre((current) => ({ ...current, rendementMoyen: e.target.value }))}
+                      placeholder="ex: 50"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="arbre-latitude">Latitude GPS</Label>
+                    <ChampNombre negatif
+                      id="arbre-latitude"
+                      step="0.000001"
+                      value={newArbre.gpsLat}
+                      onChange={(e) => {
+                        setNewArbre((current) => ({ ...current, gpsLat: e.target.value }))
+                        setNewArbreGpsAccuracy(null)
+                      }}
+                      placeholder="48.8566"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="arbre-longitude">Longitude GPS</Label>
+                    <ChampNombre negatif
+                      id="arbre-longitude"
+                      step="0.000001"
+                      value={newArbre.gpsLng}
+                      onChange={(e) => {
+                        setNewArbre((current) => ({ ...current, gpsLng: e.target.value }))
+                        setNewArbreGpsAccuracy(null)
+                      }}
+                      placeholder="2.3522"
+                    />
+                  </div>
+                  {/* Feedback LVBB40430 — plus de recopie manuelle : géolocalisation
+                      en un tap ou pointage sur l'orthophoto IGN. */}
+                  <div className="col-span-2 flex flex-wrap items-center gap-2">
+                    <GpsPositionButton
+                      onPosition={(fix) => {
+                        setNewArbre((prev) => ({
+                          ...prev,
+                          gpsLat: String(roundCoord(fix.lat)),
+                          gpsLng: String(roundCoord(fix.lng)),
+                        }))
+                        setNewArbreGpsAccuracy(fix.accuracy)
+                      }}
+                    />
+                    <Button type="button" variant="outline" size="sm" onClick={() => setMapPickerOpen(true)}>
+                      <MapIcon className="h-4 w-4 mr-1.5" />
+                      Choisir sur la carte
+                    </Button>
+                    {newArbreGpsAccuracy != null && (
+                      <span className="text-xs text-muted-foreground">
+                        précision ± {Math.round(newArbreGpsAccuracy)} m
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {champParcelle}
+              </>
+            )}
 
             {submitError && (
               <p role="alert" className="text-sm text-red-600">{submitError}</p>

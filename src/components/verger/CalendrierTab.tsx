@@ -51,10 +51,10 @@ import { PastilleEtat, type EtatRegistre } from "@/components/accueil/PastilleEt
 import { libelleOperationArbre } from "@/lib/verger/operation-label"
 import { libellePoidsBois, libelleVolumeBois } from "@/lib/verger/production-bois"
 import { formatNombre } from "@/lib/format-utils"
+import { confirmDialog } from "@/lib/global-dialog"
+import { effectifLot, libelleParcelles, lotsParSaison, regrouperOperations, type LotOperations } from "@/lib/verger/lots-operations"
 import {
   debutDeJour,
-  libelleCourtOperation,
-  libelleFenetre,
   statutOperationArbre,
   type StatutOperationArbre,
 } from "@/lib/operation-arbre-statut"
@@ -68,6 +68,8 @@ interface DashboardArbresData {
     arbresForestiers: number
     arbresProductifs: number
     arbresSansParcelle?: number
+    arbresEnLot?: number
+    nbLots?: number
     recoltesFruitsAnnee: number
     recoltesFruitsCount: number
     recoltesFruitsAnneePrecedente: number
@@ -118,24 +120,10 @@ interface OperationArbre {
   dateLimite: string | null
   abandonneeLe: string | null
   fait: boolean
-  arbre: { id: number; nom: string; type: string }
+  arbre: { id: number; nom: string; type: string; parcelleGeo?: { nom: string } | null }
 }
 
-/**
- * Un lot d'opérations identiques portant sur plusieurs arbres. Le générateur
- * crée la même « taille en vert » sur tous les pommiers d'un verger : les
- * afficher une par une produisait 79 lignes indiscernables (constat de
- * production du 2026-08-03). On les présente comme un seul geste agricole.
- */
-interface LotOperations {
-  cle: string
-  libelle: string
-  type: string
-  fenetre: string | null
-  /** Fin de fenêtre la plus proche du lot : porte l'urgence réelle. */
-  echeance: Date | null
-  operations: OperationArbre[]
-}
+type Lot = LotOperations<OperationArbre>
 
 interface CalendrierTabProps {
   year: number
@@ -158,12 +146,12 @@ const CLASSES_FAIT_ARBRE =
   "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-sauge transition-colors duration-fast hover:bg-sauge-doux focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sauge disabled:opacity-50"
 
 interface LotCardProps {
-  lot: LotOperations
+  lot: Lot
   variante: "a_faire" | "a_venir" | "depassee"
   deplie: boolean
   onToggle: () => void
   enCours: string | null
-  onTraiterLot: (lot: LotOperations, action: "fait" | "solder") => void
+  onTraiterLot: (lot: Lot, action: "fait" | "solder") => void
   onMarquerFait: (operation: OperationArbre) => void
 }
 
@@ -210,7 +198,8 @@ function LotCard({
         }
         meta={[
           libelleOperationArbre(lot.type),
-          `${nb} ${nb > 1 ? "arbres" : "arbre"}`,
+          effectifLot(lot),
+          libelleParcelles(lot.parcelles),
           lot.fenetre ? `fenêtre ${lot.fenetre}` : "",
           !lot.fenetre && lot.echeance ? `prévu le ${lot.echeance.toLocaleDateString("fr-FR")}` : "",
         ]}
@@ -229,7 +218,7 @@ function LotCard({
           ) : undefined
         }
         action={{
-          libelle: enCours === `${lot.cle}:fait` ? "…" : nb > 1 ? `Fait sur les ${nb}` : "Fait",
+          libelle: enCours === `${lot.cle}:fait` ? "…" : nb === 1 ? "Fait" : nb === lot.nbArbres ? `Fait sur les ${nb}` : `Fait (${nb} interventions)`,
           onClick: () => onTraiterLot(lot, "fait"),
           disabled: occupe,
         }}
@@ -273,46 +262,6 @@ function LotCard({
   )
 }
 
-/** Regroupe des opérations par geste agricole, du plus urgent au moins urgent. */
-function regrouperOperations(operations: OperationArbre[]): LotOperations[] {
-  const lots = new Map<string, LotOperations>()
-
-  for (const operation of operations) {
-    const libelle = libelleCourtOperation(operation.description)
-    const cle = `${operation.type}|${libelle}`
-    const echeance = operation.dateLimite
-      ? new Date(operation.dateLimite)
-      : operation.datePrevue
-        ? new Date(operation.datePrevue)
-        : null
-
-    const existant = lots.get(cle)
-    if (existant) {
-      existant.operations.push(operation)
-      if (echeance && (!existant.echeance || echeance < existant.echeance)) {
-        existant.echeance = echeance
-      }
-      continue
-    }
-
-    lots.set(cle, {
-      cle,
-      libelle,
-      type: operation.type,
-      fenetre: libelleFenetre(operation.fenetreDebut, operation.dateLimite),
-      echeance,
-      operations: [operation],
-    })
-  }
-
-  return [...lots.values()].sort((a, b) => {
-    if (a.echeance && b.echeance) return a.echeance.getTime() - b.echeance.getTime()
-    if (a.echeance) return -1
-    if (b.echeance) return 1
-    return b.operations.length - a.operations.length
-  })
-}
-
 export function CalendrierTab({ year }: CalendrierTabProps) {
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
@@ -330,9 +279,31 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   const [echec, setEchec] = React.useState({ chiffres: false, operations: false })
   const [tentative, setTentative] = React.useState(0)
   const reessayer = () => setTentative((n) => n + 1)
+  // Une opération cochée ou décochée dans la grille quitte ou rejoint les
+  // listes : on les relit, la dernière lecture demandée l'emporte.
+  const lectureOperations = React.useRef(0)
+  const relireOperations = React.useCallback(async () => {
+    const lecture = ++lectureOperations.current
+    try {
+      const res = await fetch("/api/arbres/operations?fait=false")
+      if (lecture !== lectureOperations.current) return
+      if (res.ok) setOperations(await res.json())
+      setEchec((e) => ({ ...e, operations: !res.ok }))
+    } catch {
+      if (lecture === lectureOperations.current) setEchec((e) => ({ ...e, operations: true }))
+    }
+  }, [])
+
+  /** Retire aussitôt ce qui vient d'être traité, puis relit : une lecture partie avant ne le ramène pas. */
+  const retirerOperations = React.useCallback((ids: number[]) => {
+    const traites = new Set(ids)
+    setOperations((prev) => prev.filter((operation) => !traites.has(operation.id)))
+    void relireOperations()
+  }, [relireOperations])
 
   React.useEffect(() => {
     async function fetchData() {
+      const lecture = ++lectureOperations.current
       setLoading(true)
       try {
         const [statsRes, opsRes, arbresRes] = await Promise.all([
@@ -341,7 +312,8 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           fetch("/api/arbres"),
         ])
 
-        setEchec({ chiffres: !statsRes.ok, operations: !opsRes.ok })
+        const recente = lecture === lectureOperations.current
+        setEchec((e) => ({ chiffres: !statsRes.ok, operations: recente ? !opsRes.ok : e.operations }))
         if (statsRes.ok) {
           setData(await statsRes.json())
         }
@@ -351,7 +323,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           // Le tri par statut est dérivé (voir `statutOperationArbre`) : une
           // fenêtre encore ouverte reste à faire, une fenêtre refermée n'est pas
           // un retard, une opération soldée disparaît des listes d'action.
-          setOperations(ops)
+          if (lecture === lectureOperations.current) setOperations(ops)
         }
 
         if (arbresRes.ok) {
@@ -417,7 +389,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   // rapprochés partaient tous les deux.
   const traitementEnCours = React.useRef(false)
   const traiterLot = React.useCallback(
-    async (lot: LotOperations, action: "fait" | "solder") => {
+    async (lot: Lot, action: "fait" | "solder") => {
       if (traitementEnCours.current) return
       traitementEnCours.current = true
       const ids = lot.operations.map((operation) => operation.id)
@@ -433,8 +405,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           throw new Error(payload?.error || "échec")
         }
         const { count } = await res.json()
-        const traites = new Set(ids)
-        setOperations((prev) => prev.filter((operation) => !traites.has(operation.id)))
+        retirerOperations(ids)
         setVersionCalendrier((v) => v + 1)
         toast({
           title:
@@ -457,14 +428,25 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         traitementEnCours.current = false
       }
     },
-    [toast]
+    [toast, retirerOperations]
   )
 
-  const solderToutesFenetresDepassees = React.useCallback(async () => {
-    const ids = lotsDepasses.flatMap((lot) => lot.operations.map((operation) => operation.id))
-    if (ids.length === 0) return
+  const saisonsDepassees = React.useMemo(() => lotsParSaison(lotsDepasses), [lotsDepasses])
+
+  /** Clôt UNE saison, celle qui est nommée : la liste réunit toutes les années. */
+  const solderSaison = React.useCallback(async ({ saison, lots, ids }: (typeof saisonsDepassees)[number]) => {
+    if (traitementEnCours.current) return
+    traitementEnCours.current = true
     setEnCours("tout-solder")
+    const nom = saison === null ? "sans date" : `${saison}`
     try {
+      const gestes = lots.slice(0, 5).map((lot) => `${lot.libelle} (${[lot.fenetre, effectifLot(lot)].filter(Boolean).join(", ")})`)
+      if (lots.length > 5) gestes.push(`et ${lots.length - 5} autre${lots.length > 6 ? "s" : ""} travaux`)
+      const accord = await confirmDialog(
+        `${ids.length > 1 ? `${ids.length} interventions seront closes` : "1 intervention sera close"} sans être notées comme faites : ${gestes.join(" ; ")}. Les autres années ne changent pas.`,
+        { title: `Solder la saison ${nom} ?`, confirmLabel: `Solder ${nom}`, variant: "warning" },
+      )
+      if (!accord) return
       const res = await fetch("/api/arbres/operations/bulk", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -475,12 +457,11 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         throw new Error(payload?.error || "échec")
       }
       const { count } = await res.json()
-      const traites = new Set(ids)
-      setOperations((prev) => prev.filter((operation) => !traites.has(operation.id)))
+      retirerOperations(ids)
       setVersionCalendrier((v) => v + 1)
       toast({
         title: `${count} ${count > 1 ? "opérations soldées" : "opération soldée"}`,
-        description: "Les fenêtres de cette saison sont closes ; le calendrier repart propre.",
+        description: `Saison ${nom} close. Ces travaux restent dans l'historique comme non réalisés.`,
       })
     } catch (err) {
       toast({
@@ -490,8 +471,13 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       })
     } finally {
       setEnCours(null)
+      traitementEnCours.current = false
     }
-  }, [lotsDepasses, toast])
+  }, [toast, retirerOperations])
+
+  // Arbres suivis en lot : un effectif et une espèce, ni type, ni âge, ni état par arbre.
+  const enLot = data?.stats.arbresEnLot ?? 0
+  const horsLots = enLot > 0 ? " Hors arbres suivis en lot." : ""
 
   // Lianes fruitières (kiwi, vigne) : type d'arbre à part entière depuis le 2026-10-19.
   const nbLianes = data?.stats.arbresLianes ?? 0
@@ -521,7 +507,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         body: JSON.stringify({ fait: true, date: new Date().toISOString() }),
       })
       if (res.ok) {
-        setOperations((prev) => prev.filter((o) => o.id !== op.id))
+        retirerOperations([op.id])
         setVersionCalendrier((v) => v + 1)
         toast({ title: "Fait !" })
         // Traitement coché « fait » sans délai : on le demande sur place.
@@ -556,6 +542,11 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           </CardHeader>
           <CardContent className="pb-3 px-4">
             <p className={`text-xs ${kpiSubtleClass("neutre")}`}>{data?.stats.arbresProductifs || 0} fruitiers productifs</p>
+            {enLot > 0 && (
+              <p className={`text-xs ${kpiSubtleClass("neutre")}`}>
+                dont {enLot} en lot ({data?.stats.nbLots} lot{(data?.stats.nbLots ?? 0) > 1 ? "s" : ""})
+              </p>
+            )}
             {/* Fix verger 2026-05-31 (bug #2) — Rend explicite l'écart entre
                 le total verger (tous les arbres) et la liste Parcelles (arbres
                 rattachés à une parcelle) : N arbre(s) orphelin(s) sans
@@ -594,6 +585,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
             <p className={`text-xs ${kpiSubtleClass("neutre")}`}>
               + {data?.stats.arbresPetitsFruits || 0} petits fruits
               {nbLianes > 0 ? `, ${nbLianes} liane${nbLianes > 1 ? "s" : ""}` : ""}
+              {enLot > 0 ? " (hors lots)" : ""}
             </p>
           </CardContent>
         </Card>
@@ -653,7 +645,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                   Pyramide d&apos;âge des arbres
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  Tranches d&apos;âge des fruitiers, petits fruits et lianes (basé sur la date de plantation)
+                  Tranches d&apos;âge des fruitiers, petits fruits et lianes (basé sur la date de plantation).{horsLots}
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -724,7 +716,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                   Top espèces du verger
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  Répartition par nombre d&apos;arbres
+                  Répartition par nombre d&apos;arbres.{horsLots}
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -783,7 +775,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       )}
 
       {/* Calendrier des operations */}
-      <VergerCalendarView year={year} rafraichir={versionCalendrier} />
+      <VergerCalendarView year={year} rafraichir={versionCalendrier} onToggleFait={relireOperations} />
 
       {/* Calendrier d'entretien par espece */}
       {especesUtilisateur.length > 0 && (
@@ -1036,7 +1028,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                 {compteurs.depassees > 1 ? "s" : ""} des tâches ; elle
                 {compteurs.depassees > 1 ? "s reviendront" : " reviendra"} à la prochaine fenêtre.
               </p>
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 <Button
                   variant="ghost"
                   size="sm"
@@ -1051,15 +1043,18 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                   )}
                   Détail
                 </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={!peutEcrire || enCours !== null}
-                  onClick={solderToutesFenetresDepassees}
-                >
-                  <Archive className="h-4 w-4 mr-1" />
-                  {enCours === "tout-solder" ? "Traitement…" : "Solder la saison"}
-                </Button>
+                {saisonsDepassees.map((s) => (
+                  <Button
+                    key={s.saison ?? "sans-date"}
+                    size="sm"
+                    variant="outline"
+                    disabled={!peutEcrire || enCours !== null}
+                    onClick={() => solderSaison(s)}
+                  >
+                    <Archive className="h-4 w-4 mr-1" />
+                    Solder {s.saison ?? "sans date"} ({s.ids.length})
+                  </Button>
+                ))}
               </div>
             </div>
             {fenetresDepasseesDepliees && (
