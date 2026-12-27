@@ -96,7 +96,8 @@ describe.runIf(!!url)('recherche B4/B5 — PostgreSQL gleba_tests', () => {
       expect(identifiants(items, 'Récolte')).toEqual([0, 1, 2].map(i => `recolte-${recoltes[i]}`).sort())
       expect(identifiants(items, 'Variété')).toEqual(varietes.slice(0, 3).map(id => `variete-${id}`).sort())
       // L'espèce du compte, la partagée et l'officielle ; jamais la privée d'un autre.
-      expect(identifiants(items, 'Espèce')).toEqual(especes.slice(0, 3).map(id => `espece-${id}`).sort())
+      // Le référentiel des migrations apporte aussi son propre « Épinard ».
+      expect(identifiants(items, 'Espèce').filter(id => id.includes(prefixe))).toEqual(especes.slice(0, 3).map(id => `espece-${id}`).sort())
       expect(JSON.stringify(items)).not.toMatch(/confidentiel|interdit|réservé/)
     }
   })
