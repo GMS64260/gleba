@@ -1431,7 +1431,7 @@ function AnimauxSubTab({ year }: { year: number }) {
                 {animalSubmitError && (
                   <p role="alert" className="mr-auto text-sm text-red-600">{animalSubmitError}</p>
                 )}
-                <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)} disabled={isSavingAnimal}>Annuler</Button>
+                <Button type="button" variant="outline" onClick={() => { setIsDialogOpen(false); resetAnimalForm() }} disabled={isSavingAnimal}>Annuler</Button>
                 {/* QA cmsw8xwgi — le bouton n'est plus désactivé sur un
                     formulaire incomplet : un clic sur un bouton disabled est
                     totalement muet (le title n'est pas restitué). handleSubmit
@@ -2471,7 +2471,7 @@ function LotsSubTab() {
                   </div>
                 )}
                 <div className="flex justify-end gap-2 pt-4">
-                  <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>Annuler</Button>
+                  <Button type="button" variant="outline" onClick={() => { setIsDialogOpen(false); resetLotForm() }}>Annuler</Button>
                   <Button type="submit" disabled={isSavingLot}>
                     {isSavingLot ? "Enregistrement..." : editingLotId ? "Mettre à jour" : "Créer"}
                   </Button>

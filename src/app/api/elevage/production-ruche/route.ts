@@ -185,6 +185,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       data: lecture.data,
       stats: lecture.stats,
+      aVenir: lecture.aVenir,
       stocks: lecture.stocks,
       mouvements: [...sortiesParOperation.values()].slice(0, 50),
       lots: lots.filter(estLotApicole),

@@ -1,5 +1,6 @@
 "use client"
 
+import { convientAuProfilRation } from "@/lib/elevage/ration-lot"
 import { useDevise } from "@/hooks/use-devise"
 
 /**
@@ -47,7 +48,7 @@ type Aliment = {
   proteines: number | null
 }
 
-type LotOption = { id: number; nom: string | null; especeAnimale?: { nom?: string } }
+type LotOption = { id: number; nom: string | null; especeAnimale?: { id?: string; nom?: string } }
 type CompositionLigne = { alimentId: string; quantiteKg: number }
 type RationEnregistree = {
   id: string
@@ -162,6 +163,8 @@ export function RationSubTab() {
     if (profil === profilEspece) return
     setProfilEspece(profil)
     setPoids(null)
+    // Le lot de chèvres ne suit pas une ration devenue celle des volailles.
+    setLotId((id) => { const lot = lots.find((l) => String(l.id) === id); return lot && !convientAuProfilRation(lot, profil) ? "" : id })
     if (estProfilRuminant(profil)) setTb(tauxButyreuxReference(profil))
   }
 
@@ -466,7 +469,9 @@ export function RationSubTab() {
               <Input placeholder="Nom (ex. Laitières en prod.)" aria-label="Nom du plan" value={nom} onChange={(e) => setNom(e.target.value)} className="sm:col-span-2" />
               <select aria-label="Lot" className="h-10 rounded-md border border-slate-300 px-2 bg-white text-sm" value={lotId} onChange={(e) => setLotId(e.target.value)}>
                 <option value="">Sans lot</option>
-                {lots.map((l) => <option key={l.id} value={l.id}>{l.nom || `Lot #${l.id}`}</option>)}
+                {lots.filter((l) => convientAuProfilRation(l, profilEspece)).map((l) => <option key={l.id} value={l.id}>{l.nom || `Lot #${l.id}`}</option>)}
+                {/* Plan ancien : son lot reste nommé, même s'il n'est plus proposable. */}
+                {lots.filter((l) => String(l.id) === lotId && !convientAuProfilRation(l, profilEspece)).map((l) => <option key={l.id} value={l.id}>{l.nom || `Lot #${l.id}`} (autre espèce que ce profil)</option>)}
               </select>
               <select aria-label="Stade" className="h-10 rounded-md border border-slate-300 px-2 bg-white text-sm" value={stade} onChange={(e) => setStade(e.target.value)}>
                 {STADES.map((s) => <option key={s.v} value={s.v}>{s.l}</option>)}

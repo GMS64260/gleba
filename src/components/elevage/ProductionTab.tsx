@@ -69,6 +69,9 @@ import { labelStatutLot, labelUnite } from "@/lib/elevage/labels"
 import { confirmDialog } from "@/lib/global-dialog"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { symboleDevise, formatMontantDevise, demainLocalISO, todayLocalISO, formatNombre } from '@/lib/format-utils'
+import { estAbattable, motifCarcasseTropLourde } from '@/lib/elevage/abattage-regles'
+import { SuiteListe } from '@/components/ui/suite-liste'
+import { PAS_LISTE } from '@/lib/api/plafond-liste'
 import { tauxTvaVenteProduitParDefaut } from '@/lib/elevage/produits-ruche'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { exigerReponse, LISTE_NON_CHARGEE, listeVide } from "@/lib/elevage/liste-non-chargee"
@@ -299,6 +302,8 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
   const { toast } = useToast()
   const [isLoading, setIsLoading] = React.useState(true)
   const [productions, setProductions] = React.useState<Production[]>([])
+  const [limite, setLimite] = React.useState(PAS_LISTE)
+  const [totalLignes, setTotalLignes] = React.useState(0)
   const [nonCharge, setNonCharge] = React.useState(false)
   const [lots, setLots] = React.useState<LotVolaille[]>([])
   const [stats, setStats] = React.useState<OeufsStats | null>(null)
@@ -364,7 +369,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
       // l'utilisateur ; le tri remonte les actifs en premier, puis les
       // terminés/réformés avec un indicateur de statut visible.
       const [prodRes, lotsRes, statsRes, stockRes] = await Promise.all([
-        fetch(`/api/elevage/production-oeufs?limit=500&annee=${effectiveYear}`),
+        fetch(`/api/elevage/production-oeufs?limit=${limite}&annee=${effectiveYear}`),
         fetch('/api/elevage/lots'),
         fetch(`/api/elevage/stats?annee=${effectiveYear}`),
         fetch('/api/elevage/stock-oeufs'),
@@ -373,6 +378,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
       if (prodRes.ok) {
         const result = await prodRes.json()
         setProductions(result.data)
+        setTotalLignes(result.meta?.total ?? result.data.length)
         setStats(result.stats)
       }
       if (lotsRes.ok) {
@@ -935,7 +941,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                   // long débordait à gauche du dialogue.
                   <p role="alert" className="min-w-0 basis-full break-words text-sm text-red-600 sm:mr-auto sm:basis-auto">{productionSubmitError}</p>
                 )}
-                <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)} disabled={isSubmittingProd}>Annuler</Button>
+                <Button type="button" variant="outline" onClick={() => { setIsDialogOpen(false); resetForm() }} disabled={isSubmittingProd}>Annuler</Button>
                 {/* Bug feedback testeur 2026-05-26 (cmploo6ye) — désactiver
                     le bouton pendant l'envoi pour éviter un double POST qui
                     crée une ligne fantôme. */}
@@ -1183,6 +1189,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
               </TableBody>
             </Table>
           )}
+          {!isLoading && <SuiteListe affichees={productions.length} total={totalLignes} nom="collectes" onSuite={() => setLimite((n) => n + PAS_LISTE)} />}
         </CardContent>
       </Card>
 
@@ -1303,6 +1310,8 @@ function VentesSubTab({ year }: { year?: number } = {}) {
   const anneeExercice = year ?? new Date().getFullYear()
   const [periode, setPeriode] = React.useState<PeriodeListe>("exercice")
   const [ventes, setVentes] = React.useState<Vente[]>([])
+  const [limite, setLimite] = React.useState(PAS_LISTE)
+  const [totalLignes, setTotalLignes] = React.useState(0)
   const [nonCharge, setNonCharge] = React.useState(false)
   const [stats, setStats] = React.useState<{ totalVentes: number; nbVentes: number } | null>(null)
   const [isDialogOpen, setIsDialogOpen] = React.useState(false)
@@ -1376,11 +1385,12 @@ function VentesSubTab({ year }: { year?: number } = {}) {
     const numero = ++demandeVentes.current
     if (squelette) setIsLoading(true)
     try {
-      const response = await fetch(`/api/elevage/ventes?limit=500&${parametreAnnee(periode, anneeExercice)}`)
+      const response = await fetch(`/api/elevage/ventes?limit=${limite}&${parametreAnnee(periode, anneeExercice)}`)
       exigerReponse(response)
       const result = await response.json()
       if (numero !== demandeVentes.current) return
       setVentes(result.data)
+      setTotalLignes(result.meta?.total ?? result.data.length)
       setStats(result.stats)
       setNonCharge(false)
     } catch {
@@ -1395,7 +1405,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
     } finally {
       if (numero === demandeVentes.current) setIsLoading(false)
     }
-  }, [toast, periode, anneeExercice])
+  }, [toast, periode, anneeExercice, limite])
   const fetchData = React.useCallback(() => lireVentes(true), [lireVentes])
   const relireApresReglement = React.useCallback(() => { void lireVentes(false) }, [lireVentes])
 
@@ -1526,7 +1536,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
         title: "Vente enregistrée",
         description: [
           `${formData.cessionGratuite ? "Cession à titre gratuit" : formatMontant(total)}.`,
-          periode === "exercice" && rangeeAilleurs(formData.date, anneeExercice),
+          (periode === "exercice" && rangeeAilleurs(formData.date, anneeExercice)) || plusBasDansLaListe(ventes, totalLignes, formData.date),
         ].filter(Boolean).join(" "),
       })
       // Review caprin 2026-07-22 — alerte délai d'attente lait sur vente de lait cru.
@@ -1742,7 +1752,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
                 onChange={(changement) => setFormData(f => ({ ...f, ...changement }))}
               />
               <div className="flex justify-end gap-2 pt-4">
-                <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>Annuler</Button>
+                <Button type="button" variant="outline" onClick={() => { setIsDialogOpen(false); resetForm() }}>Annuler</Button>
                 {/* Ticket cmsog7lrc — pas de soumission sans animal pour ce type. */}
                 <Button type="submit" disabled={isSubmittingVente || (editingId === null && formData.type === 'animal_vivant' && !formData.animalId)}>
                   {isSubmittingVente ? "Enregistrement..." : editingId ? "Mettre à jour" : "Enregistrer"}
@@ -1808,6 +1818,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
               </TableBody>
             </Table>
           )}
+          {!isLoading && <SuiteListe affichees={ventes.length} total={totalLignes} nom="ventes" onSuite={() => setLimite((n) => n + PAS_LISTE)} />}
         </CardContent>
       </Card>
     </div>
@@ -1838,8 +1849,14 @@ interface Abattage {
 
 // `effectifCollectif` (têtes anonymes, plafond d'un abattage de lot) est servi
 // par GET /api/elevage/lots ; repli sur le compteur stocké pour un lot non enrichi.
-interface LotActif { id: number; nom: string | null; quantiteActuelle: number; effectifCollectif?: number; especeAnimale: { nom: string } }
+interface LotActif { id: number; nom: string | null; quantiteActuelle: number; effectifCollectif?: number; especeAnimale: { id: string; nom: string; production?: string | null; productions?: string[] | null } }
 const partCollectiveLotActif = (lot: LotActif) => lot.effectifCollectif ?? lot.quantiteActuelle
+
+/** Ligne enregistrée plus ancienne que la dernière affichée : dire où elle est, sinon on la croit perdue et on la ressaisit. */
+const plusBasDansLaListe = (lignes: { date: string }[], total: number, jour: string) =>
+  total > lignes.length && lignes.length > 0 && jour < (jourCivilStocke(lignes[lignes.length - 1].date) ?? "")
+    ? "Elle est plus ancienne que les lignes affichées : « Afficher plus », au bas de la liste, la montre."
+    : null
 
 const DEST_LABELS: Record<string, string> = {
   auto_consommation: "Auto-consommation",
@@ -1868,6 +1885,8 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
   const anneeExercice = year ?? new Date().getFullYear()
   const [periode, setPeriode] = React.useState<PeriodeListe>("exercice")
   const [abattages, setAbattages] = React.useState<Abattage[]>([])
+  const [limite, setLimite] = React.useState(PAS_LISTE)
+  const [totalLignes, setTotalLignes] = React.useState(0)
   const [nonCharge, setNonCharge] = React.useState(false)
   const [lots, setLots] = React.useState<LotActif[]>([])
   const [isDialogOpen, setIsDialogOpen] = React.useState(false)
@@ -1918,11 +1937,12 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
     setIsLoading(true)
     try {
       const [abatRes, lotsRes] = await Promise.all([
-        fetch(`/api/elevage/abattages?limit=500&${parametreAnnee(periode, anneeExercice)}`),
+        fetch(`/api/elevage/abattages?limit=${limite}&${parametreAnnee(periode, anneeExercice)}`),
         fetch('/api/elevage/lots?statut=actif'),
       ])
-      if (abatRes.ok) { const r = await abatRes.json(); setAbattages(r.data) }
-      if (lotsRes.ok) setLots((await lotsRes.json()).data)
+      if (abatRes.ok) { const r = await abatRes.json(); setAbattages(r.data); setTotalLignes(r.meta?.total ?? r.data.length) }
+      // Une ruche ne s'abat pas : le rucher n'est pas proposé (la route le refuse aussi).
+      if (lotsRes.ok) setLots(((await lotsRes.json()).data as LotActif[]).filter(estAbattable))
       exigerReponse(abatRes)
       setNonCharge(false)
     } catch {
@@ -1932,7 +1952,7 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
     } finally {
       setIsLoading(false)
     }
-  }, [toast, periode, anneeExercice])
+  }, [toast, periode, anneeExercice, limite])
 
   React.useEffect(() => { fetchData() }, [fetchData])
 
@@ -2002,6 +2022,15 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
       toast({ title: "Sélectionnez un lot", variant: "destructive" })
       return
     }
+    const poidsVif = lireNombreSaisi(formData.poidsVif)
+    const poidsCarcasse = lireNombreSaisi(formData.poidsCarcasse)
+    const refusPoids = Number.isNaN(poidsVif) || Number.isNaN(poidsCarcasse)
+      ? "Un des deux poids est illisible. Exemple de saisie : 12,5"
+      : motifCarcasseTropLourde(poidsVif, poidsCarcasse)
+    if (refusPoids) {
+      toast({ variant: "destructive", title: "Poids à vérifier", description: refusPoids })
+      return
+    }
     setIsSubmittingAbattage(true)
     try {
       const isEdit = editingId !== null
@@ -2010,8 +2039,8 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
         lotId: submittedLotId ? parseInt(submittedLotId) : null,
         date: formData.date,
         quantite: formData.quantite ? parseInt(formData.quantite) : 1,
-        poidsVif: lireNombreSaisi(formData.poidsVif),
-        poidsCarcasse: lireNombreSaisi(formData.poidsCarcasse),
+        poidsVif,
+        poidsCarcasse,
         destination: formData.destination,
         prixVente: formData.destination === 'vente' ? lireNombreSaisi(formData.prixVente) : null,
         lieu: formData.lieu || null,
@@ -2039,7 +2068,7 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
       }
       toast({
         title: isEdit ? "Abattage mis à jour" : "Abattage enregistré",
-        description: (periode === "exercice" && rangeeAilleurs(formData.date, anneeExercice)) || undefined,
+        description: (periode === "exercice" && rangeeAilleurs(formData.date, anneeExercice)) || plusBasDansLaListe(abattages, totalLignes, formData.date) || undefined,
       })
       setIsDialogOpen(false)
       resetForm()
@@ -2230,7 +2259,7 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
               </div>
               <div className="space-y-2"><Label>Notes</Label><Textarea rows={2} value={formData.notes} onChange={(e) => setFormData(f => ({ ...f, notes: e.target.value }))} placeholder="Remarques (découpe, congélation…)" /></div>
               <div className="flex justify-end gap-2 pt-4">
-                <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>Annuler</Button>
+                <Button type="button" variant="outline" onClick={() => { setIsDialogOpen(false); resetForm() }}>Annuler</Button>
                 <Button type="submit" disabled={isSubmittingAbattage}>
                   {isSubmittingAbattage ? "Enregistrement..." : editingId ? "Mettre à jour" : "Enregistrer"}
                 </Button>
@@ -2304,6 +2333,7 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
               </TableBody>
             </Table>
           )}
+          {!isLoading && <SuiteListe affichees={abattages.length} total={totalLignes} nom="abattages" onSuite={() => setLimite((n) => n + PAS_LISTE)} />}
         </CardContent>
       </Card>
     </div>

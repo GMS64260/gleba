@@ -14,6 +14,7 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { lireAnnee } from '@/lib/api/annee'
+import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import { createVenteFromAbattage, deleteAutoEntry } from '@/lib/auto-compta'
 import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
@@ -24,6 +25,7 @@ import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { Prisma } from '@prisma/client'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
 import { jourChange, refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
+import { MESSAGE_RUCHE_NON_ABATTABLE, estAbattable, motifCarcasseTropLourde } from '@/lib/elevage/abattage-regles'
 import { verifierAttenteViande } from '@/lib/elevage/attente-viande'
 import { JOUR_SEUL } from '@/lib/elevage/date-soin'
 import { apresDemain, MESSAGE_ABATTAGE_FUTUR } from '@/lib/interventions/date-realisee'
@@ -38,6 +40,7 @@ const LOT_ABATTAGE_SELECT = {
   statut: true,
   nom: true,
   dateArrivee: true,
+  especeAnimale: { select: { id: true, nom: true, production: true, productions: true, categorieReglementaire: true } },
 } satisfies Prisma.LotAnimauxSelect
 
 /**
@@ -146,7 +149,7 @@ export async function GET(request: NextRequest) {
     const dateDebut = searchParams.get('dateDebut')
     const dateFin = searchParams.get('dateFin')
     const destination = searchParams.get('destination')
-    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), 1000)
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), PLAFOND_LISTE)
     // Revue 2026-09-28 : `annee=all` pour la liste de gestion d'un historique.
     const { annee, bornes } = lireAnnee(searchParams)
 
@@ -161,7 +164,7 @@ export async function GET(request: NextRequest) {
 
     const abattages = await prisma.abattage.findMany({
       where,
-      orderBy: { date: 'desc' },
+      orderBy: [{ date: 'desc' }, { id: 'desc' }],
       take: limit,
       include: {
         animal: {
@@ -195,7 +198,7 @@ export async function GET(request: NextRequest) {
         revenusVente: vendus._sum.prixVente || 0,
         nbAbattages: stats._count,
       },
-      meta: { year: annee, total: abattages.length },
+      meta: { year: annee, total: stats._count, affiches: abattages.length },
     })
   } catch (error) {
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
@@ -225,6 +228,8 @@ export async function POST(request: NextRequest) {
     const { animalId, lotId, date, quantite, poidsVif, poidsCarcasse, destination, prixVente, lieu, nEtablissementDestination, notes } = parsed.data
     const dateAbattage = date || new Date()
     if (apresDemain(dateAbattage)) return NextResponse.json({ error: MESSAGE_ABATTAGE_FUTUR, champ: 'date' }, { status: 422 })
+    const refusPoids = motifCarcasseTropLourde(poidsVif, poidsCarcasse)
+    if (refusPoids) return NextResponse.json({ error: refusPoids, champ: 'poidsCarcasse' }, { status: 422 })
     const overrideCoherence = (body as { overrideCoherence?: boolean })?.overrideCoherence === true
 
     // Transaction pour mettre à jour l'animal/lot
@@ -235,8 +240,9 @@ export async function POST(request: NextRequest) {
       if (animalId) {
         if (quantite !== 1) throw new ErreurElevage('Un abattage individuel porte sur un seul animal.', 400)
         await tx.$queryRaw`SELECT id FROM animaux WHERE id = ${animalId} AND user_id = ${session.user.id} FOR UPDATE`
-        const animal = await tx.animal.findFirst({ where: { id: animalId, userId: session.user.id } })
+        const animal = await tx.animal.findFirst({ where: { id: animalId, userId: session.user.id }, include: { especeAnimale: { select: { id: true, nom: true, production: true, productions: true, categorieReglementaire: true } } } })
         if (!animal) throw new ErreurElevage('Animal introuvable', 404)
+        if (!estAbattable(animal)) throw new ErreurElevage(MESSAGE_RUCHE_NON_ABATTABLE, 422, 'RUCHE_NON_ABATTABLE')
         if (animal.statut !== 'actif') throw new ErreurElevage("Cet animal n'est plus actif. Rechargez le cheptel.")
         if (lotId && animal.lotId !== lotId) throw new ErreurElevage("Cet animal n'appartient pas au lot indiqué.", 400)
         refuserSortieAvantEntree(dateAbattage, animal, { evenement: 'Abattage', sujet: "de l'animal" })
@@ -245,6 +251,7 @@ export async function POST(request: NextRequest) {
         await tx.$queryRaw`SELECT id FROM lots_animaux WHERE id = ${lotId} AND user_id = ${session.user.id} FOR UPDATE`
         const lot = await tx.lotAnimaux.findFirst({ where: { id: lotId, userId: session.user.id }, select: LOT_ABATTAGE_SELECT })
         if (!lot) throw new ErreurElevage('Lot introuvable', 404)
+        if (!estAbattable(lot)) throw new ErreurElevage(MESSAGE_RUCHE_NON_ABATTABLE, 422, 'RUCHE_NON_ABATTABLE')
         // Jamais contournable : le registre d'élevage imprime ces deux dates.
         refuserSortieAvantEntree(dateAbattage, lot, { evenement: 'Abattage', sujet: 'du lot' })
         if (!overrideCoherence && !animalId) {
@@ -425,6 +432,13 @@ export async function PATCH(request: NextRequest) {
         )
       }
       updateData[champ] = lu.valeur
+    }
+    // Seulement si un poids change : une ligne ancienne incohérente reste corrigeable ailleurs.
+    if (updateData.poidsVif !== undefined || updateData.poidsCarcasse !== undefined) {
+      const vif = updateData.poidsVif !== undefined ? updateData.poidsVif : existing.poidsVif
+      const carcasse = updateData.poidsCarcasse !== undefined ? updateData.poidsCarcasse : existing.poidsCarcasse
+      const refusPoids = vif === existing.poidsVif && carcasse === existing.poidsCarcasse ? null : motifCarcasseTropLourde(vif, carcasse)
+      if (refusPoids) return NextResponse.json({ error: refusPoids, champ: 'poidsCarcasse' }, { status: 422 })
     }
     if (destination !== undefined) {
       const lue = typeof destination === 'string' ? destination.trim().toLowerCase() : ''

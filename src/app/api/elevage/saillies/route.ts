@@ -17,7 +17,7 @@ import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVersionLue } from '@/lib/api/version-fiche'
 import { Prisma } from '@prisma/client'
 import { saillieSchema, updateSaillieSchema } from '@/lib/validations/saillie'
-import { jourChange, motifSaillieAvantNaissance } from '@/lib/elevage/chronologie'
+import { jourChange, motifSaillieApresSuites, motifSaillieAvantNaissance } from '@/lib/elevage/chronologie'
 import { peuventSeReproduire } from '@/lib/elevage/espece-base'
 import {
   dateMiseBasAttendue,
@@ -213,7 +213,7 @@ export async function PATCH(request: NextRequest) {
       include: {
         femelle: { include: { especeAnimale: true } },
         male: { select: { dateNaissance: true, especeAnimaleId: true } },
-        miseBas: { select: { id: true } },
+        miseBas: { select: { id: true, date: true } },
       },
     })
     if (!existing) return NextResponse.json({ error: 'Saillie non trouvée' }, { status: 404 })
@@ -277,6 +277,13 @@ export async function PATCH(request: NextRequest) {
       (jourModifie || nouvelleFemelle ? motifSaillieAvantNaissance(date, femelle, 'femelle') : null) ??
       (updates.maleId !== null && (jourModifie || nouveauMale) ? motifSaillieAvantNaissance(date, nouveauMale ?? existing.male, 'mâle') : null)
     if (refusAge) return NextResponse.json({ error: refusAge, champ: 'date' }, { status: 422 })
+    // La mise-bas liée et la gestation constatée suivent la saillie : la redater
+    // après elles laissait un terme calculé six mois après la naissance.
+    const refusSuites = jourModifie ? motifSaillieApresSuites(date, {
+      miseBas: existing.miseBas?.date,
+      gestation: updates.confirmationGestation !== undefined ? updates.confirmationGestation : existing.confirmationGestation,
+    }) : null
+    if (refusSuites) return NextResponse.json({ error: refusSuites, champ: 'date' }, { status: 422 })
 
     const data: Prisma.SaillieUncheckedUpdateInput = { ...updates }
     if (updates.confirmationGestation && existing.statut === 'En attente') {

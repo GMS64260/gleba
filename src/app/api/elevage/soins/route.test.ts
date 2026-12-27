@@ -523,14 +523,29 @@ describe('soins planifies et temps attente lait', () => {
   })
 
   it('rend le nombre réel de soins de la période quand la liste est tronquée', async () => {
-    const soin = { id: 1, date: new Date('2026-07-21'), animal: null, lot: null }
-    mocks.soinFindMany.mockResolvedValue([soin, { ...soin, id: 2 }])
-    mocks.soinCount.mockResolvedValue(600)
+    const soins = Array.from({ length: 600 }, (_, i) => ({ id: i + 1, fait: true, date: new Date('2026-07-21'), datePrevue: null, animal: null, lot: null }))
+    mocks.soinFindMany.mockImplementation(async ({ where }: { where: { id?: { in: number[] } } }) => soins.filter((s) => !where.id || where.id.in.includes(s.id)))
 
     const response = await GET(new NextRequest('http://localhost/api/elevage/soins?annee=2026&limit=2'))
     const { meta } = await response.json()
 
     expect(meta).toMatchObject({ total: 600, affiches: 2 })
+  })
+
+  // Fiche du 2026-12-27 : un parage du 3 janvier 2027 sortait en 2026 et manquait en 2027.
+  it('range un soin à faire à son échéance, un soin fait à son jour', async () => {
+    const lignes = [
+      { id: 1, fait: false, date: new Date('2026-12-27'), datePrevue: new Date('2027-01-03'), animal: null, lot: null },
+      { id: 2, fait: true, date: new Date('2027-01-02'), datePrevue: new Date('2026-12-20'), animal: null, lot: null },
+      { id: 3, fait: false, date: new Date('2027-01-10'), datePrevue: null, animal: null, lot: null },
+    ]
+    mocks.soinFindMany.mockResolvedValue(lignes)
+    const response = await GET(new NextRequest('http://localhost/api/elevage/soins?annee=2027'))
+    expect((await response.json()).data.map((s: { id: number }) => s.id)).toEqual([3, 1, 2])
+    const periode = { gte: new Date(2027, 0, 1), lte: new Date(2027, 11, 31, 23, 59, 59) }
+    expect(mocks.soinFindMany.mock.calls[0][0].where.AND).toEqual([{ OR: [
+      { fait: true, date: periode }, { fait: false, datePrevue: periode }, { fait: false, datePrevue: null, date: periode },
+    ] }])
   })
 
   it("le carnet historique garde les soins d'un animal sorti", async () => {

@@ -16,6 +16,7 @@ import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFicheP
 import { enrichirVentesElevageReglements } from '@/lib/comptabilite/projection-reglements'
 import { Prisma, type VenteProduit } from '@prisma/client'
 import { lireAnnee } from '@/lib/api/annee'
+import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import {
   StockFromageError,
   refusVenteFromage,
@@ -77,7 +78,7 @@ export async function GET(request: NextRequest) {
     const type = searchParams.get('type')
     const dateDebut = searchParams.get('dateDebut')
     const dateFin = searchParams.get('dateFin')
-    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), 1000)
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), PLAFOND_LISTE)
     // Revue 2026-09-28 : `annee=all` pour la liste de gestion d'un historique.
     const { annee, bornes } = lireAnnee(searchParams)
 
@@ -98,7 +99,7 @@ export async function GET(request: NextRequest) {
 
     const ventes = await prisma.venteProduit.findMany({
       where,
-      orderBy: { date: 'desc' },
+      orderBy: [{ date: 'desc' }, { id: 'desc' }],
       take: limit,
       include: {
         destination: true,
@@ -141,7 +142,7 @@ export async function GET(request: NextRequest) {
           return { ...s, quantite: unites.length === 1 ? s.quantiteParUnite[unites[0]] : null, unite: unites.length === 1 ? unites[0] : null }
         }),
       },
-      meta: { year: annee, total: ventes.length },
+      meta: { year: annee, total: stats._count, affiches: ventes.length },
     })
   } catch (error) {
     const conflitCaisse = messageConflitStockCaisse(error)

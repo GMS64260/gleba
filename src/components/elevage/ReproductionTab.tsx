@@ -67,6 +67,8 @@ import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 import { useAnneeSousOnglet } from "@/hooks/use-annee-sous-onglet"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
+import { PAS_LISTE } from "@/lib/api/plafond-liste"
+import { SuiteListe } from "@/components/ui/suite-liste"
 import { exigerReponse, LISTE_NON_CHARGEE, listeVide } from "@/lib/elevage/liste-non-chargee"
 
 // ============================================================
@@ -804,6 +806,8 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
   const [isLoading, setIsLoading] = React.useState(true)
   const filiereSel = useFiliereSelection()
   const [naissances, setNaissances] = React.useState<Naissance[]>([])
+  const [limite, setLimite] = React.useState(PAS_LISTE)
+  const [totalLignes, setTotalLignes] = React.useState(0)
   const [nonCharge, setNonCharge] = React.useState(false)
   const [femelles, setFemelles] = React.useState<AnimalFemelle[]>([])
   // Lots actifs pour rattacher une portée (élevage en lot, cmpm79lql)
@@ -1034,7 +1038,7 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
       const [naissRes, animauxRes, lotsRes, sailliesRes] = await Promise.all([
         // Revue 2026-09-28 — `year` était reçu mais ignoré : 100 naissances les
         // plus récentes toutes années, troncature silencieuse au-delà.
-        fetch(year ? `/api/elevage/naissances?annee=${year}&limit=500` : '/api/elevage/naissances?limit=500'),
+        fetch(`/api/elevage/naissances?limit=${limite}${year ? `&annee=${year}` : ''}`),
         fetch('/api/elevage/animaux?sexe=femelle'),
         fetch('/api/elevage/lots?statut=actif'),
         fetch('/api/elevage/saillies'),
@@ -1043,6 +1047,7 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
       if (naissRes.ok) {
         const result = await naissRes.json()
         setNaissances(result.data)
+        setTotalLignes(result.stats?.totalNaissances ?? result.data.length)
       }
       if (animauxRes.ok) {
         const result = await animauxRes.json()
@@ -1085,7 +1090,7 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
     } finally {
       setIsLoading(false)
     }
-  }, [toast, year])
+  }, [toast, year, limite])
 
   React.useEffect(() => { fetchData() }, [fetchData])
 
@@ -1694,7 +1699,7 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
                 {naissanceSubmitError && (
                   <p role="alert" className="mr-auto text-sm text-red-600">{naissanceSubmitError}</p>
                 )}
-                <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)} disabled={isSavingNaissance}>Annuler</Button>
+                <Button type="button" variant="outline" onClick={() => { setIsDialogOpen(false); resetNaissForm() }} disabled={isSavingNaissance}>Annuler</Button>
                 <Button type="submit" disabled={isSavingNaissance}>
                   {isSavingNaissance ? "Enregistrement…" : editingNaissId ? "Mettre à jour" : "Enregistrer"}
                 </Button>
@@ -1823,6 +1828,7 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
               </TableBody>
             </Table>
           )}
+          {!isLoading && <SuiteListe affichees={naissances.length} total={totalLignes} nom="naissances" onSuite={() => setLimite((n) => n + PAS_LISTE)} />}
         </CardContent>
       </Card>
     </div>

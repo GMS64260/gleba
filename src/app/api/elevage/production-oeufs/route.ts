@@ -8,6 +8,7 @@
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { NextRequest, NextResponse } from 'next/server'
 import { lireAnnee } from '@/lib/api/annee'
+import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
@@ -120,7 +121,7 @@ export async function GET(request: NextRequest) {
     const animalId = searchParams.get('animalId')
     const dateDebut = searchParams.get('dateDebut')
     const dateFin = searchParams.get('dateFin')
-    const limit = parseInt(searchParams.get('limit') || '100')
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), PLAFOND_LISTE)
     const { annee, bornes } = lireAnnee(searchParams)
 
     const date: Prisma.DateTimeFilter = { ...bornes }
@@ -132,7 +133,7 @@ export async function GET(request: NextRequest) {
 
     const productions = await prisma.productionOeuf.findMany({
       where,
-      orderBy: { date: 'desc' },
+      orderBy: [{ date: 'desc' }, { id: 'desc' }],
       take: limit,
       include: {
         lot: {
@@ -167,7 +168,11 @@ export async function GET(request: NextRequest) {
         sales: stats._sum.sales || 0,
         nbEnregistrements: stats._count,
       },
-      meta: { year: annee, total: productions.length },
+      meta: {
+        year: annee,
+        total: productions.length < limit ? productions.length : await prisma.productionOeuf.count({ where }),
+        affiches: productions.length,
+      },
     })
   } catch (error) {
     const conflitCaisse = messageConflitStockCaisse(error)

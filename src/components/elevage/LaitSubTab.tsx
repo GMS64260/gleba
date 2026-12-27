@@ -1731,13 +1731,26 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
   // cochée. Sans traite saisie, aucun lot n'entrait en cave et aucune vente de
   // fromage n'était possible.
   const [volumeSansCollecte, setVolumeSansCollecte] = React.useState("")
-  const volumeFabrication = selection.size > 0 ? volumeSelection : Math.max(0, Number(volumeSansCollecte.replace(",", ".")) || 0)
+  const volumeDeclare = lireNombreSaisi(volumeSansCollecte)
+  const volumeFabrication = selection.size > 0 ? volumeSelection : volumeDeclare !== null && volumeDeclare > 0 ? volumeDeclare : 0
 
   const submit = async () => {
     const dates = champsDateLimite(form.typeDateLimite, form.dateLimite)
     if (erreurDateLimite || !dates) return
     // Même trou que la cave (FB-KY5BSB) : la limite du champ n'arrête rien ici.
     if (form.dateFabrication > todayLocalISO()) { toast({ variant: "destructive", title: "Date à corriger", description: MESSAGE_FABRICATION_FUTURE }); return }
+    // Ces champs sont hors formulaire : rien d'autre ne les vérifie. Zéro pièce en
+    // créait une en cave, un poids négatif devenait 0 kg (revue du 2026-12-27).
+    const nbPieces = lireNombreSaisi(form.nbPieces)
+    const poidsTotalKg = lireNombreSaisi(form.poidsTotalKg)
+    const refus = nbPieces === null || !Number.isInteger(nbPieces) || nbPieces < 1
+      ? { title: "Nombre de pièces à corriger", description: "Une fabrication compte au moins 1 pièce, en nombre entier." }
+      : poidsTotalKg !== null && !(poidsTotalKg >= 0)
+        ? { title: "Poids total à corriger", description: "Indiquez le poids total du lot en kg, par exemple 0,8." }
+        : selection.size === 0 && volumeDeclare !== null && !(volumeDeclare > 0)
+          ? { title: "Volume de lait à corriger", description: "Indiquez le volume transformé en litres, par exemple 8." }
+          : null
+    if (refus) { toast({ variant: "destructive", ...refus }); return }
     setSaving(true)
     try {
       // Bilan matière du lait (2026-11-03) : du lait déjà vendu ou livré sur
@@ -1749,8 +1762,8 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
           dateFabrication: form.dateFabrication,
           typeFromage: form.typeFromage,
           volumeLaitUtiliseL: volumeFabrication,
-          nbPieces: Math.max(1, parseInt(form.nbPieces, 10) || 1),
-          poidsTotalKg: Math.max(0, parseFloat(form.poidsTotalKg.replace(",", ".")) || 0),
+          nbPieces,
+          poidsTotalKg: poidsTotalKg ?? 0,
           ...dates,
           traitementThermique: form.traitementThermique,
           statutBioSnapshot: form.statutBioSnapshot || null,

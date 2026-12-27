@@ -7,6 +7,7 @@
 
 import { Prisma } from '@prisma/client'
 import { NextRequest, NextResponse } from 'next/server'
+import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url)
     const annee = searchParams.get('annee')
     const filiere = searchParams.get('filiere')
-    const limit = parseInt(searchParams.get('limit') || '100')
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), PLAFOND_LISTE)
     const userId = session.user.id
 
     const where: Record<string, unknown> = { userId }
@@ -75,7 +76,7 @@ export async function GET(request: NextRequest) {
           lot: { select: { id: true, nom: true, especeAnimale: { select: { id: true, nom: true, filiere: true } } } },
           petits: { orderBy: { numero: 'asc' } },
         },
-        orderBy: { date: 'desc' },
+        orderBy: [{ date: 'desc' }, { id: 'desc' }],
         take: limit,
       }),
 

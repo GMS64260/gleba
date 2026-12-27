@@ -1,5 +1,6 @@
 import { apresDemain, MESSAGE_SOIN_FAIT_FUTUR } from '@/lib/interventions/date-realisee'
 import { jourCivilStocke } from '@/lib/jour-civil'
+import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import { jourChange } from '@/lib/elevage/chronologie'
 import { creerSoinAnimal, materialiserRappelSoinFait } from '@/lib/elevage/creation-soin'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
@@ -31,6 +32,7 @@ import { chargerReferenceDelais, retenirDelais } from '@/lib/elevage/delais-rete
 import { lireInjections, synchroniserInjections, fenetresAttenteDepuisInjections } from '@/lib/elevage/injections-protocole'
 import { MESSAGE_REOUVERTURE_PAR_INJECTION, reouvertureParInjection } from '@/lib/elevage/injections'
 import { dateSoinRetenue } from '@/lib/elevage/date-soin'
+import { dateRegistreSoin, filtrePeriodeRegistreSoins } from '@/lib/elevage/date-registre-soin'
 import { lotMedicamentPerime, refusUnitePrelevement } from '@/lib/elevage/stock-medicament'
 // Review caprin 2026-07-22 — écartement du lait recalculé depuis la vérité
 // (recompute-from-truth), cross-granularité individu↔lot et symétrique
@@ -69,7 +71,7 @@ export async function GET(request: NextRequest) {
     const fait = searchParams.get('fait')
     const rappels = searchParams.get('rappels') === '1'
     const filiere = searchParams.get('filiere')
-    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), 1000)
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), PLAFOND_LISTE)
     // `annee=all` : toutes les années (liste de gestion d'un historique
     // ressaisi, signalement 2026-09-27). Sinon l'exercice demandé, ou l'année
     // civile courante.
@@ -87,7 +89,8 @@ export async function GET(request: NextRequest) {
       ? { userId: session.user.id, fait: false }
       : toutesAnnees
         ? { userId: session.user.id }
-        : { userId: session.user.id, date: { gte: yearStart, lte: yearEnd } }
+        // Un soin à faire se range à son échéance, comme au registre : planifié le 3 janvier, il sortait en décembre.
+        : { userId: session.user.id, AND: [filtrePeriodeRegistreSoins({ gte: yearStart, lte: yearEnd })] }
     if (animalId) where.animalId = parseInt(animalId)
     if (lotId) where.lotId = parseInt(lotId)
     if (type) where.type = type
@@ -107,10 +110,12 @@ export async function GET(request: NextRequest) {
     // 20/05, 24/07…) : un carnet sanitaire se lit en chronologie. Tri par
     // date décroissante — les rappels planifiés, datés de leur échéance,
     // remontent naturellement en tête.
+    // L'ordre dépend de `fait` : les dates sont lues d'abord, les fiches ensuite.
+    const ordre = (await prisma.soinAnimal.findMany({ where, select: { id: true, fait: true, date: true, datePrevue: true } }))
+      .sort((a, b) => dateRegistreSoin(b).getTime() - dateRegistreSoin(a).getTime() || b.id - a.id)
+    const rang = new Map((rappels ? ordre : ordre.slice(0, limit)).map((soin, i) => [soin.id, i]))
     const soins = await prisma.soinAnimal.findMany({
-      where,
-      orderBy: [{ date: 'desc' }, { id: 'desc' }],
-      ...(rappels ? {} : { take: limit }),
+      where: { userId: session.user.id, id: { in: [...rang.keys()] } },
       include: {
         // statut/sexe/dateSortie : un soin d'un animal sorti reste modifiable,
         // le sélecteur de l'écran annonce l'état de sa cible.
@@ -129,6 +134,7 @@ export async function GET(request: NextRequest) {
         },
       },
     })
+    soins.sort((a, b) => rang.get(a.id)! - rang.get(b.id)!)
     const injections = soins.length > 0
       ? await prisma.$queryRaw<Array<{ id: string; soinId: number; numero: number; datePrevue: Date; dateRealisee: Date | null; statut: string }>>`
           SELECT id, soin_id AS "soinId", numero, date_prevue AS "datePrevue",
@@ -157,7 +163,7 @@ export async function GET(request: NextRequest) {
       // soins (300 brebis vaccinées deux fois) était tronqué de ses plus anciens.
       meta: {
         year: annee,
-        total: rappels || soins.length < limit ? soins.length : await prisma.soinAnimal.count({ where }),
+        total: ordre.length,
         affiches: soins.length,
       },
     })

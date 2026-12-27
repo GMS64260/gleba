@@ -74,6 +74,16 @@ export function motifMiseBasAvantSaillie(dateMiseBas: Date | string, dateSaillie
   return `Mise-bas du ${jourFr(miseBas)} : cette date précède la saillie choisie (${jourFr(saillie)}). Choisissez une autre saillie ou corrigez la date.`
 }
 
+/** Message de refus si la saillie est redatée après la mise-bas qui la clôt ou la gestation qu'elle a donnée, sinon `null`. */
+export function motifSaillieApresSuites(dateSaillie: Date | string, suites: { miseBas?: Date | string | null; gestation?: Date | string | null }): string | null {
+  const saillie = jourCivilStocke(dateSaillie)
+  const miseBas = jourCivilStocke(suites.miseBas)
+  const gestation = jourCivilStocke(suites.gestation)
+  if (saillie && miseBas && saillie > miseBas) return `Saillie du ${jourFr(saillie)} : cette date suit la mise-bas qui lui est rattachée (${jourFr(miseBas)}). Corrigez d'abord la naissance, ou gardez une date antérieure.`
+  if (saillie && gestation && saillie > gestation) return `Saillie du ${jourFr(saillie)} : cette date suit la confirmation de gestation (${jourFr(gestation)}). Corrigez l'une des deux dates.`
+  return null
+}
+
 /** Vrai si la date tombe après aujourd'hui (jours civils) : une pesée, un soin fait, une collecte ne se datent pas dans le futur. */
 export function estApresAujourdhui(date: Date | string | null | undefined, maintenant = new Date()): boolean {
   const jour = jourCivilStocke(date)

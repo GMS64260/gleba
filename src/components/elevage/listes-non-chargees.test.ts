@@ -76,6 +76,19 @@ describe("élevage : une lecture en échec n'est pas une liste vide", () => {
   })
 })
 
+// Fiche du 2026-12-27 : « Aucune récolte enregistrée » après une coupure invitait à ressaisir.
+it("la ruche non lue le dit, propose de réessayer, puis montre la liste vide", async () => {
+  m.recherche = new URLSearchParams({ sub: "ruche" })
+  window.history.replaceState(null, "", "/elevage?sub=ruche")
+  enEchec = "/api/elevage/production-ruche"
+  render(createElement(ProductionTab))
+  expect((await screen.findByRole("alert")).textContent).toMatch(/n’ont pas pu être lues/)
+  expect(screen.queryByText(/Aucune récolte enregistrée/)).toBeNull()
+  enEchec = null
+  screen.getByRole("button", { name: "Réessayer" }).click()
+  expect(await screen.findByText(/Aucune récolte enregistrée/)).toBeTruthy()
+})
+
 it("les livraisons et paies du lait non lues sont dites", async () => {
   enEchec = "/api/elevage/paies-lait"
   render(createElement(LivraisonLaitSubTab))

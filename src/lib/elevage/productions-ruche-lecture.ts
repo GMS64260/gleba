@@ -18,6 +18,13 @@ function periodeAnnee(annee: number) {
   }
 }
 
+const ligneTotal = (total: { produit: string; unite: string; _sum: { quantite: number | null }; _count: number }) => ({
+  produit: total.produit,
+  unite: total.unite,
+  quantite: total._sum.quantite ?? 0,
+  nbRecoltes: total._count,
+})
+
 /**
  * `limit` borne la liste des récoltes (les plus récentes) ; `null` = toutes.
  * Les totaux et stocks portent toujours sur toute l'année. `meta.total` est
@@ -34,7 +41,10 @@ export async function computeProductionsRuche(
     date: periodeAnnee(annee),
   }
 
-  const [productions, totaux, productionsStock] = await Promise.all([
+  // Une récolte datée après aujourd'hui n'est pas acquise : 17 kg de cire du 31
+  // décembre gonflaient le « Récolté » du 27 (revue du 2026-12-27).
+  const finDuJour = finJourLivraison(new Date())
+  const [productions, totaux, aVenirTotaux, productionsStock] = await Promise.all([
     prisma.productionRuche.findMany({
       where,
       orderBy: [{ date: "desc" }, { id: "desc" }],
@@ -60,7 +70,14 @@ export async function computeProductionsRuche(
     }),
     prisma.productionRuche.groupBy({
       by: ["produit", "unite"],
-      where,
+      where: { ...where, AND: [{ date: { lte: finDuJour } }] },
+      _sum: { quantite: true },
+      _count: true,
+      orderBy: [{ produit: "asc" }, { unite: "asc" }],
+    }),
+    prisma.productionRuche.groupBy({
+      by: ["produit", "unite"],
+      where: { ...where, AND: [{ date: { gt: finDuJour } }] },
       _sum: { quantite: true },
       _count: true,
       orderBy: [{ produit: "asc" }, { unite: "asc" }],
@@ -68,7 +85,7 @@ export async function computeProductionsRuche(
     prisma.productionRuche.findMany({
       // Une récolte datée après aujourd'hui n'est pas en stock, comme une ponte
       // future et comme le catalogue commercial (`finJourLivraison`).
-      where: { userId, date: { lte: finJourLivraison(new Date()) } },
+      where: { userId, date: { lte: finDuJour } },
       select: {
         produit: true,
         unite: true,
@@ -86,23 +103,19 @@ export async function computeProductionsRuche(
       )
       // Une récolte datée après aujourd'hui n'est pas encore disponible, comme
       // dans les stocks agrégés et à la sortie (équipe debug, D196).
-      const aVenir = production.date.getTime() > finJourLivraison(new Date()).getTime()
+      const aVenir = production.date.getTime() > finDuJour.getTime()
       return {
         ...production,
         aVenir,
         quantiteDisponible: aVenir ? 0 : Math.max(0, production.quantite - sorti),
       }
     }),
-    stats: totaux.map((total) => ({
-      produit: total.produit,
-      unite: total.unite,
-      quantite: total._sum.quantite ?? 0,
-      nbRecoltes: total._count,
-    })),
+    stats: totaux.map(ligneTotal),
+    aVenir: aVenirTotaux.map(ligneTotal),
     stocks: calculerStocksRuche(productionsStock),
     meta: {
       annee,
-      total: totaux.reduce((somme, total) => somme + total._count, 0),
+      total: [...totaux, ...aVenirTotaux].reduce((somme, total) => somme + total._count, 0),
       affichees: productions.length,
     },
   }

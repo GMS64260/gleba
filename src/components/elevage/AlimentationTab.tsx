@@ -2,6 +2,8 @@
 
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
+import { PAS_LISTE } from "@/lib/api/plafond-liste"
+import { SuiteListe } from "@/components/ui/suite-liste"
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
 import { useDevise } from "@/hooks/use-devise"
 
@@ -67,7 +69,7 @@ import { MESSAGE_REOUVERTURE_PAR_INJECTION, reouvertureParInjection } from '@/li
 import { dateSoinARenvoyer, jourSoin } from '@/lib/elevage/date-soin'
 import { useFiliereSelection, capacitesSelection, filiereMatch } from "@/lib/elevage/filiere-context"
 import { SelecteurPeriodeExercice, parametreAnnee, type PeriodeListe } from "./SelecteurPeriodeExercice"
-import { stockMedicamentEstDisponible } from "@/lib/elevage/stock-medicament"
+import { lotMedicamentPerime, stockMedicamentEstDisponible } from "@/lib/elevage/stock-medicament"
 import { TYPES_SOIN, libelleTypeSoin } from "@/lib/elevage/types-soin"
 import { signalerFromagesEcartes } from "@/lib/elevage/signalement-fromages"
 import { exigerReponse, LISTE_NON_CHARGEE, listeVide } from "@/lib/elevage/liste-non-chargee"
@@ -234,6 +236,10 @@ function labelType(code: string | null | undefined): string {
   return TYPE_LABELS[code.toLowerCase()] ?? code
 }
 
+const ALIMENT_VIERGE = {
+  id: "", nom: "", type: "granules", especesCibles: "", prix: "", stock: "", stockMin: "", description: "", ufl: "", pdin: "", pdie: "", uel: "", energie: "", proteines: "",
+}
+
 function StocksSubTab() {
   const peutEcrire = usePeutEcrire()
   const devise = useDevise()
@@ -254,9 +260,8 @@ function StocksSubTab() {
   const [editingPrix, setEditingPrix] = React.useState<string | null>(null)
   const [newPrix, setNewPrix] = React.useState("")
 
-  const [formData, setFormData] = React.useState({
-    id: "", nom: "", type: "granules", especesCibles: "", prix: "", stock: "", stockMin: "", description: "", ufl: "", pdin: "", pdie: "", uel: "", energie: "", proteines: "",
-  })
+  const [formData, setFormData] = React.useState(ALIMENT_VIERGE)
+  const fermerCreation = React.useCallback(() => { setIsDialogOpen(false); setFormData(ALIMENT_VIERGE) }, [])
   // QA Julien 2026-05-15 — Bug #12 : payload en attente quand prix
   // hors-norme, en attente de confirmation utilisateur via ConfirmDialog.
   const [prixWarning, setPrixWarning] = React.useState<{ message: string } | null>(null)
@@ -295,17 +300,20 @@ function StocksSubTab() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(formData),
       })
-      if (!response.ok) throw new Error('Erreur')
+      if (!response.ok) {
+        // La saisie reste ouverte : le refus nomme le champ à corriger.
+        toast({ variant: "destructive", title: "Aliment non créé", description: (await response.json().catch(() => null))?.error || "Réessayez dans un instant." })
+        return
+      }
       toast({ title: "Aliment créé" })
-      setIsDialogOpen(false)
-      setFormData({ id: "", nom: "", type: "granules", especesCibles: "", prix: "", stock: "", stockMin: "", description: "", ufl: "", pdin: "", pdie: "", uel: "", energie: "", proteines: "" })
+      fermerCreation()
       fetchData()
     } catch {
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de créer l'aliment" })
     } finally {
       setIsSubmittingAliment(false)
     }
-  }, [formData, toast, fetchData])
+  }, [formData, toast, fetchData, fermerCreation])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -333,14 +341,27 @@ function StocksSubTab() {
     await submitAliment()
   }
 
+  // Solde affiché à l'ouverture de la correction : le serveur refuse d'écraser une distribution saisie depuis.
+  const stockLu = React.useRef<number | null>(null)
   const updateStock = async (id: string) => {
+    const stock = lireNombreSaisi(newStock)
+    if (stock === null || !(stock >= 0)) {
+      toast({ variant: "destructive", title: "Stock non modifié", description: stock === null ? "Indiquez une quantité en kg, ou 0 si le stock est épuisé." : "Quantité illisible ou négative. Exemple de saisie : 12,5" })
+      return
+    }
     try {
       const response = await fetch('/api/elevage/aliments', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, stock: parseFloat(newStock) }),
+        body: JSON.stringify({ id, stock, stockLu: stockLu.current }),
       })
-      if (!response.ok) throw new Error('Erreur')
+      if (!response.ok) {
+        const refus = await response.json().catch(() => null)
+        // La saisie reste ouverte : une seconde validation, faite en connaissance du solde, passe.
+        if (refus?.code === "STOCK_CHANGE") { stockLu.current = refus.stockActuel; fetchData() }
+        toast({ variant: "destructive", title: "Stock non modifié", description: refus?.error || "Réessayez dans un instant." })
+        return
+      }
       toast({ title: "Stock mis à jour" })
       setEditingStock(null)
       setNewStock("")
@@ -353,8 +374,8 @@ function StocksSubTab() {
   // Bug feedback testeur 2026-05-25 (cmplkehs9/cmplkbnye) — édition rapide
   // du prix depuis la ligne, déclenchée par le badge "À vérifier".
   const updatePrix = async (id: string) => {
-    const prixNum = parseFloat(newPrix)
-    if (Number.isNaN(prixNum) || prixNum < 0) {
+    const prixNum = lireNombreSaisi(newPrix)
+    if (prixNum === null || !(prixNum >= 0)) {
       toast({ variant: "destructive", title: "Prix invalide" })
       return
     }
@@ -394,7 +415,7 @@ function StocksSubTab() {
         <Button variant="outline" size="sm" onClick={fetchData} aria-label="Actualiser" title="Actualiser">
           <RefreshCw className="h-4 w-4" />
         </Button>
-        <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+        <Dialog open={isDialogOpen} onOpenChange={(ouvert) => { if (ouvert) setIsDialogOpen(true); else fermerCreation() }}>
           <DialogTrigger asChild>
             <Button size="sm"><Plus className="h-4 w-4 mr-1" />Nouvel aliment</Button>
           </DialogTrigger>
@@ -431,7 +452,7 @@ function StocksSubTab() {
                 </div>
               </div>
               <div className="flex justify-end gap-2 pt-4">
-                <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>Annuler</Button>
+                <Button type="button" variant="outline" onClick={fermerCreation}>Annuler</Button>
                 <Button type="submit" disabled={isSubmittingAliment}>{isSubmittingAliment ? "Enregistrement..." : "Créer"}</Button>
               </div>
             </form>
@@ -515,7 +536,7 @@ function StocksSubTab() {
                         ) : (
                           <button
                             disabled={!peutEcrire}
-                            onClick={() => { setEditingStock(a.id); setNewStock(stockAffiche !== null ? stockAffiche.toString() : "") }}
+                            onClick={() => { stockLu.current = a.stock; setEditingStock(a.id); setNewStock(stockAffiche !== null ? stockAffiche.toString() : "") }}
                             className={`font-bold hover:underline ${stockNonInitialise ? 'text-orange-600' : stockBas ? 'text-orange-600' : ''}`}
                             title={stockNonInitialise ? "Stock non initialisé — cliquez pour le renseigner" : undefined}
                           >
@@ -1181,6 +1202,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
   const [soins, setSoins] = React.useState<Soin[]>([])
   const [nonCharge, setNonCharge] = React.useState(false)
   const [totalSoins, setTotalSoins] = React.useState(0)
+  const [limiteSoins, setLimiteSoins] = React.useState(PAS_LISTE)
   // Scoping par filière de l'atelier sélectionné (via l'espèce de l'animal ou du lot).
   const visibleSoins = soins.filter((s) => filiereMatch(filiereSel, s.animal?.especeAnimale?.filiere ?? s.lot?.especeAnimale?.filiere))
   const [lots, setLots] = React.useState<LotSoin[]>([])
@@ -1421,8 +1443,8 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
     setIsLoading(true)
     try {
       let url = periode === "toutes"
-        ? "/api/elevage/soins?annee=all&limit=1000"
-        : `/api/elevage/soins?annee=${anneeExercice}&limit=500`
+        ? `/api/elevage/soins?annee=all&limit=${limiteSoins}`
+        : `/api/elevage/soins?annee=${anneeExercice}&limit=${limiteSoins}`
       if (filterFait !== 'all') url += `&fait=${filterFait}`
       const [soinsRes, lotsRes, animauxRes, stocksRes] = await Promise.all([
         fetch(url),
@@ -1461,7 +1483,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
     } finally {
       if (estActuelle()) setIsLoading(false)
     }
-  }, [filterFait, periode, anneeExercice, toast])
+  }, [filterFait, periode, anneeExercice, limiteSoins, toast])
   const fetchData = useDernierChargeur(chargerSoins)
 
   React.useEffect(() => { void fetchData() }, [fetchData, chargerSoins])
@@ -1833,7 +1855,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
         description: [
           json.info,
           infosRappel,
-          periode === "exercice" && filterFait !== "false" && rangeeAilleurs(dateSoinSoumise, anneeExercice),
+          periode === "exercice" && filterFait !== "false" && rangeeAilleurs(!formData.fait && datePrevueSoumise ? datePrevueSoumise : dateSoinSoumise, anneeExercice),
         ].filter(Boolean).join(" ") || undefined,
       })
       setIsDialogOpen(false)
@@ -1893,11 +1915,6 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
           </SelectContent>
         </Select>
         <SelecteurPeriodeExercice annee={anneeExercice} periode={periode} onChange={setPeriode} libelle="Période des soins affichés" />
-        {totalSoins > soins.length && (
-          <p role="status" className="basis-full text-sm text-amber-700">
-            Les {soins.length} soins les plus récents sont affichés sur {totalSoins} : choisissez un exercice pour voir les plus anciens.
-          </p>
-        )}
         <div className="flex items-center gap-2 ml-auto">
           <Button variant="outline" size="sm" onClick={fetchData} aria-label="Actualiser" title="Actualiser"><RefreshCw className="h-4 w-4" /></Button>
           <Dialog open={isDialogOpen} onOpenChange={(open) => { setIsDialogOpen(open); if (!open) resetSoinForm() }}>
@@ -2011,9 +2028,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
                           {stocksMedicaments
                             .filter((stock) => stock.produitId === formData.produitId)
                             .map((stock) => {
-                              const perime = stock.datePeremption
-                                ? new Date(stock.datePeremption).getTime() < new Date(formData.date).getTime()
-                                : false
+                              const perime = lotMedicamentPerime(stock.datePeremption, formData.date)
                               return (
                                 <option key={stock.id} value={stock.id} disabled={perime || stock.quantite <= 0}>
                                   Lot {stock.numeroLot} · {formatNombre(stock.quantite, 3)} {stock.unite}
@@ -2394,7 +2409,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
                       {isDeletingSoin ? "Suppression…" : "Supprimer ce soin"}
                     </Button>
                   )}
-                  <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>Annuler</Button>
+                  <Button type="button" variant="outline" onClick={() => { setIsDialogOpen(false); resetSoinForm() }}>Annuler</Button>
                   <Button
                     type="submit"
                     disabled={
@@ -2672,6 +2687,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
             </div>
             </>
           )}
+          {!isLoading && <SuiteListe affichees={soins.length} total={totalSoins} nom="soins" onSuite={() => setLimiteSoins((n) => n + PAS_LISTE)} />}
         </CardContent>
       </Card>
     </div>

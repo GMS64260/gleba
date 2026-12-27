@@ -11,14 +11,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast"
 import {
   ANIMAUX_CSV_COLUMNS, apparierIdentifiantMasque, cleCanonique, csvRowToAnimal,
-  csvRowToAnimalUpdate, indexerIdentifiantsMasques, lignesRestantes, parseAnimauxCsv, problemesLigne,
+  csvRowToAnimalUpdate, indexerIdentifiantsMasques, lignesRestantes, lignesVisantLeMemeAnimal, parseAnimauxCsv, problemesLigne,
   resoudreEspece, suggererEspece,
   type AnimalCsvRow, type EspeceOption,
 } from "@/lib/elevage/import-animaux"
+import { peuventSeReproduire } from "@/lib/elevage/espece-base"
 import { ORIENTATIONS_PRODUCTION, type OrientationProduction } from "@/lib/validations/elevage-animal"
 import { signalerFromagesEcartes } from "@/lib/elevage/signalement-fromages"
 
-type AnimalExistant = { id: number; identifiant: string | null }
+type AnimalExistant = { id: number; identifiant: string | null; especeAnimale?: { id: string; nom: string } | null }
 
 const LIBELLES_ORIENTATION: Record<OrientationProduction, string> = {
   lait: "Lait", viande: "Viande", laine: "Laine", mixte: "Mixte",
@@ -49,7 +50,7 @@ export function ImportAnimauxCsv({ especes, animauxExistants, onImported }: {
         if (!res.ok) return
         const json = await res.json()
         if (!annule) {
-          setCheptelComplet((json.data as AnimalExistant[]).map((a) => ({ id: a.id, identifiant: a.identifiant })))
+          setCheptelComplet((json.data as AnimalExistant[]).map((a) => ({ id: a.id, identifiant: a.identifiant, especeAnimale: a.especeAnimale })))
         }
       } catch {
         // On retombe sur la liste du parent : dégradé, jamais bloquant.
@@ -65,6 +66,8 @@ export function ImportAnimauxCsv({ especes, animauxExistants, onImported }: {
     for (const a of cheptel) if (a.identifiant) map.set(cleCanonique(a.identifiant), a.id)
     return map
   }, [cheptel])
+
+  const especeParId = React.useMemo(() => new Map(cheptel.map((a) => [a.id, a.especeAnimale])), [cheptel])
 
   const masques = React.useMemo(() => indexerIdentifiantsMasques(cheptel), [cheptel])
 
@@ -96,6 +99,11 @@ export function ImportAnimauxCsv({ especes, animauxExistants, onImported }: {
           : `identifiant « ${row.identifiant} » déjà présent dans le cheptel (cochez « mettre à jour » pour compléter l'animal existant)`
       )
     }
+    // Même numéro, autre espèce : une chèvre réécrivait la fiche d'une brebis.
+    const especeFiche = idExistant !== undefined ? especeParId.get(idExistant) : undefined
+    if (espece && especeFiche && !peuventSeReproduire(espece.id, especeFiche.id)) {
+      issues.push(`le numéro « ${row.identifiant} » est celui d'un animal d'une autre espèce (${especeFiche.nom}) : vérifiez le numéro ou l'espèce`)
+    }
     issues.push(...problemesLigne(row))
     return {
       index: index + 2, row, espece, issues,
@@ -105,6 +113,13 @@ export function ImportAnimauxCsv({ especes, animauxExistants, onImported }: {
       masqueApparie,
     }
   })
+  // Deux numéros complets pour une même fiche masquée : le second effaçait le premier.
+  for (const groupe of lignesVisantLeMemeAnimal(analyses)) {
+    for (const a of groupe) {
+      const autres = groupe.filter((x) => x !== a).map((x) => `${x.index} (« ${x.row.identifiant} »)`).join(", ")
+      a.issues.push(`« ${a.row.identifiant} » et la ligne ${autres} correspondent à la même fiche « ${a.masqueApparie?.identifiant ?? a.row.identifiant} » : gardez dans ce fichier le numéro qui la complète, puis importez l’autre animal séparément`)
+    }
+  }
   const invalides = analyses.filter((a) => a.issues.length > 0)
   const nCreations = analyses.filter((a) => !a.issues.length && !a.maj).length
   const nMaj = analyses.filter((a) => !a.issues.length && a.maj).length
