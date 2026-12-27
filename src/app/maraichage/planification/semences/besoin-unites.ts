@@ -22,12 +22,14 @@ export function besoinEnUnites(b: {
   grainesNecessaires: number
   besoinCaieux: number
   caieuxACommander: number
-}): BesoinEnUnites | null {
+  besoinCaieuxSansMarge?: number
+  caieuxACommanderSansMarge?: number
+}, appliquerMarge = true): BesoinEnUnites | null {
   if (b.grainesNecessaires > 0 || b.besoinCaieux <= 0) return null
   if (b.mode !== "graine_directe" && b.mode !== "plant_repique") return null
   return {
-    quantite: b.besoinCaieux,
-    aCommander: b.caieuxACommander,
+    quantite: appliquerMarge ? b.besoinCaieux : b.besoinCaieuxSansMarge ?? b.besoinCaieux,
+    aCommander: appliquerMarge ? b.caieuxACommander : b.caieuxACommanderSansMarge ?? b.caieuxACommander,
     unite: accord(b.mode === "plant_repique" ? "graine" : "plant"),
   }
 }
@@ -35,6 +37,38 @@ export function besoinEnUnites(b: {
 /** « 132 graines », « 1 plant » : texte d'une quantité comptée en unités. */
 export function formatUnites(nombre: number, besoin: BesoinEnUnites): string {
   return `${nombre.toLocaleString("fr-FR")} ${besoin.unite(nombre)}`
+}
+
+export const formatGraines = (nombre: number) => `${nombre.toLocaleString("fr-FR")} ${accord("graine")(nombre)}`
+export const formatPlants = (nombre: number) => `${nombre.toLocaleString("fr-FR")} ${accord("plant")(nombre)}`
+
+/** Quantités d'une ligne que le serveur calcule avec et sans la marge de sécurité. */
+export interface QuantitesSemences<Statut extends string = string> {
+  grainesNecessaires: number
+  grainesNecessairesSansMarge: number
+  aCommander: number
+  aCommanderSansMarge: number
+  besoinCaieux: number
+  besoinCaieuxSansMarge: number
+  caieuxACommander: number
+  caieuxACommanderSansMarge: number
+  besoinGraines: number | null
+  besoinGrainesSansMarge: number | null
+  grainesACommander: number | null
+  grainesACommanderSansMarge: number | null
+  statut: Statut
+  statutSansMarge: Statut
+}
+
+/**
+ * Les quantités à montrer selon le réglage « Marge sécurité » : tableau, cartes
+ * et fichier lisent celles-ci. L'écran retirait la marge lui-même, en grammes
+ * seulement : un besoin compté en graines gardait ses 15 %.
+ */
+export function selonMarge<S extends string>(b: QuantitesSemences<S>, appliquerMarge: boolean) {
+  return appliquerMarge
+    ? { grammes: b.grainesNecessaires, grammesACommander: b.aCommander, graines: b.besoinGraines, grainesACommander: b.grainesACommander, unites: b.besoinCaieux, unitesACommander: b.caieuxACommander, statut: b.statut }
+    : { grammes: b.grainesNecessairesSansMarge, grammesACommander: b.aCommanderSansMarge, graines: b.besoinGrainesSansMarge, grainesACommander: b.grainesACommanderSansMarge, unites: b.besoinCaieuxSansMarge, unitesACommander: b.caieuxACommanderSansMarge, statut: b.statutSansMarge }
 }
 
 /**

@@ -1,0 +1,84 @@
+/**
+ * Colonnes du fichier des semences nécessaires. Une colonne ne porte qu'une
+ * unité, nommée dans son titre : les graines d'un plant à repiquer se lisaient
+ * sous « Caïeux nec. », avec zéro dans les colonnes en grammes. Une case vide
+ * dit que la ligne ne se compte pas dans cette unité.
+ */
+import type { SourceStockSemences } from "@/lib/semences/stock-effectif"
+import { uneDecimale } from "../export-csv"
+import { grammesCsv, selonMarge, type QuantitesSemences } from "./besoin-unites"
+
+export type OngletSemences = "graines" | "plants" | "bulbilles"
+
+export interface LigneSemences extends QuantitesSemences {
+  especeId: string
+  especeNom?: string
+  varieteId: string | null
+  varieteNom?: string | null
+  mode: string
+  surfaceTotale: number
+  nbPlants: number
+  stockActuel: number
+  stockSource?: SourceStockSemences
+  stockNbGraines?: number | null
+  stockPlants: number
+}
+
+type Colonne<L> = [titre: string, valeur: (ligne: L) => string | number | null | undefined]
+
+const ORIGINE_POIDS: Record<SourceStockSemences, string> = {
+  mesure: "mesuré",
+  estime: "estimé d'après les graines comptées",
+  non_convertible: "inconnu, graines par gramme manquantes",
+  aucune: "",
+}
+
+export function lignesCsvSemences<L extends LigneSemences>(
+  onglet: OngletSemences,
+  lignes: readonly L[],
+  appliquerMarge: boolean,
+  libelles: { mode: (ligne: L) => string; statut: (ligne: L) => string },
+) {
+  const besoin = (unite: string) => `Besoin (${unite}), ${appliquerMarge ? "marge comprise" : "sans marge"}`
+  const q = (ligne: L) => selonMarge(ligne, appliquerMarge)
+  const enGrammes = (ligne: L) => ligne.grainesNecessaires > 0
+  /** Compté à la pièce, faute de grammes : plants d'un semis direct dosé en plants/m². */
+  const aLaPiece = (ligne: L) => !enGrammes(ligne) && ligne.besoinCaieux > 0
+  const poids: Colonne<L>[] = [
+    [besoin("g"), (b) => (enGrammes(b) ? grammesCsv(q(b).grammes) : "")],
+    ["Stock (g)", (b) => (b.stockActuel > 0 ? grammesCsv(b.stockActuel) : b.stockSource === "non_convertible" ? "" : 0)],
+    ["Origine du poids en stock", (b) => ORIGINE_POIDS[b.stockSource ?? "aucune"]],
+    ["À commander (g)", (b) => (enGrammes(b) ? grammesCsv(q(b).grammesACommander) : "")],
+  ]
+  const parOnglet: Record<OngletSemences, Colonne<L>[]> = {
+    graines: [
+      ...poids,
+      ["Graines comptées en stock", (b) => b.stockNbGraines],
+      [besoin("plants"), (b) => (aLaPiece(b) ? q(b).unites : "")],
+      ["Plants en stock", (b) => b.stockPlants],
+      ["À commander (plants)", (b) => (aLaPiece(b) ? q(b).unitesACommander : "")],
+    ],
+    plants: [
+      [besoin("graines"), (b) => q(b).graines],
+      ["Graines comptées en stock", (b) => b.stockNbGraines],
+      ["À commander (graines)", (b) => q(b).grainesACommander],
+      ...poids,
+      ["Plants en stock", (b) => b.stockPlants],
+    ],
+    bulbilles: [
+      [besoin("bulbilles, caïeux ou tubercules"), (b) => q(b).unites],
+      ["Stock (bulbilles, caïeux ou tubercules)", (b) => b.stockPlants],
+      ["À commander (bulbilles, caïeux ou tubercules)", (b) => q(b).unitesACommander],
+    ],
+  }
+  const colonnes: Colonne<L>[] = [
+    ["Espèce", (b) => b.especeNom ?? b.especeId],
+    ["Variété", (b) => b.varieteNom ?? b.varieteId],
+    ["Mode", libelles.mode],
+    ["Surface (m²)", (b) => uneDecimale(b.surfaceTotale)],
+    ["Nb plants", (b) => b.nbPlants],
+    ...parOnglet[onglet],
+    ["Statut", libelles.statut],
+  ]
+  return [colonnes.map(([titre]) => titre), ...lignes.map((ligne) => colonnes.map(([, valeur]) => valeur(ligne) ?? ""))]
+}
