@@ -230,17 +230,19 @@ interface Arbre {
  * d'édition — les deux ne peuvent plus diverger.
  */
 function SelectTypeObjet({
+  id,
   value,
   onValueChange,
   className,
 }: {
+  id?: string
   value: string
   onValueChange: (v: string) => void
   className?: string
 }) {
   return (
     <Select value={value} onValueChange={onValueChange}>
-      <SelectTrigger className={className}>
+      <SelectTrigger id={id} className={className}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -4364,6 +4366,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                   crédible, on recrée un modèle par dimension au lieu d'en
                   redimensionner un. Les champs restent libres. */}
               <SelectTypeObjet
+                id="objet-type"
                 value={newObjet.type}
                 onValueChange={v => setNewObjet(o => ({ ...o, type: v, ...gabaritObjet(v) }))}
               />
