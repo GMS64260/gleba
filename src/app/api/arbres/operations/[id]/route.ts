@@ -146,13 +146,16 @@ export async function PUT(request: NextRequest, { params }: Params) {
         include: { lotArbres: { select: { nom: true, closLe: true, effectif: true } } },
       })
       if (!existing) return null
-      // Fait ou redaté après l'arrachage : refusé. Solder ou annoter reste permis.
-      if ((body.fait === true && !existing.fait) || body.date) exigerLotEnPlace(existing.lotArbres, nouvelleDate ?? existing.date)
+      // Fait ou redaté après l'arrachage : refusé. Solder, annoter ou décocher reste permis.
+      const decochee = body.fait === false && existing.fait
+      if (!decochee && ((body.fait === true && !existing.fait) || body.date)) exigerLotEnPlace(existing.lotArbres, nouvelleDate ?? existing.date)
       // Un travail prévu sur un lot prend l'effectif du jour où il est fait.
       const effectifConcerne = existing.lotArbres && body.effectifConcerne != null
         ? lireEffectifConcerne(body.effectifConcerne, existing.lotArbres.effectif, existing.effectifConcerne)
         : body.fait === true && !existing.fait && existing.lotArbres
         ? effectifRealise(existing.effectifConcerne, existing.lotArbres.effectif)
+        // Décoché, le travail redevient prévu pour tout le lot.
+        : decochee && body.effectifConcerne === null ? null
         : existing.effectifConcerne
       // Traitement réalisé : contexte du registre figé quand il le DEVIENT
       // (tâche cochée, type changé en traitement), ou s'il ne l'a jamais été
@@ -163,7 +166,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
         !contexteEstFige(existing)
       const etaitTraitementRealise = existing.type === 'traitement' && existing.fait
       const contexte =
-        jamaisFige || !etaitTraitementRealise
+        // Le nombre d'arbres traités fait partie de la localisation figée.
+        jamaisFige || !etaitTraitementRealise || effectifConcerne !== existing.effectifConcerne
           ? await contexteOperationTraitement(tx, session!.user.id, {
               type: body.type ?? existing.type,
               fait: body.fait ?? existing.fait,

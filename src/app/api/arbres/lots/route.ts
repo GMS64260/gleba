@@ -92,7 +92,8 @@ export async function PATCH(request: NextRequest) {
     if (validation) return NextResponse.json({ error: validation }, { status: 400 })
     const parcelleGeoId = String(merged.parcelleGeoId)
     const espece = String(merged.espece).trim()
-    if (!await parcelleVerger(tx, userId, parcelleGeoId)) return NextResponse.json({ error: "Parcelle verger invalide" }, { status: 400 })
+    // Sa propre parcelle, déclassée après l'arrachage, n'empêche ni de le clore ni de le rouvrir.
+    if (parcelleGeoId !== existing.parcelleGeoId && !await parcelleVerger(tx, userId, parcelleGeoId)) return NextResponse.json({ error: "Parcelle verger invalide" }, { status: 400 })
     const cloture = lireClotureLot(body.closLe)
     const closLe = cloture === undefined ? existing.closLe : cloture
     // Clos, il ne suit plus rien : la parcelle peut avoir été replantée arbre par arbre.

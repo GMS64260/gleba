@@ -16,8 +16,15 @@ const PARAM_PREVU = 'prevu'
 const CHAMPS_PREVUS = ['datePrevue', 'type', 'description', 'produit', 'natureProduit', 'dar', 'quantite', 'unite', 'notes', 'effectifConcerne'] as const
 export type OperationPrevue = Partial<Record<(typeof CHAMPS_PREVUS)[number], string>>
 
+/** Traitement à porter au registre, repris d'Opérations. `operationPrevueId` : la tâche que l'enregistrement solde. */
+const CHAMPS_REGISTRE = [
+  'date', 'effectifConcerne', 'diagnostic', 'traitement', 'methodeTraitement', 'produit', 'numAMM', 'doseAppliquee', 'uniteDose', 'dar',
+  'surfaceTraiteeHa', 'volumeBouillieLHa', 'volumeBouillieLTotal', 'zntDistanceM', 'certiphytoNum', 'operateurNom', 'notes', 'operationPrevueId',
+] as const
+export type TraitementRegistre = Partial<Record<(typeof CHAMPS_REGISTRE)[number], string>>
+
 /** Requête de l'onglet demandé ; le reste (année) est gardé, le sous-onglet quitté ne l'est pas. */
-export function requeteNoterSurLot(search: string, onglet: 'operations' | 'productions' | 'sante', lotId: number, prevu?: OperationPrevue): URLSearchParams {
+export function requeteNoterSurLot(search: string, onglet: 'operations' | 'productions' | 'sante', lotId: number, rempli?: OperationPrevue | TraitementRegistre): URLSearchParams {
   const params = new URLSearchParams(search)
   // Sous-onglet nommé : sans lui, Productions rouvre le dernier consulté (Bois),
   // et le formulaire demandé ne s'affichait pas.
@@ -25,7 +32,7 @@ export function requeteNoterSurLot(search: string, onglet: 'operations' | 'produ
   else params.delete('sub')
   params.set('tab', onglet)
   params.set(PARAM_NOTER, valeurCible({ arbreId: null, lotArbresId: lotId }))
-  if (prevu) params.set(PARAM_PREVU, new URLSearchParams(Object.entries(prevu).filter(([, v]) => v)).toString())
+  if (rempli) params.set(PARAM_PREVU, new URLSearchParams(Object.entries(rempli).filter(([, v]) => v)).toString())
   return params
 }
 
@@ -36,6 +43,8 @@ export interface OuvertureNoter {
   requete: URLSearchParams | null
   /** Opération à planifier, déjà remplie. */
   prevu?: Partial<SaisieOperation>
+  /** Traitement à porter au registre, déjà rempli. */
+  traitement?: TraitementRegistre
 }
 
 export function lireNoterOuverture(search: string): OuvertureNoter {
@@ -43,11 +52,13 @@ export function lireNoterOuverture(search: string): OuvertureNoter {
   const brut = params.get(PARAM_NOTER)
   if (brut === null) return { valeur: null, requete: null }
   const lus = new URLSearchParams(params.get(PARAM_PREVU) ?? '')
-  const prevu = Object.fromEntries(CHAMPS_PREVUS.flatMap((c) => (lus.get(c) ? [[c, lus.get(c)!]] : []))) as OperationPrevue
+  const connus = (champs: readonly string[]) => Object.fromEntries(champs.flatMap((c) => (lus.get(c) ? [[c, lus.get(c)!]] : [])))
+  const prevu: OperationPrevue = connus(CHAMPS_PREVUS), traitement: TraitementRegistre = connus(CHAMPS_REGISTRE)
   params.delete(PARAM_NOTER)
   params.delete(PARAM_PREVU)
   return {
     valeur: lireValeurCible(brut)?.lotArbresId != null ? brut : null, requete: params,
     ...(prevu.datePrevue ? { prevu: { mode: 'prevue' as const, ...prevu } } : {}),
+    ...(traitement.date ? { traitement } : {}),
   }
 }

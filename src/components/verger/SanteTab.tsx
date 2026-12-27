@@ -61,7 +61,7 @@ import {
 import { libellePeriodeSemaines, libellePeriodeSemainesCourt } from "@/lib/semaines-lisibles"
 import type { LigneRegistreVerger, StatsRegistreVerger } from "@/lib/verger/registre-phyto-verger"
 import { lienPlanificationTraitement, traitementPrevuSurLot } from "@/lib/verger/planifier-traitement"
-import { lireNoterOuverture, requeteNoterSurLot } from "@/lib/verger/noter-sur-lot"
+import { lireNoterOuverture, requeteNoterSurLot, type TraitementRegistre } from "@/lib/verger/noter-sur-lot"
 import { cibleDe, lireValeurCible, motifRefusEffectifSaisi, valeurCible, type LigneCiblee } from "@/lib/verger/cible"
 import { ChampCible, lireLotsArbres, lotChoisi, NomCible, PrecisionLot, type LotArbresChoix } from "@/components/verger/ChoixCible"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
@@ -115,8 +115,37 @@ interface Observation extends LigneCiblee {
   notes: string | null
 }
 
-/** Traitement à noter sur un lot, demandé depuis une observation ou un autre onglet. */
-interface OuvertureTraitement { cible: string; effectifConcerne?: string; type?: string; diagnostic?: string; symptome?: string; notes?: string }
+/** Traitement à noter sur un lot, demandé depuis une observation ou un autre onglet : ce qui est connu est repris. */
+interface OuvertureTraitement extends TraitementRegistre { cible: string; type?: string; symptome?: string }
+
+const traitementVierge = () => ({
+  cible: "",
+  effectifConcerne: null as string | null,
+  // Traitement prévu dans Opérations que cet enregistrement solde.
+  operationPrevueId: "",
+  date: todayLocalISO(),
+  type: "maladie" as string,
+  diagnostic: "",
+  symptome: "",
+  methodeTraitement: "chimique_conventionnel" as string,
+  produit: "",
+  numAMM: "",
+  doseAppliquee: "",
+  uniteDose: "",
+  dar: "",
+  traitement: "",
+  gravite: "faible",
+  notes: "",
+  // Bloquant #1 - registre phyto réglementaire
+  surfaceTraiteeHa: "",
+  volumeBouillieLHa: "",
+  volumeBouillieLTotal: "",
+  certiphytoNum: "",
+  parcelleId: "",
+  operateurNom: "",
+  zntDistanceM: "",
+  zntRespectee: null as boolean | null,
+})
 
 /** Lots d'arbres du compte : illisibles, la saisie sur un arbre reste possible. */
 async function chargerLots(): Promise<LotArbresChoix[]> {
@@ -198,11 +227,10 @@ const nomObservation = (obs: Observation) =>
     new Date(obs.date).toLocaleDateString("fr-FR"),
   ].join(", ")
 
-/** Arbres portant une observation non résolue : un lot compte pour ceux de ses arbres qui sont concernés. */
+/** Arbres portant l'une de ces observations : un lot compte pour ceux de ses arbres qui sont concernés. */
 const arbresTouches = (observations: readonly Observation[]) => {
   const parCible = new Map<string, number>()
   for (const o of observations) {
-    if (o.resolu) continue
     const { cle, effectif } = cibleDe(o)
     parCible.set(cle, Math.max(parCible.get(cle) ?? 0, effectif))
   }
@@ -231,10 +259,10 @@ export function SanteTab() {
   const noterTraitement = React.useCallback((o: OuvertureTraitement) => { setOuverture(o); setOnglet("phyto") }, [])
   // Venu d'Opérations, « ce formulaire pour ce lot » : lu une fois, puis retiré de l'adresse.
   React.useEffect(() => {
-    const { valeur, requete } = lireNoterOuverture(window.location.search)
+    const { valeur, requete, traitement } = lireNoterOuverture(window.location.search)
     if (requete === null) return
     updateDashboardSearchParams(requete, "replace")
-    if (valeur) noterTraitement({ cible: valeur })
+    if (valeur) noterTraitement({ ...traitement, cible: valeur })
   }, [noterTraitement])
   return (
     <Tabs value={onglet} onValueChange={setOnglet} className="space-y-4">
@@ -526,8 +554,10 @@ function ObservationsSubTab({ onTraiterLot }: { onTraiterLot: (o: OuvertureTrait
     }
   }
 
-  const nonResolues = observations.filter((o) => !o.resolu).length
-  const critiques = observations.filter((o) => o.gravite === "critique" && !o.resolu).length
+  // Un lot clos garde ses observations dans la liste, mais n'appelle plus aucun suivi.
+  const suivies = observations.filter((o) => !o.resolu && !o.lotArbres?.closLe)
+  const nonResolues = suivies.length
+  const critiques = suivies.filter((o) => o.gravite === "critique").length
 
   return (
     <div className="space-y-4">
@@ -561,7 +591,7 @@ function ObservationsSubTab({ onTraiterLot }: { onTraiterLot: (o: OuvertureTrait
           <CardContent className="pt-4">
             <p className="text-sm text-muted-foreground">Arbres touchés</p>
             <p className="text-2xl font-bold">
-              {formatNombre(arbresTouches(observations), 0)}
+              {formatNombre(arbresTouches(suivies), 0)}
             </p>
           </CardContent>
         </Card>
@@ -667,6 +697,7 @@ function ObservationsSubTab({ onTraiterLot }: { onTraiterLot: (o: OuvertureTrait
                             disabled={!peutEcrire}
                             onClick={() => triggerTraitement(obs)}
                             title="Déclencher un traitement phyto pré-rempli"
+                            aria-label={`Traiter : ${nomObservation(obs)}`}
                           >
                             <Shield className="h-4 w-4 text-orange-600" />
                           </Button>
@@ -709,7 +740,7 @@ function ObservationsSubTab({ onTraiterLot }: { onTraiterLot: (o: OuvertureTrait
               </div>
             </div>
             {lot && (
-              <PrecisionLot lot={lot} valeur={formData.effectifConcerne} onChange={(effectifConcerne) => setFormData((courant) => ({ ...courant, effectifConcerne }))}
+              <PrecisionLot lot={lot} valeur={formData.effectifConcerne} dejaNote={dejaNote} onChange={(effectifConcerne) => setFormData((courant) => ({ ...courant, effectifConcerne }))}
                 aide="Arbres du lot où vous l’avez constaté." />
             )}
             <div className="grid grid-cols-3 gap-4">
@@ -762,7 +793,7 @@ function ObservationsSubTab({ onTraiterLot }: { onTraiterLot: (o: OuvertureTrait
               </div>
             </div>
             {/* PROMPT 11 LOT D — Champs PBI (Production Bio Intégrée) */}
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
                 <Label htmlFor="sante-stade-phenologique">Stade phénologique (BBCH)</Label>
                 <Select value={formData.stadeBBCH} onValueChange={(v) => setFormData({ ...formData, stadeBBCH: v })}>
@@ -1004,32 +1035,7 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
   })
   const retire = editingObs ? traitementRetire(editingObs, { type: editingObs.type, methodeTraitement: editForm.methodeTraitement }) : null
   // DEV3 #1 — Champs réglementaires (arrêté du 4 mai 2017 modifié)
-  const [addForm, setAddForm] = React.useState({
-    cible: "",
-    effectifConcerne: null as string | null,
-    date: todayLocalISO(),
-    type: "maladie" as string,
-    diagnostic: "",
-    symptome: "",
-    methodeTraitement: "chimique_conventionnel" as string,
-    produit: "",
-    numAMM: "",
-    doseAppliquee: "",
-    uniteDose: "",
-    dar: "",
-    traitement: "",
-    gravite: "faible",
-    notes: "",
-    // Bloquant #1 - registre phyto réglementaire
-    surfaceTraiteeHa: "",
-    volumeBouillieLHa: "",
-    volumeBouillieLTotal: "",
-    certiphytoNum: "",
-    parcelleId: "",
-    operateurNom: "",
-    zntDistanceM: "",
-    zntRespectee: null as boolean | null,
-  })
+  const [addForm, setAddForm] = React.useState(traitementVierge)
 
   // QA cmsqn4u8n — « Volume bouillie (L total) » promettait un calcul
   // automatique (« auto si surface × L/ha ») qui n'existait pas : le champ
@@ -1079,11 +1085,13 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
   // Traitement demandé pour un lot : le formulaire s'ouvre, ce lot déjà choisi.
   React.useEffect(() => {
     if (!ouverture) return
-    const { cible, effectifConcerne, type, diagnostic, symptome, notes } = ouverture
-    setAddForm((f) => ({
-      ...f, cible, effectifConcerne: effectifConcerne ?? null, type: type === "ravageur" ? "ravageur" : "maladie",
-      diagnostic: diagnostic ?? "", symptome: symptome ?? "", notes: notes ?? "",
-    }))
+    const { effectifConcerne, type, methodeTraitement, ...connus } = ouverture
+    const vierge = traitementVierge()
+    bouillieSaisieManuellement.current = Boolean(connus.volumeBouillieLTotal)
+    setAddForm({
+      ...vierge, ...connus, effectifConcerne: effectifConcerne || null, type: type === "ravageur" ? "ravageur" : "maladie",
+      methodeTraitement: methodeTraitement || vierge.methodeTraitement,
+    })
     setShowAddDialog(true)
     onOuverte()
   }, [ouverture, onOuverte])
@@ -1213,31 +1221,7 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
       })
       if (res.ok) {
         setShowAddDialog(false)
-        setAddForm({
-          cible: "",
-          effectifConcerne: null,
-          date: todayLocalISO(),
-          type: "maladie",
-          diagnostic: "",
-          symptome: "",
-          methodeTraitement: "chimique_conventionnel",
-          produit: "",
-          numAMM: "",
-          doseAppliquee: "",
-          uniteDose: "",
-          dar: "",
-          traitement: "",
-          gravite: "faible",
-          notes: "",
-          surfaceTraiteeHa: "",
-          volumeBouillieLHa: "",
-          volumeBouillieLTotal: "",
-          certiphytoNum: "",
-          parcelleId: "",
-          operateurNom: "",
-          zntDistanceM: "",
-          zntRespectee: null,
-        })
+        setAddForm(traitementVierge())
         setAddWeather(EMPTY_WEATHER)
         setAddEpi([])
         toast({ title: "Traitement enregistré" })
@@ -1541,7 +1525,7 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
           <form onSubmit={handleAddSubmit} className="space-y-4">
             <div className="grid grid-cols-3 gap-4">
               <ChampCible id="traitement-arbre" arbres={arbres} lots={lots} valeur={addForm.cible}
-                onChange={(cible) => setAddForm((courant) => ({ ...courant, cible, effectifConcerne: null }))} />
+                onChange={(cible) => setAddForm((courant) => ({ ...courant, cible, effectifConcerne: null, operationPrevueId: "" }))} />
               <div>
                 <Label htmlFor="sante-date-2">Date</Label>
                 <Input id="sante-date-2" type="date" max={todayLocalISO()} value={addForm.date} onChange={(e) => setAddForm({ ...addForm, date: e.target.value })}
@@ -1565,6 +1549,11 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
             {lot && (
               <PrecisionLot lot={lot} valeur={addForm.effectifConcerne} onChange={(effectifConcerne) => setAddForm((courant) => ({ ...courant, effectifConcerne }))}
                 aide="La dose et la surface ci-dessous valent pour tous ces arbres réunis : une seule ligne au registre." />
+            )}
+            {addForm.operationPrevueId && (
+              <p className="rounded-md border border-sauge/30 bg-sauge/5 p-3 text-sm">
+                Repris du traitement prévu dans Opérations : une fois enregistré ici, il sort des travaux à faire.
+              </p>
             )}
             <div className="grid grid-cols-2 gap-4">
               <div>

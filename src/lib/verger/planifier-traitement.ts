@@ -1,8 +1,9 @@
 import { formatNombre } from "@/lib/format-utils"
 import { methodeAvecProduit } from "@/lib/tracabilite/champs-observation"
-import { notesAvecOperateur } from "@/lib/tracabilite/projection-phyto"
+import { METHODES_TRAITEMENT } from "@/lib/phyto/methodes"
+import { notesAvecOperateur, operateurDansNotes } from "@/lib/tracabilite/projection-phyto"
 import { estMethodeProduitPhytopharmaceutique } from "@/lib/tracabilite/conformite-observation-phyto"
-import type { OperationPrevue } from "@/lib/verger/noter-sur-lot"
+import type { OperationPrevue, TraitementRegistre } from "@/lib/verger/noter-sur-lot"
 
 interface TraitementAPlanifier {
   arbreId: string; date: string; diagnostic: string; symptome: string; methodeTraitement: string; traitement: string; notes: string
@@ -48,21 +49,82 @@ export function lienPlanificationTraitement(t: TraitementAPlanifier): string {
 }
 
 /**
+ * Mentions sans champ dans Opérations : gardées en notes, une par ligne, le
+ * temps que le traitement reste prévu, puis relues pour remplir le registre
+ * quand il est fait. Le respect de la ZNT n'en est pas : il s'atteste le jour
+ * du traitement, pas à l'avance.
+ */
+const MENTIONS: readonly { champ: keyof TraitementRegistre; libelle: string; unite?: string }[] = [
+  { champ: "traitement", libelle: "Action prévue" },
+  { champ: "methodeTraitement", libelle: "Méthode" },
+  { champ: "numAMM", libelle: "N° AMM" },
+  { champ: "surfaceTraiteeHa", libelle: "Surface prévue", unite: "ha" },
+  { champ: "volumeBouillieLHa", libelle: "Volume de bouillie prévu", unite: "L/ha" },
+  { champ: "volumeBouillieLTotal", libelle: "Volume de bouillie total", unite: "L" },
+  { champ: "zntDistanceM", libelle: "Zone non traitée", unite: "m" },
+  { champ: "certiphytoNum", libelle: "Certiphyto" },
+]
+const nombre = (saisi: string | undefined) => Number(saisi?.replace(/\s/g, "").replace(",", "."))
+
+/**
  * Même saisie sur un lot d'arbres : Interventions ne connaît que des arbres, le
- * traitement prévu part dans Verger > Opérations. Ce qui n'y a pas de champ
- * (n° AMM, surface, opérateur) reste lisible dans les notes.
+ * traitement prévu part dans Verger > Opérations.
  */
 export function traitementPrevuSurLot(t: Omit<TraitementAPlanifier, "arbreId"> & { effectifConcerne: string | null }): OperationPrevue {
   const ppp = estMethodeProduitPhytopharmaceutique(t.methodeTraitement)
   const avecProduit = methodeAvecProduit(t.methodeTraitement)
   const cible = t.diagnostic.trim() || t.symptome.trim()
-  const surfaceHa = Number(t.surfaceTraiteeHa?.replace(",", "."))
-  const notes = notesAvecOperateur([
-    t.notes.trim(), ppp && t.numAMM.trim() && `N° AMM : ${t.numAMM.trim()}`, ppp && surfaceHa > 0 && `Surface prévue : ${formatNombre(surfaceHa, 4)} ha`,
-  ].filter(Boolean).join("\n") || null, (ppp && t.operateurNom?.trim()) || null)
+  const valeurs: Partial<Record<keyof TraitementRegistre, string | undefined>> = {
+    traitement: cible ? t.traitement : "",
+    methodeTraitement: METHODES_TRAITEMENT.find((m) => m.slug === t.methodeTraitement)?.label,
+    ...(ppp ? {
+      numAMM: t.numAMM, surfaceTraiteeHa: t.surfaceTraiteeHa, volumeBouillieLHa: t.volumeBouillieLHa, volumeBouillieLTotal: t.volumeBouillieLTotal,
+      zntDistanceM: t.zntDistanceM, certiphytoNum: t.certiphytoNum,
+    } : {}),
+  }
+  const mentions = MENTIONS.flatMap(({ champ, libelle, unite }) => {
+    const valeur = valeurs[champ]?.trim()
+    if (!valeur) return []
+    if (!unite) return [`${libelle} : ${valeur}`]
+    return nombre(valeur) > 0 ? [`${libelle} : ${formatNombre(nombre(valeur), 4)} ${unite}`] : []
+  })
   return {
-    datePrevue: t.date, type: "traitement", description: [cible, t.traitement.trim()].filter(Boolean).join(", "),
-    notes: notes ?? "", effectifConcerne: t.effectifConcerne ?? "",
+    datePrevue: t.date, type: "traitement", description: cible || t.traitement.trim(),
+    notes: notesAvecOperateur([t.notes.trim(), ...mentions].filter(Boolean).join("\n") || null, (ppp && t.operateurNom?.trim()) || null) ?? "",
+    effectifConcerne: t.effectifConcerne ?? "",
     ...(avecProduit ? { produit: t.produit.trim(), dar: t.dar.trim(), quantite: t.doseAppliquee.trim(), unite: t.uniteDose, natureProduit: ppp ? "amm" : "" } : {}),
+  }
+}
+
+/** Unités de dose du formulaire du registre ; une quantité absolue (« 3 kg ») n'y est pas une dose. */
+export const UNITES_DOSE = ["L/ha", "kg/ha", "g/L", "mL/L"] as const
+
+/** Traitement d'un lot fait ce jour-là : ce qu'Opérations en sait, prêt pour le formulaire du registre. */
+export function traitementPourRegistre(
+  op: { id?: number; description: string | null; produit: string | null; quantite: number | string | null; unite: string | null; dar?: number | string | null; notes: string | null; effectifConcerne?: number | string | null; operateur?: string },
+  date: string,
+): TraitementRegistre {
+  const lues: TraitementRegistre = {}
+  const restantes = (op.notes ?? "").split("\n").filter((ligne) => {
+    for (const { champ, libelle, unite } of MENTIONS) {
+      if (!ligne.startsWith(`${libelle} : `)) continue
+      const texte = ligne.slice(libelle.length + 3).trim()
+      const valeur = unite ? nombre(texte.slice(0, -unite.length)) : texte
+      if (unite && !(texte.endsWith(` ${unite}`) && Number(valeur) > 0)) continue
+      lues[champ] = String(valeur)
+      return false
+    }
+    return !operateurDansNotes(ligne)
+  })
+  const methode = METHODES_TRAITEMENT.find((m) => m.label === lues.methodeTraitement)?.slug
+  const dose = (UNITES_DOSE as readonly string[]).includes(op.unite ?? "")
+  const quantite = op.quantite == null || op.quantite === "" ? "" : String(op.quantite)
+  return {
+    ...lues, methodeTraitement: methode ?? "", date, diagnostic: op.description ?? "", produit: op.produit ?? "",
+    doseAppliquee: dose ? quantite : "", uniteDose: dose ? op.unite! : "", dar: op.dar == null ? "" : String(op.dar),
+    operateurNom: op.operateur?.trim() || operateurDansNotes(op.notes) || "", effectifConcerne: op.effectifConcerne == null ? "" : String(op.effectifConcerne),
+    // Hors dose, la quantité reste dite : elle ne disparaît pas du registre.
+    notes: [...restantes, !dose && quantite && `Quantité : ${quantite.replace(".", ",")} ${op.unite ?? ""}`.trim()].filter(Boolean).join("\n").trim(),
+    operationPrevueId: op.id ? String(op.id) : "",
   }
 }

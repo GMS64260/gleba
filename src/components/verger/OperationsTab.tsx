@@ -63,6 +63,8 @@ import { lireLotsArbres, lotChoisi, NomCible, OptionsCibles, PrecisionLot, varie
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
 import { CoutOperationDialog } from "@/components/verger/CoutOperationDialog"
 import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
+import { TraitementLotFait } from "@/components/verger/TraitementLotFait"
+import { traitementPourRegistre } from "@/lib/verger/planifier-traitement"
 import { AIDE_COUT_TRAVAIL } from "@/lib/interventions/couts"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
 import { delaiTraitementASaisir, type OperationDelai } from "@/lib/verger/delai-traitement"
@@ -443,7 +445,10 @@ export function OperationsTab({ annee }: OperationsTabProps) {
   const [delaiOp, setDelaiOp] = React.useState<OperationDelai | null>(null)
   const [coutOp, setCoutOp] = React.useState<OperationArbre | null>(null)
 
-  const handleToggleFait = React.useCallback(
+  // Traitement prévu sur un lot : le registre se remplit avant de cocher.
+  const [traitementFait, setTraitementFait] = React.useState<OperationArbre | null>(null)
+
+  const basculerFait = React.useCallback(
     async (op: OperationArbre) => {
       // Feedback Marc 2026-05-16 — V2 Bug 2 : la précédente version
       // utilisait `!op.fait` à la fois pour le corps PUT, pour le
@@ -500,6 +505,15 @@ export function OperationsTab({ annee }: OperationsTabProps) {
     },
     [toast, annee]
   )
+  const handleToggleFait = React.useCallback((op: OperationArbre) => {
+    if (!op.fait && op.type === "traitement" && op.lotArbresId != null) setTraitementFait(op)
+    else void basculerFait(op)
+  }, [basculerFait])
+  const ouvrirRegistre = async (op: OperationArbre) => {
+    setTraitementFait(null)
+    if (op.lotArbresId == null || !(await confirmerAvantEcheance([op]))) return
+    updateDashboardSearchParams(requeteNoterSurLot(window.location.search, "sante", op.lotArbresId, traitementPourRegistre(op, todayLocalISO())), "push")
+  }
 
   const columns = React.useMemo(() => createColumns(handleToggleFait, setDelaiOp, setCoutOp, devise, peutEcrire), [handleToggleFait, devise, peutEcrire])
 
@@ -669,6 +683,13 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         operation={delaiOp}
         onClose={() => setDelaiOp(null)}
         onSaved={(maj) => setData((prev) => prev.map((o) => (o.id === maj.id ? { ...o, ...maj } : o)))}
+      />
+      <TraitementLotFait
+        operation={traitementFait}
+        formatMontant={formatMontant}
+        onFermer={() => setTraitementFait(null)}
+        onRegistre={(op) => void ouvrirRegistre(op)}
+        onCocher={(op) => { setTraitementFait(null); void basculerFait(op) }}
       />
       <CoutOperationDialog
         operation={coutOp}
@@ -967,8 +988,8 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                   </p>
                   {lot && realisee && (
                     <Button type="button" variant="outline" size="sm" className="mt-2 h-auto min-h-11 whitespace-normal"
-                      onClick={() => updateDashboardSearchParams(requeteNoterSurLot(window.location.search, "sante", lot.id), "push")}>
-                      Ouvrir ce formulaire pour {lot.nom}
+                      onClick={() => updateDashboardSearchParams(requeteNoterSurLot(window.location.search, "sante", lot.id, traitementPourRegistre(saisie, saisie.date || todayLocalISO())), "push")}>
+                      Continuer dans ce formulaire pour {lot.nom}
                     </Button>
                   )}
                 </div>

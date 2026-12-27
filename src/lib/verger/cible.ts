@@ -27,6 +27,8 @@ export interface LotCible {
   espece: string | null
   variete?: string | null
   effectif: number
+  /** Lu là où un lot clos ne doit plus appeler de suivi. */
+  closLe?: Date | string | null
   parcelleGeo?: { nom: string } | null
 }
 

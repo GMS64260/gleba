@@ -79,7 +79,7 @@ export function ChampCible({ id, arbres, lots, valeur, onChange, enregistree }: 
   /** En modification : la cible enregistrée reste affichée avant le chargement des listes. */
   enregistree?: { valeur: string; ligne: LigneCiblee } | null
 }) {
-  const connue = (v: string) => lotChoisi(lots, v) !== undefined || arbres.some((a) => String(a.id) === v)
+  const connue = (v: string) => lotChoisi(lotsProposes(lots, valeur), v) !== undefined || arbres.some((a) => String(a.id) === v)
   return (
     <div>
       <Label htmlFor={id}>{lots.length > 0 ? "Arbre ou lot *" : "Arbre *"}</Label>
@@ -93,10 +93,12 @@ export function ChampCible({ id, arbres, lots, valeur, onChange, enregistree }: 
 }
 
 /** Lot choisi : ce qu'il est, et combien de ses arbres sont concernés ce jour-là. */
-export function PrecisionLot({ lot, valeur, onChange, aide }: {
+export function PrecisionLot({ lot, valeur, dejaNote, onChange, aide }: {
   lot: LotArbresChoix
   /** `null` : rien de saisi, tout le lot. */
   valeur: string | null
+  /** En modification : noté avant que le lot perde des arbres, il reste accepté tel quel. */
+  dejaNote?: number | null
   onChange: (valeur: string) => void
   /** Dit ce qui se note une seule fois pour l'ensemble. */
   aide: string
@@ -106,7 +108,7 @@ export function PrecisionLot({ lot, valeur, onChange, aide }: {
     <div>
       <Label htmlFor={id}>Arbres concernés</Label>
       <div className="mt-1.5 flex items-center gap-3">
-        <ChampNombre entier id={id} name="effectifConcerne" required min="1" max={String(lot.effectif)} step="1" className="w-24" value={valeur ?? String(lot.effectif)} onChange={(e) => onChange(e.target.value)} aria-describedby={`${id}-aide`} />
+        <ChampNombre entier id={id} name="effectifConcerne" required min="1" max={String(dejaNote != null && valeur === String(dejaNote) ? Math.max(dejaNote, lot.effectif) : lot.effectif)} step="1" className="w-24" value={valeur ?? String(lot.effectif)} onChange={(e) => onChange(e.target.value)} aria-describedby={`${id}-aide`} />
         <span className="min-w-0 text-sm">
           sur {nombreArbres(lot.effectif)}, {varieteDe(lot)}, {lot.parcelleGeo.nom}
         </span>

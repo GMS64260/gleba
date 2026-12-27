@@ -44,6 +44,7 @@ import { nomAnimal, nomLot } from '@/lib/elevage/cible'
 import type { Prisma } from '@prisma/client'
 import type { ZodError } from 'zod'
 import { formatNombre } from '@/lib/format-utils'
+import { filtreOperationsArbresVisibles } from '@/lib/verger/arbres-vivants'
 import { cibleDe, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
 
 /**
@@ -392,9 +393,11 @@ export async function GET(request: NextRequest) {
     }))
 
     // === 5. Operations arbres ===
+    // Même liste que Verger > Opérations : un travail prévu sur un arbre mort ou
+    // un lot clos n'attend plus rien.
     const opsArbres = await prisma.operationArbre.findMany({
       where: {
-        userId,
+        ...filtreOperationsArbresVisibles(userId),
         date: periode,
       },
       include: { arbre: { select: { id: true, nom: true } }, lotArbres: { select: SELECT_LOT_CIBLE } },

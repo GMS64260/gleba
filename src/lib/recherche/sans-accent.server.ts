@@ -5,6 +5,7 @@ import { normalizeReferentielKey } from '@/lib/normalize'
 /** Textes libres du compte où l'on cherche. Noms écrits ici, jamais reçus. */
 const TEXTES = {
   planche: { table: 'planches', champs: 'nom', ordre: 'nom' },
+  lotArbres: { table: 'lots_arbres', champs: 'nom, espece, variete', ordre: 'nom' },
   arbre: { table: 'arbres', champs: 'nom, espece, variete', ordre: 'nom' },
   animal: { table: 'animaux', champs: 'nom, identifiant, race', ordre: 'nom' },
   lot: { table: 'lots_animaux', champs: 'nom', ordre: 'nom' },

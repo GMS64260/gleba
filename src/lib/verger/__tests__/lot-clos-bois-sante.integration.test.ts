@@ -26,6 +26,7 @@ import { PUT as MODIFIER_OPERATION } from '@/app/api/arbres/operations/[id]/rout
 import { POST as OPERER_EN_MASSE } from '@/app/api/arbres/operations/bulk/route'
 import { POST as RECOLTER } from '@/app/api/arbres/recoltes/route'
 import { PATCH as VENDRE, PUT as CORRIGER_RECOLTE } from '@/app/api/arbres/recoltes/[id]/route'
+import { GET as INTERVENTIONS } from '@/app/api/interventions/route'
 import { GET as STATS } from '@/app/api/arbres/stats/route'
 import { GET as CUIVRE } from '@/app/api/phyto/cuivre/route'
 import { GET as EXPORTER_REGISTRE } from '@/app/api/registre-phyto/export/route'
@@ -232,6 +233,70 @@ describe.skipIf(!active)('un lot d’arbres clos, son bois et ses traitements', 
       await ferme()
       await observer({ lotArbresId: autrui }, 404)
       await expect(db.observationSante.create({ data: { userId: auth.id, type: 'maladie' } })).rejects.toThrow(/cible_check/)
+    })
+  })
+
+  describe('après relecture', () => {
+    const enBase = (id: number) => db.operationArbre.findUniqueOrThrow({ where: { id } })
+    const cocher = async (id: number, corps: object, statut = 200) => lire(await MODIFIER_OPERATION(req(`/api/arbres/operations/${id}`, 'PUT', corps), params(id)), statut)
+
+    it('traitement prévu porté au registre : complet, une seule ligne, la tâche soldée dans la même écriture', async () => {
+      const prevu = await operer({ type: 'traitement', produit: 'Produit fictif', description: 'Tavelure', datePrevue: jour(), date: undefined, fait: false, notes: 'Côté nord' })
+      expect((await getTachesVerger(auth.id, { start: new Date(`${jour(-1)}T00:00:00`), end: new Date(`${jour(1)}T00:00:00`) })).operations).toHaveLength(1)
+      await observer({ ...TRAITEMENT, operationPrevueId: String(prevu.id) })
+      expect(await enBase(prevu.id)).toMatchObject({ fait: false, abandonneeLe: expect.any(Date), notes: expect.stringMatching(/^Côté nord\nFait et noté au registre phytosanitaire le \d{2}\/\d{2}\/\d{4}\.$/) })
+      const { registre } = await genererRegistrePhyto(auth.id, new Date().getFullYear())
+      expect(registre.map((l) => [l.numAMM, l.surfaceTraitee, l.champsManquants])).toEqual([['2210548', 4000, []]])
+      expect((await getTachesVerger(auth.id, { start: new Date(`${jour(-1)}T00:00:00`), end: new Date(`${jour(1)}T00:00:00`) })).operations.filter((o) => !o.fait && !('abandonneeLe' in o && o.abandonneeLe))).toHaveLength(0)
+    })
+
+    it('déjà coché, ou prévu ailleurs : rien n’entre au registre', async () => {
+      const fait = await operer({ type: 'traitement', produit: 'Produit fictif' })
+      expect((await observer({ ...TRAITEMENT, operationPrevueId: fait.id }, 409)).error).toContain('compterait deux fois')
+      const taille = await operer({ datePrevue: jour(), date: undefined, fait: false })
+      await observer({ ...TRAITEMENT, operationPrevueId: taille.id }, 404)
+      const prevu = await operer({ type: 'traitement', produit: 'Produit fictif', datePrevue: jour(), date: undefined, fait: false })
+      await observer({ ...TRAITEMENT, lotArbresId: undefined, arbreId, operationPrevueId: prevu.id }, 404)
+      const moi = auth.id
+      await ferme()
+      await observer({ ...TRAITEMENT, operationPrevueId: prevu.id }, 404)
+      expect(await db.observationSante.count({ where: { userId: { in: [moi, auth.id] } } })).toBe(0)
+      expect((await enBase(prevu.id)).abandonneeLe).toBeNull()
+    })
+
+    it('parcelle sortie du verger après l’arrachage : le lot se clôt et se rouvre, mais ne s’y déplace pas', async () => {
+      const autre = await db.parcelleGeo.create({ data: { userId: auth.id, nom: 'Prairie', surface: 1, usage: 'prairie', geometry: '{}' } })
+      await db.parcelleGeo.update({ where: { id: parcelleId }, data: { usage: 'prairie' } })
+      await modifierLot({ closLe: jour() })
+      await modifierLot({ closLe: null })
+      await modifierLot({ parcelleGeoId: autre.id }, 400)
+    })
+
+    it('Interventions ne montre plus les travaux prévus d’un lot clos, et garde ceux qui sont faits', async () => {
+      await operer({ date: jour(-3) })
+      await operer({ type: 'greffe', datePrevue: jour(), date: undefined, fait: false })
+      const listees = async () => (await lire(await INTERVENTIONS(req(`/api/interventions?annee=${new Date().getFullYear()}`, 'GET')), 200)).data.filter((l: { source: string }) => l.source === 'operation_arbre').map((l: { fait: boolean }) => l.fait).sort()
+      expect(await listees()).toEqual([false, true])
+      await modifierLot({ closLe: jour() })
+      expect(await listees()).toEqual([true])
+    })
+
+    it('décocher reste permis après la clôture ; tout le lot redevient prévu si on le demande', async () => {
+      const { id } = await operer({ datePrevue: jour(20), date: undefined, fait: false })
+      await cocher(id, { fait: true, date: jour(-2), effectifConcerne: 5 })
+      await modifierLot({ closLe: jour() })
+      await cocher(id, { fait: false, date: jour(20), effectifConcerne: null })
+      expect(await enBase(id)).toMatchObject({ fait: false, effectifConcerne: null })
+      await cocher(id, { fait: true, date: jour(1) }, 409)
+      await cocher(id, { date: jour(20) }, 409)
+    })
+
+    it('nombre d’arbres traités corrigé : la localisation du registre suit, avec sa parcelle', async () => {
+      const { id } = await operer({ type: 'traitement', produit: 'Produit fictif' })
+      expect((await enBase(id)).localisationRegistre).toContain('20 arbres')
+      await cocher(id, { effectifConcerne: 12 })
+      expect((await enBase(id)).localisationRegistre).toContain('12 arbres')
+      expect((await genererRegistrePhyto(auth.id, new Date().getFullYear())).registre.map((l) => l.parcelle)).toEqual(['Verger nord'])
     })
   })
 

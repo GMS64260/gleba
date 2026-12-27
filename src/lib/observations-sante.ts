@@ -35,7 +35,7 @@ export async function listerObservationsSante(
       arbre: {
         select: { id: true, nom: true, type: true, espece: true },
       },
-      lotArbres: { select: SELECT_LOT_CIBLE },
+      lotArbres: { select: { ...SELECT_LOT_CIBLE, closLe: true } },
     },
     orderBy: { date: "desc" },
   })

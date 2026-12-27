@@ -24,13 +24,14 @@ const observation = {
 }
 let lots: (typeof rang)[] = []
 let refus: string | null = null
+let operations: Record<string, unknown>[] = []
 const envois: { url: string; methode: string; corps: Record<string, unknown> }[] = []
 beforeAll(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver
   Element.prototype.scrollIntoView ??= () => {}
 })
 beforeEach(() => {
-  envois.length = 0; lots = [rang, arrache]; refus = null
+  envois.length = 0; lots = [rang, arrache]; refus = null; operations = []
   window.localStorage.clear(); m.toast.mockClear(); m.push.mockClear()
   window.history.replaceState(null, "", "/verger")
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -40,7 +41,7 @@ beforeEach(() => {
     }
     if (url === "/api/arbres/lots") return Response.json(lots)
     if (url.startsWith("/api/arbres/observations")) return Response.json([observation])
-    if (url.startsWith("/api/arbres/operations")) return Response.json([])
+    if (url.startsWith("/api/arbres/operations")) return Response.json(operations)
     if (url === "/api/arbres/bois") return Response.json([{ id: 60, arbreId: null, arbre: null, lotArbresId: 4, lotArbres: arrache, effectifConcerne: 9, date: "2026-11-05T00:00:00.000Z", type: "abattage", volumeM3: 3, volumeStere: null, poidsKg: null, statut: "en_stock" }])
     if (url === "/api/arbres" || url.startsWith("/api/arbres?")) return Response.json([arbre])
     if (url.startsWith("/api/phyto/cuivre")) return new Response(null, { status: 503 })
@@ -194,13 +195,78 @@ describe("santé et traitements d'un lot", () => {
     await waitFor(() => expect(options("Arbre ou lot *").join()).toContain("Rang B"))
     expect(options("Arbre ou lot *").join()).not.toContain("Rang C")
     saisir("Arbre ou lot *", "lot-3")
+    saisir("Arbres concernés", "5")
     saisir("Type *", "traitement")
-    fireEvent.click(screen.getByRole("button", { name: "Ouvrir ce formulaire pour Rang B" }))
-    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({ tab: "sante", noter: "lot-3" })
+    saisir("Produit utilisé", "Produit fictif")
+    fireEvent.click(screen.getByRole("button", { name: "Continuer dans ce formulaire pour Rang B" }))
+    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toMatchObject({ tab: "sante", noter: "lot-3" })
     cleanup()
     render(createElement(SanteTab))
     await screen.findByText("Ajouter un traitement phytosanitaire")
     await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Arbre ou lot *").value).toBe("lot-3"))
+    // Ce qui était saisi suit : ni les arbres ni le produit ne sont à refaire.
+    expect(screen.getByLabelText<HTMLInputElement>("Arbres concernés").value).toBe("5")
+    expect(screen.getByLabelText<HTMLInputElement>(/^Produit/).value).toBe("Produit fictif")
     expect(window.location.search).toBe("?tab=sante")
+  })
+
+  const prevue = {
+    id: 9, arbreId: null, arbre: null, lotArbresId: 3, lotArbres: rang, effectifConcerne: 12, date: `${new Date().getFullYear()}-01-10T00:00:00.000Z`, datePrevue: `${new Date().getFullYear()}-01-10T00:00:00.000Z`,
+    type: "traitement", description: "Tavelure", produit: "Produit fictif", quantite: 2.5, unite: "L/ha", dar: 21, natureProduit: "amm", cout: 40, fait: false, abandonneeLe: null, fenetreDebut: null, dateLimite: null,
+    notes: "N° AMM : 2210548\nSurface prévue : 0,4 ha",
+  }
+  it("prévu puis fait : le registre s'ouvre rempli et solde la tâche, au lieu de la cocher incomplète", async () => {
+    operations = [prevue]
+    render(createElement(OperationsTab, { annee: new Date().getFullYear() }))
+    fireEvent.click(await screen.findByRole("button", { name: /^Fait :/ }))
+    const question = await screen.findByRole("dialog")
+    expect(question.textContent).toContain("Traitement fait sur « Rang B »")
+    expect(question.textContent).toMatch(/Le coût prévu, 40/)
+    fireEvent.click(within(question).getByRole("button", { name: "Remplir le registre" }))
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("tab")).toBe("sante"))
+    expect(envois).toEqual([])
+    cleanup()
+    render(createElement(SanteTab))
+    await screen.findByText(/Repris du traitement prévu dans Opérations/)
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("Arbres concernés").value).toBe("12"))
+    envoyer()
+    await waitFor(() => expect(envois).toHaveLength(1))
+    expect(envois[0]).toMatchObject({ url: "/api/arbres/observations", corps: { lotArbresId: 3, operationPrevueId: "9", date: aujourdhui(), numAMM: "2210548", surfaceTraiteeHa: "0.4", doseAppliquee: "2.5", uniteDose: "L/ha", dar: 21, effectifConcerne: "12" } })
+  })
+
+  it("on peut aussi cocher sans ces mentions, ou refermer sans rien changer", async () => {
+    operations = [prevue]
+    render(createElement(OperationsTab, { annee: new Date().getFullYear() }))
+    fireEvent.click(await screen.findByRole("button", { name: /^Fait :/ }))
+    fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" })
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(envois).toEqual([])
+    fireEvent.click(screen.getByRole("button", { name: /^Fait :/ }))
+    fireEvent.click(await screen.findByRole("button", { name: "Cocher sans ces mentions" }))
+    await waitFor(() => expect(envois).toEqual([{ url: "/api/arbres/operations/9", methode: "PUT", corps: { fait: true, date: aujourdhui() } }]))
+  })
+
+  it("lot réduit depuis : l'observation notée sur 25 arbres se corrige sans changer ce nombre", async () => {
+    lots = [rang, arrache]
+    const avant = observation.effectifConcerne
+    observation.effectifConcerne = 25
+    try {
+      render(createElement(SanteTab))
+      fireEvent.click(await screen.findByRole("button", { name: /^Modifier : Maladie, Rang B/ }))
+      const champ = screen.getByLabelText<HTMLInputElement>("Arbres concernés")
+      expect(champ.value).toBe("25")
+      expect(champ.checkValidity()).toBe(true)
+      saisir("Arbres concernés", "22")
+      expect(champ.checkValidity()).toBe(false)
+    } finally { observation.effectifConcerne = avant }
+  })
+
+  it("un lot clos garde son observation dans la liste, sans compter dans le suivi", async () => {
+    Object.assign(observation, { lotArbres: arrache, lotArbresId: 4 })
+    try {
+      render(createElement(SanteTab))
+      expect(await screen.findByText("Rang C (12 arbres)")).toBeTruthy()
+      for (const tuile of ["Non résolues", "Arbres touchés"]) expect(screen.getByText(tuile).parentElement!.textContent, tuile).toMatch(/0$/)
+    } finally { Object.assign(observation, { lotArbres: rang, lotArbresId: 3 }) }
   })
 })

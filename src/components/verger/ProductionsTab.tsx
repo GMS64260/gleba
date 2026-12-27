@@ -1091,6 +1091,7 @@ function RecoltesFruitsSubTab() {
               <PrecisionLot
                 lot={lotSelectionne}
                 valeur={newRecolte.effectifConcerne}
+                dejaNote={editingRecolte && valeurRecolte(editingRecolte) === newRecolte.cible ? editingRecolte.effectifConcerne : null}
                 onChange={(effectifConcerne) => setNewRecolte((courant) => ({ ...courant, effectifConcerne }))}
                 aide="La quantité ci-dessous est le poids total cueilli sur ces arbres : une seule récolte, une seule entrée en stock."
               />

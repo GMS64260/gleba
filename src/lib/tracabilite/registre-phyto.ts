@@ -568,7 +568,7 @@ export async function genererRegistrePhyto(userId: string, annee: number) {
       // Contexte figé : la culture porte déjà l'espèce du jour du traitement ;
       // celle de la fiche actuelle la contredirait après un changement.
       espece: contexte.contexteFige ? '' : cible.espece || '',
-      parcelle: 'Non renseigné',
+      parcelle: cible.parcelle ?? 'Non renseigné',
       localisation: '',
       nuisibleCible: null,
       produit: produitNom,
