@@ -122,6 +122,10 @@ export async function DELETE() {
         where: { userId },
       })
 
+      // 8 bis. Commandes des clients : des promesses sur ces récoltes, pas des
+      // pièces comptables.
+      const commandes = await tx.commandeClient.deleteMany({ where: { userId } })
+
       // 9. Notes
       const notes = await tx.note.deleteMany({
         where: { userId },
@@ -141,6 +145,7 @@ export async function DELETE() {
         planches: planches.count,
         objets: objets.count,
         arbres: arbres.count,
+        commandes: commandes.count,
         notes: notes.count,
         saisiesApplications: saisiesApplications.count,
         lotsTransformes: lotsTransformes.count,

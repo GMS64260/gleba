@@ -14,7 +14,7 @@
 
 ## Résumé
 
-187 modèles Prisma classés : 70 à effacer, 96 à conserver, 0 à anonymiser, 21 hors périmètre. 45 modèles portent un point à valider par Guillaume.
+189 modèles Prisma classés : 72 à effacer, 96 à conserver, 0 à anonymiser, 21 hors périmètre. 45 modèles portent un point à valider par Guillaume.
 
 Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la reprise des référentiels partagés par « Communauté Gleba » et la signature « Ancien membre » des versions publiées s’appliquent à la suppression du compte (`reprendreReferentielCommunaute`, `src/lib/account-lifecycle.ts`).
 
@@ -202,6 +202,8 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 
 | Modèle | Catégorie | Rattachement | Motif et condition | Durée | Base légale | Fichiers | À valider |
 |---|---|---|---|---|---|---|---|
+| `CommandeClient` | Effacer | proprietaire | Commandes de clients à livrer : une promesse, pas une pièce comptable. | — | — | — | — |
+| `LigneCommandeClient` | Effacer | parent : `CommandeClient` | Produits d’une commande. | — | — | — | — |
 | `Client` | Conserver | proprietaire | Acheteurs mentionnés sur les pièces. Seules les fiches liées à une pièce conservée ; les autres sont effacées. Clé SET NULL depuis les pièces, mais ville, pays et courriel de l’acheteur sont encore relus sur la fiche. | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | — | Oui |
 | `DocumentCommercial` | Conserver | proprietaire | Bons de livraison et devis acceptés. Devis brouillons, refusés ou expirés : proposés à l’effacement. | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | — | Oui |
 | `LigneDocumentCommercial` | Conserver | parent : `DocumentCommercial` | Lignes de devis et de BL. | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | — | — |

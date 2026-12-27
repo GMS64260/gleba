@@ -14,13 +14,16 @@ import { aujourdhuiPiece, dateIsoFacture } from '@/lib/facture-regles'
 import { optionsClients, type FicheAChoisir } from '@/lib/comptabilite/rattachement-client'
 import { ChoisirStock, prixHTDuStock } from './ChoisirStock'
 import type { ArticleStockCommercial, TypeStockCommercial } from '@/lib/commercial/stock-types'
+import { libelleUniteQuantite } from '@/lib/recolte/projection'
+import type { CommandeVue } from '@/lib/commandes/service'
 import type { DocumentVue } from './DocumentsCommerciaux'
 
 interface ClientVue extends FicheAChoisir { exonererTVA: boolean }
 const nouvelleLigne = () => ({ cle: crypto.randomUUID(), description: '', quantite: '1', unite: 'kg', prixUnitaire: '', tauxTVA: '5.5', articleStockType: null as TypeStockCommercial | null, articleStockId: null as string | null })
 
-export function FormulaireDocument({ type, initial, copie, preselection, onSauver, onFermer }: {
-  preselection?: string; type: 'devis' | 'livraison'; initial?: DocumentVue; copie?: boolean;
+export function FormulaireDocument({ type, initial, commande, copie, preselection, onSauver, onFermer }: {
+  /** Commande à livrer (#14) : son client, son jour et ses produits préremplissent le bon. */
+  commande?: CommandeVue; preselection?: string; type: 'devis' | 'livraison'; initial?: DocumentVue; copie?: boolean;
   onSauver: (contenu: ContenuDocument) => Promise<void>; onFermer: () => void;
 }) {
   const [clients, setClients] = React.useState<ClientVue[]>([])
@@ -28,9 +31,9 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
   const [devise, setDevise] = React.useState('EUR')
   const [charge, setCharge] = React.useState(true)
   const [erreur, setErreur] = React.useState('')
-  const [clientId, setClientId] = React.useState(String(initial?.clientId || ''))
+  const [clientId, setClientId] = React.useState(String((initial ?? commande)?.clientId || ''))
   const [adresseLivraison, setAdresseLivraison] = React.useState(initial?.adresseLivraison || '')
-  const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, prixUnitaire: String(l.prixUnitaire), tauxTVA: String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId })) || [nouvelleLigne()])
+  const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, prixUnitaire: String(l.prixUnitaire), tauxTVA: String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId })) || commande?.lignes.map((l) => ({ ...nouvelleLigne(), description: l.produit, quantite: String(l.quantite), unite: libelleUniteQuantite(l.unite, 1) })) || [nouvelleLigne()])
   const verrou = React.useRef(false)
   const [sauve, setSauve] = React.useState(false)
   // Jour de Paris, celui que le serveur compare aux pièces (D312). Une pièce est
@@ -38,7 +41,7 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
   const today = aujourdhuiPiece()
   const jourPiece = (d: string | null | undefined, defaut: string) => (d ? dateIsoFacture(d) : defaut)
   const [dateBrouillon, setDateBrouillon] = React.useState(copie ? today : jourPiece(initial?.date, today))
-  const [dateLivraison, setDateLivraison] = React.useState(copie ? '' : jourPiece(initial?.dateLivraison, ''))
+  const [dateLivraison, setDateLivraison] = React.useState(copie ? '' : jourPiece(initial?.dateLivraison, commande?.dateLivraison ?? ''))
   // Trente jours après « aujourd'hui à Paris », en jours civils.
   const dans30jours = new Date(Date.parse(`${today}T00:00:00Z`) + 30 * 86_400_000).toISOString().slice(0, 10)
   const sansTaxe = factureSansTaxe(regime) || !!clients.find((c) => c.id === Number(clientId))?.exonererTVA

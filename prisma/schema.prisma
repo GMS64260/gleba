@@ -185,6 +185,7 @@ model User {
   clients           Client[]
   facturesEmises    Facture[]
   documentsCommerciaux DocumentCommercial[]
+  commandesClients  CommandeClient[]
   envoisCommerciaux EnvoiCommercial[]
 
   // Relations stocks per-user (multi-tenancy)
@@ -772,6 +773,7 @@ model Espece {
   varietes            Variete[]
   cultures            Culture[]
   recoltes            Recolte[]
+  lignesCommandes     LigneCommandeClient[]
   consommations       Consommation[]
   itps                ITP[]
   arbres              Arbre[]
@@ -3717,6 +3719,7 @@ model Client {
   ventesManuelles VenteManuelle[]
   factures        Facture[]
   documentsCommerciaux DocumentCommercial[]
+  commandes       CommandeClient[]
 
   /// Version de fiche (`src/lib/api/version-fiche.ts`).
   version Int @default(0)
@@ -3927,6 +3930,50 @@ model LigneDocumentCommercial {
   articleStockId String? @map("article_stock_id")
   mouvementsCommerciaux MouvementStockCommercial[]
 
+}
+
+/// Commande d'un client à livrer (#14), comparée aux récoltes prévues. Ni vente
+/// ni pièce comptable : elle ne sort aucun stock (cf. `lib/commandes`).
+model CommandeClient {
+  id            String   @id @default(cuid())
+  userId        String   @map("user_id")
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId      Int?     @map("client_id")
+  client        Client?  @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  /// Nom au moment de la commande : il reste si la fiche client disparaît.
+  clientNom     String   @map("client_nom")
+  dateLivraison DateTime @map("date_livraison") @db.Date
+  /// a_confirmer | confirmee | livree | annulee
+  statut        String   @default("a_confirmer")
+  notes         String?
+  /// Version de fiche (`src/lib/api/version-fiche.ts`).
+  version       Int      @default(0)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  lignes LigneCommandeClient[]
+
+  @@index([userId, dateLivraison])
+  @@index([clientId])
+  @@map("commandes_clients")
+}
+
+model LigneCommandeClient {
+  id         String         @id @default(cuid())
+  commandeId String         @map("commande_id")
+  commande   CommandeClient @relation(fields: [commandeId], references: [id], onDelete: Cascade)
+  ordre      Int
+  /// NULL : produit libre (miel, confiture…), sans comparaison avec les récoltes.
+  especeId   String?        @map("espece_id")
+  espece     Espece?        @relation(fields: [especeId], references: [id], onDelete: SetNull)
+  produit    String
+  quantite   Float
+  /// kg | tige | piece | botte, comme `Recolte.unite`.
+  unite      String         @default("kg")
+
+  @@index([commandeId])
+  @@index([especeId])
+  @@map("lignes_commandes_clients")
 }
 
 /// Trace d'une tentative SMTP ; une tentative incertaine ne se rejoue jamais automatiquement.

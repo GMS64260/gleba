@@ -60,6 +60,7 @@ function transactionComplete() {
     objetJardin: compteur(),
     arbre: compteur(),
     note: compteur(),
+    commandeClient: compteur(),
     productionBois: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn() },
     mouvementStockCommercial: compteur(),
     lotTransforme: compteur(),
@@ -104,7 +105,7 @@ describe("DELETE /api/user/delete-data — compte réel", () => {
     expect(res.status).toBe(200)
     const json = await res.json()
     expect(json.success).toBe(true)
-    expect(json.message).toBe("26 enregistrements supprimés")
+    expect(json.message).toBe("28 enregistrements supprimés")
     expect(mocks.transaction).toHaveBeenCalledTimes(1)
   })
 
@@ -140,7 +141,7 @@ describe("DELETE /api/user/delete-data — compte réel", () => {
     expect(mocks.executeRaw.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.connecteursDelete.mock.invocationCallOrder[0])
     const json = await res.json()
     expect(json.details.mesuresCapteurs).toBe(LOT_SUPPRESSION_MESURES + 7)
-    expect(json.message).toBe(`${26 + LOT_SUPPRESSION_MESURES + 7} enregistrements supprimés`)
+    expect(json.message).toBe(`${28 + LOT_SUPPRESSION_MESURES + 7} enregistrements supprimés`)
   })
 
   it("une panne de la base laisse les capteurs et leurs mesures en place", async () => {

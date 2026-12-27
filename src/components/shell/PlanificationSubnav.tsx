@@ -20,6 +20,7 @@ import {
   Boxes,
   ListPlus,
   Bean,
+  ClipboardList,
 } from "lucide-react"
 
 const BASE = "/maraichage/planification"
@@ -31,6 +32,7 @@ const SECTIONS = [
   { label: "Vue d'ensemble", href: "/maraichage?tab=planification", match: null, icon: LayoutDashboard },
   { label: "Cultures prévues", href: `${BASE}/cultures-prevues`, match: `${BASE}/cultures-prevues`, icon: Sprout },
   { label: "Récoltes prévues", href: `${BASE}/recoltes-prevues`, match: `${BASE}/recoltes-prevues`, icon: Apple },
+  { label: "Commandes", href: `${BASE}/commandes`, match: `${BASE}/commandes`, icon: ClipboardList },
   { label: "Semences", href: `${BASE}/semences`, match: `${BASE}/semences`, icon: Bean },
   { label: "Plants", href: `${BASE}/plants`, match: `${BASE}/plants`, icon: Package },
   { label: "Associations", href: `${BASE}/associations`, match: `${BASE}/associations`, icon: Users },

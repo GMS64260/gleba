@@ -16,6 +16,7 @@ import { getAvailableYears } from '@/components/year-selector'
 import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
 import { useExploitation } from '@/hooks/use-exploitation'
 import { AvisConsultation } from '@/components/exploitation/ZoneSaisie'
+import type { CommandeVue } from '@/lib/commandes/service'
 import type { DocumentComplet } from '@/lib/commercial/service'
 import type { EmetteurSnapshot } from '@/lib/facture-utils'
 import { FormulaireDocument } from './FormulaireDocument'
@@ -66,7 +67,7 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
   const [erreur, setErreur] = React.useState('')
   const [actionEnCours, setActionEnCours] = React.useState(false)
   const [version, setVersion] = React.useState(0)
-  const [editeur, setEditeur] = React.useState<{ cle: string; document?: DocumentVue; copie?: boolean } | null>(null)
+  const [editeur, setEditeur] = React.useState<{ cle: string; document?: DocumentVue; copie?: boolean; commande?: CommandeVue } | null>(null)
   const [selection, setSelection] = React.useState<string[]>([])
   const [facturation, setFacturation] = React.useState<string[] | null>(null)
   const [livraison, setLivraison] = React.useState<DocumentVue | null>(null)
@@ -78,6 +79,13 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     if (a === 'all' || /^20\d\d$/.test(a || '')) setAnnee(a!)
     setDocumentCible(q.get('document') || '')
     if (q.get('stock') && type === 'livraison') { setPreselection(q.get('stock')!); setEditeur({ cle: crypto.randomUUID() }) }
+    // Commande à livrer (#14) : le bon s'ouvre prérempli.
+    const commande = q.get('commande')
+    if (commande && type === 'livraison') {
+      requete(`/api/planification/commandes/${encodeURIComponent(commande)}`)
+        .then((j) => setEditeur({ cle: crypto.randomUUID(), commande: j.data }))
+        .catch((e) => setErreur(e.message))
+    }
     setPret(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- lecture unique de l'URL au montage
   }, [])
@@ -104,7 +112,7 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
   }
   function fermerEditeur() {
     setEditeur(null); setPreselection('')
-    const q = new URLSearchParams(window.location.search); q.delete('stock'); updateDashboardSearchParams(q, 'replace')
+    const q = new URLSearchParams(window.location.search); q.delete('stock'); q.delete('commande'); updateDashboardSearchParams(q, 'replace')
   }
   const actualiser = () => setVersion((v) => v + 1)
   const argent = (d: DocumentVue) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: (d.emetteurSnapshot as unknown as EmetteurSnapshot).devise || 'EUR' }).format(d.totalTTC)
@@ -152,7 +160,7 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     </div>
     <p className="rounded-lg border bg-white p-3 text-sm text-muted-foreground">{type === 'devis' ? 'Le devis et son acceptation ne créent aucun revenu. Le chiffre d’affaires apparaît à l’émission de la facture.' : 'Choisissez vos produits dans les stocks : leurs quantités sont déduites à la confirmation de livraison. La facture reprend le bon sans nouvelle sortie de stock.'}</p>
     {editeur && !peutEcrire && <AvisConsultation />}
-    {editeur && peutEcrire && <FormulaireDocument key={editeur.cle} type={type} initial={editeur.document} preselection={!editeur.document ? preselection : undefined} copie={editeur.copie} onFermer={fermerEditeur} onSauver={async (contenu) => {
+    {editeur && peutEcrire && <FormulaireDocument key={editeur.cle} type={type} initial={editeur.document} commande={editeur.commande} preselection={!editeur.document ? preselection : undefined} copie={editeur.copie} onFermer={fermerEditeur} onSauver={async (contenu) => {
       if (editeur.document && !editeur.copie) {
         const document = editeur.document
         const versionLue = (document as { version?: unknown }).version

@@ -186,6 +186,8 @@ export interface RecoltePrevue {
     quantite: number
     /** Ventilation complète, seule forme affichable (cf. recolte/quantites). */
     quantiteParUnite: QuantiteParUnite
+    /** Part de `quantiteParUnite` venue des suggestions de rotation, pas encore créées. */
+    suggereParUnite: QuantiteParUnite
     surface: number // m2
   }[]
   /** Part en kilos du total de la période. */
@@ -990,6 +992,7 @@ export async function getRecoltesPrevuesDetail(
         especeCouleur: string | null
         quantite: number
         quantiteParUnite: QuantiteParUnite
+        suggereParUnite: QuantiteParUnite
         surface: number
       }
     >
@@ -1083,12 +1086,14 @@ export async function getRecoltesPrevuesDetail(
         especeCouleur: culture.especeCouleur,
         quantite: 0,
         quantiteParUnite: {},
+        suggereParUnite: {},
         surface: 0,
       })
     }
 
     const especeGroup = group.especes.get(key)!
     ajouterQuantite(especeGroup.quantiteParUnite, unite, quantite)
+    if (!culture.existante) ajouterQuantite(especeGroup.suggereParUnite, unite, quantite)
     if (unite === 'kg') especeGroup.quantite += quantite
     especeGroup.surface += surfaceRetenue
   }
@@ -1113,6 +1118,7 @@ export async function getRecoltesPrevuesDetail(
       especes: especesArray.map((e) => ({
         ...e,
         quantiteParUnite: arrondirQuantites(e.quantiteParUnite),
+        suggereParUnite: arrondirQuantites(e.suggereParUnite),
       })),
       totalKg: partKg(totalParUnite),
       totalParUnite,
