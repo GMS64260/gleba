@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import type { VenteCommercialeVerger } from './suivi-commercial-types'
+import { chargerVentesCaisseVerger } from '@/lib/caisse/verger-caisse'
 import { repartirAuProrata } from '@/lib/comptabilite/categorie-fec'
 import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
 import { arrondir } from '@/lib/commercial/regles'
@@ -91,7 +92,8 @@ export async function chargerSuiviCommercialVerger(
     if (ligne && ligne.quantite > 0) v.montantLivre += ligne.montantTTC * m.quantite / ligne.quantite
     if (document && !v.documents.some(d => d.id === document.id)) v.documents.push({ id: document.id, numero: document.numero })
   }
-  for (const { lotId, vente } of nature === 'fruit' ? await ventesBoutique(db, userId, ids) : []) groupes.set(vente.cle, { lotId, vente })
+  const autres = await Promise.all([nature === 'fruit' ? ventesBoutique(db, userId, ids) : [], chargerVentesCaisseVerger(db, userId, nature, ids)])
+  for (const { lotId, vente } of autres.flat()) groupes.set(vente.cle, { lotId, vente })
   for (const { lotId, vente } of groupes.values()) {
     vente.quantiteNette = Math.max(0, vente.quantiteLivree - vente.quantiteRetournee)
     vente.montantLivre = arrondir(vente.montantLivre)

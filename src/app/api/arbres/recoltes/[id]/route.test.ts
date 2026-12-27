@@ -32,6 +32,7 @@ vi.mock("@/lib/prisma", () => ({
     arbre: { findFirst: mocks.arbreFindFirst },
     parcelleGeo: { findFirst: mocks.parcelleFindFirst, findUnique: mocks.parcelleFindUnique },
     variete: { findMany: mocks.varieteFindMany },
+    lotTransforme: { findMany: async () => [] },
   },
 }))
 vi.mock("@/lib/auto-compta", () => ({ createVenteFromRecolteArbre: vi.fn(), deleteAutoEntry: vi.fn() }))

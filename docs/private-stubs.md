@@ -170,6 +170,7 @@ vrai module.
 | `src/lib/caisse/creances.ts` | Montant restant à régler des tickets de caisse, avoirs déduits | Aucun ticket |
 | `src/lib/caisse/sortie.ts` | Retient la déconnexion tant que des ventes hors ligne ne sont pas synchronisées | Ne retient rien |
 | `src/lib/caisse/ventes-fromage-caisse.ts` | Rend les fromages vendus au marché (quantité, montant net du ticket) au bilan Économie du lait | Aucun ticket |
+| `src/lib/caisse/verger-caisse.ts` | Rend les fruits et le bois vendus au marché au suivi du verger, et le marché d'origine d'un don ou d'une perte de clôture | Aucun ticket, aucune clôture |
 
 Un fichier public qui n'importe que des modules ainsi couverts est identique sur
 GitHub et en production.

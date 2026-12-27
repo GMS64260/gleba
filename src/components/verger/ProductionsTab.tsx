@@ -12,7 +12,8 @@ import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
 import { EchecChargement } from './EchecChargement'
 import { envoyerAvecConfirmationLait } from '@/lib/elevage/confirmation-lait'
 import { MontantCommercial, PiecesCommerciales, QuantiteCommerciale, RevenusProductions } from './SuiviVenteCommerciale'
-import type { VenteCommercialeVerger } from '@/lib/verger/suivi-commercial-types'
+import type { MarcheDeCloture, VenteCommercialeVerger } from '@/lib/verger/suivi-commercial-types'
+import { envoyerAvecReclassement } from '@/lib/verger/demande-reclassement'
 import { montantVenteFruit } from '@/lib/verger/montant-vente'
 import { quantiteBois } from "@/lib/commercial/stock-types"
 import Link from "next/link"
@@ -56,7 +57,7 @@ import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/h
 import { AssistantPlantationDialog } from "./AssistantPlantationDialog"
 import { todayLocalISO, formatNombre } from '@/lib/format-utils'
 import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
-import { labelStatutRecolteArbre, recolteArbreAVenir, resteLotRecolteArbre } from '@/lib/verger/statut-recolte-arbre'
+import { estSortieDeCloture, labelStatutRecolteArbre, recolteArbreAVenir, resteLotRecolteArbre } from '@/lib/verger/statut-recolte-arbre'
 import { refusProductionBoisFuture, refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
 import { estTypeArbreFruitier } from '@/lib/verger/types-arbre'
 import { apresChangementDeChoix } from '@/lib/saisie/changement-de-choix'
@@ -102,7 +103,17 @@ interface ParcelleOption {
 
 type Client = FicheAChoisir
 
-interface SortieVerger { id: string; nature: string; quantite: number; unite: string; date: string; notes: string | null }
+interface SortieVerger { id: string; nature: string; quantite: number; unite: string; date: string; notes: string | null; marche?: MarcheDeCloture }
+
+/** Sortie notée à la clôture d'un marché : définitive, elle se consulte dans le bilan de ce marché. */
+function SortieDeCloture({ marche }: { marche?: MarcheDeCloture }) {
+  return (
+    <span className="block text-xs text-muted-foreground">
+      {marche && <Link className="block text-primary underline" href={marche.href}>Bilan : {marche.nom}</Link>}
+      Clôture définitive, sans annulation
+    </span>
+  )
+}
 
 interface RecolteArbre {
   /** Version de fiche, renvoyée à la modification. */
@@ -329,8 +340,8 @@ function RecoltesFruitsSubTab() {
   const livraisonsFruits = recoltes.flatMap(lot => (lot.ventesCommerciales ?? []).map(vente => ({ lot, vente })))
   const nombreVentesFruits = venduRecoltes.length + livraisonsFruits.length
   const perteRecoltes = [
-    ...recoltes.filter(r => r.statut === "perte" || r.statut === "consomme").map(r => ({ ...r, cleHistorique: `lot-${r.id}`, sortieId: null as string | null })),
-    ...recoltes.flatMap(r => (r.mouvementsCommerciaux ?? []).map(m => ({ ...r, cleHistorique: m.id, sortieId: m.id as string | null,
+    ...recoltes.filter(r => r.statut === "perte" || r.statut === "consomme").map(r => ({ ...r, cleHistorique: `lot-${r.id}`, sortieId: null as string | null, marche: undefined as MarcheDeCloture | undefined })),
+    ...recoltes.flatMap(r => (r.mouvementsCommerciaux ?? []).map(m => ({ ...r, cleHistorique: m.id, sortieId: m.id as string | null, marche: m.marche,
       // D401 — la ligne prend la date de la sortie ; la saison, elle, se juge
       // toujours à la date de RÉCOLTE du lot.
       statut: m.nature, date: m.date, dateRecolte: r.date as string | undefined, quantite: m.quantite, notes: m.notes }))),
@@ -465,12 +476,12 @@ function RecoltesFruitsSubTab() {
         conditionnement: newRecolte.conditionnement || null,
       }
       const res = modification
-        ? await fetch(`/api/arbres/recoltes/${editingRecolte.id}`, {
+        ? await envoyerAvecReclassement((reclasserTransformes) => fetch(`/api/arbres/recoltes/${editingRecolte.id}`, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             // En modification la parcelle est envoyée telle quelle (vide = retirée).
-            body: JSON.stringify(avecVersionLigne({ ...corps, parcelleId: newRecolte.parcelleId || null }, editingRecolte)),
-          })
+            body: JSON.stringify(avecVersionLigne({ ...corps, parcelleId: newRecolte.parcelleId || null, ...(reclasserTransformes ? { reclasserTransformes } : {}) }, editingRecolte)),
+          }))
         : await fetch("/api/arbres/recoltes", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -482,6 +493,7 @@ function RecoltesFruitsSubTab() {
               ...(newRecolte.parcelleId ? { parcelleId: newRecolte.parcelleId } : {}),
             }),
           })
+      if (!res) return
       if (res.ok) {
         // Feedback Marc 2026-05-16 — Bug 08 : si l'API a retourné un
         // warning saisonnier, on l'affiche en plus du toast de succès
@@ -954,7 +966,7 @@ function RecoltesFruitsSubTab() {
                       <TableCell className="text-right">{formatNombre(r.quantite, 3)} kg</TableCell>
                       <TableCell className="capitalize">{r.qualite || "-"}</TableCell>
                       <TableCell>
-                        <Badge variant={r.statut === "perte" ? "destructive" : "outline"}>
+                        <Badge variant={r.statut === "perte" || r.statut === "caisse_perte" ? "destructive" : "outline"}>
                           {labelStatutRecolteArbre(r.statut)}
                         </Badge>
                       </TableCell>
@@ -962,6 +974,8 @@ function RecoltesFruitsSubTab() {
                       <TableCell className="text-right">
                         {r.sortieId && r.statut === "transforme" ? (
                           <span className="text-xs text-muted-foreground">Annulable depuis Produits transformés</span>
+                        ) : estSortieDeCloture(r.statut) ? (
+                          <SortieDeCloture marche={r.marche} />
                         ) : r.sortieId && (
                           <Button disabled={!peutEcrire || sortieEnCours} variant="ghost" size="sm" onClick={() => handleAnnulerSortie(r.id, { id: r.sortieId!, quantite: r.quantite, statut: r.statut })} title="Annuler cette sortie : la quantité revient en stock">
                             <RotateCcw className="h-4 w-4 mr-1" />
@@ -1422,10 +1436,10 @@ function ProductionBoisSubTab() {
   const livraisonsBois = productions.flatMap(lot => (lot.ventesCommerciales ?? []).map(vente => ({ lot, vente })))
   const nombreVentesBois = venduProductions.length + livraisonsBois.length
   const utiliseProductions = [
-    ...productions.filter(p => p.statut === "utilise").map(p => ({ ...p, cleHistorique: `lot-${p.id}`, sortieId: null as string | null, dateUsage: null as string | null, quantiteUtilisee: quantiteBois(p) })),
+    ...productions.filter(p => p.statut === "utilise").map(p => ({ ...p, cleHistorique: `lot-${p.id}`, nature: null as string | null, marche: undefined as MarcheDeCloture | undefined, sortieId: null as string | null, dateUsage: null as string | null, quantiteUtilisee: quantiteBois(p) })),
     // La date de production reste celle du lot : la date de la sortie a sa
     // propre colonne (elle s'affichait sous « Date prod. », D218).
-    ...productions.flatMap(p => (p.mouvementsCommerciaux ?? []).map(m => ({ ...p, cleHistorique: m.id, sortieId: m.id as string | null, dateUsage: m.date as string | null,
+    ...productions.flatMap(p => (p.mouvementsCommerciaux ?? []).map(m => ({ ...p, cleHistorique: m.id, nature: m.nature as string | null, marche: m.marche, sortieId: m.id as string | null, dateUsage: m.date as string | null,
       destination: m.notes, quantiteUtilisee: { quantite: m.quantite, unite: m.unite } }))),
   ].sort((a, b) => (b.dateUsage ?? b.date).localeCompare(a.dateUsage ?? a.date))
 
@@ -1870,9 +1884,9 @@ function ProductionBoisSubTab() {
                       <TableCell>{p.dateUsage ? new Date(p.dateUsage).toLocaleDateString("fr-FR") : "—"}</TableCell>
                       <TableCell>{libelleTypeBois(p.type)}</TableCell>
                       <TableCell className="text-right">{p.quantiteUtilisee.quantite.toLocaleString("fr-FR")} {p.quantiteUtilisee.unite}</TableCell>
-                      <TableCell>{labelDestinationBois(p.destination)}</TableCell>
+                      <TableCell>{estSortieDeCloture(p.nature) ? labelStatutRecolteArbre(p.nature) : labelDestinationBois(p.destination)}</TableCell>
                       <TableCell className="text-right">
-                        {p.sortieId && (
+                        {estSortieDeCloture(p.nature) ? <SortieDeCloture marche={p.marche} /> : p.sortieId && (
                           <Button disabled={!peutEcrire || isSubmitting} variant="ghost" size="sm" onClick={() => handleAnnulerUsage(p.id, { id: p.sortieId!, ...p.quantiteUtilisee })} title="Annuler cet usage : la quantité revient en stock">
                             <RotateCcw className="h-4 w-4 mr-1" />
                             Annuler

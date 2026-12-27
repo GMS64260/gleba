@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
  */
 
 vi.mock('@/lib/prisma', () => ({ default: {} }))
-vi.mock('@/lib/verger/dar', () => ({ chargerAvertissementsDarFruits: vi.fn(async () => new Map()) }))
+vi.mock('@/lib/verger/dar', () => ({ chargerAvertissementsDarFruits: vi.fn(async () => new Map()), chargerVerdictsDarTransformes: vi.fn(async () => new Map()) }))
 vi.mock('@/lib/recolte/dar', () => ({ chargerAvertissementsDarLegumes: vi.fn(async (_db: unknown, _u: string, lots: Array<{ id: number }>) => new Map(lots.map(l => [l.id, ['DAR : avertissement']]))) }))
 vi.mock('@/lib/recolte/valorisation', () => ({ chargerPrixVentesMoyens: vi.fn(async () => new Map()), valoriserLot: vi.fn(() => null), prixProposeDeVente: vi.fn(() => null) }))
 vi.mock('@/lib/elevage/stock-oeufs-lots', () => ({ computeStockOeufsParLots: vi.fn(async () => ({ data: [] })) }))
