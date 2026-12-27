@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contientLitteral } from './like'
+import { contientLitteral, debutDeMotLitteral } from './like'
 
 describe('contientLitteral', () => {
   it('échappe les jokers du LIKE et la barre oblique inverse', () => {
@@ -10,5 +10,23 @@ describe('contientLitteral', () => {
 
   it('laisse un texte ordinaire tel quel', () => {
     expect(contientLitteral('tomate')).toEqual({ contains: 'tomate', mode: 'insensitive' })
+  })
+})
+
+describe('debutDeMotLitteral', () => {
+  it('cherche en tête de champ ou après un séparateur, jamais au milieu d\'un mot', () => {
+    expect(debutDeMotLitteral('marma')).toEqual([
+      { startsWith: 'marma', mode: 'insensitive' },
+      { contains: ' marma', mode: 'insensitive' },
+      { contains: '-marma', mode: 'insensitive' },
+      { contains: "'marma", mode: 'insensitive' },
+    ])
+  })
+
+  it('échappe les jokers LIKE saisis', () => {
+    expect(debutDeMotLitteral('100 %', [' '])).toEqual([
+      { startsWith: '100 \\%', mode: 'insensitive' },
+      { contains: ' 100 \\%', mode: 'insensitive' },
+    ])
   })
 })

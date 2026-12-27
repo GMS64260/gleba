@@ -11,7 +11,7 @@ import { ChampsStockVariete } from "./champsStockVariete"
 import { useDevise } from "@/hooks/use-devise"
 import { useExploitation } from "@/hooks/use-exploitation"
 import Link from "next/link"
-import { useRouter, useParams } from "next/navigation"
+import { useRouter, useParams, useSearchParams } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { ArrowLeft, Leaf, Save, Trash2, Plus, Pencil, MessageSquare, CheckCircle2, ArrowDownWideNarrow } from "lucide-react"
 import { useForm } from "react-hook-form"
@@ -185,15 +185,18 @@ export default function EditEspecePage() {
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const versionFiche = useVersionFiche()
 
-  // L'URL porte l'onglet (`?tab=`, lu au montage, réécrit par
-  // history.replaceState pour ne pas remonter la page par le routeur) ; la
-  // saisie de récolte ouvre la carte « Chez moi » (`lienChezMoiEspece`).
+  // L'URL porte l'onglet (`?tab=`), réécrit par history.replaceState pour ne
+  // pas remonter la page par le routeur ; la saisie de récolte ouvre la carte
+  // « Chez moi » (`lienChezMoiEspece`). On suit l'adresse, pas seulement celle
+  // du montage : depuis la fiche Tomate, la recherche globale mène à une
+  // variété de tomate sans quitter la page.
+  const parametresUrl = useSearchParams()
   const [onglet, setOnglet] = React.useState<OngletFicheEspece>("general")
   const ancreTraitee = React.useRef(false)
   React.useEffect(() => {
-    const demande = new URLSearchParams(window.location.search).get("tab")
+    const demande = parametresUrl.get("tab")
     if (estOngletFicheEspece(demande)) setOnglet(demande)
-  }, [])
+  }, [parametresUrl])
   React.useEffect(() => {
     if (isLoading || ancreTraitee.current) return
     if (window.location.hash !== `#${ANCRE_CHEZ_MOI}` || onglet !== "recolte") return
@@ -202,21 +205,24 @@ export default function EditEspecePage() {
       document.getElementById(ANCRE_CHEZ_MOI)?.scrollIntoView({ block: "start" })
     })
   }, [isLoading, onglet])
-  // `?variete=<id>` (lien depuis Stocks) : défilement jusqu'à la ligne de la
-  // variété, surlignée quelques secondes. L'onglet vient de `?tab=varietes`.
+  // `?variete=<id>` (lien depuis Stocks ou la recherche) : défilement jusqu'à la
+  // ligne de la variété, surlignée quelques secondes. L'onglet vient de `?tab=varietes`.
   const [varieteSurlignee, setVarieteSurlignee] = React.useState<string | null>(null)
-  const varieteDemandee = React.useRef<string | null>(null)
+  const [varieteDemandee, setVarieteDemandee] = React.useState<string | null>(null)
   React.useEffect(() => {
-    varieteDemandee.current = new URLSearchParams(window.location.search).get(PARAM_VARIETE)
-  }, [])
+    const demande = parametresUrl.get(PARAM_VARIETE)
+    if (demande) setVarieteDemandee(demande)
+  }, [parametresUrl])
   const changerOnglet = (valeur: string) => {
     if (!estOngletFicheEspece(valeur)) return
     setOnglet(valeur)
     const url = new URL(window.location.href)
     if (valeur === "general") url.searchParams.delete("tab")
     else url.searchParams.set("tab", valeur)
+    url.searchParams.delete(PARAM_VARIETE)
     url.hash = ""
-    window.history.replaceState(window.history.state, "", url.toString())
+    // État `null` : Next voit la nouvelle adresse (avec son propre état, il garde l'ancienne).
+    window.history.replaceState(null, "", url.toString())
   }
 
   // Variétés
@@ -268,15 +274,21 @@ export default function EditEspecePage() {
   const actions = useReferentielActions("/api/varietes", reloadVarietes, toast)
 
   React.useEffect(() => {
-    const id = varieteDemandee.current
+    const id = varieteDemandee
     if (!id || onglet !== "varietes" || !varietes.some((v) => v.id === id)) return
-    varieteDemandee.current = null
+    setVarieteDemandee(null)
+    // Un filtre « Mes variétés » resté posé cacherait la ligne demandée.
+    setFiltreOrigine("tout")
     setVarieteSurlignee(id)
+    // La demande est servie : la même variété, cherchée de nouveau, y ramène.
+    const url = new URL(window.location.href)
+    url.searchParams.delete(PARAM_VARIETE)
+    window.history.replaceState(null, "", url.toString())
     requestAnimationFrame(() => {
       document.getElementById(`variete-${id}`)?.scrollIntoView({ block: "center" })
     })
-    setTimeout(() => setVarieteSurlignee(null), 4000)
-  }, [varietes, onglet])
+    setTimeout(() => setVarieteSurlignee((encours) => (encours === id ? null : encours)), 4000)
+  }, [varietes, onglet, varieteDemandee])
 
   const varietesAffichees = React.useMemo(() => {
     const filtrees = filtrerParOrigine(varietes, filtreOrigine, proprietaireId)
