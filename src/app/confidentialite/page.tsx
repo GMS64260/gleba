@@ -247,6 +247,14 @@ export default function ConfidentialitePage() {
           <li>la liste de ce qu&apos;elle a noté dans votre exploitation.</li>
         </ul>
 
+        <h3>2.12 Double authentification</h3>
+        <p>
+          Si vous l&apos;activez, Gleba conserve la clé partagée avec votre
+          application d&apos;authentification, chiffrée, et une empreinte de chaque
+          code de secours, jamais le code. Tout est effacé dès que vous la
+          désactivez ou que vous supprimez votre compte.
+        </p>
+
         <h2>3. Finalités</h2>
         <ul>
           <li>Fournir les fonctions de gestion agricole que vous utilisez.</li>
@@ -528,7 +536,7 @@ export default function ConfidentialitePage() {
         <OppositionMesureAudience />
 
         <p className="text-xs text-slate-500 mt-12">
-          Dernière mise à jour : 2026-12-25, version 2.13.
+          Dernière mise à jour : 2026-12-27, version 2.14.
         </p>
       </main>
     </div>

@@ -30,6 +30,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SelectNatif } from "@/components/ui/select-natif"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { EtiquettesCaisses } from "@/components/etiquettes/EtiquettesCaisses"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
   Apple,
@@ -832,6 +833,14 @@ function RecoltesFruitsSubTab() {
                       </TableCell>
                       <TableCell className="text-right">
                         {!recolteArbreAVenir(r) && <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=fruit:${r.id}`}>Préparer un BL</Link>}
+                        {!recolteArbreAVenir(r) && (
+                          <EtiquettesCaisses
+                            api={`/api/arbres/recoltes/${r.id}`}
+                            quantite={r.quantite}
+                            nom={`${r.arbre.nom}, ${new Date(r.date).toLocaleDateString("fr-FR")}`}
+                            className="my-1"
+                          />
+                        )}
                         <div className="flex items-center gap-1 justify-end">
                           <Button disabled={r.stockDisponibleCommercial != null || recolteArbreAVenir(r)} variant="ghost" size="sm" onClick={() => openVenteDialog(r)} title="Vendre">
                             <Euro className="h-4 w-4 text-green-600" />

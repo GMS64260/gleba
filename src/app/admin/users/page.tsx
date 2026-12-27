@@ -24,6 +24,7 @@ export default async function UsersPage() {
       emailVerified: true,
       createdAt: true,
       updatedAt: true,
+      doubleAuthentification: { select: { activeLe: true } },
       _count: {
         select: {
           cultures: true,
