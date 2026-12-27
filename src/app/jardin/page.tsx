@@ -16,10 +16,11 @@ import { PageEntete, ConteneurPage } from "@/components/shell/PageEntete"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { useAnneePlanification } from "@/hooks/use-annee-planification"
+import { useAnnulationPlan } from "@/hooks/use-annulation-plan"
 import { useExploitation } from "@/hooks/use-exploitation"
 import { SelecteurAnneePlanification } from "@/components/maraichage/SelecteurAnneePlanification"
 import { ANNEE_PLAN_MAX, dateDansAnnee, lienVue3D, lireArrosagePlan, lireDatePlan, urlPlanJardin } from "@/lib/jardin/url-plan"
-import { Box, CalendarClock, ChevronDown, Download, Droplets, ExternalLink, Image as ImageIcon, Layers as LayersIcon, Map as MapIcon, Maximize2, Minimize2, Move, RotateCcw, Ruler, Upload, ZoomIn, ZoomOut, Plus, Crosshair, Trash2, X, Copy } from "lucide-react"
+import { Box, CalendarClock, ChevronDown, Download, Droplets, ExternalLink, Image as ImageIcon, Layers as LayersIcon, Map as MapIcon, Maximize2, Minimize2, Move, Redo2, RotateCcw, Ruler, Undo2, Upload, ZoomIn, ZoomOut, Plus, Crosshair, Trash2, X, Copy } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -559,10 +560,23 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
    * une sauvegarde qui se termine de savoir si elle a bien écrit le dernier
    * état (ticket cmsx6ak15).
    */
-  const marquerChangement = React.useCallback(() => {
+  const armerEnvoi = React.useCallback(() => {
     versionPlanRef.current += 1
     setHasChanges(true)
   }, [])
+  // Annuler / Rétablir (#4) : lit et repose les trois couches affichées.
+  const lirePlan = React.useCallback(() => ({ planches: planchesRef.current, objets: objetsRef.current, arbres: arbresRef.current }), [])
+  const ecrirePlan = React.useCallback((plan: ReturnType<typeof lirePlan>) => {
+    setPlanches(plan.planches)
+    setObjets(plan.objets)
+    setArbres(plan.arbres)
+    armerEnvoi()
+  }, [armerEnvoi])
+  const { noter: noterGeste, annuler, retablir } = useAnnulationPlan({ lire: lirePlan, ecrire: ecrirePlan, actif: peutEcrire, cle: `${selectedParcelleId}|${annee}` })
+  const marquerChangement = React.useCallback(() => {
+    noterGeste()
+    armerEnvoi()
+  }, [noterGeste, armerEnvoi])
 
   // Sélection multi-éléments
   const [selectionDemandee, setSelection] = React.useState<SelectionItem[]>([])
@@ -1436,6 +1450,8 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
       return
     }
 
+    // L'arbre est déjà affiché à sa nouvelle place : annuler le ramène à celle d'avant.
+    noterGeste({ ...lirePlan(), arbres: arbresRef.current.map(a => a.id === id ? { ...a, posX: pending.startX, posY: pending.startY } : a) })
     setArbres(prev => prev.map(a =>
       a.id === id
         ? { ...a, posX: x, posY: y, gpsLat: gps.gpsLat, gpsLng: gps.gpsLng }
@@ -1738,7 +1754,7 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
     // Pendant un chargement ou après un échec, `planches` est la vue précédente.
     if (isLoading || planches.length === 0) return
     if (!(await confirmDialog(
-      `Réorganiser le plan ?\n\nLes ${planches.length} planche(s) seront replacées en grille et leur emplacement actuel sera perdu. Les objets et les arbres ne bougent pas.`
+      `Réorganiser le plan ?\n\nLes ${planches.length} planche(s) seront replacées en grille. Les objets et les arbres ne bougent pas. Vous pourrez annuler tant que vous restez sur ce plan.`
     ))) return
     // La grille entière est contrôlée avant d'être appliquée : une planche hors
     // du plan (100 m) serait refusée à l'enregistrement, les autres écrites (D258).
@@ -2936,6 +2952,17 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                     1 doigt pour déplacer · 2 doigts pour zoomer
                   </div>
                 </>
+              )}
+              {(annuler || retablir) && !isLoading && (
+                // En plein écran, au-dessus de l'astuce des doigts.
+                <div className={`absolute left-3 z-20 flex rounded-xl border bg-white/95 p-1 shadow-lg ${isPlanFullscreen ? "bottom-14" : "bottom-3"}`}>
+                  <Button variant="ghost" size="icon" className="h-11 w-11" disabled={!annuler} onClick={() => annuler?.()} aria-label="Annuler le dernier déplacement" title="Annuler (Ctrl+Z)">
+                    <Undo2 className="h-5 w-5" />
+                  </Button>
+                  <Button variant="ghost" size="icon" className="h-11 w-11" disabled={!retablir} onClick={() => retablir?.()} aria-label="Rétablir le déplacement annulé" title="Rétablir (Ctrl+Maj+Z)">
+                    <Redo2 className="h-5 w-5" />
+                  </Button>
+                </div>
               )}
               {selection.length > 0 && (!detailsMobilesOuverts || isPlanFullscreen) && !(arrosageVisible && arrosageOuvert) && <Button ref={boutonDetailsRef} type="button" variant="secondary" className={`absolute right-3 z-30 min-h-11 max-w-[calc(100%_-_1.5rem)] lg:hidden ${isPlanFullscreen && arrosageVisible ? "top-[7.75rem]" : "top-16"}`} aria-controls="details-selection-plan" aria-expanded={false} onClick={() => { setIsPlanFullscreen(false); setDetailsMobilesOuverts(true) }}>Détails de {nomSelection}</Button>}
               {tool !== 'select' && (

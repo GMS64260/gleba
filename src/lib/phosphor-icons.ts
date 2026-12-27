@@ -101,6 +101,8 @@ export {
   ArrowCounterClockwise as RefreshCw,
   ArrowCounterClockwise as RotateCcw,
   ArrowClockwise as RotateCw,
+  ArrowUUpLeft as Undo2,
+  ArrowUUpRight as Redo2,
   Path as Route,
   BowlFood as Salad,
   Broadcast as Satellite,
