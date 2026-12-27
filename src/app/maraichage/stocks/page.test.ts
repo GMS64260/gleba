@@ -17,16 +17,21 @@ const recolte = (id: string, inventaire: number | null, plus: object = {}) => ({
   id, nom: id, inventaire, dateInventaire: null, uniteStock: "kg", couleur: null, autresUnites: {}, totalRecolte: 0, ...plus,
 })
 let recoltes: object[]
-const fetchMock = vi.fn(async () => Response.json({ graines: [], plants: [], fertilisants: [], recoltes }))
+let graines: object[] = [], plants: object[] = []
+const fetchMock = vi.fn(async (_url?: string, init?: RequestInit) => Response.json(init?.method ? { success: true } : { graines, plants, fertilisants: [], recoltes }))
 
 beforeEach(() => {
   m.onglet = "recoltes"
+  graines = []; plants = []
   recoltes = [recolte("Carotte", 12.5), recolte("Statice", 0), recolte("Panais", null), recolte("Dahlia", 0, { autresUnites: { tige: 8 } })]
   fetchMock.mockClear()
   vi.stubGlobal("fetch", fetchMock)
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+const variete = (id: string, varieteNom: string, plus: object = {}) => ({
+  id, varieteNom, especeId: "Carotte", especeNom: "Carotte", stockGraines: null, stockNbGraines: null, stockPlants: null, dateStock: null, nbGrainesG: null, fournisseurId: null, ...plus,
+})
 const tuile = () => screen.getByText(/espèces en stock/).parentElement!.textContent
 
 describe("Stocks du maraîchage", () => {
@@ -40,6 +45,34 @@ describe("Stocks du maraîchage", () => {
     render(createElement(StocksPage))
     fireEvent.click(await screen.findByText("Sortie fictive"))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+  })
+
+  // Fiche du 2026-12-27 : deux cellules vides s'appelaient « Cliquer pour ajouter », sans dire laquelle.
+  it("chaque cellule de comptage dit sa variété, son espèce et son unité", async () => {
+    m.onglet = "graines"
+    graines = [variete("v1", "Nantaise 2", { stockNbGraines: 35 }), variete("v2", "Nantaise 3", { stockGraines: 12.5 }), variete("v3", "Nantaise 2", { especeId: "Panais", especeNom: "Panais" })]
+    render(createElement(StocksPage))
+    expect(await screen.findByRole("button", { name: "Nantaise 2 (Carotte), nombre de graines : 35 graines" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Nantaise 3 (Carotte), stock en grammes : 12,5 g" })).toBeTruthy()
+    const noms = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label")).filter((n) => n?.includes("Nantaise"))
+    expect(noms).toHaveLength(6)
+    expect(new Set(noms).size).toBe(6)
+
+    fireEvent.click(screen.getByRole("button", { name: "Cliquer pour ajouter : Nantaise 3 (Carotte), nombre de graines" }))
+    const champ = screen.getByRole("textbox", { name: "Nantaise 3 (Carotte), nombre de graines" })
+    fireEvent.change(champ, { target: { value: "40" } })
+    fireEvent.blur(champ)
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith({ title: "Stock mis à jour", description: "Nantaise 3 (Carotte) : 40 graines" }))
+    const envoi = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH")!
+    expect(JSON.parse(String(envoi[1]!.body))).toEqual({ type: "nbGraines", id: "v2", stock: 40 })
+  })
+
+  it("un stock de plants porte son unité", async () => {
+    m.onglet = "plants"
+    plants = [variete("v1", "Nantaise 2", { stockPlants: 1 }), variete("v2", "Nantaise 3", { stockPlants: 12 })]
+    render(createElement(StocksPage))
+    expect((await screen.findByRole("button", { name: "Nantaise 2 (Carotte), nombre de plants : 1 plant" })).textContent).toContain("1 plant")
+    expect(screen.getByRole("button", { name: "Nantaise 3 (Carotte), nombre de plants : 12 plants" })).toBeTruthy()
   })
 
   it("une recherche sans résultat ne dit pas le stock vide", async () => {

@@ -50,12 +50,14 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+/** Le nom figure deux fois dans le document : sa colonne sur ordinateur, sous la variété au téléphone. */
+const ligne = async (nom: string) => (await screen.findAllByText(nom))[0].closest("tr")!
 const exporter = () => fireEvent.click(screen.getByRole("button", { name: /Export/ }))
 const especes = () => m.fichiers.at(-1)!.lignes.slice(1).map((l) => l[0])
 
 it("n'exporte que l'onglet affiché, et la recherche en cours", async () => {
   render(createElement(SemencesPage))
-  await screen.findByText("Radis")
+  await ligne("Radis")
   exporter()
   expect(especes()).toEqual(["Fève", "Radis"])
   expect(m.fichiers[0].nom).toMatch(/graines\.csv$/)
@@ -67,7 +69,7 @@ it("n'exporte que l'onglet affiché, et la recherche en cours", async () => {
 
   const onglet = screen.getByRole("tab", { name: /Bulbilles/ })
   fireEvent.mouseDown(onglet); fireEvent.click(onglet)
-  await screen.findByText("Ail")
+  await ligne("Ail")
   exporter()
   expect(especes()).toEqual(["Ail"])
   expect(m.fichiers.at(-1)!.nom).toMatch(/bulbilles\.csv$/)
@@ -75,7 +77,7 @@ it("n'exporte que l'onglet affiché, et la recherche en cours", async () => {
 
 it("écrit les états comme à l'écran, pas en code", async () => {
   render(createElement(SemencesPage))
-  await screen.findByText("Radis")
+  await ligne("Radis")
   exporter()
   const cellules = m.fichiers[0].lignes.flat().map(String)
   expect(cellules).toContain("Semis direct")
@@ -91,7 +93,7 @@ const servir = (data: unknown[]) => vi.stubGlobal("fetch", vi.fn(async () => Res
 const ouvrirPlants = async () => {
   const onglet = await screen.findByRole("tab", { name: /Plants à produire/ })
   fireEvent.mouseDown(onglet); fireEvent.click(onglet)
-  return (await screen.findByText("Physalis")).closest("tr")!
+  return ligne("Physalis")
 }
 const enregistrement = (espece: string) => {
   const [titres, ...lignes] = m.fichiers.at(-1)!.lignes
@@ -133,4 +135,16 @@ it("le fichier nomme l'unité de chaque quantité et l'origine du poids (#167)",
   fireEvent.click(screen.getByRole("switch", { name: /Marge sécurité/ }))
   exporter()
   expect(enregistrement("Physalis")).toMatchObject({ "Besoin (graines), sans marge": 80, "À commander (graines)": 45 })
+})
+
+// Fiche du 2026-12-27 : à 390 px, le stock et la commande sortaient de l'écran loin du nom.
+it("au téléphone, la colonne de la variété reste fixe et porte l'espèce, la surface et le statut ; le secondaire s'efface", async () => {
+  servir([{ ...PHYSALIS, varieteId: "v1", varieteNom: "Goldie" }])
+  render(createElement(SemencesPage))
+  const cellules = [...(await ouvrirPlants()).querySelectorAll("td")]
+  const fixe = cellules.filter((c) => c.className.includes("max-md:sticky"))
+  expect(fixe).toHaveLength(1)
+  for (const texte of ["Goldie", "Physalis", "4 m², 80 plants", "Insuffisant"]) expect(fixe[0].textContent).toContain(texte)
+  const visibles = cellules.filter((c) => !c.className.includes("hidden md:table-cell"))
+  expect(visibles.map((c) => c.textContent)).toEqual([expect.stringContaining("Goldie"), "92 graines", expect.stringContaining("35 graines"), "57 graines"])
 })
