@@ -14,6 +14,9 @@ import {
   champsManquantsObservationPhyto,
   type ObservationPhyto,
 } from "@/lib/tracabilite/conformite-observation-phyto"
+import { champsSansObjet } from "@/lib/tracabilite/champs-observation"
+import { MESSAGE_OBSERVATION_FUTURE, MESSAGE_TRAITEMENT_FUTUR, apresDemain } from "@/lib/interventions/date-realisee"
+import { jourCivilStocke } from "@/lib/jour-civil"
 import { chargerContexteRegistre, contexteEstFige } from "@/lib/tracabilite/contexte-registre"
 import {
   journaliserRectificationPhyto,
@@ -46,8 +49,14 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     const data: Record<string, unknown> = {}
     // Le dialog d'édition envoie aussi date et arbreId : sans ces deux blocs,
     // leurs modifications étaient silencieusement perdues.
-    if (body.date) data.date = new Date(body.date)
-    if (body.arbreId !== undefined && body.arbreId) {
+    // Renvoyés inchangés, ils ne comptent pas comme une correction : leur seule
+    // présence refigeait culture et localisation sur les fiches du jour.
+    if (body.date) {
+      const date = new Date(body.date)
+      if (Number.isNaN(date.getTime())) return NextResponse.json({ error: "Date invalide", champ: "date" }, { status: 400 })
+      if (jourCivilStocke(date) !== jourCivilStocke(existing.date)) data.date = date
+    }
+    if (body.arbreId !== undefined && body.arbreId && parseInt(body.arbreId) !== existing.arbreId) {
       const newArbreId = parseInt(body.arbreId)
       if (isNaN(newArbreId)) {
         return NextResponse.json({ error: "Arbre invalide" }, { status: 400 })
@@ -106,7 +115,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
           return NextResponse.json({ error: "Données invalides — parcelleId : parcelle non trouvée." }, { status: 400 })
         }
       }
-      data.parcelleId = parcelleId
+      if (parcelleId !== existing.parcelleId) data.parcelleId = parcelleId
     }
     if (body.operateurId !== undefined) {
       // Revue cmvgeltj1 — titulaire ou membre de l'exploitation seulement
@@ -126,6 +135,23 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       if (!body.resolu) {
         data.dateResolution = null
       }
+    }
+
+    // Type ou méthode corrigés : les champs que la nouvelle valeur n'a pas s'en
+    // vont avec elle. L'état d'avant reste dans l'historique du registre.
+    const final = {
+      type: (data.type ?? existing.type) as string,
+      methodeTraitement: ("methodeTraitement" in data ? data.methodeTraitement : existing.methodeTraitement) as string | null,
+    }
+    if (final.type !== existing.type || final.methodeTraitement !== existing.methodeTraitement) {
+      for (const champ of champsSansObjet(final)) data[champ] = null
+    }
+
+    // Une date à venir déjà enregistrée se corrige sur le reste ; elle ne s'ajoute
+    // pas, et l'observation ne devient pas un traitement fait à cette date.
+    const traite = observationAuRegistre({ ...existing, ...data } as typeof existing)
+    if (apresDemain((data.date as Date | undefined) ?? existing.date) && (data.date || (traite && !observationAuRegistre(existing)))) {
+      return NextResponse.json({ error: traite ? MESSAGE_TRAITEMENT_FUTUR : MESSAGE_OBSERVATION_FUTURE, champ: "date" }, { status: 400 })
     }
 
     // QA cmv2962ey — même règle de forme que les interventions : sept chiffres ou vide.

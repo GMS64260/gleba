@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { isValidElement, type ReactElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 
-const hooks = vi.hoisted(() => ({ index: 0, states: [] as unknown[], toast: vi.fn(), interventions: [] as unknown[] }))
+const hooks = vi.hoisted(() => ({ index: 0, states: [] as unknown[], toast: vi.fn(), interventions: [] as unknown[], registre: null as unknown }))
 // Même banc de hooks que CalendrierLunaire.test.ts : vrais composants et
 // gestionnaires, aucun serveur ni navigateur. Les effets réseau sont neutralisés.
 vi.mock("react", async (original) => ({
@@ -24,7 +24,10 @@ vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: "fe
 // La liste du registre, sans passer par le réseau ni par un état de plus.
 vi.mock("@/hooks/use-chargement", async (original) => ({
   ...(await original<object>()),
-  useChargement: () => ({ donnees: { data: hooks.interventions, stats: null }, enChargement: false, erreur: null, recharger: vi.fn() }),
+  useChargement: (cle: string | null) => ({
+    donnees: cle?.startsWith("/api/verger/registre-phyto") ? hooks.registre : { data: hooks.interventions, stats: null },
+    enChargement: false, erreur: null, recharger: vi.fn(),
+  }),
 }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: hooks.toast }) }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
@@ -73,6 +76,16 @@ const intervention = {
   ...observation, type: "traitement_phyto", fait: true, source: "intervention",
   produitPhyto: observation.produit, cultureId: null, plancheId: null,
 }
+const famille = { total: 0, aCompleter: 0 }
+const registre = (observations: (typeof observation)[]) => ({
+  lignes: observations.map((o) => ({
+    source: "observation_sante", sourceId: o.id, date: o.date.slice(0, 10), arbre: o.arbre.nom, cible: null, famille: "biologique", methode: o.methodeTraitement,
+    libelleMethode: "Biologique", produit: o.produit, action: null, numAMM: null, dose: o.doseAppliquee, uniteDose: o.uniteDose, dar: o.dar,
+    zntDistanceM: null, zntRespectee: null, manques: [], observation: o,
+  })),
+  page: 1, pages: 1, nombre: observations.length,
+  stats: { total: observations.length, aCompleter: 0, futurs: 0, familles: { chimique: famille, biologique: famille, mecanique: famille, autre: famille } },
+})
 const submit = async (root: ReactNode, index = 0) => {
   const form = elements(root).filter((e) => e.type === "form")[index]
   expect(form).toBeDefined()
@@ -108,6 +121,7 @@ beforeEach(() => {
   hooks.index = 0
   hooks.states = []
   hooks.interventions = []
+  hooks.registre = registre([])
   hooks.toast.mockClear()
   fetchMock.mockClear()
   vi.stubGlobal("fetch", fetchMock)
@@ -217,9 +231,7 @@ describe("Registre phyto du verger", () => {
     expect(body().dar).toBe(dar === "" ? null : 0)
   })
   it.each(["", "0"])("édition : DAR %j, motif requis et conservé après changement de méthode", async (dar) => {
-    rerender(component)
-    hooks.states[0] = [observation]
-    hooks.states[2] = false
+    hooks.registre = registre([observation])
     let root = rerender(component)
     const button = find(root, (e) => typeof e.props.onClick === "function" && elements(e.props.children).some((c) => c.props.className === "h-4 w-4 text-lime-600"))
     ;(button.props.onClick as () => void)()
@@ -235,7 +247,8 @@ describe("Registre phyto du verger", () => {
     ;(methode.props.onValueChange as (v: string) => void)("mecanique_manuel")
     changeMotif(rerender(component), "  Correction de dose  ")
     await submit(rerender(component))
-    expect(body()).toMatchObject({ motif: "Correction de dose", dar: dar === "" ? null : 0 })
+    // Une action mécanique n'a ni produit ni délai : ils partent avec l'ancienne méthode.
+    expect(body()).toMatchObject({ motif: "Correction de dose", methodeTraitement: "mecanique_manuel", produit: null, dar: null })
     expect(fetchMock.mock.calls[0][1]?.method).toBe("PUT")
   })
 })

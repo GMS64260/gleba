@@ -15,7 +15,7 @@ import PDFDocument from "pdfkit"
 import { identifiantLegalAffichage } from "@/lib/territoires"
 import { applicateurPhyto } from "@/lib/tracabilite/projection-phyto"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
-import { classifierProduitHeuristique } from "@/lib/tracabilite/registre-phyto"
+import { classifierProduit } from "@/lib/tracabilite/registre-phyto"
 import { celluleCsv } from "@/lib/csv-cellule"
 import { contientTexte } from "@/lib/recherche/texte"
 import { METHODES_OBSERVATION_REGISTRE } from "@/lib/tracabilite/conformite-observation-phyto"
@@ -212,6 +212,8 @@ export async function GET(request: NextRequest) {
     // surfaceTraitee est saisie en m² : conversion en ha (audit #37, facteur 10 000).
     const surfaceHa = i.surfaceTraiteeHa ?? (i.surfaceTraitee != null ? i.surfaceTraitee / 10000 : null)
     const semis = typeUtilisation(i) === UTILISATION_SEMIS_TRAITE
+    // Nature déclarée seulement : l'export ne publie pas une classification devinée du nom.
+    const natureDeclaree = classifierProduit({ natureProduit: i.natureProduit, nom: null }).classification
     return {
       source: "intervention",
       // Jour civil, comme l'écran du registre (cmvnulry1) : `slice(0, 10)` de
@@ -224,14 +226,14 @@ export async function GET(request: NextRequest) {
       surfaceHa: semis ? null : surfaceHa,
       surfaceSemeeHa: semis ? surfaceHa : null,
       cible: i.cibleTraitement ?? null,
-      methode: ref?.classification ?? null,
+      methode: ref?.classification ?? natureDeclaree,
       // Ce qui a été enregistré sur le traitement prime sur le référentiel
       // actuel (revue de conformité du 2026-11-12, C4).
       produit: i.produitPhyto ?? ref?.nomCommercial ?? null,
       amm: i.numAMM ?? ref?.amm ?? null,
       // Substances enregistrées sur la ligne (semences) avant le référentiel actuel.
       substance: i.substancesActives ?? ref?.substanceActive ?? null,
-      classification: ref?.classification ?? null,
+      classification: ref?.classification ?? natureDeclaree,
       autoriseAB: ref?.autoriseAB ?? null,
       dose: i.doseAppliquee != null ? `${formatNombrePdf(i.doseAppliquee, 6)} ${i.uniteDose ?? ""}`.trim() : null,
       doseValeur: i.doseAppliquee ?? null,
@@ -304,7 +306,7 @@ export async function GET(request: NextRequest) {
   }))
 
   const lignesOperation = operationsArbres.map((op, index) => {
-    const classification = classifierProduitHeuristique(op.produit ?? null)
+    const { classification } = classifierProduit({ natureProduit: op.natureProduit, nom: op.produit ?? null })
     return {
       source: "operation_arbre",
       date: jourCivilStocke(op.date) ?? "",

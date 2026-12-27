@@ -330,10 +330,11 @@ export default function InterventionsPage() {
   const urlListe = `/api/interventions?${demande}`
   const { donnees, erreur: erreurListe, enChargement: isLoading, recharger: fetchInterventions } = useChargement(
     session?.user && anneeRestauree ? urlListe : null,
-    (signal) => lireJson<{ data: Intervention[]; stats: StatsInterventions | null }>(urlListe, signal),
+    (signal) => lireJson<{ data: Intervention[]; stats: StatsInterventions | null; total?: number }>(urlListe, signal),
   )
   const interventions = donnees?.data ?? AUCUNE_INTERVENTION
   const stats = donnees?.stats ?? null
+  const nonAffichees = Math.max(0, (donnees?.total ?? 0) - interventions.length)
   React.useEffect(() => {
     if (erreurListe) toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les interventions" })
   }, [erreurListe, toast])
@@ -442,6 +443,20 @@ export default function InterventionsPage() {
       cibleTraitement: params.get("cible") || "",
       justification: params.get("justification") || "",
       observationLieeId: params.get("observationLieeId") || "",
+      // Traitement daté de l'avenir, saisi depuis Verger > Santé : il arrive planifié, avec sa saisie.
+      ...(params.get("planifie") === "1" ? {
+        fait: false,
+        date: params.get("date") || f.date,
+        description: params.get("description") || "",
+        notes: params.get("notes") || "",
+        produitPhyto: params.get("produit") || "",
+        natureProduit: params.get("nature") || "",
+        numAMM: params.get("amm") || "",
+        doseAppliquee: params.get("dose") || "",
+        uniteDose: params.get("unite") || f.uniteDose,
+        surfaceTraitee: params.get("surface") || "",
+        dar: params.get("dar") || "",
+      } : {}),
     }))
     setDialogOpen(true)
     // QA cmsno1hct — sans nettoyage, `?prefill=` survivait au reload : la
@@ -1774,6 +1789,12 @@ export default function InterventionsPage() {
             </Link>
           </CardHeader>
           <CardContent className="p-0">
+            {nonAffichees > 0 && (
+              <p role="status" className="border-y bg-amber-50 px-4 py-2 text-sm text-amber-900">
+                Seules les {interventions.length} interventions les plus récentes sont listées et recherchées ici, sur {formatNombre(interventions.length + nonAffichees, 0)}.
+                Choisissez des dates plus rapprochées ou un type pour voir les autres.
+              </p>
+            )}
             {isLoading ? (
               <div className="p-8 space-y-4">
                 {[...Array(5)].map((_, i) => (
