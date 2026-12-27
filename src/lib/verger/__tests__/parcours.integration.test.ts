@@ -90,9 +90,11 @@ it('le DAR est signalé à la récolte, puis la vente est refusée pendant le d�
   expect(recolte.status).toBe(201)
   const avertissements = [...(json.warnings ?? []), ...(json.avertissements ?? [])].join(' ')
   expect(avertissements).toMatch(/DAR|délai avant récolte|traitement/i)
+  // Un délai déclaré sur le traitement est bloquant à la vente (src/lib/phyto/refus-dar.ts).
   const vendue = await vente(json.id)
   expect(vendue.status).toBe(409)
   expect((await vendue.json()).code).toBe('DAR_EN_COURS')
+  expect((await db.recolteArbre.findUniqueOrThrow({ where: { id: json.id } })).statut).not.toBe('vendu')
   console.log('DAR partagé', { darJours: 7, recolteLeLendemain: recolte.status, vente: vendue.status, avertissementDAR: true })
 })
 
