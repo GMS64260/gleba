@@ -15,7 +15,7 @@
  *
  *   DATABASE_URL="$TEST_DATABASE_URL" lourd node node_modules/vitest/vitest.mjs run \
  *     src/app/api/elevage/animaux/attente-viande-routes.integration.test.ts \
- *     --pool=threads --poolOptions.threads.singleThread --testTimeout=30000
+ *     --pool=threads --maxWorkers=1 --testTimeout=30000
  */
 import { randomUUID } from 'node:crypto'
 import { NextRequest } from 'next/server'

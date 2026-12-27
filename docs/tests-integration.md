@@ -75,6 +75,6 @@ par `npm ci` si le manifeste les omet.
 Vérifier ce report dans un arbre public avec une installation neuve (`npm ci
 --legacy-peer-deps` comme en CI), puis lancer
 `npm test -- src/components/__tests__/socle-clavier-palette-taches.test.ts
---pool=threads --poolOptions.threads.singleThread`. Les quatre tests doivent
+--pool=threads --maxWorkers=1`. Les quatre tests doivent
 passer sans ignorer de suite. Les `node_modules` partagés ne prouvent pas que les
 dépendances sont installées par le manifeste public.

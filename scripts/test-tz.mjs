@@ -26,7 +26,7 @@ console.info(`Passe TZ=${fuseau} : ${presentes.length} suites`)
 
 const resultat = spawnSync(process.execPath, [
   fileURLToPath(new URL('../node_modules/vitest/vitest.mjs', import.meta.url)),
-  'run', ...presentes, '--pool=threads', '--poolOptions.threads.singleThread',
+  'run', ...presentes, '--pool=threads', '--maxWorkers=1',
 ], {
   cwd: racine,
   env: { ...process.env, TZ: fuseau },

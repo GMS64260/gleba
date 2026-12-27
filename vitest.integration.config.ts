@@ -10,8 +10,9 @@ export default defineConfig({
     // Avec les messages de validation en français de la configuration de base.
     setupFiles: [...(base.test?.setupFiles ?? []), './scripts/tests-integration-setup.ts'],
     pool: 'threads',
-    poolOptions: { threads: { singleThread: true } },
+    // Un fichier à la fois : les suites partagent la même base PostgreSQL.
     fileParallelism: false,
+    maxWorkers: 1,
     testTimeout: 30_000,
     hookTimeout: 30_000,
   },
