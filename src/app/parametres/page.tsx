@@ -31,6 +31,7 @@ import { messageErreurReponse } from '@/lib/api-erreur'
 import { confirmDialog } from '@/lib/global-dialog'
 import { todayLocalISO } from '@/lib/format-utils'
 import { useIsDemoAccount } from '@/hooks/use-is-demo'
+import { DoubleAuthentification } from '@/components/parametres/DoubleAuthentification'
 import { MESSAGES_REFUS_DEMO } from '@/lib/demo'
 import { refusReglagesPlan, type CleCouleurPlan } from '@/lib/jardin/reglages-plan'
 import { DEFAULT_NOTIF_PREFS, parseNotifPrefs, type NotifPrefs } from '@/lib/notifications/prefs'
@@ -49,7 +50,7 @@ const RUBRIQUES_PARAMETRES = [
   { id: 'notifications', titre: 'Assistant et notifications', description: 'Choisissez quand Gleba vous accompagne et ce que vous souhaitez recevoir.', icone: Bell, mots: 'ia briefing automatique alertes email courriel push navigateur météo tâches stocks récoltes irrigations itp géolocalisation' },
   { id: 'donnees', titre: 'Sauvegardes et données', description: 'Sauvegardez, exportez ou restaurez les données de votre exploitation.', icone: Download, mots: 'portabilité migration serveur raspberry nas import export json csv zip tableur archive restauration sauvegarde' },
   { id: 'connexions', titre: 'Connexions', description: 'Reliez Claude, ChatGPT ou une autre application à votre ferme.', icone: Key, mots: 'claude chatgpt connecteur application assistant ia mcp api adresse autoriser déconnecter révoquer token jeton' },
-  { id: 'securite', titre: 'Compte et sécurité', description: 'Gérez votre mot de passe et les actions de suppression.', icone: ShieldCheck, mots: 'mot de passe connexion compte supprimer effacer données zone danger confidentialité' },
+  { id: 'securite', titre: 'Compte et sécurité', description: 'Gérez votre mot de passe, la double authentification et les actions de suppression.', icone: ShieldCheck, mots: 'mot de passe double authentification 2fa code téléphone connexion compte supprimer effacer données zone danger confidentialité' },
 ] as const
 
 type RubriqueParametres = typeof RUBRIQUES_PARAMETRES[number]['id']
@@ -1042,6 +1043,7 @@ function ParametresContent() {
             <PanneauParametres id="securite" active={rubrique}>
         {/* Sécurité du compte */}
         <ChangePasswordSection />
+        <DoubleAuthentification />
 
         {/* Zone de danger */}
         <Card className="border-red-200 bg-red-50">

@@ -39,6 +39,7 @@ services:
       AUTH_TRUST_HOST: "true"
       # Facultatif : lecture Stripe par clé restreinte ou connexion OAuth.
       # Les accès propres à chaque ferme sont chiffrés en base.
+      DOUBLE_AUTH_ENCRYPTION_KEY: ${DOUBLE_AUTH_ENCRYPTION_KEY:-}
       STRIPE_TOKEN_ENCRYPTION_KEY: ${STRIPE_TOKEN_ENCRYPTION_KEY:-}
       STRIPE_CONNECT_CLIENT_ID: ${STRIPE_CONNECT_CLIENT_ID:-}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}

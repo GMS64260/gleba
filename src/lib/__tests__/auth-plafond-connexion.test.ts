@@ -10,6 +10,7 @@ vi.mock("@/lib/prisma", () => ({
   default: {
     user: { findUnique: vi.fn(), create: vi.fn() },
     account: { create: vi.fn() },
+    doubleAuthentification: { findUnique: vi.fn().mockResolvedValue(null) },
     loginLog: { create: vi.fn().mockResolvedValue({}) },
   },
 }))
@@ -159,7 +160,9 @@ describe("authorizeCredentials — plafond des essais", () => {
   })
 
   it("aucun motif de refus propre au plafond n'est exposé au client", () => {
-    expect(Object.values(REFUS_CONNEXION).join(" ")).not.toMatch(/essai|plafond|limit/i)
+    // Le plafond des CODES (#12) se dit : il n'arrive qu'après un mot de passe juste.
+    const motifs = Object.values(REFUS_CONNEXION).filter((m) => m !== REFUS_CONNEXION.CODE_TROP_ESSAIS)
+    expect(motifs.join(" ")).not.toMatch(/essai|plafond|limit/i)
   })
 
   it("le bon mot de passe est accepté une fois la fenêtre écoulée", async () => {

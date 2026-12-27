@@ -114,6 +114,7 @@ model User {
   accounts Account[]
   pushSubscriptions PushSubscription[]
   abonnementGleba AbonnementGleba?
+  doubleAuthentification DoubleAuthentification?
 
   dossiersReglement DossierReglement[]
   ciblesReglement CibleReglement[]
@@ -427,6 +428,23 @@ model ImpersonationGrant {
   @@index([adminId])
   @@index([targetId])
   @@map("impersonation_grants")
+}
+
+/// Double authentification d'une PERSONNE (#12). Sans `activeLe`, préparation en
+/// cours : aucun code n'est demandé à la connexion (cf. `lib/double-auth`).
+model DoubleAuthentification {
+  userId          String    @id @map("user_id")
+  cleChiffree     String    @map("cle_chiffree")
+  prepareeLe      DateTime  @map("preparee_le") @db.Timestamptz(3)
+  activeLe        DateTime? @map("active_le") @db.Timestamptz(3)
+  /// Période du dernier code accepté : un code ne sert qu'une fois.
+  dernierePeriode Int       @default(0) @map("derniere_periode")
+  /// Empreintes des codes de secours encore utilisables.
+  codesSecours    String[]  @default([]) @map("codes_secours")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("double_authentifications")
 }
 
 // Un enregistrement par utilisateur et par jour (UTC) où il a utilisé l'app.

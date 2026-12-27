@@ -59,6 +59,8 @@ interface GlobalMetrics {
 const REASON_LABELS: Record<string, string> = {
   ok: "Succes",
   bad_password: "Mauvais mot de passe",
+  bad_code: "Mauvais code de sécurité",
+  code_rate_limited: "Trop de codes incorrects",
   not_found: "Compte inexistant",
   inactive: "Compte desactive",
   email_not_verified: "Email non verifie",

@@ -13,6 +13,7 @@ import { getActeurId } from "@/lib/exploitation/garde-session"
 import { REVOCATION_CHANGEMENT_MOT_DE_PASSE } from "@/lib/mot-de-passe-revocation"
 import { reemettreSession } from "@/lib/session-reemission"
 import { COMMUNAUTE_USER_ID } from "@/lib/account-lifecycle"
+import { retirerDoubleAuth } from "@/lib/double-auth/serveur"
 import { supprimerCompte } from "@/lib/suppression-compte"
 import { refusConservationCaisse } from "@/lib/caisse/conservation"
 
@@ -76,7 +77,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
   try {
     const { id } = await params
     const body = await request.json()
-    const { name, password, role, active, emailVerified } = body
+    const { name, password, role, active, emailVerified, retirerDoubleAuthentification } = body
 
     // Le compte système « Communauté Gleba » (sentinelle, non connectable) n'est
     // ni modifiable ni supprimable — parité avec la garde du DELETE.
@@ -115,6 +116,19 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           { status: 400 }
         )
       }
+    }
+
+    // Téléphone et codes de secours perdus (#12). Sur son propre compte,
+    // l'administrateur passe par Paramètres, qui redemande mot de passe et code.
+    if (retirerDoubleAuthentification === true) {
+      if (getActeurId(session) === id) {
+        return NextResponse.json(
+          { error: "Retirez la double authentification de votre propre compte depuis Paramètres" },
+          { status: 400 }
+        )
+      }
+      const retiree = await retirerDoubleAuth(id)
+      console.info(`[admin] double authentification ${retiree ? "retirée" : "déjà absente"} : compte ${id}, par ${getActeurId(session)}`)
     }
 
     // Preparer les données de mise a jour

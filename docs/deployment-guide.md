@@ -67,6 +67,17 @@ Le script `docker-entrypoint.sh` exécute au démarrage du container :
 
 Le schéma évolue uniquement par migrations versionnées : jamais de `prisma db push` ni de `db:reset` sur une base qui contient des données.
 
+## Double authentification : rouvrir un compte
+
+Une personne qui a perdu son téléphone et ses codes de secours ne peut plus entrer. Un administrateur la débloque depuis Administration, Utilisateurs, « Retirer la double authentification ».
+
+Si l'administrateur est lui-même enfermé dehors, ou si la clé de chiffrement (`DOUBLE_AUTH_ENCRYPTION_KEY`, à défaut `NEXTAUTH_SECRET`) a changé ou a été ajoutée après coup, la ligne se supprime en base ; le mot de passe suffit alors de nouveau :
+
+```sql
+DELETE FROM double_authentifications
+ WHERE user_id = (SELECT id FROM users WHERE email = 'adresse@example.com');
+```
+
 ## Configuration Caddy
 
 Le Caddyfile (situé dans `/etc/caddy/Caddyfile`) configure le reverse proxy HTTPS vers le port 3000.
