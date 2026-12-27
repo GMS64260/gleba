@@ -2954,8 +2954,9 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
                 </>
               )}
               {(annuler || retablir) && !isLoading && (
-                // En plein écran, au-dessus de l'astuce des doigts.
-                <div className={`absolute left-3 z-20 flex rounded-xl border bg-white/95 p-1 shadow-lg ${isPlanFullscreen ? "bottom-14" : "bottom-3"}`}>
+                // Au-dessus de la frise de dates (deux lignes au téléphone) ; en
+                // plein écran, au-dessus de l'astuce des doigts et de l'outil en cours.
+                <div className={`absolute left-3 z-20 flex rounded-xl border bg-white/95 p-1 shadow-lg ${isPlanFullscreen ? "bottom-24" : "bottom-[7.5rem] sm:bottom-20"}`}>
                   <Button variant="ghost" size="icon" className="h-11 w-11" disabled={!annuler} onClick={() => annuler?.()} aria-label="Annuler le dernier déplacement" title="Annuler (Ctrl+Z)">
                     <Undo2 className="h-5 w-5" />
                   </Button>

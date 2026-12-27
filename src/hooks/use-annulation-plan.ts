@@ -26,7 +26,7 @@ export function useAnnulationPlan<P extends { id: Id }, O extends { id: Id }, A 
   const [faits, setFaits] = React.useState<Geste[]>([])
   const [annules, setAnnules] = React.useState<Geste[]>([])
   const avantRef = React.useRef<VuePlan<P, O, A> | null>(null)
-  const minuteurRef = React.useRef<ReturnType<typeof setTimeout>>()
+  const minuteurRef = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const appuiRef = React.useRef(false)
   const lireRef = React.useRef(lire)
   lireRef.current = lire
