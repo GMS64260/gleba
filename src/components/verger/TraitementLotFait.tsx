@@ -30,7 +30,8 @@ export function useTraitementLotFait<O extends OperationPrevue>(onCocher: (opera
   const [operation, setOperation] = React.useState<O | null>(null)
   const remplirRegistre = async (op: O) => {
     setOperation(null)
-    if (op.lotArbresId == null || !(await confirmerAvantEcheance([op]))) return
+    // Sans le coût : par ce chemin, il ne devient pas une dépense.
+    if (op.lotArbresId == null || !(await confirmerAvantEcheance([{ ...op, cout: null }]))) return
     updateDashboardSearchParams(requeteNoterSurLot(window.location.search, "sante", op.lotArbresId, traitementPourRegistre(op, todayLocalISO())), "push")
   }
   return {

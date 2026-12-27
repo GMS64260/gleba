@@ -9,7 +9,8 @@ import { ProductionsTab } from "./ProductionsTab"
 import { SanteTab } from "./SanteTab"
 import { VergerCalendarView } from "./VergerCalendarView"
 
-const m = vi.hoisted(() => ({ toast: vi.fn(), push: vi.fn() }))
+const m = vi.hoisted(() => ({ toast: vi.fn(), push: vi.fn(), confirmer: vi.fn<(texte: string) => Promise<boolean>>(async () => true) }))
+vi.mock("@/lib/global-dialog", () => ({ confirmDialog: m.confirmer }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: m.toast }) }))
 vi.mock("@/hooks/use-devise", () => ({ useDevise: () => "EUR" }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: m.push }), usePathname: () => "/verger", useSearchParams: () => new URLSearchParams(window.location.search) }))
@@ -33,7 +34,7 @@ beforeAll(() => {
 })
 beforeEach(() => {
   envois.length = 0; lots = [rang, arrache]; refus = null; operations = []
-  window.localStorage.clear(); m.toast.mockClear(); m.push.mockClear()
+  window.localStorage.clear(); m.toast.mockClear(); m.push.mockClear(); m.confirmer.mockClear()
   window.history.replaceState(null, "", "/verger")
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method) {
@@ -256,6 +257,56 @@ describe("santé et traitements d'un lot", () => {
     expect(envois).toEqual([])
     fireEvent.click(screen.getByRole("button", { name: "Cocher sans ces mentions" }))
     await waitFor(() => expect(envois).toMatchObject([{ url: "/api/arbres/operations/9", methode: "PUT", corps: { fait: true } }]))
+  })
+
+  it("biocontrôle fait par quelqu'un d'autre : le nom prévu se voit dans les notes et se corrige", async () => {
+    await reprendre({ notes: "Méthode : Biocontrôle (produit sous AMM)\nOpérateur : Nom Fictif" })
+    const notes = within(screen.getByRole("dialog")).getByLabelText<HTMLTextAreaElement>(/^Notes/)
+    expect(notes.value).toBe("Opérateur : Nom Fictif")
+    fireEvent.change(notes, { target: { value: "Opérateur : Autre Fictif" } })
+    envoyer()
+    await waitFor(() => expect(envois).toHaveLength(1))
+    expect(envois[0].corps).toMatchObject({ operateurNom: null, notes: "Opérateur : Autre Fictif" })
+  })
+
+  it("un autre lot choisi par erreur, puis le bon : la tâche prévue reste rattachée", async () => {
+    lots = [rang, { ...rang, id: 5, nom: "Rang D" }]
+    await reprendre({})
+    await waitFor(() => expect(options("Arbre ou lot *").join()).toContain("Rang D"))
+    saisir("Arbre ou lot *", "lot-5")
+    expect(screen.queryByText(/Repris du traitement prévu/)).toBeNull()
+    saisir("Arbre ou lot *", "lot-3")
+    expect(screen.getByText(/Repris du traitement prévu/)).toBeTruthy()
+    envoyer()
+    await waitFor(() => expect(envois).toHaveLength(1))
+    expect(envois[0].corps).toMatchObject({ lotArbresId: 3, operationPrevueId: "9" })
+    expect(envois[0].corps).not.toHaveProperty("prevueSur")
+  })
+
+  it("noté sur un autre lot, la tâche prévue n'est pas remplacée", async () => {
+    lots = [rang, { ...rang, id: 5, nom: "Rang D" }]
+    await reprendre({})
+    await waitFor(() => expect(options("Arbre ou lot *").join()).toContain("Rang D"))
+    saisir("Arbre ou lot *", "lot-5")
+    envoyer()
+    await waitFor(() => expect(envois).toHaveLength(1))
+    expect(envois[0].corps).toMatchObject({ lotArbresId: 5, operationPrevueId: "" })
+  })
+
+  it("avant l'échéance, la question ne promet pas une dépense que ce chemin ne crée pas", async () => {
+    await reprendre({ datePrevue: `${new Date().getFullYear()}-12-31T00:00:00.000Z`, date: `${new Date().getFullYear()}-12-31T00:00:00.000Z` })
+    // Le 31 décembre, l'échéance est atteinte : aucune question.
+    expect(m.confirmer).toHaveBeenCalledTimes(aujourdhui().endsWith("-12-31") ? 0 : 1)
+    for (const [texte] of m.confirmer.mock.calls) expect(texte).not.toContain("dépense")
+  })
+
+  it("supprimer le traitement d'un lot dit que la tâche prévue ne revient pas", async () => {
+    Object.assign(observation, { produit: "Produit fictif" })
+    try {
+      render(createElement(SanteTab))
+      fireEvent.click(await screen.findByRole("button", { name: /^Supprimer : Maladie, Rang B/ }))
+      await waitFor(() => expect(m.confirmer).toHaveBeenCalledWith(expect.stringContaining("il n’y revient pas")))
+    } finally { Object.assign(observation, { produit: null }) }
   })
 
   it("biocontrôle : l'opérateur prévu, sans champ à l'écran, arrive quand même au registre", async () => {

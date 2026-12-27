@@ -124,6 +124,8 @@ const traitementVierge = () => ({
   effectifConcerne: null as string | null,
   // Traitement prévu dans Opérations que cet enregistrement remplace.
   operationPrevueId: "",
+  // Son lot : la ligne ne la remplace que notée sur ce lot-là.
+  prevueSur: "",
   date: todayLocalISO(),
   type: "maladie" as string,
   diagnostic: "",
@@ -154,6 +156,10 @@ async function chargerLots(): Promise<LotArbresChoix[]> {
 }
 
 /** Date à venir : le traitement d'un arbre se planifie dans Interventions, celui d'un lot dans Opérations. */
+/** Sans Certiphyto, pas de champ Opérateur : le nom passe dans les notes, visible et corrigeable. Le registre l'y lit. */
+const avecOperateurVisible = <T extends { methodeTraitement: string; notes: string; operateurNom: string }>(f: T): T =>
+  methodeExigeCertiphyto(f.methodeTraitement) || !f.operateurNom.trim() ? f : { ...f, notes: notesAvecOperateur(f.notes, f.operateurNom) ?? "", operateurNom: "" }
+
 function planifierTraitement(router: { push: (href: string) => void }, saisie: { cible: string; effectifConcerne: string | null } & Omit<Parameters<typeof lienPlanificationTraitement>[0], "arbreId">) {
   const lotId = lireValeurCible(saisie.cible)?.lotArbresId
   if (lotId == null) router.push(lienPlanificationTraitement({ ...saisie, arbreId: saisie.cible }))
@@ -540,7 +546,10 @@ function ObservationsSubTab({ onTraiterLot }: { onTraiterLot: (o: OuvertureTrait
   }
 
   const handleDelete = async (id: number) => {
-    if (!(await confirmDialog("Supprimer cette observation ?"))) return
+    const obs = observations.find((o) => o.id === id)
+    const tacheRemplacee = obs?.lotArbresId != null && obs.produit
+      ? " Si ce traitement était prévu dans Opérations, il n’y revient pas : planifiez-le de nouveau s’il reste à faire." : ""
+    if (!(await confirmDialog(`Supprimer cette observation ?${tacheRemplacee}`))) return
     try {
       const res = await fetch(`/api/arbres/observations/${id}`, { method: "DELETE" })
       if (res.ok) {
@@ -1087,6 +1096,8 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
     void chargerLots().then(setLots)
   }, [])
   const lot = lotChoisi(lots, addForm.cible)
+  // Un autre lot choisi par erreur la détache, y revenir la rattache.
+  const prevueId = addForm.cible === addForm.prevueSur ? addForm.operationPrevueId : ""
   const viderTraitement = React.useCallback(() => {
     bouillieSaisieManuellement.current = false
     setAddForm(traitementVierge())
@@ -1102,10 +1113,10 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
     viderTraitement()
     // Un total égal au calcul suit encore la surface ; un autre a été saisi à la main.
     bouillieSaisieManuellement.current = Boolean(connus.volumeBouillieLTotal) && Number(connus.volumeBouillieLTotal) !== Number(totalBouillie(connus))
-    setAddForm({
-      ...vierge, ...connus, effectifConcerne: effectifConcerne || null, type: type === "ravageur" ? "ravageur" : "maladie",
+    setAddForm(avecOperateurVisible({
+      ...vierge, ...connus, prevueSur: connus.cible, effectifConcerne: effectifConcerne || null, type: type === "ravageur" ? "ravageur" : "maladie",
       methodeTraitement: methodeTraitement || vierge.methodeTraitement,
-    })
+    }))
     setShowAddDialog(true)
     onOuverte()
   }, [ouverture, onOuverte, viderTraitement])
@@ -1212,6 +1223,8 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
         body: JSON.stringify(sansChampsSansObjet({
           ...addForm,
           cible: undefined,
+          prevueSur: undefined,
+          operationPrevueId: prevueId,
           ...cible,
           effectifConcerne: cible.lotArbresId != null ? addForm.effectifConcerne : null,
           doseAppliquee: addForm.doseAppliquee || null,
@@ -1227,8 +1240,7 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
           // le registre général (QA cmvgeltj1, src/lib/tracabilite/projection-phyto.ts).
           operateurId: null,
           operateurNom: (certiphyto && addForm.operateurNom.trim()) || null,
-          // Sans Certiphyto, le champ Opérateur ne s'affiche pas : un nom déjà connu reste en notes, où le registre le lit.
-          notes: certiphyto ? addForm.notes.trim() || null : notesAvecOperateur(addForm.notes, addForm.operateurNom),
+          notes: addForm.notes.trim() || null,
           zntDistanceM: addForm.zntDistanceM || null,
           zntRespectee: addForm.zntRespectee,
           ...(certiphyto ? { ...addWeather, epiPortes: addEpi } : {}),
@@ -1543,7 +1555,7 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
           <form onSubmit={handleAddSubmit} className="space-y-4">
             <div className="grid grid-cols-3 gap-4">
               <ChampCible id="traitement-arbre" arbres={arbres} lots={lots} valeur={addForm.cible}
-                onChange={(cible) => setAddForm((courant) => ({ ...courant, cible, effectifConcerne: null, operationPrevueId: "" }))} />
+                onChange={(cible) => setAddForm((courant) => ({ ...courant, cible, effectifConcerne: null }))} />
               <div>
                 <Label htmlFor="sante-date-2">Date</Label>
                 <Input id="sante-date-2" type="date" max={todayLocalISO()} value={addForm.date} onChange={(e) => setAddForm({ ...addForm, date: e.target.value })}
@@ -1561,14 +1573,14 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
               </div>
             </div>
             {dateAVenir && (
-              <DateAVenir id="sante-date-2-erreur" traitement surLot={lot !== undefined} dejaPrevu={addForm.operationPrevueId !== ""}
+              <DateAVenir id="sante-date-2-erreur" traitement surLot={lot !== undefined} dejaPrevu={prevueId !== ""}
                 onPlanifier={addForm.cible ? () => planifierTraitement(router, addForm) : null} />
             )}
             {lot && (
               <PrecisionLot lot={lot} valeur={addForm.effectifConcerne} onChange={(effectifConcerne) => setAddForm((courant) => ({ ...courant, effectifConcerne }))}
                 aide="La dose et la surface ci-dessous valent pour tous ces arbres réunis : une seule ligne au registre." />
             )}
-            {addForm.operationPrevueId && (
+            {prevueId && (
               <p className="rounded-md border border-sauge/30 bg-sauge/5 p-3 text-sm">
                 Repris du traitement prévu dans Opérations : une fois enregistré ici, il sort des travaux à faire.
               </p>
@@ -1594,7 +1606,7 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <Label htmlFor="sante-methode-3">Méthode</Label>
-                    <Select value={addForm.methodeTraitement} onValueChange={(v) => setAddForm({ ...addForm, methodeTraitement: v })}>
+                    <Select value={addForm.methodeTraitement} onValueChange={(v) => setAddForm(avecOperateurVisible({ ...addForm, methodeTraitement: v }))}>
                       <SelectTrigger id="sante-methode-3"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {METHODES_TRAITEMENT.map((m) => (
