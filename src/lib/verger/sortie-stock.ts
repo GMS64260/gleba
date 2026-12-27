@@ -8,6 +8,7 @@ import { dateIsoFacture } from '@/lib/facture-regles'
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { dateRecolteApi } from './creation-recolte'
 import { ErreurVerger } from './erreur'
+import { estSortieDeCloture } from './statut-recolte-arbre'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { formatNombre } from '@/lib/format-utils'
 
@@ -50,6 +51,13 @@ export function lotVergerFige(
   if (livraisons > 0 || sorties.length === 0 || sorties.some(s => s.unite !== production.unite)) return true
   const total = sorties.reduce((n, s) => n + s.quantite, 0)
   return Math.abs(production.quantite - total - stockDisponibleCommercial) > EPSILON
+}
+
+/** Même verdict pour une liste : hors du journal physique du verger, un mouvement fige le lot comme une vente. */
+export function lotVergerFigeEnListe(type: TypeLot, production: { quantite: number; unite: string }, stockDisponibleCommercial: number | null | undefined,
+  horsLivraisons: { nature: string; quantite: number; unite: string }[], livraisons: number) {
+  const physiques = horsLivraisons.filter(m => NATURES_PHYSIQUES[type].includes(m.nature))
+  return lotVergerFige(production, stockDisponibleCommercial, physiques, livraisons + horsLivraisons.length - physiques.length)
 }
 
 /** Sorties physiques et verdict de gel, à lire sous le verrou du stock de la ferme. */
@@ -175,6 +183,9 @@ export async function annulerSortieVerger(type: TypeLot, userId: string, id: num
     if ((type === 'fruit' ? sortie.fruitId : sortie.boisId) !== id) throw new ErreurVerger('Cette référence désigne une autre sortie.', 409)
     if (sortie.nature === NATURE_TRANSFORMATION) {
       throw new ErreurVerger('Ces fruits ont servi à un produit transformé. Annulez la transformation depuis Productions > Produits transformés.', 409)
+    }
+    if (estSortieDeCloture(sortie.nature)) {
+      throw new ErreurVerger('Cette sortie vient de la clôture d’un marché, qui est définitive : elle ne s’annule pas depuis le verger. Consultez le bilan de ce marché dans la caisse.', 409)
     }
     if (!NATURES_SORTIE_VERGER[type].includes(sortie.nature) || sortie.documentId || sortie.factureId) {
       throw new ErreurVerger('Ce mouvement vient d’un bon de livraison ou d’une facture. Utilisez Retour en stock sur le document.', 409)

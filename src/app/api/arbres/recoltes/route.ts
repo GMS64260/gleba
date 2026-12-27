@@ -13,7 +13,9 @@ import { ErreurVerger } from "@/lib/verger/erreur"
 import { chargerAvertissementsDarFruits } from "@/lib/verger/dar"
 import { chargerSuiviDesLignes } from "@/lib/comptabilite/suivi-ecriture"
 import { chargerSuiviCommercialVerger } from "@/lib/verger/suivi-commercial"
-import { lotVergerFige } from "@/lib/verger/sortie-stock"
+import { lotVergerFigeEnListe } from "@/lib/verger/sortie-stock"
+import { estSortieDeCloture } from "@/lib/verger/statut-recolte-arbre"
+import { chargerMarchesDeCloture } from "@/lib/caisse/verger-caisse"
 
 // GET /api/arbres/recoltes
 export async function GET(request: NextRequest) {
@@ -68,13 +70,15 @@ export async function GET(request: NextRequest) {
     const warnings = await chargerAvertissementsDarFruits(prisma, userId, recoltes)
     const suivi = await chargerSuiviDesLignes(userId, recoltes.filter(r => r.statut === 'vendu').map(r => ({ id: String(r.id), source: 'RecolteArbre', sourceId: r.id, factureId: r.factureId })))
     const commercial = await chargerSuiviCommercialVerger(userId, 'fruit', recoltes.filter(r => r.stockDisponibleCommercial != null).map(r => r.id))
+    const marches = await chargerMarchesDeCloture(prisma, userId, recoltes.flatMap(r => r.mouvementsCommerciaux.filter(m => estSortieDeCloture(m.nature)).map(m => m.id)))
     const couvertes = await facturesCouvertes(prisma, userId, recoltes.map(r => r.factureId))
     // `figeCommercial` : seul un BL ou une facture interdit de corriger ou de
     // supprimer le lot ; ses pertes et usages internes s'annulent un à un.
     // `factureCouverte` : facture annulée ou couverte par des avoirs, la vente peut s'annuler.
     return NextResponse.json(recoltes.map(r => ({ ...r, factureCouverte: couvertes.has(r.factureId!), warnings: warnings.get(r.id), ecriture: suivi.get(String(r.id))?.ecriture,
       ventesCommerciales: commercial.get(r.id) ?? [],
-      figeCommercial: lotVergerFige({ quantite: r.quantite, unite: 'kg' }, r.stockDisponibleCommercial, r.mouvementsCommerciaux, r._count.mouvementsCommerciaux) })))
+      mouvementsCommerciaux: r.mouvementsCommerciaux.map(m => ({ ...m, marche: marches.get(m.id) })),
+      figeCommercial: lotVergerFigeEnListe('fruit', { quantite: r.quantite, unite: 'kg' }, r.stockDisponibleCommercial, r.mouvementsCommerciaux, r._count.mouvementsCommerciaux) })))
   } catch (err) {
     console.error("GET /api/arbres/recoltes error:", err)
     return NextResponse.json(

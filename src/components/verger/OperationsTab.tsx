@@ -40,6 +40,7 @@ import {
   dateReferenceOperationArbre,
   operationArbreDansAnnee,
   resumeCoutOperations,
+  resteAFaire,
 } from "@/lib/verger/annee-operation"
 import { formatNombre, symboleDevise, formatMontantDevise, todayLocalISO } from "@/lib/format-utils"
 import { MESSAGE_REALISEE_FUTURE } from "@/lib/interventions/date-realisee"
@@ -350,7 +351,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
 
   const filteredData = React.useMemo(() => {
     if (filterFait === "fait") return dataArbre.filter((op) => op.fait)
-    if (filterFait === "afaire") return dataArbre.filter((op) => !op.fait)
+    if (filterFait === "afaire") return dataArbre.filter(resteAFaire)
     return dataArbre
   }, [dataArbre, filterFait])
 
@@ -757,8 +758,8 @@ export function OperationsTab({ annee }: OperationsTabProps) {
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Date réalisation</Label>
-                <Input
+                <Label htmlFor="operation-date-realisation">Date réalisation</Label>
+                <Input id="operation-date-realisation"
                   name="date"
                   type="date"
                   max={newOperation.fait ? todayLocalISO() : undefined}
@@ -774,8 +775,8 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                 />
               </div>
               <div>
-                <Label>Date prévue</Label>
-                <Input
+                <Label htmlFor="operation-date-prevue">Date prévue</Label>
+                <Input id="operation-date-prevue"
                   name="datePrevue"
                   type="date"
                   value={newOperation.datePrevue}
@@ -817,32 +818,32 @@ export function OperationsTab({ annee }: OperationsTabProps) {
               )
             })()}
             <div>
-              <Label>Description</Label>
-              <Input
+              <Label htmlFor="operation-description">Description</Label>
+              <Input id="operation-description"
                 value={newOperation.description}
                 onChange={(e) => setNewOperation((prev) => ({ ...prev, description: e.target.value }))}
               />
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
-                <Label>Produit utilisé</Label>
-                <Input
+                <Label htmlFor="operation-produit-utilise">Produit utilisé</Label>
+                <Input id="operation-produit-utilise"
                   value={newOperation.produit}
                   onChange={(e) => setNewOperation((prev) => ({ ...prev, produit: e.target.value }))}
                   placeholder="Ex: Bouillie bordelaise"
                 />
               </div>
               <div>
-                <Label>Quantité</Label>
-                <ChampNombre
+                <Label htmlFor="operation-quantite">Quantité</Label>
+                <ChampNombre id="operation-quantite"
                   step="0.1"
                   value={newOperation.quantite}
                   onChange={(e) => setNewOperation((prev) => ({ ...prev, quantite: e.target.value }))}
                 />
               </div>
               <div>
-                <Label>Unité</Label>
-                <Input
+                <Label htmlFor="operation-unite">Unité</Label>
+                <Input id="operation-unite"
                   value={newOperation.unite}
                   onChange={(e) => setNewOperation((prev) => ({ ...prev, unite: e.target.value }))}
                   placeholder="L, kg, g"
@@ -878,16 +879,16 @@ export function OperationsTab({ annee }: OperationsTabProps) {
             {/* DEV3 #6 — Opérateur + temps de travail (audit Marc 2026-05-14) */}
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Opérateur</Label>
-                <Input
+                <Label htmlFor="operation-operateur">Opérateur</Label>
+                <Input id="operation-operateur"
                   value={newOperation.operateur}
                   onChange={(e) => setNewOperation((prev) => ({ ...prev, operateur: e.target.value }))}
                   placeholder="Nom de l'opérateur"
                 />
               </div>
               <div>
-                <Label>Temps de travail (h)</Label>
-                <ChampNombre
+                <Label htmlFor="operation-temps-de-travail">Temps de travail (h)</Label>
+                <ChampNombre id="operation-temps-de-travail"
                   step="any"
                   min="0"
                   value={newOperation.tempsHeures}
@@ -955,8 +956,8 @@ export function OperationsTab({ annee }: OperationsTabProps) {
             )}
 
             <div>
-              <Label>Notes</Label>
-              <Input
+              <Label htmlFor="operation-notes">Notes</Label>
+              <Input id="operation-notes"
                 value={newOperation.notes}
                 onChange={(e) => setNewOperation((prev) => ({ ...prev, notes: e.target.value }))}
               />

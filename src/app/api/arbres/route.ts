@@ -266,7 +266,8 @@ export async function POST(request: NextRequest) {
     }
     const { arbre, calendrierGenere } = await prisma.$transaction(async tx => {
       await verrouillerStockCommercial(tx, session!.user.id)
-      await verifierSuiviIndividuel(tx, session!.user.id, parcelleGeoId, [String(body.espece).trim(), especeResolue.espece])
+      // Une fiche ouverte pour un arbre déjà mort ne se compte pas : elle n'entre pas en conflit avec un lot.
+      if (body.etat !== "mort") await verifierSuiviIndividuel(tx, session!.user.id, parcelleGeoId, [String(body.espece).trim(), especeResolue.espece])
       const arbre = await tx.arbre.create({
       data: {
         userId: session!.user.id,

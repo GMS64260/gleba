@@ -20,8 +20,23 @@ import SemencesPage from "./page"
 
 const besoin = (especeId: string, mode: string, plus = {}) => ({
   especeId, especeNom: especeId, especeCouleur: null, varieteId: null, varieteNom: null, surfaceTotale: 4, nbPlants: 40, mode, grainesNecessaires: 12.5, besoinCaieux: 0,
-  margeSecuritePct: 15, stockActuel: 0, stockUnites: 0, nbGrainesG: 300, doseSemis: 2, uniteDose: "g_m2", tauxGerminationPct: 80, aCommander: 12.5, caieuxACommander: 0,
-  statut: "MISSING", stockDateMaj: null, ...plus,
+  margeSecuritePct: 15, stockActuel: 0, stockUnites: 0, stockPlants: 0, nbGrainesG: 300, doseSemis: 2, uniteDose: "g_m2", tauxGerminationPct: 80, aCommander: 12.5, caieuxACommander: 0,
+  grainesNecessairesSansMarge: 10.87, aCommanderSansMarge: 10.87, besoinCaieuxSansMarge: 0, caieuxACommanderSansMarge: 0,
+  besoinGraines: null, grainesACommander: null, besoinGrainesSansMarge: null, grainesACommanderSansMarge: null,
+  statut: "MISSING", statutSansMarge: "MISSING", stockDateMaj: null, ...plus,
+})
+/** Physalis sans graines/g : 2 × 40 godets, 15 % de marge, 35 graines et 80 plants en stock. */
+const PHYSALIS = besoin("Physalis", "plant_repique", {
+  nbPlants: 80, nbGrainesG: null, uniteDose: "graines_plant", grainesNecessaires: 0, grainesNecessairesSansMarge: 0, aCommander: 0, aCommanderSansMarge: 0,
+  besoinCaieux: 92, besoinCaieuxSansMarge: 80, caieuxACommander: 57, caieuxACommanderSansMarge: 45,
+  besoinGraines: 92, besoinGrainesSansMarge: 80, grainesACommander: 57, grainesACommanderSansMarge: 45,
+  stockUnites: 35, stockPlants: 80, stockNbGraines: 35, stockSource: "non_convertible", stockMessage: "graines/g manquant : stock non pris en compte", statut: "LOW", statutSansMarge: "LOW",
+})
+/** Tomate à 325 graines/g : 36 godets, 35 graines. */
+const TOMATE = besoin("Tomate", "plant_repique", {
+  nbPlants: 36, nbGrainesG: 325, uniteDose: "graines_plant", margeSecuritePct: 0, grainesNecessaires: 0.110769, grainesNecessairesSansMarge: 0.110769,
+  aCommander: 0.003077, aCommanderSansMarge: 0.003077, besoinGraines: 36, besoinGrainesSansMarge: 36, grainesACommander: 1, grainesACommanderSansMarge: 1,
+  stockActuel: 0.1077, stockNbGraines: 35, stockSource: "estime", statut: "LOW", statutSansMarge: "LOW",
 })
 
 beforeEach(() => {
@@ -67,4 +82,55 @@ it("écrit les états comme à l'écran, pas en code", async () => {
   expect(cellules).toContain("Manquant")
   expect(cellules).toContain("Insuffisant")
   expect(cellules.some((c) => /graine_directe|MISSING|LOW/.test(c))).toBe(false)
+})
+
+const servir = (data: unknown[]) => vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+  data,
+  stats: { nbEspeces: data.length, nbGraineDirecte: 0, nbPlantRepique: data.length, nbBulbeCaieu: 0, totalPlants: 0, totalGraines: 0, totalACommander: 0, totalCaieux: 0, totalCaieuxACommander: 0, especesSansStock: 0, nbMissing: 0, nbLow: 2, stockObsolete: false, stockObsoleteSeuilJours: 90, derniereMajStockISO: null },
+})))
+const ouvrirPlants = async () => {
+  const onglet = await screen.findByRole("tab", { name: /Plants à produire/ })
+  fireEvent.mouseDown(onglet); fireEvent.click(onglet)
+  return (await screen.findByText("Physalis")).closest("tr")!
+}
+const enregistrement = (espece: string) => {
+  const [titres, ...lignes] = m.fichiers.at(-1)!.lignes
+  const ligne = lignes.find((l) => l[0] === espece)!
+  return Object.fromEntries(titres.map((titre, i) => [String(titre), ligne[i]]))
+}
+
+it("plants à produire sans graines/g : le stock est en graines, et la marge se retire (#167)", async () => {
+  servir([PHYSALIS, TOMATE])
+  render(createElement(SemencesPage))
+  const ligne = await ouvrirPlants()
+  expect(ligne.textContent).toContain("92 graines")
+  expect(ligne.textContent).toContain("35 graines")
+  expect(ligne.textContent).toContain("et 80 plants en stock")
+  expect(ligne.textContent).toContain("57 graines")
+  expect(document.body.textContent).toContain("+ 57 graines")
+
+  fireEvent.click(screen.getByRole("switch", { name: /Marge sécurité/ }))
+  await waitFor(() => expect(ligne.textContent).toContain("45 graines"))
+  expect(ligne.textContent).toContain("80 graines")
+  expect(ligne.textContent).not.toContain("92")
+  expect(document.body.textContent).toContain("+ 45 graines")
+})
+
+it("le fichier nomme l'unité de chaque quantité et l'origine du poids (#167)", async () => {
+  servir([PHYSALIS, TOMATE])
+  render(createElement(SemencesPage))
+  await ouvrirPlants()
+  exporter()
+  expect(enregistrement("Physalis")).toMatchObject({
+    "Besoin (graines), marge comprise": 92, "Graines comptées en stock": 35, "À commander (graines)": 57,
+    "Besoin (g), marge comprise": "", "Stock (g)": "", "Origine du poids en stock": "inconnu, graines par gramme manquantes", "À commander (g)": "", "Plants en stock": 80,
+  })
+  expect(enregistrement("Tomate")).toMatchObject({
+    "Besoin (graines), marge comprise": 36, "Graines comptées en stock": 35, "À commander (graines)": 1, "À commander (g)": 0.004, "Origine du poids en stock": "estimé d'après les graines comptées",
+  })
+  expect(m.fichiers.at(-1)!.lignes[0].join(" ")).not.toMatch(/caïeux/i)
+
+  fireEvent.click(screen.getByRole("switch", { name: /Marge sécurité/ }))
+  exporter()
+  expect(enregistrement("Physalis")).toMatchObject({ "Besoin (graines), sans marge": 80, "À commander (graines)": 45 })
 })

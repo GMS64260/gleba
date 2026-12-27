@@ -9,7 +9,9 @@ import prisma from "@/lib/prisma"
 import { facturesCouvertes } from "@/lib/facture-utils"
 import { chargerSuiviDesLignes } from "@/lib/comptabilite/suivi-ecriture"
 import { chargerSuiviCommercialVerger } from "@/lib/verger/suivi-commercial"
-import { lotVergerFige } from "@/lib/verger/sortie-stock"
+import { lotVergerFigeEnListe } from "@/lib/verger/sortie-stock"
+import { estSortieDeCloture } from "@/lib/verger/statut-recolte-arbre"
+import { chargerMarchesDeCloture } from "@/lib/caisse/verger-caisse"
 import { quantiteBois } from "@/lib/commercial/stock-types"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { m3PleinToStere, stereToM3Plein } from "@/lib/recolte/lot"
@@ -111,12 +113,14 @@ export async function GET(request: NextRequest) {
         avoirsParLot.set(p.id, (avoirsParLot.get(p.id) ?? 0) + part)
       })
     }
+    const marches = await chargerMarchesDeCloture(prisma, userId, productions.flatMap(p => p.mouvementsCommerciaux.filter(m => estSortieDeCloture(m.nature)).map(m => m.id)))
     const couvertes = await facturesCouvertes(prisma, userId, vendusFactures.map(p => p.factureId))
     // `figeCommercial` : seul un BL ou une facture interdit de corriger ou de
     // supprimer le lot ; ses usages internes s'annulent un à un.
     // `factureCouverte` : facture annulée ou couverte par des avoirs, la vente peut s'annuler.
     return NextResponse.json(productions.map(p => ({ ...p, factureCouverte: couvertes.has(p.factureId!), avoirsTTC: Math.round((avoirsParLot.get(p.id) ?? 0) * 100) / 100, ecriture: suivi.get(String(p.id))?.ecriture, ventesCommerciales: commercial.get(p.id) ?? [],
-      figeCommercial: lotVergerFige(quantiteBois(p), p.stockDisponibleCommercial, p.mouvementsCommerciaux, p._count.mouvementsCommerciaux) })))
+      mouvementsCommerciaux: p.mouvementsCommerciaux.map(m => ({ ...m, marche: marches.get(m.id) })),
+      figeCommercial: lotVergerFigeEnListe('bois', quantiteBois(p), p.stockDisponibleCommercial, p.mouvementsCommerciaux, p._count.mouvementsCommerciaux) })))
   } catch (err) {
     console.error("GET /api/arbres/bois error:", err)
     return NextResponse.json(

@@ -128,18 +128,18 @@ export function ExportPhytoButton({ format }: ExportPhytoButtonProps) {
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <Label className="text-xs">Du</Label>
-              <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+              <Label htmlFor="export-phyto-du" className="text-xs">Du</Label>
+              <Input id="export-phyto-du" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
             </div>
             <div>
-              <Label className="text-xs">Au</Label>
-              <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+              <Label htmlFor="export-phyto-au" className="text-xs">Au</Label>
+              <Input id="export-phyto-au" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
             </div>
           </div>
           <div>
-            <Label className="text-xs">Parcelle (toutes par défaut)</Label>
+            <Label htmlFor="export-phyto-parcelle" className="text-xs">Parcelle (toutes par défaut)</Label>
             <Select value={parcelleId} onValueChange={setParcelleId}>
-              <SelectTrigger><SelectValue placeholder="Toutes" /></SelectTrigger>
+              <SelectTrigger id="export-phyto-parcelle"><SelectValue placeholder="Toutes" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Toutes</SelectItem>
                 {parcelles.map((p) => (
@@ -149,9 +149,9 @@ export function ExportPhytoButton({ format }: ExportPhytoButtonProps) {
             </Select>
           </div>
           <div>
-            <Label className="text-xs">Méthode / Classification</Label>
+            <Label htmlFor="export-phyto-methode-classification" className="text-xs">Méthode / Classification</Label>
             <Select value={methode} onValueChange={setMethode}>
-              <SelectTrigger><SelectValue placeholder="Toutes" /></SelectTrigger>
+              <SelectTrigger id="export-phyto-methode-classification"><SelectValue placeholder="Toutes" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Toutes</SelectItem>
                 {PRODUIT_CLASSIFICATIONS.map((c) => (
@@ -164,16 +164,16 @@ export function ExportPhytoButton({ format }: ExportPhytoButtonProps) {
             </Select>
           </div>
           <div>
-            <Label className="text-xs">Produit (recherche libre)</Label>
-            <Input
+            <Label htmlFor="export-phyto-produit" className="text-xs">Produit (recherche libre)</Label>
+            <Input id="export-phyto-produit"
               placeholder="Ex: bouillie bordelaise"
               value={produit}
               onChange={(e) => setProduit(e.target.value)}
             />
           </div>
           <div>
-            <Label className="text-xs">Espèce</Label>
-            <Input
+            <Label htmlFor="export-phyto-espece" className="text-xs">Espèce</Label>
+            <Input id="export-phyto-espece"
               placeholder="Ex: Pommier"
               value={especeId}
               onChange={(e) => setEspeceId(e.target.value)}

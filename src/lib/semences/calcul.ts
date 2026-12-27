@@ -63,8 +63,17 @@ export interface BesoinSemenceInput {
   margeSecuritePct?: number | null
   /** Stock actuel en grammes (modes graine). */
   stockGrammes?: number | null
-  /** Stock actuel en plants/caieux (mode bulbe_caieu). */
+  /**
+   * Stock compté dans l'unité du besoin : plants ou caïeux, et graines quand un
+   * plant repiqué n'a pas de graines par gramme.
+   */
   stockUnites?: number | null
+  /**
+   * Graines comptées en stock, sans poids mesuré. Un besoin de plants à repiquer
+   * se compte aussi en graines : les deux se comparent alors graine à graine,
+   * avant tout arrondi en grammes (35 graines suffisent à 35 godets).
+   */
+  grainesComptees?: number | null
   /**
    * Unité dans laquelle est exprimée `doseGParM2`. Permet de gérer les cas
    * où le référentiel donne ex. 2 graines/godet (pépinière) ou 4 plants/m²
@@ -80,6 +89,8 @@ export interface BesoinSemenceResult {
   mode: ModeSemis
   besoinGrammes: number      // 0 si mode bulbe_caieu
   besoinCaieux: number       // 0 si mode graine_*
+  /** Nombre de graines à semer pour des plants à repiquer, marge comprise ; null si le besoin ne se compte pas en graines. */
+  besoinGraines: number | null
   surfaceM2: number
   nbPlants: number
   margeSecuritePct: number
@@ -87,13 +98,9 @@ export interface BesoinSemenceResult {
   stockUnites: number
   manqueGrammes: number      // max(0, besoinGrammes - stockGrammes)
   manqueCaieux: number       // max(0, besoinCaieux - stockUnites)
+  /** Graines manquantes, null comme `besoinGraines`. */
+  manqueGraines: number | null
   statut: StatutSemence
-}
-
-export interface BesoinGrainesAffichable {
-  grainesNecessaires: number
-  margeSecuritePct: number
-  stockActuel: number
 }
 
 const DEFAULT_MARGE = 15
@@ -104,57 +111,6 @@ export function quantiteEntiereAvecMarge(quantite: number, margePct: number): nu
   const entierProche = Math.round(majoree)
   const tolerance = 4 * Number.EPSILON * Math.max(1, Math.abs(majoree))
   return Math.abs(majoree - entierProche) <= tolerance ? entierProche : Math.ceil(majoree)
-}
-
-/**
- * Reconstitue le besoin brut à partir du besoin majoré renvoyé par l'API.
- * Le sélecteur d'affichage de la page Semences utilise ce même calcul pour
- * les lignes, les totaux et la quantité restant à commander.
- */
-export function besoinGrainesSansMarge(besoin: BesoinGrainesAffichable): number {
-  if (!besoin.margeSecuritePct || besoin.margeSecuritePct <= 0) {
-    return besoin.grainesNecessaires
-  }
-  return besoin.grainesNecessaires / (1 + besoin.margeSecuritePct / 100)
-}
-
-/**
- * Statut d'un besoin en graines tel que l'écran doit l'afficher, selon que la
- * marge de sécurité est comptée ou non.
- *
- * Le serveur calcule le statut marge comprise. Marge désactivée, l'écran
- * affichait les quantités sans marge à côté de ce statut : « Insuffisant »
- * pour 9,68 g en stock et 9 g nécessaires (équipe debug, D91). Le statut suit
- * la même règle que la colonne « À commander ».
- *
- * Inchangé pour un besoin compté en unités (`enUnites` : la marge y est aussi
- * appliquée, mais le serveur fournit lui-même le besoin et le statut sans
- * marge, voir `besoinCaieuxSansMarge`), pour un besoin nul et pour les statuts qui ne
- * comparent pas un stock (donnée ou surface manquante, ligne ignorée).
- */
-export function statutSelonMarge<S extends string>(
-  besoin: BesoinGrainesAffichable & { statut: S },
-  appliquerMarge: boolean,
-  enUnites = false,
-): S | 'OK' | 'LOW' | 'MISSING' {
-  if (appliquerMarge || enUnites) return besoin.statut
-  if (besoin.statut !== 'OK' && besoin.statut !== 'LOW' && besoin.statut !== 'MISSING') return besoin.statut
-  if (!(besoin.grainesNecessaires > 0)) return besoin.statut
-  if (!(besoin.stockActuel > 0)) return 'MISSING'
-  // Tolérance : le besoin brut est une division flottante du besoin majoré.
-  return besoin.stockActuel + 1e-9 < besoinGrainesSansMarge(besoin) ? 'LOW' : 'OK'
-}
-
-export function totalGrainesACommander(
-  besoins: BesoinGrainesAffichable[],
-  appliquerMarge: boolean,
-): number {
-  return besoins.reduce((total, besoin) => {
-    const necessaire = appliquerMarge
-      ? besoin.grainesNecessaires
-      : besoinGrainesSansMarge(besoin)
-    return total + Math.max(0, necessaire - besoin.stockActuel)
-  }, 0)
 }
 
 /**
@@ -262,6 +218,7 @@ export function calculerBesoin(input: BesoinSemenceInput): BesoinSemenceResult {
 
   let besoinGrammes = 0
   let besoinCaieux = 0
+  let besoinGraines: number | null = null
   let raisonBesoinNul: RaisonBesoinNul = null
 
   // L'unité de la dose détermine l'interprétation. Si le référentiel ne la
@@ -278,7 +235,7 @@ export function calculerBesoin(input: BesoinSemenceInput): BesoinSemenceResult {
           besoinCaieux = quantiteEntiereAvecMarge(surfaceM2 * dose, marge)
         } else {
           // g/m² par défaut
-          besoinGrammes = round2(surfaceM2 * dose * margeFactor)
+          besoinGrammes = arrondiGrammes(surfaceM2 * dose * margeFactor)
         }
       } else {
         raisonBesoinNul = dose > 0 ? 'dimension' : 'referentiel'
@@ -297,15 +254,16 @@ export function calculerBesoin(input: BesoinSemenceInput): BesoinSemenceResult {
       if (uniteDose === 'graines_plant') {
         const grainesPlant = input.doseGParM2 ?? 1
         const totalGraines = nbPlants * grainesPlant
-        if (gpg > 0 && totalGraines > 0) {
-          besoinGrammes = round2((totalGraines / gpg) * margeFactor)
-        } else if (totalGraines > 0) {
-          besoinCaieux = quantiteEntiereAvecMarge(totalGraines, marge)
+        if (totalGraines > 0) {
+          besoinGraines = quantiteEntiereAvecMarge(totalGraines, marge)
+          if (gpg > 0) besoinGrammes = arrondiGrammes((totalGraines / gpg) * margeFactor)
+          else besoinCaieux = besoinGraines
         } else {
           raisonBesoinNul = 'dimension'
         }
       } else if (gpg > 0 && nbPlants > 0) {
-        besoinGrammes = round2((nbPlants / gpg) * margeFactor)
+        besoinGraines = quantiteEntiereAvecMarge(nbPlants, marge)
+        besoinGrammes = arrondiGrammes((nbPlants / gpg) * margeFactor)
       } else {
         raisonBesoinNul = gpg > 0 ? 'dimension' : 'referentiel'
       }
@@ -346,13 +304,30 @@ export function calculerBesoin(input: BesoinSemenceInput): BesoinSemenceResult {
     }
   }
 
-  const manqueGrammes = Math.max(0, round2(besoinGrammes - stockGrammes))
   const manqueCaieux = Math.max(0, besoinCaieux - stockUnites)
+  let manqueGrammes = Math.max(0, arrondiGrammes(besoinGrammes - stockGrammes, besoinGrammes))
+  let manqueGraines: number | null = null
+  let stockGraines = stockGrammes
+  if (besoinGraines !== null) {
+    const gpg = input.grainesParGramme ?? 0
+    const comptees = Math.max(0, input.grainesComptees ?? 0)
+    if (!(gpg > 0)) {
+      manqueGraines = manqueCaieux
+    } else if (comptees > 0) {
+      stockGraines = comptees
+      manqueGraines = Math.max(0, besoinGraines - comptees)
+      manqueGrammes = arrondiGrammes(manqueGraines / gpg)
+    } else {
+      // Poids mesuré : les graines qu'il contient, au plus près.
+      manqueGraines = manqueGrammes > 0 ? Math.max(1, besoinGraines - Math.floor(stockGrammes * gpg + 1e-6)) : 0
+    }
+  }
 
   return {
     mode,
     besoinGrammes,
     besoinCaieux,
+    besoinGraines,
     surfaceM2,
     nbPlants,
     margeSecuritePct: marge,
@@ -360,12 +335,12 @@ export function calculerBesoin(input: BesoinSemenceInput): BesoinSemenceResult {
     stockUnites,
     manqueGrammes,
     manqueCaieux,
+    manqueGraines,
+    // Le statut suit la quantité à commander : jamais « Insuffisant » pour rien à acheter.
     statut: computeStatut(
-      mode,
-      besoinGrammes,
-      besoinCaieux,
-      stockGrammes,
-      stockUnites,
+      besoinGrammes > 0
+        ? { besoin: besoinGrammes, stock: stockGraines, manque: manqueGrammes }
+        : { besoin: besoinCaieux, stock: stockUnites, manque: manqueCaieux },
       // QA cmswxo3ri — une culture planifiée sans dose au référentiel n'est pas
       // « rien à commander » : c'est une donnée manquante, qui doit rester
       // visible à l'écran au lieu d'être filtrée avec les lignes hors plan.
@@ -382,37 +357,21 @@ function statutBesoinNul(cultureplanifiee: boolean, raison: RaisonBesoinNul): St
 }
 
 function computeStatut(
-  mode: ModeSemis,
-  besoinG: number,
-  besoinC: number,
-  stockG: number,
-  stockC: number,
-  cultureplanifiee = false,
-  raisonBesoinNul: RaisonBesoinNul = null,
+  { besoin, stock, manque }: { besoin: number; stock: number; manque: number },
+  cultureplanifiee: boolean,
+  raisonBesoinNul: RaisonBesoinNul,
 ): StatutSemence {
-  if (mode === 'bulbe_caieu' || mode === 'bouture') {
-    if (besoinC === 0) return statutBesoinNul(cultureplanifiee, raisonBesoinNul)
-    if (stockC === 0) return 'MISSING'
-    if (stockC < besoinC) return 'LOW'
-    return 'OK'
-  }
-  // En modes graine_*, on peut avoir un besoin exprimé en grammes OU en
-  // unités (graines à acheter à l'unité). On considère "absent" si les
-  // deux compteurs sont à zéro.
-  if (besoinG === 0 && besoinC === 0) {
-    return statutBesoinNul(cultureplanifiee, raisonBesoinNul)
-  }
-  if (besoinG > 0) {
-    if (stockG === 0) return 'MISSING'
-    if (stockG < besoinG) return 'LOW'
-    return 'OK'
-  }
-  // besoinC > 0 (cas pieces_m2)
-  if (stockC === 0) return 'MISSING'
-  if (stockC < besoinC) return 'LOW'
-  return 'OK'
+  if (besoin === 0) return statutBesoinNul(cultureplanifiee, raisonBesoinNul)
+  if (stock === 0) return 'MISSING'
+  return manque > 0 ? 'LOW' : 'OK'
 }
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100
+/**
+ * Au centigramme, et plus finement sous le gramme : une graine de tomate pèse
+ * 0,003 g, arrondie à zéro son besoin passait pour une dose manquante.
+ * `echelle` : le besoin dont la quantité est tirée.
+ */
+function arrondiGrammes(n: number, echelle = n): number {
+  const precision = echelle < 1 ? 1e6 : 100
+  return Math.round(n * precision) / precision
 }

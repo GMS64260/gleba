@@ -39,6 +39,7 @@ export interface VergerAccueil {
 export function regrouperLotsVerger(operations: readonly OperationArbreAccueil[], maintenant: Date = new Date()): VergerAccueil {
   const aujourdhui = debutDeJour(maintenant)
   const lots = new Map<string, LotVergerAccueil & { echeanceDate: Date | null }>()
+  const arbresComptes = new Map<string, Set<number>>()
   let aVenir = 0
   let aFaire = 0
   for (const op of operations) {
@@ -54,12 +55,18 @@ export function regrouperLotsVerger(operations: readonly OperationArbreAccueil[]
     const echeance = op.dateLimite ? new Date(op.dateLimite) : op.datePrevue ? new Date(op.datePrevue) : null
     const existant = lots.get(cle)
     if (existant) {
-      existant.nbArbres += 1
-      if (existant.arbres.length < 3) existant.arbres.push(op.arbre.nom)
+      // Deux contrôles prévus sur un pommier ne font pas deux arbres.
+      const comptes = arbresComptes.get(cle)!
+      if (!comptes.has(op.arbre.id)) {
+        comptes.add(op.arbre.id)
+        existant.nbArbres += 1
+        if (existant.arbres.length < 3) existant.arbres.push(op.arbre.nom)
+      }
       if (echeance && (!existant.echeanceDate || echeance < existant.echeanceDate)) existant.echeanceDate = echeance
       existant.enRetard = existant.enRetard || statut === "en_retard"
       continue
     }
+    arbresComptes.set(cle, new Set([op.arbre.id]))
     lots.set(cle, {
       cle,
       libelle,

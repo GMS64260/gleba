@@ -25,13 +25,23 @@ export function GpsPositionButton({
 }: GpsPositionButtonProps) {
   const { toast } = useToast()
   const [loading, setLoading] = React.useState(false)
+  // Le signal met parfois plusieurs secondes : la réponse va au formulaire tel
+  // qu'il est alors, et à personne s'il a été quitté entre-temps.
+  const suite = React.useRef(onPosition)
+  suite.current = onPosition
+  const affiche = React.useRef(true)
+  React.useEffect(() => {
+    affiche.current = true
+    return () => { affiche.current = false }
+  }, [])
 
   const handleClick = async () => {
     setLoading(true)
     try {
       const fix = await getCurrentGpsFix()
-      onPosition(fix)
+      if (affiche.current) suite.current(fix)
     } catch (err) {
+      if (!affiche.current) return
       toast({
         variant: "destructive",
         title: "Géolocalisation impossible",

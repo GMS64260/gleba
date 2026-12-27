@@ -26,6 +26,8 @@ import { invalidateKpi } from "@/lib/kpi/cache"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { genererCalendrierEntretien } from "@/lib/verger/creation-arbre"
 import { planCopiesArbre } from "@/lib/verger/duplication-arbre"
+import { ErreurVerger } from "@/lib/verger/erreur"
+import { verifierSuiviIndividuel } from "@/lib/verger/suivi-individuel"
 
 export async function POST(
   request: NextRequest,
@@ -62,6 +64,8 @@ export async function POST(
 
     const { creees, calendriers } = await prisma.$transaction(async tx => {
       await verrouillerStockCommercial(tx, userId)
+      // Les copies d'un arbre mort sont vivantes : sur une parcelle replantée en lot, elles compteraient deux fois.
+      if (source.espece) await verifierSuiviIndividuel(tx, userId, source.parcelleGeoId, [source.espece])
       // Les noms se lisent SOUS le verrou : lus avant, deux duplications
       // simultanées calculaient les mêmes noms de copie (D163).
       const existants = await tx.arbre.findMany({ where: { userId }, select: { nom: true } })
@@ -132,6 +136,7 @@ export async function POST(
       { status: 201 }
     )
   } catch (err) {
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("POST /api/arbres/[id]/dupliquer error:", err)
     return NextResponse.json({ error: "Erreur lors de la duplication de l'arbre" }, { status: 500 })

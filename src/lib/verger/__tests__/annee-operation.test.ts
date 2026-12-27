@@ -9,6 +9,7 @@ import {
   anneeOperationArbre,
   dateReferenceOperationArbre,
   operationArbreDansAnnee,
+  resteAFaire,
   resumeCoutOperations,
   whereOperationsArbreAnnee,
 } from "../annee-operation"
@@ -85,6 +86,15 @@ describe("resumeCoutOperations", () => {
       realise: 52,
       prevu: 5,
     })
+  })
+
+  it("une opération soldée ne coûte rien et ne reste pas à faire", () => {
+    const soldee = { fait: false, cout: 15, abandonneeLe: "2026-10-01T00:00:00.000Z" }
+    expect(resumeCoutOperations([soldee])).toEqual({ total: 0, realise: 0, prevu: 0 })
+    expect(resteAFaire(soldee)).toBe(false)
+    expect(resteAFaire({ fait: false, abandonneeLe: null })).toBe(true)
+    // Soldée puis finalement réalisée : la dépense est réelle.
+    expect(resumeCoutOperations([{ ...soldee, fait: true }]).realise).toBe(15)
   })
 })
 

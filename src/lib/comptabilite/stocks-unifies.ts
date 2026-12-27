@@ -96,6 +96,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
     productionsRuche,
     // Verger
     arbresActifs,
+    lotsArbres,
     fruitsEnStock,
     boisEnStock,
   ] = await Promise.all([
@@ -220,6 +221,8 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       where: filtreArbresVivants(userId),
       _count: true,
     }),
+    // Arbres identiques suivis en une ligne : un effectif, sans type.
+    prisma.lotArbres.findMany({ where: { userId }, select: { effectif: true } }),
 
     // Fruits en stock (recoltes arbres)
     prisma.recolteArbre.findMany({
@@ -688,6 +691,21 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       valeur: null,
     })
   })
+
+  const arbresEnLot = lotsArbres.reduce((total, lot) => total + lot.effectif, 0)
+  if (arbresEnLot > 0) {
+    stocks.push({
+      id: 'arbres-lots',
+      module: 'verger',
+      categorie: 'Arbres',
+      nom: 'Suivis en lot',
+      stock: arbresEnLot,
+      unite: 'arbres',
+      stockMin: null,
+      alerteBas: false,
+      valeur: null,
+    })
+  }
 
   // Fruits en stock (recoltes arbres agrégées par arbre)
   // BUG #7 : fallback sur prix moyen €/kg des ventes récentes par arbre.

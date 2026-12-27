@@ -15,6 +15,8 @@ import {
   champsManquantsObservationPhyto,
 } from "@/lib/tracabilite/conformite-observation-phyto"
 import { chargerContexteRegistre } from "@/lib/tracabilite/contexte-registre"
+import { sansChampsSansObjet } from "@/lib/tracabilite/champs-observation"
+import { MESSAGE_OBSERVATION_FUTURE, MESSAGE_TRAITEMENT_FUTUR, apresDemain } from "@/lib/interventions/date-realisee"
 import { observationAuRegistre } from "@/lib/tracabilite/historique-phyto"
 
 export async function GET(request: NextRequest) {
@@ -47,13 +49,26 @@ export async function POST(request: NextRequest) {
   if (error) return error
 
   try {
-    const body = await request.json()
+    const recu = await request.json()
+    // Un champ que ce type ou cette méthode n'a pas ne s'enregistre pas.
+    const body = sansChampsSansObjet(recu, recu)
 
     if (!body.arbreId) {
       return NextResponse.json({ error: "L'arbre est requis" }, { status: 400 })
     }
     if (!body.type) {
       return NextResponse.json({ error: "Le type d'observation est requis" }, { status: 400 })
+    }
+
+    const dateObservation = body.date ? new Date(body.date) : new Date()
+    if (Number.isNaN(dateObservation.getTime())) {
+      return NextResponse.json({ error: "Date invalide", champ: "date" }, { status: 400 })
+    }
+    if (apresDemain(dateObservation)) {
+      return NextResponse.json(
+        { error: body.methodeTraitement || body.produit || body.traitement ? MESSAGE_TRAITEMENT_FUTUR : MESSAGE_OBSERVATION_FUTURE, champ: "date" },
+        { status: 400 },
+      )
     }
 
     // Vérifier que l'arbre appartient à l'utilisateur
@@ -100,7 +115,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: operateur.refus }, { status: 400 })
     }
     const operateurId = operateur.operateurId
-    const dateObservation = body.date ? new Date(body.date) : new Date()
     // Contexte du registre figé au jour de l'enregistrement d'un traitement
     // (arrêté du 24 décembre 2025, art. 3 ; revue de conformité, C4).
     const contexte = observationAuRegistre({

@@ -242,7 +242,11 @@ export async function PUT(request: NextRequest, { params }: Params) {
         parcelleGeoId !== avant.parcelleGeoId ||
         (espece ?? "").toLocaleLowerCase("fr") !==
           (avant.espece ?? "").trim().toLocaleLowerCase("fr")
-      if (rattachementChange && espece) await verifierSuiviIndividuel(tx, session!.user.id, parcelleGeoId, [espece])
+      // Un arbre mort ne compte plus dans l'inventaire : rien à contrôler tant
+      // qu'il le reste, tout à recontrôler quand il redevient vivant.
+      const mortApres = (body.etat !== undefined ? body.etat : avant.etat) === "mort"
+      const redevientVivant = avant.etat === "mort" && !mortApres
+      if (!mortApres && (rattachementChange || redevientVivant) && espece) await verifierSuiviIndividuel(tx, session!.user.id, parcelleGeoId, [espece])
       const arbre = await tx.arbre.update({
       where: { id: arbreId },
       data: {

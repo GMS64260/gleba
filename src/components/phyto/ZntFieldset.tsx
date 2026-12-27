@@ -42,8 +42,8 @@ export function ZntFieldset({ distanceM, respectee, onChange, zntProduitM, requi
       </legend>
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <Label className="text-xs">Distance effective (m)</Label>
-          <ChampNombre
+          <Label htmlFor="znt-distance-effective" className="text-xs">Distance effective (m)</Label>
+          <ChampNombre id="znt-distance-effective"
             min={0}
             step="any"
             value={distanceM ?? ""}
@@ -58,9 +58,9 @@ export function ZntFieldset({ distanceM, respectee, onChange, zntProduitM, requi
           />
         </div>
         <div>
-          <Label className="text-xs">
+          <p className="text-xs font-medium">
             ZNT respectée{required && <span className="text-red-600"> *</span>}
-          </Label>
+          </p>
           {/* Bug bloquant phyto (2026-05-29) — toggles au lieu d'un
               `<select required>` natif (commit fiable + plus de blocage HTML5
               silencieux ; validation via serveur, toast visible).

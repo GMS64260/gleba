@@ -8,7 +8,7 @@
  * Feature différenciante : aucun concurrent open-source ne propose ça
  */
 
-import { useDernierChargeur } from "@/hooks/use-chargement"
+import { lireJson, useChargement, useDernierChargeur } from "@/hooks/use-chargement"
 import { useRouter } from "next/navigation"
 import * as React from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -41,7 +41,7 @@ import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { EchecChargement } from "./EchecChargement"
 import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/hooks/use-version-fiche"
 import { ImageUploader } from "@/components/ui/image-uploader"
-import { METHODES_TRAITEMENT, labelMethode, methodeExigeCertiphyto } from "@/lib/phyto/methodes"
+import { METHODES_TRAITEMENT, methodeExigeCertiphyto } from "@/lib/phyto/methodes"
 import { estMethodeProduitPhytopharmaceutique } from "@/lib/tracabilite/conformite-observation-phyto"
 import { WeatherFieldset, EMPTY_WEATHER, type WeatherData } from "@/components/phyto/WeatherFieldset"
 import { EpiFieldset } from "@/components/phyto/EpiFieldset"
@@ -59,13 +59,16 @@ import {
   NIVEAUX_ASSOCIATION,
 } from "@/lib/verger/compatibilite-floraison"
 import { libellePeriodeSemaines, libellePeriodeSemainesCourt } from "@/lib/semaines-lisibles"
-import { arbreSupprimeDansNotes } from "@/lib/verger/preserver-traces-phyto"
+import type { LigneRegistreVerger, StatsRegistreVerger } from "@/lib/verger/registre-phyto-verger"
+import { lienPlanificationTraitement } from "@/lib/verger/planifier-traitement"
+import { MESSAGE_OBSERVATION_FUTURE, MESSAGE_TRAITEMENT_FUTUR } from "@/lib/interventions/date-realisee"
+import { accepteTraitement, methodeAvecProduit, sansChampsSansObjet, traitementRetire } from "@/lib/tracabilite/champs-observation"
 import { champObligatoireObservation } from "@/lib/tracabilite/conformite-observation-phyto"
 import { observationAuRegistre } from "@/lib/tracabilite/historique-phyto"
 import { DarField } from "@/components/phyto/DarField"
 import { MotifRectificationField } from "@/components/phyto/MotifRectificationField"
 import { ChampNombre } from "@/components/ui/champ-decimal"
-import { jourCivilStocke } from "@/lib/jour-civil"
+import { jourCivilStocke, libelleJourCivil } from "@/lib/jour-civil"
 
 interface Arbre {
   id: number
@@ -98,6 +101,10 @@ interface Observation {
   zntDistanceM: number | null
   // Surface traitée en ha (formulaire du registre Verger), corrigeable à l'édition.
   surfaceTraiteeHa?: number | null
+  // Lus pour nommer ce qu'une correction de méthode retire.
+  volumeBouillieLHa?: number | null
+  volumeBouillieLTotal?: number | null
+  certiphytoNum?: string | null
   resolu: boolean
   dateResolution: string | null
   notes: string | null
@@ -130,7 +137,8 @@ interface PollinisationData {
       compatibilite?: string | null
       notes?: string | null
       // QA cmvgee5s9 — motif quand les floraisons démentent l'association, sinon null.
-      floraisonIncompatible?: string | null
+      /** Ce qui dément l’association aujourd’hui (espèce, variété, ploïdie, floraison), ou null. */
+      motifRevision?: string | null
     }[]
     // Associations que les floraisons ne démentent pas (calculé par le serveur).
     nombrePollinisateursValides?: number
@@ -268,6 +276,12 @@ function ObservationsSubTab() {
   }
   const [formData, setFormData] = React.useState(defaultFormData)
   const rectificationPhyto = editingObs !== null && observationAuRegistre(editingObs)
+  // Changer le type ou la méthode d'un traitement enregistré lui retire des données : on les nomme avant.
+  const retire = editingObs && rectificationPhyto ? traitementRetire(editingObs, formData) : null
+  const dateEnregistree = editingObs ? jourCivilStocke(editingObs.date) : null
+  const dateAVenir = formData.date > todayLocalISO() && formData.date !== dateEnregistree
+  // Une ancienne date à venir reste corrigeable sur le reste : le navigateur ne doit pas la refuser.
+  const dateMax = dateEnregistree && dateEnregistree > todayLocalISO() ? dateEnregistree : todayLocalISO()
 
   // Seule la dernière demande range sa réponse : la réponse en retard d'un
   // filtre précédent (« Critique ») remplaçait la liste du filtre affiché.
@@ -362,6 +376,10 @@ function ObservationsSubTab() {
       toast({ title: "Choisissez un type d'observation", variant: "destructive" })
       return
     }
+    if (dateAVenir) {
+      document.getElementById("sante-date")?.focus()
+      return
+    }
     setIsSubmitting(true)
     try {
       const url = editingObs
@@ -371,9 +389,13 @@ function ObservationsSubTab() {
         method: editingObs ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(avecVersionLigne({
-          ...formData,
-          doseAppliquee: formData.doseAppliquee || null,
-          dar: formData.dar.trim() === "" ? null : Number(formData.dar),
+          ...sansChampsSansObjet({
+            ...formData,
+            doseAppliquee: formData.doseAppliquee || null,
+            dar: formData.dar.trim() === "" ? null : Number(formData.dar),
+          }, formData, editingObs),
+          // Champ masqué pour ce type : il ne part pas, sauf s'il était déjà enregistré ainsi.
+          traitement: accepteTraitement(formData.type) || editingObs?.type === formData.type ? formData.traitement : null,
           motif: rectificationPhyto ? formData.motif.trim() : undefined,
           stadeBBCH: formData.stadeBBCH || null,
           pctOrganesTouches: formData.pctOrganesTouches ? parseInt(formData.pctOrganesTouches) : null,
@@ -636,8 +658,13 @@ function ObservationsSubTab() {
                 </SelectNatif>
               </div>
               <div>
-                <Label>Date</Label>
-                <Input type="date" value={formData.date} onChange={(e) => setFormData({ ...formData, date: e.target.value })} />
+                <Label htmlFor="sante-date">Date</Label>
+                <Input id="sante-date" type="date" max={dateMax} value={formData.date} onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                  aria-invalid={dateAVenir || undefined} aria-describedby={dateAVenir ? "sante-date-erreur" : undefined} />
+                {dateAVenir && (
+                  <DateAVenir id="sante-date-erreur" traitement={accepteTraitement(formData.type) && Boolean(formData.methodeTraitement || formData.traitement.trim())}
+                    onPlanifier={formData.arbreId ? () => router.push(lienPlanificationTraitement(formData)) : null} />
+                )}
               </div>
             </div>
             <div className="grid grid-cols-3 gap-4">
@@ -667,9 +694,9 @@ function ObservationsSubTab() {
                 </SelectNatif>
               </div>
               <div>
-                <Label>Gravité</Label>
+                <Label htmlFor="sante-gravite">Gravité</Label>
                 <Select value={formData.gravite} onValueChange={(v) => setFormData({ ...formData, gravite: v })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="sante-gravite"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {GRAVITES.map((g) => (
                       <SelectItem key={g.value} value={g.value}>{g.label}</SelectItem>
@@ -678,9 +705,9 @@ function ObservationsSubTab() {
                 </Select>
               </div>
               <div>
-                <Label>Organe</Label>
+                <Label htmlFor="sante-organe">Organe</Label>
                 <Select value={formData.organe} onValueChange={(v) => setFormData({ ...formData, organe: v })}>
-                  <SelectTrigger><SelectValue placeholder="— Choisir un organe (optionnel) —" /></SelectTrigger>
+                  <SelectTrigger id="sante-organe"><SelectValue placeholder="— Choisir un organe (optionnel) —" /></SelectTrigger>
                   <SelectContent>
                     {ORGANES.map((o) => (
                       <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
@@ -692,9 +719,9 @@ function ObservationsSubTab() {
             {/* PROMPT 11 LOT D — Champs PBI (Production Bio Intégrée) */}
             <div className="grid grid-cols-3 gap-4">
               <div>
-                <Label>Stade phénologique (BBCH)</Label>
+                <Label htmlFor="sante-stade-phenologique">Stade phénologique (BBCH)</Label>
                 <Select value={formData.stadeBBCH} onValueChange={(v) => setFormData({ ...formData, stadeBBCH: v })}>
-                  <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+                  <SelectTrigger id="sante-stade-phenologique"><SelectValue placeholder="—" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="BBCH 00 - Dormance">BBCH 00 — Dormance</SelectItem>
                     <SelectItem value="BBCH 03 - Gonflement bourgeons">BBCH 03 — Gonflement bourgeons</SelectItem>
@@ -712,8 +739,9 @@ function ObservationsSubTab() {
                 </Select>
               </div>
               <div>
-                <Label>% organes touchés ({formData.pctOrganesTouches || 0}%)</Label>
+                <Label htmlFor="sante-organes-touches">% organes touchés ({formData.pctOrganesTouches || 0}%)</Label>
                 <input
+                  id="sante-organes-touches"
                   type="range"
                   min={0}
                   max={100}
@@ -724,7 +752,7 @@ function ObservationsSubTab() {
                 />
               </div>
               <div>
-                <Label>Photo</Label>
+                <p className="text-sm font-medium">Photo</p>
                 <ImageUploader
                   value={formData.photoUrl}
                   onChange={(url) => setFormData({ ...formData, photoUrl: url || "" })}
@@ -735,12 +763,12 @@ function ObservationsSubTab() {
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Symptômes</Label>
-                <Input value={formData.symptome} onChange={(e) => setFormData({ ...formData, symptome: e.target.value })} placeholder="Ex: Taches brunes sur feuilles" />
+                <Label htmlFor="sante-symptomes">Symptômes</Label>
+                <Input id="sante-symptomes" value={formData.symptome} onChange={(e) => setFormData({ ...formData, symptome: e.target.value })} placeholder="Ex: Taches brunes sur feuilles" />
               </div>
               <div>
-                <Label>Diagnostic</Label>
-                <Input value={formData.diagnostic} onChange={(e) => setFormData({ ...formData, diagnostic: e.target.value })} placeholder="Ex: Tavelure" />
+                <Label htmlFor="sante-diagnostic">Diagnostic</Label>
+                <Input id="sante-diagnostic" value={formData.diagnostic} onChange={(e) => setFormData({ ...formData, diagnostic: e.target.value })} placeholder="Ex: Tavelure" />
               </div>
             </div>
 
@@ -756,13 +784,13 @@ function ObservationsSubTab() {
                 <CardContent className="space-y-3">
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <Label>Méthode</Label>
+                      <Label htmlFor="sante-methode">Méthode</Label>
                       {/* Les méthodes chimiques exigent les champs réglementaires
                           (arrêté du 4 mai 2017 modifié) absents de ce dialog : elles se
                           saisissent dans le Registre phyto, sinon l'API renvoie
                           systématiquement un 400. */}
                       <Select value={formData.methodeTraitement} onValueChange={(v) => setFormData({ ...formData, methodeTraitement: v })}>
-                        <SelectTrigger><SelectValue placeholder="Choisir la méthode" /></SelectTrigger>
+                        <SelectTrigger id="sante-methode"><SelectValue placeholder="Choisir la méthode" /></SelectTrigger>
                         <SelectContent>
                           {METHODES_TRAITEMENT.filter(
                             (m) => !methodeExigeCertiphyto(m.slug) || m.slug === formData.methodeTraitement
@@ -777,31 +805,29 @@ function ObservationsSubTab() {
                       </p>
                     </div>
                     <div>
-                      <Label>Action réalisée</Label>
-                      <Input value={formData.traitement} onChange={(e) => setFormData({ ...formData, traitement: e.target.value })} placeholder="Ex: Pulvérisation, taille sanitaire, piège..." />
+                      <Label htmlFor="sante-action-realisee">Action réalisée</Label>
+                      <Input id="sante-action-realisee" value={formData.traitement} onChange={(e) => setFormData({ ...formData, traitement: e.target.value })} placeholder="Ex: Pulvérisation, taille sanitaire, piège..." />
                     </div>
                   </div>
                   {/* Champs produit/dose visibles pour toute méthode impliquant un
                       produit (chimique conventionnel/cuivré, biocontrôle, purin).
                       Pas pour mécanique/manuel ni prophylaxie. */}
-                  {formData.methodeTraitement &&
-                    formData.methodeTraitement !== "mecanique_manuel" &&
-                    formData.methodeTraitement !== "prophylaxie" && (
+                  {methodeAvecProduit(formData.methodeTraitement) && (
                     <>
                       <div className="grid grid-cols-2 gap-4">
                         <div>
-                          <Label>Produit</Label>
-                          <Input value={formData.produit} onChange={(e) => setFormData({ ...formData, produit: e.target.value })} placeholder="Nom commercial" />
+                          <Label htmlFor="sante-produit">Produit</Label>
+                          <Input id="sante-produit" value={formData.produit} onChange={(e) => setFormData({ ...formData, produit: e.target.value })} placeholder="Nom commercial" />
                         </div>
                         {/* Biocontrôle sous AMM : l'AMM figure au registre (arrêté du
                             24 décembre 2025, annexe I) sans bloquer la saisie. */}
                         {estMethodeProduitPhytopharmaceutique(formData.methodeTraitement) && (
                           <div>
-                            <Label>
+                            <Label htmlFor="sante-n-amm">
                               N° AMM{" "}
                               {methodeExigeCertiphyto(formData.methodeTraitement) && <span className="text-red-600">*</span>}
                             </Label>
-                            <Input
+                            <Input id="sante-n-amm"
                               value={formData.numAMM}
                               onChange={(e) => setFormData({ ...formData, numAMM: e.target.value })}
                               placeholder="Ex: 2210548"
@@ -812,13 +838,13 @@ function ObservationsSubTab() {
                       </div>
                       <div className="grid grid-cols-3 gap-4">
                         <div>
-                          <Label>Dose</Label>
-                          <ChampNombre step="0.01" value={formData.doseAppliquee} onChange={(e) => setFormData({ ...formData, doseAppliquee: e.target.value })} />
+                          <Label htmlFor="sante-dose">Dose</Label>
+                          <ChampNombre id="sante-dose" step="0.01" value={formData.doseAppliquee} onChange={(e) => setFormData({ ...formData, doseAppliquee: e.target.value })} />
                         </div>
                         <div>
-                          <Label>Unité</Label>
+                          <Label htmlFor="sante-unite">Unité</Label>
                           <Select value={formData.uniteDose} onValueChange={(v) => setFormData({ ...formData, uniteDose: v })}>
-                            <SelectTrigger><SelectValue placeholder="Choisir" /></SelectTrigger>
+                            <SelectTrigger id="sante-unite"><SelectValue placeholder="Choisir" /></SelectTrigger>
                             <SelectContent>
                               <SelectItem value="L/ha">L/ha</SelectItem>
                               <SelectItem value="kg/ha">kg/ha</SelectItem>
@@ -836,9 +862,10 @@ function ObservationsSubTab() {
             )}
 
             <div>
-              <Label>Notes</Label>
-              <Textarea value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} rows={2} />
+              <Label htmlFor="sante-notes">Notes</Label>
+              <Textarea id="sante-notes" value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} rows={2} />
             </div>
+            {retire && <TraitementRetire detail={retire} quitteRegistre={!observationAuRegistre({ ...sansChampsSansObjet({ methodeTraitement: formData.methodeTraitement || null, produit: formData.produit || null, numAMM: formData.numAMM || null }, formData, editingObs) })} />}
             {rectificationPhyto && (
               <MotifRectificationField value={formData.motif} onChange={(motif) => setFormData({ ...formData, motif })} />
             )}
@@ -856,12 +883,60 @@ function ObservationsSubTab() {
 // Registre phytosanitaire
 // ============================================================
 
+const FAMILLES_REGISTRE = [
+  { cle: "chimique", libelle: "Chimiques", Icone: Shield, icone: "text-amber-500", nombre: "", bordure: "border-amber-200" },
+  { cle: "biologique", libelle: "Biologiques", Icone: Leaf, icone: "text-emerald-500", nombre: "text-emerald-600", bordure: "border-emerald-200" },
+  { cle: "mecanique", libelle: "Mécaniques", Icone: Leaf, icone: "text-blue-500", nombre: "text-blue-600", bordure: "border-blue-200" },
+  { cle: "autre", libelle: "Autres, méthode non précisée", Icone: Shield, icone: "text-slate-500", nombre: "text-slate-700", bordure: "border-slate-200" },
+] as const
+const ORIGINES_REGISTRE = { observation_sante: "Observation", operation_arbre: "Opérations", intervention: "Interventions" } as const
+const libelleJour = (jour: string) => libelleJourCivil(jour, { day: "2-digit", month: "2-digit", year: "numeric" }) ?? "-"
+
+/** Case vide du registre : « Manquant » si la règle l'exige, tiret sinon. */
+function Absent({ manque, libelle = "Manquant" }: { manque: boolean; libelle?: string }) {
+  return manque ? <Badge variant="destructive" className="text-xs">{libelle}</Badge> : <span className="text-xs text-muted-foreground">—</span>
+}
+
+/** Date à venir refusée : un fait se date d'aujourd'hui au plus tard, un traitement prévu se planifie. */
+function DateAVenir({ id, traitement, onPlanifier }: { id: string; traitement: boolean; onPlanifier: (() => void) | null }) {
+  return (
+    <div id={id} role="alert" className="mt-1.5 space-y-2 text-sm text-red-700">
+      <p>{traitement ? MESSAGE_TRAITEMENT_FUTUR : MESSAGE_OBSERVATION_FUTURE}</p>
+      {traitement && (onPlanifier
+        ? <Button type="button" variant="outline" size="sm" className="h-auto min-h-11 whitespace-normal" onClick={onPlanifier}>Planifier dans Interventions avec cette saisie</Button>
+        : <p>Choisissez l’arbre pour le planifier avec cette saisie.</p>)}
+    </div>
+  )
+}
+
+/** Correction qui retire des données d'un traitement déjà enregistré. */
+function TraitementRetire({ detail, quitteRegistre }: { detail: string; quitteRegistre: boolean }) {
+  return (
+    <p role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+      {quitteRegistre ? "Cette correction retire le traitement du registre phyto général" : "Cette correction retire du traitement enregistré"} : {detail}.
+      L’état actuel reste dans l’historique des rectifications, avec votre motif.
+    </p>
+  )
+}
+
+interface PageRegistre {
+  lignes: (LigneRegistreVerger & { observation: Observation | null })[]
+  page: number
+  pages: number
+  nombre: number
+  stats: StatsRegistreVerger
+}
+
+const estObservation = (ligne: PageRegistre["lignes"][number]): ligne is PageRegistre["lignes"][number] & { observation: Observation } => ligne.observation !== null
+
 function RegistrePhytoSubTab() {
   const { toast } = useToast()
-  const [observations, setObservations] = React.useState<Observation[]>([])
+  const router = useRouter()
+  const peutEcrire = usePeutEcrire()
+  const [page, setPage] = React.useState(1)
+  const url = `/api/verger/registre-phyto?page=${page}`
+  const { donnees, erreur, enChargement, recharger } = useChargement(url, (signal) => lireJson<PageRegistre>(url, signal))
   const [arbres, setArbres] = React.useState<Arbre[]>([])
-  const [loading, setLoading] = React.useState(true)
-  const [echec, setEchec] = React.useState(false)
   const [editingObs, setEditingObs] = React.useState<Observation | null>(null)
   const [showEditDialog, setShowEditDialog] = React.useState(false)
   const [showAddDialog, setShowAddDialog] = React.useState(false)
@@ -881,6 +956,7 @@ function RegistrePhytoSubTab() {
     traitement: "",
     methodeTraitement: "",
   })
+  const retire = editingObs ? traitementRetire(editingObs, { type: editingObs.type, methodeTraitement: editForm.methodeTraitement }) : null
   // DEV3 #1 — Champs réglementaires (arrêté du 4 mai 2017 modifié)
   const [addForm, setAddForm] = React.useState({
     arbreId: "",
@@ -923,6 +999,7 @@ function RegistrePhytoSubTab() {
     }
     return f
   }
+  const dateAVenir = addForm.date > todayLocalISO()
   const [addWeather, setAddWeather] = React.useState<WeatherData>(EMPTY_WEATHER)
   const [addEpi, setAddEpi] = React.useState<string[]>([])
   const [parcelles, setParcelles] = React.useState<{ id: string; nom: string }[]>([])
@@ -943,180 +1020,12 @@ function RegistrePhytoSubTab() {
       .catch(() => {})
   }, [])
 
-  const fetchData = React.useCallback(async () => {
-    setLoading(true)
-    try {
-      // Bug #16 — Le registre n'incluait que les Observations Santé&Phyto.
-      // Les opérations enregistrées via Verger > Opérations (huile blanche,
-      // bouillie bordelaise, etc.) étaient absentes alors qu'elles doivent
-      // figurer au registre phyto réglementaire (AB/HVE).
-      const [malRes, ravRes, arbresRes, opsRes, interventionsRes] = await Promise.all([
-        fetch("/api/arbres/observations?type=maladie&resolu=all"),
-        fetch("/api/arbres/observations?type=ravageur&resolu=all"),
-        fetch("/api/arbres"),
-        fetch("/api/arbres/operations?type=traitement"),
-        // QA cmsno1hct — un traitement phyto déclenché depuis une observation
-        // (« Déclencher un traitement pré-rempli ») crée une Intervention,
-        // table que ce registre ne lisait pas : le traitement semblait perdu
-        // alors qu'il figurait bien dans /tracabilite. On agrège les
-        // interventions traitement_phyto rattachées à un arbre.
-        // Revue 2026-09-28 — ce registre n'a pas d'exercice : sans `annee=all`,
-        // un traitement de l'an passé disparaissait au 1er janvier.
-        fetch("/api/interventions?type=traitement_phyto&annee=all"),
-      ])
-      // Une seule source manquante rendrait le registre incomplet sans le dire.
-      // 403 : interventions hors des ateliers ouverts à ce membre.
-      setEchec(!malRes.ok || !ravRes.ok || !opsRes.ok || (!interventionsRes.ok && interventionsRes.status !== 403))
-      const allObs: Observation[] = []
-      const ids = new Set<number>()
-      const obsKey = (o: Observation) => `obs-${o.id}`
-      const arbresList: Arbre[] = arbresRes.ok ? await arbresRes.json() : []
-      if (malRes.ok) {
-        const mal = await malRes.json()
-        mal.filter((o: Observation) => o.produit || o.traitement).forEach((o: Observation) => {
-          if (!ids.has(o.id)) { ids.add(o.id); allObs.push(o) }
-        })
-      }
-      if (ravRes.ok) {
-        const rav = await ravRes.json()
-        rav.filter((o: Observation) => o.produit || o.traitement).forEach((o: Observation) => {
-          if (!ids.has(o.id)) { ids.add(o.id); allObs.push(o) }
-        })
-      }
-      if (opsRes.ok) {
-        const ops = await opsRes.json()
-        // Convertir chaque OperationArbre traitement en pseudo-Observation
-        // pour réutiliser le rendu du tableau. ID négatif pour éviter le
-        // collision avec les vraies observations.
-        const opsList = Array.isArray(ops) ? ops : (ops.data ?? [])
-        for (const op of opsList as Array<{
-          id: number
-          arbreId: number
-          date: string
-          datePrevue?: string | null
-          fait: boolean
-          type: string
-          description?: string | null
-          produit?: string | null
-          quantite?: number | null
-          unite?: string | null
-          dar?: number | null
-          arbre?: { id: number; nom: string; type: string; espece: string | null }
-        }>) {
-          if (!op.fait) continue
-          if (!op.produit && !op.description) continue
-          const pseudoId = -op.id
-          if (ids.has(pseudoId)) continue
-          ids.add(pseudoId)
-          allObs.push({
-            id: pseudoId,
-            arbreId: op.arbreId,
-            date: op.date,
-            type: "traitement",
-            symptome: null,
-            diagnostic: null,
-            gravite: "faible",
-            organe: null,
-            traitement: op.description ?? null,
-            methodeTraitement: null,
-            produit: op.produit ?? null,
-            doseAppliquee: op.quantite ?? null,
-            uniteDose: op.unite ?? null,
-            // Contre-revue B11 : DAR de l'étiquette saisi sur l'opération.
-            dar: op.dar ?? null,
-            numAMM: null,
-            zntRespectee: null,
-            zntDistanceM: null,
-            resolu: true,
-            dateResolution: null,
-            notes: `Source: Opération arbre #${op.id}`,
-            arbre: op.arbre ?? { id: op.arbreId, nom: `Arbre #${op.arbreId}`, type: "fruitier", espece: null },
-          })
-        }
-        // suppress unused obsKey var lint
-        void obsKey
-      }
-      if (interventionsRes.ok) {
-        const payload = await interventionsRes.json()
-        const interventions = Array.isArray(payload?.data) ? payload.data : []
-        for (const i of interventions as Array<{
-          id: number
-          source?: string
-          arbreId?: number | null
-          date: string
-          description?: string | null
-          produitPhyto?: string | null
-          numAMM?: string | null
-          doseAppliquee?: number | null
-          uniteDose?: string | null
-          dar?: number | null
-          zntRespectee?: boolean | null
-          zntDistanceM?: number | null
-          cibleTraitement?: string | null
-          notes?: string | null
-        }>) {
-          // Les entrées dérivées (source operation_arbre, culture…) sont déjà
-          // couvertes par les autres fetches : on ne garde que la table
-          // Intervention.
-          if (i.source !== "intervention") continue
-          // Ticket cmsx6acih — une intervention DÉTACHÉE (arbre supprimé) était
-          // écartée par ce filtre. La suppression d'un arbre promet pourtant
-          // que ses traitements restent au registre, avec le nom de l'arbre
-          // snapshoté : la trace existait bien en base et dans /tracabilite,
-          // mais ce registre-ci la comptait en moins, ce qui se lisait comme un
-          // effacement. On la garde, identifiée par son snapshot.
-          const arbreSupprime = arbreSupprimeDansNotes(i.notes)
-          if (!i.arbreId && !arbreSupprime) continue
-          const pseudoId = -(1_000_000 + i.id)
-          if (ids.has(pseudoId)) continue
-          ids.add(pseudoId)
-          const arbre = i.arbreId ? arbresList.find((a) => a.id === i.arbreId) : undefined
-          allObs.push({
-            id: pseudoId,
-            arbreId: i.arbreId ?? 0,
-            date: i.date,
-            type: "traitement",
-            symptome: null,
-            // QA cmsof2b33 — la cible du traitement (cibleTraitement) est
-            // persistée et renvoyée par l'API mais n'était jamais mappée :
-            // la colonne Cible affichait « - » pour toute intervention.
-            diagnostic: i.cibleTraitement ?? null,
-            gravite: "faible",
-            organe: null,
-            traitement: i.description ?? null,
-            methodeTraitement: null,
-            produit: i.produitPhyto ?? null,
-            doseAppliquee: i.doseAppliquee ?? null,
-            uniteDose: i.uniteDose ?? null,
-            dar: i.dar ?? null,
-            numAMM: i.numAMM ?? null,
-            zntRespectee: i.zntRespectee ?? null,
-            zntDistanceM: i.zntDistanceM ?? null,
-            resolu: true,
-            dateResolution: null,
-            notes: arbreSupprime
-              ? `Source: Intervention #${i.id} — arbre supprimé, trace conservée`
-              : `Source: Intervention #${i.id}`,
-            arbre:
-              arbre ??
-              (i.arbreId
-                ? { id: i.arbreId, nom: `Arbre #${i.arbreId}`, type: "fruitier", espece: null }
-                : { id: 0, nom: `${arbreSupprime} (supprimé)`, type: "fruitier", espece: null }),
-          })
-        }
-      }
-      setObservations(allObs)
-      setArbres(arbresList)
-    } catch {
-      setEchec(true)
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
   React.useEffect(() => {
-    fetchData()
-  }, [fetchData])
+    fetch("/api/arbres")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((data) => setArbres(Array.isArray(data) ? data : []))
+      .catch(() => {})
+  }, [])
 
   const openEdit = (obs: Observation) => {
     setEditingObs(obs)
@@ -1129,7 +1038,8 @@ function RegistrePhytoSubTab() {
       surfaceTraiteeHa: obs.surfaceTraiteeHa?.toString() || "",
       motif: "",
       traitement: obs.traitement || "",
-      methodeTraitement: obs.methodeTraitement || (obs.produit ? "chimique_conventionnel" : "mecanique_manuel"),
+      // Méthode inconnue : elle reste à choisir, elle ne se devine pas du nom du produit.
+      methodeTraitement: obs.methodeTraitement || "",
     })
     setShowEditDialog(true)
   }
@@ -1148,13 +1058,15 @@ function RegistrePhytoSubTab() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(avecVersionLigne({
-          produit: editForm.produit || null,
-          numAMM: editForm.numAMM || null,
-          doseAppliquee: editForm.doseAppliquee || null,
-          uniteDose: editForm.uniteDose || null,
-          dar: editForm.dar.trim() === "" ? null : Number(editForm.dar),
+          ...sansChampsSansObjet({
+            produit: editForm.produit || null,
+            numAMM: editForm.numAMM || null,
+            doseAppliquee: editForm.doseAppliquee || null,
+            uniteDose: editForm.uniteDose || null,
+            dar: editForm.dar.trim() === "" ? null : Number(editForm.dar),
+            surfaceTraiteeHa: editForm.surfaceTraiteeHa || null,
+          }, { type: editingObs.type, methodeTraitement: editForm.methodeTraitement }, editingObs),
           motif: editForm.motif.trim(),
-          surfaceTraiteeHa: editForm.surfaceTraiteeHa || null,
           traitement: editForm.traitement || null,
           methodeTraitement: editForm.methodeTraitement || null,
         }, editingObs)),
@@ -1163,7 +1075,7 @@ function RegistrePhytoSubTab() {
         setShowEditDialog(false)
         setEditingObs(null)
         toast({ title: "Traitement mis à jour" })
-        fetchData()
+        void recharger()
         setVersionCuivre((v) => v + 1)
       } else {
         const conflit = await conflitDansDialogue(res, editingObs)
@@ -1197,36 +1109,37 @@ function RegistrePhytoSubTab() {
       toast({ title: "Sélectionnez un arbre", variant: "destructive" })
       return
     }
+    if (dateAVenir) {
+      document.getElementById("sante-date-2")?.focus()
+      return
+    }
+    // Le bloc Conformité n'existe que pour une méthode à Certiphyto : masqué, il ne part pas.
+    const certiphyto = methodeExigeCertiphyto(addForm.methodeTraitement)
     setIsSubmitting(true)
     try {
       const res = await fetch("/api/arbres/observations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body: JSON.stringify(sansChampsSansObjet({
           ...addForm,
           doseAppliquee: addForm.doseAppliquee || null,
           dar: addForm.dar.trim() === "" ? null : Number(addForm.dar),
           // DEV3 #1 — champs réglementaires
-          surfaceTraiteeHa: addForm.surfaceTraiteeHa || null,
+          surfaceTraiteeHa: (estMethodeProduitPhytopharmaceutique(addForm.methodeTraitement) && addForm.surfaceTraiteeHa) || null,
           volumeBouillieLHa: addForm.volumeBouillieLHa || null,
           volumeBouillieLTotal: addForm.volumeBouillieLTotal || null,
           certiphytoNum: addForm.certiphytoNum || null,
-          parcelleId: addForm.parcelleId || null,
+          parcelleId: (certiphyto && addForm.parcelleId) || null,
           // `operateurId` est une FK vers User : le nom saisi en texte libre
           // part dans `operateurNom`, que la route conserve au format relu par
           // le registre général (QA cmvgeltj1, src/lib/tracabilite/projection-phyto.ts).
           operateurId: null,
-          operateurNom: addForm.operateurNom.trim() || null,
+          operateurNom: (certiphyto && addForm.operateurNom.trim()) || null,
           notes: addForm.notes.trim() || null,
           zntDistanceM: addForm.zntDistanceM || null,
           zntRespectee: addForm.zntRespectee,
-          temperatureC: addWeather.temperatureC,
-          ventKmh: addWeather.ventKmh,
-          hygrometriePct: addWeather.hygrometriePct,
-          pluie24h: addWeather.pluie24h,
-          pluie24hMm: addWeather.pluie24hMm,
-          epiPortes: addEpi,
-        }),
+          ...(certiphyto ? { ...addWeather, epiPortes: addEpi } : {}),
+        }, addForm)),
       })
       if (res.ok) {
         setShowAddDialog(false)
@@ -1257,7 +1170,7 @@ function RegistrePhytoSubTab() {
         setAddWeather(EMPTY_WEATHER)
         setAddEpi([])
         toast({ title: "Traitement enregistré" })
-        fetchData()
+        void recharger()
         setVersionCuivre((v) => v + 1)
       } else {
         // Bug R22 : échec rendu VISIBLE et actionnable (le dialog reste ouvert) —
@@ -1278,37 +1191,9 @@ function RegistrePhytoSubTab() {
     }
   }
 
-  // Distinguer traitements par methodeTraitement.
-  // Compat valeurs historiques : 'chimique' -> chimique_conventionnel, etc.
-  // DEV3 audit Marc — 6 méthodes canoniques + fallback heuristique.
-  // Bug #cmp8dlpii (2026-05-16) : quand ni `methodeTraitement` ni `produit`
-  // ne sont saisis mais que le champ texte `traitement` mentionne la bouillie
-  // bordelaise / cuivre, on doit classer en `chimique_cuivre` (et non en
-  // mécanique) pour ne pas envoyer un faux signal au registre phyto et au
-  // compteur cuivre Bio.
-  const CUIVRE_REGEX = /bouillie\s*bordelaise|sulfate\s*de\s*cu|hydroxyde\s*de\s*cu|oxychlorure|cuivr[ée]/i
-  const getMethode = (o: Observation): string => {
-    const m = o.methodeTraitement
-    if (!m) {
-      const txt = `${o.produit ?? ""} ${o.traitement ?? ""}`
-      if (CUIVRE_REGEX.test(txt)) return "chimique_cuivre"
-      return o.produit ? "chimique_conventionnel" : "mecanique_manuel"
-    }
-    if (m === "chimique") return "chimique_conventionnel"
-    if (m === "biologique") return "biologique_purin"
-    if (m === "mecanique") return "mecanique_manuel"
-    return m
-  }
-  const isChimique = (s: string) => s === "chimique_conventionnel" || s === "chimique_cuivre"
-  const isBiologique = (s: string) => s === "biocontrole" || s === "biologique_purin" || s === "macro_organismes"
-  const isMecanique = (s: string) => s === "mecanique_manuel" || s === "prophylaxie"
-
-  const chimiques = observations.filter((o) => isChimique(getMethode(o)))
-  const biologiques = observations.filter((o) => isBiologique(getMethode(o)))
-  const mecaniques = observations.filter((o) => isMecanique(getMethode(o)))
-  // Un délai avant récolte de 0 jour est renseigné : seul l'absent manque.
-  const complets = chimiques.filter((o) => o.numAMM && o.doseAppliquee && o.dar != null).length
-  const incomplets = chimiques.length - complets
+  const lignes = donnees?.lignes ?? []
+  const stats = donnees?.stats
+  const aCompleter = (n: number) => `${formatNombre(n, 0)} à compléter`
 
   return (
     <div className="space-y-4">
@@ -1321,7 +1206,7 @@ function RegistrePhytoSubTab() {
                 Registre phytosanitaire
               </CardTitle>
               <CardDescription className="text-amber-600">
-                Conformité Bio / HVE - Tous les traitements avec n° AMM, dose et DAR
+                Traitements réalisés sur vos arbres, toutes années. Les traitements planifiés restent dans Interventions et Opérations.
               </CardDescription>
             </div>
             {/* DEV3 #2 — Boutons export */}
@@ -1336,71 +1221,60 @@ function RegistrePhytoSubTab() {
       {/* DEV3 #7 — Widget compteur cuivre Bio (plafonds 4 kg/ha/an et 28 kg/ha/7 ans) */}
       <CuivreCounterCard version={versionCuivre} />
 
-      {/* Stats */}
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
-        <Card>
-          <CardContent className="pt-4">
-            <p className="text-sm text-muted-foreground">Total traitements</p>
-            <p className="text-2xl font-bold">{observations.length}</p>
-          </CardContent>
-        </Card>
-        <Card className={incomplets > 0 ? "border-red-200" : complets > 0 ? "border-green-200" : ""}>
-          <CardContent className="pt-4">
-            <p className="text-sm text-muted-foreground flex items-center gap-1">
-              <Shield className="h-3 w-3 text-amber-500" />
-              Chimiques
-            </p>
-            <p className="text-2xl font-bold">{chimiques.length}</p>
-            {chimiques.length > 0 && (
-              <p className="text-xs mt-1">
-                {/* QA cmswu9mg2 — séparateur textuel réel : la marge CSS seule
-                    rendait « 2 complets2 incomplets » à la lecture du texte. */}
-                <span className="text-green-600">{complets} complet{complets > 1 ? "s" : ""}</span>
-                {incomplets > 0 && <span className="text-muted-foreground">{" · "}</span>}
-                {incomplets > 0 && <span className="text-red-600">{incomplets} incomplet{incomplets > 1 ? "s" : ""}</span>}
-              </p>
-            )}
-          </CardContent>
-        </Card>
-        <Card className={biologiques.length > 0 ? "border-emerald-200" : ""}>
-          <CardContent className="pt-4">
-            <p className="text-sm text-muted-foreground flex items-center gap-1">
-              <Leaf className="h-3 w-3 text-emerald-500" />
-              Biologiques
-            </p>
-            <p className="text-2xl font-bold text-emerald-600">{biologiques.length}</p>
-          </CardContent>
-        </Card>
-        <Card className={mecaniques.length > 0 ? "border-blue-200" : ""}>
-          <CardContent className="pt-4">
-            <p className="text-sm text-muted-foreground flex items-center gap-1">
-              <Leaf className="h-3 w-3 text-blue-500" />
-              Mécaniques
-            </p>
-            <p className="text-2xl font-bold text-blue-600">{mecaniques.length}</p>
-          </CardContent>
-        </Card>
-      </div>
+      {/* Stats : traitements réalisés, sur toutes les pages */}
+      {stats && (
+        <div className={`grid gap-3 grid-cols-2 ${stats.familles.autre.total > 0 ? "md:grid-cols-5" : "md:grid-cols-4"}`}>
+          <Card className={stats.aCompleter > 0 ? "border-red-200" : ""}>
+            <CardContent className="pt-4">
+              <p className="text-sm text-muted-foreground">Total traitements</p>
+              <p className="text-2xl font-bold">{formatNombre(stats.total, 0)}</p>
+              {stats.aCompleter > 0 && <p className="text-xs mt-1 text-red-700">{aCompleter(stats.aCompleter)}</p>}
+            </CardContent>
+          </Card>
+          {FAMILLES_REGISTRE.filter((f) => f.cle !== "autre" || stats.familles.autre.total > 0).map((f) => {
+            const { total, aCompleter: manquants } = stats.familles[f.cle]
+            return (
+              <Card key={f.cle} className={total > 0 ? f.bordure : ""}>
+                <CardContent className="pt-4">
+                  <p className="text-sm text-muted-foreground flex items-center gap-1">
+                    <f.Icone className={`h-3 w-3 ${f.icone}`} />
+                    {f.libelle}
+                  </p>
+                  <p className={`text-2xl font-bold ${f.nombre}`}>{formatNombre(total, 0)}</p>
+                  {manquants > 0 && <p className="text-xs mt-1 text-red-700">{aCompleter(manquants)}</p>}
+                </CardContent>
+              </Card>
+            )
+          })}
+        </div>
+      )}
+      {stats && stats.futurs > 0 && (
+        <p role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          {stats.futurs === 1 ? "1 ligne porte une date à venir : elle n’est pas comptée" : `${stats.futurs} lignes portent une date à venir : elles ne sont pas comptées`} dans les traitements réalisés. À corriger.
+        </p>
+      )}
 
       {/* Bouton ajouter */}
-      <div className="flex justify-end">
-        <Button onClick={() => setShowAddDialog(true)} size="sm" className="bg-amber-600 hover:bg-amber-700">
-          <Plus className="h-4 w-4 mr-1" />
-          Ajouter un traitement
-        </Button>
-      </div>
+      {peutEcrire && (
+        <div className="flex justify-end">
+          <Button onClick={() => setShowAddDialog(true)} size="sm" className="bg-amber-600 hover:bg-amber-700">
+            <Plus className="h-4 w-4 mr-1" />
+            Ajouter un traitement
+          </Button>
+        </div>
+      )}
 
       <Card>
         <CardContent className="p-0">
-          {loading ? (
+          {enChargement ? (
             <p className="p-8 text-muted-foreground">Chargement...</p>
-          ) : echec ? (
-            <EchecChargement message="Des traitements n’ont pas pu être chargés : la liste serait incomplète." onReessayer={fetchData} />
-          ) : observations.length === 0 ? (
+          ) : erreur || !donnees ? (
+            <EchecChargement message="Les traitements n’ont pas pu être chargés." onReessayer={() => void recharger()} />
+          ) : lignes.length === 0 ? (
             <div className="p-8 text-center text-muted-foreground">
               <Shield className="h-8 w-8 mx-auto mb-2 opacity-50" />
               <p>Aucun traitement enregistré</p>
-              <p className="text-sm">Ajoutez des traitements avec le bouton ci-dessus</p>
+              {peutEcrire && <p className="text-sm">Ajoutez des traitements avec le bouton ci-dessus</p>}
             </div>
           ) : (
             <Table>
@@ -1419,82 +1293,60 @@ function RegistrePhytoSubTab() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {observations.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).map((obs) => {
-                  const methode = getMethode(obs)
-                  const needsAmm = isChimique(methode)
-                  const needsDose = isChimique(methode) || isBiologique(methode)
-                  // Biocontrôle sous AMM : AMM, dose et surface au registre (arrêté du 24 décembre 2025, annexe I).
-                  const isComplete = needsAmm
-                    ? (obs.numAMM && obs.doseAppliquee && obs.dar != null)
-                    : methode === "biocontrole"
-                      ? (obs.numAMM && obs.doseAppliquee && obs.surfaceTraiteeHa)
-                      : methode === "macro_organismes"
-                        ? Boolean(obs.produit)
-                        : needsDose ? (obs.produit && obs.doseAppliquee) : true
-                  const def = METHODES_TRAITEMENT.find((m) => m.slug === methode)
-                  const methodeBadge = def ? (
-                    <Badge variant="outline" className={`text-xs ${def.badge.bg} ${def.badge.text} ${def.badge.border}`}>{def.label}</Badge>
-                  ) : (
-                    <Badge variant="outline" className="text-xs">{labelMethode(methode)}</Badge>
-                  )
+                {lignes.map((ligne) => {
+                  const manque = (...cles: string[]) => ligne.manques.some((m) => cles.includes(m.cle))
+                  const badge = METHODES_TRAITEMENT.find((m) => m.slug === ligne.methode)?.badge
+                  const nom = [ligne.produit ?? ligne.action ?? "traitement", ligne.arbre, libelleJour(ligne.date)].join(", ")
                   return (
-                    <TableRow key={obs.id} className={!isComplete ? "bg-red-50/50" : ""}>
-                      <TableCell className="text-sm">{new Date(obs.date).toLocaleDateString("fr-FR")}</TableCell>
-                      <TableCell className="font-medium">{obs.arbre.nom}</TableCell>
-                      <TableCell className="text-sm">{obs.diagnostic || obs.symptome || "-"}</TableCell>
-                      <TableCell>{methodeBadge}</TableCell>
-                      <TableCell className="font-medium">{obs.produit || obs.traitement || "-"}</TableCell>
+                    <TableRow key={`${ligne.source}-${ligne.sourceId}`} className={ligne.manques.length > 0 ? "bg-red-50/50" : ""}>
+                      <TableCell className="text-sm whitespace-nowrap">{libelleJour(ligne.date)}</TableCell>
+                      <TableCell className="font-medium">{ligne.arbre}</TableCell>
+                      <TableCell className="text-sm">{ligne.cible || "-"}</TableCell>
                       <TableCell>
-                        {obs.numAMM ? (
-                          <Badge variant="outline" className="text-xs">{obs.numAMM}</Badge>
-                        ) : needsAmm ? (
-                          <Badge variant="destructive" className="text-xs">Manquant</Badge>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
+                        <Badge variant="outline" className={`text-xs ${badge ? `${badge.bg} ${badge.text} ${badge.border}` : ""}`}>{ligne.libelleMethode}</Badge>
+                      </TableCell>
+                      <TableCell>
+                        <span className="font-medium">{ligne.produit || ligne.action || "-"}</span>
+                        {ligne.manques.length > 0 && (
+                          <span className="mt-0.5 block text-xs text-red-700">À compléter : {ligne.manques.map((m) => m.libelle).join(", ")}</span>
                         )}
+                      </TableCell>
+                      <TableCell>
+                        {ligne.numAMM ? <Badge variant="outline" className="text-xs">{ligne.numAMM}</Badge> : <Absent manque={manque("numAMM")} />}
                       </TableCell>
                       <TableCell className="text-sm">
-                        {obs.doseAppliquee ? `${formatNombre(obs.doseAppliquee, 6)} ${obs.uniteDose || ""}` : needsDose ? (
-                          <Badge variant="destructive" className="text-xs">Manquant</Badge>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
-                        )}
+                        {ligne.dose ? <>{formatNombre(ligne.dose, 6)} {ligne.uniteDose ?? (manque("uniteDose") && <Absent manque libelle="Unité ?" />)}</> : <Absent manque={manque("doseAppliquee")} />}
                       </TableCell>
                       <TableCell>
-                        {obs.dar != null ? (
-                          <Badge variant="outline">{obs.dar}j</Badge>
-                        ) : needsAmm ? (
-                          <Badge variant="destructive" className="text-xs">Manquant</Badge>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
-                        )}
+                        {ligne.dar != null ? <Badge variant="outline">{ligne.dar}j</Badge> : <Absent manque={manque("dar")} />}
                       </TableCell>
                       <TableCell>
                         {/* QA cmsbu174l — ZNT saisie et exportée mais absente
                             du registre à l'écran. */}
-                        {obs.zntDistanceM != null || obs.zntRespectee != null ? (
+                        {ligne.zntDistanceM != null || ligne.zntRespectee != null ? (
                           <span className="text-sm whitespace-nowrap">
-                            {obs.zntDistanceM != null ? `${formatNombre(obs.zntDistanceM, 2)} m` : ""}
-                            {obs.zntRespectee != null && (
+                            {ligne.zntDistanceM != null ? `${formatNombre(ligne.zntDistanceM, 2)} m` : ""}
+                            {ligne.zntRespectee != null && (
                               <Badge
                                 variant="outline"
-                                className={`ml-1 text-xs ${obs.zntRespectee ? "text-green-700 border-green-300" : "text-red-700 border-red-300"}`}
+                                className={`ml-1 text-xs ${ligne.zntRespectee ? "text-green-700 border-green-300" : "text-red-700 border-red-300"}`}
                               >
-                                {obs.zntRespectee ? "Respectée" : "Non respectée"}
+                                {ligne.zntRespectee ? "Respectée" : "Non respectée"}
                               </Badge>
                             )}
                           </span>
                         ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
+                          <Absent manque={manque("zntRespectee")} />
                         )}
                       </TableCell>
                       <TableCell className="text-right">
-                        {/* id < 0 = pseudo-ligne issue d'une OperationArbre :
-                            pas éditable via l'API observations. */}
-                        {obs.id > 0 && (
-                          <Button variant="ghost" size="sm" onClick={() => openEdit(obs)} aria-label={`Modifier le traitement : ${nomObservation(obs)}`}>
+                        {/* Une ligne venue d'Opérations ou d'Interventions se corrige sur son écran. */}
+                        {peutEcrire && estObservation(ligne) ? (
+                          <Button variant="ghost" size="sm" onClick={() => openEdit(ligne.observation)} aria-label={`Modifier le traitement : ${nom}`}>
                             <Pencil className="h-4 w-4 text-lime-600" />
                           </Button>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">{ORIGINES_REGISTRE[ligne.source]}</span>
                         )}
                       </TableCell>
                     </TableRow>
@@ -1502,6 +1354,17 @@ function RegistrePhytoSubTab() {
                 })}
               </TableBody>
             </Table>
+          )}
+          {donnees && donnees.pages > 1 && (
+            <nav aria-label="Pages du registre" className="flex flex-wrap items-center justify-between gap-2 border-t p-3">
+              <p className="text-sm text-muted-foreground" aria-live="polite">
+                Page {donnees.page} sur {donnees.pages}, {formatNombre(donnees.nombre, 0)} lignes
+              </p>
+              <div className="flex gap-2">
+                <Button type="button" variant="outline" className="h-11" disabled={donnees.page <= 1} onClick={() => setPage(donnees.page - 1)}>Précédente</Button>
+                <Button type="button" variant="outline" className="h-11" disabled={donnees.page >= donnees.pages} onClick={() => setPage(donnees.page + 1)}>Suivante</Button>
+              </div>
+            </nav>
           )}
         </CardContent>
       </Card>
@@ -1520,9 +1383,9 @@ function RegistrePhytoSubTab() {
           <form onSubmit={handleEditSubmit} className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Méthode</Label>
+                <Label htmlFor="sante-methode-2">Méthode</Label>
                 <Select value={editForm.methodeTraitement} onValueChange={(v) => setEditForm({ ...editForm, methodeTraitement: v })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="sante-methode-2"><SelectValue placeholder="Choisir la méthode" /></SelectTrigger>
                   <SelectContent>
                     {METHODES_TRAITEMENT.map((m) => (
                       <SelectItem key={m.slug} value={m.slug}>{m.label}</SelectItem>
@@ -1531,37 +1394,35 @@ function RegistrePhytoSubTab() {
                 </Select>
               </div>
               <div>
-                <Label>Action réalisée</Label>
-                <Input value={editForm.traitement} onChange={(e) => setEditForm({ ...editForm, traitement: e.target.value })} placeholder="Ex: Pulvérisation, taille sanitaire, piège..." />
+                <Label htmlFor="sante-action-realisee-2">Action réalisée</Label>
+                <Input id="sante-action-realisee-2" value={editForm.traitement} onChange={(e) => setEditForm({ ...editForm, traitement: e.target.value })} placeholder="Ex: Pulvérisation, taille sanitaire, piège..." />
               </div>
             </div>
-            {editForm.methodeTraitement &&
-              editForm.methodeTraitement !== "mecanique_manuel" &&
-              editForm.methodeTraitement !== "prophylaxie" &&
-              editForm.methodeTraitement !== "mecanique" && (
+            {/* Méthode inconnue : le produit déjà saisi reste visible et corrigeable. */}
+            {(methodeAvecProduit(editForm.methodeTraitement) || (!editForm.methodeTraitement && editForm.produit)) && (
               <>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <Label>Produit{champObligatoireObservation(editForm.methodeTraitement, "produitPhyto") && <span className="text-red-600"> *</span>}</Label>
-                    <Input value={editForm.produit} onChange={(e) => setEditForm({ ...editForm, produit: e.target.value })} placeholder="Nom commercial" />
+                    <Label htmlFor="sante-produit-2">Produit{champObligatoireObservation(editForm.methodeTraitement, "produitPhyto") && <span className="text-red-600"> *</span>}</Label>
+                    <Input id="sante-produit-2" value={editForm.produit} onChange={(e) => setEditForm({ ...editForm, produit: e.target.value })} placeholder="Nom commercial" />
                   </div>
                   {estMethodeProduitPhytopharmaceutique(editForm.methodeTraitement) && (
                     <div>
-                      <Label>N° AMM{" "}
+                      <Label htmlFor="sante-n-amm-2">N° AMM{" "}
                         {methodeExigeCertiphyto(editForm.methodeTraitement) && <span className="text-red-600">*</span>}</Label>
-                      <Input value={editForm.numAMM} onChange={(e) => setEditForm({ ...editForm, numAMM: e.target.value })} placeholder="Ex: 2210548" />
+                      <Input id="sante-n-amm-2" value={editForm.numAMM} onChange={(e) => setEditForm({ ...editForm, numAMM: e.target.value })} placeholder="Ex: 2210548" />
                     </div>
                   )}
                 </div>
                 <div className="grid grid-cols-3 gap-4">
                   <div>
-                    <Label>Dose{champObligatoireObservation(editForm.methodeTraitement, "doseAppliquee") && <span className="text-red-600"> *</span>}</Label>
-                    <ChampNombre step="0.01" value={editForm.doseAppliquee} onChange={(e) => setEditForm({ ...editForm, doseAppliquee: e.target.value })} />
+                    <Label htmlFor="sante-dose-2">Dose{champObligatoireObservation(editForm.methodeTraitement, "doseAppliquee") && <span className="text-red-600"> *</span>}</Label>
+                    <ChampNombre id="sante-dose-2" step="0.01" value={editForm.doseAppliquee} onChange={(e) => setEditForm({ ...editForm, doseAppliquee: e.target.value })} />
                   </div>
                   <div>
-                    <Label>Unité</Label>
+                    <Label htmlFor="sante-unite-2">Unité</Label>
                     <Select value={editForm.uniteDose} onValueChange={(v) => setEditForm({ ...editForm, uniteDose: v })}>
-                      <SelectTrigger><SelectValue placeholder="Choisir" /></SelectTrigger>
+                      <SelectTrigger id="sante-unite-2"><SelectValue placeholder="Choisir" /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="L/ha">L/ha</SelectItem>
                         <SelectItem value="kg/ha">kg/ha</SelectItem>
@@ -1591,6 +1452,7 @@ function RegistrePhytoSubTab() {
                 </div>
               </>
             )}
+            {retire && <TraitementRetire detail={retire} quitteRegistre={!methodeAvecProduit(editForm.methodeTraitement)} />}
             <MotifRectificationField value={editForm.motif} onChange={(motif) => setEditForm({ ...editForm, motif })} />
             <Button type="submit" className="w-full" disabled={isSubmitting}>
               {isSubmitting ? "Enregistrement..." : "Enregistrer les modifications"}
@@ -1626,13 +1488,14 @@ function RegistrePhytoSubTab() {
                 </SelectNatif>
               </div>
               <div>
-                <Label>Date</Label>
-                <Input type="date" value={addForm.date} onChange={(e) => setAddForm({ ...addForm, date: e.target.value })} />
+                <Label htmlFor="sante-date-2">Date</Label>
+                <Input id="sante-date-2" type="date" max={todayLocalISO()} value={addForm.date} onChange={(e) => setAddForm({ ...addForm, date: e.target.value })}
+                  aria-invalid={dateAVenir || undefined} aria-describedby={dateAVenir ? "sante-date-2-erreur" : undefined} />
               </div>
               <div>
-                <Label>Type</Label>
+                <Label htmlFor="sante-type">Type</Label>
                 <Select value={addForm.type} onValueChange={(v) => setAddForm({ ...addForm, type: v })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="sante-type"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="maladie">Maladie</SelectItem>
                     <SelectItem value="ravageur">Ravageur</SelectItem>
@@ -1640,14 +1503,18 @@ function RegistrePhytoSubTab() {
                 </Select>
               </div>
             </div>
+            {dateAVenir && (
+              <DateAVenir id="sante-date-2-erreur" traitement
+                onPlanifier={addForm.arbreId ? () => router.push(lienPlanificationTraitement(addForm)) : null} />
+            )}
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Cible / Diagnostic</Label>
-                <Input value={addForm.diagnostic} onChange={(e) => setAddForm({ ...addForm, diagnostic: e.target.value })} placeholder="Ex: Tavelure, Carpocapse, Bactériose..." />
+                <Label htmlFor="sante-cible-diagnostic">Cible / Diagnostic</Label>
+                <Input id="sante-cible-diagnostic" value={addForm.diagnostic} onChange={(e) => setAddForm({ ...addForm, diagnostic: e.target.value })} placeholder="Ex: Tavelure, Carpocapse, Bactériose..." />
               </div>
               <div>
-                <Label>Symptômes</Label>
-                <Input value={addForm.symptome} onChange={(e) => setAddForm({ ...addForm, symptome: e.target.value })} placeholder="Ex: Taches brunes..." />
+                <Label htmlFor="sante-symptomes-2">Symptômes</Label>
+                <Input id="sante-symptomes-2" value={addForm.symptome} onChange={(e) => setAddForm({ ...addForm, symptome: e.target.value })} placeholder="Ex: Taches brunes..." />
               </div>
             </div>
             <Card className="border-dashed">
@@ -1660,9 +1527,9 @@ function RegistrePhytoSubTab() {
               <CardContent className="space-y-3">
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <Label>Méthode</Label>
+                    <Label htmlFor="sante-methode-3">Méthode</Label>
                     <Select value={addForm.methodeTraitement} onValueChange={(v) => setAddForm({ ...addForm, methodeTraitement: v })}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectTrigger id="sante-methode-3"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {METHODES_TRAITEMENT.map((m) => (
                           <SelectItem key={m.slug} value={m.slug}>{m.label}</SelectItem>
@@ -1671,36 +1538,34 @@ function RegistrePhytoSubTab() {
                     </Select>
                   </div>
                   <div>
-                    <Label>Action réalisée</Label>
-                    <Input value={addForm.traitement} onChange={(e) => setAddForm({ ...addForm, traitement: e.target.value })} placeholder="Ex: Pulvérisation, taille sanitaire, piège..." />
+                    <Label htmlFor="sante-action-realisee-3">Action réalisée</Label>
+                    <Input id="sante-action-realisee-3" value={addForm.traitement} onChange={(e) => setAddForm({ ...addForm, traitement: e.target.value })} placeholder="Ex: Pulvérisation, taille sanitaire, piège..." />
                   </div>
                 </div>
-                {addForm.methodeTraitement &&
-                  addForm.methodeTraitement !== "mecanique_manuel" &&
-                  addForm.methodeTraitement !== "prophylaxie" && (
+                {methodeAvecProduit(addForm.methodeTraitement) && (
                   <>
                     <div className="grid grid-cols-2 gap-4">
                       <div>
-                        <Label>Produit{champObligatoireObservation(addForm.methodeTraitement, "produitPhyto") && <span className="text-red-600"> *</span>}</Label>
-                        <Input value={addForm.produit} onChange={(e) => setAddForm({ ...addForm, produit: e.target.value })} placeholder="Nom commercial" />
+                        <Label htmlFor="sante-produit-3">Produit{champObligatoireObservation(addForm.methodeTraitement, "produitPhyto") && <span className="text-red-600"> *</span>}</Label>
+                        <Input id="sante-produit-3" value={addForm.produit} onChange={(e) => setAddForm({ ...addForm, produit: e.target.value })} placeholder="Nom commercial" />
                       </div>
                       {estMethodeProduitPhytopharmaceutique(addForm.methodeTraitement) && (
                         <div>
-                          <Label>N° AMM{" "}
+                          <Label htmlFor="sante-n-amm-3">N° AMM{" "}
                         {methodeExigeCertiphyto(addForm.methodeTraitement) && <span className="text-red-600">*</span>}</Label>
-                          <Input value={addForm.numAMM} onChange={(e) => setAddForm({ ...addForm, numAMM: e.target.value })} placeholder="Ex: 2210548" />
+                          <Input id="sante-n-amm-3" value={addForm.numAMM} onChange={(e) => setAddForm({ ...addForm, numAMM: e.target.value })} placeholder="Ex: 2210548" />
                         </div>
                       )}
                     </div>
                     <div className="grid grid-cols-3 gap-4">
                       <div>
-                        <Label>Dose{champObligatoireObservation(addForm.methodeTraitement, "doseAppliquee") && <span className="text-red-600"> *</span>}</Label>
-                        <ChampNombre step="0.01" value={addForm.doseAppliquee} onChange={(e) => setAddForm({ ...addForm, doseAppliquee: e.target.value })} />
+                        <Label htmlFor="sante-dose-3">Dose{champObligatoireObservation(addForm.methodeTraitement, "doseAppliquee") && <span className="text-red-600"> *</span>}</Label>
+                        <ChampNombre id="sante-dose-3" step="0.01" value={addForm.doseAppliquee} onChange={(e) => setAddForm({ ...addForm, doseAppliquee: e.target.value })} />
                       </div>
                       <div>
-                        <Label>Unité</Label>
+                        <Label htmlFor="sante-unite-3">Unité</Label>
                         <Select value={addForm.uniteDose} onValueChange={(v) => setAddForm({ ...addForm, uniteDose: v })}>
-                          <SelectTrigger><SelectValue placeholder="Choisir" /></SelectTrigger>
+                          <SelectTrigger id="sante-unite-3"><SelectValue placeholder="Choisir" /></SelectTrigger>
                           <SelectContent>
                             <SelectItem value="L/ha">L/ha</SelectItem>
                             <SelectItem value="kg/ha">kg/ha</SelectItem>
@@ -1744,14 +1609,14 @@ function RegistrePhytoSubTab() {
                 <CardContent className="space-y-3">
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <Label>Surface traitée (ha) <span className="text-red-600">*</span></Label>
-                      <ChampNombre step="0.01" value={addForm.surfaceTraiteeHa}
+                      <Label htmlFor="sante-surface-traitee">Surface traitée (ha) <span className="text-red-600">*</span></Label>
+                      <ChampNombre id="sante-surface-traitee" step="0.01" value={addForm.surfaceTraiteeHa}
                         onChange={(e) => setAddForm((f) => majBouillie({ ...f, surfaceTraiteeHa: e.target.value }))} placeholder="0.5" />
                     </div>
                     <div>
-                      <Label>Parcelle d&apos;application</Label>
+                      <Label htmlFor="sante-parcelle-d-application">Parcelle d&apos;application</Label>
                       <Select value={addForm.parcelleId} onValueChange={(v) => setAddForm({ ...addForm, parcelleId: v })}>
-                        <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+                        <SelectTrigger id="sante-parcelle-d-application"><SelectValue placeholder="—" /></SelectTrigger>
                         <SelectContent>
                           {parcelles.map((p) => (
                             <SelectItem key={p.id} value={p.id}>{p.nom}</SelectItem>
@@ -1762,25 +1627,25 @@ function RegistrePhytoSubTab() {
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <Label>Volume bouillie (L/ha) <span className="text-red-600">*</span></Label>
-                      <ChampNombre step="0.5" value={addForm.volumeBouillieLHa}
+                      <Label htmlFor="sante-volume-bouillie">Volume bouillie (L/ha) <span className="text-red-600">*</span></Label>
+                      <ChampNombre id="sante-volume-bouillie" step="0.5" value={addForm.volumeBouillieLHa}
                         onChange={(e) => setAddForm((f) => majBouillie({ ...f, volumeBouillieLHa: e.target.value }))} placeholder="500" />
                     </div>
                     <div>
-                      <Label>Volume bouillie (L total)</Label>
-                      <ChampNombre step="0.5" value={addForm.volumeBouillieLTotal}
+                      <Label htmlFor="sante-volume-bouillie-2">Volume bouillie (L total)</Label>
+                      <ChampNombre id="sante-volume-bouillie-2" step="0.5" value={addForm.volumeBouillieLTotal}
                         onChange={(e) => { bouillieSaisieManuellement.current = e.target.value !== ""; setAddForm({ ...addForm, volumeBouillieLTotal: e.target.value }) }} placeholder="(auto si surface × L/ha)" />
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <Label>N° Certiphyto opérateur <span className="text-red-600">*</span></Label>
-                      <Input value={addForm.certiphytoNum}
+                      <Label htmlFor="sante-n-certiphyto-operateur">N° Certiphyto opérateur <span className="text-red-600">*</span></Label>
+                      <Input id="sante-n-certiphyto-operateur" value={addForm.certiphytoNum}
                         onChange={(e) => setAddForm({ ...addForm, certiphytoNum: e.target.value })} placeholder="01-AB-12345" />
                     </div>
                     <div>
-                      <Label>Opérateur</Label>
-                      <Input value={addForm.operateurNom}
+                      <Label htmlFor="sante-operateur">Opérateur</Label>
+                      <Input id="sante-operateur" value={addForm.operateurNom}
                         onChange={(e) => setAddForm({ ...addForm, operateurNom: e.target.value })} placeholder="Nom de l'opérateur" />
                     </div>
                   </div>
@@ -1804,8 +1669,8 @@ function RegistrePhytoSubTab() {
             )}
 
             <div>
-              <Label>Notes</Label>
-              <Textarea value={addForm.notes} onChange={(e) => setAddForm({ ...addForm, notes: e.target.value })} rows={2} />
+              <Label htmlFor="sante-notes-2">Notes</Label>
+              <Textarea id="sante-notes-2" value={addForm.notes} onChange={(e) => setAddForm({ ...addForm, notes: e.target.value })} rows={2} />
             </div>
             <Button type="submit" className="w-full" disabled={isSubmitting}>
               {isSubmitting ? "Enregistrement..." : "Enregistrer le traitement"}
@@ -2175,13 +2040,12 @@ function PollinisationSubTab() {
                             <Badge
                               key={p.arbrePollinisateur.id}
                               variant="outline"
-                              className={`text-xs ${p.floraisonIncompatible ? "border-red-300 text-red-700" : ""}`}
-                              title={p.floraisonIncompatible ?? undefined}
+                              className={`text-xs ${p.motifRevision ? "border-red-300 text-red-700" : ""}`}
                             >
-                              {p.floraisonIncompatible ? "⚠ " : ""}
+                              {p.motifRevision && <AlertTriangle className="mr-1 h-3 w-3 shrink-0" aria-hidden />}
                               {p.arbrePollinisateur.nom}
                               {p.compatibilite && LIBELLES_COMPATIBILITE[p.compatibilite] ? ` · ${LIBELLES_COMPATIBILITE[p.compatibilite]}` : ""}
-                              {p.floraisonIncompatible ? " (floraison incompatible)" : ""}
+                              {p.motifRevision ? " (à revoir, non comptée)" : ""}
                               <button
                                 type="button"
                                 className="ml-1 text-muted-foreground hover:text-red-600"
@@ -2197,8 +2061,13 @@ function PollinisationSubTab() {
                               </button>
                             </Badge>
                           ))}
-                          {/* La note se lit sous les associations : une infobulle
-                              ne s'ouvre pas au toucher. */}
+                          {/* Le motif et la note se lisent sous les associations :
+                              une infobulle ne s'ouvre pas au toucher. */}
+                          {arbre.pollinisateursCompat.filter((p) => p.motifRevision).map((p) => (
+                            <p key={`motif-${p.id}`} className="w-full text-xs text-red-700 [overflow-wrap:anywhere]">
+                              {p.arbrePollinisateur.nom} : {p.motifRevision}
+                            </p>
+                          ))}
                           {arbre.pollinisateursCompat.filter((p) => p.notes?.trim()).map((p) => (
                             <p key={`note-${p.id}`} className="w-full text-xs text-muted-foreground [overflow-wrap:anywhere]">
                               {p.arbrePollinisateur.nom} : {p.notes}
@@ -2325,9 +2194,9 @@ function PollinisationSubTab() {
               )}
             </div>
             <div>
-              <Label>Compatibilité</Label>
+              <Label htmlFor="sante-compatibilite">Compatibilité</Label>
               <Select value={formData.compatibilite} onValueChange={(v) => setFormData({ ...formData, compatibilite: v })}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger id="sante-compatibilite"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {NIVEAUX_ASSOCIATION.map((niveau) => (
                     <SelectItem key={niveau} value={niveau}>{LIBELLES_COMPATIBILITE[niveau]}</SelectItem>
@@ -2341,8 +2210,8 @@ function PollinisationSubTab() {
               <p className="text-xs text-muted-foreground mt-1">{AIDE_COMPATIBILITE_FLORAISON}</p>
             </div>
             <div>
-              <Label>Notes</Label>
-              <Input value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} />
+              <Label htmlFor="sante-notes-3">Notes</Label>
+              <Input id="sante-notes-3" value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} />
             </div>
             <Button type="submit" className="w-full" disabled={isSubmitting}>
               {isSubmitting ? "Enregistrement..." : "Créer l'association"}

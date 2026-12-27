@@ -86,6 +86,9 @@ type EntreeRegistre = Record<string, unknown> & {
   source: string
 }
 
+/** Lignes rendues à l'écran, les plus récentes ; `total` et `stats` portent sur toutes. */
+const LIGNES_RENDUES = 500
+
 /**
  * Espèce et variété d'une culture, réduites à ce que le registre affiche :
  * la ligne complète portait l'id de l'auteur d'une entrée partagée par un
@@ -133,7 +136,6 @@ export async function GET(request: NextRequest) {
     const manualInterventions = await prisma.intervention.findMany({
       where,
       orderBy: { date: 'desc' },
-      take: 500,
     })
 
     // Résoudre les noms des cultures et planches liées
@@ -547,7 +549,7 @@ export async function GET(request: NextRequest) {
 
     const stats = calculerStatsInterventions(allEntries)
 
-    return NextResponse.json({ data: allEntries.slice(0, 500), stats })
+    return NextResponse.json({ data: allEntries.slice(0, LIGNES_RENDUES), stats, total: allEntries.length })
   } catch (err) {
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error('Erreur GET /api/interventions:', err)

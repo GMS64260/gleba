@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { requireAuthApi } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
 import { parcelleCompatibleVerger, validerLotArbres } from "@/lib/verger/lot-arbres"
+import { filtreArbresVivants } from "@/lib/verger/arbres-vivants"
 
 const include = { parcelleGeo: { select: { id: true, nom: true, usage: true, couches: true } } } as const
 
@@ -15,9 +16,10 @@ async function parcelleVerger(tx: Prisma.TransactionClient, userId: string, id: 
   return parcelle && parcelleCompatibleVerger({ ...parcelle, couches: parcelle.couches.map(String) }) ? parcelle : null
 }
 
+/** Un arbre archivé comme mort garde sa fiche, mais ne gêne plus une replantation en lot. */
 async function conflitIndividuel(tx: Prisma.TransactionClient, userId: string, parcelleGeoId: string, espece: string) {
   return tx.arbre.findFirst({
-    where: { userId, parcelleGeoId, espece: { equals: espece, mode: "insensitive" }, dateSuppression: null },
+    where: { ...filtreArbresVivants(userId), parcelleGeoId, espece: { equals: espece, mode: "insensitive" } },
     select: { id: true },
   })
 }

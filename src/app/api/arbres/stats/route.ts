@@ -66,27 +66,33 @@ export async function GET(request: NextRequest) {
       }),
     ])
 
+    // Arbres suivis en lot (`LotArbres`) : un effectif, pas des fiches. Ils
+    // comptent dans le total et la surface ; type, âge et état restent inconnus.
+    const lots = await prisma.lotArbres.aggregate({ where: { userId }, _sum: { effectif: true }, _count: { _all: true } })
+    const arbresEnLot = lots._sum.effectif ?? 0
+
     // Le compteur de rattachement porte sur le même inventaire vivant.
     const arbresSansParcelle = await prisma.arbre.count({
       where: { ...vivants, parcelleGeoId: null },
     })
 
     // Bug #6 — Surface verger : somme des parcelles ayant au moins un
-    // arbre vivant. Feedback Marc 2026-05-16 : la valeur affichée était 0 ha
+    // arbre vivant ou un lot, chacune une fois. Feedback Marc 2026-05-16 : la valeur affichée était 0 ha
     // alors que la parcelle Demo-V Verger fait 0.08 ha. Cause : le
     // champ Prisma `parcelleGeo.surface` est mappé sur la colonne
     // `surface_ha` (hectares déjà), mais le code divisait par 10000
     // (×0.0001) en croyant traiter des m². On lit donc directement en
     // hectares et on dérive les m² (×10000).
     const parcellesAvecArbres = await prisma.parcelleGeo.findMany({
-      where: { userId, arbres: { some: vivants } },
+      where: { userId, OR: [{ arbres: { some: vivants } }, { lotsArbres: { some: { userId } } }] },
       select: { surface: true },
     })
     const surfaceVergerHaBrut = parcellesAvecArbres.reduce(
       (s, p) => s + (p.surface || 0),
       0
     )
-    const surfaceVergerHa = Math.round(surfaceVergerHaBrut * 100) / 100
+    // Au mètre carré : à deux décimales, 40 m² se lisaient 0 ha.
+    const surfaceVergerHa = Math.round(surfaceVergerHaBrut * 10000) / 10000
     const surfaceVergerM2 = Math.round(surfaceVergerHaBrut * 10000)
 
     // Bug #6 — Pyramide d'âge : count d'arbres par tranche, basée sur
@@ -343,6 +349,7 @@ export async function GET(request: NextRequest) {
         count: r._count._all,
         couleur: estTypeArbre(r.type) ? couleurTypeArbre(r.type) : "#94a3b8",
       }))
+    if (arbresEnLot > 0) arbresParType.push({ type: "Suivis en lot", count: arbresEnLot, couleur: "#cbd5e1" })
 
     // Arbres vivants nécessitant attention
     const arbresAttention = await prisma.arbre.findMany({
@@ -362,13 +369,15 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       // Stats générales
       stats: {
-        arbresTotal,
+        arbresTotal: arbresTotal + arbresEnLot,
         arbresFruitiers,
         arbresPetitsFruits,
         arbresLianes,
         arbresForestiers,
         arbresProductifs,
         arbresSansParcelle,
+        arbresEnLot,
+        nbLots: lots._count._all,
         recoltesFruitsAnnee: Math.round((recoltesFruitsYear._sum.quantite || 0) * 100) / 100,
         recoltesFruitsCount: recoltesFruitsYear._count?.id || 0,
         recoltesFruitsAnneePrecedente: Math.round((recoltesFruitsLastYear._sum.quantite || 0) * 100) / 100,

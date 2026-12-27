@@ -2,10 +2,10 @@
 import { expect, it, vi } from 'vitest'
 import { delegueMemoire, MOI } from '@/lib/__tests__/fixtures/referentiel-memoire'
 
-const etat = vi.hoisted(() => ({ fruits: null as unknown }))
+const etat = vi.hoisted(() => ({ fruits: null as unknown, lots: null as unknown }))
 vi.mock('@/lib/prisma', () => {
   const vide = new Proxy({}, { get: () => vi.fn(async () => []) })
-  return { default: new Proxy({}, { get: (_cible, modele) => (modele === 'recolteArbre' ? etat.fruits : vide) }) }
+  return { default: new Proxy({}, { get: (_cible, modele) => (modele === 'recolteArbre' ? etat.fruits : modele === 'lotArbres' && etat.lots ? etat.lots : vide) }) }
 })
 vi.mock('@/lib/elevage/stock-cheptel', () => ({ chargerCheptelEnStock: vi.fn(async () => ({ individuels: [], lots: [] })) }))
 vi.mock('@/lib/stocks-helpers', async (importOriginal) => ({
@@ -22,4 +22,11 @@ it('12 kg présents et 9 kg datés de 2027 : 12 kg et 42 €', async () => {
   etat.fruits = delegueMemoire([lot(1, '2026-10-01', 12, 3.5), lot(2, '2027-10-11', 9, 3)])
   const { data } = await computeStocksUnifies(MOI, new Date('2026-12-24T10:00:00Z'))
   expect(data.filter((s) => s.categorie === 'Fruits en stock')).toMatchObject([{ stock: 12, valeur: 42 }])
+})
+
+it('les arbres suivis en lot comptent dans l’inventaire, ceux d’un autre compte non', async () => {
+  etat.fruits = delegueMemoire([])
+  etat.lots = delegueMemoire([{ id: 1, userId: MOI, effectif: 20 }, { id: 2, userId: MOI, effectif: 5 }, { id: 3, userId: 'autre', effectif: 99 }])
+  const { data } = await computeStocksUnifies(MOI, new Date('2026-12-24T10:00:00Z'))
+  expect(data.filter((s) => s.categorie === 'Arbres')).toMatchObject([{ id: 'arbres-lots', nom: 'Suivis en lot', stock: 25, unite: 'arbres' }])
 })
