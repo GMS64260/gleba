@@ -14,10 +14,11 @@ import { useToast } from "@/hooks/use-toast"
 import { AIDE_COUT_TRAVAIL } from "@/lib/interventions/couts"
 import { libelleOperationArbre } from "@/lib/verger/operation-label"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
+import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
 
 interface Props {
   /** Opération à corriger ; `null` ferme la fenêtre. */
-  operation: { id: number; type: string; cout: number | null; arbre: { nom: string } } | null
+  operation: { id: number; type: string; cout: number | null } & LigneCiblee | null
   symbole: string
   onClose: () => void
   onSaved: (maj: { id: number; cout: number | null }) => void
@@ -80,7 +81,7 @@ export function CoutOperationDialog({ operation, symbole, onClose, onSaved }: Pr
         <DialogHeader>
           <DialogTitle>Coût de l’opération</DialogTitle>
           <DialogDescription>
-            {operation ? `${libelleOperationArbre(operation.type)}, ${operation.arbre.nom} : ` : ""}
+            {operation ? `${libelleOperationArbre(operation.type)}, ${cibleDe(operation).libelle} : ` : ""}
             la dépense liée en comptabilité suit ce montant.
           </DialogDescription>
         </DialogHeader>

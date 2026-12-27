@@ -28,6 +28,7 @@ import {
   typeUtilisation,
 } from "@/lib/tracabilite/utilisation-semences"
 import { formatNombrePdf } from "@/lib/format-utils"
+import { cibleDe, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 
 type Format = "pdf" | "csv"
 
@@ -143,10 +144,11 @@ export async function GET(request: NextRequest) {
         fait: true,
         date: { gte: from, lte: to },
         OR: [{ produit: { not: null } }, { description: { not: null } }],
-        ...(parcelleId ? { arbre: { parcelleGeoId: parcelleId } } : {}),
+        ...(parcelleId ? { AND: [{ OR: [{ arbre: { parcelleGeoId: parcelleId } }, { lotArbres: { parcelleGeoId: parcelleId } }] }] } : {}),
       },
       include: {
         arbre: { select: { id: true, nom: true, espece: true, variete: true, parcelleGeo: { select: { nom: true } } } },
+        lotArbres: { select: SELECT_LOT_CIBLE },
         user: { select: { name: true, email: true } },
         operateur: { select: { name: true, email: true } },
       },
@@ -198,7 +200,7 @@ export async function GET(request: NextRequest) {
     observations.map((o) => contexteDe(o, { arbreId: o.arbreId, parcelleId: o.parcelleId })),
   )
   const contextesOperation = await Promise.all(
-    operationsArbres.map((op) => contexteDe(op, { arbreId: op.arbreId })),
+    operationsArbres.map((op) => contexteDe(op, { arbreId: op.arbreId, lotArbresId: op.lotArbresId, effectifConcerne: op.effectifConcerne })),
   )
 
   const lignesIntervention = interventions.map((i, index) => {
@@ -307,12 +309,13 @@ export async function GET(request: NextRequest) {
 
   const lignesOperation = operationsArbres.map((op, index) => {
     const { classification } = classifierProduit({ natureProduit: op.natureProduit, nom: op.produit ?? null })
+    const cible = cibleDe(op)
     return {
       source: "operation_arbre",
       date: jourCivilStocke(op.date) ?? "",
-      parcelle: op.arbre?.parcelleGeo?.nom ?? null,
-      espece: op.arbre?.espece ?? null,
-      variete: op.arbre?.variete ?? null,
+      parcelle: cible.parcelle,
+      espece: cible.espece,
+      variete: cible.variete,
       // Quantité absolue (kg, L) : pas de surface saisie sur une opération.
       surfaceHa: null as number | null,
       surfaceSemeeHa: null as number | null,

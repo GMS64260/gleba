@@ -8,7 +8,8 @@ import { NextRequest, NextResponse } from "next/server"
 import { finComparaisonN1 } from "@/lib/kpi/types"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
-import { filtreArbresVivants, filtreOperationsArbresEnAttente } from "@/lib/verger/arbres-vivants"
+import { filtreArbresVivants, filtreCiblesVivantes, filtreOperationsArbresEnAttente } from "@/lib/verger/arbres-vivants"
+import { cibleDe, cleCible, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { TYPES_ARBRE, TYPES_ARBRE_FRUITIERS, estTypeArbre, couleurTypeArbre } from "@/lib/verger/types-arbre"
 import { chargerAvoirsBois } from '@/lib/comptabilite/avoirs-bois.server'
 import { chargerSuiviCommercialVerger } from '@/lib/verger/suivi-commercial'
@@ -264,7 +265,7 @@ export async function GET(request: NextRequest) {
     const prochainesOperations = await prisma.operationArbre.findMany({
       where: {
         userId,
-        arbre: vivants,
+        AND: [filtreCiblesVivantes(userId)],
         fait: false,
         abandonneeLe: null,
         datePrevue: { gte: new Date() },
@@ -280,14 +281,16 @@ export async function GET(request: NextRequest) {
             type: true,
           },
         },
+        effectifConcerne: true,
+        lotArbres: { select: SELECT_LOT_CIBLE },
       },
       orderBy: { datePrevue: "asc" },
       take: 5,
     })
 
-    // Top 10 recoltes par arbre
+    // Top 10 recoltes par arbre ou lot d'arbres
     const recoltesParArbre = await prisma.recolteArbre.groupBy({
-      by: ["arbreId"],
+      by: ["arbreId", "lotArbresId"],
       where: {
         userId,
         date: { gte: startOfYear, lt: endOfYear },
@@ -298,19 +301,25 @@ export async function GET(request: NextRequest) {
     })
 
     // Récupérer les noms des arbres
-    const arbreIds = recoltesParArbre.map((r) => r.arbreId)
-    const arbresData = await prisma.arbre.findMany({
-      where: { userId, id: { in: arbreIds } },
-      select: { id: true, nom: true, type: true },
-    })
-    const arbreMap = new Map(arbresData.map((a) => [a.id, a]))
+    const [arbresData, lotsData] = await Promise.all([
+      prisma.arbre.findMany({
+        where: { userId, id: { in: recoltesParArbre.flatMap((r) => (r.arbreId != null ? [r.arbreId] : [])) } },
+        select: { id: true, nom: true, type: true },
+      }),
+      prisma.lotArbres.findMany({
+        where: { userId, id: { in: recoltesParArbre.flatMap((r) => (r.lotArbresId != null ? [r.lotArbresId] : [])) } },
+        select: SELECT_LOT_CIBLE,
+      }),
+    ])
+    const cibles = new Map([...arbresData.map((arbre) => cibleDe({ arbre })), ...lotsData.map((lotArbres) => cibleDe({ lotArbres }))].map((c) => [c.cle, c]))
 
     const topRecoltesArbres = recoltesParArbre.map((r) => {
-      const arbre = arbreMap.get(r.arbreId)
+      const cible = cibles.get(cleCible(r))
       return {
         arbreId: r.arbreId,
-        nom: arbre?.nom || `Arbre #${r.arbreId}`,
-        type: arbre?.type || "fruitier",
+        lotArbresId: r.lotArbresId,
+        nom: cible?.libelle ?? `Arbre #${r.arbreId}`,
+        type: cible?.type ?? "fruitier",
         quantite: Math.round((r._sum.quantite || 0) * 100) / 100,
       }
     })

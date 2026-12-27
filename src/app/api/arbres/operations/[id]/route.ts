@@ -14,6 +14,7 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import { contexteEstFige, contexteOperationTraitement } from "@/lib/tracabilite/contexte-registre"
 import { lireDelaiEtNatureDeclares } from "@/lib/phyto/delai-avant-recolte"
 import { MESSAGE_COUT_NEGATIF, lireCoutOperation } from "@/lib/verger/cout-operation"
+import { SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
 import {
   journaliserRectificationPhyto,
@@ -52,6 +53,7 @@ export async function GET(request: NextRequest, { params }: Params) {
             espece: true,
           },
         },
+        lotArbres: { select: SELECT_LOT_CIBLE },
       },
     })
 
@@ -153,6 +155,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
               type: body.type ?? existing.type,
               fait: body.fait ?? existing.fait,
               arbreId: existing.arbreId,
+              lotArbresId: existing.lotArbresId,
+              effectifConcerne: existing.effectifConcerne,
               date: body.date ? new Date(body.date) : existing.date,
             })
           : null
@@ -201,6 +205,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
             type: true,
           },
         },
+        lotArbres: { select: SELECT_LOT_CIBLE },
       },
     })
 

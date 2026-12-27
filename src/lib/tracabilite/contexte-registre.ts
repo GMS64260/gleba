@@ -21,6 +21,7 @@
 import type { Prisma } from "@prisma/client"
 import { resoudreIdPlanche } from "@/lib/planches/resolution"
 import { statutBioCourant } from "@/lib/statut-bio"
+import { nombreArbres } from "@/lib/verger/cible"
 
 type Tx = Prisma.TransactionClient
 
@@ -153,6 +154,15 @@ export interface SourcesContexte {
     parcelleGeo?: ParcelleLieu | null
     zone?: LieuBio | null
   } | null
+  /** Lot d'arbres suivi en une ligne : situé par sa parcelle, sans point GPS propre. */
+  lotArbres?: {
+    nom: string
+    espece: string | null
+    variete: string | null
+    /** Arbres traités ce jour-là. */
+    effectif: number
+    parcelleGeo?: ParcelleLieu | null
+  } | null
   parcelle?: ParcelleLieu | null
 }
 
@@ -171,19 +181,21 @@ export function estConduiteBio(lieu: LieuBio | null | undefined, jour: Date): bo
 /** Compose le contexte d'une ligne à partir des fiches qui la localisent. Fonction pure. */
 export function composerContexteRegistre(s: SourcesContexte, jour: Date): ContexteRegistre {
   const planche = s.culture?.planche ?? s.planche ?? null
-  const parcelle = s.parcelle ?? planche?.parcelleGeo ?? s.arbre?.parcelleGeo ?? null
+  const parcelle = s.parcelle ?? planche?.parcelleGeo ?? s.arbre?.parcelleGeo ?? s.lotArbres?.parcelleGeo ?? null
 
   let cultureRegistre: string | null = null
   if (s.culture?.espece) {
     cultureRegistre = s.culture.variete ? `${s.culture.espece} (${s.culture.variete})` : s.culture.espece
-  } else if (s.arbre) {
-    const espece = [s.arbre.espece, s.arbre.variete].filter(Boolean).join(" ")
-    cultureRegistre = espece && espece !== s.arbre.nom ? `${espece} — ${s.arbre.nom}` : s.arbre.nom
+  } else if (s.arbre ?? s.lotArbres) {
+    const { espece: nomEspece, variete, nom } = (s.arbre ?? s.lotArbres)!
+    const espece = [nomEspece, variete].filter(Boolean).join(" ")
+    cultureRegistre = espece && espece !== nom ? `${espece} — ${nom}` : nom
   }
 
   const morceaux: string[] = []
   if (planche) morceaux.push(planche.ilot ? `Planche ${planche.nom} (îlot ${planche.ilot})` : `Planche ${planche.nom}`)
   if (s.arbre && !s.culture) morceaux.push(`Arbre ${s.arbre.nom}`)
+  if (s.lotArbres && !s.arbre && !s.culture) morceaux.push(`Lot ${s.lotArbres.nom} (${nombreArbres(s.lotArbres.effectif)})`)
   if (parcelle) morceaux.push(`Parcelle ${parcelle.nom}`)
   if (parcelle?.commune) morceaux.push(parcelle.commune)
   const gps = coordonneesGps(s.arbre?.gpsLat, s.arbre?.gpsLng) ?? coordonneesGps(parcelle?.centroidLat, parcelle?.centroidLng)
@@ -235,11 +247,12 @@ const PLANCHE_SELECT = {
  *    sur les fiches importées le contexte d'un traitement arrivé entièrement
  *    vide (`contexte-registre-import.ts`, décision du 2026-11-16) : elle ne
  *    laisse donc pas non plus un contexte vide à réinterpréter.
- * 2. Le contexte écrit n'est jamais entièrement vide. Ces lignes ont un
- *    `arbre_id` obligatoire (clé étrangère en cascade) et l'arbre est relu
- *    borné au compte : avec un arbre, `composerContexteRegistre` renvoie
- *    toujours une dénomination (au moins `Arbre.nom`, colonne NOT NULL) et une
- *    localisation (« Arbre <nom> »). Figé une fois, le contexte garde donc au
+ * 2. Le contexte écrit n'est jamais entièrement vide. Une observation a un
+ *    `arbre_id` obligatoire ; une opération vise un arbre ou un lot d'arbres
+ *    (`operations_arbres_cible_check`, 2026-12-27). La cible est relue bornée
+ *    au compte : `composerContexteRegistre` renvoie toujours une dénomination
+ *    (au moins `Arbre.nom` ou `LotArbres.nom`, colonnes NOT NULL) et une
+ *    localisation (« Arbre <nom> », « Lot <nom> »). Figé une fois, le contexte garde donc au
  *    moins une mention non nulle, et la règle « figé dès qu'une mention est
  *    enregistrée » suffit (PUT, registre, export et `preserverTracesPhytoArbre`).
  *
@@ -257,16 +270,19 @@ const PLANCHE_SELECT = {
 export async function contexteOperationTraitement(
   db: Tx,
   userId: string,
-  op: { type: string; fait: boolean; arbreId: number; date: Date },
+  op: { type: string; fait: boolean; arbreId: number | null; lotArbresId?: number | null; effectifConcerne?: number | null; date: Date },
 ): Promise<ContexteRegistre | null> {
   if (op.type !== 'traitement' || !op.fait) return null
-  return chargerContexteRegistre(db, userId, { arbreId: op.arbreId }, op.date)
+  return chargerContexteRegistre(db, userId, { arbreId: op.arbreId, lotArbresId: op.lotArbresId, effectifConcerne: op.effectifConcerne }, op.date)
 }
 
 export interface ReferencesLieu {
   cultureId?: number | null
   plancheId?: string | null
   arbreId?: number | null
+  lotArbresId?: number | null
+  /** Arbres du lot traités, à défaut son effectif actuel. */
+  effectifConcerne?: number | null
   parcelleId?: string | null
 }
 
@@ -308,6 +324,12 @@ export async function chargerContexteRegistre(
         },
       })
     : null
+  const lot = refs.lotArbresId
+    ? await db.lotArbres.findFirst({
+        where: { id: refs.lotArbresId, userId },
+        select: { nom: true, espece: true, variete: true, effectif: true, parcelleGeo: { select: PARCELLE_SELECT } },
+      })
+    : null
   const parcelle = refs.parcelleId
     ? await db.parcelleGeo.findFirst({ where: { id: refs.parcelleId, userId }, select: PARCELLE_SELECT })
     : null
@@ -323,6 +345,7 @@ export async function chargerContexteRegistre(
         : null,
       planche,
       arbre,
+      lotArbres: lot && { ...lot, effectif: refs.effectifConcerne ?? lot.effectif },
       parcelle,
     },
     jour,

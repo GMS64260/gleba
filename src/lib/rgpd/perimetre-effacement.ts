@@ -314,7 +314,7 @@ export const PERIMETRE_EFFACEMENT = {
 
   // Verger
   Arbre: effacer('verger', 'Arbres et arbustes.', { condition: '`OperationArbre` et `ObservationSante` partent en CASCADE avec l’arbre : un arbre portant un traitement conservé doit rester.' }),
-  LotArbres: effacer('verger', 'Groupes d’arbres suivis par effectif.'),
+  LotArbres: effacer('verger', 'Groupes d’arbres suivis par effectif.', { condition: 'Ses récoltes et ses opérations le référencent sans cascade : les effacer d’abord. Un lot portant un traitement conservé doit rester, comme un arbre.' }),
   RecolteArbre: effacer('verger', 'Récoltes du verger.', { condition: LIEN_LIVRAISON, aValider: QUESTION_TRACABILITE }),
   ProductionBois: effacer('verger', 'Production de bois.', { condition: LIEN_LIVRAISON }),
   ZoneVerger: effacer('verger', 'Zones de verger.'),

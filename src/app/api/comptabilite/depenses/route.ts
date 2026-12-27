@@ -20,6 +20,7 @@ import { chargerHistoriqueRegimeTva, collecteTvaAu } from '@/lib/comptabilite/re
 import { prixFertilisant, selectPrixFertilisant, valeurFertilisation } from '@/lib/comptabilite/valorisation-fertilisation'
 import { atelierIntervention, depensesIntervention, libelleDepenseIntervention, type DepenseIntervention } from '@/lib/interventions/couts'
 import type { Devise } from '@/lib/territoires'
+import { cibleDe, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
 
 /**
  * Miroirs comptables automatiques dont aucune table d'origine n'est relue par
@@ -84,7 +85,8 @@ export async function GET(request: NextRequest) {
         },
         orderBy: { date: 'desc' },
         include: {
-          arbre: { select: { nom: true, espece: true } },
+          arbre: { select: { id: true, nom: true, espece: true } },
+          lotArbres: { select: SELECT_LOT_CIBLE },
         },
       }),
 
@@ -328,7 +330,7 @@ export async function GET(request: NextRequest) {
         sourceId: o.id,
         module: 'verger',
         date: o.date.toISOString(),
-        description: `${o.type} ${o.arbre?.nom || o.arbre?.espece || ''}`.trim(),
+        description: `${o.type} ${cibleDe(o).libelle}`,
         quantite: o.quantite,
         unite: o.unite,
         prixUnitaire: null,

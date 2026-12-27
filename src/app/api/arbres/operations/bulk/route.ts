@@ -76,7 +76,7 @@ export async function POST(request: NextRequest) {
       await verrouillerReglements(tx, userId)
       const cibles = await tx.operationArbre.findMany({
         where: { id: { in: ids }, userId, fait: false, abandonneeLe: null },
-        select: { id: true, type: true, description: true, cout: true, arbreId: true },
+        select: { id: true, type: true, description: true, cout: true, arbreId: true, lotArbresId: true, effectifConcerne: true },
       })
       if (!cibles.length) return { count: 0, action, ignored: ids.length }
       // FB-0U5AW9 : un ancien coût négatif se corrige avant de devenir un coût réalisé.

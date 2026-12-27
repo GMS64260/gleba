@@ -24,6 +24,7 @@ import type { SourceRegistre } from '@/lib/tracabilite/historique-phyto'
 import { surfaceRegistreM2 } from '@/lib/tracabilite/projection-phyto'
 import { ammExigee, champsManquantsOperation, champsManquantsRegistre, classifierProduit } from '@/lib/tracabilite/registre-phyto'
 import { champsManquantsSemences, typeUtilisation } from '@/lib/tracabilite/utilisation-semences'
+import { cibleDe, SELECT_LOT_CIBLE } from './cible'
 import { PREFIXE_ARBRE_SUPPRIME, arbreSupprimeDansNotes } from './preserver-traces-phyto'
 
 export type FamilleMethode = 'chimique' | 'biologique' | 'mecanique' | 'autre'
@@ -112,7 +113,7 @@ export async function lignesRegistreVerger(userId: string): Promise<LigneRegistr
     }),
     prisma.operationArbre.findMany({
       where: { userId, type: 'traitement', fait: true, OR: [{ produit: { not: null } }, { description: { not: null } }] },
-      include: { arbre: { select: { nom: true } } },
+      include: { arbre: { select: { id: true, nom: true } }, lotArbres: { select: SELECT_LOT_CIBLE } },
     }),
     prisma.intervention.findMany({
       where: {
@@ -154,7 +155,7 @@ export async function lignesRegistreVerger(userId: string): Promise<LigneRegistr
     if (!produit && !action) continue
     const { classification, source } = classifierProduit({ natureProduit: op.natureProduit, nom: produit })
     ajouter(op.date, champsManquantsOperation(op, classification), {
-      source: 'operation_arbre', sourceId: op.id, arbre: op.arbre.nom, cible: null,
+      source: 'operation_arbre', sourceId: op.id, arbre: cibleDe(op).libelle, cible: null,
       ...methodeTraitementVerger({ classification, sourceClassification: source, natureProduit: op.natureProduit, produit, action }),
       produit, action, numAMM: null, dose: op.quantite, uniteDose: texte(op.unite), dar: op.dar, zntDistanceM: null, zntRespectee: null,
     })

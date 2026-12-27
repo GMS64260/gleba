@@ -48,6 +48,6 @@ export function lireArbreOuverture(search: string): { arbreId: number | null; re
 }
 
 /** Opérations d'un seul arbre, comparées par identifiant ; toutes sans filtre. */
-export function operationsDeLArbre<T extends { arbreId: number }>(operations: T[], arbreId: number | null): T[] {
+export function operationsDeLArbre<T extends { arbreId: number | null }>(operations: T[], arbreId: number | null): T[] {
   return arbreId === null ? operations : operations.filter((op) => op.arbreId === arbreId)
 }

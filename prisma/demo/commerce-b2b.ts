@@ -27,6 +27,7 @@ import { dateCivile } from "../../src/lib/commercial/regles"
 import { journal, prisma, type Contexte } from "./contexte"
 import { agir, convertirEnLivraison, creerBrouillon, facturerDocuments, saisirFacture, type LigneSaisie } from "./commerce-documents"
 import { aHeure, ajouterOperation, centimes, ilYaIso, isoPlus, ouvrePrecedent, ouvreSuivant } from "./commerce-outils"
+import { cibleDe, SELECT_LOT_CIBLE } from "../../src/lib/verger/cible"
 
 type TypeLot = "recolte" | "fruit" | "transforme" | "fromage"
 interface Lot { type: TypeLot; id: string; jour: string; nom: string; detail: string; numLot: string | null; unite: string; poidsPiece: number | null }
@@ -62,8 +63,9 @@ async function chargerLots(ctx: Contexte): Promise<Lot[]> {
   }
   const fruits = p.verger?.lotsFruitsPourCommerce ?? []
   if (fruits.length) {
-    for (const f of await prisma.recolteArbre.findMany({ where: { userId: ctx.userId, id: { in: fruits } }, include: { arbre: { select: { espece: true, variete: true, nom: true } } } })) {
-      lots.push({ type: "fruit", id: String(f.id), jour: jj(f.date), nom: `${f.arbre.espece ?? ""} ${f.arbre.variete ?? f.arbre.nom ?? ""}`.trim(), detail: f.arbre.variete ?? f.arbre.nom ?? "Fruits", numLot: f.numLot, unite: "kg", poidsPiece: null })
+    for (const f of await prisma.recolteArbre.findMany({ where: { userId: ctx.userId, id: { in: fruits } }, include: { arbre: { select: { id: true, espece: true, variete: true, nom: true } }, lotArbres: { select: SELECT_LOT_CIBLE } } })) {
+      const origine = cibleDe(f)
+      lots.push({ type: "fruit", id: String(f.id), jour: jj(f.date), nom: `${origine.espece ?? ""} ${origine.variete ?? origine.nom}`.trim(), detail: origine.variete ?? origine.nom, numLot: f.numLot, unite: "kg", poidsPiece: null })
     }
   }
   const transformes = p.verger?.lotsTransformesPourCommerce ?? []

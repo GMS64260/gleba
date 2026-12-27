@@ -121,6 +121,11 @@ export async function DELETE() {
       const arbres = await tx.arbre.deleteMany({
         where: { userId },
       })
+      // Un lot d'arbres suit la même règle, avec ses récoltes et ses travaux :
+      // leur clé étrangère ne cascade pas.
+      await tx.recolteArbre.deleteMany({ where: { userId, lotArbresId: { not: null } } })
+      await tx.operationArbre.deleteMany({ where: { userId, lotArbresId: { not: null } } })
+      const lotsArbres = await tx.lotArbres.deleteMany({ where: { userId } })
 
       // 8 bis. Commandes des clients : des promesses sur ces récoltes, pas des
       // pièces comptables.
@@ -145,6 +150,7 @@ export async function DELETE() {
         planches: planches.count,
         objets: objets.count,
         arbres: arbres.count,
+        lotsArbres: lotsArbres.count,
         commandes: commandes.count,
         notes: notes.count,
         saisiesApplications: saisiesApplications.count,

@@ -12,6 +12,15 @@ export function filtreArbresVivants(userId: string): Prisma.ArbreWhereInput {
   }
 }
 
+/**
+ * Travail encore à faire : sur un arbre vivant, ou sur un lot d'arbres. Un lot
+ * n'a pas d'état « mort » : son effectif baisse. Filtrer par `arbre` seul
+ * écarterait en silence tout ce qui est prévu sur un rang.
+ */
+export function filtreCiblesVivantes(userId: string): Prisma.OperationArbreWhereInput {
+  return { OR: [{ lotArbresId: { not: null } }, { arbre: filtreArbresVivants(userId) }] }
+}
+
 /** Les opérations soldées restent historiques, même sur un arbre mort.
  * Les autres sont conservées en base mais sortent des listes de travail.
  */
@@ -21,7 +30,7 @@ export function filtreOperationsArbresVisibles(userId: string): Prisma.Operation
     OR: [
       { fait: true },
       { abandonneeLe: { not: null } },
-      { arbre: filtreArbresVivants(userId) },
+      filtreCiblesVivantes(userId),
     ],
   }
 }
@@ -30,7 +39,7 @@ export function filtreOperationsArbresVisibles(userId: string): Prisma.Operation
 export function filtreOperationsArbresEnAttente(userId: string, maintenant: Date): Prisma.OperationArbreWhereInput {
   return {
     userId,
-    arbre: filtreArbresVivants(userId),
+    AND: [filtreCiblesVivantes(userId)],
     fait: false,
     abandonneeLe: null,
     datePrevue: { lte: maintenant },

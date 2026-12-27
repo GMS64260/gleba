@@ -49,6 +49,8 @@ import { kpiCardClass, kpiSubtleClass } from "@/lib/kpi-theme"
 import { LigneRegistre } from "@/components/accueil/LigneRegistre"
 import { PastilleEtat, type EtatRegistre } from "@/components/accueil/PastilleEtat"
 import { libelleOperationArbre } from "@/lib/verger/operation-label"
+import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
+import { LienCible } from "@/components/verger/ChoixCible"
 import { libellePoidsBois, libelleVolumeBois } from "@/lib/verger/production-bois"
 import { formatNombre } from "@/lib/format-utils"
 import { confirmDialog } from "@/lib/global-dialog"
@@ -110,9 +112,9 @@ interface DashboardArbresData {
   }
 }
 
-interface OperationArbre {
+interface OperationArbre extends LigneCiblee {
   id: number
-  arbreId: number
+  arbreId: number | null
   type: string
   description: string | null
   datePrevue: string | null
@@ -120,7 +122,6 @@ interface OperationArbre {
   dateLimite: string | null
   abandonneeLe: string | null
   fait: boolean
-  arbre: { id: number; nom: string; type: string; parcelleGeo?: { nom: string } | null }
 }
 
 type Lot = LotOperations<OperationArbre>
@@ -227,26 +228,22 @@ function LotCard({
       {deplie && (
         <div className="border-t border-lin-doux px-3 py-1">
           <ul className="divide-y divide-lin-doux">
-            {lot.operations.slice(0, MAX_ARBRES_DEPLIES).map((operation) => (
-              <li key={operation.id} className="flex items-center justify-between gap-2 py-1">
-                <Link
-                  href={`/verger/${operation.arbre.id}`}
-                  className="min-w-0 truncate text-sm hover:underline"
-                >
-                  {operation.arbre.nom}
-                </Link>
+            {lot.operations.slice(0, MAX_ARBRES_DEPLIES).map((operation) => {
+              const cible = cibleDe(operation)
+              return <li key={operation.id} className="flex items-center justify-between gap-2 py-1">
+                <LienCible ligne={operation} className="min-w-0 truncate text-sm hover:underline" />
                 {peutEcrire && <button
                   type="button"
                   className={CLASSES_FAIT_ARBRE}
                   disabled={occupe}
-                  aria-label={`Fait pour ${operation.arbre.nom}`}
-                  title="Fait pour cet arbre"
+                  aria-label={`Fait pour ${cible.nom}`}
+                  title={cible.genre === "lot" ? "Fait pour ce lot" : "Fait pour cet arbre"}
                   onClick={(e) => { if (e.detail > 1) return; onMarquerFait(operation) }}
                 >
                   <Check className="h-4 w-4" aria-hidden />
                 </button>}
               </li>
-            ))}
+            })}
           </ul>
           {nb > MAX_ARBRES_DEPLIES && (
             <p className="py-2 text-xs text-muted-foreground">

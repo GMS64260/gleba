@@ -10,6 +10,7 @@ import { facturesCouvertes } from "@/lib/facture-utils"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { creerRecolteFruit } from "@/lib/verger/creation-recolte"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { chargerAvertissementsDarFruits } from "@/lib/verger/dar"
 import { chargerSuiviDesLignes } from "@/lib/comptabilite/suivi-ecriture"
 import { chargerSuiviCommercialVerger } from "@/lib/verger/suivi-commercial"
@@ -29,6 +30,7 @@ export async function GET(request: NextRequest) {
     // Filtres
     const arbreId = searchParams.get("arbreId")
     const year = searchParams.get("year")
+    const lotArbresId = searchParams.get("lotArbresId")
     const statut = searchParams.get("statut")
 
     const where: Record<string, unknown> = { userId }
@@ -36,6 +38,7 @@ export async function GET(request: NextRequest) {
     if (arbreId) {
       where.arbreId = parseInt(arbreId)
     }
+    if (lotArbresId) where.lotArbresId = parseInt(lotArbresId)
 
     if (year) {
       const yearNum = parseInt(year)
@@ -63,6 +66,7 @@ export async function GET(request: NextRequest) {
             espece: true,
           },
         },
+        lotArbres: { select: SELECT_LOT_CIBLE },
       },
       orderBy: { date: "desc" },
     })

@@ -5,8 +5,16 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
 import { parcelleCompatibleVerger, validerLotArbres } from "@/lib/verger/lot-arbres"
 import { filtreArbresVivants } from "@/lib/verger/arbres-vivants"
+import { exigerPlantationAvantRecoltes } from "@/lib/verger/date-recolte-arbre"
+import { ErreurVerger } from "@/lib/verger/erreur"
+import { chargerPeriodesRecolteVarietes } from "@/lib/verger/saison-recolte-arbre"
 
 const include = { parcelleGeo: { select: { id: true, nom: true, usage: true, couches: true } } } as const
+
+const refusVerger = (err: unknown) => {
+  if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+  throw err
+}
 
 async function parcelleVerger(tx: Prisma.TransactionClient, userId: string, id: string) {
   const parcelle = await tx.parcelleGeo.findFirst({
@@ -27,9 +35,12 @@ async function conflitIndividuel(tx: Prisma.TransactionClient, userId: string, p
 export async function GET() {
   const { error, session } = await requireAuthApi()
   if (error) return error
-  return NextResponse.json(await prisma.lotArbres.findMany({
-    where: { userId: session!.user.id }, include, orderBy: { nom: "asc" },
-  }))
+  const userId = session!.user.id
+  const lots = await prisma.lotArbres.findMany({ where: { userId }, include, orderBy: { nom: "asc" } })
+  // Comme GET /api/arbres : le formulaire de récolte prévient hors saison avec
+  // la période de la variété, la même règle que la route.
+  const periodes = await chargerPeriodesRecolteVarietes(prisma, userId, lots)
+  return NextResponse.json(lots.map((lot) => ({ ...lot, periodeRecolteVariete: periodes.get(lot) ?? null })))
 }
 
 export async function POST(request: NextRequest) {
@@ -82,12 +93,14 @@ export async function PATCH(request: NextRequest) {
     const espece = String(merged.espece).trim()
     if (!await parcelleVerger(tx, userId, parcelleGeoId)) return NextResponse.json({ error: "Parcelle verger invalide" }, { status: 400 })
     if (await conflitIndividuel(tx, userId, parcelleGeoId, espece)) return NextResponse.json({ error: "Conflit avec des arbres suivis individuellement" }, { status: 409 })
+    const datePlantation = merged.datePlantation ? new Date(merged.datePlantation) : null
+    await exigerPlantationAvantRecoltes(tx, userId, [existing], datePlantation, 'lot')
     return NextResponse.json(await tx.lotArbres.update({ where: { id, userId }, data: {
       nom: String(merged.nom).trim(), espece, effectif: Number(merged.effectif), parcelleGeoId,
-      variete: merged.variete?.trim() || null, datePlantation: merged.datePlantation ? new Date(merged.datePlantation) : null,
+      variete: merged.variete?.trim() || null, datePlantation,
       notes: merged.notes?.trim() || null,
     }, include }))
-  })
+  }).catch(refusVerger)
 }
 
 export async function DELETE(request: NextRequest) {
@@ -99,6 +112,14 @@ export async function DELETE(request: NextRequest) {
     await verrouillerStockCommercial(tx, userId)
     const existing = Number.isInteger(id) && await tx.lotArbres.findFirst({ where: { id, userId }, select: { id: true } })
     if (!existing) return NextResponse.json({ error: "Lot introuvable" }, { status: 404 })
+    // Ses travaux et ses récoltes n'existent que par lui : on ne les efface pas avec lui.
+    const [recoltes, operations] = await Promise.all([
+      tx.recolteArbre.count({ where: { userId, lotArbresId: id } }), tx.operationArbre.count({ where: { userId, lotArbresId: id } }),
+    ])
+    if (recoltes + operations) {
+      const porte = [recoltes && `${recoltes} récolte${recoltes > 1 ? "s" : ""}`, operations && `${operations} intervention${operations > 1 ? "s" : ""}`].filter(Boolean).join(" et ")
+      return NextResponse.json({ error: `Ce lot porte ${porte}. Il est conservé avec leur historique.` }, { status: 409 })
+    }
     await tx.lotArbres.delete({ where: { id, userId } })
     return NextResponse.json({ ok: true })
   })

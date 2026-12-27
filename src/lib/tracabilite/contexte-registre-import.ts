@@ -73,7 +73,7 @@ export async function figerContexteRegistreArbresImportes(
     // Mêmes lignes que celles que la saisie fige (`contexteOperationTraitement`).
     const lignes = await tx.operationArbre.findMany({
       where: { userId, id: { in: ids.operations }, type: "traitement", fait: true, ...CONTEXTE_VIDE },
-      select: { id: true, arbreId: true, type: true, fait: true, date: true },
+      select: { id: true, arbreId: true, lotArbresId: true, effectifConcerne: true, type: true, fait: true, date: true },
     })
     for (const op of lignes) {
       const contexte = await contexteOperationTraitement(tx, userId, op)

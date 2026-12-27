@@ -51,13 +51,14 @@ import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { dateReferenceOperationArbre } from "@/lib/verger/annee-operation"
 import { libelleOperationArbre, nomOperationArbre } from "@/lib/verger/operation-label"
+import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
 import { actionnable, FOCUS_INTERIEUR } from "@/lib/clavier"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
 import { delaiTraitementASaisir, type OperationDelai } from "@/lib/verger/delai-traitement"
 
-interface OperationEvent {
+interface OperationEvent extends LigneCiblee {
   id: number
-  arbreId: number
+  arbreId: number | null
   type: string
   date: string
   datePrevue: string | null
@@ -69,7 +70,6 @@ interface OperationEvent {
   quantite: number | null
   unite: string | null
   cout: number | null
-  arbre: { id: number; nom: string; type: string; espece: string }
 }
 
 interface VergerCalendarViewProps {
@@ -406,7 +406,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
                                             : ""
                                         }`}
                                       >
-                                        {op.arbre.nom}
+                                        {cibleDe(op).libelle}
                                       </span>
                                       <span className="text-muted-foreground capitalize flex-shrink-0">
                                         {config.label}
@@ -531,7 +531,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
                               op.fait ? "line-through opacity-60" : ""
                             }`}
                           >
-                            {op.arbre.nom}
+                            {cibleDe(op).libelle}
                           </p>
                           <p className="text-sm text-muted-foreground">
                             {config.label}

@@ -116,7 +116,7 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 | Modèle | Catégorie | Rattachement | Motif et condition | Durée | Base légale | Fichiers | À valider |
 |---|---|---|---|---|---|---|---|
 | `Arbre` | Effacer | proprietaire | Arbres et arbustes. `OperationArbre` et `ObservationSante` partent en CASCADE avec l’arbre : un arbre portant un traitement conservé doit rester. | — | — | — | — |
-| `LotArbres` | Effacer | proprietaire | Groupes d’arbres suivis par effectif. | — | — | — | — |
+| `LotArbres` | Effacer | proprietaire | Groupes d’arbres suivis par effectif. Ses récoltes et ses opérations le référencent sans cascade : les effacer d’abord. Un lot portant un traitement conservé doit rester, comme un arbre. | — | — | — | — |
 | `RecolteArbre` | Effacer | proprietaire | Récoltes du verger. Une ligne référencée par un mouvement de livraison (`MouvementStockCommercial`, clé NO ACTION) ne peut pas partir tant que la pièce est conservée : la route actuelle refuse alors tout l’effacement (409). | — | — | — | Oui |
 | `ProductionBois` | Effacer | proprietaire | Production de bois. Une ligne référencée par un mouvement de livraison (`MouvementStockCommercial`, clé NO ACTION) ne peut pas partir tant que la pièce est conservée : la route actuelle refuse alors tout l’effacement (409). | — | — | — | — |
 | `ZoneVerger` | Effacer | proprietaire | Zones de verger. | — | — | — | — |
@@ -384,6 +384,7 @@ Relations d’un modèle conservé vers un modèle effacé, lues dans le schéma
 | `ObservationSante.arbre` | `Arbre` | Cascade | la ligne conservée partirait en cascade |
 | `ObservationSante.parcelle` | `ParcelleGeo` | SetNull | la référence serait mise à nul |
 | `OperationArbre.arbre` | `Arbre` | Cascade | la ligne conservée partirait en cascade |
+| `OperationArbre.lotArbres` | `LotArbres` | NoAction | l’effacement serait refusé par la base |
 | `PhotoAvis.temoignage` | `TemoignageRecolte` | Cascade | la ligne conservée partirait en cascade |
 | `StatutSanitaireElevage.maladie` | `MaladieElevage` | Restrict | l’effacement serait refusé par la base |
 

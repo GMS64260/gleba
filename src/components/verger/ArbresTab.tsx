@@ -12,7 +12,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { ColumnDef } from "@tanstack/react-table"
-import { TreeDeciduous, Leaf, Cherry, Fence, Flower2, Shrub, Grape, CalendarPlus, Copy, Map as MapIcon, MapPin, type LucideIcon } from "lucide-react"
+import { Apple, Wrench, TreeDeciduous, Leaf, Cherry, Fence, Flower2, Shrub, Grape, CalendarPlus, Copy, Map as MapIcon, MapPin, type LucideIcon } from "lucide-react"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { MenuDuplicationArbre } from "@/components/verger/MenuDuplicationArbre"
@@ -39,6 +39,8 @@ import { ReleveGpsDialog } from "@/components/verger/ReleveGpsDialog"
 import { roundCoord } from "@/lib/geolocation"
 import { adequationEspece } from "@/lib/adequation-zone"
 import { demanderRecalculCalendrier } from "@/lib/verger/demande-recalcul"
+import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
+import { requeteNoterSurLot } from "@/lib/verger/noter-sur-lot"
 import { avertissementSuppressionArbre, CONDUITES_ARBRE } from "@/lib/verger/arbre-constants"
 import {
   TYPES_ARBRE,
@@ -484,6 +486,20 @@ export function ArbresTab() {
     }
   }, [toast, selectedEtat])
   const fetchData = useDernierChargeur(chargerArbres)
+
+  const noterSurLot = (onglet: "operations" | "productions", lotId: number) =>
+    updateDashboardSearchParams(requeteNoterSurLot(window.location.search, onglet, lotId), "push")
+
+  // Lien vers un lot (« #lot-3 », calendrier et tâches) : sa carte n'existe
+  // qu'une fois la liste lue. L'ancre est retirée ensuite, elle suivrait sinon
+  // les changements d'onglet.
+  React.useEffect(() => {
+    if (isLoading || lotsArbres.length === 0 || !/^#lot-\d+$/.test(window.location.hash)) return
+    const carte = document.getElementById(window.location.hash.slice(1))
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`)
+    carte?.scrollIntoView({ block: "center" })
+    carte?.focus({ preventScroll: true })
+  }, [isLoading, lotsArbres])
 
   // Retour utilisateur 2026-07-27 — rattacher N arbres sélectionnés à une
   // parcelle en un appel, au lieu de N passages par la fiche arbre.
@@ -1169,15 +1185,20 @@ export function ArbresTab() {
 
       {lotsArbres.length > 0 && (
         <section className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-4" aria-label="Lots d’arbres agrégés">
-          <div><h3 className="font-semibold text-emerald-950">Lots agrégés</h3><p className="text-xs text-emerald-800">Effectifs suivis sans créer de fiches individuelles.</p></div>
+          <div><h3 className="font-semibold text-emerald-950">Lots agrégés</h3><p className="text-xs text-emerald-800">Effectifs suivis sans créer de fiches individuelles. Travaux et récoltes se notent sur le lot entier.</p></div>
           <div className="grid gap-3 md:grid-cols-2">
             {lotsArbres.map((lot) => {
               const saisie = lotDrafts[lot.id] ?? {}
               const draft = { effectif: saisie.effectif ?? String(lot.effectif), parcelleGeoId: saisie.parcelleGeoId ?? lot.parcelleGeoId }
               const noter = (champs: { effectif?: string; parcelleGeoId?: string }) => setLotDrafts((all) => ({ ...all, [lot.id]: { ...all[lot.id], ...champs } }))
               const modifie = draft.effectif !== String(lot.effectif) || draft.parcelleGeoId !== lot.parcelleGeoId
-              return <div key={lot.id} className="space-y-2 rounded-lg border bg-white p-3">
+              return <div key={lot.id} id={`lot-${lot.id}`} tabIndex={-1} className="scroll-mt-24 space-y-2 rounded-lg border bg-white p-3 focus:border-sauge focus:outline-none focus:ring-1 focus:ring-sauge">
                 <p className="font-medium">{lot.nom} · {lot.espece}{lot.variete ? ` ${lot.variete}` : ""}</p>
+                {/* Un lot reçoit travaux et récoltes comme un arbre, en une seule ligne (fiche du 2026-12-27). */}
+                {peutEcrire && <div className="flex flex-wrap gap-2">
+                  <Button size="sm" className="min-h-11" aria-label={`Noter une récolte sur le lot ${lot.nom}`} onClick={() => noterSurLot("productions", lot.id)}><Apple className="mr-1 h-4 w-4" aria-hidden="true" />Noter une récolte</Button>
+                  <Button size="sm" variant="outline" className="min-h-11" aria-label={`Noter un travail sur le lot ${lot.nom}`} onClick={() => noterSurLot("operations", lot.id)}><Wrench className="mr-1 h-4 w-4" aria-hidden="true" />Noter un travail</Button>
+                </div>}
                 {lot.notes && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{lot.notes}</p>}
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <ChampNombre entier aria-label={`Effectif ${lot.nom}`} disabled={!peutEcrire} min="1" step="1" value={draft.effectif} onChange={(e) => noter({ effectif: e.target.value })} />

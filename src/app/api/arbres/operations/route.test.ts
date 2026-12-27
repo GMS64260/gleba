@@ -29,7 +29,7 @@ vi.mock("@/lib/auto-compta", () => ({
 import { GET, POST } from "./route"
 import { GET as LIRE_UNE } from "./[id]/route"
 import { clearKpiCache, getCached, setCached } from "@/lib/kpi/cache"
-import { filtreArbresVivants, filtreOperationsArbresVisibles } from "@/lib/verger/arbres-vivants"
+import { filtreCiblesVivantes, filtreOperationsArbresVisibles } from "@/lib/verger/arbres-vivants"
 import { whereOperationsArbreAnnee } from "@/lib/verger/annee-operation"
 
 const request = (body: unknown) =>
@@ -172,7 +172,7 @@ describe("GET /api/arbres/operations — année (QA 2026-10-19)", () => {
 
   it("sans année, ou avec annee=all, rend toutes les années (Calendrier à faire, registre phyto)", async () => {
     await get("?fait=false")
-    expect(mocks.operationFindMany.mock.calls[0][0].where).toEqual({ userId: "user-1", fait: false, arbre: filtreArbresVivants("user-1"), AND: [filtreOperationsArbresVisibles("user-1")] })
+    expect(mocks.operationFindMany.mock.calls[0][0].where).toEqual({ userId: "user-1", fait: false, AND: [filtreOperationsArbresVisibles("user-1"), filtreCiblesVivantes("user-1")] })
     await get("?annee=all")
     expect(mocks.operationFindMany.mock.calls[1][0].where).toEqual({ userId: "user-1", AND: [filtreOperationsArbresVisibles("user-1")] })
   })

@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { normaliserDateApi } from '@/lib/validations/date-api'
@@ -5,6 +6,7 @@ import { snapshotStatutBio, STATUTS_BIO } from '@/lib/statut-bio'
 import { prochainNumeroLotVerger } from './numero-lot'
 import { alerteSaisonRecolteArbre, chargerPeriodesRecolteVarietes } from './saison-recolte-arbre'
 import { avertissementsDarFruit } from './dar'
+import { lireEffectifConcerne, lireRefCible, SELECT_LOT_CIBLE, type RefCible } from './cible'
 import { ErreurVerger } from './erreur'
 import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
 import { exigerDateRecolteArbre } from './date-recolte-arbre'
@@ -33,11 +35,37 @@ export function quantiteLotApi(valeur: unknown, champ: string): number | null {
   return n === 0 ? null : n
 }
 
+/** Arbre ou lot d'arbres récolté, relu dans le compte : ce que la récolte en déduit. */
+export interface SourceRecolte {
+  genre: 'arbre' | 'lot'
+  espece: string | null
+  especeId: string | null
+  variete: string | null
+  datePlantation: Date | null
+  parcelleGeoId: string | null
+  zoneId: number | null
+  /** Arbres du lot ; `null` pour un arbre. */
+  effectif: number | null
+}
+
+export async function chargerSourceRecolte(tx: Prisma.TransactionClient, userId: string, cible: RefCible): Promise<SourceRecolte> {
+  if (cible.lotArbresId != null) {
+    const lot = await tx.lotArbres.findFirst({ where: { id: cible.lotArbresId, userId },
+      select: { espece: true, variete: true, datePlantation: true, parcelleGeoId: true, effectif: true } })
+    if (!lot) throw new ErreurVerger('Lot d’arbres introuvable.', 404, 'lotArbresId')
+    return { ...lot, genre: 'lot', especeId: null, zoneId: null }
+  }
+  const arbre = await tx.arbre.findFirst({ where: { id: cible.arbreId, userId },
+    select: { espece: true, especeId: true, variete: true, datePlantation: true, parcelleGeoId: true, zoneId: true } })
+  if (!arbre) throw new ErreurVerger('Arbre non trouvé.', 404, 'arbreId')
+  return { ...arbre, genre: 'arbre', effectif: null }
+}
+
 /** Point d'entrée commun au formulaire et aux outils de l'assistant. */
 export async function creerRecolteFruit(userId: string, saisie: Record<string, unknown>) {
   if (!saisie || typeof saisie !== 'object' || Array.isArray(saisie)) throw new ErreurVerger('Données invalides.')
-  const arbreId = Number(saisie.arbreId)
-  if (!Number.isInteger(arbreId) || arbreId <= 0) throw new ErreurVerger("L'arbre est requis.", 400, 'arbreId')
+  const cible = lireRefCible(saisie)
+  if (!cible) throw new ErreurVerger("Choisissez l'arbre ou le lot d'arbres récolté.", 400, 'arbreId')
   if (typeof saisie.quantite !== 'number' || !Number.isFinite(saisie.quantite) || saisie.quantite <= 0) throw new ErreurVerger('La quantité doit être supérieure à zéro.', 400, 'quantite')
   const quantite = saisie.quantite
   const prixKg = prixFruitApi(saisie.prixKg, 'prixKg')
@@ -55,30 +83,28 @@ export async function creerRecolteFruit(userId: string, saisie: Record<string, u
   if (bioSaisi && !(STATUTS_BIO as readonly string[]).includes(bioSaisi)) throw new ErreurVerger('Statut bio invalide.', 400, 'statutBioSnapshot')
   return prisma.$transaction(async tx => {
     await verrouillerStockCommercial(tx, userId)
-    const arbre = await tx.arbre.findFirst({ where: { id: arbreId, userId }, include: {
-      parcelleGeo: { select: { id: true, nom: true, statutBio: true, dateDebutConversion: true } },
-    } })
-    if (!arbre) throw new ErreurVerger('Arbre non trouvé.', 404, 'arbreId')
-    exigerDateRecolteArbre(date, arbre.datePlantation)
-    const parcelleId = texte('parcelleId') ?? arbre.parcelleGeo?.id ?? null
+    const source = await chargerSourceRecolte(tx, userId, cible)
+    exigerDateRecolteArbre(date, source.datePlantation, source.genre)
+    const effectifConcerne = source.effectif == null ? null : lireEffectifConcerne(saisie.effectifConcerne, source.effectif)
+    const parcelleId = texte('parcelleId') ?? source.parcelleGeoId
     const parcelle = parcelleId ? await tx.parcelleGeo.findFirst({ where: { id: parcelleId, userId },
       select: { id: true, nom: true, statutBio: true, dateDebutConversion: true } }) : null
     if (parcelleId && !parcelle) throw new ErreurVerger('Parcelle non trouvée.', 400, 'parcelleId')
-    const zone = arbre.zoneId ? await tx.zoneVerger.findFirst({ where: { id: arbre.zoneId, userId }, select: { statutBio: true, dateDebutConversion: true } }) : null
-    const sourceBio = parcelleId && parcelleId !== arbre.parcelleGeoId ? parcelle : zone ?? parcelle
+    const zone = source.zoneId ? await tx.zoneVerger.findFirst({ where: { id: source.zoneId, userId }, select: { statutBio: true, dateDebutConversion: true } }) : null
+    const sourceBio = parcelleId && parcelleId !== source.parcelleGeoId ? parcelle : zone ?? parcelle
     const statutBioSnapshot = bioSaisi ?? (sourceBio ? snapshotStatutBio(sourceBio.statutBio, sourceBio.dateDebutConversion, date) : null)
     const avertissements: string[] = []
     if (!parcelleId) avertissements.push("Cet arbre n'est rattaché à aucune parcelle : le lot porte NA. Choisissez sa parcelle d'origine pour compléter la traçabilité.")
-    const doublon = await tx.recolteArbre.findFirst({ where: { userId, arbreId, quantite, createdAt: { gte: new Date(Date.now() - 15 * 60_000) } }, select: { id: true } })
+    const doublon = await tx.recolteArbre.findFirst({ where: { userId, ...cible, quantite, createdAt: { gte: new Date(Date.now() - 15 * 60_000) } }, select: { id: true } })
     if (doublon) avertissements.push('Une récolte identique a été enregistrée récemment. Pour une correction, modifiez la première récolte.')
-    const periodes = await chargerPeriodesRecolteVarietes(tx, userId, [arbre])
-    const saison = alerteSaisonRecolteArbre({ espece: arbre.espece, variete: periodes.get(arbre), date })
-    const warnings = [...(saison ? [saison.message] : []), ...await avertissementsDarFruit(tx, userId, arbreId, parcelleId, date)]
-    const numLot = texte('numLot') ?? await prochainNumeroLotVerger(tx, userId, { date, parcelleNom: parcelle?.nom ?? null, espece: arbre.espece })
-    const recolte = await tx.recolteArbre.create({ data: { userId, arbreId, quantite, date, prixKg, datePeremption,
+    const periodes = await chargerPeriodesRecolteVarietes(tx, userId, [source])
+    const saison = alerteSaisonRecolteArbre({ espece: source.espece, variete: periodes.get(source), date })
+    const warnings = [...(saison ? [saison.message] : []), ...await avertissementsDarFruit(tx, userId, cible, parcelleId, date)]
+    const numLot = texte('numLot') ?? await prochainNumeroLotVerger(tx, userId, { date, parcelleNom: parcelle?.nom ?? null, espece: source.espece })
+    const recolte = await tx.recolteArbre.create({ data: { userId, ...cible, effectifConcerne, quantite, date, prixKg, datePeremption,
       qualite: texte('qualite'), notes: texte('notes'), statut: 'en_stock', parcelleId, numLot, statutBioSnapshot,
       categorieCommerciale: texte('categorieCommerciale'), destinationCommerce: texte('destinationCommerce'), conditionnement: texte('conditionnement'),
-    }, include: { arbre: { select: { id: true, nom: true, type: true } }, parcelle: { select: { id: true, nom: true } } } })
+    }, include: { arbre: { select: { id: true, nom: true, type: true } }, lotArbres: { select: SELECT_LOT_CIBLE }, parcelle: { select: { id: true, nom: true } } } })
     return { ...recolte, ...(warnings.length ? { warnings } : {}), ...(avertissements.length ? { avertissements } : {}) }
   })
 }

@@ -1786,6 +1786,10 @@ model LotArbres {
   createdAt      DateTime    @default(now()) @map("created_at")
   updatedAt      DateTime    @default(now()) @updatedAt @map("updated_at")
 
+  /// Travaux et récoltes notés sur le rang entier (`src/lib/verger/cible.ts`).
+  recoltesArbres   RecolteArbre[]
+  operationsArbres OperationArbre[]
+
   /// Version de fiche (`src/lib/api/version-fiche.ts`).
   version Int @default(0)
 
@@ -1803,8 +1807,14 @@ model RecolteArbre {
   id                   Int          @id @default(autoincrement())
   userId               String       @map("user_id")
   user                 User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  arbreId              Int          @map("arbre_id")
-  arbre                Arbre        @relation(fields: [arbreId], references: [id], onDelete: Cascade)
+  /// Cible : un arbre suivi un par un OU un lot d'arbres, jamais les deux
+  /// (contrainte `recoltes_arbres_cible_check`, règle `src/lib/verger/cible.ts`).
+  arbreId              Int?         @map("arbre_id")
+  arbre                Arbre?       @relation(fields: [arbreId], references: [id], onDelete: Cascade)
+  lotArbresId          Int?         @map("lot_arbres_id")
+  lotArbres            LotArbres?   @relation(fields: [lotArbresId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  /// Arbres du lot concernés ce jour-là : l'effectif du lot change ensuite.
+  effectifConcerne     Int?         @map("effectif_concerne")
   date                 DateTime     @default(now()) @map("date")
   quantite             Float        @map("quantite") // kg
   qualite              String?      @map("qualite") // "excellent", "bon", "moyen", "mauvais"
@@ -1836,6 +1846,7 @@ model RecolteArbre {
 
   @@index([userId])
   @@index([arbreId])
+  @@index([lotArbresId])
   @@index([date])
   @@index([statut])
   @@index([factureId])
@@ -1900,8 +1911,14 @@ model OperationArbre {
   id                Int       @id @default(autoincrement())
   userId            String    @map("user_id")
   user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  arbreId           Int       @map("arbre_id")
-  arbre             Arbre     @relation(fields: [arbreId], references: [id], onDelete: Cascade)
+  /// Cible : un arbre suivi un par un OU un lot d'arbres, jamais les deux
+  /// (contrainte `operations_arbres_cible_check`, règle `src/lib/verger/cible.ts`).
+  arbreId              Int?         @map("arbre_id")
+  arbre                Arbre?       @relation(fields: [arbreId], references: [id], onDelete: Cascade)
+  lotArbresId          Int?         @map("lot_arbres_id")
+  lotArbres            LotArbres?   @relation(fields: [lotArbresId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  /// Arbres du lot concernés ce jour-là : l'effectif du lot change ensuite.
+  effectifConcerne     Int?         @map("effectif_concerne")
   date              DateTime  @default(now()) @map("date")
   type              String    @map("type") // "taille", "greffe", "traitement", "fertilisation", "autre"
   description       String?   @map("description")
@@ -1957,6 +1974,7 @@ model OperationArbre {
 
   @@index([userId])
   @@index([arbreId])
+  @@index([lotArbresId])
   @@index([type])
   @@index([fait])
   @@index([datePrevue])

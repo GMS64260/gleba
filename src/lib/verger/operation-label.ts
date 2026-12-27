@@ -1,4 +1,5 @@
 import { dateReferenceOperationArbre, type OperationArbreDatee } from "./annee-operation"
+import { cibleDe, type LigneCiblee } from "./cible"
 
 const OPERATION_LABELS: Record<string, string> = {
   taille: "Taille",
@@ -19,7 +20,7 @@ export function libelleOperationArbre(type: string): string {
  * « Taille, Pommier du fond, 12/02/2026 ». La date distingue deux opérations du
  * même type sur le même arbre.
  */
-export function nomOperationArbre(op: OperationArbreDatee & { type: string; arbre: { nom: string } }): string {
+export function nomOperationArbre(op: OperationArbreDatee & LigneCiblee & { type: string }): string {
   const jour = dateReferenceOperationArbre(op)
-  return [libelleOperationArbre(op.type), op.arbre.nom, jour?.toLocaleDateString("fr-FR")].filter(Boolean).join(", ")
+  return [libelleOperationArbre(op.type), cibleDe(op).libelle, jour?.toLocaleDateString("fr-FR")].filter(Boolean).join(", ")
 }

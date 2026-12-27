@@ -74,6 +74,8 @@ export async function GET() {
         id: true,
         date: true,
         arbreId: true,
+        // Un lot d'arbres porte lui-même sa parcelle.
+        lotArbres: { select: { parcelleGeoId: true } },
         produit: true,
         description: true,
         quantite: true,
@@ -207,7 +209,7 @@ export async function GET() {
     if (!isProduitCuivre(produit)) continue
     traitements.push({
       date: op.date,
-      parcelleId: arbresMap.get(op.arbreId) ?? "__sans_parcelle__",
+      parcelleId: op.lotArbres?.parcelleGeoId ?? (op.arbreId != null ? arbresMap.get(op.arbreId) : null) ?? "__sans_parcelle__",
       surfaceHa: null,
       doseAppliquee: op.quantite,
       uniteDose: op.unite,

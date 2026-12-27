@@ -74,7 +74,7 @@ describe('délai avant récolte des fruits', () => {
       expect(v.traitements[0]).toMatchObject({ produit: 'Fongicide Z', origineDelai: 'defaut_legal' })
       // Lecture bornée à l'exploitation, à l'arbre, aux traitements RÉALISÉS.
       const where = (base.operationArbre.findMany.mock.calls[0] as unknown as [{ where: Record<string, unknown> }])[0].where
-      expect(where).toMatchObject({ userId: 'ferme-a', arbreId: { in: [1] }, type: 'traitement', fait: true })
+      expect(where).toMatchObject({ userId: 'ferme-a', type: 'traitement', fait: true, AND: [{ OR: [{ arbreId: { in: [1] } }, { lotArbresId: { in: [] } }] }] })
     })
 
     it('délai saisi de 14 jours : bloquant ; substance de base sans délai : rappel ; biostimulant : rien', async () => {

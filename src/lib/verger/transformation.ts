@@ -11,6 +11,7 @@ import { dateIsoFacture } from '@/lib/facture-regles'
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { STATUTS_BIO, type StatutBio } from '@/lib/statut-bio'
 import { dateRecolteApi } from './creation-recolte'
+import { SELECT_LOT_CIBLE } from './cible'
 import { ErreurVerger } from './erreur'
 import { messageFruitsPerimes } from './saisie-transformation'
 import { prochainNumeroLotVerger } from './numero-lot'
@@ -139,7 +140,7 @@ export async function listerLotsTransformes(userId: string) {
     where: { userId },
     orderBy: [{ date: 'desc' }, { id: 'desc' }],
     include: {
-      sources: { select: { id: true, quantite: true, unite: true, sourceNom: true, fruit: { select: { id: true, numLot: true, date: true, arbre: { select: { nom: true, espece: true } } } } } },
+      sources: { select: { id: true, quantite: true, unite: true, sourceNom: true, fruit: { select: { id: true, numLot: true, date: true, effectifConcerne: true, arbre: { select: { id: true, nom: true, espece: true } }, lotArbres: { select: SELECT_LOT_CIBLE } } } } },
       _count: { select: { mouvements: true } },
     },
   })
