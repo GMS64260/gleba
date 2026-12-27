@@ -12,7 +12,7 @@ const m = vi.hoisted(() => ({
   session: { user: { id: "ferme-test", role: "USER" } },
   toast: vi.fn(),
 }))
-vi.mock("next/navigation", () => ({ usePathname: () => "/maraichage/especes", useRouter: () => m.router, useParams: () => m.params }))
+vi.mock("next/navigation", () => ({ usePathname: () => "/maraichage/especes", useRouter: () => m.router, useParams: () => m.params, useSearchParams: () => new URLSearchParams(window.location.search) }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: m.session }) }))
 vi.mock("@/hooks/use-toast", () => {
   const rendu = { toast: m.toast }

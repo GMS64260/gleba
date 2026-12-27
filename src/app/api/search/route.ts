@@ -3,7 +3,7 @@
  *
  * GET /api/search?q=carot
  *
- * Sources : Cultures, Planches, Variétés (catalogue partagé), Arbres, Animaux,
+ * Sources : Espèces du catalogue, Cultures, Planches, Variétés (catalogue partagé), Arbres, Animaux,
  * Lots, Clients, Factures, Produits boutique, Parcelles, Soins, Récoltes.
  *
  * Format réponse : { items: SearchItem[] } où SearchItem = {
@@ -15,6 +15,7 @@
  */
 
 import { contientLitteral } from '@/lib/recherche/like'
+import { plusProches } from '@/lib/recherche/pertinence'
 import { idsSansAccent } from '@/lib/recherche/sans-accent.server'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -23,15 +24,20 @@ import { chargerAccesService } from '@/lib/abonnement/serveur'
 import { operationPermise } from '@/lib/abonnement/requetes'
 import { cheminOuvert } from '@/lib/exploitation/modules-chemins'
 import { estVisibleReferentiel, visibiliteReferentiel, type EntreeReferentiel } from '@/lib/referentiel-communaute'
+import { libelleTypeEspece } from '@/lib/validations/espece'
 import { normalizeReferentielKey } from '@/lib/normalize'
 import { formatSurface } from '@/components/parcelles/parcelle-constants'
 import { formatQuantite } from '@/lib/recolte/quantites'
+import { lienFicheEspece, lienVarieteFicheEspece } from '@/lib/especes/fiche-url'
+import { formaterStockGrainesVariete } from '@/lib/stocks/affichage-stock-variete'
 import { UNITES_QUANTITE, type UniteQuantite } from '@/lib/recolte/projection'
 import { nomAnimal, nomLot } from '@/lib/elevage/cible'
 import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
 import { formatMontantDevise } from '@/lib/format-utils'
 
 const TAKE = 8
+/** Espèces et variétés lues avant de garder les plus proches : le référentiel entier en compte quelques centaines. */
+const CANDIDATS = 200
 const SELECT_NOM_VISIBLE = { nom: true, userId: true, partageCommunaute: true } as const
 
 function nomVisible(entree: (EntreeReferentiel & { nom: string | null; espece?: EntreeReferentiel }) | null, userId: string) {
@@ -81,7 +87,14 @@ export async function GET(request: NextRequest) {
   const trouves = await idsSansAccent(userId, q, ['planche', 'arbre', 'animal', 'lot', 'client', 'parcelle', 'facture', 'document', 'soin', 'produit'], TAKE)
   const dans = (ids: string[]) => ({ id: { in: ids.map(Number) } })
 
-  const [cultures, planches, varietes, arbres, animaux, lots, clients, factures, documents, parcelles, soins, recoltes, produitsBout, exploitation] = await Promise.all([
+  const [especes, cultures, planches, varietes, arbres, animaux, lots, clients, factures, documents, parcelles, soins, recoltes, produitsBout, exploitation] = await Promise.all([
+    // Espèces que le compte voit (même règle que les variétés), nom ou clé normalisée.
+    prisma.espece.findMany({
+      where: especeRecherchee,
+      take: CANDIDATS,
+      orderBy: { nom: 'asc' },
+      select: { id: true, nom: true, type: true },
+    }),
     prisma.culture.findMany({
       where: { userId, OR: [
         // Compatibilité des identifiants historiques, en complément des noms visibles.
@@ -107,9 +120,14 @@ export async function GET(request: NextRequest) {
           varieteVisible,
         ],
       },
-      take: TAKE,
+      take: CANDIDATS,
       orderBy: { id: 'asc' },
-      select: { id: true, nom: true, nomNormalise: true, especeId: true },
+      // Stock du compte seul (une ligne au plus : unique userId + variété), lu
+      // dans la même requête que les variétés.
+      select: {
+        id: true, nom: true, nomNormalise: true, especeId: true, espece: { select: { nom: true } },
+        userStocks: { where: { userId }, select: { stockGraines: true, stockNbGraines: true }, take: 1 },
+      },
     }),
     prisma.arbre.findMany({
       where: { userId, OR: [{ nom: like }, { espece: like }, { variete: like }, dans(trouves.arbre)] },
@@ -185,6 +203,15 @@ export async function GET(request: NextRequest) {
   }
 
   const items: SearchItem[] = [
+    // Les espèces d'abord : « tomate » doit proposer l'espèce avant ses variétés.
+    ...plusProches(especes, q, (e) => e.nom ?? e.id, TAKE).map((e): SearchItem => ({
+      id: `espece-${e.id}`,
+      label: e.nom ?? e.id,
+      sub: ['Espèce', libelleTypeEspece(e.type)].filter(Boolean).join(' · '),
+      type: 'Espèce',
+      // Même fiche que le référentiel du verger pour un arbre fruitier.
+      href: lienFicheEspece(e.id),
+    })),
     ...cultures.map((c): SearchItem => ({
       id: `culture-${c.id}`,
       label: `${nomVisible(c.espece, userId) ?? c.especeId ?? '?'}${c.varieteId ? ` — ${nomVisible(c.variete, userId) ?? c.varieteId}` : ''}`,
@@ -200,13 +227,25 @@ export async function GET(request: NextRequest) {
       type: 'Planche',
       href: `/maraichage/planches/${encodeURIComponent(p.id)}`,
     })),
-    ...varietes.map((v): SearchItem => ({
-      id: `variete-${v.id}`,
-      label: v.nom ?? v.id,
-      sub: `Variété (${v.especeId || '?'})`,
-      type: 'Variété',
-      href: `/maraichage/cultures?variete=${encodeURIComponent(v.id)}`,
-    })),
+    ...plusProches(varietes, q, (v) => v.nom ?? v.id, TAKE).map((v): SearchItem => {
+      // Un stock nul n'est pas un stock : rien à afficher.
+      const stock = v.userStocks?.[0]
+      const poids = (stock?.stockGraines ?? 0) > 0 ? stock!.stockGraines : null
+      const nbGraines = (stock?.stockNbGraines ?? 0) > 0 ? stock!.stockNbGraines : null
+      const monStock = poids != null || nbGraines != null
+        ? ` · Mon stock : ${formaterStockGrainesVariete(poids, nbGraines)}`
+        : ''
+      return {
+        id: `variete-${v.id}`,
+        label: v.nom ?? v.id,
+        // Le nom : l'identifiant d'une espèce personnelle est un code technique.
+        sub: `Variété (${v.espece?.nom ?? v.especeId ?? '?'})${monStock}`,
+        type: 'Variété',
+        // La fiche de l'espèce, variété mise en évidence : la liste des cultures
+        // filtrée par variété était vide pour une variété jamais cultivée.
+        href: v.especeId ? lienVarieteFicheEspece(v.especeId, v.id) : `/maraichage/cultures?variete=${encodeURIComponent(v.id)}`,
+      }
+    }),
     ...arbres.map((a): SearchItem => ({
       id: `arbre-${a.id}`,
       label: a.nom || `Arbre #${a.id}`,

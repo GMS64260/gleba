@@ -9,3 +9,17 @@
 export function contientLitteral(texte: string) {
   return { contains: texte.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' as const }
 }
+
+/**
+ * Filtres Prisma « un mot commence par ce texte », au sens littéral : début de
+ * champ, ou texte précédé d'un des séparateurs (espace, tiret, apostrophe par
+ * défaut). À mettre dans un `OR` sur le champ. « marma » trouve « Tomate-Marmande »,
+ * « mande » non.
+ */
+export function debutDeMotLitteral(texte: string, separateurs: readonly string[] = [' ', '-', "'"]) {
+  const echappe = texte.replace(/[\\%_]/g, '\\$&')
+  return [
+    { startsWith: echappe, mode: 'insensitive' as const },
+    ...separateurs.map((s) => ({ contains: `${s}${echappe}`, mode: 'insensitive' as const })),
+  ]
+}
