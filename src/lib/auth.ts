@@ -19,6 +19,7 @@ import { REFUS_CONNEXION, type CodeRefusConnexion } from "./auth-refus"
 import { redirectionApresConnexion } from "./auth-retour"
 import { autoriserEssaiConnexion, solderEssaisConnexion } from "./auth-plafond"
 import { getClientIP } from "./ip-client"
+import { controlerSecondFacteur, type ControleSecondFacteur } from "./double-auth/serveur"
 import { DUREE_SESSION_SECONDES, rappelJwt, rappelSession, versionSession } from "./session-version"
 
 /**
@@ -36,6 +37,16 @@ class RefusConnexion extends CredentialsSignin {
     super()
     this.code = code
   }
+}
+
+/** Refus du second facteur (#12) : motif rendu au formulaire et motif journalisé. */
+const REFUS_SECOND_FACTEUR: Partial<
+  Record<ControleSecondFacteur, { code: CodeRefusConnexion; journal: string | null }>
+> = {
+  // Étape normale de chaque connexion protégée : pas un échec à journaliser.
+  code_requis: { code: REFUS_CONNEXION.CODE_REQUIS, journal: null },
+  code_incorrect: { code: REFUS_CONNEXION.CODE_INCORRECT, journal: "bad_code" },
+  trop_essais: { code: REFUS_CONNEXION.CODE_TROP_ESSAIS, journal: "code_rate_limited" },
 }
 
 /** Extrait l'IP réelle et le user-agent depuis les en-têtes (derrière Caddy) */
@@ -171,7 +182,7 @@ export function glebaAdapter(): Adapter {
  * comparer l'adresse telle que saisie).
  */
 export async function authorizeCredentials(
-  credentials: Partial<Record<"email" | "password", unknown>> | undefined,
+  credentials: Partial<Record<"email" | "password" | "code", unknown>> | undefined,
   request?: Request
 ) {
   if (!credentials?.email || !credentials?.password) {
@@ -227,7 +238,22 @@ export async function authorizeCredentials(
     throw new RefusConnexion(REFUS_CONNEXION.IDENTIFIANTS)
   }
 
+  // Le mot de passe est juste : ces essais n'en devinaient pas un. Soldés avant
+  // le code, sinon des codes faux finiraient en « mot de passe incorrect ».
   solderEssaisConnexion(ipPlafond, email)
+
+  // Second facteur (#12), après le mot de passe seulement. Une panne de lecture
+  // remonte et refuse la connexion : on n'ouvre jamais sans avoir contrôlé.
+  const controle = await controlerSecondFacteur(
+    user.id,
+    typeof credentials.code === "string" ? credentials.code : null,
+  )
+  const refus = REFUS_SECOND_FACTEUR[controle]
+  if (refus) {
+    if (refus.journal) logLogin(email, false, refus.journal, user.id, info)
+    throw new RefusConnexion(refus.code)
+  }
+
   logLogin(email, true, "ok", user.id, info)
 
   return {
@@ -319,6 +345,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       credentials: {
         email: { label: "Email", type: "email" },
         password: { label: "Mot de passe", type: "password" },
+        code: { label: "Code de sécurité", type: "text" },
       },
       authorize: (credentials, request) =>
         authorizeCredentials(credentials, request as Request | undefined),
