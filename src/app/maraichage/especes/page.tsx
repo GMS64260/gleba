@@ -48,6 +48,7 @@ import {
   AVIS_FILTRE_LABELS,
   type AvisFiltre,
 } from "@/lib/especes/filtres"
+import { MentionVariete } from "@/components/referentiel/MentionVariete"
 import { lienVarieteFicheEspece } from "@/lib/especes/fiche-url"
 import { varieteCorrespondante, type VarieteRecherchable } from "@/lib/especes/recherche-varietes"
 import {
@@ -167,11 +168,7 @@ const columns: ColumnDef<EspeceWithRelations>[] = [
             />
           )}
           <span className="font-medium">{espece.nom ?? espece.id}</span>
-          {espece.varieteTrouvee && (
-            <Badge variant="outline" className="text-xs font-normal">
-              variété : {espece.varieteTrouvee.nom ?? espece.varieteTrouvee.id}
-            </Badge>
-          )}
+          <MentionVariete variete={espece.varieteTrouvee} />
           {espece.vivace && (
             <Badge variant="outline" className="text-xs">Vivace</Badge>
           )}
@@ -356,7 +353,7 @@ function EspecesPageContent() {
   const chargerEspeces = React.useCallback(async (estActuelle: () => boolean) => {
     setIsLoading(true)
     try {
-      let url = `/api/especes?page=${pageIndex + 1}&pageSize=${pageSize}&cultureCount=${cultureCount}&avis=1`
+      let url = `/api/especes?page=${pageIndex + 1}&pageSize=${pageSize}&cultureCount=${cultureCount}&avis=1&varietes=1`
       if (selectedType && selectedType !== 'all') {
         url += `&type=${selectedType}`
       }
@@ -695,7 +692,7 @@ function EspecesPageContent() {
           onExport={handleExport}
           onRowClick={handleRowClick}
           onRowEdit={handleEdit}
-          searchPlaceholder="Rechercher une espèce..."
+          searchPlaceholder="Espèce ou variété..."
           emptyMessage={echec
             ? "Les espèces n’ont pas pu être chargées. Utilisez Actualiser pour réessayer."
             : "Aucune espèce ne correspond à ces filtres."}

@@ -26,7 +26,7 @@ export interface EspeceRecherchable {
   id: string
   nom: string | null
   nomLatin?: string | null
-  famille?: { id: string } | null
+  famille?: { id: string; nomFr?: string | null } | null
   varietesVisibles?: VarieteRecherchable[]
 }
 
@@ -50,7 +50,8 @@ function especeCorrespond(espece: EspeceRecherchable, cle: string): boolean {
     contient(espece.nom, cle) ||
     contient(espece.id, cle) ||
     contient(espece.nomLatin, cle) ||
-    contient(espece.famille?.id, cle)
+    contient(espece.famille?.id, cle) ||
+    contient(espece.famille?.nomFr, cle)
   )
 }
 
@@ -78,7 +79,7 @@ export function varieteCorrespondante(espece: EspeceRecherchable, recherche: str
  */
 function rang(espece: EspeceRecherchable, cle: string, parVariete: boolean): number {
   if (parVariete) return 1
-  const debut = [espece.nom, espece.id, espece.nomLatin, espece.famille?.id].some((t) => contientDebutDeMot(t, cle))
+  const debut = [espece.nom, espece.id, espece.nomLatin, espece.famille?.id, espece.famille?.nomFr].some((t) => contientDebutDeMot(t, cle))
   return debut ? 0 : 2
 }
 

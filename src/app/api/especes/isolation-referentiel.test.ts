@@ -85,8 +85,17 @@ describe('GET /api/especes — liste', () => {
 })
 
 describe('GET /api/especes — variétés visibles pour la recherche', () => {
-  it("joint les noms des variétés visibles (id et nom seuls), jamais une variété privée d'un autre compte", async () => {
+  it('ne joint aucune variété à qui ne les demande pas', async () => {
     const corps = await (await LISTE(requete('GET', '/api/especes?pageSize=100'))).json()
+    expect(corps.data.length).toBeGreaterThan(0)
+    for (const e of corps.data) {
+      expect(e).not.toHaveProperty('varietesVisibles')
+      expect(e).not.toHaveProperty('varietes')
+    }
+  })
+
+  it("joint les noms des variétés visibles (id et nom seuls), jamais une variété privée d'un autre compte", async () => {
+    const corps = await (await LISTE(requete('GET', '/api/especes?pageSize=100&varietes=1'))).json()
     const gleba = corps.data.find((e: Ligne) => e.id === 'gleba-1')
     expect(gleba.varietesVisibles).toEqual([
       { id: 'v-gleba-1', nom: 'Variété Entrée Gleba' },

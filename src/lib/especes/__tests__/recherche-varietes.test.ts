@@ -51,6 +51,8 @@ describe("recherche d'une espèce par le nom de ses variétés", () => {
   it("garde la recherche par nom latin et par famille", () => {
     expect(ids(filtrerEspecesParRecherche(toutes, "lycopersicum"))).toEqual(["Tomate"])
     expect(ids(filtrerEspecesParRecherche(toutes, "apiaceae"))).toEqual(["Carotte"])
+    const francais = [{ ...tomate, famille: { id: "Solanaceae", nomFr: "Solanacées" } }, carotte]
+    expect(ids(filtrerEspecesParRecherche(francais, "solanacees"))).toEqual(["Tomate"])
   })
 
   it("une saisie vide renvoie tout, sans variété mise en avant", () => {

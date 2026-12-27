@@ -45,6 +45,8 @@ export async function GET(request: NextRequest) {
     const origine = searchParams.get('origine') // 'perso' | 'gleba' | 'communaute' | null
     // Zone climatique visée (valeur de ZONES_CLIMAT) et filtre avis.
     const zone = searchParams.get('zone')
+    // Noms des variétés, pour les listes où l'on cherche par variété (`?varietes=1`).
+    const avecVarietes = searchParams.get('varietes') === '1'
     const avisFiltre = searchParams.get('avisFiltre')
 
     // Audit Marc Bug #6 — Compteur "Cultures" : par défaut "saison active"
@@ -188,11 +190,9 @@ export async function GET(request: NextRequest) {
           famille: true,
           // Noms seuls, mêmes règles de visibilité que GET /api/varietes : sert à
           // retrouver une espèce par une de ses variétés.
-          varietes: {
-            where: visibiliteReferentiel(me),
-            select: { id: true, nom: true },
-            orderBy: { id: 'asc' },
-          },
+          varietes: avecVarietes
+            ? { where: visibiliteReferentiel(me), select: { id: true, nom: true }, orderBy: { id: 'asc' } }
+            : false,
           _count: {
             select: {
               // Variétés que le compte voit : le total brut comptait aussi les
@@ -228,7 +228,7 @@ export async function GET(request: NextRequest) {
       await chargerSurchargesRendement(me, avecAvis.map((e) => e.id)),
     ).map(({ varietes, ...e }) => ({
       ...masquerEntree(e, me),
-      varietesVisibles: varietes,
+      ...(varietes ? { varietesVisibles: varietes } : {}),
       origine: originePourBadge(e, me),
     }))
 

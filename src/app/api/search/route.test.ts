@@ -348,7 +348,27 @@ describe('espèces du catalogue', () => {
   it('lit un select minimal, plafonné, trié sur le nom', async () => {
     await chercher('abricot')
     const appel = (mocks.db.espece as ReturnType<typeof delegueMemoire>).findMany.mock.calls[0][0] as Record<string, unknown>
-    expect(appel).toMatchObject({ take: 8, orderBy: { nom: 'asc' }, select: { id: true, nom: true, type: true } })
+    expect(appel).toMatchObject({ take: 200, orderBy: { nom: 'asc' }, select: { id: true, nom: true, type: true } })
+  })
+
+  it('garde huit espèces au plus, les plus proches de la saisie même en fin d’alphabet', async () => {
+    mocks.db.espece = delegueMemoire([
+      ...Array.from({ length: 12 }, (_, i) => espece(`Framboise ${i}`, `Bourose ${String(i).padStart(2, '0')}`, 'legume')),
+      espece('Rose', 'Rose', 'fleur'), espece('Tomate rose', 'Tomate rose', 'legume'),
+    ])
+    const trouvees = (await chercher('rose')).filter(i => i.type === 'Espèce').map(i => i.label)
+    expect(trouvees).toHaveLength(8)
+    expect(trouvees.slice(0, 2)).toEqual(['Rose', 'Tomate rose'])
+  })
+
+  it('nomme l’espèce personnelle d’une variété, jamais son identifiant technique', async () => {
+    mocks.db.variete = delegueMemoire([
+      { id: 'cm-var', nom: 'Joie du jardin', nomNormalise: 'joie du jardin', userId: MOI, partageCommunaute: false, especeId: 'cm-esp-moi',
+        espece: { id: 'cm-esp-moi', nom: 'Abricot du compte', userId: MOI, partageCommunaute: false }, userStocks: [] },
+    ] as Ligne[])
+    expect((await chercher('joie')).find(i => i.type === 'Variété')).toEqual(expect.objectContaining({
+      sub: 'Variété (Abricot du compte)', href: '/maraichage/especes/cm-esp-moi?tab=varietes&variete=cm-var',
+    }))
   })
 
   it('traite % comme du texte', async () => {

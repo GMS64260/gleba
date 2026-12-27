@@ -15,6 +15,7 @@
  */
 
 import { contientLitteral } from '@/lib/recherche/like'
+import { plusProches } from '@/lib/recherche/pertinence'
 import { idsSansAccent } from '@/lib/recherche/sans-accent.server'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -35,6 +36,8 @@ import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/d
 import { formatMontantDevise } from '@/lib/format-utils'
 
 const TAKE = 8
+/** Espèces et variétés lues avant de garder les plus proches : le référentiel entier en compte quelques centaines. */
+const CANDIDATS = 200
 const SELECT_NOM_VISIBLE = { nom: true, userId: true, partageCommunaute: true } as const
 
 function nomVisible(entree: (EntreeReferentiel & { nom: string | null; espece?: EntreeReferentiel }) | null, userId: string) {
@@ -88,7 +91,7 @@ export async function GET(request: NextRequest) {
     // Espèces que le compte voit (même règle que les variétés), nom ou clé normalisée.
     prisma.espece.findMany({
       where: especeRecherchee,
-      take: TAKE,
+      take: CANDIDATS,
       orderBy: { nom: 'asc' },
       select: { id: true, nom: true, type: true },
     }),
@@ -117,12 +120,12 @@ export async function GET(request: NextRequest) {
           varieteVisible,
         ],
       },
-      take: TAKE,
+      take: CANDIDATS,
       orderBy: { id: 'asc' },
       // Stock du compte seul (une ligne au plus : unique userId + variété), lu
       // dans la même requête que les variétés.
       select: {
-        id: true, nom: true, nomNormalise: true, especeId: true,
+        id: true, nom: true, nomNormalise: true, especeId: true, espece: { select: { nom: true } },
         userStocks: { where: { userId }, select: { stockGraines: true, stockNbGraines: true }, take: 1 },
       },
     }),
@@ -201,7 +204,7 @@ export async function GET(request: NextRequest) {
 
   const items: SearchItem[] = [
     // Les espèces d'abord : « tomate » doit proposer l'espèce avant ses variétés.
-    ...especes.map((e): SearchItem => ({
+    ...plusProches(especes, q, (e) => e.nom ?? e.id, TAKE).map((e): SearchItem => ({
       id: `espece-${e.id}`,
       label: e.nom ?? e.id,
       sub: ['Espèce', libelleTypeEspece(e.type)].filter(Boolean).join(' · '),
@@ -224,7 +227,7 @@ export async function GET(request: NextRequest) {
       type: 'Planche',
       href: `/maraichage/planches/${encodeURIComponent(p.id)}`,
     })),
-    ...varietes.map((v): SearchItem => {
+    ...plusProches(varietes, q, (v) => v.nom ?? v.id, TAKE).map((v): SearchItem => {
       // Un stock nul n'est pas un stock : rien à afficher.
       const stock = v.userStocks?.[0]
       const poids = (stock?.stockGraines ?? 0) > 0 ? stock!.stockGraines : null
@@ -235,7 +238,8 @@ export async function GET(request: NextRequest) {
       return {
         id: `variete-${v.id}`,
         label: v.nom ?? v.id,
-        sub: `Variété (${v.especeId || '?'})${monStock}`,
+        // Le nom : l'identifiant d'une espèce personnelle est un code technique.
+        sub: `Variété (${v.espece?.nom ?? v.especeId ?? '?'})${monStock}`,
         type: 'Variété',
         // La fiche de l'espèce, variété mise en évidence : la liste des cultures
         // filtrée par variété était vide pour une variété jamais cultivée.
