@@ -292,6 +292,7 @@ export function BugsDashboard({ initialBugs, stats }: Props) {
             <CardTitle className="text-lg">Filtres</CardTitle>
             <a
               href="/api/admin/bugs/export"
+              download
               className="inline-flex items-center gap-2 rounded-md bg-emerald-600 px-3 py-1.5 text-sm text-white hover:bg-emerald-700"
             >
               <Download className="h-4 w-4" />
