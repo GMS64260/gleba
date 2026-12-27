@@ -51,16 +51,22 @@ import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { dateReferenceOperationArbre } from "@/lib/verger/annee-operation"
 import { libelleOperationArbre, nomOperationArbre } from "@/lib/verger/operation-label"
+import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
 import { actionnable, FOCUS_INTERIEUR } from "@/lib/clavier"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
+import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
+import { estTraitementDeLotPrevu, useTraitementLotFait } from "@/components/verger/TraitementLotFait"
 import { delaiTraitementASaisir, type OperationDelai } from "@/lib/verger/delai-traitement"
 
-interface OperationEvent {
+interface OperationEvent extends LigneCiblee {
   id: number
-  arbreId: number
+  arbreId: number | null
+  lotArbresId?: number | null
   type: string
   date: string
   datePrevue: string | null
+  fenetreDebut?: string | null
+  dateLimite?: string | null
   fait: boolean
   /** Opération soldée (abandonnée) : ni faite ni à faire. */
   abandonneeLe?: string | null
@@ -68,8 +74,9 @@ interface OperationEvent {
   produit: string | null
   quantite: number | null
   unite: string | null
+  dar?: number | null
+  notes: string | null
   cout: number | null
-  arbre: { id: number; nom: string; type: string; espece: string }
 }
 
 interface VergerCalendarViewProps {
@@ -140,7 +147,8 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
 
   const [delaiOp, setDelaiOp] = React.useState<OperationDelai | null>(null)
 
-  const handleToggleFait = async (op: OperationEvent) => {
+  const basculerFait = async (op: OperationEvent) => {
+    if (!op.fait && !(await confirmerAvantEcheance([op]))) return
     try {
       const res = await fetch(`/api/arbres/operations/${op.id}`, {
         method: "PUT",
@@ -170,6 +178,13 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
     } catch {
       toast({ variant: "destructive", title: "Erreur" })
     }
+  }
+
+  // Traitement prévu sur un lot : le registre se remplit avant de cocher.
+  const { demander: demanderRegistre, dialogue: traitementFait } = useTraitementLotFait<OperationEvent>((op) => void basculerFait(op))
+  const handleToggleFait = (op: OperationEvent) => {
+    if (estTraitementDeLotPrevu(op)) demanderRegistre(op)
+    else void basculerFait(op)
   }
 
   // Build calendar grid. Mémoïsé sur le mois affiché : un tableau recréé à
@@ -230,6 +245,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
   return (
     <Card>
       <DelaiTraitementDialog operation={delaiOp} onClose={() => setDelaiOp(null)} />
+      {traitementFait}
       <CardHeader className="pb-2">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <CardTitle className="text-lg flex items-center gap-2">
@@ -406,7 +422,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
                                             : ""
                                         }`}
                                       >
-                                        {op.arbre.nom}
+                                        {cibleDe(op).libelle}
                                       </span>
                                       <span className="text-muted-foreground capitalize flex-shrink-0">
                                         {config.label}
@@ -531,7 +547,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
                               op.fait ? "line-through opacity-60" : ""
                             }`}
                           >
-                            {op.arbre.nom}
+                            {cibleDe(op).libelle}
                           </p>
                           <p className="text-sm text-muted-foreground">
                             {config.label}

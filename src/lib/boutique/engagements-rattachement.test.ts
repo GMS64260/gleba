@@ -42,6 +42,7 @@ function base(document: Row | null, facture: Row | null) {
     productionOeuf: { count: async () => 1 },
     lotFromage: { findMany: async () => [] },
     arbre: { findMany: async () => [] },
+    lotArbres: { findMany: async () => [] },
     mouvementStockOeuf: { findMany: async () => [] },
     mouvementStockRuche: { findMany: async () => [] },
     commandeBoutique: { findMany: async () => [] },

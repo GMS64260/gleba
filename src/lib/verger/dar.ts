@@ -1,12 +1,14 @@
 import type { Prisma } from '@prisma/client'
 import { addDays, format, startOfDay, subDays } from 'date-fns'
+import { cibleDe, SELECT_LOT_CIBLE, type RefCible } from './cible'
 import {
   agregerVerdictsDar, darIntervention, HORIZON_DAR_INCONNU_JOURS, natureInterventionDar, natureObservationDar, natureOperationDar, resoudreDar, verdictDar, VERDICT_DAR_LOT_RIEN,
   type CalendrierDar, type DarResolu, type VerdictDarLot,
 } from '@/lib/phyto/delai-avant-recolte'
 
 type Db = Pick<Prisma.TransactionClient, 'observationSante' | 'intervention' | 'operationArbre'>
-type Lot = { id: number; arbreId: number; parcelleId: string | null; date: Date }
+/** Récolte jugée : prise sur un arbre ou sur un lot d'arbres. */
+type Lot = { id: number; arbreId: number | null; lotArbresId: number | null; parcelleId: string | null; date: Date }
 
 const calendrier: CalendrierDar = {
   ajouterJours: (jour, n) => addDays(jour, n).getTime(),
@@ -24,7 +26,9 @@ const calendrier: CalendrierDar = {
 export async function chargerVerdictsDarFruits(db: Db, userId: string, lots: Lot[]) {
   const resultat = new Map<number, VerdictDarLot>()
   if (!lots.length) return resultat
-  const arbres = [...new Set(lots.map(l => l.arbreId))]
+  const arbres = [...new Set(lots.flatMap(l => l.arbreId != null ? [l.arbreId] : []))]
+  const lotsArbres = [...new Set(lots.flatMap(l => l.lotArbresId != null ? [l.lotArbresId] : []))]
+  const surCible = { OR: [{ arbreId: { in: arbres } }, { lotArbresId: { in: lotsArbres } }] }
   const localisation = { OR: [{ arbreId: { in: arbres } },
     { arbreId: null, cultureId: null, plancheId: null, parcelleId: { in: [...new Set(lots.flatMap(l => l.parcelleId ? [l.parcelleId] : []))] } }] }
   const dernierJour = startOfDay(new Date(lots.reduce((max, l) => Math.max(max, l.date.getTime()), 0)))
@@ -34,8 +38,8 @@ export async function chargerVerdictsDarFruits(db: Db, userId: string, lots: Lot
   // seulement sur l'horizon de rappel.
   const recents = { date: { gte: subDays(premierJour, HORIZON_DAR_INCONNU_JOURS + 1) } }
   const [observations, interventions, operations] = await Promise.all([
-    db.observationSante.findMany({ where: { userId, arbreId: { in: arbres }, date, OR: [{ dar: { gt: 0 } }, recents] },
-      select: { arbreId: true, parcelleId: true, date: true, dar: true, produit: true, numAMM: true, methodeTraitement: true } }),
+    db.observationSante.findMany({ where: { userId, date, OR: [{ dar: { gt: 0 } }, recents], AND: [surCible] },
+      select: { arbreId: true, lotArbresId: true, parcelleId: true, date: true, dar: true, produit: true, numAMM: true, methodeTraitement: true } }),
     db.intervention.findMany({ where: { userId, fait: true, date, type: 'traitement_phyto',
       OR: [{ dar: { gt: 0 } }, { dar: null, produitPhytoRef: { darJours: { gt: 0 } } }, recents], AND: [localisation] },
       select: { arbreId: true, parcelleId: true, date: true, dar: true, darIndicatif: true, produitPhyto: true, geste: true, natureProduit: true, numAMM: true, produitPhytoRef: { select: { id: true, darJours: true, nomCommercial: true, classification: true } } } }),
@@ -43,19 +47,25 @@ export async function chargerVerdictsDarFruits(db: Db, userId: string, lots: Lot
     // Verger > Opérations (et par l'assistant) figuraient au registre phyto
     // mais pas ici ; une récolte du lendemain restait vendable sans un mot.
     // Une opération « à faire » (fait = false) n'est pas une application.
-    db.operationArbre.findMany({ where: { userId, arbreId: { in: arbres }, type: 'traitement', fait: true, date, OR: [{ dar: { gt: 0 } }, recents] },
-      select: { arbreId: true, date: true, dar: true, produit: true, natureProduit: true } }),
+    db.operationArbre.findMany({ where: { userId, type: 'traitement', fait: true, date, OR: [{ dar: { gt: 0 } }, recents], AND: [surCible] },
+      select: { arbreId: true, lotArbresId: true, date: true, dar: true, produit: true, natureProduit: true } }),
   ])
-  type Traitement = { arbreId: number | null; parcelleId: string | null; date: Date; dar: DarResolu; produit: string | null; nature: 'amm' | 'sans_amm' | 'sans_produit' }
+  type Traitement = { arbreId: number | null; lotArbresId: number | null; parcelleId: string | null; date: Date; dar: DarResolu; produit: string | null; nature: 'amm' | 'sans_amm' | 'sans_produit' }
   const traitements: Traitement[] = [
-    ...observations.map(o => ({ arbreId: o.arbreId, parcelleId: o.parcelleId, date: o.date, dar: resoudreDar(o.dar, null), produit: o.produit, nature: natureObservationDar(o) })),
-    ...interventions.map(i => ({ arbreId: i.arbreId, parcelleId: i.parcelleId, date: i.date, dar: darIntervention(i),
+    ...observations.map(o => ({ arbreId: o.arbreId, lotArbresId: o.lotArbresId, parcelleId: o.parcelleId, date: o.date, dar: resoudreDar(o.dar, null), produit: o.produit, nature: natureObservationDar(o) })),
+    ...interventions.map(i => ({ arbreId: i.arbreId, lotArbresId: null, parcelleId: i.parcelleId, date: i.date, dar: darIntervention(i),
       produit: i.produitPhytoRef?.nomCommercial ?? i.produitPhyto, nature: natureInterventionDar(i) })),
-    ...operations.map(o => ({ arbreId: o.arbreId, parcelleId: null, date: o.date, dar: resoudreDar(o.dar, null), produit: o.produit, nature: natureOperationDar(o) })),
+    ...operations.map(o => ({ arbreId: o.arbreId, lotArbresId: o.lotArbresId, parcelleId: null, date: o.date, dar: resoudreDar(o.dar, null), produit: o.produit, nature: natureOperationDar(o) })),
   ]
+  // Un traitement vise l'arbre, le lot, ou toute la parcelle. Sans cible, il ne
+  // compte que sur sa parcelle : deux arbres « absents » ne sont pas le même.
+  const concerne = (t: Traitement, lot: Lot) =>
+    t.arbreId != null ? t.arbreId === lot.arbreId
+      : t.lotArbresId != null ? t.lotArbresId === lot.lotArbresId
+        : lot.parcelleId != null && t.parcelleId === lot.parcelleId
   for (const lot of lots) {
     resultat.set(lot.id, agregerVerdictsDar(traitements.flatMap(t => {
-      if (t.arbreId !== lot.arbreId && (t.arbreId != null || !lot.parcelleId || t.parcelleId !== lot.parcelleId)) return []
+      if (!concerne(t, lot)) return []
       return [verdictDar({
         jourTraitement: startOfDay(t.date).getTime(), jourRecolte: startOfDay(lot.date).getTime(),
         dar: t.dar, produit: t.produit, nature: t.nature,
@@ -76,7 +86,7 @@ export async function chargerVerdictsDarTransformes(db: Db & Pick<Prisma.Transac
   if (!ids.length) return resultat
   const sources = await db.mouvementStockCommercial.findMany({
     where: { userId, transformationId: { in: ids }, fruitId: { not: null } },
-    select: { transformationId: true, fruit: { select: { id: true, arbreId: true, parcelleId: true, date: true, numLot: true, arbre: { select: { nom: true } } } } },
+    select: { transformationId: true, fruit: { select: { id: true, arbreId: true, lotArbresId: true, parcelleId: true, date: true, numLot: true, effectifConcerne: true, arbre: { select: { id: true, nom: true } }, lotArbres: { select: SELECT_LOT_CIBLE } } } },
     orderBy: { id: 'asc' },
   })
   const fruits = new Map(sources.flatMap(s => s.fruit ? [[s.fruit.id, s.fruit] as const] : []))
@@ -85,7 +95,7 @@ export async function chargerVerdictsDarTransformes(db: Db & Pick<Prisma.Transac
     const lots = new Set(sources.flatMap(s => s.transformationId === id && s.fruit ? [s.fruit.id] : []))
     const nommes = [...lots].map(fruitId => {
       const fruit = fruits.get(fruitId)!, v = verdicts.get(fruitId) ?? VERDICT_DAR_LOT_RIEN
-      const nommer = (m: string) => `Fruits ${fruit.numLot ? `du lot ${fruit.numLot}` : `de ${fruit.arbre.nom}`} : ${m}`
+      const nommer = (m: string) => `Fruits ${fruit.numLot ? `du lot ${fruit.numLot}` : `de ${cibleDe(fruit).nom}`} : ${m}`
       return { blocages: v.blocages.map(nommer), rappels: v.rappels.map(nommer), traitements: v.traitements }
     })
     const blocages = nommes.flatMap(v => v.blocages), rappels = nommes.flatMap(v => v.rappels)
@@ -101,11 +111,11 @@ export async function chargerAvertissementsDarFruits(db: Db, userId: string, lot
 }
 
 /** Verdict d'une seule récolte de fruits (vente par la fiche). */
-export async function verdictDarFruit(db: Db, userId: string, arbreId: number, parcelleId: string | null, date: Date): Promise<VerdictDarLot> {
-  return (await chargerVerdictsDarFruits(db, userId, [{ id: 0, arbreId, parcelleId, date }])).get(0) ?? VERDICT_DAR_LOT_RIEN
+export async function verdictDarFruit(db: Db, userId: string, cible: RefCible, parcelleId: string | null, date: Date): Promise<VerdictDarLot> {
+  return (await chargerVerdictsDarFruits(db, userId, [{ id: 0, ...cible, parcelleId, date }])).get(0) ?? VERDICT_DAR_LOT_RIEN
 }
 
 /** Le délai porte sur le jour de récolte, même si la vente est ultérieure. */
-export async function avertissementsDarFruit(db: Db, userId: string, arbreId: number, parcelleId: string | null, date: Date) {
-  return (await chargerAvertissementsDarFruits(db, userId, [{ id: 0, arbreId, parcelleId, date }])).get(0) ?? []
+export async function avertissementsDarFruit(db: Db, userId: string, cible: RefCible, parcelleId: string | null, date: Date) {
+  return (await chargerAvertissementsDarFruits(db, userId, [{ id: 0, ...cible, parcelleId, date }])).get(0) ?? []
 }

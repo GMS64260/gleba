@@ -167,13 +167,29 @@ function StatutBadge({ statut, partiel = false }: { statut: BesoinSemence["statu
   }
 }
 
-const baseColumns: ColumnDef<BesoinSemence>[] = [
+// Au téléphone (fiche du 2026-12-27), la première colonne reste fixée à gauche
+// et porte la variété, l'espèce, la surface, le nombre de plants et le statut :
+// le besoin, le stock et la commande se lisent toujours en face de leur nom.
+const GRAND_ECRAN = { className: "hidden md:table-cell" }
+const NOM_FIXE = { className: "max-md:sticky max-md:left-0 max-md:z-10 max-md:w-[7.5rem] max-md:min-w-[7.5rem] max-md:border-r max-md:bg-background max-md:px-1.5" }
+// Trois quantités à côté du nom : la flèche de tri, qui prenait la place d'un mot, attend le grand écran.
+const QUANTITE = { className: "max-md:px-1.5 max-md:text-xs max-md:[&_button>svg]:hidden" }
+
+/** Dose du semis direct, avec son unité. */
+const texteDose = (b: BesoinSemence) =>
+  b.doseSemis === null || b.doseSemis === undefined ? null : `${formatNombre(b.doseSemis, 6)} ${uniteLabel(b.uniteDose)}`
+/** Graines par gramme ; « ~ … est. » quand la valeur vient de l'espèce, pas de la variété. */
+const texteGrainesG = (b: BesoinSemence) =>
+  !b.nbGrainesG ? null : b.nbGrainesGEstime ? `~${b.nbGrainesG.toLocaleString()} est.` : b.nbGrainesG.toLocaleString()
+
+const makeBaseColumns = (appliquerMarge: boolean): ColumnDef<BesoinSemence>[] => [
   {
     // Tri et recherche sur le NOM affiché : l'identifiant d'une espèce ou
     // d'une variété personnelle est un cuid, introuvable par son nom.
     id: "especeId",
     accessorFn: (b) => b.especeNom ?? b.especeId,
     header: "Espèce",
+    meta: GRAND_ECRAN,
     cell: ({ row }) => {
       const b = row.original
       return (
@@ -193,16 +209,40 @@ const baseColumns: ColumnDef<BesoinSemence>[] = [
     id: "varieteId",
     accessorFn: (b) => b.varieteNom ?? b.varieteId ?? "",
     header: "Variété",
-    cell: ({ row }) => row.original.varieteNom ?? row.original.varieteId ?? "-",
+    meta: NOM_FIXE,
+    // Au téléphone, c'est la seule colonne qui nomme la ligne.
+    enableHiding: false,
+    cell: ({ row }) => {
+      const b = row.original
+      const variete = b.varieteNom ?? b.varieteId
+      const espece = b.especeNom ?? b.especeId
+      const dose = b.mode === "graine_directe" ? texteDose(b) : null
+      const grainesG = b.mode === "plant_repique" ? texteGrainesG(b) : null
+      return (
+        <>
+          <span className="hidden md:inline">{variete ?? "-"}</span>
+          <div className="space-y-0.5 [overflow-wrap:anywhere] md:hidden">
+            <div className="font-medium">{variete ?? espece}</div>
+            {variete && <div className="text-xs text-muted-foreground">{espece}</div>}
+            <div className="text-xs text-muted-foreground">{formatNombre(b.surfaceTotale, 1)} m², {formatPlants(b.nbPlants)}</div>
+            {dose && <div className="text-xs text-muted-foreground">Dose {dose}</div>}
+            {grainesG && <div className="text-xs text-muted-foreground">Graines/g {grainesG}</div>}
+            <div className="w-fit"><StatutBadge statut={selonMarge(b, appliquerMarge).statut} partiel={b.besoinPartiel} /></div>
+          </div>
+        </>
+      )
+    },
   },
   {
     accessorKey: "surfaceTotale",
     header: "Surface",
+    meta: GRAND_ECRAN,
     cell: ({ getValue }) => `${formatNombre(getValue() as number, 1)} m²`,
   },
   {
     accessorKey: "nbPlants",
     header: "Nb plants",
+    meta: GRAND_ECRAN,
     cell: ({ getValue }) => (getValue() as number).toLocaleString(),
   },
 ]
@@ -336,18 +376,16 @@ function GrainesTooltip({ b, appliquerMarge }: { b: BesoinSemence; appliquerMarg
 
 function makeGrainesColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[] {
   return [
-    ...baseColumns,
+    ...makeBaseColumns(appliquerMarge),
     {
       accessorKey: "doseSemis",
       header: "Dose",
-      cell: ({ row }) => {
-        const v = row.original.doseSemis
-        if (v === null || v === undefined) return "-"
-        return `${formatNombre(v, 6)} ${uniteLabel(row.original.uniteDose)}`
-      },
+      meta: GRAND_ECRAN,
+      cell: ({ row }) => texteDose(row.original) ?? "-",
     },
     {
       accessorKey: "grainesNecessaires",
+      meta: QUANTITE,
       header: appliquerMarge ? "Graines, avec marge" : "Graines, sans marge",
       cell: ({ row }) => {
         const unites = besoinEnUnites(row.original, appliquerMarge)
@@ -358,16 +396,19 @@ function makeGrainesColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[]
     {
       accessorKey: "stockActuel",
       header: "Stock",
+      meta: QUANTITE,
       cell: ({ row }) => <CelluleStock b={row.original} />,
     },
     {
       accessorKey: "aCommander",
       header: "À commander",
+      meta: QUANTITE,
       cell: ({ row }) => <CelluleACommander b={row.original} appliquerMarge={appliquerMarge} />,
     },
     {
       accessorKey: "statut",
       header: "Statut",
+      meta: GRAND_ECRAN,
       cell: ({ row }) => <StatutBadge statut={selonMarge(row.original, appliquerMarge).statut} partiel={row.original.besoinPartiel} />,
     },
   ]
@@ -375,21 +416,22 @@ function makeGrainesColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[]
 
 function makePlantsColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[] {
   return [
-    ...baseColumns,
+    ...makeBaseColumns(appliquerMarge),
     {
       accessorKey: "nbGrainesG",
       header: "Graines/g",
+      meta: GRAND_ECRAN,
       cell: ({ row }) => {
-        const v = row.original.nbGrainesG
-        if (!v) return "-"
-        // Valeur estimée (fallback espèce, pas saisie sur la variété) → marquée « ~ … est. »
+        const texte = texteGrainesG(row.original)
+        if (!texte) return "-"
         return row.original.nbGrainesGEstime
-          ? <span className="text-muted-foreground" title="Estimation par espèce (graines/g non renseigné sur la variété)">~{v.toLocaleString()} est.</span>
-          : v.toLocaleString()
+          ? <span className="text-muted-foreground" title="Estimation par espèce (graines/g non renseigné sur la variété)">{texte}</span>
+          : texte
       },
     },
     {
       accessorKey: "grainesNecessaires",
+      meta: QUANTITE,
       header: appliquerMarge ? "Graines, avec marge" : "Graines, sans marge",
       cell: ({ row }) => {
         const unites = besoinEnUnites(row.original, appliquerMarge)
@@ -407,16 +449,19 @@ function makePlantsColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
     {
       accessorKey: "stockActuel",
       header: "Stock",
+      meta: QUANTITE,
       cell: ({ row }) => <CelluleStock b={row.original} />,
     },
     {
       accessorKey: "aCommander",
       header: "À commander",
+      meta: QUANTITE,
       cell: ({ row }) => <CelluleACommander b={row.original} appliquerMarge={appliquerMarge} />,
     },
     {
       accessorKey: "statut",
       header: "Statut",
+      meta: GRAND_ECRAN,
       cell: ({ row }) => <StatutBadge statut={selonMarge(row.original, appliquerMarge).statut} partiel={row.original.besoinPartiel} />,
     },
   ]
@@ -455,9 +500,10 @@ const uniteSemence = (nom: string): string => {
 }
 
 const makeCaieuxColumns = (appliquerMarge: boolean): ColumnDef<BesoinSemence>[] => [
-  ...baseColumns,
+  ...makeBaseColumns(appliquerMarge),
   {
     accessorKey: "besoinCaieux",
+    meta: QUANTITE,
     header: appliquerMarge ? "Bulbilles / tubercules nécessaires, marge comprise" : "Bulbilles / tubercules nécessaires, sans marge",
     cell: ({ row }) => {
       const v = selonMarge(row.original, appliquerMarge).unites
@@ -466,12 +512,14 @@ const makeCaieuxColumns = (appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
   },
   {
     accessorKey: "stockUnites",
-    header: "Stock (unités)",
-    cell: ({ getValue }) => (getValue() as number).toLocaleString(),
+    header: "Stock",
+    meta: QUANTITE,
+    cell: ({ row }) => `${row.original.stockUnites.toLocaleString()} ${uniteSemence(row.original.especeNom ?? row.original.especeId)}`,
   },
   {
     accessorKey: "caieuxACommander",
     header: "À commander",
+    meta: QUANTITE,
     cell: ({ row }) => {
       const v = selonMarge(row.original, appliquerMarge).unitesACommander
       return v > 0 ? `${v.toLocaleString()} ${uniteSemence(row.original.especeNom ?? row.original.especeId)}` : "—"
@@ -480,6 +528,7 @@ const makeCaieuxColumns = (appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
   {
     accessorKey: "statut",
     header: "Statut",
+    meta: GRAND_ECRAN,
     cell: ({ row }) => <StatutBadge statut={selonMarge(row.original, appliquerMarge).statut} partiel={row.original.besoinPartiel} />,
   },
 ]

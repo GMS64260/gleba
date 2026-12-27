@@ -86,6 +86,13 @@ describe('computeCoutsProduction — coûts et revenus', () => {
     mocks.getKpiCompta.mockResolvedValue({ revenusYtd: 1234.56, depensesYtd: 999.99, revenusParModuleYtd: { parModule: { potager: 0, verger: 450, elevage: 0 } } })
   })
 
+  // Fiche du 2026-12-27 : le formulaire du verger note un temps total en heures, lu nulle part.
+  it('compte le temps du verger noté en heures, une seule fois si une durée existe aussi', async () => {
+    const op = { cout: null, arbre, dureeMinutes: null, nbPersonnes: 1, tempsHeures: null }
+    mocks.operationArbreFindMany.mockResolvedValue([{ ...op, tempsHeures: 2 }, { ...op, dureeMinutes: 30, nbPersonnes: 2 }, { ...op, tempsHeures: 1, dureeMinutes: 60 }])
+    expect((await computeCoutsProduction('user-1', YEAR)).parModule.verger.heures).toBe(4)
+  })
+
   it.each(['EUR', null] as const)('refuse une écriture %s sur une ferme XPF avant les sommes analytiques', async monnaie => {
     mocks.getKpiCompta.mockResolvedValue({ deviseCourante: 'XPF', revenusYtd: 100,
       revenusYtdParDevise: [{ monnaie, total: 100, count: 1 }], depensesYtdParDevise: [],

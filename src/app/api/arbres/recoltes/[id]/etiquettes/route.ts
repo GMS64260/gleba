@@ -4,6 +4,7 @@ import prisma from "@/lib/prisma"
 import { numeroLotRecolte } from "@/lib/etiquettes/caisse"
 import { repondreEtiquettes } from "@/lib/etiquettes/reponse"
 import { jourCivilStocke } from "@/lib/jour-civil"
+import { cibleDe, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { nomDuFruit } from "@/lib/verger/nom-fruit"
 
 /** GET /api/arbres/recoltes/[id]/etiquettes : étiquettes de caisses d'une récolte de fruits. */
@@ -15,13 +16,15 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         id: true, date: true, prixKg: true, statutBioSnapshot: true, numLot: true, categorieCommerciale: true,
         parcelle: { select: { nom: true } },
         arbre: { select: { id: true, nom: true, espece: true, variete: true } },
+        lotArbres: { select: SELECT_LOT_CIBLE },
       },
     })
     if (!recolte) return null
-    const espece = recolte.arbre.espece || recolte.arbre.nom
+    const cible = cibleDe(recolte)
+    const espece = cible.espece || cible.nom
     return {
       produit: nomDuFruit(espece),
-      variete: recolte.arbre.variete,
+      variete: cible.variete,
       categorie: recolte.categorieCommerciale,
       // Le verger numérote déjà ses lots, à la main ou tout seul.
       numeroLot: recolte.numLot?.trim() || numeroLotRecolte({ id: recolte.id, date: recolte.date, planche: recolte.parcelle?.nom, espece }),
@@ -29,7 +32,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       unite: "kg",
       prix: recolte.prixKg,
       statutBio: recolte.statutBioSnapshot,
-      chemin: `/verger/${recolte.arbre.id}`,
+      chemin: cible.href,
     }
   })
 }

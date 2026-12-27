@@ -38,6 +38,7 @@ vi.mock("@/components/exploitation/ZoneSaisie", async (importOriginal) => ({ ...
 
 import InterventionsPage from "@/app/interventions/page"
 import { SanteTab } from "@/components/verger/SanteTab"
+import { ChampCible } from "@/components/verger/ChoixCible"
 import { DarField } from "./DarField"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { MotifRectificationField } from "./MotifRectificationField"
@@ -58,13 +59,17 @@ function change(element: Element, value: string) {
   const onChange = element.props.onChange as (event: { target: { value: string } }) => void
   onChange({ target: { value } })
 }
+/** L'arbre 7, dans la liste des arbres et des lots. */
+function choisirArbre(root: ReactNode) {
+  ;(find(root, (e) => e.type === ChampCible).props.onChange as (valeur: string) => void)("7")
+}
 function rerender(component: () => ReactNode) {
   hooks.index = 0
   return component()
 }
 function subTab(name: string): () => ReactNode {
   const element = find(SanteTab(), (e) => typeof e.type === "function" && e.type.name === name)
-  return element.type as () => ReactNode
+  return () => (element.type as (props: Props) => ReactNode)(element.props)
 }
 const observation = {
   id: 41, arbreId: 7, date: "2026-01-02T00:00:00.000Z", type: "maladie",
@@ -181,7 +186,7 @@ describe("Observation santé", () => {
   const component = subTab("ObservationsSubTab")
   function creer() {
     let root = rerender(component)
-    change(find(root, (e) => e.props.name === "arbreId"), "7")
+    choisirArbre(root)
     root = rerender(component)
     change(find(root, (e) => e.props.name === "type"), "maladie")
     root = rerender(component)
@@ -196,7 +201,7 @@ describe("Observation santé", () => {
   it("modification d’un traitement : motif requis et transmis", async () => {
     rerender(component)
     hooks.states[0] = [observation]
-    hooks.states[2] = false
+    hooks.states[3] = false
     let root = rerender(component)
     // Le bouton Modifier contient le crayon ; son gestionnaire réel ouvre la fiche.
     const button = find(root, (e) => typeof e.props.onClick === "function" && elements(e.props.children).some((c) => c.props.className === "h-4 w-4 text-lime-600"))
@@ -217,7 +222,7 @@ describe("Observation santé", () => {
   it("une ancienne observation datée de l’avenir reste corrigeable : le champ date accepte sa date", () => {
     rerender(component)
     hooks.states[0] = [{ ...observation, date: "2999-05-04T00:00:00.000Z" }]
-    hooks.states[2] = false
+    hooks.states[3] = false
     const champDate = () => find(rerender(component), (e) => e.props.id === "sante-date")
     expect(String(champDate().props.max) < "2999-01-01").toBe(true)
     ;(find(rerender(component), (e) => typeof e.props.onClick === "function" && elements(e.props.children).some((c) => c.props.className === "h-4 w-4 text-lime-600")).props.onClick as () => void)()
@@ -229,7 +234,7 @@ describe("Registre phyto du verger", () => {
   const component = subTab("RegistrePhytoSubTab")
   it.each(["", "0"])("ajout purin/décoction : DAR visible avec aide et saisie %j envoyée", async (dar) => {
     let root = rerender(component)
-    change(find(root, (e) => e.props.name === "arbreId"), "7")
+    choisirArbre(root)
     root = rerender(component)
     // Le second formulaire est l’ajout ; le premier est l’édition.
     const addForm = elements(root).filter((e) => e.type === "form")[1]

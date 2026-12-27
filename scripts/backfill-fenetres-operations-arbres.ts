@@ -88,6 +88,8 @@ async function main() {
       fait: false,
       abandonneeLe: null,
       datePrevue: { not: null },
+      // Le calendrier se génère par arbre : un lot n'en porte pas.
+      arbreId: { not: null },
       ...(userId ? { userId } : {}),
     },
     select: {
@@ -110,9 +112,11 @@ async function main() {
   aujourdhui.setHours(0, 0, 0, 0)
 
   for (const operation of operations) {
+    const { arbreId, arbre } = operation
+    if (arbreId === null || !arbre) continue
     stats.examinees++
 
-    const espece = operation.arbre.espece
+    const espece = arbre.espece
     const profile = espece ? findTreeCareProfile(espece) : null
     if (!profile) {
       stats.profilIntrouvable++
@@ -142,7 +146,7 @@ async function main() {
     const fenetre = fenetreOperationCare(
       opProfil,
       anneeFenetre,
-      operation.arbre.variete
+      arbre.variete
     )
 
     // Réétalement : seulement vers l'avenir, et seulement si la date porte la
@@ -156,7 +160,7 @@ async function main() {
         fenetre.moisAncrage,
         0
       ).getDate()
-      const decalage = ((operation.arbreId % joursDansMois) + joursDansMois) % joursDansMois
+      const decalage = ((arbreId % joursDansMois) + joursDansMois) % joursDansMois
       const candidate = new Date(
         fenetre.anneeAncrage,
         fenetre.moisAncrage - 1,

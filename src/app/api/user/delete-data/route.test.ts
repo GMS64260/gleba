@@ -59,9 +59,13 @@ function transactionComplete() {
     planche: compteur(),
     objetJardin: compteur(),
     arbre: compteur(),
+    recolteArbre: compteur(),
+    operationArbre: compteur(),
+    lotArbres: compteur(),
     note: compteur(),
     commandeClient: compteur(),
-    productionBois: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn() },
+    observationSante: compteur(),
+    productionBois: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn(), updateMany: vi.fn() },
     mouvementStockCommercial: compteur(),
     lotTransforme: compteur(),
     actionApplication: compteur(),
@@ -105,7 +109,7 @@ describe("DELETE /api/user/delete-data — compte réel", () => {
     expect(res.status).toBe(200)
     const json = await res.json()
     expect(json.success).toBe(true)
-    expect(json.message).toBe("28 enregistrements supprimés")
+    expect(json.message).toBe("30 enregistrements supprimés")
     expect(mocks.transaction).toHaveBeenCalledTimes(1)
   })
 
@@ -119,6 +123,15 @@ describe("DELETE /api/user/delete-data — compte réel", () => {
     expect(mocks.connecteursDelete).toHaveBeenCalledWith({ where: { userId: "u1" } })
     // Sorties de stock effacées, comptages remis à zéro sans toucher aux réglages de l'espèce.
     expect(tx.consommation.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } })
+    // Les lots d'arbres, après leurs récoltes et leurs travaux : leur clé ne cascade pas.
+    for (const table of [tx.recolteArbre, tx.operationArbre, tx.observationSante]) {
+      expect(table.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1", lotArbresId: { not: null } } })
+      expect(table.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(tx.lotArbres.deleteMany.mock.invocationCallOrder[0])
+    }
+    // Leur bois reste au compte, détaché avant eux.
+    expect(tx.productionBois.updateMany).toHaveBeenCalledWith({ where: { userId: "u1", lotArbresId: { not: null } }, data: { lotArbresId: null, effectifConcerne: null } })
+    expect(tx.productionBois.updateMany.mock.invocationCallOrder[0]).toBeLessThan(tx.lotArbres.deleteMany.mock.invocationCallOrder[0])
+    expect(tx.lotArbres.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } })
     // Ce que les applications connectées ont noté cite ces données.
     expect(tx.actionApplication.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } })
     expect(tx.userStockEspece.updateMany).toHaveBeenCalledWith({
@@ -141,7 +154,7 @@ describe("DELETE /api/user/delete-data — compte réel", () => {
     expect(mocks.executeRaw.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.connecteursDelete.mock.invocationCallOrder[0])
     const json = await res.json()
     expect(json.details.mesuresCapteurs).toBe(LOT_SUPPRESSION_MESURES + 7)
-    expect(json.message).toBe(`${28 + LOT_SUPPRESSION_MESURES + 7} enregistrements supprimés`)
+    expect(json.message).toBe(`${30 + LOT_SUPPRESSION_MESURES + 7} enregistrements supprimés`)
   })
 
   it("une panne de la base laisse les capteurs et leurs mesures en place", async () => {

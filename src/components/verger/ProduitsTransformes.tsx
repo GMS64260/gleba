@@ -24,10 +24,11 @@ import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { EchecChargement } from "./EchecChargement"
 import { todayLocalISO, formatNombre } from "@/lib/format-utils"
 import { recolteArbreAVenir } from "@/lib/verger/statut-recolte-arbre"
+import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
 import { lignesTransformation, nombreSaisi, refusFruitsPerimes } from "@/lib/verger/saisie-transformation"
 import { UNITES_PRODUIT_TRANSFORME, TAUX_TVA_PRODUIT_TRANSFORME } from "@/lib/verger/transformation-options"
 
-interface LotFruit {
+interface LotFruit extends LigneCiblee {
   id: number
   date: string
   quantite: number
@@ -37,7 +38,6 @@ interface LotFruit {
   datePeremption?: string | null
   /** Délai avant récolte : le produit obtenu en garde le blocage. */
   warnings?: string[]
-  arbre: { nom: string; espece?: string | null }
 }
 
 interface LotTransforme {
@@ -54,7 +54,7 @@ interface LotTransforme {
   statutBioSnapshot: string | null
   notes: string | null
   annulable: boolean
-  sources: { id: string; quantite: number; unite: string; sourceNom: string; fruit: { id: number; numLot: string | null; date: string; arbre: { nom: string; espece: string | null } } | null }[]
+  sources: { id: string; quantite: number; unite: string; sourceNom: string; fruit: { id: number; numLot: string | null; date: string } & LigneCiblee | null }[]
   /** Délai avant récolte de ses fruits. */
   warnings?: string[]
 }
@@ -64,7 +64,7 @@ const PRODUITS_SUGGERES = ["Jus", "Compote", "Confiture", "Cidre", "Purée", "Fr
 const nombre = nombreSaisi
 const disponible = (lot: LotFruit) => lot.stockDisponibleCommercial ?? lot.quantite
 const nomLotFruit = (lot: LotFruit) =>
-  `${lot.arbre.espece || lot.arbre.nom} · ${lot.arbre.nom} · ${new Date(lot.date).toLocaleDateString("fr-FR")}${lot.numLot ? ` · ${lot.numLot}` : ""}`
+  `${cibleDe(lot).espece || cibleDe(lot).nom} · ${cibleDe(lot).nom} · ${new Date(lot.date).toLocaleDateString("fr-FR")}${lot.numLot ? ` · ${lot.numLot}` : ""}`
 
 function formulaireVierge(lotInitialId?: number | null) {
   return {
@@ -131,7 +131,7 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
   // Chaque lot est jugé à la date de transformation saisie, pas à aujourd'hui.
   const perimes = form.sources.map(s => {
     const lot = lots.find(l => String(l.id) === s.fruitId)
-    return refusFruitsPerimes(lot && { ...lot, nom: lot.numLot ?? `de ${lot.arbre.nom}` }, form.date)
+    return refusFruitsPerimes(lot && { ...lot, nom: lot.numLot ?? `de ${cibleDe(lot).nom}` }, form.date)
   })
   const lotRefuse = (i: number) => perimes[i] != null || (refus?.index === i && refus.champ === "fruitId")
 
@@ -374,7 +374,7 @@ export function ProduitsTransformesSubTab() {
                     </TableCell>
                     <TableCell className="text-sm">
                       {lot.sources.map(s => (
-                        <div key={s.id}>{fmt(s.quantite)} {s.unite} · {s.fruit ? `${s.fruit.arbre.espece || s.fruit.arbre.nom} (${s.fruit.numLot ?? s.sourceNom})` : s.sourceNom}</div>
+                        <div key={s.id}>{fmt(s.quantite)} {s.unite} · {s.fruit ? `${cibleDe(s.fruit).espece || cibleDe(s.fruit).nom} (${s.fruit.numLot ?? s.sourceNom})` : s.sourceNom}</div>
                       ))}
                     </TableCell>
                     <TableCell>{lot.datePeremption ? new Date(lot.datePeremption).toLocaleDateString("fr-FR") : "-"}</TableCell>

@@ -397,6 +397,8 @@ export function DataTable<TData, TValue>({
                     return (
                       <DropdownMenuCheckboxItem
                         key={column.id}
+                        // Colonne réservée au grand écran : la cocher au téléphone ne l'afficherait pas.
+                        className={/\bhidden md:table-cell\b/.test(column.columnDef.meta?.className ?? "") ? "max-md:hidden" : undefined}
                         checked={column.getIsVisible()}
                         onCheckedChange={(value) => column.toggleVisibility(!!value)}
                       >

@@ -44,6 +44,8 @@ import { nomAnimal, nomLot } from '@/lib/elevage/cible'
 import type { Prisma } from '@prisma/client'
 import type { ZodError } from 'zod'
 import { formatNombre } from '@/lib/format-utils'
+import { filtreOperationsArbresVisibles } from '@/lib/verger/arbres-vivants'
+import { cibleDe, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
 
 /**
  * Un refus de validation nomme le champ fautif : « Données invalides » seul
@@ -391,12 +393,14 @@ export async function GET(request: NextRequest) {
     }))
 
     // === 5. Operations arbres ===
+    // Même liste que Verger > Opérations : un travail prévu sur un arbre mort ou
+    // un lot clos n'attend plus rien.
     const opsArbres = await prisma.operationArbre.findMany({
       where: {
-        userId,
+        ...filtreOperationsArbresVisibles(userId),
         date: periode,
       },
-      include: { arbre: true },
+      include: { arbre: { select: { id: true, nom: true } }, lotArbres: { select: SELECT_LOT_CIBLE } },
     })
 
     const arbreEntries = opsArbres.map((op) => ({
@@ -406,7 +410,7 @@ export async function GET(request: NextRequest) {
       cultureId: null,
       plancheId: null,
       arbreId: op.arbreId,
-      description: `${op.description || op.type} - ${op.arbre?.nom || 'Arbre #' + op.arbreId}`,
+      description: `${op.description || op.type} - ${cibleDe(op).libelle}`,
       dureeMinutes: null,
       nbPersonnes: null,
       coutMainOeuvre: null,

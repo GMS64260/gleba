@@ -5,6 +5,8 @@
  */
 
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
+import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
+import { estTraitementDeLotPrevu, useTraitementLotFait } from "@/components/verger/TraitementLotFait"
 import { delaiTraitementASaisir, type OperationDelai } from "@/lib/verger/delai-traitement"
 import * as React from "react"
 import Link from "next/link"
@@ -49,6 +51,8 @@ import { kpiCardClass, kpiSubtleClass } from "@/lib/kpi-theme"
 import { LigneRegistre } from "@/components/accueil/LigneRegistre"
 import { PastilleEtat, type EtatRegistre } from "@/components/accueil/PastilleEtat"
 import { libelleOperationArbre } from "@/lib/verger/operation-label"
+import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
+import { LienCible } from "@/components/verger/ChoixCible"
 import { libellePoidsBois, libelleVolumeBois } from "@/lib/verger/production-bois"
 import { formatNombre } from "@/lib/format-utils"
 import { confirmDialog } from "@/lib/global-dialog"
@@ -110,17 +114,23 @@ interface DashboardArbresData {
   }
 }
 
-interface OperationArbre {
+interface OperationArbre extends LigneCiblee {
   id: number
-  arbreId: number
+  arbreId: number | null
+  lotArbresId?: number | null
   type: string
   description: string | null
+  produit: string | null
+  quantite: number | null
+  unite: string | null
+  dar?: number | null
+  notes: string | null
+  cout?: number | null
   datePrevue: string | null
   fenetreDebut: string | null
   dateLimite: string | null
   abandonneeLe: string | null
   fait: boolean
-  arbre: { id: number; nom: string; type: string; parcelleGeo?: { nom: string } | null }
 }
 
 type Lot = LotOperations<OperationArbre>
@@ -227,26 +237,22 @@ function LotCard({
       {deplie && (
         <div className="border-t border-lin-doux px-3 py-1">
           <ul className="divide-y divide-lin-doux">
-            {lot.operations.slice(0, MAX_ARBRES_DEPLIES).map((operation) => (
-              <li key={operation.id} className="flex items-center justify-between gap-2 py-1">
-                <Link
-                  href={`/verger/${operation.arbre.id}`}
-                  className="min-w-0 truncate text-sm hover:underline"
-                >
-                  {operation.arbre.nom}
-                </Link>
+            {lot.operations.slice(0, MAX_ARBRES_DEPLIES).map((operation) => {
+              const cible = cibleDe(operation)
+              return <li key={operation.id} className="flex items-center justify-between gap-2 py-1">
+                <LienCible ligne={operation} className="min-w-0 truncate text-sm hover:underline" />
                 {peutEcrire && <button
                   type="button"
                   className={CLASSES_FAIT_ARBRE}
                   disabled={occupe}
-                  aria-label={`Fait pour ${operation.arbre.nom}`}
-                  title="Fait pour cet arbre"
+                  aria-label={`Fait pour ${cible.nom}`}
+                  title={cible.genre === "lot" ? "Fait pour ce lot" : "Fait pour cet arbre"}
                   onClick={(e) => { if (e.detail > 1) return; onMarquerFait(operation) }}
                 >
                   <Check className="h-4 w-4" aria-hidden />
                 </button>}
               </li>
-            ))}
+            })}
           </ul>
           {nb > MAX_ARBRES_DEPLIES && (
             <p className="py-2 text-xs text-muted-foreground">
@@ -381,6 +387,10 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     }
   }, [operations])
 
+  // Traitement prévu sur un lot d'arbres : le registre se remplit avant de cocher.
+  const cocherTelQuel = React.useRef<(op: OperationArbre) => void>(() => {})
+  const { demander: demanderRegistre, dialogue: traitementFait } = useTraitementLotFait<OperationArbre>((op) => cocherTelQuel.current(op))
+
   /**
    * Un seul geste pour un lot entier. `fait` enregistre la réalisation,
    * `solder` acte qu'une fenêtre refermée ne sera pas rattrapée cette saison.
@@ -391,10 +401,21 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   const traiterLot = React.useCallback(
     async (lot: Lot, action: "fait" | "solder") => {
       if (traitementEnCours.current) return
+      // Un traitement de lot d'arbres se note un par un : chacun a sa ligne au registre.
+      const auRegistre = action === "fait" ? lot.operations.filter(estTraitementDeLotPrevu) : []
+      const aTraiter = lot.operations.filter((operation) => !auRegistre.includes(operation))
+      const resteAuRegistre = auRegistre.length === 0 ? undefined
+        : `${auRegistre.length > 1 ? `${auRegistre.length} lots d’arbres se notent` : "1 lot d’arbres se note"} à part, pour le registre phytosanitaire : dépliez « ${lot.libelle} », puis « Fait » en face de chaque lot.`
+      if (aTraiter.length === 0) {
+        if (auRegistre.length === 1) demanderRegistre(auRegistre[0])
+        else toast({ title: "Un traitement par lot d’arbres", description: resteAuRegistre })
+        return
+      }
       traitementEnCours.current = true
-      const ids = lot.operations.map((operation) => operation.id)
+      const ids = aTraiter.map((operation) => operation.id)
       setEnCours(`${lot.cle}:${action}`)
       try {
+        if (action === "fait" && !(await confirmerAvantEcheance(aTraiter))) return
         const res = await fetch("/api/arbres/operations/bulk", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -415,7 +436,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           description:
             action === "solder"
               ? "Conservées comme non réalisées cette saison ; elles reviendront à la prochaine fenêtre."
-              : undefined,
+              : resteAuRegistre,
         })
       } catch (err) {
         toast({
@@ -428,7 +449,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         traitementEnCours.current = false
       }
     },
-    [toast, retirerOperations]
+    [toast, retirerOperations, demanderRegistre]
   )
 
   const saisonsDepassees = React.useMemo(() => lotsParSaison(lotsDepasses), [lotsDepasses])
@@ -499,7 +520,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
 
   const [delaiOp, setDelaiOp] = React.useState<OperationDelai | null>(null)
 
-  const handleMarkDone = async (op: OperationArbre) => {
+  const cocherFait = async (op: OperationArbre) => {
     try {
       const res = await fetch(`/api/arbres/operations/${op.id}`, {
         method: "PUT",
@@ -522,9 +543,16 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     }
   }
 
+  cocherTelQuel.current = (op) => void cocherFait(op)
+  const handleMarkDone = (op: OperationArbre) => {
+    if (estTraitementDeLotPrevu(op)) demanderRegistre(op)
+    else void cocherFait(op)
+  }
+
   return (
     <div className="space-y-6">
       <DelaiTraitementDialog operation={delaiOp} onClose={() => setDelaiOp(null)} />
+      {traitementFait}
       {/* Stats Cards */}
       {echec.chiffres ? <EchecChargement message={`Les chiffres du verger en ${year} n’ont pas pu être chargés.`} onReessayer={reessayer} /> : (
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">

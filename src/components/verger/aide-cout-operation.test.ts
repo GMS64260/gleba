@@ -32,7 +32,7 @@ it("formulaire d’une opération : l’aide suit le type choisi", async () => {
 })
 
 it("correction du coût depuis la liste : même aide, avec l’erreur s’il y en a une", () => {
-  const operation = (type: string) => ({ id: 1, type, cout: null, arbre: { nom: "Pommier fictif" } })
+  const operation = (type: string) => ({ id: 1, type, fait: true, cout: null, arbre: { id: 9, nom: "Pommier fictif" } })
   const vue = (type: string) => createElement(CoutOperationDialog, { operation: operation(type), symbole: "€", onClose: () => {}, onSaved: () => {} })
   const { rerender } = render(vue("taille"))
   const champ = screen.getByLabelText("Coût (€)")
@@ -49,7 +49,7 @@ it("un coût illisible n’efface pas la dépense enregistrée, et la fenêtre f
   vi.stubGlobal("fetch", fetchMock)
   const bouton = document.body.appendChild(document.createElement("button"))
   bouton.focus()
-  const vue = (ouverte: boolean) => createElement(CoutOperationDialog, { operation: ouverte ? { id: 1, type: "taille", cout: 48.2, arbre: { nom: "Pommier fictif" } } : null, symbole: "€", onClose: () => {}, onSaved: () => {} })
+  const vue = (ouverte: boolean) => createElement(CoutOperationDialog, { operation: ouverte ? { id: 1, type: "taille", fait: true, cout: 48.2, arbre: { id: 9, nom: "Pommier fictif" } } : null, symbole: "€", onClose: () => {}, onSaved: () => {} })
   const { rerender } = render(vue(true))
   const champ = screen.getByLabelText<HTMLInputElement>("Coût (€)")
   fireEvent.change(champ, { target: { value: "52,50." } })

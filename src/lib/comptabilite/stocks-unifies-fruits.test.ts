@@ -24,9 +24,9 @@ it('12 kg présents et 9 kg datés de 2027 : 12 kg et 42 €', async () => {
   expect(data.filter((s) => s.categorie === 'Fruits en stock')).toMatchObject([{ stock: 12, valeur: 42 }])
 })
 
-it('les arbres suivis en lot comptent dans l’inventaire, ceux d’un autre compte non', async () => {
+it('les arbres suivis en lot comptent dans l’inventaire, ceux d’un autre compte ou d’un lot clos non', async () => {
   etat.fruits = delegueMemoire([])
-  etat.lots = delegueMemoire([{ id: 1, userId: MOI, effectif: 20 }, { id: 2, userId: MOI, effectif: 5 }, { id: 3, userId: 'autre', effectif: 99 }])
+  etat.lots = delegueMemoire([{ id: 1, userId: MOI, effectif: 20, closLe: null }, { id: 2, userId: MOI, effectif: 5, closLe: null }, { id: 3, userId: 'autre', effectif: 99, closLe: null }, { id: 4, userId: MOI, effectif: 40, closLe: new Date('2026-11-02') }])
   const { data } = await computeStocksUnifies(MOI, new Date('2026-12-24T10:00:00Z'))
   expect(data.filter((s) => s.categorie === 'Arbres')).toMatchObject([{ id: 'arbres-lots', nom: 'Suivis en lot', stock: 25, unite: 'arbres' }])
 })

@@ -25,6 +25,7 @@ import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { libellesVenteBois } from './production-bois'
 import { verdictDarFruit } from './dar'
+import { cibleDe, refCible, SELECT_LOT_CIBLE } from './cible'
 import { exigerVenteHorsDar } from '@/lib/phyto/refus-dar'
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from './tva-bois'
 
@@ -53,8 +54,8 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     await verrouillerStockCommercial(tx, userId)
     const table = type === 'fruit' ? 'recoltes_arbres' : 'production_bois'
     await tx.$queryRaw(Prisma.sql`SELECT id FROM ${Prisma.raw(table)} WHERE id = ${id} AND user_id = ${userId} FOR UPDATE`)
-    const fruit = type === 'fruit' ? await tx.recolteArbre.findUnique({ where: { id, userId }, include: { arbre: true } }) : null
-    const bois = type === 'bois' ? await tx.productionBois.findUnique({ where: { id, userId }, include: { arbre: true } }) : null
+    const fruit = type === 'fruit' ? await tx.recolteArbre.findUnique({ where: { id, userId }, include: { arbre: true, lotArbres: { select: SELECT_LOT_CIBLE } } }) : null
+    const bois = type === 'bois' ? await tx.productionBois.findUnique({ where: { id, userId }, include: { arbre: true, lotArbres: { select: SELECT_LOT_CIBLE } } }) : null
     const courant = fruit ?? bois
     if (!courant) throw new ErreurVerger('Lot introuvable.', 404)
     if (sortiePhysique) return sortirReliquatVerger(tx, userId, type, courant, saisie)
@@ -83,7 +84,7 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     if (courant.factureId && statut === 'vendu' && ['prixKg', 'prixTotal', 'prixVente', 'dateVente', 'clientId', 'clientNom'].some(c => saisie[c] !== undefined)) throw new ErreurVerger('Cette vente est facturée. Corrigez-la avec un avoir depuis Comptabilité > Factures.', 409)
     // Mise en vente d'une récolte de fruits : refusée (ErreurDarEnCours, 409)
     // tant qu'un délai avant récolte légal court ; un rappel n'empêche rien.
-    const dar = fruit ? await verdictDarFruit(tx, userId, fruit.arbreId, fruit.parcelleId, fruit.date) : null
+    const dar = fruit ? await verdictDarFruit(tx, userId, refCible(fruit), fruit.parcelleId, fruit.date) : null
     if (nouvelleVente) exigerVenteHorsDar(dar)
     if (saisie.clientId) {
       const client = await tx.client.findFirst({ where: { id: Number(saisie.clientId), userId }, select: { id: true } })
@@ -124,8 +125,9 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
       const tauxTVA = fruit ? 5.5 : TAUX_TVA_BOIS_PAR_DEFAUT
       // Même ventilation que la vente directe, l'aide CA3 et le FEC (FB-E1G6DS).
       const { montantHT: totalHT, montantTVA: totalTVA } = ventilerTTC(total, tauxTVA)
-      const textes = bois ? libellesVenteBois({ ...bois, arbreNom: bois.arbre?.nom }) : null
-      const description = fruit ? `${fruit.arbre.nom}${fruit.arbre.espece ? ` - ${fruit.arbre.espece}` : ''}` : textes!.ligneFacture
+      const textes = bois ? libellesVenteBois({ ...bois, arbreNom: (bois.lotArbres ?? bois.arbre)?.nom }) : null
+      const origine = fruit ? cibleDe(fruit) : null
+      const description = origine ? `${origine.nom}${origine.espece ? ` - ${origine.espece}` : ''}` : textes!.ligneFacture
       const f = await creerFacture(tx, { userId, type: 'facture', neeDUneVente: true, clientId, clientNom: clientNom ?? undefined, date: dateVente!,
         objet: fruit ? `Vente de ${description}` : textes!.objetFacture,
         totalHT, totalTVA, totalTTC: total, statut: historique?.paye ? 'payee' : 'emise',
@@ -142,9 +144,9 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
       ? await tx.recolteArbre.update({ where: { id, userId }, data: { ...commun, ...INCREMENT_VERSION,
         ...(statut === 'vendu' ? { prixTotal: total, prixKg: tarifKg } : { prixTotal: totalSaisi, prixKg: prixKgSaisi }),
         ...(saisie.datePeremption !== undefined ? { datePeremption: dateRecolteApi(saisie.datePeremption, 'datePeremption') } : {}),
-      }, include: { arbre: { select: { id: true, nom: true, type: true, espece: true } } } })
+      }, include: { arbre: { select: { id: true, nom: true, type: true, espece: true } }, lotArbres: { select: SELECT_LOT_CIBLE } } })
       : await tx.productionBois.update({ where: { id, userId }, data: { ...commun, destination: statut === 'vendu' ? 'vente' : texte('destination'),
-        prixVente: statut === 'vendu' ? total : totalSaisi }, include: { arbre: { select: { id: true, nom: true, type: true, espece: true } } } })
+        prixVente: statut === 'vendu' ? total : totalSaisi }, include: { arbre: { select: { id: true, nom: true, type: true, espece: true } }, lotArbres: { select: SELECT_LOT_CIBLE } } })
     await controlerPromessesBoutique(tx, userId, promesses)
     let miroir: { id: number } | null = null
     if (updated.statut === 'vendu') {

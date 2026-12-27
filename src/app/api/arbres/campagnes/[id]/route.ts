@@ -2,6 +2,7 @@ import { accepteChampsFruitiers, champsFruitiers } from "@/lib/verger/champs-fru
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { verifierReferencesCampagne, masquerReferencesCampagnes } from "@/lib/verger/references-campagne"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { lireNombresCampagne } from "@/lib/verger/saisie-campagne"
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
@@ -41,7 +42,7 @@ export async function GET(_request: NextRequest, { params }: Params) {
         espece: { select: { id: true, nom: true, nomLatin: true } },
         // QA cmsqn6gds — porte-greffe saisi dans l'assistant mais jamais restitué.
         porteGreffe: { select: { id: true, nom: true, vigueur: true } },
-        productionBois: { include: { arbre: { select: { id: true, nom: true } } } },
+        productionBois: { include: { arbre: { select: { id: true, nom: true } }, lotArbres: { select: SELECT_LOT_CIBLE } } },
         etapes: { orderBy: [{ ordre: "asc" }, { datePrevue: "asc" }] },
         observations: { orderBy: { date: "desc" } },
       },

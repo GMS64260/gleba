@@ -1,4 +1,5 @@
-import { filtreArbresVivants } from "@/lib/verger/arbres-vivants"
+import { filtreCiblesVivantes, filtreObservationsActuelles } from "@/lib/verger/arbres-vivants"
+import { cibleDe, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 /**
  * Tâches du verger sur une période — source unique de vérité de l'écran
  * Verger (dashboard) et de GET /api/arbres/taches.
@@ -25,13 +26,14 @@ export async function getTachesVerger(
       // abandons d'un arbre mort se consultent dans l'historique Opérations,
       // sans redevenir des tâches prévues si leur échéance est encore future.
       // Soldée, elle ne sera pas faite cette saison : ce n'est plus une tâche.
-      OR: [{ fait: true }, { arbre: filtreArbresVivants(userId), abandonneeLe: null }],
+      OR: [{ fait: true }, { AND: [filtreCiblesVivantes(userId)], abandonneeLe: null }],
       datePrevue: { gte: start, lte: end },
     },
     include: {
       arbre: {
         select: { id: true, nom: true, type: true, espece: true, couleur: true },
       },
+      lotArbres: { select: SELECT_LOT_CIBLE },
     },
     orderBy: { datePrevue: "asc" },
   })
@@ -43,7 +45,7 @@ export async function getTachesVerger(
   const operationsRetard = await prisma.operationArbre.findMany({
     where: {
       userId,
-      arbre: filtreArbresVivants(userId),
+      AND: [filtreCiblesVivantes(userId)],
       fait: false,
       abandonneeLe: null,
       datePrevue: { lt: start },
@@ -53,6 +55,7 @@ export async function getTachesVerger(
       arbre: {
         select: { id: true, nom: true, type: true, espece: true },
       },
+      lotArbres: { select: SELECT_LOT_CIBLE },
     },
     orderBy: { datePrevue: "asc" },
     take: 10,
@@ -64,11 +67,13 @@ export async function getTachesVerger(
       userId,
       resolu: false,
       gravite: { in: ["moyenne", "grave", "critique"] },
+      AND: [filtreObservationsActuelles],
     },
     include: {
       arbre: {
         select: { id: true, nom: true, type: true },
       },
+      lotArbres: { select: SELECT_LOT_CIBLE },
     },
     orderBy: { date: "desc" },
     take: 10,
@@ -85,9 +90,10 @@ export async function getTachesVerger(
       id: o.id,
       type: o.type,
       arbreId: o.arbreId,
-      arbreNom: o.arbre.nom,
-      arbreType: o.arbre.type,
-      arbreCouleur: o.arbre.couleur,
+      lotArbresId: o.lotArbresId,
+      arbreNom: cibleDe(o).libelle,
+      arbreType: cibleDe(o).type,
+      arbreCouleur: o.arbre?.couleur ?? null,
       datePrevue: o.datePrevue,
       fait: o.fait,
       description: o.description,
@@ -97,14 +103,16 @@ export async function getTachesVerger(
       id: o.id,
       type: o.type,
       arbreId: o.arbreId,
-      arbreNom: o.arbre.nom,
+      lotArbresId: o.lotArbresId,
+      arbreNom: cibleDe(o).libelle,
       datePrevue: o.datePrevue,
       description: o.description,
     })),
     alertesSante: alertesSante.map((o) => ({
       id: o.id,
       arbreId: o.arbreId,
-      arbreNom: o.arbre.nom,
+      lotArbresId: o.lotArbresId,
+      arbreNom: cibleDe(o).libelle,
       type: o.type,
       diagnostic: o.diagnostic,
       gravite: o.gravite,

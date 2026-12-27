@@ -289,6 +289,8 @@ export async function createVenteFromRecolteArbre(
     clientId?: number | null
     dateVente?: Date | string | null
     arbre?: { nom?: string; espece?: string | null } | null
+    /** Récolte d'un rang suivi en lot : c'est lui qui nomme la vente. */
+    lotArbres?: { nom: string; espece: string | null } | null
     factureId?: number | null
   },
   tx?: AutoComptaTx,
@@ -306,8 +308,9 @@ export async function createVenteFromRecolteArbre(
   if (montantTTC <= 0) { await deleteAutoEntry('recolte_arbre', recolteArbre.id, 'vente', userId, tx); return null }
 
   const date = recolteArbre.dateVente ? new Date(recolteArbre.dateVente) : new Date()
-  const arbreNom = recolteArbre.arbre?.nom || 'Fruits'
-  const especeNom = recolteArbre.arbre?.espece || ''
+  const origine = recolteArbre.lotArbres ?? recolteArbre.arbre
+  const arbreNom = origine?.nom || 'Fruits'
+  const especeNom = origine?.espece || ''
 
   return inAutoComptaTransaction(tx, async (tx) => {
     // Scopé au compte, comme la lecture du suivi (revue du 2026-10-20).
@@ -661,6 +664,8 @@ export async function createVenteFromProductionBois(
     clientId?: number | null
     dateVente?: Date | string | null
     arbre?: { nom?: string; espece?: string | null } | null
+    /** Bois d'un rang suivi en lot : c'est lui qui nomme la vente. */
+    lotArbres?: { nom: string } | null
     factureId?: number | null
   },
   tx?: AutoComptaTx,
@@ -684,7 +689,7 @@ export async function createVenteFromProductionBois(
     type: productionBois.type,
     volumeM3: productionBois.volumeM3,
     poidsKg: productionBois.poidsKg,
-    arbreNom: productionBois.arbre?.nom,
+    arbreNom: (productionBois.lotArbres ?? productionBois.arbre)?.nom,
   })
 
   return inAutoComptaTransaction(tx, async (tx) => {

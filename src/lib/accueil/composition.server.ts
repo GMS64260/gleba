@@ -1,4 +1,5 @@
-import { filtreArbresVivants } from "@/lib/verger/arbres-vivants"
+import { filtreArbresVivants, filtreCiblesVivantes } from "@/lib/verger/arbres-vivants"
+import { SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 /**
  * Composition serveur de l'accueil v2 (« La ferme d'abord », bento) : la
  * liste Aujourd'hui classée par urgence, l'état du jour des planches pour la
@@ -594,7 +595,7 @@ export async function composerAujourdhui(
           async () =>
             regrouperLotsVerger(
               await prisma.operationArbre.findMany({
-                where: { userId, arbre: filtreArbresVivants(userId), fait: false, abandonneeLe: null },
+                where: { userId, AND: [filtreCiblesVivantes(userId)], fait: false, abandonneeLe: null },
                 select: {
                   id: true,
                   type: true,
@@ -604,7 +605,9 @@ export async function composerAujourdhui(
                   dateLimite: true,
                   abandonneeLe: true,
                   fait: true,
+                  effectifConcerne: true,
                   arbre: { select: { id: true, nom: true } },
+                  lotArbres: { select: SELECT_LOT_CIBLE },
                 },
                 orderBy: { datePrevue: "asc" },
                 take: 500,

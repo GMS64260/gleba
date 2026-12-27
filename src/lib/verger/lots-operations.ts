@@ -9,15 +9,15 @@
  */
 import { jourCivilStocke } from "@/lib/jour-civil"
 import { libelleCourtOperation, libelleFenetre } from "@/lib/operation-arbre-statut"
+import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
 
-export interface OperationDeLot {
+export interface OperationDeLot extends LigneCiblee {
   id: number
   type: string
   description: string | null
   datePrevue: Date | string | null
   fenetreDebut: Date | string | null
   dateLimite: Date | string | null
-  arbre: { id: number; nom: string; parcelleGeo?: { nom: string } | null }
 }
 
 export interface LotOperations<O extends OperationDeLot = OperationDeLot> {
@@ -30,8 +30,10 @@ export interface LotOperations<O extends OperationDeLot = OperationDeLot> {
   echeance: Date | null
   /** Année où la fenêtre se referme, à défaut celle de la date prévue. */
   saison: number | null
-  /** Arbres distincts : une opération n'est pas un arbre. */
+  /** Arbres distincts : une opération n'est pas un arbre, un rang de vingt en compte vingt. */
   nbArbres: number
+  /** Cibles distinctes, arbres ou lots : un rang est une seule ligne. */
+  nbCibles: number
   parcelles: string[]
   operations: O[]
 }
@@ -70,13 +72,16 @@ export function regrouperOperations<O extends OperationDeLot>(operations: readon
       echeance: echeance ? new Date(echeance) : null,
       saison: jour ? Number(jour.slice(0, 4)) : null,
       nbArbres: 0,
+      nbCibles: 0,
       parcelles: [],
       operations: [operation],
     })
   }
   for (const lot of lots.values()) {
-    lot.nbArbres = new Set(lot.operations.map((o) => o.arbre.id)).size
-    lot.parcelles = [...new Set(lot.operations.flatMap((o) => (o.arbre.parcelleGeo ? [o.arbre.parcelleGeo.nom] : [])))].sort((a, b) => a.localeCompare(b, "fr"))
+    const cibles = new Map(lot.operations.map((o) => [cibleDe(o).cle, cibleDe(o)]))
+    lot.nbCibles = cibles.size
+    lot.nbArbres = [...cibles.values()].reduce((total, c) => total + c.effectif, 0)
+    lot.parcelles = [...new Set([...cibles.values()].flatMap((c) => (c.parcelle ? [c.parcelle] : [])))].sort((a, b) => a.localeCompare(b, "fr"))
   }
   return [...lots.values()].sort((a, b) => {
     if (a.echeance && b.echeance) return a.echeance.getTime() - b.echeance.getTime() || b.operations.length - a.operations.length
@@ -96,10 +101,10 @@ export function lotsParSaison<O extends OperationDeLot>(lots: readonly LotOperat
 }
 
 /** « 12 arbres », ou « 3 interventions sur 1 arbre » quand un arbre revient. */
-export function effectifLot(lot: Pick<LotOperations, "nbArbres"> & { operations: readonly unknown[] }): string {
+export function effectifLot(lot: Pick<LotOperations, "nbArbres" | "nbCibles"> & { operations: readonly unknown[] }): string {
   const arbres = `${lot.nbArbres} ${lot.nbArbres > 1 ? "arbres" : "arbre"}`
   const nb = lot.operations.length
-  return nb === lot.nbArbres ? arbres : `${nb} interventions sur ${arbres}`
+  return nb === lot.nbCibles ? arbres : `${nb} interventions sur ${arbres}`
 }
 
 /** « Vergers nord, Vergers sud et 2 autres » */

@@ -29,6 +29,7 @@ import {
   champsManquantsRegistreObservation,
 } from '@/lib/tracabilite/conformite-observation-phyto'
 import { lireContexteRegistre, type ContexteRegistre, type LigneAvecContexte, type ReferencesLieu } from '@/lib/tracabilite/contexte-registre'
+import { cibleDe, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
 import {
   FILTRE_INTERVENTIONS_REGISTRE,
   UTILISATION_SEMIS_TRAITE,
@@ -461,7 +462,8 @@ export async function genererRegistrePhyto(userId: string, annee: number) {
       ],
     },
     include: {
-      arbre: { select: { nom: true, espece: true, variete: true } },
+      arbre: { select: { id: true, nom: true, espece: true, variete: true } },
+      lotArbres: { select: SELECT_LOT_CIBLE },
       parcelle: { select: { nom: true } },
       operateur: { select: { name: true, email: true } },
       user: { select: { name: true, email: true } },
@@ -470,6 +472,7 @@ export async function genererRegistrePhyto(userId: string, annee: number) {
   })
   for (const o of observations) {
     const produitNom = o.produit ?? null
+    const cible = cibleDe(o)
     // QA cmvgeltj1 — le formulaire du verger saisit la surface en hectares.
     const surfaceM2 = surfaceRegistreM2(o)
     // Revue du 2026-10-20 — même exigence que la saisie (POST/PUT
@@ -479,13 +482,13 @@ export async function genererRegistrePhyto(userId: string, annee: number) {
     // tout produit phytopharmaceutique, biocontrôle compris.
     const champsMissing = champsManquantsRegistreObservation(o).map((champ) => champ.cle)
     if (o.numAMM && !numAMMValide(o.numAMM)) champsMissing.push('numAMM invalide')
-    const contexte = await contexteLigne(o, userId, { arbreId: o.arbreId, parcelleId: o.parcelleId })
+    const contexte = await contexteLigne(o, userId, { arbreId: o.arbreId, lotArbresId: o.lotArbresId, effectifConcerne: o.effectifConcerne, parcelleId: o.parcelleId })
     entries.push({
       id: 1_000_000_000 + o.id, // évite la collision d'id avec les interventions
       date: jourLigne(o.date),
-      culture: (contexte.contexteFige ? contexte.cultureRegistre : o.arbre?.nom) || 'Non renseigné',
-      espece: contexte.contexteFige ? '' : o.arbre?.espece || '',
-      parcelle: o.parcelle?.nom || 'Non renseigné',
+      culture: (contexte.contexteFige ? contexte.cultureRegistre : cible.nom) || 'Non renseigné',
+      espece: contexte.contexteFige ? '' : cible.espece || '',
+      parcelle: o.parcelle?.nom || cible.parcelle || 'Non renseigné',
       localisation: '',
       nuisibleCible: o.diagnostic ?? o.symptome ?? null,
       produit: produitNom,
@@ -542,7 +545,8 @@ export async function genererRegistrePhyto(userId: string, annee: number) {
       OR: [{ produit: { not: null } }, { description: { not: null } }],
     },
     include: {
-      arbre: { select: { nom: true, espece: true, variete: true } },
+      arbre: { select: { id: true, nom: true, espece: true, variete: true } },
+      lotArbres: { select: SELECT_LOT_CIBLE },
       user: { select: { name: true, email: true } },
       operateur: { select: { name: true, email: true } },
     },
@@ -550,20 +554,21 @@ export async function genererRegistrePhyto(userId: string, annee: number) {
   })
   for (const op of operations) {
     const produitNom = op.produit ?? null
+    const cible = cibleDe(op)
     // AMM et surface sont absents du modèle OperationArbre : toujours manquants.
     // Le DAR est celui saisi sur l'opération (manquant s'il ne l'est pas).
     const { classification: classificationOp, source: classificationSourceOp } = classifierProduit({ natureProduit: op.natureProduit, nom: produitNom })
     const champsMissing = champsManquantsOperation(op, classificationOp)
     // Contexte figé à la réalisation (CR-PHY-03), sinon relu des fiches actuelles.
-    const contexte = await contexteLigne(op, userId, { arbreId: op.arbreId })
+    const contexte = await contexteLigne(op, userId, { arbreId: op.arbreId, lotArbresId: op.lotArbresId, effectifConcerne: op.effectifConcerne })
     entries.push({
       id: 2_000_000_000 + op.id, // évite la collision d'id avec interventions et observations
       date: jourLigne(op.date),
-      culture: (contexte.contexteFige ? contexte.cultureRegistre : op.arbre?.nom) || 'Non renseigné',
+      culture: (contexte.contexteFige ? contexte.cultureRegistre : cible.nom) || 'Non renseigné',
       // Contexte figé : la culture porte déjà l'espèce du jour du traitement ;
       // celle de la fiche actuelle la contredirait après un changement.
-      espece: contexte.contexteFige ? '' : op.arbre?.espece || '',
-      parcelle: 'Non renseigné',
+      espece: contexte.contexteFige ? '' : cible.espece || '',
+      parcelle: cible.parcelle ?? 'Non renseigné',
       localisation: '',
       nuisibleCible: null,
       produit: produitNom,

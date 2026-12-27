@@ -104,12 +104,13 @@ export interface StockLiable { type: string; ref: string; nom: string; unite: st
  * ou qui n'ont encore rien produit (seul « à produire » s'y relie alors).
  */
 export async function listerStocksLiables(db: Prisma.TransactionClient, userId: string, date = new Date()): Promise<StockLiable[]> {
-  const [etats, ruches, pontes, fromages, arbres] = await Promise.all([
+  const [etats, ruches, pontes, fromages, arbres, lotsArbres] = await Promise.all([
     chargerStocksLies(db, userId, date),
     db.productionRuche.findMany({ where: { userId }, distinct: ['produit'], select: { produit: true } }),
     db.productionOeuf.count({ where: { userId } }),
     db.lotFromage.findMany({ where: { userId }, distinct: ['typeFromage'], select: { typeFromage: true }, orderBy: { typeFromage: 'asc' } }),
     db.arbre.findMany({ where: { userId, recoltesArbres: { some: {} } }, select: { nom: true, espece: true, variete: true }, orderBy: [{ espece: 'asc' }, { variete: 'asc' }, { id: 'asc' }] }),
+    db.lotArbres.findMany({ where: { userId, recoltesArbres: { some: {} } }, select: { nom: true, espece: true, variete: true }, orderBy: [{ espece: 'asc' }, { variete: 'asc' }, { id: 'asc' }] }),
   ])
   const liste: StockLiable[] = []
   const ajouter = (type: string, ref: string, nom: string, unite: string, tauxTVA: number) => {
@@ -135,7 +136,7 @@ export async function listerStocksLiables(db: Prisma.TransactionClient, userId: 
   // Une ligne par espèce et variété déjà récoltée au verger : son disponible
   // est la somme de ses récoltes en stock, ni futures ni périmées.
   const fruits = new Map<string, string>()
-  for (const libelle of arbres.map(libelleFruits)) if (!fruits.has(cleFruits(libelle))) fruits.set(cleFruits(libelle), libelle)
+  for (const libelle of [...arbres, ...lotsArbres].map(libelleFruits)) if (!fruits.has(cleFruits(libelle))) fruits.set(cleFruits(libelle), libelle)
   for (const [ref, libelle] of fruits) {
     const etat = etats.get(`fruit:${ref}`)
     liste.push({ type: 'fruit', ref, nom: etat?.nom ?? nomStockFruits(libelle), unite: 'kg', disponible: etat?.disponible ?? 0, retenu: etat?.retenu ?? 0, tauxTVA: etat?.tauxTVA ?? 5.5, produit: true })

@@ -132,7 +132,7 @@ async function exporterFec(request: NextRequest) {
         prixVente: { not: null },
         factureId: null,
       },
-      include: { arbre: { select: { espece: true, nom: true } } },
+      include: { arbre: { select: { espece: true, nom: true } }, lotArbres: { select: { espece: true, nom: true } } },
       orderBy: { dateVente: 'asc' },
     }),
     // DEV3 #5 - Ventes directes RecolteArbre SANS facture (compte 701200 fruits)
@@ -143,7 +143,7 @@ async function exporterFec(request: NextRequest) {
         statut: 'vendu',
         factureId: null,
       },
-      include: { arbre: { select: { espece: true, nom: true } } },
+      include: { arbre: { select: { espece: true, nom: true } }, lotArbres: { select: { espece: true, nom: true } } },
       orderBy: { dateVente: 'asc' },
     }),
     // BUG #14 (audit compta 2026-05-15) — Ventes élevage directes
@@ -257,7 +257,8 @@ async function exporterFec(request: NextRequest) {
     // bois (auto-compta.ts, arbres/bois/[id]) ; le FEC sortait 20 %.
     const tauxTVA = tauxDeLaSource('production_bois', b.id, TAUX_TVA_BOIS_PAR_DEFAUT)
     const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
-    const desc = `Vente bois — ${b.arbre?.espece || b.arbre?.nom || b.qualiteBois || 'lot'} (${b.numLot ?? `#${b.id}`})`
+    const origine = b.arbre ?? b.lotArbres
+    const desc = `Vente bois — ${origine?.espece || origine?.nom || b.qualiteBois || 'lot'} (${b.numLot ?? `#${b.id}`})`
     ventesIn.push({
       id: 1_000_000 + b.id,           // décalage pour éviter collision id
       date: b.dateVente ?? b.date,
@@ -276,7 +277,8 @@ async function exporterFec(request: NextRequest) {
     if (ttc <= 0) continue
     const tauxTVA = tauxDeLaSource('recolte_arbre', r.id, 5.5)  // Fruits frais : 5.5% TVA réduite
     const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
-    const desc = `Vente fruits — ${r.arbre?.espece || r.arbre?.nom || 'lot'} (${r.numLot ?? `#${r.id}`})`
+    const origine = r.arbre ?? r.lotArbres
+    const desc = `Vente fruits — ${origine?.espece || origine?.nom || 'lot'} (${r.numLot ?? `#${r.id}`})`
     ventesIn.push({
       id: 2_000_000 + r.id,
       date: r.dateVente ?? r.date,

@@ -13,7 +13,7 @@ describe("libelleOperationArbre", () => {
 })
 
 describe("nomOperationArbre (FB-SDKOQN, FB-3B1WNR)", () => {
-  const op = { type: "taille", arbre: { nom: "Pommier fictif" }, date: "2026-02-12T00:00:00.000Z", datePrevue: "2026-02-20T00:00:00.000Z" }
+  const op = { type: "taille", arbre: { id: 9, nom: "Pommier fictif" }, date: "2026-02-12T00:00:00.000Z", datePrevue: "2026-02-20T00:00:00.000Z" }
 
   it("dit le geste, l'arbre et la date affichée de l'opération", () => {
     expect(nomOperationArbre({ ...op, fait: true })).toBe("Taille, Pommier fictif, 12/02/2026")

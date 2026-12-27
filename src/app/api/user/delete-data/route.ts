@@ -108,19 +108,27 @@ export async function DELETE() {
         where: { userId },
       })
 
-      // 8. Arbres. Leur bois est conservé, sans arbre : un lot entamé est figé
-      // par la base tant qu'il a un reliquat, il est donc détaché d'abord.
+      // 8. Arbres et lots d'arbres. Leur bois est conservé, sans eux : un lot
+      // entamé est figé par la base tant qu'il a un reliquat, il est donc
+      // détaché d'abord.
       const boisEntames = await tx.productionBois.findMany({
-        where: { userId, arbreId: { not: null }, stockDisponibleCommercial: { not: null } },
+        where: { userId, OR: [{ arbreId: { not: null } }, { lotArbresId: { not: null } }], stockDisponibleCommercial: { not: null } },
         select: { id: true, stockDisponibleCommercial: true },
       })
       for (const { id, stockDisponibleCommercial } of boisEntames) {
         await tx.productionBois.update({ where: { id }, data: { stockDisponibleCommercial: null } })
-        await tx.productionBois.update({ where: { id }, data: { arbreId: null, stockDisponibleCommercial } })
+        await tx.productionBois.update({ where: { id }, data: { arbreId: null, lotArbresId: null, effectifConcerne: null, stockDisponibleCommercial } })
       }
+      await tx.productionBois.updateMany({ where: { userId, lotArbresId: { not: null } }, data: { lotArbresId: null, effectifConcerne: null } })
       const arbres = await tx.arbre.deleteMany({
         where: { userId },
       })
+      // Un lot d'arbres suit la même règle, avec ses récoltes, ses travaux et ses
+      // observations : leur clé étrangère ne cascade pas.
+      await tx.recolteArbre.deleteMany({ where: { userId, lotArbresId: { not: null } } })
+      await tx.operationArbre.deleteMany({ where: { userId, lotArbresId: { not: null } } })
+      await tx.observationSante.deleteMany({ where: { userId, lotArbresId: { not: null } } })
+      const lotsArbres = await tx.lotArbres.deleteMany({ where: { userId } })
 
       // 8 bis. Commandes des clients : des promesses sur ces récoltes, pas des
       // pièces comptables.
@@ -145,6 +153,7 @@ export async function DELETE() {
         planches: planches.count,
         objets: objets.count,
         arbres: arbres.count,
+        lotsArbres: lotsArbres.count,
         commandes: commandes.count,
         notes: notes.count,
         saisiesApplications: saisiesApplications.count,

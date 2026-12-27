@@ -10,11 +10,10 @@ import * as React from "react"
 import Link from "next/link"
 import { format } from "date-fns"
 import { ColumnDef } from "@tanstack/react-table"
-import { Wrench, ListTodo, Check, CheckCircle, AlertTriangle, X } from "lucide-react"
+import { Wrench, ListTodo, Check, CheckCircle, AlertTriangle, ChevronRight, X } from "lucide-react"
 import { checkOperationSaison } from "@/lib/tree-care-calendar"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Checkbox } from "@/components/ui/checkbox"
 import { SelectNatif } from "@/components/ui/select-natif"
 import {
   Dialog,
@@ -46,8 +45,26 @@ import { formatNombre, symboleDevise, formatMontantDevise, todayLocalISO } from 
 import { MESSAGE_REALISEE_FUTURE } from "@/lib/interventions/date-realisee"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 import { lireArbreOuverture, operationsDeLArbre } from "@/lib/verger/lien-operations-arbre"
+import { cibleDe, lireValeurCible, type LotCible } from "@/lib/verger/cible"
+import { lireNoterOuverture, requeteNoterSurLot, type OuvertureNoter } from "@/lib/verger/noter-sur-lot"
+import {
+  corpsNouvelleOperation,
+  dateDeReference,
+  detailsRemplis,
+  echeanceContradictoire,
+  EXEMPLE_DESCRIPTION,
+  gesteAvecProduit,
+  MODES_OPERATION,
+  saisieEcartee,
+  saisieOperationVierge,
+  type SaisieOperation,
+} from "@/lib/verger/saisie-operation"
+import { lireLotsArbres, lotChoisi, NomCible, OptionsCibles, PrecisionLot, varieteDe, type LotArbresChoix } from "@/components/verger/ChoixCible"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
 import { CoutOperationDialog } from "@/components/verger/CoutOperationDialog"
+import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
+import { estTraitementDeLotPrevu, useTraitementLotFait } from "@/components/verger/TraitementLotFait"
+import { traitementPourRegistre } from "@/lib/verger/planifier-traitement"
 import { AIDE_COUT_TRAVAIL } from "@/lib/interventions/couts"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
 import { delaiTraitementASaisir, type OperationDelai } from "@/lib/verger/delai-traitement"
@@ -78,7 +95,9 @@ interface Arbre {
 
 interface OperationArbre {
   id: number
-  arbreId: number
+  arbreId: number | null
+  lotArbresId?: number | null
+  effectifConcerne?: number | null
   date: string
   type: string
   description: string | null
@@ -93,9 +112,14 @@ interface OperationArbre {
   dateLimite: string | null
   abandonneeLe: string | null
   fait: boolean
+  tempsHeures?: number | null
   notes: string | null
-  arbre: Arbre
+  /** Un arbre, ou un lot d'arbres : l'un des deux, voir src/lib/verger/cible.ts. */
+  arbre: Arbre | null
+  lotArbres?: LotCible | null
 }
+
+const jourLisible = (jour: string) => new Date(`${jour}T00:00:00`).toLocaleDateString("fr-FR")
 
 function createColumns(
   onToggleFait: (op: OperationArbre) => void,
@@ -158,7 +182,7 @@ function createColumns(
           <span className={!op.fait ? "text-slate-600" : ""}>
             {label}
             {statut === "a_venir" || statut === "a_faire" ? (
-              <span className="ml-1 text-[10px] text-slate-400">(prévu)</span>
+              <span className="ml-1 text-xs text-slate-600">(prévu)</span>
             ) : null}
             {statut === "en_retard" ? (
               <Badge className="ml-1 bg-red-100 text-red-700 text-[10px] border border-red-300" variant="outline">
@@ -180,9 +204,14 @@ function createColumns(
       },
     },
     {
-      accessorKey: "arbre.nom",
-      header: "Arbre",
-      cell: ({ row }) => <span className="font-medium">{row.original.arbre.nom}</span>,
+      id: "cible",
+      // La recherche trouve aussi la variété et la parcelle écrites sous le nom du lot.
+      accessorFn: (op) => {
+        const cible = cibleDe(op)
+        return [cible.libelle, varieteDe(cible), cible.parcelle].filter(Boolean).join(" ")
+      },
+      header: "Arbre ou lot",
+      cell: ({ row }) => <span className="font-medium"><NomCible ligne={row.original} /></span>,
     },
     {
       accessorKey: "type",
@@ -241,6 +270,30 @@ function createColumns(
       },
     },
     {
+      accessorKey: "tempsHeures",
+      header: "Temps",
+      cell: ({ row }) => {
+        const op = row.original
+        const temps = op.tempsHeures ? `${formatNombre(op.tempsHeures, 2)} h` : null
+        // Le temps se note une fois le travail fait.
+        if (!peutEcrire || !op.fait) return temps ?? "-"
+        return (
+          <Button
+            variant="link"
+            size="sm"
+            className="h-11 min-w-11 px-1"
+            aria-label={`${temps ? `Modifier le temps : ${temps}` : "Saisir le temps"}, ${nomOperationArbre(op)}`}
+            onClick={(e) => {
+              e.stopPropagation()
+              onCout(op)
+            }}
+          >
+            {temps ?? "Saisir"}
+          </Button>
+        )
+      },
+    },
+    {
       accessorKey: "cout",
       header: "Coût",
       cell: ({ row }) => {
@@ -280,6 +333,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
   const { toast } = useToast()
   const [data, setData] = React.useState<OperationArbre[]>([])
   const [arbres, setArbres] = React.useState<Arbre[]>([])
+  const [lots, setLots] = React.useState<LotArbresChoix[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
   const [filterFait, setFilterFait] = React.useState("all")
   // QA cmvnorxov — arbre choisi depuis sa fiche (« Voir les opérations »),
@@ -289,36 +343,22 @@ export function OperationsTab({ annee }: OperationsTabProps) {
   const [arbreFiltreId, setArbreFiltreId] = React.useState<number | null>(null)
   const [showDialog, setShowDialog] = React.useState(false)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
-  const [newOperation, setNewOperation] = React.useState({
-    arbreId: "",
-    // Date locale (toISOString donnait la veille en UTC entre minuit et 2h FR)
-    date: format(new Date(), "yyyy-MM-dd"),
-    type: "taille",
-    description: "",
-    produit: "",
-    natureProduit: "",
-    dar: "",
-    quantite: "",
-    unite: "",
-    cout: "",
-    datePrevue: "",
-    fait: true,
-    notes: "",
-    // DEV3 #6
-    operateur: "" as string,
-    tempsHeures: "" as string,
-  })
+  const [saisie, setSaisie] = React.useState(() => saisieOperationVierge(todayLocalISO()))
+  const noter = (champs: Partial<SaisieOperation>) => setSaisie((prev) => ({ ...prev, ...champs }))
+  const [detailsOuverts, setDetailsOuverts] = React.useState(false)
   const [opWeather, setOpWeather] = React.useState<WeatherData>(EMPTY_WEATHER)
   const [opMateriel, setOpMateriel] = React.useState<string[]>([])
 
+  const lotsCharges = React.useRef(false)
   const fetchData = React.useCallback(async () => {
     setIsLoading(true)
     try {
       // QA 2026-10-19 — la liste et le coût suivent l'année du sélecteur du
       // verger : la route filtre par la règle partagée (annee-operation.ts).
-      const [opsRes, arbresRes] = await Promise.all([
+      const [opsRes, arbresRes, lotsRes] = await Promise.all([
         fetch(`/api/arbres/operations?annee=${annee}`),
         fetch("/api/arbres"),
+        fetch("/api/arbres/lots"),
       ])
       // QA cmsnnybbg — un GET en échec laissait la table sur « Aucune
       // opération trouvée », indiscernable d'un verger vide.
@@ -328,6 +368,11 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         toast({ variant: "destructive", title: "Impossible de charger les opérations", description: `Erreur ${opsRes.status}` })
       }
       if (arbresRes.ok) setArbres(await arbresRes.json())
+      else toast({ variant: "destructive", title: "Impossible de charger les arbres", description: `Erreur ${arbresRes.status}` })
+      const lotsLus = await lireLotsArbres(lotsRes)
+      lotsCharges.current = lotsLus !== null
+      if (lotsLus) setLots(lotsLus)
+      else toast({ variant: "destructive", title: "Impossible de charger les lots d’arbres", description: `Erreur ${lotsRes.status}` })
     } catch {
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les opérations" })
     } finally {
@@ -347,6 +392,32 @@ export function OperationsTab({ annee }: OperationsTabProps) {
     updateDashboardSearchParams(new URLSearchParams(requete), "replace")
   }, [])
 
+  // « Noter un travail » depuis la carte d'un lot : le formulaire s'ouvre une
+  // fois les lots lus, ce lot déjà choisi.
+  const [cibleANoter, setCibleANoter] = React.useState<string | null>(null)
+  // Traitement à venir repris de Santé & Phyto : le formulaire s'ouvre rempli.
+  const prevuANoter = React.useRef<OuvertureNoter["prevu"]>(undefined)
+  React.useEffect(() => {
+    const { valeur, requete, prevu } = lireNoterOuverture(window.location.search)
+    if (requete === null) return
+    prevuANoter.current = prevu
+    setCibleANoter(valeur)
+    updateDashboardSearchParams(requete, "replace")
+  }, [])
+  React.useEffect(() => {
+    // Lots non lus : la demande attend « Actualiser », l'échec est déjà dit.
+    if (!cibleANoter || isLoading || !lotsCharges.current) return
+    setCibleANoter(null)
+    if (!lotChoisi(lots, cibleANoter)) {
+      toast({ variant: "destructive", title: "Lot d’arbres introuvable", description: "Il a peut-être été supprimé. Choisissez un arbre ou un lot dans la liste." })
+      return
+    }
+    const prevu = prevuANoter.current
+    prevuANoter.current = undefined
+    setSaisie((prev) => ({ ...prev, effectifConcerne: null, ...prevu, cible: cibleANoter }))
+    setShowDialog(true)
+  }, [cibleANoter, isLoading, lots, toast])
+
   const dataArbre = React.useMemo(() => operationsDeLArbre(data, arbreFiltreId), [data, arbreFiltreId])
 
   const filteredData = React.useMemo(() => {
@@ -362,7 +433,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
     arbreFiltreId === null
       ? null
       : arbres.find((a) => a.id === arbreFiltreId)?.nom ??
-        data.find((op) => op.arbreId === arbreFiltreId)?.arbre.nom ??
+        data.find((op) => op.arbreId === arbreFiltreId)?.arbre?.nom ??
         null
   const nomArbreFiltre =
     arbreFiltreId === null
@@ -374,7 +445,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
   const [delaiOp, setDelaiOp] = React.useState<OperationDelai | null>(null)
   const [coutOp, setCoutOp] = React.useState<OperationArbre | null>(null)
 
-  const handleToggleFait = React.useCallback(
+  const basculerFait = React.useCallback(
     async (op: OperationArbre) => {
       // Feedback Marc 2026-05-16 — V2 Bug 2 : la précédente version
       // utilisait `!op.fait` à la fois pour le corps PUT, pour le
@@ -386,6 +457,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
       // utilise la réponse serveur comme source de vérité et on
       // corrige aussi l'accent ("Annule" → "Annulé").
       const nextFait = !op.fait
+      if (nextFait && !(await confirmerAvantEcheance([op]))) return
       // Bug feedback testeur 2026-05-26 (cmpm70td5) — au passage "fait", on
       // enregistre la date RÉELLE de réalisation (aujourd'hui) au lieu de
       // laisser la date prévue ; à l'annulation, on revient à la date prévue
@@ -430,29 +502,20 @@ export function OperationsTab({ annee }: OperationsTabProps) {
     },
     [toast, annee]
   )
+  // Traitement prévu sur un lot : le registre se remplit avant de cocher.
+  const { demander: demanderRegistre, dialogue: traitementFait } = useTraitementLotFait<OperationArbre>((op) => void basculerFait(op))
+  const handleToggleFait = React.useCallback((op: OperationArbre) => {
+    if (estTraitementDeLotPrevu(op)) demanderRegistre(op)
+    else void basculerFait(op)
+  }, [basculerFait, demanderRegistre])
 
   const columns = React.useMemo(() => createColumns(handleToggleFait, setDelaiOp, setCoutOp, devise, peutEcrire), [handleToggleFait, devise, peutEcrire])
 
   const resetForm = () => {
-    setNewOperation({
-      arbreId: "",
-      date: format(new Date(), "yyyy-MM-dd"),
-      type: "taille",
-      description: "",
-      produit: "",
-      natureProduit: "",
-      dar: "",
-      quantite: "",
-      unite: "",
-      cout: "",
-      datePrevue: "",
-      fait: true,
-      notes: "",
-      operateur: "",
-      tempsHeures: "",
-    })
+    setSaisie(saisieOperationVierge(todayLocalISO()))
     setOpWeather(EMPTY_WEATHER)
     setOpMateriel([])
+    setDetailsOuverts(false)
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -461,24 +524,29 @@ export function OperationsTab({ annee }: OperationsTabProps) {
     const submitted = new FormData(e.currentTarget as HTMLFormElement)
     // Certains agents/navigateurs remplissent input[type=date] juste avant le
     // submit sans déclencher l'état React. Le DOM soumis est la source finale.
-    const submittedDate = String(submitted.get("date") || "").trim()
-    const submittedDatePrevue = String(submitted.get("datePrevue") || "").trim()
-    const date = submittedDate || newOperation.date
-    const datePrevue = submittedDatePrevue || newOperation.datePrevue
     // QA cmsnnybbg — l'arbre affiché dans le champ gagne sur l'état React.
     // QA cmv2r0t6a — sûr depuis le <select> natif : sans choix, l'option vide
     // (désactivée, donc absente du FormData) laisse l'état vide, et la garde
     // ci-dessous refuse au lieu d'envoyer le premier arbre de la liste.
-    const arbreId = String(submitted.get("arbreId") || "").trim() || newOperation.arbreId
-    const typeOperation = String(submitted.get("type") || "").trim() || newOperation.type
+    const lu = (champ: string, etat: string) => String(submitted.get(champ) || "").trim() || etat
+    const envoyee: SaisieOperation = {
+      ...saisie,
+      cible: lu("arbreId", saisie.cible),
+      type: lu("type", saisie.type),
+      date: lu("date", saisie.date),
+      datePrevue: lu("datePrevue", saisie.datePrevue),
+    }
+    const faite = envoyee.mode === "realisee"
+    const cible = lireValeurCible(envoyee.cible)
 
     // Famille C — au lieu d'un bouton grisé muet, on valide explicitement
     // l'arbre requis avec un message clair.
-    if (!arbreId) {
-      toast({ title: "Sélectionnez un arbre", variant: "destructive" })
+    if (!cible) {
+      toast({ title: lots.length > 0 ? "Sélectionnez un arbre ou un lot" : "Sélectionnez un arbre", variant: "destructive" })
+      document.getElementById("operation-arbre")?.focus()
       return
     }
-    if (!newOperation.fait && !datePrevue) {
+    if (!faite && !envoyee.datePrevue) {
       toast({
         title: "Date prévue requise",
         description: "Une opération à faire doit avoir une date de planification.",
@@ -486,81 +554,53 @@ export function OperationsTab({ annee }: OperationsTabProps) {
       })
       return
     }
-    if (newOperation.fait && date > todayLocalISO()) {
+    if (faite && !envoyee.date) {
+      toast({ title: "Date de réalisation requise", variant: "destructive" })
+      return
+    }
+    if (faite && envoyee.date > todayLocalISO()) {
       toast({ title: "Date à corriger", description: MESSAGE_REALISEE_FUTURE, variant: "destructive" })
       return
     }
-    const lectureCout = lireCoutOperation(newOperation.cout)
+    const lectureCout = lireCoutOperation(envoyee.cout)
     if ("refus" in lectureCout) {
       toast({ title: "Coût à corriger", description: lectureCout.refus, variant: "destructive" })
       return
     }
     setIsSubmitting(true)
     try {
+      if (echeanceContradictoire(envoyee, todayLocalISO())) {
+        const ok = await confirmDialog(
+          `Vous notez cette opération comme déjà réalisée le ${jourLisible(envoyee.date)}, alors que sa date prévue est le ${jourLisible(envoyee.datePrevue)}. Si elle reste à faire, revenez au formulaire et choisissez «\u00a0Planifier\u00a0».`,
+          { title: "Déjà réalisée, avant la date prévue\u00a0?", confirmLabel: "Oui, elle est faite", cancelLabel: "Revenir au formulaire", variant: "warning" }
+        )
+        if (!ok) return
+      }
       // Bug feedback testeur 2026-05-26 (cmpmqugqr) — un traitement phyto sans
       // produit/dose rend le registre non conforme (Bio/HVE). On confirme
       // explicitement avant d'enregistrer une fiche incomplète.
-      if (typeOperation === "traitement" && (!newOperation.produit.trim() || !newOperation.quantite.trim())) {
+      if (envoyee.type === "traitement" && (!envoyee.produit.trim() || !envoyee.quantite.trim())) {
         const ok = await confirmDialog(
           "Traitement sans produit et/ou dose : la fiche sera incomplète et non conforme au registre phytosanitaire (Bio/HVE). Enregistrer quand même ?",
           { title: "Traitement incomplet", confirmLabel: "Enregistrer quand même", variant: "warning" }
         )
         if (!ok) return
       }
+      const corps = corpsNouvelleOperation(envoyee, cible, lectureCout.cout ?? null, { meteo: opWeather, materiel: opMateriel })
       const res = await fetch("/api/arbres/operations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          arbreId: parseInt(arbreId),
-          // `date` est non nullable en base. Pour une tâche à faire, on y
-          // conserve aussi la date prévue afin que les anciens écrans restent
-          // cohérents, tout en gardant `datePrevue` explicite.
-          date: newOperation.fait ? (date || format(new Date(), "yyyy-MM-dd")) : datePrevue,
-          type: typeOperation,
-          description: newOperation.description || null,
-          produit: newOperation.produit || null,
-          // Délai avant récolte et nature : seulement pour un traitement.
-          natureProduit: typeOperation === "traitement" ? newOperation.natureProduit || null : null,
-          dar: typeOperation === "traitement" && newOperation.dar.trim() !== "" ? parseInt(newOperation.dar, 10) : null,
-          quantite: newOperation.quantite ? parseFloat(newOperation.quantite) : null,
-          unite: newOperation.unite || null,
-          cout: lectureCout.cout ?? null,
-          datePrevue: datePrevue || null,
-          fait: newOperation.fait,
-          notes:
-            [
-              newOperation.notes.trim(),
-              newOperation.operateur.trim() ? `Opérateur : ${newOperation.operateur.trim()}` : "",
-            ]
-              .filter(Boolean)
-              .join(" — ") || null,
-          // DEV3 #6 — opérateur + temps + météo + matériel
-          // Note : `operateur` est ici en texte libre (pas FK) alors que l'API
-          // n'accepte que `operateurId` (FK User). Pour une vraie intégration
-          // FK, créer un dropdown utilisateurs ; en attendant on concatène le
-          // label dans `notes` (ci-dessus) pour traçabilité simple.
-          tempsHeures: newOperation.tempsHeures || null,
-          temperatureC: opWeather.temperatureC,
-          ventKmh: opWeather.ventKmh,
-          hygrometriePct: opWeather.hygrometriePct,
-          pluie24h: opWeather.pluie24h,
-          pluie24hMm: opWeather.pluie24hMm,
-          materiel: opMateriel,
-        }),
+        body: JSON.stringify(corps),
       })
 
       if (res.ok) {
         // QA 2026-10-19 — une opération d'une autre année que celle affichée
         // n'apparaît pas dans la liste : le dire plutôt que la laisser « disparaître ».
-        const anneeCreee = anneeOperationArbre({
-          fait: newOperation.fait,
-          date: newOperation.fait ? date || null : datePrevue || null,
-          datePrevue: datePrevue || null,
-        })
+        const anneeCreee = anneeOperationArbre({ fait: corps.fait, date: corps.date || null, datePrevue: corps.datePrevue })
         setShowDialog(false)
         resetForm()
         toast({
-          title: "Opération enregistrée",
+          title: faite ? "Opération enregistrée" : `Opération planifiée le ${jourLisible(envoyee.datePrevue)}`,
           description:
             anneeCreee !== null && anneeCreee !== annee
               ? `Rangée en ${anneeCreee} : choisissez cette année dans le sélecteur pour la voir.`
@@ -578,6 +618,59 @@ export function OperationsTab({ annee }: OperationsTabProps) {
     }
   }
 
+  const realisee = saisie.mode === "realisee"
+  const lot = lotChoisi(lots, saisie.cible)
+  const cibleSaison = lot ?? arbres.find((a) => String(a.id) === saisie.cible)
+  const dateSaison = dateDeReference(saisie)
+  const alerteSaison = cibleSaison && dateSaison ? checkOperationSaison(cibleSaison.espece, saisie.type, dateSaison, cibleSaison.variete) : null
+  const mesuresSaisies = { meteo: Object.values(opWeather).some((v) => v !== null), materiel: opMateriel.length > 0 }
+  const remplis = detailsRemplis(saisie, mesuresSaisies)
+  const ecartes = saisieEcartee(saisie, mesuresSaisies)
+
+  // Champ principal quand on planifie, simple rappel dans les détails sinon.
+  const champDatePrevue = (principal: boolean) => (
+    <div>
+      <Label htmlFor="operation-date-prevue">{principal ? "Date prévue *" : "Date prévue au départ"}</Label>
+      <Input id="operation-date-prevue"
+        name="datePrevue"
+        type="date"
+        required={principal}
+        value={saisie.datePrevue}
+        onChange={(e) => noter({ datePrevue: e.target.value })}
+        onBlur={(e) => { if (e.target.value) noter({ datePrevue: e.target.value }) }}
+      />
+    </div>
+  )
+
+  const champsProduit = (
+    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+      <div className="col-span-2 sm:col-span-1">
+        <Label htmlFor="operation-produit-utilise">{realisee ? "Produit utilisé" : "Produit prévu"}</Label>
+        <Input id="operation-produit-utilise"
+          value={saisie.produit}
+          onChange={(e) => noter({ produit: e.target.value })}
+          placeholder={saisie.type === "fertilisation" ? "Ex. : compost" : saisie.type === "greffe" ? "Ex. : mastic à greffer" : "Ex. : bouillie bordelaise"}
+        />
+      </div>
+      <div>
+        <Label htmlFor="operation-quantite">Quantité</Label>
+        <ChampNombre id="operation-quantite"
+          step="0.1"
+          value={saisie.quantite}
+          onChange={(e) => noter({ quantite: e.target.value })}
+        />
+      </div>
+      <div>
+        <Label htmlFor="operation-unite">Unité</Label>
+        <Input id="operation-unite"
+          value={saisie.unite}
+          onChange={(e) => noter({ unite: e.target.value })}
+          placeholder="L, kg, g"
+        />
+      </div>
+    </div>
+  )
+
   return (
     <div className="space-y-4">
       <DelaiTraitementDialog
@@ -585,6 +678,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         onClose={() => setDelaiOp(null)}
         onSaved={(maj) => setData((prev) => prev.map((o) => (o.id === maj.id ? { ...o, ...maj } : o)))}
       />
+      {traitementFait}
       <CoutOperationDialog
         operation={coutOp}
         symbole={symbole}
@@ -672,7 +766,9 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         isLoading={isLoading}
         showPagination={true}
         pageSize={50}
-        onAdd={() => setShowDialog(true)}
+        // Le brouillon revient, sans l'arbre ni le lot : une fenêtre fermée puis
+        // rouverte ne note pas un travail sur le lot précédent.
+        onAdd={() => { noter({ cible: "", effectifConcerne: null }); setShowDialog(true) }}
         onRefresh={fetchData}
         onRowDelete={async (row) => {
           if (!(await confirmDialog("Supprimer cette opération ?"))) return
@@ -693,7 +789,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         emptyMessage={
           arbreFiltreId !== null ? `Aucune opération de cet arbre en ${annee}.` : "Aucune opération trouvée."
         }
-        tableClassName="min-w-[820px]"
+        tableClassName="min-w-[880px]"
       />
 
       {/* Dialog nouvelle operation */}
@@ -703,9 +799,41 @@ export function OperationsTab({ annee }: OperationsTabProps) {
             <DialogTitle>Enregistrer une opération</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
+            {/* Fiche du 2026-12-27 : prévu ou fait se choisit AVANT les dates.
+                La case « Opération réalisée », cochée d'office sous le coût,
+                enregistrait faite une greffe dont on ne notait que l'échéance. */}
+            <fieldset>
+              <legend className="text-sm font-medium">Cette opération</legend>
+              <div className="mt-1.5 grid grid-cols-2 gap-2">
+                {MODES_OPERATION.map((mode) => {
+                  const choisi = saisie.mode === mode.valeur
+                  return (
+                    <label
+                      key={mode.valeur}
+                      className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
+                        choisi ? "border-sauge bg-sauge-doux font-medium text-encre" : "border-lin bg-craie text-ardoise hover:bg-papier"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="mode"
+                        value={mode.valeur}
+                        checked={choisi}
+                        onChange={() => noter({ mode: mode.valeur })}
+                        className="size-4 shrink-0 accent-sauge"
+                      />
+                      {mode.libelle}
+                    </label>
+                  )
+                })}
+              </div>
+              <p role="status" className={ecartes.length > 0 ? "mt-1.5 text-xs text-amber-800" : "sr-only"}>
+                {ecartes.length > 0 && `Non gardé pour une opération à venir : ${ecartes.join(", ")}.`}
+              </p>
+            </fieldset>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <Label htmlFor="operation-arbre">Arbre *</Label>
+                <Label htmlFor="operation-arbre">{lots.length > 0 ? "Arbre ou lot *" : "Arbre *"}</Label>
                 {/* QA cmv2r0t6a — <select> natif avec une option vide : le
                     select caché du Select Radix n'en avait pas tant que rien
                     n'était choisi, le navigateur y sélectionnait donc le
@@ -713,20 +841,13 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                 <SelectNatif
                   id="operation-arbre"
                   name="arbreId"
-                  value={newOperation.arbreId}
-                  onChange={(e) => {
-                    const arbreId = e.target.value
-                    setNewOperation((prev) => ({ ...prev, arbreId }))
-                  }}
+                  value={saisie.cible}
+                  onChange={(e) => noter({ cible: e.target.value, effectifConcerne: null })}
                 >
                   <option value="" disabled>
-                    — Sélectionner un arbre —
+                    {lots.length > 0 ? "— Sélectionner un arbre ou un lot —" : "— Sélectionner un arbre —"}
                   </option>
-                  {arbres.map((a) => (
-                    <option key={a.id} value={a.id.toString()}>
-                      {a.nom}
-                    </option>
-                  ))}
+                  <OptionsCibles arbres={arbres} lots={lots} valeur={saisie.cible} />
                 </SelectNatif>
               </div>
               <div>
@@ -736,17 +857,14 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                 <SelectNatif
                   id="operation-type"
                   name="type"
-                  value={newOperation.type}
-                  onChange={(e) => {
-                    const type = e.target.value
-                    setNewOperation((prev) => ({ ...prev, type }))
-                  }}
+                  value={saisie.type}
+                  onChange={(e) => noter({ type: e.target.value })}
                 >
                   {/* Un type hors liste (ligne ancienne) reste affiché tel
                       quel : un <select> natif retomberait sur « Taille » et le
                       renverrait à l'enregistrement. */}
-                  {newOperation.type && !TYPES_OPERATIONS.some((t) => t.value === newOperation.type) && (
-                    <option value={newOperation.type}>{newOperation.type}</option>
+                  {saisie.type && !TYPES_OPERATIONS.some((t) => t.value === saisie.type) && (
+                    <option value={saisie.type}>{saisie.type}</option>
                   )}
                   {TYPES_OPERATIONS.map((t) => (
                     <option key={t.value} value={t.value}>
@@ -756,214 +874,192 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                 </SelectNatif>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            {lot && (
+              <PrecisionLot
+                lot={lot}
+                valeur={saisie.effectifConcerne}
+                onChange={(effectifConcerne) => noter({ effectifConcerne })}
+                aide="Temps, coût et produit se notent une seule fois, pour l’ensemble : rien n’est multiplié par le nombre d’arbres."
+              />
+            )}
+            {realisee ? (
               <div>
-                <Label htmlFor="operation-date-realisation">Date réalisation</Label>
+                <Label htmlFor="operation-date-realisation">Date de réalisation *</Label>
                 <Input id="operation-date-realisation"
                   name="date"
                   type="date"
-                  max={newOperation.fait ? todayLocalISO() : undefined}
-                  value={newOperation.date}
-                  onChange={(e) => setNewOperation((prev) => ({ ...prev, date: e.target.value }))}
+                  required
+                  max={todayLocalISO()}
+                  value={saisie.date}
+                  onChange={(e) => noter({ date: e.target.value })}
                   onBlur={(e) => {
                     // Un remplissage programmatique (agent, autofill) pose la
                     // valeur DOM sans onChange : on resynchronise l'état pour
                     // que le prochain re-render ne l'efface pas (cmsoaxmok).
-                    const v = e.target.value
-                    if (v) setNewOperation((prev) => (prev.date === v ? prev : { ...prev, date: v }))
+                    if (e.target.value) noter({ date: e.target.value })
                   }}
                 />
               </div>
-              <div>
-                <Label htmlFor="operation-date-prevue">Date prévue</Label>
-                <Input id="operation-date-prevue"
-                  name="datePrevue"
-                  type="date"
-                  value={newOperation.datePrevue}
-                  onChange={(e) => setNewOperation((prev) => ({ ...prev, datePrevue: e.target.value }))}
-                  onBlur={(e) => {
-                    const v = e.target.value
-                    if (v) setNewOperation((prev) => (prev.datePrevue === v ? prev : { ...prev, datePrevue: v }))
-                  }}
-                />
-              </div>
-            </div>
+            ) : (
+              champDatePrevue(true)
+            )}
             {/* Alerte agronomique hors-saison (cmpmqshr3, cmpm719ks) — non
-                bloquante, basée sur le calendrier d'entretien par espèce. */}
-            {(() => {
-              const arbre = arbres.find((a) => a.id.toString() === newOperation.arbreId)
-              // QA cmsqn4nmi — quand on PLANIFIE (« réalisée » décochée), la
-              // date qui compte est la date prévue : l'alerte regardait
-              // `date` (pré-remplie à aujourd'hui) et criait « hors période »
-              // pour une taille planifiée en plein janvier. À force de crier
-              // au loup à chaque planification, elle aurait été ignorée.
-              const dateRef = newOperation.fait
-                ? (newOperation.date || newOperation.datePrevue)
-                : (newOperation.datePrevue || newOperation.date)
-              const w = arbre
-                ? checkOperationSaison(arbre.espece, newOperation.type, dateRef, arbre.variete)
-                : null
-              if (!w) return null
-              return (
-                <div
-                  className={`flex items-start gap-2 rounded-md border p-2 text-xs ${
-                    w.niveau === "alerte"
-                      ? "border-red-300 bg-red-50 text-red-700"
-                      : "border-amber-300 bg-amber-50 text-amber-700"
-                  }`}
-                >
-                  <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
-                  <span>{w.message}</span>
-                </div>
-              )
-            })()}
+                bloquante, basée sur le calendrier d'entretien par espèce. Elle
+                lit l'échéance quand on planifie (QA cmsqn4nmi). */}
+            {alerteSaison && (
+              <div
+                className={`flex items-start gap-2 rounded-md border p-2 text-xs ${
+                  alerteSaison.niveau === "alerte"
+                    ? "border-red-300 bg-red-50 text-red-700"
+                    : "border-amber-300 bg-amber-50 text-amber-800"
+                }`}
+              >
+                <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" aria-hidden="true" />
+                <span>{alerteSaison.message}</span>
+              </div>
+            )}
             <div>
               <Label htmlFor="operation-description">Description</Label>
               <Input id="operation-description"
-                value={newOperation.description}
-                onChange={(e) => setNewOperation((prev) => ({ ...prev, description: e.target.value }))}
+                value={saisie.description}
+                placeholder={EXEMPLE_DESCRIPTION[saisie.type]}
+                onChange={(e) => noter({ description: e.target.value })}
               />
             </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div>
-                <Label htmlFor="operation-produit-utilise">Produit utilisé</Label>
-                <Input id="operation-produit-utilise"
-                  value={newOperation.produit}
-                  onChange={(e) => setNewOperation((prev) => ({ ...prev, produit: e.target.value }))}
-                  placeholder="Ex: Bouillie bordelaise"
-                />
-              </div>
-              <div>
-                <Label htmlFor="operation-quantite">Quantité</Label>
-                <ChampNombre id="operation-quantite"
-                  step="0.1"
-                  value={newOperation.quantite}
-                  onChange={(e) => setNewOperation((prev) => ({ ...prev, quantite: e.target.value }))}
-                />
-              </div>
-              <div>
-                <Label htmlFor="operation-unite">Unité</Label>
-                <Input id="operation-unite"
-                  value={newOperation.unite}
-                  onChange={(e) => setNewOperation((prev) => ({ ...prev, unite: e.target.value }))}
-                  placeholder="L, kg, g"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <Label htmlFor="operation-cout">Coût ({symbole})</Label>
-                <ChampNombre
-                  id="operation-cout"
-                  step="0.01"
-                  min="0"
-                  value={newOperation.cout}
-                  onChange={(e) => setNewOperation((prev) => ({ ...prev, cout: e.target.value }))}
-                  aria-describedby={newOperation.type === "traitement" ? undefined : "operation-cout-aide"}
-                />
-              </div>
-              <div className="flex items-end pb-2">
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="fait"
-                    checked={newOperation.fait}
-                    onCheckedChange={(checked) =>
-                      setNewOperation((prev) => ({ ...prev, fait: !!checked }))
-                    }
-                  />
-                  <Label htmlFor="fait">Opération réalisée</Label>
-                </div>
-              </div>
-            </div>
-            {newOperation.type !== "traitement" && <p id="operation-cout-aide" className="!mt-1.5 text-xs text-muted-foreground">{AIDE_COUT_TRAVAIL}</p>}
-            {/* DEV3 #6 — Opérateur + temps de travail (audit Marc 2026-05-14) */}
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <Label htmlFor="operation-operateur">Opérateur</Label>
-                <Input id="operation-operateur"
-                  value={newOperation.operateur}
-                  onChange={(e) => setNewOperation((prev) => ({ ...prev, operateur: e.target.value }))}
-                  placeholder="Nom de l'opérateur"
-                />
-              </div>
-              <div>
-                <Label htmlFor="operation-temps-de-travail">Temps de travail (h)</Label>
-                <ChampNombre id="operation-temps-de-travail"
-                  step="any"
-                  min="0"
-                  value={newOperation.tempsHeures}
-                  onChange={(e) => setNewOperation((prev) => ({ ...prev, tempsHeures: e.target.value }))}
-                  placeholder="2.5"
-                />
-              </div>
-            </div>
-
-            {/* DEV3 #6 — Bloc Météo (composant partagé avec registre phyto) */}
-            <WeatherFieldset value={opWeather} onChange={setOpWeather} legend="Météo de l'opération" />
-
-            {/* DEV3 #6 — Matériel utilisé (multi-select libre) */}
-            <MaterielFieldset value={opMateriel} onChange={setOpMateriel} />
+            {gesteAvecProduit(saisie.type) && champsProduit}
 
             {/* Lot dar-cadre-legal-blocage : un traitement saisi ici entre au
                 contrôle du délai avant récolte. Sans délai ni nature, le
                 produit est présumé sous AMM (3 jours, arrêté du 4 mai 2017). */}
-            {newOperation.type === "traitement" && (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <Label htmlFor="operation-nature-produit">Nature du produit</Label>
-                  <SelectNatif
-                    id="operation-nature-produit"
-                    value={newOperation.natureProduit}
-                    onChange={(e) => setNewOperation((prev) => ({ ...prev, natureProduit: e.target.value }))}
-                  >
-                    <option value="">Non précisée</option>
-                    {NATURES_PRODUIT_DECLAREES.map((nature) => (
-                      <option key={nature} value={nature}>
-                        {LIBELLES_NATURE_PRODUIT[nature]}
-                      </option>
-                    ))}
-                  </SelectNatif>
+            {saisie.type === "traitement" && (
+              <>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label htmlFor="operation-nature-produit">Nature du produit</Label>
+                    <SelectNatif
+                      id="operation-nature-produit"
+                      value={saisie.natureProduit}
+                      onChange={(e) => noter({ natureProduit: e.target.value })}
+                    >
+                      <option value="">Non précisée</option>
+                      {NATURES_PRODUIT_DECLAREES.map((nature) => (
+                        <option key={nature} value={nature}>
+                          {LIBELLES_NATURE_PRODUIT[nature]}
+                        </option>
+                      ))}
+                    </SelectNatif>
+                  </div>
+                  <div>
+                    <Label htmlFor="operation-dar">Délai avant récolte (jours)</Label>
+                    <ChampNombre entier
+                      id="operation-dar"
+                      min="0"
+                      step="1"
+                      value={saisie.dar}
+                      onChange={(e) => noter({ dar: e.target.value })}
+                      placeholder="Lu sur l’étiquette"
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground sm:col-span-2">
+                    Sans délai renseigné, un produit avec AMM bloque la mise en vente des fruits récoltés
+                    dans les 3 jours suivant le traitement (arrêté du 4 mai 2017, art. 3). Pour une substance
+                    de base, le délai dépend de ses conditions d’approbation.
+                  </p>
                 </div>
+                {/* DEV3 #6 — Si type = Traitement, redirige vers le formulaire phyto complet */}
+                <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs">
+                  <p className="font-semibold text-amber-800 mb-1">Traitement phytosanitaire</p>
+                  <p className="text-amber-800">
+                    Pour saisir un traitement phytosanitaire complet (Certiphyto, ZNT, EPI),
+                    utilisez plutôt l&apos;onglet <strong>Santé &amp; Phyto</strong> qui ouvre le
+                    formulaire conforme à l&apos;arrêté du 4 mai 2017 modifié.
+                  </p>
+                  {lot && realisee && (
+                    <Button type="button" variant="outline" size="sm" className="mt-2 h-auto min-h-11 whitespace-normal"
+                      onClick={() => updateDashboardSearchParams(requeteNoterSurLot(window.location.search, "sante", lot.id, traitementPourRegistre(saisie, saisie.date || todayLocalISO())), "push")}>
+                      Continuer dans ce formulaire pour {lot.nom}
+                    </Button>
+                  )}
+                  {lot && realisee && (saisie.cout || saisie.tempsHeures || detailsOuverts) && (
+                    <p className="mt-1 text-amber-800">Le coût, le temps et la météo notés ici n’y sont pas repris.</p>
+                  )}
+                </div>
+              </>
+            )}
+
+            <div className={realisee ? "grid grid-cols-2 gap-4" : undefined}>
+              {realisee && (
                 <div>
-                  <Label htmlFor="operation-dar">Délai avant récolte (jours)</Label>
-                  <ChampNombre entier
-                    id="operation-dar"
+                  <Label htmlFor="operation-temps-de-travail">Temps de travail (h)</Label>
+                  <ChampNombre id="operation-temps-de-travail"
+                    step="any"
                     min="0"
-                    step="1"
-                    value={newOperation.dar}
-                    onChange={(e) => setNewOperation((prev) => ({ ...prev, dar: e.target.value }))}
-                    placeholder="Lu sur l’étiquette"
+                    value={saisie.tempsHeures}
+                    onChange={(e) => noter({ tempsHeures: e.target.value })}
+                    placeholder="2,5"
                   />
                 </div>
-                <p className="text-xs text-muted-foreground sm:col-span-2">
-                  Sans délai renseigné, un produit avec AMM bloque la mise en vente des fruits récoltés
-                  dans les 3 jours suivant le traitement (arrêté du 4 mai 2017, art. 3). Pour une substance
-                  de base, le délai dépend de ses conditions d’approbation.
-                </p>
+              )}
+              <div>
+                <Label htmlFor="operation-cout">{realisee ? "Coût" : "Coût prévu"} ({symbole})</Label>
+                <ChampNombre
+                  id="operation-cout"
+                  step="0.01"
+                  min="0"
+                  value={saisie.cout}
+                  onChange={(e) => noter({ cout: e.target.value })}
+                  aria-describedby={[!realisee && "operation-cout-prevu", saisie.type !== "traitement" && "operation-cout-aide"].filter(Boolean).join(" ") || undefined}
+                />
               </div>
-            )}
-
-            {/* DEV3 #6 — Si type = Traitement, redirige vers le formulaire phyto complet */}
-            {newOperation.type === "traitement" && (
-              <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs">
-                <p className="font-semibold text-amber-800 mb-1">⚠ Type Traitement</p>
-                <p className="text-amber-700">
-                  Pour saisir un traitement phytosanitaire complet (Certiphyto, ZNT, EPI),
-                  utilisez plutôt l&apos;onglet <strong>Santé &amp; Phyto</strong> qui ouvre le
-                  formulaire conforme à l&apos;arrêté du 4 mai 2017 modifié.
-                </p>
-              </div>
-            )}
-
-            <div>
-              <Label htmlFor="operation-notes">Notes</Label>
-              <Input id="operation-notes"
-                value={newOperation.notes}
-                onChange={(e) => setNewOperation((prev) => ({ ...prev, notes: e.target.value }))}
-              />
             </div>
+            {!realisee && <p id="operation-cout-prevu" className="!mt-1.5 text-xs text-muted-foreground">Prévision : la dépense s’enregistre seulement quand l’opération est faite.</p>}
+            {saisie.type !== "traitement" && <p id="operation-cout-aide" className="!mt-1.5 text-xs text-muted-foreground">{AIDE_COUT_TRAVAIL}</p>}
+
+            {/* Replié, jamais muet : le titre nomme ce qui est rempli dedans. */}
+            <details
+              className="rounded-md border border-input"
+              open={detailsOuverts}
+              onToggle={(e) => setDetailsOuverts(e.currentTarget.open)}
+              // Une valeur refusée dans un repli fermé bloquerait l'envoi sans rien montrer.
+              onInvalidCapture={() => setDetailsOuverts(true)}
+            >
+              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md px-3 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-sauge [&::-webkit-details-marker]:hidden">
+                <ChevronRight className={`h-4 w-4 shrink-0 ${detailsOuverts ? "rotate-90" : ""}`} aria-hidden="true" />
+                <span>
+                  Détails facultatifs
+                  {remplis.length > 0 && <span className="font-normal text-muted-foreground"> : {remplis.join(", ")}</span>}
+                </span>
+              </summary>
+              <div className="space-y-4 px-3 pb-3 pt-1">
+                {realisee && champDatePrevue(false)}
+                {!gesteAvecProduit(saisie.type) && champsProduit}
+                <div>
+                  <Label htmlFor="operation-operateur">Opérateur</Label>
+                  <Input id="operation-operateur"
+                    value={saisie.operateur}
+                    onChange={(e) => noter({ operateur: e.target.value })}
+                    placeholder="Nom de l'opérateur"
+                  />
+                </div>
+                {realisee && (
+                  <>
+                    {/* DEV3 #6 — Bloc Météo (composant partagé avec registre phyto) */}
+                    <WeatherFieldset value={opWeather} onChange={setOpWeather} legend="Météo de l'opération" />
+                    {/* DEV3 #6 — Matériel utilisé (multi-select libre) */}
+                    <MaterielFieldset value={opMateriel} onChange={setOpMateriel} />
+                  </>
+                )}
+                <div>
+                  <Label htmlFor="operation-notes">Notes</Label>
+                  <Input id="operation-notes"
+                    value={saisie.notes}
+                    onChange={(e) => noter({ notes: e.target.value })}
+                  />
+                </div>
+              </div>
+            </details>
             <Button type="submit" className="w-full" disabled={isSubmitting}>
-              {isSubmitting ? "Enregistrement..." : "Enregistrer"}
+              {isSubmitting ? "Enregistrement…" : realisee ? "Enregistrer l’opération faite" : "Planifier l’opération"}
             </Button>
           </form>
         </DialogContent>

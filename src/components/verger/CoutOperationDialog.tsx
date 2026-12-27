@@ -2,7 +2,9 @@
 
 /**
  * Correction du coût d'une opération depuis sa ligne (FB-0U5AW9) : la dépense
- * liée suit, sans saisir une seconde opération au coût négatif.
+ * liée suit, sans saisir une seconde opération au coût négatif. Faite, elle y
+ * reçoit aussi son temps de travail : planifiée puis cochée « Fait », elle
+ * n'avait plus aucun champ où le noter.
  */
 
 import * as React from "react"
@@ -14,18 +16,20 @@ import { useToast } from "@/hooks/use-toast"
 import { AIDE_COUT_TRAVAIL } from "@/lib/interventions/couts"
 import { libelleOperationArbre } from "@/lib/verger/operation-label"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
+import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
 
 interface Props {
   /** Opération à corriger ; `null` ferme la fenêtre. */
-  operation: { id: number; type: string; cout: number | null; arbre: { nom: string } } | null
+  operation: { id: number; type: string; fait: boolean; cout: number | null; tempsHeures?: number | null } & LigneCiblee | null
   symbole: string
   onClose: () => void
-  onSaved: (maj: { id: number; cout: number | null }) => void
+  onSaved: (maj: { id: number; cout: number | null; tempsHeures?: number | null }) => void
 }
 
 export function CoutOperationDialog({ operation, symbole, onClose, onSaved }: Props) {
   const { toast } = useToast()
   const [cout, setCout] = React.useState("")
+  const [temps, setTemps] = React.useState("")
   const [envoi, setEnvoi] = React.useState(false)
   const [erreur, setErreur] = React.useState<string | null>(null)
   // Fenêtre sans déclencheur : au clavier, la place revient au bouton de la ligne.
@@ -33,6 +37,7 @@ export function CoutOperationDialog({ operation, symbole, onClose, onSaved }: Pr
 
   React.useEffect(() => {
     setCout(operation?.cout != null ? String(operation.cout) : "")
+    setTemps(operation?.tempsHeures != null ? String(operation.tempsHeures) : "")
     setErreur(null)
   }, [operation])
 
@@ -47,21 +52,27 @@ export function CoutOperationDialog({ operation, symbole, onClose, onSaved }: Pr
       setErreur(lecture.refus)
       return
     }
+    const tempsHeures = temps.trim() === "" ? null : Number(temps.replace(",", "."))
+    if (tempsHeures !== null && !(tempsHeures >= 0)) {
+      setErreur("Le temps de travail est un nombre d’heures positif, par exemple 2,5.")
+      return
+    }
+    const maj = { cout: lecture.cout ?? null, ...(operation.fait && tempsHeures !== (operation.tempsHeures ?? null) ? { tempsHeures } : {}) }
     setEnvoi(true)
     setErreur(null)
     try {
       const res = await fetch(`/api/arbres/operations/${operation.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cout: lecture.cout }),
+        body: JSON.stringify(maj),
       })
       const detail = await res.json().catch(() => null)
       if (!res.ok) {
         setErreur(detail?.error || "Enregistrement refusé")
         return
       }
-      onSaved({ id: operation.id, cout: lecture.cout ?? null })
-      toast({ title: "Coût enregistré" })
+      onSaved({ id: operation.id, ...maj })
+      toast({ title: operation.fait ? "Coût et temps enregistrés" : "Coût prévu enregistré" })
       onClose()
     } catch {
       setErreur("Enregistrement impossible, réessayez.")
@@ -78,10 +89,10 @@ export function CoutOperationDialog({ operation, symbole, onClose, onSaved }: Pr
         onCloseAutoFocus={(e) => { e.preventDefault(); origine.current?.focus() }}
       >
         <DialogHeader>
-          <DialogTitle>Coût de l’opération</DialogTitle>
+          <DialogTitle>{operation?.fait ? "Coût et temps de l’opération" : "Coût prévu de l’opération"}</DialogTitle>
           <DialogDescription>
-            {operation ? `${libelleOperationArbre(operation.type)}, ${operation.arbre.nom} : ` : ""}
-            la dépense liée en comptabilité suit ce montant.
+            {operation ? `${libelleOperationArbre(operation.type)}, ${cibleDe(operation).libelle} : ` : ""}
+            {operation?.fait ? "la dépense liée en comptabilité suit ce montant." : "la dépense s’enregistre seulement quand l’opération est faite."}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={enregistrer} noValidate className="space-y-4">
@@ -98,6 +109,12 @@ export function CoutOperationDialog({ operation, symbole, onClose, onSaved }: Pr
             />
             {travail && <p id="cout-operation-aide" className="mt-1.5 text-xs text-muted-foreground">{AIDE_COUT_TRAVAIL}</p>}
           </div>
+          {operation?.fait && (
+            <div>
+              <Label htmlFor="temps-operation">Temps de travail (h)</Label>
+              <ChampNombre id="temps-operation" className="h-11" step="any" min="0" value={temps} onChange={(e) => setTemps(e.target.value)} placeholder="2,5" />
+            </div>
+          )}
           {erreur && <p id="cout-operation-erreur" role="alert" className="text-sm text-destructive">{erreur}</p>}
           <DialogFooter className="gap-2">
             <Button type="button" variant="outline" className="h-11" onClick={onClose} disabled={envoi}>

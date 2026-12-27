@@ -24,6 +24,7 @@ import type { SourceRegistre } from '@/lib/tracabilite/historique-phyto'
 import { surfaceRegistreM2 } from '@/lib/tracabilite/projection-phyto'
 import { ammExigee, champsManquantsOperation, champsManquantsRegistre, classifierProduit } from '@/lib/tracabilite/registre-phyto'
 import { champsManquantsSemences, typeUtilisation } from '@/lib/tracabilite/utilisation-semences'
+import { cibleDe, SELECT_LOT_CIBLE } from './cible'
 import { PREFIXE_ARBRE_SUPPRIME, arbreSupprimeDansNotes } from './preserver-traces-phyto'
 
 export type FamilleMethode = 'chimique' | 'biologique' | 'mecanique' | 'autre'
@@ -108,11 +109,11 @@ export async function lignesRegistreVerger(userId: string): Promise<LigneRegistr
           { type: { in: ['maladie', 'ravageur'] }, OR: [{ traitement: { not: null } }, { methodeTraitement: { not: null } }] },
         ],
       },
-      include: { arbre: { select: { nom: true } } },
+      include: { arbre: { select: { id: true, nom: true } }, lotArbres: { select: SELECT_LOT_CIBLE } },
     }),
     prisma.operationArbre.findMany({
       where: { userId, type: 'traitement', fait: true, OR: [{ produit: { not: null } }, { description: { not: null } }] },
-      include: { arbre: { select: { nom: true } } },
+      include: { arbre: { select: { id: true, nom: true } }, lotArbres: { select: SELECT_LOT_CIBLE } },
     }),
     prisma.intervention.findMany({
       where: {
@@ -142,7 +143,7 @@ export async function lignesRegistreVerger(userId: string): Promise<LigneRegistr
     const cles = champsManquantsRegistreObservation(o).map((champ) => champ.cle)
     if (numAMM && !numAMMValide(numAMM)) cles.push('numAMM invalide')
     ajouter(o.date, cles, {
-      source: 'observation_sante', sourceId: o.id, arbre: o.arbre.nom, cible: texte(o.diagnostic) ?? texte(o.symptome),
+      source: 'observation_sante', sourceId: o.id, arbre: cibleDe(o).libelle, cible: texte(o.diagnostic) ?? texte(o.symptome),
       ...methodeTraitementVerger({ methode: texte(o.methodeTraitement), produit, action }),
       produit, action, numAMM, dose: o.doseAppliquee, uniteDose: texte(o.uniteDose), dar: o.dar,
       zntDistanceM: o.zntDistanceM, zntRespectee: o.zntRespectee,
@@ -154,7 +155,7 @@ export async function lignesRegistreVerger(userId: string): Promise<LigneRegistr
     if (!produit && !action) continue
     const { classification, source } = classifierProduit({ natureProduit: op.natureProduit, nom: produit })
     ajouter(op.date, champsManquantsOperation(op, classification), {
-      source: 'operation_arbre', sourceId: op.id, arbre: op.arbre.nom, cible: null,
+      source: 'operation_arbre', sourceId: op.id, arbre: cibleDe(op).libelle, cible: null,
       ...methodeTraitementVerger({ classification, sourceClassification: source, natureProduit: op.natureProduit, produit, action }),
       produit, action, numAMM: null, dose: op.quantite, uniteDose: texte(op.unite), dar: op.dar, zntDistanceM: null, zntRespectee: null,
     })
@@ -228,7 +229,7 @@ export async function pageRegistreVerger(userId: string, demandee: number) {
   const ids = visibles.flatMap((l) => (l.source === 'observation_sante' ? [l.sourceId] : []))
   const fiches = new Map(
     (ids.length ? await prisma.observationSante.findMany({
-      where: { userId, id: { in: ids } }, include: { arbre: { select: { id: true, nom: true, type: true, espece: true } } },
+      where: { userId, id: { in: ids } }, include: { arbre: { select: { id: true, nom: true, type: true, espece: true } }, lotArbres: { select: SELECT_LOT_CIBLE } },
     }) : []).map((o) => [o.id, o]),
   )
   return {

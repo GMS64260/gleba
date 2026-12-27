@@ -4,6 +4,7 @@ import { refusProductionBoisFuture } from "@/lib/verger/date-recolte-arbre"
 import { jourCivilStocke } from "@/lib/jour-civil"
 import { modifierVenteVerger } from "@/lib/verger/vente"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { etatSortiesLotVerger, reliquatApresCorrection } from "@/lib/verger/sortie-stock"
 import { quantiteBois } from "@/lib/commercial/stock-types"
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
@@ -54,6 +55,7 @@ export async function GET(request: NextRequest, { params }: Params) {
             espece: true,
           },
         },
+        lotArbres: { select: SELECT_LOT_CIBLE },
       },
     })
 
@@ -166,6 +168,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
               type: true,
             },
           },
+          lotArbres: { select: SELECT_LOT_CIBLE },
         },
       })
 

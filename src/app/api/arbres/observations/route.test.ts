@@ -19,15 +19,18 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock("@/lib/observations-sante", () => ({ listerObservationsSante: vi.fn() }))
-vi.mock("@/lib/prisma", () => ({
-  default: {
+vi.mock("@/lib/prisma", () => {
+  const db: Record<string, unknown> = {
     arbre: { findFirst: mocks.arbreFindFirst },
     parcelleGeo: { findFirst: mocks.parcelleFindFirst },
     user: { findUnique: mocks.userFindUnique },
     membreExploitation: { findFirst: mocks.membreFindFirst },
     observationSante: { create: mocks.observationCreate },
-  },
-}))
+    $executeRaw: async () => 0,
+  }
+  db.$transaction = (fn: (tx: unknown) => unknown) => fn(db)
+  return { default: db }
+})
 
 import { POST } from "./route"
 import { operateurDansNotes } from "@/lib/tracabilite/projection-phyto"

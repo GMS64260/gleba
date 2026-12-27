@@ -122,6 +122,14 @@ const COMPTE_SOINS = compteAchat('veterinaire').num
 const minutesPersonnes = (travaux: ReadonlyArray<{ dureeMinutes: number | null; nbPersonnes: number | null }>) =>
   somme(travaux, (t) => (t.dureeMinutes || 0) * (t.nbPersonnes || 1))
 
+/**
+ * Minutes d'un travail du verger. Son formulaire note un temps total en heures
+ * (`tempsHeures`), que ce calcul ne lisait pas : deux heures de taille
+ * comptaient zéro. Une ligne qui porte aussi une durée ne compte qu'une fois.
+ */
+const minutesVerger = (travaux: ReadonlyArray<{ tempsHeures: number | null; dureeMinutes: number | null; nbPersonnes: number | null }>) =>
+  somme(travaux, (t) => (t.tempsHeures != null ? t.tempsHeures * 60 : minutesPersonnes([t])))
+
 /** Coûts et minutes d'une liste d'interventions : les mêmes montants que leurs dépenses comptables. */
 function cumulInterventions(interventions: ReadonlyArray<CoutsIntervention & { auVerger: boolean; dureeMinutes: number | null; nbPersonnes: number | null }>) {
   // Au verger, ce sont leurs écritures qui comptent : ici, seules les heures.
@@ -373,7 +381,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
   // Agrégation verger par espece d'arbre
   const vergerProduction = recoltesArbres.reduce((sum, r) => sum + r.quantite, 0)
   const vergerCouts = arrondir(somme(lignesAuCentime(opsArbres, 'cout'), (o) => o.cout || 0) + achats('verger'))
-  const vergerHeures = (minutesPersonnes(opsArbres) + minutesPersonnes(intSansCulture.filter((i) => i.auVerger))) / 60
+  const vergerHeures = (minutesVerger(opsArbres) + minutesPersonnes(intSansCulture.filter((i) => i.auVerger))) / 60
 
   // ============================================================
   // 3. ELEVAGE : Coûts alimentation + Soins + Achats
