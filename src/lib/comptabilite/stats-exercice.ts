@@ -17,6 +17,7 @@ import { monnaieImpayee, ventilerImpayeesParDevise } from '@/lib/comptabilite/ve
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import { monnaieVente, monnaieCommande, SELECT_CONTEXTE_FISCAL_VENTE } from '@/lib/comptabilite/devise-vente'
 import {
+  avecDeviseVersee,
   chargerDevisesDossiers,
   chargerMonnaiesDepenses,
   chargerMonnaiesVentesBrutes,
@@ -223,7 +224,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     // Toutes les ventes écrites en comptabilité, saisies ou automatiques.
     prisma.venteManuelle.findMany({
       where: whereVentesRevenus(userId, startOfYear, fin),
-      select: { categorie: true, montant: true, auto: true, sourceType: true, sourceId: true, lignes: LIGNES_DETAIL, ...SELECT_CONTEXTE_FISCAL_VENTE },
+      select: { ...SELECT_IDENTITE_DEPENSE, categorie: true, montant: true, lignes: LIGNES_DETAIL, ...SELECT_CONTEXTE_FISCAL_VENTE },
     }),
 
     // Soins animaux (coût analytique)
@@ -507,7 +508,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     ...recoltesPotagerVendues.map((r) => cleSource('recolte', r.id)),
     ...venteBois.map((b) => cleSource('production_bois', b.id)),
   ])
-  const ventesSansAutreLigne = ecrituresVentes.filter((v) => !v.auto || !v.sourceType || v.sourceId === null || !ventesLues.has(cleSource(v.sourceType, v.sourceId)))
+  const ventesSansAutreLigne = (await avecDeviseVersee(userId, ecrituresVentes, devise)).filter((v) => !v.auto || !v.sourceType || v.sourceId === null || !ventesLues.has(cleSource(v.sourceType, v.sourceId)))
   const partsCategorie: Array<{ categorie: string; montant: number; couleur: string; monnaie: Devise | null }> = lignesAuCentime([
     ...ventesElevage.map((v) => ({
       categorie: libelleTypeElevage(v.type),

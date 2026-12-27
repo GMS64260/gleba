@@ -471,6 +471,7 @@ export async function PATCH(request: NextRequest) {
       inclusDemande,
       lotCible,
       lotPorteAchat: Number(lotAchatCible?.prixAchatTotal || 0) > 0,
+      dejaInclus: existing.prixAchatInclusDansLot,
     })
     if (erreurAchat) {
       return NextResponse.json({ error: erreurAchat }, { status: 400 })

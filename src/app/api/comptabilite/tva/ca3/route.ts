@@ -21,7 +21,7 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import { computeTvaPeriode } from '@/lib/kpi/tva'
 import { bornesPeriodeTva } from '@/lib/comptabilite/periode-tva'
 import { phraseTvaDeductibleAVerifier } from '@/lib/comptabilite/ecriture-derivee'
-import { motifHorsChampCa3 } from '@/lib/territoires'
+import { declarationTva, motifHorsChampCa3 } from '@/lib/territoires'
 import PDFDocument from 'pdfkit'
 
 /** Une CA3 se déclare en euros. */
@@ -43,7 +43,18 @@ export async function GET(request: NextRequest) {
   const { debut, fin } = bornesPeriodeTva(parseInt(year, 10), trimestre ? parseInt(trimestre, 10) : null)
   const tva = await computeTvaPeriode(session!.user.id, debut, fin)
 
+  const declaration = declarationTva(tva.regimeTva)
+  const euros = (n: number) => `${n.toFixed(2).replace('.', ',')} €`
   const collectee = tva.collectee.parTaux
+  // Le taux nul ne dit pas la nature de l'opération : exportation, exonération ou vente hors champ
+  // ne vont pas sur la même ligne. La base sortait de l'aide sans un mot (revue du 2026-12-27).
+  const baseSansTva = collectee['0']?.base || 0
+  const notes = [
+    ...(baseSansTva ? [`Ventes à 0 % : ${euros(baseSansTva)} hors taxes à qualifier avant de les reporter (exportation, livraison dans un autre pays de l’Union européenne, exonération…). Aucune TVA n’est due dessus ici.`] : []),
+    ...(tva.enAttente ? ['Au réel simplifié agricole, la TVA de vos ventes est due quand vos clients paient : les montants ci-dessous suivent les paiements reçus sur la période, acomptes compris. La TVA de vos achats reste à leur date.'] : []),
+    ...(tva.enAttente?.tva ? [`${tva.enAttente.nombre > 1 ? `${tva.enAttente.nombre} ventes restent` : 'Une vente reste'} à encaisser en fin de période : ${euros(tva.enAttente.tva)} de TVA à déclarer quand ces sommes arriveront.`] : []),
+    ...(tva.enAttente ? ['Une vente notée payée sans date de règlement est comptée au jour de la vente : enregistrez ses règlements si le paiement est venu plus tard.'] : []),
+  ]
   const TAUX_CONNUS = new Set(['0', '2.1', '5.5', '10', '20'])
   // Taux exotiques (ex. 8,5 % DOM) : inclus dans la TVA collectée totale — on les
   // liste à part pour que la somme des bases affichées reste cohérente.
@@ -61,6 +72,7 @@ export async function GET(request: NextRequest) {
     { libelle: 'Base HT 5,5 %', valeur: collectee['5.5']?.base || 0 },
     { libelle: 'Base HT 10 %', valeur: collectee['10']?.base || 0 },
     { libelle: 'Base HT 2,1 %', valeur: collectee['2.1']?.base || 0 },
+    ...(baseSansTva ? [{ libelle: 'Base HT 0 % (opérations sans TVA, à qualifier)', valeur: baseSansTva }] : []),
     ...autresTaux.map(([taux, t]) => ({
       libelle: `Base HT ${taux.replace('.', ',')} % (taux particulier, à ventiler manuellement)`,
       valeur: t.base,
@@ -83,15 +95,17 @@ export async function GET(request: NextRequest) {
     { libelle: 'Crédit de TVA', valeur: tva.solde.creditTVA },
   ]
 
-  const filename = `CA3-${year}${trimestre ? `-T${trimestre}` : ''}`
+  const filename = `${tva.regimeTva === 'reel-simplifie' ? 'TVA' : 'CA3'}-${year}${trimestre ? `-T${trimestre}` : ''}`
 
   if (format === 'csv') {
     const lines = [
-      `# Aide à la déclaration TVA CA3 — Période ${year}${trimestre ? ` T${trimestre}` : ''}`,
-      '# Généré par Gleba — montants de la période, sans numéro de case : reportez chaque montant dans la ligne correspondante du formulaire 3310-CA3 en vigueur',
+      `# ${declaration.titre} — Période ${year}${trimestre ? ` T${trimestre}` : ''}`,
+      '# Généré par Gleba — montants de la période, sans numéro de case',
+      `# ${declaration.report}`,
       ...(tva.franchise
         ? [`# ATTENTION : ${motifHorsChampCa3(tva.regimeTva) ?? 'exploitation hors champ de la CA3 — aucune TVA à déclarer.'}`]
         : []),
+      ...notes.map((n) => `# ${n}`),
       `# nb_inferees_collectees;${tva.details.nbInfereesCollectees}`,
       `# nb_inferees_deductibles;${tva.details.nbInfereesDeductibles}`,
       ...(tva.details.nbInfereesDeductibles ? [
@@ -119,7 +133,7 @@ export async function GET(request: NextRequest) {
     doc.on('error', reject)
 
     doc.fontSize(18).fillColor('#0d9488').font('Helvetica-Bold')
-    doc.text('Aide à la déclaration TVA CA3', 50, 50)
+    doc.text(declaration.titre, 50, 50)
     doc.fontSize(10).fillColor('#475569').font('Helvetica')
     doc.text(
       `Période : année ${year}${trimestre ? ` — trimestre ${trimestre}` : ' (annuelle)'}`,
@@ -135,13 +149,18 @@ export async function GET(request: NextRequest) {
       .text(
         tva.franchise
           ? `${motifHorsChampCa3(tva.regimeTva) ?? 'Votre exploitation est hors champ de la CA3.'} Tous les montants sont à zéro.`
-          : 'Aide à la déclaration — montants de la période, sans numéro de case : reportez chaque montant dans la ligne correspondante du formulaire 3310-CA3 en vigueur sur impots.gouv.fr. La conformité reste de la responsabilité de l\'expert-comptable.',
+          : `Montants de la période, sans numéro de case. ${declaration.report} Les formulaires sont sur impots.gouv.fr. La conformité reste de la responsabilité de l'expert-comptable.`,
         50,
         128,
         { width: 495 }
       )
 
-    let y = 170
+    let y = Math.max(170, doc.y + 12)
+    for (const note of notes) {
+      doc.fontSize(9).fillColor('#475569').text(note, 50, y, { width: 495 })
+      y = doc.y + 6
+    }
+    if (notes.length) y += 6
     doc.font('Helvetica-Bold').fontSize(10).fillColor('#1e293b')
     doc.text('Libellé', 50, y, { width: 380 })
     doc.text('Valeur (€)', 430, y, { width: 115, align: 'right' })

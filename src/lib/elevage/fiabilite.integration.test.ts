@@ -14,9 +14,13 @@ vi.mock('@/lib/auth-utils', () => ({
 import prisma from '@/lib/prisma'
 import * as abattages from '@/app/api/elevage/abattages/route'
 import * as aliments from '@/app/api/elevage/aliments/route'
+import * as animal from '@/app/api/elevage/animaux/[id]/route'
+import * as animaux from '@/app/api/elevage/animaux/route'
+import * as lots from '@/app/api/elevage/lots/route'
 import * as rations from '@/app/api/elevage/rations/route'
 import * as soins from '@/app/api/elevage/soins/route'
 import * as ventes from '@/app/api/elevage/ventes/route'
+import { composerLot } from '@/lib/elevage/composition-lot'
 
 const url = process.env.DATABASE_URL
 const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pathname === '/gleba_tests'
@@ -39,6 +43,31 @@ describe.skipIf(!active)('fiabilité de l’élevage', () => {
     await prisma.user.create({ data: { id: userId, email: `${userId}@example.invalid` } })
   })
   afterAll(async () => { await prisma.$disconnect() })
+
+  // Lot payé 1 000 €, poule valorisée 200 € à l'intérieur : la retirer portait les achats à 1 200 €.
+  it('changer un animal de groupe ne crée pas un second achat', async () => {
+    const [paye, autre] = [await lot('poule', 'Lot acheté'), await prisma.lotAnimaux.create({ data: { userId, especeAnimaleId: `poule_${userId}`, nom: 'Sans prix', quantiteInitiale: 1, quantiteActuelle: 1, statut: 'actif' } })]
+    expect((await appel(lots.PATCH, { id: paye.id, prixAchatTotal: 1000 })).status).toBe(200)
+    const cree = await appel(animaux.POST, { especeAnimaleId: `poule_${userId}`, identifiant: 'P1', sexe: 'femelle', lotId: paye.id, prixAchat: 200, prixAchatInclusDansLot: true, dateArrivee: '2026-01-10' })
+    expect(cree.status, JSON.stringify(cree.json)).toBe(201)
+    const id = cree.json.data.id as number
+    const achats = async () => (await prisma.depenseManuelle.findMany({ where: { userId } })).reduce((n, d) => n + d.montant, 0)
+    expect(await achats()).toBe(1000)
+
+    expect(await composerLot(userId, paye.id, { ajouter: [], retirer: [id] })).toMatchObject({ ok: true })
+    expect(await prisma.animal.findUnique({ where: { id } })).toMatchObject({ lotId: null, prixAchat: 200, prixAchatInclusDansLot: true })
+    expect(await achats()).toBe(1000)
+    // Par la fiche, vers un lot sans prix, puis hors de tout lot.
+    const fiche = (corps: object) => animal.PUT(new NextRequest('http://localhost/api', { method: 'PUT', body: JSON.stringify(corps) }), { params: Promise.resolve({ id: String(id) }) } as never)
+    for (const lotId of [autre.id, null]) {
+      const r = await fiche({ lotId })
+      expect(r.status, await r.clone().text()).toBe(200)
+      expect(await achats()).toBe(1000)
+    }
+    // Le lot ne porte plus d'achat : celui de la poule redevient le sien.
+    expect((await appel(lots.PATCH, { id: paye.id, prixAchatTotal: null })).status).toBe(200)
+    expect(await achats()).toBe(200)
+  })
 
   it('un rucher ne s’abat pas et garde son effectif', async () => {
     const rucher = await lot('abeille', 'Rucher du verger')

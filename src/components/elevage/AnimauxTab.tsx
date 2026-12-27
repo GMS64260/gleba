@@ -329,6 +329,8 @@ function AnimauxSubTab({ year }: { year: number }) {
     lotId: "", parcelleGeoId: "",
   }
   const [formData, setFormData] = React.useState(EMPTY_ANIMAL_FORM)
+  // Prix déjà compté dans l'achat d'un lot à l'ouverture : il le reste hors du lot, sauf décision contraire.
+  const [achatDejaInclus, setAchatDejaInclus] = React.useState(false)
 
   React.useEffect(() => {
     const action = new URLSearchParams(window.location.search).get("action")
@@ -353,6 +355,7 @@ function AnimauxSubTab({ year }: { year: number }) {
     setEditingAnimalId(a.id)
     versionAnimalOuvert.current = typeof a.version === "number" ? a.version : null
     setSortieEnEdition({ statut: a.statut, dateSortie: a.dateSortie ?? null })
+    setAchatDejaInclus(a.prixAchatInclusDansLot)
     setIdentifiantCharge({ identifiant: a.identifiant ?? "", typeIdentifiant: a.typeIdentifiant ?? "" })
     setFormData({
       especeAnimaleId: a.especeAnimale.id,
@@ -611,7 +614,7 @@ function AnimauxSubTab({ year }: { year: number }) {
         // l'écran : sa valeur cochée partait quand même, et le serveur refusait
         // l'animal sans que rien ne permette de la décocher.
         prixAchatInclusDansLot:
-          formData.lotId && (toNum(formData.prixAchat as unknown as string) ?? 0) > 0
+          (formData.lotId || achatDejaInclus) && (toNum(formData.prixAchat as unknown as string) ?? 0) > 0
             ? formData.prixAchatInclusDansLot
             : false,
         poidsActuel: toNum(formData.poidsActuel as unknown as string),
@@ -1324,7 +1327,7 @@ function AnimauxSubTab({ year }: { year: number }) {
                   </SelectContent>
                 </Select>
               </div>
-              {formData.lotId && Number(formData.prixAchat || 0) > 0 && (
+              {(formData.lotId || achatDejaInclus) && Number(formData.prixAchat || 0) > 0 && (
                 <label className="flex items-start gap-2 rounded-md border p-3 text-sm">
                   <input
                     type="checkbox"
@@ -1333,9 +1336,11 @@ function AnimauxSubTab({ year }: { year: number }) {
                     onChange={(e) => setFormData((f) => ({ ...f, prixAchatInclusDansLot: e.target.checked }))}
                   />
                   <span>
-                    Prix individuel inclus dans le prix total du lot
+                    {formData.lotId ? "Prix individuel inclus dans le prix total du lot" : "Prix déjà compté dans l’achat de son ancien lot"}
                     <span className="block text-xs text-muted-foreground">
-                      Cochez cette case si ce montant est une ventilation informative : il ne sera pas compté une seconde fois.
+                      {formData.lotId
+                        ? "Cochez cette case si ce montant est une ventilation informative : il ne sera pas compté une seconde fois."
+                        : "Changer de lot n’est pas un nouvel achat. Décochez seulement si cet animal a été payé à part : une dépense sera créée."}
                     </span>
                   </span>
                 </label>

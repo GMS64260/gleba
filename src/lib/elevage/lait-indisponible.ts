@@ -34,3 +34,5 @@ export const CODE_FROMAGE_PIECES_ENTIERES = 'FROMAGE_PIECES_ENTIERES'
 export const CODE_STOCK_PROMIS_BOUTIQUE = 'STOCK_PROMIS_BOUTIQUE'
 /** Bon de livraison qui livre moins que la commande du client qu'il va clore (revue du 2026-12-27). */
 export const CODE_COMMANDE_PARTIELLE = 'COMMANDE_PARTIELLE'
+/** Bon établi avant un changement de TVA (régime de la ferme, exonération du client) : facturé aux montants recalculés. */
+export const CODE_FISCALITE_CHANGEE = 'FISCALITE_CHANGEE'

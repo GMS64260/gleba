@@ -83,6 +83,7 @@ export async function composerLot(
         inclusDemande: animal.prixAchatInclusDansLot,
         lotCible: lot.id,
         lotPorteAchat,
+        dejaInclus: animal.prixAchatInclusDansLot,
       })
       if (erreur) {
         refus.push({ animalId: id, animal: libelle(animal), raison: erreur })
@@ -98,6 +99,7 @@ export async function composerLot(
         inclusDemande: animal.prixAchatInclusDansLot,
         lotCible: null,
         lotPorteAchat: false,
+        dejaInclus: animal.prixAchatInclusDansLot,
       })
       changements.push({ animal, lotCible: null, inclus })
     }

@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
+import { refusIdentiteClient } from '@/lib/validations/client'
 
 import { instantaneAcheteur, type InstantaneAcheteur } from '@/lib/comptabilite/rattachement-client'
 
@@ -16,6 +17,9 @@ type PrismaTx = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0]
  *   compta 2026-06) lue au moment de l'émission.
  * - Sans fiche : le nom et l'adresse saisis, rien d'autre.
  *
+ * Une fiche contradictoire (ancienne : l'enregistrement la refuse désormais)
+ * arrête l'émission. Un brouillon passe : il relira sa fiche en étant émis.
+ *
  * `exonere` (client exonéré de TVA) : lu sur la fiche pour une facture, un
  * acompte ou un avoir sans origine ; toujours `false` pour un avoir sur une
  * facture d'origine, dont la fiscalité est celle de l'origine.
@@ -23,7 +27,7 @@ type PrismaTx = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0]
 export async function acheteurPiece(
   tx: PrismaTx,
   userId: string,
-  piece: { type: string; factureOrigineId?: number | null; clientId?: number | null } & Partial<{ [K in keyof InstantaneAcheteur]: InstantaneAcheteur[K] | null }>,
+  piece: { type: string; factureOrigineId?: number | null; clientId?: number | null; brouillon?: boolean } & Partial<{ [K in keyof InstantaneAcheteur]: InstantaneAcheteur[K] | null }>,
 ): Promise<{ clientId: number | null; exonere: boolean; fige: boolean; instantane: InstantaneAcheteur }> {
   // Un avoir corrige sa facture d'origine : sa TVA est celle de l'origine
   // (taux validés contre ceux de l'origine par POST /factures), jamais
@@ -53,6 +57,8 @@ export async function acheteurPiece(
     throw new ErreurCommerciale('Facture d’origine introuvable : aucun avoir n’a été créé.', 404)
   }
   const fiche = piece.clientId ? await tx.client.findFirst({ where: { id: piece.clientId, userId } }) : null
+  const refus = fiche && !piece.brouillon ? refusIdentiteClient(fiche) : null
+  if (refus) throw new ErreurCommerciale(`La fiche client « ${fiche!.nom} » est à corriger avant d’émettre cette pièce. ${refus.message}`)
   if (fiche) return { clientId: fiche.id, exonere: avoirSurOrigine ? false : fiche.exonererTVA, fige: true, instantane: instantaneAcheteur(fiche, piece.clientAdresse) }
   // Sans fiche (ou fiche supprimée depuis le brouillon) : l'identité déjà
   // portée par la pièce est gardée, jamais effacée.

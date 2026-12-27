@@ -18,7 +18,7 @@ import { phraseTvaDeductibleAVerifier } from "@/lib/comptabilite/ecriture-derive
 import { chargerStatsComptables } from "@/lib/comptabilite/stats-client"
 import { raisonSansMarge } from "@/lib/comptabilite/taux-marge"
 import { groupesRapport, libelleDevise, MODULES_RAPPORT, mentionCoutsInternes, rapprochementDepenses, type GroupeRapport, type StatsRapport } from "@/lib/comptabilite/rapport-devises"
-import type { Devise } from "@/lib/territoires"
+import { declarationTva, type Devise } from "@/lib/territoires"
 import { urlApercu } from "@/lib/apercu-document"
 import Link from "next/link"
 import { ArrowLeft, Download, RefreshCw, TrendingUp, TrendingDown, Wallet, PieChart, BarChart3, FileSpreadsheet, Calendar, Percent, Info, FileText } from "lucide-react"
@@ -139,6 +139,8 @@ interface BilanData {
     dettesFournisseurs: number
     clientsARembourser: number
     tvaAPayer: number
+    /** Réel simplifié agricole : TVA des ventes que les clients n'ont pas encore payées. */
+    tvaEnAttente?: number
     ecartEquilibrage: number
   }
   totalActif: number
@@ -176,6 +178,9 @@ interface TVAData {
     tvaAPayer: number
     creditTVA: number
   }
+  regimeTva?: string | null
+  /** Réel simplifié agricole : ventes pas encore payées, TVA à déclarer plus tard. */
+  enAttente?: { base: number; tva: number; nombre: number } | null
   details: {
     nbVentes: number
     nbFactures: number
@@ -281,6 +286,8 @@ export default function RapportsPage() {
   // plus court que ce compte est annoncé comme partiel.
   const [totalLignes, setTotalLignes] = React.useState({ revenus: 0, depenses: 0 })
   const [tvaData, setTvaData] = React.useState<TVAData | null>(null)
+  // Au réel simplifié agricole, la déclaration n'est pas la CA3 : le bouton ne la nomme pas.
+  const aideTva = declarationTva(tvaData?.regimeTva).court
   const [erreurTva, setErreurTva] = React.useState('')
   const [selectedTrimestre, setSelectedTrimestre] = React.useState<string>("all")
 
@@ -996,6 +1003,17 @@ export default function RapportsPage() {
                               {formatMontant(bilanData.passif.tvaAPayer)}
                             </TableCell>
                           </TableRow>
+                          {(bilanData.passif.tvaEnAttente ?? 0) > 0 && (
+                            <TableRow>
+                              <TableCell>
+                                <div className="font-medium">TVA en attente d&apos;encaissement</div>
+                                <div className="text-xs text-muted-foreground">4458 · à déclarer quand vos clients paieront</div>
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatMontant(bilanData.passif.tvaEnAttente ?? 0)}
+                              </TableCell>
+                            </TableRow>
+                          )}
                           {bilanData.passif.ecartEquilibrage !== 0 && (
                             <TableRow>
                               <TableCell>
@@ -1083,14 +1101,14 @@ export default function RapportsPage() {
                   <a
                     href={urlApercu(
                       `/api/comptabilite/tva/ca3?year=${selectedYear}${selectedTrimestre !== 'all' ? `&trimestre=${selectedTrimestre}` : ''}&format=pdf`,
-                      `Aide CA3 ${selectedYear}${selectedTrimestre !== 'all' ? ` — T${selectedTrimestre}` : ''}`,
+                      `${aideTva} ${selectedYear}${selectedTrimestre !== 'all' ? ` — T${selectedTrimestre}` : ''}`,
                     )}
                     target="_blank"
                     rel="noreferrer"
                   >
                     <Button variant="outline" size="sm">
                       <FileText className="h-4 w-4 mr-2" />
-                      Aide CA3 (PDF)
+                      {aideTva} (PDF)
                     </Button>
                   </a>
                   <a
@@ -1100,7 +1118,7 @@ export default function RapportsPage() {
                   >
                     <Button variant="outline" size="sm">
                       <Download className="h-4 w-4 mr-2" />
-                      Aide CA3 (CSV)
+                      {aideTva} (CSV)
                     </Button>
                   </a>
                   {tvaData?.details && ((tvaData.details.nbInfereesCollectees ?? 0) > 0 || (tvaData.details.nbInfereesDeductibles ?? 0) > 0) && (
@@ -1158,7 +1176,7 @@ export default function RapportsPage() {
                     <Card className="border-green-200 bg-green-50">
                       <CardHeader className="pb-2">
                         <CardTitle className="text-sm text-green-700">TVA Collectée</CardTitle>
-                        <CardDescription className="text-xs text-green-600">Sur les ventes</CardDescription>
+                        <CardDescription className="text-xs text-green-600">{tvaData.enAttente ? 'Sur les ventes encaissées' : 'Sur les ventes'}</CardDescription>
                       </CardHeader>
                       <CardContent>
                         <p className="text-2xl font-bold text-green-700">{formatMontant(tvaData.collectee.total)}</p>
@@ -1190,6 +1208,18 @@ export default function RapportsPage() {
                       </CardContent>
                     </Card>
                   </div>
+
+                  {tvaData.enAttente && (
+                    <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+                      <p>
+                        Au réel simplifié agricole, la TVA de vos ventes est due quand vos clients paient.
+                        {tvaData.enAttente.tva > 0
+                          ? ` ${formatMontant(tvaData.enAttente.tva)} restent à déclarer sur ${tvaData.enAttente.nombre > 1 ? `${tvaData.enAttente.nombre} ventes à encaisser` : 'une vente à encaisser'} en fin de période.`
+                          : ' Toutes les ventes de la période sont encaissées.'}
+                      </p>
+                      <p className="mt-1 text-xs">Une vente notée payée sans date de règlement compte au jour de la vente.</p>
+                    </div>
+                  )}
 
                   {(tvaData.details.nbInfereesDeductibles ?? 0) > 0 && (
                     <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">

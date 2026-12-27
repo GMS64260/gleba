@@ -9,6 +9,7 @@ import { LIGNES_DETAIL } from '@/lib/comptabilite/detail-vente'
 import { repartirVentesEnLigne } from '@/lib/comptabilite/ventes-en-ligne'
 import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
 import { monnaieVente } from '@/lib/comptabilite/devise-vente'
+import { avecDeviseVersee } from '@/lib/comptabilite/devise-ecritures'
 import type { Devise } from '@/lib/territoires'
 import { sommerParDevise, totalSiUneDevise } from '@/lib/comptabilite/totaux-devise'
 import { chargerSuiviDesLignes } from '@/lib/comptabilite/suivi-ecriture'
@@ -71,7 +72,8 @@ export async function GET(request: NextRequest) {
       chargerFacturesRevenus(userId, debut, fin),
       prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
     ])
-    const ventes = await repartirVentesEnLigne(prisma, userId, lues)
+    const deviseCourante = deviseCouranteExploitation(exploitation)
+    const ventes = await repartirVentesEnLigne(prisma, userId, await avecDeviseVersee(userId, lues, deviseCourante))
     const moduleDemande = params.get('module')
     const filtreBoutique = moduleDemande?.trim().toLowerCase() === 'boutique'
     const moduleFiltre = moduleDemande && !filtreBoutique ? bucketModuleCompta(moduleDemande) : null
@@ -81,7 +83,6 @@ export async function GET(request: NextRequest) {
       v.auto ? v.sourceType === 'commande_boutique' : v.module?.trim().toLowerCase() === 'boutique'
     const ventesRetenues = filtreBoutique ? ventes.filter(estVenteBoutique) : ventes
     const facturesRetenues = filtreBoutique ? [] : factures
-    const deviseCourante = deviseCouranteExploitation(exploitation)
     // Certains anciens miroirs boutique n'ont pas le nom de leur commande.
     const commandesSansNom = ventesRetenues.filter(v => v.auto && v.sourceType === 'commande_boutique' && v.sourceId != null && !v.clientNom)
     const commandes = commandesSansNom.length ? await prisma.commandeBoutique.findMany({

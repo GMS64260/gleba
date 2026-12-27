@@ -6,7 +6,7 @@ import { lireFacturesNeesDUneVente } from './facture-nee-d-une-vente'
 import { reglementDepuisModePaiement } from '@/lib/validations/reglement'
 import { monnaieVente } from './devise-vente'
 import { projeterDevisesImpayees } from './ventilation-impayees'
-import { chargerMonnaiesDepenses } from './devise-ecritures'
+import { avecDeviseVersee, chargerMonnaiesDepenses, chargerMonnaiesVentesBrutes, monnaieVenteBrute } from './devise-ecritures'
 import {
   enrichirFacturesReglements,
   enrichirMiroirsReglements,
@@ -25,12 +25,14 @@ export async function chargerEncoursCompta(userId: string, debut: Date | null, f
   const lues = await Promise.all([
     prisma.facture.findMany({ where: { userId, date, statut: { in: ['emise', 'payee'] } } }),
     prisma.venteProduit.findMany({ where: { userId, date, annule: false, factureId: null } }),
-    prisma.venteManuelle.findMany({ where: { userId, date } }),
+    prisma.venteManuelle.findMany({ where: { userId, date }, include: { client: { select: { nom: true, userId: true } } } }),
     prisma.depenseManuelle.findMany({ where: { userId, date, comptable: true } }),
   ])
   // Au centime avant les règlements et les sommes (FB-88N2JL).
   const factures = lignesAuCentime(lues[0], 'totalTTC'), ventes = lignesAuCentime(lues[1], 'prixTotal')
-  const manuelles = lignesAuCentime(lues[2], 'montant'), depenses = lignesAuCentime(lues[3], 'montant')
+  // Un ticket de caisse ne porte que le numéro de la fiche : le nom de l'acheteur s'y lit.
+  const nommees = lues[2].map(({ client, ...m }) => ({ ...m, clientNom: m.clientNom || (client?.userId === userId ? client.nom : null) }))
+  const manuelles = lignesAuCentime(deviseCourante !== undefined ? await avecDeviseVersee(userId, nommees, deviseCourante) : nommees, 'montant'), depenses = lignesAuCentime(lues[3], 'montant')
   // Les avoirs d'un autre exercice peuvent aussi corriger une facture de la
   // période : l'identité d'origine fait foi, pas la date du miroir.
   const avoirsManquants = factures.filter((f) => f.type !== 'avoir').length
@@ -51,6 +53,11 @@ export async function chargerEncoursCompta(userId: string, debut: Date | null, f
     enrichirMiroirsReglements(userId, 'vente', manuelles, fin),
     enrichirMiroirsReglements(userId, 'depense', depenses, fin),
   ])
+  // Devise d'une vente d'élevage : celle de son écriture ou de ses versements, comme les autres ventes.
+  const monnaiesElevage = deviseCourante !== undefined
+    ? await chargerMonnaiesVentesBrutes(userId, vs.map((v) => ({ sourceType: 'vente_produit' as const, id: v.id, factureId: null })), deviseCourante)
+    : null
+  const monnaieElevage = (id: number) => monnaiesElevage ? { monnaie: monnaieVenteBrute(monnaiesElevage, { sourceType: 'vente_produit', id }, deviseCourante ?? null) } : {}
   const credits = new Map<number, number>()
   for (const f of fs)
     if (f.type === 'avoir' && f.factureOrigineId)
@@ -80,7 +87,7 @@ export async function chargerEncoursCompta(userId: string, debut: Date | null, f
     factures: facturesProjetees,
     ventes: vs
       .filter((v) => (v.montantRegle != null ? (v.resteAPayer ?? 0) > 0 : !v.paye))
-      .map((v) => ({ ...v, date: v.date.toISOString() })),
+      .map((v) => ({ ...v, date: v.date.toISOString(), ...monnaieElevage(v.id) })),
     ventesManuelles: ms
       .filter((m) => (m.montantRegle != null ? (m.resteAPayer ?? 0) > 0 : !m.paye))
       .map((m) => ({
@@ -96,7 +103,7 @@ export async function chargerEncoursCompta(userId: string, debut: Date | null, f
       id: f.id, source: 'Facture', date: f.date, montant: arrondiEuros(f.montantRegle != null ? f.montantRegle + (credits.get(f.id) ?? 0) - f.totalTTC
         : neesDUneVente.has(f.id) ? avoirsTardifs.get(f.id)! : 0),
     })),
-    ...vs.map((v) => ({ id: v.id, source: 'VenteProduit', montant: v.montantRegle == null ? 0 : arrondiEuros(v.montantRegle - v.prixTotal) })),
+    ...vs.map((v) => ({ id: v.id, source: 'VenteProduit', ...monnaieElevage(v.id), montant: v.montantRegle == null ? 0 : arrondiEuros(v.montantRegle - v.prixTotal) })),
     ...ms.filter((m) => !(m.auto && m.sourceType === 'vente_produit')).map((m) => ({ id: m.id, source: 'VenteManuelle', montant: m.aRendre })),
   ].filter((i) => i.montant > 0), { factures: facturesProjetees, ventesManuelles: monnaiesVentes })
   const dettesRestantes = ds

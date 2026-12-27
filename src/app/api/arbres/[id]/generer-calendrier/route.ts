@@ -9,7 +9,7 @@ import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { findTreeCareProfile } from "@/lib/tree-care-calendar"
 import { jourDePlantation, planCalendrierEntretien } from "@/lib/verger/creation-arbre"
-import { deviseDuTerritoire } from "@/lib/territoires"
+import { deviseCouranteExploitation } from "@/lib/comptabilite/devise-reglement"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { libelleGeste, rapprocherGestes } from "@/lib/verger/recalcul-calendrier"
 
@@ -184,11 +184,11 @@ export async function POST(
       return { restantes }
     })
     if (resultat.coutsPerdus) {
-      const exploitation = await prisma.exploitation.findUnique({ where: { userId: session!.user.id }, select: { territoire: true } })
+      const exploitation = await prisma.exploitation.findUnique({ where: { userId: session!.user.id }, select: { devise: true, territoire: true } })
       return NextResponse.json({
         error: "Des coûts saisis seraient effacés par ce recalcul.",
         coutsPerdus: resultat.coutsPerdus,
-        devise: deviseDuTerritoire(exploitation?.territoire),
+        devise: deviseCouranteExploitation(exploitation),
       }, { status: 409 })
     }
     const { restantes } = resultat

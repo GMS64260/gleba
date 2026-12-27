@@ -38,7 +38,7 @@ import { monnaieVente, SELECT_CONTEXTE_FISCAL_VENTE } from '@/lib/comptabilite/d
 import { atelierLienStock, repartirVentesEnLigne, SELECT_VENTE_EN_LIGNE } from '@/lib/comptabilite/ventes-en-ligne'
 import { monnaieImpayee } from '@/lib/comptabilite/ventilation-impayees'
 import { sommerParDevise, soustraireParDevise, totalSiUneDevise, margeParDevise, verifierDeviseCalcul, ErreurDevisesIncompatibles, type TotalDevise } from '@/lib/comptabilite/totaux-devise'
-import { chargerMonnaiesDepenses, SELECT_IDENTITE_DEPENSE } from '@/lib/comptabilite/devise-ecritures'
+import { avecDeviseVersee, chargerMonnaiesDepenses, SELECT_IDENTITE_DEPENSE } from '@/lib/comptabilite/devise-ecritures'
 import type { Devise } from '@/lib/territoires'
 import type { KPICompta } from './types'
 import { shiftToPrevYear } from './types'
@@ -216,7 +216,7 @@ async function chargerLignesRevenusDevise(
   const [ventes, factures] = await Promise.all([
     prisma.venteManuelle.findMany({
       where: whereVentesRevenus(userId, debut, fin),
-      select: { date: true, montant: true, ...SELECT_CONTEXTE_FISCAL_VENTE },
+      select: { ...SELECT_IDENTITE_DEPENSE, date: true, montant: true, ...SELECT_CONTEXTE_FISCAL_VENTE },
     }),
     prisma.facture.findMany({
       where: whereFacturesRevenus(userId, debut, fin),
@@ -224,7 +224,7 @@ async function chargerLignesRevenusDevise(
     }),
   ])
   return [
-    ...ventes.map((v) => ({ date: v.date, montant: arrondiEuros(v.montant), monnaie: monnaieVente(v, deviseCourante) })),
+    ...(await avecDeviseVersee(userId, ventes, deviseCourante)).map((v) => ({ date: v.date, montant: arrondiEuros(v.montant), monnaie: monnaieVente(v, deviseCourante) })),
     ...factures.map((f) => ({
       date: f.date,
       montant: (f.type === 'avoir' ? -1 : 1) * arrondiEuros(f.totalTTC),
@@ -416,7 +416,7 @@ export async function chargerRevenusExercice(userId: string, debut: Date, fin: D
     chargerFacturesRevenus(userId, debut, fin),
   ])
   const parDevise = ventilerRevenusParDevise(
-    await repartirVentesEnLigne(prisma, userId, ventes), factures,
+    await repartirVentesEnLigne(prisma, userId, await avecDeviseVersee(userId, ventes, deviseCourante)), factures,
     v => monnaieVente(v, deviseCourante),
     f => monnaieFacture(f.emetteurSnapshot, f.date),
     deviseCourante,

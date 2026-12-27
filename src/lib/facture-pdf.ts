@@ -470,11 +470,11 @@ export function genererPdfFacture(facture: FacturePourExport, emetteur: Emetteur
   })
 }
 
-/** « Déjà réglé le 12/12/2026 (Virement) », puis les avoirs s'il y en a : le reste à payer se refait à la main. */
+/** « Déjà réglé le 12/12/2026 (Virement) » si une somme a été reçue, puis les avoirs s'il y en a : le reste à payer se refait à la main. */
 function lignesEncaissement({ regle, avoirs, versement, rembourse }: EncaissementFacture): { libelle: string; centimes: number }[] {
   const reglement = versement ? `Déjà réglé le ${formatDate(versement.date)} (${versement.modeReglement})`
     : rembourse ? "Déjà réglé, remboursement déduit" : "Déjà réglé en plusieurs fois"
-  return [{ libelle: reglement, centimes: regle }, ...(avoirs > 0 ? [{ libelle: "Avoir déduit", centimes: avoirs }] : [])]
+  return [...(regle > 0 ? [{ libelle: reglement, centimes: regle }] : []), ...(avoirs > 0 ? [{ libelle: "Avoir déduit", centimes: avoirs }] : [])]
 }
 
 function formatDate(d: Date | string): string {

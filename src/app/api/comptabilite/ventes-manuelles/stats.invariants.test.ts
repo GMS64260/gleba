@@ -11,6 +11,7 @@ vi.mock('@/lib/auth-utils', () => ({
 vi.mock('@/lib/prisma', () => ({ default: {
   venteManuelle: { findMany: mocks.findMany, aggregate: mocks.aggregate },
   exploitation: { findUnique: mocks.exploitation },
+  cibleReglement: { findMany: async () => [] },
 } }))
 vi.mock('@/lib/kpi', () => ({ invalidateKpi: vi.fn() }))
 vi.mock('@/lib/comptabilite/projection-reglements', () => ({ enrichirMiroirsReglements: mocks.enrichir }))

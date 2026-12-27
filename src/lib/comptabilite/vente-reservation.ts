@@ -146,18 +146,49 @@ export async function verifierRetourLivraison(db: Db, userId: string, reservatio
   if (etat) throw new ErreurReglement(`Le solde de cette réservation ${etat} : elle reste livrée. Si la vente n’a pas eu lieu, annulez la réservation.`)
 }
 
-/** Retire les recettes d'une réservation que l'on supprime ; refusé dès que de l'argent a été reçu, même rendu depuis. */
-export async function supprimerRecettesReservation(db: Db, userId: string, reservation: { id: string; statut: string }) {
-  for (const { vente } of await lireRecettes(db, userId, reservation.id)) {
+/**
+ * Retire les recettes d'une réservation que l'on supprime. Refusé dès que de
+ * l'argent a été reçu, même rendu depuis.
+ *
+ * Une recette d'une année passée ne s'efface jamais : la créance sortait des
+ * comptes de cette année sans contrepartie (revue du 2026-12-27). Il faut
+ * d'abord annuler la réservation ; sa recette et l'écriture inverse, datée du
+ * jour de l'annulation, restent alors dans les comptes sans elle.
+ */
+export async function supprimerRecettesReservation(db: Db, acteurId: string, userId: string, reservation: { id: string; statut: string }) {
+  const cetteAnnee = new Date().getFullYear()
+  const passee = (e: { date: Date }) => e.date.getFullYear() < cetteAnnee
+  const recettes = await lireRecettes(db, userId, reservation.id)
+  const gardees: string[] = []
+  for (const { vente } of recettes) {
     const suivi = await suiviReglementParCle(db, userId, cleMiroirReglement('vente', vente))
     if (suivi ? suivi.actifs > 0 : vente.paye)
       throw new ErreurReglement(reservation.statut === 'annulee'
         ? 'Cette réservation annulée porte une somme reçue, qui reste dans vos comptes : elle ne se supprime pas.'
         : 'De l’argent a été reçu pour cette réservation : annulez-la au lieu de la supprimer. Si l’acompte a été saisi par erreur, remettez-le d’abord à 0.')
+    if (!passee(vente) || enCentimes(vente.montant) === 0) continue
+    const annee = vente.date.getFullYear()
+    if (reservation.statut !== 'annulee')
+      throw new ErreurReglement(`Cette réservation est dans vos comptes de ${annee} : annulez-la au lieu de la supprimer. L’annulation sera datée d’aujourd’hui.`)
+    const refAnnulation = refAnnulationVente(vente)!
+    const ecritures = await db.venteManuelle.findMany({
+      where: { userId, auto: true, sourceType: 'reservation_elevage', sourceRef: { in: [refAnnulation, refIndemnite(refAnnulation)] } },
+      select: { id: true, date: true, montant: true, sourceRef: true },
+    })
+    const inverse = ecritures.find((e) => e.sourceRef === refAnnulation)
+    const compensee = !!inverse && enCentimes(inverse.montant) === -enCentimes(vente.montant)
+    const figee = ecritures.find((e) => passee(e) && (e.sourceRef !== refAnnulation || !compensee))
+    if (figee) throw new ErreurReglement(`Cette réservation annulée est dans vos comptes de ${figee.date.getFullYear()} : elle ne se supprime pas.`)
+    if (!compensee) {
+      // Somme gardée, retirée depuis du journal : la recette n'avait pas été annulée en entier.
+      if (inverse) await db.venteManuelle.delete({ where: { id: inverse.id, userId } })
+      await annulerVente(db, acteurId, sourceDe(vente), vente)
+    }
+    gardees.push(vente.sourceRef!, refAnnulation)
   }
   const refs = [`${reservation.id}:acompte`, `${reservation.id}:solde`].flatMap((sourceRef) => {
     const annulation = refAnnulationVente({ sourceType: 'reservation_elevage', sourceRef })!
     return [sourceRef, annulation, refIndemnite(annulation)]
-  })
+  }).filter((ref) => !gardees.includes(ref))
   await db.venteManuelle.deleteMany({ where: { userId, auto: true, sourceType: 'reservation_elevage', sourceRef: { in: refs } } })
 }

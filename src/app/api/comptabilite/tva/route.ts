@@ -38,6 +38,8 @@ export async function GET(request: NextRequest) {
       collectee: tva.collectee,
       deductible: tva.deductible,
       solde: tva.solde,
+      regimeTva: tva.regimeTva,
+      enAttente: tva.enAttente,
       details: tva.details,
     })
   } catch (error) {

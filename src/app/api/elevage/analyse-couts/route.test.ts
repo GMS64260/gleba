@@ -42,6 +42,7 @@ vi.mock("@/lib/prisma", () => ({
     venteManuelle: { findMany: mocks.miroirsFindMany },
     exploitation: { findUnique: mocks.exploitationFindUnique },
     depenseManuelle: { findMany: vi.fn(async () => []) },
+    cibleReglement: { findMany: async () => [] },
   },
 }))
 

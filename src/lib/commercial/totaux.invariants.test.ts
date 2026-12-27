@@ -30,8 +30,18 @@ function oracle(ligne: Ligne, sansTaxe = false): Montants {
   // d'origine sans arrondir de montant monétaire intermédiaire.
   const quantite = BigInt(Math.round(ligne.quantite * 1000))
   const prix = BigInt(Math.round(ligne.prixUnitaire * 1000))
-  const ht = arrondiRationnel(quantite * prix * CENT, MILLE * MILLE)
   const tauxDixiemes = sansTaxe ? ZERO : BigInt(Math.round(ligne.tauxTVA * 10))
+  // Prix hors taxes qui ne s'écrit pas en centimes mais dont le TTC tombe juste
+  // (« soit 2,01 € TTC » sur la pièce) : la quantité se multiplie au prix TTC,
+  // l'arrondi reste sur le hors taxes (revue du 2026-12-27).
+  const DIX = BigInt(10)
+  const prixTTC = prix * (MILLE + tauxDixiemes)
+  if (tauxDixiemes > ZERO && prix % DIX !== ZERO && prixTTC % (DIX * MILLE) === ZERO) {
+    const ttc = arrondiRationnel(quantite * (prixTTC / (DIX * MILLE)), MILLE)
+    const ht = arrondiRationnel(ttc * MILLE, MILLE + tauxDixiemes)
+    return { ht, tva: ttc - ht, ttc }
+  }
+  const ht = arrondiRationnel(quantite * prix * CENT, MILLE * MILLE)
   const tva = arrondiRationnel(ht * tauxDixiemes, MILLE)
   return { ht, tva, ttc: ht + tva }
 }

@@ -93,7 +93,7 @@ describe("creerFacture — identité de l'acheteur figée depuis la fiche", () =
   it("reprend SIRET, SIREN dérivé et TVA intracommunautaire de la fiche", async () => {
     const { tx, create } = txFacture({
       id: 9, nom: "Restaurant du Port", adresse: "2 quai des Pêcheurs", codePostal: "64500", ville: "Ciboure",
-      siret: "73282932000074", siren: null, tvaIntra: "FR44732829320", exonererTVA: false,
+      type: "professionnel", siret: "73282932000074", siren: null, tvaIntra: "FR44732829320", exonererTVA: false,
     })
     await creerFacture(tx, params(9))
     const data = create.mock.calls[0][0].data
@@ -109,7 +109,7 @@ describe("creerFacture — identité de l'acheteur figée depuis la fiche", () =
   it("garde l'adresse saisie quand la fiche n'en a pas", async () => {
     const { tx, create } = txFacture({
       id: 9, nom: "Restaurant du Port", adresse: null, codePostal: null, ville: null,
-      siret: "73282932000074", siren: "732829320", tvaIntra: null, exonererTVA: false,
+      type: "professionnel", siret: "73282932000074", siren: "732829320", tvaIntra: null, exonererTVA: false,
     })
     await creerFacture(tx, params(9))
     expect(create.mock.calls[0][0].data.clientAdresse).toBe("2 quai des Pêcheurs, 64500 Ciboure")

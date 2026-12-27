@@ -181,6 +181,28 @@ export async function redaterAffectationInitiale(
 }
 
 /**
+ * Animaux sortis d'un lot dont le prix reste compté dans l'achat de CE lot :
+ * ils y sont passés, et aucun autre de leurs lots ne porte d'achat. Leur coût
+ * n'existe nulle part ailleurs ; retirer le prix du lot leur rend leur dépense.
+ */
+export async function animauxSortisInclusDansLot(db: Prisma.TransactionClient, userId: string, lotId: number) {
+  const passages = await db.historiqueLotAnimal.findMany({ where: { userId, lotId }, select: { animalId: true }, distinct: ['animalId'] })
+  if (passages.length === 0) return []
+  const animaux = await db.animal.findMany({
+    where: { userId, id: { in: passages.map((p) => p.animalId) }, prixAchatInclusDansLot: true, prixAchat: { gt: 0 }, OR: [{ lotId: null }, { lotId: { not: lotId } }] },
+  })
+  if (animaux.length === 0) return []
+  const autres = await db.historiqueLotAnimal.findMany({
+    where: { userId, animalId: { in: animaux.map((a) => a.id) }, lotId: { not: lotId } }, select: { animalId: true, lotId: true },
+  })
+  const payes = new Set((await db.lotAnimaux.findMany({
+    where: { userId, id: { in: autres.map((h) => h.lotId) }, prixAchatTotal: { gt: 0 } }, select: { id: true },
+  })).map((l) => l.id))
+  const ailleurs = new Set(autres.filter((h) => payes.has(h.lotId)).map((h) => h.animalId))
+  return animaux.filter((a) => !ailleurs.has(a.id))
+}
+
+/**
  * Règle comptable du prix d'achat d'un animal rattaché à un lot, partagée par
  * la fiche animal (PATCH) et la composition groupée d'un lot : le prix
  * individuel n'est « inclus dans le lot » que si l'animal ET le lot ont un prix
@@ -192,9 +214,16 @@ export function regleAchatInclusLot(args: {
   inclusDemande: boolean
   lotCible: number | null
   lotPorteAchat: boolean
+  /**
+   * Prix déjà compté dans l'achat d'un lot, celui-ci ou un précédent. Changer
+   * de groupe n'est pas un achat : le prix y reste compté (revue du
+   * 2026-12-27, une poule retirée d'un lot payé 1 000 € portait les achats à 1 200 €).
+   */
+  dejaInclus?: boolean
 }): { inclus: boolean; erreur: string | null } {
-  const inclus = args.lotCible === null ? false : args.inclusDemande
   const prixPositif = Number(args.prixAchat || 0) > 0
+  if (args.dejaInclus && args.inclusDemande) return { inclus: prixPositif, erreur: null }
+  const inclus = args.lotCible === null ? false : args.inclusDemande
   if (inclus && (!prixPositif || !args.lotPorteAchat)) {
     return {
       inclus,

@@ -1,9 +1,9 @@
-import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
+import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { chargerSoldesReglements } from '@/lib/comptabilite/reglements'
-import { chargerMonnaiesVentesBrutes, monnaieVenteBrute } from '@/lib/comptabilite/devise-ecritures'
+import { avecDeviseVersee, chargerMonnaiesVentesBrutes, monnaieVenteBrute } from '@/lib/comptabilite/devise-ecritures'
 import { monnaieVente } from '@/lib/comptabilite/devise-vente'
 import {
   cleFacture,
@@ -13,7 +13,6 @@ import {
 } from '@/lib/comptabilite/cle-reglement'
 import { enCentimes, soldeReglement } from '@/lib/comptabilite/monnaie'
 import { chargerNetsVentesAnnulees, netVenteAnnulee } from '@/lib/comptabilite/commandes-annulees'
-import { deviseDuTerritoire } from '@/lib/territoires'
 import { contientLitteral } from '@/lib/recherche/like'
 import { idsSansAccent } from '@/lib/recherche/sans-accent.server'
 export async function GET(request: NextRequest) {
@@ -124,7 +123,7 @@ export async function GET(request: NextRequest) {
       orderBy: [{ paye: 'asc' }, { date: 'desc' }],
       take: 100,
     }),
-    prisma.exploitation.findUnique({ where: { userId }, select: { territoire: true } }),
+    prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
   ])
   const avoirs = factures.length
     ? await prisma.facture.findMany({
@@ -146,10 +145,11 @@ export async function GET(request: NextRequest) {
       )
   // Devise du moment : seulement pour une pièce qui n'en a pas figé une. Une
   // devise illisible ne correspond à aucun compte : la pièce n'est pas proposée.
-  const devise = deviseDuTerritoire(exploitation?.territoire)
-  const [netsAnnulees, monnaiesElevage] = await Promise.all([
+  const devise = deviseCouranteExploitation(exploitation)
+  const [netsAnnulees, monnaiesElevage, ventesEnDevise] = await Promise.all([
     chargerNetsVentesAnnulees(prisma, userId, ventes),
     chargerMonnaiesVentesBrutes(userId, elevage.map((v) => ({ sourceType: 'vente_produit' as const, id: v.id, factureId: null })), devise),
+    avecDeviseVersee(userId, ventes, devise),
   ])
   const cibles = [
     ...factures.map((f) => ({
@@ -172,7 +172,7 @@ export async function GET(request: NextRequest) {
       total: enCentimes(v.prixTotal),
       paye: v.paye,
     })),
-    ...ventes.map((v) => ({
+    ...ventesEnDevise.map((v) => ({
       type: 'VenteManuelle',
       devise: monnaieVente(v, devise) ?? '',
       id: v.id,

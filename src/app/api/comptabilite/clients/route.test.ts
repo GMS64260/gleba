@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   requireAuthApi: vi.fn(),
   clientFindMany: vi.fn(),
   venteGroupBy: vi.fn(),
+  reservations: vi.fn(async () => [] as Array<{ clientId: number; sourceRef: string }>),
   factureGroupBy: vi.fn(),
 }))
 
@@ -22,7 +23,7 @@ vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock("@/lib/prisma", () => ({
   default: {
     client: { findMany: mocks.clientFindMany },
-    venteManuelle: { groupBy: mocks.venteGroupBy },
+    venteManuelle: { groupBy: mocks.venteGroupBy, findMany: mocks.reservations },
     facture: { groupBy: mocks.factureGroupBy },
   },
 }))
@@ -61,6 +62,19 @@ describe("GET /api/comptabilite/clients — nbVentes", () => {
     ])
   })
 
+  it("compte une réservation d'élevage une fois, acompte et solde confondus", async () => {
+    mocks.clientFindMany.mockResolvedValue([fiche(7, "Éleveur")])
+    mocks.venteGroupBy.mockResolvedValue([{ clientId: 7, _count: { _all: 1 } }])
+    mocks.factureGroupBy.mockResolvedValue([])
+    mocks.reservations.mockResolvedValueOnce([
+      { clientId: 7, sourceRef: "31:acompte" }, { clientId: 7, sourceRef: "31:solde" }, { clientId: 7, sourceRef: "32:acompte" },
+    ])
+    const { data } = await (await GET(requete(""))).json()
+    expect(data[0].nbVentes).toBe(3)
+    // Un avoir de caisse corrige un ticket, il n'est pas une vente de plus.
+    expect(JSON.stringify(mocks.venteGroupBy.mock.calls[0][0].where)).toContain("caisse_avoir")
+  })
+
   it("additionne écritures et factures et ne compte ni avoir, ni brouillon, ni facture annulée", async () => {
     mocks.clientFindMany.mockResolvedValue([fiche(7, "Restaurant"), fiche(8, "Sans vente")])
     mocks.venteGroupBy.mockResolvedValue([{ clientId: 7, _count: { _all: 2 } }])
@@ -77,11 +91,16 @@ describe("GET /api/comptabilite/clients — nbVentes", () => {
     )
     expect(mocks.venteGroupBy).toHaveBeenCalledWith({
       by: ["clientId"],
-      // L'annulation d'une commande de boutique n'est pas une vente de plus.
+      // Ni l'annulation d'une commande de boutique ni un remboursement de caisse ne sont une
+      // vente de plus ; les réservations d'élevage se comptent à part.
       where: {
         userId: "u1",
         clientId: { in: [7, 8] },
-        OR: [{ sourceType: null }, { sourceType: { not: "commande_boutique" } }, { sourceRef: null }],
+        OR: [
+          { sourceType: null },
+          { sourceType: { notIn: ["commande_boutique", "caisse_avoir", "reservation_elevage"] } },
+          { sourceType: "commande_boutique", sourceRef: null },
+        ],
       },
       _count: { _all: true },
     })

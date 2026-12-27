@@ -10,6 +10,7 @@ import prisma from '@/lib/prisma'
 import { enrichirMiroirsReglements } from '@/lib/comptabilite/projection-reglements'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import { monnaieVente, SELECT_CONTEXTE_FISCAL_VENTE } from '@/lib/comptabilite/devise-vente'
+import { avecDeviseVersee } from '@/lib/comptabilite/devise-ecritures'
 import { lignesAuCentime } from '@/lib/comptabilite/arrondi'
 import { sommerParDevise, totalSiUneDevise } from '@/lib/comptabilite/totaux-devise'
 import { cleMiroirReglement } from '@/lib/comptabilite/cle-reglement'
@@ -61,17 +62,17 @@ export async function GET(request: NextRequest) {
       }),
       prisma.venteManuelle.findMany({
         where,
-        select: { montant: true, ...SELECT_CONTEXTE_FISCAL_VENTE },
+        select: { id: true, auto: true, sourceType: true, sourceId: true, sourceRef: true, montant: true, ...SELECT_CONTEXTE_FISCAL_VENTE },
       }),
       prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
     ])
     // Devise figée de chaque vente, lue par Impayées (QA180 / ADV181).
     const deviseCourante = deviseCouranteExploitation(exploitation)
-    const lignes = (await enrichirMiroirsReglements(userId, 'vente', lignesAuCentime(ventes, 'montant')))
+    const lignes = (await enrichirMiroirsReglements(userId, 'vente', await avecDeviseVersee(userId, lignesAuCentime(ventes, 'montant'), deviseCourante)))
       .map((v) => ({ ...v, monnaie: monnaieVente(v, deviseCourante) }))
     // Même devise que les lignes, sur tout le filtre indépendamment de limit.
     const totalParDevise = sommerParDevise(
-      lignesAuCentime(ventesStats, 'montant'), v => monnaieVente(v, deviseCourante), v => v.montant, deviseCourante,
+      await avecDeviseVersee(userId, lignesAuCentime(ventesStats, 'montant'), deviseCourante), v => monnaieVente(v, deviseCourante), v => v.montant, deviseCourante,
     )
 
     return NextResponse.json({

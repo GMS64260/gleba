@@ -29,7 +29,8 @@ export const SELECT_CONTEXTE_FISCAL_VENTE: object = CONTEXTE_FISCAL_VENTE_DISPON
 
 /**
  * Devise d'une vente hors facture, lue sur sa ligne :
- * - pas de contexte figé (vente ancienne, ou dépôt sans la colonne) : la devise
+ * - pas de contexte figé (vente ancienne, ou dépôt sans la colonne) : celle de
+ *   ses versements actifs, portée par `avecDeviseVersee`, sinon la devise
  *   courante passée par l'appelant ;
  * - contexte fiscal figé entièrement valide : sa devise ;
  * - contexte présent mais illisible : `null` (« devise historique inconnue »),
@@ -39,8 +40,8 @@ export const SELECT_CONTEXTE_FISCAL_VENTE: object = CONTEXTE_FISCAL_VENTE_DISPON
  * ventes-manuelles, `chargerEncoursCompta`).
  */
 export function monnaieVente(vente: object, deviseCourante: Devise | null): Devise | null {
-  const contexte = (vente as { contexteFiscal?: unknown }).contexteFiscal
-  if (contexte == null) return deviseCourante
+  const { contexteFiscal: contexte, deviseVersee } = vente as { contexteFiscal?: unknown; deviseVersee?: Devise | null }
+  if (contexte == null) return deviseVersee === undefined ? deviseCourante : deviseVersee
   const resultat = schemaContexteFiscal.safeParse(contexte)
   return resultat.success ? resultat.data.devise : null
 }

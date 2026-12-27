@@ -24,6 +24,7 @@ import { commandeDeLEcriture } from './cle-reglement'
 import { LIGNES_DETAIL, montantsDepuisTtc, type LigneDetail } from './detail-vente'
 import { bucketModuleCompta, MODULES_COMPTA, type ModuleCompta } from './modules'
 import type { PartAtelier, VenteAVentiler } from './ventilation-revenus'
+import { taxeComprise } from './ventilation-ttc'
 
 type Lecteur = Prisma.TransactionClient | PrismaClient
 
@@ -96,6 +97,8 @@ export function detailVenteCommande(
   lignes: readonly LigneCommandee[],
   figees: ReadonlyArray<{ ligneId?: number; produitId: number | null; categorie: string | null; tauxBp: number }> = [],
   gardees: readonly LigneDetail[] = [],
+  /** Date à laquelle ces taux ont été figés : elle dit comment leur taxe s'arrondit. */
+  figeesLe?: string,
 ): LigneDetail[] {
   const vendues = lignes.filter((l) => l.total > 0).sort((a, b) => a.id - b.id)
   const totaux = vendues.map((l) => arrondiCentimes(l.total))
@@ -112,7 +115,7 @@ export function detailVenteCommande(
     }
     return {
       ordre, libelle: l.nom, atelier, categorie, recolteId, quantite: l.quantite, unite: l.unite,
-      ...montantsDepuisTtc(totaux[ordre], figee ? figee.tauxBp / 100 : vente.tauxTVA),
+      ...(figee ? montantsDepuisTtc(totaux[ordre], figee.tauxBp / 100, taxeComprise(totaux[ordre], figee.tauxBp, figeesLe)) : montantsDepuisTtc(totaux[ordre], vente.tauxTVA)),
     }
   })
 }

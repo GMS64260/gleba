@@ -28,7 +28,8 @@ vi.mock('@/lib/elevage/sortie-animal.server', async (importOriginal) => ({
   refusRemiseActif: mocks.refusRemiseActif,
   garantirAttenteViandeFiche: mocks.garantirAttenteViandeFiche,
 }))
-vi.mock('@/lib/elevage/animal-lot', () => ({
+vi.mock('@/lib/elevage/animal-lot', async (importOriginal) => ({
+  regleAchatInclusLot: (await importOriginal<typeof import('@/lib/elevage/animal-lot')>()).regleAchatInclusLot,
   isAssignableAnimalLot: mocks.isAssignableAnimalLot,
   enregistrerChangementLot: mocks.enregistrerChangementLot,
   redaterAffectationInitiale: mocks.redaterAffectationInitiale,

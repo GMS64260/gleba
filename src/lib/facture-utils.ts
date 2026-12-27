@@ -12,6 +12,7 @@
 
 import type { Exploitation, Prisma, PrismaClient } from '@prisma/client'
 import { serviceAutorise } from '@/lib/abonnement/serveur'
+import { quantiteDePiece } from '@/lib/commercial/precision-quantite'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { acheteurPiece } from '@/lib/comptabilite/acheteur-piece'
 import { factureSansTaxe, REGIMES_TVA_TOUS } from '@/lib/territoires'
@@ -485,7 +486,7 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
   // Identité complète de l'acheteur figée sur la pièce (BX03), comme l'émetteur.
   const { clientId, exonere: clientExonere, fige: acheteurComplet, instantane: acheteur } = await acheteurPiece(tx, params.userId, {
     type: params.type, factureOrigineId: params.factureOrigineId, clientId: params.clientId,
-    clientNom: params.clientNom, clientAdresse: params.clientAdresse,
+    clientNom: params.clientNom, clientAdresse: params.clientAdresse, brouillon: statut === 'brouillon',
   })
 
   // Audit compta 2026-06 : un émetteur en franchise en base (art. 293 B) ne
@@ -552,7 +553,8 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
         create: lignes.map((l, index) => ({
           ordre: index,
           description: l.description,
-          quantite: l.quantite,
+          // Une vente peut en porter davantage (0,36166 stère) : l'export de sa facture était refusé.
+          quantite: quantiteDePiece(l.quantite),
           unite: l.unite,
           prixUnitaire: l.prixUnitaire,
           tauxTVA: l.tauxTVA,

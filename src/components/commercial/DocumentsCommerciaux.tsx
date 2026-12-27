@@ -45,10 +45,10 @@ async function requeteConfirmantLait(url: string, method: string, body: Record<s
   const envoi = await envoyerAvecConfirmationLait((_confirmer, confirmations) => fetch(url, {
     method,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...body, ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}), ...(confirmations.stockPromis ? { confirmerStockPromis: true } : {}), ...(confirmations.commandePartielle ? { confirmerCommandePartielle: true } : {}) }),
+    body: JSON.stringify({ ...body, ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}), ...(confirmations.stockPromis ? { confirmerStockPromis: true } : {}), ...(confirmations.commandePartielle ? { confirmerCommandePartielle: true } : {}), ...(confirmations.fiscalite ? { confirmerFiscalite: true } : {}) }),
   }), { libelleConfirmerLaitEcarte: libelle, libelleConfirmerStockPromis: libelle })
   if (!envoi) return null
-  if (!envoi.res.ok) throw Object.assign(new Error(envoi.json?.error || 'Action impossible'), { code: envoi.json?.code as string | undefined })
+  if (!envoi.res.ok) throw Object.assign(new Error(envoi.json?.error || 'Action impossible'), { code: envoi.json?.code as string | undefined, tauxRequis: envoi.json?.tauxRequis === true })
   return envoi.json
 }
 
@@ -70,6 +70,8 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
   const [editeur, setEditeur] = React.useState<{ cle: string; document?: DocumentVue; copie?: boolean; commande?: CommandeVue } | null>(null)
   const [selection, setSelection] = React.useState<string[]>([])
   const [facturation, setFacturation] = React.useState<string[] | null>(null)
+  // Bon établi sans TVA, vente désormais taxée : le serveur demande le taux à ajouter.
+  const [tauxDemande, setTauxDemande] = React.useState(false)
   const [livraison, setLivraison] = React.useState<DocumentVue | null>(null)
   const verrou = React.useRef(false)
 
@@ -143,15 +145,19 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     await mutation(async () => { await requete(`/api/comptabilite/documents/${d.id}`, 'PATCH', { action }) })
   }
 
+  function fermerFacturation() { setFacturation(null); setTauxDemande(false); setErreur('') }
+
   async function facturer(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const dateEcheance = new FormData(event.currentTarget).get('dateEcheance')
+    const f = new FormData(event.currentTarget)
+    const dateEcheance = f.get('dateEcheance'), tauxTVA = Number(f.get('tauxTVA')) || undefined
     const ids = facturation
     if (!ids) return
     await mutation(async () => {
-      const j = (await requeteConfirmantLait('/api/comptabilite/documents/facturer', 'POST', { ids, dateEcheance }, 'Facturer quand même')) as { data: { id: number; numero: string } } | null
+      const j = (await requeteConfirmantLait('/api/comptabilite/documents/facturer', 'POST', { ids, dateEcheance, ...(tauxTVA ? { tauxTVA } : {}) }, 'Facturer quand même')
+        .catch((e: Error & { tauxRequis?: boolean }) => { if (e.tauxRequis) setTauxDemande(true); throw e })) as { data: { id: number; numero: string } } | null
       if (!j) return
-      setFacturation(null); setSelection([])
+      fermerFacturation(); setSelection([])
       ouvrirApercu(`/api/comptabilite/factures/${j.data.id}/pdf`, `Facture ${j.data.numero}`)
       onFacture()
     })
@@ -222,7 +228,7 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
       </article>
     })}
     {!charge && total > 50 && <div className="flex items-center justify-center gap-3"><Button variant="outline" disabled={page <= 1} onClick={() => setPage((v) => v - 1)}>Précédente</Button><span>Page {page} / {Math.ceil(total / 50)}</span><Button variant="outline" disabled={page * 50 >= total} onClick={() => setPage((v) => v + 1)}>Suivante</Button></div>}
-    <Dialog open={!!facturation} onOpenChange={(o) => { if (!o && !actionEnCours) setFacturation(null) }}><DialogContent><DialogHeader><DialogTitle>Émettre la facture</DialogTitle><DialogDescription>{facturation?.length || 0} document(s). Les lignes et conditions seront reprises sur une facture définitive. Les bons groupés doivent concerner le même client et le même mois ; émettez la facture récapitulative avant la fin de ce mois.</DialogDescription></DialogHeader><form onSubmit={facturer} className="space-y-4"><div><Label htmlFor="doc-echeance">Date limite de paiement *</Label><Input id="doc-echeance" name="dateEcheance" type="date" required min={aujourdhuiPiece()} defaultValue={aujourdhuiPiece()} /></div>{erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}<Button type="submit" disabled={actionEnCours}>{actionEnCours ? 'Facturation…' : 'Confirmer et générer la facture'}</Button></form></DialogContent></Dialog>
+    <Dialog open={!!facturation} onOpenChange={(o) => { if (!o && !actionEnCours) fermerFacturation() }}><DialogContent><DialogHeader><DialogTitle>Émettre la facture</DialogTitle><DialogDescription>{facturation?.length || 0} document(s). Les lignes et conditions seront reprises sur une facture définitive. Les bons groupés doivent concerner le même client et le même mois ; émettez la facture récapitulative avant la fin de ce mois.</DialogDescription></DialogHeader><form onSubmit={facturer} className="space-y-4"><div><Label htmlFor="doc-echeance">Date limite de paiement *</Label><Input id="doc-echeance" name="dateEcheance" type="date" required min={aujourdhuiPiece()} defaultValue={aujourdhuiPiece()} /></div>{tauxDemande && <div><Label htmlFor="doc-taux-ajoute">Taux de TVA à ajouter *</Label><SelectNatif id="doc-taux-ajoute" name="tauxTVA" required defaultValue=""><option value="">Choisir un taux</option>{[2.1, 5.5, 10, 20].map((t) => <option key={t} value={t}>{t.toLocaleString('fr-FR')} %</option>)}</SelectNatif><p className="mt-1 text-xs text-muted-foreground">Il s’ajoute aux prix hors taxes des lignes établies sans TVA.</p></div>}{erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}<Button type="submit" disabled={actionEnCours}>{actionEnCours ? 'Facturation…' : 'Confirmer et générer la facture'}</Button></form></DialogContent></Dialog>
     <Dialog open={!!livraison} onOpenChange={(o) => { if (!o && !actionEnCours) setLivraison(null) }}><DialogContent><DialogHeader><DialogTitle>Confirmer la livraison</DialogTitle><DialogDescription>Les produits liés seront déduits du stock à cette confirmation. Indiquez la date réelle et conservez le bon signé par le destinataire.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); const dateLivraison = new FormData(e.currentTarget).get('dateLivraison'); const id = livraison?.id; void mutation(async () => { if (await requeteConfirmantLait(`/api/comptabilite/documents/${id}`, 'PATCH', { action: 'livrer', dateLivraison }, 'Livrer quand même')) setLivraison(null) }) }}><Label htmlFor="doc-livre">Livré le *</Label><Input id="doc-livre" name="dateLivraison" type="date" required max={aujourdhuiPiece()} defaultValue={aujourdhuiPiece()} />{erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}<Button type="submit" disabled={actionEnCours}>Confirmer la livraison</Button></form></DialogContent></Dialog>
   </div>
 }

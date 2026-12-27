@@ -16,7 +16,7 @@ import { Prisma } from '@prisma/client'
 import { lotSchema } from '@/lib/validations/elevage-lot'
 import { deleteAutoEntry, createDepenseFromLotAnimaux } from '@/lib/auto-compta'
 import { isPlausibleAnimalDate } from '@/lib/validations/elevage-animal'
-import { enregistrerChangementLot, isOwnedParcelle } from '@/lib/elevage/animal-lot'
+import { animauxSortisInclusDansLot, enregistrerChangementLot, isOwnedParcelle } from '@/lib/elevage/animal-lot'
 import { jourChange } from '@/lib/elevage/chronologie'
 import { apresDemain, MESSAGE_ARRIVEE_LOT_FUTURE } from '@/lib/interventions/date-realisee'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
@@ -370,10 +370,11 @@ export async function PATCH(request: NextRequest) {
       // restent des ventilations informatives et retrouvent leur miroir si le
       // prix total du lot est ensuite supprimé.
       if (updateData.prixAchatTotal !== undefined) {
+        const inclus = Number(updated.prixAchatTotal || 0) > 0
         const animaux = await tx.animal.findMany({
           where: { userId: session.user.id, lotId: updated.id, prixAchat: { gt: 0 } },
         })
-        const inclus = Number(updated.prixAchatTotal || 0) > 0
+        if (!inclus) animaux.push(...await animauxSortisInclusDansLot(tx, session.user.id, updated.id))
         if (animaux.length > 0) {
           await tx.animal.updateMany({
             where: { id: { in: animaux.map((a) => a.id) }, userId: session.user.id },
@@ -506,6 +507,15 @@ export async function DELETE(request: NextRequest) {
           details: deps,
         },
         { status: 409 }
+      )
+    }
+
+    const inclusAilleurs = Number(existing.prixAchatTotal || 0) > 0
+      ? await animauxSortisInclusDansLot(prisma, session.user.id, lotIdNum) : []
+    if (inclusAilleurs.length > 0) {
+      return NextResponse.json(
+        { error: `L’achat de ce lot compte encore ${inclusAilleurs.length > 1 ? `${inclusAilleurs.length} animaux qui en sont sortis` : 'un animal qui en est sorti'} : son écriture reste en comptabilité. Clôturez le lot plutôt que de le supprimer.` },
+        { status: 409 },
       )
     }
 

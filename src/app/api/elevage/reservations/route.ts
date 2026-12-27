@@ -338,13 +338,16 @@ export async function DELETE(request: NextRequest) {
   try {
     const id = new URL(request.url).searchParams.get('id')
     if (!id) return NextResponse.json({ error: 'id requis' }, { status: 400 })
-    const existing = await prisma.reservationElevage.findFirst({ where: { id, userId }, select: { id: true, statut: true } })
-    if (!existing) return NextResponse.json({ error: 'Réservation introuvable' }, { status: 404 })
-    await prisma.$transaction(async (tx) => {
+    const supprimee = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
-      await supprimerRecettesReservation(tx, userId, existing)
-      await tx.reservationElevage.delete({ where: { id } })
+      // Son statut se lit sous le verrou : il décide de ce qui peut quitter les comptes.
+      const existing = await tx.reservationElevage.findFirst({ where: { id, userId }, select: { id: true, statut: true } })
+      if (!existing) return false
+      await supprimerRecettesReservation(tx, session!.user.acteurId ?? userId, userId, existing)
+      await tx.reservationElevage.delete({ where: { id, userId } })
+      return true
     })
+    if (!supprimee) return NextResponse.json({ error: 'Réservation introuvable' }, { status: 404 })
     invalidateKpi(userId)
     return NextResponse.json({ success: true })
   } catch (e) {

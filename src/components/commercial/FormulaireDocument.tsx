@@ -13,13 +13,17 @@ import { calculerDocument, contenuDocumentSchema, factureSansTaxe, type ContenuD
 import { aujourdhuiPiece, dateIsoFacture } from '@/lib/facture-regles'
 import { optionsClients, type FicheAChoisir } from '@/lib/comptabilite/rattachement-client'
 import { ChoisirStock, prixHTDuStock } from './ChoisirStock'
+import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import type { ArticleStockCommercial, TypeStockCommercial } from '@/lib/commercial/stock-types'
+import { mentionPrixUnitaireTTC, prixDansUnChamp } from '@/lib/comptabilite/prix-unitaire'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 import type { CommandeVue } from '@/lib/commandes/service'
 import type { DocumentVue } from './DocumentsCommerciaux'
 
 interface ClientVue extends FicheAChoisir { exonererTVA: boolean }
-const nouvelleLigne = () => ({ cle: crypto.randomUUID(), description: '', quantite: '1', unite: 'kg', prixUnitaire: '', tauxTVA: '5.5', articleStockType: null as TypeStockCommercial | null, articleStockId: null as string | null })
+const nouvelleLigne = () => ({ cle: crypto.randomUUID(), description: '', quantite: '1', unite: 'kg', prixUnitaire: '', tauxTVA: '5.5', articleStockType: null as TypeStockCommercial | null, articleStockId: null as string | null, prixExact: null as number | null })
+/** Prix repris (stock, brouillon rouvert) : l'exact part à l'enregistrement tant que le champ, à quatre décimales, n'est pas retouché. */
+const prixRepris = (prix: number | null) => ({ prixUnitaire: prix == null ? '' : String(prixDansUnChamp(prix)), prixExact: prix })
 
 export function FormulaireDocument({ type, initial, commande, copie, preselection, onSauver, onFermer }: {
   /** Commande à livrer (#14) : son client, son jour et ses produits préremplissent le bon. */
@@ -33,7 +37,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
   const [erreur, setErreur] = React.useState('')
   const [clientId, setClientId] = React.useState(String((initial ?? commande)?.clientId || ''))
   const [adresseLivraison, setAdresseLivraison] = React.useState(initial?.adresseLivraison || '')
-  const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, prixUnitaire: String(l.prixUnitaire), tauxTVA: String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId })) || commande?.lignes.map((l) => ({ ...nouvelleLigne(), description: l.produit, quantite: String(l.quantite), unite: libelleUniteQuantite(l.unite, 1) })) || [nouvelleLigne()])
+  const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, ...prixRepris(l.prixUnitaire), tauxTVA: String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId })) || commande?.lignes.map((l) => ({ ...nouvelleLigne(), description: l.produit, quantite: String(l.quantite), unite: libelleUniteQuantite(l.unite, 1) })) || [nouvelleLigne()])
   // Bon né d'une commande (#14) : ses lignes attendent leur lot.
   const deCommande = type === 'livraison' && (!!commande || (!copie && !!initial?.commandeClient))
   // Le bon livre la commande de son client : l'établir à un autre nom soldait la mauvaise (revue du 2026-12-27).
@@ -48,10 +52,13 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
   const [dateLivraison, setDateLivraison] = React.useState(copie ? '' : jourPiece(initial?.dateLivraison, commande?.dateLivraison ?? ''))
   // Trente jours après « aujourd'hui à Paris », en jours civils.
   const dans30jours = new Date(Date.parse(`${today}T00:00:00Z`) + 30 * 86_400_000).toISOString().slice(0, 10)
-  const sansTaxe = factureSansTaxe(regime) || !!clients.find((c) => c.id === Number(clientId))?.exonererTVA
+  const fermeSansTaxe = factureSansTaxe(regime)
+  const sansTaxe = fermeSansTaxe || !!clients.find((c) => c.id === Number(clientId))?.exonererTVA
   // D402 — même lecture que les autres formulaires (« 2,50 », « 1 200,5 »).
   const nombre = (s: string) => lireNombreSaisi(s) ?? NaN
-  const totaux = calculerDocument(lignes.map((l) => ({ ...l, quantite: nombre(l.quantite), prixUnitaire: nombre(l.prixUnitaire), tauxTVA: nombre(l.tauxTVA) as 5.5 })), sansTaxe)
+  const totaux = calculerDocument(lignes.map((l) => ({ ...l, quantite: nombre(l.quantite), prixUnitaire: l.prixExact ?? nombre(l.prixUnitaire), tauxTVA: nombre(l.tauxTVA) as 5.5 })), sansTaxe, devise)
+  /** « soit 7,00 € TTC » sous un prix repris du stock. */
+  const mentionTTC = (l: (typeof lignes)[number]) => sansTaxe || l.prixExact == null ? null : mentionPrixUnitaireTTC({ prixUnitaire: l.prixExact, tauxTVA: nombre(l.tauxTVA) }, devise)
   const argent = (n: number) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: devise }).format(Number.isFinite(n) ? n : 0)
 
   React.useEffect(() => {
@@ -59,17 +66,17 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
     Promise.all(['/api/comptabilite/clients?actif=true', '/api/exploitation'].map(async (url) => {
       const r = await fetch(url); const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Données indisponibles'); return j.data
     })).then(([fiches, exploitation]) => {
-      if (actif) { setClients(fiches); setRegime(exploitation?.regimeTva); setDevise(exploitation?.devise || 'EUR') }
+      if (actif) { setClients(fiches); setRegime(exploitation?.regimeTva); setDevise(deviseCouranteExploitation(exploitation)) }
     }).catch((e) => { if (actif) setErreur(e.message) }).finally(() => { if (actif) setCharge(false) })
     return () => { actif = false }
   }, [])
 
   function changerLigne(cle: string, champ: string, valeur: string) {
-    setLignes((ls) => ls.map((l) => l.cle === cle ? { ...l, [champ]: valeur } : l))
+    setLignes((ls) => ls.map((l) => l.cle === cle ? { ...l, [champ]: valeur, ...(champ === 'prixUnitaire' ? { prixExact: null } : {}) } : l))
   }
 
   function ajouterStock(a: ArticleStockCommercial) {
-    const ligne = { ...nouvelleLigne(), description: a.nom, unite: a.unite, prixUnitaire: prixHTDuStock(a, sansTaxe)?.toString() ?? '', tauxTVA: String(a.tauxTVA), articleStockType: a.type, articleStockId: a.id }
+    const ligne = { ...nouvelleLigne(), description: a.nom, unite: a.unite, ...prixRepris(prixHTDuStock(a, fermeSansTaxe)), tauxTVA: String(a.tauxTVA), articleStockType: a.type, articleStockId: a.id }
     // Le lot prend la place de la ligne de la commande : ajouté à côté, le
     // produit était facturé deux fois. Un lot trop petit laisse le reste à relier.
     const visee = deCommande ? lignes.find((l) => !l.articleStockId && [a.unite, libelleUniteQuantite(a.unite as UniteQuantite, 1)].includes(l.unite) && l.description && (a.nom === l.description || a.nom.startsWith(`${l.description} · `))) : undefined
@@ -77,7 +84,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
       const demande = nombre(visee.quantite)
       const pris = a.disponible != null && demande > a.disponible ? a.disponible : demande
       const reste = Math.round((demande - pris) * 1000) / 1000
-      const liee = { ...ligne, quantite: Number.isFinite(pris) ? String(pris) : visee.quantite, prixUnitaire: visee.prixUnitaire || ligne.prixUnitaire }
+      const liee = { ...ligne, quantite: Number.isFinite(pris) ? String(pris) : visee.quantite, ...(visee.prixUnitaire ? { prixUnitaire: visee.prixUnitaire, prixExact: visee.prixExact } : {}) }
       setLignes((ls) => ls.flatMap((l) => l.cle !== visee.cle ? [l] : reste > 0 ? [liee, { ...l, cle: crypto.randomUUID(), quantite: String(reste) }] : [liee]))
       return
     }
@@ -94,7 +101,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
       dateLivraison: texte('dateLivraison') || null, objet: texte('objet'), notes: texte('notes'), adresseLivraison: texte('adresseLivraison'),
       categorieOperation: texte('categorieOperation') || 'biens',
       lignes: lignes.map((l) => ({ description: texte(`${l.cle}-description`), quantite: nombre(texte(`${l.cle}-quantite`)), unite: texte(`${l.cle}-unite`),
-        articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId, prixUnitaire: nombre(texte(`${l.cle}-prixUnitaire`)), tauxTVA: nombre(texte(`${l.cle}-tauxTVA`)) })),
+        articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId, prixUnitaire: l.prixExact ?? nombre(texte(`${l.cle}-prixUnitaire`)), tauxTVA: nombre(texte(`${l.cle}-tauxTVA`)) })),
     }
     const parsed = contenuDocumentSchema.safeParse(contenu)
     if (!parsed.success) { setErreur(parsed.error.issues[0]?.message || 'Vérifiez la saisie'); return }
@@ -128,7 +135,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
       <div className="sm:col-span-6"><Label htmlFor={`${l.cle}-description`}>Désignation *</Label><Input id={`${l.cle}-description`} name={`${l.cle}-description`} required maxLength={500} value={l.description} onChange={(e) => changerLigne(l.cle, 'description', e.target.value)} /></div>
       <div><Label htmlFor={`${l.cle}-quantite`}>Quantité *</Label><ChampDecimal id={`${l.cle}-quantite`} name={`${l.cle}-quantite`} required value={l.quantite} onValeur={(v) => changerLigne(l.cle, 'quantite', v)} /></div>
       <div><Label htmlFor={`${l.cle}-unite`}>Unité *</Label><Input id={`${l.cle}-unite`} name={`${l.cle}-unite`} required readOnly={!!l.articleStockId} maxLength={20} value={l.unite} onChange={(e) => changerLigne(l.cle, 'unite', e.target.value)} /></div>
-      <div className="sm:col-span-2"><Label htmlFor={`${l.cle}-prixUnitaire`}>Prix unitaire HT *</Label><ChampDecimal id={`${l.cle}-prixUnitaire`} name={`${l.cle}-prixUnitaire`} required value={l.prixUnitaire} onValeur={(v) => changerLigne(l.cle, 'prixUnitaire', v)} /></div>
+      <div className="sm:col-span-2"><Label htmlFor={`${l.cle}-prixUnitaire`}>Prix unitaire HT *</Label><ChampDecimal id={`${l.cle}-prixUnitaire`} name={`${l.cle}-prixUnitaire`} required value={l.prixUnitaire} onValeur={(v) => changerLigne(l.cle, 'prixUnitaire', v)} aria-describedby={mentionTTC(l) ? `${l.cle}-prix-ttc` : undefined} />{mentionTTC(l) && <p id={`${l.cle}-prix-ttc`} className="mt-1 text-xs text-muted-foreground">{mentionTTC(l)}</p>}</div>
       <div><Label htmlFor={`${l.cle}-tauxTVA`}>TVA</Label><SelectNatif id={`${l.cle}-tauxTVA`} name={`${l.cle}-tauxTVA`} value={sansTaxe ? '0' : l.tauxTVA} onChange={(e) => changerLigne(l.cle, 'tauxTVA', e.target.value)}>{[0, 2.1, 5.5, 10, 20].map((t) => <option key={t} value={t}>{t.toLocaleString('fr-FR')} %</option>)}</SelectNatif></div>
       <div className="flex items-end"><Button type="button" variant="ghost" disabled={lignes.length === 1} onClick={() => setLignes((ls) => ls.filter((v) => v.cle !== l.cle))} aria-label={`Retirer la ligne ${index + 1}`}>Retirer</Button></div>
       {l.articleStockId && <div className="sm:col-span-6"><Button type="button" variant="ghost" size="sm" onClick={() => setLignes((ls) => ls.map((v) => v.cle === l.cle ? { ...v, articleStockType: null, articleStockId: null } : v))}>Passer en ligne libre (sans sortie de stock)</Button></div>}

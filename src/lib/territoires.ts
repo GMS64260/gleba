@@ -271,6 +271,25 @@ export function collecteTvaFrancaise(regimeTva?: string | null): boolean {
 }
 
 /**
+ * Déclaration à laquelle sert l'aide TVA. Au réel simplifié agricole, elle est
+ * annuelle (3517-AGR, dite CA12A), sauf option pour des déclarations
+ * mensuelles ou trimestrielles sur CA3 (BOI-TVA-SECT-80-20-20) : Gleba ne
+ * connaît pas cette option, l'aide nomme donc les deux (revue du 2026-12-27).
+ */
+export function declarationTva(regimeTva?: string | null): { titre: string; court: string; report: string } {
+  if (regimeTva === 'reel-simplifie') return {
+    titre: 'Aide à la déclaration de TVA, réel simplifié agricole',
+    court: 'Aide TVA',
+    report: 'Au réel simplifié agricole, la déclaration est annuelle : formulaire 3517-AGR (CA12A). Si vous avez opté pour des déclarations mensuelles ou trimestrielles, elles se font sur le formulaire 3310-CA3.',
+  }
+  return {
+    titre: 'Aide à la déclaration TVA CA3',
+    court: 'Aide CA3',
+    report: 'Reportez chaque montant dans la ligne correspondante du formulaire 3310-CA3 en vigueur.',
+  }
+}
+
+/**
  * Message d'explication à afficher quand la CA3 est neutralisée (toutes cases
  * à zéro), selon le motif d'exonération. `null` pour un régime réel.
  */
