@@ -14,7 +14,7 @@ import {
   champsManquantsObservationPhyto,
   type ObservationPhyto,
 } from "@/lib/tracabilite/conformite-observation-phyto"
-import { champsSansObjet } from "@/lib/tracabilite/champs-observation"
+import { champsRetires } from "@/lib/tracabilite/champs-observation"
 import { MESSAGE_OBSERVATION_FUTURE, MESSAGE_TRAITEMENT_FUTUR, apresDemain } from "@/lib/interventions/date-realisee"
 import { jourCivilStocke } from "@/lib/jour-civil"
 import { chargerContexteRegistre, contexteEstFige } from "@/lib/tracabilite/contexte-registre"
@@ -143,9 +143,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       type: (data.type ?? existing.type) as string,
       methodeTraitement: ("methodeTraitement" in data ? data.methodeTraitement : existing.methodeTraitement) as string | null,
     }
-    if (final.type !== existing.type || final.methodeTraitement !== existing.methodeTraitement) {
-      for (const champ of champsSansObjet(final)) data[champ] = null
-    }
+    for (const champ of champsRetires(existing, final)) data[champ] = null
 
     // Une date à venir déjà enregistrée se corrige sur le reste ; elle ne s'ajoute
     // pas, et l'observation ne devient pas un traitement fait à cette date.

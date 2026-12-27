@@ -216,3 +216,17 @@ describe("POST /api/arbres — porte-greffe visible du compte", () => {
     expect(mocks.arbreCreate.mock.calls[0][0].data.porteGreffeId).toBe("pg-prunier-saint-julien")
   })
 })
+
+describe("POST /api/arbres : espèce suivie en lot sur la parcelle", () => {
+  beforeEach(() => {
+    mocks.parcelleFindMany.mockResolvedValue([{ id: "p1", usage: "verger", couches: [] }])
+    mocks.lotArbresFindFirst.mockResolvedValue({ id: 3 })
+  })
+  it("refuse un arbre vivant, accepte la fiche d'un arbre déjà mort", async () => {
+    // Une seule parcelle verger : l'arbre lui est rattaché d'office.
+    expect((await POST(request(arbreValide))).status).toBe(409)
+    expect(mocks.arbreCreate).not.toHaveBeenCalled()
+    expect((await POST(request({ ...arbreValide, etat: "mort" }))).status).toBe(201)
+    expect(mocks.arbreCreate.mock.calls[0][0].data).toMatchObject({ etat: "mort", parcelleGeoId: "p1" })
+  })
+})

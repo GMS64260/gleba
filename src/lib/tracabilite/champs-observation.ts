@@ -36,23 +36,41 @@ export function champsSansObjet(o: { type?: string | null; methodeTraitement?: s
   return vides
 }
 
-/** Copie de `corps` où les champs sans objet valent null. */
-export function sansChampsSansObjet<T extends Record<string, unknown>>(corps: T, final: { type?: string | null; methodeTraitement?: string | null }): T {
-  return { ...corps, ...Object.fromEntries(champsSansObjet(final).map((champ) => [champ, null])) }
+type Nature = { type?: string | null; methodeTraitement?: string | null }
+
+/**
+ * Champs qu'une correction retire : ceux que la nouvelle valeur n'a pas, et
+ * seulement si le type ou la méthode change. Une ancienne carence qui porte un
+ * produit se corrige donc sur sa dose sans perdre le reste, et changer sa
+ * seule méthode ne juge que la méthode.
+ */
+export function champsRetires(avant: Nature, final: Nature): ChampSansObjet[] {
+  if ((avant.type || null) !== (final.type || null)) return champsSansObjet(final)
+  if ((avant.methodeTraitement || null) === (final.methodeTraitement || null)) return []
+  return champsSansObjet({ type: "maladie", methodeTraitement: final.methodeTraitement })
+}
+
+/** Copie de `corps` où les champs sans objet valent null ; en correction (`avant`), ceux qu'elle retire. */
+export function sansChampsSansObjet<T extends Record<string, unknown>>(corps: T, final: Nature, avant?: Nature | null): T {
+  return { ...corps, ...Object.fromEntries((avant ? champsRetires(avant, final) : champsSansObjet(final)).map((champ) => [champ, null])) }
 }
 
 /** Ce qu'une correction retire d'un traitement enregistré, en clair, ou null. */
 export function traitementRetire(
-  avant: { produit?: string | null; numAMM?: string | null; doseAppliquee?: number | null; uniteDose?: string | null; dar?: number | null; surfaceTraiteeHa?: number | null },
-  final: { type?: string | null; methodeTraitement?: string | null },
+  avant: Nature & { produit?: string | null; numAMM?: string | null; doseAppliquee?: number | null; uniteDose?: string | null; dar?: number | null; surfaceTraiteeHa?: number | null
+    volumeBouillieLHa?: number | null; volumeBouillieLTotal?: number | null; certiphytoNum?: string | null; zntDistanceM?: number | null; zntRespectee?: boolean | null },
+  final: Nature,
 ): string | null {
-  const vides = new Set<string>(champsSansObjet(final))
+  const vides = new Set<string>(champsRetires(avant, final))
   const retires = [
     vides.has("produit") && avant.produit,
     vides.has("numAMM") && avant.numAMM && `AMM ${avant.numAMM}`,
     vides.has("doseAppliquee") && avant.doseAppliquee != null && `dose de ${formatNombre(avant.doseAppliquee, 6)}${avant.uniteDose ? ` ${avant.uniteDose}` : ""}`,
     vides.has("surfaceTraiteeHa") && avant.surfaceTraiteeHa != null && `surface de ${formatNombre(avant.surfaceTraiteeHa, 4)} ha`,
     vides.has("dar") && avant.dar != null && `délai avant récolte de ${avant.dar} j`,
+    vides.has("volumeBouillieLHa") && (avant.volumeBouillieLHa != null || avant.volumeBouillieLTotal != null) && "volume de bouillie",
+    vides.has("certiphytoNum") && avant.certiphytoNum && `Certiphyto ${avant.certiphytoNum}`,
+    vides.has("zntDistanceM") && (avant.zntDistanceM != null || avant.zntRespectee != null) && "zone non traitée",
   ].filter(Boolean)
   return retires.length ? retires.join(", ") : null
 }

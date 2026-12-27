@@ -294,8 +294,16 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     }
   }, [])
 
+  /** Retire aussitôt ce qui vient d'être traité, puis relit : une lecture partie avant ne le ramène pas. */
+  const retirerOperations = React.useCallback((ids: number[]) => {
+    const traites = new Set(ids)
+    setOperations((prev) => prev.filter((operation) => !traites.has(operation.id)))
+    void relireOperations()
+  }, [relireOperations])
+
   React.useEffect(() => {
     async function fetchData() {
+      const lecture = ++lectureOperations.current
       setLoading(true)
       try {
         const [statsRes, opsRes, arbresRes] = await Promise.all([
@@ -304,18 +312,18 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           fetch("/api/arbres"),
         ])
 
-        setEchec({ chiffres: !statsRes.ok, operations: !opsRes.ok })
+        const recente = lecture === lectureOperations.current
+        setEchec((e) => ({ chiffres: !statsRes.ok, operations: recente ? !opsRes.ok : e.operations }))
         if (statsRes.ok) {
           setData(await statsRes.json())
         }
 
         if (opsRes.ok) {
           const ops: OperationArbre[] = await opsRes.json()
-          lectureOperations.current += 1
           // Le tri par statut est dérivé (voir `statutOperationArbre`) : une
           // fenêtre encore ouverte reste à faire, une fenêtre refermée n'est pas
           // un retard, une opération soldée disparaît des listes d'action.
-          setOperations(ops)
+          if (lecture === lectureOperations.current) setOperations(ops)
         }
 
         if (arbresRes.ok) {
@@ -397,8 +405,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           throw new Error(payload?.error || "échec")
         }
         const { count } = await res.json()
-        const traites = new Set(ids)
-        setOperations((prev) => prev.filter((operation) => !traites.has(operation.id)))
+        retirerOperations(ids)
         setVersionCalendrier((v) => v + 1)
         toast({
           title:
@@ -421,7 +428,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         traitementEnCours.current = false
       }
     },
-    [toast]
+    [toast, retirerOperations]
   )
 
   const saisonsDepassees = React.useMemo(() => lotsParSaison(lotsDepasses), [lotsDepasses])
@@ -450,8 +457,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         throw new Error(payload?.error || "échec")
       }
       const { count } = await res.json()
-      const traites = new Set(ids)
-      setOperations((prev) => prev.filter((operation) => !traites.has(operation.id)))
+      retirerOperations(ids)
       setVersionCalendrier((v) => v + 1)
       toast({
         title: `${count} ${count > 1 ? "opérations soldées" : "opération soldée"}`,
@@ -467,7 +473,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       setEnCours(null)
       traitementEnCours.current = false
     }
-  }, [toast])
+  }, [toast, retirerOperations])
 
   // Arbres suivis en lot : un effectif et une espèce, ni type, ni âge, ni état par arbre.
   const enLot = data?.stats.arbresEnLot ?? 0
@@ -501,7 +507,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         body: JSON.stringify({ fait: true, date: new Date().toISOString() }),
       })
       if (res.ok) {
-        setOperations((prev) => prev.filter((o) => o.id !== op.id))
+        retirerOperations([op.id])
         setVersionCalendrier((v) => v + 1)
         toast({ title: "Fait !" })
         // Traitement coché « fait » sans délai : on le demande sur place.

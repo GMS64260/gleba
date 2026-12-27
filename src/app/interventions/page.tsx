@@ -456,6 +456,8 @@ export default function InterventionsPage() {
         uniteDose: params.get("unite") || f.uniteDose,
         surfaceTraitee: params.get("surface") || "",
         dar: params.get("dar") || "",
+        zntDistanceM: /^\d+$/.test(params.get("znt") ?? "") ? Number(params.get("znt")) : null,
+        zntRespectee: params.has("zntRespectee") ? params.get("zntRespectee") === "1" : null,
       } : {}),
     }))
     setDialogOpen(true)

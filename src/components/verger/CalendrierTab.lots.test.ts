@@ -35,6 +35,8 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith("/operations/bulk")) {
       const corps = JSON.parse(String(init!.body)); envois.push(corps)
+      // Comme le serveur : ce qui est validé ou soldé ne revient pas à la relecture.
+      operations = operations.filter((o) => !corps.ids.includes((o as { id: number }).id))
       return Response.json({ count: corps.ids.length })
     }
     if (url.includes("/arbres/stats")) return Response.json({ stats, charts: {}, activity: { prochainesOperations: [], arbresAttention: [] }, meta: {} })
@@ -103,4 +105,25 @@ it("une opération soldée quitte « À faire » et le coût prévu, pas l'histo
   const onglet = screen.getByRole("tab", { name: "À faire" })
   fireEvent.mouseDown(onglet); fireEvent.click(onglet)
   await waitFor(() => expect(screen.queryByText("Soldée")).toBeNull())
+})
+
+it("une lecture partie avant la validation ne ramène pas l'opération validée, et rien d'autre ne se perd", async () => {
+  operations = [operation(1, {}), operation(2, { datePrevue: jour(28) })]
+  render(createElement(CalendrierTab, { year: 2026 }))
+  const boutons = await screen.findAllByRole("button", { name: /^Fait$/ })
+  const reponses: ((lignes: object[]) => void)[] = []
+  const reseau = globalThis.fetch
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => url.startsWith("/api/arbres/operations?")
+    ? new Promise<Response>((ok) => { reponses.push((lignes) => ok(Response.json(lignes))) }) : reseau(url, init)))
+  // L'opération 3 vient d'être décochée dans la grille : la relecture demandée part avant la validation de la 1.
+  const [un, deux, trois] = [operations[0], operations[1], operation(3, { datePrevue: jour(14) })]
+  stables.grille!()
+  fireEvent.click(boutons[0])
+  await waitFor(() => expect(reponses).toHaveLength(2))
+  await waitFor(() => expect(screen.getAllByRole("button", { name: /^Fait$/ })).toHaveLength(1))
+  reponses[1]([deux, trois])
+  await waitFor(() => expect(screen.getAllByRole("button", { name: /^Fait$/ })).toHaveLength(2))
+  reponses[0]([un, deux, trois])
+  await new Promise((r) => setTimeout(r, 50))
+  expect(screen.getAllByRole("button", { name: /^Fait$/ })).toHaveLength(2)
 })

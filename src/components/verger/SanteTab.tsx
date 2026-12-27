@@ -101,6 +101,10 @@ interface Observation {
   zntDistanceM: number | null
   // Surface traitée en ha (formulaire du registre Verger), corrigeable à l'édition.
   surfaceTraiteeHa?: number | null
+  // Lus pour nommer ce qu'une correction de méthode retire.
+  volumeBouillieLHa?: number | null
+  volumeBouillieLTotal?: number | null
+  certiphytoNum?: string | null
   resolu: boolean
   dateResolution: string | null
   notes: string | null
@@ -274,7 +278,10 @@ function ObservationsSubTab() {
   const rectificationPhyto = editingObs !== null && observationAuRegistre(editingObs)
   // Changer le type ou la méthode d'un traitement enregistré lui retire des données : on les nomme avant.
   const retire = editingObs && rectificationPhyto ? traitementRetire(editingObs, formData) : null
-  const dateAVenir = formData.date > todayLocalISO() && formData.date !== (editingObs ? jourCivilStocke(editingObs.date) : null)
+  const dateEnregistree = editingObs ? jourCivilStocke(editingObs.date) : null
+  const dateAVenir = formData.date > todayLocalISO() && formData.date !== dateEnregistree
+  // Une ancienne date à venir reste corrigeable sur le reste : le navigateur ne doit pas la refuser.
+  const dateMax = dateEnregistree && dateEnregistree > todayLocalISO() ? dateEnregistree : todayLocalISO()
 
   // Seule la dernière demande range sa réponse : la réponse en retard d'un
   // filtre précédent (« Critique ») remplaçait la liste du filtre affiché.
@@ -386,9 +393,9 @@ function ObservationsSubTab() {
             ...formData,
             doseAppliquee: formData.doseAppliquee || null,
             dar: formData.dar.trim() === "" ? null : Number(formData.dar),
-          }, formData),
-          // Champ masqué pour ce type : il ne part pas.
-          traitement: accepteTraitement(formData.type) ? formData.traitement : null,
+          }, formData, editingObs),
+          // Champ masqué pour ce type : il ne part pas, sauf s'il était déjà enregistré ainsi.
+          traitement: accepteTraitement(formData.type) || editingObs?.type === formData.type ? formData.traitement : null,
           motif: rectificationPhyto ? formData.motif.trim() : undefined,
           stadeBBCH: formData.stadeBBCH || null,
           pctOrganesTouches: formData.pctOrganesTouches ? parseInt(formData.pctOrganesTouches) : null,
@@ -652,7 +659,7 @@ function ObservationsSubTab() {
               </div>
               <div>
                 <Label htmlFor="sante-date">Date</Label>
-                <Input id="sante-date" type="date" max={todayLocalISO()} value={formData.date} onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                <Input id="sante-date" type="date" max={dateMax} value={formData.date} onChange={(e) => setFormData({ ...formData, date: e.target.value })}
                   aria-invalid={dateAVenir || undefined} aria-describedby={dateAVenir ? "sante-date-erreur" : undefined} />
                 {dateAVenir && (
                   <DateAVenir id="sante-date-erreur" traitement={accepteTraitement(formData.type) && Boolean(formData.methodeTraitement || formData.traitement.trim())}
@@ -858,7 +865,7 @@ function ObservationsSubTab() {
               <Label htmlFor="sante-notes">Notes</Label>
               <Textarea id="sante-notes" value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} rows={2} />
             </div>
-            {retire && <TraitementRetire detail={retire} quitteRegistre={!observationAuRegistre({ ...sansChampsSansObjet({ methodeTraitement: formData.methodeTraitement || null, produit: formData.produit || null, numAMM: formData.numAMM || null }, formData) })} />}
+            {retire && <TraitementRetire detail={retire} quitteRegistre={!observationAuRegistre({ ...sansChampsSansObjet({ methodeTraitement: formData.methodeTraitement || null, produit: formData.produit || null, numAMM: formData.numAMM || null }, formData, editingObs) })} />}
             {rectificationPhyto && (
               <MotifRectificationField value={formData.motif} onChange={(motif) => setFormData({ ...formData, motif })} />
             )}
@@ -1058,7 +1065,7 @@ function RegistrePhytoSubTab() {
             uniteDose: editForm.uniteDose || null,
             dar: editForm.dar.trim() === "" ? null : Number(editForm.dar),
             surfaceTraiteeHa: editForm.surfaceTraiteeHa || null,
-          }, { type: editingObs.type, methodeTraitement: editForm.methodeTraitement }),
+          }, { type: editingObs.type, methodeTraitement: editForm.methodeTraitement }, editingObs),
           motif: editForm.motif.trim(),
           traitement: editForm.traitement || null,
           methodeTraitement: editForm.methodeTraitement || null,

@@ -214,6 +214,15 @@ describe("Observation santé", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("/api/arbres/observations/41")
     expect(fetchMock.mock.calls[0][1]?.method).toBe("PUT")
   })
+  it("une ancienne observation datée de l’avenir reste corrigeable : le champ date accepte sa date", () => {
+    rerender(component)
+    hooks.states[0] = [{ ...observation, date: "2999-05-04T00:00:00.000Z" }]
+    hooks.states[2] = false
+    const champDate = () => find(rerender(component), (e) => e.props.id === "sante-date")
+    expect(String(champDate().props.max) < "2999-01-01").toBe(true)
+    ;(find(rerender(component), (e) => typeof e.props.onClick === "function" && elements(e.props.children).some((c) => c.props.className === "h-4 w-4 text-lime-600")).props.onClick as () => void)()
+    expect(champDate().props).toMatchObject({ value: "2999-05-04", max: "2999-05-04" })
+  })
 })
 
 describe("Registre phyto du verger", () => {
@@ -250,5 +259,26 @@ describe("Registre phyto du verger", () => {
     // Une action mécanique n'a ni produit ni délai : ils partent avec l'ancienne méthode.
     expect(body()).toMatchObject({ motif: "Correction de dose", methodeTraitement: "mecanique_manuel", produit: null, dar: null })
     expect(fetchMock.mock.calls[0][1]?.method).toBe("PUT")
+  })
+  /** Ouvre la ligne dans le dialogue de correction du registre. */
+  function corriger(ligne: typeof observation) {
+    hooks.registre = registre([ligne])
+    const root = rerender(component)
+    const bouton = find(root, (e) => typeof e.props.onClick === "function" && elements(e.props.children).some((c) => c.props.className === "h-4 w-4 text-lime-600"))
+    ;(bouton.props.onClick as () => void)()
+    return rerender(component)
+  }
+  it.each(["", "0"])("édition sans changer de méthode : DAR %j conservé", async (dar) => {
+    changeDar(elements(corriger(observation)).filter((e) => e.type === "form")[0], dar)
+    changeMotif(elements(rerender(component)).filter((e) => e.type === "form")[0], "Délai relu")
+    await submit(rerender(component))
+    expect(body()).toMatchObject({ produit: "Purin d’ortie", dar: dar === "" ? null : 0 })
+  })
+  it("une ancienne carence qui porte un produit se corrige sans le perdre", async () => {
+    const root = corriger({ ...observation, type: "carence", methodeTraitement: "chimique_conventionnel", numAMM: "2210548" } as typeof observation)
+    expect(renderToStaticMarkup(root as ReactElement)).not.toContain("Cette correction retire")
+    changeMotif(elements(root).filter((e) => e.type === "form")[0], "Dose relue")
+    await submit(rerender(component))
+    expect(body()).toMatchObject({ methodeTraitement: "chimique_conventionnel", produit: "Purin d’ortie", numAMM: "2210548", doseAppliquee: "2", uniteDose: "L/ha", dar: 0 })
   })
 })

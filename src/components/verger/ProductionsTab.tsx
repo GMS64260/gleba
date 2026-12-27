@@ -505,7 +505,7 @@ function RecoltesFruitsSubTab() {
         toast({ title: modification ? "Récolte modifiée" : "Récolte enregistrée" })
         if (payload?.warnings && payload.warnings.length > 0) {
           for (const w of payload.warnings) {
-            toast({ title: "Attention saison", description: w, variant: "destructive" })
+            toast({ title: "Récolte à vérifier", description: w, variant: "destructive" })
           }
         }
         // Avertissements de saisie (arbre sans parcelle, doublon récent) :
