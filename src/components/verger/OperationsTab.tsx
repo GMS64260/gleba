@@ -46,7 +46,7 @@ import { MESSAGE_REALISEE_FUTURE } from "@/lib/interventions/date-realisee"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 import { lireArbreOuverture, operationsDeLArbre } from "@/lib/verger/lien-operations-arbre"
 import { cibleDe, lireValeurCible, type LotCible } from "@/lib/verger/cible"
-import { lireNoterOuverture } from "@/lib/verger/noter-sur-lot"
+import { lireNoterOuverture, requeteNoterSurLot, type OuvertureNoter } from "@/lib/verger/noter-sur-lot"
 import {
   corpsNouvelleOperation,
   dateDeReference,
@@ -393,9 +393,12 @@ export function OperationsTab({ annee }: OperationsTabProps) {
   // « Noter un travail » depuis la carte d'un lot : le formulaire s'ouvre une
   // fois les lots lus, ce lot déjà choisi.
   const [cibleANoter, setCibleANoter] = React.useState<string | null>(null)
+  // Traitement à venir repris de Santé & Phyto : le formulaire s'ouvre rempli.
+  const prevuANoter = React.useRef<OuvertureNoter["prevu"]>(undefined)
   React.useEffect(() => {
-    const { valeur, requete } = lireNoterOuverture(window.location.search)
+    const { valeur, requete, prevu } = lireNoterOuverture(window.location.search)
     if (requete === null) return
+    prevuANoter.current = prevu
     setCibleANoter(valeur)
     updateDashboardSearchParams(requete, "replace")
   }, [])
@@ -407,7 +410,9 @@ export function OperationsTab({ annee }: OperationsTabProps) {
       toast({ variant: "destructive", title: "Lot d’arbres introuvable", description: "Il a peut-être été supprimé. Choisissez un arbre ou un lot dans la liste." })
       return
     }
-    setSaisie((prev) => ({ ...prev, cible: cibleANoter, effectifConcerne: null }))
+    const prevu = prevuANoter.current
+    prevuANoter.current = undefined
+    setSaisie((prev) => ({ ...prev, effectifConcerne: null, ...prevu, cible: cibleANoter }))
     setShowDialog(true)
   }, [cibleANoter, isLoading, lots, toast])
 
@@ -833,7 +838,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                   <option value="" disabled>
                     {lots.length > 0 ? "— Sélectionner un arbre ou un lot —" : "— Sélectionner un arbre —"}
                   </option>
-                  <OptionsCibles arbres={arbres} lots={lots} />
+                  <OptionsCibles arbres={arbres} lots={lots} valeur={saisie.cible} />
                 </SelectNatif>
               </div>
               <div>
@@ -956,16 +961,16 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                 <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs">
                   <p className="font-semibold text-amber-800 mb-1">Traitement phytosanitaire</p>
                   <p className="text-amber-800">
-                    {lot ? (
-                      <>Notez ici le traitement d&apos;un lot : l&apos;onglet <strong>Santé &amp; Phyto</strong> ne vise qu&apos;un arbre à la fois.</>
-                    ) : (
-                      <>
-                        Pour saisir un traitement phytosanitaire complet (Certiphyto, ZNT, EPI),
-                        utilisez plutôt l&apos;onglet <strong>Santé &amp; Phyto</strong> qui ouvre le
-                        formulaire conforme à l&apos;arrêté du 4 mai 2017 modifié.
-                      </>
-                    )}
+                    Pour saisir un traitement phytosanitaire complet (Certiphyto, ZNT, EPI),
+                    utilisez plutôt l&apos;onglet <strong>Santé &amp; Phyto</strong> qui ouvre le
+                    formulaire conforme à l&apos;arrêté du 4 mai 2017 modifié.
                   </p>
+                  {lot && realisee && (
+                    <Button type="button" variant="outline" size="sm" className="mt-2 h-auto min-h-11 whitespace-normal"
+                      onClick={() => updateDashboardSearchParams(requeteNoterSurLot(window.location.search, "sante", lot.id), "push")}>
+                      Ouvrir ce formulaire pour {lot.nom}
+                    </Button>
+                  )}
                 </div>
               </>
             )}

@@ -62,7 +62,7 @@ import { refusProductionBoisFuture, refusRecolteArbreFuture, refusRecolteAvantPl
 import { estTypeArbreFruitier } from '@/lib/verger/types-arbre'
 import { apresChangementDeChoix } from '@/lib/saisie/changement-de-choix'
 import { jourCivilStocke } from '@/lib/jour-civil'
-import { cibleDe, lireValeurCible, motifRefusEffectifSaisi, valeurCible, type LigneCiblee } from '@/lib/verger/cible'
+import { cibleDe, lireValeurCible, motifRefusEffectifSaisi, nombreArbres, valeurCible, type LigneCiblee } from '@/lib/verger/cible'
 import { lireNoterOuverture } from '@/lib/verger/noter-sur-lot'
 import { lireLotsArbres, lotChoisi, NomCible, OptionsCibles, PrecisionLot, type LotArbresChoix } from '@/components/verger/ChoixCible'
 // QA cmsjhmi58 puis cmvnp0dm9 — type et volume d'un lot de bois affichés par
@@ -180,7 +180,7 @@ function formulaireRecolteVierge() {
   }
 }
 
-interface ProductionBois {
+interface ProductionBois extends LigneCiblee {
   ventesCommerciales?: VenteCommercialeVerger[]
   mouvementsCommerciaux?: SortieVerger[]
   /** Lot livré par BL ou facture : ni correction ni suppression (calculé par l'API). */
@@ -189,6 +189,7 @@ interface ProductionBois {
   stockDisponibleCommercial?: number | null
   id: number
   arbreId: number | null
+  lotArbresId?: number | null
   date: string
   type: string
   volumeM3: number | null
@@ -1077,7 +1078,7 @@ function RecoltesFruitsSubTab() {
                 <option value="" disabled>
                   {lots.length > 0 ? "Sélectionner un arbre ou un lot" : "Sélectionner un arbre"}
                 </option>
-                <OptionsCibles arbres={arbresFruitiers} lots={lots} />
+                <OptionsCibles arbres={arbresFruitiers} lots={lots} valeur={newRecolte.cible} />
                 {/* En modification, l'arbre d'origine reste affiché même s'il
                     n'est plus proposé (type changé) : un select natif sans
                     option correspondante paraîtrait vide. */}
@@ -1393,6 +1394,21 @@ function RecoltesFruitsSubTab() {
 // Production Bois
 // ============================================================
 
+const productionBoisVierge = () => ({
+  /** Valeur de la liste : « 12 » pour un arbre, « lot-3 » pour un lot, vide sans rattachement. */
+  cible: "",
+  /** Arbres du lot concernés ; `null` tant que l'on n'y a pas touché : tout le lot. */
+  effectifConcerne: null as string | null,
+  date: todayLocalISO(),
+  type: "elagage",
+  volumeM3: "",
+  volumeStere: "",
+  poidsKg: "",
+  qualiteBois: "",
+  destination: "",
+  notes: "",
+})
+
 function ProductionBoisSubTab() {
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
@@ -1408,17 +1424,9 @@ function ProductionBoisSubTab() {
   const [selectedProduction, setSelectedProduction] = React.useState<ProductionBois | null>(null)
 
   // DEV3 #4 — Champs traçabilité bois (audit Marc)
-  const [newProduction, setNewProduction] = React.useState({
-    arbreId: "",
-    date: todayLocalISO(),
-    type: "elagage",
-    volumeM3: "",
-    volumeStere: "",
-    poidsKg: "",
-    qualiteBois: "",
-    destination: "",
-    notes: "",
-  })
+  const [newProduction, setNewProduction] = React.useState(productionBoisVierge)
+  const [lots, setLots] = React.useState<LotArbresChoix[]>([])
+  const lotCoupe = lotChoisi(lots, newProduction.cible)
 
   const [venteData, setVenteData] = React.useState({
     clientId: "",
@@ -1436,14 +1444,15 @@ function ProductionBoisSubTab() {
   const [replanterPrefill, setReplanterPrefill] = React.useState<Record<string, string> | null>(null)
 
   const openReplanter = (p: ProductionBois) => {
-    const arbreNom = p.arbre?.nom || ""
+    const origine = p.arbre || p.lotArbres ? cibleDe(p) : null
+    const arbreNom = origine?.nom || ""
     setReplanterPrefill({
       nom: arbreNom ? `Replantation suite à coupe ${arbreNom}` : `Replantation suite à coupe du ${new Date(p.date).toLocaleDateString("fr-FR")}`,
       nature: "replantation_apres_coupe",
       cause: "coupe_programmee",
       // L'essence de l'arbre coupé, pas son nom : « Chêne », et non « Chêne du
       // portail » (équipe debug, D103). Vide si elle n'est pas renseignée.
-      essencePrecedente: p.arbre?.espece ?? "",
+      essencePrecedente: origine?.espece ?? "",
       productionBoisId: String(p.id),
     })
     setShowReplanter(true)
@@ -1454,11 +1463,15 @@ function ProductionBoisSubTab() {
   const fetchData = React.useCallback(async () => {
     setLoading(true)
     try {
-      const [boisRes, arbresRes, clientsRes] = await Promise.all([
+      const [boisRes, arbresRes, clientsRes, lotsRes] = await Promise.all([
         fetch("/api/arbres/bois"),
         fetch("/api/arbres"),
         fetch("/api/comptabilite/clients?actif=true"),
+        fetch("/api/arbres/lots"),
       ])
+      const lotsLus = await lireLotsArbres(lotsRes)
+      if (lotsLus) setLots(lotsLus)
+      else toast({ variant: "destructive", title: "Impossible de charger les lots d’arbres", description: `Erreur ${lotsRes.status}` })
       setEchec(!boisRes.ok)
       if (boisRes.ok) setProductions(await boisRes.json())
       if (arbresRes.ok) {
@@ -1553,6 +1566,12 @@ function ProductionBoisSubTab() {
       return
     }
 
+    const refusEffectif = lotCoupe ? motifRefusEffectifSaisi(newProduction.effectifConcerne, lotCoupe.effectif) : null
+    if (refusEffectif) {
+      toast({ title: "Arbres concernés à corriger", description: refusEffectif, variant: "destructive" })
+      return
+    }
+
     const refusDate = newProduction.date > todayLocalISO() ? refusProductionBoisFuture(newProduction.date) ?? "Datez la production au plus tard aujourd’hui." : null
     if (refusDate) {
       toast({ title: "Date de production à corriger", description: refusDate, variant: "destructive" })
@@ -1565,7 +1584,8 @@ function ProductionBoisSubTab() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          arbreId: newProduction.arbreId ? parseInt(newProduction.arbreId) : null,
+          ...lireValeurCible(newProduction.cible),
+          effectifConcerne: lotCoupe ? newProduction.effectifConcerne : null,
           date: newProduction.date,
           type: newProduction.type,
           volumeM3,
@@ -1579,18 +1599,13 @@ function ProductionBoisSubTab() {
       })
       if (res.ok) {
         setShowDialog(false)
-        setNewProduction({
-          arbreId: "",
-          date: todayLocalISO(),
-          type: "elagage",
-          volumeM3: "",
-          volumeStere: "",
-          poidsKg: "",
-          qualiteBois: "",
-          destination: "",
-          notes: "",
+        setNewProduction(productionBoisVierge())
+        toast({
+          title: "Production enregistrée en stock",
+          // L'abattage n'enlève aucun arbre de lui-même : le bois d'une même coupe se note souvent en plusieurs fois.
+          description: lotCoupe && !lotCoupe.closLe && newProduction.type === "abattage"
+            ? `Le lot « ${lotCoupe.nom} » compte toujours ${nombreArbres(lotCoupe.effectif)} : corrigez son effectif ou clôturez-le dans l’onglet Arbres.` : undefined,
         })
-        toast({ title: "Production enregistrée en stock" })
         fetchData()
       } else {
         const data = await res.json().catch(() => ({}))
@@ -1810,7 +1825,7 @@ function ProductionBoisSubTab() {
                   <TableRow>
                     <TableHead>Date</TableHead>
                     <TableHead>Type</TableHead>
-                    <TableHead>Arbre</TableHead>
+                    <TableHead>Arbre ou lot</TableHead>
                     <TableHead className="text-right">Volume</TableHead>
                     <TableHead className="text-right">Poids</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
@@ -1821,7 +1836,7 @@ function ProductionBoisSubTab() {
                     <TableRow key={p.id}>
                       <TableCell>{new Date(p.date).toLocaleDateString("fr-FR")}</TableCell>
                       <TableCell>{libelleTypeBois(p.type)}</TableCell>
-                      <TableCell>{p.arbre?.nom || "-"}</TableCell>
+                      <TableCell>{p.arbre || p.lotArbres ? <NomCible ligne={p} /> : "-"}</TableCell>
                       <TableCell className="text-right">{p.volumeM3 ? libelleVolumeBois(p.volumeM3) : "-"}</TableCell>
                       <TableCell className="text-right">{p.poidsKg ? libellePoidsBois(p.poidsKg) : "-"}</TableCell>
                       <TableCell className="text-right">
@@ -2010,7 +2025,7 @@ function ProductionBoisSubTab() {
                   ou d'un abattage : le libellé « optionnel » et une liste vide
                   silencieuse laissaient créer des lignes orphelines. */}
               <Label htmlFor="production-bois-arbre">
-                Arbre{newProduction.type === "elagage" || newProduction.type === "abattage"
+                {lots.length > 0 ? "Arbre ou lot" : "Arbre"}{newProduction.type === "elagage" || newProduction.type === "abattage"
                   ? <span className="text-red-600"> *</span>
                   : " (optionnel)"}
               </Label>
@@ -2020,27 +2035,31 @@ function ProductionBoisSubTab() {
               <SelectNatif
                 id="production-bois-arbre"
                 name="arbreId"
-                value={newProduction.arbreId}
+                value={newProduction.cible}
                 onChange={(e) => {
-                  const arbreId = e.target.value
-                  setNewProduction((courant) => ({ ...courant, arbreId }))
+                  const cible = e.target.value
+                  setNewProduction((courant) => ({ ...courant, cible, effectifConcerne: null }))
                 }}
               >
                 <option value="">
-                  {arbres.length === 0 ? "Aucun arbre forestier ou de haie" : "Aucun arbre spécifique"}
+                  {lots.length > 0 ? "Aucun arbre ni lot précis" : arbres.length === 0 ? "Aucun arbre forestier ou de haie" : "Aucun arbre spécifique"}
                 </option>
-                {arbres.map((a) => (
-                  <option key={a.id} value={a.id.toString()}>
-                    {a.nom}
-                  </option>
-                ))}
+                <OptionsCibles arbres={arbres} lots={lots} valeur={newProduction.cible} avecClos />
               </SelectNatif>
-              {arbres.length === 0 && (
+              {arbres.length === 0 && lots.length === 0 && (
                 <p className="mt-1 text-xs text-muted-foreground">
                   Aucun arbre de type forestier ou haie n&apos;est disponible : créez-en un pour tracer la production.
                 </p>
               )}
             </div>
+            {lotCoupe && (
+              <PrecisionLot
+                lot={lotCoupe}
+                valeur={newProduction.effectifConcerne}
+                onChange={(effectifConcerne) => setNewProduction((courant) => ({ ...courant, effectifConcerne }))}
+                aide="Le volume ou le poids ci-dessous est celui de tous ces arbres réunis : une seule entrée en stock."
+              />
+            )}
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label htmlFor="production-volume">Volume (m³)</Label>
@@ -2086,7 +2105,7 @@ function ProductionBoisSubTab() {
               <div className="p-3 bg-amber-50 rounded-lg">
                 <p className="text-sm text-amber-700">
                   {resumeLotBois(selectedProduction)}
-                  {selectedProduction.arbre && ` (${selectedProduction.arbre.nom})`}
+                  {(selectedProduction.arbre || selectedProduction.lotArbres) && `, ${cibleDe(selectedProduction).libelle}`}
                 </p>
               </div>
               <div>

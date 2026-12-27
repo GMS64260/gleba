@@ -23,6 +23,8 @@ import { ErreurVerger } from '@/lib/verger/erreur'
 import { prochainNumeroLotVerger } from '@/lib/verger/numero-lot'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { chargerAvoirsBois } from '@/lib/comptabilite/avoirs-bois.server'
+import { lireRefCible, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
+import { chargerCibleObservee } from '@/lib/verger/cible-observee'
 
 // DEV3 #4 — Destinations canoniques (audit Marc 2026-05-14)
 export const DESTINATIONS_BOIS = [
@@ -93,6 +95,7 @@ export async function GET(request: NextRequest) {
             espece: true,
           },
         },
+        lotArbres: { select: SELECT_LOT_CIBLE },
       },
       orderBy: { date: "desc" },
     })
@@ -149,30 +152,23 @@ export async function POST(request: NextRequest) {
 
     return await prisma.$transaction(async tx => {
       await verrouillerStockCommercial(tx, userId)
-      // Vérifier que l'arbre appartient à l'utilisateur (si spécifié)
-      let arbre: { id: number; espece: string | null; parcelleGeoId: string | null } | null = null
-      if (body.arbreId) {
-        arbre = await tx.arbre.findFirst({
-          where: { id: body.arbreId, userId },
-          select: { id: true, espece: true, parcelleGeoId: true },
-        })
-
-        if (!arbre) {
-          return NextResponse.json(
-            { error: "Arbre non trouvé" },
-            { status: 404 }
-          )
-        }
-      }
+      // Arbre ou lot d'arbres du compte, si la saisie en nomme un. Le bois d'un
+      // lot clos s'accepte à toute date : il se débite après l'arrachage.
+      const cible = lireRefCible(body)
+      const effectifConcerne = cible ? await chargerCibleObservee(tx, userId, cible, body.effectifConcerne, null) : null
+      const origine = !cible ? null
+        : cible.lotArbresId != null
+          ? await tx.lotArbres.findFirst({ where: { id: cible.lotArbresId, userId }, select: { espece: true, parcelleGeoId: true } })
+          : await tx.arbre.findFirst({ where: { id: cible.arbreId, userId }, select: { espece: true, parcelleGeoId: true } })
 
       // QA 2026-07-30 — Une production d'élagage ou d'abattage était acceptée sans
       // arbre : la ligne partait orpheline, avec un numéro de lot dégradé et une
-      // colonne « Arbre » vide, sans rien signaler à l'opérateur. L'arbre est la
-      // clé de traçabilité de ces deux opérations.
-      if (!arbre && (body.type === "elagage" || body.type === "abattage")) {
+      // colonne « Arbre » vide, sans rien signaler à l'opérateur. L'arbre, ou son
+      // lot, est la clé de traçabilité de ces deux opérations.
+      if (!origine && (body.type === "elagage" || body.type === "abattage")) {
         return NextResponse.json(
           {
-            error: "Sélectionnez l'arbre concerné : une production d'élagage ou d'abattage doit rester tracée jusqu'à l'arbre.",
+            error: "Sélectionnez l'arbre ou le lot d'arbres concerné : une production d'élagage ou d'abattage doit rester tracée jusqu'à lui.",
             code: "ARBRE_REQUIS",
           },
           { status: 422 }
@@ -197,21 +193,22 @@ export async function POST(request: NextRequest) {
         throw new ErreurVerger('Indiquez un volume ou un poids supérieur à zéro.', 400, 'volumeM3')
       }
 
-      // DEV3 #4 — Parcelle d'origine : par défaut celle de l'arbre, surchargeable
+      // DEV3 #4 — Parcelle d'origine : par défaut celle de l'arbre ou du lot, surchargeable
       const parcelleId =
-        body.parcelleId !== undefined ? body.parcelleId : arbre?.parcelleGeoId ?? null
+        body.parcelleId !== undefined ? body.parcelleId : origine?.parcelleGeoId ?? null
       if (parcelleId != null && typeof parcelleId !== 'string') throw new ErreurVerger('Parcelle invalide.', 400, 'parcelleId')
       const parcelle = parcelleId ? await tx.parcelleGeo.findFirst({ where: { id: parcelleId, userId }, select: { nom: true } }) : null
       if (parcelleId && !parcelle) throw new ErreurVerger('Parcelle non trouvée.', 400, 'parcelleId')
 
       const numLot = typeof body.numLot === 'string' && body.numLot.trim()
         ? body.numLot.trim()
-        : await prochainNumeroLotVerger(tx, userId, { date: dateProd, parcelleNom: parcelle?.nom, espece: arbre?.espece ?? body.type })
+        : await prochainNumeroLotVerger(tx, userId, { date: dateProd, parcelleNom: parcelle?.nom, espece: origine?.espece ?? body.type })
 
       const production = await tx.productionBois.create({
         data: {
           userId,
-          arbreId: body.arbreId || null,
+          ...cible,
+          effectifConcerne,
           date: dateProd,
           type: body.type,
           volumeM3,
@@ -234,6 +231,7 @@ export async function POST(request: NextRequest) {
               type: true,
             },
           },
+          lotArbres: { select: SELECT_LOT_CIBLE },
           parcelle: { select: { id: true, nom: true } },
         },
       })

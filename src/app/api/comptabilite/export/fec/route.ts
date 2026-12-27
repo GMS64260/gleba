@@ -132,7 +132,7 @@ async function exporterFec(request: NextRequest) {
         prixVente: { not: null },
         factureId: null,
       },
-      include: { arbre: { select: { espece: true, nom: true } } },
+      include: { arbre: { select: { espece: true, nom: true } }, lotArbres: { select: { espece: true, nom: true } } },
       orderBy: { dateVente: 'asc' },
     }),
     // DEV3 #5 - Ventes directes RecolteArbre SANS facture (compte 701200 fruits)
@@ -257,7 +257,8 @@ async function exporterFec(request: NextRequest) {
     // bois (auto-compta.ts, arbres/bois/[id]) ; le FEC sortait 20 %.
     const tauxTVA = tauxDeLaSource('production_bois', b.id, TAUX_TVA_BOIS_PAR_DEFAUT)
     const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
-    const desc = `Vente bois — ${b.arbre?.espece || b.arbre?.nom || b.qualiteBois || 'lot'} (${b.numLot ?? `#${b.id}`})`
+    const origine = b.arbre ?? b.lotArbres
+    const desc = `Vente bois — ${origine?.espece || origine?.nom || b.qualiteBois || 'lot'} (${b.numLot ?? `#${b.id}`})`
     ventesIn.push({
       id: 1_000_000 + b.id,           // décalage pour éviter collision id
       date: b.dateVente ?? b.date,

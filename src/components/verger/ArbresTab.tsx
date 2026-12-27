@@ -16,6 +16,7 @@ import { Apple, Wrench, TreeDeciduous, Leaf, Cherry, Fence, Flower2, Shrub, Grap
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { MenuDuplicationArbre } from "@/components/verger/MenuDuplicationArbre"
+import { CloreLot, LotsClos } from "@/components/verger/CloreLot"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -142,6 +143,8 @@ interface LotArbres {
   parcelleGeoId: string
   parcelleGeo: { id: string; nom: string }
   notes?: string | null
+  /** Dernier jour en place d'un lot clos ; null tant qu'il est sur le terrain. */
+  closLe?: string | null
 }
 
 interface EspeceRef {
@@ -376,6 +379,8 @@ export function ArbresTab() {
   const [fournisseursRef, setFournisseursRef] = React.useState<string[]>([])
   const [parcelles, setParcelles] = React.useState<ParcelleVerger[]>([])
   const [lotsArbres, setLotsArbres] = React.useState<LotArbres[]>([])
+  const [closOuverts, setClosOuverts] = React.useState(false)
+  const lotsEnPlace = lotsArbres.filter((l) => !l.closLe), lotsClos = lotsArbres.filter((l) => l.closLe)
   // Seuls les champs touchés, par lot : la relecture de la liste (après tout
   // enregistrement) laissait repartir la saisie en cours sur les autres lots.
   const [lotDrafts, setLotDrafts] = React.useState<Record<number, { effectif?: string; parcelleGeoId?: string }>>({})
@@ -495,12 +500,14 @@ export function ArbresTab() {
   // les changements d'onglet.
   React.useEffect(() => {
     if (isLoading || lotsArbres.length === 0 || !/^#lot-\d+$/.test(window.location.hash)) return
+    // Un lot clos est dans la liste repliée : la déplier d'abord.
+    if (!closOuverts && lotsArbres.some((l) => l.closLe && `#lot-${l.id}` === window.location.hash)) { setClosOuverts(true); return }
     const carte = document.getElementById(window.location.hash.slice(1))
     if (!carte) toast({ variant: "destructive", title: "Lot d’arbres introuvable", description: "Il a peut-être été supprimé." })
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`)
     carte?.scrollIntoView({ block: "center" })
     carte?.focus({ preventScroll: true })
-  }, [isLoading, lotsArbres, toast])
+  }, [isLoading, lotsArbres, closOuverts, toast])
 
   // Retour utilisateur 2026-07-27 — rattacher N arbres sélectionnés à une
   // parcelle en un appel, au lieu de N passages par la fiche arbre.
@@ -1188,7 +1195,7 @@ export function ArbresTab() {
         <section className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-4" aria-label="Lots d’arbres agrégés">
           <div><h3 className="font-semibold text-emerald-950">Lots agrégés</h3><p className="text-xs text-emerald-800">Effectifs suivis sans créer de fiches individuelles. Travaux et récoltes se notent en une fois, sur tout le lot ou une partie.</p></div>
           <div className="grid gap-3 md:grid-cols-2">
-            {lotsArbres.map((lot) => {
+            {lotsEnPlace.map((lot) => {
               const saisie = lotDrafts[lot.id] ?? {}
               const draft = { effectif: saisie.effectif ?? String(lot.effectif), parcelleGeoId: saisie.parcelleGeoId ?? lot.parcelleGeoId }
               const noter = (champs: { effectif?: string; parcelleGeoId?: string }) => setLotDrafts((all) => ({ ...all, [lot.id]: { ...all[lot.id], ...champs } }))
@@ -1209,7 +1216,8 @@ export function ArbresTab() {
                   </Select>
                 </div>
                 {modifie && <p className="text-xs text-amber-800">Modifications non enregistrées.</p>}
-                <Button size="sm" variant="outline" aria-label={`Enregistrer le lot ${lot.nom}`} disabled={!peutEcrire || lotEnCours !== null} onClick={async () => {
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                <Button size="sm" variant="outline" className="min-h-11" aria-label={`Enregistrer le lot ${lot.nom}`} disabled={!peutEcrire || lotEnCours !== null} onClick={async () => {
                   setLotEnCours(lot.id)
                   try {
                     // Seuls les champs changés partent : l'autre garde sa valeur en base,
@@ -1230,9 +1238,12 @@ export function ArbresTab() {
                     toast({ title: "Modification impossible", description: "Vérifiez votre connexion puis réessayez. Votre saisie est conservée.", variant: "destructive" })
                   } finally { setLotEnCours(null) }
                 }}>{lotEnCours === lot.id ? "Enregistrement…" : "Enregistrer le lot"}</Button>
+                {peutEcrire && <CloreLot lot={lot} onFait={() => fetchData()} />}
+                </div>
               </div>
             })}
           </div>
+          <LotsClos lots={lotsClos} peutEcrire={peutEcrire} ouvert={closOuverts} onOuvert={setClosOuverts} onFait={() => fetchData()} />
         </section>
       )}
 

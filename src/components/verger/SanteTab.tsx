@@ -60,7 +60,11 @@ import {
 } from "@/lib/verger/compatibilite-floraison"
 import { libellePeriodeSemaines, libellePeriodeSemainesCourt } from "@/lib/semaines-lisibles"
 import type { LigneRegistreVerger, StatsRegistreVerger } from "@/lib/verger/registre-phyto-verger"
-import { lienPlanificationTraitement } from "@/lib/verger/planifier-traitement"
+import { lienPlanificationTraitement, traitementPrevuSurLot } from "@/lib/verger/planifier-traitement"
+import { lireNoterOuverture, requeteNoterSurLot } from "@/lib/verger/noter-sur-lot"
+import { cibleDe, lireValeurCible, motifRefusEffectifSaisi, valeurCible, type LigneCiblee } from "@/lib/verger/cible"
+import { ChampCible, lireLotsArbres, lotChoisi, NomCible, PrecisionLot, type LotArbresChoix } from "@/components/verger/ChoixCible"
+import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 import { MESSAGE_OBSERVATION_FUTURE, MESSAGE_TRAITEMENT_FUTUR } from "@/lib/interventions/date-realisee"
 import { accepteTraitement, methodeAvecProduit, sansChampsSansObjet, traitementRetire } from "@/lib/tracabilite/champs-observation"
 import { champObligatoireObservation } from "@/lib/tracabilite/conformite-observation-phyto"
@@ -77,11 +81,12 @@ interface Arbre {
   espece: string | null
 }
 
-interface Observation {
+interface Observation extends LigneCiblee {
   /** Version de fiche, renvoyée à la modification. */
   version?: number
   id: number
-  arbreId: number
+  arbreId: number | null
+  lotArbresId: number | null
   date: string
   type: string
   symptome: string | null
@@ -108,7 +113,21 @@ interface Observation {
   resolu: boolean
   dateResolution: string | null
   notes: string | null
-  arbre: { id: number; nom: string; type: string; espece: string | null }
+}
+
+/** Traitement à noter sur un lot, demandé depuis une observation ou un autre onglet. */
+interface OuvertureTraitement { cible: string; effectifConcerne?: string; type?: string; diagnostic?: string; symptome?: string; notes?: string }
+
+/** Lots d'arbres du compte : illisibles, la saisie sur un arbre reste possible. */
+async function chargerLots(): Promise<LotArbresChoix[]> {
+  try { return (await lireLotsArbres(await fetch("/api/arbres/lots"))) ?? [] } catch { return [] }
+}
+
+/** Date à venir : le traitement d'un arbre se planifie dans Interventions, celui d'un lot dans Opérations. */
+function planifierTraitement(router: { push: (href: string) => void }, saisie: { cible: string; effectifConcerne: string | null } & Omit<Parameters<typeof lienPlanificationTraitement>[0], "arbreId">) {
+  const lotId = lireValeurCible(saisie.cible)?.lotArbresId
+  if (lotId == null) router.push(lienPlanificationTraitement({ ...saisie, arbreId: saisie.cible }))
+  else updateDashboardSearchParams(requeteNoterSurLot(window.location.search, "operations", lotId, traitementPrevuSurLot(saisie)), "push")
 }
 
 interface PollinisationData {
@@ -175,9 +194,20 @@ const TYPES_OBS = [
 const nomObservation = (obs: Observation) =>
   [
     TYPES_OBS.find((t) => t.value === obs.type)?.label ?? obs.type,
-    obs.arbre.nom,
+    cibleDe(obs).nom,
     new Date(obs.date).toLocaleDateString("fr-FR"),
   ].join(", ")
+
+/** Arbres portant une observation non résolue : un lot compte pour ceux de ses arbres qui sont concernés. */
+const arbresTouches = (observations: readonly Observation[]) => {
+  const parCible = new Map<string, number>()
+  for (const o of observations) {
+    if (o.resolu) continue
+    const { cle, effectif } = cibleDe(o)
+    parCible.set(cle, Math.max(parCible.get(cle) ?? 0, effectif))
+  }
+  return [...parCible.values()].reduce((a, b) => a + b, 0)
+}
 
 const GRAVITES = [
   { value: "faible", label: "Faible", color: "bg-green-100 text-green-700" },
@@ -196,8 +226,18 @@ const ORGANES = [
 ]
 
 export function SanteTab() {
+  const [onglet, setOnglet] = React.useState("observations")
+  const [ouverture, setOuverture] = React.useState<OuvertureTraitement | null>(null)
+  const noterTraitement = React.useCallback((o: OuvertureTraitement) => { setOuverture(o); setOnglet("phyto") }, [])
+  // Venu d'Opérations, « ce formulaire pour ce lot » : lu une fois, puis retiré de l'adresse.
+  React.useEffect(() => {
+    const { valeur, requete } = lireNoterOuverture(window.location.search)
+    if (requete === null) return
+    updateDashboardSearchParams(requete, "replace")
+    if (valeur) noterTraitement({ cible: valeur })
+  }, [noterTraitement])
   return (
-    <Tabs defaultValue="observations" className="space-y-4">
+    <Tabs value={onglet} onValueChange={setOnglet} className="space-y-4">
       <TabsList className="flex-wrap h-auto gap-y-1">
         <TabsTrigger value="observations" className="flex items-center gap-1.5">
           <HeartPulse className="h-4 w-4" />
@@ -214,10 +254,10 @@ export function SanteTab() {
       </TabsList>
 
       <TabsContent value="observations">
-        <ObservationsSubTab />
+        <ObservationsSubTab onTraiterLot={noterTraitement} />
       </TabsContent>
       <TabsContent value="phyto">
-        <RegistrePhytoSubTab />
+        <RegistrePhytoSubTab ouverture={ouverture} onOuverte={() => setOuverture(null)} />
       </TabsContent>
       <TabsContent value="pollinisation">
         <PollinisationSubTab />
@@ -230,12 +270,13 @@ export function SanteTab() {
 // Observations de santé
 // ============================================================
 
-function ObservationsSubTab() {
+function ObservationsSubTab({ onTraiterLot }: { onTraiterLot: (o: OuvertureTraitement) => void }) {
   const peutEcrire = usePeutEcrire()
   const router = useRouter()
   const { toast } = useToast()
   const [observations, setObservations] = React.useState<Observation[]>([])
   const [arbres, setArbres] = React.useState<Arbre[]>([])
+  const [lots, setLots] = React.useState<LotArbresChoix[]>([])
   const [loading, setLoading] = React.useState(true)
   const [echec, setEchec] = React.useState(false)
   const [filterType, setFilterType] = React.useState("all")
@@ -251,7 +292,10 @@ function ObservationsSubTab() {
   const [editingObs, setEditingObs] = React.useState<Observation | null>(null)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const defaultFormData = {
-    arbreId: "",
+    /** Valeur de la liste : « 12 » pour un arbre, « lot-3 » pour un lot. */
+    cible: "",
+    /** Arbres du lot concernés ; `null` tant que l'on n'y a pas touché. */
+    effectifConcerne: null as string | null,
     date: todayLocalISO(),
     // PROMPT 11 LOT D — Pas de défaut sur le type : forcer l'utilisateur à choisir
     // (audit A5 : "Observation" par défaut induisait en erreur).
@@ -278,6 +322,8 @@ function ObservationsSubTab() {
   const rectificationPhyto = editingObs !== null && observationAuRegistre(editingObs)
   // Changer le type ou la méthode d'un traitement enregistré lui retire des données : on les nomme avant.
   const retire = editingObs && rectificationPhyto ? traitementRetire(editingObs, formData) : null
+  const lot = lotChoisi(lots, formData.cible)
+  const dejaNote = editingObs && valeurCible(editingObs) === formData.cible ? editingObs.effectifConcerne : null
   const dateEnregistree = editingObs ? jourCivilStocke(editingObs.date) : null
   const dateAVenir = formData.date > todayLocalISO() && formData.date !== dateEnregistree
   // Une ancienne date à venir reste corrigeable sur le reste : le navigateur ne doit pas la refuser.
@@ -293,9 +339,10 @@ function ObservationsSubTab() {
       if (filterGravite !== "all") params.set("gravite", filterGravite)
       if (filterResolu !== "all") params.set("resolu", filterResolu)
 
-      const [obsRes, arbresRes] = await Promise.all([
+      const [obsRes, arbresRes, lotsLus] = await Promise.all([
         fetch(`/api/arbres/observations?${params}`),
         fetch("/api/arbres"),
+        chargerLots(),
       ])
       const observationsLues = obsRes.ok ? await obsRes.json() : null
       const arbresLus = arbresRes.ok ? await arbresRes.json() : null
@@ -303,6 +350,7 @@ function ObservationsSubTab() {
       setEchec(!observationsLues)
       if (observationsLues) setObservations(observationsLues)
       if (arbresLus) setArbres(arbresLus)
+      setLots(lotsLus)
     } catch {
       if (estActuelle()) setEchec(true)
     } finally {
@@ -318,7 +366,8 @@ function ObservationsSubTab() {
   const openEdit = (obs: Observation) => {
     setEditingObs(obs)
     setFormData({
-      arbreId: obs.arbreId.toString(),
+      cible: valeurCible(obs),
+      effectifConcerne: obs.effectifConcerne?.toString() ?? null,
       date: jourCivilStocke(obs.date) ?? "",
       type: obs.type,
       symptome: obs.symptome || "",
@@ -344,7 +393,15 @@ function ObservationsSubTab() {
 
   // PROMPT 11 LOT D — Bouton "Déclencher un traitement" : ouvre la page
   // Interventions pré-remplie depuis cette observation.
+  // Un lot n'y a pas de place : son traitement se note au registre du verger.
   const triggerTraitement = (obs: Observation) => {
+    if (obs.lotArbresId != null) {
+      onTraiterLot({
+        cible: valeurCible(obs), effectifConcerne: obs.effectifConcerne?.toString(), type: obs.type, diagnostic: obs.diagnostic ?? "", symptome: obs.symptome ?? "",
+        notes: `Suite à l’observation du ${libelleJour(jourCivilStocke(obs.date) ?? obs.date)}`,
+      })
+      return
+    }
     const params = new URLSearchParams({
       type: "traitement_phyto",
       arbreId: String(obs.arbreId),
@@ -367,8 +424,14 @@ function ObservationsSubTab() {
     }
     // Famille C — au lieu d'un bouton grisé muet (perçu comme « ça bloque »),
     // on valide explicitement les champs requis avec un message clair.
-    if (!formData.arbreId) {
-      toast({ title: "Sélectionnez un arbre", variant: "destructive" })
+    const cible = lireValeurCible(formData.cible)
+    if (!cible) {
+      toast({ title: lots.length > 0 ? "Sélectionnez un arbre ou un lot" : "Sélectionnez un arbre", variant: "destructive" })
+      return
+    }
+    const refusEffectif = lot ? motifRefusEffectifSaisi(formData.effectifConcerne, lot.effectif, dejaNote) : null
+    if (refusEffectif) {
+      toast({ title: "Arbres concernés à corriger", description: refusEffectif, variant: "destructive" })
       return
     }
     // PROMPT 11 LOT D — Le type est désormais obligatoire (plus de défaut).
@@ -391,6 +454,9 @@ function ObservationsSubTab() {
         body: JSON.stringify(avecVersionLigne({
           ...sansChampsSansObjet({
             ...formData,
+            cible: undefined,
+            ...cible,
+            effectifConcerne: cible.lotArbresId != null ? formData.effectifConcerne : null,
             doseAppliquee: formData.doseAppliquee || null,
             dar: formData.dar.trim() === "" ? null : Number(formData.dar),
           }, formData, editingObs),
@@ -495,7 +561,7 @@ function ObservationsSubTab() {
           <CardContent className="pt-4">
             <p className="text-sm text-muted-foreground">Arbres touchés</p>
             <p className="text-2xl font-bold">
-              {new Set(observations.filter((o) => !o.resolu).map((o) => o.arbreId)).size}
+              {formatNombre(arbresTouches(observations), 0)}
             </p>
           </CardContent>
         </Card>
@@ -553,7 +619,7 @@ function ObservationsSubTab() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Date</TableHead>
-                  <TableHead>Arbre</TableHead>
+                  <TableHead>{lots.length > 0 ? "Arbre ou lot" : "Arbre"}</TableHead>
                   <TableHead>Type</TableHead>
                   <TableHead>Diagnostic</TableHead>
                   <TableHead>Gravité</TableHead>
@@ -569,7 +635,7 @@ function ObservationsSubTab() {
                   return (
                     <TableRow key={obs.id} className={obs.gravite === "critique" && !obs.resolu ? "bg-red-50" : ""}>
                       <TableCell className="text-sm">{new Date(obs.date).toLocaleDateString("fr-FR")}</TableCell>
-                      <TableCell className="font-medium">{obs.arbre.nom}</TableCell>
+                      <TableCell className="font-medium"><NomCible ligne={obs} /></TableCell>
                       <TableCell>
                         <Badge className={typeConfig?.color || ""}>{typeConfig?.label || obs.type}</Badge>
                       </TableCell>
@@ -629,44 +695,23 @@ function ObservationsSubTab() {
           </DialogHeader>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
-              <div>
-                <Label htmlFor="observation-arbre">Arbre *</Label>
-                {/* QA cmv2r1kjv — champ obligatoire en <select> natif : un choix
-                    qui n'atteignait pas onValueChange laissait le Select Radix
-                    sur son placeholder (voir SelectNatif). */}
-                <SelectNatif
-                  id="observation-arbre"
-                  name="arbreId"
-                  value={formData.arbreId}
-                  onChange={(e) => {
-                    const arbreId = e.target.value
-                    setFormData((courant) => ({ ...courant, arbreId }))
-                  }}
-                >
-                  <option value="" disabled>— Sélectionner un arbre —</option>
-                  {arbres.map((a) => (
-                    <option key={a.id} value={a.id.toString()}>{a.nom}</option>
-                  ))}
-                  {/* En modification, l'arbre de l'observation reste affiché
-                      avant le chargement de la liste : un select natif sans
-                      option correspondante montrerait un autre arbre. */}
-                  {editingObs && !arbres.some((a) => a.id === editingObs.arbreId) && (
-                    <option value={editingObs.arbreId.toString()}>
-                      {editingObs.arbre?.nom ?? `Arbre n° ${editingObs.arbreId}`}
-                    </option>
-                  )}
-                </SelectNatif>
-              </div>
+              <ChampCible id="observation-arbre" arbres={arbres} lots={lots} valeur={formData.cible}
+                onChange={(cible) => setFormData((courant) => ({ ...courant, cible, effectifConcerne: null }))}
+                enregistree={editingObs && { valeur: valeurCible(editingObs), ligne: editingObs }} />
               <div>
                 <Label htmlFor="sante-date">Date</Label>
                 <Input id="sante-date" type="date" max={dateMax} value={formData.date} onChange={(e) => setFormData({ ...formData, date: e.target.value })}
                   aria-invalid={dateAVenir || undefined} aria-describedby={dateAVenir ? "sante-date-erreur" : undefined} />
                 {dateAVenir && (
-                  <DateAVenir id="sante-date-erreur" traitement={accepteTraitement(formData.type) && Boolean(formData.methodeTraitement || formData.traitement.trim())}
-                    onPlanifier={formData.arbreId ? () => router.push(lienPlanificationTraitement(formData)) : null} />
+                  <DateAVenir id="sante-date-erreur" surLot={lot !== undefined} traitement={accepteTraitement(formData.type) && Boolean(formData.methodeTraitement || formData.traitement.trim())}
+                    onPlanifier={formData.cible ? () => planifierTraitement(router, formData) : null} />
                 )}
               </div>
             </div>
+            {lot && (
+              <PrecisionLot lot={lot} valeur={formData.effectifConcerne} onChange={(effectifConcerne) => setFormData((courant) => ({ ...courant, effectifConcerne }))}
+                aide="Arbres du lot où vous l’avez constaté." />
+            )}
             <div className="grid grid-cols-3 gap-4">
               <div>
                 <Label htmlFor="observation-type">Type <span className="text-red-500">*</span></Label>
@@ -898,13 +943,13 @@ function Absent({ manque, libelle = "Manquant" }: { manque: boolean; libelle?: s
 }
 
 /** Date à venir refusée : un fait se date d'aujourd'hui au plus tard, un traitement prévu se planifie. */
-function DateAVenir({ id, traitement, onPlanifier }: { id: string; traitement: boolean; onPlanifier: (() => void) | null }) {
+function DateAVenir({ id, traitement, surLot, onPlanifier }: { id: string; traitement: boolean; surLot: boolean; onPlanifier: (() => void) | null }) {
   return (
     <div id={id} role="alert" className="mt-1.5 space-y-2 text-sm text-red-700">
-      <p>{traitement ? MESSAGE_TRAITEMENT_FUTUR : MESSAGE_OBSERVATION_FUTURE}</p>
+      <p>{!traitement ? MESSAGE_OBSERVATION_FUTURE : surLot ? MESSAGE_TRAITEMENT_FUTUR.replace("Interventions", "Opérations") : MESSAGE_TRAITEMENT_FUTUR}</p>
       {traitement && (onPlanifier
-        ? <Button type="button" variant="outline" size="sm" className="h-auto min-h-11 whitespace-normal" onClick={onPlanifier}>Planifier dans Interventions avec cette saisie</Button>
-        : <p>Choisissez l’arbre pour le planifier avec cette saisie.</p>)}
+        ? <Button type="button" variant="outline" size="sm" className="h-auto min-h-11 whitespace-normal" onClick={onPlanifier}>Planifier dans {surLot ? "Opérations" : "Interventions"} avec cette saisie</Button>
+        : <p>Choisissez d’abord l’arbre ou le lot pour le planifier avec cette saisie.</p>)}
     </div>
   )
 }
@@ -929,7 +974,7 @@ interface PageRegistre {
 
 const estObservation = (ligne: PageRegistre["lignes"][number]): ligne is PageRegistre["lignes"][number] & { observation: Observation } => ligne.observation !== null
 
-function RegistrePhytoSubTab() {
+function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTraitement | null; onOuverte: () => void }) {
   const { toast } = useToast()
   const router = useRouter()
   const peutEcrire = usePeutEcrire()
@@ -937,6 +982,7 @@ function RegistrePhytoSubTab() {
   const url = `/api/verger/registre-phyto?page=${page}`
   const { donnees, erreur, enChargement, recharger } = useChargement(url, (signal) => lireJson<PageRegistre>(url, signal))
   const [arbres, setArbres] = React.useState<Arbre[]>([])
+  const [lots, setLots] = React.useState<LotArbresChoix[]>([])
   const [editingObs, setEditingObs] = React.useState<Observation | null>(null)
   const [showEditDialog, setShowEditDialog] = React.useState(false)
   const [showAddDialog, setShowAddDialog] = React.useState(false)
@@ -959,7 +1005,8 @@ function RegistrePhytoSubTab() {
   const retire = editingObs ? traitementRetire(editingObs, { type: editingObs.type, methodeTraitement: editForm.methodeTraitement }) : null
   // DEV3 #1 — Champs réglementaires (arrêté du 4 mai 2017 modifié)
   const [addForm, setAddForm] = React.useState({
-    arbreId: "",
+    cible: "",
+    effectifConcerne: null as string | null,
     date: todayLocalISO(),
     type: "maladie" as string,
     diagnostic: "",
@@ -1025,7 +1072,21 @@ function RegistrePhytoSubTab() {
       .then((r) => (r.ok ? r.json() : []))
       .then((data) => setArbres(Array.isArray(data) ? data : []))
       .catch(() => {})
+    void chargerLots().then(setLots)
   }, [])
+  const lot = lotChoisi(lots, addForm.cible)
+
+  // Traitement demandé pour un lot : le formulaire s'ouvre, ce lot déjà choisi.
+  React.useEffect(() => {
+    if (!ouverture) return
+    const { cible, effectifConcerne, type, diagnostic, symptome, notes } = ouverture
+    setAddForm((f) => ({
+      ...f, cible, effectifConcerne: effectifConcerne ?? null, type: type === "ravageur" ? "ravageur" : "maladie",
+      diagnostic: diagnostic ?? "", symptome: symptome ?? "", notes: notes ?? "",
+    }))
+    setShowAddDialog(true)
+    onOuverte()
+  }, [ouverture, onOuverte])
 
   const openEdit = (obs: Observation) => {
     setEditingObs(obs)
@@ -1105,8 +1166,14 @@ function RegistrePhytoSubTab() {
     if (isSubmitting) return
     // Famille C — au lieu d'un bouton grisé muet, on valide explicitement
     // l'arbre requis avec un message clair.
-    if (!addForm.arbreId) {
-      toast({ title: "Sélectionnez un arbre", variant: "destructive" })
+    const cible = lireValeurCible(addForm.cible)
+    if (!cible) {
+      toast({ title: lots.length > 0 ? "Sélectionnez un arbre ou un lot" : "Sélectionnez un arbre", variant: "destructive" })
+      return
+    }
+    const refusEffectif = lot ? motifRefusEffectifSaisi(addForm.effectifConcerne, lot.effectif) : null
+    if (refusEffectif) {
+      toast({ title: "Arbres concernés à corriger", description: refusEffectif, variant: "destructive" })
       return
     }
     if (dateAVenir) {
@@ -1122,6 +1189,9 @@ function RegistrePhytoSubTab() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(sansChampsSansObjet({
           ...addForm,
+          cible: undefined,
+          ...cible,
+          effectifConcerne: cible.lotArbresId != null ? addForm.effectifConcerne : null,
           doseAppliquee: addForm.doseAppliquee || null,
           dar: addForm.dar.trim() === "" ? null : Number(addForm.dar),
           // DEV3 #1 — champs réglementaires
@@ -1144,7 +1214,8 @@ function RegistrePhytoSubTab() {
       if (res.ok) {
         setShowAddDialog(false)
         setAddForm({
-          arbreId: "",
+          cible: "",
+          effectifConcerne: null,
           date: todayLocalISO(),
           type: "maladie",
           diagnostic: "",
@@ -1281,7 +1352,7 @@ function RegistrePhytoSubTab() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Date</TableHead>
-                  <TableHead>Arbre</TableHead>
+                  <TableHead>{lots.length > 0 ? "Arbre ou lot" : "Arbre"}</TableHead>
                   <TableHead>Cible</TableHead>
                   <TableHead>Type</TableHead>
                   <TableHead>Produit / Action</TableHead>
@@ -1377,7 +1448,7 @@ function RegistrePhytoSubTab() {
           </DialogHeader>
           {editingObs && (
             <div className="mb-2 text-sm text-muted-foreground">
-              <span className="font-medium">{editingObs.arbre.nom}</span> — {editingObs.diagnostic || editingObs.symptome || "Traitement"} — {new Date(editingObs.date).toLocaleDateString("fr-FR")}
+              <span className="font-medium">{cibleDe(editingObs).libelle}</span> — {editingObs.diagnostic || editingObs.symptome || "Traitement"} — {new Date(editingObs.date).toLocaleDateString("fr-FR")}
             </div>
           )}
           <form onSubmit={handleEditSubmit} className="space-y-4">
@@ -1469,24 +1540,8 @@ function RegistrePhytoSubTab() {
           </DialogHeader>
           <form onSubmit={handleAddSubmit} className="space-y-4">
             <div className="grid grid-cols-3 gap-4">
-              <div>
-                <Label htmlFor="traitement-arbre">Arbre *</Label>
-                {/* QA cmv2r1kjv — <select> natif, comme l'observation. */}
-                <SelectNatif
-                  id="traitement-arbre"
-                  name="arbreId"
-                  value={addForm.arbreId}
-                  onChange={(e) => {
-                    const arbreId = e.target.value
-                    setAddForm((courant) => ({ ...courant, arbreId }))
-                  }}
-                >
-                  <option value="" disabled>— Sélectionner un arbre —</option>
-                  {arbres.map((a) => (
-                    <option key={a.id} value={a.id.toString()}>{a.nom}</option>
-                  ))}
-                </SelectNatif>
-              </div>
+              <ChampCible id="traitement-arbre" arbres={arbres} lots={lots} valeur={addForm.cible}
+                onChange={(cible) => setAddForm((courant) => ({ ...courant, cible, effectifConcerne: null }))} />
               <div>
                 <Label htmlFor="sante-date-2">Date</Label>
                 <Input id="sante-date-2" type="date" max={todayLocalISO()} value={addForm.date} onChange={(e) => setAddForm({ ...addForm, date: e.target.value })}
@@ -1504,8 +1559,12 @@ function RegistrePhytoSubTab() {
               </div>
             </div>
             {dateAVenir && (
-              <DateAVenir id="sante-date-2-erreur" traitement
-                onPlanifier={addForm.arbreId ? () => router.push(lienPlanificationTraitement(addForm)) : null} />
+              <DateAVenir id="sante-date-2-erreur" traitement surLot={lot !== undefined}
+                onPlanifier={addForm.cible ? () => planifierTraitement(router, addForm) : null} />
+            )}
+            {lot && (
+              <PrecisionLot lot={lot} valeur={addForm.effectifConcerne} onChange={(effectifConcerne) => setAddForm((courant) => ({ ...courant, effectifConcerne }))}
+                aide="La dose et la surface ci-dessous valent pour tous ces arbres réunis : une seule ligne au registre." />
             )}
             <div className="grid grid-cols-2 gap-4">
               <div>

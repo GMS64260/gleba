@@ -109,7 +109,7 @@ export async function lignesRegistreVerger(userId: string): Promise<LigneRegistr
           { type: { in: ['maladie', 'ravageur'] }, OR: [{ traitement: { not: null } }, { methodeTraitement: { not: null } }] },
         ],
       },
-      include: { arbre: { select: { nom: true } } },
+      include: { arbre: { select: { id: true, nom: true } }, lotArbres: { select: SELECT_LOT_CIBLE } },
     }),
     prisma.operationArbre.findMany({
       where: { userId, type: 'traitement', fait: true, OR: [{ produit: { not: null } }, { description: { not: null } }] },
@@ -143,7 +143,7 @@ export async function lignesRegistreVerger(userId: string): Promise<LigneRegistr
     const cles = champsManquantsRegistreObservation(o).map((champ) => champ.cle)
     if (numAMM && !numAMMValide(numAMM)) cles.push('numAMM invalide')
     ajouter(o.date, cles, {
-      source: 'observation_sante', sourceId: o.id, arbre: o.arbre.nom, cible: texte(o.diagnostic) ?? texte(o.symptome),
+      source: 'observation_sante', sourceId: o.id, arbre: cibleDe(o).libelle, cible: texte(o.diagnostic) ?? texte(o.symptome),
       ...methodeTraitementVerger({ methode: texte(o.methodeTraitement), produit, action }),
       produit, action, numAMM, dose: o.doseAppliquee, uniteDose: texte(o.uniteDose), dar: o.dar,
       zntDistanceM: o.zntDistanceM, zntRespectee: o.zntRespectee,
@@ -229,7 +229,7 @@ export async function pageRegistreVerger(userId: string, demandee: number) {
   const ids = visibles.flatMap((l) => (l.source === 'observation_sante' ? [l.sourceId] : []))
   const fiches = new Map(
     (ids.length ? await prisma.observationSante.findMany({
-      where: { userId, id: { in: ids } }, include: { arbre: { select: { id: true, nom: true, type: true, espece: true } } },
+      where: { userId, id: { in: ids } }, include: { arbre: { select: { id: true, nom: true, type: true, espece: true } }, lotArbres: { select: SELECT_LOT_CIBLE } },
     }) : []).map((o) => [o.id, o]),
   )
   return {

@@ -64,7 +64,8 @@ function transactionComplete() {
     lotArbres: compteur(),
     note: compteur(),
     commandeClient: compteur(),
-    productionBois: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn() },
+    observationSante: compteur(),
+    productionBois: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn(), updateMany: vi.fn() },
     mouvementStockCommercial: compteur(),
     lotTransforme: compteur(),
     actionApplication: compteur(),
@@ -123,10 +124,13 @@ describe("DELETE /api/user/delete-data — compte réel", () => {
     // Sorties de stock effacées, comptages remis à zéro sans toucher aux réglages de l'espèce.
     expect(tx.consommation.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } })
     // Les lots d'arbres, après leurs récoltes et leurs travaux : leur clé ne cascade pas.
-    for (const table of [tx.recolteArbre, tx.operationArbre]) {
+    for (const table of [tx.recolteArbre, tx.operationArbre, tx.observationSante]) {
       expect(table.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1", lotArbresId: { not: null } } })
       expect(table.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(tx.lotArbres.deleteMany.mock.invocationCallOrder[0])
     }
+    // Leur bois reste au compte, détaché avant eux.
+    expect(tx.productionBois.updateMany).toHaveBeenCalledWith({ where: { userId: "u1", lotArbresId: { not: null } }, data: { lotArbresId: null, effectifConcerne: null } })
+    expect(tx.productionBois.updateMany.mock.invocationCallOrder[0]).toBeLessThan(tx.lotArbres.deleteMany.mock.invocationCallOrder[0])
     expect(tx.lotArbres.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } })
     // Ce que les applications connectées ont noté cite ces données.
     expect(tx.actionApplication.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } })

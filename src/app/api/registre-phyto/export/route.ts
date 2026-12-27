@@ -123,10 +123,12 @@ export async function GET(request: NextRequest) {
           { produit: { not: null } },
           { numAMM: { not: null } },
         ],
-        ...(parcelleId ? { parcelleId } : {}),
+        // Un lot d'arbres porte sa parcelle : saisie sans parcelle, la ligne la suit.
+        ...(parcelleId ? { AND: [{ OR: [{ parcelleId }, { parcelleId: null, lotArbres: { parcelleGeoId: parcelleId } }] }] } : {}),
       },
       include: {
         arbre: { select: { id: true, nom: true, espece: true, variete: true } },
+        lotArbres: { select: SELECT_LOT_CIBLE },
         operateur: { select: { name: true, email: true } },
         user: { select: { name: true, email: true } },
         parcelle: { select: { id: true, nom: true } },
@@ -197,7 +199,7 @@ export async function GET(request: NextRequest) {
     ),
   )
   const contextesObservation = await Promise.all(
-    observations.map((o) => contexteDe(o, { arbreId: o.arbreId, parcelleId: o.parcelleId })),
+    observations.map((o) => contexteDe(o, { arbreId: o.arbreId, lotArbresId: o.lotArbresId, effectifConcerne: o.effectifConcerne, parcelleId: o.parcelleId })),
   )
   const contextesOperation = await Promise.all(
     operationsArbres.map((op) => contexteDe(op, { arbreId: op.arbreId, lotArbresId: op.lotArbresId, effectifConcerne: op.effectifConcerne })),
@@ -273,9 +275,9 @@ export async function GET(request: NextRequest) {
   const lignesObservation = observations.map((o, index) => ({
     source: "observation_sante",
     date: jourCivilStocke(o.date) ?? "",
-    parcelle: o.parcelle?.nom ?? null,
-    espece: o.arbre?.espece ?? null,
-    variete: o.arbre?.variete ?? null,
+    parcelle: o.parcelle?.nom ?? o.lotArbres?.parcelleGeo?.nom ?? null,
+    espece: (o.lotArbres ?? o.arbre)?.espece ?? null,
+    variete: (o.lotArbres ?? o.arbre)?.variete ?? null,
     surfaceHa: o.surfaceTraiteeHa ?? null,
     surfaceSemeeHa: null as number | null,
     cible: o.diagnostic ?? o.symptome ?? null,

@@ -79,7 +79,7 @@ describe("POST /api/arbres/bulk-parcelle", () => {
       select: { id: true, nom: true, espece: true, parcelleGeoId: true, etat: true },
     })
     expect(mocks.lotFindFirst).toHaveBeenCalledWith({
-      where: { userId: "ferme-1", parcelleGeoId: "cible", espece: { in: ["Pommier"], mode: "insensitive" } },
+      where: { userId: "ferme-1", closLe: null, parcelleGeoId: "cible", espece: { in: ["Pommier"], mode: "insensitive" } },
       select: { id: true },
     })
     expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.arbresFindMany.mock.invocationCallOrder[0])

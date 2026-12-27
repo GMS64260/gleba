@@ -20,6 +20,7 @@ import { lireDelaiEtNatureDeclares } from "@/lib/phyto/delai-avant-recolte"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
 import { lireEffectifConcerne, lireRefCible, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
 import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
 
 // Types d'opérations
@@ -181,12 +182,13 @@ export async function POST(request: NextRequest) {
     // baisse d'effectif et la suppression d'un lot : l'opération ne porte jamais
     // plus d'arbres que le lot n'en a.
     const lot = cible.lotArbresId != null
-      ? await tx.lotArbres.findFirst({ where: { id: cible.lotArbresId, userId }, select: { effectif: true } })
+      ? await tx.lotArbres.findFirst({ where: { id: cible.lotArbresId, userId }, select: { nom: true, closLe: true, effectif: true } })
       : null
     const arbre = cible.arbreId != null
       ? await tx.arbre.findFirst({ where: { id: cible.arbreId, userId }, select: { id: true } })
       : null
     if (!arbre && !lot) throw new ErreurVerger(cible.lotArbresId != null ? "Lot d'arbres introuvable" : "Arbre non trouvé", 404)
+    exigerLotEnPlace(lot, date)
     const effectifSaisi = lot ? lireEffectifConcerne(body.effectifConcerne, lot.effectif) : null
     // Prévue sur tout le lot : l'effectif se fixe à la réalisation, pas à la planification.
     const effectifConcerne = !fait && effectifSaisi === lot?.effectif ? null : effectifSaisi

@@ -10,12 +10,16 @@ import * as React from "react"
 import Link from "next/link"
 import { Label } from "@/components/ui/label"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { SelectNatif } from "@/components/ui/select-natif"
+import { formatJourPiece } from "@/lib/facture-regles"
 import { cibleDe, nombreArbres, valeurCible, type LigneCiblee, type LotCible } from "@/lib/verger/cible"
 import type { PeriodeRecolteVariete } from "@/lib/verger/saison-recolte-arbre"
 
 export interface LotArbresChoix extends LotCible {
   parcelleGeo: { id: string; nom: string }
   datePlantation?: string | null
+  /** Dernier jour en place d'un lot clos (`lot-clos.ts`). */
+  closLe?: string | null
   /** Période de récolte de la variété (référentiel), servie par GET /api/arbres/lots. */
   periodeRecolteVariete?: PeriodeRecolteVariete | null
 }
@@ -31,8 +35,20 @@ export async function lireLotsArbres(res: Response): Promise<LotArbresChoix[] | 
   return Array.isArray(lots) ? lots : []
 }
 
+/** Lots proposés à la saisie : ceux en place, et celui que la fiche porte déjà. */
+export const lotsProposes = (lots: readonly LotArbresChoix[], valeur: string, avecClos = false) =>
+  lots.filter((l) => avecClos || !l.closLe || valeurLot(l) === valeur)
+
 /** Options d'un <select> natif : les lots d'abord, chacun avec son effectif et sa parcelle. */
-export function OptionsCibles({ arbres, lots }: { arbres: readonly { id: number; nom: string }[]; lots: readonly LotArbresChoix[] }) {
+export function OptionsCibles({ arbres, lots: tous, valeur, avecClos }: {
+  arbres: readonly { id: number; nom: string }[]
+  lots: readonly LotArbresChoix[]
+  /** Valeur de la liste : un lot clos déjà choisi reste affiché. */
+  valeur: string
+  /** Le bois se débite souvent après l'arrachage : les lots clos y restent proposés. */
+  avecClos?: boolean
+}) {
+  const lots = lotsProposes(tous, valeur, avecClos)
   const options = arbres.map((a) => (
     <option key={a.id} value={String(a.id)}>
       {a.nom}
@@ -44,12 +60,35 @@ export function OptionsCibles({ arbres, lots }: { arbres: readonly { id: number;
       <optgroup label="Lots d’arbres">
         {lots.map((l) => (
           <option key={l.id} value={valeurLot(l)}>
-            {`${l.nom} : ${nombreArbres(l.effectif)}, ${varieteDe(l)}, ${l.parcelleGeo.nom}`}
+            {`${l.nom} : ${nombreArbres(l.effectif)}, ${varieteDe(l)}, ${l.parcelleGeo.nom}${l.closLe ? `, clos le ${formatJourPiece(l.closLe)}` : ""}`}
           </option>
         ))}
       </optgroup>
       {options.length > 0 && <optgroup label="Arbres suivis un par un">{options}</optgroup>}
     </>
+  )
+}
+
+/** Liste « Arbre ou lot » d'un formulaire de Santé & Phyto, champ obligatoire en <select> natif (QA cmv2r1kjv). */
+export function ChampCible({ id, arbres, lots, valeur, onChange, enregistree }: {
+  id: string
+  arbres: readonly { id: number; nom: string }[]
+  lots: readonly LotArbresChoix[]
+  valeur: string
+  onChange: (valeur: string) => void
+  /** En modification : la cible enregistrée reste affichée avant le chargement des listes. */
+  enregistree?: { valeur: string; ligne: LigneCiblee } | null
+}) {
+  const connue = (v: string) => lotChoisi(lots, v) !== undefined || arbres.some((a) => String(a.id) === v)
+  return (
+    <div>
+      <Label htmlFor={id}>{lots.length > 0 ? "Arbre ou lot *" : "Arbre *"}</Label>
+      <SelectNatif id={id} name="arbreId" value={valeur} onChange={(e) => onChange(e.target.value)}>
+        <option value="" disabled>{lots.length > 0 ? "— Sélectionner un arbre ou un lot —" : "— Sélectionner un arbre —"}</option>
+        <OptionsCibles arbres={arbres} lots={lots} valeur={valeur} />
+        {enregistree && !connue(enregistree.valeur) && <option value={enregistree.valeur}>{cibleDe(enregistree.ligne).nom}</option>}
+      </SelectNatif>
+    </div>
   )
 }
 

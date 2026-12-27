@@ -664,6 +664,8 @@ export async function createVenteFromProductionBois(
     clientId?: number | null
     dateVente?: Date | string | null
     arbre?: { nom?: string; espece?: string | null } | null
+    /** Bois d'un rang suivi en lot : c'est lui qui nomme la vente. */
+    lotArbres?: { nom: string } | null
     factureId?: number | null
   },
   tx?: AutoComptaTx,
@@ -687,7 +689,7 @@ export async function createVenteFromProductionBois(
     type: productionBois.type,
     volumeM3: productionBois.volumeM3,
     poidsKg: productionBois.poidsKg,
-    arbreNom: productionBois.arbre?.nom,
+    arbreNom: (productionBois.lotArbres ?? productionBois.arbre)?.nom,
   })
 
   return inAutoComptaTransaction(tx, async (tx) => {

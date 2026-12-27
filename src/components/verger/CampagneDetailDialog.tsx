@@ -39,6 +39,7 @@ import Link from "next/link"
 import { useToast } from "@/hooks/use-toast"
 import { getAidesByType, NIVEAU_LIBELLE } from "@/data/aides-plantation"
 import { nomEssenceCampagne } from "@/lib/verger/essence-campagne"
+import { cibleDe, type ArbreCible, type LotCible } from "@/lib/verger/cible"
 import { libelleVolumeBois } from "@/lib/verger/production-bois"
 import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
@@ -69,7 +70,7 @@ interface Campagne {
   ageAvantCoupe: number | null
   surfacePrecedenteHa: number | null
   productionBoisId: number | null
-  productionBois: { id: number; type: string; date: string; volumeM3: number | null; arbre: { id: number; nom: string } | null } | null
+  productionBois: { id: number; type: string; date: string; volumeM3: number | null; arbre: ArbreCible | null; lotArbres?: LotCible | null; effectifConcerne?: number | null } | null
   statut: string
   surfaceHa: number | null
   nombrePlants: number | null
@@ -450,7 +451,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                           <p className="text-xs text-muted-foreground">Coupe d&apos;origine</p>
                           <p className="font-medium text-sm">
                             {new Date(campagne.productionBois.date).toLocaleDateString("fr-FR")}
-                            {campagne.productionBois.arbre?.nom ? ` — ${campagne.productionBois.arbre.nom}` : ""}
+                            {campagne.productionBois.arbre || campagne.productionBois.lotArbres ? ` — ${cibleDe(campagne.productionBois).libelle}` : ""}
                             {campagne.productionBois.volumeM3 ? ` (${libelleVolumeBois(campagne.productionBois.volumeM3)})` : ""}
                           </p>
                         </div>

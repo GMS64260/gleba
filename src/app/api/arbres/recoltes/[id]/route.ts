@@ -7,6 +7,7 @@ import { avertissementsDarFruit } from "@/lib/verger/dar"
 import { modifierVenteVerger } from "@/lib/verger/vente"
 import { corpsRefusDar } from '@/lib/phyto/refus-dar'
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
 import { TransformesAReclasser, reclasserTransformes } from "@/lib/verger/statut-transformes"
 import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
 import { refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
@@ -103,7 +104,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       await verrouillerStockCommercial(tx, session!.user.id)
       const existing = await tx.recolteArbre.findUnique({
         where: { id: recolteId, userId },
-        include: { arbre: { select: { espece: true, datePlantation: true } }, lotArbres: { select: { espece: true, datePlantation: true, effectif: true } } },
+        include: { arbre: { select: { espece: true, datePlantation: true } }, lotArbres: { select: { nom: true, closLe: true, espece: true, datePlantation: true, effectif: true } } },
       })
 
       if (!existing) {
@@ -182,6 +183,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
             nouvelleCible ? nouvelleCible.source.genre : existing.lotArbres ? 'lot' : 'arbre',
           )
         if (refusDate) throw new ErreurVerger(refusDate, 400, 'date')
+        exigerLotEnPlace(nouvelleCible ? nouvelleCible.source.lot : existing.lotArbres, dateFinale)
       }
       const peremptionChange = nouvellePeremption !== undefined && jourCivilStocke(nouvellePeremption) !== jourCivilStocke(existing.datePeremption)
       if (jourRecolteChange || peremptionChange) {

@@ -28,6 +28,7 @@ export async function chargerVerdictsDarFruits(db: Db, userId: string, lots: Lot
   if (!lots.length) return resultat
   const arbres = [...new Set(lots.flatMap(l => l.arbreId != null ? [l.arbreId] : []))]
   const lotsArbres = [...new Set(lots.flatMap(l => l.lotArbresId != null ? [l.lotArbresId] : []))]
+  const surCible = { OR: [{ arbreId: { in: arbres } }, { lotArbresId: { in: lotsArbres } }] }
   const localisation = { OR: [{ arbreId: { in: arbres } },
     { arbreId: null, cultureId: null, plancheId: null, parcelleId: { in: [...new Set(lots.flatMap(l => l.parcelleId ? [l.parcelleId] : []))] } }] }
   const dernierJour = startOfDay(new Date(lots.reduce((max, l) => Math.max(max, l.date.getTime()), 0)))
@@ -37,8 +38,8 @@ export async function chargerVerdictsDarFruits(db: Db, userId: string, lots: Lot
   // seulement sur l'horizon de rappel.
   const recents = { date: { gte: subDays(premierJour, HORIZON_DAR_INCONNU_JOURS + 1) } }
   const [observations, interventions, operations] = await Promise.all([
-    db.observationSante.findMany({ where: { userId, arbreId: { in: arbres }, date, OR: [{ dar: { gt: 0 } }, recents] },
-      select: { arbreId: true, parcelleId: true, date: true, dar: true, produit: true, numAMM: true, methodeTraitement: true } }),
+    db.observationSante.findMany({ where: { userId, date, OR: [{ dar: { gt: 0 } }, recents], AND: [surCible] },
+      select: { arbreId: true, lotArbresId: true, parcelleId: true, date: true, dar: true, produit: true, numAMM: true, methodeTraitement: true } }),
     db.intervention.findMany({ where: { userId, fait: true, date, type: 'traitement_phyto',
       OR: [{ dar: { gt: 0 } }, { dar: null, produitPhytoRef: { darJours: { gt: 0 } } }, recents], AND: [localisation] },
       select: { arbreId: true, parcelleId: true, date: true, dar: true, darIndicatif: true, produitPhyto: true, geste: true, natureProduit: true, numAMM: true, produitPhytoRef: { select: { id: true, darJours: true, nomCommercial: true, classification: true } } } }),
@@ -46,13 +47,12 @@ export async function chargerVerdictsDarFruits(db: Db, userId: string, lots: Lot
     // Verger > Opérations (et par l'assistant) figuraient au registre phyto
     // mais pas ici ; une récolte du lendemain restait vendable sans un mot.
     // Une opération « à faire » (fait = false) n'est pas une application.
-    db.operationArbre.findMany({ where: { userId, type: 'traitement', fait: true, date, OR: [{ dar: { gt: 0 } }, recents],
-      AND: [{ OR: [{ arbreId: { in: arbres } }, { lotArbresId: { in: lotsArbres } }] }] },
+    db.operationArbre.findMany({ where: { userId, type: 'traitement', fait: true, date, OR: [{ dar: { gt: 0 } }, recents], AND: [surCible] },
       select: { arbreId: true, lotArbresId: true, date: true, dar: true, produit: true, natureProduit: true } }),
   ])
   type Traitement = { arbreId: number | null; lotArbresId: number | null; parcelleId: string | null; date: Date; dar: DarResolu; produit: string | null; nature: 'amm' | 'sans_amm' | 'sans_produit' }
   const traitements: Traitement[] = [
-    ...observations.map(o => ({ arbreId: o.arbreId, lotArbresId: null, parcelleId: o.parcelleId, date: o.date, dar: resoudreDar(o.dar, null), produit: o.produit, nature: natureObservationDar(o) })),
+    ...observations.map(o => ({ arbreId: o.arbreId, lotArbresId: o.lotArbresId, parcelleId: o.parcelleId, date: o.date, dar: resoudreDar(o.dar, null), produit: o.produit, nature: natureObservationDar(o) })),
     ...interventions.map(i => ({ arbreId: i.arbreId, lotArbresId: null, parcelleId: i.parcelleId, date: i.date, dar: darIntervention(i),
       produit: i.produitPhytoRef?.nomCommercial ?? i.produitPhyto, nature: natureInterventionDar(i) })),
     ...operations.map(o => ({ arbreId: o.arbreId, lotArbresId: o.lotArbresId, parcelleId: null, date: o.date, dar: resoudreDar(o.dar, null), produit: o.produit, nature: natureOperationDar(o) })),

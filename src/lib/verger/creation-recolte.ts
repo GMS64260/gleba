@@ -10,6 +10,7 @@ import { lireEffectifConcerne, lireRefCible, SELECT_LOT_CIBLE, type RefCible } f
 import { ErreurVerger } from './erreur'
 import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
 import { exigerDateRecolteArbre } from './date-recolte-arbre'
+import { exigerLotEnPlace, type LotCloturable } from './lot-clos'
 
 export function dateRecolteApi(valeur: unknown, champ: string, defaut?: Date): Date | null {
   const r = normaliserDateApi(valeur)
@@ -46,19 +47,22 @@ export interface SourceRecolte {
   zoneId: number | null
   /** Arbres du lot ; `null` pour un arbre. */
   effectif: number | null
+  /** Lot récolté, refusé après sa clôture ; `null` pour un arbre. */
+  lot: LotCloturable | null
 }
 
 export async function chargerSourceRecolte(tx: Prisma.TransactionClient, userId: string, cible: RefCible): Promise<SourceRecolte> {
   if (cible.lotArbresId != null) {
     const lot = await tx.lotArbres.findFirst({ where: { id: cible.lotArbresId, userId },
-      select: { espece: true, variete: true, datePlantation: true, parcelleGeoId: true, effectif: true } })
+      select: { nom: true, closLe: true, espece: true, variete: true, datePlantation: true, parcelleGeoId: true, effectif: true } })
     if (!lot) throw new ErreurVerger('Lot d’arbres introuvable.', 404, 'lotArbresId')
-    return { ...lot, genre: 'lot', especeId: null, zoneId: null }
+    const { nom, closLe, ...source } = lot
+    return { ...source, genre: 'lot', especeId: null, zoneId: null, lot: { nom, closLe } }
   }
   const arbre = await tx.arbre.findFirst({ where: { id: cible.arbreId, userId },
     select: { espece: true, especeId: true, variete: true, datePlantation: true, parcelleGeoId: true, zoneId: true } })
   if (!arbre) throw new ErreurVerger('Arbre non trouvé.', 404, 'arbreId')
-  return { ...arbre, genre: 'arbre', effectif: null }
+  return { ...arbre, genre: 'arbre', effectif: null, lot: null }
 }
 
 /** Point d'entrée commun au formulaire et aux outils de l'assistant. */
@@ -85,6 +89,7 @@ export async function creerRecolteFruit(userId: string, saisie: Record<string, u
     await verrouillerStockCommercial(tx, userId)
     const source = await chargerSourceRecolte(tx, userId, cible)
     exigerDateRecolteArbre(date, source.datePlantation, source.genre)
+    exigerLotEnPlace(source.lot, date)
     const effectifConcerne = source.effectif == null ? null : lireEffectifConcerne(saisie.effectifConcerne, source.effectif)
     const parcelleId = texte('parcelleId') ?? source.parcelleGeoId
     const parcelle = parcelleId ? await tx.parcelleGeo.findFirst({ where: { id: parcelleId, userId },

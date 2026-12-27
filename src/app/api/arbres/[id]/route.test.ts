@@ -173,6 +173,7 @@ describe("PUT /api/arbres/[id]", () => {
     expect(mocks.lotArbresFindFirst).toHaveBeenCalledWith({
       where: {
         userId: "user-1",
+        closLe: null,
         parcelleGeoId: "parcelle-1",
         espece: { in: ["Pêcher"], mode: "insensitive" },
       },

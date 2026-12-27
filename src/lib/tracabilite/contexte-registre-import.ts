@@ -60,10 +60,10 @@ export async function figerContexteRegistreArbresImportes(
           { numAMM: { not: null } },
         ],
       },
-      select: { id: true, arbreId: true, parcelleId: true, date: true },
+      select: { id: true, arbreId: true, lotArbresId: true, effectifConcerne: true, parcelleId: true, date: true },
     })
     for (const o of lignes) {
-      const contexte = await chargerContexteRegistre(tx, userId, { arbreId: o.arbreId, parcelleId: o.parcelleId }, o.date)
+      const contexte = await chargerContexteRegistre(tx, userId, { arbreId: o.arbreId, lotArbresId: o.lotArbresId, effectifConcerne: o.effectifConcerne, parcelleId: o.parcelleId }, o.date)
       await tx.observationSante.update({ where: { id: o.id }, data: contexte })
       observations++
     }

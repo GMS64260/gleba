@@ -56,6 +56,7 @@ import {
 } from '@/lib/elevage/produits-ruche'
 import { TYPES_ARBRE } from '@/lib/verger/types-arbre'
 import { cibleDe, cleCible, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
+import { LOT_EN_PLACE } from '@/lib/verger/lot-clos'
 import { chargerCheptelEnStock } from '@/lib/elevage/stock-cheptel'
 import { accorderGraines } from '@/lib/stocks/affichage-stock-variete'
 
@@ -223,7 +224,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       _count: true,
     }),
     // Arbres identiques suivis en une ligne : un effectif, sans type.
-    prisma.lotArbres.findMany({ where: { userId }, select: { effectif: true } }),
+    prisma.lotArbres.findMany({ where: { userId, ...LOT_EN_PLACE }, select: { effectif: true } }),
 
     // Fruits en stock (recoltes arbres)
     prisma.recolteArbre.findMany({
@@ -240,6 +241,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       where: { userId, statut: 'en_stock' },
       include: {
         arbre: { select: { id: true, nom: true } },
+        lotArbres: { select: { nom: true } },
       },
     }),
   ])
@@ -765,7 +767,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       categorie: 'Bois en stock',
       // D415 — un lot sans arbre s'affichait « Arbre #null » : il porte son
       // type et son numéro de lot.
-      nom: b.arbre?.nom || [libelleTypeBois(b.type), b.numLot].filter(Boolean).join(' · '),
+      nom: (b.lotArbres ?? b.arbre)?.nom || [libelleTypeBois(b.type), b.numLot].filter(Boolean).join(' · '),
       stock: volume,
       unite: q.unite,
       stockMin: null,

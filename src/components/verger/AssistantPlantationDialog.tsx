@@ -46,6 +46,7 @@ import {
   datePrevueEtapeType,
 } from "@/data/essences-forestieres"
 import { accepteChampsFruitiers } from "@/lib/verger/champs-fruitiers"
+import { cibleDe, type ArbreCible, type LotCible } from "@/lib/verger/cible"
 import { getAidesByType, NIVEAU_LIBELLE } from "@/data/aides-plantation"
 import { libelleForesterie } from "@/lib/verger/libelles-foresterie"
 import { ChampNombre } from "@/components/ui/champ-decimal"
@@ -215,7 +216,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
   )
   const [parcelles, setParcelles] = React.useState<Array<{ id: string; nom: string; surface: number | null }>>([])
   const [zonesVerger, setZonesVerger] = React.useState<Array<{ id: number; nom: string }>>([])
-  const [coupes, setCoupes] = React.useState<Array<{ id: number; date: string; volumeM3: number | null; arbre: { nom: string; espece: string | null } | null }>>([])
+  const [coupes, setCoupes] = React.useState<Array<{ id: number; date: string; volumeM3: number | null; arbre: ArbreCible | null; lotArbres?: LotCible | null; effectifConcerne?: number | null }>>([])
   const [submitting, setSubmitting] = React.useState(false)
   // PROMPT 09 — essences contextuelles (forestières + fruitiers + bocagères)
   const [essencesDispo, setEssencesDispo] = React.useState<EssenceItem[]>([])
@@ -648,7 +649,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                         <Label htmlFor="campagne-lier-a-une-coupe-abattage">Lier à une coupe / abattage déjà enregistré (optionnel)</Label>
                         <Select value={state.productionBoisId || "_none"} onValueChange={(v) => {
                           // Lier une coupe renseigne l'essence précédente, sauf si elle a été saisie à la main.
-                          const essenceDe = (id: string) => coupes.find((c) => String(c.id) === id)?.arbre?.espece ?? ""
+                          const essenceDe = (id: string) => { const coupe = coupes.find((c) => String(c.id) === id); return (coupe && cibleDe(coupe).espece) ?? "" }
                           update({
                             productionBoisId: v === "_none" ? "" : v,
                             essencePrecedente: apresChangementDeChoix(state.essencePrecedente.trim(), essenceDe(state.productionBoisId), essenceDe(v)),
@@ -660,7 +661,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                             {coupes.slice(0, 30).map((c) => (
                               <SelectItem key={c.id} value={String(c.id)}>
                                 {new Date(c.date).toLocaleDateString("fr-FR")}
-                                {c.arbre?.nom ? ` — ${c.arbre.nom}` : ""}
+                                {c.arbre || c.lotArbres ? ` — ${cibleDe(c).libelle}` : ""}
                                 {c.volumeM3 ? ` (${formatNombre(c.volumeM3, 3)} m³)` : ""}
                               </SelectItem>
                             ))}

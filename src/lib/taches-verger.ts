@@ -1,4 +1,4 @@
-import { filtreCiblesVivantes } from "@/lib/verger/arbres-vivants"
+import { filtreCiblesVivantes, filtreObservationsActuelles } from "@/lib/verger/arbres-vivants"
 import { cibleDe, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 /**
  * Tâches du verger sur une période — source unique de vérité de l'écran
@@ -67,11 +67,13 @@ export async function getTachesVerger(
       userId,
       resolu: false,
       gravite: { in: ["moyenne", "grave", "critique"] },
+      AND: [filtreObservationsActuelles],
     },
     include: {
       arbre: {
         select: { id: true, nom: true, type: true },
       },
+      lotArbres: { select: SELECT_LOT_CIBLE },
     },
     orderBy: { date: "desc" },
     take: 10,
@@ -109,7 +111,8 @@ export async function getTachesVerger(
     alertesSante: alertesSante.map((o) => ({
       id: o.id,
       arbreId: o.arbreId,
-      arbreNom: o.arbre.nom,
+      lotArbresId: o.lotArbresId,
+      arbreNom: cibleDe(o).libelle,
       type: o.type,
       diagnostic: o.diagnostic,
       gravite: o.gravite,

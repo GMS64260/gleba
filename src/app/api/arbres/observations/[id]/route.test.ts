@@ -34,6 +34,7 @@ vi.mock("@/lib/prisma", () => {
     // Historique du registre (revue de conformité du 2026-11-12, C3).
     registrePhytoHistorique: { create: mocks.historiqueCreate },
   }
+  db.$executeRaw = async () => 0
   db.$transaction = (fn: (tx: unknown) => unknown) => fn(db)
   return { default: db }
 })

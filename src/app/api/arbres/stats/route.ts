@@ -10,6 +10,7 @@ import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { filtreArbresVivants, filtreCiblesVivantes, filtreOperationsArbresEnAttente } from "@/lib/verger/arbres-vivants"
 import { cibleDe, cleCible, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
+import { LOT_EN_PLACE } from "@/lib/verger/lot-clos"
 import { TYPES_ARBRE, TYPES_ARBRE_FRUITIERS, estTypeArbre, couleurTypeArbre } from "@/lib/verger/types-arbre"
 import { chargerAvoirsBois } from '@/lib/comptabilite/avoirs-bois.server'
 import { chargerSuiviCommercialVerger } from '@/lib/verger/suivi-commercial'
@@ -69,7 +70,7 @@ export async function GET(request: NextRequest) {
 
     // Arbres suivis en lot (`LotArbres`) : un effectif, pas des fiches. Ils
     // comptent dans le total et la surface ; type, âge et état restent inconnus.
-    const lots = await prisma.lotArbres.aggregate({ where: { userId }, _sum: { effectif: true }, _count: { _all: true } })
+    const lots = await prisma.lotArbres.aggregate({ where: { userId, ...LOT_EN_PLACE }, _sum: { effectif: true }, _count: { _all: true } })
     const arbresEnLot = lots._sum.effectif ?? 0
 
     // Le compteur de rattachement porte sur le même inventaire vivant.
@@ -85,7 +86,7 @@ export async function GET(request: NextRequest) {
     // (×0.0001) en croyant traiter des m². On lit donc directement en
     // hectares et on dérive les m² (×10000).
     const parcellesAvecArbres = await prisma.parcelleGeo.findMany({
-      where: { userId, OR: [{ arbres: { some: vivants } }, { lotsArbres: { some: { userId } } }] },
+      where: { userId, OR: [{ arbres: { some: vivants } }, { lotsArbres: { some: { userId, ...LOT_EN_PLACE } } }] },
       select: { surface: true },
     })
     const surfaceVergerHaBrut = parcellesAvecArbres.reduce(

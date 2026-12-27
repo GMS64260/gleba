@@ -14,7 +14,9 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import { contexteEstFige, contexteOperationTraitement } from "@/lib/tracabilite/contexte-registre"
 import { lireDelaiEtNatureDeclares } from "@/lib/phyto/delai-avant-recolte"
 import { MESSAGE_COUT_NEGATIF, lireCoutOperation } from "@/lib/verger/cout-operation"
-import { effectifRealise, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
+import { effectifRealise, lireEffectifConcerne, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
+import { ErreurVerger } from "@/lib/verger/erreur"
+import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
 import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
 import {
   journaliserRectificationPhyto,
@@ -141,11 +143,15 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // que cette transaction modifie réellement.
       const existing = await tx.operationArbre.findFirst({
         where: { id: operationId, userId: session!.user.id },
-        include: { lotArbres: { select: { effectif: true } } },
+        include: { lotArbres: { select: { nom: true, closLe: true, effectif: true } } },
       })
       if (!existing) return null
+      // Fait ou redaté après l'arrachage : refusé. Solder ou annoter reste permis.
+      if ((body.fait === true && !existing.fait) || body.date) exigerLotEnPlace(existing.lotArbres, nouvelleDate ?? existing.date)
       // Un travail prévu sur un lot prend l'effectif du jour où il est fait.
-      const effectifConcerne = body.fait === true && !existing.fait && existing.lotArbres
+      const effectifConcerne = existing.lotArbres && body.effectifConcerne != null
+        ? lireEffectifConcerne(body.effectifConcerne, existing.lotArbres.effectif, existing.effectifConcerne)
+        : body.fait === true && !existing.fait && existing.lotArbres
         ? effectifRealise(existing.effectifConcerne, existing.lotArbres.effectif)
         : existing.effectifConcerne
       // Traitement réalisé : contexte du registre figé quand il le DEVIENT
@@ -249,6 +255,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
     invalidateKpi(session!.user.id)
     return NextResponse.json(operation)
   } catch (err) {
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("PUT /api/arbres/operations/[id] error:", err)
     return NextResponse.json(

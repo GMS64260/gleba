@@ -26,6 +26,7 @@ import { createDepenseFromOperationArbre } from "@/lib/auto-compta"
 import { contexteOperationTraitement } from "@/lib/tracabilite/contexte-registre"
 import { effectifRealise } from "@/lib/verger/cible"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
 
 const ACTIONS = ["fait", "solder"] as const
 type Action = (typeof ACTIONS)[number]
@@ -77,7 +78,7 @@ export async function POST(request: NextRequest) {
       await verrouillerReglements(tx, userId)
       const cibles = await tx.operationArbre.findMany({
         where: { id: { in: ids }, userId, fait: false, abandonneeLe: null },
-        select: { id: true, type: true, description: true, cout: true, arbreId: true, lotArbresId: true, effectifConcerne: true, lotArbres: { select: { effectif: true } } },
+        select: { id: true, type: true, description: true, cout: true, arbreId: true, lotArbresId: true, effectifConcerne: true, lotArbres: { select: { nom: true, closLe: true, effectif: true } } },
       })
       if (!cibles.length) return { count: 0, action, ignored: ids.length }
       // FB-0U5AW9 : un ancien coût négatif se corrige avant de devenir un coût réalisé.
@@ -87,6 +88,7 @@ export async function POST(request: NextRequest) {
       }
       const cibleIds = cibles.map((operation) => operation.id)
       const maintenant = new Date()
+      if (action === 'fait') for (const operation of cibles) exigerLotEnPlace(operation.lotArbres, maintenant)
       await tx.operationArbre.updateMany({
         where: { id: { in: cibleIds }, userId },
         data: action === 'fait' ? { fait: true, date: maintenant } : { abandonneeLe: maintenant },

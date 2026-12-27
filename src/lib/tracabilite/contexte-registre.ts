@@ -247,9 +247,9 @@ const PLANCHE_SELECT = {
  *    sur les fiches importées le contexte d'un traitement arrivé entièrement
  *    vide (`contexte-registre-import.ts`, décision du 2026-11-16) : elle ne
  *    laisse donc pas non plus un contexte vide à réinterpréter.
- * 2. Le contexte écrit n'est jamais entièrement vide. Une observation a un
- *    `arbre_id` obligatoire ; une opération vise un arbre ou un lot d'arbres
- *    (`operations_arbres_cible_check`, 2026-12-27). La cible est relue bornée
+ * 2. Le contexte écrit n'est jamais entièrement vide. Une observation comme une
+ *    opération visent un arbre ou un lot d'arbres
+ *    (`observations_sante_cible_check`, `operations_arbres_cible_check`). La cible est relue bornée
  *    au compte : `composerContexteRegistre` renvoie toujours une dénomination
  *    (au moins `Arbre.nom` ou `LotArbres.nom`, colonnes NOT NULL) et une
  *    localisation (« Arbre <nom> », « Lot <nom> »). Figé une fois, le contexte garde donc au
