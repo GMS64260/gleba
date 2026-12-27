@@ -83,7 +83,11 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     const commande = q.get('commande')
     if (commande && type === 'livraison') {
       requete(`/api/planification/commandes/${encodeURIComponent(commande)}`)
-        .then((j) => setEditeur({ cle: crypto.randomUUID(), commande: j.data }))
+        .then((j: { data: CommandeVue }) => {
+          // Son bon existe déjà (lien gardé, second onglet) : on l'ouvre au lieu d'en préparer un autre.
+          if (j.data.bon) setDocumentCible(j.data.bon.id)
+          else setEditeur({ cle: crypto.randomUUID(), commande: j.data })
+        })
         .catch((e) => setErreur(e.message))
     }
     setPret(true)
@@ -174,7 +178,7 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
           throw new Error(`${refus.message} Enregistrez de nouveau pour imposer votre saisie, ou fermez ce formulaire et actualisez la page pour voir le document à jour.`)
         }
       }
-      else await requete('/api/comptabilite/documents', 'POST', { cle: editeur.cle, contenu })
+      else await requete('/api/comptabilite/documents', 'POST', { cle: editeur.cle, contenu, ...(editeur.commande && { commandeId: editeur.commande.id }) })
       fermerEditeur(); setPage(1); setFiltre(''); setRecherche(''); setDocumentCible(''); exercice('all'); actualiser()
     }} />}
     <div className="flex flex-wrap items-end gap-3">

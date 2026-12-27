@@ -41,6 +41,6 @@ export async function POST(request: NextRequest) {
   if (error) return error
   try {
     const d = creationDocumentSchema.parse(await request.json())
-    return NextResponse.json({ data: await creerDocument(session.user.id, d.cle, d.contenu) }, { status: 201 })
+    return NextResponse.json({ data: await creerDocument(session.user.id, d.cle, d.contenu, d.commandeId) }, { status: 201 })
   } catch (error) { return erreurCommerciale(error) }
 }

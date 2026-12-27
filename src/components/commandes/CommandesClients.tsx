@@ -15,7 +15,7 @@ import { SelectNatif } from "@/components/ui/select-natif"
 import { Skeleton } from "@/components/ui/skeleton"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useToast } from "@/hooks/use-toast"
-import { LIBELLES_STATUT_COMMANDE, type ContenuCommande, type StatutCommande } from "@/lib/commandes/regles"
+import { LIBELLES_STATUT_COMMANDE, bonALivrer, estAHonorer, type ContenuCommande, type StatutCommande } from "@/lib/commandes/regles"
 import type { BesoinVu, CommandeVue, TableauCommandes } from "@/lib/commandes/service"
 import { confirmDialog } from "@/lib/global-dialog"
 import { formatQuantite } from "@/lib/recolte/quantites"
@@ -26,7 +26,7 @@ const API = "/api/planification/commandes"
 async function requete<T>(url: string, method = "GET", corps?: unknown): Promise<T> {
   const r = await fetch(url, { method, ...(corps !== undefined && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) }) })
   const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(j.error || "La demande n’a pas abouti. Réessayez dans un instant.")
+  if (!r.ok) throw Object.assign(new Error(j.error || "La demande n’a pas abouti. Réessayez dans un instant."), { code: j.code as string | undefined, versionActuelle: j.versionActuelle as number | undefined })
   return j.data as T
 }
 
@@ -66,6 +66,12 @@ function FicheCommande({ c, children }: { c: CommandeVue; children?: React.React
         <span className="text-sm text-muted-foreground first-letter:uppercase">{jourLong(c.dateLivraison)}</span>
       </div>
       <p className="break-words text-sm">{c.lignes.map((l) => `${l.produit} : ${formatQuantite(l.quantite, l.unite)}`).join(", ")}</p>
+      {c.bon && (
+        <p className="text-sm text-muted-foreground">
+          <Link href={`/comptabilite/factures?tab=livraisons&document=${c.bon.id}`} className="text-primary underline">{c.bon.statut === "brouillon" ? "Bon de livraison en brouillon" : `Bon de livraison ${c.bon.numero}`}</Link>
+          {estAHonorer(c.statut) && bonALivrer(c.bon) && " : la commande sera livrée quand vous marquerez ce bon livré."}
+        </p>
+      )}
       {c.notes && <p className="whitespace-pre-line break-words text-sm text-muted-foreground">{c.notes}</p>}
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
     </li>
@@ -78,21 +84,32 @@ export function CommandesClients() {
   const [tableau, setTableau] = React.useState<TableauCommandes | null>(null)
   const [erreur, setErreur] = React.useState("")
   const [version, setVersion] = React.useState(0)
-  const [saisie, setSaisie] = React.useState<{ commande?: CommandeVue } | null>(null)
+  const [saisie, setSaisie] = React.useState<{ cle: string; commande?: CommandeVue } | null>(null)
   const [enCours, setEnCours] = React.useState("")
 
   React.useEffect(() => {
     let actif = true
     requete<TableauCommandes>(API)
       .then((t) => { if (actif) { setTableau(t); setErreur("") } })
-      .catch((e: Error) => { if (actif) { setTableau(null); setErreur(e.message) } })
+      // Le tableau déjà affiché reste : une saisie ouverte ne disparaît pas avec la connexion.
+      .catch((e: Error) => { if (actif) setErreur(e.message) })
     return () => { actif = false }
   }, [version])
   const actualiser = () => setVersion((v) => v + 1)
 
   async function enregistrer(contenu: ContenuCommande & { confirmee: boolean }) {
-    const commande = saisie?.commande
-    await (commande ? requete(`${API}/${commande.id}`, "PUT", { ...contenu, versionLue: commande.version }) : requete(API, "POST", contenu))
+    if (!saisie) return
+    const { cle, commande } = saisie
+    try {
+      await (commande ? requete(`${API}/${commande.id}`, "PUT", { ...contenu, versionLue: commande.version }) : requete(API, "POST", { ...contenu, cle }))
+    } catch (e) {
+      const refus = e as Error & { code?: string; versionActuelle?: number }
+      if (!commande || refus.code !== "MODIFIE_AILLEURS" || typeof refus.versionActuelle !== "number") throw e
+      // La saisie reste ouverte ; un second enregistrement l'impose.
+      setSaisie({ cle, commande: { ...commande, version: refus.versionActuelle } })
+      actualiser()
+      throw new Error(`${refus.message} Enregistrez de nouveau pour garder votre saisie, ou fermez cette fenêtre pour voir la commande à jour.`)
+    }
     setSaisie(null)
     toast({ title: "Commande enregistrée" })
     actualiser()
@@ -119,10 +136,10 @@ export function CommandesClients() {
         <div className="min-w-0 max-w-2xl">
           <h1 className="text-2xl font-bold">Commandes à livrer</h1>
           <p className="text-sm text-muted-foreground">
-            Gleba compare vos commandes avec votre stock du jour et les récoltes prévues de vos cultures créées. Une récolte dont la date est passée ne compte plus : corrigez sa date si elle a du retard.
+            Gleba compare vos commandes avec votre stock du jour et les récoltes prévues de vos cultures créées. Une récolte qui dure plusieurs semaines est répartie à parts égales. Une semaine passée ne compte plus : si la récolte a du retard, corrigez ses dates.
           </p>
         </div>
-        <Button disabled={!peutEcrire || !tableau} onClick={() => setSaisie({})}>Nouvelle commande</Button>
+        <Button disabled={!peutEcrire || !tableau} onClick={() => setSaisie({ cle: crypto.randomUUID() })}>Nouvelle commande</Button>
       </div>
 
       {erreur && (
@@ -144,11 +161,9 @@ export function CommandesClients() {
                 <FicheCommande key={c.id} c={c}>
                   {peutEcrire && <>
                     {c.statut === "a_confirmer" && <Button size="sm" disabled={!!enCours} onClick={() => void changerStatut(c, "confirmee")}>Confirmer</Button>}
-                    {c.statut === "confirmee" && <>
-                      <Button size="sm" disabled={!!enCours} onClick={() => void changerStatut(c, "livree")}>Marquer livrée</Button>
-                      <Button size="sm" variant="outline" asChild><Link href={`/comptabilite/factures?tab=livraisons&commande=${c.id}`}>Préparer le bon de livraison</Link></Button>
-                    </>}
-                    <Button size="sm" variant="outline" disabled={!!enCours} onClick={() => setSaisie({ commande: c })}>Modifier</Button>
+                    {c.statut === "confirmee" && !bonALivrer(c.bon) && <Button size="sm" disabled={!!enCours} onClick={() => void changerStatut(c, "livree")}>Marquer livrée</Button>}
+                    {c.statut === "confirmee" && !c.bon && <Button size="sm" variant="outline" asChild><Link href={`/comptabilite/factures?tab=livraisons&commande=${c.id}`}>Préparer le bon de livraison</Link></Button>}
+                    <Button size="sm" variant="outline" disabled={!!enCours} onClick={() => setSaisie({ cle: c.id, commande: c })}>Modifier</Button>
                     <Button size="sm" variant="ghost" disabled={!!enCours} onClick={() => void changerStatut(c, "annulee")}>Annuler</Button>
                   </>}
                 </FicheCommande>
@@ -157,9 +172,9 @@ export function CommandesClients() {
           </CardContent>
         </Card>
       ))}
-      {tableau && tableau.semaines.length > 0 && <p className="text-sm text-muted-foreground">« Marquer livrée » ne retire rien du stock : c’est le bon de livraison qui le fait.</p>}
+      {tableau && tableau.semaines.length > 0 && <p className="text-sm text-muted-foreground">« Marquer livrée » ne retire rien du stock. Le bon de livraison le fait, pour les produits reliés à un lot. Le stock mis en vente dans votre boutique n’est pas compté ici.</p>}
 
-      <CommandesPassees version={version} enCours={!!enCours} onRouvrir={peutEcrire ? (c) => void changerStatut(c, "confirmee") : undefined} />
+      <CommandesPassees version={version} enCours={!!enCours} onRouvrir={peutEcrire ? (c) => void changerStatut(c, c.statut === "annulee" ? "a_confirmer" : "confirmee") : undefined} />
 
       <Dialog open={!!saisie} onOpenChange={(ouvert) => { if (!ouvert) setSaisie(null) }}>
         <DialogContent>

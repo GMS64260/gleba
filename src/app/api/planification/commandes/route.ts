@@ -5,6 +5,7 @@
  * POST : nouvelle commande, `confirmee` si le client a déjà donné son accord.
  */
 import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { getUserId } from '@/lib/exploitation/garde-session'
 import { erreurCommande } from '@/lib/commandes/http'
@@ -29,7 +30,8 @@ export async function POST(request: NextRequest) {
   try {
     const corps = await request.json()
     const contenu = contenuCommandeSchema.parse(corps)
-    return NextResponse.json({ data: await creerCommande(getUserId(session), contenu, corps?.confirmee === true) }, { status: 201 })
+    const { cle } = z.object({ cle: z.uuid('Rechargez la page, puis réessayez') }).parse(corps)
+    return NextResponse.json({ data: await creerCommande(getUserId(session), cle, contenu, corps?.confirmee === true) }, { status: 201 })
   } catch (error) {
     return erreurCommande(error)
   }

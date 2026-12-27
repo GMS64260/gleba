@@ -8,7 +8,8 @@ import { peremptionDepassee } from '@/lib/recolte/peremption'
 import { UNITES_QUANTITE, uniteQuantiteRecolte, type UniteQuantite } from '@/lib/recolte/projection'
 import { rendementEffectif, chargerSurchargesRendement } from '@/lib/recolte/rendement-effectif'
 import { visibiliteReferentiel } from '@/lib/referentiel-communaute'
-import { anneeIso, besoinsParSemaine, lundiDe, lundiDeSemaineIso, type Apport, type BesoinSemaine, type Quantite } from './couverture'
+import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
+import { anneeIso, besoinsParSemaine, etalerRecolte, lundiDe, lundiDeSemaineIso, type Apport, type BesoinSemaine, type Quantite } from './couverture'
 import { estAHonorer, type ContenuCommande, type StatutCommande } from './regles'
 
 export class ErreurCommande extends Error {
@@ -19,6 +20,7 @@ export class ErreurCommande extends Error {
 
 const RELATIONS = {
   lignes: { orderBy: { ordre: 'asc' }, include: { espece: { select: { nom: true } } } },
+  bon: { select: { id: true, numero: true, statut: true } },
 } satisfies Prisma.CommandeClientInclude
 type CommandeLue = Prisma.CommandeClientGetPayload<{ include: typeof RELATIONS }>
 
@@ -31,6 +33,8 @@ export type CommandeVue = {
   notes: string | null
   version: number
   enRetard: boolean
+  /** Bon de livraison né de la commande ; annulé ou retourné, il ne compte plus. */
+  bon: { id: string; numero: string; statut: string } | null
   lignes: { especeId: string | null; produit: string; quantite: number; unite: UniteQuantite }[]
 }
 export type ProduitProposable = { especeId: string; nom: string; unite: UniteQuantite }
@@ -52,6 +56,7 @@ function vue(commande: CommandeLue, aujourdhui: string): CommandeVue {
     notes: commande.notes,
     version: commande.version,
     enRetard: estAHonorer(commande.statut) && dateLivraison < aujourdhui,
+    bon: commande.bon && !['annule', 'retourne'].includes(commande.bon.statut) ? commande.bon : null,
     lignes: commande.lignes.map((l) => ({
       especeId: l.especeId,
       // Le nom du moment suit la fiche ; celui de la commande reste si elle a disparu.
@@ -65,10 +70,11 @@ function vue(commande: CommandeLue, aujourdhui: string): CommandeVue {
 const uniteConnue = (unite: string | null): UniteQuantite =>
   UNITES_QUANTITE.includes(unite as UniteQuantite) ? (unite as UniteQuantite) : 'kg'
 
-/** Légumes récoltés encore à la ferme et vendables aujourd'hui. */
+/** Légumes récoltés encore à la ferme et vendables aujourd'hui, hors lots mis en vente dans la boutique. */
 async function chargerStocks(userId: string, aujourdhui: string): Promise<Quantite[]> {
+  const enBoutique = await chargerIdsRecoltesHorsStock(userId)
   const lots = await prisma.recolte.findMany({
-    where: { userId, statut: 'en_stock' },
+    where: { userId, statut: 'en_stock', id: { notIn: enBoutique } },
     select: { especeId: true, unite: true, quantite: true, stockDisponibleCommercial: true, datePeremption: true },
   })
   return lots
@@ -84,14 +90,9 @@ async function chargerStocks(userId: string, aujourdhui: string): Promise<Quanti
 async function chargerApports(userId: string, annees: number[]): Promise<Apport[]> {
   const apports: Apport[] = []
   for (const annee of annees) {
-    const { periodes } = await getRecoltesPrevuesDetail(userId, annee, 'semaine')
-    for (const periode of periodes) {
-      for (const espece of periode.especes) {
-        for (const unite of UNITES_QUANTITE) {
-          const quantite = (espece.quantiteParUnite[unite] ?? 0) - (espece.suggereParUnite[unite] ?? 0)
-          if (quantite > 0) apports.push({ especeId: espece.especeId, unite, quantite, lundi: lundiDeSemaineIso(annee, periode.periodeNum) })
-        }
-      }
+    const { recoltesCreees } = await getRecoltesPrevuesDetail(userId, annee, 'semaine')
+    for (const { especeId, unite, quantite, periodeNum, fin } of recoltesCreees) {
+      apports.push(...etalerRecolte({ especeId, unite, quantite, lundi: lundiDeSemaineIso(annee, periodeNum) }, fin))
     }
   }
   return apports
@@ -125,10 +126,11 @@ export async function chargerTableauCommandes(userId: string, maintenant: Date =
   })
   const commandes = lues.map((c) => vue(c, aujourdhui))
   // Au moins l'année en cours et la suivante : leurs cultures font la liste des
-  // produits. Trois ans au plus, une date saisie de travers ne lance pas dix calculs.
+  // produits. Deux ans devant au plus, une date saisie de travers ne lance pas dix
+  // calculs. L'année d'avant pour une récolte d'automne qui dure jusqu'en hiver.
   const premiere = anneeIso(enCours)
   const derniere = Math.min(premiere + 2, Math.max(premiere + 1, ...commandes.map((c) => anneeIso(lundiDe(c.dateLivraison)))))
-  const annees = Array.from({ length: derniere - premiere + 1 }, (_, i) => premiere + i)
+  const annees = Array.from({ length: derniere - premiere + 2 }, (_, i) => premiere - 1 + i)
   const [stocks, apports] = await Promise.all([chargerStocks(userId, aujourdhui), chargerApports(userId, annees)])
 
   const besoins = besoinsParSemaine(
@@ -210,11 +212,15 @@ async function preparer(tx: Prisma.TransactionClient, userId: string, contenu: C
   }
 }
 
-export async function creerCommande(userId: string, contenu: ContenuCommande, confirmee: boolean): Promise<{ id: string }> {
+/** `cle` : identifiant choisi par l'écran. Un envoi rejoué après une coupure rend la même commande. */
+export async function creerCommande(userId: string, cle: string, contenu: ContenuCommande, confirmee: boolean): Promise<{ id: string }> {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`${userId}:${cle}`}, 0))`
+    const existante = await tx.commandeClient.findFirst({ where: { id: cle, userId }, select: { id: true } })
+    if (existante) return existante
     const { donnees, lignes } = await preparer(tx, userId, contenu, null)
     return tx.commandeClient.create({
-      data: { userId, ...donnees, statut: confirmee ? 'confirmee' : 'a_confirmer', lignes: { create: lignes } },
+      data: { id: cle, userId, ...donnees, statut: confirmee ? 'confirmee' : 'a_confirmer', lignes: { create: lignes } },
       select: { id: true },
     })
   })

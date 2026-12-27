@@ -56,6 +56,23 @@ export function lundiDeSemaineIso(annee: number, semaine: number): Lundi {
 export const anneeIso = (lundi: Lundi): number =>
   new Date(Date.parse(`${lundi}T00:00:00Z`) + 3 * JOUR_MS).getUTCFullYear()
 
+/**
+ * Une récolte étalée (tomates de juillet à septembre) se répartit à parts égales
+ * entre ses semaines : rangée d'un bloc dans la première, elle promettait en
+ * juillet ce qui ne se cueille qu'en septembre. `fin` : dernier jour de récolte.
+ */
+export function etalerRecolte(recolte: Apport, fin: string | null): Apport[] {
+  const debut = Date.parse(`${recolte.lundi}T00:00:00Z`)
+  const semaines = fin ? Math.round((Date.parse(`${lundiDe(fin)}T00:00:00Z`) - debut) / (7 * JOUR_MS)) + 1 : 1
+  // Une fin saisie avant le début, ou des années plus tard, ne répartit rien.
+  if (semaines <= 1 || semaines > 104) return [recolte]
+  return Array.from({ length: semaines }, (_, i) => ({
+    ...recolte,
+    quantite: recolte.quantite / semaines,
+    lundi: new Date(debut + i * 7 * JOUR_MS).toISOString().slice(0, 10),
+  }))
+}
+
 const arrondi = (n: number) => Math.round(n * 100) / 100
 const cle = (q: { especeId: string; unite: string }) => `${q.unite}|${q.especeId}`
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { anneeIso, besoinsParSemaine, lundiDe, lundiDeSemaineIso, type Apport, type Engagement } from './couverture'
+import { anneeIso, besoinsParSemaine, etalerRecolte, lundiDe, lundiDeSemaineIso, type Apport, type Engagement } from './couverture'
 
 const S1 = '2027-05-03', S2 = '2027-05-10', S3 = '2027-05-17'
 const commande = (lundi: string, quantite: number, plus: Partial<Engagement> = {}): Engagement => ({ especeId: 'Carotte', unite: 'kg', lundi, quantite, confirmee: true, ...plus })
@@ -49,6 +49,18 @@ describe('commandes contre récoltes', () => {
     const r = besoinsParSemaine([commande(S1, 5)], [recolte(S1, 9)], [], S2)
     expect([...r.keys()]).toEqual([S2])
     expect(r.get(S2)![0]).toMatchObject({ prevu: 0, manque: 5 })
+  })
+
+  it('une récolte de trois semaines ne promet pas tout la première', () => {
+    const etalee = etalerRecolte(recolte(S1, 30), '2027-05-23')
+    expect(etalee.map((a) => [a.lundi, a.quantite])).toEqual([[S1, 10], [S2, 10], [S3, 10]])
+    const r = besoinsParSemaine([commande(S1, 25), commande(S3, 15)], etalee, [], S1)
+    expect(r.get(S1)![0]).toMatchObject({ prevu: 10, manque: 15 })
+    expect(r.get(S3)![0]).toMatchObject({ prevu: 10, garde: 10, manque: 0, verdict: 'si_garde' })
+  })
+
+  it('une récolte sans fin, finie la même semaine ou avant son début reste entière', () => {
+    for (const fin of [null, '2027-05-09', '2027-04-01']) expect(etalerRecolte(recolte(S1, 30), fin)).toEqual([recolte(S1, 30)])
   })
 
   it('des dixièmes ne laissent pas un manque de poussière', () => {

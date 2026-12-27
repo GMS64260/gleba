@@ -23,6 +23,9 @@ const jour = z
     return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s)
   }, 'Cette date de livraison n’existe pas')
 
+/** Bon encore à livrer : c'est lui qui passera la commande en livrée. */
+export const bonALivrer = (bon: { statut: string } | null): boolean => bon?.statut === 'brouillon' || bon?.statut === 'emis'
+
 export const contenuCommandeSchema = z.object({
   clientId: z.number('Choisissez un client').int().positive('Choisissez un client'),
   dateLivraison: jour,

@@ -15,6 +15,8 @@ import prisma from '@/lib/prisma'
 import { exportAccount, importAccount } from '@/lib/account-transfer'
 import { GET as lister, POST as creer } from '@/app/api/planification/commandes/route'
 import { GET as lire, PATCH as changer, PUT as modifier } from '@/app/api/planification/commandes/[id]/route'
+import { agirSurDocument, creerDocument, supprimerBrouillon } from '@/lib/commercial/service'
+import type { ContenuDocument } from '@/lib/commercial/regles'
 import { lundiDe } from './couverture'
 import type { CommandeVue, TableauCommandes } from './service'
 
@@ -35,7 +37,7 @@ describe.skipIf(!active)('commandes des clients', () => {
   })
   afterAll(async () => { await prisma.$disconnect() })
 
-  const contenu = (plus: object = {}) => ({ clientId, dateLivraison: jourDans(14), notes: '', lignes: [{ especeId, produit: '', quantite: 12, unite: 'kg' }], ...plus })
+  const contenu = (plus: object = {}) => ({ cle: randomUUID(), clientId, dateLivraison: jourDans(14), notes: '', lignes: [{ especeId, produit: '', quantite: 12, unite: 'kg' }], ...plus })
   const commander = async (plus: object = {}) => {
     const r = await creer(appel('POST', contenu(plus)))
     expect(r.status).toBe(201)
@@ -78,6 +80,50 @@ describe.skipIf(!active)('commandes des clients', () => {
     expect((await modifier(appel('PUT', { ...contenu(), versionLue: 3 }), de(id))).status).toBe(409)
     expect((await changer(appel('PATCH', { statut: 'confirmee', versionLue: 3 }), de(id))).status).toBe(200)
     expect((await tableau()).semaines).toHaveLength(1)
+  })
+
+  it('étale une récolte longue et laisse à la boutique son stock', async () => {
+    const planche = await prisma.planche.create({ data: { userId, nom: 'P1', largeur: 1, longueur: 4 } })
+    const debut = new Date(`${lundiDe(jourDans(14))}T12:00:00Z`), fin = new Date(debut.getTime() + 27 * 86_400_000)
+    await prisma.culture.create({ data: { userId, especeId, plancheId: planche.id, longueur: 4, annee: debut.getUTCFullYear(), datePlantation: new Date(`${jourDans(-30)}T12:00:00Z`), dateRecolte: debut, finRecolte: fin } })
+    const lot = await prisma.recolte.create({ data: { userId, especeId, date: new Date(`${jourDans(-1)}T12:00:00Z`), unite: 'kg', statut: 'en_stock', quantite: 30 } })
+    const boutique = await prisma.boutique.create({ data: { userId, slug: randomUUID(), nom: 'Boutique fictive' } })
+    await prisma.produitBoutique.create({ data: { userId, boutiqueId: boutique.id, nom: 'Navet en ligne', prix: 3, recolteId: lot.id } })
+    await commander()
+    // 8 kg sur quatre semaines, et rien des 30 kg déjà proposés en ligne.
+    expect((await tableau()).semaines[0].besoins[0]).toMatchObject({ prevu: 2, garde: 0, manque: 10, verdict: 'manque' })
+  })
+
+  it('un envoi rejoué ne crée pas une seconde commande', async () => {
+    const corps = contenu()
+    const ids = await Promise.all([1, 2].map(async () => (await (await creer(appel('POST', corps))).json()).data.id))
+    expect(ids[0]).toBe(ids[1])
+    expect(await prisma.commandeClient.count({ where: { userId } })).toBe(1)
+  })
+
+  it('un seul bon par commande, et le bon livré la clôt en sortant le stock', async () => {
+    await prisma.exploitation.create({ data: { userId, raisonSociale: 'Ferme fictive', formeJuridique: 'EI', regimeFiscal: 'micro-BA', regimeTva: 'reel-normal', territoire: 'METROPOLE', devise: 'EUR', adresseSiege: '1 rue fictive', codePostal: '64000', ville: 'Essai', emailContact: 'qa@example.invalid' } })
+    const lot = await prisma.recolte.create({ data: { userId, especeId, date: new Date(`${jourDans(-1)}T12:00:00Z`), unite: 'kg', statut: 'en_stock', quantite: 20 } })
+    const id = await commander({ dateLivraison: jourDans(0) })
+    await changer(appel('PATCH', { statut: 'confirmee', versionLue: 0 }), de(id))
+    const bon: ContenuDocument = {
+      type: 'livraison', clientId, date: jourDans(0), dateValidite: null, dateLivraison: jourDans(0), objet: 'Navets', notes: '', adresseLivraison: '', categorieOperation: 'biens',
+      lignes: [{ description: 'Navet', quantite: 12, unite: 'kg', articleStockType: 'recolte', articleStockId: String(lot.id), prixUnitaire: 2, tauxTVA: 5.5 }],
+    }
+    const premier = await creerDocument(userId, randomUUID(), bon, id)
+    expect((await tableau()).semaines[0].commandes[0].bon).toMatchObject({ id: premier.id, statut: 'brouillon' })
+    await expect(creerDocument(userId, randomUUID(), bon, id)).rejects.toThrow(/déjà son bon/)
+    // Brouillon supprimé : la commande peut en préparer un autre.
+    await supprimerBrouillon(userId, premier.id)
+    expect((await tableau()).semaines[0].commandes[0].bon).toBeNull()
+    const second = await creerDocument(userId, randomUUID(), bon, id)
+    await agirSurDocument(userId, second.id, 'emettre')
+    await agirSurDocument(userId, second.id, 'livrer', jourDans(0))
+    expect((await tableau()).semaines).toEqual([])
+    expect(await passees()).toMatchObject([{ id, statut: 'livree', bon: { id: second.id, statut: 'livre' } }])
+    expect((await prisma.recolte.findUniqueOrThrow({ where: { id: lot.id } })).stockDisponibleCommercial).toBe(8)
+    // La commande d'une autre exploitation ne se rattache pas.
+    await expect(creerDocument(randomUUID(), randomUUID(), bon, id)).rejects.toThrow(/introuvable/)
   })
 
   it('refuse une saisie incomplète et tout ce qui vient d’une autre exploitation', async () => {

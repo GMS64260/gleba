@@ -20,7 +20,7 @@ import { assemblerAssociations, semainesRecolteEffectives } from './associations
 import { semainesDeRecolte } from './cultures/fenetre-recolte'
 import { appliquerDecalageItp, decalageItpPourLecteur } from './calendrier-climat'
 import { datesDepuisItp, semaineVersDate } from './cultures/dates-itp'
-import { projectionRecolte } from './recolte/projection'
+import { projectionRecolte, type UniteQuantite } from './recolte/projection'
 import {
   ajouterQuantite,
   arrondirQuantites,
@@ -186,8 +186,6 @@ export interface RecoltePrevue {
     quantite: number
     /** Ventilation complète, seule forme affichable (cf. recolte/quantites). */
     quantiteParUnite: QuantiteParUnite
-    /** Part de `quantiteParUnite` venue des suggestions de rotation, pas encore créées. */
-    suggereParUnite: QuantiteParUnite
     surface: number // m2
   }[]
   /** Part en kilos du total de la période. */
@@ -945,6 +943,8 @@ export interface RecoltesPrevuesDetail {
   /** Mêmes deux populations, toutes unités comprises. */
   projectionCreeesParUnite: QuantiteParUnite
   projectionSuggestionsParUnite: QuantiteParUnite
+  /** Chaque culture créée, avec la période où sa récolte commence et le jour où elle finit. */
+  recoltesCreees: { especeId: string; unite: UniteQuantite; quantite: number; periodeNum: number; fin: string | null }[]
 }
 
 export async function getRecoltesPrevues(
@@ -982,6 +982,7 @@ export async function getRecoltesPrevuesDetail(
   const realisesParCulture = await chargerRealisesParCulture(prisma, userId, [...creeeParId.values()].filter((c) => c.recolteFaite).map((c) => c.id))
   const projectionCreees: QuantiteParUnite = {}
   const projectionSuggestions: QuantiteParUnite = {}
+  const recoltesCreees: RecoltesPrevuesDetail['recoltesCreees'] = []
 
   // Grouper par periode
   const groupedMap = new Map<number, {
@@ -992,7 +993,6 @@ export async function getRecoltesPrevuesDetail(
         especeCouleur: string | null
         quantite: number
         quantiteParUnite: QuantiteParUnite
-        suggereParUnite: QuantiteParUnite
         surface: number
       }
     >
@@ -1086,14 +1086,15 @@ export async function getRecoltesPrevuesDetail(
         especeCouleur: culture.especeCouleur,
         quantite: 0,
         quantiteParUnite: {},
-        suggereParUnite: {},
         surface: 0,
       })
     }
 
     const especeGroup = group.especes.get(key)!
     ajouterQuantite(especeGroup.quantiteParUnite, unite, quantite)
-    if (!culture.existante) ajouterQuantite(especeGroup.suggereParUnite, unite, quantite)
+    if (culture.existante) {
+      recoltesCreees.push({ especeId: key, unite, quantite, periodeNum, fin: creee?.finRecolte ? jourCivilStocke(creee.finRecolte) : null })
+    }
     if (unite === 'kg') especeGroup.quantite += quantite
     especeGroup.surface += surfaceRetenue
   }
@@ -1118,7 +1119,6 @@ export async function getRecoltesPrevuesDetail(
       especes: especesArray.map((e) => ({
         ...e,
         quantiteParUnite: arrondirQuantites(e.quantiteParUnite),
-        suggereParUnite: arrondirQuantites(e.suggereParUnite),
       })),
       totalKg: partKg(totalParUnite),
       totalParUnite,
@@ -1134,6 +1134,7 @@ export async function getRecoltesPrevuesDetail(
     projectionSuggestionsKg: partKg(suggestions),
     projectionCreeesParUnite: creees,
     projectionSuggestionsParUnite: suggestions,
+    recoltesCreees,
   }
 }
 

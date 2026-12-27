@@ -3889,6 +3889,8 @@ model DocumentCommercial {
   devisOrigineId     String?  @unique @map("devis_origine_id")
   devisOrigine       DocumentCommercial? @relation("DevisLivraison", fields: [devisOrigineId], references: [id], onDelete: Restrict)
   bonLivraison       DocumentCommercial? @relation("DevisLivraison")
+  /// Commande du client dont ce bon est né (#14).
+  commandeClient     CommandeClient?
   factureId          Int?     @map("facture_id")
   facture            Facture? @relation(fields: [factureId], references: [id], onDelete: Restrict)
   lignes             LigneDocumentCommercial[]
@@ -3946,6 +3948,9 @@ model CommandeClient {
   /// a_confirmer | confirmee | livree | annulee
   statut        String   @default("a_confirmer")
   notes         String?
+  /// Bon de livraison préparé depuis la commande : livré, il la passe en livrée.
+  bonId         String?  @unique @map("bon_id")
+  bon           DocumentCommercial? @relation(fields: [bonId], references: [id], onDelete: SetNull)
   /// Version de fiche (`src/lib/api/version-fiche.ts`).
   version       Int      @default(0)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)

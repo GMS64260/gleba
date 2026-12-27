@@ -2,7 +2,7 @@
 -- tables nouvelles et vides : rien d'existant n'est touché.
 --
 -- Une commande n'est ni une vente ni une pièce comptable : elle ne sort aucun
--- stock. Le bon de livraison garde ce rôle.
+-- stock. Le bon de livraison (`bon_id`) garde ce rôle.
 CREATE TABLE "commandes_clients" (
   "id" TEXT NOT NULL,
   "user_id" TEXT NOT NULL,
@@ -11,18 +11,22 @@ CREATE TABLE "commandes_clients" (
   "date_livraison" DATE NOT NULL,
   "statut" TEXT NOT NULL DEFAULT 'a_confirmer',
   "notes" TEXT,
+  "bon_id" TEXT,
   "version" INTEGER NOT NULL DEFAULT 0,
   "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updated_at" TIMESTAMPTZ(3) NOT NULL,
   CONSTRAINT "commandes_clients_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "commandes_clients_statut_check" CHECK ("statut" IN ('a_confirmer', 'confirmee', 'livree', 'annulee'))
 );
+CREATE UNIQUE INDEX "commandes_clients_bon_id_key" ON "commandes_clients"("bon_id");
 CREATE INDEX "commandes_clients_user_id_date_livraison_idx" ON "commandes_clients"("user_id", "date_livraison");
 CREATE INDEX "commandes_clients_client_id_idx" ON "commandes_clients"("client_id");
 ALTER TABLE "commandes_clients" ADD CONSTRAINT "commandes_clients_user_id_fkey"
   FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE "commandes_clients" ADD CONSTRAINT "commandes_clients_client_id_fkey"
   FOREIGN KEY ("client_id") REFERENCES "clients"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE "commandes_clients" ADD CONSTRAINT "commandes_clients_bon_id_fkey"
+  FOREIGN KEY ("bon_id") REFERENCES "documents_commerciaux"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 CREATE TABLE "lignes_commandes_clients" (
   "id" TEXT NOT NULL,
