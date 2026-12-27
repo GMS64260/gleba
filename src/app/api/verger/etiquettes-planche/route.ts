@@ -24,6 +24,7 @@ import prisma from "@/lib/prisma"
 import PDFDocument from "pdfkit"
 import QRCode from "qrcode"
 import { TYPES_ARBRE_FRUITIERS } from "@/lib/verger/types-arbre"
+import { composerEtiquette } from "@/lib/verger/etiquette-arbre"
 
 const ROWS = 3
 const COLS = 2
@@ -122,29 +123,11 @@ export async function GET(request: NextRequest) {
         .stroke()
         .undash()
 
-      // Texte gauche
-      doc.font("Helvetica-Bold").fontSize(13).fillColor("#0f172a")
-      doc.text(a.nom || `Arbre #${a.id}`, x0 + 14, y0 + 16, { width: cellW / 2 - 20 })
-
-      doc.font("Helvetica").fontSize(9).fillColor("#334155")
-      let textY = y0 + 40
-      if (a.espece) {
-        doc.text(a.espece, x0 + 14, textY, { width: cellW / 2 - 20 })
-        textY += 12
-      }
-      if (a.variete) {
-        doc.font("Helvetica-Oblique").text(a.variete, x0 + 14, textY, { width: cellW / 2 - 20 })
-        doc.font("Helvetica")
-        textY += 12
-      }
-      if (a.datePlantation) {
-        doc.fontSize(8).fillColor("#64748b")
-        doc.text(
-          `Planté ${new Date(a.datePlantation).toLocaleDateString("fr-FR")}`,
-          x0 + 14,
-          textY,
-          { width: cellW / 2 - 20 }
-        )
+      // Texte à gauche, chaque bloc sous le précédent.
+      const largeur = cellW / 2 - 20
+      for (const bloc of composerEtiquette(doc, a, { largeur, hauteur: cellH - 32 })) {
+        doc.font(bloc.police).fontSize(bloc.taille).fillColor(bloc.couleur)
+        doc.text(bloc.texte, x0 + 14, y0 + 16 + bloc.y, { width: largeur, height: bloc.hauteur + 1, ellipsis: true })
       }
 
       // QR à droite (carré centré dans la moitié droite).
@@ -154,7 +137,7 @@ export async function GET(request: NextRequest) {
       doc.image(qrBuffers[idx], qrX, qrY, { width: qrSize, height: qrSize })
 
       // URL sous le QR (très petite).
-      doc.fontSize(6).fillColor("#94a3b8")
+      doc.font("Helvetica").fontSize(6).fillColor("#94a3b8")
       doc.text(`/verger/${a.id}`, qrX, qrY + qrSize + 2, { width: qrSize, align: "center" })
     })
 

@@ -38,6 +38,7 @@ import { GpsMapPickerDialog } from "@/components/gps/GpsMapPickerDialog"
 import { ReleveGpsDialog } from "@/components/verger/ReleveGpsDialog"
 import { roundCoord } from "@/lib/geolocation"
 import { adequationEspece } from "@/lib/adequation-zone"
+import { demanderRecalculCalendrier } from "@/lib/verger/demande-recalcul"
 import { avertissementSuppressionArbre, CONDUITES_ARBRE } from "@/lib/verger/arbre-constants"
 import {
   TYPES_ARBRE,
@@ -192,7 +193,7 @@ function ActionsArbre({ arbre, onGenererCalendrier, onDupliquer, mobile = false 
           {mobile && <span className="ml-2">Dupliquer</span>}
         </Button>
       </MenuDuplicationArbre>
-      {arbre.espece && (
+      {arbre.espece && arbre.etat !== "mort" && (
         <Button
           variant="ghost"
           size="sm"
@@ -435,29 +436,8 @@ export function ArbresTab() {
     if (generatingRef.current.has(arbre.id)) return
     generatingRef.current.add(arbre.id)
     try {
-      const res = await fetch(`/api/arbres/${arbre.id}/generer-calendrier`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      })
-      if (res.ok) {
-        const data = await res.json()
-        // Ticket cmvnopnsu — le bouton recalcule ; l'année dite est celle
-        // réellement régénérée (celle de la plantation si elle est à venir).
-        const count = Number(data.count) || 0
-        toast({
-          title: `Calendrier recalculé pour ${data.espece} (${data.year})`,
-          description:
-            count === 0
-              ? "Aucune opération à prévoir."
-              : count === 1
-                ? "1 opération créée."
-                : `${count} opérations créées.`,
-        })
-      } else {
-        const err = await res.json()
-        toast({ title: "Calendrier non disponible", description: err.error, variant: "destructive" })
-      }
+      const resultat = await demanderRecalculCalendrier(arbre.id)
+      if (resultat) toast({ title: resultat.titre, description: resultat.description, variant: resultat.refus ? "destructive" : "default" })
     } catch {
       toast({ title: "Erreur", variant: "destructive" })
     } finally {
@@ -1238,10 +1218,11 @@ export function ArbresTab() {
         open={arbreToRecalculer !== null}
         onOpenChange={(open) => { if (!open) setArbreToRecalculer(null) }}
         title="Recalculer le calendrier d'entretien ?"
-        description={`Le calendrier de ${arbreToRecalculer?.nom ?? "cet arbre"} sera recalculé. Les opérations automatiques non réalisées concernées seront remplacées ; les opérations réalisées ou abandonnées seront conservées.`}
+        description={`Le calendrier de ${arbreToRecalculer?.nom ?? "cet arbre"} sera recalculé. Les opérations automatiques à faire seront mises à jour et gardent les coûts saisis ; les opérations réalisées ou abandonnées seront conservées.`}
         confirmLabel="Recalculer"
         variant="warning"
-        onConfirm={async () => { if (arbreToRecalculer) await handleGenererCalendrier(arbreToRecalculer) }}
+        // Pas d'attente : une seconde question (coûts perdus) ne s'empile pas sur celle-ci.
+        onConfirm={() => { if (arbreToRecalculer) void handleGenererCalendrier(arbreToRecalculer) }}
       />
 
       {/* Confirmation suppression avec dépendances + alternative d'archivage

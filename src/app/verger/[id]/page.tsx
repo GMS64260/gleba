@@ -21,6 +21,8 @@ import { GpsPositionButton } from "@/components/gps/GpsPositionButton"
 import { GpsMapPickerDialog } from "@/components/gps/GpsMapPickerDialog"
 import { roundCoord } from "@/lib/geolocation"
 import { parcelleCompatibleVerger } from "@/lib/verger/lot-arbres"
+import { confirmDialog } from "@/lib/global-dialog"
+import { demanderRecalculCalendrier } from "@/lib/verger/demande-recalcul"
 import { avertissementSuppressionArbre, CONDUITES_ARBRE, ETATS_ARBRE as ETATS } from "@/lib/verger/arbre-constants"
 import { etatLotRecolteArbre, recolteArbreAVenir, resteLotRecolteArbre, type LotRecolteArbre } from "@/lib/verger/statut-recolte-arbre"
 import { formatNombre } from "@/lib/format-utils"
@@ -314,6 +316,7 @@ export default function DetailArbrePage() {
       return
     }
     setSaving(true)
+    let proposerRecalcul = false
 
     try {
       const res = await fetch(`/api/arbres/${id}`, {
@@ -328,6 +331,7 @@ export default function DetailArbrePage() {
         setArbre((current) => current ? { ...current, ...updated } : current)
         setVarieteChoisiePour(updated.espece ?? "")
         toast({ title: "Arbre mis à jour" })
+        if (lu?.etat === "mort" && updated.etat !== "mort" && updated.espece) proposerRecalcul = true
       } else {
         const data = await res.json().catch(() => null)
         toast({
@@ -341,6 +345,20 @@ export default function DetailArbrePage() {
       toast({ title: "Erreur", variant: "destructive" })
     } finally {
       setSaving(false)
+    }
+
+    // Pendant qu'il était classé mort, ses travaux n'ont pas suivi : on propose, la personne décide.
+    if (!proposerRecalcul) return
+    const accepte = await confirmDialog(
+      `${arbre.nom} compte de nouveau parmi vos arbres vivants. Recalculer son calendrier d’entretien à partir d’aujourd’hui ?`,
+      { title: "Arbre de nouveau vivant", confirmLabel: "Recalculer", cancelLabel: "Plus tard", variant: "default" },
+    )
+    if (!accepte) return
+    try {
+      const resultat = await demanderRecalculCalendrier(arbre.id)
+      if (resultat) toast({ title: resultat.titre, description: resultat.description, variant: resultat.refus ? "destructive" : "default" })
+    } catch {
+      toast({ title: "Calendrier non recalculé", description: "Vérifiez votre connexion, puis relancez le recalcul depuis la liste des arbres.", variant: "destructive" })
     }
   }
 
@@ -632,12 +650,10 @@ export default function DetailArbrePage() {
                     en un tap ou pointage sur l'orthophoto IGN. */}
                 <div className="-mt-2 flex flex-wrap items-center gap-2">
                   <GpsPositionButton
+                    key={arbre.id}
                     onPosition={(fix) => {
-                      setArbre({
-                        ...arbre,
-                        gpsLat: roundCoord(fix.lat),
-                        gpsLng: roundCoord(fix.lng),
-                      })
+                      // Seules les coordonnées changent : une note écrite pendant la recherche du signal reste.
+                      setArbre((courant) => courant && { ...courant, gpsLat: roundCoord(fix.lat), gpsLng: roundCoord(fix.lng) })
                       setGpsAccuracy(fix.accuracy)
                     }}
                   />

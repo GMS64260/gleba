@@ -14,6 +14,9 @@ const mocks = vi.hoisted(() => ({
   arbreFindFirst: vi.fn(),
   operationDeleteMany: vi.fn(),
   operationCreateMany: vi.fn(),
+  operationFindMany: vi.fn(),
+  operationUpdate: vi.fn(),
+  exploitation: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -23,7 +26,8 @@ vi.mock("@/lib/prisma", () => ({
     $executeRaw: vi.fn(),
     $queryRaw: vi.fn(),
     arbre: { findFirst: mocks.arbreFindFirst },
-    operationArbre: { findMany: vi.fn(async () => []), deleteMany: mocks.operationDeleteMany, createMany: mocks.operationCreateMany },
+    operationArbre: { findMany: mocks.operationFindMany, update: mocks.operationUpdate, deleteMany: mocks.operationDeleteMany, createMany: mocks.operationCreateMany },
+    exploitation: { findUnique: mocks.exploitation },
   },
 }))
 
@@ -91,6 +95,8 @@ describe("POST /api/arbres/[id]/generer-calendrier — même règle que la créa
     mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "u1" } } })
     mocks.operationDeleteMany.mockResolvedValue({ count: 0 })
     mocks.operationCreateMany.mockResolvedValue({ count: 0 })
+    mocks.operationFindMany.mockResolvedValue([])
+    mocks.exploitation.mockResolvedValue(null)
   })
 
   afterEach(() => {
@@ -188,4 +194,62 @@ describe("POST /api/arbres/[id]/generer-calendrier — même règle que la créa
       expect(mocks.operationDeleteMany).not.toHaveBeenCalled()
     }
   )
+
+  // Fiches du 2026-12-27 : coût saisi perdu au recalcul, arbre mort qui recevait un calendrier.
+  describe("coûts saisis et arbre archivé", () => {
+    const ADULTE = { ...POMMIER, datePlantation: new Date(2020, 2, 1), productif: true }
+    /** Lignes déjà en base : les soldées se lisent d'abord, puis celles à remplacer. */
+    const enBase = (aRemplacer: Record<string, unknown>[], soldees: Record<string, unknown>[] = []) =>
+      mocks.operationFindMany.mockImplementation(async ({ where }: { where: { fait?: boolean } }) => where.fait === false ? aRemplacer : soldees)
+    const calendrier = () => planCalendrierEntretien(findTreeCareProfile("Pommier", "fruitier")!, ADULTE, "u1", { annee: 2027 }).operations
+      .map((op, i) => ({ ...op, id: 100 + i, cout: null as number | null }))
+
+    beforeEach(() => mocks.arbreFindFirst.mockResolvedValue(ADULTE))
+
+    it("reconduit chaque taille sur sa ligne, coût compris, deux fois de suite", async () => {
+      const lignes = calendrier()
+      const tailles = lignes.filter((op) => op.type === "taille")
+      expect(tailles.length).toBeGreaterThan(1)
+      tailles[0].cout = 15
+      tailles[1].cout = 9
+      enBase(lignes)
+
+      for (let tour = 0; tour < 2; tour++) {
+        vi.clearAllMocks()
+        expect((await regenerer({ year: 2027 })).status).toBe(200)
+        expect(mocks.operationCreateMany).not.toHaveBeenCalled()
+        const maj = mocks.operationUpdate.mock.calls.map(([a]) => a)
+        expect(maj.map((a) => a.where.id).sort()).toEqual(lignes.map((l) => l.id).sort())
+        // La ligne garde ce qui y est saisi : le recalcul n'écrit que le calendrier.
+        for (const a of maj) expect(a.data).not.toHaveProperty("cout")
+        for (const taille of tailles) expect(maj.find((a) => a.where.id === taille.id)?.data.fenetreDebut).toEqual(taille.fenetreDebut)
+        expect(mocks.operationDeleteMany.mock.calls[0][0].where.id).toEqual({ notIn: expect.arrayContaining(lignes.map((l) => l.id)) })
+      }
+    })
+
+    it("nomme les coûts des gestes disparus et ne touche à rien sans accord", async () => {
+      enBase([{ id: 7, type: "taille", description: "Taille en palmette — ancien geste", date: new Date(2027, 1, 3), datePrevue: new Date(2027, 1, 3), fenetreDebut: null, dateLimite: null, cout: 15 }])
+
+      const refus = await regenerer({ year: 2027 })
+      expect(refus.status).toBe(409)
+      expect(await refus.json()).toMatchObject({ devise: "EUR", coutsPerdus: [{ libelle: "Taille en palmette", cout: 15 }] })
+      for (const ecriture of [mocks.operationUpdate, mocks.operationDeleteMany, mocks.operationCreateMany]) expect(ecriture).not.toHaveBeenCalled()
+
+      expect((await regenerer({ year: 2027, accepterPerteCouts: true })).status).toBe(200)
+      expect(mocks.operationDeleteMany).toHaveBeenCalledTimes(1)
+    })
+
+    it("ne supprime que des lignes automatiques, à faire et non soldées", async () => {
+      await regenerer({ year: 2027 })
+      expect(mocks.operationDeleteMany.mock.calls[0][0].where).toMatchObject({ notes: "auto:calendrier", fait: false, abandonneeLe: null })
+    })
+
+    it("refuse un arbre mort, y compris archivé pendant la demande", async () => {
+      mocks.arbreFindFirst.mockResolvedValue({ ...ADULTE, etat: "mort" })
+      expect((await regenerer()).status).toBe(409)
+      mocks.arbreFindFirst.mockReset().mockResolvedValueOnce(ADULTE).mockResolvedValue({ etat: "mort", dateSuppression: null })
+      expect((await regenerer()).status).toBe(409)
+      for (const ecriture of [mocks.operationUpdate, mocks.operationDeleteMany, mocks.operationCreateMany]) expect(ecriture).not.toHaveBeenCalled()
+    })
+  })
 })

@@ -110,7 +110,7 @@ describe("ArbresTab : actions communes au téléphone et à l’ordinateur", () 
     }]])
     await act(async () => terminer(Response.json({ espece: "Pommier", year: 2026, count: 4 })))
     await screen.findByText("Calendrier recalculé pour Pommier (2026)")
-    expect(screen.getByText("4 opérations créées.")).toBeTruthy()
+    expect(screen.getByText("4 opérations à prévoir.")).toBeTruthy()
     expect(ecritures()).toHaveLength(1)
   })
 
@@ -126,6 +126,13 @@ describe("ArbresTab : actions communes au téléphone et à l’ordinateur", () 
     }
     expect(await screen.findByText(refus)).toBeTruthy()
     expect(ecritures()).toHaveLength(1)
+  })
+
+  it("arbre mort : l'historique reste, le recalcul n'est plus proposé", async () => {
+    fetchMock.mockImplementation(async (url) => String(url).startsWith("/api/arbres?") ? Response.json([{ ...arbre, etat: "mort" }]) : Response.json([]))
+    const panneau = await actionsMobiles()
+    expect(within(panneau).getByRole("button", { name: `Dupliquer ${arbre.nom}` })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /Recalculer/ })).toBeNull()
   })
 
   it("l’action ordinateur demande la même confirmation", async () => {

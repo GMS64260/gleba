@@ -93,11 +93,12 @@ export function planCalendrierEntretien(
  * Retourne `true` si au moins une opération a été créée.
  */
 export async function genererCalendrierEntretien(
-  arbre: ArbreCalendrier & { espece: string | null; type: string },
+  arbre: ArbreCalendrier & { espece: string | null; type: string; etat?: string | null },
   userId: string,
   db: Pick<Prisma.TransactionClient, "operationArbre"> = prisma,
 ): Promise<boolean> {
-  if (!arbre.espece) return false
+  // Arbre saisi déjà mort (historique) : aucun travail à lui prévoir.
+  if (!arbre.espece || arbre.etat === "mort") return false
 
   const profile = findTreeCareProfile(arbre.espece, arbre.type)
   if (!profile) return false
