@@ -240,14 +240,34 @@ describe.skipIf(!active)('un lot d’arbres clos, son bois et ses traitements', 
     const enBase = (id: number) => db.operationArbre.findUniqueOrThrow({ where: { id } })
     const cocher = async (id: number, corps: object, statut = 200) => lire(await MODIFIER_OPERATION(req(`/api/arbres/operations/${id}`, 'PUT', corps), params(id)), statut)
 
-    it('traitement prévu porté au registre : complet, une seule ligne, la tâche soldée dans la même écriture', async () => {
+    it('traitement prévu porté au registre : complet, une seule ligne, et la tâche ne peut plus compter en double', async () => {
       const prevu = await operer({ type: 'traitement', produit: 'Produit fictif', description: 'Tavelure', datePrevue: jour(), date: undefined, fait: false, notes: 'Côté nord' })
-      expect((await getTachesVerger(auth.id, { start: new Date(`${jour(-1)}T00:00:00`), end: new Date(`${jour(1)}T00:00:00`) })).operations).toHaveLength(1)
+      const taches = async () => (await getTachesVerger(auth.id, { start: new Date(`${jour(-1)}T00:00:00`), end: new Date(`${jour(1)}T00:00:00`) })).operations
+      expect(await taches()).toHaveLength(1)
       await observer({ ...TRAITEMENT, operationPrevueId: String(prevu.id) })
-      expect(await enBase(prevu.id)).toMatchObject({ fait: false, abandonneeLe: expect.any(Date), notes: expect.stringMatching(/^Côté nord\nFait et noté au registre phytosanitaire le \d{2}\/\d{2}\/\d{4}\.$/) })
+      expect(await db.operationArbre.count({ where: { userId: auth.id } })).toBe(0)
+      expect(await taches()).toHaveLength(0)
+      // Réponse perdue puis formulaire renvoyé, ou case encore affichée ailleurs : rien ne s'ajoute.
+      expect((await observer({ ...TRAITEMENT, operationPrevueId: String(prevu.id) }, 404)).error).toContain('peut-être déjà au registre')
+      await cocher(prevu.id, { fait: true, date: jour() }, 404)
       const { registre } = await genererRegistrePhyto(auth.id, new Date().getFullYear())
       expect(registre.map((l) => [l.numAMM, l.surfaceTraitee, l.champsManquants])).toEqual([['2210548', 4000, []]])
-      expect((await getTachesVerger(auth.id, { start: new Date(`${jour(-1)}T00:00:00`), end: new Date(`${jour(1)}T00:00:00`) })).operations.filter((o) => !o.fait && !('abandonneeLe' in o && o.abandonneeLe))).toHaveLength(0)
+    })
+
+    it('registre refusé : la tâche prévue reste en place', async () => {
+      const prevu = await operer({ type: 'traitement', produit: 'Produit fictif', datePrevue: jour(), date: undefined, fait: false })
+      await observer({ ...TRAITEMENT, effectifConcerne: 21, operationPrevueId: prevu.id }, 400)
+      expect(await enBase(prevu.id)).toMatchObject({ fait: false, abandonneeLe: null })
+    })
+
+    it('décoché après une baisse d’effectif, il reprend le nombre d’arbres prévu', async () => {
+      const { id } = await operer({ datePrevue: jour(), date: undefined, fait: false, effectifConcerne: 12 })
+      await modifierLot({ effectif: 10 })
+      await cocher(id, { fait: true, date: jour() })
+      expect(await enBase(id)).toMatchObject({ fait: true, effectifConcerne: 10 })
+      await cocher(id, { effectifConcerne: 12 }, 400)
+      await cocher(id, { fait: false, date: jour(), effectifConcerne: 12 })
+      expect(await enBase(id)).toMatchObject({ fait: false, effectifConcerne: 12 })
     })
 
     it('déjà coché, ou prévu ailleurs : rien n’entre au registre', async () => {

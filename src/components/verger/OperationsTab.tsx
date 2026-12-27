@@ -63,7 +63,7 @@ import { lireLotsArbres, lotChoisi, NomCible, OptionsCibles, PrecisionLot, varie
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
 import { CoutOperationDialog } from "@/components/verger/CoutOperationDialog"
 import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
-import { TraitementLotFait } from "@/components/verger/TraitementLotFait"
+import { estTraitementDeLotPrevu, useTraitementLotFait } from "@/components/verger/TraitementLotFait"
 import { traitementPourRegistre } from "@/lib/verger/planifier-traitement"
 import { AIDE_COUT_TRAVAIL } from "@/lib/interventions/couts"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
@@ -445,9 +445,6 @@ export function OperationsTab({ annee }: OperationsTabProps) {
   const [delaiOp, setDelaiOp] = React.useState<OperationDelai | null>(null)
   const [coutOp, setCoutOp] = React.useState<OperationArbre | null>(null)
 
-  // Traitement prévu sur un lot : le registre se remplit avant de cocher.
-  const [traitementFait, setTraitementFait] = React.useState<OperationArbre | null>(null)
-
   const basculerFait = React.useCallback(
     async (op: OperationArbre) => {
       // Feedback Marc 2026-05-16 — V2 Bug 2 : la précédente version
@@ -505,15 +502,12 @@ export function OperationsTab({ annee }: OperationsTabProps) {
     },
     [toast, annee]
   )
+  // Traitement prévu sur un lot : le registre se remplit avant de cocher.
+  const { demander: demanderRegistre, dialogue: traitementFait } = useTraitementLotFait<OperationArbre>((op) => void basculerFait(op))
   const handleToggleFait = React.useCallback((op: OperationArbre) => {
-    if (!op.fait && op.type === "traitement" && op.lotArbresId != null) setTraitementFait(op)
+    if (estTraitementDeLotPrevu(op)) demanderRegistre(op)
     else void basculerFait(op)
-  }, [basculerFait])
-  const ouvrirRegistre = async (op: OperationArbre) => {
-    setTraitementFait(null)
-    if (op.lotArbresId == null || !(await confirmerAvantEcheance([op]))) return
-    updateDashboardSearchParams(requeteNoterSurLot(window.location.search, "sante", op.lotArbresId, traitementPourRegistre(op, todayLocalISO())), "push")
-  }
+  }, [basculerFait, demanderRegistre])
 
   const columns = React.useMemo(() => createColumns(handleToggleFait, setDelaiOp, setCoutOp, devise, peutEcrire), [handleToggleFait, devise, peutEcrire])
 
@@ -684,13 +678,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         onClose={() => setDelaiOp(null)}
         onSaved={(maj) => setData((prev) => prev.map((o) => (o.id === maj.id ? { ...o, ...maj } : o)))}
       />
-      <TraitementLotFait
-        operation={traitementFait}
-        formatMontant={formatMontant}
-        onFermer={() => setTraitementFait(null)}
-        onRegistre={(op) => void ouvrirRegistre(op)}
-        onCocher={(op) => { setTraitementFait(null); void basculerFait(op) }}
-      />
+      {traitementFait}
       <CoutOperationDialog
         operation={coutOp}
         symbole={symbole}
@@ -991,6 +979,9 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                       onClick={() => updateDashboardSearchParams(requeteNoterSurLot(window.location.search, "sante", lot.id, traitementPourRegistre(saisie, saisie.date || todayLocalISO())), "push")}>
                       Continuer dans ce formulaire pour {lot.nom}
                     </Button>
+                  )}
+                  {lot && realisee && (saisie.cout || saisie.tempsHeures || detailsOuverts) && (
+                    <p className="mt-1 text-amber-800">Le coût, le temps et la météo notés ici n’y sont pas repris.</p>
                   )}
                 </div>
               </>

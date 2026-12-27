@@ -7,6 +7,7 @@ import { ArbresTab } from "./ArbresTab"
 import { OperationsTab } from "./OperationsTab"
 import { ProductionsTab } from "./ProductionsTab"
 import { SanteTab } from "./SanteTab"
+import { VergerCalendarView } from "./VergerCalendarView"
 
 const m = vi.hoisted(() => ({ toast: vi.fn(), push: vi.fn() }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: m.toast }) }))
@@ -232,6 +233,63 @@ describe("santé et traitements d'un lot", () => {
     envoyer()
     await waitFor(() => expect(envois).toHaveLength(1))
     expect(envois[0]).toMatchObject({ url: "/api/arbres/observations", corps: { lotArbresId: 3, operationPrevueId: "9", date: aujourdhui(), numAMM: "2210548", surfaceTraiteeHa: "0.4", doseAppliquee: "2.5", uniteDose: "L/ha", dar: 21, effectifConcerne: "12" } })
+  })
+
+  const reprendre = async (plus: object) => {
+    operations = [{ ...prevue, ...plus }]
+    render(createElement(OperationsTab, { annee: new Date().getFullYear() }))
+    fireEvent.click(await screen.findByRole("button", { name: /^Fait :/ }))
+    fireEvent.click(await screen.findByRole("button", { name: "Remplir le registre" }))
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("tab")).toBe("sante"))
+    cleanup()
+    render(createElement(SanteTab))
+    await screen.findByText(/Repris du traitement prévu dans Opérations/)
+  }
+
+  it("la grille du calendrier pose la même question : rien n'entre au registre sans elle", async () => {
+    operations = [{ ...prevue, datePrevue: `${aujourdhui()}T00:00:00.000Z`, date: `${aujourdhui()}T00:00:00.000Z` }]
+    render(createElement(VergerCalendarView, { year: new Date().getFullYear() }))
+    const grille = await screen.findAllByRole("button", { name: new RegExp(`(^|\\D)${new Date().getDate()}\\D.*(opération|Traitement)`, "i") })
+    fireEvent.click(grille[0])
+    fireEvent.click((await screen.findAllByRole("button", { name: /^Fait/ }))[0])
+    expect(await screen.findByText("Traitement fait sur « Rang B »")).toBeTruthy()
+    expect(envois).toEqual([])
+    fireEvent.click(screen.getByRole("button", { name: "Cocher sans ces mentions" }))
+    await waitFor(() => expect(envois).toMatchObject([{ url: "/api/arbres/operations/9", methode: "PUT", corps: { fait: true } }]))
+  })
+
+  it("biocontrôle : l'opérateur prévu, sans champ à l'écran, arrive quand même au registre", async () => {
+    await reprendre({ notes: "Méthode : Biocontrôle (produit sous AMM)\nCôté nord — Opérateur : Nom Fictif" })
+    envoyer()
+    await waitFor(() => expect(envois).toHaveLength(1))
+    expect(envois[0].corps).toMatchObject({ methodeTraitement: "biocontrole", operateurNom: null, notes: "Côté nord\nOpérateur : Nom Fictif" })
+  })
+
+  it("le total de bouillie repris suit encore la surface, sauf s'il avait été saisi à la main", async () => {
+    await reprendre({ notes: "Surface prévue : 0,4 ha\nVolume de bouillie prévu : 500 L/ha\nVolume de bouillie total : 200 L" })
+    saisir(/^Surface traitée/, "0.3")
+    expect(screen.getByLabelText<HTMLInputElement>(/^Vol.*total/i).value).toBe("150")
+    cleanup()
+    await reprendre({ notes: "Surface prévue : 0,4 ha\nVolume de bouillie prévu : 500 L/ha\nVolume de bouillie total : 180 L" })
+    saisir(/^Surface traitée/, "0.3")
+    expect(screen.getByLabelText<HTMLInputElement>(/^Vol.*total/i).value).toBe("180")
+  })
+
+  it("refermé, puis « Ajouter un traitement » : une saisie neuve, qui ne remplace pas la tâche prévue", async () => {
+    await reprendre({})
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" })
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter un traitement" }))
+    await screen.findByRole("dialog")
+    expect(screen.queryByText(/Repris du traitement prévu/)).toBeNull()
+    expect(screen.getByLabelText<HTMLInputElement>(/^Produit/).value).toBe("")
+  })
+
+  it("date à venir sur une tâche déjà prévue : on ne la planifie pas une seconde fois", async () => {
+    await reprendre({})
+    saisir("Date", demain())
+    expect(screen.getByRole("alert").textContent).toContain("déjà prévu dans Opérations")
+    expect(screen.queryByRole("button", { name: /Planifier dans/ })).toBeNull()
   })
 
   it("on peut aussi cocher sans ces mentions, ou refermer sans rien changer", async () => {

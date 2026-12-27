@@ -28,6 +28,8 @@ const stats = { arbresTotal: 21, arbresFruitiers: 1, arbresEnLot: 20, nbLots: 1,
 
 let operations: object[] = []
 const envois: { ids: number[]; action: string }[] = []
+const rang = (id: number, nom: string) => ({ arbreId: null, arbre: null, lotArbresId: id, effectifConcerne: null, lotArbres: { id, nom, espece: "Pommier", variete: null, effectif: 20, parcelleGeo: { nom: "Verger nord" } } })
+const traitement = (id: number, plus: object) => operation(id, { type: "traitement", description: "Tavelure", produit: "Produit fictif", datePrevue: jour(0), ...plus })
 beforeAll(() => { globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver })
 beforeEach(() => {
   envois.length = 0
@@ -126,4 +128,24 @@ it("une lecture partie avant la validation ne ramène pas l'opération validée,
   reponses[0]([un, deux, trois])
   await new Promise((r) => setTimeout(r, 50))
   expect(screen.getAllByRole("button", { name: /^Fait$/ })).toHaveLength(2)
+})
+
+it("un traitement de lot d'arbres ouvre le registre au lieu de se cocher incomplet", async () => {
+  operations = [traitement(1, rang(3, "Rang B"))]
+  render(createElement(CalendrierTab, { year: 2026 }))
+  fireEvent.click(await screen.findByRole("button", { name: /^Fait$/ }))
+  expect(await screen.findByText("Traitement fait sur « Rang B »")).toBeTruthy()
+  expect(envois).toEqual([])
+  fireEvent.click(screen.getByRole("button", { name: "Remplir le registre" }))
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get("noter")).toBe("lot-3"))
+  expect(envois).toEqual([])
+  window.history.replaceState(null, "", "/verger")
+})
+
+it("groupé avec des arbres : les arbres se cochent, le lot reste à noter et on le dit", async () => {
+  operations = [traitement(1, {}), traitement(2, rang(3, "Rang B"))]
+  render(createElement(CalendrierTab, { year: 2026 }))
+  fireEvent.click(await screen.findByRole("button", { name: /^Fait \(2|^Fait sur les/ }))
+  await waitFor(() => expect(envois).toEqual([{ ids: [1], action: "fait" }]))
+  await waitFor(() => expect(stables.toast).toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining("1 lot d’arbres se note à part") })))
 })

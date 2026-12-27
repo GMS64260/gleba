@@ -1,12 +1,12 @@
 import { formatNombre } from "@/lib/format-utils"
 import { methodeAvecProduit } from "@/lib/tracabilite/champs-observation"
 import { METHODES_TRAITEMENT } from "@/lib/phyto/methodes"
-import { notesAvecOperateur, operateurDansNotes } from "@/lib/tracabilite/projection-phyto"
+import { notesAvecOperateur, notesSansOperateur, operateurDansNotes } from "@/lib/tracabilite/projection-phyto"
 import { estMethodeProduitPhytopharmaceutique } from "@/lib/tracabilite/conformite-observation-phyto"
 import type { OperationPrevue, TraitementRegistre } from "@/lib/verger/noter-sur-lot"
 
 interface TraitementAPlanifier {
-  arbreId: string; date: string; diagnostic: string; symptome: string; methodeTraitement: string; traitement: string; notes: string
+  arbreId: string; date: string; type?: string; diagnostic: string; symptome: string; methodeTraitement: string; traitement: string; notes: string
   produit: string; numAMM: string; doseAppliquee: string; uniteDose: string; dar: string; surfaceTraiteeHa?: string
   zntDistanceM?: string; zntRespectee?: boolean | null; operateurNom?: string; certiphytoNum?: string; volumeBouillieLHa?: string; volumeBouillieLTotal?: string
 }
@@ -55,6 +55,7 @@ export function lienPlanificationTraitement(t: TraitementAPlanifier): string {
  * du traitement, pas à l'avance.
  */
 const MENTIONS: readonly { champ: keyof TraitementRegistre; libelle: string; unite?: string }[] = [
+  { champ: "type", libelle: "Type de cible" },
   { champ: "traitement", libelle: "Action prévue" },
   { champ: "methodeTraitement", libelle: "Méthode" },
   { champ: "numAMM", libelle: "N° AMM" },
@@ -75,7 +76,9 @@ export function traitementPrevuSurLot(t: Omit<TraitementAPlanifier, "arbreId"> &
   const avecProduit = methodeAvecProduit(t.methodeTraitement)
   const cible = t.diagnostic.trim() || t.symptome.trim()
   const valeurs: Partial<Record<keyof TraitementRegistre, string | undefined>> = {
-    traitement: cible ? t.traitement : "",
+    // « Maladie » est le choix par défaut du formulaire : seul l'autre se dit.
+    type: t.type === "ravageur" ? "Ravageur" : "",
+    traitement: t.traitement,
     methodeTraitement: METHODES_TRAITEMENT.find((m) => m.slug === t.methodeTraitement)?.label,
     ...(ppp ? {
       numAMM: t.numAMM, surfaceTraiteeHa: t.surfaceTraiteeHa, volumeBouillieLHa: t.volumeBouillieLHa, volumeBouillieLTotal: t.volumeBouillieLTotal,
@@ -105,22 +108,27 @@ export function traitementPourRegistre(
   date: string,
 ): TraitementRegistre {
   const lues: TraitementRegistre = {}
-  const restantes = (op.notes ?? "").split("\n").filter((ligne) => {
+  const restantes = notesSansOperateur(op.notes).split("\n").filter((ligne) => {
     for (const { champ, libelle, unite } of MENTIONS) {
       if (!ligne.startsWith(`${libelle} : `)) continue
       const texte = ligne.slice(libelle.length + 3).trim()
       const valeur = unite ? nombre(texte.slice(0, -unite.length)) : texte
       if (unite && !(texte.endsWith(` ${unite}`) && Number(valeur) > 0)) continue
+      // Une note libre qui commence pareil (« Méthode : au pistolet ») reste une note.
+      if (champ === "methodeTraitement" && !METHODES_TRAITEMENT.some((m) => m.label === texte)) continue
+      if (champ === "type" && texte !== "Ravageur") continue
       lues[champ] = String(valeur)
       return false
     }
-    return !operateurDansNotes(ligne)
+    return true
   })
   const methode = METHODES_TRAITEMENT.find((m) => m.label === lues.methodeTraitement)?.slug
   const dose = (UNITES_DOSE as readonly string[]).includes(op.unite ?? "")
   const quantite = op.quantite == null || op.quantite === "" ? "" : String(op.quantite)
   return {
-    ...lues, methodeTraitement: methode ?? "", date, diagnostic: op.description ?? "", produit: op.produit ?? "",
+    ...lues, ...(lues.type ? { type: "ravageur" } : {}), methodeTraitement: methode ?? "", date,
+    // Sans cible nommée, la tâche porte le nom de l'action : ce n'est pas un diagnostic.
+    diagnostic: op.description && op.description !== lues.traitement ? op.description : "", produit: op.produit ?? "",
     doseAppliquee: dose ? quantite : "", uniteDose: dose ? op.unite! : "", dar: op.dar == null ? "" : String(op.dar),
     operateurNom: op.operateur?.trim() || operateurDansNotes(op.notes) || "", effectifConcerne: op.effectifConcerne == null ? "" : String(op.effectifConcerne),
     // Hors dose, la quantité reste dite : elle ne disparaît pas du registre.

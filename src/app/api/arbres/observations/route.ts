@@ -21,7 +21,7 @@ import { observationAuRegistre } from "@/lib/tracabilite/historique-phyto"
 import { verrouillerStockCommercial } from "@/lib/stocks/verrou-commercial"
 import { lireRefCible, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { chargerCibleObservee } from "@/lib/verger/cible-observee"
-import { solderTraitementPrevu } from "@/lib/verger/solder-traitement-prevu"
+import { remplacerTraitementPrevu } from "@/lib/verger/remplacer-traitement-prevu"
 import { ErreurVerger } from "@/lib/verger/erreur"
 
 export async function GET(request: NextRequest) {
@@ -120,7 +120,7 @@ export async function POST(request: NextRequest) {
       // et la baisse d'effectif d'un lot.
       await verrouillerStockCommercial(tx, session!.user.id)
       const effectifConcerne = await chargerCibleObservee(tx, session!.user.id, cible, body.effectifConcerne, dateObservation)
-      if (body.operationPrevueId) await solderTraitementPrevu(tx, session!.user.id, body.operationPrevueId, cible, dateObservation)
+      if (body.operationPrevueId) await remplacerTraitementPrevu(tx, session!.user.id, body.operationPrevueId, cible)
       // Contexte du registre figé au jour de l'enregistrement d'un traitement
       // (arrêté du 24 décembre 2025, art. 3 ; revue de conformité, C4).
       const contexte = observationAuRegistre({

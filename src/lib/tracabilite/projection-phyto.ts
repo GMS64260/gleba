@@ -64,6 +64,16 @@ export function notesAvecOperateur(
   return [texte, `${PREFIXE_OPERATEUR}${nom}`].filter(Boolean).join('\n')
 }
 
+/** Notes sans la mention « Opérateur : … », où qu'elle soit dans la ligne : le reste de la ligne est gardé. */
+export function notesSansOperateur(notes: string | null | undefined): string {
+  return (notes ?? '').split('\n').flatMap((ligne) => {
+    const reste = ligne.replace(/(?:[ \t]*—[ \t]*|^|[ \t]+)Opérateur[ \t]*:[ \t]*[^\s—][^—]*/g, '')
+    if (reste === ligne) return [ligne]
+    const texte = reste.replace(/^[ \t]*—[ \t]*/, '').trim()
+    return texte ? [texte] : []
+  }).join('\n')
+}
+
 interface Personne {
   name: string | null
   email: string | null

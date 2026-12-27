@@ -55,11 +55,13 @@ import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
 import { actionnable, FOCUS_INTERIEUR } from "@/lib/clavier"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
 import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
+import { estTraitementDeLotPrevu, useTraitementLotFait } from "@/components/verger/TraitementLotFait"
 import { delaiTraitementASaisir, type OperationDelai } from "@/lib/verger/delai-traitement"
 
 interface OperationEvent extends LigneCiblee {
   id: number
   arbreId: number | null
+  lotArbresId?: number | null
   type: string
   date: string
   datePrevue: string | null
@@ -72,6 +74,8 @@ interface OperationEvent extends LigneCiblee {
   produit: string | null
   quantite: number | null
   unite: string | null
+  dar?: number | null
+  notes: string | null
   cout: number | null
 }
 
@@ -143,7 +147,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
 
   const [delaiOp, setDelaiOp] = React.useState<OperationDelai | null>(null)
 
-  const handleToggleFait = async (op: OperationEvent) => {
+  const basculerFait = async (op: OperationEvent) => {
     if (!op.fait && !(await confirmerAvantEcheance([op]))) return
     try {
       const res = await fetch(`/api/arbres/operations/${op.id}`, {
@@ -174,6 +178,13 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
     } catch {
       toast({ variant: "destructive", title: "Erreur" })
     }
+  }
+
+  // Traitement prévu sur un lot : le registre se remplit avant de cocher.
+  const { demander: demanderRegistre, dialogue: traitementFait } = useTraitementLotFait<OperationEvent>((op) => void basculerFait(op))
+  const handleToggleFait = (op: OperationEvent) => {
+    if (estTraitementDeLotPrevu(op)) demanderRegistre(op)
+    else void basculerFait(op)
   }
 
   // Build calendar grid. Mémoïsé sur le mois affiché : un tableau recréé à
@@ -234,6 +245,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
   return (
     <Card>
       <DelaiTraitementDialog operation={delaiOp} onClose={() => setDelaiOp(null)} />
+      {traitementFait}
       <CardHeader className="pb-2">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <CardTitle className="text-lg flex items-center gap-2">

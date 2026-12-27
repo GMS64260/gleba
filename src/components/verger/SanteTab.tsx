@@ -65,6 +65,7 @@ import { lireNoterOuverture, requeteNoterSurLot, type TraitementRegistre } from 
 import { cibleDe, lireValeurCible, motifRefusEffectifSaisi, valeurCible, type LigneCiblee } from "@/lib/verger/cible"
 import { ChampCible, lireLotsArbres, lotChoisi, NomCible, PrecisionLot, type LotArbresChoix } from "@/components/verger/ChoixCible"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
+import { notesAvecOperateur } from "@/lib/tracabilite/projection-phyto"
 import { MESSAGE_OBSERVATION_FUTURE, MESSAGE_TRAITEMENT_FUTUR } from "@/lib/interventions/date-realisee"
 import { accepteTraitement, methodeAvecProduit, sansChampsSansObjet, traitementRetire } from "@/lib/tracabilite/champs-observation"
 import { champObligatoireObservation } from "@/lib/tracabilite/conformite-observation-phyto"
@@ -121,7 +122,7 @@ interface OuvertureTraitement extends TraitementRegistre { cible: string; type?:
 const traitementVierge = () => ({
   cible: "",
   effectifConcerne: null as string | null,
-  // Traitement prévu dans Opérations que cet enregistrement solde.
+  // Traitement prévu dans Opérations que cet enregistrement remplace.
   operationPrevueId: "",
   date: todayLocalISO(),
   type: "maladie" as string,
@@ -974,7 +975,12 @@ function Absent({ manque, libelle = "Manquant" }: { manque: boolean; libelle?: s
 }
 
 /** Date à venir refusée : un fait se date d'aujourd'hui au plus tard, un traitement prévu se planifie. */
-function DateAVenir({ id, traitement, surLot, onPlanifier }: { id: string; traitement: boolean; surLot: boolean; onPlanifier: (() => void) | null }) {
+function DateAVenir({ id, traitement, surLot, dejaPrevu = false, onPlanifier }: { id: string; traitement: boolean; surLot: boolean; dejaPrevu?: boolean; onPlanifier: (() => void) | null }) {
+  if (dejaPrevu) return (
+    <p id={id} role="alert" className="mt-1.5 text-sm text-red-700">
+      Un traitement fait se date au plus tard aujourd’hui. Celui-ci est déjà prévu dans Opérations : fermez ce formulaire, il y reste.
+    </p>
+  )
   return (
     <div id={id} role="alert" className="mt-1.5 space-y-2 text-sm text-red-700">
       <p>{!traitement ? MESSAGE_OBSERVATION_FUTURE : surLot ? MESSAGE_TRAITEMENT_FUTUR.replace("Interventions", "Opérations") : MESSAGE_TRAITEMENT_FUTUR}</p>
@@ -1043,14 +1049,14 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
   // chaque saisie de la surface ou du L/ha, sauf si l'utilisateur a saisi son
   // propre total (sa valeur prime alors, on ne l'écrase pas).
   const bouillieSaisieManuellement = React.useRef(false)
+  const totalBouillie = (f: { surfaceTraiteeHa?: string; volumeBouillieLHa?: string }): string | null => {
+    const surface = parseFloat(f.surfaceTraiteeHa ?? ""), lha = parseFloat(f.volumeBouillieLHa ?? "")
+    return surface > 0 && lha > 0 && Number.isFinite(surface * lha) ? String(Math.round(surface * lha * 10) / 10) : null
+  }
   const majBouillie = <T extends { surfaceTraiteeHa: string; volumeBouillieLHa: string; volumeBouillieLTotal: string }>(f: T): T => {
     if (bouillieSaisieManuellement.current) return f
-    const surface = parseFloat(f.surfaceTraiteeHa)
-    const lha = parseFloat(f.volumeBouillieLHa)
-    if (Number.isFinite(surface) && Number.isFinite(lha) && surface > 0 && lha > 0) {
-      return { ...f, volumeBouillieLTotal: String(Math.round(surface * lha * 10) / 10) }
-    }
-    return f
+    const total = totalBouillie(f)
+    return total === null ? f : { ...f, volumeBouillieLTotal: total }
   }
   const dateAVenir = addForm.date > todayLocalISO()
   const [addWeather, setAddWeather] = React.useState<WeatherData>(EMPTY_WEATHER)
@@ -1081,20 +1087,28 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
     void chargerLots().then(setLots)
   }, [])
   const lot = lotChoisi(lots, addForm.cible)
+  const viderTraitement = React.useCallback(() => {
+    bouillieSaisieManuellement.current = false
+    setAddForm(traitementVierge())
+    setAddWeather(EMPTY_WEATHER)
+    setAddEpi([])
+  }, [])
 
   // Traitement demandé pour un lot : le formulaire s'ouvre, ce lot déjà choisi.
   React.useEffect(() => {
     if (!ouverture) return
     const { effectifConcerne, type, methodeTraitement, ...connus } = ouverture
     const vierge = traitementVierge()
-    bouillieSaisieManuellement.current = Boolean(connus.volumeBouillieLTotal)
+    viderTraitement()
+    // Un total égal au calcul suit encore la surface ; un autre a été saisi à la main.
+    bouillieSaisieManuellement.current = Boolean(connus.volumeBouillieLTotal) && Number(connus.volumeBouillieLTotal) !== Number(totalBouillie(connus))
     setAddForm({
       ...vierge, ...connus, effectifConcerne: effectifConcerne || null, type: type === "ravageur" ? "ravageur" : "maladie",
       methodeTraitement: methodeTraitement || vierge.methodeTraitement,
     })
     setShowAddDialog(true)
     onOuverte()
-  }, [ouverture, onOuverte])
+  }, [ouverture, onOuverte, viderTraitement])
 
   const openEdit = (obs: Observation) => {
     setEditingObs(obs)
@@ -1213,7 +1227,8 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
           // le registre général (QA cmvgeltj1, src/lib/tracabilite/projection-phyto.ts).
           operateurId: null,
           operateurNom: (certiphyto && addForm.operateurNom.trim()) || null,
-          notes: addForm.notes.trim() || null,
+          // Sans Certiphyto, le champ Opérateur ne s'affiche pas : un nom déjà connu reste en notes, où le registre le lit.
+          notes: certiphyto ? addForm.notes.trim() || null : notesAvecOperateur(addForm.notes, addForm.operateurNom),
           zntDistanceM: addForm.zntDistanceM || null,
           zntRespectee: addForm.zntRespectee,
           ...(certiphyto ? { ...addWeather, epiPortes: addEpi } : {}),
@@ -1221,9 +1236,7 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
       })
       if (res.ok) {
         setShowAddDialog(false)
-        setAddForm(traitementVierge())
-        setAddWeather(EMPTY_WEATHER)
-        setAddEpi([])
+        viderTraitement()
         toast({ title: "Traitement enregistré" })
         void recharger()
         setVersionCuivre((v) => v + 1)
@@ -1312,7 +1325,12 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
       {/* Bouton ajouter */}
       {peutEcrire && (
         <div className="flex justify-end">
-          <Button onClick={() => setShowAddDialog(true)} size="sm" className="bg-amber-600 hover:bg-amber-700">
+          <Button size="sm" className="bg-amber-600 hover:bg-amber-700"
+            onClick={() => {
+              // Une saisie interrompue se retrouve ; pas celle d'une tâche prévue, qu'un autre traitement remplacerait.
+              if (addForm.operationPrevueId) viderTraitement()
+              setShowAddDialog(true)
+            }}>
             <Plus className="h-4 w-4 mr-1" />
             Ajouter un traitement
           </Button>
@@ -1543,7 +1561,7 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
               </div>
             </div>
             {dateAVenir && (
-              <DateAVenir id="sante-date-2-erreur" traitement surLot={lot !== undefined}
+              <DateAVenir id="sante-date-2-erreur" traitement surLot={lot !== undefined} dejaPrevu={addForm.operationPrevueId !== ""}
                 onPlanifier={addForm.cible ? () => planifierTraitement(router, addForm) : null} />
             )}
             {lot && (

@@ -151,11 +151,13 @@ export async function PUT(request: NextRequest, { params }: Params) {
       if (!decochee && ((body.fait === true && !existing.fait) || body.date)) exigerLotEnPlace(existing.lotArbres, nouvelleDate ?? existing.date)
       // Un travail prévu sur un lot prend l'effectif du jour où il est fait.
       const effectifConcerne = existing.lotArbres && body.effectifConcerne != null
+        // Décoché, il reprend le nombre prévu, même si le lot a perdu des arbres depuis.
+        && !(decochee && Number.isInteger(body.effectifConcerne) && body.effectifConcerne > 0)
         ? lireEffectifConcerne(body.effectifConcerne, existing.lotArbres.effectif, existing.effectifConcerne)
         : body.fait === true && !existing.fait && existing.lotArbres
         ? effectifRealise(existing.effectifConcerne, existing.lotArbres.effectif)
         // Décoché, le travail redevient prévu pour tout le lot.
-        : decochee && body.effectifConcerne === null ? null
+        : decochee && existing.lotArbres && body.effectifConcerne !== undefined ? body.effectifConcerne
         : existing.effectifConcerne
       // Traitement réalisé : contexte du registre figé quand il le DEVIENT
       // (tâche cochée, type changé en traitement), ou s'il ne l'a jamais été

@@ -16,9 +16,9 @@ const PARAM_PREVU = 'prevu'
 const CHAMPS_PREVUS = ['datePrevue', 'type', 'description', 'produit', 'natureProduit', 'dar', 'quantite', 'unite', 'notes', 'effectifConcerne'] as const
 export type OperationPrevue = Partial<Record<(typeof CHAMPS_PREVUS)[number], string>>
 
-/** Traitement à porter au registre, repris d'Opérations. `operationPrevueId` : la tâche que l'enregistrement solde. */
+/** Traitement à porter au registre, repris d'Opérations. `operationPrevueId` : la tâche que l'enregistrement remplace. */
 const CHAMPS_REGISTRE = [
-  'date', 'effectifConcerne', 'diagnostic', 'traitement', 'methodeTraitement', 'produit', 'numAMM', 'doseAppliquee', 'uniteDose', 'dar',
+  'date', 'type', 'effectifConcerne', 'diagnostic', 'traitement', 'methodeTraitement', 'produit', 'numAMM', 'doseAppliquee', 'uniteDose', 'dar',
   'surfaceTraiteeHa', 'volumeBouillieLHa', 'volumeBouillieLTotal', 'zntDistanceM', 'certiphytoNum', 'operateurNom', 'notes', 'operationPrevueId',
 ] as const
 export type TraitementRegistre = Partial<Record<(typeof CHAMPS_REGISTRE)[number], string>>

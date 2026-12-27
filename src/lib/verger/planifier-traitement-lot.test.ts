@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { lireNoterOuverture, requeteNoterSurLot } from './noter-sur-lot'
 import { traitementPourRegistre, traitementPrevuSurLot } from './planifier-traitement'
+import { corpsNouvelleOperation, saisieOperationVierge } from './saisie-operation'
 
 const saisie = {
   effectifConcerne: '12', date: '2027-03-10', diagnostic: 'Tavelure', symptome: '', methodeTraitement: 'chimique_cuivre', traitement: 'Pulvérisation', notes: 'Côté nord',
@@ -39,9 +40,36 @@ describe('traitement prévu sur un lot', () => {
     })
   })
 
+  it('un ravageur reste un ravageur', () => {
+    const repris = traitementPourRegistre(versOperation(traitementPrevuSurLot({ ...saisie, type: 'ravageur', diagnostic: 'Carpocapse' })), '2027-03-11')
+    expect(lireNoterOuverture(`?${requeteNoterSurLot('', 'sante', 3, repris)}`).traitement).toMatchObject({ type: 'ravageur', diagnostic: 'Carpocapse', notes: 'Côté nord' })
+    expect(traitementPrevuSurLot({ ...saisie, type: 'maladie' }).notes).not.toContain('Type de cible')
+  })
+
+  it.each([
+    ['Certiphyto', { certiphytoNum: 'FICTIF-1' }, {}],
+    ['N° AMM', { numAMM: '2210548' }, { certiphytoNum: '', zntDistanceM: '', surfaceTraiteeHa: '', volumeBouillieLHa: '', volumeBouillieLTotal: '' }],
+    ['surface', { surfaceTraiteeHa: '0.4' }, { certiphytoNum: '', zntDistanceM: '', volumeBouillieLHa: '', volumeBouillieLTotal: '' }],
+    ['ZNT', { zntDistanceM: '5' }, { certiphytoNum: '' }],
+  ])('opérateur ajouté dans Opérations au bout de la ligne « %s » : la mention et la note restent entières', (_nom, attendu, vides) => {
+    const { notes } = traitementPrevuSurLot({ ...saisie, operateurNom: '', ...vides })
+    // Même composition que `corpsNouvelleOperation` (saisie-operation.ts).
+    const corps = corpsNouvelleOperation({ ...saisieOperationVierge('2027-03-10'), type: 'traitement', notes: notes!, operateur: 'Nom Fictif' }, { arbreId: null, lotArbresId: 3 }, null, { meteo: {}, materiel: [] } as never)
+    expect(corps.notes).toContain(' — Opérateur : Nom Fictif')
+    expect(traitementPourRegistre({ description: 'Tavelure', produit: 'Produit fictif', quantite: null, unite: null, notes: corps.notes as string }, '2027-03-11')).toMatchObject({ ...attendu, operateurNom: 'Nom Fictif', notes: 'Côté nord' })
+  })
+
+  it('une note libre n’est pas mangée, avec un opérateur ou un libellé qui ressemble', () => {
+    const lire = (notes: string) => traitementPourRegistre({ description: null, produit: null, quantite: null, unite: null, notes }, '2027-03-11')
+    expect(lire('Traiter tôt le matin — Opérateur : Nom Fictif')).toMatchObject({ notes: 'Traiter tôt le matin', operateurNom: 'Nom Fictif' })
+    expect(lire('Méthode : au pistolet\n— rang du haut')).toMatchObject({ notes: 'Méthode : au pistolet\n— rang du haut', methodeTraitement: '', operateurNom: '' })
+  })
+
   it('action mécanique : ni produit ni mention phytosanitaire', () => {
     const prevu = traitementPrevuSurLot({ ...saisie, methodeTraitement: 'mecanique_manuel', diagnostic: '' })
-    expect(prevu).toMatchObject({ description: 'Pulvérisation', notes: 'Côté nord\nMéthode : Mécanique / Manuel' })
+    expect(prevu).toMatchObject({ description: 'Pulvérisation', notes: 'Côté nord\nAction prévue : Pulvérisation\nMéthode : Mécanique / Manuel' })
     expect(prevu).not.toHaveProperty('produit')
+    // L'action n'est pas la cible visée.
+    expect(traitementPourRegistre({ id: 9, description: prevu.description!, produit: null, quantite: null, unite: null, notes: prevu.notes! }, '2027-03-11')).toMatchObject({ diagnostic: '', traitement: 'Pulvérisation', methodeTraitement: 'mecanique_manuel', notes: 'Côté nord' })
   })
 })
