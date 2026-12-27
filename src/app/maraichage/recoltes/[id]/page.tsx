@@ -29,6 +29,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
 import { lireConflitVersion, useVersionFiche } from "@/hooks/use-version-fiche"
+import { EtiquettesCaisses } from "@/components/etiquettes/EtiquettesCaisses"
 import { BoutonPartagerRecolte } from "@/components/avis/PartagerRecolte"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import {
@@ -62,6 +63,8 @@ export default function EditRecoltePage() {
     especeNom?: string
     /** null : lot d'inventaire, né d'un comptage du stock. */
     cultureId: number | null
+    /** Quantité enregistrée, celle des étiquettes (pas la saisie en cours). */
+    quantite: number
     /**
      * Unité FIGÉE sur la récolte à sa saisie (kg, tige, pièce, botte ; null =
      * kg). La quantité se modifie dans cette unité : « Quantité (kg) » en dur
@@ -94,6 +97,7 @@ export default function EditRecoltePage() {
           especeId: data.especeId,
           especeNom: data.espece?.nom ?? data.especeId,
           cultureId: data.cultureId,
+          quantite: data.stockDisponibleCommercial ?? data.quantite ?? 0,
           unite:
             typeof data.unite === "string" && (UNITES_QUANTITE as readonly string[]).includes(data.unite)
               ? (data.unite as UniteQuantite)
@@ -256,7 +260,17 @@ export default function EditRecoltePage() {
 
       {/* Form */}
       <main className="container mx-auto px-4 py-6 max-w-md">
-        <div className="mb-4 flex justify-end"><BoutonPartagerRecolte recolteId={Number(recolteId)} /></div>
+        <div className="mb-4 flex flex-wrap justify-end gap-2">
+          {recolteInfo && (
+            <EtiquettesCaisses
+              api={`/api/recoltes/${recolteId}`}
+              quantite={recolteInfo.quantite}
+              nom={recolteInfo.especeNom ?? recolteInfo.especeId}
+              className="min-h-10"
+            />
+          )}
+          <BoutonPartagerRecolte recolteId={Number(recolteId)} />
+        </div>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} onChange={() => setSubmitError(null)} className="space-y-6">
             <ZoneSaisie espace="space-y-6">

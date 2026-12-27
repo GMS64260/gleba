@@ -18,6 +18,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { dispositionDocument } from "@/lib/http/disposition-fichier"
+import { origineInstance } from "@/lib/http/origine"
 import { requireAuthApi } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
 import PDFDocument from "pdfkit"
@@ -27,15 +28,6 @@ import { TYPES_ARBRE_FRUITIERS } from "@/lib/verger/types-arbre"
 const ROWS = 3
 const COLS = 2
 const MAX_ARBRES = 60 // 10 pages d'étiquettes max
-
-function getOrigin(request: NextRequest): string {
-  return (
-    (process.env.APP_URL && process.env.APP_URL.replace(/\/$/, "")) ||
-    (process.env.NEXTAUTH_URL && process.env.NEXTAUTH_URL.replace(/\/$/, "")) ||
-    request.headers.get("origin") ||
-    `https://${request.headers.get("host") ?? "gleba.fr"}`
-  )
-}
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -86,7 +78,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Aucun arbre à étiqueter" }, { status: 404 })
   }
 
-  const origin = getOrigin(request)
+  const origin = origineInstance(request)
 
   // Pré-générer les QR codes en parallèle.
   const qrBuffers = await Promise.all(

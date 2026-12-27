@@ -15,6 +15,7 @@ import { getISOWeek } from "date-fns"
 import { projeterPlanche } from "@/components/garden/garden3d/projection"
 import type { Arbre3D, Garden3DData, Objet3D, Planche3D } from "@/components/garden/garden3d/types"
 import { rangJourAnnee } from "@/lib/dates/jours-civils"
+import { nomDuFruit } from "@/lib/verger/nom-fruit"
 
 import instantane from "./ferme-demo.json"
 
@@ -183,17 +184,8 @@ export function travauxDeLaSemaine(jour: number): Travaux {
   return {
     semis: unique(instantane.cultures.filter((c) => dans(c.semis)).map((c) => c.espece)),
     plantations: unique(instantane.cultures.filter((c) => dans(c.plantation)).map((c) => c.espece)),
-    recoltes: unique([...enRecolte.map((c) => c.espece), ...recoltesVerger.map((a) => FRUITS[a.espece] ?? a.espece)]),
+    recoltes: unique([...enRecolte.map((c) => c.espece), ...recoltesVerger.map((a) => nomDuFruit(a.espece))]),
   }
-}
-
-const FRUITS: Record<string, string> = {
-  Pommier: "Pommes",
-  Poirier: "Poires",
-  Prunier: "Prunes",
-  Cerisier: "Cerises",
-  Figuier: "Figues",
-  Noyer: "Noix",
 }
 
 export interface FichePlanche {
