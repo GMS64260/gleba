@@ -85,7 +85,7 @@ export const contenuDocumentSchema = z.object({
     ctx.addIssue({ code: 'custom', path: ['categorieOperation'], message: 'Un bon de livraison concerne des biens' })
   }
 })
-export const creationDocumentSchema = z.object({ cle: z.string().uuid(), contenu: contenuDocumentSchema }).strict()
+export const creationDocumentSchema = z.object({ cle: z.string().uuid(), contenu: contenuDocumentSchema, commandeId: z.string().min(1).max(80).optional() }).strict()
 // `confirmerLaitEcarte` : sortie confirmée d'un fromage au lait écarté (422
 // FROMAGE_LAIT_ECARTE, revue du 2026-12-19). `confirmerStockPromis` : sortie
 // confirmée d'un stock promis à la boutique (422 STOCK_PROMIS_BOUTIQUE).

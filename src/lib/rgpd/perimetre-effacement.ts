@@ -390,6 +390,8 @@ export const PERIMETRE_EFFACEMENT = {
   CaisseVerrouStockNet: effacer('stocks', 'Ligne de sérialisation du plafond de stock, sans donnée métier.'),
 
   // Commerce et comptabilité
+  CommandeClient: effacer('commerce', 'Commandes de clients à livrer : une promesse, pas une pièce comptable.'),
+  LigneCommandeClient: effacer('commerce', 'Produits d’une commande.', { rattachement: 'parent', parent: 'CommandeClient' }),
   Client: { ...COMPTA, domaine: 'commerce', motif: 'Acheteurs mentionnés sur les pièces.', condition: 'Seules les fiches liées à une pièce conservée ; les autres sont effacées. Clé SET NULL depuis les pièces, mais ville, pays et courriel de l’acheteur sont encore relus sur la fiche.', aValider: 'Quand l’instantané acheteur sera complet sur la pièce, effacer toutes les fiches clients ?' },
   Facture: { ...COMPTA, domaine: 'comptabilite', motif: 'Factures, avoirs et acomptes émis.' },
   LigneFacture: { ...COMPTA, domaine: 'comptabilite', rattachement: 'parent', parent: 'Facture', motif: 'Lignes de facture.' },

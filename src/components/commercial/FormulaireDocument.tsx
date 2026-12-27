@@ -14,13 +14,16 @@ import { aujourdhuiPiece, dateIsoFacture } from '@/lib/facture-regles'
 import { optionsClients, type FicheAChoisir } from '@/lib/comptabilite/rattachement-client'
 import { ChoisirStock, prixHTDuStock } from './ChoisirStock'
 import type { ArticleStockCommercial, TypeStockCommercial } from '@/lib/commercial/stock-types'
+import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
+import type { CommandeVue } from '@/lib/commandes/service'
 import type { DocumentVue } from './DocumentsCommerciaux'
 
 interface ClientVue extends FicheAChoisir { exonererTVA: boolean }
 const nouvelleLigne = () => ({ cle: crypto.randomUUID(), description: '', quantite: '1', unite: 'kg', prixUnitaire: '', tauxTVA: '5.5', articleStockType: null as TypeStockCommercial | null, articleStockId: null as string | null })
 
-export function FormulaireDocument({ type, initial, copie, preselection, onSauver, onFermer }: {
-  preselection?: string; type: 'devis' | 'livraison'; initial?: DocumentVue; copie?: boolean;
+export function FormulaireDocument({ type, initial, commande, copie, preselection, onSauver, onFermer }: {
+  /** Commande à livrer (#14) : son client, son jour et ses produits préremplissent le bon. */
+  commande?: CommandeVue; preselection?: string; type: 'devis' | 'livraison'; initial?: DocumentVue; copie?: boolean;
   onSauver: (contenu: ContenuDocument) => Promise<void>; onFermer: () => void;
 }) {
   const [clients, setClients] = React.useState<ClientVue[]>([])
@@ -28,9 +31,11 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
   const [devise, setDevise] = React.useState('EUR')
   const [charge, setCharge] = React.useState(true)
   const [erreur, setErreur] = React.useState('')
-  const [clientId, setClientId] = React.useState(String(initial?.clientId || ''))
+  const [clientId, setClientId] = React.useState(String((initial ?? commande)?.clientId || ''))
   const [adresseLivraison, setAdresseLivraison] = React.useState(initial?.adresseLivraison || '')
-  const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, prixUnitaire: String(l.prixUnitaire), tauxTVA: String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId })) || [nouvelleLigne()])
+  const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, prixUnitaire: String(l.prixUnitaire), tauxTVA: String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId })) || commande?.lignes.map((l) => ({ ...nouvelleLigne(), description: l.produit, quantite: String(l.quantite), unite: libelleUniteQuantite(l.unite, 1) })) || [nouvelleLigne()])
+  // Bon né d'une commande (#14) : ses lignes attendent leur lot.
+  const deCommande = type === 'livraison' && (!!commande || (!copie && !!initial?.commandeClient))
   const verrou = React.useRef(false)
   const [sauve, setSauve] = React.useState(false)
   // Jour de Paris, celui que le serveur compare aux pièces (D312). Une pièce est
@@ -38,7 +43,7 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
   const today = aujourdhuiPiece()
   const jourPiece = (d: string | null | undefined, defaut: string) => (d ? dateIsoFacture(d) : defaut)
   const [dateBrouillon, setDateBrouillon] = React.useState(copie ? today : jourPiece(initial?.date, today))
-  const [dateLivraison, setDateLivraison] = React.useState(copie ? '' : jourPiece(initial?.dateLivraison, ''))
+  const [dateLivraison, setDateLivraison] = React.useState(copie ? '' : jourPiece(initial?.dateLivraison, commande?.dateLivraison ?? ''))
   // Trente jours après « aujourd'hui à Paris », en jours civils.
   const dans30jours = new Date(Date.parse(`${today}T00:00:00Z`) + 30 * 86_400_000).toISOString().slice(0, 10)
   const sansTaxe = factureSansTaxe(regime) || !!clients.find((c) => c.id === Number(clientId))?.exonererTVA
@@ -63,6 +68,17 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
 
   function ajouterStock(a: ArticleStockCommercial) {
     const ligne = { ...nouvelleLigne(), description: a.nom, unite: a.unite, prixUnitaire: prixHTDuStock(a, sansTaxe)?.toString() ?? '', tauxTVA: String(a.tauxTVA), articleStockType: a.type, articleStockId: a.id }
+    // Le lot prend la place de la ligne de la commande : ajouté à côté, le
+    // produit était facturé deux fois. Un lot trop petit laisse le reste à relier.
+    const visee = deCommande ? lignes.find((l) => !l.articleStockId && [a.unite, libelleUniteQuantite(a.unite as UniteQuantite, 1)].includes(l.unite) && l.description && (a.nom === l.description || a.nom.startsWith(`${l.description} · `))) : undefined
+    if (visee) {
+      const demande = nombre(visee.quantite)
+      const pris = a.disponible != null && demande > a.disponible ? a.disponible : demande
+      const reste = Math.round((demande - pris) * 1000) / 1000
+      const liee = { ...ligne, quantite: Number.isFinite(pris) ? String(pris) : visee.quantite, prixUnitaire: visee.prixUnitaire || ligne.prixUnitaire }
+      setLignes((ls) => ls.flatMap((l) => l.cle !== visee.cle ? [l] : reste > 0 ? [liee, { ...l, cle: crypto.randomUUID(), quantite: String(reste) }] : [liee]))
+      return
+    }
     setLignes((ls) => ls.length === 1 && !ls[0].description && !ls[0].articleStockId ? [ligne] : [...ls, ligne])
   }
 
@@ -114,6 +130,7 @@ export function FormulaireDocument({ type, initial, copie, preselection, onSauve
       <div><Label htmlFor={`${l.cle}-tauxTVA`}>TVA</Label><SelectNatif id={`${l.cle}-tauxTVA`} name={`${l.cle}-tauxTVA`} value={sansTaxe ? '0' : l.tauxTVA} onChange={(e) => changerLigne(l.cle, 'tauxTVA', e.target.value)}>{[0, 2.1, 5.5, 10, 20].map((t) => <option key={t} value={t}>{t.toLocaleString('fr-FR')} %</option>)}</SelectNatif></div>
       <div className="flex items-end"><Button type="button" variant="ghost" disabled={lignes.length === 1} onClick={() => setLignes((ls) => ls.filter((v) => v.cle !== l.cle))} aria-label={`Retirer la ligne ${index + 1}`}>Retirer</Button></div>
       {l.articleStockId && <div className="sm:col-span-6"><Button type="button" variant="ghost" size="sm" onClick={() => setLignes((ls) => ls.map((v) => v.cle === l.cle ? { ...v, articleStockType: null, articleStockId: null } : v))}>Passer en ligne libre (sans sortie de stock)</Button></div>}
+      {deCommande && !l.articleStockId && l.description && <p className="text-sm text-amber-800 sm:col-span-6">Cette ligne ne sortira rien de votre stock. Pour la relier, ajoutez ce produit avec « Ajouter depuis mes stocks » : il prendra sa place.</p>}
     </fieldset>)}</div>
     <Button type="button" variant="outline" disabled={lignes.length >= 100} onClick={() => setLignes((ls) => [...ls, nouvelleLigne()])}>Ajouter une ligne</Button>
     <p className="text-right font-medium">HT {argent(totaux.totalHT)} · TVA {argent(totaux.totalTVA)} · TTC {argent(totaux.totalTTC)}</p>

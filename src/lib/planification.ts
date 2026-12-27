@@ -20,7 +20,7 @@ import { assemblerAssociations, semainesRecolteEffectives } from './associations
 import { semainesDeRecolte } from './cultures/fenetre-recolte'
 import { appliquerDecalageItp, decalageItpPourLecteur } from './calendrier-climat'
 import { datesDepuisItp, semaineVersDate } from './cultures/dates-itp'
-import { projectionRecolte } from './recolte/projection'
+import { projectionRecolte, type UniteQuantite } from './recolte/projection'
 import {
   ajouterQuantite,
   arrondirQuantites,
@@ -943,6 +943,8 @@ export interface RecoltesPrevuesDetail {
   /** Mêmes deux populations, toutes unités comprises. */
   projectionCreeesParUnite: QuantiteParUnite
   projectionSuggestionsParUnite: QuantiteParUnite
+  /** Chaque culture créée, avec la période où sa récolte commence et le jour où elle finit. */
+  recoltesCreees: { especeId: string; unite: UniteQuantite; quantite: number; periodeNum: number; fin: string | null }[]
 }
 
 export async function getRecoltesPrevues(
@@ -980,6 +982,7 @@ export async function getRecoltesPrevuesDetail(
   const realisesParCulture = await chargerRealisesParCulture(prisma, userId, [...creeeParId.values()].filter((c) => c.recolteFaite).map((c) => c.id))
   const projectionCreees: QuantiteParUnite = {}
   const projectionSuggestions: QuantiteParUnite = {}
+  const recoltesCreees: RecoltesPrevuesDetail['recoltesCreees'] = []
 
   // Grouper par periode
   const groupedMap = new Map<number, {
@@ -1089,6 +1092,9 @@ export async function getRecoltesPrevuesDetail(
 
     const especeGroup = group.especes.get(key)!
     ajouterQuantite(especeGroup.quantiteParUnite, unite, quantite)
+    if (culture.existante) {
+      recoltesCreees.push({ especeId: key, unite, quantite, periodeNum, fin: creee?.finRecolte ? jourCivilStocke(creee.finRecolte) : null })
+    }
     if (unite === 'kg') especeGroup.quantite += quantite
     especeGroup.surface += surfaceRetenue
   }
@@ -1128,6 +1134,7 @@ export async function getRecoltesPrevuesDetail(
     projectionSuggestionsKg: partKg(suggestions),
     projectionCreeesParUnite: creees,
     projectionSuggestionsParUnite: suggestions,
+    recoltesCreees,
   }
 }
 
