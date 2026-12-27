@@ -50,6 +50,7 @@ import { Combobox } from "@/components/ui/combobox"
 import { useToast } from "@/hooks/use-toast"
 import { nomEspece } from "@/lib/especes/affichage"
 import { confirmDialog } from "@/lib/global-dialog"
+import { EtiquettesCaisses } from "@/components/etiquettes/EtiquettesCaisses"
 import { BoutonPartagerRecolte } from "@/components/avis/PartagerRecolte"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { getAvailableYears } from "@/components/year-selector"
@@ -842,6 +843,11 @@ export default function RecoltesPage() {
                               <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=recolte:${r.id}`}>Préparer un BL</Link>
                               <div className="flex flex-wrap justify-end gap-1">
                                 <BoutonPartagerRecolte recolteId={r.id} />
+                                <EtiquettesCaisses
+                                  api={`/api/recoltes/${r.id}`}
+                                  quantite={r.quantite}
+                                  nom={`${nomEspece({ id: r.especeId, nom: r.espece?.nom })}, ${format(jourLocal(r.date), "dd/MM/yyyy", { locale: fr })}`}
+                                />
                                 <Button variant="outline" size="sm" disabled={r.stockDisponibleCommercial != null} onClick={() => openVenteDialog(r)}>
                                   <Euro className="h-4 w-4 mr-1" />
                                   Vendre
