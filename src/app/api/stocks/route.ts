@@ -97,14 +97,16 @@ export async function PATCH(request: NextRequest) {
 
     // Stock de variété (graines, plants, ou les deux en un seul appel atomique) :
     // un seul chemin d'écriture, validé comme le formulaire variété
-    // (ticket cmv29j6q7). `variete` reçoit `stockGraines` et/ou `stockPlants`.
-    if (type === 'graines' || type === 'plants' || type === 'variete') {
+    // (ticket cmv29j6q7). `variete` reçoit `stockGraines`, `stockNbGraines` et/ou `stockPlants`.
+    if (type === 'graines' || type === 'nbGraines' || type === 'plants' || type === 'variete') {
       const saisie = stockVarieteSchema.safeParse(
         type === 'graines'
           ? { stockGraines: stock ?? null, dateStock: date }
+          : type === 'nbGraines'
+            ? { stockNbGraines: stock ?? null, dateStock: date }
           : type === 'plants'
             ? { stockPlants: stock ?? null, dateStock: date }
-            : { stockGraines: body.stockGraines, stockPlants: body.stockPlants, dateStock: date },
+            : { stockGraines: body.stockGraines, stockNbGraines: body.stockNbGraines, stockPlants: body.stockPlants, dateStock: date },
       )
       if (!saisie.success) {
         const premiere = saisie.error.issues[0]
@@ -210,6 +212,7 @@ export async function GET(request: NextRequest) {
       return userStocks.map(us => ({
         ...champsAffiches(us.variete, userId),
         stockGraines: us.stockGraines,
+        stockNbGraines: us.stockNbGraines,
         stockPlants: us.stockPlants,
         dateStock: us.dateStock,
       }))
@@ -232,6 +235,7 @@ export async function GET(request: NextRequest) {
             where: { userId },
             select: {
               stockGraines: true,
+              stockNbGraines: true,
               stockPlants: true,
               dateStock: true,
             },
@@ -243,6 +247,7 @@ export async function GET(request: NextRequest) {
       return varietes.map(v => ({
         ...champsAffiches(v, userId),
         stockGraines: v.userStocks[0]?.stockGraines ?? null,
+        stockNbGraines: v.userStocks[0]?.stockNbGraines ?? null,
         stockPlants: v.userStocks[0]?.stockPlants ?? null,
         dateStock: v.userStocks[0]?.dateStock ?? null,
       }))

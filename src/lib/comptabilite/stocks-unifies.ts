@@ -56,6 +56,7 @@ import {
 } from '@/lib/elevage/produits-ruche'
 import { TYPES_ARBRE } from '@/lib/verger/types-arbre'
 import { chargerCheptelEnStock } from '@/lib/elevage/stock-cheptel'
+import { accorderGraines } from '@/lib/stocks/affichage-stock-variete'
 
 export interface StockUnifieItem {
   id: string
@@ -104,6 +105,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
         userId,
         OR: [
           { stockGraines: { gt: 0 } },
+          { stockNbGraines: { gt: 0 } },
           { stockPlants: { gt: 0 } },
         ],
       },
@@ -344,6 +346,20 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
         alerteBas: uv.stockGraines < 100,
         valeur,
         valeurMethode: aPreciser && texteSemencesAPreciser(aPreciser, 'valeur inconnue'),
+      })
+    }
+    // Graines comptées à l'unité : indépendantes du poids, ni seuil ni valeur.
+    if (uv.stockNbGraines && uv.stockNbGraines > 0) {
+      stocks.push({
+        id: `variete-nbgraines-${uv.varieteId}`,
+        module: 'potager',
+        categorie: 'Graines',
+        nom: `${uv.variete.nom ?? uv.variete.id} (${uv.variete.espece.nom ?? uv.variete.espece.id})`,
+        stock: uv.stockNbGraines,
+        unite: accorderGraines(uv.stockNbGraines),
+        stockMin: null,
+        alerteBas: false,
+        valeur: null,
       })
     }
     if (uv.stockPlants && uv.stockPlants > 0) {

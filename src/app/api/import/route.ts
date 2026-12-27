@@ -92,6 +92,7 @@ interface ImportData {
     prixGraine?: number | null
     unitePrixGraine?: string | null
     stockGraines?: number | null
+    stockNbGraines?: number | null
     stockPlants?: number | null
     dateStock?: string | null
     bio?: boolean
@@ -346,7 +347,7 @@ export async function POST(request: NextRequest) {
     if (refusFichier) return NextResponse.json({ error: refusFichier }, { status: 400 })
 
     // Avant toute écriture : une dimension négative n'entre pas par l'import (D264).
-    const refusNombres = refusNombresImportes(data)
+    const refusNombres = refusNombresImportes(data, session!.user.role === 'ADMIN')
     if (refusNombres) return NextResponse.json({ error: refusNombres }, { status: 400 })
 
     const userId = session!.user.id
@@ -571,6 +572,7 @@ export async function POST(request: NextRequest) {
         // (ticket cmv29j6q7).
         await enregistrerStockVariete(tx, userId, item.id, {
           stockGraines: item.stockGraines,
+          stockNbGraines: item.stockNbGraines,
           stockPlants: item.stockPlants,
           dateStock: item.dateStock ? new Date(item.dateStock) : undefined,
         })

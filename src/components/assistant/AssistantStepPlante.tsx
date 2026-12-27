@@ -49,6 +49,8 @@ import type { EspeceData, ITPData, VarieteData, CultureData } from "./AssistantD
 import { nomAffichableItp } from "@/lib/itp-label"
 import { nomEspece } from "@/lib/especes/affichage"
 import { especeCorrespondRecherche } from "@/lib/especes/recherche"
+import { accorderGraines } from "@/lib/stocks/affichage-stock-variete"
+import { aDuStock, trierVarietesParStock } from "./stock-assistant"
 import { cn } from "@/lib/utils"
 import { formatNombre } from "@/lib/format-utils"
 
@@ -67,24 +69,6 @@ interface AssistantStepPlanteProps {
   onVarieteChange: (variete: VarieteData | null) => void
   onSkipVarieteChange: (skip: boolean) => void
   onCultureChange: (data: Partial<CultureData>) => void
-}
-
-// ---------------------------------------------------------------------------
-// Helpers (stock)
-// ---------------------------------------------------------------------------
-
-// Stock de l'utilisateur seulement : la colonne de la variété (commune à tous
-// les comptes) n'est plus un stock (ticket cmv29j6q7).
-function getEffectiveGraines(v: VarieteData): number {
-  return v.userStockGraines ?? 0
-}
-
-function getEffectivePlants(v: VarieteData): number {
-  return v.userStockPlants ?? 0
-}
-
-function getTotalStock(v: VarieteData): number {
-  return getEffectiveGraines(v) + getEffectivePlants(v)
 }
 
 // ---------------------------------------------------------------------------
@@ -318,15 +302,7 @@ export function AssistantStepPlante({
         if (!estActuelle()) return
         const raw: VarieteData[] = data.data || []
 
-        // Sort: stock first, then by total descending
-        const sorted = [...raw].sort((a, b) => {
-          const hasA =
-            getEffectiveGraines(a) > 0 || getEffectivePlants(a) > 0 ? 1 : 0
-          const hasB =
-            getEffectiveGraines(b) > 0 || getEffectivePlants(b) > 0 ? 1 : 0
-          if (hasA !== hasB) return hasB - hasA
-          return getTotalStock(b) - getTotalStock(a)
-        })
+        const sorted = trierVarietesParStock(raw)
 
         setVarietes(sorted)
 
@@ -335,7 +311,7 @@ export function AssistantStepPlante({
         // pendant le chargement n'est plus contredite par une variété choisie d'office.
         if (!varieteRef.current && sorted.length > 0 && !skipVarieteRef.current) {
           const best = sorted[0]
-          if (getTotalStock(best) > 0) {
+          if (aDuStock(best)) {
             onVarieteChange(best)
             setAutoSelectedVariete(true)
           }
@@ -887,11 +863,12 @@ export function AssistantStepPlante({
                         onChoisir={handleVarieteSelect}
                       >
                         {(v, isSelected) => {
-                          const stockGraines = getEffectiveGraines(v)
-                          const stockPlants = getEffectivePlants(v)
+                          const stockGraines = v.userStockGraines ?? 0
+                          const nbGraines = v.userStockNbGraines ?? 0
+                          const stockPlants = v.userStockPlants ?? 0
                           const hasGraines = stockGraines > 0
                           const hasPlants = stockPlants > 0
-                          const hasStock = hasGraines || hasPlants
+                          const hasStock = aDuStock(v)
 
                           return (
                               <CardContent className="py-3 px-4">
@@ -957,6 +934,12 @@ export function AssistantStepPlante({
                                           <div className="flex items-center gap-1 text-green-600">
                                             <Package className="h-3 w-3" />
                                             {formatNombre(stockGraines, 3)}g graines
+                                          </div>
+                                        )}
+                                        {nbGraines > 0 && (
+                                          <div className="flex items-center gap-1 text-green-600">
+                                            <Package className="h-3 w-3" />
+                                            {nbGraines.toLocaleString("fr-FR")} {accorderGraines(nbGraines)}
                                           </div>
                                         )}
                                         {hasPlants && (

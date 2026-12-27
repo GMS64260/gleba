@@ -148,3 +148,23 @@ describe('caïeux d une variété mêlant planches avec et sans quantité', () =
     expect((await getBesoinsSemences('moi', 2026))[0]).toMatchObject({ besoinCaieux: 50, besoinPartiel: false, statut: 'LOW' })
   })
 })
+
+describe('stock compté en graines : mêmes graines/g que le besoin', () => {
+  const lire = async (nbGrainesG: number | null, stockGraines: number | null = null, nom = 'Radis') => {
+    m.db.espece.findMany.mockResolvedValue([{ ...espece, nom }])
+    m.db.variete.findMany.mockResolvedValue([{ id: 'radis-var', especeId: 'Radis', nbGrainesG }])
+    m.db.userStockVariete.findMany.mockResolvedValue([{ varieteId: 'radis-var', stockGraines, stockNbGraines: 500, stockPlants: 0, dateStock: null }])
+    return (await getBesoinsSemences('moi', 2026))[0]
+  }
+
+  it('se replie sur la valeur de l espèce quand la variété n en a pas', async () => {
+    expect(await lire(null)).toMatchObject({ stockSource: 'estime', stockActuel: 5, stockNbGraines: 500, aCommander: 35, stockMessage: null })
+  })
+  it('garde la priorité au poids mesuré puis aux graines/g de la variété', async () => {
+    expect(await lire(200)).toMatchObject({ stockSource: 'estime', stockActuel: 2.5 })
+    expect(await lire(null, 12)).toMatchObject({ stockSource: 'mesure', stockActuel: 12 })
+  })
+  it('sans valeur pour la variété ni pour l espèce, le message reste', async () => {
+    expect(await lire(null, null, 'Plante inconnue')).toMatchObject({ stockSource: 'non_convertible', stockActuel: 0, stockMessage: 'graines/g manquant : stock non pris en compte' })
+  })
+})

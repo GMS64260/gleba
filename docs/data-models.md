@@ -286,7 +286,7 @@ Dépenses saisies manuellement.
 
 | Modèle | Table | Clé composite | Champs stock |
 |--------|-------|---------------|--------------|
-| UserStockVariete | `user_stock_varietes` | [userId, varieteId] | stockGraines (g), stockPlants (nb) |
+| UserStockVariete | `user_stock_varietes` | [userId, varieteId] | stockGraines (g), stockNbGraines (nombre de graines comptées, colonne `stock_nb_graines`, indépendant du poids), stockPlants (nb) |
 | UserStockFertilisant | `user_stock_fertilisants` | [userId, fertilisantId] | stock (kg/L), prix |
 | UserStockAliment | `user_stock_aliments` | [userId, alimentId] | stock (kg), stockMin (alerte) |
 | UserStockEspece | `user_stock_especes` | [userId, especeId] | inventaire (kg), objectifAnnuel |

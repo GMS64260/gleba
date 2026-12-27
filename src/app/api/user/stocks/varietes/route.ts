@@ -29,6 +29,7 @@ export async function GET(request: NextRequest) {
         userId,
         OR: [
           { stockGraines: { gt: 0 } },
+          { stockNbGraines: { gt: 0 } },
           { stockPlants: { gt: 0 } },
         ],
       },
@@ -36,6 +37,7 @@ export async function GET(request: NextRequest) {
       select: {
         varieteId: true,
         stockGraines: true,
+        stockNbGraines: true,
         stockPlants: true,
         uniteStock: true,
         dateStock: true,
