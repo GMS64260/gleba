@@ -1,6 +1,7 @@
 import { verifierReferencesCampagne, masquerReferencesCampagnes } from "@/lib/verger/references-campagne"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { lireNombresCampagne } from "@/lib/verger/saisie-campagne"
+import { champsFruitiers } from "@/lib/verger/champs-fruitiers"
 /**
  * API Routes pour les Campagnes de plantation (replantation forestière, haie, agroforesterie, verger)
  * GET /api/arbres/campagnes - Liste
@@ -128,9 +129,7 @@ export async function POST(request: NextRequest) {
         objectifs: body.objectifs || null,
         notes: body.notes || null,
         // PROMPT 09 — Spécificités verger fruitier (NULL pour les autres types).
-        porteGreffeId: body.porteGreffeId || null,
-        typePlant: body.typePlant || null,
-        conduite: body.conduite || null,
+        ...champsFruitiers(body.typeFormation, body),
         labelProvenance: body.labelProvenance || null,
       },
     })

@@ -130,7 +130,8 @@ interface PollinisationData {
       compatibilite?: string | null
       notes?: string | null
       // QA cmvgee5s9 — motif quand les floraisons démentent l'association, sinon null.
-      floraisonIncompatible?: string | null
+      /** Ce qui dément l’association aujourd’hui (espèce, variété, ploïdie, floraison), ou null. */
+      motifRevision?: string | null
     }[]
     // Associations que les floraisons ne démentent pas (calculé par le serveur).
     nombrePollinisateursValides?: number
@@ -636,8 +637,8 @@ function ObservationsSubTab() {
                 </SelectNatif>
               </div>
               <div>
-                <Label>Date</Label>
-                <Input type="date" value={formData.date} onChange={(e) => setFormData({ ...formData, date: e.target.value })} />
+                <Label htmlFor="sante-date">Date</Label>
+                <Input id="sante-date" type="date" value={formData.date} onChange={(e) => setFormData({ ...formData, date: e.target.value })} />
               </div>
             </div>
             <div className="grid grid-cols-3 gap-4">
@@ -667,9 +668,9 @@ function ObservationsSubTab() {
                 </SelectNatif>
               </div>
               <div>
-                <Label>Gravité</Label>
+                <Label htmlFor="sante-gravite">Gravité</Label>
                 <Select value={formData.gravite} onValueChange={(v) => setFormData({ ...formData, gravite: v })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="sante-gravite"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {GRAVITES.map((g) => (
                       <SelectItem key={g.value} value={g.value}>{g.label}</SelectItem>
@@ -678,9 +679,9 @@ function ObservationsSubTab() {
                 </Select>
               </div>
               <div>
-                <Label>Organe</Label>
+                <Label htmlFor="sante-organe">Organe</Label>
                 <Select value={formData.organe} onValueChange={(v) => setFormData({ ...formData, organe: v })}>
-                  <SelectTrigger><SelectValue placeholder="— Choisir un organe (optionnel) —" /></SelectTrigger>
+                  <SelectTrigger id="sante-organe"><SelectValue placeholder="— Choisir un organe (optionnel) —" /></SelectTrigger>
                   <SelectContent>
                     {ORGANES.map((o) => (
                       <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
@@ -692,9 +693,9 @@ function ObservationsSubTab() {
             {/* PROMPT 11 LOT D — Champs PBI (Production Bio Intégrée) */}
             <div className="grid grid-cols-3 gap-4">
               <div>
-                <Label>Stade phénologique (BBCH)</Label>
+                <Label htmlFor="sante-stade-phenologique">Stade phénologique (BBCH)</Label>
                 <Select value={formData.stadeBBCH} onValueChange={(v) => setFormData({ ...formData, stadeBBCH: v })}>
-                  <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+                  <SelectTrigger id="sante-stade-phenologique"><SelectValue placeholder="—" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="BBCH 00 - Dormance">BBCH 00 — Dormance</SelectItem>
                     <SelectItem value="BBCH 03 - Gonflement bourgeons">BBCH 03 — Gonflement bourgeons</SelectItem>
@@ -712,8 +713,9 @@ function ObservationsSubTab() {
                 </Select>
               </div>
               <div>
-                <Label>% organes touchés ({formData.pctOrganesTouches || 0}%)</Label>
+                <Label htmlFor="sante-organes-touches">% organes touchés ({formData.pctOrganesTouches || 0}%)</Label>
                 <input
+                  id="sante-organes-touches"
                   type="range"
                   min={0}
                   max={100}
@@ -724,7 +726,7 @@ function ObservationsSubTab() {
                 />
               </div>
               <div>
-                <Label>Photo</Label>
+                <p className="text-sm font-medium">Photo</p>
                 <ImageUploader
                   value={formData.photoUrl}
                   onChange={(url) => setFormData({ ...formData, photoUrl: url || "" })}
@@ -735,12 +737,12 @@ function ObservationsSubTab() {
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Symptômes</Label>
-                <Input value={formData.symptome} onChange={(e) => setFormData({ ...formData, symptome: e.target.value })} placeholder="Ex: Taches brunes sur feuilles" />
+                <Label htmlFor="sante-symptomes">Symptômes</Label>
+                <Input id="sante-symptomes" value={formData.symptome} onChange={(e) => setFormData({ ...formData, symptome: e.target.value })} placeholder="Ex: Taches brunes sur feuilles" />
               </div>
               <div>
-                <Label>Diagnostic</Label>
-                <Input value={formData.diagnostic} onChange={(e) => setFormData({ ...formData, diagnostic: e.target.value })} placeholder="Ex: Tavelure" />
+                <Label htmlFor="sante-diagnostic">Diagnostic</Label>
+                <Input id="sante-diagnostic" value={formData.diagnostic} onChange={(e) => setFormData({ ...formData, diagnostic: e.target.value })} placeholder="Ex: Tavelure" />
               </div>
             </div>
 
@@ -756,13 +758,13 @@ function ObservationsSubTab() {
                 <CardContent className="space-y-3">
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <Label>Méthode</Label>
+                      <Label htmlFor="sante-methode">Méthode</Label>
                       {/* Les méthodes chimiques exigent les champs réglementaires
                           (arrêté du 4 mai 2017 modifié) absents de ce dialog : elles se
                           saisissent dans le Registre phyto, sinon l'API renvoie
                           systématiquement un 400. */}
                       <Select value={formData.methodeTraitement} onValueChange={(v) => setFormData({ ...formData, methodeTraitement: v })}>
-                        <SelectTrigger><SelectValue placeholder="Choisir la méthode" /></SelectTrigger>
+                        <SelectTrigger id="sante-methode"><SelectValue placeholder="Choisir la méthode" /></SelectTrigger>
                         <SelectContent>
                           {METHODES_TRAITEMENT.filter(
                             (m) => !methodeExigeCertiphyto(m.slug) || m.slug === formData.methodeTraitement
@@ -777,8 +779,8 @@ function ObservationsSubTab() {
                       </p>
                     </div>
                     <div>
-                      <Label>Action réalisée</Label>
-                      <Input value={formData.traitement} onChange={(e) => setFormData({ ...formData, traitement: e.target.value })} placeholder="Ex: Pulvérisation, taille sanitaire, piège..." />
+                      <Label htmlFor="sante-action-realisee">Action réalisée</Label>
+                      <Input id="sante-action-realisee" value={formData.traitement} onChange={(e) => setFormData({ ...formData, traitement: e.target.value })} placeholder="Ex: Pulvérisation, taille sanitaire, piège..." />
                     </div>
                   </div>
                   {/* Champs produit/dose visibles pour toute méthode impliquant un
@@ -790,18 +792,18 @@ function ObservationsSubTab() {
                     <>
                       <div className="grid grid-cols-2 gap-4">
                         <div>
-                          <Label>Produit</Label>
-                          <Input value={formData.produit} onChange={(e) => setFormData({ ...formData, produit: e.target.value })} placeholder="Nom commercial" />
+                          <Label htmlFor="sante-produit">Produit</Label>
+                          <Input id="sante-produit" value={formData.produit} onChange={(e) => setFormData({ ...formData, produit: e.target.value })} placeholder="Nom commercial" />
                         </div>
                         {/* Biocontrôle sous AMM : l'AMM figure au registre (arrêté du
                             24 décembre 2025, annexe I) sans bloquer la saisie. */}
                         {estMethodeProduitPhytopharmaceutique(formData.methodeTraitement) && (
                           <div>
-                            <Label>
+                            <Label htmlFor="sante-n-amm">
                               N° AMM{" "}
                               {methodeExigeCertiphyto(formData.methodeTraitement) && <span className="text-red-600">*</span>}
                             </Label>
-                            <Input
+                            <Input id="sante-n-amm"
                               value={formData.numAMM}
                               onChange={(e) => setFormData({ ...formData, numAMM: e.target.value })}
                               placeholder="Ex: 2210548"
@@ -812,13 +814,13 @@ function ObservationsSubTab() {
                       </div>
                       <div className="grid grid-cols-3 gap-4">
                         <div>
-                          <Label>Dose</Label>
-                          <ChampNombre step="0.01" value={formData.doseAppliquee} onChange={(e) => setFormData({ ...formData, doseAppliquee: e.target.value })} />
+                          <Label htmlFor="sante-dose">Dose</Label>
+                          <ChampNombre id="sante-dose" step="0.01" value={formData.doseAppliquee} onChange={(e) => setFormData({ ...formData, doseAppliquee: e.target.value })} />
                         </div>
                         <div>
-                          <Label>Unité</Label>
+                          <Label htmlFor="sante-unite">Unité</Label>
                           <Select value={formData.uniteDose} onValueChange={(v) => setFormData({ ...formData, uniteDose: v })}>
-                            <SelectTrigger><SelectValue placeholder="Choisir" /></SelectTrigger>
+                            <SelectTrigger id="sante-unite"><SelectValue placeholder="Choisir" /></SelectTrigger>
                             <SelectContent>
                               <SelectItem value="L/ha">L/ha</SelectItem>
                               <SelectItem value="kg/ha">kg/ha</SelectItem>
@@ -836,8 +838,8 @@ function ObservationsSubTab() {
             )}
 
             <div>
-              <Label>Notes</Label>
-              <Textarea value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} rows={2} />
+              <Label htmlFor="sante-notes">Notes</Label>
+              <Textarea id="sante-notes" value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} rows={2} />
             </div>
             {rectificationPhyto && (
               <MotifRectificationField value={formData.motif} onChange={(motif) => setFormData({ ...formData, motif })} />
@@ -1520,9 +1522,9 @@ function RegistrePhytoSubTab() {
           <form onSubmit={handleEditSubmit} className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Méthode</Label>
+                <Label htmlFor="sante-methode-2">Méthode</Label>
                 <Select value={editForm.methodeTraitement} onValueChange={(v) => setEditForm({ ...editForm, methodeTraitement: v })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="sante-methode-2"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {METHODES_TRAITEMENT.map((m) => (
                       <SelectItem key={m.slug} value={m.slug}>{m.label}</SelectItem>
@@ -1531,8 +1533,8 @@ function RegistrePhytoSubTab() {
                 </Select>
               </div>
               <div>
-                <Label>Action réalisée</Label>
-                <Input value={editForm.traitement} onChange={(e) => setEditForm({ ...editForm, traitement: e.target.value })} placeholder="Ex: Pulvérisation, taille sanitaire, piège..." />
+                <Label htmlFor="sante-action-realisee-2">Action réalisée</Label>
+                <Input id="sante-action-realisee-2" value={editForm.traitement} onChange={(e) => setEditForm({ ...editForm, traitement: e.target.value })} placeholder="Ex: Pulvérisation, taille sanitaire, piège..." />
               </div>
             </div>
             {editForm.methodeTraitement &&
@@ -1542,26 +1544,26 @@ function RegistrePhytoSubTab() {
               <>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <Label>Produit{champObligatoireObservation(editForm.methodeTraitement, "produitPhyto") && <span className="text-red-600"> *</span>}</Label>
-                    <Input value={editForm.produit} onChange={(e) => setEditForm({ ...editForm, produit: e.target.value })} placeholder="Nom commercial" />
+                    <Label htmlFor="sante-produit-2">Produit{champObligatoireObservation(editForm.methodeTraitement, "produitPhyto") && <span className="text-red-600"> *</span>}</Label>
+                    <Input id="sante-produit-2" value={editForm.produit} onChange={(e) => setEditForm({ ...editForm, produit: e.target.value })} placeholder="Nom commercial" />
                   </div>
                   {estMethodeProduitPhytopharmaceutique(editForm.methodeTraitement) && (
                     <div>
-                      <Label>N° AMM{" "}
+                      <Label htmlFor="sante-n-amm-2">N° AMM{" "}
                         {methodeExigeCertiphyto(editForm.methodeTraitement) && <span className="text-red-600">*</span>}</Label>
-                      <Input value={editForm.numAMM} onChange={(e) => setEditForm({ ...editForm, numAMM: e.target.value })} placeholder="Ex: 2210548" />
+                      <Input id="sante-n-amm-2" value={editForm.numAMM} onChange={(e) => setEditForm({ ...editForm, numAMM: e.target.value })} placeholder="Ex: 2210548" />
                     </div>
                   )}
                 </div>
                 <div className="grid grid-cols-3 gap-4">
                   <div>
-                    <Label>Dose{champObligatoireObservation(editForm.methodeTraitement, "doseAppliquee") && <span className="text-red-600"> *</span>}</Label>
-                    <ChampNombre step="0.01" value={editForm.doseAppliquee} onChange={(e) => setEditForm({ ...editForm, doseAppliquee: e.target.value })} />
+                    <Label htmlFor="sante-dose-2">Dose{champObligatoireObservation(editForm.methodeTraitement, "doseAppliquee") && <span className="text-red-600"> *</span>}</Label>
+                    <ChampNombre id="sante-dose-2" step="0.01" value={editForm.doseAppliquee} onChange={(e) => setEditForm({ ...editForm, doseAppliquee: e.target.value })} />
                   </div>
                   <div>
-                    <Label>Unité</Label>
+                    <Label htmlFor="sante-unite-2">Unité</Label>
                     <Select value={editForm.uniteDose} onValueChange={(v) => setEditForm({ ...editForm, uniteDose: v })}>
-                      <SelectTrigger><SelectValue placeholder="Choisir" /></SelectTrigger>
+                      <SelectTrigger id="sante-unite-2"><SelectValue placeholder="Choisir" /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="L/ha">L/ha</SelectItem>
                         <SelectItem value="kg/ha">kg/ha</SelectItem>
@@ -1626,13 +1628,13 @@ function RegistrePhytoSubTab() {
                 </SelectNatif>
               </div>
               <div>
-                <Label>Date</Label>
-                <Input type="date" value={addForm.date} onChange={(e) => setAddForm({ ...addForm, date: e.target.value })} />
+                <Label htmlFor="sante-date-2">Date</Label>
+                <Input id="sante-date-2" type="date" value={addForm.date} onChange={(e) => setAddForm({ ...addForm, date: e.target.value })} />
               </div>
               <div>
-                <Label>Type</Label>
+                <Label htmlFor="sante-type">Type</Label>
                 <Select value={addForm.type} onValueChange={(v) => setAddForm({ ...addForm, type: v })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="sante-type"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="maladie">Maladie</SelectItem>
                     <SelectItem value="ravageur">Ravageur</SelectItem>
@@ -1642,12 +1644,12 @@ function RegistrePhytoSubTab() {
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Cible / Diagnostic</Label>
-                <Input value={addForm.diagnostic} onChange={(e) => setAddForm({ ...addForm, diagnostic: e.target.value })} placeholder="Ex: Tavelure, Carpocapse, Bactériose..." />
+                <Label htmlFor="sante-cible-diagnostic">Cible / Diagnostic</Label>
+                <Input id="sante-cible-diagnostic" value={addForm.diagnostic} onChange={(e) => setAddForm({ ...addForm, diagnostic: e.target.value })} placeholder="Ex: Tavelure, Carpocapse, Bactériose..." />
               </div>
               <div>
-                <Label>Symptômes</Label>
-                <Input value={addForm.symptome} onChange={(e) => setAddForm({ ...addForm, symptome: e.target.value })} placeholder="Ex: Taches brunes..." />
+                <Label htmlFor="sante-symptomes-2">Symptômes</Label>
+                <Input id="sante-symptomes-2" value={addForm.symptome} onChange={(e) => setAddForm({ ...addForm, symptome: e.target.value })} placeholder="Ex: Taches brunes..." />
               </div>
             </div>
             <Card className="border-dashed">
@@ -1660,9 +1662,9 @@ function RegistrePhytoSubTab() {
               <CardContent className="space-y-3">
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <Label>Méthode</Label>
+                    <Label htmlFor="sante-methode-3">Méthode</Label>
                     <Select value={addForm.methodeTraitement} onValueChange={(v) => setAddForm({ ...addForm, methodeTraitement: v })}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectTrigger id="sante-methode-3"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {METHODES_TRAITEMENT.map((m) => (
                           <SelectItem key={m.slug} value={m.slug}>{m.label}</SelectItem>
@@ -1671,8 +1673,8 @@ function RegistrePhytoSubTab() {
                     </Select>
                   </div>
                   <div>
-                    <Label>Action réalisée</Label>
-                    <Input value={addForm.traitement} onChange={(e) => setAddForm({ ...addForm, traitement: e.target.value })} placeholder="Ex: Pulvérisation, taille sanitaire, piège..." />
+                    <Label htmlFor="sante-action-realisee-3">Action réalisée</Label>
+                    <Input id="sante-action-realisee-3" value={addForm.traitement} onChange={(e) => setAddForm({ ...addForm, traitement: e.target.value })} placeholder="Ex: Pulvérisation, taille sanitaire, piège..." />
                   </div>
                 </div>
                 {addForm.methodeTraitement &&
@@ -1681,26 +1683,26 @@ function RegistrePhytoSubTab() {
                   <>
                     <div className="grid grid-cols-2 gap-4">
                       <div>
-                        <Label>Produit{champObligatoireObservation(addForm.methodeTraitement, "produitPhyto") && <span className="text-red-600"> *</span>}</Label>
-                        <Input value={addForm.produit} onChange={(e) => setAddForm({ ...addForm, produit: e.target.value })} placeholder="Nom commercial" />
+                        <Label htmlFor="sante-produit-3">Produit{champObligatoireObservation(addForm.methodeTraitement, "produitPhyto") && <span className="text-red-600"> *</span>}</Label>
+                        <Input id="sante-produit-3" value={addForm.produit} onChange={(e) => setAddForm({ ...addForm, produit: e.target.value })} placeholder="Nom commercial" />
                       </div>
                       {estMethodeProduitPhytopharmaceutique(addForm.methodeTraitement) && (
                         <div>
-                          <Label>N° AMM{" "}
+                          <Label htmlFor="sante-n-amm-3">N° AMM{" "}
                         {methodeExigeCertiphyto(addForm.methodeTraitement) && <span className="text-red-600">*</span>}</Label>
-                          <Input value={addForm.numAMM} onChange={(e) => setAddForm({ ...addForm, numAMM: e.target.value })} placeholder="Ex: 2210548" />
+                          <Input id="sante-n-amm-3" value={addForm.numAMM} onChange={(e) => setAddForm({ ...addForm, numAMM: e.target.value })} placeholder="Ex: 2210548" />
                         </div>
                       )}
                     </div>
                     <div className="grid grid-cols-3 gap-4">
                       <div>
-                        <Label>Dose{champObligatoireObservation(addForm.methodeTraitement, "doseAppliquee") && <span className="text-red-600"> *</span>}</Label>
-                        <ChampNombre step="0.01" value={addForm.doseAppliquee} onChange={(e) => setAddForm({ ...addForm, doseAppliquee: e.target.value })} />
+                        <Label htmlFor="sante-dose-3">Dose{champObligatoireObservation(addForm.methodeTraitement, "doseAppliquee") && <span className="text-red-600"> *</span>}</Label>
+                        <ChampNombre id="sante-dose-3" step="0.01" value={addForm.doseAppliquee} onChange={(e) => setAddForm({ ...addForm, doseAppliquee: e.target.value })} />
                       </div>
                       <div>
-                        <Label>Unité</Label>
+                        <Label htmlFor="sante-unite-3">Unité</Label>
                         <Select value={addForm.uniteDose} onValueChange={(v) => setAddForm({ ...addForm, uniteDose: v })}>
-                          <SelectTrigger><SelectValue placeholder="Choisir" /></SelectTrigger>
+                          <SelectTrigger id="sante-unite-3"><SelectValue placeholder="Choisir" /></SelectTrigger>
                           <SelectContent>
                             <SelectItem value="L/ha">L/ha</SelectItem>
                             <SelectItem value="kg/ha">kg/ha</SelectItem>
@@ -1744,14 +1746,14 @@ function RegistrePhytoSubTab() {
                 <CardContent className="space-y-3">
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <Label>Surface traitée (ha) <span className="text-red-600">*</span></Label>
-                      <ChampNombre step="0.01" value={addForm.surfaceTraiteeHa}
+                      <Label htmlFor="sante-surface-traitee">Surface traitée (ha) <span className="text-red-600">*</span></Label>
+                      <ChampNombre id="sante-surface-traitee" step="0.01" value={addForm.surfaceTraiteeHa}
                         onChange={(e) => setAddForm((f) => majBouillie({ ...f, surfaceTraiteeHa: e.target.value }))} placeholder="0.5" />
                     </div>
                     <div>
-                      <Label>Parcelle d&apos;application</Label>
+                      <Label htmlFor="sante-parcelle-d-application">Parcelle d&apos;application</Label>
                       <Select value={addForm.parcelleId} onValueChange={(v) => setAddForm({ ...addForm, parcelleId: v })}>
-                        <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+                        <SelectTrigger id="sante-parcelle-d-application"><SelectValue placeholder="—" /></SelectTrigger>
                         <SelectContent>
                           {parcelles.map((p) => (
                             <SelectItem key={p.id} value={p.id}>{p.nom}</SelectItem>
@@ -1762,25 +1764,25 @@ function RegistrePhytoSubTab() {
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <Label>Volume bouillie (L/ha) <span className="text-red-600">*</span></Label>
-                      <ChampNombre step="0.5" value={addForm.volumeBouillieLHa}
+                      <Label htmlFor="sante-volume-bouillie">Volume bouillie (L/ha) <span className="text-red-600">*</span></Label>
+                      <ChampNombre id="sante-volume-bouillie" step="0.5" value={addForm.volumeBouillieLHa}
                         onChange={(e) => setAddForm((f) => majBouillie({ ...f, volumeBouillieLHa: e.target.value }))} placeholder="500" />
                     </div>
                     <div>
-                      <Label>Volume bouillie (L total)</Label>
-                      <ChampNombre step="0.5" value={addForm.volumeBouillieLTotal}
+                      <Label htmlFor="sante-volume-bouillie-2">Volume bouillie (L total)</Label>
+                      <ChampNombre id="sante-volume-bouillie-2" step="0.5" value={addForm.volumeBouillieLTotal}
                         onChange={(e) => { bouillieSaisieManuellement.current = e.target.value !== ""; setAddForm({ ...addForm, volumeBouillieLTotal: e.target.value }) }} placeholder="(auto si surface × L/ha)" />
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <Label>N° Certiphyto opérateur <span className="text-red-600">*</span></Label>
-                      <Input value={addForm.certiphytoNum}
+                      <Label htmlFor="sante-n-certiphyto-operateur">N° Certiphyto opérateur <span className="text-red-600">*</span></Label>
+                      <Input id="sante-n-certiphyto-operateur" value={addForm.certiphytoNum}
                         onChange={(e) => setAddForm({ ...addForm, certiphytoNum: e.target.value })} placeholder="01-AB-12345" />
                     </div>
                     <div>
-                      <Label>Opérateur</Label>
-                      <Input value={addForm.operateurNom}
+                      <Label htmlFor="sante-operateur">Opérateur</Label>
+                      <Input id="sante-operateur" value={addForm.operateurNom}
                         onChange={(e) => setAddForm({ ...addForm, operateurNom: e.target.value })} placeholder="Nom de l'opérateur" />
                     </div>
                   </div>
@@ -1804,8 +1806,8 @@ function RegistrePhytoSubTab() {
             )}
 
             <div>
-              <Label>Notes</Label>
-              <Textarea value={addForm.notes} onChange={(e) => setAddForm({ ...addForm, notes: e.target.value })} rows={2} />
+              <Label htmlFor="sante-notes-2">Notes</Label>
+              <Textarea id="sante-notes-2" value={addForm.notes} onChange={(e) => setAddForm({ ...addForm, notes: e.target.value })} rows={2} />
             </div>
             <Button type="submit" className="w-full" disabled={isSubmitting}>
               {isSubmitting ? "Enregistrement..." : "Enregistrer le traitement"}
@@ -2175,13 +2177,12 @@ function PollinisationSubTab() {
                             <Badge
                               key={p.arbrePollinisateur.id}
                               variant="outline"
-                              className={`text-xs ${p.floraisonIncompatible ? "border-red-300 text-red-700" : ""}`}
-                              title={p.floraisonIncompatible ?? undefined}
+                              className={`text-xs ${p.motifRevision ? "border-red-300 text-red-700" : ""}`}
                             >
-                              {p.floraisonIncompatible ? "⚠ " : ""}
+                              {p.motifRevision && <AlertTriangle className="mr-1 h-3 w-3 shrink-0" aria-hidden />}
                               {p.arbrePollinisateur.nom}
                               {p.compatibilite && LIBELLES_COMPATIBILITE[p.compatibilite] ? ` · ${LIBELLES_COMPATIBILITE[p.compatibilite]}` : ""}
-                              {p.floraisonIncompatible ? " (floraison incompatible)" : ""}
+                              {p.motifRevision ? " (à revoir, non comptée)" : ""}
                               <button
                                 type="button"
                                 className="ml-1 text-muted-foreground hover:text-red-600"
@@ -2197,8 +2198,13 @@ function PollinisationSubTab() {
                               </button>
                             </Badge>
                           ))}
-                          {/* La note se lit sous les associations : une infobulle
-                              ne s'ouvre pas au toucher. */}
+                          {/* Le motif et la note se lisent sous les associations :
+                              une infobulle ne s'ouvre pas au toucher. */}
+                          {arbre.pollinisateursCompat.filter((p) => p.motifRevision).map((p) => (
+                            <p key={`motif-${p.id}`} className="w-full text-xs text-red-700 [overflow-wrap:anywhere]">
+                              {p.arbrePollinisateur.nom} : {p.motifRevision}
+                            </p>
+                          ))}
                           {arbre.pollinisateursCompat.filter((p) => p.notes?.trim()).map((p) => (
                             <p key={`note-${p.id}`} className="w-full text-xs text-muted-foreground [overflow-wrap:anywhere]">
                               {p.arbrePollinisateur.nom} : {p.notes}
@@ -2325,9 +2331,9 @@ function PollinisationSubTab() {
               )}
             </div>
             <div>
-              <Label>Compatibilité</Label>
+              <Label htmlFor="sante-compatibilite">Compatibilité</Label>
               <Select value={formData.compatibilite} onValueChange={(v) => setFormData({ ...formData, compatibilite: v })}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger id="sante-compatibilite"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {NIVEAUX_ASSOCIATION.map((niveau) => (
                     <SelectItem key={niveau} value={niveau}>{LIBELLES_COMPATIBILITE[niveau]}</SelectItem>
@@ -2341,8 +2347,8 @@ function PollinisationSubTab() {
               <p className="text-xs text-muted-foreground mt-1">{AIDE_COMPATIBILITE_FLORAISON}</p>
             </div>
             <div>
-              <Label>Notes</Label>
-              <Input value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} />
+              <Label htmlFor="sante-notes-3">Notes</Label>
+              <Input id="sante-notes-3" value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} />
             </div>
             <Button type="submit" className="w-full" disabled={isSubmitting}>
               {isSubmitting ? "Enregistrement..." : "Créer l'association"}

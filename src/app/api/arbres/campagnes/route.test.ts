@@ -54,3 +54,24 @@ describe("nombres d'une campagne de plantation (FB-3MFE88)", () => {
     expect((await put({ statut: "suivi" })).status).toBe(200)
   })
 })
+
+describe("champs fruitiers hors du verger", () => {
+  beforeEach(() => vi.clearAllMocks())
+  const fruitiers = { porteGreffeId: "", typePlant: "Scion", conduite: "Palmette" }
+
+  it("une futaie n'enregistre ni type de plant ni conduite, un verger les garde", async () => {
+    await post({ typeFormation: "forestier_futaie", ...fruitiers })
+    await post(fruitiers)
+    expect(m.campagnePlantation.create.mock.calls.map(([a]) => [a.data.typePlant, a.data.conduite])).toEqual([[null, null], ["Scion", "Palmette"]])
+  })
+
+  it("une campagne qui passe en haie les perd, même non renvoyés ; une autre correction n'y touche pas", async () => {
+    await put({ typeFormation: "haie" })
+    await put({ notes: "Relevé" })
+    await put({ typeFormation: "verger", conduite: "Gobelet" })
+    const ecrits = m.campagnePlantation.update.mock.calls.map(([a]) => a.data)
+    expect(ecrits[0]).toMatchObject({ typePlant: null, conduite: null, porteGreffeId: null })
+    expect([ecrits[1].typePlant, ecrits[1].conduite]).toEqual([undefined, undefined])
+    expect([ecrits[2].typePlant, ecrits[2].conduite]).toEqual([undefined, "Gobelet"])
+  })
+})

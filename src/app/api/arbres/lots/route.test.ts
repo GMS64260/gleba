@@ -50,6 +50,13 @@ describe('mutations /api/arbres/lots sous le verrou partagé du suivi', () => {
     expect(mocks.verrou.mock.invocationCallOrder[0]).toBeLessThan(mocks.arbreFindFirst.mock.invocationCallOrder[0])
   })
 
+  it.each(['POST', 'PATCH'])('%s ne cherche le conflit que parmi les arbres vivants', async (method) => {
+    await (method === 'POST' ? POST : PATCH)(request(lot, method))
+    expect(mocks.arbreFindFirst.mock.calls[0][0].where).toMatchObject({
+      userId: 'user-1', dateSuppression: null, OR: [{ etat: null }, { etat: { not: 'mort' } }],
+    })
+  })
+
   it.each(['POST', 'PATCH'])('%s refuse un conflit individuel relu sous verrou', async (method) => {
     mocks.arbreFindFirst.mockResolvedValue({ id: 4 })
     const response = await (method === 'POST' ? POST : PATCH)(request(lot, method))

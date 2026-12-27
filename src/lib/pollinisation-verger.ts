@@ -23,6 +23,7 @@ import {
 } from '@/lib/verger/compatibilite-floraison'
 import { choisirVarieteArbre, whereVarietesCandidates } from '@/lib/verger/variete-arbre'
 import { TYPES_ARBRE_FRUITIERS } from '@/lib/verger/types-arbre'
+import { normalizeReferentielKey } from '@/lib/normalize'
 
 /**
  * QA cmsoeyth0 — règles d'exclusion d'un pollinisateur, partagées entre la
@@ -53,6 +54,53 @@ export function raisonExclusionPollinisateur(params: {
   return null
 }
 
+interface ArbreAPolliniser {
+  nom: string
+  espece: string | null
+  variete: string | null
+  floraison: string | null
+  groupePollinisation: string | null
+}
+type VarieteAPolliniser = { id: string; ploidie: string | null } & NonNullable<Parameters<typeof floraisonArbre>[1]>
+
+/**
+ * Pourquoi cet arbre ne peut pas polliniser l'autre, ou null. Les critères
+ * d'une création sont rejoués sur chaque lien déjà enregistré : espèce, variété
+ * ou floraison corrigées après coup le démentent de la même façon.
+ */
+export function refusAssociation(
+  pollinise: ArbreAPolliniser,
+  pollinisateur: ArbreAPolliniser,
+  varietePollinise: VarieteAPolliniser | null,
+  varietePollinisateur: VarieteAPolliniser | null,
+): string | null {
+  // QA cmsjhe5nt — un cerisier ne pollinise pas un pommier. Deux espèces inconnues ne se jugent pas.
+  if (pollinise.espece && pollinisateur.espece) {
+    if (normalizeReferentielKey(pollinise.espece) !== normalizeReferentielKey(pollinisateur.espece)) {
+      return `${pollinise.espece} et ${pollinisateur.espece} sont d'espèces différentes : la pollinisation croisée demande deux arbres de la même espèce.`
+    }
+  } else if (pollinise.espece || pollinisateur.espece) {
+    // QA cmswu5y82 — un arbre sans espèce rendait l'association invérifiable.
+    const sansEspece = pollinise.espece ? pollinisateur : pollinise
+    return `L'arbre « ${sansEspece.nom} » n'a pas d'espèce renseignée : complétez sa fiche avant d'enregistrer une pollinisation vérifiable.`
+  }
+  const exclusion = raisonExclusionPollinisateur({
+    varietePollinise: varietePollinise?.id ?? pollinise.variete,
+    varietePollinisateur: varietePollinisateur?.id ?? pollinisateur.variete,
+    ploidiePollinisateur: varietePollinisateur?.ploidie,
+  })
+  if (exclusion === 'meme_variete') {
+    return 'Deux arbres de la même variété sont des clones : la pollinisation croisée demande une variété différente.'
+  }
+  if (exclusion === 'triploide') {
+    return 'Un pollinisateur triploïde a un pollen stérile : choisissez un pollinisateur diploïde.'
+  }
+  // QA cmvgee5s9 — deux floraisons sans semaine commune ne se rencontrent pas.
+  return refusPollinisateurFloraison(
+    compatibiliteFloraison(floraisonArbre(pollinise, varietePollinise), floraisonArbre(pollinisateur, varietePollinisateur)),
+  )
+}
+
 export async function computePollinisationVerger(userId: string) {
   // Récupérer tous les arbres fruitiers avec infos pollinisation
   const arbres = await prisma.arbre.findMany({
@@ -75,7 +123,7 @@ export async function computePollinisationVerger(userId: string) {
         where: { arbrePollinisateur: filtreArbresVivants(userId) },
         include: {
           arbrePollinisateur: {
-            select: { id: true, nom: true, espece: true, variete: true, floraison: true, groupePollinisation: true },
+            select: { id: true, nom: true, espece: true, especeId: true, variete: true, floraison: true, groupePollinisation: true },
           },
         },
       },
@@ -105,8 +153,13 @@ export async function computePollinisationVerger(userId: string) {
   // QA 2026-10-19 — résolue par id OU par libellé dans l'espèce de l'arbre :
   // une variété personnelle (id = cuid) affectée par son nom n'était jamais
   // retrouvée, ses semaines de floraison restaient donc ignorées.
+  // Un pollinisateur peut être d'un autre type (pommier d'ornement) : sa variété se lit aussi.
+  const dansLaListe = new Set(arbres.map((a) => a.id))
+  const pollinisateursAilleurs = arbres
+    .flatMap((a) => a.pollinisateursCompat.map((p) => p.arbrePollinisateur))
+    .filter((p) => !dansLaListe.has(p.id))
   const varietesCandidates = await prisma.variete.findMany({
-    where: whereVarietesCandidates(arbres, userId),
+    where: whereVarietesCandidates([...arbres, ...pollinisateursAilleurs], userId),
     select: {
       id: true,
       nom: true,
@@ -120,7 +173,7 @@ export async function computePollinisationVerger(userId: string) {
     },
   })
   const varieteMap = new Map(
-    arbres.map((a) => [a.id, choisirVarieteArbre(a, varietesCandidates, userId)] as const),
+    [...arbres, ...pollinisateursAilleurs].map((a) => [a.id, choisirVarieteArbre(a, varietesCandidates, userId)] as const),
   )
   // Même lecture que la garde de POST /api/arbres/pollinisation (QA cmvgee5s9).
   const floraisonDe = (a: typeof arbres[number]): FloraisonVariete =>
@@ -194,16 +247,16 @@ export async function computePollinisationVerger(userId: string) {
     if (candidats.length) compatibilitesDerivees.set(a.id, candidats)
   }
 
-  // QA cmvgee5s9 (2026-10-20) — une association enregistrée puis démentie par
-  // les floraisons (période d'une variété modifiée ensuite : S14-S16 face à
-  // S23-S25) comptait encore comme pollinisateur explicite et éteignait
-  // l'alerte. Même règle que la garde de POST /api/arbres/pollinisation ; un
-  // pollinisateur hors de la liste (autre type d'arbre) n'est pas jugé.
-  const arbreParId = new Map(arbres.map((a) => [a.id, a] as const))
+  // QA cmvgee5s9, puis revue du 2026-12-27 — une association enregistrée puis
+  // démentie (floraison, variété, espèce ou ploïdie corrigées ensuite) comptait
+  // encore et éteignait l'alerte. Le lien reste, avec son motif, sans compter.
+  const arbreParId = new Map(
+    [...pollinisateursAilleurs, ...arbres].map((a) => [a.id, a as ArbreAPolliniser] as const),
+  )
   const motifAssociationDementie = (a: typeof arbres[number], pollinisateurId: number): string | null => {
     const pollinisateur = arbreParId.get(pollinisateurId)
     if (!pollinisateur) return null
-    return refusPollinisateurFloraison(compatibiliteFloraison(floraisonDe(a), floraisonDe(pollinisateur)))
+    return refusAssociation(a, pollinisateur, varieteMap.get(a.id) ?? null, varieteMap.get(pollinisateurId) ?? null)
   }
   const pollinisateursExplicitesValides = (a: typeof arbres[number]) =>
     a.pollinisateursCompat.filter((p) => !motifAssociationDementie(a, p.arbrePollinisateurId)).length
@@ -302,9 +355,9 @@ export async function computePollinisationVerger(userId: string) {
       // Chaque association porte le motif qui la dément, ou null.
       pollinisateursCompat: a.pollinisateursCompat.map((p) => ({
         ...p,
-        floraisonIncompatible: motifAssociationDementie(a, p.arbrePollinisateurId),
+        motifRevision: motifAssociationDementie(a, p.arbrePollinisateurId),
       })),
-      /** Associations explicites que les floraisons ne démentent pas. */
+      /** Associations explicites que rien ne dément. */
       nombrePollinisateursValides: pollinisateursExplicitesValides(a),
       autofertileEffectif: estAutofertile(a),
       hasPollinisateurDerive: compatibilitesDerivees.has(a.id),

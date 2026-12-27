@@ -1235,7 +1235,7 @@ export async function POST(request: NextRequest) {
         let parcelleGeoId = lieuDesigne(parcelles, item.parcelleGeoId, item.parcelleNom)
         const sansParcelle = Boolean(item.parcelleGeoId) && !parcelleGeoId
         let suiviEnLot = false
-        if (parcelleGeoId && espece) {
+        if (parcelleGeoId && espece && champs.etat !== 'mort') {
           try {
             await verifierSuiviIndividuel(tx, userId, parcelleGeoId, [espece])
           } catch (erreur) {

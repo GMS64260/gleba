@@ -1063,8 +1063,8 @@ function RecoltesFruitsSubTab() {
                 />
               </div>
               <div>
-                <Label>Quantité (kg) *</Label>
-                <ChampNombre
+                <Label htmlFor="production-quantite">Quantité (kg) *</Label>
+                <ChampNombre id="production-quantite"
                   step="any"
                   min="0"
                   value={newRecolte.quantite}
@@ -1075,12 +1075,12 @@ function RecoltesFruitsSubTab() {
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Qualité</Label>
+                <Label htmlFor="production-qualite">Qualité</Label>
                 <Select
                   value={newRecolte.qualite}
                   onValueChange={(v) => setNewRecolte({ ...newRecolte, qualite: v })}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="production-qualite">
                     <SelectValue placeholder="Sélectionner" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1092,8 +1092,8 @@ function RecoltesFruitsSubTab() {
                 </Select>
               </div>
               <div>
-                <Label>Prix/kg</Label>
-                <ChampNombre
+                <Label htmlFor="production-prix-kg">Prix/kg</Label>
+                <ChampNombre id="production-prix-kg"
                   step="0.01"
                   min="0"
                   value={newRecolte.prixKg}
@@ -1130,12 +1130,12 @@ function RecoltesFruitsSubTab() {
                 Traçabilité Bio / HVE
               </legend>
               <div>
-                <Label className="text-xs">Parcelle d&apos;origine</Label>
+                <Label htmlFor="production-parcelle-d-origine" className="text-xs">Parcelle d&apos;origine</Label>
                 <Select
                   value={newRecolte.parcelleId}
                   onValueChange={(v) => setNewRecolte({ ...newRecolte, parcelleId: v === "__aucune__" ? "" : v })}
                 >
-                  <SelectTrigger><SelectValue placeholder={arbreSelectionne?.parcelleGeo ? `Auto : ${arbreSelectionne.parcelleGeo.nom}` : "Choisir la parcelle"} /></SelectTrigger>
+                  <SelectTrigger id="production-parcelle-d-origine"><SelectValue placeholder={arbreSelectionne?.parcelleGeo ? `Auto : ${arbreSelectionne.parcelleGeo.nom}` : "Choisir la parcelle"} /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="__aucune__">— Aucune —</SelectItem>
                     {parcelles.map((p) => (
@@ -1156,12 +1156,12 @@ function RecoltesFruitsSubTab() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <Label className="text-xs">Statut Bio</Label>
+                  <Label htmlFor="production-statut-bio" className="text-xs">Statut Bio</Label>
                   <Select
                     value={newRecolte.statutBioSnapshot}
                     onValueChange={(v) => setNewRecolte({ ...newRecolte, statutBioSnapshot: v })}
                   >
-                    <SelectTrigger><SelectValue placeholder="Auto (depuis parcelle)" /></SelectTrigger>
+                    <SelectTrigger id="production-statut-bio"><SelectValue placeholder="Auto (depuis parcelle)" /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="AB">AB</SelectItem>
                       <SelectItem value="C3">C3 (3e année conversion)</SelectItem>
@@ -1172,8 +1172,8 @@ function RecoltesFruitsSubTab() {
                   </Select>
                 </div>
                 <div>
-                  <Label className="text-xs">N° de lot</Label>
-                  <Input
+                  <Label htmlFor="production-n-de-lot" className="text-xs">N° de lot</Label>
+                  <Input id="production-n-de-lot"
                     placeholder="Auto YYYYMMDD-PARCELLE-ESPECE-NN"
                     value={newRecolte.numLot}
                     onChange={(e) => setNewRecolte({ ...newRecolte, numLot: e.target.value })}
@@ -1182,12 +1182,12 @@ function RecoltesFruitsSubTab() {
               </div>
               <div className="grid grid-cols-3 gap-4">
                 <div>
-                  <Label className="text-xs">Catégorie</Label>
+                  <Label htmlFor="production-categorie" className="text-xs">Catégorie</Label>
                   <Select
                     value={newRecolte.categorieCommerciale}
                     onValueChange={(v) => setNewRecolte({ ...newRecolte, categorieCommerciale: v })}
                   >
-                    <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+                    <SelectTrigger id="production-categorie"><SelectValue placeholder="—" /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="Cat I Extra">Cat I Extra</SelectItem>
                       <SelectItem value="Cat I">Cat I</SelectItem>
@@ -1198,12 +1198,12 @@ function RecoltesFruitsSubTab() {
                   </Select>
                 </div>
                 <div>
-                  <Label className="text-xs">Destination</Label>
+                  <Label htmlFor="production-destination" className="text-xs">Destination</Label>
                   <Select
                     value={newRecolte.destinationCommerce}
                     onValueChange={(v) => setNewRecolte({ ...newRecolte, destinationCommerce: v })}
                   >
-                    <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+                    <SelectTrigger id="production-destination"><SelectValue placeholder="—" /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="Frais marché">Frais marché</SelectItem>
                       <SelectItem value="Frais AMAP">Frais AMAP</SelectItem>
@@ -1216,12 +1216,12 @@ function RecoltesFruitsSubTab() {
                   </Select>
                 </div>
                 <div>
-                  <Label className="text-xs">Conditionnement</Label>
+                  <Label htmlFor="production-conditionnement" className="text-xs">Conditionnement</Label>
                   <Select
                     value={newRecolte.conditionnement}
                     onValueChange={(v) => setNewRecolte({ ...newRecolte, conditionnement: v })}
                   >
-                    <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+                    <SelectTrigger id="production-conditionnement"><SelectValue placeholder="—" /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="Vrac">Vrac</SelectItem>
                       <SelectItem value="Cagette 5kg">Cagette 5kg</SelectItem>
@@ -1235,8 +1235,8 @@ function RecoltesFruitsSubTab() {
             </fieldset>
 
             <div>
-              <Label>Notes</Label>
-              <Input
+              <Label htmlFor="production-notes">Notes</Label>
+              <Input id="production-notes"
                 value={newRecolte.notes}
                 onChange={(e) => setNewRecolte({ ...newRecolte, notes: e.target.value })}
               />
@@ -1260,8 +1260,8 @@ function RecoltesFruitsSubTab() {
                 {selectedRecolte.arbre.nom} - {formatNombre(selectedRecolte.quantite, 3)} kg
               </p>
               <div>
-                <Label>Client</Label>
-                <Combobox
+                <Label htmlFor="production-client">Client</Label>
+                <Combobox id="production-client"
                   value={venteData.client}
                   onValueChange={(v) => setVenteData({ ...venteData, client: v })}
                   options={clientOptions}
@@ -1272,9 +1272,9 @@ function RecoltesFruitsSubTab() {
                 )}
               </div>
               <div>
-                <Label>Prix/kg</Label>
+                <Label htmlFor="production-prix-kg-2">Prix/kg</Label>
                 {/* D414 — « 24,60 » ne devient pas 2460 à la revente. */}
-                <ChampDecimal
+                <ChampDecimal id="production-prix-kg-2"
                   value={venteData.prixKg}
                   onValeur={(v) => setVenteData({ ...venteData, prixKg: v.replace(',', '.') })}
                 />
@@ -1900,12 +1900,12 @@ function ProductionBoisSubTab() {
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Type *</Label>
+                <Label htmlFor="production-type">Type *</Label>
                 <Select
                   value={newProduction.type}
                   onValueChange={(v) => setNewProduction({ ...newProduction, type: v })}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="production-type">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1966,8 +1966,8 @@ function ProductionBoisSubTab() {
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Volume (m³)</Label>
-                <ChampNombre
+                <Label htmlFor="production-volume">Volume (m³)</Label>
+                <ChampNombre id="production-volume"
                   step="any"
                   min="0"
                   value={newProduction.volumeM3}
@@ -1975,8 +1975,8 @@ function ProductionBoisSubTab() {
                 />
               </div>
               <div>
-                <Label>Poids (kg)</Label>
-                <ChampNombre
+                <Label htmlFor="production-poids">Poids (kg)</Label>
+                <ChampNombre id="production-poids"
                   step="any"
                   min="0"
                   value={newProduction.poidsKg}
@@ -1985,8 +1985,8 @@ function ProductionBoisSubTab() {
               </div>
             </div>
             <div>
-              <Label>Notes</Label>
-              <Input
+              <Label htmlFor="production-notes-2">Notes</Label>
+              <Input id="production-notes-2"
                 value={newProduction.notes}
                 onChange={(e) => setNewProduction({ ...newProduction, notes: e.target.value })}
               />
@@ -2013,7 +2013,7 @@ function ProductionBoisSubTab() {
                 </p>
               </div>
               <div>
-                <Label>Client</Label>
+                <Label htmlFor="production-client-2">Client</Label>
                 <Select
                   value={venteData.clientId}
                   onValueChange={(v) => {
@@ -2025,7 +2025,7 @@ function ProductionBoisSubTab() {
                     })
                   }}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="production-client-2">
                     <SelectValue placeholder="Sélectionner un client" />
                   </SelectTrigger>
                   <SelectContent className="max-w-[--radix-select-content-available-width]">
@@ -2038,16 +2038,16 @@ function ProductionBoisSubTab() {
                 </Select>
               </div>
               <div>
-                <Label>Ou nom du client (si pas dans la liste)</Label>
-                <Input
+                <Label htmlFor="production-ou-nom-du-client">Ou nom du client (si pas dans la liste)</Label>
+                <Input id="production-ou-nom-du-client"
                   value={venteData.clientNom}
                   onChange={(e) => setVenteData({ ...venteData, clientNom: e.target.value, clientId: "" })}
                   placeholder="Nom du client"
                 />
               </div>
               <div>
-                <Label>Prix de vente (€) *</Label>
-                <ChampDecimal
+                <Label htmlFor="production-prix-de-vente">Prix de vente (€) *</Label>
+                <ChampDecimal id="production-prix-de-vente"
                   value={venteData.prixVente}
                   onValeur={(v) => setVenteData({ ...venteData, prixVente: v.replace(',', '.') })}
                   placeholder="Ex: 150.00"
@@ -2090,12 +2090,12 @@ function ProductionBoisSubTab() {
                 </p>
               </div>
               <div>
-                <Label>Destination</Label>
+                <Label htmlFor="production-destination-2">Destination</Label>
                 <Select
                   value={utiliseData.destination}
                   onValueChange={(v) => setUtiliseData({ ...utiliseData, destination: v })}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="production-destination-2">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

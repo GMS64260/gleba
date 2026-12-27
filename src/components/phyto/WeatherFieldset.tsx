@@ -71,11 +71,11 @@ export function WeatherFieldset({
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <div>
-          <Label className="text-xs flex items-center gap-1">
+          <Label htmlFor="meteo-temperature" className="text-xs flex items-center gap-1">
             <Thermometer className="h-3 w-3 text-orange-500" />
             Température (°C)
           </Label>
-          <ChampNombre negatif
+          <ChampNombre id="meteo-temperature" negatif
             step="0.5"
             value={value.temperatureC ?? ""}
             onChange={(e) =>
@@ -86,11 +86,11 @@ export function WeatherFieldset({
         </div>
 
         <div>
-          <Label className="text-xs flex items-center gap-1">
+          <Label htmlFor="meteo-vent" className="text-xs flex items-center gap-1">
             <Wind className="h-3 w-3 text-sky-500" />
             Vent (km/h)
           </Label>
-          <ChampNombre
+          <ChampNombre id="meteo-vent"
             step="0.5"
             value={value.ventKmh ?? ""}
             onChange={(e) =>
@@ -101,11 +101,11 @@ export function WeatherFieldset({
         </div>
 
         <div>
-          <Label className="text-xs flex items-center gap-1">
+          <Label htmlFor="meteo-hygrometrie" className="text-xs flex items-center gap-1">
             <Droplets className="h-3 w-3 text-blue-500" />
             Hygrométrie (%)
           </Label>
-          <ChampNombre entier
+          <ChampNombre id="meteo-hygrometrie" entier
             min={0}
             max={100}
             step={1}
@@ -118,9 +118,9 @@ export function WeatherFieldset({
         </div>
 
         <div>
-          <Label className="text-xs">
+          <p className="text-xs font-medium">
             Pluie ±24h (traçabilité){required && <span className="text-red-600"> *</span>}
-          </Label>
+          </p>
           <div className="flex gap-2">
             {/* Bug bloquant phyto (2026-05-29) — l'ancien `<select required>` natif
                 contrôlé ne committait pas sa valeur de façon fiable et, surtout,

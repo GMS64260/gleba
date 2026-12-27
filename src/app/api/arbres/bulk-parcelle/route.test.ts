@@ -47,6 +47,13 @@ beforeEach(() => {
 })
 
 describe("POST /api/arbres/bulk-parcelle", () => {
+  it("un arbre mort se déplace sans gêner le lot de la parcelle", async () => {
+    mocks.arbresFindMany.mockResolvedValue([{ ...pommier, etat: "mort" }])
+    mocks.lotFindFirst.mockResolvedValue({ id: "lot-pommiers" })
+    expect(await (await POST(request([1]))).json()).toMatchObject({ conflits: [] })
+    expect(mocks.arbresUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [1] }, userId: "ferme-1" } }))
+  })
+
   it("refuse l'arbre en conflit et déplace l'autre avec le détail par arbre", async () => {
     mocks.lotFindFirst.mockImplementation(async ({ where }) =>
       where.espece.in.includes("Pommier") ? { id: "lot-pommiers" } : null,
@@ -69,7 +76,7 @@ describe("POST /api/arbres/bulk-parcelle", () => {
     })
     expect(mocks.arbresFindMany).toHaveBeenCalledWith({
       where: { id: { in: [1, 2, 99] }, userId: "ferme-1" },
-      select: { id: true, nom: true, espece: true, parcelleGeoId: true },
+      select: { id: true, nom: true, espece: true, parcelleGeoId: true, etat: true },
     })
     expect(mocks.lotFindFirst).toHaveBeenCalledWith({
       where: { userId: "ferme-1", parcelleGeoId: "cible", espece: { in: ["Pommier"], mode: "insensitive" } },

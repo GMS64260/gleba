@@ -626,27 +626,27 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                     </p>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                       <div>
-                        <Label className="text-xs">Plants vivants</Label>
-                        <ChampNombre entier min={0} step={1} max={campagne.nombrePlants ?? undefined} value={obsForm.nbVivants} onChange={(e) => setObsForm({ ...obsForm, nbVivants: e.target.value })} className="h-8" />
+                        <Label htmlFor="campagne-plants-vivants" className="text-xs">Plants vivants</Label>
+                        <ChampNombre id="campagne-plants-vivants" entier min={0} step={1} max={campagne.nombrePlants ?? undefined} value={obsForm.nbVivants} onChange={(e) => setObsForm({ ...obsForm, nbVivants: e.target.value })} className="h-8" />
                       </div>
                       <div>
-                        <Label className="text-xs">Morts</Label>
-                        <ChampNombre entier value={obsForm.nbMorts} onChange={(e) => setObsForm({ ...obsForm, nbMorts: e.target.value })} className="h-8" />
+                        <Label htmlFor="campagne-morts" className="text-xs">Morts</Label>
+                        <ChampNombre id="campagne-morts" entier value={obsForm.nbMorts} onChange={(e) => setObsForm({ ...obsForm, nbMorts: e.target.value })} className="h-8" />
                       </div>
                       <div>
-                        <Label className="text-xs">Manquants</Label>
-                        <ChampNombre entier value={obsForm.nbManquants} onChange={(e) => setObsForm({ ...obsForm, nbManquants: e.target.value })} className="h-8" />
+                        <Label htmlFor="campagne-manquants" className="text-xs">Manquants</Label>
+                        <ChampNombre id="campagne-manquants" entier value={obsForm.nbManquants} onChange={(e) => setObsForm({ ...obsForm, nbManquants: e.target.value })} className="h-8" />
                       </div>
                       <div>
-                        <Label className="text-xs">Hauteur moy. (cm)</Label>
-                        <ChampNombre step="0.1" value={obsForm.hauteurMoyenneCm} onChange={(e) => setObsForm({ ...obsForm, hauteurMoyenneCm: e.target.value })} className="h-8" />
+                        <Label htmlFor="campagne-hauteur-moy" className="text-xs">Hauteur moy. (cm)</Label>
+                        <ChampNombre id="campagne-hauteur-moy" step="0.1" value={obsForm.hauteurMoyenneCm} onChange={(e) => setObsForm({ ...obsForm, hauteurMoyenneCm: e.target.value })} className="h-8" />
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <Label className="text-xs">Vigueur</Label>
+                        <Label htmlFor="campagne-vigueur" className="text-xs">Vigueur</Label>
                         <Select value={obsForm.vigueur} onValueChange={(v) => setObsForm({ ...obsForm, vigueur: v })}>
-                          <SelectTrigger className="h-8"><SelectValue placeholder="—" /></SelectTrigger>
+                          <SelectTrigger id="campagne-vigueur" className="h-8"><SelectValue placeholder="—" /></SelectTrigger>
                           <SelectContent>
                             <SelectItem value="excellente">Excellente</SelectItem>
                             <SelectItem value="bonne">Bonne</SelectItem>
@@ -656,8 +656,8 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                         </Select>
                       </div>
                       <div>
-                        <Label className="text-xs">Problèmes rencontrés</Label>
-                        <Input
+                        <Label htmlFor="campagne-problemes-rencontres" className="text-xs">Problèmes rencontrés</Label>
+                        <Input id="campagne-problemes-rencontres"
                           value={obsForm.problemes}
                           onChange={(e) => setObsForm({ ...obsForm, problemes: e.target.value })}
                           placeholder="gibier, sécheresse, ..."
@@ -666,8 +666,8 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                       </div>
                     </div>
                     <div>
-                      <Label className="text-xs">Notes</Label>
-                      <Textarea
+                      <Label htmlFor="campagne-notes" className="text-xs">Notes</Label>
+                      <Textarea id="campagne-notes"
                         value={obsForm.notes}
                         onChange={(e) => setObsForm({ ...obsForm, notes: e.target.value })}
                         rows={2}
