@@ -24,6 +24,12 @@ describe("regrouperLotsVerger", () => {
     expect(counts).toEqual({ aFaire: 4, aVenir: 0 })
   })
 
+  it("deux contrôles sur un même arbre ne font pas deux arbres", () => {
+    const { lots, counts } = regrouperLotsVerger([op({ id: 1 }), op({ id: 2, arbre: { id: 1, nom: "Pommier 1" } })], maintenant)
+    expect(lots[0]).toMatchObject({ nbArbres: 1, arbres: ["Pommier 1"] })
+    expect(counts.aFaire).toBe(2)
+  })
+
   it("écarte ce qui est fait, soldé, hors saison ou à venir, et met les retards fermes en tête", () => {
     const { lots, counts } = regrouperLotsVerger(
       [

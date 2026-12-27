@@ -38,7 +38,7 @@ export interface VergerAccueil {
 
 export function regrouperLotsVerger(operations: readonly OperationArbreAccueil[], maintenant: Date = new Date()): VergerAccueil {
   const aujourdhui = debutDeJour(maintenant)
-  const lots = new Map<string, LotVergerAccueil & { echeanceDate: Date | null }>()
+  const lots = new Map<string, LotVergerAccueil & { echeanceDate: Date | null; ids: Set<number> }>()
   let aVenir = 0
   let aFaire = 0
   for (const op of operations) {
@@ -54,8 +54,12 @@ export function regrouperLotsVerger(operations: readonly OperationArbreAccueil[]
     const echeance = op.dateLimite ? new Date(op.dateLimite) : op.datePrevue ? new Date(op.datePrevue) : null
     const existant = lots.get(cle)
     if (existant) {
-      existant.nbArbres += 1
-      if (existant.arbres.length < 3) existant.arbres.push(op.arbre.nom)
+      // Deux contrôles prévus sur un pommier ne font pas deux arbres.
+      if (!existant.ids.has(op.arbre.id)) {
+        existant.ids.add(op.arbre.id)
+        existant.nbArbres += 1
+        if (existant.arbres.length < 3) existant.arbres.push(op.arbre.nom)
+      }
       if (echeance && (!existant.echeanceDate || echeance < existant.echeanceDate)) existant.echeanceDate = echeance
       existant.enRetard = existant.enRetard || statut === "en_retard"
       continue
@@ -69,6 +73,7 @@ export function regrouperLotsVerger(operations: readonly OperationArbreAccueil[]
       fenetre: libelleFenetre(op.fenetreDebut, op.dateLimite),
       echeance: null,
       echeanceDate: echeance,
+      ids: new Set([op.arbre.id]),
       enRetard: statut === "en_retard",
     })
   }
@@ -79,6 +84,6 @@ export function regrouperLotsVerger(operations: readonly OperationArbreAccueil[]
       const tb = b.echeanceDate?.getTime() ?? Number.POSITIVE_INFINITY
       return ta - tb || b.nbArbres - a.nbArbres
     })
-    .map(({ echeanceDate, ...lot }) => ({ ...lot, echeance: echeanceDate ? echeanceDate.toISOString() : null }))
+    .map(({ echeanceDate, ids: _ids, ...lot }) => ({ ...lot, echeance: echeanceDate ? echeanceDate.toISOString() : null }))
   return { lots: liste, counts: { aFaire, aVenir } }
 }

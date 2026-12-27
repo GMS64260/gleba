@@ -40,6 +40,7 @@ import {
   dateReferenceOperationArbre,
   operationArbreDansAnnee,
   resumeCoutOperations,
+  resteAFaire,
 } from "@/lib/verger/annee-operation"
 import { formatNombre, symboleDevise, formatMontantDevise, todayLocalISO } from "@/lib/format-utils"
 import { MESSAGE_REALISEE_FUTURE } from "@/lib/interventions/date-realisee"
@@ -350,7 +351,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
 
   const filteredData = React.useMemo(() => {
     if (filterFait === "fait") return dataArbre.filter((op) => op.fait)
-    if (filterFait === "afaire") return dataArbre.filter((op) => !op.fait)
+    if (filterFait === "afaire") return dataArbre.filter(resteAFaire)
     return dataArbre
   }, [dataArbre, filterFait])
 
