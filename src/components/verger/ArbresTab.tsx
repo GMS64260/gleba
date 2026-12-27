@@ -496,10 +496,11 @@ export function ArbresTab() {
   React.useEffect(() => {
     if (isLoading || lotsArbres.length === 0 || !/^#lot-\d+$/.test(window.location.hash)) return
     const carte = document.getElementById(window.location.hash.slice(1))
+    if (!carte) toast({ variant: "destructive", title: "Lot d’arbres introuvable", description: "Il a peut-être été supprimé." })
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`)
     carte?.scrollIntoView({ block: "center" })
     carte?.focus({ preventScroll: true })
-  }, [isLoading, lotsArbres])
+  }, [isLoading, lotsArbres, toast])
 
   // Retour utilisateur 2026-07-27 — rattacher N arbres sélectionnés à une
   // parcelle en un appel, au lieu de N passages par la fiche arbre.
@@ -1185,7 +1186,7 @@ export function ArbresTab() {
 
       {lotsArbres.length > 0 && (
         <section className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-4" aria-label="Lots d’arbres agrégés">
-          <div><h3 className="font-semibold text-emerald-950">Lots agrégés</h3><p className="text-xs text-emerald-800">Effectifs suivis sans créer de fiches individuelles. Travaux et récoltes se notent sur le lot entier.</p></div>
+          <div><h3 className="font-semibold text-emerald-950">Lots agrégés</h3><p className="text-xs text-emerald-800">Effectifs suivis sans créer de fiches individuelles. Travaux et récoltes se notent en une fois, sur tout le lot ou une partie.</p></div>
           <div className="grid gap-3 md:grid-cols-2">
             {lotsArbres.map((lot) => {
               const saisie = lotDrafts[lot.id] ?? {}

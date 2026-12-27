@@ -55,12 +55,14 @@ import {
   EXEMPLE_DESCRIPTION,
   gesteAvecProduit,
   MODES_OPERATION,
+  saisieEcartee,
   saisieOperationVierge,
   type SaisieOperation,
 } from "@/lib/verger/saisie-operation"
-import { lireLotsArbres, lotChoisi, NomCible, OptionsCibles, PrecisionLot, type LotArbresChoix } from "@/components/verger/ChoixCible"
+import { lireLotsArbres, lotChoisi, NomCible, OptionsCibles, PrecisionLot, varieteDe, type LotArbresChoix } from "@/components/verger/ChoixCible"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
 import { CoutOperationDialog } from "@/components/verger/CoutOperationDialog"
+import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
 import { AIDE_COUT_TRAVAIL } from "@/lib/interventions/couts"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
 import { delaiTraitementASaisir, type OperationDelai } from "@/lib/verger/delai-traitement"
@@ -108,6 +110,7 @@ interface OperationArbre {
   dateLimite: string | null
   abandonneeLe: string | null
   fait: boolean
+  tempsHeures?: number | null
   notes: string | null
   /** Un arbre, ou un lot d'arbres : l'un des deux, voir src/lib/verger/cible.ts. */
   arbre: Arbre | null
@@ -200,7 +203,11 @@ function createColumns(
     },
     {
       id: "cible",
-      accessorFn: (op) => cibleDe(op).libelle,
+      // La recherche trouve aussi la variété et la parcelle écrites sous le nom du lot.
+      accessorFn: (op) => {
+        const cible = cibleDe(op)
+        return [cible.libelle, varieteDe(cible), cible.parcelle].filter(Boolean).join(" ")
+      },
       header: "Arbre ou lot",
       cell: ({ row }) => <span className="font-medium"><NomCible ligne={row.original} /></span>,
     },
@@ -261,6 +268,30 @@ function createColumns(
       },
     },
     {
+      accessorKey: "tempsHeures",
+      header: "Temps",
+      cell: ({ row }) => {
+        const op = row.original
+        const temps = op.tempsHeures ? `${formatNombre(op.tempsHeures, 2)} h` : null
+        // Le temps se note une fois le travail fait.
+        if (!peutEcrire || !op.fait) return temps ?? "-"
+        return (
+          <Button
+            variant="link"
+            size="sm"
+            className="h-11 min-w-11 px-1"
+            aria-label={`${temps ? `Modifier le temps : ${temps}` : "Saisir le temps"}, ${nomOperationArbre(op)}`}
+            onClick={(e) => {
+              e.stopPropagation()
+              onCout(op)
+            }}
+          >
+            {temps ?? "Saisir"}
+          </Button>
+        )
+      },
+    },
+    {
       accessorKey: "cout",
       header: "Coût",
       cell: ({ row }) => {
@@ -316,6 +347,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
   const [opWeather, setOpWeather] = React.useState<WeatherData>(EMPTY_WEATHER)
   const [opMateriel, setOpMateriel] = React.useState<string[]>([])
 
+  const lotsCharges = React.useRef(false)
   const fetchData = React.useCallback(async () => {
     setIsLoading(true)
     try {
@@ -334,7 +366,9 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         toast({ variant: "destructive", title: "Impossible de charger les opérations", description: `Erreur ${opsRes.status}` })
       }
       if (arbresRes.ok) setArbres(await arbresRes.json())
+      else toast({ variant: "destructive", title: "Impossible de charger les arbres", description: `Erreur ${arbresRes.status}` })
       const lotsLus = await lireLotsArbres(lotsRes)
+      lotsCharges.current = lotsLus !== null
       if (lotsLus) setLots(lotsLus)
       else toast({ variant: "destructive", title: "Impossible de charger les lots d’arbres", description: `Erreur ${lotsRes.status}` })
     } catch {
@@ -366,12 +400,16 @@ export function OperationsTab({ annee }: OperationsTabProps) {
     updateDashboardSearchParams(requete, "replace")
   }, [])
   React.useEffect(() => {
-    if (!cibleANoter || isLoading) return
+    // Lots non lus : la demande attend « Actualiser », l'échec est déjà dit.
+    if (!cibleANoter || isLoading || !lotsCharges.current) return
     setCibleANoter(null)
-    if (!lotChoisi(lots, cibleANoter)) return
+    if (!lotChoisi(lots, cibleANoter)) {
+      toast({ variant: "destructive", title: "Lot d’arbres introuvable", description: "Il a peut-être été supprimé. Choisissez un arbre ou un lot dans la liste." })
+      return
+    }
     setSaisie((prev) => ({ ...prev, cible: cibleANoter, effectifConcerne: null }))
     setShowDialog(true)
-  }, [cibleANoter, isLoading, lots])
+  }, [cibleANoter, isLoading, lots, toast])
 
   const dataArbre = React.useMemo(() => operationsDeLArbre(data, arbreFiltreId), [data, arbreFiltreId])
 
@@ -412,6 +450,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
       // utilise la réponse serveur comme source de vérité et on
       // corrige aussi l'accent ("Annule" → "Annulé").
       const nextFait = !op.fait
+      if (nextFait && !(await confirmerAvantEcheance([op]))) return
       // Bug feedback testeur 2026-05-26 (cmpm70td5) — au passage "fait", on
       // enregistre la date RÉELLE de réalisation (aujourd'hui) au lieu de
       // laisser la date prévue ; à l'annulation, on revient à la date prévue
@@ -491,6 +530,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
     // l'arbre requis avec un message clair.
     if (!cible) {
       toast({ title: lots.length > 0 ? "Sélectionnez un arbre ou un lot" : "Sélectionnez un arbre", variant: "destructive" })
+      document.getElementById("operation-arbre")?.focus()
       return
     }
     if (!faite && !envoyee.datePrevue) {
@@ -570,7 +610,9 @@ export function OperationsTab({ annee }: OperationsTabProps) {
   const cibleSaison = lot ?? arbres.find((a) => String(a.id) === saisie.cible)
   const dateSaison = dateDeReference(saisie)
   const alerteSaison = cibleSaison && dateSaison ? checkOperationSaison(cibleSaison.espece, saisie.type, dateSaison, cibleSaison.variete) : null
-  const remplis = detailsRemplis(saisie, { meteo: Object.values(opWeather).some((v) => v !== null), materiel: opMateriel.length > 0 })
+  const mesuresSaisies = { meteo: Object.values(opWeather).some((v) => v !== null), materiel: opMateriel.length > 0 }
+  const remplis = detailsRemplis(saisie, mesuresSaisies)
+  const ecartes = saisieEcartee(saisie, mesuresSaisies)
 
   // Champ principal quand on planifie, simple rappel dans les détails sinon.
   const champDatePrevue = (principal: boolean) => (
@@ -710,7 +752,9 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         isLoading={isLoading}
         showPagination={true}
         pageSize={50}
-        onAdd={() => setShowDialog(true)}
+        // Le brouillon revient, sans l'arbre ni le lot : une fenêtre fermée puis
+        // rouverte ne note pas un travail sur le lot précédent.
+        onAdd={() => { noter({ cible: "", effectifConcerne: null }); setShowDialog(true) }}
         onRefresh={fetchData}
         onRowDelete={async (row) => {
           if (!(await confirmDialog("Supprimer cette opération ?"))) return
@@ -731,7 +775,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         emptyMessage={
           arbreFiltreId !== null ? `Aucune opération de cet arbre en ${annee}.` : "Aucune opération trouvée."
         }
-        tableClassName="min-w-[820px]"
+        tableClassName="min-w-[880px]"
       />
 
       {/* Dialog nouvelle operation */}
@@ -769,6 +813,9 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                   )
                 })}
               </div>
+              <p role="status" className={ecartes.length > 0 ? "mt-1.5 text-xs text-amber-800" : "sr-only"}>
+                {ecartes.length > 0 && `Non gardé pour une opération à venir : ${ecartes.join(", ")}.`}
+              </p>
             </fieldset>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
@@ -909,10 +956,15 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                 <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs">
                   <p className="font-semibold text-amber-800 mb-1">Traitement phytosanitaire</p>
                   <p className="text-amber-800">
-                    Pour saisir un traitement phytosanitaire complet (Certiphyto, ZNT, EPI),
-                    utilisez plutôt l&apos;onglet <strong>Santé &amp; Phyto</strong> qui ouvre le
-                    formulaire conforme à l&apos;arrêté du 4 mai 2017 modifié.
-                    {lot && " Ce formulaire vise un arbre à la fois : pour un lot, notez le traitement ici."}
+                    {lot ? (
+                      <>Notez ici le traitement d&apos;un lot : l&apos;onglet <strong>Santé &amp; Phyto</strong> ne vise qu&apos;un arbre à la fois.</>
+                    ) : (
+                      <>
+                        Pour saisir un traitement phytosanitaire complet (Certiphyto, ZNT, EPI),
+                        utilisez plutôt l&apos;onglet <strong>Santé &amp; Phyto</strong> qui ouvre le
+                        formulaire conforme à l&apos;arrêté du 4 mai 2017 modifié.
+                      </>
+                    )}
                   </p>
                 </div>
               </>

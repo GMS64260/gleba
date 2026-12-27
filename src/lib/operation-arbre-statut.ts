@@ -28,6 +28,7 @@ export type StatutOperationArbre =
 export interface OperationArbreStatutInput {
   fait: boolean
   datePrevue: Date | string | null
+  fenetreDebut?: Date | string | null
   dateLimite?: Date | string | null
   abandonneeLe?: Date | string | null
 }
@@ -74,6 +75,14 @@ export function statutOperationArbre(
   if (jourPrevu && jourPrevu < jour) return "en_retard"
 
   return "a_faire"
+}
+
+/** Date prévue encore à venir, hors fenêtre de saison déjà ouverte : la noter faite se confirme. */
+export function prevuePlusTard(operation: OperationArbreStatutInput, aujourdhui: Date = debutDeJour()): boolean {
+  if (statutOperationArbre(operation, aujourdhui) !== "a_venir") return false
+  const debut = versDate(operation.fenetreDebut)
+  const jourDebut = debut ? jourCivilStocke(debut) : null
+  return !(jourDebut && jourDebut <= jourLocalISO(aujourdhui))
 }
 
 /** Les statuts qui demandent une action aujourd'hui. */

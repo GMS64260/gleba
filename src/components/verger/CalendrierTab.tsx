@@ -5,6 +5,7 @@
  */
 
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
+import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
 import { delaiTraitementASaisir, type OperationDelai } from "@/lib/verger/delai-traitement"
 import * as React from "react"
 import Link from "next/link"
@@ -392,6 +393,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       const ids = lot.operations.map((operation) => operation.id)
       setEnCours(`${lot.cle}:${action}`)
       try {
+        if (action === "fait" && !(await confirmerAvantEcheance(lot.operations))) return
         const res = await fetch("/api/arbres/operations/bulk", {
           method: "POST",
           headers: { "Content-Type": "application/json" },

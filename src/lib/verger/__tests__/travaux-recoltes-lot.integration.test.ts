@@ -26,6 +26,7 @@ import { GET as STATS } from '@/app/api/arbres/stats/route'
 import { DELETE as VIDER } from '@/app/api/user/delete-data/route'
 import { exportAccount, importAccount } from '@/lib/account-transfer'
 import { chargerCatalogueStock } from '@/lib/commercial/catalogue-stock'
+import { computeCoutsProduction } from '@/lib/comptabilite/couts-production'
 import { computeStocksUnifies } from '@/lib/comptabilite/stocks-unifies'
 import { getKpiCompta } from '@/lib/kpi/compta'
 import { getTachesVerger } from '@/lib/taches-verger'
@@ -84,6 +85,8 @@ describe.skipIf(!active)('travaux et récoltes sur un lot de vingt pommiers', ()
     expect(await db.operationArbre.count({ where: { userId: auth.id } })).toBe(1)
     expect((await depenses()).map((d) => d.montant)).toEqual([40])
     expect((await getKpiCompta(auth.id, annee)).depensesYtd).toBe(40)
+    // Les deux heures comptent dans les coûts de production : ni zéro, ni quarante.
+    expect((await computeCoutsProduction(auth.id, annee)).parModule.verger.heures).toBe(2)
     const liste = await lire(await LISTER_OPERATIONS(req(`/api/arbres/operations?annee=${annee}`, 'GET')), 200)
     expect(liste.map((o: { id: number }) => o.id)).toEqual([op.id])
   })
@@ -131,6 +134,18 @@ describe.skipIf(!active)('travaux et récoltes sur un lot de vingt pommiers', ()
     expect((await depenses()).map((d) => d.montant)).toEqual([30])
   })
 
+  it.each([['une par une', false], ['en masse', true]])('un traitement prévu porte l’effectif du jour où il est fait (%s)', async (_cas, enMasse) => {
+    const op = await operer({ mode: 'prevue', type: 'traitement', datePrevue: jour(-1), produit: 'Produit fictif', quantite: '3', unite: 'L' })
+    expect(op.effectifConcerne).toBeNull()
+    const partiel = await operer({ mode: 'prevue', type: 'taille', datePrevue: jour(-1), effectifConcerne: '5' })
+    await lire(await MODIFIER_LOT(req('/api/arbres/lots', 'PATCH', { id: lotId, effectif: 17 })), 200)
+    if (enMasse) await lire(await OPERER_EN_MASSE(req('/api/arbres/operations/bulk', 'POST', { ids: [op.id, partiel.id], action: 'fait' })), 200)
+    else for (const { id } of [op, partiel]) await lire(await MODIFIER_OPERATION(req(`/api/arbres/operations/${id}`, 'PUT', { fait: true, date: jour() }), params(id)), 200)
+    const effectifs = await db.operationArbre.findMany({ where: { userId: auth.id }, orderBy: { id: 'asc' }, select: { effectifConcerne: true } })
+    expect(effectifs.map((o) => o.effectifConcerne)).toEqual([17, 5])
+    expect(JSON.stringify(await genererRegistrePhyto(auth.id, annee))).toContain('Lot Rang B (17 arbres)')
+  })
+
   it('un traitement du lot bloque la vente de ses fruits, pas ceux d’un autre arbre, et tient sur une ligne au registre', async () => {
     await operer({ type: 'traitement', date: jour(-1), produit: 'Produit fictif', quantite: '3', unite: 'L', dar: '7' })
     const duLot = await recolter()
@@ -150,7 +165,8 @@ describe.skipIf(!active)('travaux et récoltes sur un lot de vingt pommiers', ()
   it('une récolte passe d’un arbre au lot, et revient', async () => {
     const recolte = await recolter({ lotArbresId: undefined, arbreId, quantite: 85 })
     const versLot = await lire(await CORRIGER(req(`/api/arbres/recoltes/${recolte.id}`, 'PUT', { lotArbresId: lotId, date: jour(), quantite: 85, version: recolte.version }), params(recolte.id)), 200)
-    expect(versLot).toMatchObject({ arbreId: null, lotArbresId: lotId, effectifConcerne: 20, quantite: 85 })
+    // Sans parcelle nommée, la récolte suit celle du lot : statut bio et délais en dépendent.
+    expect(versLot).toMatchObject({ arbreId: null, lotArbresId: lotId, effectifConcerne: 20, quantite: 85, parcelleId })
     const versArbre = await lire(await CORRIGER(req(`/api/arbres/recoltes/${recolte.id}`, 'PUT', { arbreId, date: jour(), quantite: 85, version: versLot.version }), params(recolte.id)), 200)
     expect(versArbre).toMatchObject({ arbreId, lotArbresId: null, effectifConcerne: null })
     expect(await db.recolteArbre.count({ where: { userId: auth.id } })).toBe(1)
@@ -186,6 +202,13 @@ describe.skipIf(!active)('travaux et récoltes sur un lot de vingt pommiers', ()
     await lire(await VIDER(), 200)
     for (const reste of [db.lotArbres.count({ where: { userId: auth.id } }), db.recolteArbre.count({ where: { userId: auth.id } }), db.operationArbre.count({ where: { userId: auth.id } })]) expect(await reste).toBe(0)
 
+    await importAccount(auth.id, sauvegarde)
+    // Une ferme suivie seulement en lots n'est pas un compte vierge.
+    await db.recolteArbre.deleteMany({ where: { userId: auth.id } })
+    await db.operationArbre.deleteMany({ where: { userId: auth.id } })
+    await db.arbre.deleteMany({ where: { userId: auth.id } })
+    await expect(importAccount(auth.id, sauvegarde)).rejects.toThrow(/contient déjà des données/)
+    await lire(await VIDER(), 200)
     await importAccount(auth.id, sauvegarde)
     const lot = await db.lotArbres.findFirstOrThrow({ where: { userId: auth.id }, include: { recoltesArbres: true, operationsArbres: true } })
     expect(lot).toMatchObject({ nom: 'Rang B', effectif: 20 })

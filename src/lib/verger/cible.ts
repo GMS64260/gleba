@@ -126,6 +126,19 @@ export function lireEffectifConcerne(valeur: unknown, effectifLot: number, dejaN
   return renseigne(valeur) ? Number(valeur) : dejaNote ?? effectifLot
 }
 
+/**
+ * Effectif d'un travail qui devient réalisé : celui du lot ce jour-là. Prévu en
+ * janvier sur vingt arbres et fait en mars sur les dix-sept restants, il porte
+ * dix-sept au registre.
+ */
+export const effectifRealise = (prevu: number | null | undefined, effectifLot: number) => Math.min(prevu ?? effectifLot, effectifLot)
+
+/** Champ « Arbres concernés » d'un formulaire : vidé, il ne veut pas dire « tout le lot ». `null` : pas touché. */
+export function motifRefusEffectifSaisi(saisi: string | null, effectifLot: number, dejaNote?: number | null): string | null {
+  if (saisi === null) return null
+  return saisi.trim() === '' ? `Indiquez combien d’arbres du lot sont concernés, de 1 à ${effectifLot}.` : motifRefusEffectif(saisi, effectifLot, dejaNote)
+}
+
 /** Même contrôle à l'écran, avant l'envoi. */
 export function motifRefusEffectif(valeur: unknown, effectifLot: number, dejaNote?: number | null): string | null {
   if (!renseigne(valeur)) return null

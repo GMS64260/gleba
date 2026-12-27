@@ -683,7 +683,7 @@ export class ErreurCompteDejaRempli extends Error {
  * (ses réglages, son abonnement et son exploitation ne comptent pas).
  */
 export const MODELES_FERME_SAISIE = [
-  "planche", "culture", "recolte", "arbre", "animal", "lotAnimaux",
+  "planche", "culture", "recolte", "arbre", "lotArbres", "animal", "lotAnimaux",
   "facture", "venteManuelle", "depenseManuelle", "client",
 ] as const
 // Pas de fournisseur ici : c'est un référentiel partagé, sans `userId`. Le

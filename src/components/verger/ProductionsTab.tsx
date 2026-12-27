@@ -62,7 +62,7 @@ import { refusProductionBoisFuture, refusRecolteArbreFuture, refusRecolteAvantPl
 import { estTypeArbreFruitier } from '@/lib/verger/types-arbre'
 import { apresChangementDeChoix } from '@/lib/saisie/changement-de-choix'
 import { jourCivilStocke } from '@/lib/jour-civil'
-import { cibleDe, lireValeurCible, motifRefusEffectif, valeurCible, type LigneCiblee } from '@/lib/verger/cible'
+import { cibleDe, lireValeurCible, motifRefusEffectifSaisi, valeurCible, type LigneCiblee } from '@/lib/verger/cible'
 import { lireNoterOuverture } from '@/lib/verger/noter-sur-lot'
 import { lireLotsArbres, lotChoisi, NomCible, OptionsCibles, PrecisionLot, type LotArbresChoix } from '@/components/verger/ChoixCible'
 // QA cmsjhmi58 puis cmvnp0dm9 — type et volume d'un lot de bois affichés par
@@ -310,6 +310,7 @@ function RecoltesFruitsSubTab() {
   const [newRecolte, setNewRecolte] = React.useState(formulaireRecolteVierge)
 
   const [echec, setEchec] = React.useState(false)
+  const lotsCharges = React.useRef(false)
 
   const fetchData = React.useCallback(async () => {
     setLoading(true)
@@ -325,6 +326,7 @@ function RecoltesFruitsSubTab() {
       if (recoltesRes.ok) setRecoltes(await recoltesRes.json())
       if (arbresRes.ok) setArbres(await arbresRes.json())
       const lotsLus = await lireLotsArbres(lotsRes)
+      lotsCharges.current = lotsLus !== null
       if (lotsLus) setLots(lotsLus)
       else toast({ variant: "destructive", title: "Impossible de charger les lots d’arbres", description: `Erreur ${lotsRes.status}` })
       if (parcellesRes.ok) {
@@ -451,12 +453,13 @@ function RecoltesFruitsSubTab() {
     const cible = lireValeurCible(newRecolte.cible)
     if (!cible) {
       toast({ title: lots.length > 0 ? "Sélectionnez un arbre ou un lot" : "Sélectionnez un arbre", variant: "destructive" })
+      document.getElementById("recolte-arbre-arbre")?.focus()
       return
     }
     const lot = lotChoisi(lots, newRecolte.cible)
     const cibleChange = !editingRecolte || valeurRecolte(editingRecolte) !== newRecolte.cible
-    const refusEffectif = lot && newRecolte.effectifConcerne !== null
-      ? motifRefusEffectif(newRecolte.effectifConcerne, lot.effectif, cibleChange ? null : editingRecolte?.effectifConcerne)
+    const refusEffectif = lot
+      ? motifRefusEffectifSaisi(newRecolte.effectifConcerne, lot.effectif, cibleChange ? null : editingRecolte?.effectifConcerne)
       : null
     if (refusEffectif) {
       toast({ title: "Arbres concernés à corriger", description: refusEffectif, variant: "destructive" })
@@ -489,7 +492,9 @@ function RecoltesFruitsSubTab() {
       const corps = {
         // Un lot reçoit UNE récolte : le poids est celui de l'ensemble.
         ...(cible.lotArbresId != null
-          ? { lotArbresId: cible.lotArbresId, ...(newRecolte.effectifConcerne ? { effectifConcerne: Number(newRecolte.effectifConcerne) } : {}) }
+          // En modification, l'effectif affiché part toujours : revenu au lot après
+          // un autre choix, le formulaire montrait 20 et l'ancien 12 restait.
+          ? { lotArbresId: cible.lotArbresId, ...(newRecolte.effectifConcerne ? { effectifConcerne: Number(newRecolte.effectifConcerne) } : modification && lot ? { effectifConcerne: lot.effectif } : {}) }
           : { arbreId: cible.arbreId }),
         date: dateSoumise,
         quantite,
@@ -623,14 +628,18 @@ function RecoltesFruitsSubTab() {
     updateDashboardSearchParams(requete, "replace")
   }, [])
   React.useEffect(() => {
-    if (!cibleANoter || loading) return
+    // Lots non lus : la demande attend « Actualiser », l'échec est déjà dit.
+    if (!cibleANoter || loading || !lotsCharges.current) return
     setCibleANoter(null)
     const lot = lotChoisi(lots, cibleANoter)
-    if (!lot) return
+    if (!lot) {
+      toast({ variant: "destructive", title: "Lot d’arbres introuvable", description: "Il a peut-être été supprimé. Choisissez un arbre ou un lot dans la liste." })
+      return
+    }
     setEditingRecolte(null)
     setNewRecolte({ ...formulaireRecolteVierge(), cible: cibleANoter, parcelleId: lot.parcelleGeo.id })
     setShowDialog(true)
-  }, [cibleANoter, loading, lots])
+  }, [cibleANoter, loading, lots, toast])
 
   const lotSelectionne = lotChoisi(lots, newRecolte.cible)
   const arbreSelectionne = origineDe(newRecolte.cible)
@@ -1324,7 +1333,8 @@ function RecoltesFruitsSubTab() {
           {selectedRecolte && (
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                {cibleDe(selectedRecolte).libelle} - {formatNombre(selectedRecolte.quantite, 3)} kg
+                <NomCible ligne={selectedRecolte} />
+                {cibleDe(selectedRecolte).genre === "arbre" && " - "}{formatNombre(selectedRecolte.quantite, 3)} kg
               </p>
               <div>
                 <Label htmlFor="production-client">Client</Label>

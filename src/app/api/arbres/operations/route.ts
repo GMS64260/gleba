@@ -132,22 +132,6 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Vérifier que l'arbre, ou le lot, appartient à l'utilisateur
-    const lot = cible.lotArbresId != null
-      ? await prisma.lotArbres.findFirst({ where: { id: cible.lotArbresId, userId }, select: { effectif: true } })
-      : null
-    const arbre = cible.arbreId != null
-      ? await prisma.arbre.findFirst({ where: { id: cible.arbreId, userId }, select: { id: true } })
-      : null
-
-    if (!arbre && !lot) {
-      return NextResponse.json(
-        { error: cible.lotArbresId != null ? "Lot d'arbres introuvable" : "Arbre non trouvé" },
-        { status: 404 }
-      )
-    }
-    const effectifConcerne = lot ? lireEffectifConcerne(body.effectifConcerne, lot.effectif) : null
-
     // Revue cmvgeltj1 — l'opérateur désigné sort en Applicateur au registre
     // phyto : titulaire ou membre de l'exploitation seulement.
     const operateur = await resoudreOperateurExploitation(userId, body.operateurId)
@@ -193,6 +177,19 @@ export async function POST(request: NextRequest) {
 
     const operation = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, userId)
+    // L'arbre, ou le lot, du compte. Lu SOUS le verrou que prennent aussi la
+    // baisse d'effectif et la suppression d'un lot : l'opération ne porte jamais
+    // plus d'arbres que le lot n'en a.
+    const lot = cible.lotArbresId != null
+      ? await tx.lotArbres.findFirst({ where: { id: cible.lotArbresId, userId }, select: { effectif: true } })
+      : null
+    const arbre = cible.arbreId != null
+      ? await tx.arbre.findFirst({ where: { id: cible.arbreId, userId }, select: { id: true } })
+      : null
+    if (!arbre && !lot) throw new ErreurVerger(cible.lotArbresId != null ? "Lot d'arbres introuvable" : "Arbre non trouvé", 404)
+    const effectifSaisi = lot ? lireEffectifConcerne(body.effectifConcerne, lot.effectif) : null
+    // Prévue sur tout le lot : l'effectif se fixe à la réalisation, pas à la planification.
+    const effectifConcerne = !fait && effectifSaisi === lot?.effectif ? null : effectifSaisi
     // Traitement réalisé : contexte du registre figé à la saisie (CR-PHY-03).
     const contexte = await contexteOperationTraitement(tx, userId, { type: body.type, fait, ...cible, effectifConcerne, date })
     const operation = await tx.operationArbre.create({

@@ -14,7 +14,7 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import { contexteEstFige, contexteOperationTraitement } from "@/lib/tracabilite/contexte-registre"
 import { lireDelaiEtNatureDeclares } from "@/lib/phyto/delai-avant-recolte"
 import { MESSAGE_COUT_NEGATIF, lireCoutOperation } from "@/lib/verger/cout-operation"
-import { SELECT_LOT_CIBLE } from "@/lib/verger/cible"
+import { effectifRealise, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
 import {
   journaliserRectificationPhyto,
@@ -139,8 +139,15 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // planifiée ; la seconde refigeait le contexte sur la fiche du moment et
       // ne journalisait rien. Le contexte et le journal se décident sur l'état
       // que cette transaction modifie réellement.
-      const existing = await tx.operationArbre.findFirst({ where: { id: operationId, userId: session!.user.id } })
+      const existing = await tx.operationArbre.findFirst({
+        where: { id: operationId, userId: session!.user.id },
+        include: { lotArbres: { select: { effectif: true } } },
+      })
       if (!existing) return null
+      // Un travail prévu sur un lot prend l'effectif du jour où il est fait.
+      const effectifConcerne = body.fait === true && !existing.fait && existing.lotArbres
+        ? effectifRealise(existing.effectifConcerne, existing.lotArbres.effectif)
+        : existing.effectifConcerne
       // Traitement réalisé : contexte du registre figé quand il le DEVIENT
       // (tâche cochée, type changé en traitement), ou s'il ne l'a jamais été
       // (CR-PHY-03). Un traitement déjà figé le reste : renvoyer « fait », la
@@ -156,7 +163,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
               fait: body.fait ?? existing.fait,
               arbreId: existing.arbreId,
               lotArbresId: existing.lotArbresId,
-              effectifConcerne: existing.effectifConcerne,
+              effectifConcerne,
               date: body.date ? new Date(body.date) : existing.date,
             })
           : null
@@ -164,6 +171,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       where: { id: operationId },
       data: {
         ...(contexte ?? {}),
+        effectifConcerne,
         date: body.date ? new Date(body.date) : undefined,
         type: body.type,
         description: body.description,

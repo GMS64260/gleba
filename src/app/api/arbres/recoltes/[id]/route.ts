@@ -195,12 +195,14 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // Parcelle d'origine : `null` explicite la retire, `undefined` la laisse.
       let nouvelleParcelleId: string | null | undefined
       let nouvelleParcelleNom: string | null = null
-      if (body.parcelleId !== undefined) {
-        if (body.parcelleId === null || body.parcelleId === "") {
+      // Cible changée sans parcelle nommée : la récolte suit celle de la nouvelle cible.
+      const parcelleDemandee = body.parcelleId !== undefined ? body.parcelleId : nouvelleCible?.source.parcelleGeoId ?? undefined
+      if (parcelleDemandee !== undefined) {
+        if (parcelleDemandee === null || parcelleDemandee === "") {
           nouvelleParcelleId = null
         } else {
           const parcelle = await tx.parcelleGeo.findFirst({
-            where: { id: String(body.parcelleId), userId },
+            where: { id: String(parcelleDemandee), userId },
             select: { id: true, nom: true },
           })
           if (!parcelle) {

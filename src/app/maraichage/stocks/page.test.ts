@@ -67,6 +67,40 @@ describe("Stocks du maraîchage", () => {
     expect(JSON.parse(String(envoi[1]!.body))).toEqual({ type: "nbGraines", id: "v2", stock: 40 })
   })
 
+  it("une case vidée dit laquelle des deux mesures est effacée", async () => {
+    m.onglet = "graines"
+    graines = [variete("v1", "Nantaise 2", { stockGraines: 12, stockNbGraines: 35 })]
+    render(createElement(StocksPage))
+    for (const [bouton, texte] of [[/stock en grammes/, "stock en grammes effacé"], [/nombre de graines/, "nombre de graines effacé"]] as const) {
+      fireEvent.click(await screen.findByRole("button", { name: bouton }))
+      const champ = screen.getByRole("textbox", { name: bouton })
+      fireEvent.change(champ, { target: { value: "" } })
+      fireEvent.blur(champ)
+      await waitFor(() => expect(m.toast).toHaveBeenCalledWith({ title: "Stock mis à jour", description: `Nantaise 2 (Carotte) : ${texte}` }))
+    }
+  })
+
+  it("vider un comptage de récolte n'annonce pas le stock disparu", async () => {
+    render(createElement(StocksPage))
+    fireEvent.click(await screen.findByRole("button", { name: /^Carotte, stock récolté/ }))
+    const champ = screen.getByRole("textbox", { name: /^Carotte/ })
+    fireEvent.change(champ, { target: { value: "" } })
+    fireEvent.blur(champ)
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith({ title: "Stock mis à jour", description: "Carotte : comptage effacé, le stock reste la somme des lots" }))
+  })
+
+  it("l'unité s'accorde pendant la frappe", async () => {
+    m.onglet = "graines"
+    graines = [variete("v1", "Nantaise 2")]
+    render(createElement(StocksPage))
+    fireEvent.click(await screen.findByRole("button", { name: /nombre de graines/ }))
+    const champ = screen.getByRole("textbox", { name: /nombre de graines/ })
+    fireEvent.change(champ, { target: { value: "35" } })
+    expect(champ.parentElement!.textContent).toContain("graines")
+    fireEvent.change(champ, { target: { value: "1" } })
+    expect(champ.parentElement!.textContent).toMatch(/graine$/)
+  })
+
   it("un stock de plants porte son unité", async () => {
     m.onglet = "plants"
     plants = [variete("v1", "Nantaise 2", { stockPlants: 1 }), variete("v2", "Nantaise 3", { stockPlants: 12 })]

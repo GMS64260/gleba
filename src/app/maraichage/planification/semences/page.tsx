@@ -175,6 +175,13 @@ const NOM_FIXE = { className: "max-md:sticky max-md:left-0 max-md:z-10 max-md:w-
 // Trois quantités à côté du nom : la flèche de tri, qui prenait la place d'un mot, attend le grand écran.
 const QUANTITE = { className: "max-md:px-1.5 max-md:text-xs max-md:[&_button>svg]:hidden" }
 
+/** Dose du semis direct, avec son unité. */
+const texteDose = (b: BesoinSemence) =>
+  b.doseSemis === null || b.doseSemis === undefined ? null : `${formatNombre(b.doseSemis, 6)} ${uniteLabel(b.uniteDose)}`
+/** Graines par gramme ; « ~ … est. » quand la valeur vient de l'espèce, pas de la variété. */
+const texteGrainesG = (b: BesoinSemence) =>
+  !b.nbGrainesG ? null : b.nbGrainesGEstime ? `~${b.nbGrainesG.toLocaleString()} est.` : b.nbGrainesG.toLocaleString()
+
 const makeBaseColumns = (appliquerMarge: boolean): ColumnDef<BesoinSemence>[] => [
   {
     // Tri et recherche sur le NOM affiché : l'identifiant d'une espèce ou
@@ -203,10 +210,14 @@ const makeBaseColumns = (appliquerMarge: boolean): ColumnDef<BesoinSemence>[] =>
     accessorFn: (b) => b.varieteNom ?? b.varieteId ?? "",
     header: "Variété",
     meta: NOM_FIXE,
+    // Au téléphone, c'est la seule colonne qui nomme la ligne.
+    enableHiding: false,
     cell: ({ row }) => {
       const b = row.original
       const variete = b.varieteNom ?? b.varieteId
       const espece = b.especeNom ?? b.especeId
+      const dose = b.mode === "graine_directe" ? texteDose(b) : null
+      const grainesG = b.mode === "plant_repique" ? texteGrainesG(b) : null
       return (
         <>
           <span className="hidden md:inline">{variete ?? "-"}</span>
@@ -214,6 +225,8 @@ const makeBaseColumns = (appliquerMarge: boolean): ColumnDef<BesoinSemence>[] =>
             <div className="font-medium">{variete ?? espece}</div>
             {variete && <div className="text-xs text-muted-foreground">{espece}</div>}
             <div className="text-xs text-muted-foreground">{formatNombre(b.surfaceTotale, 1)} m², {formatPlants(b.nbPlants)}</div>
+            {dose && <div className="text-xs text-muted-foreground">Dose {dose}</div>}
+            {grainesG && <div className="text-xs text-muted-foreground">Graines/g {grainesG}</div>}
             <div className="w-fit"><StatutBadge statut={selonMarge(b, appliquerMarge).statut} partiel={b.besoinPartiel} /></div>
           </div>
         </>
@@ -368,11 +381,7 @@ function makeGrainesColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[]
       accessorKey: "doseSemis",
       header: "Dose",
       meta: GRAND_ECRAN,
-      cell: ({ row }) => {
-        const v = row.original.doseSemis
-        if (v === null || v === undefined) return "-"
-        return `${formatNombre(v, 6)} ${uniteLabel(row.original.uniteDose)}`
-      },
+      cell: ({ row }) => texteDose(row.original) ?? "-",
     },
     {
       accessorKey: "grainesNecessaires",
@@ -413,12 +422,11 @@ function makePlantsColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
       header: "Graines/g",
       meta: GRAND_ECRAN,
       cell: ({ row }) => {
-        const v = row.original.nbGrainesG
-        if (!v) return "-"
-        // Valeur estimée (fallback espèce, pas saisie sur la variété) → marquée « ~ … est. »
+        const texte = texteGrainesG(row.original)
+        if (!texte) return "-"
         return row.original.nbGrainesGEstime
-          ? <span className="text-muted-foreground" title="Estimation par espèce (graines/g non renseigné sur la variété)">~{v.toLocaleString()} est.</span>
-          : v.toLocaleString()
+          ? <span className="text-muted-foreground" title="Estimation par espèce (graines/g non renseigné sur la variété)">{texte}</span>
+          : texte
       },
     },
     {
@@ -504,9 +512,9 @@ const makeCaieuxColumns = (appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
   },
   {
     accessorKey: "stockUnites",
-    header: "Stock (unités)",
+    header: "Stock",
     meta: QUANTITE,
-    cell: ({ getValue }) => (getValue() as number).toLocaleString(),
+    cell: ({ row }) => `${row.original.stockUnites.toLocaleString()} ${uniteSemence(row.original.especeNom ?? row.original.especeId)}`,
   },
   {
     accessorKey: "caieuxACommander",

@@ -73,6 +73,12 @@ export function detailsRemplis(s: SaisieOperation, plus: { meteo: boolean; mater
   ].filter((v): v is string => Boolean(v))
 }
 
+/** Saisi avant de passer à « Planifier », et que l'opération à venir ne gardera pas : l'écran le dit. */
+export function saisieEcartee(s: Pick<SaisieOperation, 'mode' | 'tempsHeures'>, plus: { meteo: boolean; materiel: boolean }): string[] {
+  if (s.mode === 'realisee') return []
+  return [s.tempsHeures.trim() && 'temps de travail', plus.meteo && 'météo', plus.materiel && 'matériel'].filter((v): v is string => Boolean(v))
+}
+
 export interface MesuresOperation {
   meteo: { temperatureC: unknown; ventKmh: unknown; hygrometriePct: unknown; pluie24h: unknown; pluie24hMm: unknown }
   materiel: string[]

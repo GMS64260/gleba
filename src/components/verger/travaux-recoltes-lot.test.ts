@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { LienCible } from "./ChoixCible"
 import { OperationsTab } from "./OperationsTab"
 import { ProductionsTab } from "./ProductionsTab"
+import { requeteNoterSurLot } from "@/lib/verger/noter-sur-lot"
 
 const m = vi.hoisted(() => ({ toast: vi.fn(), confirmer: vi.fn() }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: m.toast }) }))
@@ -20,6 +21,8 @@ const ligneLot = { arbreId: null, arbre: null, lotArbresId: 3, lotArbres: lot, e
 const operationLot = { id: 8, ...ligneLot, date: "2026-02-12T00:00:00.000Z", type: "taille", description: null, produit: null, quantite: null, unite: null, cout: null, datePrevue: null, fenetreDebut: null, dateLimite: null, abandonneeLe: null, fait: true, notes: null }
 const recolteLot = { id: 51, ...ligneLot, date: "2026-09-20T00:00:00.000Z", quantite: 85, qualite: null, prixKg: 2, statut: "en_stock", dateVente: null, prixTotal: null, clientId: null, clientNom: null, factureId: null, datePeremption: null, notes: null, parcelleId: "p-nord", numLot: "LOT-1" }
 
+/** Greffe prévue dans un mois, 60 € : servie seulement par les essais de la case « Fait ». */
+let operations: object[] = []
 const envois: { url: string; methode: string; corps: Record<string, unknown> }[] = []
 beforeAll(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver
@@ -27,6 +30,8 @@ beforeAll(() => {
 })
 beforeEach(() => {
   envois.length = 0
+  operations = [operationLot]
+  window.localStorage.clear()
   m.toast.mockClear()
   m.confirmer.mockReset().mockResolvedValue(true)
   window.history.replaceState(null, "", "/verger")
@@ -34,7 +39,7 @@ beforeEach(() => {
     if (init?.method) { envois.push({ url, methode: init.method, corps: JSON.parse(String(init.body)) }); return Response.json({ id: 99 }, { status: 201 }) }
     if (url === "/api/arbres/lots") return Response.json([lot])
     if (url === "/api/arbres") return Response.json([arbre])
-    if (url.startsWith("/api/arbres/operations")) return Response.json([operationLot])
+    if (url.startsWith("/api/arbres/operations")) return Response.json(operations)
     if (url === "/api/arbres/recoltes") return Response.json([recolteLot])
     if (url === "/api/carte") return Response.json([{ id: "p-nord", nom: "Verger nord" }, { id: "p-sud", nom: "Verger sud" }])
     return Response.json({ data: [] })
@@ -103,7 +108,110 @@ describe("greffe prévue ou greffe faite", () => {
   })
 })
 
+describe("la case « Fait » d'une opération prévue plus tard", () => {
+  const prevue = (plus: object = {}) => ({ ...operationLot, id: 9, type: "greffe", fait: false, cout: 60, date: dansUnMois(), datePrevue: dansUnMois(), ...plus })
+  const cocher = async () => fireEvent.click(await screen.findByRole("button", { name: /^Fait :/ }))
+
+  it("demande confirmation avant de la noter faite et d'en faire une dépense", async () => {
+    operations = [prevue()]
+    render(createElement(OperationsTab, { annee: new Date().getFullYear() }))
+    m.confirmer.mockResolvedValueOnce(false)
+    await cocher()
+    await waitFor(() => expect(m.confirmer).toHaveBeenCalledTimes(1))
+    expect(m.confirmer.mock.calls[0][0]).toMatch(/prévue le .*Le coût prévu deviendra une dépense/)
+    expect(envois).toHaveLength(0)
+    await cocher()
+    await waitFor(() => expect(envois).toHaveLength(1))
+    expect(envois[0]).toMatchObject({ url: "/api/arbres/operations/9", methode: "PUT", corps: { fait: true, date: aujourdhui() } })
+  })
+
+  it.each([["l'échéance est passée", { datePrevue: "2026-01-15", date: "2026-01-15" }], ["la fenêtre de saison est ouverte", { fenetreDebut: "2026-01-01", dateLimite: "2099-12-31" }]])("ne demande rien quand %s", async (_cas, plus) => {
+    operations = [prevue(plus)]
+    render(createElement(OperationsTab, { annee: new Date().getFullYear() }))
+    await cocher()
+    await waitFor(() => expect(envois).toHaveLength(1))
+    expect(m.confirmer).not.toHaveBeenCalled()
+  })
+})
+
 describe("travaux et récoltes sur un lot de 20 pommiers", () => {
+  it("le temps passé se lit dans la liste et se corrige, même pour une opération d'abord planifiée", async () => {
+    render(createElement(OperationsTab, { annee: 2026 }))
+    fireEvent.click(await screen.findByRole("button", { name: /^Saisir le temps, / }))
+    expect(screen.getByRole("dialog").textContent).toContain("Coût et temps de l’opération")
+    saisir("Temps de travail (h)", "2")
+    envoyer()
+    await waitFor(() => expect(envois).toHaveLength(1))
+    expect(envois[0]).toMatchObject({ url: "/api/arbres/operations/8", methode: "PUT", corps: { tempsHeures: 2, cout: null } })
+    expect(await screen.findByRole("button", { name: /^Modifier le temps : 2 h, / })).toBeTruthy()
+  })
+
+  it("la recherche trouve la variété et la parcelle écrites sous le nom du lot", async () => {
+    render(createElement(OperationsTab, { annee: 2026 }))
+    await screen.findByText("Rang B (20 arbres)")
+    for (const mot of ["golden", "verger nord"]) {
+      fireEvent.change(screen.getByPlaceholderText(/Rechercher une opération/), { target: { value: mot } })
+      expect(screen.getByText("Rang B (20 arbres)")).toBeTruthy()
+    }
+    fireEvent.change(screen.getByPlaceholderText(/Rechercher une opération/), { target: { value: "poirier" } })
+    await waitFor(() => expect(screen.queryByText("Rang B (20 arbres)")).toBeNull())
+  })
+
+  it("« Noter une récolte » s'ouvre même si le dernier sous-onglet consulté est le bois", async () => {
+    window.history.replaceState(null, "", `/verger?${requeteNoterSurLot("?tab=arbres", "productions", 3)}`)
+    render(createElement(ProductionsTab))
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /Production Bois/ }))
+    cleanup()
+    expect(Object.values({ ...window.localStorage })).toContain("bois")
+    window.history.replaceState(null, "", `/verger?${requeteNoterSurLot("?tab=arbres&sub=bois", "productions", 3)}`)
+    render(createElement(ProductionsTab))
+    expect(((await screen.findByLabelText("Arbre ou lot *")) as HTMLSelectElement).value).toBe("lot-3")
+  })
+
+  it("un lot supprimé entre-temps se dit, au lieu de ne rien ouvrir", async () => {
+    window.history.replaceState(null, "", "/verger?tab=x&noter=lot-999")
+    render(createElement(OperationsTab, { annee: 2026 }))
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Lot d’arbres introuvable" })))
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it("fermé puis rouvert, le formulaire ne garde pas le lot précédent", async () => {
+    window.history.replaceState(null, "", "/verger?tab=x&noter=lot-3")
+    render(createElement(OperationsTab, { annee: 2026 }))
+    expect(((await screen.findByLabelText("Arbre ou lot *")) as HTMLSelectElement).value).toBe("lot-3")
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" })
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    fireEvent.click(screen.getByRole("button", { name: /Ajouter/ }))
+    expect(((await screen.findByLabelText("Arbre ou lot *")) as HTMLSelectElement).value).toBe("")
+  })
+
+  it("passer à « Planifier » dit ce qui ne sera pas gardé", async () => {
+    await ouvrirOperation()
+    saisir("Temps de travail (h)", "2")
+    fireEvent.click(screen.getByRole("radio", { name: "Planifier" }))
+    expect(screen.getByText("Non gardé pour une opération à venir : temps de travail.")).toBeTruthy()
+    fireEvent.click(screen.getByRole("radio", { name: "Déjà réalisée" }))
+    expect((screen.getByLabelText("Temps de travail (h)") as HTMLInputElement).value).toBe("2")
+    expect(screen.queryByText(/Non gardé/)).toBeNull()
+  })
+
+  it("récolte modifiée : l'effectif affiché est celui envoyé, et un champ vidé est refusé", async () => {
+    render(createElement(ProductionsTab))
+    fireEvent.click(await screen.findByTitle(/^Modifier/))
+    saisir("Arbres concernés", "")
+    envoyer()
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Arbres concernés à corriger" })))
+    expect(envois).toHaveLength(0)
+    // Un arbre choisi par erreur, puis retour au lot : le champ affiche tout le lot.
+    saisir("Arbres concernés", "12")
+    saisir("Arbre ou lot *", "3")
+    saisir("Arbre ou lot *", "lot-3")
+    expect((screen.getByLabelText("Arbres concernés") as HTMLInputElement).value).toBe("20")
+    envoyer()
+    await waitFor(() => expect(envois).toHaveLength(1))
+    expect(envois[0].corps).toMatchObject({ lotArbresId: 3, effectifConcerne: 20 })
+  })
+
   it("la liste nomme le lot, sa variété et sa parcelle", async () => {
     render(createElement(OperationsTab, { annee: 2026 }))
     expect((await screen.findByText("Rang B (20 arbres)")).closest("tr")!.textContent).toContain("Pommier Golden, Verger nord")

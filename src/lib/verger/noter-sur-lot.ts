@@ -13,7 +13,10 @@ const PARAM_NOTER = 'noter'
 /** Requête de l'onglet demandé ; le reste (année) est gardé, le sous-onglet quitté ne l'est pas. */
 export function requeteNoterSurLot(search: string, onglet: 'operations' | 'productions', lotId: number): URLSearchParams {
   const params = new URLSearchParams(search)
-  params.delete('sub')
+  // Sous-onglet nommé : sans lui, Productions rouvre le dernier consulté (Bois),
+  // et le formulaire demandé ne s'affichait pas.
+  if (onglet === 'productions') params.set('sub', 'recoltes')
+  else params.delete('sub')
   params.set('tab', onglet)
   params.set(PARAM_NOTER, valeurCible({ arbreId: null, lotArbresId: lotId }))
   return params

@@ -54,6 +54,7 @@ import { libelleOperationArbre, nomOperationArbre } from "@/lib/verger/operation
 import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
 import { actionnable, FOCUS_INTERIEUR } from "@/lib/clavier"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
+import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
 import { delaiTraitementASaisir, type OperationDelai } from "@/lib/verger/delai-traitement"
 
 interface OperationEvent extends LigneCiblee {
@@ -62,6 +63,8 @@ interface OperationEvent extends LigneCiblee {
   type: string
   date: string
   datePrevue: string | null
+  fenetreDebut?: string | null
+  dateLimite?: string | null
   fait: boolean
   /** Opération soldée (abandonnée) : ni faite ni à faire. */
   abandonneeLe?: string | null
@@ -141,6 +144,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
   const [delaiOp, setDelaiOp] = React.useState<OperationDelai | null>(null)
 
   const handleToggleFait = async (op: OperationEvent) => {
+    if (!op.fait && !(await confirmerAvantEcheance([op]))) return
     try {
       const res = await fetch(`/api/arbres/operations/${op.id}`, {
         method: "PUT",

@@ -40,9 +40,11 @@ describe('cible d’un travail ou d’une récolte du verger', () => {
 describe('« Noter une récolte » depuis la carte d’un lot', () => {
   it('l’onglet s’ouvre sur le lot par son identifiant, puis l’URL est rendue propre', () => {
     const requete = requeteNoterSurLot('?tab=arbres&sub=bois&annee=2026', 'productions', 3).toString()
-    expect(requete).toBe('tab=productions&annee=2026&noter=lot-3')
+    // Le sous-onglet est nommé : Productions rouvrait sinon le dernier consulté, et le formulaire se perdait.
+    expect(requete).toBe('tab=productions&sub=recoltes&annee=2026&noter=lot-3')
+    expect(requeteNoterSurLot('?tab=arbres&sub=bois', 'operations', 3).toString()).toBe('tab=operations&noter=lot-3')
     const lu = lireNoterOuverture(`?${requete}`)
-    expect([lu.valeur, lu.requete?.toString()]).toEqual(['lot-3', 'tab=productions&annee=2026'])
+    expect([lu.valeur, lu.requete?.toString()]).toEqual(['lot-3', 'tab=productions&sub=recoltes&annee=2026'])
     expect(lireNoterOuverture('?tab=productions')).toEqual({ valeur: null, requete: null })
     expect(lireNoterOuverture('?noter=12').valeur).toBeNull()
   })

@@ -184,7 +184,8 @@ function StockInput({
   value: number | null
   onChange: (val: number | null) => void
   onSave: (value: number | null) => void
-  unit?: string
+  /** Une fonction accorde l'unité au nombre, y compris pendant la frappe : « 1 graine », « 35 graines ». */
+  unit?: string | ((n: number | null) => string)
   isInteger?: boolean
 }) {
   const { toast } = useToast()
@@ -236,7 +237,10 @@ function StockInput({
     }
   }
 
+  const uniteDe = (n: number | null) => (typeof unit === "function" ? unit(n) : unit)
   if (editing) {
+    const enCours = lireNombreSaisi(localValue)
+    const uniteEnCours = uniteDe(Number.isNaN(enCours) ? null : enCours)
     return (
       <span className="inline-flex items-center gap-1">
         <ChampDecimal
@@ -249,19 +253,19 @@ function StockInput({
           className="h-11 w-16 px-2 md:h-8 md:w-24 md:px-3"
           autoFocus
         />
-        {unit && <span className="text-xs text-muted-foreground" aria-hidden="true">{unit}</span>}
+        {uniteEnCours && <span className="text-xs text-muted-foreground" aria-hidden="true">{uniteEnCours}</span>}
       </span>
     )
   }
 
   const isNegative = value !== null && value < 0
-  if (!peutEcrire) return <span className={isNegative ? "text-red-600 font-bold" : ""}>{value !== null ? `${formatNombre(value, 3)} ${unit}` : "-"}</span>
+  if (!peutEcrire) return <span className={isNegative ? "text-red-600 font-bold" : ""}>{value !== null ? `${formatNombre(value, 3)} ${uniteDe(value)}` : "-"}</span>
 
   return (
     <button
       type="button"
       onClick={() => setEditing(true)}
-      aria-label={value !== null ? `${quoi} : ${formatNombre(value, 3)} ${unit}`.trim() : `Cliquer pour ajouter : ${quoi}`}
+      aria-label={value !== null ? `${quoi} : ${formatNombre(value, 3)} ${uniteDe(value)}`.trim() : `Cliquer pour ajouter : ${quoi}`}
       className={`max-md:min-h-11 px-2 py-1 rounded hover:bg-green-50 hover:ring-1 hover:ring-green-300 min-w-[60px] text-left transition-all group relative ${isNegative ? "bg-red-50 ring-1 ring-red-300" : ""}`}
       title={isNegative ? "Stock négatif — vérifier les consommations" : "Cliquer pour éditer"}
     >
@@ -275,7 +279,7 @@ function StockInput({
         }
       >
         {isNegative && "⚠️ "}
-        {value !== null ? `${formatNombre(value, 3)} ${unit}` : (
+        {value !== null ? `${formatNombre(value, 3)} ${uniteDe(value)}` : (
           <>
             <span className="underline decoration-dotted underline-offset-4 md:hidden">Ajouter</span>
             <span className="hidden md:inline">Cliquer pour ajouter</span>
@@ -370,8 +374,12 @@ function StocksPageContent() {
     fetchData()
   }, [fetchData])
 
-  /** `libelle` : ce qui vient d'être compté, rappelé dans la confirmation. */
-  const saveStock = async (type: string, id: string, stock: number | null, libelle: string, unite: string) => {
+  /**
+   * `libelle` : ce qui vient d'être compté, rappelé dans la confirmation.
+   * `efface` : ce que retire une case vidée. Une variété a un poids ET un nombre
+   * de graines : « stock effacé » laissait croire les deux partis.
+   */
+  const saveStock = async (type: string, id: string, stock: number | null, libelle: string, unite: string, efface = "stock effacé") => {
     setIsSaving(true)
     try {
       const response = await fetch("/api/stocks", {
@@ -392,7 +400,7 @@ function StocksPageContent() {
         title: "Stock mis à jour",
         description: typeof corps?.data?.message === "string"
           ? corps.data.message
-          : `${libelle} : ${stock === null ? "stock effacé" : `${formatNombre(stock, 3)} ${unite}`.trim()}`,
+          : `${libelle} : ${stock === null ? efface : `${formatNombre(stock, 3)} ${unite}`.trim()}`,
       })
       // Un comptage change la date d'inventaire et le stock des lots, tout
       // enregistrement change la « Date MAJ » : l'écran reprend ce que le
@@ -762,7 +770,7 @@ function StocksPageContent() {
                             quoi={`${nomVariete(v)}, stock en grammes`}
                             value={v.stockGraines}
                             onChange={(val) => updateLocalStock("graines", v.id, "stockGraines", val)}
-                            onSave={(val) => saveStock("graines", v.id, val, nomVariete(v), "g")}
+                            onSave={(val) => saveStock("graines", v.id, val, nomVariete(v), "g", "stock en grammes effacé")}
                             unit="g"
                           />
                         </TableCell>
@@ -771,9 +779,9 @@ function StocksPageContent() {
                             quoi={`${nomVariete(v)}, nombre de graines`}
                             value={v.stockNbGraines}
                             onChange={(val) => updateLocalStock("graines", v.id, "stockNbGraines", val)}
-                            onSave={(val) => saveStock("nbGraines", v.id, val, nomVariete(v), accorderGraines(val))}
+                            onSave={(val) => saveStock("nbGraines", v.id, val, nomVariete(v), accorderGraines(val), "nombre de graines effacé")}
                             isInteger
-                            unit={accorderGraines(v.stockNbGraines)}
+                            unit={accorderGraines}
                           />
                         </TableCell>
                         <TableCell className={GRAND_ECRAN}>{v.fournisseurId || "-"}</TableCell>
@@ -832,9 +840,9 @@ function StocksPageContent() {
                             quoi={`${nomVariete(v)}, nombre de plants`}
                             value={v.stockPlants}
                             onChange={(val) => updateLocalStock("plants", v.id, "stockPlants", val)}
-                            onSave={(val) => saveStock("plants", v.id, val, nomVariete(v), accorderPlants(val))}
+                            onSave={(val) => saveStock("plants", v.id, val, nomVariete(v), accorderPlants(val), "nombre de plants effacé")}
                             isInteger
-                            unit={accorderPlants(v.stockPlants)}
+                            unit={accorderPlants}
                           />
                         </TableCell>
                         <TableCell className={GRAND_ECRAN}>{v.fournisseurId || "-"}</TableCell>
@@ -966,9 +974,9 @@ function StocksPageContent() {
                             value={e.inventaire}
                             // Vider le champ efface le comptage, pas le stock des lots affiché.
                             onChange={(val) => { if (val !== null) updateLocalStock("recoltes", e.id, "inventaire", val) }}
-                            onSave={(val) => saveStock("recolte", e.id, val, e.nom ?? e.id, libelleUniteQuantite((e.unite ?? "kg") as UniteQuantite))}
+                            onSave={(val) => saveStock("recolte", e.id, val, e.nom ?? e.id, libelleUniteQuantite((e.unite ?? "kg") as UniteQuantite, val ?? 2), "comptage effacé, le stock reste la somme des lots")}
                             comptage
-                            unit={libelleUniteQuantite((e.unite ?? "kg") as UniteQuantite)}
+                            unit={(n) => libelleUniteQuantite((e.unite ?? "kg") as UniteQuantite, n ?? 2)}
                           />
                           {/* Les lots d'une ancienne unité restent en stock : ils
                               disparaissaient de l'écran au changement d'unité (D123). */}

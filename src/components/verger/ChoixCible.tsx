@@ -20,7 +20,7 @@ export interface LotArbresChoix extends LotCible {
   periodeRecolteVariete?: PeriodeRecolteVariete | null
 }
 
-const varieteDe = (l: { espece?: string | null; variete?: string | null }) => [l.espece, l.variete].filter(Boolean).join(" ")
+export const varieteDe = (l: { espece?: string | null; variete?: string | null }) => [l.espece, l.variete].filter(Boolean).join(" ")
 export const valeurLot = (lot: { id: number }) => valeurCible({ arbreId: null, lotArbresId: lot.id })
 export const lotChoisi = (lots: readonly LotArbresChoix[], valeur: string) => lots.find((l) => valeurLot(l) === valeur)
 

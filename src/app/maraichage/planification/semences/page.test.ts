@@ -148,3 +148,14 @@ it("au téléphone, la colonne de la variété reste fixe et porte l'espèce, la
   const visibles = cellules.filter((c) => !c.className.includes("hidden md:table-cell"))
   expect(visibles.map((c) => c.textContent)).toEqual([expect.stringContaining("Goldie"), "92 graines", expect.stringContaining("35 graines"), "57 graines"])
 })
+
+it("au téléphone, la dose et les graines par gramme restent lisibles sous la variété", async () => {
+  servir([{ ...TOMATE, especeId: "Physalis", especeNom: "Physalis", varieteId: "v1", varieteNom: "Goldie", nbGrainesGEstime: true }])
+  render(createElement(SemencesPage))
+  expect((await ouvrirPlants()).querySelector("td.max-md\\:sticky")!.textContent).toContain("Graines/g ~325 est.")
+  cleanup()
+  window.localStorage.clear()
+  servir([besoin("Fève", "graine_directe")])
+  render(createElement(SemencesPage))
+  expect((await ligne("Fève")).querySelector("td.max-md\\:sticky")!.textContent).toContain("Dose 2 g/m²")
+})

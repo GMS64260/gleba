@@ -24,6 +24,7 @@ import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { createDepenseFromOperationArbre } from "@/lib/auto-compta"
 import { contexteOperationTraitement } from "@/lib/tracabilite/contexte-registre"
+import { effectifRealise } from "@/lib/verger/cible"
 import { ErreurVerger } from "@/lib/verger/erreur"
 
 const ACTIONS = ["fait", "solder"] as const
@@ -76,7 +77,7 @@ export async function POST(request: NextRequest) {
       await verrouillerReglements(tx, userId)
       const cibles = await tx.operationArbre.findMany({
         where: { id: { in: ids }, userId, fait: false, abandonneeLe: null },
-        select: { id: true, type: true, description: true, cout: true, arbreId: true, lotArbresId: true, effectifConcerne: true },
+        select: { id: true, type: true, description: true, cout: true, arbreId: true, lotArbresId: true, effectifConcerne: true, lotArbres: { select: { effectif: true } } },
       })
       if (!cibles.length) return { count: 0, action, ignored: ids.length }
       // FB-0U5AW9 : un ancien coût négatif se corrige avant de devenir un coût réalisé.
@@ -91,9 +92,11 @@ export async function POST(request: NextRequest) {
         data: action === 'fait' ? { fait: true, date: maintenant } : { abandonneeLe: maintenant },
       })
       if (action === 'fait') for (const operation of cibles) {
+        // Un travail prévu sur un lot prend l'effectif du jour où il est fait.
+        const effectifConcerne = operation.lotArbres ? effectifRealise(operation.effectifConcerne, operation.lotArbres.effectif) : null
         // Traitement réalisé : contexte du registre figé (CR-PHY-03).
-        const contexte = await contexteOperationTraitement(tx, userId, { ...operation, fait: true, date: maintenant })
-        if (contexte) await tx.operationArbre.update({ where: { id: operation.id }, data: contexte })
+        const contexte = await contexteOperationTraitement(tx, userId, { ...operation, effectifConcerne, fait: true, date: maintenant })
+        if (contexte || operation.lotArbres) await tx.operationArbre.update({ where: { id: operation.id }, data: { ...(contexte ?? {}), effectifConcerne } })
         await createDepenseFromOperationArbre(userId, { ...operation, date: maintenant, fait: true }, tx)
       }
       return { count: cibleIds.length, action, ignored: ids.length - cibleIds.length }
