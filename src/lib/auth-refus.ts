@@ -33,6 +33,13 @@ export const REFUS_CONNEXION = {
   EMAIL_NON_VERIFIE: "email_non_verifie",
   COMPTE_DESACTIVE: "compte_desactive",
   COMPTE_GOOGLE: "compte_google",
+  /**
+   * Double authentification (#12). Ces trois motifs ne sortent qu'APRÈS un mot
+   * de passe juste : ils n'apprennent rien à qui ne l'a pas.
+   */
+  CODE_REQUIS: "code_requis",
+  CODE_INCORRECT: "code_incorrect",
+  CODE_TROP_ESSAIS: "code_trop_essais",
 } as const
 
 export type CodeRefusConnexion =
@@ -53,6 +60,17 @@ const MESSAGES: Record<CodeRefusConnexion, string> = {
     "Ce compte a été désactivé. Écrivez à contact@gleba.fr.",
   [REFUS_CONNEXION.COMPTE_GOOGLE]:
     "Ce compte utilise la connexion Google. Cliquez sur « Continuer avec Google », ou créez un mot de passe via « Mot de passe oublié ».",
+  [REFUS_CONNEXION.CODE_REQUIS]:
+    "Entrez le code affiché par votre application d'authentification.",
+  [REFUS_CONNEXION.CODE_INCORRECT]:
+    "Ce code n'est pas le bon, ou il a déjà servi. Attendez le suivant et réessayez.",
+  [REFUS_CONNEXION.CODE_TROP_ESSAIS]:
+    "Trop de codes incorrects. Attendez un quart d'heure, puis reconnectez-vous. Si ces essais ne viennent pas de vous, changez votre mot de passe : quelqu'un le connaît.",
+}
+
+/** Le mot de passe est juste : le formulaire doit (re)demander le code. */
+export function attendCode(code: string | null | undefined): boolean {
+  return code === REFUS_CONNEXION.CODE_REQUIS || code === REFUS_CONNEXION.CODE_INCORRECT
 }
 
 export const REFUS_MESSAGE_PAR_DEFAUT =

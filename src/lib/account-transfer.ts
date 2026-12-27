@@ -116,6 +116,9 @@ const EXCLUDED = new Set<string>([
   // sauvegarde ne doit ni transporter un accès ni le recréer ailleurs.
   "ConnexionApplication",
   "ActionApplication",
+  // Protection de la connexion d'une personne (clé chiffrée, empreintes) : ni à
+  // l'export, ni recréée sur un autre compte, qui se retrouverait enfermé.
+  "DoubleAuthentification",
 ])
 
 /** Référentiels partagés à PK string : ré-importés en upsert par id (préservé).

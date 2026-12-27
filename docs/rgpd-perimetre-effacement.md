@@ -14,7 +14,7 @@
 
 ## Résumé
 
-189 modèles Prisma classés : 72 à effacer, 96 à conserver, 0 à anonymiser, 21 hors périmètre. 45 modèles portent un point à valider par Guillaume.
+190 modèles Prisma classés : 72 à effacer, 97 à conserver, 0 à anonymiser, 21 hors périmètre. 45 modèles portent un point à valider par Guillaume.
 
 Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la reprise des référentiels partagés par « Communauté Gleba » et la signature « Ancien membre » des versions publiées s’appliquent à la suppression du compte (`reprendreReferentielCommunaute`, `src/lib/account-lifecycle.ts`).
 
@@ -44,6 +44,7 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 | `MembreExploitation` | Conserver | proprietaire | Accès des membres invités à l’exploitation. | Tant que le compte existe ; effacé à la suppression du compte. | [Règlement (UE) 2016/679 (RGPD), art. 6, 1, b](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | Oui |
 | `PushSubscription` | Conserver | proprietaire | Abonnement aux notifications du navigateur. | Tant que le compte existe ; effacé à la suppression du compte. | [Règlement (UE) 2016/679 (RGPD), art. 6, 1, b](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | — |
 | `ConnexionApplication` | Conserver | proprietaire | Accord donné par la personne à une application extérieure (Claude, ChatGPT…) et sa preuve, sans aucun secret. | Tant que l’application est connectée, puis douze mois au plus après son retrait ; effacé à la suppression du compte. | [Règlement (UE) 2016/679 (RGPD), art. 7, 1](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | — |
+| `DoubleAuthentification` | Conserver | proprietaire | Double authentification de la connexion (clé chiffrée, empreintes des codes de secours). | Tant que la protection est active ; effacé à son retrait ou à la suppression du compte. | [Règlement (UE) 2016/679 (RGPD), art. 6, 1, f](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | — |
 | `CookieConsent` | Conserver | proprietaire | Preuve du consentement aux cookies. | Trois ans au plus (politique de confidentialité, § 6). | [Règlement (UE) 2016/679 (RGPD), art. 7, 1](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | — |
 | `LoginLog` | Conserver | proprietaire | Journal de connexion (sécurité). | Douze mois (politique de confidentialité, § 6). | [Règlement (UE) 2016/679 (RGPD), art. 6, 1, f](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | Oui |
 | `ImpersonationGrant` | Conserver | proprietaire | Audit des accès administrateur au compte (`targetId`, sans clé étrangère). | Proposée : tant que l’accès est en cours, puis douze mois après sa fin, comme le journal de connexion (même finalité de sécurité, intérêt légitime) ; effacé à la suppression du compte. | [Règlement (UE) 2016/679 (RGPD), art. 6, 1, f](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=fr) | — | Oui |

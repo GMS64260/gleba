@@ -10,7 +10,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { signIn } from "next-auth/react"
 import { Loader2, ArrowRight, RefreshCw } from "lucide-react"
 import { GoogleSignInButton } from "./GoogleSignInButton"
-import { REFUS_CONNEXION, messageRefusConnexion } from "@/lib/auth-refus"
+import { REFUS_CONNEXION, attendCode, messageRefusConnexion } from "@/lib/auth-refus"
 import { DEMO_EMAIL } from "@/lib/demo"
 import { cibleApresConnexion } from "@/lib/auth-retour"
 
@@ -37,9 +37,9 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   google:
     "Connexion Google impossible : adresse email absente ou non vérifiée par Google.",
   inactive: "Ce compte a été désactivé. Contactez contact@gleba.fr.",
-  // Mot de passe changé ou réinitialisé depuis la connexion (MC3).
+  // Mot de passe changé (MC3) ou double authentification activée depuis la connexion.
   session_revoquee:
-    "Le mot de passe de ce compte a été modifié : reconnectez-vous avec le nouveau mot de passe.",
+    "Le mot de passe ou la double authentification de ce compte a changé. Par sécurité, reconnectez-vous.",
   AccessDenied: "Connexion refusée.",
   OAuthAccountNotLinked:
     "Cet email est déjà associé à un compte. Connectez-vous avec votre mot de passe.",
@@ -70,6 +70,12 @@ export function LoginForm({ googleEnabled = false }: { googleEnabled?: boolean }
 
   const [email, setEmail] = React.useState("")
   const [password, setPassword] = React.useState("")
+  // Double authentification (#12) : le mot de passe est accepté, le code reste à
+  // donner. L'adresse et le mot de passe saisis repartent avec lui.
+  const [etapeCode, setEtapeCode] = React.useState(false)
+  const [codeSecours, setCodeSecours] = React.useState(false)
+  const [codeSaisi, setCodeSaisi] = React.useState("")
+  const champCode = React.useRef<HTMLInputElement>(null)
   const [error, setError] = React.useState("")
   // Motif du dernier refus : sert à proposer le remède, pas seulement à
   // expliquer. Une adresse non vérifiée se débloque par un renvoi d'email.
@@ -84,6 +90,11 @@ export function LoginForm({ googleEnabled = false }: { googleEnabled?: boolean }
   // formulaire restait visible et actif plusieurs secondes, et l'utilisatrice
   // re-soumettait — deux connexions « ok » à 9 et 18 s d'écart à chaque visite.
   const [redirecting, setRedirecting] = React.useState(false)
+
+  // Le curseur suit l'étape du code, une fois le champ rendu et réactivé.
+  React.useEffect(() => {
+    if (etapeCode && !loading) champCode.current?.focus()
+  }, [etapeCode, codeSecours, loading])
 
   // Filet : si la page cible ne s'ouvre pas, ne pas laisser un formulaire mort.
   React.useEffect(() => {
@@ -108,16 +119,30 @@ export function LoginForm({ googleEnabled = false }: { googleEnabled?: boolean }
       const result = await signIn("credentials", {
         email,
         password,
+        ...(etapeCode && { code: codeSaisi }),
         redirect: false,
+        // Sans adresse de retour, next-auth reprend celle de la page et y lit
+        // `?error=` : arrivé par /login?error=session_revoquee, une connexion
+        // acceptée s'affichait en échec et chaque essai brûlait un code.
+        redirectTo: "/",
       })
 
       if (result?.error) {
         // `result.error` est un code Auth.js générique ; le motif réel voyage
         // dans `result.code`, seule propriété que la bibliothèque propage.
         const code = result.code ?? ""
+        setLoading(false)
+        if (attendCode(code)) {
+          setEtapeCode(true)
+          setCodeSaisi("")
+          // Première demande : l'étape s'explique d'elle-même, ce n'est pas une erreur.
+          if (code === REFUS_CONNEXION.CODE_INCORRECT) setError(messageRefusConnexion(code))
+          return
+        }
+        // Tout autre refus ramène à l'adresse et au mot de passe.
+        quitterEtapeCode()
         setRefusCode(code)
         setError(messageRefusConnexion(code))
-        setLoading(false)
         return
       }
 
@@ -129,6 +154,12 @@ export function LoginForm({ googleEnabled = false }: { googleEnabled?: boolean }
       setError("Une erreur est survenue")
       setLoading(false)
     }
+  }
+
+  function quitterEtapeCode() {
+    setEtapeCode(false)
+    setCodeSecours(false)
+    setCodeSaisi("")
   }
 
   /** Même endpoint que l'écran de confirmation d'inscription. */
@@ -162,6 +193,7 @@ export function LoginForm({ googleEnabled = false }: { googleEnabled?: boolean }
   const formRef = React.useRef<HTMLFormElement>(null)
 
   function handleDemo() {
+    quitterEtapeCode()
     setEmail(DEMO_EMAIL)
     setPassword("demo2026")
     // Auto-submit après un tick pour laisser React mettre à jour les champs
@@ -193,12 +225,12 @@ export function LoginForm({ googleEnabled = false }: { googleEnabled?: boolean }
           {VERIFY_MESSAGES[verifyStatus].text}
         </div>
       )}
-      {!error && refusUrl && (
+      {!error && !etapeCode && refusUrl && (
         <div className="p-3 text-sm text-red-700 bg-red-50/80 rounded-xl border border-red-200/50 backdrop-blur-sm">
           {messageRefusConnexion(refusUrl)}
         </div>
       )}
-      {!error && !refusUrl && oauthError && OAUTH_ERROR_MESSAGES[oauthError] && (
+      {!error && !etapeCode && !refusUrl && oauthError && OAUTH_ERROR_MESSAGES[oauthError] && (
         <div className="p-3 text-sm text-red-700 bg-red-50/80 rounded-xl border border-red-200/50 backdrop-blur-sm">
           {OAUTH_ERROR_MESSAGES[oauthError]}
         </div>
@@ -235,6 +267,71 @@ export function LoginForm({ googleEnabled = false }: { googleEnabled?: boolean }
         </div>
       )}
 
+      {etapeCode && (
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <label htmlFor="code" className="block text-sm font-medium text-slate-600 pl-1">
+              {codeSecours ? "Code de secours" : "Code de sécurité"}
+            </label>
+            <input
+              key={codeSecours ? "secours" : "application"}
+              id="code"
+              ref={champCode}
+              type="text"
+              inputMode={codeSecours ? "text" : "numeric"}
+              autoComplete="one-time-code"
+              autoCapitalize="characters"
+              spellCheck={false}
+              maxLength={20}
+              placeholder={codeSecours ? "XXXXX-XXXXX" : "123456"}
+              value={codeSaisi}
+              onChange={(e) => setCodeSaisi(e.target.value)}
+              aria-describedby="code-aide"
+              required
+              disabled={loading}
+              className="w-full h-12 px-4 rounded-xl bg-white/50 border border-slate-200/60 text-slate-900 placeholder:text-slate-400
+                         font-mono text-lg tracking-widest
+                         focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-400
+                         transition-all duration-200 disabled:opacity-50"
+            />
+            <p id="code-aide" className="text-sm text-slate-600 pl-1">
+              {codeSecours
+                ? "Un des codes gardés lors de l'activation. Chacun sert une seule fois."
+                : "Entrez les 6 chiffres affichés par votre application d'authentification."}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 pl-1 text-sm">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => {
+                setCodeSecours((v) => !v)
+                setCodeSaisi("")
+                setError("")
+              }}
+              className="py-1.5 text-left text-emerald-700 hover:text-emerald-800 hover:underline"
+            >
+              {codeSecours ? "Utiliser l'application" : "Téléphone perdu ? Utiliser un code de secours"}
+            </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => {
+                quitterEtapeCode()
+                setPassword("")
+                setError("")
+              }}
+              className="py-1.5 text-slate-600 hover:underline"
+            >
+              Changer de compte
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Masqués, jamais démontés, à l'étape du code : le navigateur garde ainsi
+          le lien entre l'adresse et le mot de passe qu'il propose d'enregistrer. */}
+      <div className={etapeCode ? "hidden" : "space-y-5"}>
       <div className="space-y-1.5">
         <label htmlFor="email" className="block text-sm font-medium text-slate-600 pl-1">
           Email
@@ -281,6 +378,8 @@ export function LoginForm({ googleEnabled = false }: { googleEnabled?: boolean }
         />
       </div>
 
+      </div>
+
       <button
         type="submit"
         disabled={loading}
@@ -296,13 +395,14 @@ export function LoginForm({ googleEnabled = false }: { googleEnabled?: boolean }
           </>
         ) : (
           <>
-            Se connecter
+            {etapeCode ? "Valider le code" : "Se connecter"}
             <ArrowRight className="h-4 w-4" />
           </>
         )}
       </button>
 
       {/* Séparateur */}
+      {!etapeCode && <>
       <div className="relative py-1">
         <div className="absolute inset-0 flex items-center">
           <div className="w-full border-t border-slate-200/40" />
@@ -323,6 +423,7 @@ export function LoginForm({ googleEnabled = false }: { googleEnabled?: boolean }
       >
         Essayer la démo
       </button>
+      </>}
     </form>
   )
 }

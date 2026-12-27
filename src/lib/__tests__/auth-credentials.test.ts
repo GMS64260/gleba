@@ -8,6 +8,7 @@ vi.mock("@/lib/prisma", () => ({
   default: {
     user: { findUnique: vi.fn(), create: vi.fn() },
     account: { create: vi.fn() },
+    doubleAuthentification: { findUnique: vi.fn().mockResolvedValue(null) },
     loginLog: { create: vi.fn().mockResolvedValue({}) },
   },
 }))

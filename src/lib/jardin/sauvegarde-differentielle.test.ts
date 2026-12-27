@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   confirmerEtatSauve,
   entitesModifiees,
+  oublierEtatSauve,
   indexerEtatSauve,
 } from "./sauvegarde-differentielle"
 
@@ -52,5 +53,13 @@ describe("sauvegarde différentielle du plan", () => {
     confirmerEtatSauve(etatSauve, envoye, empreinte)
 
     expect(entitesModifiees(courant, etatSauve, empreinte)).toEqual(courant)
+  })
+
+  it("garde à envoyer un geste annulé pendant que son enregistrement est en vol", () => {
+    const origine = [{ id: 1, posX: 0, posY: 0 }]
+    const etatSauve = indexerEtatSauve(origine, empreinte)
+    oublierEtatSauve(etatSauve, [{ id: 1, posX: 1, posY: 0 }])
+    // Revenu à sa place d'avant : la base, elle, va recevoir l'autre.
+    expect(entitesModifiees(origine, etatSauve, empreinte)).toEqual(origine)
   })
 })
