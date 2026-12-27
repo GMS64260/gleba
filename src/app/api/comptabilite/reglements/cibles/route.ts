@@ -74,6 +74,9 @@ export async function GET(request: NextRequest) {
         userId,
         NOT: [
           { auto: true, sourceType: 'vente_produit' },
+          // Un ticket de marché se règle et se rembourse à la caisse : proposé ici,
+          // il était refusé ensuite, avec un reste fictif après un remboursement.
+          { auto: true, sourceType: { in: ['caisse', 'caisse_avoir'] } },
           // Une annulation se règle sur la vente qu'elle annule, comme la somme gardée en indemnité.
           { auto: true, sourceType: 'commande_boutique', sourceRef: { not: null } },
           { auto: true, sourceType: 'reservation_elevage', sourceRef: { contains: ':annulation' } },

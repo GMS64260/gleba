@@ -12,6 +12,8 @@ import {
   rapprocherOperation,
   rapprocherVirement,
   defaireVirement,
+  defaireRapprochement,
+  noterMouvementEspeces,
   validerOperationRevisee,
 } from '@/lib/comptabilite/banque/service'
 import {
@@ -25,8 +27,11 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { decoderReleve } from '@/lib/comptabilite/banque/decodage-releve'
 import { enregistrerTentativeImport } from '@/lib/comptabilite/banque/tentatives'
 import { verrouillerReglements } from '@/lib/comptabilite/reglements'
+import { FAMILLE_ESPECES } from '@/lib/comptabilite/banque/familles-virement'
 const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('annuler-virement'), virementId: z.string().min(1).max(100) }),
+  z.object({ action: z.literal('defaire-rapprochement'), operationId: z.string().min(1).max(100), reglementId: z.string().min(1).max(100) }),
+  z.object({ action: z.literal('especes'), operationId: z.string().min(1).max(100), annuler: z.boolean().default(false) }),
   z.object({ action: z.literal('valider-operation'), operationId: z.string().min(1).max(100) }),
   z.object({
     action: z.literal('virement'),
@@ -94,7 +99,7 @@ export async function GET(request: NextRequest) {
           virementsEntrants: { select: { id: true } },
           reglements: {
             where: { userId, annuleLe: null },
-            select: { montantCentimes: true, partieBancaire: true },
+            select: { id: true, montantCentimes: true, partieBancaire: true, dossier: { select: { libelle: true } } },
           },
         },
       }),
@@ -180,6 +185,8 @@ export async function POST(request: NextRequest) {
         403,
       )
     if (d.action === 'annuler-virement') return NextResponse.json({ data: await defaireVirement(userId, d.virementId) })
+    if (d.action === 'defaire-rapprochement') return NextResponse.json({ data: await defaireRapprochement(userId, d.reglementId, d.operationId) })
+    if (d.action === 'especes') { await noterMouvementEspeces(userId, d.operationId, d.annuler); return NextResponse.json({ success: true }) }
     if (d.action === 'valider-operation') { await validerOperationRevisee(userId, d.operationId); return NextResponse.json({ success: true }) }
     if (d.action === 'virement')
       return NextResponse.json({
@@ -221,7 +228,7 @@ export async function POST(request: NextRequest) {
           })
         )
           throw new ErreurReglement('Ce mouvement appartient à un virement entre comptes.')
-        if (op.reglements.length)
+        if (op.reglements.length || op.famille === FAMILLE_ESPECES)
           throw new ErreurReglement('Une opération rapprochée ne peut pas être exclue.')
         if (d.action === 'retablir' && op.statut !== 'ignoree')
           throw new ErreurReglement('Cette opération n’est pas exclue.')

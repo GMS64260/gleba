@@ -11,7 +11,8 @@ import {
 } from '../reglements'
 import { entierCentimes, ErreurReglement } from '../monnaie'
 import { lireReleveCsv, verifierDeviseReleve } from './releve'
-import { estFamilleVirement } from './familles-virement'
+import { estFamilleVirement, FAMILLE_ESPECES } from './familles-virement'
+import { formatJourPiece } from '@/lib/facture-regles'
 export function compteDTO(c: CompteBancaire) {
   return {
     id: c.id,
@@ -25,12 +26,13 @@ export function compteDTO(c: CompteBancaire) {
 }
 export function operationDTO(
   o: OperationBancaire & {
-    reglements: Array<{ montantCentimes: bigint; partieBancaire: string }>
+    reglements: Array<{ id: string; montantCentimes: bigint; partieBancaire: string; dossier?: { libelle: string } }>
     virementsSortants?: Array<{ id: string }>
     virementsEntrants?: Array<{ id: string }>
   },
 ) {
-  const virementRapproche = Boolean(o.virementsSortants?.length || o.virementsEntrants?.length)
+  const especes = o.famille === FAMILLE_ESPECES
+  const virementRapproche = especes || Boolean(o.virementsSortants?.length || o.virementsEntrants?.length)
   const utilise = (partie: string) =>
     o.reglements
       .filter((r) => r.partieBancaire === partie)
@@ -49,6 +51,8 @@ export function operationDTO(
     aVerifier: o.aVerifier,
     motifExclusion: o.motifExclusion,
     virementRapproche,
+    especes,
+    reglements: o.reglements.map((r) => ({ id: r.id, libelle: r.dossier?.libelle ?? 'Règlement', montant: entierCentimes(r.montantCentimes) / 100 })),
     virementId: o.virementsSortants?.[0]?.id ?? o.virementsEntrants?.[0]?.id ?? null,
     restePrincipal: virementRapproche
       ? 0
@@ -103,6 +107,71 @@ export async function importerReleve(userId: string, compteId: string, texte: st
     { timeout: 30000 },
   )
 }
+/**
+ * Fiche du 2026-12-27 : un ticket de 12,50 € en espèces, rapproché d'une entrée
+ * bancaire de même montant, quittait la caisse pour la banque au FEC. Le dépôt
+ * de la recette est un autre mouvement (`noterMouvementEspeces`).
+ */
+function refuserEspeces(mode: string) {
+  if (mode === 'Espèces')
+    throw new ErreurReglement(
+      'Un règlement en espèces reste en caisse : il ne se rapproche pas d’un mouvement bancaire. Si cette ligne est le dépôt de votre recette, choisissez « Dépôt ou retrait d’espèces ».',
+    )
+}
+
+/** Un dépôt ou un retrait d'espèces : la caisse et la banque se répondent, sans recette ni dépense. */
+export async function noterMouvementEspeces(userId: string, operationId: string, annuler: boolean) {
+  await prisma.$transaction(async (db) => {
+    await verrouillerReglements(db, userId)
+    const op = await db.operationBancaire.findFirst({
+      where: { id: operationId, userId },
+      include: {
+        compte: { select: { connexionStripeId: true } },
+        reglements: { where: { userId, annuleLe: null }, select: { id: true } },
+        virementsSortants: { select: { id: true } }, virementsEntrants: { select: { id: true } },
+      },
+    })
+    if (!op) throw new ErreurReglement('Opération introuvable.', 404)
+    if (annuler) {
+      if (op.famille !== FAMILLE_ESPECES) throw new ErreurReglement('Ce mouvement a déjà changé. Actualisez les mouvements.')
+      await db.operationBancaire.update({ where: { id: op.id, userId }, data: { famille: 'releve' } })
+      return
+    }
+    if (op.famille === FAMILLE_ESPECES) return
+    if (op.compte.connexionStripeId || op.famille !== 'releve')
+      throw new ErreurReglement('Seule une ligne de relevé bancaire peut être un dépôt ou un retrait d’espèces.')
+    if (op.statut !== 'comptabilisee' || op.aVerifier || op.reglements.length || op.virementsSortants.length || op.virementsEntrants.length)
+      throw new ErreurReglement('Ce mouvement est déjà rapproché, exclu ou à vérifier.')
+    await db.operationBancaire.update({ where: { id: op.id, userId }, data: { famille: FAMILLE_ESPECES } })
+  })
+  invalidateKpi(userId)
+}
+
+/**
+ * Retire le lien entre un règlement et son opération bancaire. Ni la pièce, ni
+ * le montant, ni la date du règlement ne changent ; la note en garde la trace.
+ * Fiche du 2026-12-27 : un règlement de caisse, protégé de l'annulation, restait
+ * lié à la mauvaise ligne du relevé.
+ */
+export async function defaireRapprochement(userId: string, reglementId: string, operationId: string) {
+  const reglement = await prisma.$transaction(async (db) => {
+    await verrouillerReglements(db, userId)
+    const r = await db.reglement.findFirst({
+      where: { id: reglementId, userId, annuleLe: null, operationBancaireId: operationId },
+      include: { operationBancaire: { select: { referenceExterne: true, date: true, libelle: true } } },
+    })
+    if (!r?.operationBancaire)
+      throw new ErreurReglement('Ce rapprochement a déjà changé. Actualisez les mouvements.', 404)
+    const trace = `Rapprochement défait le ${formatJourPiece(new Date())} : ligne bancaire « ${r.operationBancaire.libelle.slice(0, 120)} » du ${formatJourPiece(r.operationBancaire.date)}.`
+    return db.reglement.update({
+      where: { id: r.id, userId },
+      data: { operationBancaireId: null, partieBancaire: 'principal', notes: [r.notes, trace].filter(Boolean).join('\n').slice(-2000) },
+    })
+  })
+  invalidateKpi(userId)
+  return reglementDTO(reglement)
+}
+
 export async function rapprocherOperation(
   userId: string,
   acteurId: string,
@@ -117,6 +186,7 @@ export async function rapprocherOperation(
         include: { dossier: true },
       })
       if (!r) throw new ErreurReglement('Règlement introuvable.', 404)
+      refuserEspeces(r.modeReglement)
       if (
         r.operationBancaireId &&
         (r.operationBancaireId !== lien.operationId || r.partieBancaire !== lien.partie)
@@ -142,6 +212,7 @@ export async function rapprocherOperation(
     })
     if (!op || !entree.cible || entree.montant === undefined || !entree.modeReglement)
       throw new ErreurReglement('Opération, pièce ou montant manquant.', 400)
+    refuserEspeces(entree.modeReglement)
     return ajouterReglementTx(
       db,
       userId,
@@ -210,6 +281,7 @@ export async function rapprocherVirement(
           o.aVerifier ||
           !['comptabilisee', 'ignoree'].includes(o.statut) ||
           o.reglements.length ||
+          o.famille === FAMILLE_ESPECES ||
           o.compte.connexionStripe?.modeTest,
       )
     )
