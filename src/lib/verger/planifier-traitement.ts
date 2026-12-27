@@ -1,3 +1,4 @@
+import { formatNombre } from "@/lib/format-utils"
 import { methodeAvecProduit } from "@/lib/tracabilite/champs-observation"
 import { notesAvecOperateur } from "@/lib/tracabilite/projection-phyto"
 import { estMethodeProduitPhytopharmaceutique } from "@/lib/tracabilite/conformite-observation-phyto"
@@ -15,7 +16,11 @@ export function lienPlanificationTraitement(t: {
   const ppp = estMethodeProduitPhytopharmaceutique(t.methodeTraitement)
   const surfaceHa = Number(t.surfaceTraiteeHa?.replace(",", "."))
   // Sans champ propre dans Interventions : gardés en notes, au format relu par le registre pour l'opérateur.
-  const bouillie = [t.volumeBouillieLHa && `${t.volumeBouillieLHa} L/ha`, t.volumeBouillieLTotal && `${t.volumeBouillieLTotal} L au total`].filter(Boolean).join(", ")
+  const litres = (saisi: string | undefined, unite: string) => {
+    const n = Number(saisi?.replace(",", "."))
+    return n > 0 ? `${formatNombre(n, 2)} ${unite}` : null
+  }
+  const bouillie = [litres(t.volumeBouillieLHa, "L/ha"), litres(t.volumeBouillieLTotal, "L au total")].filter(Boolean).join(", ")
   const notes = notesAvecOperateur([t.notes.trim(), ppp && bouillie && `Volume de bouillie prévu : ${bouillie}`, ppp && t.certiphytoNum?.trim() && `Certiphyto : ${t.certiphytoNum.trim()}`]
     .filter(Boolean).join("\n") || null, (ppp && t.operateurNom?.trim()) || null)
   const champs: Record<string, string | undefined> = {

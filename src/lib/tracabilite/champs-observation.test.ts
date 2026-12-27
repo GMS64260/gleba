@@ -49,10 +49,10 @@ describe("traitement daté de l'avenir : planifié avec sa saisie", () => {
   })
   it("la zone non traitée suit, et ce qu'Interventions n'a pas reste en notes", () => {
     const champs = prefill(lienPlanificationTraitement({
-      ...saisie, notes: "Temps sec", zntDistanceM: "5", zntRespectee: true, operateurNom: "Camille Fictif", certiphytoNum: "FICTIF-1", volumeBouillieLHa: "300", volumeBouillieLTotal: "150",
+      ...saisie, notes: "Temps sec", zntDistanceM: "5", zntRespectee: true, operateurNom: "Camille Fictif", certiphytoNum: "FICTIF-1", volumeBouillieLHa: "300", volumeBouillieLTotal: "150.5",
     }))
     expect(champs).toMatchObject({ znt: "5", zntRespectee: "1" })
-    expect(champs.notes).toBe("Temps sec\nVolume de bouillie prévu : 300 L/ha, 150 L au total\nCertiphyto : FICTIF-1\nOpérateur : Camille Fictif")
+    expect(champs.notes).toBe("Temps sec\nVolume de bouillie prévu : 300 L/ha, 150,5 L au total\nCertiphyto : FICTIF-1\nOpérateur : Camille Fictif")
   })
   it("une action mécanique part sans les champs produit restés dans le formulaire", () => {
     const champs = prefill(lienPlanificationTraitement({ ...saisie, methodeTraitement: "mecanique_manuel" }))
