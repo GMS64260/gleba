@@ -60,7 +60,11 @@ export function useAnnulationPlan<P extends { id: Id }, O extends { id: Id }, A 
   }, [attendre])
 
   React.useEffect(() => {
-    const appuyer = () => { appuiRef.current = true }
+    // Reprendre un élément aussitôt après un autre : deux gestes, pas un seul.
+    const appuyer = () => {
+      if (!appuiRef.current) terminer()
+      appuiRef.current = true
+    }
     const lever = () => {
       appuiRef.current = false
       if (avantRef.current) attendre()
@@ -74,7 +78,7 @@ export function useAnnulationPlan<P extends { id: Id }, O extends { id: Id }, A 
       window.removeEventListener("pointerup", lever, true)
       window.removeEventListener("pointercancel", lever, true)
     }
-  }, [attendre])
+  }, [attendre, terminer])
 
   React.useEffect(() => {
     clearTimeout(minuteurRef.current)

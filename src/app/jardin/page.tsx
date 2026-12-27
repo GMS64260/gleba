@@ -74,6 +74,7 @@ import { partitionnerArbresPourSauvegarde } from "@/lib/plan-sauvegarde"
 import {
   entitesModifiees,
   indexerEtatSauve,
+  oublierEtatSauve,
 } from "@/lib/jardin/sauvegarde-differentielle"
 import {
   annonceSauvegarde,
@@ -1641,6 +1642,11 @@ function JardinContent({ envoiAuDepartRef, peutEcrire }: { envoiAuDepartRef: Rea
         })
       )
 
+      // Envoi en vol : la base n'a plus forcément l'état de référence. Un geste
+      // annulé entre-temps, puis le plan quitté, y laissait la place annulée.
+      oublierEtatSauve(planchesSauveesRef.current, planchesAEcrire)
+      oublierEtatSauve(objetsSauvesRef.current, objetsAEcrire)
+      oublierEtatSauve(arbresSauvesRef.current, arbresModifies)
       const results = await Promise.all([...planchePromises, ...objetPromises, ...arbrePromises])
       const reussi = results.every(r => r.ok)
 
