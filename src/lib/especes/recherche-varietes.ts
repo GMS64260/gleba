@@ -42,7 +42,13 @@ function contient(texte: string | null | undefined, cle: string): boolean {
 function contientDebutDeMot(texte: string | null | undefined, cle: string): boolean {
   if (!texte) return false
   const normalise = ` ${normalizeVarieteName(texte).replace(/'/g, " ")}`
-  return normalise.includes(` ${cle}`)
+  return normalise.includes(` ${cle.replace(/'/g, " ")}`)
+}
+
+/** Vrai si la saisie est vide ou commence un mot du libellé de la variété. */
+export function varieteCorrespondRecherche(libelle: string, saisie: string): boolean {
+  const cle = normalizeVarieteName(saisie)
+  return !cle || contientDebutDeMot(libelle, cle)
 }
 
 function especeCorrespond(espece: EspeceRecherchable, cle: string): boolean {
