@@ -27,6 +27,7 @@ vi.mock("@/lib/prisma", () => {
       findUnique: vi.fn().mockResolvedValue({ id: 12 }),
       update: mocks.naissanceUpdate,
     },
+    mouvementEffectifLot: { findMany: async () => [] },
     petitNaissance: { deleteMany: mocks.petitDeleteMany, createMany: mocks.petitCreateMany },
     animal: { findFirst: mocks.mereFindFirst },
     saillie: { findFirst: mocks.saillieFindFirst },

@@ -42,6 +42,7 @@ vi.mock("@/lib/prisma", () => ({
   default: {
     animal: { count: mocks.animalCount, groupBy: mocks.animalGroupBy, findMany: vi.fn().mockResolvedValue([]) },
     lotAnimaux: { findMany: mocks.lotFindMany },
+    mouvementEffectifLot: { findMany: async () => [] },
     productionOeuf: { aggregate: mocks.oeufsAggregate },
     venteProduit: { aggregate: mocks.ventesAggregate, findMany: vi.fn().mockResolvedValue([]) },
     livraisonLait: { findMany: vi.fn().mockResolvedValue([]) },

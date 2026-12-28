@@ -3,6 +3,7 @@ import {verrouillerStockCommercial} from '@/lib/stocks/verrou-commercial'
 import type { Prisma } from "@prisma/client"
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
 import { randomUUID } from "node:crypto"
+import { chargerBlocages } from "@/lib/blocage/blocage.server"
 import {
   PRODUITS_RUCHE,
   UNITES_PRODUITS_RUCHE,
@@ -115,6 +116,8 @@ async function ventilerSortieFifo(
     notes?: string | null
     sessionCaisseId?: string
     caisseArticleId?: string
+    /** Récolte désignée : la sortie ne touche qu'elle. */
+    productionId?: number | null
   },
 ) {
   if (!Number.isFinite(input.quantite) || input.quantite <= 0) {
@@ -123,10 +126,15 @@ async function ventilerSortieFifo(
   await verrouillerStockCommercial(tx,input.userId)
   await verrouillerStockRuche(tx, input.userId, input.produit)
 
+  // Une vente corrigée après le blocage d'une récolte garde ce qu'elle en avait
+  // déjà pris : le reporter ailleurs perdrait la trace du destinataire.
+  const servis = new Map<number, number>()
   if (input.venteProduitId) {
-    await tx.mouvementStockRuche.deleteMany({
-      where: { userId: input.userId, venteProduitId: input.venteProduitId },
-    })
+    const dejaSortis = { userId: input.userId, venteProduitId: input.venteProduitId }
+    for (const m of await tx.mouvementStockRuche.findMany({ where: dejaSortis, select: { productionId: true, quantite: true } })) {
+      servis.set(m.productionId, (servis.get(m.productionId) ?? 0) + m.quantite)
+    }
+    await tx.mouvementStockRuche.deleteMany({ where: dejaSortis })
   }
 
   const facteurDemande = facteurVersGrammes(input.unite)
@@ -137,6 +145,7 @@ async function ventilerSortieFifo(
       userId: input.userId,
       produit: input.produit,
       date: { lte: finJourLivraison(input.date) },
+      ...(input.productionId != null && { id: input.productionId }),
     },
     orderBy: [{ date: "asc" }, { id: "asc" }],
     include: { mouvementsStock: { select: { quantite: true } } },
@@ -145,33 +154,41 @@ async function ventilerSortieFifo(
   const reserves = await lotsReservesCaisse(tx, input.userId, input.sessionCaisseId)
   if (input.sessionCaisseId && !input.caisseArticleId) throw new StockRucheError('Identifiez le produit affecté à cette caisse.', 400)
   const propres = input.sessionCaisseId ? await lotsArticleCaisse(tx, input.userId, input.sessionCaisseId, input.caisseArticleId!) : null
+  // Récolte suspecte bloquée : elle ne sort que si elle est désignée pour être
+  // détruite. Ce qu'une caisse a emporté est un fait passé, signalé à part.
+  const retraits = propres ? new Map() : await chargerBlocages(tx, input.userId, "ruche", productions.map((p) => p.id), { le: input.date })
+  if (input.productionId != null && input.type !== "destruction" && retraits.has(input.productionId)) {
+    throw new StockRucheError("Cette récolte est bloquée. Levez le blocage, ou enregistrez une destruction.")
+  }
 
-  for (const production of productions) {
-    if (restantGrammes <= EPSILON) break
-    if (!(UNITES_PRODUITS_RUCHE as readonly string[]).includes(production.unite)) continue
-    const uniteProduction = production.unite as UniteProduitRuche
-    const facteurProduction = facteurVersGrammes(uniteProduction)
-    const dejaSorti = production.mouvementsStock.reduce(
-      (somme, mouvement) => somme + mouvement.quantite,
-      0,
-    )
+  const sources = productions.flatMap((production) => {
+    if (!(UNITES_PRODUITS_RUCHE as readonly string[]).includes(production.unite)) return []
+    const unite = production.unite as UniteProduitRuche, facteur = facteurVersGrammes(unite)
+    const dejaSorti = production.mouvementsStock.reduce((somme, mouvement) => somme + mouvement.quantite, 0)
     const reserve = reserves.filter(l => l.rucheId === production.id).reduce((q, l) => q + resteLot(l), 0)
     const propre = propres?.find(l => l.rucheId === production.id)
-    if (propres && !propre) continue
-    const physiqueDisponible = Math.max(
-      0,
-      (production.quantite - dejaSorti - reserve) * facteurProduction,
-    )
-    const disponibleGrammes = propre ? Math.min(physiqueDisponible, resteLot(propre) * facteurProduction) : physiqueDisponible
-    if (disponibleGrammes <= EPSILON) continue
-
-    const sortieGrammes = Math.min(disponibleGrammes, restantGrammes)
+    if (propres && !propre) return []
+    const physique = Math.max(0, (production.quantite - dejaSorti - reserve) * facteur)
+    return [{ production, unite, facteur, propre, retenue: retraits.has(production.id) && input.productionId == null, libre: propre ? Math.min(physique, resteLot(propre) * facteur) : physique, pris: 0 }]
+  })
+  const prendre = (s: (typeof sources)[number], max: number) => {
+    const grammes = Math.min(restantGrammes, max, s.libre - s.pris)
+    if (grammes <= EPSILON) return
+    s.pris += grammes
+    restantGrammes -= grammes
+  }
+  // D'abord les récoltes que cette vente avait prises, puis les plus anciennes :
+  // corriger un prix ou un nom ne change pas ce que ce client a reçu.
+  for (const s of sources) prendre(s, (servis.get(s.production.id) ?? 0) * s.facteur)
+  for (const s of sources) if (!s.retenue) prendre(s, Infinity)
+  for (const s of sources) {
+    if (s.pris <= EPSILON) continue
     // Un mouvement est toujours exprimé dans l'unité de sa récolte source.
-    const quantite = sortieGrammes / facteurProduction
+    const quantite = s.pris / s.facteur
     await tx.mouvementStockRuche.create({
       data: {
         userId: input.userId,
-        productionId: production.id,
+        productionId: s.production.id,
         venteProduitId: input.venteProduitId ?? null,
         operationId: input.operationId,
         date: input.date,
@@ -180,8 +197,7 @@ async function ventilerSortieFifo(
         notes: input.notes ?? null,
       },
     })
-    if (propre) await consommerLotCaisse(tx, input.userId, propre.id, atomesLot(quantite, uniteProduction))
-    restantGrammes -= sortieGrammes
+    if (s.propre) await consommerLotCaisse(tx, input.userId, s.propre.id, atomesLot(quantite, s.unite))
   }
 
   if (restantGrammes > EPSILON) {
@@ -192,7 +208,8 @@ async function ventilerSortieFifo(
     throw new StockRucheError(
       `Stock de ${input.produit.replaceAll("_", " ")} insuffisant : ` +
       `${quantiteFormatee(disponible)} ${input.unite} disponible(s), ` +
-      `${quantiteFormatee(input.quantite)} ${input.unite} demandé(s).`,
+      `${quantiteFormatee(input.quantite)} ${input.unite} demandé(s).` +
+      (retraits.size && input.productionId == null ? " Les récoltes bloquées ne comptent pas ; pour en détruire une, désignez-la." : ""),
     )
   }
 }
@@ -242,6 +259,7 @@ export async function sortirStockRuche(
     notes?: string | null
     sessionCaisseId?: string
     caisseArticleId?: string
+    productionId?: number | null
   },
 ) {
   const operationId = randomUUID()

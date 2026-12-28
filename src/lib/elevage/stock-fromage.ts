@@ -1,3 +1,4 @@
+import { blocagesFromages } from '@/lib/blocage/blocage.server'
 import { lotsReservesCaisse, resteLot } from '@/lib/caisse/reservations'
 import {verrouillerStockCommercial} from '@/lib/stocks/verrou-commercial'
 import type { Prisma } from '@prisma/client'
@@ -227,6 +228,8 @@ export interface VerdictLotFromage {
   /** DLC dépassée à la date de la sortie (« AAAA-MM-JJ »), sinon `null`. */
   dlcDepassee: string | null
   laitEcarte: LaitEcarteDuLot | null
+  /** Lot bloqué à la main, lui-même ou par une de ses traites (`src/lib/blocage`). */
+  retrait: string | null
 }
 
 /**
@@ -235,16 +238,17 @@ export interface VerdictLotFromage {
  * est absent de la carte. Aucune requête sans lot.
  */
 export async function verdictsLotsFromage(
-  db: Pick<Prisma.TransactionClient, 'lotFromage' | 'collecteLait'>,
+  db: Pick<Prisma.TransactionClient, 'lotFromage' | 'collecteLait' | 'blocageLot'>,
   userId: string,
   lotIds: readonly string[],
   date: Date,
 ): Promise<Map<string, VerdictLotFromage>> {
   const ids = [...new Set(lotIds)]
   if (ids.length === 0) return new Map()
-  const [lots, ecartees] = await Promise.all([
+  const [lots, ecartees, retraits] = await Promise.all([
     db.lotFromage.findMany({ where: { userId, id: { in: ids } }, select: { id: true, numeroLot: true, typeFromage: true, dlc: true } }),
     db.collecteLait.findMany({ where: { userId, ecarteAttente: true, lotFromageId: { in: ids } }, select: { lotFromageId: true, quantiteLitres: true } }),
+    blocagesFromages(db, userId, ids, date),
   ])
   const parLot = new Map<string, Array<{ quantiteLitres: unknown }>>()
   for (const c of ecartees) {
@@ -255,6 +259,7 @@ export async function verdictsLotsFromage(
     nom: `${l.typeFromage} · ${l.numeroLot}`,
     dlcDepassee: dlcDepassee(l.dlc, date),
     laitEcarte: resumerLaitEcarte(parLot.get(l.id) ?? []),
+    retrait: retraits.get(l.id) ?? null,
   }]))
 }
 

@@ -18,6 +18,7 @@ import { createDepenseFromAchatAnimal } from '@/lib/auto-compta'
 import { enregistrerChangementLot, regleAchatInclusLot } from '@/lib/elevage/animal-lot'
 import { ecarterTraitesApresChangementLot } from '@/lib/elevage/attente-lait'
 import { fromagesTouchesParEcartement } from '@/lib/elevage/fromages-lait-ecarte'
+import { placerFiches } from '@/lib/elevage/effectif-au-jour.server'
 import { especeBaseId } from '@/lib/elevage/espece-base'
 import { invalidateKpi } from '@/lib/kpi'
 
@@ -32,7 +33,8 @@ export interface RefusComposition {
 export async function composerLot(
   userId: string,
   lotId: number,
-  demande: { ajouter: number[]; retirer: number[] },
+  /** `enPlus` : les animaux ajoutés viennent d'ailleurs (vrai), ou sont déjà parmi les têtes comptées du lot (faux). Sans réponse : `placerFiches`. */
+  demande: { ajouter: number[]; retirer: number[]; enPlus?: boolean },
   txExistant?: Prisma.TransactionClient,
 ) {
   const operation = async (tx: Prisma.TransactionClient) => {
@@ -132,6 +134,7 @@ export async function composerLot(
         }, tx)
       }
     }
+    await placerFiches(tx, userId, lot.id, changements.filter((c) => c.lotCible !== null).map((c) => c.animal.id), demande.enPlus)
     // Revue du 2026-12-19 : une femelle encore en temps d'attente lait écarte
     // les traites déjà saisies de son lot d'arrivée (jamais de réintégration),
     // et les fromages déjà faits avec ce lait sont signalés.

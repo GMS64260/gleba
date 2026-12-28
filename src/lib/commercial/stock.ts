@@ -12,6 +12,7 @@ import { sortirStockRuche, verrouillerStockRuche } from '@/lib/elevage/stock-ruc
 import type { ProduitRuche, UniteProduitRuche } from '@/lib/elevage/produits-ruche'
 import { poidsPiecesSansPeseeKg } from '@/lib/elevage/cave-fromage'
 import { recalerEtatLotFromage, verdictsLotsFromage, verrouillerEtVerifierStockFromage } from '@/lib/elevage/stock-fromage'
+import { ErreurDarEnCours } from '@/lib/phyto/refus-dar'
 import { controlerSortieFromages } from './refus-fromage'
 import { calculerStocksNet } from '@/lib/stocks-helpers'
 
@@ -35,6 +36,7 @@ export async function verifierLignesStock<T extends Ligne>(tx: Tx, userId: strin
   return lignes.map((l) => {
     if (!l.articleStockType && !l.articleStockId) return l
     const a = catalogue.get(`${l.articleStockType}:${l.articleStockId}`)
+    if (a?.blocageDar) throw new ErreurDarEnCours(a.blocageDar)
     if (!a) throw new ErreurCommerciale(`Le stock lié à « ${l.description} » n'est plus disponible. Choisissez un autre stock ou une ligne libre.`)
     if (a.unite !== l.unite) throw new ErreurCommerciale(`Conservez l'unité du stock « ${a.nom} » : ${a.unite}.`, 400)
     if (stockEstDenombrable(a.unite) && !Number.isInteger(l.quantite)) throw new ErreurCommerciale(`« ${a.nom} » se compte en quantités entières.`, 400)
@@ -112,6 +114,7 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
   const catalogue = new Map((await chargerCatalogueStock(userId, tx, origine.date)).map((a) => [cleArticle(a), a]))
   for (const l of aSortir) {
     const a = catalogue.get(`${l.articleStockType}:${l.articleStockId}`)
+    if (a?.blocageDar) throw new ErreurDarEnCours(a.blocageDar)
     if (!a) throw new ErreurCommerciale(`Stock indisponible pour « ${l.description} ». Actualisez les produits du document.`)
     if (l.unite !== a.unite || !Number.isFinite(l.quantite) || l.quantite <= 0 || (stockEstDenombrable(a.unite) && !Number.isInteger(l.quantite))) throw new ErreurCommerciale(`Quantité ou unité invalide pour « ${a.nom} ».`, 400)
     if (a.disponible != null && l.quantite > a.disponible + 1e-6) throw new ErreurCommerciale(`Stock insuffisant : ${a.nom}, ${formatNombre(a.disponible, 3)} ${a.unite} disponible(s), ${formatNombre(l.quantite, 3)} demandé(s).`)

@@ -26,13 +26,14 @@ describe('verdict d’un lot de fromage', () => {
         { id: 'lot-a', numeroLot: 'L-2026-W50-01', typeFromage: 'Tomme', dlc: new Date('2026-12-19T00:00:00Z') },
         { id: 'lot-b', numeroLot: 'L-2026-W50-02', typeFromage: 'Crottin', dlc: null },
       ]) },
-      collecteLait: { findMany: vi.fn().mockResolvedValue([
+      collecteLait: { findMany: vi.fn(async ({ where }: { where: object }) => ('blocages' in where ? [] : [
         { lotFromageId: 'lot-b', quantiteLitres: '10' }, { lotFromageId: 'lot-b', quantiteLitres: '2.5' },
-      ]) },
+      ])) },
+      blocageLot: { findMany: vi.fn(async () => [{ date: new Date('2026-12-18T00:00:00Z'), motif: 'Doute', fromageId: 'lot-b' }]) },
     }
     const verdicts = await verdictsLotsFromage(db as never, 'ferme-a', ['lot-a', 'lot-b', 'lot-a', 'lot-c'], new Date('2026-12-19T23:30:00Z'))
-    expect(verdicts.get('lot-a')).toEqual({ lotFromageId: 'lot-a', nom: 'Tomme · L-2026-W50-01', dlcDepassee: '2026-12-19', laitEcarte: null })
-    expect(verdicts.get('lot-b')).toEqual({ lotFromageId: 'lot-b', nom: 'Crottin · L-2026-W50-02', dlcDepassee: null, laitEcarte: { collectes: 2, litres: 12.5 } })
+    expect(verdicts.get('lot-a')).toEqual({ lotFromageId: 'lot-a', nom: 'Tomme · L-2026-W50-01', dlcDepassee: '2026-12-19', laitEcarte: null, retrait: null })
+    expect(verdicts.get('lot-b')).toEqual({ lotFromageId: 'lot-b', nom: 'Crottin · L-2026-W50-02', dlcDepassee: null, laitEcarte: { collectes: 2, litres: 12.5 }, retrait: expect.stringContaining('Lot bloqué depuis le 18/12/2026 : Doute.') })
     expect(verdicts.has('lot-c')).toBe(false)
     expect(db.lotFromage.findMany).toHaveBeenCalledWith({ where: { userId: 'ferme-a', id: { in: ['lot-a', 'lot-b', 'lot-c'] } }, select: { id: true, numeroLot: true, typeFromage: true, dlc: true } })
     expect(db.collecteLait.findMany).toHaveBeenCalledWith({ where: { userId: 'ferme-a', ecarteAttente: true, lotFromageId: { in: ['lot-a', 'lot-b', 'lot-c'] } }, select: { lotFromageId: true, quantiteLitres: true } })

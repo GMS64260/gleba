@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: async () => ({ error: null, session: { user: { id: 'user-1' } } }) }))
 vi.mock('@/lib/prisma', () => {
   const tx = {
+    blocageLot: { findMany: vi.fn().mockResolvedValue([]) },
+    collecteLait: { findMany: async () => [] },
     $executeRaw: async () => 0,
     $queryRaw: async () => [],
     caisseLot: { findMany: async () => [] },

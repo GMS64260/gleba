@@ -16,6 +16,7 @@ vi.mock("@/lib/prisma", () => ({
       findMany: mocks.animalFindMany,
       count: mocks.animalCount,
     },
+    mouvementEffectifLot: { findMany: async () => [] },
   },
 }))
 
@@ -78,8 +79,8 @@ describe("API mortalités", () => {
   // Revue du 2026-10-29 — depuis fdd9a06, les têtes anonymes des lots
   // entraient au dénominateur alors que seules les fiches mortes comptent au
   // numérateur : 6 chèvres dont 1 morte et un lot de 100 poules donnaient
-  // 0,9 % au lieu de 14,3 %. Les pertes d'un lot ne sont enregistrées nulle
-  // part comme des morts : le taux porte sur les seules fiches.
+  // 0,9 % au lieu de 14,3 %. Un lot sans mort notée n'entre pas dans le taux ;
+  // les autres : `effectif-au-jour.postgres.integration.test.ts`.
   it("rapporte les fiches mortes aux seules fiches, pas aux têtes des lots", async () => {
     mocks.animalFindMany.mockResolvedValue([{
       id: 7, nom: "Biquette", identifiant: null, causeSortie: "maladie",

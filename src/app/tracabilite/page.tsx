@@ -8,6 +8,7 @@ import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
  * Registre phytosanitaire, Registre de culture, Résumé sanitaire
  */
 
+import { LotsBloques } from "@/components/blocage/LotsBloques"
 import { LieuTraitementRegistre } from "@/components/tracabilite/LieuTraitementRegistre"
 import * as React from "react"
 import { messageErreurReponse } from "@/lib/api-erreur"
@@ -502,10 +503,11 @@ function TraçabilitéContent() {
       {/* ============================================================ */}
       <nav className="border-b bg-white sticky top-[var(--app-header-h,61px)] z-40 no-print">
         <div className="container mx-auto px-4 max-w-[1600px]">
-          {/* D408 — au téléphone, onglets puis commandes sur deux lignes : côte à
-              côte, les boutons d'export sortaient de l'écran. */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center -mb-px overflow-x-auto min-w-0 w-full sm:w-auto">
+          {/* D408 — onglets puis commandes, sur deux lignes dès qu'ils ne tiennent
+              pas côte à côte : les boutons d'export sortaient de l'écran du téléphone
+              et, sur ordinateur, cachaient le dernier onglet. */}
+          <div className="flex flex-wrap items-center justify-between gap-x-4">
+            <div className="flex items-center -mb-px overflow-x-auto min-w-0 max-w-full">
               {TABS.map((tab) => {
                 const isActive = activeTab === tab.id
                 return (
@@ -587,6 +589,7 @@ function TraçabilitéContent() {
       {/* CONTENT */}
       {/* ============================================================ */}
       <main className="container mx-auto px-4 py-6 max-w-[1600px] print-content">
+        <LotsBloques />
         {refusRegistre ? (
           <p role="alert" className="max-w-prose rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-base leading-7 text-amber-900">
             {refusRegistre}

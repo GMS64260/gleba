@@ -22,6 +22,7 @@ vi.mock("@/lib/kpi", () => ({ invalidateKpi: vi.fn() }))
 // ferme (`userStockEspece`) est simulée, sans remplacer le module (test du dépôt public).
 vi.mock("@/lib/prisma", () => {
   const tx = {
+    blocageLot: { findMany: vi.fn().mockResolvedValue([]) },
     $queryRaw: async () => [], // verrou commun des étapes (`verrouillerCultures`)
     recolte: { create: mocks.recolteCreate },
     culture: { update: mocks.cultureUpdate, findMany: async () => [] },

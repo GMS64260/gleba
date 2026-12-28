@@ -38,6 +38,7 @@ import { CANAL_HORS_GLEBA, declarationATraiter } from "@/lib/elevage/declaration
 import { SyntheseSanitaireCheptel } from "@/components/elevage/SyntheseSanitaireCheptel"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi, versSaisieNombre } from "@/lib/saisie/nombre"
+import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { formatNombre, todayLocalISO } from "@/lib/format-utils"
 import { lotMedicamentPerime } from "@/lib/elevage/stock-medicament"
 import { jourCivilStocke, jourAffiche } from "@/lib/jour-civil"
@@ -79,6 +80,7 @@ type MortaliteOption = {
   especeAnimale: { id: string; nom: string }
   lot: { id: number; nom: string | null } | null
 }
+type MortaliteLot = { id: string; lotId: number; lot: string; espece: string; date: string; quantite: number; precision: string | null }
 type JustificatifEquarrissage = {
   id: string
   typeDocument: TypeJustificatifEquarrissage
@@ -280,6 +282,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
   const [aliments, setAliments] = React.useState<AlimentJustificatifOption[]>([])
   const [justificatifsAliments, setJustificatifsAliments] = React.useState<JustificatifAliment[]>([])
   const [mortalites, setMortalites] = React.useState<MortaliteOption[]>([])
+  const [mortalitesLots, setMortalitesLots] = React.useState<MortaliteLot[]>([])
   const [justificatifsEquarrissage, setJustificatifsEquarrissage] =
     React.useState<JustificatifEquarrissage[]>([])
   const [stockOpen, setStockOpen] = React.useState(false)
@@ -404,6 +407,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
         if (!reponse.rafraichissement) {
           setJustificatifsAliments([])
           setMortalites([])
+          setMortalitesLots([])
           setJustificatifsEquarrissage([])
           setArchivesRegistre([])
           setDeclarations([])
@@ -421,7 +425,10 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
         setAliments(lu.alimentsLus.data.map((aliment: AlimentJustificatifOption) => ({ id: aliment.id, nom: aliment.nom })))
       }
       if (lu.justificatifsLus) setJustificatifsAliments(lu.justificatifsLus.data)
-      if (lu.mortalitesLues) setMortalites(lu.mortalitesLues.data)
+      if (lu.mortalitesLues) {
+        setMortalites(lu.mortalitesLues.data)
+        setMortalitesLots(lu.mortalitesLues.lots ?? [])
+      }
       if (lu.equarrissageLu) setJustificatifsEquarrissage(lu.equarrissageLu.data)
       if (lu.archivesLues) setArchivesRegistre(lu.archivesLues.data)
       if (lu.declarationsLues) {
@@ -1712,6 +1719,24 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
               <p className="mt-1">
                 Ajoutez le bon reçu ou sa référence de classement pour compléter le registre.
               </p>
+            </div>
+          )}
+          {mortalitesLots.length > 0 && (
+            <div className="text-sm">
+              <p className="font-medium">Morts notées dans un lot en {annee}</p>
+              <ul className="divide-y">
+                <ListeRepliable elements={mortalitesLots} limite={5} nom="morts notées dans un lot" enveloppe={(bouton) => <li className="py-2">{bouton}</li>}>
+                  {(m) => (
+                    <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <span className="min-w-0 break-words">{formatNombre(m.quantite)} dans {m.lot}, le {jourAffiche(m.date)}{m.precision && ` : ${m.precision}`}</span>
+                      <Button size="sm" variant="outline" className="min-h-11 sm:min-h-9" aria-label={`Ajouter le bon : ${m.lot}, ${jourAffiche(m.date)}`} onClick={() => {
+                        ouvrirEquarrissage()
+                        setEquarrissageForm((form) => ({ ...form, nombreAnimauxNonIdentifies: String(m.quantite), typeAnimauxNonIdentifies: `${m.espece}, lot ${m.lot}`.slice(0, 200) }))
+                      }}>Ajouter le bon</Button>
+                    </li>
+                  )}
+                </ListeRepliable>
+              </ul>
             </div>
           )}
           {justificatifsEquarrissage.length === 0 && (

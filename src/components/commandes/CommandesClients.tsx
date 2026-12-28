@@ -12,29 +12,32 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
+import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { SelectNatif } from "@/components/ui/select-natif"
 import { Skeleton } from "@/components/ui/skeleton"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useToast } from "@/hooks/use-toast"
-import { LIBELLES_STATUT_COMMANDE, bonALivrer, estAHonorer, type ContenuCommande, type StatutCommande } from "@/lib/commandes/regles"
+import { LIBELLES_PREPARATION, LIBELLES_STATUT_COMMANDE, bonALivrer, estAHonorer, type ContenuCommande, type StatutCommande } from "@/lib/commandes/regles"
 import type { BesoinVu, CommandeVue, TableauCommandes } from "@/lib/commandes/service"
+import type { AutreCanal } from "@/lib/commandes/stock-promis"
 import { confirmDialog } from "@/lib/global-dialog"
 import { formatQuantite } from "@/lib/recolte/quantites"
 import { FormulaireCommande } from "./FormulaireCommande"
+import { jourCourt, jourLong, jourAvecOptions as jour, requeteCommandes as requete } from "./commun"
 
 const API = "/api/planification/commandes"
 
-async function requete<T>(url: string, method = "GET", corps?: unknown): Promise<T> {
-  const r = await fetch(url, { method, ...(corps !== undefined && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) }) })
-  const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw Object.assign(new Error(j.error || "La demande n’a pas abouti. Réessayez dans un instant."), { code: j.code as string | undefined, versionActuelle: j.versionActuelle as number | undefined })
-  return j.data as T
-}
-
-const jour = (iso: string, options: Intl.DateTimeFormatOptions) =>
-  new Date(`${iso}T00:00:00Z`).toLocaleDateString("fr-FR", { timeZone: "UTC", ...options })
-const jourLong = (iso: string) => jour(iso, { weekday: "long", day: "numeric", month: "long" })
 const titreSemaine = (lundi: string) => `Semaine du ${jour(lundi, { day: "numeric", month: "long", year: "numeric" })}`
+
+const AILLEURS: Record<AutreCanal["canal"], (a: AutreCanal, q: string) => string> = {
+  bon: (a, q) => `${q} promis sur ${a.reference ? `le bon ${a.reference}` : "un bon en brouillon"}`,
+  devis: (a, q) => `${q} promis sur le devis ${a.reference ?? ""}`.trim(),
+  marche: (_, q) => `${q} au marché`,
+  boutique: (_, q) => `${q} en vente dans votre boutique`,
+  delai: (_, q) => `${q} sous délai avant récolte après un traitement`,
+  bloque: (_, q) => `${q} dans un lot bloqué`,
+}
 
 function Besoin({ b }: { b: BesoinVu }) {
   const q = (n: number) => formatQuantite(n, b.unite)
@@ -42,43 +45,132 @@ function Besoin({ b }: { b: BesoinVu }) {
   const aEstimer = b.previsionInconnue && b.verdict === "manque"
   const [texte, couleur] = aEstimer ? [`Il manquera ${q(b.manque)}, sans compter la récolte à estimer`, "text-amber-800"] : {
     couvert: ["Couvert", "text-green-800"],
-    si_garde: ["À vérifier : compte sur le reste des semaines d’avant", "text-amber-800"],
+    verifier: ["À vérifier : durée de garde inconnue", "text-amber-800"],
+    hypothese: [`Il manquera ${q(b.manqueSiConfirme)} si tout se confirme`, "text-amber-800"],
     manque: [`Il manquera ${q(b.manque)}`, "text-red-700"],
   }[b.verdict]
-  const detail = [
-    `${q(b.commande)} en commande${b.aConfirmer > 0 ? ` (dont ${q(b.aConfirmer)} à confirmer)` : ""}`,
-    b.previsionInconnue ? `${b.prevu > 0 ? `${q(b.prevu)} au moins` : "quantité inconnue"} en récolte prévue` : `${q(b.prevu)} en récolte prévue`,
+  const demande = [b.confirme > 0 && `${q(b.confirme)} confirmés`, b.aConfirmer > 0 && `${q(b.aConfirmer)} à confirmer`]
+  const servi = [
     b.stock > 0 && `${q(b.stock)} en stock`,
-    b.garde > 0 && `${q(b.garde)} de reste`,
+    b.recolte > 0 && `${q(b.recolte)}${b.previsionInconnue ? " au moins" : ""} de récolte prévue`,
+    b.sansDate > 0 && `${q(b.sansDate)} en stock sans date de péremption`,
+    b.garde > 0 && `${q(b.garde)} de récolte des semaines d’avant`,
+  ].filter(Boolean)
+  const ecarte = [
+    b.perime && b.perime.quantite > 0 && `${q(b.perime.quantite)} à vendre jusqu’au ${jourCourt(b.perime.jusquAu)}`,
+    ...b.ailleurs.map((a) => AILLEURS[a.canal](a, q(a.quantite))),
   ].filter(Boolean)
   return (
-    <li className="py-2">
-      <p className="flex flex-wrap justify-between gap-x-3 text-sm"><span className="font-medium">{b.nom}</span><span className={`font-medium ${couleur}`}>{texte}</span></p>
-      <p className="text-sm text-muted-foreground">{detail.join(" · ")}</p>
-      {b.previsionInconnue && <Link href={lienChezMoiEspece(b.especeId)} className="text-sm text-primary underline">Renseigner le rendement de l’espèce</Link>}
+    <li className="space-y-0.5 py-2">
+      <p className="flex flex-wrap justify-between gap-x-3 text-sm"><span className="font-medium">{b.nom}, {jourLong(b.jour)}</span><span className={`font-medium ${couleur}`}>{texte}</span></p>
+      <p className="text-sm text-muted-foreground">{demande.filter(Boolean).join(" · ")}</p>
+      <p className="text-sm text-muted-foreground">{servi.length > 0 ? `Servi par : ${servi.join(" · ")}` : b.previsionInconnue ? "Récolte prévue, quantité inconnue" : "Ni stock ni récolte prévue pour ce jour"}</p>
+      {b.verdict === "manque" && b.manqueSiConfirme > 0 && <p className="text-sm text-muted-foreground">{q(b.manqueSiConfirme)} de plus si les commandes à confirmer se confirment</p>}
+      {ecarte.length > 0 && <p className="text-sm text-muted-foreground">Non compté : {ecarte.join(" · ")}{b.physique > 0 && `. À la ferme aujourd’hui : ${q(b.physique)}`}</p>}
+      {b.previsionInconnue && b.verdict !== "couvert" && <Link href={lienChezMoiEspece(b.especeId)} className="text-sm text-primary underline">Renseigner le rendement de l’espèce</Link>}
     </li>
   )
 }
 
 function FicheCommande({ c, children }: { c: CommandeVue; children?: React.ReactNode }) {
+  // Soldée puis son bon rendu : ce qui n'est pas livré se voit encore.
+  const entamee = c.bons.length > 0 || !!c.soldeMotif
+  const ouverte = estAHonorer(c.statut)
   return (
     <li className="space-y-2 rounded-lg border bg-white p-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="min-w-0 break-words font-medium">{c.clientNom}</span>
         <Badge variant={c.statut === "confirmee" || c.statut === "livree" ? "default" : "outline"}>{LIBELLES_STATUT_COMMANDE[c.statut]}</Badge>
         {c.enRetard && <Badge variant="destructive">En retard</Badge>}
-        <span className="text-sm text-muted-foreground first-letter:uppercase">{jourLong(c.dateLivraison)}</span>
+        {c.statut === "confirmee" && c.preparation !== "a_preparer" && <Badge variant="outline">Préparation : {LIBELLES_PREPARATION[c.preparation].toLowerCase()}</Badge>}
+        <span className="text-sm text-muted-foreground first-letter:uppercase">{jourLong(c.dateLivraison)}{c.tournee && `, ${c.tournee}`}</span>
       </div>
-      <p className="break-words text-sm">{c.lignes.map((l) => `${l.produit} : ${formatQuantite(l.quantite, l.unite)}`).join(", ")}</p>
-      {c.bon && (
-        <p className="text-sm text-muted-foreground">
-          <Link href={`/comptabilite/factures?tab=livraisons&document=${c.bon.id}`} className="text-primary underline">{c.bon.statut === "brouillon" ? "Bon de livraison en brouillon" : `Bon de livraison ${c.bon.numero}`}</Link>
-          {estAHonorer(c.statut) && bonALivrer(c.bon) && " : la commande sera livrée quand vous marquerez ce bon livré."}
-        </p>
+      {entamee ? (
+        <ul aria-label="Avancement" className="space-y-1 text-sm">
+          {c.suivi.map((p) => {
+            const q = (n: number) => formatQuantite(n, p.unite)
+            return (
+              <li key={`${p.especeId ?? p.produit}|${p.unite}`} className="break-words">
+                <span className="font-medium">{p.produit}</span> : {q(p.livre)} livrés sur {q(p.commande)}
+                {p.enBon > 0 && `, ${q(p.enBon)} sur un bon`}
+                {p.reste > 0 && <span className="font-medium">{ouverte ? `, reste ${q(p.reste)}` : c.nonComparees.length > 0 ? "" : `, ${q(p.reste)} non livrés`}</span>}
+              </li>
+            )
+          })}
+        </ul>
+      ) : <p className="break-words text-sm">{c.lignes.map((l) => `${l.produit} : ${formatQuantite(l.quantite, l.unite)}`).join(", ")}</p>}
+      {c.bons.length > 0 && (
+        <ul aria-label="Bons de livraison" className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+          {c.bons.map((b) => (
+            <li key={b.id}>
+              <Link href={`/comptabilite/factures?tab=livraisons&document=${b.id}`} className="text-primary underline">{b.statut === "brouillon" ? "Bon en brouillon" : `Bon ${b.numero}`}</Link>
+              {b.livreLe ? ` livré le ${jourCourt(b.livreLe)}` : " à livrer"}
+            </li>
+          ))}
+        </ul>
       )}
+      {c.nonComparees.length > 0 && (
+        <p className={`text-sm ${ouverte ? "text-amber-800" : ""}`}>{ouverte ? "Sur un bon, mais pas déduit de la commande : " : "Livré aussi, dans une autre unité ou un autre produit : "}{c.nonComparees.map((l) => `« ${l.produit} » (${l.quantite.toLocaleString("fr-FR", { maximumFractionDigits: 3 })} ${l.unite})`).join(", ")}.{ouverte && !c.bons.some(bonALivrer) && c.suivi.some((p) => p.reste > 0) && " Si le client a tout reçu, soldez le reste."}</p>
+      )}
+      {c.soldeMotif && <p className="whitespace-pre-line break-words text-sm">Reste soldé : {c.soldeMotif}</p>}
       {c.notes && <p className="whitespace-pre-line break-words text-sm text-muted-foreground">{c.notes}</p>}
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
     </li>
+  )
+}
+
+/** Après un premier bon : le reste part un autre jour, ou ne partira pas. */
+function ResteDeCommande({ c, aujourdhui, onReporter, onSolder }: {
+  c: CommandeVue
+  aujourdhui: string
+  onReporter: (date: string) => Promise<void>
+  onSolder: (motif: string) => Promise<void>
+}) {
+  const [choix, setChoix] = React.useState<"reporter" | "solder">("reporter")
+  const [date, setDate] = React.useState("")
+  const [motif, setMotif] = React.useState("")
+  const [erreur, setErreur] = React.useState("")
+  const [envoi, setEnvoi] = React.useState(false)
+  async function valider(e: React.FormEvent) {
+    e.preventDefault()
+    if (envoi) return
+    if (choix === "reporter" && !date) return setErreur("Indiquez la nouvelle date de livraison")
+    if (choix === "solder" && !motif.trim()) return setErreur("Indiquez pourquoi le reste ne sera pas livré")
+    setErreur("")
+    setEnvoi(true)
+    try {
+      await (choix === "reporter" ? onReporter(date) : onSolder(motif.trim()))
+    } catch (x) {
+      setErreur(x instanceof Error ? x.message : "Rien n’a été changé")
+      setEnvoi(false)
+    }
+  }
+  return (
+    <form onSubmit={valider} noValidate className="space-y-4">
+      <p className="text-sm">{c.suivi.filter((p) => p.reste > 0).map((p) => `${p.produit} : ${formatQuantite(p.reste, p.unite)}`).join(", ")}</p>
+      <fieldset className="space-y-1">
+        <legend className="sr-only">Que devient le reste ?</legend>
+        {([["reporter", "Le livrer un autre jour"], ["solder", "Ne plus le livrer"]] as const).map(([valeur, libelle]) => (
+          <label key={valeur} className="flex min-h-11 items-center gap-2 text-sm">
+            <input type="radio" name="reste-commande" className="h-4 w-4" checked={choix === valeur} onChange={() => { setChoix(valeur); setErreur("") }} />{libelle}
+          </label>
+        ))}
+      </fieldset>
+      {choix === "reporter" ? (
+        <div>
+          <Label htmlFor="reste-date">Nouvelle date de livraison *</Label>
+          <Input id="reste-date" type="date" min={aujourdhui} value={date} onChange={(e) => setDate(e.target.value)} />
+        </div>
+      ) : (
+        <div>
+          <Label htmlFor="reste-motif">Pourquoi ? *</Label>
+          <Textarea id="reste-motif" rows={2} maxLength={300} value={motif} onChange={(e) => setMotif(e.target.value)} placeholder="Le client n’en veut plus, récolte perdue…" />
+          <p className="mt-1 text-sm text-muted-foreground">La commande sera close. Ses bons ne changent pas.</p>
+        </div>
+      )}
+      {erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}
+      <Button type="submit" disabled={envoi}>{choix === "reporter" ? "Reporter le reste" : "Solder le reste"}</Button>
+    </form>
   )
 }
 
@@ -90,6 +182,9 @@ export function CommandesClients() {
   const [version, setVersion] = React.useState(0)
   const [saisie, setSaisie] = React.useState<{ cle: string; commande?: CommandeVue } | null>(null)
   const [enCours, setEnCours] = React.useState("")
+  const [reste, setReste] = React.useState<CommandeVue | null>(null)
+  // Changée ailleurs pendant la saisie : la fenêtre reprend la commande relue, le motif reste.
+  const resteAJour = reste && (tableau?.semaines.flatMap((s) => s.commandes).find((c) => c.id === reste.id) ?? reste)
 
   React.useEffect(() => {
     let actif = true
@@ -152,16 +247,32 @@ export function CommandesClients() {
     }
   }
 
+  /** Suite donnée au reste ; l'erreur s'affiche dans la fenêtre, qui reste ouverte. */
+  async function suiteDuReste(c: CommandeVue, corps: object, titre: string) {
+    try {
+      await requete(`${API}/${c.id}`, "PATCH", { ...corps, versionLue: c.version })
+    } catch (e) {
+      actualiser()
+      throw e
+    }
+    setReste(null)
+    toast({ title: titre })
+    actualiser()
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 max-w-2xl">
           <h1 className="text-2xl font-bold">Commandes à livrer</h1>
           <p className="text-sm text-muted-foreground">
-            Gleba compare vos commandes avec votre stock du jour et les récoltes prévues de vos cultures créées. Une récolte qui dure plusieurs semaines est répartie à parts égales. Une semaine passée ne compte plus : si la récolte a du retard, corrigez ses dates.
+            Pour chaque jour de livraison, Gleba compte les lots encore vendables ce jour-là et les récoltes prévues. Les commandes confirmées se servent d’abord. Une récolte de plusieurs semaines est répartie à parts égales.
           </p>
         </div>
-        <Button disabled={!peutEcrire || !tableau} onClick={() => setSaisie({ cle: crypto.randomUUID() })}>Nouvelle commande</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" asChild><Link href="/maraichage/planification/commandes/preparation">Préparer les livraisons</Link></Button>
+          <Button disabled={!peutEcrire || !tableau} onClick={() => setSaisie({ cle: crypto.randomUUID() })}>Nouvelle commande</Button>
+        </div>
       </div>
 
       {erreur && (
@@ -177,16 +288,17 @@ export function CommandesClients() {
         <Card key={s.lundi}>
           <CardHeader className="pb-2"><CardTitle className="text-lg">{titreSemaine(s.lundi)}</CardTitle></CardHeader>
           <CardContent className="space-y-3">
-            {s.besoins.length > 0 && <ul aria-label="Produits commandés" className="divide-y">{s.besoins.map((b) => <Besoin key={`${b.especeId}|${b.unite}`} b={b} />)}</ul>}
+            {s.besoins.length > 0 && <ul aria-label="Produits commandés" className="divide-y">{s.besoins.map((b) => <Besoin key={`${b.jour}|${b.especeId}|${b.unite}`} b={b} />)}</ul>}
             <ul aria-label="Commandes" className="space-y-2">
               {s.commandes.map((c) => (
                 <FicheCommande key={c.id} c={c}>
                   {peutEcrire && <>
                     {c.statut === "a_confirmer" && <Button size="sm" disabled={!!enCours} onClick={() => void changerStatut(c, "confirmee")}>Confirmer</Button>}
-                    {c.statut === "confirmee" && !bonALivrer(c.bon) && <Button size="sm" disabled={!!enCours} onClick={() => void changerStatut(c, "livree")}>Marquer livrée</Button>}
-                    {c.statut === "confirmee" && !c.bon && <Button size="sm" variant="outline" asChild><Link href={`/comptabilite/factures?tab=livraisons&commande=${c.id}`}>Préparer le bon de livraison</Link></Button>}
+                    {c.statut === "confirmee" && c.suivi.some((p) => p.aPreparer > 0) && <Button size="sm" variant={c.bons.length ? "default" : "outline"} asChild><Link href={`/comptabilite/factures?tab=livraisons&commande=${c.id}`}>{c.bons.length ? "Préparer le bon du reste" : "Préparer le bon de livraison"}</Link></Button>}
+                    {c.statut === "confirmee" && !c.bons.some(bonALivrer) && (!c.bons.length || c.suivi.every((p) => p.reste === 0)) && <Button size="sm" variant="outline" disabled={!!enCours} onClick={() => void changerStatut(c, "livree")}>Marquer livrée</Button>}
+                    {c.bons.length > 0 && !c.bons.some(bonALivrer) && c.suivi.some((p) => p.reste > 0) && <Button size="sm" variant="outline" disabled={!!enCours} onClick={() => setReste(c)}>Reporter ou solder le reste</Button>}
                     <Button size="sm" variant="outline" disabled={!!enCours} onClick={() => setSaisie({ cle: c.id, commande: c })}>Modifier</Button>
-                    <Button size="sm" variant="ghost" disabled={!!enCours} onClick={() => void changerStatut(c, "annulee")}>Annuler</Button>
+                    {!c.bons.length && <Button size="sm" variant="ghost" disabled={!!enCours} onClick={() => void changerStatut(c, "annulee")}>Annuler</Button>}
                   </>}
                 </FicheCommande>
               ))}
@@ -194,7 +306,21 @@ export function CommandesClients() {
           </CardContent>
         </Card>
       ))}
-      {tableau && tableau.semaines.length > 0 && <p className="text-sm text-muted-foreground">« Marquer livrée » ne retire rien du stock. Le bon de livraison le fait, pour les produits reliés à un lot. Le stock mis en vente dans votre boutique n’est pas compté ici.</p>}
+      {tableau && tableau.semaines.length > 0 && <p className="text-sm text-muted-foreground">« Marquer livrée » ne retire rien du stock. Le bon de livraison le fait, pour les produits reliés à un lot. Vous pouvez livrer une commande en plusieurs bons.</p>}
+
+      <Dialog open={!!reste} onOpenChange={(ouvert) => { if (!ouvert) setReste(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Reste à livrer</DialogTitle>
+            <DialogDescription>{resteAJour?.clientNom}</DialogDescription>
+          </DialogHeader>
+          {resteAJour && tableau && (
+            <ResteDeCommande c={resteAJour} aujourdhui={tableau.aujourdhui}
+              onReporter={(dateLivraison) => suiteDuReste(resteAJour, { dateLivraison }, `Reste reporté au ${jourLong(dateLivraison)}`)}
+              onSolder={(motif) => suiteDuReste(resteAJour, { statut: "livree", motif }, `Commande de ${resteAJour.clientNom} soldée`)} />
+          )}
+        </DialogContent>
+      </Dialog>
 
       <CommandesPassees version={version} enCours={!!enCours} onRouvrir={peutEcrire ? (c) => void changerStatut(c, c.statut === "annulee" ? "a_confirmer" : "confirmee") : undefined} />
 

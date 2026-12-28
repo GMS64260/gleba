@@ -37,6 +37,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { AppHeader } from "@/components/shell/AppHeader"
 import { libelleEspeceAnimale } from "@/lib/elevage/espece-base"
 import { ComposerLotDialog } from "@/components/elevage/ComposerLotDialog"
+import { EffectifLot } from "@/components/elevage/EffectifLot"
 
 interface AnimalLite {
   id: number
@@ -101,7 +102,7 @@ export default function LotDetailPage() {
   const [version, setVersion] = React.useState(0)
   // Référence stable : la fenêtre recharge sa liste quand le lot change.
   const lotAComposer = React.useMemo(
-    () => (lot ? { id: lot.id, nom: lot.nom, especeAnimaleId: lot.especeAnimale.id } : null),
+    () => (lot ? { id: lot.id, nom: lot.nom, especeAnimaleId: lot.especeAnimale.id, sansFiche: lot.effectifCollectif } : null),
     [lot],
   )
   // Espèce de base, ou nom complet d'un profil perso hors catalogue (ticket cmvnookz7).
@@ -214,6 +215,8 @@ export default function LotDetailPage() {
                 {lot.notes && <p className="text-muted-foreground italic">{lot.notes}</p>}
               </CardContent>
             </Card>
+
+            <EffectifLot lotId={lot.id} nom={lot.nom || `Lot #${lot.id}`} actif={lot.statut === "actif"} version={version} onChange={() => setVersion((v) => v + 1)} />
 
             <Card>
               <CardHeader>

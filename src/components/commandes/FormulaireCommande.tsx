@@ -31,6 +31,7 @@ export function FormulaireCommande({ initiale, produits, aujourdhui, onEnregistr
   const [clientId, setClientId] = React.useState(String(initiale?.clientId ?? ""))
   const [date, setDate] = React.useState(initiale?.dateLivraison ?? "")
   const [notes, setNotes] = React.useState(initiale?.notes ?? "")
+  const [tournee, setTournee] = React.useState(initiale?.tournee ?? "")
   const [confirmee, setConfirmee] = React.useState(false)
   const [lignes, setLignes] = React.useState<LigneSaisie[]>(() =>
     initiale?.lignes.map((l) => ({
@@ -70,6 +71,7 @@ export function FormulaireCommande({ initiale, produits, aujourdhui, onEnregistr
       clientId: clientId ? Number(clientId) : undefined,
       dateLivraison: date,
       notes,
+      tournee,
       lignes: lignes.map((l) => ({
         especeId: l.choix && l.choix !== AUTRE ? l.choix : null,
         produit: l.choix === AUTRE ? l.produit : "",
@@ -153,6 +155,10 @@ export function FormulaireCommande({ initiale, produits, aujourdhui, onEnregistr
         <Button type="button" variant="outline" disabled={lignes.length >= 50} onClick={() => setLignes((ls) => [...ls, ligneVide()])}>Ajouter un produit</Button>
       </div>
 
+      <div>
+        <Label htmlFor="commande-tournee">Tournée</Label>
+        <Input id="commande-tournee" maxLength={60} value={tournee} onChange={(e) => setTournee(e.target.value)} placeholder="Restaurants du mardi…" />
+      </div>
       <div>
         <Label htmlFor="commande-notes">Note</Label>
         <Textarea id="commande-notes" rows={2} maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} />

@@ -1,10 +1,14 @@
+import { messageBlocage } from '@/lib/blocage/blocage'
+import { chargerBlocages } from '@/lib/blocage/blocage.server'
 import { z } from 'zod'
-import type { RecolteArbre } from '@prisma/client'
+import type { Prisma, RecolteArbre } from '@prisma/client'
 import prisma from '@/lib/prisma'
+import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { indisponibiliteLotVerger } from './disponibilite-lot'
 import { chargerVerdictsDarTransformes } from './dar'
 import { normaliserStock, quantiteCanonique, retirerDuStock, stockCouvre } from '@/lib/stocks/milliemes'
+import { restituerAuLot } from '@/lib/stocks/milliemes-sql'
 import { controlerPromessesBoutique, lirePromessesBoutique } from '@/lib/boutique/stock-promis'
 import { stockEstDenombrable } from '@/lib/commercial/stock-types'
 import { dateIsoFacture } from '@/lib/facture-regles'
@@ -91,11 +95,14 @@ export async function creerLotTransforme(userId: string, brut: unknown) {
     const promesses = saisie.confirmerStockPromis ? null : await lirePromessesBoutique(tx, userId, ['fruit'])
     // Verrous des lots dans un ordre stable, comme les ventes de plusieurs lots.
     const fruits = []
+    const blocages = await chargerBlocages(tx, userId, 'fruit', saisie.sources.map(s => s.fruitId), { le: jour })
     for (const source of [...saisie.sources].sort((a, b) => a.fruitId - b.fruitId)) {
       const fruit = await verrouillerLotVerger(tx, userId, 'fruit', source.fruitId) as RecolteArbre | null
       if (!fruit) throw new ErreurVerger('Lot de fruits introuvable.', 404, 'sources')
       const nom = fruit.numLot ?? `du ${fruit.date.toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })}`
       if (fruit.statut !== 'en_stock' || fruit.factureId) throw new ErreurVerger(`Le lot ${nom} n’est plus en stock.`, 409, 'sources')
+      const blocage = blocages.get(fruit.id)
+      if (blocage) throw new ErreurVerger(`Lot ${nom}. ${messageBlocage(blocage)}`, 409, 'sources')
       const disponible = fruit.stockDisponibleCommercial ?? fruit.quantite
       if (source.quantite > disponible + 1e-6) {
         throw new ErreurVerger(`Le lot ${nom} n’a plus que ${formatNombre(disponible, 3)} kg en stock.`, 409, 'sources')
@@ -141,11 +148,12 @@ export async function listerLotsTransformes(userId: string) {
     orderBy: [{ date: 'desc' }, { id: 'desc' }],
     include: {
       sources: { select: { id: true, quantite: true, unite: true, sourceNom: true, fruit: { select: { id: true, numLot: true, date: true, effectifConcerne: true, arbre: { select: { id: true, nom: true, espece: true } }, lotArbres: { select: SELECT_LOT_CIBLE } } } } },
+      mouvements: { where: { nature: NATURE_PERTE }, orderBy: [{ date: 'asc' }, { id: 'asc' }], select: { id: true, date: true, quantite: true, notes: true } },
       _count: { select: { mouvements: true } },
     },
   })
   const verdicts = await chargerVerdictsDarTransformes(prisma, userId, lots.map(l => l.id))
-  return lots.map(({ _count, ...lot }) => ({ ...lot, annulable: _count.mouvements === 0, warnings: verdicts.get(lot.id)?.avertissements ?? [] }))
+  return lots.map(({ _count, mouvements: pertes, ...lot }) => ({ ...lot, pertes, annulable: _count.mouvements === 0, warnings: verdicts.get(lot.id)?.avertissements ?? [] }))
 }
 
 /**
@@ -160,6 +168,9 @@ export async function annulerLotTransforme(userId: string, id: number) {
     const lot = await tx.lotTransforme.findFirst({ where: { id, userId }, include: { sources: true, _count: { select: { mouvements: true } } } })
     if (!lot) throw new ErreurVerger('Produit transformé introuvable.', 404)
     if (lot._count.mouvements) {
+      if (await tx.mouvementStockCommercial.count({ where: { userId, lotTransformeId: id, nature: NATURE_PERTE } }) === lot._count.mouvements) {
+        throw new ErreurVerger('Une perte est notée sur ce produit. Annulez-la d’abord.', 409)
+      }
       throw new ErreurVerger('Ce produit a été livré ou facturé : il reste avec ses documents. Enregistrez un retour en stock sur le document si besoin.', 409)
     }
     for (const sortie of [...lot.sources].sort((a, b) => (a.fruitId ?? 0) - (b.fruitId ?? 0))) {
@@ -169,6 +180,71 @@ export async function annulerLotTransforme(userId: string, id: number) {
     }
     await tx.lotTransforme.delete({ where: { id: lot.id } })
     return { id: lot.id, produit: lot.produit, numLot: lot.numLot, fruitsRestitues: lot.sources.reduce((n, s) => n + s.quantite, 0) }
+  })
+  invalidateKpi(userId)
+  return resultat
+}
+
+const NATURE_PERTE = 'perte'
+const perteSchema = z.object({
+  quantite: z.number({ error: 'Indiquez la quantité perdue.' }).finite().refine(q => quantiteCanonique(q) > 0, 'Indiquez la quantité perdue.'),
+  date,
+  notes: z.string().trim().max(2000, 'Notes trop longues.').nullable().optional(),
+  cleIdempotence: z.string({ error: 'Actualisez la page avant d’enregistrer cette perte.' }).min(8, 'Actualisez la page avant d’enregistrer cette perte.').max(100),
+})
+
+/** Le produit sous les verrous ferme puis lot ; son reste ne bouge plus jusqu'à la fin. */
+async function verrouillerTransforme(tx: Prisma.TransactionClient, userId: string, id: number) {
+  await verrouillerStockCommercial(tx, userId)
+  await tx.$queryRaw`SELECT id FROM lots_transformes WHERE id = ${id} AND user_id = ${userId} FOR UPDATE`
+  const lot = await tx.lotTransforme.findFirst({ where: { id, userId } })
+  if (!lot) throw new ErreurVerger('Produit transformé introuvable.', 404)
+  return lot
+}
+
+/**
+ * Perte ou destruction d'un produit transformé, bloqué ou non : un jus retiré
+ * de la vente ne pouvait sortir du stock que par une livraison.
+ */
+export async function noterPerteTransforme(userId: string, id: number, brut: unknown) {
+  if (!Number.isInteger(id) || id <= 0) throw new ErreurVerger('ID invalide.')
+  const r = perteSchema.safeParse(brut)
+  if (!r.success) throw new ErreurVerger(r.error.issues[0].message, 400, String(r.error.issues[0].path[0] ?? ''))
+  const jour = dateRecolteApi(r.data.date, 'date', new Date())!
+  const quantite = quantiteCanonique(r.data.quantite), notes = r.data.notes || null
+  const perte = await prisma.$transaction(async tx => {
+    const lot = await verrouillerTransforme(tx, userId, id)
+    const deja = await tx.mouvementStockCommercial.findUnique({ where: { userId_cleIdempotence: { userId, cleIdempotence: r.data.cleIdempotence } } })
+    if (deja) {
+      if (deja.lotTransformeId !== id || deja.nature !== NATURE_PERTE || quantiteCanonique(deja.quantite) !== quantite) throw new ErreurVerger('Cette référence désigne une autre sortie.', 409)
+      return deja
+    }
+    if (stockEstDenombrable(lot.unite) && !Number.isInteger(quantite)) throw new ErreurVerger(`Un produit en ${lot.unite} se compte en quantité entière.`, 400, 'quantite')
+    if (!stockCouvre(lot.stockDisponibleCommercial, quantite)) throw new ErreurVerger(`Il ne reste que ${formatNombre(lot.stockDisponibleCommercial, 3)} ${lot.unite} de ce lot.`, 409, 'quantite')
+    if (dateIsoFacture(jour) < dateIsoFacture(lot.date) || dateIsoFacture(jour) > dateIsoFacture(new Date())) {
+      throw new ErreurVerger('La perte se date entre la fabrication et aujourd’hui.', 400, 'date')
+    }
+    await tx.lotTransforme.update({ where: { id, userId }, data: { stockDisponibleCommercial: Math.max(0, retirerDuStock(lot.stockDisponibleCommercial, quantite)) } })
+    return tx.mouvementStockCommercial.create({ data: {
+      userId, nature: NATURE_PERTE, cleIdempotence: r.data.cleIdempotence, notes, articleStockType: 'transforme', articleStockId: String(id),
+      sourceNom: `${lot.produit} (lot ${lot.numLot})`, unite: lot.unite, quantite, date: jour, lotTransformeId: id,
+    } })
+  })
+  invalidateKpi(userId)
+  return perte
+}
+
+/** Annule une perte : la quantité revient au lot. Déjà annulée, rien n'est rendu deux fois. */
+export async function annulerPerteTransforme(userId: string, id: number, perteId: string) {
+  if (!Number.isInteger(id) || id <= 0 || !perteId || perteId.length > 120) throw new ErreurVerger('ID invalide.')
+  const resultat = await prisma.$transaction(async tx => {
+    await verrouillerTransforme(tx, userId, id)
+    const perte = await tx.mouvementStockCommercial.findFirst({ where: { id: perteId, userId, lotTransformeId: id, nature: NATURE_PERTE } })
+    if (!perte) return { dejaAnnulee: true }
+    await tx.mouvementStockCommercial.delete({ where: { id: perte.id } })
+    await restituerAuLot(tx, userId, 'transforme', id, perte.quantite)
+      .catch((erreur: unknown) => { throw erreur instanceof ErreurCommerciale ? new ErreurVerger(erreur.message, erreur.status) : erreur })
+    return { dejaAnnulee: false }
   })
   invalidateKpi(userId)
   return resultat

@@ -11,6 +11,7 @@ vi.mock("@/lib/prisma", () => ({
   default: {
     productionOeuf: { findMany: mocks.productionFindMany },
     soinAnimal: { findMany: mocks.soinFindMany },
+    blocageLot: { findMany: async () => [] },
     animal: { findFirst: mocks.animalFindFirst, findMany: mocks.animalFindMany },
   },
 }))

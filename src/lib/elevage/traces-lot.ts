@@ -25,7 +25,7 @@ export interface TracesRegistreLot {
   naissances: number
   consommations: number
   statutsSanitairesStructures: number
-  /** Mouvements de cheptel, hors mise en place automatique. */
+  /** Mouvements de cheptel, hors mise en place automatique, entrées, sorties et comptages compris. */
   mouvements: number
 }
 

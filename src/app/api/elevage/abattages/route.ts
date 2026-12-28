@@ -33,6 +33,7 @@ import { apresDemain, MESSAGE_ABATTAGE_FUTUR } from '@/lib/interventions/date-re
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { STATUT_ACTIF, effacementSortieSiActif } from '@/lib/elevage/sortie-animal'
+import { tetesSortablesLe, verrouillerLots } from '@/lib/elevage/effectif-au-jour.server'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
 
 const LOT_ABATTAGE_SELECT = {
@@ -117,29 +118,30 @@ function refusAbattageHorsEffectif(
   })
 }
 
+/** Le lot d'un abattage et les têtes qu'il compte, relus dans la transaction. */
+async function lireLotAbattage(tx: Prisma.TransactionClient, userId: string, lotId: number | null) {
+  const lot = lotId === null ? null : await tx.lotAnimaux.findFirst({ where: { id: lotId, userId }, select: LOT_ABATTAGE_SELECT })
+  return lot && { ...lot, effectif: (await reconstituerEffectifsLots(userId, [lot], tx)).get(lot.id)?.effectifCalcule ?? lot.quantiteActuelle }
+}
+
 /**
- * Statut d'un lot après un abattage qui déplace son compteur de têtes anonymes.
+ * Statut d'un lot après un abattage saisi, corrigé ou annulé, d'après les têtes
+ * qui y restent (`avant` : le lot juste avant).
  * - Un lot RÉFORMÉ le reste : corriger un abattage ne le remet pas en production.
- * - Le compteur à zéro ne clôt le lot que s'il n'y reste aucune fiche active :
- *   abattre les 8 têtes collectives d'un lot de 10 dont 2 en fiches le passait
- *   « terminé » avec 2 brebis dedans, et ses pontes étaient ensuite refusées.
+ * - Il se clôt quand il n'y reste personne, fiches comprises : abattre les 8 têtes
+ *   collectives d'un lot de 10 dont 2 en fiches le passait « terminé » avec 2
+ *   brebis dedans, et ses pontes étaient ensuite refusées.
  * - Des têtes rendues à un lot terminé le rouvrent, et effacent sa date de
  *   clôture comme « Réactiver » : elle le laissait sorti dans l'inventaire et le
- *   registre. Un abattage saisi après une clôture forcée, lui, ne rouvre rien.
+ *   registre. Un abattage saisi après une clôture forcée, ou daté d'avant un
+ *   comptage qui l'a déjà compris, ne lui rend rien et ne le rouvre pas.
  */
-async function lotApresAbattage(
-  tx: Prisma.TransactionClient,
-  userId: string,
-  lot: { id: number; statut: string; quantiteActuelle: number },
-  nouvelleQuantite: number,
-): Promise<{ statut: string; dateReforme?: null }> {
-  if (lot.statut === 'reforme') return { statut: 'reforme' }
-  if (nouvelleQuantite > 0) {
-    if (lot.statut !== 'termine') return { statut: 'actif' }
-    return nouvelleQuantite > lot.quantiteActuelle ? { statut: 'actif', dateReforme: null } : { statut: 'termine' }
+async function suivreStatutLot(tx: Prisma.TransactionClient, userId: string, avant: Awaited<ReturnType<typeof lireLotAbattage>>) {
+  if (!avant || avant.statut === 'reforme') return
+  const { effectif } = (await lireLotAbattage(tx, userId, avant.id))!
+  if (avant.statut === 'termine' ? effectif > avant.effectif : effectif === 0) {
+    await tx.lotAnimaux.update({ where: { id: avant.id }, data: avant.statut === 'termine' ? { statut: 'actif', dateReforme: null } : { statut: 'termine' } })
   }
-  const fichesActives = await tx.animal.count({ where: { userId, lotId: lot.id, statut: 'actif' } })
-  return { statut: fichesActives > 0 ? 'actif' : 'termine' }
 }
 
 export async function GET(request: NextRequest) {
@@ -255,10 +257,13 @@ async function creer(request: NextRequest) {
         refuserSortieAvantEntree(dateAbattage, lot, { evenement: 'Abattage', sujet: 'du lot' })
         if (!overrideCoherence && !animalId) {
           const { collectif, fiches } = await partCollectiveLot(session.user.id, lot, tx)
-          if (quantite > collectif) throw refusAbattageHorsEffectif(lot, quantite, collectif, fiches)
+          // Retrouvé après un comptage, il se mesure aux têtes de son jour, pas à celles d'aujourd'hui.
+          const limite = quantite > collectif ? Math.max(collectif, await tetesSortablesLe(tx, session.user.id, lotId, dateAbattage)) : collectif
+          if (quantite > limite) throw refusAbattageHorsEffectif(lot, quantite, limite, fiches)
         }
       }
       await verifierAttenteViande(tx, session.user.id, { animalId: animalId ?? null, lotId: lotId ?? null, date: dateAbattage })
+      const lotAvant = await lireLotAbattage(tx, session.user.id, lotId ?? null)
       // Créer l'abattage
       const newAbattage = await tx.abattage.create({
         data: {
@@ -301,21 +306,11 @@ async function creer(request: NextRequest) {
         }
       }
 
-      // Mettre à jour la quantité du lot si lot
-      if (lotId && quantite) {
-        const lot = await tx.lotAnimaux.findFirst({
-          where: { id: lotId, userId: session.user.id },
-        })
-        if (lot) {
-          const nouvelleQuantite = Math.max(0, lot.quantiteActuelle - quantite)
-          await tx.lotAnimaux.update({
-            where: { id: lot.id },
-            data: {
-              quantiteActuelle: nouvelleQuantite,
-              ...await lotApresAbattage(tx, session.user.id, lot, nouvelleQuantite),
-            },
-          })
-        }
+      // Mettre à jour la quantité du lot si lot. Une fiche n'est pas une tête sans
+      // fiche : sa sortie se lit sur elle, le compteur ne la retire pas en plus.
+      if (lotAvant && quantite) {
+        if (!animalId) await tx.lotAnimaux.update({ where: { id: lotAvant.id }, data: { quantiteActuelle: Math.max(0, lotAvant.quantiteActuelle - quantite) } })
+        await suivreStatutLot(tx, session.user.id, lotAvant)
       }
 
       await createVenteFromAbattage(session.user.id, {
@@ -480,6 +475,8 @@ export async function PATCH(request: NextRequest) {
         return valeur instanceof Date && avant instanceof Date ? valeur.getTime() !== avant.getTime() : valeur !== avant
       })) throw new ErreurElevage('Cet abattage a changé. Rechargez la liste avant de le modifier.')
       if (courante.annule) throw new ErreurElevage('Abattage annulé : modification impossible.')
+      // Le compteur se relit sous le verrou du lot : une mort notée en même temps s'y perdait.
+      if (courante.lotId) await verrouillerLots(tx, userId, [courante.lotId])
       if (courante.factureId && ['date', 'quantite', 'prixVente', 'destination'].some((champ) => {
         const valeur = updateData[champ as keyof AbattageModif]
         const avant = courante[champ as keyof typeof courante]
@@ -492,7 +489,8 @@ export async function PATCH(request: NextRequest) {
         const lot = await tx.lotAnimaux.findFirst({ where: { id: courante.lotId, userId }, select: LOT_ABATTAGE_SELECT })
         if (!lot) throw new ErreurElevage('Lot introuvable', 404)
         const { collectif, fiches } = await partCollectiveLot(userId, lot, tx)
-        if (updateData.quantite > collectif + courante.quantite) throw refusAbattageHorsEffectif(lot, updateData.quantite, collectif + courante.quantite, fiches)
+        const limite = courante.quantite + (updateData.quantite > collectif + courante.quantite ? Math.max(collectif, await tetesSortablesLe(tx, userId, courante.lotId, updateData.date ?? courante.date)) : collectif)
+        if (updateData.quantite > limite) throw refusAbattageHorsEffectif(lot, updateData.quantite, limite, fiches)
       }
       // Attente viande rejouée seulement si la date change (l'animal et le lot
       // ne se modifient pas ici) : un soin saisi après coup ne bloque pas la
@@ -558,29 +556,12 @@ export async function PATCH(request: NextRequest) {
         updateData.factureId = facture.id
       }
 
-      // Ajuster les quantités du lot si quantite a changé et il y a un lotId
-      if (quantite !== undefined && existing.lotId) {
-        const newQuantite = parseInt(quantite)
-        const difference = newQuantite - existing.quantite
-
-        if (difference !== 0) {
-          const lot = await tx.lotAnimaux.findFirst({
-            where: { id: existing.lotId, userId },
-          })
-
-          if (lot) {
-            // Si quantite augmente, on abat plus d'animaux donc on diminue le lot
-            // Si quantite diminue, on abat moins d'animaux donc on augmente le lot
-            const nouvelleQuantite = Math.max(0, lot.quantiteActuelle - difference)
-            await tx.lotAnimaux.update({
-              where: { id: lot.id },
-              data: {
-                quantiteActuelle: nouvelleQuantite,
-                ...await lotApresAbattage(tx, userId, lot, nouvelleQuantite),
-              },
-            })
-          }
-        }
+      // Le compteur du lot suit la quantité corrigée. Une date corrigée peut aussi
+      // faire passer l'abattage d'un côté ou de l'autre d'un comptage.
+      const difference = quantite === undefined ? 0 : parseInt(quantite) - existing.quantite
+      const lotAvant = difference !== 0 || updateData.date !== undefined ? await lireLotAbattage(tx, userId, existing.lotId) : null
+      if (lotAvant && difference !== 0) {
+        await tx.lotAnimaux.update({ where: { id: lotAvant.id }, data: { quantiteActuelle: Math.max(0, lotAvant.quantiteActuelle - difference) } })
       }
 
       const updated = await tx.abattage.update({
@@ -591,6 +572,7 @@ export async function PATCH(request: NextRequest) {
           lot: { select: { id: true, nom: true } },
         },
       })
+      await suivreStatutLot(tx, userId, lotAvant)
       // D385 — le registre d'élevage, la déclaration de sortie et l'inventaire
       // lisent la sortie d'un abattage individuel sur la fiche de l'animal :
       // une date ou un abattoir corrigés ici y sont reportés, comme à la création.
@@ -669,12 +651,14 @@ export async function DELETE(request: NextRequest) {
       await tx.$queryRaw`SELECT id FROM abattages WHERE id = ${existing.id} AND user_id = ${session.user.id} FOR UPDATE`
       const courante = await tx.abattage.findFirst({ where: { id: existing.id, userId: session.user.id } })
       if (!courante || courante.annule) throw new ErreurElevage('Abattage déjà annulé ou introuvable. Rechargez la liste.')
+      if (courante.lotId) await verrouillerLots(tx, session.user.id, [courante.lotId])
       if (courante.factureId) {
         const liee = await annulerFactureLiee(tx, session.user.id, courante.factureId)
         if (!liee.ok) return liee
       }
       await deleteAutoEntry('abattage', courante.id, 'vente', session.user.id, tx)
 
+      const lotAvant = await lireLotAbattage(tx, session.user.id, courante.lotId)
       // Soft-delete : marquer comme annule
       await tx.abattage.update({
         where: { id: courante.id },
@@ -692,21 +676,9 @@ export async function DELETE(request: NextRequest) {
 
       // Ré-incrémenter l'effectif du lot et le réactiver s'il avait été
       // clôturé par cet abattage.
-      if (courante.lotId && courante.quantite) {
-        const lot = await tx.lotAnimaux.findFirst({
-          where: { id: courante.lotId, userId: session.user.id },
-          select: { id: true, quantiteActuelle: true, statut: true },
-        })
-        if (lot) {
-          const nouvelleQuantite = lot.quantiteActuelle + courante.quantite
-          await tx.lotAnimaux.update({
-            where: { id: lot.id },
-            data: {
-              quantiteActuelle: nouvelleQuantite,
-              ...await lotApresAbattage(tx, session.user.id, lot, nouvelleQuantite),
-            },
-          })
-        }
+      if (lotAvant && courante.quantite) {
+        if (!courante.animalId) await tx.lotAnimaux.update({ where: { id: lotAvant.id }, data: { quantiteActuelle: lotAvant.quantiteActuelle + courante.quantite } })
+        await suivreStatutLot(tx, session.user.id, lotAvant)
       }
       return { ok: true as const }
     })

@@ -297,6 +297,8 @@ export type VerdictDarLot = {
   rappels: string[]
   /** Détail des traitements bloquants, pour le corps du refus. */
   traitements: TraitementDarEnCours[]
+  /** Lot bloqué à la main (`src/lib/blocage`), quel que soit son délai. */
+  retrait?: string
 }
 export const VERDICT_DAR_LOT_RIEN: VerdictDarLot = { niveau: 'rien', avertissements: [], blocages: [], rappels: [], traitements: [] }
 

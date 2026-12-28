@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const mocks = vi.hoisted(() => ({
+  placerFiches: vi.fn(),
   ecarterTraitesApresChangementLot: vi.fn(async (): Promise<{ ecartees: string[]; reintegrees: string[] }> => ({ ecartees: [], reintegrees: [] })),
   requireAuthApi: vi.fn(),
   isAssignableAnimalLot: vi.fn(),
@@ -35,6 +36,11 @@ vi.mock('@/lib/elevage/animal-lot', async (importOriginal) => ({
   redaterAffectationInitiale: mocks.redaterAffectationInitiale,
 }))
 vi.mock('@/lib/auto-compta', () => ({ createDepenseFromAchatAnimal: vi.fn(), deleteAutoEntry: vi.fn() }))
+// Place d'une fiche dans l'effectif du lot : exercée sur PostgreSQL (effectif-au-jour).
+vi.mock('@/lib/elevage/effectif-au-jour.server', () => ({
+  placerFiches: mocks.placerFiches,
+  garderSansDate: async (_tx: unknown, _userId: string, _lots: unknown, ecrire: () => Promise<unknown>) => { await ecrire() },
+}))
 vi.mock('@/lib/prisma', () => ({
   default: {
     $transaction: (callback: (tx: unknown) => unknown) => callback({

@@ -32,7 +32,8 @@ describe('cederLaLignee', () => {
   const client = (parts: Array<{ id: number }>) => {
     const recolte = { findMany: vi.fn(async () => parts), updateMany: vi.fn(async () => ({ count: 1 })) }
     const actionApplication = { findMany: vi.fn(async () => [] as Array<{ id: string; cibles: unknown }>), update: vi.fn() }
-    return { recolte, actionApplication, tx: { recolte, actionApplication } as never }
+    const blocageLot = { findMany: vi.fn(async () => [] as object[]), create: vi.fn(), updateMany: vi.fn() }
+    return { recolte, actionApplication, blocageLot, tx: { recolte, actionApplication, blocageLot } as never }
   }
 
   it('sans part, n’écrit rien', async () => {
@@ -68,5 +69,17 @@ describe('cederLaLignee', () => {
     await cederLaLignee(tx, 'u1', 10, supprimee)
     expect(actionApplication.findMany).toHaveBeenCalledWith({ where: { userId: 'u1', annuleeLe: null, cibles: { array_contains: [['recolte', '10']] } }, select: { id: true, cibles: true } })
     expect(actionApplication.update).toHaveBeenCalledWith({ where: { id: 's1' }, data: { cibles: [planche, ...attendu] } })
+  })
+
+  it('un lot bloqué le reste quand sa récolte saisie disparaît ou part ailleurs', async () => {
+    const pose = { nom: 'Tomate du 12/12/2026', type: 'recolte', date: new Date('2026-12-28'), motif: 'Doute', auteur: 'Camille', avecDerives: true }
+    const supprimee = client([{ id: 11 }])
+    await cederLaLignee(supprimee.tx, 'u1', 10, true)
+    expect(supprimee.blocageLot.updateMany).toHaveBeenCalledWith({ where: { userId: 'u1', recolteId: 10 }, data: { recolteId: 11 } })
+    const reclassee = client([{ id: 11 }])
+    reclassee.blocageLot.findMany.mockResolvedValue([{ id: 'b1', userId: 'u1', leveLe: null, recolteId: 10, ...pose }])
+    await cederLaLignee(reclassee.tx, 'u1', 10, false)
+    expect(reclassee.blocageLot.create).toHaveBeenCalledWith({ data: { userId: 'u1', ...pose, recolteId: 11 } })
+    expect(reclassee.blocageLot.updateMany).not.toHaveBeenCalled()
   })
 })

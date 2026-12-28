@@ -15,6 +15,7 @@ const db = (observations: Obs[], interventions: unknown[] = [], operations: unkn
   observationSante: { findMany: vi.fn(async () => observations) },
   intervention: { findMany: vi.fn(async () => interventions) },
   operationArbre: { findMany: vi.fn(async () => operations) },
+  blocageLot: { findMany: vi.fn(async () => []) },
 })
 
 describe('délai avant récolte des fruits', () => {

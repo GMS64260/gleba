@@ -55,7 +55,7 @@ export interface BilanLait {
   debut: string
   fin: string
   collecte: number
-  /** Part du collecté écartée pour délai d'attente vétérinaire. */
+  /** Part du collecté écartée : délai d'attente vétérinaire ou traite bloquée. */
   ecarte: number
   livre: number
   venduCru: number
@@ -223,7 +223,7 @@ export async function chargerMouvementsLait(
   const [collectes, fabrications, livraisons, ventes, lignesBoutique, sortiesPieces] = await Promise.all([
     db.collecteLait.findMany({
       where: { userId, date: plage },
-      select: { date: true, quantiteLitres: true, ecarteAttente: true, lotFromageId: true },
+      select: { date: true, quantiteLitres: true, ecarteAttente: true, lotFromageId: true, blocages: { where: { leveLe: null }, select: { id: true } } },
     }),
     db.lotFromage.findMany({
       where: { userId, dateFabrication: plage, collectes: { none: {} } },
@@ -255,7 +255,8 @@ export async function chargerMouvementsLait(
     // et déclenchait de fausses alertes `LAIT_INDISPONIBLE`. Le lait est dans le
     // fromage : c'est la fabrication qui l'a consommé.
     if (c.lotFromageId) mouvements.push({ jour, poste: 'transforme', litres, consommeCollecte: true })
-    else if (c.ecarteAttente) mouvements.push({ jour, poste: 'ecarte', litres })
+    // Bloquée, une traite encore au tank ne se vend ni ne se transforme (revue du 2026-12-28).
+    else if (c.ecarteAttente || c.blocages?.length) mouvements.push({ jour, poste: 'ecarte', litres })
   }
   for (const f of fabrications) {
     mouvements.push({ jour: jourParis(f.dateFabrication), poste: 'transforme', litres: Number(f.volumeLaitUtiliseL) })
@@ -316,7 +317,7 @@ export function messageLaitIndisponible(a: AlerteLaitIndisponible): string {
     .filter(([, v]) => v > 0)
     .map(([libelle, v]) => `${libelle} ${litres(v)}`)
     .join(', ')
-  const ecarte = a.ecarte > 0 ? ` (hors ${litres(a.ecarte)} écartés pour délai d'attente)` : ''
+  const ecarte = a.ecarte > 0 ? ` (hors ${litres(a.ecarte)} écartés : délai d'attente ou traite bloquée)` : ''
   return `Du ${jourCourt(a.debut)} au ${jourCourt(a.fin)}, les sorties de lait (${detail}) atteindraient ${litres(a.sorties)} pour ${litres(a.disponible)} collectés${ecarte} : ${litres(a.depassement)} de plus que la traite. Si ce lait vient d'un achat ou d'une collecte non saisie, vous pouvez confirmer.`
 }
 

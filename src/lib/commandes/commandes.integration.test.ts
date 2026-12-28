@@ -18,6 +18,15 @@ import { GET as lire, PATCH as changer, PUT as modifier } from '@/app/api/planif
 import { agirSurDocument, creerDocument, modifierDocument, supprimerBrouillon } from '@/lib/commercial/service'
 import type { ContenuDocument } from '@/lib/commercial/regles'
 import { lundiDe } from './couverture'
+import { GET as feuille } from '@/app/api/planification/commandes/preparation/route'
+import { PUT as preparer } from '@/app/api/planification/commandes/[id]/preparation/route'
+import { DELETE as supprimerRecolte, PATCH as corrigerRecolte } from '@/app/api/recoltes/[id]/route'
+import { facturerDocuments } from '@/lib/commercial/service'
+import { POST as actionFacture } from '@/app/api/comptabilite/factures/[id]/stock/route'
+import { GET as stockAChoisir } from '@/app/api/comptabilite/documents/stock/route'
+import { PATCH as agirRoute } from '@/app/api/comptabilite/documents/[id]/route'
+import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
+import type { FeuillePreparation } from './preparation'
 import type { CommandeVue, TableauCommandes } from './service'
 
 const url = process.env.DATABASE_URL
@@ -55,20 +64,20 @@ describe.skipIf(!active)('commandes des clients', () => {
     expect(t.semaines).toHaveLength(1)
     expect(t.semaines[0].lundi).toBe(lundiDe(jourDans(14)))
     // 4 m² à 2 kg/m² : 8 kg pour 12 commandés.
-    expect(t.semaines[0].besoins[0]).toMatchObject({ nom: 'Navet', commande: 12, aConfirmer: 12, prevu: 8, manque: 4, verdict: 'manque' })
+    expect(t.semaines[0].besoins[0]).toMatchObject({ nom: 'Navet', jour: jourDans(14), confirme: 0, aConfirmer: 12, recolte: 8, manque: 0, manqueSiConfirme: 4, verdict: 'hypothese' })
     expect(t.produits).toEqual([{ especeId, nom: 'Navet', unite: 'kg' }])
 
     const lot = { userId, especeId, date: new Date(`${jourDans(-1)}T12:00:00Z`), unite: 'kg', statut: 'en_stock' }
     await prisma.recolte.create({ data: { ...lot, quantite: 5 } })
     await prisma.recolte.create({ data: { ...lot, quantite: 50, datePeremption: new Date(`${jourDans(-2)}T12:00:00Z`) } })
     t = await tableau()
-    expect(t.semaines[0].besoins[0]).toMatchObject({ garde: 5, manque: 0, verdict: 'si_garde' })
+    expect(t.semaines[0].besoins[0]).toMatchObject({ recolte: 8, sansDate: 4, manqueSiConfirme: 0, physique: 5, verdict: 'verifier' })
   })
 
   it('confirme, livre et rouvre ; une commande close ne se modifie plus et ne pèse plus', async () => {
     const id = await commander()
     expect((await changer(appel('PATCH', { statut: 'confirmee', versionLue: 0 }), de(id))).status).toBe(200)
-    expect((await tableau()).semaines[0].besoins[0]).toMatchObject({ commande: 12, aConfirmer: 0 })
+    expect((await tableau()).semaines[0].besoins[0]).toMatchObject({ confirme: 12, aConfirmer: 0, manque: 12 })
     // Écran resté ouvert ailleurs : refus, rien n'est écrasé.
     expect((await modifier(appel('PUT', { ...contenu(), versionLue: 0 }), de(id))).status).toBe(409)
     expect((await modifier(appel('PUT', { ...contenu({ lignes: [{ especeId: null, produit: 'Miel', quantite: 3, unite: 'piece' }] }), versionLue: 1 }), de(id))).status).toBe(200)
@@ -91,7 +100,7 @@ describe.skipIf(!active)('commandes des clients', () => {
     await prisma.produitBoutique.create({ data: { userId, boutiqueId: boutique.id, nom: 'Navet en ligne', prix: 3, unite: 'kg', recolteId: lot.id, stockDispo: 30 } })
     await commander()
     // 8 kg sur quatre semaines, et rien des 30 kg déjà proposés en ligne.
-    expect((await tableau()).semaines[0].besoins[0]).toMatchObject({ prevu: 2, garde: 0, manque: 10, verdict: 'manque' })
+    expect((await tableau()).semaines[0].besoins[0]).toMatchObject({ recolte: 2, sansDate: 0, manqueSiConfirme: 10, ailleurs: [{ canal: 'boutique', quantite: 30 }] })
   })
 
   it('un envoi rejoué ne crée pas une seconde commande', async () => {
@@ -120,40 +129,363 @@ describe.skipIf(!active)('commandes des clients', () => {
     await prisma.documentCommercial.update({ where: { id: bon.id }, data: { clientId: autre, clientNom: 'Autre client' } })
     await agirSurDocument(userId, bon.id, 'emettre')
     await agirSurDocument(userId, bon.id, 'livrer', jourDans(0))
-    expect((await tableau()).semaines[0].commandes).toMatchObject([{ id, statut: 'a_confirmer', bon: null }])
+    expect((await tableau()).semaines[0].commandes).toMatchObject([{ id, statut: 'a_confirmer', bons: [] }])
   })
 
   // Fiche du 2026-12-27 : passée de 3 à 30 kg, la commande se fermait sur un bon de 3 kg.
-  it('un bon en cours fige le client et les quantités de la commande, pas sa date', async () => {
+  it('une commande relevée après un bon garde son reste, sans descendre sous ce qui est servi', async () => {
     await exploitation()
     const lignes = (quantite: number) => [{ especeId, produit: '', quantite, unite: 'kg' }]
     const id = await commander({ lignes: lignes(3) })
     const bon = await creerDocument(userId, randomUUID(), bonLibre(3), { id, version: 0 })
     const changee = async (plus: object) => { const r = await modifier(appel('PUT', { ...contenu(plus) }), de(id)); return { status: r.status, error: (await r.json()).error as string | undefined } }
-    expect(await changee({ lignes: lignes(30) })).toMatchObject({ status: 409, error: expect.stringContaining('en brouillon') })
+    expect(await changee({ lignes: lignes(2) })).toMatchObject({ status: 409, error: expect.stringContaining('bon en brouillon') })
+    expect(await changee({ lignes: [{ especeId: null, produit: 'Miel', quantite: 1, unite: 'piece' }] })).toMatchObject({ status: 409 })
+    const autre = (await prisma.client.create({ data: { userId, nom: 'Autre client' } })).id
+    expect(await changee({ clientId: autre, lignes: lignes(3) })).toMatchObject({ status: 409, error: expect.stringContaining('au nom de Restaurant fictif') })
     await agirSurDocument(userId, bon.id, 'emettre')
-    expect(await changee({ lignes: lignes(30) })).toMatchObject({ status: 409, error: expect.stringMatching(/BL-\d{4}-\d+ est déjà émis/) })
-    expect(await changee({ lignes: lignes(3), dateLivraison: jourDans(21), notes: 'Sonner deux fois' })).toMatchObject({ status: 200 })
-    await agirSurDocument(userId, bon.id, 'annuler')
-    expect(await changee({ lignes: lignes(30) })).toMatchObject({ status: 200 })
-    // Bon préparé sur l'écran d'avant la correction : refusé.
-    await expect(creerDocument(userId, randomUUID(), bonLibre(3), { id, version: 0 })).rejects.toThrow(/a changé/)
-  })
-
-  it('un bon qui livre moins que la commande demande confirmation avant de la clore', async () => {
-    await exploitation()
-    const id = await commander({ dateLivraison: jourDans(0) })
-    const bon = await creerDocument(userId, randomUUID(), bonLibre(5), { id })
-    await agirSurDocument(userId, bon.id, 'emettre')
-    const refus = await agirSurDocument(userId, bon.id, 'livrer', jourDans(0)).catch((e) => e)
-    expect(refus).toMatchObject({ status: 422, code: 'COMMANDE_PARTIELLE', message: expect.stringContaining('il manque 7 kg') })
-    expect((await tableau()).semaines[0].commandes).toMatchObject([{ id, bon: { statut: 'emis' } }])
-    await agirSurDocument(userId, bon.id, 'livrer', jourDans(0), { commandePartielle: true })
+    expect(await changee({ lignes: lignes(2) })).toMatchObject({ status: 409, error: expect.stringMatching(/Annulez d’abord le bon BL-\d{4}-\d+/) })
+    expect(await changee({ lignes: lignes(30), dateLivraison: jourDans(21), notes: 'Sonner deux fois' })).toMatchObject({ status: 200 })
+    await agirSurDocument(userId, bon.id, 'livrer', jourDans(0))
+    expect((await tableau()).semaines[0]).toMatchObject({ besoins: [{ aConfirmer: 27 }], commandes: [{ id, suivi: [{ commande: 30, livre: 3, reste: 27 }] }] })
+    // Ramenée à ce qui est parti, elle est livrée.
+    expect(await changee({ lignes: lignes(3) })).toMatchObject({ status: 200 })
     expect(await passees()).toMatchObject([{ id, statut: 'livree' }])
-    await expect(creerDocument(userId, randomUUID(), bonLibre(7), { id })).rejects.toThrow(/déjà livrée/)
+    // Bon préparé sur l'écran d'avant la correction : refusé.
+    const autreId = await commander({ lignes: lignes(3) })
+    await modifier(appel('PUT', contenu({ lignes: lignes(4) })), de(autreId))
+    await expect(creerDocument(userId, randomUUID(), bonLibre(3), { id: autreId, version: 0 })).rejects.toThrow(/a changé/)
   })
 
-  it('un seul bon par commande, et le bon livré la clôt en sortant le stock', async () => {
+  const lotDe = (quantite: number, plus: object = {}) => prisma.recolte.create({ data: { userId, especeId, date: new Date(`${jourDans(-1)}T12:00:00Z`), unite: 'kg', statut: 'en_stock', quantite, ...plus } })
+  const bonDuLot = (quantite: number, lot: number): ContenuDocument => ({ ...bonLibre(quantite), lignes: [{ ...bonLibre(quantite).lignes[0], articleStockType: 'recolte', articleStockId: String(lot) }] })
+  const livrer = async (contenuDuBon: ContenuDocument, commande: string) => {
+    const bon = await creerDocument(userId, randomUUID(), contenuDuBon, { id: commande })
+    await agirSurDocument(userId, bon.id, 'emettre')
+    await agirSurDocument(userId, bon.id, 'livrer', jourDans(0))
+    return bon.id
+  }
+  const reste = async (lot: number) => { const r = await prisma.recolte.findUniqueOrThrow({ where: { id: lot } }); return r.stockDisponibleCommercial ?? r.quantite }
+  const confirmee = async (plus: object = {}) => commander({ confirmee: true, dateLivraison: jourDans(0), ...plus })
+  const patch = async (id: string, corps: object) => { const r = await changer(appel('PATCH', corps), de(id)); return { status: r.status, ...(await r.json()) as { error?: string } } }
+
+  // Recette du 2026-12-27 : 30 kg commandés, 3 kg puis 27 kg.
+  it('se livre en deux bons : le reste compte dans les besoins, le second clôt, un retour rouvre', async () => {
+    await exploitation()
+    const lot = await lotDe(40)
+    const id = await confirmee({ lignes: [{ especeId, produit: '', quantite: 30, unite: 'kg' }] })
+    const premier = await livrer(bonDuLot(3, lot.id), id)
+    let t = await tableau()
+    expect(t.semaines[0].besoins).toMatchObject([{ confirme: 27, stock: 27, manque: 0 }])
+    expect(t.semaines[0].commandes).toMatchObject([{ statut: 'confirmee', suivi: [{ commande: 30, livre: 3, enBon: 0, reste: 27, aPreparer: 27 }], bons: [{ id: premier, statut: 'livre' }] }])
+    expect(await reste(lot.id)).toBe(37)
+
+    const second = await livrer(bonDuLot(27, lot.id), id)
+    expect((await tableau()).semaines).toEqual([])
+    expect(await passees()).toMatchObject([{ id, statut: 'livree', soldeMotif: null, bons: [{ id: premier }, { id: second }] }])
+    expect(await reste(lot.id)).toBe(10)
+    // Chaque bon se facture une fois.
+    const facture = await facturerDocuments(userId, [premier, second], jourDans(30))
+    expect(facture.totalHT).toBe(60)
+    expect((await facturerDocuments(userId, [premier, second], jourDans(30))).id).toBe(facture.id)
+
+    await agirSurDocument(userId, second, 'retourner')
+    t = await tableau()
+    expect(t.semaines[0].commandes).toMatchObject([{ id, statut: 'confirmee', suivi: [{ livre: 3, reste: 27 }] }])
+    expect(await reste(lot.id)).toBe(37)
+  })
+
+  it('le reste se reporte, ou se solde avec un motif ; un retour ne rouvre pas ce qui a été soldé', async () => {
+    await exploitation()
+    const id = await confirmee()
+    const bon = await livrer(bonLibre(5), id)
+    expect(await patch(id, { dateLivraison: jourDans(21) })).toMatchObject({ status: 200 })
+    expect((await tableau()).semaines).toMatchObject([{ lundi: lundiDe(jourDans(21)), commandes: [{ dateLivraison: jourDans(21), suivi: [{ reste: 7 }] }] }])
+    expect(await patch(id, { statut: 'annulee' })).toMatchObject({ status: 409, error: expect.stringContaining('Soldez son reste') })
+    expect(await patch(id, { statut: 'livree' })).toMatchObject({ status: 400, error: expect.stringContaining('pourquoi') })
+    expect(await patch(id, { statut: 'livree', motif: 'Le client n’en veut plus' })).toMatchObject({ status: 200 })
+    expect(await passees()).toMatchObject([{ id, statut: 'livree', soldeMotif: 'Le client n’en veut plus', suivi: [{ reste: 7 }] }])
+    await agirSurDocument(userId, bon, 'retourner')
+    expect(await passees()).toMatchObject([{ id, statut: 'livree' }])
+    // Rouverte, elle oublie son motif.
+    expect(await patch(id, { statut: 'confirmee' })).toMatchObject({ status: 200 })
+    expect((await tableau()).semaines[0].commandes).toMatchObject([{ id, soldeMotif: null }])
+  })
+
+  it('un bon qui attend interdit de clore, et deux écrans ne préparent pas deux fois la même marchandise', async () => {
+    await exploitation()
+    const id = await confirmee()
+    const bon = await creerDocument(userId, randomUUID(), bonLibre(12), { id })
+    await expect(creerDocument(userId, randomUUID(), bonLibre(12), { id })).rejects.toThrow(/déjà livré ou sur un bon/)
+    for (const statut of ['livree', 'annulee']) expect(await patch(id, { statut })).toMatchObject({ status: 409, error: expect.stringContaining('bon de livraison en brouillon') })
+    await supprimerBrouillon(userId, bon.id)
+    expect(await patch(id, { statut: 'livree' })).toMatchObject({ status: 200 })
+  })
+
+  // Recette du 2026-12-27 : 2 kg le surlendemain, deux lots de 0,64 kg périmés avant, 1,15 kg sans date.
+  it('dit ce qui manque au jour promis et pourquoi, sans compter deux fois ce qui est promis ailleurs', async () => {
+    await exploitation()
+    const demain = new Date(`${jourDans(1)}T12:00:00Z`)
+    await lotDe(0.64, { datePeremption: demain }); await lotDe(0.64, { datePeremption: demain })
+    const sansDate = await lotDe(1.15)
+    const id = await confirmee({ dateLivraison: jourDans(2), lignes: [{ especeId, produit: '', quantite: 2, unite: 'kg' }] })
+    expect((await tableau()).semaines[0].besoins).toMatchObject([{ jour: jourDans(2), confirme: 2, sansDate: 1.15, manque: 0.85, perime: { quantite: 1.28, jusquAu: jourDans(1) }, physique: 2.43, ailleurs: [], verdict: 'manque' }])
+    // Un bon sans commande a promis 1 kg du même lot.
+    const libre = await creerDocument(userId, randomUUID(), bonDuLot(1, sansDate.id))
+    await agirSurDocument(userId, libre.id, 'emettre')
+    expect((await tableau()).semaines[0].besoins).toMatchObject([{ sansDate: 0.15, manque: 1.85, ailleurs: [{ canal: 'bon', reference: expect.stringMatching(/^BL-/), quantite: 1 }] }])
+    await patch(id, { statut: 'annulee' })
+    expect((await tableau()).semaines).toEqual([])
+    expect(await reste(sansDate.id)).toBe(1.15)
+  })
+
+  const preparation = async (q = ''): Promise<FeuillePreparation> => (await (await feuille(new NextRequest(`${API}/preparation${q}`))).json()).data
+  const mettreDeCote = async (id: string, lots: object[], plus: object = {}) => {
+    const r = await preparer(appel('PUT', { preparation: 'en_cours', responsable: 'Équipe du matin', lots, ...plus }), de(id))
+    return { status: r.status, error: (await r.json()).error as string | undefined }
+  }
+
+  // Recette du 2026-12-27 : 3 et 5 kg le même jour, un troisième client le lendemain.
+  it('prépare un jour : 8 kg dont 2 mis de côté, 6 à cueillir, sans vente ni double sortie', async () => {
+    await exploitation()
+    const lot = await lotDe(2)
+    const autre = (await prisma.client.create({ data: { userId, nom: 'Épicerie fictive' } })).id
+    const de3 = await confirmee({ lignes: [{ especeId, produit: '', quantite: 3, unite: 'kg' }], tournee: 'Bourg' })
+    const de5 = await confirmee({ clientId: autre, lignes: [{ especeId, produit: '', quantite: 5, unite: 'kg' }] })
+    await confirmee({ dateLivraison: jourDans(1), lignes: [{ especeId, produit: '', quantite: 9, unite: 'kg' }] })
+    await commander({ dateLivraison: jourDans(0), lignes: [{ especeId, produit: '', quantite: 50, unite: 'kg' }] })
+    let f = await preparation()
+    expect(f).toMatchObject({ jour: jourDans(0), jours: [{ commandes: 2 }, { commandes: 1 }], tournees: ['Bourg'], produits: [{ nom: 'Navet', total: 8, enStock: 0, aChoisir: 2, aCueillir: 6, introuvable: 6 }] })
+    expect(f.commandes.map((c) => c.id)).toEqual([de3, de5])
+    expect((await preparation('?tournee=Bourg')).produits).toMatchObject([{ total: 3, manqueJour: 6 }])
+
+    expect(await mettreDeCote(de3, [{ recolteId: lot.id, quantite: 2, caisse: 'C1' }])).toEqual({ status: 200, error: undefined })
+    f = await preparation()
+    expect(f.produits).toMatchObject([{ total: 8, enStock: 2, aCueillir: 6, introuvable: 6 }])
+    expect(f.commandes[0]).toMatchObject({ preparation: 'en_cours', responsable: 'Équipe du matin', lots: [{ recolteId: lot.id, quantite: 2, caisse: 'C1' }] })
+    expect(await reste(lot.id)).toBe(2)
+    // Le même lot ne se promet pas deux fois ; ni trop, ni ailleurs, ni périmé.
+    expect(await mettreDeCote(de5, [{ recolteId: lot.id, quantite: 1 }])).toMatchObject({ status: 409, error: expect.stringContaining('2 kg pour Restaurant fictif') })
+    const [gros, perime] = [await lotDe(20), await lotDe(9, { datePeremption: new Date(`${jourDans(0)}T12:00:00Z`) })]
+    expect(await mettreDeCote(de5, [{ recolteId: gros.id, quantite: 6 }])).toMatchObject({ status: 400, error: expect.stringContaining('6 kg') })
+    expect(await mettreDeCote(de5, [{ recolteId: 999_999_999, quantite: 1 }])).toMatchObject({ status: 409 })
+    const [demain] = (await tableau()).semaines.flatMap((s) => s.commandes).filter((c) => c.dateLivraison === jourDans(1))
+    expect(await mettreDeCote(demain.id, [{ recolteId: perime.id, quantite: 1 }])).toMatchObject({ status: 409, error: expect.stringContaining('avant cette livraison') })
+
+    // Le bon sort le lot une fois ; ce qui était de côté est parti.
+    await livrer(bonDuLot(2, lot.id), de3)
+    expect(await reste(lot.id)).toBe(0)
+    f = await preparation()
+    expect(f.commandes[0]).toMatchObject({ id: de3, lots: [], suivi: [{ livre: 2, reste: 1 }] })
+    expect(f.produits).toMatchObject([{ total: 6, enStock: 0, aChoisir: 6, aCueillir: 0 }])
+    // Enregistrer de nouveau la feuille ne recrée ni ne perd rien.
+    expect(await mettreDeCote(de3, [{ recolteId: gros.id, quantite: 1 }], { preparation: 'prete' })).toMatchObject({ status: 200 })
+    expect((await preparation()).commandes[0]).toMatchObject({ preparation: 'prete', lots: [{ recolteId: gros.id, quantite: 1 }] })
+  })
+
+  it('un lot livré en partie garde ce qui reste de côté, quand la feuille est enregistrée de nouveau', async () => {
+    await exploitation()
+    const lot = await lotDe(10)
+    const id = await confirmee()
+    await mettreDeCote(id, [{ recolteId: lot.id, quantite: 8 }])
+    await livrer(bonDuLot(3, lot.id), id)
+    for (let i = 0; i < 2; i++) {
+      expect((await preparation()).commandes[0].lots).toMatchObject([{ recolteId: lot.id, quantite: 5 }])
+      expect(await mettreDeCote(id, [{ recolteId: lot.id, quantite: 5 }])).toMatchObject({ status: 200 })
+    }
+    identite.userId = randomUUID()
+    expect(await mettreDeCote(id, [])).toMatchObject({ status: 404 })
+  })
+
+  // Contre-revue du 2026-12-28.
+  /** Culture finie depuis un mois : elle ne promet plus rien. */
+  const culturePassee = async () => {
+    const planche = await prisma.planche.create({ data: { userId, nom: 'P9', largeur: 1, longueur: 4 } })
+    const recolte = new Date(`${jourDans(-40)}T12:00:00Z`)
+    return (await prisma.culture.create({ data: { userId, especeId, plancheId: planche.id, longueur: 4, annee: recolte.getUTCFullYear(), datePlantation: new Date(`${jourDans(-90)}T12:00:00Z`), dateRecolte: recolte } })).id
+  }
+  it('le reste d’un lot publié en partie dans la boutique sert encore les commandes', async () => {
+    const lot = await lotDe(30)
+    const boutique = await prisma.boutique.create({ data: { userId, slug: randomUUID(), nom: 'Boutique fictive' } })
+    await prisma.produitBoutique.create({ data: { userId, boutiqueId: boutique.id, nom: 'Navet en ligne', prix: 3, unite: 'kg', recolteId: lot.id, stockDispo: 10 } })
+    await confirmee({ lignes: [{ especeId, produit: '', quantite: 15, unite: 'kg' }] })
+    const [besoin] = (await tableau()).semaines[0].besoins
+    // La version publique garde l'ancien lien exclusif : tout le lot y vit en boutique.
+    const suivie = (await chargerIdsRecoltesHorsStock(userId)).length === 0
+    expect(besoin).toMatchObject({ ailleurs: [{ canal: 'boutique', quantite: 10 }], ...(suivie ? { stock: 15, manque: 0, physique: 20 } : { manque: 15 }) })
+  })
+
+  it('un lot vendu en partie laisse son reste de côté ; parti en entier, il ne bloque plus la feuille', async () => {
+    const lot = await lotDe(10, { cultureId: await culturePassee() })
+    const id = await confirmee({ lignes: [{ especeId, produit: '', quantite: 5, unite: 'kg' }] })
+    await mettreDeCote(id, [{ recolteId: lot.id, quantite: 5 }])
+    const jeter = (recolteId: number, quantite: number) => corrigerRecolte(new NextRequest('http://localhost/api/recoltes/1', { method: 'PATCH', body: JSON.stringify({ statut: 'perte', quantiteSortie: quantite, dateSortie: jourDans(0) }) }), { params: Promise.resolve({ id: String(recolteId) }) })
+    expect((await jeter(lot.id, 4)).status).toBe(200)
+    let [c] = (await preparation()).commandes
+    expect(c.lots).toMatchObject([{ quantite: 5 }])
+    expect(c.lots[0].recolteId).not.toBe(lot.id)
+    expect((await preparation()).lots).toMatchObject([{ id: c.lots[0].recolteId, libre: 6 }])
+    const effacer = await supprimerRecolte(new NextRequest('http://localhost/api/recoltes/1', { method: 'DELETE' }), { params: Promise.resolve({ id: String(c.lots[0].recolteId) }) })
+    expect({ status: effacer.status, ...(await effacer.json()) }).toMatchObject({ status: 409, error: expect.stringContaining('commande de Restaurant fictif') })
+    expect((await jeter(c.lots[0].recolteId, 6)).status).toBe(200)
+    const f = await preparation()
+    expect(f.lots).toEqual([])
+    expect(f.produits).toMatchObject([{ enStock: 0, aCueillir: 5 }])
+    ;[c] = f.commandes
+    expect(await mettreDeCote(id, [], { preparation: 'prete', versionLue: c.version })).toMatchObject({ status: 200 })
+  })
+
+  it('un bon préparé avant un autre est refusé, et la copie d’un bon rendu ne livre pas deux fois', async () => {
+    await exploitation()
+    const lot = await lotDe(60)
+    const id = await confirmee({ lignes: [{ especeId, produit: '', quantite: 30, unite: 'kg' }] })
+    const { version } = (await tableau()).semaines[0].commandes[0]
+    const tout = await livrer(bonDuLot(30, lot.id), id)
+    await agirSurDocument(userId, tout, 'retourner')
+    await expect(creerDocument(userId, randomUUID(), bonDuLot(30, lot.id), { id, version })).rejects.toThrow(/a changé/)
+    const relue = (await tableau()).semaines[0].commandes[0]
+    await creerDocument(userId, randomUUID(), bonDuLot(3, lot.id), { id, version: relue.version })
+    await expect(creerDocument(userId, randomUUID(), bonDuLot(27, lot.id), { id, version: relue.version })).rejects.toThrow(/a changé/)
+    await expect(creerDocument(userId, randomUUID(), bonDuLot(30, lot.id), { id })).rejects.toThrow(/Il reste 27 kg/)
+    expect(await creerDocument(userId, randomUUID(), bonDuLot(27, lot.id), { id })).toMatchObject({ commandeId: id })
+    // La version précédente retrouve un bon à cette commande.
+    expect((await prisma.commandeClient.findUniqueOrThrow({ where: { id } })).bonId).not.toBeNull()
+  })
+
+  it('un lot déjà sur un bon ne se reporte pas sur le suivant', async () => {
+    await exploitation()
+    const lot = await lotDe(3)
+    const id = await confirmee()
+    await mettreDeCote(id, [{ recolteId: lot.id, quantite: 3 }], { preparation: 'prete' })
+    expect((await preparation()).commandes[0].lots).toMatchObject([{ quantite: 3, aPorter: 3 }])
+    const bon = await creerDocument(userId, randomUUID(), bonDuLot(3, lot.id), { id })
+    expect((await preparation()).commandes[0].lots).toMatchObject([{ quantite: 3, aPorter: 0 }])
+    await agirSurDocument(userId, bon.id, 'emettre')
+    await agirSurDocument(userId, bon.id, 'livrer', jourDans(0))
+    expect((await preparation()).commandes[0]).toMatchObject({ lots: [], preparation: 'a_preparer', suivi: [{ reste: 9 }] })
+  })
+
+  it('reportée après la date de son lot, la commande le rend aux autres', async () => {
+    const lot = await lotDe(5, { datePeremption: new Date(`${jourDans(1)}T12:00:00Z`) })
+    const id = await confirmee({ lignes: [{ especeId, produit: '', quantite: 5, unite: 'kg' }] })
+    await mettreDeCote(id, [{ recolteId: lot.id, quantite: 5 }])
+    await patch(id, { dateLivraison: jourDans(3) })
+    const autre = await confirmee({ lignes: [{ especeId, produit: '', quantite: 5, unite: 'kg' }] })
+    // Ce qui manque d'abord, que les deux jours tombent la même semaine ou non.
+    const besoins = (await tableau()).semaines.flatMap((s) => s.besoins).sort((a, b) => b.manque - a.manque)
+    expect(besoins).toMatchObject([{ jour: jourDans(3), manque: 5, stock: 0 }, { jour: jourDans(0), manque: 0, stock: 5 }])
+    expect((await preparation(`?jour=${jourDans(3)}`)).produits).toMatchObject([{ enStock: 0, aCueillir: 5, introuvable: 5 }])
+    expect(await mettreDeCote(autre, [{ recolteId: lot.id, quantite: 5 }])).toMatchObject({ status: 200 })
+  })
+
+  it('un bon dans une autre unité se solde avec son motif, un lot étranger ne sert personne d’autre', async () => {
+    await exploitation()
+    const pommes = `Pomme-${userId}`
+    await prisma.espece.create({ data: { id: pommes, nom: 'Pomme de terre', userId, type: 'legume' } })
+    const lot = await lotDe(20, { especeId: pommes })
+    const navets = await confirmee()
+    await confirmee({ lignes: [{ especeId: pommes, produit: '', quantite: 15, unite: 'kg' }] })
+    const bon = bonDuLot(12, lot.id)
+    const etranger = await creerDocument(userId, randomUUID(), { ...bon, lignes: [{ ...bon.lignes[0], description: 'Pomme de terre' }] }, { id: navets })
+    const t = await tableau()
+    expect(t.semaines[0].commandes[0]).toMatchObject({ suivi: [{ enBon: 0, aPreparer: 12 }], nonComparees: [{ unite: 'kg', quantite: 12 }] })
+    expect(t.semaines[0].besoins.find((b) => b.especeId === pommes)).toMatchObject({ stock: 8, manque: 7 })
+    await agirSurDocument(userId, etranger.id, 'emettre')
+    await agirSurDocument(userId, etranger.id, 'livrer', jourDans(0))
+    expect(await patch(navets, { statut: 'annulee' })).toMatchObject({ status: 409 })
+    expect(await patch(navets, { statut: 'livree', motif: 'Accepté à la place' })).toMatchObject({ status: 200 })
+    expect(await passees()).toMatchObject([{ soldeMotif: 'Accepté à la place' }])
+  })
+
+  it('un lot sous délai avant récolte ne se promet pas', async () => {
+    const lot = await lotDe(8, { cultureId: await culturePassee() })
+    await prisma.intervention.create({ data: { userId, type: 'traitement_phyto', fait: true, date: new Date(`${jourDans(-1)}T12:00:00Z`), produitPhyto: 'Produit fictif', dar: 14, cultureId: lot.cultureId } })
+    const id = await confirmee()
+    expect((await tableau()).semaines[0].besoins).toMatchObject([{ manque: 12, physique: 8, ailleurs: [{ canal: 'delai', quantite: 8 }] }])
+    // Promis sur un bon avant le traitement : ces 3 kg ne se comptent qu'une fois.
+    await prisma.documentCommercial.create({ data: { userId, cleCreation: randomUUID(), numero: 'BL-ESSAI', type: 'livraison', statut: 'emis', clientId, clientNom: 'Restaurant fictif', date: new Date(), objet: 'Essai', categorieOperation: 'biens', emetteurSnapshot: {}, totalHT: 0, totalTVA: 0, totalTTC: 0,
+      lignes: { create: [{ ordre: 0, description: 'Navet', quantite: 3, unite: 'kg', prixUnitaire: 0, tauxTVA: 0, montantHT: 0, montantTVA: 0, montantTTC: 0, articleStockType: 'recolte', articleStockId: String(lot.id) }] } } })
+    const [b] = (await tableau()).semaines[0].besoins
+    expect([b.physique, b.ailleurs.map((a) => [a.canal, a.quantite]).sort()]).toEqual([8, [['bon', 3], ['delai', 5]]])
+    expect(await mettreDeCote(id, [{ recolteId: lot.id, quantite: 5 }])).toMatchObject({ status: 409 })
+  })
+
+  // Revue du 2026-12-28 : le retour par la facture laissait ses commandes « Livrée ».
+  it('« Retour en stock » d’une facture groupée rouvre chaque commande, sauf celle soldée à la main', async () => {
+    await exploitation()
+    const lot = await lotDe(40)
+    const [a, b, soldee] = [await confirmee(), await confirmee(), await confirmee()]
+    const bons = [await livrer(bonDuLot(12, lot.id), a), await livrer(bonDuLot(12, lot.id), b), await livrer(bonDuLot(5, lot.id), soldee)]
+    await patch(soldee, { statut: 'livree', motif: 'Suffisant' })
+    const facture = await facturerDocuments(userId, bons, jourDans(30))
+    const retour = await actionFacture(new NextRequest('http://localhost/api/comptabilite/factures/1/stock', { method: 'POST', body: JSON.stringify({ action: 'retourner' }) }), { params: Promise.resolve({ id: String(facture.id) }) })
+    expect(retour.status).toBe(200)
+    expect((await tableau()).semaines[0].commandes.map((c) => [c.id, c.statut, c.suivi[0].reste]).sort()).toEqual([[a, 'confirmee', 12], [b, 'confirmee', 12]].sort())
+    expect(await passees()).toMatchObject([{ id: soldee, statut: 'livree', soldeMotif: 'Suffisant' }])
+    expect(await reste(lot.id)).toBe(40)
+  })
+
+  it('un lot jeté en partie depuis ne compte que ce qu’il en reste, une seule fois entre deux clients', async () => {
+    const lot = await lotDe(10)
+    const [a, b] = [await confirmee({ lignes: [{ especeId, produit: '', quantite: 5, unite: 'kg' }] }), await confirmee({ lignes: [{ especeId, produit: '', quantite: 5, unite: 'kg' }] })]
+    await mettreDeCote(a, [{ recolteId: lot.id, quantite: 5 }]); await mettreDeCote(b, [{ recolteId: lot.id, quantite: 5 }])
+    expect((await preparation()).produits).toMatchObject([{ enStock: 10, aCueillir: 0 }])
+    await prisma.recolte.update({ where: { id: lot.id }, data: { quantite: 7 } })
+    expect((await preparation()).produits).toMatchObject([{ total: 10, enStock: 7, aChoisir: 0, aCueillir: 3, introuvable: 3 }])
+  })
+
+  it('un lot gardé pour une commande se dit au choix du stock, et ne part ailleurs que sur confirmation', async () => {
+    await exploitation()
+    const lot = await lotDe(10)
+    const id = await confirmee({ lignes: [{ especeId, produit: '', quantite: 8, unite: 'kg' }] })
+    await mettreDeCote(id, [{ recolteId: lot.id, quantite: 8 }])
+    const avis = async (q = '') => ((await (await stockAChoisir(new NextRequest(`http://localhost/api/comptabilite/documents/stock${q}`))).json()).data as { type: string; id: string; avertissements?: string[] }[]).find((a) => a.type === 'recolte' && a.id === String(lot.id))?.avertissements ?? []
+    expect(await avis()).toEqual(['Mis de côté dans ce lot : 8 kg pour Restaurant fictif.'])
+    expect(await avis(`?commande=${id}`)).toEqual([])
+
+    const bonPour = async (quantite: number) => { const d = await creerDocument(userId, randomUUID(), bonDuLot(quantite, lot.id)); await agirSurDocument(userId, d.id, 'emettre'); return d.id }
+    const livrerRoute = async (bon: string, plus: object = {}) => { const r = await agirRoute(new NextRequest('http://localhost/api/comptabilite/documents/1', { method: 'PATCH', body: JSON.stringify({ action: 'livrer', dateLivraison: jourDans(0), ...plus }) }), de(bon)); return { status: r.status, ...(await r.json()) as { code?: string; error?: string } } }
+    // Les 2 kg libres partent sans question.
+    expect((await livrerRoute(await bonPour(2))).status).toBe(200)
+    const entame = await bonPour(3)
+    expect(await livrerRoute(entame)).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE', error: expect.stringContaining('8 kg pour Restaurant fictif') })
+    expect(await reste(lot.id)).toBe(8)
+    expect((await livrerRoute(entame, { confirmerMisDeCote: true })).status).toBe(200)
+    // La commande elle-même se sert de son lot sans question.
+    await livrer(bonDuLot(5, lot.id), id)
+    expect(await reste(lot.id)).toBe(0)
+  })
+
+  it('corriger un bon pendant qu’on en livre un autre de la même commande ne se bloque pas', async () => {
+    await exploitation()
+    const lot = await lotDe(100)
+    const id = await confirmee({ lignes: [{ especeId, produit: '', quantite: 90, unite: 'kg' }] })
+    for (let i = 0; i < 6; i++) {
+      const [aLivrer, brouillon] = [await creerDocument(userId, randomUUID(), bonDuLot(5, lot.id), { id }), await creerDocument(userId, randomUUID(), bonDuLot(4, lot.id), { id })]
+      await agirSurDocument(userId, aLivrer.id, 'emettre')
+      await expect(Promise.all([agirSurDocument(userId, aLivrer.id, 'livrer', jourDans(0)), modifierDocument(userId, brouillon.id, bonDuLot(3, lot.id))])).resolves.toHaveLength(2)
+      await supprimerBrouillon(userId, brouillon.id)
+    }
+    expect((await tableau()).semaines[0].commandes).toMatchObject([{ suivi: [{ livre: 30, reste: 60 }] }])
+  })
+
+  it('une sauvegarde d’avant les livraisons partielles garde le bon à sa commande', async () => {
+    await exploitation()
+    const id = await confirmee()
+    const bon = await livrer(bonLibre(5), id)
+    const sauvegarde = JSON.parse(JSON.stringify(await exportAccount(userId))) as Awaited<ReturnType<typeof exportAccount>>
+    for (const d of sauvegarde.data.DocumentCommercial as Record<string, unknown>[]) delete d.commandeId
+    expect((await prisma.documentCommercial.findUniqueOrThrow({ where: { id: bon } })).commandeId).toBe(id)
+    const cible = randomUUID()
+    await prisma.user.create({ data: { id: cible, email: `${cible}@example.invalid` } })
+    // Reprise sur une autre instance : l'original n'y est pas.
+    await prisma.user.delete({ where: { id: userId } })
+    await importAccount(cible, sauvegarde)
+    identite.userId = cible
+    expect((await tableau()).semaines[0].commandes).toMatchObject([{ suivi: [{ livre: 5, reste: 7 }], bons: [{ statut: 'livre' }] }])
+  })
+
+  it('le bon livré clôt la commande en sortant le stock', async () => {
     await prisma.exploitation.create({ data: { userId, raisonSociale: 'Ferme fictive', formeJuridique: 'EI', regimeFiscal: 'micro-BA', regimeTva: 'reel-normal', territoire: 'METROPOLE', devise: 'EUR', adresseSiege: '1 rue fictive', codePostal: '64000', ville: 'Essai', emailContact: 'qa@example.invalid' } })
     const lot = await prisma.recolte.create({ data: { userId, especeId, date: new Date(`${jourDans(-1)}T12:00:00Z`), unite: 'kg', statut: 'en_stock', quantite: 20 } })
     const id = await commander({ dateLivraison: jourDans(0) })
@@ -163,16 +495,16 @@ describe.skipIf(!active)('commandes des clients', () => {
       lignes: [{ description: 'Navet', quantite: 12, unite: 'kg', articleStockType: 'recolte', articleStockId: String(lot.id), prixUnitaire: 2, tauxTVA: 5.5 }],
     }
     const premier = await creerDocument(userId, randomUUID(), bon, { id })
-    expect((await tableau()).semaines[0].commandes[0].bon).toMatchObject({ id: premier.id, statut: 'brouillon' })
-    await expect(creerDocument(userId, randomUUID(), bon, { id })).rejects.toThrow(/déjà son bon/)
+    expect((await tableau()).semaines[0].commandes[0].bons).toMatchObject([{ id: premier.id, statut: 'brouillon' }])
+    await expect(creerDocument(userId, randomUUID(), bon, { id })).rejects.toThrow(/déjà livré ou sur un bon/)
     // Brouillon supprimé : la commande peut en préparer un autre.
     await supprimerBrouillon(userId, premier.id)
-    expect((await tableau()).semaines[0].commandes[0].bon).toBeNull()
+    expect((await tableau()).semaines[0].commandes[0].bons).toEqual([])
     const second = await creerDocument(userId, randomUUID(), bon, { id })
     await agirSurDocument(userId, second.id, 'emettre')
     await agirSurDocument(userId, second.id, 'livrer', jourDans(0))
     expect((await tableau()).semaines).toEqual([])
-    expect(await passees()).toMatchObject([{ id, statut: 'livree', bon: { id: second.id, statut: 'livre' } }])
+    expect(await passees()).toMatchObject([{ id, statut: 'livree', bons: [{ id: second.id, statut: 'livre' }] }])
     expect((await prisma.recolte.findUniqueOrThrow({ where: { id: lot.id } })).stockDisponibleCommercial).toBe(8)
     // La commande d'une autre exploitation ne se rattache pas.
     await expect(creerDocument(randomUUID(), randomUUID(), bon, { id })).rejects.toThrow(/introuvable/)
@@ -199,7 +531,11 @@ describe.skipIf(!active)('commandes des clients', () => {
   })
 
   it('garde le nom du client supprimé, et suit la sauvegarde du compte', async () => {
+    await exploitation()
     const id = await commander()
+    const lot = await lotDe(5)
+    await mettreDeCote(id, [{ recolteId: lot.id, quantite: 4, caisse: 'C2' }])
+    await creerDocument(userId, randomUUID(), bonDuLot(2, lot.id), { id })
     const sauvegarde = await exportAccount(userId)
     await prisma.client.delete({ where: { id: clientId } })
     expect((await (await lire(appel('GET'), de(id))).json()).data).toMatchObject({ clientId: null, clientNom: 'Restaurant fictif' })
@@ -210,8 +546,11 @@ describe.skipIf(!active)('commandes des clients', () => {
     const copie = randomUUID()
     await prisma.user.create({ data: { id: copie, email: `${copie}@example.invalid` } })
     await importAccount(copie, JSON.parse(JSON.stringify(sauvegarde)))
-    const reprise = await prisma.commandeClient.findFirstOrThrow({ where: { userId: copie }, include: { lignes: true, client: true } })
+    const reprise = await prisma.commandeClient.findFirstOrThrow({ where: { userId: copie }, include: { lignes: true, client: true, bons: { include: { lignes: true } }, affectations: { include: { recolte: true } } } })
     expect(reprise.client).toMatchObject({ userId: copie, nom: 'Restaurant fictif' })
     expect(reprise.lignes).toMatchObject([{ produit: 'Navet', quantite: 12, unite: 'kg' }])
+    // Le bon et le lot mis de côté suivent, vers le lot repris.
+    expect(reprise.affectations).toMatchObject([{ quantite: 4, caisse: 'C2', recolte: { userId: copie, quantite: 5 } }])
+    expect(reprise.bons).toMatchObject([{ userId: copie, lignes: [{ articleStockId: String(reprise.affectations[0].recolteId) }] }])
   })
 })

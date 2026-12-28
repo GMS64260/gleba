@@ -38,6 +38,8 @@ export async function etatsStocksLiesDuCatalogue(db: Prisma.TransactionClient, u
     const ref = refStockLie(a)
     if (!ref) continue
     if (a.type !== 'fromage' && a.type !== 'fruit') {
+      // Bois ou produit transformé bloqué : rien à servir en ligne.
+      if (a.blocageDar) continue
       etats.set(`${a.type}:${a.id}`, { type: a.type, ref: a.id, nom: a.nom, unite: a.unite, disponible: a.disponible ?? 0, retenu: 0, tauxTVA: a.tauxTVA })
       continue
     }

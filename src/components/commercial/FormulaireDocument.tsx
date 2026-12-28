@@ -12,9 +12,9 @@ import { SelectNatif } from '@/components/ui/select-natif'
 import { calculerDocument, contenuDocumentSchema, factureSansTaxe, type ContenuDocument } from '@/lib/commercial/regles'
 import { aujourdhuiPiece, dateIsoFacture } from '@/lib/facture-regles'
 import { optionsClients, type FicheAChoisir } from '@/lib/comptabilite/rattachement-client'
-import { ChoisirStock, prixHTDuStock } from './ChoisirStock'
+import { ChoisirStock, prixHTDuStock, type LotMisDeCote } from './ChoisirStock'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
-import type { ArticleStockCommercial, TypeStockCommercial } from '@/lib/commercial/stock-types'
+import { cleArticle, type ArticleStockCommercial, type TypeStockCommercial } from '@/lib/commercial/stock-types'
 import { mentionPrixUnitaireTTC, prixDansUnChamp } from '@/lib/comptabilite/prix-unitaire'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 import type { CommandeVue } from '@/lib/commandes/service'
@@ -41,7 +41,13 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
   const [erreur, setErreur] = React.useState('')
   const [clientId, setClientId] = React.useState(String((initial ?? commande)?.clientId || ''))
   const [adresseLivraison, setAdresseLivraison] = React.useState(initial?.adresseLivraison || '')
-  const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, ...prixRepris(l.prixUnitaire), tauxTVA: sansTvaALOrigine && !l.tauxTVA ? '' : String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId })) || commande?.lignes.map((l) => ({ ...nouvelleLigne(), description: l.produit, quantite: String(l.quantite), unite: libelleUniteQuantite(l.unite, 1) })) || [nouvelleLigne()])
+  const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, ...prixRepris(l.prixUnitaire), tauxTVA: sansTvaALOrigine && !l.tauxTVA ? '' : String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId })) || commande?.suivi.filter((p) => p.aPreparer > 0).map((p) => ({ ...nouvelleLigne(), description: p.produit, quantite: String(p.aPreparer), unite: libelleUniteQuantite(p.unite, 1) })) || [nouvelleLigne()])
+  /** Lots mis de côté sur la feuille de préparation : ils prennent leur place dès que le stock est lu. */
+  const misDeCote = React.useMemo(() => commande?.lots.flatMap((l) => {
+    const produit = commande.suivi.find((p) => p.especeId === l.especeId && p.unite === l.unite)?.produit
+    // Déjà sur un autre bon : le reprendre ici sortirait deux fois le même lot.
+    return produit && l.aPorter > 0 ? [{ cle: cleArticle({ type: 'recolte', id: String(l.recolteId) }), quantite: l.aPorter, produit }] : []
+  }), [commande])
   // Bon né d'une commande (#14) : ses lignes attendent leur lot.
   const deCommande = type === 'livraison' && (!!commande || (copie ? copieDeCommande(initial) : !!initial?.commandeClient))
   // Le bon livre la commande de son client : l'établir à un autre nom soldait la mauvaise (revue du 2026-12-27).
@@ -55,7 +61,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
   const today = aujourdhuiPiece()
   const jourPiece = (d: string | null | undefined, defaut: string) => (d ? dateIsoFacture(d) : defaut)
   const [dateBrouillon, setDateBrouillon] = React.useState(copie ? today : jourPiece(initial?.date, today))
-  const [dateLivraison, setDateLivraison] = React.useState(copie ? '' : jourPiece(initial?.dateLivraison, commande?.dateLivraison ?? ''))
+  const [dateLivraison, setDateLivraison] = React.useState(copie ? '' : jourPiece(initial?.dateLivraison, commande ? (commande.dateLivraison < today ? today : commande.dateLivraison) : ''))
   // Trente jours après « aujourd'hui à Paris », en jours civils.
   const dans30jours = new Date(Date.parse(`${today}T00:00:00Z`) + 30 * 86_400_000).toISOString().slice(0, 10)
   const fermeSansTaxe = factureSansTaxe(regime)
@@ -82,20 +88,23 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
     setLignes((ls) => ls.map((l) => l.cle === cle ? { ...l, [champ]: valeur, ...(champ === 'prixUnitaire' ? { prixExact: null } : {}) } : l))
   }
 
-  function ajouterStock(a: ArticleStockCommercial) {
+  function ajouterStock(a: ArticleStockCommercial, lot?: LotMisDeCote) {
     const ligne = { ...nouvelleLigne(), description: a.nom, unite: a.unite, ...prixRepris(prixHTDuStock(a, fermeSansTaxe)), tauxTVA: String(a.tauxTVA), articleStockType: a.type, articleStockId: a.id }
-    // Le lot prend la place de la ligne de la commande : ajouté à côté, le
-    // produit était facturé deux fois. Un lot trop petit laisse le reste à relier.
-    const visee = deCommande ? lignes.find((l) => !l.articleStockId && [a.unite, libelleUniteQuantite(a.unite as UniteQuantite, 1)].includes(l.unite) && l.description && (a.nom === l.description || a.nom.startsWith(`${l.description} · `))) : undefined
-    if (visee) {
+    const reponds = (l: { description: string }) => (lot ? l.description === lot.produit : a.nom === l.description || a.nom.startsWith(`${l.description} · `))
+    // Plusieurs lots mis de côté arrivent ensemble : chacun part des lignes laissées par le précédent.
+    setLignes((ls) => {
+      // Le lot prend la place de la ligne de la commande : ajouté à côté, le
+      // produit était facturé deux fois. Un lot trop petit laisse le reste à relier.
+      const visee = deCommande ? ls.find((l) => !l.articleStockId && [a.unite, libelleUniteQuantite(a.unite as UniteQuantite, 1)].includes(l.unite) && l.description && reponds(l)) : undefined
+      // Mis de côté pour un produit déjà servi : rien à ajouter au bon.
+      if (!visee && lot) return ls
+      if (!visee) return ls.length === 1 && !ls[0].description && !ls[0].articleStockId ? [ligne] : [...ls, ligne]
       const demande = nombre(visee.quantite)
-      const pris = a.disponible != null && demande > a.disponible ? a.disponible : demande
+      const pris = Math.min(demande, a.disponible ?? Infinity, lot?.quantite ?? Infinity)
       const reste = Math.round((demande - pris) * 1000) / 1000
       const liee = { ...ligne, quantite: Number.isFinite(pris) ? String(pris) : visee.quantite, ...(visee.prixUnitaire ? { prixUnitaire: visee.prixUnitaire, prixExact: visee.prixExact } : {}) }
-      setLignes((ls) => ls.flatMap((l) => l.cle !== visee.cle ? [l] : reste > 0 ? [liee, { ...l, cle: crypto.randomUUID(), quantite: String(reste) }] : [liee]))
-      return
-    }
-    setLignes((ls) => ls.length === 1 && !ls[0].description && !ls[0].articleStockId ? [ligne] : [...ls, ligne])
+      return ls.flatMap((l) => l.cle !== visee.cle ? [l] : reste > 0 ? [liee, { ...l, cle: crypto.randomUUID(), quantite: String(reste) }] : [liee])
+    })
   }
 
   async function soumettre(event: React.FormEvent<HTMLFormElement>) {
@@ -136,7 +145,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
     <div><Label htmlFor="doc-adresse">Adresse de livraison</Label><Textarea id="doc-adresse" name="adresseLivraison" maxLength={500} value={adresseLivraison} onChange={(e) => setAdresseLivraison(e.target.value)} placeholder="Laisser vide pour reprendre l’adresse de la fiche client" /></div>
     {sansTaxe && <p className="rounded-md bg-amber-50 p-3 text-sm">TVA à 0 % : régime de l’exploitation ou exonération de la fiche client. Les prix HT saisis restent les prix à payer.</p>}
     {!charge && !sansTaxe && tauxAChoisir && <p role="note" className="rounded-md bg-amber-50 p-3 text-sm">Ce document avait été établi sans TVA. Vos ventes y sont maintenant soumises : choisissez le taux de chaque ligne, il s’ajoute à vos prix hors taxes.</p>}
-    {!charge && <ChoisirStock dateEffet={dateLivraison || dateBrouillon} onChoisir={ajouterStock} preselection={preselection} />}
+    {!charge && <ChoisirStock dateEffet={dateLivraison || dateBrouillon} onChoisir={ajouterStock} preselection={preselection} misDeCote={misDeCote} commandeId={commande?.id ?? initial?.commandeClient?.id} />}
     <p className="text-sm text-muted-foreground">{type === 'devis' ? 'Les quantités restent disponibles jusqu’à la livraison ou la facturation directe du devis.' : 'Les produits liés au stock seront déduits lorsque vous confirmerez la livraison.'} Les lignes libres restent possibles pour les prestations et produits sans stock suivi.</p>
     <div className="space-y-3">{lignes.map((l, index) => <fieldset key={l.cle} className="grid gap-3 rounded-lg border bg-slate-50 p-3 sm:grid-cols-6">
       <legend className="px-1 text-sm font-medium">Ligne {index + 1}{l.articleStockId ? ' · Liée au stock' : ' · Ligne libre'}</legend>

@@ -8,6 +8,7 @@
  *       avant le jour de fabrication.
  */
 
+import { chargerBlocages } from '@/lib/blocage/blocage.server'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { apresDemain, MESSAGE_FABRICATION_FUTURE } from '@/lib/interventions/date-realisee'
 import { refusDatesLimitesFabrication } from '@/lib/elevage/date-limite-fromage'
@@ -84,6 +85,11 @@ async function creer(request: NextRequest) {
         const ecartees = collectes.filter((c) => c.ecarteAttente)
         if (ecartees.length > 0) {
           throw new Error(`${ecartees.length} collecte(s) sont écartées (temps d'attente vétérinaire) — non transformables.`)
+        }
+        const bloquees = await chargerBlocages(tx, session.user.id, 'lait', collectes.map((c) => c.id), { le: data.dateFabrication })
+        if (bloquees.size > 0) {
+          const traite = collectes.find((c) => bloquees.has(c.id))!
+          throw new ErreurElevage(`Traite du ${jourCivilStocke(traite.date)!.split('-').reverse().join('/')} bloquée : ${bloquees.get(traite.id)!.motif}. Levez le blocage ou retirez-la de la fabrication.`, 409)
         }
         // Revue du 2026-12-19 : une fabrication n'utilise pas le lait d'une
         // traite postérieure. L'écran borne déjà sa sélection ; le serveur

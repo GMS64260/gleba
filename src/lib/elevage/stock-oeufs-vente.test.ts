@@ -28,7 +28,9 @@ describe("stock d’œufs lié aux ventes", () => {
       soinAnimal: {
         findMany: async () => [],
       },
+      blocageLot: { findMany: async () => [] },
       mouvementStockOeuf: {
+        findMany: async () => [],
         deleteMany: async () => ({ count: 0 }),
         create: async ({ data }: { data: { productionId: number; quantite: number; notes: string } }) => {
           creations.push(data)
@@ -78,7 +80,9 @@ describe("stock d’œufs lié aux ventes", () => {
       soinAnimal: {
         findMany: async () => [],
       },
+      blocageLot: { findMany: async () => [] },
       mouvementStockOeuf: {
+        findMany: async () => [],
         deleteMany: async () => ({ count: 0 }),
         create: async ({ data }: { data: unknown }) => data,
       },

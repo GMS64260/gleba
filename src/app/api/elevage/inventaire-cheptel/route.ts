@@ -10,7 +10,8 @@ import {
   journaliserEvenementReglementaire,
 } from "@/lib/elevage/audit-reglementaire"
 import { csvCell, empreinteDeclaration } from "@/lib/elevage/declarations-reglementaires"
-import { reconstituerEffectifsLots } from "@/lib/elevage/effectif"
+import { apresDemain } from "@/lib/interventions/date-realisee"
+import { chargerCheptelAuJour } from "@/lib/elevage/effectif-au-jour.server"
 import {
   dessinerEnteteTableauPdf,
   dessinerLigneTableauPdf,
@@ -59,7 +60,7 @@ export async function GET(request: NextRequest) {
   }
 
   const situationAu = dateUtc(parsed.data.date)
-  if (!situationAu || parsed.data.date > dateCouranteUtc()) {
+  if (!situationAu || apresDemain(new Date(parsed.data.date))) {
     return NextResponse.json(
       { error: "La date d’inventaire doit être valide et ne peut pas être future" },
       { status: 400 },
@@ -67,7 +68,7 @@ export async function GET(request: NextRequest) {
   }
 
   const userId = session.user.id
-  const [animauxBruts, lotsBruts, exploitation] = await Promise.all([
+  const [animauxBruts, lotsBruts, exploitation, cheptel] = await Promise.all([
     prisma.animal.findMany({
       where: { userId },
       orderBy: [{ especeAnimaleId: "asc" }, { identifiant: "asc" }, { id: "asc" }],
@@ -99,9 +100,6 @@ export async function GET(request: NextRequest) {
         dateArrivee: true,
         dateReforme: true,
         createdAt: true,
-        statut: true,
-        quantiteInitiale: true,
-        quantiteActuelle: true,
         especeAnimale: { select: { nom: true, categorieReglementaire: true } },
       },
     }),
@@ -115,39 +113,21 @@ export async function GET(request: NextRequest) {
         ville: true,
       },
     }),
+    chargerCheptelAuJour(userId, parsed.data.date),
   ])
 
-  const animaux = animauxBruts.filter((animal) => {
-    const entree = animal.dateArrivee ?? animal.dateNaissance ?? animal.createdAt
-    return entree <= situationAu && (!animal.dateSortie || animal.dateSortie > situationAu)
+  // Présents ce jour-là, lots compris : `effectif-au-jour.ts` rejoue les entrées
+  // et sorties datées. Les fiches rattachées à un lot sont listées en lignes
+  // INDIVIDU : sa ligne ne porte que les autres têtes (QA caprin cms1v227a).
+  const presents = new Map(cheptel.animaux.map((animal) => [animal.id, animal]))
+  const animaux = animauxBruts.flatMap((animal) => {
+    const present = presents.get(animal.id)
+    return present ? [{ ...animal, lot: present.lot ? { nom: present.lot } : null }] : []
   })
-  const estDateCourante = parsed.data.date === dateCouranteUtc()
-  const lotsCandidats = lotsBruts.filter((lot) => {
-    const entree = lot.dateArrivee ?? lot.createdAt
-    if (entree > situationAu) return false
-    if (lot.dateReforme && lot.dateReforme <= situationAu) return false
-    if (estDateCourante && lot.statut !== "actif") return false
-    return true
+  const lots = cheptel.lots.flatMap((lot) => {
+    const fiche = lot.maximum > 0 ? lotsBruts.find((l) => l.id === lot.id) : undefined
+    return fiche ? [{ ...fiche, quantiteCollective: lot.collectif, avertissements: lot.avertissements }] : []
   })
-  // QA caprin cms1v227a — les fiches nominatives rattachées à un lot sont déjà
-  // listées en lignes INDIVIDU : la quantité du lot ne doit compter que la part
-  // collective (effectif reconstitué − nominatifs), sinon double comptage.
-  // Revue 2026-10-20 — un lot est présent si son effectif reconstitué est > 0,
-  // filtré après reconstitution : le compteur stocké `quantiteActuelle` dérive
-  // dans les deux sens (lot à 0 dont les têtes sont des fiches rattachées ;
-  // fiche morte qui ne le décrémente pas).
-  const effectifsInventaire = await reconstituerEffectifsLots(userId, lotsCandidats)
-  const lotsPresents = lotsCandidats.filter(
-    (lot) => (effectifsInventaire.get(lot.id)?.effectifCalcule ?? lot.quantiteActuelle) > 0,
-  )
-  const quantiteCollective = (lotId: number, fallback: number) => {
-    const eff = effectifsInventaire.get(lotId)
-    return eff ? eff.effectifCollectif : fallback
-  }
-  const lots = lotsPresents.map((lot) => ({
-    ...lot,
-    quantiteCollective: quantiteCollective(lot.id, lot.quantiteActuelle),
-  }))
 
   const snapshot = {
     version: 1,
@@ -171,9 +151,7 @@ export async function GET(request: NextRequest) {
   const snapshotHash = empreinteDeclaration(snapshot)
   const avertissements = [
     !exploitation?.numeroEde ? "Numéro EDE de l’exploitation manquant." : null,
-    !estDateCourante && lots.length
-      ? "Les quantités des lots collectifs sont les quantités courantes : Gleba ne dispose pas encore d’un historique suffisant pour reconstituer leur effectif exact à cette date."
-      : null,
+    ...lots.flatMap((lot) => lot.avertissements.map((a) => `${lot.nom || `Lot #${lot.id}`} : ${a}`)),
     "Cet inventaire est reconstitué depuis les données Gleba et doit être rapproché de l’inventaire physique et des données EDE.",
   ].filter((item): item is string => Boolean(item))
 
@@ -344,7 +322,7 @@ export async function GET(request: NextRequest) {
       { titre: "Espèce", x: 30, largeur: 120, valeur: (lot) => lot.especeAnimale.nom },
       { titre: "Lot", x: 155, largeur: 500, valeur: (lot) => lot.nom || `Lot #${lot.id}` },
       {
-        titre: "Effectif collectif courant",
+        titre: "Têtes sans fiche",
         x: 660,
         largeur: 115,
         valeur: (lot) => String(lot.quantiteCollective),
@@ -406,7 +384,7 @@ export async function GET(request: NextRequest) {
       }
       for (const lot of lotsTronques) {
         detail(
-          `Lot ${lot.id} · ${lot.especeAnimale.nom} · ${lot.nom || "sans nom"} · effectif collectif courant ${lot.quantiteCollective}`,
+          `Lot ${lot.id} · ${lot.especeAnimale.nom} · ${lot.nom || "sans nom"} · ${lot.quantiteCollective} têtes sans fiche`,
         )
       }
     }

@@ -10,6 +10,7 @@ import { EchecChargement } from "@/components/verger/EchecChargement"
 import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import { todayLocalISO } from "@/lib/format-utils"
 import * as React from "react"
+import Link from "next/link"
 import {
   format,
   startOfMonth,
@@ -280,7 +281,8 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait, onRecol
             )}
           </CardTitle>
 
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
+            <Button asChild variant="outline" size="sm" className="mr-2 h-8"><Link href="/verger/cueillette">Où cueillir</Link></Button>
             <Button variant="ghost" size="sm" onClick={prevMonth} aria-label="Mois précédent" title="Mois précédent" className="h-8 w-8 p-0">
               <ChevronLeft className="h-4 w-4" />
             </Button>

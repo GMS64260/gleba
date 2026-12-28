@@ -1318,6 +1318,11 @@ export async function importAccount(
     })
     if (facturesDeVente.length) await tx.facture.updateMany({ where: { userId, id: { in: facturesDeVente } }, data: { neeDUneVente: true } })
 
+    // Sauvegarde d'avant les livraisons partielles : la commande y désigne son bon,
+    // le bon ignore sa commande. Détaché, il laissait tout à livrer une seconde fois.
+    await tx.$executeRaw`UPDATE documents_commerciaux d SET commande_id = c.id FROM commandes_clients c
+      WHERE c.bon_id = d.id AND d.commande_id IS NULL AND c.user_id = ${userId} AND d.user_id = ${userId}`
+
     if (opts.dryRun) {
       throw new RollbackSignal("dry-run")
     }

@@ -62,7 +62,7 @@ describe('délai avant récolte des légumes', () => {
 
   it('lit les traitements du seul compte, par culture ou par planche', async () => {
     const findMany = vi.fn().mockResolvedValue([traitement({})])
-    const resultat = await chargerAvertissementsDarLegumes({ intervention: { findMany } } as never, 'user-1', [lot, { ...lot, id: 2, cultureId: 11, plancheId: null }])
+    const resultat = await chargerAvertissementsDarLegumes({ intervention: { findMany }, blocageLot: { findMany: vi.fn(async () => []) } } as never, 'user-1', [lot, { ...lot, id: 2, cultureId: 11, plancheId: null }])
     const where = findMany.mock.calls[0][0].where
     expect(where.userId).toBe('user-1')
     expect(where.fait).toBe(true)
@@ -151,7 +151,7 @@ describe('délai avant récolte des légumes', () => {
 
     it('la lecture garde les traitements sans délai récents au lieu de les écarter', async () => {
       const findMany = vi.fn().mockResolvedValue([veille({ dar: null })])
-      const resultat = await chargerAvertissementsDarLegumes({ intervention: { findMany } } as never, 'user-1', [lot])
+      const resultat = await chargerAvertissementsDarLegumes({ intervention: { findMany }, blocageLot: { findMany: vi.fn(async () => []) } } as never, 'user-1', [lot])
       const or = findMany.mock.calls[0][0].where.OR
       expect(or.slice(0, 2)).toEqual([{ dar: { gt: 0 } }, { dar: null, produitPhytoRef: { darJours: { gt: 0 } } }])
       expect(or[2].date.gte.toISOString().slice(0, 10)).toBe('2026-04-10')

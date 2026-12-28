@@ -46,6 +46,8 @@ import { LigneRegistre } from "@/components/accueil/LigneRegistre"
 import { PastilleEtat } from "@/components/accueil/PastilleEtat"
 import { etatEcheance } from "@/lib/accueil/elevage"
 import type { EcheanceElevage } from "@/lib/elevage/agenda.server"
+import type { EcheanceATraiter } from "@/lib/elevage/echeances-administratives"
+import { TraiterEcheanceDialog } from "@/components/elevage/TraiterEcheanceDialog"
 import { libelleDatePrevue, libelleRetard } from "@/lib/accueil/etat-tache"
 import { jourCivilStocke, jourLocalISO, jourAffiche } from "@/lib/jour-civil"
 import { formatNombre } from "@/lib/format-utils"
@@ -128,6 +130,7 @@ type AgendaEcheance = {
   titre: string
   detail?: string
   gravite: 'info' | 'attention' | 'urgent'
+  administrative?: EcheanceATraiter
 }
 
 type AttenteActive = {
@@ -252,6 +255,8 @@ export function CalendrierTab() {
   const [showFaits, setShowFaits] = React.useState(false)
   // GAP P0 — agenda unifié : échéances à venir (indépendantes de la semaine).
   const [echeances, setEcheances] = React.useState<AgendaEcheance[]>([])
+  const [versionAgenda, setVersionAgenda] = React.useState(0)
+  const [aTraiter, setATraiter] = React.useState<EcheanceATraiter | null>(null)
   // Évolution terrain 2026-07-29 — les délais viande dépassent souvent
   // l'horizon de 21 jours de l'agenda. Ils restent donc affichés ici jusqu'à
   // leur vraie date de remise en vente, sans aucune borne temporelle.
@@ -273,7 +278,7 @@ export function CalendrierTab() {
       })
       .catch(() => { if (!annule) setDelaisNonCharges(true) })
     return () => { annule = true }
-  }, [filiereSel])
+  }, [filiereSel, versionAgenda])
 
   const weekStart = React.useMemo(() => getWeekStart(weekOffset), [weekOffset])
   const weekEnd = React.useMemo(() => {
@@ -516,6 +521,7 @@ export function CalendrierTab() {
         </Card>
       )}
 
+      <TraiterEcheanceDialog echeance={aTraiter} onClose={() => setATraiter(null)} onEnregistree={() => setVersionAgenda((v) => v + 1)} />
       {/* GAP P0 — Prochaines échéances (agenda unifié, indépendant de la semaine) */}
       {echeances.length > 0 && (
         <Card className="border-amber-200">
@@ -544,6 +550,7 @@ export function CalendrierTab() {
                     titre={e.titre}
                     meta={[e.detail ?? "", e.date ? jourAffiche(e.date) : ""]}
                     pastille={<PastilleEtat etat={etat} libelle={libelleEcheance(e)} />}
+                    action={e.administrative && { libelle: "Traiter", onClick: () => setATraiter(e.administrative!) }}
                   />
                 )
               }}

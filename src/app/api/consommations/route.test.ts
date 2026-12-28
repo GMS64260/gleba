@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/prisma', () => {
   const db: Record<string, unknown> = {
+    blocageLot: { findMany: vi.fn().mockResolvedValue([]) },
     espece: { findFirst: mocks.especeFindFirst, findMany: mocks.especeFindMany },
     userStockEspece: { findMany: mocks.userStockEspeceFindMany },
     produitBoutique: { findMany: mocks.produitBoutiqueFindMany },

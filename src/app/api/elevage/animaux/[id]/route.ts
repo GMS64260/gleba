@@ -29,6 +29,8 @@ import { aDesTracesAnimal, compterTracesAnimal, messageSuppressionAnimalRefusee 
 import { invalidateKpi } from '@/lib/kpi'
 import { corpsRefusElevage, garantirAttenteViandeFiche, garantirRemiseActifPossible, lireFicheSousVerrou, refusRemiseActif } from '@/lib/elevage/sortie-animal.server'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { garderSansDate, placerFiches } from '@/lib/elevage/effectif-au-jour.server'
+import { reponseEnPlus } from '@/lib/elevage/effectif-au-jour'
 import { creerMouvementCheptel, ErreurMouvementCheptel } from '@/lib/elevage/creation-mouvement-cheptel'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 
@@ -532,6 +534,7 @@ export async function PUT(
         // Revue du 2026-12-19 : traites déjà saisies du lot d'arrivée d'une
         // femelle en temps d'attente lait, écartées (jamais réintégrées).
         traitesEcartees.push(...(await ecarterTraitesApresChangementLot(tx, session.user.id, [{ animalId: avant.id, ancienLotId: avant.lotId, nouveauLotId: updated.lotId }], dateChangement)).ecartees)
+        if (updated.lotId && updated.lotId !== avant.lotId) await placerFiches(tx, session.user.id, updated.lotId, [avant.id], reponseEnPlus(body))
       }
       // Fromages déjà faits avec le lait que ces deux corrections écartent.
       fromagesEcartes = await fromagesTouchesParEcartement(tx, session.user.id, traitesEcartees)
@@ -616,7 +619,10 @@ export async function DELETE(
         session.user.id,
         tx,
       )
-      await tx.animal.delete({ where: { id: existing.id } })
+      // La tête qu'elle nommait retourne parmi les têtes sans fiche de ses lots ;
+      // celle qu'elle avait ajoutée s'en va avec elle.
+      const passages = await tx.historiqueLotAnimal.findMany({ where: { userId: session.user.id, animalId: existing.id }, select: { lotId: true } })
+      await garderSansDate(tx, session.user.id, [existing.lotId, ...passages.map((p) => p.lotId)], () => tx.animal.delete({ where: { id: existing.id } }))
     })
     invalidateKpi(session.user.id)
 

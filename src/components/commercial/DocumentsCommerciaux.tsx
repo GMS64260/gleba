@@ -40,24 +40,28 @@ async function requete(url: string, method = 'GET', body?: unknown) {
 
 /**
  * Livraison ou facturation qui sort un fromage au lait écarté, ou un stock
- * promis à la boutique : le serveur demande une confirmation (422
- * FROMAGE_LAIT_ECARTE, revue du 2026-12-19 ; STOCK_PROMIS_BOUTIQUE), la requête
+ * promis à la boutique ou mis de côté pour une autre commande : le serveur
+ * demande une confirmation (422 FROMAGE_LAIT_ECARTE, revue du 2026-12-19 ;
+ * STOCK_PROMIS_BOUTIQUE ; STOCK_MIS_DE_COTE), la requête
  * repart confirmée. `null` si l'utilisateur renonce.
  */
 async function requeteConfirmantLait(url: string, method: string, body: Record<string, unknown>, libelle: string) {
   const envoi = await envoyerAvecConfirmationLait((_confirmer, confirmations) => fetch(url, {
     method,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...body, ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}), ...(confirmations.stockPromis ? { confirmerStockPromis: true } : {}), ...(confirmations.commandePartielle ? { confirmerCommandePartielle: true } : {}), ...(confirmations.fiscalite ? { confirmerFiscalite: true } : {}) }),
+    body: JSON.stringify({ ...body, ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}), ...(confirmations.stockPromis ? { confirmerStockPromis: true } : {}), ...(confirmations.misDeCote ? { confirmerMisDeCote: true } : {}), ...(confirmations.fiscalite ? { confirmerFiscalite: true } : {}) }),
   }), { libelleConfirmerLaitEcarte: libelle, libelleConfirmerStockPromis: libelle })
   if (!envoi) return null
   if (!envoi.res.ok) throw Object.assign(new Error(envoi.json?.error || 'Action impossible'), { code: envoi.json?.code as string | undefined, lignesSansTaux: (envoi.json as { lignesSansTaux?: LigneSansTaux[] } | null)?.lignesSansTaux ?? [] })
   return envoi.json
 }
 
-/** Bon annulé dont la commande attend toujours : sa copie la livre, sans quoi elle resterait à livrer une seconde fois. */
+/** Un bon livré sans ligne liée au stock se reprend aussi : sa commande restait close (revue du 2026-12-28). */
+const aSortiDuStock = (d: Pick<DocumentVue, 'mouvementsStock'>) => d.mouvementsStock.some((m) => m.quantite > 0)
+
+/** Bon annulé ou retourné dont la commande attend toujours : sa copie la livre, sans quoi elle resterait à livrer une seconde fois. */
 export const copieDeCommande = (d: Pick<DocumentVue, 'type' | 'statut' | 'commandeClient'> | undefined) =>
-  !!d && d.type === 'livraison' && d.statut === 'annule' && !!d.commandeClient && estAHonorer(d.commandeClient.statut)
+  !!d && d.type === 'livraison' && ['annule', 'retourne'].includes(d.statut) && !!d.commandeClient && estAHonorer(d.commandeClient.statut)
 
 export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'livraison'; onFacture: () => void }) {
   const { peutEcrire } = useExploitation()
@@ -93,8 +97,8 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     if (commande && type === 'livraison') {
       requete(`/api/planification/commandes/${encodeURIComponent(commande)}`)
         .then((j: { data: CommandeVue }) => {
-          // Son bon existe déjà (lien gardé, second onglet) : on l'ouvre au lieu d'en préparer un autre.
-          if (j.data.bon) setDocumentCible(j.data.bon.id)
+          // Tout est déjà sur un bon (lien gardé, second onglet) : on ouvre le dernier au lieu d'en préparer un autre.
+          if (j.data.bons.length && j.data.suivi.every((p) => p.aPreparer === 0)) setDocumentCible(j.data.bons.at(-1)!.id)
           else setEditeur({ cle: crypto.randomUUID(), commande: j.data })
         })
         .catch((e) => setErreur(e.message))
@@ -145,7 +149,8 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
       accepter: ['Enregistrer l’accord du client ?', 'Confirmez avoir reçu son accord et conservez le devis signé ou la preuve de son acceptation.'],
       refuser: ['Enregistrer le refus du client ?', 'Le devis restera consultable dans votre historique.'],
       annuler: ['Annuler ce document ?', 'Il restera consultable, sans pouvoir être facturé.'],
-      retourner: ['Confirmer le retour physique ?', 'Toutes les quantités liées à ce bon seront remises en stock. La facture reste inchangée : émettez un avoir si le client doit être remboursé.'],
+      retourner: aSortiDuStock(d) ? ['Confirmer le retour physique ?', 'Toutes les quantités liées à ce bon seront remises en stock. La facture reste inchangée : émettez un avoir si le client doit être remboursé.']
+        : ['Annuler cette livraison ?', `Aucune ligne de ce bon n’est liée au stock : rien n’y sera remis.${d.commandeClient ? ' Sa commande reprend ce qui reste à livrer.' : ''}${d.factureId ? ' La facture reste inchangée : émettez un avoir si le client doit être remboursé.' : ''}`],
     }
     const [titre, description] = descriptions[action]
     if (!await confirmDialog(description, { title: titre, variant: action === 'annuler' ? 'destructive' : 'default' })) return
@@ -227,7 +232,7 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
             {type === 'devis' && d.statut === 'accepte' && !converti && <>{d.categorieOperation === 'biens' && <Button size="sm" disabled={actionEnCours} onClick={() => mutation(async () => { await requete(`/api/comptabilite/documents/${d.id}/livraison`, 'POST'); window.location.assign('/comptabilite/factures?tab=livraisons&anneeDocuments=all') })}>Créer le bon de livraison</Button>}<Button size="sm" variant="outline" disabled={actionEnCours} onClick={() => setFacturation([d.id])}>Facturer le devis</Button></>}
             {type === 'livraison' && d.statut === 'emis' && !converti && <Button size="sm" disabled={actionEnCours} onClick={() => setLivraison(d)}>Marquer livré</Button>}
             {type === 'livraison' && d.statut === 'livre' && !d.factureId && <Button size="sm" disabled={actionEnCours} onClick={() => setFacturation([d.id])}>Facturer ce bon</Button>}
-            {type === 'livraison' && d.statut === 'livre' && d.mouvementsStock.some((m) => m.quantite > 0) && <Button size="sm" variant="outline" disabled={actionEnCours} onClick={() => agir(d, 'retourner')}>Retour en stock</Button>}
+            {type === 'livraison' && d.statut === 'livre' && <Button size="sm" variant="outline" disabled={actionEnCours} onClick={() => agir(d, 'retourner')}>{aSortiDuStock(d) ? 'Retour en stock' : 'Annuler la livraison'}</Button>}
             <Button size="sm" variant="ghost" disabled={actionEnCours} onClick={() => setEditeur({ cle: crypto.randomUUID(), document: d, copie: true })}>Dupliquer</Button>
             {['emis', 'accepte'].includes(d.statut) && !converti && <Button size="sm" variant="ghost" disabled={actionEnCours} onClick={() => agir(d, 'annuler')}>Annuler le document</Button>}
           </>}

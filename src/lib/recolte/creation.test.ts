@@ -25,7 +25,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.cultures.mockResolvedValue([tomate])
   mocks.surcharges.mockResolvedValue([])
-  mocks.transaction.mockImplementation(async fn => fn({ $queryRaw: vi.fn(async () => []), recolte: { create: mocks.recolte }, culture: { update: mocks.culture, findMany: vi.fn(async () => []) }, intervention: { findMany: vi.fn(async () => []) } }))
+  mocks.transaction.mockImplementation(async fn => fn({ $queryRaw: vi.fn(async () => []), recolte: { create: mocks.recolte }, culture: { update: mocks.culture, findMany: vi.fn(async () => []) }, blocageLot: { findMany: vi.fn(async () => []) }, intervention: { findMany: vi.fn(async () => []) } }))
   mocks.recolte.mockImplementation(async ({ data }) => ({ id: 42, ...data, espece: tomate.espece }))
   mocks.culture.mockResolvedValue({})
 })
@@ -74,7 +74,7 @@ describe('saisie de récoltes du formulaire et de l’assistant', () => {
 
   it('refuse la récolte si la plantation a été repoussée entre la préparation et l’écriture', async () => {
     mocks.transaction.mockImplementation(async fn => fn({
-      $queryRaw: vi.fn(async () => []), recolte: { create: mocks.recolte }, intervention: { findMany: vi.fn(async () => []) },
+      $queryRaw: vi.fn(async () => []), recolte: { create: mocks.recolte }, intervention: { findMany: vi.fn(async () => []) }, blocageLot: { findMany: vi.fn(async () => []) },
       culture: { update: mocks.culture, findMany: vi.fn(async () => [{ ...tomate, datePlantation: new Date('2026-11-05'), plantationFaite: false }]) },
     }))
     expect(await creerRecoltes('ferme', [entree], true)).toMatchObject({ ok: false, champ: 'date', error: expect.stringContaining('ne peut pas précéder la plantation') })
@@ -129,6 +129,7 @@ describe('délai avant récolte à la saisie', () => {
     const tx = {
       recolte: { create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 7, ...data })) },
       $queryRaw: vi.fn(async () => [{ id: 10 }]),
+      blocageLot: { findMany: vi.fn(async () => []) },
       culture: { update: vi.fn(), findMany: vi.fn(async () => [{ id: 10, recolteFaite: true, dateRecolte: date, dateRecoltePlan: null }]) },
       intervention: { findMany: vi.fn(async (requete: { where: { userId: string } }) => [{
         cultureId: 10, plancheId: 'p1', date: new Date('2026-06-05T00:00:00Z'), dar: 7, produitPhyto: requete.where.userId ? 'Bouillie' : null, produitPhytoRef: null,
