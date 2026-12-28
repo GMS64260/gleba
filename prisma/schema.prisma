@@ -319,6 +319,13 @@ model User {
   lotsTransformes       LotTransforme[]
 
   affectationsElevage AffectationElevage[]
+  immobilisations Immobilisation[]
+  emprunts Emprunt[]
+  echeancesEmprunt EcheanceEmprunt[]
+  soldesTresorerie SoldeTresorerie[]
+  previsionsTresorerie PrevisionTresorerie[]
+  occurrencesPrevision OccurrencePrevision[]
+  datesAttendues DateAttendue[]
 }
 
 /// Adhésion d'un compte à l'exploitation d'un AUTRE compte (chantier P1
@@ -4447,6 +4454,7 @@ model VenteManuelle {
 
   commandesBoutique CommandeBoutique[] @relation("CommandeVente")
   lignes            LigneVenteManuelle[]
+  biensCedes        Immobilisation[]
 
   @@unique([userId, sourceType, sourceId])
   @@unique([userId, sourceType, sourceRef])
@@ -4521,6 +4529,7 @@ model DepenseManuelle {
   createdAt      DateTime  @default(now()) @map("created_at")
 
   repartitions RepartitionCharge[]
+  immobilisations Immobilisation[]
 
   @@unique([userId, sourceType, sourceId])
   @@unique([userId, sourceType, sourceRef])
@@ -6136,6 +6145,7 @@ model CompteBancaire {
   archive Boolean @default(false)
   createdAt DateTime @default(now()) @map("created_at")
   operations OperationBancaire[]
+  soldes SoldeTresorerie[]
   @@unique([id, userId])
   @@unique([connexionStripeId, devise])
   @@index([userId])
@@ -6318,4 +6328,182 @@ model ActionApplication {
   @@index([connexionId, createdAt])
   @@index([userId])
   @@map("actions_applications")
+}
+
+/// Bien durable (évolution E66) : son prix se répartit sur sa durée d'usage. Calcul : `amortissements.ts`.
+model Immobilisation {
+  id              Int              @id @default(autoincrement())
+  userId          String           @map("user_id")
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  libelle         String
+  /// Clé de `NATURES_IMMOBILISATION`.
+  nature          String
+  /// Facture d'achat ; vide pour un bien acquis avant Gleba.
+  depenseId       Int?             @map("depense_id")
+  depense         DepenseManuelle? @relation(fields: [depenseId], references: [id], onDelete: SetNull)
+  montantCentimes BigInt           @map("montant_centimes")
+  devise          String           @default("EUR")
+  dateAcquisition DateTime         @map("date_acquisition") @db.Date
+  miseEnService   DateTime         @map("mise_en_service") @db.Date
+  /// Vide : le bien ne s'amortit pas (un terrain).
+  dureeMois       Int?             @map("duree_mois")
+  /// Bien repris : ce qui était déjà amorti ce jour-là.
+  repriseAu             DateTime? @map("reprise_au") @db.Date
+  repriseAmortiCentimes BigInt?   @map("reprise_amorti_centimes")
+  /// Parts des ateliers, en % : `lirePartsAteliers`.
+  ateliers        Json
+  cedeLe          DateTime?        @map("cede_le") @db.Date
+  /// `MOTIFS_SORTIE`.
+  motifSortie     String?          @map("motif_sortie")
+  venteId         Int?             @map("vente_id")
+  vente           VenteManuelle?   @relation(fields: [venteId], references: [id], onDelete: SetNull)
+  notes           String?
+  /// Valeurs remplacées, avec qui et quand.
+  historique      Json             @default("[]")
+  version         Int              @default(1)
+  auteur          String?
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  emprunts        Emprunt[]
+
+  @@index([userId])
+  @@index([depenseId])
+  @@index([venteId])
+  @@map("immobilisations")
+}
+
+/// Emprunt et ce qu'il en reste à rendre. Calcul : `emprunts.ts`.
+model Emprunt {
+  id              Int             @id @default(autoincrement())
+  userId          String          @map("user_id")
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  libelle         String
+  preteur         String?
+  capitalCentimes BigInt          @map("capital_centimes")
+  devise          String          @default("EUR")
+  dateDeblocage   DateTime        @map("date_deblocage") @db.Date
+  tauxAnnuel      Float?          @map("taux_annuel")
+  /// Prêt repris : le capital qui restait dû ce jour-là.
+  repriseAu              DateTime? @map("reprise_au") @db.Date
+  repriseRestantCentimes BigInt?   @map("reprise_restant_centimes")
+  immobilisationId Int?            @map("immobilisation_id")
+  immobilisation   Immobilisation? @relation(fields: [immobilisationId], references: [id], onDelete: SetNull)
+  ateliers        Json
+  notes           String?
+  version         Int             @default(1)
+  auteur          String?
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  echeances       EcheanceEmprunt[]
+
+  @@index([userId])
+  @@index([immobilisationId])
+  @@map("emprunts")
+}
+
+/// Échéance : le capital réduit la dette, intérêts et assurance sont des charges. Payée quand ses règlements le disent.
+model EcheanceEmprunt {
+  id                Int      @id @default(autoincrement())
+  userId            String   @map("user_id")
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  empruntId         Int      @map("emprunt_id")
+  emprunt           Emprunt  @relation(fields: [empruntId], references: [id], onDelete: Cascade)
+  date              DateTime @db.Date
+  capitalCentimes   BigInt   @map("capital_centimes")
+  interetsCentimes  BigInt   @map("interets_centimes")
+  assuranceCentimes BigInt   @default(0) @map("assurance_centimes")
+
+  @@index([userId, date])
+  @@index([empruntId, date])
+  @@map("echeances_emprunt")
+}
+
+/// Solde constaté d'un compte ou de la caisse, un jour donné (évolution E61).
+model SoldeTresorerie {
+  id              String          @id @default(cuid())
+  userId          String          @map("user_id")
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Vide : la caisse en espèces.
+  compteId        String?         @map("compte_id")
+  compte          CompteBancaire? @relation(fields: [compteId, userId], references: [id, userId], onDelete: NoAction)
+  jour            DateTime        @db.Date
+  montantCentimes BigInt          @map("montant_centimes")
+  devise          String          @default("EUR")
+  auteur          String?
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Corrigé ou retiré : il ne sert plus au calcul.
+  remplaceLe      DateTime?       @map("remplace_le") @db.Timestamptz(3)
+
+  @@index([userId, compteId, jour])
+  @@map("soldes_tresorerie")
+}
+
+/// Recette ou dépense attendue, une fois ou à intervalle régulier. Calcul : `tresorerie.ts`.
+model PrevisionTresorerie {
+  id              String    @id @default(cuid())
+  userId          String    @map("user_id")
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// `entree` ou `sortie`.
+  sens            String
+  libelle         String
+  /// Clé de `NATURES_PREVISION`.
+  nature          String
+  montantCentimes BigInt    @map("montant_centimes")
+  devise          String    @default("EUR")
+  jour            DateTime  @db.Date
+  /// Clé de `RYTHMES`.
+  rythme          String    @default("unique")
+  jusquAu         DateTime? @map("jusqu_au") @db.Date
+  /// Commande passée, contrat signé.
+  engagee         Boolean   @default(false)
+  atelier         String    @default("autre")
+  notes           String?
+  version         Int       @default(1)
+  auteur          String?
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  occurrences     OccurrencePrevision[]
+
+  @@index([userId, jour])
+  @@map("previsions_tresorerie")
+}
+
+/// Ce qu'est devenue une échéance prévue : reliée à sa pièce, déplacée, changée de montant ou abandonnée.
+model OccurrencePrevision {
+  id              String              @id @default(cuid())
+  userId          String              @map("user_id")
+  user            User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  previsionId     String              @map("prevision_id")
+  prevision       PrevisionTresorerie @relation(fields: [previsionId], references: [id], onDelete: Cascade)
+  /// Date d'origine : elle désigne l'échéance dans la série.
+  jour            DateTime            @db.Date
+  nouveauJour     DateTime?           @map("nouveau_jour") @db.Date
+  montantCentimes BigInt?             @map("montant_centimes")
+  abandonnee      Boolean             @default(false)
+  /// Pièce qui la réalise, sous la clé de `cle-reglement.ts` ; une pièce ne réalise qu'une échéance.
+  cle             String?
+  type            String?
+  reference       String?
+  auteur          String?
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([previsionId, jour])
+  @@unique([userId, cle])
+  @@map("occurrences_prevision")
+}
+
+/// Jour où l'on attend vraiment le règlement d'une pièce due, quand ce n'est pas son échéance.
+model DateAttendue {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cle       String
+  type      String
+  reference String
+  jour      DateTime @db.Date
+  auteur    String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([userId, cle])
+  @@map("dates_attendues")
 }
