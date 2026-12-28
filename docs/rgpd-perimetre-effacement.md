@@ -14,7 +14,7 @@
 
 ## Résumé
 
-210 modèles Prisma classés : 83 à effacer, 106 à conserver, 0 à anonymiser, 21 hors périmètre. 46 modèles portent un point à valider par Guillaume.
+211 modèles Prisma classés : 83 à effacer, 107 à conserver, 0 à anonymiser, 21 hors périmètre. 46 modèles portent un point à valider par Guillaume.
 
 Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la reprise des référentiels partagés par « Communauté Gleba » et la signature « Ancien membre » des versions publiées s’appliquent à la suppression du compte (`reprendreReferentielCommunaute`, `src/lib/account-lifecycle.ts`).
 
@@ -238,6 +238,7 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 | `Emprunt` | Conserver | proprietaire | Prêts de l’exploitation. | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | — | — |
 | `EcheanceEmprunt` | Conserver | proprietaire | Capital, intérêts et assurance de chaque échéance. | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | — | — |
 | `InventaireStock` | Conserver | proprietaire | Inventaires des stocks et leur coût, retenus au bilan. | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | — | — |
+| `ClotureExercice` | Conserver | proprietaire | Exercices clos : états et fichier des écritures figés, avec leurs réouvertures. | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | — | — |
 | `SoldeTresorerie` | Conserver | proprietaire | Soldes de départ des comptes et de la caisse. | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | — | — |
 | `PrevisionTresorerie` | Effacer | proprietaire | Entrées et sorties d’argent prévues : une intention, pas une pièce comptable. | — | — | — | — |
 | `OccurrencePrevision` | Effacer | proprietaire | Suivi de chaque échéance prévue. | — | — | — | — |

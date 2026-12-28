@@ -13,10 +13,13 @@ import { verrouillerStockCommercial } from "@/lib/stocks/verrou-commercial"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { bilanLot, lireQuantiteMouvement } from "@/lib/verger/mouvements-lot"
 import { annulerDernierMouvement, enregistrerMouvementLot, jourMouvement, lotSousVerrou } from "@/lib/verger/mouvements-lot.server"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 interface Params { params: Promise<{ id: string }> }
 
 const refuser = (err: unknown, quoi: string) => {
+  const clos = refusExerciceClos(err)
+  if (clos) return clos
   if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
   console.error(`${quoi} error:`, err)
   return NextResponse.json({ error: "Le mouvement n’a pas été enregistré." }, { status: 500 })

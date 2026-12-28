@@ -19,6 +19,7 @@ import { chargerPrixVentesMoyens, valoriserLot } from '@/lib/recolte/valorisatio
 import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { chargerBlocages } from '@/lib/blocage/blocage.server'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 // GET /api/recoltes
 export async function GET(request: NextRequest) {
@@ -230,6 +231,8 @@ async function creer(request: NextRequest) {
     }
     return NextResponse.json(masquerReferentielsEmbarques(resultat.recoltes[0], session!.user.id), { status: 201 })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     console.error('POST /api/recoltes error:', error)
     return NextResponse.json({ error: 'Erreur lors de la création de la récolte' }, { status: 500 })
   }

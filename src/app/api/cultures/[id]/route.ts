@@ -46,6 +46,7 @@ import { appliquerDecalageItp, decalageItpPourLecteur } from '@/lib/calendrier-c
 import { zoneEffectiveUser } from '@/lib/terroir'
 import { supprimerCulture } from '@/lib/cultures/suppression'
 import { quantiteCultureApresModification } from '@/lib/cultures/quantite-plants'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -562,6 +563,8 @@ export async function PUT(
     if (reponse.status === 200) invalidateKpi(session!.user.id)
     return reponse
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     console.error('PUT /api/cultures/[id] error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la mise à jour de la culture' },
@@ -859,6 +862,8 @@ export async function PATCH(
     }
     return reponse
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     console.error('PATCH /api/cultures/[id] error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la mise à jour de la culture' },
@@ -897,6 +902,8 @@ export async function DELETE(
     }
     return NextResponse.json({ success: true, deleted: resultat.cultureId })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     console.error('DELETE /api/cultures/[id] error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la suppression de la culture' },

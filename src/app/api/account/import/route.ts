@@ -22,6 +22,7 @@ import { ErreurCompteDejaRempli, importAccount, isValidExportPayload } from "@/l
 import { MESSAGES_REFUS_DEMO, refusSiCompteDemo } from "@/lib/demo-garde"
 import { refusCorpsCoupe } from "@/lib/api/corps-coupe"
 import { lireTexteSauvegarde, SauvegardeTropGrosse } from "@/lib/portabilite/lire-sauvegarde.server"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 export async function POST(request: NextRequest) {
   const { error, session } = await requireAuthApi(request)
@@ -79,6 +80,8 @@ export async function POST(request: NextRequest) {
       warnings: result.warnings,
     })
   } catch (e) {
+    const clos = refusExerciceClos(e)
+    if (clos) return clos
     if (e instanceof ErreurCompteDejaRempli) {
       return NextResponse.json(
         {

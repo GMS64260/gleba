@@ -32,6 +32,7 @@ import {
   controlerOccupationModification,
   verrouillerOccupationExploitation,
 } from '@/lib/cultures/occupation-modification'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 const FIELD_MAP = {
   semis: 'semisFait',
@@ -154,6 +155,8 @@ export async function POST(request: NextRequest) {
       ...(avertissements.length > 0 ? { avertissements } : {}),
     })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     console.error('POST /api/cultures/bulk-fait error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
   }

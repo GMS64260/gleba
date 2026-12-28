@@ -33,6 +33,7 @@ import { garderSansDate, placerFiches } from '@/lib/elevage/effectif-au-jour.ser
 import { reponseEnPlus } from '@/lib/elevage/effectif-au-jour'
 import { creerMouvementCheptel, ErreurMouvementCheptel } from '@/lib/elevage/creation-mouvement-cheptel'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 export async function GET(
   request: NextRequest,
@@ -243,6 +244,8 @@ export async function PATCH(
 
     return NextResponse.json({ data: masquerReferentielsEmbarques(animal, session.user.id) })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurElevage) return NextResponse.json(corpsRefusElevage(error), { status: error.status })
     console.error('PATCH /api/elevage/animaux/[id] error:', error)
@@ -569,6 +572,8 @@ export async function PUT(
 
     return NextResponse.json({ data: masquerReferentielsEmbarques(animal, session.user.id), ...champFromagesEcartes(fromagesEcartes) })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurElevage) return NextResponse.json(corpsRefusElevage(error), { status: error.status })
     if (error instanceof ErreurMouvementCheptel) return NextResponse.json({ error: error.message }, { status: error.status })
@@ -628,6 +633,8 @@ export async function DELETE(
 
     return NextResponse.json({ success: true })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('DELETE /api/elevage/animaux/[id] error:', error)
     return NextResponse.json(

@@ -24,6 +24,7 @@ import { arrondirQuantites, ajouterQuantite, type QuantiteParUnite } from '@/lib
 import { calculerStocksNet } from '@/lib/stocks-helpers'
 import { SELECT_FOURNISSEUR_SANS_BANQUE } from '@/lib/comptabilite/fournisseur-public'
 import { ASSOCIATION_ACTIVE } from '@/lib/associations-alertes'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -273,6 +274,8 @@ export async function PUT(
 
     return NextResponse.json(masquerEntree(espece, session!.user.id))
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     const conflitStock = messageConflitStockCaisse(error)
     if (conflitStock) return NextResponse.json({ error: conflitStock }, { status: 409 })
@@ -398,6 +401,8 @@ export async function DELETE(
 
     return NextResponse.json({ success: true, deleted: id })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     const conflitStock = messageConflitStockCaisse(error)
     if (conflitStock) return NextResponse.json({ error: conflitStock }, { status: 409 })
     console.error('DELETE /api/especes/[id] error:', error)

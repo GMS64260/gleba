@@ -13,6 +13,7 @@ import { enregistrerObservationReprise } from "@/lib/verger/chronologie-reprise"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { lireJourFait } from "@/lib/verger/dates-verger"
 import { jourLocalISO } from "@/lib/jour-civil"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 interface Params {
   params: Promise<{ id: string }>
@@ -170,6 +171,8 @@ async function creer(request: NextRequest, { params }: Params) {
     })
     return NextResponse.json(observation, { status: 201 })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurVerger) {
       return NextResponse.json({ error: error.message }, { status: error.status })
     }

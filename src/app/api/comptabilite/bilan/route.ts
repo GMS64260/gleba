@@ -36,6 +36,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { requireAuthApi } from "@/lib/auth-utils"
+import { avecCloture } from '@/lib/comptabilite/avec-cloture'
 import prisma from "@/lib/prisma"
 import { getKpiCompta } from "@/lib/kpi"
 import { bornesExerciceKpi, chargerLignesDepensesDevise } from "@/lib/kpi/compta"
@@ -50,7 +51,8 @@ import { chargerSoldeAu } from '@/lib/comptabilite/tresorerie.server'
 import { achatsAvecFiche, situationBiens } from '@/lib/comptabilite/immobilisations.server'
 import { stocksAuxComptes } from '@/lib/comptabilite/inventaire-stocks.server'
 
-export async function GET(request: NextRequest) {
+export const GET = avecCloture('bilan', lireBilan)
+async function lireBilan(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 

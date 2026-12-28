@@ -11,10 +11,13 @@ import { invalidateKpi } from "@/lib/kpi/cache"
 import { verrouillerStockCommercial } from "@/lib/stocks/verrou-commercial"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { lireInventaire, passerEnInventaire } from "@/lib/verger/inventaire-campagne"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 interface Params { params: Promise<{ id: string }> }
 
 const refuser = (err: unknown, quoi: string, message: string) => {
+  const clos = refusExerciceClos(err)
+  if (clos) return clos
   if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
   console.error(`${quoi} /api/arbres/campagnes/[id]/inventaire error:`, err)
   return NextResponse.json({ error: message }, { status: 500 })

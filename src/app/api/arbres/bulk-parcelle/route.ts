@@ -27,6 +27,7 @@ import { parcelleCompatibleVerger } from "@/lib/verger/lot-arbres"
 import { verifierSuiviIndividuel } from "@/lib/verger/suivi-individuel"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { verrouillerStockCommercial } from "@/lib/stocks/verrou-commercial"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 const schema = z.object({
   arbreIds: z.array(z.coerce.number().int().positive()).min(1).max(500),
@@ -105,6 +106,8 @@ export async function POST(request: NextRequest) {
       avertissement,
     })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     console.error("POST /api/arbres/bulk-parcelle error:", err)
     return NextResponse.json({ error: "Erreur interne du serveur" }, { status: 500 })
   }

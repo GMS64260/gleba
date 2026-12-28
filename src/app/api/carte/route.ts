@@ -13,6 +13,7 @@ import { createParcelleSchema } from '@/lib/validations/parcelle'
 import { calculateCentroid, calculateSurfaceHa } from '@/lib/geo-utils'
 import { nomCopieParcelle } from '@/lib/geo-duplication'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 // GET /api/carte - Liste des parcelles de l'utilisateur
 export async function GET() {
@@ -253,6 +254,8 @@ async function creer(request: NextRequest) {
 
     return NextResponse.json(parcelle, { status: 201 })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     console.error('POST /api/carte error:', err)
     return NextResponse.json(
       { error: 'Erreur lors de la création de la parcelle' },

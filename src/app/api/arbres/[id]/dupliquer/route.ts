@@ -29,6 +29,7 @@ import { genererCalendrierEntretien } from "@/lib/verger/creation-arbre"
 import { planCopiesArbre } from "@/lib/verger/duplication-arbre"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { verifierSuiviIndividuel } from "@/lib/verger/suivi-individuel"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 export const POST = creationRejouable(creer)
 
@@ -142,6 +143,8 @@ async function creer(
       { status: 201 }
     )
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("POST /api/arbres/[id]/dupliquer error:", err)

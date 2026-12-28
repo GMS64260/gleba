@@ -8,6 +8,7 @@ import { creationRejouable } from "@/lib/api/creation-rejouable"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { creerMateriel, listerMateriel } from "@/lib/verger/materiel-vegetal.server"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 export async function GET() {
   const { error, session } = await requireAuthApi()
@@ -28,6 +29,8 @@ async function creer(request: NextRequest) {
   try {
     return NextResponse.json(await creerMateriel(session!.user.id, await request.json().catch(() => ({}))), { status: 201 })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     console.error("POST /api/arbres/materiel error:", err)
     return NextResponse.json({ error: "Le lot n’a pas été enregistré." }, { status: 500 })

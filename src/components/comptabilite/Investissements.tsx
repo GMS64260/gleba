@@ -26,10 +26,10 @@ import { todayLocalISO } from "@/lib/format-utils"
 import { confirmDialog } from "@/lib/global-dialog"
 import { jourAffiche } from "@/lib/jour-civil"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
-import { Champ, ChampAteliers, Chiffre, decrireAteliers, DialogueSaisie, enTexte, envoyerSaisie, lireParts, montantEn, partsEnSaisie, Refus, useEnvoi } from "./patrimoine-commun"
+import { Champ, ChampAteliers, Chiffre, decrireAteliers, DialogueSaisie, enTexte, envoyerSaisie, lireParts, montantEn, partsEnSaisie, Refus, repriseProposee, useEnvoi } from "./patrimoine-commun"
 
 type Vente = { id: number; date: string; description: string; montant: number }
-type Lecture = { jour: string; biens: FicheBien[]; aCompleter: AchatSansFiche[]; ventes: Vente[]; devise: string; totaux: { brut: number; amorti: number; net: number; dotation: number; autreDevise: number } }
+type Lecture = { jour: string; exerciceClos: number | null; biens: FicheBien[]; aCompleter: AchatSansFiche[]; ventes: Vente[]; devise: string; totaux: { brut: number; amorti: number; net: number; dotation: number; autreDevise: number } }
 type Ouverte = { type: "fiche"; bien: FicheBien | null; achat: AchatSansFiche | null } | { type: "sortie"; bien: FicheBien }
 const duree = (mois: number) => (mois % 12 === 0 ? `${mois / 12} an${mois > 12 ? "s" : ""}` : `${mois} mois`)
 
@@ -108,7 +108,7 @@ export function Investissements() {
         </>
       )}
       <DialogueSaisie ouvert={ouverte !== null} onFermer={fermer}>
-        {ouverte?.type === "fiche" && donnees && <Fiche bien={ouverte.bien} achat={ouverte.achat} argent={argent} onFait={changee} />}
+        {ouverte?.type === "fiche" && donnees && <Fiche bien={ouverte.bien} achat={ouverte.achat} exerciceClos={donnees.exerciceClos} argent={argent} onFait={changee} />}
         {ouverte?.type === "sortie" && donnees && <Sortie bien={ouverte.bien} ventes={donnees.ventes} argent={argent} onFait={changee} />}
       </DialogueSaisie>
     </main>
@@ -170,14 +170,14 @@ function Bien({ b, annee, peutEcrire, ouvrir, onChange }: { b: FicheBien; annee:
   )
 }
 
-function Fiche({ bien, achat, argent, onFait }: { bien: FicheBien | null; achat: AchatSansFiche | null; argent: (n: number) => string; onFait: () => void }) {
+function Fiche({ bien, achat, exerciceClos, argent, onFait }: { bien: FicheBien | null; achat: AchatSansFiche | null; exerciceClos: number | null; argent: (n: number) => string; onFait: () => void }) {
   const id = React.useId(), { toast } = useToast(), { erreur, setErreur, envoi, envoyer } = useEnvoi()
   // Relié à un achat, le bien garde la date de la facture ; sans achat, il vient d'avant Gleba.
   const lie = achat !== null || bien?.depenseId != null, dateFixe = achat?.date ?? (lie ? bien!.acquisLe : null)
   const [f, setF] = React.useState(() => ({
     libelle: bien?.libelle ?? achat?.description ?? "", nature: (bien?.nature ?? "materiel") as NatureImmobilisation,
     montant: enTexte(bien?.montant ?? achat?.montantRetenu ?? NaN).replace("NaN", ""), acquisLe: bien?.acquisLe ?? achat?.date ?? "", mise: bien?.miseEnService ?? achat?.date ?? "",
-    ans: enTexte((bien ? bien.dureeMois ?? 0 : NATURES_IMMOBILISATION.materiel.dureeMois) / 12), repriseAu: bien?.reprise?.au ?? `${Number(todayLocalISO().slice(0, 4)) - 1}-12-31`, amorti: bien?.reprise ? enTexte(bien.reprise.amorti) : "",
+    ans: enTexte((bien ? bien.dureeMois ?? 0 : NATURES_IMMOBILISATION.materiel.dureeMois) / 12), repriseAu: bien?.reprise?.au ?? repriseProposee(exerciceClos), amorti: bien?.reprise ? enTexte(bien.reprise.amorti) : "",
     notes: bien?.notes ?? "",
   }))
   const [ateliers, setAteliers] = React.useState(() => partsEnSaisie(bien?.ateliers ?? achat?.ateliers ?? [{ atelier: "autre", part: 100 }]))
@@ -215,7 +215,7 @@ function Fiche({ bien, achat, argent, onFait }: { bien: FicheBien | null; achat:
           <Champ id={`${id}-mise`} label="Sert depuis le"><Input id={`${id}-mise`} type="date" required min={f.acquisLe || undefined} value={f.mise} onChange={(e) => changer({ mise: e.target.value })} /></Champ>
           {!terrain && <Champ id={`${id}-duree`} label="Durée d’usage, en années" aide={ans! > 0 && montant! > 0 ? `Soit ${argent(montant! / Math.max(1, ans!))} par année pleine.` : undefined}><ChampDecimal id={`${id}-duree`} required value={f.ans} onValeur={(v) => changer({ ans: v })} /></Champ>}
           {!lie && <>
-            <Champ id={`${id}-repris`} label="Comptes repris au soir du" aide="Le plus souvent, le 31 décembre de votre dernier exercice."><Input id={`${id}-repris`} type="date" required value={f.repriseAu} onChange={(e) => changer({ repriseAu: e.target.value })} /></Champ>
+            <Champ id={`${id}-repris`} label="Comptes repris au soir du" aide={exerciceClos !== null ? `Après ${exerciceClos}, que vous avez clos.` : "Le plus souvent, le 31 décembre de votre dernier exercice."}><Input id={`${id}-repris`} type="date" required value={f.repriseAu} onChange={(e) => changer({ repriseAu: e.target.value })} /></Champ>
             <Champ id={`${id}-amorti`} label="Déjà amorti ce soir-là"><ChampDecimal id={`${id}-amorti`} required value={f.amorti} onValeur={(v) => changer({ amorti: v })} /></Champ>
           </>}
         </div>

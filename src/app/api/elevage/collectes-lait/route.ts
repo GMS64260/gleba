@@ -29,6 +29,7 @@ import {
   plafondCollecteLait,
 } from '@/lib/elevage/cibles-collecte-lait'
 import { formatNombre } from '@/lib/format-utils'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 /**
  * Refus d'un lot de fromage qui n'appartient pas au compte, sinon `null`.
@@ -312,6 +313,8 @@ export async function POST(request: NextRequest) {
       { status: existant ? 200 : 201 }
     )
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurElevage) return NextResponse.json({ error: err.message, code: err.code }, { status: err.status })
     console.error('POST /api/elevage/collectes-lait error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
@@ -407,6 +410,8 @@ export async function PATCH(request: NextRequest) {
     })
     return NextResponse.json({ data: collecte, info, ...champFromagesEcartes(fromagesEcartes) })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurElevage) return NextResponse.json({ error: err.message, code: err.code }, { status: err.status })
     console.error('PATCH /api/elevage/collectes-lait error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
@@ -431,6 +436,8 @@ export async function DELETE(request: NextRequest) {
     })
     return NextResponse.json({ success: true })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurElevage) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error('DELETE /api/elevage/collectes-lait error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })

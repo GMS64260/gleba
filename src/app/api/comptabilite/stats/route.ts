@@ -9,9 +9,11 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { avecCloture } from '@/lib/comptabilite/avec-cloture'
 import { calculerStatsExercice } from '@/lib/comptabilite/stats-exercice'
 
-export async function GET(request: NextRequest) {
+export const GET = avecCloture('stats', lireStats)
+async function lireStats(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 

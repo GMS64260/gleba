@@ -27,6 +27,7 @@ import {
 } from "@/lib/elevage/stock-ruche"
 import { computeProductionsRuche } from "@/lib/elevage/productions-ruche-lecture"
 import { productionRucheSchema } from "@/lib/validations/elevage-production-ruche"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 const especeApicoleSelect = {
   select: {
@@ -258,6 +259,8 @@ async function creer(request: NextRequest) {
 
     return NextResponse.json({ data: production }, { status: 201 })
   } catch (cause) {
+    const clos = refusExerciceClos(cause)
+    if (clos) return clos
     const conflitCaisse = messageConflitStockCaisse(cause)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
     console.error("POST /api/elevage/production-ruche error:", cause)
@@ -384,6 +387,8 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json({ data: production })
   } catch (cause) {
+    const clos = refusExerciceClos(cause)
+    if (clos) return clos
     if (cause instanceof FicheModifieeAilleurs) return cause.reponse()
     const conflitCaisse = messageConflitStockCaisse(cause)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
@@ -436,6 +441,8 @@ export async function DELETE(request: NextRequest) {
     })
     return NextResponse.json({ success: true })
   } catch (cause) {
+    const clos = refusExerciceClos(cause)
+    if (clos) return clos
     const conflitCaisse = messageConflitStockCaisse(cause)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
     if (cause instanceof StockRucheError) {

@@ -25,6 +25,7 @@ import { annulerFactureLiee } from "@/lib/facture-utils"
 import { m3PleinToStere } from "@/lib/recolte/lot"
 import { refusTypeProductionBois } from "@/lib/verger/production-bois"
 import { etatVuPerime, messageFicheChangee, vueLot } from "@/lib/api/etat-vu"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 interface Params {
   params: Promise<{ id: string }>
@@ -176,6 +177,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
       return NextResponse.json(production)
     })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurCommerciale) return NextResponse.json({ error: err.message }, { status: err.status })
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
@@ -196,6 +199,8 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     const { id } = await params
     return NextResponse.json(await modifierVenteVerger('bois', session!.user.id, session!.user.acteurId ?? session!.user.id, Number(id), await request.json()))
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurCommerciale) return NextResponse.json({ error: err.message }, { status: err.status })
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ, code: err.code, ...err.details }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
@@ -255,6 +260,8 @@ export async function DELETE(request: NextRequest, { params }: Params) {
 
     return NextResponse.json({ success: true })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurCommerciale) return NextResponse.json({ error: err.message }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     if (String(err).includes('STOCK_COMMERCIAL_LIE')) return NextResponse.json({ error: 'Ce lot vient d’être lié à un document commercial. Actualisez les stocks.' }, { status: 409 })

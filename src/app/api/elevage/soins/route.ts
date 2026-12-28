@@ -48,6 +48,7 @@ import { effectifTraiteAuJour } from '@/lib/elevage/effectif-traite'
 import { TYPES_SOIN_MEDICAMENTEUX } from '@/lib/elevage/types-soin'
 import { refusDelaisValidationSoin, RefusDelaisSousVerrou } from '@/lib/elevage/delais-validation-soin'
 import { formatNombre } from '@/lib/format-utils'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 function addDays(d: Date, n: number): Date {
   const r = new Date(d)
@@ -188,6 +189,8 @@ async function creer(request: NextRequest) {
     const resultat = await creerSoinAnimal(await request.json(), session.user.id)
     return NextResponse.json(resultat.body, { status: resultat.status })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     console.error('POST /api/elevage/soins error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
   }
@@ -666,6 +669,8 @@ export async function PATCH(request: NextRequest) {
     // `rappel` : même champ que la création, l'écran annonce le rappel planifié.
     return NextResponse.json({ data: soin, ...(rappelCree != null ? { rappel: { id: rappelCree } } : {}), ...(rappelsSuivis > 0 ? { info: rappelsSuivis > 1 ? `Ses ${rappelsSuivis} rappels prévus suivent.` : 'Son rappel prévu suit.' } : {}), ...champFromagesEcartes(fromagesEcartes) })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     if (error instanceof RefusDelaisSousVerrou) {
       const { status, ...corps } = error.refus
@@ -729,6 +734,8 @@ export async function DELETE(request: NextRequest) {
 
     return NextResponse.json({ success: true, rappelsAnnules: resultat.rappelsAnnules.length, ...champFromagesEcartes(resultat.fromagesEcartes) })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('DELETE /api/elevage/soins error:', error)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })

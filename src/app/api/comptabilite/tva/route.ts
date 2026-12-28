@@ -10,10 +10,12 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { avecCloture } from '@/lib/comptabilite/avec-cloture'
 import { computeTvaPeriode } from '@/lib/kpi/tva'
 import { bornesPeriodeTva } from '@/lib/comptabilite/periode-tva'
 
-export async function GET(request: NextRequest) {
+export const GET = avecCloture('tva', lireTva)
+async function lireTva(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 
@@ -39,6 +41,7 @@ export async function GET(request: NextRequest) {
       deductible: tva.deductible,
       solde: tva.solde,
       regimeTva: tva.regimeTva,
+      franchise: tva.franchise,
       enAttente: tva.enAttente,
       aLEncaissement: tva.aLEncaissement,
       dejaDeclarables: tva.dejaDeclarables,

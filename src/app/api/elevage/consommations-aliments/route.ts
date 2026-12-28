@@ -22,6 +22,7 @@ import { jourChange } from '@/lib/elevage/chronologie'
 import { apresDemain, MESSAGE_CONSOMMATION_ALIMENT_FUTURE } from '@/lib/interventions/date-realisee'
 import { formatNombre } from '@/lib/format-utils'
 import { bornesPeriode, refusDatesFiltre } from '@/lib/api/dates-filtre'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -249,6 +250,8 @@ async function creer(request: NextRequest) {
 
     return NextResponse.json({ data: consommation }, { status: 201 })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('POST /api/elevage/consommations-aliments error:', error)
     return NextResponse.json(
@@ -407,6 +410,8 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json({ data: updated })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     if (error instanceof RefusStockAliment) return NextResponse.json(error.corps, { status: 422 })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
@@ -468,6 +473,8 @@ export async function DELETE(request: NextRequest) {
 
     return NextResponse.json({ success: true })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('DELETE /api/elevage/consommations-aliments error:', error)
     return NextResponse.json(

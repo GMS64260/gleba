@@ -5,10 +5,13 @@ import { ErreurReglement } from "@/lib/comptabilite/monnaie"
 import { invalidateKpi } from "@/lib/kpi/cache"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { modifierGreffe, supprimerGreffe } from "@/lib/verger/greffes.server"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 interface Params { params: Promise<{ id: string }> }
 
 const refuser = (err: unknown, quoi: string) => {
+  const clos = refusExerciceClos(err)
+  if (clos) return clos
   if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
   if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
   console.error(`${quoi} /api/arbres/greffes/[id] error:`, err)

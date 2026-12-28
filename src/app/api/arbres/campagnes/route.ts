@@ -14,6 +14,7 @@ import { creationRejouable } from "@/lib/api/creation-rejouable"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { ETAPES_TYPES, datePrevueEtapeType, type TypeFormation } from "@/data/essences-forestieres"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 // GET /api/arbres/campagnes?statut=...&type=...
 export async function GET(request: NextRequest) {
@@ -183,6 +184,8 @@ async function creer(request: NextRequest) {
 
     return NextResponse.json(result, { status: 201 })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     console.error("POST /api/arbres/campagnes error:", err)
     return NextResponse.json(

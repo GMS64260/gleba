@@ -28,6 +28,7 @@ import { decoderReleve } from '@/lib/comptabilite/banque/decodage-releve'
 import { enregistrerTentativeImport } from '@/lib/comptabilite/banque/tentatives'
 import { verrouillerReglements } from '@/lib/comptabilite/reglements'
 import { FAMILLE_ESPECES } from '@/lib/comptabilite/banque/familles-virement'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('annuler-virement'), virementId: z.string().min(1).max(100) }),
   z.object({ action: z.literal('defaire-rapprochement'), operationId: z.string().min(1).max(100), reglementId: z.string().min(1).max(100) }),
@@ -243,6 +244,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: true })
     }
   } catch (e) {
+    const clos = refusExerciceClos(e)
+    if (clos) return clos
     // Erreur inattendue : journalisée côté serveur comme les autres routes.
     // Seule l'erreur l'est, jamais le corps de la requête qui peut porter une
     // clé Stripe (celle-ci n'atteint ni la base ni les messages d'erreur).

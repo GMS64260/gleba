@@ -14,6 +14,7 @@ import { verrouillerStockCommercial } from "@/lib/stocks/verrou-commercial"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { individualiserLot, planIndividualisation } from "@/lib/verger/individualiser-lot"
 import { lotSousVerrou } from "@/lib/verger/mouvements-lot.server"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 interface Params { params: Promise<{ id: string }> }
 
@@ -46,6 +47,8 @@ async function creer(request: NextRequest, { params }: Params) {
     invalidateKpi(userId)
     return NextResponse.json(resultat, { status: 201 })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     console.error("POST /api/arbres/lots/[id]/individualiser error:", err)
     return NextResponse.json({ error: "Les fiches n’ont pas été créées. Le lot n’a pas changé." }, { status: 500 })

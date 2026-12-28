@@ -21,6 +21,7 @@ import { lotVergerFigeEnListe } from "@/lib/verger/sortie-stock"
 import { estSortieDeCloture } from "@/lib/verger/statut-recolte-arbre"
 import { quantitesCaisse } from "@/lib/caisse/reservations"
 import { chargerMarchesDeCloture } from "@/lib/caisse/verger-caisse"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 // GET /api/arbres/recoltes
 export async function GET(request: NextRequest) {
@@ -115,6 +116,8 @@ async function creer(request: NextRequest) {
   try {
     return NextResponse.json(await creerRecolteFruit(session!.user.id, await request.json()), { status: 201 })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     console.error("POST /api/arbres/recoltes error:", err)
     return NextResponse.json({ error: "Erreur lors de la création de la récolte" }, { status: 500 })

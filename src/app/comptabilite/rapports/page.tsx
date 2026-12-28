@@ -50,7 +50,7 @@ import { ResponsiveContainer } from "@/components/ui/responsive-container"
 import { kpiCardClass } from "@/lib/kpi-theme"
 import { getAvailableYears } from "@/components/year-selector"
 import { TvaAPreciser } from "@/components/comptabilite/TvaAPreciser"
-import { jourAffiche } from "@/lib/jour-civil"
+import { jourAffiche, jourLocalISO } from "@/lib/jour-civil"
 
 /**
  * Réponse de GET /api/comptabilite/stats (lot devise-totaux-api) : un total
@@ -127,6 +127,8 @@ interface BilanData {
   year: number
   /** Jour « AAAA-MM-JJ » où s'arrêtent tous les postes. */
   arreteAu: string
+  /** Présent quand l'exercice est clos : ces montants sont ceux de l'édition gardée. */
+  cloture?: { id: number; edition: number; closLe: string }
   resultatHorsTaxes?: boolean
   actif: {
     immobilisations: number
@@ -140,6 +142,8 @@ interface BilanData {
   passif: {
     capital: number
     resultatExercice: number
+    /** Résultats des exercices clos avant celui-ci. */
+    reportANouveau?: number
     /** Capital des prêts encore à rendre. */
     emprunts?: number
     /** Banque et caisse sous zéro. */
@@ -876,7 +880,7 @@ export default function RapportsPage() {
               <div className="space-y-4">{[...Array(2)].map((_, i) => <Skeleton key={i} className="h-64 w-full" />)}</div>
             ) : bilanData ? (
               <div className="space-y-6">
-                <p className="text-sm text-muted-foreground">Arrêté au {formatJourPiece(bilanData.arreteAu)}</p>
+                <p className="text-sm text-muted-foreground">Arrêté au {formatJourPiece(bilanData.arreteAu)}{bilanData.cloture && <>. Exercice clos le {jourAffiche(jourLocalISO(new Date(bilanData.cloture.closLe)))} : <Link href={`/comptabilite/clotures/${bilanData.cloture.id}`} className="underline">comptes gardés</Link></>}</p>
                 {/* BUG #10 (audit compta 2026-05-15) — Bannière d'alerte si
                     l'écart d'équilibrage 47x est anormal. Avant : le compte
                     47x absorbait silencieusement n'importe quel écart, même
@@ -1040,6 +1044,17 @@ export default function RapportsPage() {
                               {formatMontant(bilanData.passif.resultatExercice)}
                             </TableCell>
                           </TableRow>
+                          {(bilanData.passif.reportANouveau ?? 0) !== 0 && (
+                            <TableRow>
+                              <TableCell>
+                                <div className="font-medium">Report des années d&apos;avant</div>
+                                <div className="text-xs text-muted-foreground">11 · résultats des exercices clos</div>
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatMontant(bilanData.passif.reportANouveau ?? 0)}
+                              </TableCell>
+                            </TableRow>
+                          )}
                           {(bilanData.passif.emprunts ?? 0) !== 0 && (
                             <TableRow>
                               <TableCell>

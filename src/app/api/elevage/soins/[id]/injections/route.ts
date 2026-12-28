@@ -6,6 +6,7 @@ import { daterInjection } from "@/lib/elevage/injections-protocole"
 import { createDepenseFromSoinAnimal } from "@/lib/auto-compta"
 import { ErreurReglement } from "@/lib/comptabilite/monnaie"
 import { annulationSoinSchema } from "@/lib/validations/elevage-soin"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 // Tickets vigie2cc83585 / cmupz9djj (2026-10-01) : une injection déjà
 // acquittée doit pouvoir être redatée depuis l'écran — `statut` devient
@@ -77,6 +78,8 @@ export async function PATCH(
     }
     return NextResponse.json({ data: resultat.soin, ...champFromagesEcartes(resultat.fromagesEcartes) })
   } catch (transactionError) {
+    const clos = refusExerciceClos(transactionError)
+    if (clos) return clos
     if (transactionError instanceof ErreurReglement) {
       return NextResponse.json({ error: transactionError.message }, { status: transactionError.status })
     }

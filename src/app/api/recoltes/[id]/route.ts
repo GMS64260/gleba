@@ -45,6 +45,7 @@ import { etatVu, etatVuPerime, messageFicheChangee, vueRecolte } from '@/lib/api
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { snapshotStatutBio } from '@/lib/statut-bio'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -296,6 +297,8 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     invalidateKpi(userId)
     return NextResponse.json(masquerReferentielsEmbarques(resultat.recolte, userId))
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     const conflitStock = messageConflitStockCaisse(error)
     if (conflitStock) return NextResponse.json({ error: conflitStock }, { status: 409 })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
@@ -528,6 +531,8 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     invalidateKpi(userId)
     return NextResponse.json({ ...masquerReferentielsEmbarques(resultat.recolte, userId), ...(resultat.avertissementsDar ? { avertissementsDar: resultat.avertissementsDar } : {}) })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     const conflitStock = messageConflitStockCaisse(error)
     if (conflitStock) return NextResponse.json({ error: conflitStock }, { status: 409 })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
@@ -601,6 +606,8 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     invalidateKpi(userId)
     return NextResponse.json({ success: true, deleted: recolteId })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     const conflitStock = messageConflitStockCaisse(error)
     if (conflitStock) return NextResponse.json({ error: conflitStock }, { status: 409 })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })

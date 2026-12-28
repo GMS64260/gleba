@@ -69,6 +69,7 @@ import { avertissementAttenteLaitVente } from '@/lib/elevage/avertissement-lait-
 import { STATUT_ACTIF, effacementSortieSiActif } from '@/lib/elevage/sortie-animal'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { categorieFecVenteElevage } from '@/lib/comptabilite/categorie-fec'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 // Plafond d'une vente unitaire, à la saisie comme à la correction.
 const SEUIL_VENTE_PRODUIT = 100_000
@@ -464,6 +465,8 @@ async function creer(request: NextRequest) {
 
     return NextResponse.json({ data: result, warning }, { status: 201 })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     const conflitCaisse = messageConflitStockCaisse(error)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
     const refusPromis = corpsRefusStockPromis(error)
@@ -585,6 +588,8 @@ export async function DELETE(request: NextRequest) {
       ...(annulation.etatFromage === 'affinage' ? { info: INFO_FROMAGE_REVENU_EN_AFFINAGE } : {}),
     })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     const conflitCaisse = messageConflitStockCaisse(error)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
@@ -997,6 +1002,8 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json({ data: vente, warning })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     const conflitCaisse = messageConflitStockCaisse(error)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })

@@ -1,6 +1,7 @@
 /** Réponses communes aux routes des biens durables, des emprunts et de la trésorerie. */
 import { NextResponse } from 'next/server'
 import { FicheModifieeAilleurs, type LectureVersion } from '@/lib/api/version-fiche'
+import { refusExerciceClos } from './exercice-clos'
 import { ErreurReglement } from './monnaie'
 
 export type ContexteId = { params: Promise<{ id: string }> }
@@ -15,6 +16,8 @@ export const versionDemandee = (l: LectureVersion): number | undefined | NextRes
 
 export function refus(e: unknown, geste: string) {
   if (e instanceof FicheModifieeAilleurs) return e.reponse()
+  const clos = refusExerciceClos(e)
+  if (clos) return clos
   if (e instanceof ErreurReglement) return NextResponse.json({ error: e.message }, { status: e.status })
   console.error(`${geste} error:`, e)
   return NextResponse.json({ error: geste.startsWith('GET ') ? 'La lecture n’a pas abouti. Réessayez.' : 'L’enregistrement n’a pas abouti. Réessayez.' }, { status: 500 })

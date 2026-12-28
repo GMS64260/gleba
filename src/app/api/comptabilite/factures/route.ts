@@ -35,6 +35,7 @@ import { formatNombre, formatMontantDevise } from '@/lib/format-utils'
 import { sommerParDevise, totalSiUneDevise } from '@/lib/comptabilite/totaux-devise'
 import { refusFiscaliteChangee } from '@/lib/comptabilite/fiscalite-emission'
 import { classementsAGarder } from '@/lib/comptabilite/categorie-fec-lecture'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 /** Ventes que porte la facture. En élevage, une vente ou un abattage annulés gardent leur lien : ils ne comptent plus. */
 async function nombreVentesLiees(db: Pick<Prisma.TransactionClient, 'facture' | 'recolte'>, userId: string, id: number) {
@@ -420,6 +421,8 @@ async function creer(request: NextRequest) {
     invalidateKpi(session.user.id)
     return NextResponse.json({ data: facture }, { status: 201 })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     // Fromage au lait écarté (422 confirmable) ou à DLC dépassée (409).
     const refusFromage = corpsRefusFromage(error) ?? corpsRefusStockPromis(error)
     if (refusFromage) return NextResponse.json(refusFromage.corps, { status: refusFromage.status })
@@ -666,6 +669,8 @@ export async function PATCH(request: NextRequest) {
     invalidateKpi(session.user.id)
     return NextResponse.json({ data: facture })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     const refusFromage = corpsRefusFromage(error) ?? corpsRefusStockPromis(error)
     if (refusFromage) return NextResponse.json(refusFromage.corps, { status: refusFromage.status })
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message, ...(error instanceof ErreurStockMisDeCote && { code: error.code }) }, { status: error.status })
@@ -706,6 +711,8 @@ export async function DELETE(request: NextRequest) {
     invalidateKpi(userId)
     return NextResponse.json({ success: true, action })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message, ...(error instanceof ErreurStockMisDeCote && { code: error.code }) }, { status: error.status })
     console.error('DELETE /api/comptabilite/factures error:', error)
     return NextResponse.json({ error: 'Erreur lors de l’annulation', details: 'Erreur interne du serveur' }, { status: 500 })

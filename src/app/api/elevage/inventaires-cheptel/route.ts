@@ -10,6 +10,7 @@ import { todayLocalISO } from '@/lib/format-utils'
 import { apresDemain } from '@/lib/interventions/date-realisee'
 import { invalidateKpi } from '@/lib/kpi'
 import prisma from '@/lib/prisma'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi(request)
@@ -36,6 +37,8 @@ async function figer(request: NextRequest) {
     invalidateKpi(session.user.id)
     return NextResponse.json({ data: cree }, { status: 201 })
   } catch (e) {
+    const clos = refusExerciceClos(e)
+    if (clos) return clos
     if (e instanceof ErreurElevage) return NextResponse.json(corpsRefusElevage(e), { status: e.status })
     console.error('POST /api/elevage/inventaires-cheptel :', e)
     return NextResponse.json({ error: 'L’inventaire n’a pas été figé.' }, { status: 500 })

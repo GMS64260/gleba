@@ -15,6 +15,7 @@ import { verrouillerReglements } from "@/lib/comptabilite/verrou-reglements"
 import { ErreurReglement } from "@/lib/comptabilite/monnaie"
 import { controlerDatePlantation, exigerAutreEtapePlantation, resoudrePlantationEtape } from "@/lib/verger/plantation-etape"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 interface Params {
   params: Promise<{ id: string; etapeId: string }>
@@ -120,6 +121,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
     if (miroirRegenere) invalidateKpi(userId)
     return NextResponse.json(etape)
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     throw err
@@ -155,6 +158,8 @@ export async function DELETE(_request: NextRequest, { params }: Params) {
     })
     return NextResponse.json({ success: true })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message }, { status: err.status })
     throw err
   }

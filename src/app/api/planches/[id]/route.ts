@@ -18,6 +18,7 @@ import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { masquerItinerairesPrives } from '@/lib/rotations/itp-etapes'
 import { parcelleRefusee } from '@/lib/parcelles/appartenance'
 import { surfaceRetenue } from '@/lib/planches/surface'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -188,6 +189,8 @@ export async function PUT(
     irrigationCache.invalidateUser(session!.user.id)
     return NextResponse.json(planche)
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     console.error('PUT /api/planches/[id] error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la mise à jour de la planche' },
@@ -241,6 +244,8 @@ export async function DELETE(
     invalidateKpi(session!.user.id)
     return NextResponse.json({ success: true, deleted: planche.nom, deletedId: planche.id })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     console.error('DELETE /api/planches/[id] error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la suppression de la planche' },

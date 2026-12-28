@@ -26,6 +26,7 @@ import {
   planCopiesPlanche,
 } from '@/lib/planches/copie'
 import { plancheSchema } from '@/lib/validations/planche'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -107,6 +108,8 @@ async function creer(request: NextRequest, { params }: RouteParams) {
     invalidateKpi(userId)
     return NextResponse.json({ planches: creees }, { status: 201 })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     // Une planche du même nom créée entre la lecture et l'écriture.
     if ((err as { code?: string })?.code === 'P2002') {
       return NextResponse.json(

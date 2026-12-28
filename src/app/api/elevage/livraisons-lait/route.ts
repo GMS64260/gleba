@@ -11,6 +11,7 @@ import { livraisonLaitSchema } from '@/lib/validations/livraison-lait'
 import { corpsLaitIndisponible, jourParis, LaitIndisponibleError, verifierDisponibiliteLait } from '@/lib/elevage/bilan-lait'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { apresDemain } from '@/lib/interventions/date-realisee'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -78,6 +79,8 @@ async function creer(request: NextRequest) {
     })
     return NextResponse.json({ data: livraison }, { status: 201 })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof LaitIndisponibleError) return NextResponse.json(corpsLaitIndisponible(err.alerte), { status: 422 })
     console.error('POST /api/elevage/livraisons-lait error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })

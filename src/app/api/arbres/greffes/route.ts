@@ -10,6 +10,7 @@ import { ErreurReglement } from "@/lib/comptabilite/monnaie"
 import { invalidateKpi } from "@/lib/kpi/cache"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { creerGreffe, INCLUDE_GREFFE } from "@/lib/verger/greffes.server"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 export async function GET(request: NextRequest) {
   const { error, session } = await requireAuthApi()
@@ -40,6 +41,8 @@ async function creer(request: NextRequest) {
     invalidateKpi(userId)
     return NextResponse.json(greffe, { status: 201 })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("POST /api/arbres/greffes error:", err)

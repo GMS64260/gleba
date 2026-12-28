@@ -71,6 +71,11 @@ describe("contrôle serveur des chemins", () => {
   it("ne confond pas un préfixe voisin avec la facturation", () => {
     expect(operationPermise(gratuit, "/api/comptabilite/facturesx", "GET")).toBe(false)
   })
+  it("laisse relire et rouvrir une année close, pas en clore une", () => {
+    for (const [chemin, methode] of [["/comptabilite/clotures", "GET"], ["/api/comptabilite/clotures", "GET"], ["/api/comptabilite/clotures/3", "GET"], ["/api/comptabilite/clotures/3/reouverture", "POST"]]) expect(operationPermise(gratuit, chemin, methode)).toBe(true)
+    expect(operationPermise(gratuit, "/api/comptabilite/clotures", "POST")).toBe(false)
+    expect(operationPermise(gratuit, "/api/comptabilite/bilan", "GET")).toBe(false)
+  })
   it("garde récupération et réglages personnels", () => {
     expect(operationPermise(gratuit, "/api/account/export", "GET")).toBe(true)
     expect(operationPermise(gratuit, "/api/comptabilite/export", "GET")).toBe(true)

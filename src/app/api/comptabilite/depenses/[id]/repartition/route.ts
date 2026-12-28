@@ -5,12 +5,15 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { repartitionSchema } from '@/lib/comptabilite/repartition-charges'
 import { enregistrerRepartition, lireRepartition } from '@/lib/comptabilite/repartition-charges.server'
 import { invalidateKpi } from '@/lib/kpi'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 type Contexte = { params: Promise<{ id: string }> }
 const identifiant = async ({ params }: Contexte) => { const id = Number((await params).id); return Number.isInteger(id) && id > 0 ? id : null }
 const JOUR = /^(19|20)\d{2}-\d{2}-\d{2}$/
 
 function refus(e: unknown, geste: string) {
+  const clos = refusExerciceClos(e)
+  if (clos) return clos
   if (e instanceof ErreurReglement) return NextResponse.json({ error: e.message }, { status: e.status })
   console.error(`${geste} /api/comptabilite/depenses/[id]/repartition error:`, e)
   return NextResponse.json({ error: 'La répartition n’a pas abouti. Réessayez.' }, { status: 500 })

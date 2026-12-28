@@ -14,6 +14,7 @@ import prisma from '@/lib/prisma'
 import { montantPaie } from '@/lib/elevage/paie-lait'
 import { upsertVenteFromPaieLait, deleteAutoEntry } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 const schema = z.object({
   annee: z.coerce.number().int(),
@@ -101,6 +102,8 @@ async function creer(request: NextRequest) {
 
     return NextResponse.json({ data: paie }, { status: 201 })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error('POST /api/elevage/paies-lait error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
@@ -127,6 +130,8 @@ export async function DELETE(request: NextRequest) {
 
   return NextResponse.json({ success: true })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error('DELETE /api/elevage/paies-lait error:', err)
     return NextResponse.json({ error: 'Suppression impossible.' }, { status: 500 })

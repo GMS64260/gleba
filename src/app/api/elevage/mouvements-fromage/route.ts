@@ -22,6 +22,7 @@ import {
   verrouillerEtVerifierStockFromage,
   verrouillerLotFromage,
 } from '@/lib/elevage/stock-fromage'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 const TYPES = ['sortie_vente', 'sortie_perte', 'sortie_don', 'ajustement'] as const
 
@@ -109,6 +110,8 @@ async function creer(request: NextRequest) {
 
     return NextResponse.json({ data: mouvement }, { status: 201 })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     const conflitCaisse = messageConflitStockCaisse(err)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
     if (err instanceof StockFromageError) {
@@ -147,6 +150,8 @@ export async function DELETE(request: NextRequest) {
     })
     return NextResponse.json({ success: true, ...(etat === 'affinage' ? { info: INFO_FROMAGE_REVENU_EN_AFFINAGE } : {}) })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     const conflitCaisse = messageConflitStockCaisse(err)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
     if (err instanceof StockFromageError) return NextResponse.json({ error: err.message }, { status: err.status })

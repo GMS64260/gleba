@@ -27,6 +27,7 @@ import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { chargerAvoirsBois } from '@/lib/comptabilite/avoirs-bois.server'
 import { lireRefCible, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
 import { chargerCibleObservee } from '@/lib/verger/cible-observee'
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 // DEV3 #4 — Destinations canoniques (audit Marc 2026-05-14)
 export const DESTINATIONS_BOIS = [
@@ -244,6 +245,8 @@ async function creer(request: NextRequest) {
       return NextResponse.json(production, { status: 201 })
     })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     console.error("POST /api/arbres/bois error:", err)
     return NextResponse.json(

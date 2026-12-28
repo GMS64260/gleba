@@ -35,6 +35,7 @@ import { achatsArbresImportes } from '@/lib/import/achats-arbres.server'
 import { ecarterValeursRefusees, lireOriginesArbres } from '@/lib/import/origine-arbre.server'
 import type { Prisma } from '@prisma/client'
 import { refusCorpsCoupe } from '@/lib/api/corps-coupe'
+import { exerciceClosDans, refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 interface ImportData {
   version?: string
@@ -1364,6 +1365,7 @@ export async function POST(request: NextRequest) {
     // l'import est leur seul point de création. On génère ici les écritures
     // DepenseManuelle auto manquantes (helper idempotent), hors transaction
     // pour ne pas créer d'écritures en cas de rollback de l'import.
+    let apportsExerciceClos = 0
     try {
       const { createDepenseFromFertilisation } = await import('@/lib/auto-compta')
       const [fertilisations, ecritures] = await Promise.all([
@@ -1378,8 +1380,13 @@ export async function POST(request: NextRequest) {
       ])
       const dejaCouvertes = new Set(ecritures.map((e) => e.sourceId))
       for (const f of fertilisations) {
-        if (!dejaCouvertes.has(f.id)) {
+        if (dejaCouvertes.has(f.id)) continue
+        try {
           await createDepenseFromFertilisation(userId, f)
+        } catch (erreur) {
+          // Exercice clos : cet apport reste sans dépense, les autres années gardent la leur.
+          if (exerciceClosDans(erreur) === null) throw erreur
+          apportsExerciceClos++
         }
       }
     } catch (autoComptaError) {
@@ -1395,9 +1402,12 @@ export async function POST(request: NextRequest) {
       message: `${compter(result.totalImported, ['enregistrement importé', 'enregistrements importés'])}`
         + (result.dejaPresents > 0 ? `, ${result.dejaPresents} déjà présent${pluriel(result.dejaPresents)} et laissé${pluriel(result.dejaPresents)} tel${pluriel(result.dejaPresents)} quel${pluriel(result.dejaPresents)}` : '')
         + (result.ignores > 0 ? `, ${result.ignores} ignoré${pluriel(result.ignores)}` : '')
-        + (references ? `. ${references}` : ''),
+        + (references ? `. ${references}` : '')
+        + (apportsExerciceClos > 0 ? `. ${compter(apportsExerciceClos, ['apport d’un exercice clos reste sans dépense', 'apports d’exercices clos restent sans dépense'])}` : ''),
     })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     console.error('Erreur import:', error)
     return NextResponse.json(
       { error: "Erreur lors de l'import" },

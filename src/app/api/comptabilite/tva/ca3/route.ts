@@ -21,6 +21,7 @@ import { dispositionDocument } from "@/lib/http/disposition-fichier"
 import { requireAuthApi } from '@/lib/auth-utils'
 import { computeTvaPeriode } from '@/lib/kpi/tva'
 import { bornesPeriodeTva } from '@/lib/comptabilite/periode-tva'
+import { tvaFigee } from '@/lib/comptabilite/cloture.server'
 import { phraseTvaDeductibleAVerifier } from '@/lib/comptabilite/ecriture-derivee'
 import { declarationTva, motifHorsChampCa3 } from '@/lib/territoires'
 import PDFDocument from 'pdfkit'
@@ -42,7 +43,7 @@ export async function GET(request: NextRequest) {
   // interne vers /api/comptabilite/tva avec cookie — fragile derrière Caddy).
   // Mêmes bornes que la route TVA.
   const { debut, fin } = bornesPeriodeTva(parseInt(year, 10), trimestre ? parseInt(trimestre, 10) : null)
-  const tva = await computeTvaPeriode(session!.user.id, debut, fin)
+  const tva = (await tvaFigee(session!.user.id, parseInt(year, 10), trimestre)) ?? (await computeTvaPeriode(session!.user.id, debut, fin))
 
   const declaration = declarationTva(tva.regimeTva)
   const euros = (n: number) => `${n.toFixed(2).replace('.', ',')} €`

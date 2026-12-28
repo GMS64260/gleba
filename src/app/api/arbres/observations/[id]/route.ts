@@ -28,6 +28,7 @@ import { cleCible, lireRefCible, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { chargerCibleObservee } from "@/lib/verger/cible-observee"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { lireMesures, MESURES_OBSERVATION } from "@/lib/verger/mesures"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { error, session } = await requireAuthApi()
@@ -214,6 +215,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     return NextResponse.json(observation)
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof FicheModifieeAilleurs) return err.reponse()
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     console.error("PUT /api/arbres/observations error:", err)
@@ -257,6 +260,8 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     })
     return NextResponse.json({ success: true })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     console.error("DELETE /api/arbres/observations error:", err)
     return NextResponse.json({ error: "Erreur lors de la suppression" }, { status: 500 })
   }

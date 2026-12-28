@@ -15,6 +15,10 @@ const LIBELLES: Readonly<Record<string, string>> = {
   venteManuelle: 'des ventes',
   depenseManuelle: 'des dépenses',
   client: 'des clients',
+  immobilisation: 'des biens durables',
+  emprunt: 'des prêts',
+  inventaireStock: 'des inventaires de stock',
+  clotureExercice: 'des exercices clos',
 }
 
 export function messageCompteDejaRempli(existants: Readonly<Record<string, number>>): string {

@@ -5,6 +5,7 @@ import { clientsVisibles } from '@/lib/blocage/http'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { affectationSchema, estCompte, partagerMontant } from '@/lib/elevage/marge-atelier'
 import { affecterLignes, chargerLignesElevage } from '@/lib/elevage/marge-atelier.server'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -39,6 +40,8 @@ export async function PUT(request: NextRequest) {
   try {
     return NextResponse.json({ data: { lignes: await affecterLignes(session.user.id, session.user.name ?? null, lu.data) } })
   } catch (e) {
+    const clos = refusExerciceClos(e)
+    if (clos) return clos
     if (e instanceof ErreurReglement) return NextResponse.json({ error: e.message }, { status: e.status })
     console.error('PUT /api/elevage/economie error:', e)
     return NextResponse.json({ error: 'Le rattachement n’a pas abouti. Réessayez.' }, { status: 500 })
