@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createElement, useState } from "react"
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@/lib/irrigation-conseil", () => ({ computeConseilIrrigation: vi.fn() }))
@@ -65,5 +65,29 @@ describe("résumé de l'arrosage du jour", () => {
     fireEvent.keyDown(lignes[5], { key: "Escape" })
     const bouton = screen.getByRole("button", { expanded: false })
     expect(document.activeElement).toBe(bouton)
+  })
+})
+
+describe("planches que le conseil ne calcule pas", () => {
+  const ail = () => {
+    const planche = plan("b14", [{ ...culture("b14", null), id: 900 }])
+    return bilanArrosage(conseil([]), [planche], JOUR)
+  }
+  const montrer = () => render(createElement(ResumeArrosage, { etat: { etat: "pret", bilan: ail() }, onAujourdhui: () => {}, avecArbres: false }))
+
+  it("démarre le suivi sur place : la page Irriguer ne les montre pas encore (QA cmy7rpqph)", async () => {
+    const envois: unknown[] = [], relu = vi.fn()
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      envois.push([url, init.method, JSON.parse(String(init.body))])
+      return Response.json({ success: true, data: { semisFait: false, plantationFaite: true } })
+    }))
+    window.addEventListener("gleba:irrigation-updated", relu)
+    const { container } = montrer()
+    expect(container.textContent).not.toContain("sur la page Irriguer pour les suivre")
+    fireEvent.click(screen.getByRole("button", { name: "Suivre l'arrosage : B14" }))
+    await waitFor(() => expect(relu).toHaveBeenCalled())
+    expect(envois).toEqual([["/api/cultures/irriguer", "PATCH", { cultureId: 900, aIrriguer: true }]])
+    window.removeEventListener("gleba:irrigation-updated", relu)
+    vi.unstubAllGlobals()
   })
 })

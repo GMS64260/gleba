@@ -71,3 +71,24 @@ export async function annulerArrosage(annulation: AnnulationArrosage): Promise<R
     return { ok: false, erreur: e instanceof Error ? e.message : "Impossible d'annuler l'arrosage" }
   }
 }
+
+/**
+ * Coche « à irriguer » sur les cultures d'une planche que le conseil ne calcule pas.
+ * Le plan renvoyait à la page Irriguer pour le faire, qui ne montre que les cultures
+ * déjà calculées (QA cmy7rpqph, 2026-12-28). `demarree` : semée ou plantée, donc calculée.
+ */
+export async function suivreArrosage(cultureIds: number[], source = "suivre-arrosage"): Promise<Resultat<{ demarree: boolean }>> {
+  try {
+    let demarree = false
+    for (const cultureId of cultureIds) {
+      const { data } = await envoyer({ cultureId, aIrriguer: true }, "Impossible de suivre l'arrosage")
+      demarree ||= !!(data?.semisFait || data?.plantationFaite)
+    }
+    return { ok: true, demarree }
+  } catch (e) {
+    return { ok: false, erreur: e instanceof Error ? e.message : "Impossible de suivre l'arrosage" }
+  } finally {
+    // Même après un refus en chemin : les premières cultures sont suivies.
+    signalerMiseAJour(source)
+  }
+}

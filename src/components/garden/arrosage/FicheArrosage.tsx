@@ -17,6 +17,7 @@ import { conduiteEau, LIBELLES_INCONNU, phraseDernierArrosage, phraseMm, phraseP
 import { notifierEnregistrement } from "@/lib/notifications-ecran"
 import { Goutte } from "./GoutteEau"
 import { PAGE_CARTE, PAGE_IRRIGUER } from "./ResumeArrosage"
+import { SuivreArrosage } from "./SuivreArrosage"
 import { etatGoutte } from "./tons"
 
 /** Même saisie, même route et même annulation que Tâches, Calendrier et Irriguer. */
@@ -122,6 +123,7 @@ export function FicheArrosage({ etat, plancheId, peutEcrire, className }: {
 
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
         {peutEcrire && eau.cultureIds.length > 0 && <NoterArrosage eau={eau} />}
+        {eau.inconnu === "non-calcule" && <SuivreArrosage eau={eau} />}
         <Link
           href={nonSituee ? PAGE_CARTE : PAGE_IRRIGUER}
           className="inline-flex min-h-11 items-center gap-1.5 rounded text-sm font-medium text-foret underline underline-offset-2 hover:text-encre"
