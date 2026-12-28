@@ -554,7 +554,7 @@ export async function upsertVenteFromPaieLait(
         description:
           `Paie du lait ${moisLabel}` +
           (paie.laiterie ? ` — ${paie.laiterie}` : '') +
-          (litres != null ? ` (${Math.round(litres)} L)` : ''),
+          (litres != null ? ` (${formatNombre(litres, 2)} L)` : ''),
         quantite: litres,
         unite: litres != null ? 'L' : null,
         prixUnitaire: null,

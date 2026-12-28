@@ -100,6 +100,16 @@ describe('invariants auto-compta élevage', () => {
       }
     })
 
+    it('nomme les litres au centilitre, sans arrondir 4,51 L à 5 (QA cmy7pvl35)', async () => {
+      const libelle = async (litres: number) => {
+        mocks.venteCreate.mockClear()
+        await upsertVenteFromPaieLait(tx, 'user-1', { ...paie, mois: 12, laiterie: null, litres })
+        return mocks.venteCreate.mock.calls[0][0].data.description.replace(/\s/g, ' ')
+      }
+      expect(await libelle(4.51)).toBe('Paie du lait 12/2026 (4,51 L)')
+      expect(await libelle(20000)).toBe('Paie du lait 12/2026 (20 000 L)')
+    })
+
     it('arrondit la TVA et le total au centime, comme le FEC', async () => {
       await upsertVenteFromPaieLait(tx, 'user-1', { ...paie, montantHT: 501 })
       expect(mocks.venteCreate.mock.calls[0][0].data).toMatchObject({ montantHT: 501, montantTVA: 27.56, montant: 528.56 })
