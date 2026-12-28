@@ -6,7 +6,8 @@
  */
 import type { SourceStockSemences } from "@/lib/semences/stock-effectif"
 import { uneDecimale } from "../export-csv"
-import { grammesCsv, selonMarge, type QuantitesSemences } from "./besoin-unites"
+import { selonMarge, type QuantitesSemences } from "./besoin-unites"
+import { arrondirGrammes } from "@/lib/semences/grammes"
 
 export type OngletSemences = "graines" | "plants" | "bulbilles"
 
@@ -45,10 +46,10 @@ export function lignesCsvSemences<L extends LigneSemences>(
   /** Compté à la pièce, faute de grammes : plants d'un semis direct dosé en plants/m². */
   const aLaPiece = (ligne: L) => !enGrammes(ligne) && ligne.besoinCaieux > 0
   const poids: Colonne<L>[] = [
-    [besoin("g"), (b) => (enGrammes(b) ? grammesCsv(q(b).grammes) : "")],
-    ["Stock (g)", (b) => (b.stockActuel > 0 ? grammesCsv(b.stockActuel) : b.stockSource === "non_convertible" ? "" : 0)],
+    [besoin("g"), (b) => (enGrammes(b) ? arrondirGrammes(q(b).grammes, "dessus") : "")],
+    ["Stock (g)", (b) => (b.stockActuel > 0 ? arrondirGrammes(b.stockActuel, "proche") : b.stockSource === "non_convertible" ? "" : 0)],
     ["Origine du poids en stock", (b) => ORIGINE_POIDS[b.stockSource ?? "aucune"]],
-    ["À commander (g)", (b) => (enGrammes(b) ? grammesCsv(q(b).grammesACommander) : "")],
+    ["À commander (g)", (b) => (enGrammes(b) ? arrondirGrammes(q(b).grammesACommander, "dessus") : "")],
   ]
   const parOnglet: Record<OngletSemences, Colonne<L>[]> = {
     graines: [

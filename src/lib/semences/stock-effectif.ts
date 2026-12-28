@@ -14,6 +14,8 @@
  *     comptées mais que les graines/g manquent.
  */
 
+import { formatGrammes } from './grammes'
+
 export type SourceStockSemences = 'mesure' | 'estime' | 'aucune' | 'non_convertible'
 
 export interface StockSemencesEffectif {
@@ -51,7 +53,6 @@ export function stockSemencesEffectifG(entree: StockSemencesEntree): StockSemenc
 
 /** « ≈ 0,09 g (estimé à partir de 30 graines) » */
 export function libelleStockEstime(grammes: number, nbGraines: number): string {
-  const g = grammes.toLocaleString('fr-FR', { maximumFractionDigits: 2 })
   const n = nbGraines.toLocaleString('fr-FR')
-  return `≈ ${g} g (estimé à partir de ${n} graine${nbGraines > 1 ? 's' : ''})`
+  return `≈ ${formatGrammes(grammes, 'proche')} (estimé à partir de ${n} graine${nbGraines > 1 ? 's' : ''})`
 }

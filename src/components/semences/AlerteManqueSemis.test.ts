@@ -43,7 +43,7 @@ describe("alerte des graines manquantes", () => {
       expect(t).not.toContain("≈ ≈")
     })
     it("n'annonce jamais un manque de 0 graine", () => {
-      expect(texte({ ...direct, grainesParGramme: 4, manque: 0.01, stock: { grammes: 19.99 } })).toContain("il manque ≈ 1 graine (< 0,1 g)")
+      expect(texte({ ...direct, grainesParGramme: 4, manque: 0.01, stock: { grammes: 19.99 } })).toContain("il manque ≈ 1 graine (0,01 g)")
     })
     it("sans stock : 0 graine, sans ≈", () => {
       expect(texte({ ...direct, manque: 20, stock: { grammes: 0 } })).toContain("Stock utilisable : 0 graine (0 g).")

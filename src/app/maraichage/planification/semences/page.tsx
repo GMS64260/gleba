@@ -41,6 +41,7 @@ import type { StatutSemence } from "@/lib/semences/calcul"
 import { accorderReferences, computeManquantsBreakdown, phraseReferences } from "@/lib/semences/manquants"
 import { libelleStockEstime, type SourceStockSemences } from "@/lib/semences/stock-effectif"
 import { formatNombre } from "@/lib/format-utils"
+import { formatGrammes } from "@/lib/semences/grammes"
 
 interface BesoinSemence extends QuantitesSemences<StatutSemence> {
   modeDeduit?: boolean
@@ -261,16 +262,6 @@ function uniteLabel(u: BesoinSemence["uniteDose"]): string {
   }
 }
 
-// Bug feedback testeur 2026-05-25 (cmplkcdec) — Pour les très petites
-// quantités (ex. 3 plants tomate à 325 graines/g = 0.009 g), un toFixed(1)
-// affichait "0.0 g" et faisait croire à 0 graines. On affiche « < 0,1 g »
-// quand v > 0 et v < 0.1 ; sinon arrondi à 1 décimale.
-function formatGrammes(v: number): string {
-  if (v <= 0) return "0 g"
-  if (v < 0.1) return "< 0,1 g"
-  return `${formatNombre(v, 1)} g`
-}
-
 // Stock opposé au besoin. Les graines comptées, leur poids estimé et
 // l'avertissement « graines/g manquant » restent lisibles sous la quantité.
 function CelluleStock({ b }: { b: BesoinSemence }) {
@@ -286,7 +277,7 @@ function CelluleStock({ b }: { b: BesoinSemence }) {
     return (
       <div>
         <div>{b.stockUnites > 0 ? formatGraines(b.stockUnites) : "—"}</div>
-        {b.stockSource === "mesure" && sousLigne(`${formatGrammes(b.stockActuel)} en stock : graines/g manquant pour les compter`, true)}
+        {b.stockSource === "mesure" && sousLigne(`${formatGrammes(b.stockActuel, "proche")} en stock : graines/g manquant pour les compter`, true)}
         {plantsPrets}
       </div>
     )
@@ -303,7 +294,7 @@ function CelluleStock({ b }: { b: BesoinSemence }) {
   }
   return (
     <div>
-      <div>{formatGrammes(b.stockActuel)}</div>
+      <div>{formatGrammes(b.stockActuel, "proche")}</div>
       {b.stockSource === "non_convertible" && b.stockMessage && sousLigne(b.stockMessage, true)}
       {plantsPrets}
     </div>
@@ -356,7 +347,7 @@ function GrainesTooltip({ b, appliquerMarge }: { b: BesoinSemence; appliquerMarg
           </div>
           {b.margeSecuritePct > 0 && (
             <>
-              <div>+ marge sécurité <strong>{b.margeSecuritePct}%</strong> ({formatGrammes(margeG)})</div>
+              <div>+ marge sécurité <strong>{b.margeSecuritePct}%</strong> ({formatGrammes(margeG, "proche")})</div>
               <div>= total avec marge : <strong>{formatGrammes(b.grainesNecessaires)}</strong></div>
             </>
           )}
