@@ -11,6 +11,7 @@ import { Prisma } from '@prisma/client'
 
 import prisma from '@/lib/prisma'
 import { requireAdminApi } from '@/lib/auth-utils'
+import { refusCorpsCoupe } from '@/lib/api/corps-coupe'
 
 /**
  * Contenu du fichier produit par `GET /api/admin/referentiels/export` : les
@@ -32,6 +33,8 @@ export async function POST(request: NextRequest) {
   if (error) return error
 
   try {
+    const coupe = refusCorpsCoupe(request, '10 Mo')
+    if (coupe) return coupe
     const formData = await request.formData()
     const file = formData.get('file') as File
     const type = formData.get('type') as string

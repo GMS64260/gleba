@@ -3,6 +3,7 @@
  * (2026-10-19) : l'import la remplirait pour tous les visiteurs suivants.
  */
 
+import { gzipSync } from "node:zlib"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 
@@ -58,6 +59,25 @@ describe("POST /api/account/import", () => {
 
     expect(res.status).toBe(200)
     expect(mocks.importAccount).toHaveBeenCalledWith("u1", expect.anything(), { dryRun: false, isAdmin: false })
+  })
+
+  // QA cmy7qsol4 (2026-12-28) : au-delà de 10 Mo, le corps arrivait coupé et l'écran
+  // conseillait de vérifier que le compte est vierge.
+  it("lit la sauvegarde compressée par l'écran", async () => {
+    mocks.userFindUnique.mockResolvedValue({ email: "maraicher@example.com" })
+    const formData = new FormData()
+    formData.append("file", new File([gzipSync('{"format":"2.0","data":{"Planche":[]}}')], "sauvegarde.json.gz", { type: "application/gzip" }))
+    const res = await POST(new NextRequest("http://localhost/api/account/import", { method: "POST", body: formData }))
+    expect(res.status).toBe(200)
+    expect(mocks.importAccount).toHaveBeenCalledWith("u1", { format: "2.0", data: { Planche: [] } }, { dryRun: false, isAdmin: false })
+  })
+
+  it("dit la taille d'un envoi qui arriverait coupé, sans rien importer", async () => {
+    mocks.userFindUnique.mockResolvedValue({ email: "maraicher@example.com" })
+    const res = await POST(new NextRequest("http://localhost/api/account/import", { method: "POST", headers: { "content-length": String(21 * 1024 * 1024) }, body: "x" }))
+    expect(res.status).toBe(413)
+    expect((await res.json()).error).toContain("Taille : 21 Mo (max 10 Mo par envoi)")
+    expect(mocks.importAccount).not.toHaveBeenCalled()
   })
 
   it("répond 409 sur un compte déjà rempli, sans promettre un import", async () => {

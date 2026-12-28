@@ -86,7 +86,10 @@ describe("transfert des identifiants BigInt des capteurs", () => {
     expect(resultat.skipped.MesureCapteur).toBeUndefined()
     const [creation] = mocks.createMany.mock.calls.find(([name]) => name === "mesureCapteur")![1].data
     expect(creation).not.toHaveProperty("id")
-    expect(creation).toMatchObject({ capteurId: "cap-1", valeur: 12, mesureeA: new Date("2026-10-20T12:00:00Z") })
+    // Le compte source est encore là : le capteur prend un nouvel identifiant, sa mesure le suit.
+    const capteur = mocks.create.mock.calls.find(([name]) => name === "capteur")![1].data
+    expect(capteur.id).not.toBe("cap-1")
+    expect(creation).toMatchObject({ capteurId: capteur.id, valeur: 12, mesureeA: new Date("2026-10-20T12:00:00Z") })
     expect(mocks.create.mock.calls.find(([name]) => name === "capteur")![1].data.userId).toBe("cible")
     expect(mocks.create.mock.calls.find(([name]) => name === "capteur")![1].data.clesRecues).toEqual(["TempC"])
   })
@@ -151,7 +154,8 @@ describe("sauvegarde restaurable des capteurs (revue du 2026-10-30)", () => {
     expect(lots.map((l) => l.data.length)).toEqual([1000, 1000, 500])
     expect(lots.every((l) => l.skipDuplicates === true)).toBe(true)
     expect(lots[0].data[0]).not.toHaveProperty("id")
-    expect(lots[0].data[0]).toMatchObject({ capteurId: "cap-1", mesureeA: new Date(Date.UTC(2026, 9, 1)) })
+    const capteur = mocks.create.mock.calls.find(([name]) => name === "capteur")![1].data
+    expect(lots[0].data[0]).toMatchObject({ capteurId: capteur.id, mesureeA: new Date(Date.UTC(2026, 9, 1)) })
     expect(mocks.create).not.toHaveBeenCalledWith("mesureCapteur", expect.anything())
     expect(resultat.imported.MesureCapteur).toBe(2499)
     expect(resultat.skipped.MesureCapteur).toBe(1)
@@ -205,7 +209,8 @@ describe("connexion Stripe transférée (revue du 2026-10-30)", () => {
       actif: false, jetonChiffre: "", verrouSynchroJusqua: null, dernierTransactionId: "txn_qa1",
     })
     const compte = mocks.create.mock.calls.find(([name]) => name === "compteBancaire")![1].data
-    expect(compte).toMatchObject({ id: "cb-source", userId: "cible", connexionStripeId: "cx-nouvelle" })
+    expect(compte).toMatchObject({ userId: "cible", connexionStripeId: "cx-nouvelle" })
+    expect(compte.id).not.toBe("cb-source")
   })
 
   it("neutralise aussi un fichier forgé qui porterait un jeton actif", async () => {

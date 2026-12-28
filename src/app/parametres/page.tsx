@@ -33,6 +33,7 @@ import { todayLocalISO } from '@/lib/format-utils'
 import { useIsDemoAccount } from '@/hooks/use-is-demo'
 import { DoubleAuthentification } from '@/components/parametres/DoubleAuthentification'
 import { MESSAGES_REFUS_DEMO } from '@/lib/demo'
+import { allegerSauvegarde } from '@/lib/portabilite/alleger-sauvegarde'
 import { refusReglagesPlan, type CleCouleurPlan } from '@/lib/jardin/reglages-plan'
 import { DEFAULT_NOTIF_PREFS, parseNotifPrefs, type NotifPrefs } from '@/lib/notifications/prefs'
 import {
@@ -471,7 +472,7 @@ function ParametresContent() {
     setAvertissementsRestauration([])
     try {
       const formData = new FormData()
-      formData.append('file', file)
+      formData.append('file', await allegerSauvegarde(file))
       const response = await fetch('/api/account/import', {
         method: 'POST',
         body: formData,

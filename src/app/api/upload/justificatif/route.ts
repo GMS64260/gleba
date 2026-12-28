@@ -26,6 +26,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { dossierEnvoi, extensionReelle, refusEnvoiFichier } from "@/lib/upload-garde"
 import { PREFIXE_JUSTIFICATIF } from "@/lib/comptabilite/justificatif"
 import { formatNombre } from "@/lib/format-utils"
+import { refusCorpsCoupe } from "@/lib/api/corps-coupe"
 
 const MAX_BYTES = 10 * 1024 * 1024
 const ALLOWED_MIME: Record<string, string> = {
@@ -39,6 +40,8 @@ export async function POST(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 
+  const coupe = refusCorpsCoupe(request, "10 Mo")
+  if (coupe) return coupe
   let formData: FormData
   try {
     formData = await request.formData()

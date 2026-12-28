@@ -34,6 +34,7 @@ import { statutRecolteEnum } from '@/lib/validations/recolte'
 import { achatsArbresImportes } from '@/lib/import/achats-arbres.server'
 import { ecarterValeursRefusees, lireOriginesArbres } from '@/lib/import/origine-arbre.server'
 import type { Prisma } from '@prisma/client'
+import { refusCorpsCoupe } from '@/lib/api/corps-coupe'
 
 interface ImportData {
   version?: string
@@ -319,6 +320,8 @@ export async function POST(request: NextRequest) {
   if (refusDemo) return refusDemo
 
   try {
+    const coupe = refusCorpsCoupe(request, '10 Mo')
+    if (coupe) return coupe
     const formData = await request.formData()
     const file = formData.get('file') as File
 
