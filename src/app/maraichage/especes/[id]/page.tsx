@@ -10,6 +10,7 @@ import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { ChampsStockVariete } from "./champsStockVariete"
 import { useDevise } from "@/hooks/use-devise"
+import { symboleDevise } from "@/lib/format-utils"
 import { useExploitation } from "@/hooks/use-exploitation"
 import Link from "next/link"
 import { useRouter, useParams, useSearchParams } from "next/navigation"
@@ -99,6 +100,8 @@ import { AvisDialog } from "@/components/avis/AvisDialog"
 import { ErreurChargementPlanification } from "@/components/maraichage/SelecteurAnneePlanification"
 import type { AvisStatsListe } from "@/lib/avis/types"
 import { valeurRenseignee } from "@/lib/referentiel-valeur"
+import { lignesDe, lireListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { PROPRIETAIRE_COMMUNAUTE } from "@/lib/referentiel-communaute"
 import {
   useReferentielActions,
@@ -180,9 +183,12 @@ export default function EditEspecePage() {
   const currentUserId = (session?.user as { id?: string } | undefined)?.id
   const { contexte } = useExploitation()
   const devise = useDevise()
+  const symbole = devise === null ? "—" : symboleDevise(devise)
   const proprietaireId = contexte?.tenantId
   const [familles, setFamilles] = React.useState<{ id: string }[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  const [listesNonLues, setListesNonLues] = React.useState<string[]>([])
+  const listes = { nonLues: listesNonLues, enCours: false, reessayer: () => void lireListes() }
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const versionFiche = useVersionFiche()
 
@@ -470,18 +476,22 @@ export default function EditEspecePage() {
     }
   }
 
+  // Listes de choix : non lues, elles se disent et se relancent, sans fermer la fiche.
+  const lireListes = React.useCallback(() => lireListesDeChoix({
+    "familles botaniques": { url: "/api/familles", recevoir: (json) => setFamilles(lignesDe<{ id: string }>(json)) },
+    "fournisseurs": { url: "/api/comptabilite/fournisseurs?pageSize=500", recevoir: (json) => setFournisseurs(lignesDe<{ id: string }>(json)) },
+  }).then(setListesNonLues), [])
+
   // Charger les données
   React.useEffect(() => {
     Promise.all([
-      fetch("/api/familles").then((res) => res.json()),
       fetch(`/api/especes/${encodeURIComponent(especeId)}`).then((res) => {
         if (!res.ok) throw new Error("Espèce non trouvée")
         return res.json()
       }),
-      fetch("/api/comptabilite/fournisseurs?pageSize=500").then((res) => res.json()).catch(() => ({ data: [] })),
+      lireListes(),
     ])
-      .then(([famillesData, especeData, fournisseursData]) => {
-        setFamilles(Array.isArray(famillesData) ? famillesData : [])
+      .then(([especeData]) => {
         versionFiche.retenir(especeData)
         setEspeceNom(especeData.nom ?? especeId)
         setEspeceAuteur(especeData.userId ?? null)
@@ -507,7 +517,6 @@ export default function EditEspecePage() {
             : ""
         )
         void reloadVarietes()
-        setFournisseurs(fournisseursData.data || fournisseursData || [])
         form.reset({
           // Seule une espèce personnelle se renomme (règle du serveur).
           ...(especeData.userId ? { nom: especeData.nom ?? especeId } : {}),
@@ -555,7 +564,7 @@ export default function EditEspecePage() {
         })
         router.push("/maraichage/especes")
       })
-  }, [especeId, form, router, toast, reloadVarietes, versionFiche])
+  }, [especeId, form, router, toast, reloadVarietes, versionFiche, lireListes])
 
   const onSubmit = async (data: UpdateEspeceInput) => {
     setIsSubmitting(true)
@@ -877,6 +886,7 @@ export default function EditEspecePage() {
                       </div>
                     )}
 
+                    <ListesNonLues listes={listes} />
                     <div className="grid grid-cols-2 gap-4">
                       <FormField
                         control={form.control}
@@ -1468,7 +1478,7 @@ export default function EditEspecePage() {
                                 (stocks-unifies.ts) : « €/kg » en dur était faux
                                 pour une espèce comptée en tiges (2026-10-20). */}
                             <FormLabel>
-                              Prix de vente (€/{libelleUniteQuantite(uniteQuantiteRecolte(uniteEffective), 1)})
+                              Prix de vente ({symbole}/{libelleUniteQuantite(uniteQuantiteRecolte(uniteEffective), 1)})
                             </FormLabel>
                             <FormControl>
                               <ChampNombre
@@ -1934,6 +1944,7 @@ export default function EditEspecePage() {
               <DialogTitle>{editingVariete ? `Modifier : ${editingVariete.nom ?? editingVariete.id}` : "Nouvelle variété"}</DialogTitle>
             </DialogHeader>
             <form onSubmit={handleVarieteSubmit} className="space-y-4">
+              <ListesNonLues listes={listes} />
               {/* Caractéristiques du catalogue : verrouillées (fieldset désactivé)
                   quand la variété n'est pas la mienne ; seuls mes stocks restent
                   saisissables plus bas. */}

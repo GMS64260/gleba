@@ -21,6 +21,7 @@ import { confirmDialog } from "@/lib/global-dialog"
 import { todayLocalISO } from "@/lib/format-utils"
 import { jourAffiche } from "@/lib/jour-civil"
 import { nombreArbres } from "@/lib/verger/cible"
+import { TYPES_ARBRE } from "@/lib/verger/types-arbre"
 import { effetMouvement, LIBELLES_MOUVEMENT_LOT, MOTIFS_PERTE, phraseBilanLot, type BilanLot, type TypeMouvementLot } from "@/lib/verger/mouvements-lot"
 
 interface LotSuivi { id: number; nom: string; effectif: number; closLe?: string | null }
@@ -194,13 +195,13 @@ function Mouvements({ lot, peutEcrire, onFait, onClose }: { lot: LotSuivi; peutE
 }
 
 interface Plan {
-  noms: string[]; reperes: (string | null)[]; resteDansLeLot: number; travauxPrevus: number
-  reprises: { espece: string; variete: string | null; parcelle: string | null; datePlantation: string | null }
+  noms: string[]; reperes: (string | null)[]; resteDansLeLot: number; travauxPrevus: number; traitementsFaits: number
+  reprises: { type: string; espece: string; variete: string | null; parcelle: string | null; datePlantation: string | null }
 }
 
 function PasserEnFiches({ lot, onFait, onClose }: { lot: LotSuivi; onFait: () => void | Promise<void>; onClose: () => void }) {
   const { toast } = useToast()
-  const [saisie, setSaisie] = React.useState(() => ({ nombre: String(lot.effectif), base: lot.nom, premier: "1", rang: "", placeDepart: "", date: todayLocalISO() }))
+  const [saisie, setSaisie] = React.useState(() => ({ nombre: String(lot.effectif), base: lot.nom, premier: "1", rang: "", placeDepart: "", type: "", date: todayLocalISO() }))
   const [plan, setPlan] = React.useState<Plan | null>(null)
   const [envoi, setEnvoi] = React.useState(false)
   const [erreur, setErreur] = React.useState<string | null>(null)
@@ -271,7 +272,14 @@ function PasserEnFiches({ lot, onFait, onClose }: { lot: LotSuivi; onFait: () =>
               Repris du lot : {[plan.reprises.espece, plan.reprises.variete, plan.reprises.parcelle, plan.reprises.datePlantation && `planté le ${jourAffiche(plan.reprises.datePlantation)}`].filter(Boolean).join(", ")}.
               {" "}{plan.resteDansLeLot > 0 ? `Reste en lot : ${nombreArbres(plan.resteDansLeLot)}.` : "Le lot sera clos, son historique reste."}
               {plan.travauxPrevus > 0 && ` ${plan.travauxPrevus > 1 ? `${plan.travauxPrevus} travaux prévus restent` : "1 travail prévu reste"} sur le lot.`}
+              {plan.traitementsFaits > 0 && " Le délai avant récolte des traitements déjà faits suit les arbres."}
             </p>
+            <div>
+              <Label htmlFor={`${id}-type`}>Type d’arbre *</Label>
+              <SelectNatif id={`${id}-type`} className="h-11" value={saisie.type || plan.reprises.type} onChange={(e) => setSaisie((s) => ({ ...s, type: e.target.value }))}>
+                {TYPES_ARBRE.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+              </SelectNatif>
+            </div>
           </div>
         )}
         {erreur && <p role="alert" className="text-sm text-destructive">{erreur}</p>}

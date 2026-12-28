@@ -110,7 +110,7 @@ export function ReservationsSubTab() {
         fetch("/api/elevage/reservations", { cache: "no-store" }).then((x) => { exigerReponse(x); return x.json() }),
         // Jusqu'à 500 portées : avec le défaut de 100, toutes filières
         // confondues, une portée ancienne sortait de la liste.
-        fetch("/api/elevage/naissances?limit=500", { cache: "no-store" }).then((x) => (x.ok ? x.json() : { data: [] })),
+        fetch("/api/elevage/naissances?limit=500", { cache: "no-store" }).then((x) => { exigerReponse(x); return x.json() }),
       ])
       setReservations(r.data ?? [])
       setNaissances(n.data ?? [])

@@ -8,6 +8,8 @@ import { useDevise } from "@/hooks/use-devise"
 
 import * as React from "react"
 import { useDerniereDemande } from "@/hooks/use-derniere-demande"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
+import { EchecChargement } from "@/components/verger/EchecChargement"
 import Link from "next/link"
 import { format } from "date-fns"
 import { ColumnDef } from "@tanstack/react-table"
@@ -406,6 +408,8 @@ export function OperationsTab({ annee }: OperationsTabProps) {
   const [opMateriel, setOpMateriel] = React.useState<string[]>([])
 
   const lotsCharges = React.useRef(false)
+  const [echec, setEchec] = React.useState(false)
+  const [ciblesNonLues, setCiblesNonLues] = React.useState<string[]>([])
   const derniereDemande = useDerniereDemande()
   const fetchData = React.useCallback(async () => {
     const actuelle = derniereDemande()
@@ -420,31 +424,26 @@ export function OperationsTab({ annee }: OperationsTabProps) {
       ])
       // QA cmsnnybbg — un GET en échec laissait la table sur « Aucune
       // opération trouvée », indiscernable d'un verger vide.
-      if (opsRes.ok) {
-        const lu = await opsRes.json()
-        if (!actuelle()) return
-        setData(lu)
-      } else {
-        toast({ variant: "destructive", title: "Impossible de charger les opérations", description: `Erreur ${opsRes.status}` })
-      }
-      if (arbresRes.ok) {
-        const lu = await arbresRes.json()
-        if (!actuelle()) return
-        setArbres(lu)
-      }
-      else toast({ variant: "destructive", title: "Impossible de charger les arbres", description: `Erreur ${arbresRes.status}` })
-      const lotsLus = await lireLotsArbres(lotsRes)
+      // Un avis en effaçait un autre, et les lignes de l'année précédente
+      // restaient sous la nouvelle : chaque échec se dit à sa place.
+      const [ops, arbresLus, lotsLus] = await Promise.all([
+        opsRes.ok ? opsRes.json() : null,
+        arbresRes.ok ? arbresRes.json() : null,
+        lireLotsArbres(lotsRes),
+      ])
       if (!actuelle()) return
+      setEchec(!ops)
+      if (ops) setData(ops)
+      if (arbresLus) setArbres(arbresLus)
       lotsCharges.current = lotsLus !== null
       if (lotsLus) setLots(lotsLus)
-      else toast({ variant: "destructive", title: "Impossible de charger les lots d’arbres", description: `Erreur ${lotsRes.status}` })
+      setCiblesNonLues([...(arbresLus ? [] : ["arbres"]), ...(lotsLus ? [] : ["lots d’arbres"])])
     } catch {
-      if (!actuelle()) return
-      toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les opérations" })
+      if (actuelle()) setEchec(true)
     } finally {
       if (actuelle()) setIsLoading(false)
     }
-  }, [toast, annee, derniereDemande])
+  }, [annee, derniereDemande])
 
   React.useEffect(() => {
     fetchData()
@@ -770,14 +769,17 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         montant={formatMontant}
         onClose={() => setDetailId(null)}
         onSaved={corriger}
+        onDeleted={(id) => { setDetailId(null); setData((prev) => prev.filter((o) => o.id !== id)) }}
+        onPerimee={() => void fetchData()}
       />
       <ApresRecolteDialog
         operation={recolteOp}
         onClose={() => setRecolteOp(null)}
         onChange={(recoltes) => recolteOp && corriger({ id: recolteOp.id, recoltes } as { id: number })}
       />
+      <ListesNonLues listes={{ nonLues: ciblesNonLues, enCours: isLoading, reessayer: () => void fetchData() }} suite="" />
       {/* Stats cout de l'année (QA 2026-10-19 : suit le sélecteur d'année) */}
-      <Card>
+      {!echec && <Card>
         <CardContent className="pt-4 pb-3">
           <div className="flex items-center justify-between">
             <p className="text-sm text-muted-foreground">
@@ -797,7 +799,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
             regroupe tout ce qui reste à faire.
           </p>
         </CardContent>
-      </Card>
+      </Card>}
 
       {/* Filtres */}
       <Tabs value={filterFait} onValueChange={setFilterFait}>
@@ -860,7 +862,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         </div>
       )}
 
-      <DataTable
+      {echec && !isLoading ? <EchecChargement message={`Les opérations de ${annee} n’ont pas pu être chargées.`} onReessayer={() => void fetchData()} /> : <DataTable
         columns={columns}
         data={filteredData}
         onRowClick={(op) => setDetailId(op.id)}
@@ -898,7 +900,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
           arbreFiltreId !== null ? `Aucune opération de cet arbre en ${annee}.` : "Aucune opération trouvée."
         }
         tableClassName="min-w-[880px]"
-      />
+      />}
 
       {/* Dialog nouvelle operation */}
       <Dialog open={showDialog} onOpenChange={setShowDialog}>

@@ -7,6 +7,7 @@ import StocksPage from "./page"
 const m = vi.hoisted(() => ({ onglet: "recoltes", toast: vi.fn() }))
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(`tab=${m.onglet}`), usePathname: () => "/maraichage/stocks" }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: m.toast }) }))
+vi.mock("@/hooks/use-devise", () => ({ useDevise: () => "EUR" }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: null, status: "authenticated" }) }))
 vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => null, PageToolbar: () => null }))
 vi.mock("@/components/stocks/ConsommationsTab", () => ({

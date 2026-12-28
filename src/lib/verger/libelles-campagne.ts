@@ -4,7 +4,14 @@
  * « replantation_apres_coupe »).
  */
 
-export const NATURE_LIBELLES: Record<string, string> = {
+/** Verger et haie : les mots de l'assistant de plantation, pas ceux du boisement. */
+const NATURES_VERGER_LIBELLES: Record<string, string> = {
+  boisement: "Première plantation",
+  replantation_apres_mortalite: "Remplacement",
+  regarnissage: "Complément de rang",
+}
+
+const NATURE_LIBELLES: Record<string, string> = {
   boisement: "Boisement (terrain nu)",
   replantation_apres_coupe: "Replantation après coupe",
   replantation_apres_mortalite: "Replantation après mortalité",
@@ -48,6 +55,7 @@ export function labelStatut(v: string): string {
   return STATUT_LIBELLES[v] ?? v.replace(/_/g, " ")
 }
 
-export function labelNature(v: string): string {
-  return NATURE_LIBELLES[v] ?? v.replace(/_/g, " ")
+export function labelNature(v: string, typeFormation?: string | null): string {
+  const auVerger = typeFormation === "verger" || typeFormation === "haie"
+  return (auVerger ? NATURES_VERGER_LIBELLES[v] : undefined) ?? NATURE_LIBELLES[v] ?? v.replace(/_/g, " ")
 }

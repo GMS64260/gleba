@@ -19,6 +19,8 @@
 
 import { normalizeReferentielKey } from "@/lib/normalize"
 import { ESPECE_TYPES_VERGER } from "@/lib/validations/espece"
+import { ErreurVerger } from "./erreur"
+import { estTypeArbre, messageTypeArbreInvalide, typeArbreNaissant, type TypeArbre } from "./types-arbre"
 
 /** Types d'espèces du référentiel qui désignent des arbres (cf. `?type=all_arbres`) : la liste vit dans `ESPECE_TYPES_VERGER`. */
 export const TYPES_ESPECE_ARBRE = ESPECE_TYPES_VERGER
@@ -116,4 +118,18 @@ export async function resoudreEspeceArbre(
   saisie: string,
 ): Promise<EspeceResolue> {
   return choisirEspeceArbre(saisie, await chargerEspecesArbre(client, userId), userId)
+}
+
+/** Espèce et type des fiches qui naissent d'un lot, de la réserve ou d'une campagne. `demande` : le type choisi à l'écran. */
+export async function especeEtTypeNaissants(
+  client: ClientEspeces,
+  userId: string,
+  saisie: string,
+  { typeFormation, demande }: { typeFormation?: string | null; demande?: unknown } = {},
+): Promise<EspeceResolue & { type: TypeArbre }> {
+  if (demande && !estTypeArbre(demande)) throw new ErreurVerger(messageTypeArbreInvalide(demande), 400, "type")
+  const candidats = await chargerEspecesArbre(client, userId)
+  const espece = choisirEspeceArbre(saisie, candidats, userId)
+  const categorie = candidats.find((c) => c.id === espece.especeId)?.type
+  return { ...espece, type: estTypeArbre(demande) ? demande : typeArbreNaissant(categorie, typeFormation) }
 }

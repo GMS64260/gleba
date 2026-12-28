@@ -397,6 +397,7 @@ export default function InterventionsPage() {
   }
   const [form, setForm] = React.useState(emptyForm)
   const [erreurSaisie, setErreurSaisie] = React.useState<ErreurSaisieIntervention>(null)
+  const [arbresNonLus, setArbresNonLus] = React.useState<string[]>([])
   const erreurChamp = (champ: string) => <ErreurChampIntervention champ={champ} erreur={erreurSaisie} />
   React.useEffect(() => { setErreurSaisie(null) }, [form, dialogOpen])
 
@@ -404,10 +405,12 @@ export default function InterventionsPage() {
   React.useEffect(() => {
     if (!ficheAvecArbre || arbres !== null) return
     let actif = true
-    fetch("/api/arbres")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((data) => { if (actif) setArbres(Array.isArray(data) ? data : data?.data ?? []) })
-      .catch(() => { if (actif) setArbres([]) })
+    void lireListesDeChoix({ "arbres": { url: "/api/arbres", recevoir: (json) => setArbres(lignesDe<{ id: number; nom: string | null }>(json)) } }, () => actif)
+      .then((echecs) => {
+        if (!actif) return
+        setArbresNonLus(echecs)
+        if (echecs.length > 0) setArbres([])
+      })
     return () => { actif = false }
   }, [ficheAvecArbre, arbres])
   React.useEffect(() => {
@@ -1064,6 +1067,7 @@ export default function InterventionsPage() {
                   </div>
 
                   <ListesNonLues listes={listes} />
+                  {ficheAvecArbre && <ListesNonLues listes={{ nonLues: arbresNonLus, enCours: false, reessayer: () => { setArbresNonLus([]); setArbres(null) } }} />}
 
                   {/* Row 2: Culture, Planche */}
                   <div className="grid gap-4 sm:grid-cols-2">

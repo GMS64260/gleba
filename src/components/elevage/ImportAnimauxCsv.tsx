@@ -18,6 +18,9 @@ import {
 import { peuventSeReproduire } from "@/lib/elevage/espece-base"
 import { ORIENTATIONS_PRODUCTION, type OrientationProduction } from "@/lib/validations/elevage-animal"
 import { signalerFromagesEcartes } from "@/lib/elevage/signalement-fromages"
+import { ListeRepliable } from "@/components/ui/liste-repliable"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
 
 type AnimalExistant = { id: number; identifiant: string | null; especeAnimale?: { id: string; nom: string } | null }
 
@@ -41,23 +44,13 @@ export function ImportAnimauxCsv({ especes, animauxExistants, onImported }: {
   // vendu ou abattu en était absent, donc invisible à la détection de doublon.
   // L'appariement doit voir TOUT le cheptel, on le recharge sans filtre.
   const [cheptelComplet, setCheptelComplet] = React.useState<AnimalExistant[] | null>(null)
-  React.useEffect(() => {
-    if (!open) return
-    let annule = false
-    ;(async () => {
-      try {
-        const res = await fetch('/api/elevage/animaux')
-        if (!res.ok) return
-        const json = await res.json()
-        if (!annule) {
-          setCheptelComplet((json.data as AnimalExistant[]).map((a) => ({ id: a.id, identifiant: a.identifiant, especeAnimale: a.especeAnimale })))
-        }
-      } catch {
-        // On retombe sur la liste du parent : dégradé, jamais bloquant.
-      }
-    })()
-    return () => { annule = true }
-  }, [open])
+  // Sans lui, un animal vendu ou incomplet serait créé une deuxième fois : l'import attend sa lecture.
+  const lectureCheptel = useListesDeChoix(React.useCallback((encoreUtile: () => boolean) => open ? lireListesDeChoix({
+    "animaux déjà enregistrés": {
+      url: '/api/elevage/animaux',
+      recevoir: (json) => setCheptelComplet(lignesDe<AnimalExistant>(json).map((a) => ({ id: a.id, identifiant: a.identifiant, especeAnimale: a.especeAnimale }))),
+    },
+  }, encoreUtile) : Promise.resolve([]), [open]))
   const cheptel = cheptelComplet ?? animauxExistants
   const [orientationParDefaut, setOrientationParDefaut] = React.useState<OrientationProduction | "">("")
 
@@ -262,8 +255,7 @@ export function ImportAnimauxCsv({ especes, animauxExistants, onImported }: {
                 <span>
                   {masquesNonApparies.length} animal(aux) à identifiant incomplet ne correspondent à
                   aucune ligne de ce fichier et resteront en attente :{" "}
-                  {masquesNonApparies.slice(0, 8).map((m) => m.identifiant).join(", ")}
-                  {masquesNonApparies.length > 8 ? "…" : ""}
+                  <ListeRepliable elements={masquesNonApparies} limite={8} nom="animaux" separateur=", ">{(m) => m.identifiant}</ListeRepliable>
                 </span>
               </p>
             )}
@@ -276,7 +268,8 @@ export function ImportAnimauxCsv({ especes, animauxExistants, onImported }: {
             {invalides.length > 0 && <div className="text-red-700 space-y-1">{invalides.slice(0, 10).map((x) => <p key={x.index}>Ligne {x.index} : {x.issues.join(" ; ")}.</p>)}{invalides.length > 10 && <p>… et {invalides.length - 10} autre(s) ligne(s) à corriger.</p>}</div>}
             <div className="max-h-52 overflow-auto"><table className="w-full text-xs"><thead><tr><th className="text-left">Ligne</th><th className="text-left">Espèce</th><th className="text-left">Identifiant</th><th className="text-left">Nom</th><th className="text-left">Race</th>{modeMaj && <th className="text-left">Action</th>}</tr></thead><tbody>{analyses.slice(0, 20).map((a) => <tr key={a.index} className="border-t"><td>{a.index}</td><td>{a.espece?.nom ?? a.row.espece}</td><td>{a.row.identifiant || "—"}</td><td>{a.row.nom || "—"}</td><td>{a.row.race || "—"}</td>{modeMaj && <td>{a.issues.length ? "—" : a.completeMasque ? `complète ${a.masqueApparie?.identifiant}` : a.maj ? "mise à jour" : "création"}</td>}</tr>)}</tbody></table></div>
           </div>}
-          <div className="flex justify-end"><Button onClick={submit} disabled={loading || !rows.length || invalides.length > 0}>{loading ? "Import en cours…" : `Importer ${rows.length || ""}`}</Button></div>
+          <ListesNonLues listes={lectureCheptel} suite="Relancez la lecture avant d’importer : un animal déjà enregistré serait créé une deuxième fois." />
+          <div className="flex justify-end"><Button onClick={submit} disabled={loading || !rows.length || invalides.length > 0 || lectureCheptel.enCours || lectureCheptel.nonLues.length > 0}>{loading ? "Import en cours…" : `Importer ${rows.length || ""}`}</Button></div>
         </div>
       </DialogContent>
     </Dialog>

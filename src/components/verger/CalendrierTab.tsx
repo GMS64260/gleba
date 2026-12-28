@@ -46,6 +46,8 @@ import {
   ChevronDown,
   ChevronRight,
 } from "lucide-react"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
+import { useDevise } from "@/hooks/use-devise"
 import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { EchecChargement } from "./EchecChargement"
@@ -60,11 +62,11 @@ import { LienCible } from "@/components/verger/ChoixCible"
 import { ApresRecolteDialog } from "@/components/verger/ApresRecolteDialog"
 import { LotADecider } from "@/components/verger/LotADecider"
 import { PreparerSaisonDialog } from "@/components/verger/PreparerSaisonDialog"
-import { useDecisionsReportees } from "@/hooks/use-decisions-reportees"
+import { cleDecision, useDecisionsReportees } from "@/hooks/use-decisions-reportees"
 import { libellePoidsBois, libelleVolumeBois } from "@/lib/verger/production-bois"
-import { formatNombre } from "@/lib/format-utils"
+import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
 import { confirmDialog } from "@/lib/global-dialog"
-import { effectifLot, libelleParcelles, lotsParSaison, regrouperOperations, type LotOperations } from "@/lib/verger/lots-operations"
+import { cleLotOperation, effectifLot, libelleParcelles, lotsParSaison, regrouperOperations, type LotOperations } from "@/lib/verger/lots-operations"
 import {
   debutDeJour,
   statutOperationArbre,
@@ -287,6 +289,7 @@ function LotCard({
 
 export function CalendrierTab({ year }: CalendrierTabProps) {
   const peutEcrire = usePeutEcrire()
+  const devise = useDevise()
   const { toast } = useToast()
   const [data, setData] = React.useState<DashboardArbresData | null>(null)
   const [loading, setLoading] = React.useState(true)
@@ -299,9 +302,19 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   // D365 — le calendrier mensuel charge ses propres opérations : il est relu
   // après chaque validation faite depuis les listes, sinon il gardait « À faire ».
   const [versionCalendrier, setVersionCalendrier] = React.useState(0)
-  const [echec, setEchec] = React.useState({ chiffres: false, operations: false })
+  const [echec, setEchec] = React.useState({ chiffres: false, operations: false, arbres: false })
   const [tentative, setTentative] = React.useState(0)
   const reessayer = () => setTentative((n) => n + 1)
+  // Une récolte pesée depuis cet écran compte aussitôt dans les chiffres de l'année affichée.
+  const nouvelleLecture = useDerniereDemande()
+  const relireChiffres = React.useCallback(async () => {
+    const estActuelle = nouvelleLecture()
+    const res = await fetch(`/api/arbres/stats?year=${year}`).catch(() => null)
+    const chiffres = res?.ok ? await res.json().catch(() => null) : null
+    if (!estActuelle()) return
+    if (chiffres) setData(chiffres)
+    setEchec((e) => ({ ...e, chiffres: !chiffres }))
+  }, [year, nouvelleLecture])
   // Une opération cochée ou décochée dans la grille quitte ou rejoint les
   // listes : on les relit, la dernière lecture demandée l'emporte.
   const lectureOperations = React.useRef(0)
@@ -327,6 +340,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   React.useEffect(() => {
     // Année changée pendant la lecture : ses chiffres ne s'affichent pas sous la nouvelle.
     let perimee = false
+    nouvelleLecture()
     async function fetchData() {
       const lecture = ++lectureOperations.current
       setLoading(true)
@@ -339,7 +353,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
 
         if (perimee) return
         const recente = lecture === lectureOperations.current
-        setEchec((e) => ({ chiffres: !statsRes.ok, operations: recente ? !opsRes.ok : e.operations }))
+        setEchec((e) => ({ chiffres: !statsRes.ok, operations: recente ? !opsRes.ok : e.operations, arbres: !arbresRes.ok }))
         if (statsRes.ok) {
           const chiffres = await statsRes.json()
           if (perimee) return
@@ -371,14 +385,14 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           setEspecesUtilisateur([...paires.values()])
         }
       } catch {
-        if (!perimee) setEchec({ chiffres: true, operations: true })
+        if (!perimee) setEchec({ chiffres: true, operations: true, arbres: true })
       } finally {
         if (!perimee) setLoading(false)
       }
     }
     fetchData()
     return () => { perimee = true }
-  }, [year, tentative])
+  }, [year, tentative, nouvelleLecture])
 
   // Trois lots, dérivés d'une seule règle de statut partagée avec le briefing
   // et les autres écrans. `aujourdhui` est figé au rendu : recalculer minuit à
@@ -413,7 +427,11 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     }
   }, [operations])
   const { reportes, reporter } = useDecisionsReportees()
-  const [aDeciderPlusTard, aDeciderMaintenant] = [lotsADecider.filter((l) => reportes.has(l.cle)), lotsADecider.filter((l) => !reportes.has(l.cle))]
+  const { aDeciderPlusTard, aDeciderMaintenant } = React.useMemo(() => {
+    const propositions = lotsADecider.flatMap((l) => l.operations)
+    const plusTard = (o: OperationArbre) => reportes.has(cleLotOperation(o)) || reportes.has(cleDecision(o.id))
+    return { aDeciderPlusTard: regrouperOperations(propositions.filter(plusTard)), aDeciderMaintenant: regrouperOperations(propositions.filter((o) => !plusTard(o))) }
+  }, [lotsADecider, reportes])
   const [saisonOuverte, setSaisonOuverte] = React.useState(false)
   const [recolteOp, setRecolteOp] = React.useState<(OperationArbre & { date: string }) | null>(null)
 
@@ -429,8 +447,8 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   // rapprochés partaient tous les deux.
   const traitementEnCours = React.useRef(false)
   const traiterLot = React.useCallback(
-    async (lot: Lot, action: "fait" | "solder" | "planifier" | "ecarter") => {
-      if (traitementEnCours.current) return
+    async (lot: Lot, action: "fait" | "solder" | "planifier" | "ecarter"): Promise<boolean> => {
+      if (traitementEnCours.current) return false
       // Un traitement de lot d'arbres se note un par un : chacun a sa ligne au registre.
       const auRegistre = action === "fait" ? lot.operations.filter(estTraitementDeLotPrevu) : []
       const aTraiter = lot.operations.filter((operation) => !auRegistre.includes(operation))
@@ -439,13 +457,13 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       if (aTraiter.length === 0) {
         if (auRegistre.length === 1) demanderRegistre(auRegistre[0])
         else toast({ title: "Un traitement par lot d’arbres", description: resteAuRegistre })
-        return
+        return false
       }
       traitementEnCours.current = true
       const ids = aTraiter.map((operation) => operation.id)
       setEnCours(`${lot.cle}:${action}`)
       try {
-        if (action === "fait" && !(await confirmerAvantEcheance(aTraiter))) return
+        if (action === "fait" && !(await confirmerAvantEcheance(aTraiter))) return false
         const res = await fetch("/api/arbres/operations/bulk", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -465,18 +483,20 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           title: `${count} ${TITRES_ACTION[action][count > 1 ? 1 : 0]}`,
           description:
             action === "solder"
-              ? "Conservées comme non réalisées cette saison ; elles reviendront à la prochaine fenêtre."
-              : action === "ecarter" ? "Le calendrier les proposera de nouveau la saison prochaine."
+              ? "Conservées comme non réalisées. « Préparer la saison » proposera celles de l’an prochain."
+              : action === "ecarter" ? "« Préparer la saison » les proposera de nouveau l’an prochain."
               : recoltes && ids.length > 1 ? "Aucun poids n’est entré en stock : pesez chaque récolte depuis l’onglet Opérations."
               : resteAuRegistre,
         })
         if (recoltes && ids.length === 1) setRecolteOp({ ...aTraiter[0], fait: true, date: todayLocalISO() })
+        return true
       } catch (err) {
         toast({
           variant: "destructive",
           title: "Traitement impossible",
           description: err instanceof Error ? err.message : undefined,
         })
+        return false
       } finally {
         setEnCours(null)
         traitementEnCours.current = false
@@ -587,7 +607,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     <div className="space-y-6">
       <DelaiTraitementDialog operation={delaiOp} onClose={() => setDelaiOp(null)} />
       {traitementFait}
-      <ApresRecolteDialog operation={recolteOp} onClose={() => setRecolteOp(null)} />
+      <ApresRecolteDialog operation={recolteOp} onClose={() => setRecolteOp(null)} onChange={() => void relireChiffres()} />
       <PreparerSaisonDialog ouvert={saisonOuverte} onClose={() => setSaisonOuverte(false)} onFait={() => { void relireOperations(); setVersionCalendrier((v) => v + 1) }} />
       {/* Stats Cards */}
       {echec.chiffres ? <EchecChargement message={`Les chiffres du verger en ${year} n’ont pas pu être chargés.`} onReessayer={reessayer} /> : (
@@ -691,7 +711,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           <CardContent className="pb-3 px-4">
             <p className={`text-xs ${kpiSubtleClass("revenu")}`}>
               {data?.stats.productionBoisAnnee && data.stats.productionBoisKg ? `+ ${libellePoidsBois(data.stats.productionBoisKg)} sans volume · ` : ""}
-              {data?.stats.venteBoisAnnee ? `${formatNombre(data.stats.venteBoisAnnee, 2)} EUR vendus` : "Aucune vente"}
+              {data?.stats.venteBoisAnnee ? `${devise === null ? "—" : formatMontantDevise(data.stats.venteBoisAnnee, devise)} vendus` : "Aucune vente"}
             </p>
           </CardContent>
         </Card>
@@ -839,9 +859,10 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       )}
 
       {/* Calendrier des operations */}
-      <VergerCalendarView year={year} rafraichir={versionCalendrier} onToggleFait={relireOperations} />
+      <VergerCalendarView year={year} rafraichir={versionCalendrier} onToggleFait={relireOperations} onRecoltes={relireChiffres} />
 
       {/* Calendrier d'entretien par espece */}
+      {echec.arbres && <EchecChargement message="Les arbres n’ont pas pu être chargés : la frise d’entretien et les arbres à surveiller manquent." onReessayer={reessayer} />}
       {especesUtilisateur.length > 0 && (
         <Card>
           <CardHeader className="pb-2">
@@ -1057,7 +1078,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
             </CardHeader>
             <CardContent className="space-y-2">
               {aDeciderMaintenant.map((lot) => (
-                <LotADecider key={lot.cle} lot={lot} enCours={enCours} onDecider={traiterLot} onReporter={() => reporter(lot.cle, true)} />
+                <LotADecider key={lot.cle} lot={lot} enCours={enCours} onDecider={traiterLot} onReporter={reporter} />
               ))}
               {aDeciderPlusTard.length > 0 && (
                 <details className="rounded-lg border border-lin-doux">
@@ -1122,8 +1143,8 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                 {compteurs.depassees > 1 ? "opérations sont hors saison" : "opération est hors saison"}{" "}
                 et ne {compteurs.depassees > 1 ? "sont" : "est"} plus réalisable
                 {compteurs.depassees > 1 ? "s" : ""} cette année. Masquée
-                {compteurs.depassees > 1 ? "s" : ""} des tâches ; elle
-                {compteurs.depassees > 1 ? "s reviendront" : " reviendra"} à la prochaine fenêtre.
+                {compteurs.depassees > 1 ? "s" : ""} des tâches ; « Préparer la saison »
+                proposera celle{compteurs.depassees > 1 ? "s" : ""} de l’an prochain.
               </p>
               <div className="flex flex-wrap items-center gap-1">
                 <Button

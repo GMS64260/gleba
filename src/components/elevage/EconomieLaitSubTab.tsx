@@ -13,7 +13,8 @@ import { useAnneeSousOnglet } from "@/hooks/use-annee-sous-onglet"
 import { Euro, TrendingUp, Milk, FileText, Info } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { formatNombre } from "@/lib/format-utils"
+import { formatMontantDevise, formatNombre, symboleDevise } from "@/lib/format-utils"
+import { useDevise } from "@/hooks/use-devise"
 
 type Economie = {
   annee: number
@@ -55,10 +56,10 @@ type Economie = {
   piecesEcartees?: { factureId: number; numero: string | null; type: string; motif: string; typesFromage?: string[] }[]
 }
 
-const eur = (v: number | null | undefined, digits = 0) =>
-  v == null ? "—" : `${v.toLocaleString("fr-FR", { minimumFractionDigits: digits, maximumFractionDigits: digits })} €`
-
 export function EconomieLaitSubTab({ year }: { year?: number } = {}) {
+  const devise = useDevise()
+  const symbole = devise === null ? "—" : symboleDevise(devise)
+  const montant = (v: number | null | undefined, decimales = 0) => v == null || devise === null ? "—" : formatMontantDevise(v, devise, decimales)
   const { annee, setAnnee, annees } = useAnneeSousOnglet(year)
   const [data, setData] = React.useState<Economie | null>(null)
   const [loading, setLoading] = React.useState(true)
@@ -158,26 +159,26 @@ export function EconomieLaitSubTab({ year }: { year?: number } = {}) {
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <KpiTile
                   label="MCA (marge / coût alim.)"
-                  value={eur(i.mca)}
-                  sub={i.mcaPour1000L != null ? `${eur(i.mcaPour1000L)} / 1000 L` : undefined}
+                  value={montant(i.mca)}
+                  sub={i.mcaPour1000L != null ? `${montant(i.mcaPour1000L)} / 1000 L` : undefined}
                   tone={i.mca >= 0 ? "good" : "bad"}
                   icon={<TrendingUp className="h-3.5 w-3.5" />}
                 />
                 <KpiTile
                   label="Coût alim. / litre"
-                  value={i.coutAlimentaireLitre != null ? `${formatNombre(i.coutAlimentaireLitre, 3)} €` : "—"}
-                  sub={i.coutRevientLitre != null ? `revient : ${formatNombre(i.coutRevientLitre, 3)} €/L` : undefined}
+                  value={i.coutAlimentaireLitre != null ? `${formatNombre(i.coutAlimentaireLitre, 3)} ${symbole}` : "—"}
+                  sub={i.coutRevientLitre != null ? `revient : ${formatNombre(i.coutRevientLitre, 3)} ${symbole}/L` : undefined}
                   tone="neutral"
                 />
                 <KpiTile
                   label="Prix moyen valorisé"
-                  value={i.prixMoyenLitreValorise != null ? `${formatNombre(i.prixMoyenLitreValorise, 3)} €/L` : "—"}
+                  value={i.prixMoyenLitreValorise != null ? `${formatNombre(i.prixMoyenLitreValorise, 3)} ${symbole}/L` : "—"}
                   tone="neutral"
                 />
                 <KpiTile
                   label="Marge nette"
-                  value={eur(i.marge)}
-                  sub={`valorisation ${eur(i.valorisation)}`}
+                  value={montant(i.marge)}
+                  sub={`valorisation ${montant(i.valorisation)}`}
                   tone={i.marge >= 0 ? "good" : "bad"}
                 />
               </div>
@@ -199,18 +200,18 @@ export function EconomieLaitSubTab({ year }: { year?: number } = {}) {
                   <div className="flex items-center gap-2 text-sm font-semibold text-slate-700 mb-2">
                     <TrendingUp className="h-4 w-4 text-emerald-600" /> Valorisation
                   </div>
-                  <Ligne label="Ventes fromage" value={eur(data.valorisation.fromage)} />
-                  <Ligne label="Ventes lait cru" value={eur(data.valorisation.laitCru)} />
-                  <Ligne label="Lait livré (laiterie)" value={eur(data.valorisation.laitLivre)} />
-                  <Ligne label="Total" value={eur(i.valorisation)} strong />
+                  <Ligne label="Ventes fromage" value={montant(data.valorisation.fromage)} />
+                  <Ligne label="Ventes lait cru" value={montant(data.valorisation.laitCru)} />
+                  <Ligne label="Lait livré (laiterie)" value={montant(data.valorisation.laitLivre)} />
+                  <Ligne label="Total" value={montant(i.valorisation)} strong />
                 </div>
                 <div className="rounded-lg border p-4">
                   <div className="flex items-center gap-2 text-sm font-semibold text-slate-700 mb-2">
                     <Euro className="h-4 w-4 text-red-600" /> Coûts affectés
                   </div>
-                  <Ligne label="Alimentaire" value={eur(data.couts.alimentaire)} />
-                  <Ligne label="Sanitaire" value={eur(data.couts.sanitaire)} />
-                  <Ligne label="Total" value={eur(i.coutTotal)} strong />
+                  <Ligne label="Alimentaire" value={montant(data.couts.alimentaire)} />
+                  <Ligne label="Sanitaire" value={montant(data.couts.sanitaire)} />
+                  <Ligne label="Total" value={montant(i.coutTotal)} strong />
                 </div>
               </div>
 
@@ -247,9 +248,9 @@ export function EconomieLaitSubTab({ year }: { year?: number } = {}) {
                               {f.rendementKgParL != null ? `${formatNombre(f.rendementKgParL * 100, 1)} %` : "—"}
                             </td>
                             <td className="p-2 text-right text-slate-600">{f.litresParKg != null ? formatNombre(f.litresParKg, 2) : "—"}</td>
-                            <td className="p-2 text-right">{eur(f.ca)}</td>
+                            <td className="p-2 text-right">{montant(f.ca)}</td>
                             <td className="p-2 text-right font-semibold">
-                              {f.prixMoyenKg != null ? eur(f.prixMoyenKg, 2) : "—"}
+                              {f.prixMoyenKg != null ? montant(f.prixMoyenKg, 2) : "—"}
                               {f.prixMoyenKg != null && f.poidsVenduEstime && <span className="ml-1 text-xs text-muted-foreground" title="Poids vendu estimé à partir du poids moyen des pièces du lot.">est.</span>}
                             </td>
                           </tr>
@@ -261,7 +262,7 @@ export function EconomieLaitSubTab({ year }: { year?: number } = {}) {
                 {i.coutRevientKgFromage != null && (
                   <p className="text-xs text-slate-500 mt-2">
                     Coût de revient moyen du kg de fromage (coûts alloués au prorata des litres transformés) :{" "}
-                    <span className="font-semibold text-slate-700">{eur(i.coutRevientKgFromage, 2)}/kg</span>
+                    <span className="font-semibold text-slate-700">{montant(i.coutRevientKgFromage, 2)}/kg</span>
                     {i.rendementFromager != null && (
                       <> · rendement global {formatNombre(i.rendementFromager * 100, 1)} %{i.litresParKgFromage != null && ` (${formatNombre(i.litresParKgFromage, 3)} L/kg)`}</>
                     )}

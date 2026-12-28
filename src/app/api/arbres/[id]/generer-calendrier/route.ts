@@ -71,7 +71,7 @@ export async function POST(
     if (saisiesPerdues === "refuser" && resultat.coutsPerdus.length > 0) {
       const exploitation = await prisma.exploitation.findUnique({ where: { userId: session!.user.id }, select: { devise: true, territoire: true } })
       return NextResponse.json({
-        error: "Des coûts saisis seraient effacés par ce recalcul.",
+        error: "Des travaux saisis seraient effacés par ce recalcul.",
         coutsPerdus: resultat.coutsPerdus,
         devise: deviseCouranteExploitation(exploitation),
       }, { status: 409 })

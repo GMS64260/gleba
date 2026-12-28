@@ -73,9 +73,11 @@ import {
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useToast } from "@/hooks/use-toast"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { lireConflitVersion, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
-import { formatNombre, demainLocalISO, todayLocalISO } from '@/lib/format-utils'
+import { formatNombre, demainLocalISO, symboleDevise, todayLocalISO } from '@/lib/format-utils'
+import { useDevise } from "@/hooks/use-devise"
 import { ImportAnimauxCsv } from './ImportAnimauxCsv'
 import {
   isValidIdentifiant,
@@ -194,6 +196,11 @@ interface RaceAnimaleOption {
   aptitudes?: string[]
 }
 
+const GRAVITE_SANITAIRE = { positif: 0, en_cours: 1, inconnu: 2, indemne: 3 }
+/** « Positif » se lit d'abord : le troisième statut d'un animal est replié. */
+const statutsParGravite = (statuts: Animal["statutsSanitairesStructures"] | undefined) =>
+  [...(statuts ?? [])].sort((a, b) => GRAVITE_SANITAIRE[a.statut] - GRAVITE_SANITAIRE[b.statut])
+
 const STATUT_COLORS: Record<string, string> = {
   actif: "bg-green-100 text-green-800",
   vendu: "bg-blue-100 text-blue-800",
@@ -274,11 +281,14 @@ export function AnimauxTab({ year = new Date().getFullYear() }: { year?: number 
 // ============================================================
 
 function AnimauxSubTab({ year }: { year: number }) {
+  const devise = useDevise()
+  const symbole = devise === null ? "—" : symboleDevise(devise)
   const { toast } = useToast()
   const searchInputRef = React.useRef<HTMLInputElement>(null)
   const [isLoading, setIsLoading] = React.useState(true)
   const [animaux, setAnimaux] = React.useState<Animal[]>([])
   const [nonCharge, setNonCharge] = React.useState(false)
+  const [choixNonLus, setChoixNonLus] = React.useState<string[]>([])
   // Ticket cmud1e386 — tout le cheptel, sorties comprises, pour les
   // sélecteurs de parents : la liste affichée suit le filtre de statut
   // (« actif » par défaut), et une chèvre morte n'y était plus proposable
@@ -429,12 +439,11 @@ function AnimauxSubTab({ year }: { year: number }) {
     ;(async () => {
       try {
         const res = await fetch(`/api/elevage/animaux/${numId}`)
-        if (res.ok) {
-          const { data } = await res.json()
-          if (data) handleEditAnimal(data)
-        }
-      } catch {
-        /* silencieux : l'utilisateur peut rouvrir via le pinceau de la ligne */
+        if (!res.ok) throw new Error(res.status === 404 ? "Cet animal n'existe plus." : "Réessayez depuis sa fiche.")
+        const { data } = await res.json()
+        handleEditAnimal(data)
+      } catch (e) {
+        toast({ variant: "destructive", title: "La fiche de l'animal n'a pas pu être ouverte", description: e instanceof TypeError ? "Réessayez depuis sa fiche." : (e as Error).message })
       } finally {
         cleanupUrl()
       }
@@ -476,6 +485,8 @@ function AnimauxSubTab({ year }: { year: number }) {
         fetch('/api/elevage/races'),
         filterStatut !== 'all' ? fetch('/api/elevage/animaux') : Promise.resolve(null),
       ])
+      if (!actuelle()) return
+      setChoixNonLus([...(especesRes.ok ? [] : ["espèces"]), ...(lotsRes.ok ? [] : ["lots"]), ...(parcellesRes.ok ? [] : ["parcelles"]), ...(racesRes.ok ? [] : ["races"])])
 
       if (animauxRes.ok) {
         const liste: Animal[] = (await animauxRes.json()).data
@@ -1051,7 +1062,7 @@ function AnimauxSubTab({ year }: { year: number }) {
           </SelectContent>
         </Select>
         <div className="text-sm text-muted-foreground ml-auto">
-          {filteredAnimaux.length} animal(aux)
+          {nonCharge ? "Cheptel non lu" : `${filteredAnimaux.length} animal(aux)`}
         </div>
         <a
           href={urlApercu("/api/elevage/inventaire-cheptel", "Inventaire du cheptel")}
@@ -1099,6 +1110,7 @@ function AnimauxSubTab({ year }: { year: number }) {
               <DialogDescription>{editingAnimalId ? `Édition de l'animal #${editingAnimalId}` : "Ajouter un animal individuel"}</DialogDescription>
             </DialogHeader>
             <form onSubmit={handleSubmit} noValidate onChange={() => setAnimalSubmitError(null)} className="space-y-4">
+              <ListesNonLues listes={{ nonLues: choixNonLus, enCours: isLoading, reessayer: () => void fetchData() }} suite="" />
               <div className="space-y-2">
                 <Label>Profil d&apos;élevage *</Label>
                 <Select
@@ -1497,7 +1509,7 @@ function AnimauxSubTab({ year }: { year: number }) {
                     <Badge className={STATUT_COLORS[animal.statut] || ""}>{labelStatutAnimal(animal.statut)}</Badge>
                   </div>
                   <div className="mt-2 flex flex-wrap gap-1">
-                    {animal.statutsSanitairesStructures?.slice(0, 2).map((statut) => (
+                    <ListeRepliable elements={statutsParGravite(animal.statutsSanitairesStructures)} limite={2} nom="statuts sanitaires">{(statut) => (
                       <Badge
                         key={statut.id}
                         variant="outline"
@@ -1505,10 +1517,12 @@ function AnimauxSubTab({ year }: { year: number }) {
                       >
                         {statut.maladie.nom} · {statut.statut === "en_cours" ? "en cours" : statut.statut}
                       </Badge>
-                    ))}
-                    {!animal.statutsSanitairesStructures?.length && animal.statutSanitaire.slice(0, 2).map((statut) => (
-                      <Badge key={statut} variant="outline">{statut}</Badge>
-                    ))}
+                    )}</ListeRepliable>
+                    {!animal.statutsSanitairesStructures?.length && (
+                      <ListeRepliable elements={animal.statutSanitaire} limite={2} nom="statuts sanitaires">{(statut) => (
+                        <Badge key={statut} variant="outline">{statut}</Badge>
+                      )}</ListeRepliable>
+                    )}
                     {!animal.statutsSanitairesStructures?.length && !animal.statutSanitaire.length && (
                       <Badge variant="outline" className="text-muted-foreground">Sanitaire inconnu</Badge>
                     )}
@@ -1873,7 +1887,7 @@ function AnimauxSubTab({ year }: { year: number }) {
             )}
             {abattageForm.destination === 'vente' && (
               <div className="space-y-2">
-                <Label>Prix de vente (€)</Label>
+                <Label>Prix de vente ({symbole})</Label>
                 <ChampNombre step="0.01" value={abattageForm.prixVente} onChange={(e) => setAbattageForm(f => ({ ...f, prixVente: e.target.value }))} placeholder="Prix total" />
               </div>
             )}
@@ -1920,7 +1934,7 @@ function AnimauxSubTab({ year }: { year: number }) {
                 <Input type="date" required max={demainLocalISO()} value={venteForm.date} onChange={(e) => setVenteForm(f => ({ ...f, date: e.target.value }))} />
               </div>
               <div className="space-y-2">
-                <Label>Prix de vente (€) *</Label>
+                <Label>Prix de vente ({symbole}) *</Label>
                 <ChampNombre step="0.01" value={venteForm.prixUnitaire} onChange={(e) => setVenteForm(f => ({ ...f, prixUnitaire: e.target.value }))} placeholder="0.00" />
               </div>
             </div>
@@ -2029,6 +2043,8 @@ function AnimauxSubTab({ year }: { year: number }) {
 // ============================================================
 
 function LotsSubTab() {
+  const devise = useDevise()
+  const symbole = devise === null ? "—" : symboleDevise(devise)
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [isLoading, setIsLoading] = React.useState(true)
@@ -2659,7 +2675,7 @@ function LotsSubTab() {
                         <ParcelleAssignButton lotId={lot.id} parcelles={parcelles} onAssigned={fetchData} />
                       )}
                     </TableCell>
-                    <TableCell className="text-right">{lot.prixAchatTotal != null ? `${formatNombre(lot.prixAchatTotal, 2)} €` : '-'}</TableCell>
+                    <TableCell className="text-right">{lot.prixAchatTotal != null ? `${formatNombre(lot.prixAchatTotal, 2)} ${symbole}` : '-'}</TableCell>
                     <TableCell><Badge className={STATUT_COLORS[lot.statut] || ''}>{labelStatutLot(lot.statut)}</Badge></TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
@@ -2847,7 +2863,7 @@ function LotsSubTab() {
             </div>
             {abatLotForm.destination === 'vente' && (
               <div className="space-y-2">
-                <Label>Prix de vente total (€)</Label>
+                <Label>Prix de vente total ({symbole})</Label>
                 <ChampNombre step="0.01" value={abatLotForm.prixVente} onChange={(e) => setAbatLotForm(f => ({ ...f, prixVente: e.target.value }))} />
               </div>
             )}

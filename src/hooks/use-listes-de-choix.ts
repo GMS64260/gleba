@@ -17,12 +17,15 @@ export function lignesDe<T>(json: unknown): T[] {
   return lignes as T[]
 }
 
+/** Panne à signaler. Un refus (403, module fermé à ce membre) est définitif : le réessayer n'y changerait rien. */
+export const lectureRatee = (reponse: Response) => !reponse.ok && reponse.status !== 403
+
 /** Lit chaque liste ; rend le nom de celles qui n'ont pas pu l'être. */
 export async function lireListesDeChoix(listes: Record<string, ListeDeChoix>, encoreUtile: () => boolean = () => true): Promise<string[]> {
   const echecs = await Promise.all(Object.entries(listes).map(async ([nom, { url, recevoir }]) => {
     try {
       const reponse = await fetch(url)
-      if (!reponse.ok) return nom
+      if (!reponse.ok) return lectureRatee(reponse) ? nom : null
       const json: unknown = await reponse.json()
       if (encoreUtile()) recevoir(json)
       return null
@@ -33,15 +36,19 @@ export async function lireListesDeChoix(listes: Record<string, ListeDeChoix>, en
   return echecs.filter((nom): nom is string => nom !== null)
 }
 
-/** `lire` doit être stable (`useCallback`) : une nouvelle fonction relance la lecture. */
-export function useListesDeChoix(lire: () => Promise<string[]>) {
+/**
+ * `lire` doit être stable (`useCallback`) : une nouvelle fonction relance la
+ * lecture. Une liste qui dépend d'un choix passe `encoreUtile` à
+ * `lireListesDeChoix` : la réponse du choix précédent ne se range plus.
+ */
+export function useListesDeChoix(lire: (encoreUtile: () => boolean) => Promise<string[]>) {
   const [nonLues, setNonLues] = React.useState<string[]>([])
   const [essai, setEssai] = React.useState(0)
   const [enCours, setEnCours] = React.useState(true)
   React.useEffect(() => {
     let actif = true
     setEnCours(true)
-    void lire().then((echecs) => {
+    void lire(() => actif).then((echecs) => {
       if (!actif) return
       setNonLues(echecs)
       setEnCours(false)

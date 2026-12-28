@@ -4,6 +4,7 @@ import {
   estActionnable,
   libelleCourtOperation,
   libelleFenetre,
+  reporteApresLaFenetre,
   statutOperationArbre,
 } from "./operation-arbre-statut"
 
@@ -97,6 +98,23 @@ describe("statutOperationArbre", () => {
     const jour = debutDeJour(new Date(2026, 7, 3, 18, 42))
     expect(jour.getHours()).toBe(0)
     expect(jour.getDate()).toBe(3)
+  })
+})
+
+// Revue du 2026-12-28 : passée sa fenêtre, une proposition restait « à décider » pour toujours.
+describe("proposition du calendrier et report", () => {
+  const proposition = { fait: false, aConfirmer: true, datePrevue: new Date(2026, 1, 10), fenetreDebut: new Date(2026, 1, 1), dateLimite: new Date(2026, 2, 31) }
+
+  it("se décide tant que sa fenêtre est ouverte, puis se solde avec elle", () => {
+    expect(statutOperationArbre(proposition, new Date(2026, 2, 31))).toBe("a_confirmer")
+    expect(statutOperationArbre(proposition, new Date(2026, 3, 1))).toBe("fenetre_depassee")
+    expect(statutOperationArbre({ ...proposition, fait: true }, new Date(2026, 3, 1))).toBe("faite")
+  })
+
+  it("reconnaît un jour choisi après la fenêtre, jamais son dernier jour", () => {
+    expect(reporteApresLaFenetre("2026-04-01", new Date(2026, 2, 31))).toBe(true)
+    expect(reporteApresLaFenetre("2026-03-31", new Date(2026, 2, 31))).toBe(false)
+    expect(reporteApresLaFenetre("2026-04-01", null)).toBe(false)
   })
 })
 

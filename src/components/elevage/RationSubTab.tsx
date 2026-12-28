@@ -36,6 +36,11 @@ import {
 import { symboleDevise, formatMontantDevise, formatNombre } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
+
+/** Nom de la liste des aliments dans « Listes non chargées ». */
+const ALIMENTS = "aliments"
 
 type Aliment = {
   id: string
@@ -130,15 +135,12 @@ export function RationSubTab() {
       .catch(() => {})
   }, [])
 
-  React.useEffect(() => {
-    Promise.all([
-      fetch("/api/elevage/aliments").then((r) => (r.ok ? r.json() : { data: [] })),
-      fetch("/api/elevage/lots?statut=actif").then((r) => (r.ok ? r.json() : { data: [] })),
-    ])
-      .then(([a, l]) => { setAliments(a.data || []); setLots(l.data || []) })
-      .finally(() => setLoading(false))
-    reloadRations()
-  }, [reloadRations])
+  // « Aucun aliment », « aucun plan enregistré » : seulement d'une liste lue.
+  const listes = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    [ALIMENTS]: { url: "/api/elevage/aliments", recevoir: (json) => setAliments(lignesDe<Aliment>(json)) },
+    "lots": { url: "/api/elevage/lots?statut=actif", recevoir: (json) => setLots(lignesDe<LotOption>(json)) },
+    "plans de ration": { url: "/api/elevage/rations", recevoir: (json) => setRations(lignesDe<RationEnregistree>(json)) },
+  }).finally(() => setLoading(false)), []))
 
   const chargerRation = (r: RationEnregistree) => {
     setEditingId(r.id)
@@ -281,6 +283,7 @@ export function RationSubTab() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
+        <ListesNonLues listes={listes} suite="" />
         {/* Plans de ration enregistrés */}
         {rations.length > 0 && (
           <div className="rounded-lg border p-3">
@@ -386,7 +389,7 @@ export function RationSubTab() {
         {/* Composition de la ration */}
         {loading ? (
           <div className="text-sm text-slate-500">Chargement des aliments…</div>
-        ) : alimentsRenseignes.length === 0 ? (
+        ) : listes.nonLues.includes(ALIMENTS) ? null : alimentsRenseignes.length === 0 ? (
           <div className="text-sm text-slate-500 bg-amber-50 border border-amber-200 p-3 rounded flex gap-2">
             <Info className="h-4 w-4 flex-shrink-0 mt-0.5" />
             {estRuminant

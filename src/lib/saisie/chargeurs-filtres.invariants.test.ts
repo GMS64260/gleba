@@ -13,8 +13,8 @@ const IDENTITES = ["toast", "id", "especeId", "plancheId", "isAuthenticated", "b
 const GARDES = /\b(actuelle|estActuelle|signal|numero|demande|tour|seq|requete|requestId|annule|cancelled|ignore)\b/
 // Un effet se garde aussi par une variable que son nettoyage bascule.
 const GARDES_EFFET = /\b(actuelle|estActuelle|signal|numero|demande|tour|seq|requete|requestId|annule|cancelled|ignore|actif|active|vivant|monte|mounted|courant|perime|perimee|depassee)\b/
-// Ouverture d'une fenêtre, nouvel essai, formulaire : la question posée au serveur reste la même.
-const IDENTITES_EFFET = [...IDENTITES, "router", "form", "open", "connecte", "tentative", "tentativeRecoltes", "recolteId", "versionFiche", "reload", "reloadVarietes", "familles.length", "checked", "status", "pathname"]
+// Ouverture d'une fenêtre, nouvel essai, formulaire, lecture des listes de choix : la question posée au serveur reste la même.
+const IDENTITES_EFFET = [...IDENTITES, "lireListes", "router", "form", "open", "connecte", "tentative", "tentativeRecoltes", "recolteId", "versionFiche", "reload", "reloadVarietes", "familles.length", "checked", "status", "pathname"]
 
 const fichiers = (dossier: string): string[] => readdirSync(dossier, { withFileTypes: true }).flatMap((e) =>
   e.isDirectory() ? fichiers(join(dossier, e.name)) : e.name.endsWith(".tsx") && !e.name.includes(".test.") ? [join(dossier, e.name)] : [])

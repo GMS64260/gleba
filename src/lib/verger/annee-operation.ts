@@ -22,6 +22,7 @@
  */
 
 import { anneeCivile } from "@/lib/jour-civil"
+import { statutOperationArbre } from "@/lib/operation-arbre-statut"
 
 export interface OperationArbreDatee {
   fait: boolean
@@ -73,9 +74,9 @@ type EtatOperation = { fait: boolean; abandonneeLe?: Date | string | null; aConf
 export const resteAFaire = (op: EtatOperation): boolean =>
   !op.fait && !op.abandonneeLe && !op.aConfirmer
 
-/** Proposée par le calendrier, pas encore décidée. */
-export const resteADecider = (op: EtatOperation): boolean =>
-  !op.fait && !op.abandonneeLe && op.aConfirmer === true
+/** Proposée par le calendrier, pas encore décidée, et dont la fenêtre n'est pas refermée. */
+export const resteADecider = (op: EtatOperation & Parameters<typeof statutOperationArbre>[0]): boolean =>
+  statutOperationArbre(op) === "a_confirmer"
 
 /** Coût des opérations listées : total, part réalisée, part prévue. Une opération soldée ne coûtera rien. */
 export function resumeCoutOperations(

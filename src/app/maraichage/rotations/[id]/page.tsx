@@ -36,6 +36,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
+import { lignesDe, lireListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { decoderSegment } from "@/lib/segment-adresse"
 import { nomAffichableItpAvecFenetre } from "@/lib/itp-label"
 import { confirmDialog } from "@/lib/global-dialog"
@@ -116,14 +118,20 @@ export default function EditRotationPage() {
     name: "details",
   })
 
+  // Non lus, les itinéraires se disent et se relancent, sans fermer la fiche.
+  const [listesNonLues, setListesNonLues] = React.useState<string[]>([])
+  const lireItps = React.useCallback(() => lireListesDeChoix({
+    "itinéraires techniques": { url: "/api/itps?pageSize=1000&applicable=1&sortBy=confiance", recevoir: (json) => setItps(lignesDe<ITP>(json)) },
+  }).then(setListesNonLues), [])
+
   // Charger les données
   React.useEffect(() => {
     async function loadData() {
       try {
-        const [itpsRes, rotationRes, planchesRes] = await Promise.all([
-          fetch("/api/itps?pageSize=1000&applicable=1&sortBy=confiance"),
+        const [rotationRes, planchesRes] = await Promise.all([
           fetch(`/api/rotations/${encodeURIComponent(id)}`),
           fetch("/api/planches?pageSize=500"),
+          lireItps(),
         ])
 
         setPlanchesIllisibles(!planchesRes.ok)
@@ -131,11 +139,6 @@ export default function EditRotationPage() {
           const planchesData = await planchesRes.json()
           const planchesList = (planchesData?.data || []) as typeof allPlanches
           setAllPlanches(planchesList)
-        }
-
-        if (itpsRes.ok) {
-          const itpsData = await itpsRes.json()
-          setItps(itpsData.data)
         }
 
         if (!rotationRes.ok) {
@@ -170,7 +173,7 @@ export default function EditRotationPage() {
       }
     }
     loadData()
-  }, [id, form, toast, router, versionFiche])
+  }, [id, form, toast, router, versionFiche, lireItps])
 
   // Planches rattachées telles que le serveur les a rendues en dernier. Seules
   // les cases changées depuis partent : deux onglets qui cochent chacun une
@@ -428,6 +431,7 @@ export default function EditRotationPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
+                <ListesNonLues listes={{ nonLues: listesNonLues, enCours: false, reessayer: () => void lireItps() }} />
                 {fields.map((field, index) => (
                   <div key={field.id} className="flex items-center gap-2 p-3 bg-slate-50 rounded-lg sm:gap-4">
                     <Badge variant="outline" className="shrink-0">

@@ -18,6 +18,9 @@
 import type { Prisma } from "@prisma/client"
 import prisma from "@/lib/prisma"
 import { findTreeCareProfile, generateCareOperations, type TreeCareProfile } from "@/lib/tree-care-calendar"
+import { sansTravauxFaits, type TravailFait } from "./recalcul-calendrier"
+
+type GesteCalendrier = ReturnType<typeof generateCareOperations>[number]
 
 export interface ArbreCalendrier {
   id: number
@@ -61,13 +64,16 @@ export function jourDePlantation(datePlantation: Date | null | undefined): Date 
  *
  * Sans année demandée, l'année est celle du plancher : celle de la plantation
  * si elle est à venir, sinon l'année en cours. `maintenant` sert aux tests.
+ *
+ * `refermees` : gestes de l'année que le plancher « aujourd'hui » écarte. Rien
+ * n'en naît, mais leur ligne déjà au calendrier n'est pas de trop pour autant.
  */
 export function planCalendrierEntretien(
   profile: TreeCareProfile,
   arbre: ArbreCalendrier,
   userId: string,
   options: { annee?: number | null; maintenant?: Date } = {},
-): { annee: number; operations: ReturnType<typeof generateCareOperations> } {
+): { annee: number; operations: GesteCalendrier[]; refermees: GesteCalendrier[] } {
   const aujourdhui = debutDuJour(options.maintenant ?? new Date())
   const anneeDemandee = options.annee ?? null
 
@@ -77,11 +83,13 @@ export function planCalendrierEntretien(
   if (plantation && (!plancher || plantation > plancher)) plancher = plantation
 
   const annee = anneeDemandee ?? (plancher ?? aujourdhui).getFullYear()
-  let operations = generateCareOperations(profile, annee, arbre.id, userId, arbre.variete, plancher)
-  if (arbre.productif === false) {
-    operations = operations.filter((op) => op.type !== "recolte")
-  }
-  return { annee, operations }
+  const gestesDepuis = (jour: Date | null) =>
+    generateCareOperations(profile, annee, arbre.id, userId, arbre.variete, jour)
+      .filter((op) => arbre.productif !== false || op.type !== "recolte")
+  const operations = gestesDepuis(plancher)
+  const refermees = gestesDepuis(plantation).filter((op) => !operations.some((o) =>
+    o.type === op.type && o.description === op.description && o.fenetreDebut.getTime() === op.fenetreDebut.getTime()))
+  return { annee, operations, refermees }
 }
 
 /**
@@ -90,12 +98,15 @@ export function planCalendrierEntretien(
  * (ticket cmsofzh0w : un Châtaignier FORESTIER ne doit pas hériter du
  * calendrier fruitier).
  *
+ * `faitsDansLeLot` : travaux que l'arbre a déjà reçus dans le lot dont il sort.
+ *
  * Retourne `true` si au moins une opération a été créée.
  */
 export async function genererCalendrierEntretien(
   arbre: ArbreCalendrier & { espece: string | null; type: string; etat?: string | null },
   userId: string,
   db: Pick<Prisma.TransactionClient, "operationArbre"> = prisma,
+  faitsDansLeLot: readonly TravailFait[] = [],
 ): Promise<boolean> {
   // Arbre saisi déjà mort (historique) : aucun travail à lui prévoir.
   if (!arbre.espece || arbre.etat === "mort") return false
@@ -103,7 +114,7 @@ export async function genererCalendrierEntretien(
   const profile = findTreeCareProfile(arbre.espece, arbre.type)
   if (!profile) return false
 
-  const { operations } = planCalendrierEntretien(profile, arbre, userId)
+  const operations = sansTravauxFaits(planCalendrierEntretien(profile, arbre, userId).operations, faitsDansLeLot)
   if (operations.length === 0) return false
 
   await db.operationArbre.createMany({ data: operations })

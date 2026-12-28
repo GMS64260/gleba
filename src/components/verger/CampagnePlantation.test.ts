@@ -28,7 +28,7 @@ beforeEach(() => {
     if (options?.method === "POST") return Response.json(etape(9, "plantation", "Plantation"), { status: 201 })
     if (options?.method === "PUT") return Response.json({})
     if (String(url) === "/api/arbres/campagnes/17") {
-      return Response.json({ id: 17, nom: "Verger", typeFormation: "verger", nature: "regarnissage", statut: "planifiee", tauxReprise: null, datePlantationReelle: null, etapes, observations: [] })
+      return Response.json({ id: 17, nom: "Verger", typeFormation: "verger", nature: "regarnissage", statut: "planifiee", tauxReprise: null, datePlantationReelle: null, etapes, observations: [], lignes: [] })
     }
     return Response.json([])
   })

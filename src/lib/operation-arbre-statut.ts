@@ -12,7 +12,8 @@
  * Règle : un retard n'existe que face à une échéance FERME (`dateLimite` null,
  * c'est-à-dire une saisie manuelle où l'utilisateur a choisi une date). Une
  * opération générée porte une fenêtre ; elle est à faire pendant, dépassée
- * après, jamais « en retard ».
+ * après, jamais « en retard ». Repoussée par la personne après sa fenêtre,
+ * elle perd sa fin de fenêtre : le jour choisi devient son échéance.
  */
 
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
@@ -20,7 +21,7 @@ import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
 export type StatutOperationArbre =
   | "faite"
   | "soldee"
-  /** Proposé par le référentiel, pas encore décidé : ni retard, ni travail prévu. */
+  /** Proposé par le référentiel, pas encore décidé et encore faisable : ni retard, ni travail prévu. */
   | "a_confirmer"
   | "a_faire"
   | "a_venir"
@@ -55,7 +56,6 @@ export function statutOperationArbre(
 ): StatutOperationArbre {
   if (operation.fait) return "faite"
   if (versDate(operation.abandonneeLe)) return "soldee"
-  if (operation.aConfirmer) return "a_confirmer"
 
   // Comparaison en JOURS CIVILS, pas en instants. Une date prévue saisie à la
   // main est stockée à minuit UTC, une date générée à minuit local : comparée
@@ -66,6 +66,7 @@ export function statutOperationArbre(
   const limite = versDate(operation.dateLimite)
   const jourLimite = limite ? jourCivilStocke(limite) : null
   if (jourLimite && jourLimite < jour) return "fenetre_depassee"
+  if (operation.aConfirmer) return "a_confirmer"
 
   const prevue = versDate(operation.datePrevue)
   const jourPrevu = prevue ? jourCivilStocke(prevue) : null
@@ -87,6 +88,12 @@ export function prevuePlusTard(operation: OperationArbreStatutInput, aujourdhui:
   const debut = versDate(operation.fenetreDebut)
   const jourDebut = debut ? jourCivilStocke(debut) : null
   return !(jourDebut && jourDebut <= jourLocalISO(aujourdhui))
+}
+
+/** Jour choisi après la fin de la fenêtre : il devient l'échéance, sinon le travail serait « hors saison » le jour même où il est prévu. */
+export function reporteApresLaFenetre(datePrevue: Date | string | null | undefined, dateLimite: Date | string | null | undefined): boolean {
+  const [prevu, limite] = [versDate(datePrevue), versDate(dateLimite)].map((d) => (d ? jourCivilStocke(d) : null))
+  return !!prevu && !!limite && prevu > limite
 }
 
 /** Les statuts qui demandent une action aujourd'hui. */

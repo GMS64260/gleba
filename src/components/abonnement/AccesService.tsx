@@ -26,11 +26,13 @@ function GardeApercuVitrine({ children, refus }: { children: ReactNode; refus: R
 export function GardePageService({ children }: { children: ReactNode }) {
   const { data: session } = useSession()
   const pathname = usePathname()
-  const { acces, erreur } = useAccesService()
+  const { acces } = useAccesService()
   // Seules les surfaces applicatives sont concernées ; la vitrine reste publique.
   const protege = PAGES_PROTEGEES.test(pathname) || pathname === "/boutique"
-  if (!session?.user || !protege) return <>{children}</>
-  if (!acces) return <main className="mx-auto max-w-3xl px-4 py-10"><p role="status">{erreur ? "Votre accès n’est pas disponible. Actualisez la page pour réessayer." : "Vérification de votre accès…"}</p></main>
+  // Accès pas encore lu : la page reste en place. La retirer pendant la vérification puis la
+  // remettre la chargeait deux fois, et perdait les liens à ouverture unique (`?replanter=`,
+  // `?noter=`). Le vrai refus est au serveur ; cet écran l'explique, une fois l'accès connu.
+  if (!session?.user || !protege || !acces) return <>{children}</>
   // Abonnements désactivés ou accès complet à vie : aucune page n’est retenue.
   if (acces.etat === "libre" || acces.etat === "gratuit-vie" || operationPermise(acces, pathname, "GET")) return <>{children}</>
   // Le carnet gratuit garde la facturation : l'entrée Comptabilité y mène.

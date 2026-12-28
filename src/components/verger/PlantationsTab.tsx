@@ -35,6 +35,7 @@ import { CampagneDetailDialog } from "./CampagneDetailDialog"
 import { ReserveVegetale } from "./ReserveVegetale"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { nomEssenceCampagne } from "@/lib/verger/essence-campagne"
+import { labelNature } from "@/lib/verger/libelles-campagne"
 import { formatNombre } from "@/lib/format-utils"
 import { avecEtatVu, vueCampagne } from "@/lib/api/etat-vu"
 
@@ -55,17 +56,6 @@ const STATUTS_LIBELLE: Record<string, { label: string; variant: "default" | "sec
   suivi: { label: "Suivi", variant: "default" },
   terminee: { label: "Terminée", variant: "default" },
   echec: { label: "Échec", variant: "destructive" },
-}
-
-const NATURE_LIBELLE: Record<string, string> = {
-  boisement: "Boisement (terrain nu)",
-  replantation_apres_coupe: "Replantation après coupe",
-  replantation_apres_mortalite: "Replantation après mortalité",
-  regarnissage: "Regarnissage",
-  renouvellement: "Renouvellement progressif",
-  // Legacy
-  reboisement: "Reboisement (après coupe)",
-  remplacement: "Remplacement",
 }
 
 interface Campagne {
@@ -335,7 +325,7 @@ function CampagnesDePlantation() {
 
                   <div className="flex flex-wrap gap-1.5 text-xs">
                     <Badge variant="outline" className={typeInfo.color}>{typeInfo.label}</Badge>
-                    <Badge variant="outline">{NATURE_LIBELLE[c.nature] || c.nature}</Badge>
+                    <Badge variant="outline">{labelNature(c.nature, c.typeFormation)}</Badge>
                   </div>
 
                   {nomEssenceCampagne(c) && (

@@ -40,6 +40,16 @@ describe("Sorties de stock", () => {
     expect(await screen.findByText("Carotte")).toBeTruthy()
   })
 
+  it("les destinations non lues ne cachent pas l'historique", async () => {
+    const lire = fetch
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) =>
+      url.includes("destinations") ? Response.json({ error: "Service indisponible" }, { status: 503 }) : lire(url, init)))
+    render(React.createElement(ConsommationsTab))
+
+    expect(await screen.findByText("Carotte")).toBeTruthy()
+    expect(screen.queryByText(/n'ont pas pu être chargées/)).toBeNull()
+  })
+
   it("dit pourquoi une sortie ne peut pas être annulée", async () => {
     const raison = "Ce lot est engagé dans une vente en caisse."
     annuler = () => Response.json({ error: raison }, { status: 409 })

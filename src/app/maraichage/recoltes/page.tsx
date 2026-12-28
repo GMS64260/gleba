@@ -3,6 +3,7 @@
 import { devisePieceAffichage, formatMontantPiece, totalDansDeviseCourante, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
 import { listeVide } from "@/lib/elevage/liste-non-chargee"
 import { useDevise } from "@/hooks/use-devise"
+import { lectureRatee } from "@/hooks/use-listes-de-choix"
 
 /**
  * Page Récoltes - Suivi de la production avec gestion stock/vente
@@ -49,6 +50,7 @@ import {
 } from "@/components/ui/table"
 import { Combobox } from "@/components/ui/combobox"
 import { useToast } from "@/hooks/use-toast"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { nomEspece } from "@/lib/especes/affichage"
 import { confirmDialog } from "@/lib/global-dialog"
 import { EtiquettesCaisses } from "@/components/etiquettes/EtiquettesCaisses"
@@ -169,6 +171,7 @@ export default function RecoltesPage() {
   const { toast } = useToast()
   const [data, setData] = React.useState<RecolteWithRelations[]>([])
   const [clients, setClients] = React.useState<Client[]>([])
+  const [clientsNonLus, setClientsNonLus] = React.useState(false)
   const [isLoading, setIsLoading] = React.useState(true)
   // Un échec de chargement est dit dans les onglets : « Aucune récolte en
   // stock » sous une erreur laissait croire le stock vide.
@@ -243,10 +246,10 @@ export default function RecoltesPage() {
       } else {
         throw new Error("Récoltes indisponibles")
       }
-      if (clientsRes.ok) {
-        const result = await clientsRes.json()
-        if (demande === demandeRef.current) setClients(result.data || [])
-      }
+      const clientsLus = clientsRes.ok ? await clientsRes.json().catch(() => null) : null
+      if (demande !== demandeRef.current) return
+      setClientsNonLus(clientsRes.ok ? clientsLus === null : lectureRatee(clientsRes))
+      if (clientsLus) setClients(clientsLus.data || [])
     } catch {
       if (demande !== demandeRef.current) return
       // Les lignes d'un autre filtre ne restent pas sous le nouveau.
@@ -639,8 +642,8 @@ export default function RecoltesPage() {
           {selectedAnnee !== "all" && <p className="w-full text-sm text-muted-foreground">Le stock suit l’année de récolte ; les ventes et les autres sorties, l’année où elles ont eu lieu.</p>}
         </div>
 
-        {/* Stats */}
-        <div className="grid grid-cols-2 gap-3 md:gap-4 max-md:[&>*>*]:px-3 max-md:[&>*>*:first-child]:pt-3 max-md:[&>*>*:last-child]:pb-3 max-md:[&_.text-2xl]:text-xl md:grid-cols-4">
+        {/* Stats : non lues, elles diraient « 0 kg en stock ». */}
+        {!erreurChargement && <div className="grid grid-cols-2 gap-3 md:gap-4 max-md:[&>*>*]:px-3 max-md:[&>*>*:first-child]:pt-3 max-md:[&>*>*:last-child]:pb-3 max-md:[&_.text-2xl]:text-xl md:grid-cols-4">
           <Card className="border-green-200 bg-green-50">
             <CardContent className="pt-4">
               <div className="flex items-center gap-2 mb-1">
@@ -718,7 +721,7 @@ export default function RecoltesPage() {
               )}
             </CardContent>
           </Card>
-        </div>
+        </div>}
 
         {/* Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab}>
@@ -833,7 +836,7 @@ export default function RecoltesPage() {
                             </TableCell>
                             <TableCell className="text-right text-blue-600">
                               {r.valorisation && r.valorisation.source !== "aucune" ? (
-                                <span title={libelleValorisationLot(r.valorisation)}>
+                                <span title={libelleValorisationLot(r.valorisation, devise)}>
                                   {formatMontant(r.valorisation.valeur)}
                                   <span className="block text-[10px] text-muted-foreground">
                                     {devise === null ? "—" : formatPrixUnitaire(r.valorisation.prixUnitaire, devise)} {symbole} / {libelleUniteQuantite(r.valorisation.unite, 1)}, {libelleCourtValorisation(r.valorisation)}
@@ -1109,6 +1112,10 @@ export default function RecoltesPage() {
                     {selectedRecolte.culture?.variete && ` (${selectedRecolte.culture.variete.nom ?? selectedRecolte.culture.variete.id})`}
                   </p>
                 </div>
+                <ListesNonLues
+                  listes={{ nonLues: clientsNonLus ? ["clients"] : [], enCours: isLoading, reessayer: () => void fetchData() }}
+                  suite="Un nom tapé ici n’est pas relié à une fiche client."
+                />
                 <div>
                   <Label htmlFor="vente-client">Client</Label>
                   <Combobox

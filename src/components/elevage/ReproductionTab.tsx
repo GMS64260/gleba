@@ -72,6 +72,8 @@ import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { PAS_LISTE } from "@/lib/api/plafond-liste"
 import { SuiteListe } from "@/components/ui/suite-liste"
 import { exigerReponse, LISTE_NON_CHARGEE, listeVide } from "@/lib/elevage/liste-non-chargee"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 
 // ============================================================
 // Types
@@ -380,13 +382,10 @@ function CampagnesSubTab() {
       .finally(() => setLoading(false))
   }, [])
 
-  React.useEffect(() => {
-    reload()
-    fetch("/api/elevage/especes-animales")
-      .then((r) => r.json())
-      .then((j) => setEspeces((j.data || []).map((e: { id: string; nom: string }) => ({ id: e.id, nom: e.nom }))))
-      .catch(() => {})
-  }, [reload])
+  React.useEffect(() => { reload() }, [reload])
+  const listes = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    "espèces": { url: "/api/elevage/especes-animales", recevoir: (json) => setEspeces(lignesDe<{ id: string; nom: string }>(json).map((e) => ({ id: e.id, nom: e.nom }))) },
+  }), []))
 
   const submit = async () => {
     if (saisieInvalide()) return
@@ -517,6 +516,7 @@ function CampagnesSubTab() {
             <DialogDescription>Regroupe une période de reproduction et ses saillies.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
+            <ListesNonLues listes={listes} suite="" />
             <div>
               <Label>Nom</Label>
               <Input value={form.nom} onChange={(e) => setForm({ ...form, nom: e.target.value })} placeholder="Lutte printemps 2026" />
@@ -814,6 +814,7 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
   // Sommes du serveur sur toute la période : la liste, elle, s'arrête aux lignes chargées.
   const [statsServeur, setStatsServeur] = React.useState<NaissanceStats | null>(null)
   const [nonCharge, setNonCharge] = React.useState(false)
+  const [choixNonLus, setChoixNonLus] = React.useState<string[]>([])
   const [femelles, setFemelles] = React.useState<AnimalFemelle[]>([])
   // Lots actifs pour rattacher une portée (élevage en lot, cmpm79lql)
   const [lots, setLots] = React.useState<{ id: number; nom: string | null; especeAnimale: { id: string; nom: string; filiere?: string | null } }[]>([])
@@ -1050,6 +1051,8 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
         fetch('/api/elevage/lots?statut=actif'),
         fetch('/api/elevage/saillies'),
       ])
+      if (!actuelle()) return
+      setChoixNonLus([...(animauxRes.ok ? [] : ["femelles"]), ...(lotsRes.ok ? [] : ["lots"]), ...(sailliesRes.ok ? [] : ["saillies"])])
 
       if (naissRes.ok) {
         const result = await naissRes.json()
@@ -1483,6 +1486,7 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
               </DialogDescription>
             </DialogHeader>
             <form onSubmit={handleSubmit} noValidate onChange={() => setNaissanceSubmitError(null)} className="space-y-4">
+              <ListesNonLues listes={{ nonLues: choixNonLus, enCours: isLoading, reessayer: () => void fetchData() }} suite="" />
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>Mère</Label>
@@ -2001,7 +2005,7 @@ function SailliesSubTab({ year }: { year?: number } = {}) {
     if (filtreStatut) params.set("statut", filtreStatut)
     Promise.all([
       fetch(`/api/elevage/saillies?${params.toString()}`).then((r) => { exigerReponse(r); return r.json() }),
-      fetch("/api/elevage/animaux?statut=actif").then((r) => r.json()),
+      fetch("/api/elevage/animaux?statut=actif").then((r) => { exigerReponse(r); return r.json() }),
     ])
       .then(([s, a]) => {
         setSaillies(s.data || [])
@@ -2290,18 +2294,18 @@ function DialogSaillie(props: {
   // Campagnes de lutte proposées : le formulaire n'en parlait pas, et aucune
   // saillie saisie ici n'était rattachée à sa campagne (équipe debug, D320).
   const [campagnes, setCampagnes] = React.useState<Campagne[]>([])
+  const [campagnesNonLues, setCampagnesNonLues] = React.useState<string[]>([])
+  const [essaiCampagnes, setEssaiCampagnes] = React.useState(0)
   // Vrai dès que la personne a choisi (ou retiré) la campagne elle-même.
   const campagneChoisie = React.useRef(false)
   React.useEffect(() => {
     if (!props.open) return
     let actif = true
     campagneChoisie.current = false
-    fetch("/api/elevage/campagnes")
-      .then((r) => (r.ok ? r.json() : { data: [] }))
-      .then((j) => { if (actif) setCampagnes(Array.isArray(j.data) ? j.data : []) })
-      .catch(() => { if (actif) setCampagnes([]) })
+    void lireListesDeChoix({ "campagnes de lutte": { url: "/api/elevage/campagnes", recevoir: (json) => setCampagnes(lignesDe<Campagne>(json)) } }, () => actif)
+      .then((echecs) => { if (actif) setCampagnesNonLues(echecs) })
     return () => { actif = false }
-  }, [props.open])
+  }, [props.open, essaiCampagnes])
 
   // Pré-remplir depuis editingSaillie quand on ouvre en mode édition
   React.useEffect(() => {
@@ -2448,6 +2452,9 @@ function DialogSaillie(props: {
               <option value="IA">Insémination artificielle</option>
               <option value="Transfert embryon">Transfert d’embryon</option>
             </select>
+          </div>
+          <div className="col-span-2 empty:hidden">
+            <ListesNonLues listes={{ nonLues: campagnesNonLues, enCours: false, reessayer: () => setEssaiCampagnes((n) => n + 1) }} />
           </div>
           {campagnesProposees.length > 0 && (
             <div className="col-span-2">

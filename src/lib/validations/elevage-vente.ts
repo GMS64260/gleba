@@ -78,6 +78,6 @@ export const venteProduitSchema = z
   })
   .refine((d) => !(d.paye === true && d.prixUnitaire === 0 && !d.cessionGratuite), {
     message:
-      'Une vente payée ne peut pas avoir un prix unitaire de 0 € (incohérent en comptabilité). Décochez « Vente payée » ou saisissez un prix.',
+      'Une vente payée ne peut pas avoir un prix unitaire nul (incohérent en comptabilité). Décochez « Vente payée » ou saisissez un prix.',
     path: ['prixUnitaire'],
   })

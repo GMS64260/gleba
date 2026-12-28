@@ -29,6 +29,7 @@ import { etatCulture } from "@/lib/cultures/etat"
 import type { PluviometrieBulkItem } from "@/app/api/meteo/pluviometrie-bulk/route"
 import { SourceOpenMeteo } from "@/components/meteo/SourceOpenMeteo"
 import { formatNombre } from "@/lib/format-utils"
+import { lireJson } from "@/hooks/use-chargement"
 
 const CULTURE_ETATS = [
   { value: "all", label: "Toutes", icon: Leaf },
@@ -500,9 +501,8 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
         cultures.map(c => c.planche?.id).filter(Boolean) as string[]
       )]
       if (plancheIds.length > 0 && acces?.meteo) {
-        fetch(`/api/meteo/pluviometrie-bulk?ids=${plancheIds.join(',')}`)
-          .then(r => r.json())
-          .then((items: PluviometrieBulkItem[]) => {
+        lireJson<PluviometrieBulkItem[]>(`/api/meteo/pluviometrie-bulk?ids=${plancheIds.join(',')}`)
+          .then((items) => {
             if (requestId !== latestRequestRef.current) return
             const map = new Map<string, PluviometrieBulkItem>()
             items.forEach(item => map.set(item.plancheId, item))

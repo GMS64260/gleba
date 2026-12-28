@@ -27,7 +27,8 @@ const ETATS: Partial<Record<StatutOperationArbre, string>> = {
   a_confirmer: "À décider", en_retard: "En retard", fenetre_depassee: "Fenêtre dépassée", soldee: "Soldée",
 }
 
-export function OperationsDeLArbre({ arbreId }: { arbreId: number }) {
+/** `onRecoltes` : une récolte pesée, reliée ou détachée ici ; l'écran relit les siennes. */
+export function OperationsDeLArbre({ arbreId, onRecoltes }: { arbreId: number; onRecoltes?: () => void }) {
   const devise = useDevise()
   const [operations, setOperations] = React.useState<OperationDetail[] | null>(null)
   const [echec, setEchec] = React.useState(false)
@@ -50,11 +51,13 @@ export function OperationsDeLArbre({ arbreId }: { arbreId: number }) {
 
   const jour = (op: OperationDetail) => dateReferenceOperationArbre(op)?.getTime() ?? 0
   const ouvertes = operations.filter((op) => !op.fait && !op.abandonneeLe).sort((a, b) => jour(a) - jour(b))
+  const passees = ouvertes.filter((op) => statutOperationArbre(op) === "fenetre_depassee")
   const closes = operations.filter((op) => op.fait || op.abandonneeLe).sort((a, b) => jour(b) - jour(a) || b.id - a.id)
   return (
     <div className="space-y-6">
       <Interventions titre="Déjà fait" vide="Aucun travail réalisé sur cet arbre." operations={closes} onOuvrir={setOuverteId} />
-      <Interventions titre="À venir" vide="Rien de prévu." operations={ouvertes} onOuvrir={setOuverteId} />
+      <Interventions titre="À venir" vide="Rien de prévu." operations={ouvertes.filter((op) => !passees.includes(op))} onOuvrir={setOuverteId} />
+      {passees.length > 0 && <Interventions titre="Saison passée, sans suite notée" vide="" operations={passees} onOuvrir={setOuverteId} />}
       <Button asChild variant="outline" className="h-11">
         <Link href={lienOperationsArbre(arbreId, new Date().getFullYear())}>Noter ou filtrer dans Opérations</Link>
       </Button>
@@ -63,7 +66,12 @@ export function OperationsDeLArbre({ arbreId }: { arbreId: number }) {
         symbole={devise === null ? "—" : symboleDevise(devise)}
         montant={montant}
         onClose={() => setOuverteId(null)}
-        onSaved={(maj) => setOperations((liste) => liste && liste.map((op) => (op.id === maj.id ? { ...op, ...maj } : op)))}
+        onSaved={(maj) => {
+          setOperations((liste) => liste && liste.map((op) => (op.id === maj.id ? { ...op, ...maj } : op)))
+          if (maj.recoltes) onRecoltes?.()
+        }}
+        onDeleted={(id) => { setOuverteId(null); setOperations((liste) => liste && liste.filter((op) => op.id !== id)) }}
+        onPerimee={() => setTentative((n) => n + 1)}
       />
     </div>
   )

@@ -19,10 +19,9 @@ import {
 import { Button } from "@/components/ui/button"
 import { useToast } from "@/hooks/use-toast"
 import { geolocationErrorMessage, roundCoord } from "@/lib/geolocation"
+import { detailArbre, type ArbreChoix } from "@/lib/verger/choix-arbre"
 
-export interface ArbreAReleve {
-  id: number
-  nom: string
+export interface ArbreAReleve extends ArbreChoix {
   espece: string | null
   variete: string | null
 }
@@ -157,7 +156,8 @@ export function ReleveGpsDialog({ open, onOpenChange, arbres, onSaved }: ReleveG
             Relevé GPS en série
           </DialogTitle>
           <DialogDescription>
-            Le relevé suit les arbres affichés dans la liste, sans coordonnées. Placez-vous
+            Le relevé suit les arbres choisis, dans l’ordre de la liste, sans repasser ceux
+            qui ont déjà des coordonnées. Placez-vous
             au pied de chaque arbre, attendez une bonne précision, puis enregistrez. Les
             positions déjà enregistrées sont conservées si vous fermez.
           </DialogDescription>
@@ -165,7 +165,7 @@ export function ReleveGpsDialog({ open, onOpenChange, arbres, onSaved }: ReleveG
 
         {queue.length === 0 ? (
           <p className="text-sm text-muted-foreground py-4">
-            Tous les arbres affichés ont déjà des coordonnées GPS.
+            Tous les arbres choisis ont déjà des coordonnées GPS.
           </p>
         ) : done ? (
           <div className="space-y-4 py-2">
@@ -210,11 +210,9 @@ export function ReleveGpsDialog({ open, onOpenChange, arbres, onSaved }: ReleveG
             {/* Arbre courant */}
             <div className="rounded-lg border bg-lime-50/50 border-lime-200 px-3 py-2.5">
               <p className="font-semibold">{current.nom}</p>
-              {(current.espece || current.variete) && (
-                <p className="text-sm text-muted-foreground">
-                  {[current.espece, current.variete].filter(Boolean).join(" — ")}
-                </p>
-              )}
+              <p className="text-sm text-muted-foreground">
+                {[current.espece, detailArbre(current)].filter(Boolean).join(", ")}
+              </p>
             </div>
 
             {/* Position live */}

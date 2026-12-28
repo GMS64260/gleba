@@ -16,7 +16,8 @@
  * connue → pas de seuil, pas d'avertissement.
  */
 
-import { formatNombre } from "@/lib/format-utils"
+import { formatNombre, symboleDevise } from "@/lib/format-utils"
+import type { Devise } from "@/lib/territoires"
 
 export type CategorieAliment =
   | "granules"
@@ -36,9 +37,12 @@ const SEUILS_PRIX_KG: Record<NonNullable<Exclude<CategorieAliment, "autre">>, nu
   complement: 5.0,  // CMV / oligo-élements peuvent légitimement coûter 3-4 €/kg
 }
 
+/** Parité fixe du franc Pacifique : 1 000 F = 8,38 €. Les seuils sont écrits en euros. */
+const FRANCS_POUR_UN_EURO = 1000 / 8.38
+
 export interface PrixCheckResult {
   ok: boolean
-  /** Seuil dépassé (€/kg). null si catégorie inconnue. */
+  /** Seuil dépassé, au kilo, dans la monnaie de la ferme. null si catégorie inconnue. */
   seuil: number | null
   /** Message FR prêt pour l'UI (vide si ok). */
   message: string
@@ -53,23 +57,26 @@ export interface PrixCheckResult {
  */
 export function verifierPrixAliment(
   prix: number | null | undefined,
-  categorie: CategorieAliment
+  categorie: CategorieAliment,
+  devise: Devise = "EUR",
 ): PrixCheckResult {
   if (prix == null || prix <= 0) {
-    return { ok: false, seuil: null, message: "Le prix doit être supérieur à 0 €/kg." }
+    return { ok: false, seuil: null, message: "Le prix doit être supérieur à zéro." }
   }
   if (!categorie || categorie === "autre") {
     return { ok: true, seuil: null, message: "" }
   }
-  const seuil = SEUILS_PRIX_KG[categorie]
-  if (!seuil) return { ok: true, seuil: null, message: "" }
+  const seuilEnEuros = SEUILS_PRIX_KG[categorie]
+  if (!seuilEnEuros) return { ok: true, seuil: null, message: "" }
+  // 60 F le kilo de granulés n'est pas 60 € : le seuil suit la monnaie du prix saisi.
+  const seuil = devise === "XPF" ? Math.round(seuilEnEuros * FRANCS_POUR_UN_EURO) : seuilEnEuros
   if (prix <= seuil) {
     return { ok: true, seuil, message: "" }
   }
   return {
     ok: false,
     seuil,
-    message: `Prix inhabituellement élevé pour cette catégorie (${formatNombre(prix, 2)} €/kg ; ordre de grandeur attendu ≤ ${formatNombre(seuil, 2)} €/kg). Confirmez-vous ?`,
+    message: `Prix inhabituellement élevé pour cette catégorie (${formatNombre(prix, 2)} ${symboleDevise(devise)}/kg ; ordre de grandeur attendu ≤ ${formatNombre(seuil, 2)} ${symboleDevise(devise)}/kg). Confirmez-vous ?`,
   }
 }
 

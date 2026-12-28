@@ -9,6 +9,7 @@
 import * as React from "react"
 import { Archive, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ChampNombre } from "@/components/ui/champ-decimal"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -29,10 +30,10 @@ interface LotAClore {
   parcelleGeo: { nom: string }
 }
 
-/** Envoie la clôture (ou `null` pour rouvrir) ; rend le refus du serveur, `null` si c'est fait. */
-async function enregistrerCloture(id: number, closLe: string | null): Promise<string | null> {
+/** Envoie la clôture (ou `null` pour rouvrir) ; rend le refus du serveur, `null` si c'est fait. `effectif` : arbres retrouvés dans un lot vide. */
+async function enregistrerCloture(id: number, closLe: string | null, effectif?: number): Promise<string | null> {
   try {
-    const res = await fetch("/api/arbres/lots", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, closLe }) })
+    const res = await fetch("/api/arbres/lots", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, closLe, ...(effectif === undefined ? {} : { effectif, effectifVu: 0 }) }) })
     if (res.ok) return null
     const corps = await res.json().catch(() => ({}))
     return typeof corps.error === "string" ? corps.error : `Erreur ${res.status}`
@@ -111,12 +112,19 @@ export function LotsClos({ lots, peutEcrire, ouvert, onOuvert, onFait }: {
 }) {
   const { toast } = useToast()
   const [enCours, setEnCours] = React.useState<number | null>(null)
+  // Un lot vide ne se rouvre qu'avec le nombre d'arbres qui y sont.
+  const [aCompter, setACompter] = React.useState<{ lot: LotAClore; effectif: string; refus: string | null } | null>(null)
   if (lots.length === 0) return null
-  const rouvrir = async (lot: LotAClore) => {
+  const rouvrir = async (lot: LotAClore, effectif?: number) => {
     setEnCours(lot.id)
-    const erreur = await enregistrerCloture(lot.id, null)
+    const erreur = await enregistrerCloture(lot.id, null, effectif)
     setEnCours(null)
-    if (erreur) { toast({ variant: "destructive", title: "Le lot n’a pas été rouvert", description: erreur }); return }
+    if (erreur) {
+      if (effectif === undefined) toast({ variant: "destructive", title: "Le lot n’a pas été rouvert", description: erreur })
+      else setACompter((c) => c && { ...c, refus: erreur })
+      return
+    }
+    setACompter(null)
     toast({ title: `Lot « ${lot.nom} » rouvert` })
     await onFait()
   }
@@ -132,13 +140,34 @@ export function LotsClos({ lots, peutEcrire, ouvert, onOuvert, onFait }: {
             </div>
             <SuiviLot lot={lot} peutEcrire={peutEcrire} onFait={onFait} />
             {peutEcrire && (
-              <Button size="sm" variant="outline" className="min-h-11" disabled={enCours !== null} aria-label={`Rouvrir le lot ${lot.nom}`} onClick={() => rouvrir(lot)}>
+              <Button size="sm" variant="outline" className="min-h-11" disabled={enCours !== null} aria-label={`Rouvrir le lot ${lot.nom}`} onClick={() => (lot.effectif > 0 ? void rouvrir(lot) : setACompter({ lot, effectif: "", refus: null }))}>
                 <RotateCcw className="mr-1 h-4 w-4" aria-hidden="true" />{enCours === lot.id ? "Réouverture…" : "Rouvrir"}
               </Button>
             )}
           </li>
         ))}
       </ul>
+      <Dialog open={aCompter !== null} onOpenChange={(o) => !o && enCours === null && setACompter(null)}>
+        {aCompter && (
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Rouvrir le lot « {aCompter.lot.nom} »</DialogTitle>
+              <DialogDescription>Ce lot est vide. Indiquez combien d’arbres y sont en place : l’écart est noté dans ses mouvements.</DialogDescription>
+            </DialogHeader>
+            <form onSubmit={(e) => { e.preventDefault(); void rouvrir(aCompter.lot, Number(aCompter.effectif)) }} className="space-y-4">
+              <div>
+                <Label htmlFor="rouvrir-effectif">Arbres en place *</Label>
+                <ChampNombre id="rouvrir-effectif" entier required min="1" className="h-11" value={aCompter.effectif} onChange={(e) => setACompter({ ...aCompter, effectif: e.target.value, refus: null })} />
+                {aCompter.refus && <p role="alert" className="mt-1.5 text-sm text-red-700">{aCompter.refus}</p>}
+              </div>
+              <DialogFooter className="gap-2">
+                <Button type="button" variant="outline" className="min-h-11" disabled={enCours !== null} onClick={() => setACompter(null)}>Annuler</Button>
+                <Button type="submit" className="min-h-11" disabled={enCours !== null}>{enCours !== null ? "Réouverture…" : "Rouvrir le lot"}</Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        )}
+      </Dialog>
     </details>
   )
 }

@@ -13,6 +13,8 @@ import { Label } from "@/components/ui/label"
 import { SelectNatif } from "@/components/ui/select-natif"
 import { useToast } from "@/hooks/use-toast"
 import { saisonAPreparer } from "@/lib/verger/annee-calendrier"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { libelleOperationArbre } from "@/lib/verger/operation-label"
 import type { BilanSaison } from "@/lib/verger/preparer-saison"
 
@@ -46,18 +48,15 @@ function Formulaire({ arbreIds, onClose, onFait }: { arbreIds: readonly number[]
   const id = React.useId()
 
   // Seules les parcelles qui portent des arbres : une liste vide ne se propose pas.
-  React.useEffect(() => {
-    let perimee = false
-    fetch("/api/arbres")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((arbres: { parcelleGeo?: { id: string; nom: string } | null }[]) => {
-        if (perimee || !Array.isArray(arbres)) return
-        const vues = new Map(arbres.flatMap((a) => (a.parcelleGeo ? [[a.parcelleGeo.id, a.parcelleGeo] as const] : [])))
+  const listes = useListesDeChoix(React.useCallback((encoreUtile) => lireListesDeChoix({
+    "parcelles": {
+      url: "/api/arbres",
+      recevoir: (json) => {
+        const vues = new Map(lignesDe<{ parcelleGeo?: { id: string; nom: string } | null }>(json).flatMap((a) => (a.parcelleGeo ? [[a.parcelleGeo.id, a.parcelleGeo] as const] : [])))
         setParcelles([...vues.values()].sort((a, b) => a.nom.localeCompare(b.nom, "fr", { numeric: true })))
-      })
-      .catch(() => {})
-    return () => { perimee = true }
-  }, [])
+      },
+    },
+  }, encoreUtile), []))
 
   const demander = async (simuler: boolean) => {
     if (envoi) return
@@ -93,7 +92,7 @@ function Formulaire({ arbreIds, onClose, onFait }: { arbreIds: readonly number[]
     bilan.sansCalendrier.length > 0 && `Pas de calendrier connu : ${bilan.sansCalendrier.map((s) => `${s.espece} (${s.arbres})`).join(", ")}`,
     bilan.sansEspece > 0 && `Espèce à renseigner : ${pluriel(bilan.sansEspece, "arbre")}`,
     bilan.plantesPlusTard > 0 && `Plantés après ${annee} : ${pluriel(bilan.plantesPlusTard, "arbre")}`,
-    bilan.retirees > 0 && `${pluriel(bilan.retirees, "ancien travail automatique remplacé", "anciens travaux automatiques remplacés")}`,
+    bilan.retirees > 0 && `Le calendrier de l’espèce ne les prévoit plus : ${pluriel(bilan.retirees, "travail automatique retiré", "travaux automatiques retirés")}`,
     bilan.morts > 0 && `Classés morts : ${pluriel(bilan.morts, "arbre")}`,
   ].filter((v): v is string => Boolean(v)) : []
 
@@ -120,6 +119,7 @@ function Formulaire({ arbreIds, onClose, onFait }: { arbreIds: readonly number[]
         </div>
       </div>
 
+      <ListesNonLues listes={listes} suite="Tout le verger reste proposé." />
       {bilan && (
         <div className="space-y-3 rounded-md border border-lin bg-papier p-3 text-sm" aria-live="polite">
           <p className="font-medium">

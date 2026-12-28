@@ -117,6 +117,17 @@ export function typeArbrePourCategorieEspece(categorie: string | null | undefine
   }
 }
 
+/**
+ * Type d'un arbre né d'un lot, de la réserve ou d'une campagne : la formation
+ * plantée l'emporte (une haie, un bois), sinon la catégorie de l'espèce. Hors
+ * catalogue, un fruitier, comme à la création d'une fiche.
+ */
+export function typeArbreNaissant(categorie: string | null | undefined, typeFormation?: string | null): TypeArbre {
+  if (typeFormation === "haie") return "haie"
+  if (typeFormation && typeFormation !== "verger" && typeFormation !== "agroforesterie") return "forestier"
+  return typeArbrePourCategorieEspece(categorie) ?? "fruitier"
+}
+
 /** Message de refus d'un type inconnu, qui nomme le champ et les valeurs admises. */
 export function messageTypeArbreInvalide(valeur: unknown): string {
   return `Type d'arbre inconnu${typeof valeur === "string" && valeur.trim() ? ` (« ${valeur.trim()} »)` : ""} : choisissez ${TYPES_ARBRE.map((t) => t.label).join(", ")}.`

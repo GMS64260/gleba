@@ -4,7 +4,7 @@
  * Onglet Arbres - Liste des arbres avec filtres par type et dialog d'ajout
  */
 
-import { useDernierChargeur } from "@/hooks/use-chargement"
+import { lireJson, useDernierChargeur } from "@/hooks/use-chargement"
 import * as React from "react"
 import { comparerTexte } from "@/lib/recherche/texte"
 import Link from "next/link"
@@ -63,12 +63,15 @@ import { choisirEspeceArbre, nomEspeceArbre } from "@/lib/verger/espece-arbre"
 import type { ZoneClimat } from "@/lib/terroir"
 import { Snowflake } from "lucide-react"
 import { ChampNombre } from "@/components/ui/champ-decimal"
-import { formatNombre } from "@/lib/format-utils"
+import { formatNombre, symboleDevise } from "@/lib/format-utils"
+import { useDevise } from "@/hooks/use-devise"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { SelectNatif } from "@/components/ui/select-natif"
 import { phraseBilanLot, type BilanLot } from "@/lib/verger/mouvements-lot"
 import { libellePorteGreffe, situationPorteGreffe } from "@/lib/verger/porte-greffe-situation"
 import { aUnePosition } from "@/lib/verger/portee-action"
-import { RANG_MAX, repereCourt } from "@/lib/verger/repere"
+import { clePlace, RANG_MAX, repereCourt } from "@/lib/verger/repere"
 
 // Ticket cmvnopnsu (2026-10-25) : le calendrier d'entretien est généré à la
 // création (`genererCalendrierEntretien`), ce que le formulaire ne disait pas.
@@ -167,6 +170,8 @@ interface LotArbres {
 /** Place sans arbre vivant, avec son dernier occupant (GET /api/arbres/places-vacantes). */
 interface PlaceVacante {
   id: number
+  /** Tous les arbres qui ont tenu cette place, le dernier compris. */
+  anciens: number[]
   nom: string
   type: string
   espece: string | null
@@ -180,6 +185,13 @@ interface PlaceVacante {
   gpsLat: number | null
   gpsLng: number | null
 }
+
+/** Ce qu'une place vacante donne au formulaire. */
+const lieuDeLaPlace = (place: PlaceVacante) => ({
+  parcelleGeoId: place.parcelleGeoId ?? SANS_PARCELLE,
+  rang: place.rang ?? "", place: String(place.place),
+  gpsLat: place.gpsLat == null ? "" : String(place.gpsLat), gpsLng: place.gpsLng == null ? "" : String(place.gpsLng),
+})
 
 interface EspeceRef {
   id: string
@@ -412,8 +424,12 @@ function makeColumns(
 /** Choix du formulaire d'ajout : laisser Gleba trouver la parcelle, ou n'en vouloir aucune. */
 const PARCELLE_AUTO = "__auto__"
 const SANS_PARCELLE = "__aucune__"
+/** Nom de la liste des parcelles dans « Listes non chargées ». */
+const PARCELLES = "parcelles"
 
 export function ArbresTab() {
+  const devise = useDevise()
+  const symbole = devise === null ? "—" : symboleDevise(devise)
   const peutEcrire = usePeutEcrire()
   const router = useRouter()
   const { toast } = useToast()
@@ -426,7 +442,7 @@ export function ArbresTab() {
   const [arbreToRecalculer, setArbreToRecalculer] = React.useState<Arbre | null>(null)
   const [arbreToDelete, setArbreToDelete] = React.useState<Arbre | null>(null)
   const [especesRef, setEspecesRef] = React.useState<EspeceRef[]>([])
-  const [varietesRef, setVarietesRef] = React.useState<VarieteRef[]>([])
+  const [varietesLues, setVarietesLues] = React.useState<VarieteRef[]>([])
   const [fournisseursRef, setFournisseursRef] = React.useState<string[]>([])
   const [parcelles, setParcelles] = React.useState<ParcelleVerger[]>([])
   const [lotsArbres, setLotsArbres] = React.useState<LotArbres[]>([])
@@ -441,6 +457,8 @@ export function ArbresTab() {
   // avertir quand on plante un fruitier à besoin de froid en climat tropical.
   const [userZone, setUserZone] = React.useState<ZoneClimat | null>(null)
   // PROMPT 10 — porte-greffes filtrés par espèce courante du formulaire
+  const [portesGreffeNonLus, setPortesGreffeNonLus] = React.useState(false)
+  const [essaiPortesGreffe, setEssaiPortesGreffe] = React.useState(0)
   const [portesGreffeOptions, setPortesGreffeOptions] = React.useState<
     Array<{ id: string; nom: string; vigueur: number; precocite: number }>
   >([])
@@ -486,6 +504,8 @@ export function ArbresTab() {
     modeObtention: null as string | null,
     situationPorteGreffe: null as string | null,
   })
+  /** Ce que le formulaire portait avant de reprendre une place vacante : on y revient en y renonçant. */
+  const avantReprise = React.useRef<Pick<typeof newArbre, "type" | "espece" | "parcelleGeoId" | "rang" | "place" | "gpsLat" | "gpsLng"> | null>(null)
   // PROMPT 10 — mode batch "N arbres identiques"
   const [batchMode, setBatchMode] = React.useState(false)
   // Espèce affichée quand la variété a été choisie : la changer demande de confirmer la variété.
@@ -662,36 +682,38 @@ export function ArbresTab() {
       .catch(() => {})
   }, [])
 
-  // Charger le referentiel des especes arbres + leurs varietes
-  React.useEffect(() => {
-    Promise.all([
-      fetch("/api/especes?type=all_arbres&pageSize=500").then(r => r.json()).catch(() => null),
-      fetch("/api/varietes?pageSize=1000").then(r => r.json()).catch(() => null),
-      fetch("/api/comptabilite/fournisseurs?actif=true").then(r => r.json()).catch(() => null),
-    ]).then(([especesRes, varietesRes, fournisseursRes]) => {
-      const especes = (especesRes?.data || []) as EspeceApi[]
-      setEspecesRef(especes.map((e) => ({ id: e.id, nom: e.nom ?? null, userId: e.userId ?? null, type: e.type, zonesAdaptees: e.zonesAdaptees, besoinFroid: e.besoinFroid })))
-      const especesIds = new Set(especes.map((e) => e.id))
-      const varietes = ((varietesRes?.data || []) as VarieteApi[])
-        .filter((v) => especesIds.has(v.especeId))
-        .map((v) => ({ id: v.id, nom: v.nom, especeId: v.especeId }))
-      setVarietesRef(varietes)
-      const fournisseurs = ((fournisseursRes?.data || []) as { id: string }[])
-        .map((f) => f.id)
-        .filter(Boolean)
-      setFournisseursRef(fournisseurs)
-    })
-  }, [])
+  // Référentiel des arbres et parcelles du formulaire : non lus, ils se disent.
+  const lireParcelles = React.useCallback(() => ({
+    [PARCELLES]: {
+      url: "/api/carte",
+      recevoir: (json: unknown) => setParcelles(lignesDe<ParcelleVerger>(json).map((p) => ({ id: p.id, nom: p.nom, usage: p.usage, couches: p.couches ?? [] }))),
+    },
+  }), [])
+  const lectures = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    "espèces": {
+      url: "/api/especes?type=all_arbres&pageSize=500",
+      recevoir: (json) => setEspecesRef(lignesDe<EspeceApi>(json).map((e) => ({ id: e.id, nom: e.nom ?? null, userId: e.userId ?? null, type: e.type, zonesAdaptees: e.zonesAdaptees, besoinFroid: e.besoinFroid }))),
+    },
+    "variétés": {
+      url: "/api/varietes?pageSize=1000",
+      recevoir: (json) => setVarietesLues(lignesDe<VarieteApi>(json).map((v) => ({ id: v.id, nom: v.nom, especeId: v.especeId }))),
+    },
+    "fournisseurs": {
+      url: "/api/comptabilite/fournisseurs?actif=true",
+      recevoir: (json) => setFournisseursRef(lignesDe<{ id: string }>(json).map((f) => f.id).filter(Boolean)),
+    },
+    ...lireParcelles(),
+  }), [lireParcelles]))
+  const varietesRef = React.useMemo(() => {
+    const especes = new Set(especesRef.map((e) => e.id))
+    return varietesLues.filter((v) => especes.has(v.especeId))
+  }, [varietesLues, especesRef])
 
+  const { nonLues: listesNonLues, reessayer: relireListes } = lectures
   const chargerParcelles = React.useCallback(() => {
-    fetch("/api/carte")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((lues) => {
-        if (Array.isArray(lues)) setParcelles(lues.map((p: ParcelleVerger) => ({ id: p.id, nom: p.nom, usage: p.usage, couches: p.couches ?? [] })))
-      })
-      .catch(() => {})
-  }, [])
-  React.useEffect(chargerParcelles, [chargerParcelles])
+    if (listesNonLues.length > 0) relireListes()
+    else void lireListesDeChoix(lireParcelles())
+  }, [lireParcelles, listesNonLues, relireListes])
   // Un lot exige une parcelle : créée dans un autre onglet, elle est relue au retour.
   React.useEffect(() => {
     if (!showDialog) return
@@ -736,6 +758,7 @@ export function ArbresTab() {
   // PROMPT 10 — Charger les porte-greffes adaptés à l'espèce courante du formulaire.
   // La route résout aussi la saisie (filet pour un référentiel pas encore chargé).
   React.useEffect(() => {
+    setPortesGreffeNonLus(false)
     if (!especeCle) {
       setPortesGreffeOptions([])
       return
@@ -744,12 +767,11 @@ export function ArbresTab() {
     let actif = true
     // Les porte-greffes de l'espèce précédente ne restent pas proposés pendant la lecture.
     setPortesGreffeOptions([])
-    fetch(`/api/verger/porte-greffes?especeId=${encodeURIComponent(especeCle)}`)
-      .then((r) => (r.ok ? r.json() : { data: [] }))
+    lireJson<{ data?: typeof portesGreffeOptions }>(`/api/verger/porte-greffes?especeId=${encodeURIComponent(especeCle)}`)
       .then((d) => { if (actif) setPortesGreffeOptions(d.data || []) })
-      .catch(() => { if (actif) setPortesGreffeOptions([]) })
+      .catch(() => { if (actif) setPortesGreffeNonLus(true) })
     return () => { actif = false }
-  }, [especeCle])
+  }, [especeCle, essaiPortesGreffe])
 
   const especeOptions = React.useMemo(() => {
     // Même table type d'arbre → catégories d'espèce que la fiche arbre : une
@@ -854,6 +876,7 @@ export function ArbresTab() {
       situationPorteGreffe: null,
     })
     setPlaceReprise(null)
+    avantReprise.current = null
     setBatchMode(false)
     setVarieteChoisiePour("")
     setBatchPrefix("")
@@ -910,7 +933,7 @@ export function ArbresTab() {
     modeObtention: newArbre.modeObtention,
     situationPorteGreffe: porteGreffeChoisi ? null : newArbre.situationPorteGreffe,
     // Le remplaçant prend le point du plan de l'arbre qui était là, rien d'autre ; sauf si sa place a été changée depuis.
-    ...(placeReprise && placeReprise.parcelleGeoId === (parcelleChoisie || null) && placeReprise.place === Number(newArbre.place) ? { posX: placeReprise.posX, posY: placeReprise.posY } : {}),
+    ...(placeReprise && clePlace(placeReprise) === clePlace({ parcelleGeoId: parcelleChoisie || null, rang: newArbre.rang, place: Number(newArbre.place) || null }) ? { posX: placeReprise.posX, posY: placeReprise.posY } : {}),
     // « Aucune parcelle » choisi exprès : le serveur n'en attribue pas une à la place.
     ...(newArbre.parcelleGeoId === SANS_PARCELLE ? { sansParcelle: true } : {}),
   })
@@ -1044,29 +1067,41 @@ export function ArbresTab() {
     }
   }
 
-  const reprendrePlace = React.useCallback((place: PlaceVacante) => {
+  // Le formulaire au moment du geste : « Replanter ici » y écrit après une lecture, pendant laquelle la saisie a pu commencer.
+  const formulaire = React.useRef(newArbre)
+  formulaire.current = newArbre
+  // L'espèce de l'arbre remplacé se propose ; choisie à la main, elle reste.
+  const especeProposee = (saisie: typeof newArbre) => !saisie.espece || (placeReprise !== null && avantReprise.current?.espece === "" && saisie.espece === placeReprise.espece)
+  const reprendrePlace = (place: PlaceVacante) => {
+    const saisie = formulaire.current
+    const { type, espece, parcelleGeoId, rang, place: numero, gpsLat, gpsLng } = saisie
+    avantReprise.current ??= { type, espece, parcelleGeoId, rang, place: numero, gpsLat, gpsLng }
     setPlaceReprise(place)
-    setNewArbre((courant) => ({
-      ...courant,
-      type: courant.espece ? courant.type : place.type,
-      espece: courant.espece || place.espece || "",
-      parcelleGeoId: place.parcelleGeoId ?? SANS_PARCELLE,
-      rang: place.rang ?? "", place: String(place.place),
-      gpsLat: place.gpsLat == null ? "" : String(place.gpsLat), gpsLng: place.gpsLng == null ? "" : String(place.gpsLng),
-    }))
-  }, [])
+    setNewArbre({ ...saisie, ...(especeProposee(saisie) ? { type: place.type, espece: place.espece ?? "" } : {}), ...lieuDeLaPlace(place) })
+  }
+  const renoncerAlaPlace = () => {
+    const avant = avantReprise.current
+    const especeDonnee = especeProposee(newArbre)
+    avantReprise.current = null
+    setPlaceReprise(null)
+    if (!avant || !placeReprise) return
+    // Corrigé depuis la reprise (parcelle, repère, position relevée), un lieu reste celui de la personne.
+    const donne = lieuDeLaPlace(placeReprise)
+    const rendus = ([["parcelleGeoId"], ["rang", "place"], ["gpsLat", "gpsLng"]] as const)
+      .flatMap((lieu) => (lieu.every((champ) => newArbre[champ] === donne[champ]) ? lieu.map((champ) => [champ, avant[champ]]) : []))
+    setNewArbre({ ...newArbre, ...Object.fromEntries(rendus), ...(especeDonnee ? { type: avant.type, espece: avant.espece } : {}) })
+  }
 
   // Places à replanter : relues à chaque ouverture du formulaire.
-  React.useEffect(() => {
-    if (!showDialog) return
-    let perimee = false
-    fetch("/api/arbres/places-vacantes")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((lues) => { if (!perimee && Array.isArray(lues)) setPlacesVacantes(lues) })
-      .catch(() => {})
-    return () => { perimee = true }
-  }, [showDialog])
+  const lecturePlaces = useListesDeChoix(React.useCallback((encoreUtile) => {
+    if (!showDialog) return Promise.resolve([])
+    // Celles de l'ouverture d'avant ont pu être replantées depuis.
+    setPlacesVacantes([])
+    return lireListesDeChoix({ "places vacantes": { url: "/api/arbres/places-vacantes", recevoir: (json) => setPlacesVacantes(lignesDe<PlaceVacante>(json)) } }, encoreUtile)
+  }, [showDialog]))
 
+  const droitActuel = React.useRef(peutEcrire)
+  droitActuel.current = peutEcrire
   // « Replanter ici » depuis la fiche d'un arbre mort : sa place est reprise d'office.
   React.useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -1074,15 +1109,15 @@ export function ArbresTab() {
     if (demande === null) return
     params.delete("replanter")
     updateDashboardSearchParams(params, "replace")
-    if (!peutEcrire) return
     fetch("/api/arbres/places-vacantes")
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((lues: PlaceVacante[]) => {
-        const place = lues.find((p) => String(p.id) === demande)
+        if (!droitActuel.current) return
+        const place = lues.find((p) => p.anciens.includes(Number(demande)))
         if (place) {
           reprendrePlace(place)
           setShowDialog(true)
-        } else toast({ variant: "destructive", title: "Cette place n’est plus vacante", description: "Un arbre vivant l’occupe déjà." })
+        } else toast({ variant: "destructive", title: "Cette place n’est plus vacante", description: "Un arbre vivant l’occupe déjà, ou son repère a changé." })
       })
       .catch(() => toast({ variant: "destructive", title: "Place non lue", description: "Réessayez depuis la fiche de l’arbre." }))
     // Une seule fois, à l'ouverture de l'onglet.
@@ -1108,7 +1143,7 @@ export function ArbresTab() {
           ))}
         </SelectContent>
       </Select>
-      {batchMode && parcellesVerger.length === 0 && (
+      {batchMode && parcellesVerger.length === 0 && !lectures.enCours && !(parcelles.length === 0 && lectures.nonLues.includes(PARCELLES)) && (
         <p className="text-xs text-amber-900">
           Aucune de vos parcelles n&apos;est classée Verger.{" "}
           <Link href="/parcelles" target="_blank" className="font-medium underline underline-offset-2">Créer ou classer une parcelle</Link>
@@ -1413,6 +1448,7 @@ export function ArbresTab() {
               « Ajouter l'arbre » muet (QA cmsp5gx9u). handleSubmit valide et
               affiche l'erreur. Même traitement qu'AnimauxTab. */}
           <form onSubmit={handleSubmit} noValidate onChange={() => setSubmitError(null)} className="space-y-4">
+            <ListesNonLues listes={lectures} suite="L’espèce et la variété peuvent s’écrire à la main." />
             <fieldset>
               <legend className="mb-1.5 text-sm font-medium">Que voulez-vous suivre ?</legend>
               <div className="grid grid-cols-2 gap-2">
@@ -1630,7 +1666,7 @@ export function ArbresTab() {
                 />
               </div>
               <div>
-                <Label htmlFor="arbre-prix-achat">Prix d&apos;achat (€)</Label>
+                <Label htmlFor="arbre-prix-achat">Prix d&apos;achat ({symbole})</Label>
                 <ChampNombre
                   id="arbre-prix-achat"
                   step="0.01"
@@ -1645,6 +1681,7 @@ export function ArbresTab() {
             {estTypeArbreFruitier(newArbre.type) && (
               <div className="space-y-3 rounded-lg border border-rose-200 bg-rose-50/40 p-3">
                 <p className="text-sm font-medium text-rose-900">Porte-greffe et conduite</p>
+                <ListesNonLues listes={{ nonLues: portesGreffeNonLus ? ["porte-greffes de cette espèce"] : [], enCours: false, reessayer: () => setEssaiPortesGreffe((n) => n + 1) }} suite="" />
                 <div>
                   <Label htmlFor="arbre-porte-greffe" className="text-xs">Porte-greffe</Label>
                   <Select
@@ -1656,7 +1693,7 @@ export function ArbresTab() {
                   >
                     <SelectTrigger id="arbre-porte-greffe">
                       <SelectValue placeholder={
-                        portesGreffeOptions.length === 0
+                        portesGreffeNonLus ? "Porte-greffes non chargés" : portesGreffeOptions.length === 0
                           ? newArbre.espece ? "Aucun porte-greffe au référentiel pour cette espèce" : "Choisissez d'abord l'espèce"
                           : "Choisir un porte-greffe"
                       } />
@@ -1811,6 +1848,7 @@ export function ArbresTab() {
                   </div>
                 </div>
                 {champParcelle}
+                <ListesNonLues listes={lecturePlaces} suite="La place d’un arbre mort ne peut pas être reprise pour l’instant." />
                 {placesVacantes.length > 0 && (
                   <div>
                     <Label htmlFor="arbre-place-vacante">Reprendre une place vacante</Label>
@@ -1820,7 +1858,7 @@ export function ArbresTab() {
                       onChange={(e) => {
                         const place = placesVacantes.find((p) => String(p.id) === e.target.value)
                         if (place) reprendrePlace(place)
-                        else setPlaceReprise(null)
+                        else renoncerAlaPlace()
                       }}
                     >
                       <option value="">— Aucune, nouvelle place —</option>

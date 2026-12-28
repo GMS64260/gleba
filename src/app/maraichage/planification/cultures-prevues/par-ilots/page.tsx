@@ -23,6 +23,7 @@ import {
 } from "@/components/maraichage/SelecteurAnneePlanification"
 import { telechargerCsv, uneDecimale } from "../../export-csv"
 import { formatNombre } from "@/lib/format-utils"
+import { ListeRepliable } from "@/components/ui/liste-repliable"
 
 interface CulturePrevue {
   plancheId: string
@@ -183,11 +184,11 @@ function CulturesPrevuesParIlotsContent() {
         {/* Responsive 360px — badges îlots + select ne tiennent pas sur une ligne */}
         <div className="flex items-center gap-4 flex-wrap">
           <div className="flex items-center gap-2 text-sm flex-wrap">
-            {Object.entries(stats.parIlot).slice(0, 3).map(([ilot, count]) => (
+            <ListeRepliable elements={Object.entries(stats.parIlot)} limite={3} nom="îlots">{([ilot, count]) => (
               <Badge key={ilot} variant="outline">
                 {ilot}: {count}
               </Badge>
-            ))}
+            )}</ListeRepliable>
           </div>
           <SelecteurAnneePlanification annee={annee} annees={annees} onChange={definirAnnee} />
         </div>

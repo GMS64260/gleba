@@ -10,11 +10,12 @@ const m = vi.hoisted(() => {
     findUnique: vi.fn(async () => existante),
   }
   const observationCampagne = { findMany: vi.fn(async () => [] as object[]), update: vi.fn(async () => ({})) }
-  return { campagnePlantation, observationCampagne }
+  const ligneCampagne = { findMany: vi.fn(async () => [] as object[]) }
+  return { campagnePlantation, observationCampagne, ligneCampagne }
 })
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: vi.fn(async () => ({ error: null, session: { user: { id: "u1" } } })) }))
 vi.mock("@/lib/prisma", () => {
-  const db = { campagnePlantation: m.campagnePlantation, observationCampagne: m.observationCampagne }
+  const db = { campagnePlantation: m.campagnePlantation, observationCampagne: m.observationCampagne, ligneCampagne: m.ligneCampagne }
   return { default: { ...db, $transaction: async (fn: (t: typeof db) => unknown) => fn(db) } }
 })
 vi.mock("@/lib/auto-compta", () => ({ createDepenseFromCampagnePlantation: vi.fn(), deleteAutoEntry: vi.fn() }))
