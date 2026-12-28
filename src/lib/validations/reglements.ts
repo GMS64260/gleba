@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { MODES_REGLEMENT } from './reglement'
 
 export const cibleReglementSchema = z.object({
-  type: z.enum(['Facture', 'VenteProduit', 'VenteManuelle', 'DepenseManuelle']),
+  type: z.enum(['Facture', 'VenteProduit', 'VenteManuelle', 'DepenseManuelle', 'Emprunt', 'EcheanceEmprunt']),
   id: z.coerce.number().int().positive(),
 })
 export type CibleDeReglement = z.infer<typeof cibleReglementSchema>

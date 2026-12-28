@@ -47,7 +47,7 @@ async function ouvrirBilan() {
   render(createElement(Rapports))
   fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Bilan' }), { button: 0, ctrlKey: false })
   await screen.findByText('Total ACTIF')
-  // « Immobilisations corporelles215x · matériel agricole | 1 000,00 € » : une ligne par poste.
+  // « Immobilisations corporelles21x · valeur après usure | 1 000,00 € » : une ligne par poste.
   return screen.getAllByRole('row').map((l) => Array.from(l.children, (c) => (c.textContent ?? '').replace(/\s/g, ' ')).join(' | '))
 }
 
@@ -55,21 +55,21 @@ it('au réel : date d’arrêté, crédit de TVA à l’actif, résultat hors ta
   reponse = { collecteTva: true, bilan: bilan(1000, 200) }
   const lignes = await ouvrirBilan()
   expect(screen.getByText('Arrêté au 24/12/2026')).toBeTruthy()
-  expect(lignes).toContain('Immobilisations corporelles215x · matériel agricole | 1 000,00 €')
+  expect(lignes).toContain('Immobilisations corporelles21x · valeur après usure | 1 000,00 €')
   expect(lignes).toContain('Crédit de TVA4456 − 4457 · TVA à récupérer | 200,00 €')
-  expect(lignes).toContain('Résultat de l\'exercice (hors taxes)12 · amortissement du matériel non déduit | 0,00 €')
+  expect(lignes).toContain('Résultat de l\'exercice (hors taxes)12 · aucune usure de biens durables déduite | 0,00 €')
 })
 
 it('en franchise : aucun crédit de TVA ni mention de taxe', async () => {
   reponse = { collecteTva: false, bilan: bilan(1200, 0) }
   const lignes = await ouvrirBilan()
   expect(lignes.some((l) => l.startsWith('Crédit de TVA') || l.startsWith('À rembourser'))).toBe(false)
-  expect(lignes).toContain('Résultat de l\'exercice12 · amortissement du matériel non déduit | 0,00 €')
+  expect(lignes).toContain('Résultat de l\'exercice12 · aucune usure de biens durables déduite | 0,00 €')
 })
 
 it('hors de France, ou pour un exercice d’avant la franchise : la taxe retirée du résultat se dit quand même', async () => {
   reponse = { collecteTva: false, bilan: bilan(1000, 200) }
-  expect(await ouvrirBilan()).toContain('Résultat de l\'exercice (hors taxes)12 · amortissement du matériel non déduit | 0,00 €')
+  expect(await ouvrirBilan()).toContain('Résultat de l\'exercice (hors taxes)12 · aucune usure de biens durables déduite | 0,00 €')
 })
 
 it('l’argent à rembourser aux clients se lit au passif', async () => {

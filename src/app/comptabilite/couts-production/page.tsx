@@ -135,6 +135,7 @@ interface Totaux extends Partial<CoutsParPoste> {
   // Dépenses du tableau de bord (cmsoez28o) : le coût total les compte toutes.
   // Optionnel pour tolérer une réponse d'une version antérieure de l'API.
   depensesComptables?: number
+  biens?: { achats: number; usure: number; sorties: number }
   margeBrute: number
   margePercent: number | null
   /** Part en kilos seulement : afficher `productionParUnite` (QA cmvge3bqj). */
@@ -394,7 +395,8 @@ export default function CoutsProductionPage() {
   const semencesAPreciser = resumeSemences(data?.parCulture ?? [])
 
   /** Part du coût total qui n'est dans aucune dépense : ce qui a été semé, épandu, mangé ou soigné sans achat. */
-  const sansAchat = arrondiEuros((data?.totaux.coutTotal ?? 0) - (data?.totaux.depensesComptables ?? 0))
+  const biens = data?.totaux.biens ?? { achats: 0, usure: 0, sorties: 0 }, poidsDesBiens = arrondiEuros(biens.usure + biens.sorties)
+  const sansAchat = arrondiEuros((data?.totaux.coutTotal ?? 0) - (data?.totaux.depensesComptables ?? 0) + biens.achats - poidsDesBiens)
 
   /** Prix moyen d'une unité de vente : les ventes d'une autre unité n'y entrent pas (FB-YBJ1JF). */
   const textePrix = (v: VentesUnite) => v.prixMoyen === null
@@ -921,6 +923,8 @@ export default function CoutsProductionPage() {
                       <TableCell />
                       <TableCell colSpan={11} className="py-2 text-xs font-normal text-muted-foreground">
                         Les coûts comptent chaque dépense du tableau de bord une fois, soit {formatMontant(data.totaux.depensesComptables)}
+                        {biens.achats > 0 && <>, moins {formatMontant(biens.achats)} de biens durables achetés cette année</>}
+                        {poidsDesBiens > 0 && <>, plus {formatMontant(poidsDesBiens)} d’usure de vos biens durables</>}
                         {sansAchat > 0 && <>, et {formatMontant(sansAchat)} de semences, engrais, aliments, soins ou travaux saisis dans les ateliers sans achat enregistré</>}.
                       </TableCell>
                     </TableRow>

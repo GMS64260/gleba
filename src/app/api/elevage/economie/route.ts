@@ -7,7 +7,7 @@ import { affectationSchema, estCompte, partagerMontant } from '@/lib/elevage/mar
 import { affecterLignes, chargerLignesElevage } from '@/lib/elevage/marge-atelier.server'
 
 export async function GET(request: NextRequest) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const annee = Number(request.nextUrl.searchParams.get('annee')), atelier = request.nextUrl.searchParams.get('atelier') ?? ''
   if (!Number.isInteger(annee) || annee < 2000 || annee > 2200) return NextResponse.json({ error: 'Année invalide' }, { status: 400 })
@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const lu = affectationSchema.safeParse(await request.json().catch(() => null))
   if (!lu.success) return NextResponse.json({ error: lu.error.issues[0]?.message ?? 'Vérifiez le rattachement.' }, { status: 400 })

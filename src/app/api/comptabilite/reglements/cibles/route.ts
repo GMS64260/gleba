@@ -13,6 +13,7 @@ import {
 } from '@/lib/comptabilite/cle-reglement'
 import { enCentimes, soldeReglement } from '@/lib/comptabilite/monnaie'
 import { chargerNetsVentesAnnulees, netVenteAnnulee } from '@/lib/comptabilite/commandes-annulees'
+import { ciblesEmprunt } from '@/lib/comptabilite/emprunts.server'
 import { contientLitteral } from '@/lib/recherche/like'
 import { idsSansAccent } from '@/lib/recherche/sans-accent.server'
 export async function GET(request: NextRequest) {
@@ -208,12 +209,10 @@ export async function GET(request: NextRequest) {
       paye: d.paye,
     })),
   ]
-  const suivis = await chargerSoldesReglements(
-      userId,
-      cibles.map((c) => c.cle),
-    )
+  const [suivis, prets] = await Promise.all([chargerSoldesReglements(userId, cibles.map((c) => c.cle)), ciblesEmprunt(userId, q)])
   return NextResponse.json({
-    data: cibles.map((c) => {
+    // Un prêt s'ajoute aux pièces : son versement et ses échéances passent aussi en banque.
+    data: [...prets.map(({ total, regle, ...c }) => ({ ...c, ...soldeReglement(total, regle, false, true) })), ...cibles.map((c) => {
       const s = suivis.get(c.cle)
       return {
         type: c.type,
@@ -224,6 +223,6 @@ export async function GET(request: NextRequest) {
         devise: c.type === 'DepenseManuelle' ? (s?.devise ?? c.devise) : c.devise,
         ...soldeReglement(c.total, s?.regleCentimes ?? 0, c.paye, Boolean(s)),
       }
-    }),
+    })],
   })
 }

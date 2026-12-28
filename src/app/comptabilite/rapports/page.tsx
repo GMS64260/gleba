@@ -50,6 +50,7 @@ import { ResponsiveContainer } from "@/components/ui/responsive-container"
 import { kpiCardClass } from "@/lib/kpi-theme"
 import { getAvailableYears } from "@/components/year-selector"
 import { TvaAPreciser } from "@/components/comptabilite/TvaAPreciser"
+import { jourAffiche } from "@/lib/jour-civil"
 
 /**
  * Réponse de GET /api/comptabilite/stats (lot devise-totaux-api) : un total
@@ -139,6 +140,10 @@ interface BilanData {
   passif: {
     capital: number
     resultatExercice: number
+    /** Capital des prêts encore à rendre. */
+    emprunts?: number
+    /** Banque et caisse sous zéro. */
+    decouvert?: number
     dettesFournisseurs: number
     clientsARembourser: number
     /** Reçu avant la date de la vente. */
@@ -148,6 +153,12 @@ interface BilanData {
     tvaEnAttente?: number
     ecartEquilibrage: number
   }
+  /** Ce que les biens durables font au résultat. */
+  /** Du bénéfice toutes taxes comprises au résultat du bilan, terme à terme. */
+  passage?: { benefice: number; taxe: number; achats: number; usure: number; sorties: number; stocks: number }
+  biens?: { achats: number; amortissements: number; valeurDesSorties: number; sansFiche: number; pretsEnRetard: number }
+  /** Dernier inventaire validé à cette date, et ce que sa variation fait au résultat. */
+  stocks?: { date: string | null; variation: number; premier: boolean }
   totalActif: number
   totalPassif: number
   // BUG #10 — diagnostic d'équilibrage exposé pour bannière UI
@@ -159,6 +170,16 @@ interface BilanData {
     capitalSaisi: boolean
     dispoSaisies: boolean
   }
+}
+
+/** Ce qui sépare le bénéfice affiché du résultat au bilan ; vide quand rien ne les sépare. */
+const LIBELLES_PASSAGE = {
+  taxe: 'TVA facturée, moins la TVA récupérée', achats: 'Achats de matériel durable, portés au bilan', usure: 'Usure de l’année des biens durables',
+  sorties: 'Valeur restante des biens vendus ou sortis', stocks: 'Variation des stocks inventoriés',
+} as const
+function lignesPassage(bilan: BilanData | null): { libelle: string; montant: number }[] {
+  const p = bilan?.passage
+  return p ? (Object.keys(LIBELLES_PASSAGE) as (keyof typeof LIBELLES_PASSAGE)[]).filter((c) => Math.abs(p[c]) >= 0.005).map((c) => ({ libelle: LIBELLES_PASSAGE[c], montant: p[c] })) : []
 }
 
 interface TVAData {
@@ -442,6 +463,12 @@ export default function RapportsPage() {
           csv += `Bénéfice${ttc};${d};${montantCsv(g.benefice)}\n`
         }
         if (stats.collecteTva) csv += `Note;;Montants toutes taxes comprises. Le résultat hors taxes est celui du FEC.\n`
+        const passage = groupes.length === 1 ? lignesPassage(bilanData) : []
+        if (passage.length) {
+          const d = libelleDevise(groupes[0].monnaie)
+          for (const l of passage) csv += `${celluleCsv(l.libelle)};${d};${montantCsv(l.montant)}\n`
+          csv += `Résultat de l'exercice au bilan;${d};${montantCsv(bilanData!.passif.resultatExercice)}\n`
+        }
         if (stats.margePercent !== null && groupes.length === 1) csv += `Marge;;${String(stats.margePercent).replace(".", ",")}%\n`
         for (const g of groupes) {
           csv += `\nRevenus par module;${libelleDevise(g.monnaie)};\n`
@@ -699,6 +726,25 @@ export default function RapportsPage() {
                   <p className="text-xs text-muted-foreground">Montants toutes taxes comprises. Le résultat hors taxes est celui du FEC.</p>
                 )}
 
+                {/* E66 — du bénéfice au résultat du bilan : une loupe sur ce que les cartes ne comptent pas. */}
+                {groupes.length === 1 && lignesPassage(bilanData).length > 0 && (
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>Du bénéfice au résultat de l&apos;exercice</CardTitle>
+                      <CardDescription>Le bénéfice compte chaque achat en entier. Le bilan répartit le matériel durable sur ses années de service.</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <Table>
+                        <TableBody>
+                          <TableRow><TableCell>{bilanData!.passage!.benefice >= 0 ? 'Bénéfice' : 'Perte'}{stats.collecteTva ? ', toutes taxes comprises' : ''}</TableCell><TableCell className="text-right tabular-nums">{formatEn(bilanData!.passage!.benefice, groupes[0].monnaie)}</TableCell></TableRow>
+                          {lignesPassage(bilanData).map((l) => <TableRow key={l.libelle}><TableCell>{l.libelle}</TableCell><TableCell className="text-right tabular-nums">{l.montant > 0 ? '+' : ''}{formatEn(l.montant, groupes[0].monnaie)}</TableCell></TableRow>)}
+                          <TableRow className="border-t-2"><TableCell className="font-bold">Résultat de l&apos;exercice au bilan</TableCell><TableCell className="text-right font-bold tabular-nums">{formatEn(bilanData!.passif.resultatExercice, groupes[0].monnaie)}</TableCell></TableRow>
+                        </TableBody>
+                      </Table>
+                    </CardContent>
+                  </Card>
+                )}
+
                 {/* Détail par module — TICKET cmsoevq3v/cmsoevq3q : « ventilation
                     analytique » (valorisations internes incluses). Un tableau par
                     devise : une colonne n'additionne jamais deux devises. */}
@@ -892,7 +938,7 @@ export default function RapportsPage() {
                           <TableRow>
                             <TableCell>
                               <div className="font-medium">Immobilisations corporelles</div>
-                              <div className="text-xs text-muted-foreground">215x · matériel agricole</div>
+                              <div className="text-xs text-muted-foreground">21x · valeur après usure{(bilanData.biens?.sansFiche ?? 0) > 0 && <>. {formatMontant(bilanData.biens!.sansFiche)} d&apos;achats <Link href={`/comptabilite/investissements?annee=${bilanData.year}`} className="underline">sans durée</Link> y comptent en entier</>}</div>
                             </TableCell>
                             <TableCell className="text-right font-mono">
                               {formatMontant(bilanData.actif.immobilisations)}
@@ -901,9 +947,9 @@ export default function RapportsPage() {
                           <TableRow>
                             <TableCell>
                               <div className="font-medium">Stocks</div>
-                              <div className="text-xs text-muted-foreground">31x · semences, intrants <span className="italic">(à valoriser)</span></div>
+                              <div className="text-xs text-muted-foreground">3xx · {bilanData.stocks?.date ? <>au coût, <Link href="/comptabilite/inventaires" className="underline">inventaire</Link> du {jourAffiche(bilanData.stocks.date)}</> : <>aucun <Link href="/comptabilite/inventaires" className="underline">inventaire</Link> validé à cette date</>}</div>
                             </TableCell>
-                            <TableCell className="text-right font-mono text-muted-foreground">
+                            <TableCell className="text-right font-mono">
                               {formatMontant(bilanData.actif.stocks)}
                             </TableCell>
                           </TableRow>
@@ -941,9 +987,9 @@ export default function RapportsPage() {
                           <TableRow>
                             <TableCell>
                               <div className="font-medium">Disponibilités</div>
-                              <div className="text-xs text-muted-foreground">512 · banque <span className="italic">(à saisir manuellement)</span></div>
+                              <div className="text-xs text-muted-foreground">512 et 530 · banque et caisse{bilanData.diagnostic && !bilanData.diagnostic.dispoSaisies && <>. <Link href="/comptabilite/tresorerie" className="underline">Relever un solde</Link></>}</div>
                             </TableCell>
-                            <TableCell className="text-right font-mono text-muted-foreground">
+                            <TableCell className="text-right font-mono">
                               {formatMontant(bilanData.actif.disponibilites)}
                             </TableCell>
                           </TableRow>
@@ -988,12 +1034,34 @@ export default function RapportsPage() {
                           <TableRow>
                             <TableCell>
                               <div className="font-medium">Résultat de l&apos;exercice{bilanData.resultatHorsTaxes ? ' (hors taxes)' : ''}</div>
-                              <div className="text-xs text-muted-foreground">12 · amortissement du matériel non déduit</div>
+                              <div className="text-xs text-muted-foreground">12 · {(bilanData.biens?.amortissements ?? 0) > 0 ? <>après {formatMontant(bilanData.biens!.amortissements)} d&apos;usure des biens durables</> : "aucune usure de biens durables déduite"}{!!bilanData.stocks?.variation && <>, variation des stocks de {formatMontant(bilanData.stocks.variation)} comprise</>}</div>
                             </TableCell>
                             <TableCell className={`text-right font-mono font-bold ${bilanData.passif.resultatExercice >= 0 ? 'text-emerald-600' : 'text-orange-600'}`}>
                               {formatMontant(bilanData.passif.resultatExercice)}
                             </TableCell>
                           </TableRow>
+                          {(bilanData.passif.emprunts ?? 0) !== 0 && (
+                            <TableRow>
+                              <TableCell>
+                                <div className="font-medium">Emprunts</div>
+                                <div className="text-xs text-muted-foreground">164 · capital encore à rendre</div>
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatMontant(bilanData.passif.emprunts ?? 0)}
+                              </TableCell>
+                            </TableRow>
+                          )}
+                          {(bilanData.passif.decouvert ?? 0) > 0 && (
+                            <TableRow>
+                              <TableCell>
+                                <div className="font-medium">Découvert</div>
+                                <div className="text-xs text-muted-foreground">519 · banque et caisse sous zéro</div>
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatMontant(bilanData.passif.decouvert ?? 0)}
+                              </TableCell>
+                            </TableRow>
+                          )}
                           <TableRow>
                             <TableCell>
                               <div className="font-medium">Dettes fournisseurs</div>
@@ -1070,10 +1138,9 @@ export default function RapportsPage() {
                   <CardContent className="py-4 text-sm text-blue-900">
                     <p className="font-medium mb-1">ℹ Notes méthodologiques (MVP)</p>
                     <ul className="list-disc ml-5 text-xs space-y-1">
-                      <li>Les <strong>stocks</strong> et <strong>disponibilités bancaires</strong> ne sont pas encore intégrés
-                        (à valoriser manuellement). L&apos;écart apparaît au compte <strong>47x</strong>.</li>
-                      <li>Le <strong>matériel</strong> est compté à son prix d&apos;achat, hors taxes si sa TVA se récupère.
-                        Son amortissement n&apos;est pas déduit du résultat.</li>
+                      <li>Les <strong>stocks</strong> viennent du dernier <Link href="/comptabilite/inventaires" className="underline">inventaire</Link> validé. Le résultat reprend leur variation depuis l&apos;inventaire précédent.</li>
+                      <li>Les <strong>disponibilités</strong> partent du dernier solde relevé dans <Link href="/comptabilite/tresorerie" className="underline">Trésorerie</Link>.</li>
+                      <li>Un <strong>bien durable</strong> compte à sa valeur après usure, suivie dans <Link href="/comptabilite/investissements" className="underline">Investissements</Link>. Un achat de matériel sans fiche y reste à son prix, hors taxes si sa TVA se récupère.</li>
                       <li>Le <strong>capital</strong> provient de Paramètres &gt; Exploitation. Renseignez-le pour équilibrer.</li>
                     </ul>
                   </CardContent>

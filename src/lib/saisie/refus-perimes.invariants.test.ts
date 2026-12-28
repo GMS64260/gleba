@@ -33,7 +33,7 @@ const muets = ["app", "components"].flatMap((d) => fichiers(join(racine, d))).fl
   const source = readFileSync(fichier, "utf8")
   return [...source.matchAll(/<form\b/g)].flatMap((m) => {
     const fin = finBalise(source, m.index)
-    const refus = source.slice(fin, source.indexOf("</form>", fin)).match(/\{(\w+) && (?:\(\s*)?<p[^>]*role="alert"[^>]*>\s*\{\1\}/)
+    const refus = source.slice(fin, source.indexOf("</form>", fin)).match(/\{(\w+) && (?:\(\s*)?<p[^>]*role="alert"[^>]*>\s*\{\1\}|<Refus message=/)
     return refus && !source.slice(m.index, fin).includes("onChange") ? [fichier.slice(racine.length + 1)] : []
   })
 })

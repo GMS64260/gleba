@@ -43,6 +43,13 @@ export async function register() {
       console.warn('[banque] Synchronisation automatique indisponible.')
     }
 
+    try {
+      const { initEcheancesEmprunt } = await import('@/lib/comptabilite/scheduler-emprunts')
+      initEcheancesEmprunt()
+    } catch {
+      console.warn('[emprunts] Écriture quotidienne des échéances indisponible.')
+    }
+
     // Indépendante de STRIPE_SYNC_ENABLED : les fichiers de relevés importés ne
     // doivent pas survivre à leurs 30 jours de conservation.
     try {

@@ -179,6 +179,7 @@ export default function StocksPage() {
                 <SelectItem value="autre">Autres stocks</SelectItem>
               </SelectContent>
             </Select>
+            <Button asChild variant="outline" size="sm"><Link href="/comptabilite/inventaires">Inventaires</Link></Button>
             <Button variant="outline" size="sm" onClick={fetchData} aria-label="Actualiser" title="Actualiser"><RefreshCw className="h-4 w-4" /></Button>
           </div>
         </div>

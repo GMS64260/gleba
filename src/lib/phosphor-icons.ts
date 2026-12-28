@@ -70,6 +70,7 @@ export {
   ImageSquare as ImagePlus,
   Paperclip,
   InstagramLogo as Instagram,
+  Bank as Landmark,
   StackSimple as Layers,
   Gauge as LayoutDashboard,
   GridFour as LayoutGrid,

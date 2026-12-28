@@ -171,6 +171,7 @@ interface DelegueDynamique {
   createMany: (args: { data: Row[]; skipDuplicates?: boolean }) => Promise<{ count: number }>
   upsert: (args: { where: Row; create: Row; update: Row }) => Promise<Row>
   update: (args: { where: Row; data: Row }) => Promise<Row>
+  delete: (args: { where: Row }) => Promise<Row>
 }
 
 /**
@@ -1073,7 +1074,7 @@ export async function importAccount(
           Object.assign(createData, { jetonChiffre: '', actif: false, verrouSynchroJusqua: null })
           delete createData[meta.pkField]
         }
-        if (meta.name === 'CibleReglement' || meta.name === 'AffectationElevage') createData.cle = 'transfert:' + String(row.id)
+        if (['CibleReglement', 'AffectationElevage', 'DateAttendue'].includes(meta.name) || (meta.name === 'OccurrencePrevision' && row.cle)) createData.cle = 'transfert:' + String(row.id)
         // Fuseau recopié dans `AT TIME ZONE` par l'agrégation nocturne : seule
         // la liste fermée de l'écran est acceptée, comme par la route du connecteur.
         if (meta.name === 'ConnecteurCapteurs' && !FUSEAUX_PROPOSES.includes(String(createData.fuseau))) {
@@ -1249,6 +1250,7 @@ export async function importAccount(
       soin_animal: 'SoinAnimal', fertilisation: 'Fertilisation', intervention: 'Intervention',
       intervention_travail: 'Intervention',
       campagne_plantation: 'CampagnePlantation', operation_arbre: 'OperationArbre',
+      emprunt_interets: 'EcheanceEmprunt', emprunt_assurance: 'EcheanceEmprunt',
     }
     const miroirsRemappes: { delegate: string; pk: unknown; sourceId: unknown }[] = []
     for (const nom of ['VenteManuelle', 'DepenseManuelle']) {
@@ -1264,7 +1266,7 @@ export async function importAccount(
     for (const m of miroirsRemappes) await delegue(tx, m.delegate).update({ where: { id: m.pk }, data: { sourceId: m.sourceId } })
     // Une décision de l'Économie de l'élevage suit sa vente ou sa dépense ; sans elle, elle
     // tomberait sur la pièce qui prend l'ancien numéro. Les autres clés gardent leur repère.
-    const piecesAffectees: Record<string, string> = { vente_produit: 'VenteProduit', abattage: 'Abattage', vente: 'VenteManuelle', ligne_facture: 'LigneFacture', facture: 'Facture', depense: 'DepenseManuelle' }
+    const piecesAffectees: Record<string, string> = { vente_produit: 'VenteProduit', abattage: 'Abattage', vente: 'VenteManuelle', ligne_facture: 'LigneFacture', facture: 'Facture', depense: 'DepenseManuelle', bien: 'Immobilisation', 'bien-sorti': 'Immobilisation' }
     for (const row of data.AffectationElevage ?? []) {
       const pk = idMap.get('AffectationElevage')?.get(row.id), [type, ancien, ...suite] = String(row.cle).split(':')
       if (pk === undefined) continue
@@ -1273,11 +1275,11 @@ export async function importAccount(
       else await delegue(tx, 'affectationElevage').update({ where: { id: pk }, data: { cle: [type, nouveau, ...suite].join(':') } })
     }
     const piecesDossiers = new Map((data.DossierReglement ?? []).map((d) => [d.id, String(d.referencePiece)]))
-    for (const row of data.CibleReglement ?? []) {
-      const pk = idMap.get('CibleReglement')?.get(row.id)
-      if (pk === undefined) continue
+    const PREFIXES_CLES: Record<string, string> = { Facture: 'facture:', VenteManuelle: 'vente:manuel:', DepenseManuelle: 'depense:manuel:', Emprunt: 'emprunt:', EcheanceEmprunt: 'echeance-emprunt:', OperationBancaire: 'operation:' }
+    /** Clé et référence d'une pièce réglée ou attendue, sous ses nouveaux numéros. */
+    const suivrePiece = (row: Record<string, unknown>) => {
       const type = String(row.type), ancienneCle = String(row.cle)
-      let reference = idMap.get(type)?.get(Number(row.reference))
+      let reference = idMap.get(type)?.get(type === 'OperationBancaire' ? String(row.reference) : Number(row.reference))
       let cle = ancienneCle
       if (ancienneCle.startsWith('[')) {
         const [nature, source, mode, ancienId] = JSON.parse(ancienneCle) as string[]
@@ -1287,14 +1289,42 @@ export async function importAccount(
           const miroir = (data[type] ?? []).find((m) => m.auto && m.sourceType === source && String(mode === 'ref' ? m.sourceRef : m.sourceId) === ancienId)
           if (miroir) reference = idMap.get(type)?.get(miroir.id)
         }
-      } else if (reference !== undefined) {
-        cle = type === 'Facture' ? 'facture:' + reference : (type === 'VenteManuelle' ? 'vente' : 'depense') + ':manuel:' + reference
+      } else if (reference !== undefined && PREFIXES_CLES[type]) {
+        cle = PREFIXES_CLES[type] + reference
       }
+      return { type, ancienneCle, cle, reference }
+    }
+    // Une prévision et une date attendue suivent leur pièce ; sans elle, elles tomberaient sur celle qui prend l'ancien numéro.
+    for (const modele of ['OccurrencePrevision', 'DateAttendue']) for (const row of data[modele] ?? []) {
+      const pk = idMap.get(modele)?.get(row.id)
+      if (pk === undefined || !row.cle) continue
+      const { cle, reference } = suivrePiece(row)
+      if (reference === undefined) await delegue(tx, delegateName(modele)).delete({ where: { id: pk } })
+      else await delegue(tx, delegateName(modele)).update({ where: { id: pk }, data: { cle, reference: String(reference) } })
+    }
+    for (const row of data.CibleReglement ?? []) {
+      const pk = idMap.get('CibleReglement')?.get(row.id)
+      if (pk === undefined) continue
+      const { type, ancienneCle, cle, reference } = suivrePiece(row)
       await delegue(tx, 'cibleReglement').update({ where: { id: pk }, data: { cle, ...(reference !== undefined ? { reference: String(reference) } : {}) } })
       // Sans pièce saisie, le dossier porte le numéro de sa vente ou de sa dépense : il suit le nouveau.
       const ancienne = { cle: ancienneCle, type, reference: String(row.reference) }
       if (reference !== undefined && pieceDuDossier({ referencePiece: piecesDossiers.get(row.dossierId) ?? "", cibles: [ancienne] }) === numeroSansPiece(ancienneCle, ancienne.reference))
         await tx.dossierReglement.updateMany({ where: { userId, cibles: { some: { id: String(pk) } } }, data: { referencePiece: numeroSansPiece(cle, String(reference)) } })
+    }
+    // Les pièces d'un prêt portent son numéro : charges d'intérêts et d'assurance, règlements de ses échéances.
+    const pieceDuPret = (ancienne: unknown) => {
+      const lu = typeof ancienne === 'string' ? /^EMP-(\d+)$/.exec(ancienne) : null, pk = lu ? idMap.get('Emprunt')?.get(Number(lu[1])) : undefined
+      return pk === undefined ? null : `EMP-${pk}`
+    }
+    for (const row of data.DepenseManuelle ?? []) {
+      const pk = idMap.get('DepenseManuelle')?.get(row.id), piece = String(row.sourceType ?? '').startsWith('emprunt_') ? pieceDuPret(row.numeroPiece) : null
+      if (pk !== undefined && piece) await delegue(tx, 'depenseManuelle').update({ where: { id: pk }, data: { numeroPiece: piece } })
+    }
+    const dossiersDePret = new Set((data.CibleReglement ?? []).filter((c) => c.type === 'Emprunt' || c.type === 'EcheanceEmprunt' || String(c.cle).includes('"emprunt_')).map((c) => c.dossierId))
+    for (const row of data.DossierReglement ?? []) {
+      const pk = idMap.get('DossierReglement')?.get(row.id), piece = dossiersDePret.has(row.id) ? pieceDuPret(row.referencePiece) : null
+      if (pk !== undefined && piece) await delegue(tx, 'dossierReglement').update({ where: { id: pk }, data: { referencePiece: piece } })
     }
     // Lignes gardées avec leurs propres valeurs : la culture ou la planche qu'elles
     // citent est revenue sous un nouveau numéro.

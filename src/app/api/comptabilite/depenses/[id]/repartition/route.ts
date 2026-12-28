@@ -17,7 +17,7 @@ function refus(e: unknown, geste: string) {
 }
 
 export async function GET(request: NextRequest, contexte: Contexte) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const id = await identifiant(contexte), du = request.nextUrl.searchParams.get('du'), au = request.nextUrl.searchParams.get('au')
   if (!id) return NextResponse.json({ error: 'Dépense introuvable.' }, { status: 404 })
@@ -28,7 +28,7 @@ export async function GET(request: NextRequest, contexte: Contexte) {
 }
 
 export async function PUT(request: NextRequest, contexte: Contexte) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const id = await identifiant(contexte)
   if (!id) return NextResponse.json({ error: 'Dépense introuvable.' }, { status: 404 })
@@ -42,7 +42,7 @@ export async function PUT(request: NextRequest, contexte: Contexte) {
 }
 
 export async function DELETE(request: NextRequest, contexte: Contexte) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const id = await identifiant(contexte), motif = request.nextUrl.searchParams.get('motif')?.trim().slice(0, 300)
   if (!id) return NextResponse.json({ error: 'Dépense introuvable.' }, { status: 404 })

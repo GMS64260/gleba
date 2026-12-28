@@ -37,6 +37,7 @@ vi.mock("@/lib/prisma", () => {
       delete: mocks.venteDelete,
     },
     venteProduit: { updateMany: mocks.sourceUpdateMany },
+    immobilisation: { findFirst: async () => null },
     client: { findFirst: mocks.clientFindFirst, findMany: mocks.clientFindMany, create: mocks.clientCreate },
   }
   return { default: { ...db, $transaction: (callback: (tx: unknown) => unknown) => callback(db) } }

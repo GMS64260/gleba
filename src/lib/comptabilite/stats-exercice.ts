@@ -86,6 +86,8 @@ const LABELS_CATEGORIE_DEPENSE: Record<string, string> = {
   msa: 'Cotisations MSA',
   main_oeuvre: 'Main d’œuvre',
   abonnement: 'Abonnements',
+  assurance: 'Assurances',
+  interets: 'Intérêts d’emprunt',
   autre: 'Autre',
 }
 

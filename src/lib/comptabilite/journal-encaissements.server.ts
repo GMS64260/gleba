@@ -6,7 +6,7 @@ import { jourCivilStocke } from '@/lib/jour-civil'
 import { collecteTvaFrancaise } from '@/lib/territoires'
 import { reglementDepuisModePaiement } from '@/lib/validations/reglement'
 import { formatJourPiece } from '@/lib/facture-regles'
-import { cleFacture, cleMiroirReglement, estAcompteReservation, pieceDuDossier, venteAnnuleePar } from './cle-reglement'
+import { cleFacture, cleMiroirReglement, estAcompteReservation, estCibleEmprunt, pieceDuDossier, venteAnnuleePar } from './cle-reglement'
 import { deviseCouranteExploitation, monnaieFacture } from './devise-reglement'
 import { deviseDossier } from './devise-ecritures'
 import { monnaieVente } from './devise-vente'
@@ -174,6 +174,8 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
   for (const d of dossiers) {
     // Détail entièrement annulé d'une pièce déclarée payée : elle a repris son pointage (`annulerReglement`).
     if (d.historiqueDeclarePaye && d.cibles.length === 0) continue
+    // Un prêt reçu entre en banque sans être une recette : isolé avec les transferts.
+    if (d.cibles.some(estCibleEmprunt)) continue
     const cible = factureDuDossier(d)
     const facture = cible ? parFacture.get(Number(cible.reference)) : undefined
     const vente = facture ? undefined : d.cibles.map((c) => parCle.get(c.cle)).find((v) => v)
@@ -253,6 +255,10 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
     id: v.id, jour: jourCivilStocke(v.operationSortie.date)!, libelle: v.operationSortie.libelle, montant: Math.abs(entierCentimes(v.operationSortie.brutCentimes)),
     monnaie: v.operationSortie.compte.devise, de: v.operationSortie.compte.nom, vers: v.operationEntree.compte.nom,
   }))
+  for (const d of dossiers) if (d.cibles.some(estCibleEmprunt)) for (const r of d.reglements) if (!r.annuleLe && dedans(r.date)) transferts.push({
+    id: r.id, jour: jourCivilStocke(r.date)!, libelle: d.libelle, montant: Math.abs(entierCentimes(r.montantCentimes)), monnaie: d.devise,
+    de: d.tiers || 'Prêteur', vers: r.operationBancaire?.compte.nom ?? (r.modeReglement === 'Espèces' ? 'Caisse' : 'Banque'),
+  })
   const creditsSansPiece: CreditSansPiece[] = []
   for (const o of operations) {
     const brut = entierCentimes(o.brutCentimes), especes = o.famille === FAMILLE_ESPECES

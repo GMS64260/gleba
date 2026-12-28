@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
+import { refuserSiBienLie, suivreVenteDuBien } from '@/lib/comptabilite/immobilisations.server'
 import { enrichirMiroirsReglements } from '@/lib/comptabilite/projection-reglements'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import { monnaieVente, SELECT_CONTEXTE_FISCAL_VENTE } from '@/lib/comptabilite/devise-vente'
@@ -304,6 +305,8 @@ export async function PATCH(request: NextRequest) {
     if (updates.numeroPiece !== undefined) updateData.numeroPiece = updates.numeroPiece
     if (updates.pjUrl !== undefined) updateData.pjUrl = updates.pjUrl || null
 
+    await suivreVenteDuBien(prisma, session.user.id, existing.id, updates.date)
+
     // COM-03 (revue Codex du 2026-11-12) : HT et TVA se recalculent sur
     // l'écriture relue sous le verrou, pas sur la lecture d'avant : deux
     // corrections concurrentes du montant et du taux laissaient sinon une
@@ -362,6 +365,7 @@ export async function DELETE(request: NextRequest) {
       // Un dossier dont tous les versements sont annulés ne bloque plus la suppression.
       const suivi = await suiviReglementActif(db, session.user.id, cleMiroirReglement('vente', existing))
       if (suivi) throw new ErreurReglement('Régularisez les règlements avant de supprimer cette pièce.')
+      await refuserSiBienLie(db, session.user.id, { venteId: existing.id })
       await db.venteManuelle.delete({ where: { id: existing.id, userId: session.user.id } })
     })
 

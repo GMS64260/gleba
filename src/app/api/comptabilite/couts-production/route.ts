@@ -52,7 +52,7 @@ export async function GET(request: NextRequest) {
 
 /** Prix que l'exploitant donne à une heure de son temps : un repère de comparaison, jamais une charge. */
 export async function PATCH(request: NextRequest) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const lu = z.object({ tauxHoraireFamilial: z.number().min(0).max(10_000).nullable() }).safeParse(await request.json().catch(() => null))
   if (!lu.success) return NextResponse.json({ error: 'Indiquez un montant par heure.' }, { status: 400 })

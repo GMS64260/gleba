@@ -13,7 +13,7 @@ import { dispositionTelechargement } from '@/lib/http/disposition-fichier'
 const JOURS_MAX = 550
 
 export async function GET(request: NextRequest) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const q = new URL(request.url).searchParams
   const refus = refusDatesFiltre(q, 'debut', 'fin')
