@@ -60,6 +60,8 @@ import { confirmDialog } from "@/lib/global-dialog"
 import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useDernierChargeur } from "@/hooks/use-chargement"
+import { lectureRatee } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { verifierPrixAliment, type CategorieAliment } from "@/lib/elevage/prix-aliment-seuils"
 import { symboleDevise, formatMontantDevise, todayLocalISO, formatNombre } from '@/lib/format-utils'
@@ -683,6 +685,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
   // Une date en cours de frappe n'est pas encore un filtre.
   const dateDebut = jourDeFiltre(filterDateDebut)
   const dateFin = jourDeFiltre(filterDateFin)
+  const [choixNonLus, setChoixNonLus] = React.useState<string[]>([])
   const nouvelleLecture = useDerniereDemande()
   const fetchData = React.useCallback(async () => {
     // Changer d'exercice efface les dates : deux lectures partent, seule la dernière compte.
@@ -706,6 +709,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
       if (alimRes.ok) setAliments((await alimRes.json()).data)
       if (lotsRes.ok) setLots((await lotsRes.json()).data)
       if (animauxRes.ok) setAnimaux((await animauxRes.json()).data)
+      setChoixNonLus(Object.entries({ aliments: alimRes, lots: lotsRes, animaux: animauxRes }).filter(([, r]) => lectureRatee(r)).map(([nom]) => nom))
       exigerReponse(consRes)
       setNonCharge(false)
     } catch {
@@ -905,6 +909,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
                 <DialogDescription>{editingConsoId ? `Édition de la consommation #${editingConsoId}` : "Enregistrer une distribution d'aliment"}</DialogDescription>
               </DialogHeader>
               <form onSubmit={handleSubmit} className="space-y-4">
+                <ListesNonLues listes={{ nonLues: choixNonLus, enCours: isLoading, reessayer: () => void fetchData() }} suite="" />
                 <div className="space-y-2">
                   <Label>Aliment *</Label>
                   <Select value={formData.alimentId} onValueChange={(v) => dispatchConsoForm({ type: "saisir", champs: { alimentId: v } })}>

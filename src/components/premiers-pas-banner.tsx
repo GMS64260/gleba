@@ -17,6 +17,7 @@ import Link from "next/link"
 import { Sparkles, X, CheckCircle2, Circle, ChevronRight, PartyPopper } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { useIsDemoAccount } from "@/hooks/use-is-demo"
+import { lectureRatee } from "@/hooks/use-listes-de-choix"
 
 type ModuleKey = "home" | "maraichage" | "verger" | "elevage" | "comptabilite"
 
@@ -323,9 +324,11 @@ export function PremiersPasBanner({ module = "home" }: { module?: ModuleKey }) {
       try {
         const results = await Promise.all(
           config.fetches.map((f) =>
-            fetch(f.url)
-              .then((r) => (r.ok ? r.json() : null))
-              .catch(() => null)
+            // Une panne ne se lit pas « pas encore fait » : la carte attend la visite suivante.
+            fetch(f.url).then((r) => {
+              if (lectureRatee(r)) throw new Error("Lecture ratée")
+              return r.ok ? r.json() : null
+            })
           )
         )
         const map: Record<string, ReponseApi> = {}

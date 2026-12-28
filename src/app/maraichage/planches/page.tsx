@@ -19,6 +19,7 @@ import { EditableSelectCell } from "@/components/planches/EditableSelectCell"
 import { CompleterTerrainDialog } from "@/components/planches/CompleterTerrainDialog"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { formatNombre } from "@/lib/format-utils"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
 
 // Type pour les planches
 interface PlancheWithRelations {
@@ -179,16 +180,9 @@ export default function PlanchesPage() {
   }, [fetchData])
 
   // Bug #11 — Charger la liste des rotations pour les proposer dans la modale.
-  React.useEffect(() => {
-    fetch("/api/rotations?pageSize=200")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res) => {
-        if (res?.data) {
-          setRotations(res.data.map((r: { id: string; active: boolean }) => ({ id: r.id, active: r.active })))
-        }
-      })
-      .catch(() => {})
-  }, [])
+  const rotationsLues = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    rotations: { url: "/api/rotations?pageSize=200", recevoir: (json) => setRotations(lignesDe<{ id: string; active: boolean }>(json).map(({ id, active }) => ({ id, active }))) },
+  }), []))
 
   // Handlers
   const handleAdd = () => {
@@ -317,6 +311,7 @@ export default function PlanchesPage() {
           rotationId: p.rotationId,
         }))}
         rotations={rotations}
+        rotationsLues={rotationsLues}
         onComplete={fetchData}
       />
     </div>

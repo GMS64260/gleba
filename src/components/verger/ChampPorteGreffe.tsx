@@ -74,27 +74,34 @@ export function ChampPorteGreffe({
   }
   // null = chargement en cours ; [] = aucun porte-greffe de référence pour l'espèce.
   const [catalogue, setCatalogue] = React.useState<PorteGreffeCatalogue[] | null>(espece ? null : [])
+  const [nonLu, setNonLu] = React.useState(false)
+  const [essai, setEssai] = React.useState(0)
 
   React.useEffect(() => {
     if (!espece) {
       setCatalogue([])
+      setNonLu(false)
       return
     }
     // La liste précédente reste affichée pendant le rechargement : l'espèce se
     // tape lettre à lettre dans la fiche, un état « chargement » clignoterait.
     let annule = false
     fetch(`/api/verger/porte-greffes?especeId=${encodeURIComponent(espece)}`)
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => { if (!r.ok) throw new Error("Lecture refusée"); return r.json() })
       .then((res) => {
-        if (!annule) setCatalogue(Array.isArray(res?.data) ? res.data : [])
+        if (annule) return
+        setCatalogue(Array.isArray(res?.data) ? res.data : [])
+        setNonLu(false)
       })
       .catch(() => {
-        if (!annule) setCatalogue([])
+        if (annule) return
+        setCatalogue([])
+        setNonLu(true)
       })
     return () => {
       annule = true
     }
-  }, [espece])
+  }, [espece, essai])
 
   const libelle =
     porteGreffeNom ??
@@ -149,6 +156,12 @@ export function ChampPorteGreffe({
         placeholder="Ex: M26"
         className={className}
       />
+      {nonLu && (
+        <p role="alert" className="mt-1 text-xs text-amber-800">
+          Liste des porte-greffes non lue. Saisie libre possible, ou{" "}
+          <button type="button" className="underline" onClick={() => setEssai((n) => n + 1)}>réessayer</button>.
+        </p>
+      )}
       {question}
       </>
     )

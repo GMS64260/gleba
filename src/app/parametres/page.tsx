@@ -657,10 +657,6 @@ function ParametresContent() {
           </CardContent>
         </Card>
 
-        {/* Bug cmp8snsxp (Marc 2026-05-16) — feature request multi-user/
-            devise/unités. En attendant l'implémentation complète, on
-            communique clairement que la roadmap est prévue, pour ne pas
-            laisser le chef d'exploitation deviner. */}
         <Card>
           <CardHeader>
             <CardTitle>Équipe, devise et unités</CardTitle>
@@ -681,24 +677,17 @@ function ParametresContent() {
                 <Link href="/parametres/equipe">Gérer l&apos;équipe</Link>
               </Button>
             </div>
-            <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
-              <p className="text-sm text-amber-900 font-medium mb-2">
-                À venir — feature sur la roadmap
-              </p>
-              <ul className="text-xs text-amber-800 space-y-1 list-disc pl-4">
-                <li>
-                  <strong>Devise</strong> : EUR par défaut ; CHF, USD à la
-                  demande. Contactez-nous si besoin urgent.
-                </li>
-                <li>
-                  <strong>Unités</strong> : système métrique (kg, m) ; système
-                  impérial (lb, ft) à venir pour les utilisateurs hors-Europe.
-                </li>
-              </ul>
-              <p className="text-xs text-amber-700 mt-3">
-                Vous pouvez nous signaler vos besoins via le bouton « Feedback »
-                en bas à droite ; chaque demande remonte directement à l&apos;équipe.
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
+              <div>
+                <p className="text-sm font-medium">Monnaie et unités</p>
+                <p className="text-xs text-muted-foreground">
+                  Euro, ou franc Pacifique (XPF) selon votre territoire. Les quantités sont en
+                  unités métriques (kg, m).
+                </p>
+              </div>
+              <Button variant="outline" asChild>
+                <Link href="/parametres/exploitation">Choisir la monnaie</Link>
+              </Button>
             </div>
           </CardContent>
         </Card>
@@ -1196,7 +1185,9 @@ function ParametresContent() {
               <li>Sorties de stock et comptages des récoltes</li>
               <li>Planches et fertilisations</li>
               <li>Analyses de sol, y compris celles sans planche</li>
-              <li>Arbres, lots transformés et sorties du verger</li>
+              <li>Arbres, lots d&apos;arbres et leurs travaux, récoltes de fruits et produits transformés (le bois récolté reste)</li>
+              <li>Campagnes de plantation, zones du verger, boutures et greffons</li>
+              <li>Commandes de vos clients pour la planification</li>
               <li>Objets du jardin et notes</li>
               <li>Capteurs connectés et leurs mesures</li>
             </ul>

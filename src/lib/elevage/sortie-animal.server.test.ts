@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { refusRemiseActif } from './sortie-animal.server'
+import { garantirAttenteViandeFiche, refusRemiseActif } from './sortie-animal.server'
+
+const verifierAttenteViande = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/elevage/attente-viande', () => ({ verifierAttenteViande }))
 
 const db = (vente: object | null, abattage: object | null) => ({
   venteProduit: { findFirst: vi.fn().mockResolvedValue(vente) },
@@ -18,5 +21,24 @@ describe('refusRemiseActif', () => {
       where: { userId: 'u1', animalId: 7, type: 'animal_vivant', annule: { not: true } },
     }))
     expect(await refusRemiseActif(db(null, { id: 4 }), 'u1', 7)).toContain('annulez l’abattage')
+  })
+})
+
+describe('garantirAttenteViandeFiche', () => {
+  const tx = (espece: object, statut = 'abattu') => ({
+    animal: { findFirst: vi.fn().mockResolvedValue({ statut, dateSortie: null, dateArrivee: null, especeAnimale: espece }) },
+  }) as unknown as Parameters<typeof garantirAttenteViandeFiche>[0]
+  const avant = (statut: string) => ({ id: 7, statut, dateSortie: null, dateArrivee: null }) as unknown as Parameters<typeof garantirAttenteViandeFiche>[2]
+  const ruche = { id: 'abeille_noire', nom: 'Abeille noire', production: 'miel' }
+
+  it('une ruche ne passe pas à « abattu » par sa fiche, un mouton oui', async () => {
+    await expect(garantirAttenteViandeFiche(tx(ruche), 'u1', avant('actif'))).rejects.toMatchObject({ status: 422, code: 'RUCHE_NON_ABATTABLE' })
+    await garantirAttenteViandeFiche(tx({ id: 'mouton', nom: 'Mouton', production: 'viande' }), 'u1', avant('actif'))
+    expect(verifierAttenteViande).toHaveBeenCalledTimes(1)
+  })
+
+  it('une ruche déjà notée ainsi reste corrigeable, une ruche morte ou cédée aussi', async () => {
+    await expect(garantirAttenteViandeFiche(tx(ruche), 'u1', avant('abattu'))).resolves.toBeUndefined()
+    await expect(garantirAttenteViandeFiche(tx(ruche, 'mort'), 'u1', avant('actif'))).resolves.toBeUndefined()
   })
 })
