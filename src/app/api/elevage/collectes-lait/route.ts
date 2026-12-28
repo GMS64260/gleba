@@ -13,6 +13,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { chargerBlocages } from '@/lib/blocage/blocage.server'
 import prisma from '@/lib/prisma'
 import { Prisma } from '@prisma/client'
 import { collecteLaitSchema, updateCollecteLaitSchema } from '@/lib/validations/lait'
@@ -194,9 +195,12 @@ export async function GET(request: NextRequest) {
       ecarteAttente: collecte.ecarteAttente,
     }))
   )
+  const blocages = await chargerBlocages(prisma, session.user.id, 'lait', collectes.map((collecte) => collecte.id))
   const data = collectes.map((collecte) => ({
     ...collecte,
     causeAttente: causes.get(collecte.id) ?? null,
+    // Traite bloquée à la main : la fabrication la refuse dès le jour du blocage.
+    blocage: blocages.get(collecte.id) ?? null,
   }))
 
   // Agrégats utiles

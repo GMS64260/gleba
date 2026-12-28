@@ -41,8 +41,9 @@ interface LotFruit extends LigneCiblee {
   numLot?: string | null
   stockDisponibleCommercial?: number | null
   datePeremption?: string | null
-  /** Délai avant récolte : le produit obtenu en garde le blocage. */
+  /** Délai avant récolte (le produit obtenu en garde le blocage) et lot bloqué à la main. */
   warnings?: string[]
+  bloque?: boolean
 }
 
 interface LotTransforme {
@@ -216,7 +217,7 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
                   <SelectNatif id={`transfo-lot-${i}`} aria-invalid={lotRefuse(i)} aria-describedby={[refus?.index === i && `transfo-refus-${i}`, perimes[i] && `transfo-perime-${i}`].filter(Boolean).join(" ") || undefined} value={s.fruitId} onChange={e => majSource(i, "fruitId", e.target.value)}>
                     <option value="" disabled>Choisir un lot</option>
                     {lots.filter(l => String(l.id) === s.fruitId || !form.sources.some(x => x.fruitId === String(l.id))).map(l => (
-                      <option key={l.id} value={l.id}>{nomLotFruit(l)} ({fmt(disponible(l))} kg)</option>
+                      <option key={l.id} value={l.id}>{nomLotFruit(l)} ({fmt(disponible(l))} kg{l.bloque ? ", lot bloqué" : ""})</option>
                     ))}
                   </SelectNatif>
                 </div>
@@ -330,7 +331,7 @@ function PerteDialog({ lot, onClose, onFait }: { lot: LotTransforme; onClose: ()
           <DialogTitle>Perte ou destruction</DialogTitle>
           <DialogDescription>{lot.produit}, lot {lot.numLot} : {fmt(lot.stockDisponibleCommercial)} {uniteAccordee(lot.unite, lot.stockDisponibleCommercial)} en stock.</DialogDescription>
         </DialogHeader>
-        <form onSubmit={enregistrer} noValidate className="space-y-4">
+        <form onChange={() => setErreur(null)} onSubmit={enregistrer} noValidate className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div><Label htmlFor="perte-quantite">Quantité ({lot.unite}) *</Label><Input id="perte-quantite" inputMode="decimal" required value={form.quantite} onChange={(e) => setForm((f) => ({ ...f, quantite: e.target.value }))} /></div>
             <div><Label htmlFor="perte-date">Date</Label><Input id="perte-date" type="date" required min={jourCivilStocke(lot.date) ?? undefined} max={todayLocalISO()} value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>

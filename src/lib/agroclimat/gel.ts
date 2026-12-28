@@ -100,12 +100,12 @@ export interface RepereGel {
   annees: number
   /** Années sans aucune gelée sur la période. */
   anneesSansGel: number
-  /** Case de la date médiane : une année sur deux, la gelée tombe avant ; `null` si une année sur deux ne gèle pas. */
+  /** Case de la date médiane, jour compris : une année sur deux, la dernière gelée tombe au plus tard ce jour-là (la première, au plus tôt) ; `null` si une année sur deux ne gèle pas. */
   mediane: number | null
   /**
-   * Case de la date de prudence : au printemps, il n'a gelé après cette date
-   * qu'une année sur dix au plus ; à l'automne, avant cette date. `null` si le
-   * gel est trop rare pour la situer.
+   * Case de la date de prudence, jour compris : au printemps, il n'a gelé après
+   * cette date qu'une année sur dix au plus ; à l'automne, avant cette date.
+   * `null` si le gel est trop rare pour la situer.
    */
   prudence: number | null
   /** Gelée la plus extrême de la période (la plus tardive au printemps, la plus précoce à l'automne). */

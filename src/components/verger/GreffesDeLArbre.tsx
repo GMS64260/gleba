@@ -181,11 +181,11 @@ function useEnvoi(onClose: (relire: boolean) => void) {
       setEnvoi(false)
     }
   }
-  return { envoi, erreur, envoyer }
+  return { envoi, erreur, setErreur, envoyer }
 }
 
 function Greffer({ arbre, precedente, onClose }: { arbre: ArbreAGreffer; precedente: GreffeAffichee | null; onClose: (relire: boolean) => void }) {
-  const { envoi, erreur, envoyer } = useEnvoi(onClose)
+  const { envoi, erreur, setErreur, envoyer } = useEnvoi(onClose)
   const [saisie, setSaisie] = React.useState(() => {
     const date = todayLocalISO()
     return {
@@ -230,7 +230,7 @@ function Greffer({ arbre, precedente, onClose }: { arbre: ArbreAGreffer; precede
           {precedente ? ` La tentative du ${jourAffiche(precedente.date)} reste dans l’historique.` : " Sa variété d’origine ne change pas."}
         </DialogDescription>
       </DialogHeader>
-      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void envoyer("/api/arbres/greffes", "POST", { ...saisie, arbreId: arbre.id, precedenteId: precedente?.id, materielId: saisie.materielId || null, operationArbreId: saisie.operationArbreId || null }, "Greffe notée") }}>
+      <form onChange={() => setErreur(null)} className="space-y-4" onSubmit={(e) => { e.preventDefault(); void envoyer("/api/arbres/greffes", "POST", { ...saisie, arbreId: arbre.id, precedenteId: precedente?.id, materielId: saisie.materielId || null, operationArbreId: saisie.operationArbreId || null }, "Greffe notée") }}>
         <ListesNonLues listes={listes} suite="Sans elles, la greffe peut être notée deux fois ou ne rien retirer de la réserve." />
         {lots.length > 0 && (
           <div>
@@ -301,7 +301,7 @@ function Greffer({ arbre, precedente, onClose }: { arbre: ArbreAGreffer; precede
 }
 
 function Controler({ greffe, onClose }: { greffe: GreffeAffichee; onClose: (relire: boolean) => void }) {
-  const { envoi, erreur, envoyer } = useEnvoi(onClose)
+  const { envoi, erreur, setErreur, envoyer } = useEnvoi(onClose)
   const premier = greffe.resultat === "a_controler"
   const prevu = jourCivilStocke(greffe.prochainControle) ?? ""
   const [saisie, setSaisie] = React.useState(() => ({
@@ -330,7 +330,7 @@ function Controler({ greffe, onClose }: { greffe: GreffeAffichee; onClose: (reli
         <DialogTitle className="pr-6">{premier ? "Reprise de la greffe" : "Corriger la greffe"}</DialogTitle>
         <DialogDescription>{[greffe.varieteGreffon, greffe.emplacement, `greffée le ${jourAffiche(greffe.date)}`].filter(Boolean).join(", ")}</DialogDescription>
       </DialogHeader>
-      <form className="space-y-4" onSubmit={(e) => {
+      <form onChange={() => setErreur(null)} className="space-y-4" onSubmit={(e) => {
         e.preventDefault()
         const { dateResultat, ...reste } = saisie
         void envoyer(`/api/arbres/greffes/${greffe.id}`, "PATCH", { ...reste, prochainControle: saisie.prochainControle || null, ...(controlee ? { dateResultat } : {}) }, premier && controlee ? `Reprise notée : ${libelleResultatGreffe(saisie.resultat).toLocaleLowerCase("fr")}` : "Greffe corrigée")

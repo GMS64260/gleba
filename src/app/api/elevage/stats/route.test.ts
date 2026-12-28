@@ -25,9 +25,13 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock("@/lib/elevage/effectif", () => ({ reconstituerEffectifsLots: mocks.reconstituerEffectifsLots }))
-vi.mock("@/lib/elevage/pondeuses", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/elevage/pondeuses")>()),
-  calculerTetesNonPondeuses: vi.fn().mockResolvedValue(new Map()),
+vi.mock("@/lib/elevage/pondeuses-datees.server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/elevage/pondeuses-datees.server")>()),
+  pondeusesParJour: vi.fn(async (_userId: string, jours: string[]) => jours.map((jour) => ({ jour, total: 0, especes: [] }))),
+}))
+vi.mock("@/lib/elevage/effectif-au-jour.server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/elevage/effectif-au-jour.server")>()),
+  chargerCheptelAuJour: vi.fn().mockResolvedValue({ lots: [], animaux: [], total: 0 }),
 }))
 vi.mock("@/lib/elevage/stock-oeufs-lots", () => ({
   computeStockOeufsParLots: vi.fn().mockResolvedValue({ stats: { commercialisables: 0 } }),
@@ -41,7 +45,7 @@ vi.mock("@/lib/stocks-helpers", () => ({
 vi.mock("@/lib/prisma", () => ({
   default: {
     animal: { count: mocks.animalCount, groupBy: mocks.animalGroupBy, findMany: vi.fn().mockResolvedValue([]) },
-    lotAnimaux: { findMany: mocks.lotFindMany },
+    lotAnimaux: { findMany: mocks.lotFindMany, count: vi.fn().mockResolvedValue(0) },
     mouvementEffectifLot: { findMany: async () => [] },
     productionOeuf: { aggregate: mocks.oeufsAggregate },
     venteProduit: { aggregate: mocks.ventesAggregate, findMany: vi.fn().mockResolvedValue([]) },

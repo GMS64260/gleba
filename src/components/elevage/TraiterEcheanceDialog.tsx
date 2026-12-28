@@ -89,10 +89,10 @@ function Contenu({ e, geste: impose, onClose, onEnregistree }: Omit<Props, "eche
 
   return (
     <DialogContent className="max-w-md">
-      <form onSubmit={enregistrer} className="space-y-4">
+      <form onChange={() => setErreur(null)} onSubmit={enregistrer} className="space-y-4">
         <DialogHeader>
           <DialogTitle>{e.libelle}</DialogTitle>
-          <DialogDescription>À faire avant le {jourEnLettres(e.dateEcheance)}.</DialogDescription>
+          <DialogDescription>À faire au plus tard le {jourEnLettres(e.dateEcheance)}.</DialogDescription>
         </DialogHeader>
         {!impose && (
           <fieldset className="space-y-1">
@@ -120,7 +120,7 @@ function Contenu({ e, geste: impose, onClose, onEnregistree }: Omit<Props, "eche
         {clot && !e.suivante && (
           <div className="space-y-2">
             <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-8"><input type="checkbox" checked={suite} onChange={(ev) => setSuite(ev.target.checked)} />Noter la prochaine échéance</label>
-            {suite && <div><Label htmlFor={`${id}-suite`}>À faire avant le *</Label><Input id={`${id}-suite`} type="date" required value={prochaine} onChange={(ev) => setProchaine(ev.target.value)} /></div>}
+            {suite && <div><Label htmlFor={`${id}-suite`}>À faire au plus tard le *</Label><Input id={`${id}-suite`} type="date" required value={prochaine} onChange={(ev) => setProchaine(ev.target.value)} /></div>}
           </div>
         )}
         {erreur && <p role="alert" className="text-sm text-destructive">{erreur}</p>}

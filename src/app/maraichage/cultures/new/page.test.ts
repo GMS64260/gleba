@@ -116,3 +116,19 @@ describe("Nouvelle culture : graines manquantes", () => {
     window.history.replaceState(null, "", "/")
   })
 })
+
+describe("Nouvelle culture : fenêtre de l'itinéraire dépassée (QA cmy7nre7s)", () => {
+  // Plantation en semaine 1 : toujours passée, le cycle est décalé à aujourd'hui.
+  const decale = { ...itp, semaineSemis: null, semainePlantation: 1, semaineRecolte: 18 }
+  it.each([["Date plantation", "2027-03-01"], ["Début de récolte", "2027-09-01"]])("le message du décalage part dès que « %s » est corrigée", async (champ, jour) => {
+    reponses["/api/itps?"] = () => Response.json({ data: [decale] })
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-02-10T10:00:00") })
+    try {
+      render(React.createElement(NewCulturePage))
+      await choisirRadis()
+      await screen.findByText(/cycle décalé de \d+ j/)
+      fireEvent.change(screen.getByLabelText(new RegExp(`^${champ}`)), { target: { value: jour } })
+      expect(screen.queryByText(/cycle décalé de/)).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+})

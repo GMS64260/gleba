@@ -146,7 +146,7 @@ function CorrectionCommande({ commande, peutCorriger, onCorrige }: {
   const desactive = !peutCorriger || enCours
 
   return (
-    <form onSubmit={corriger} className="min-w-0 space-y-4 rounded-lg border bg-background p-4" aria-label={`Commande ${commande.numero}`}>
+    <form onChange={() => setErreur("")} onSubmit={corriger} className="min-w-0 space-y-4 rounded-lg border bg-background p-4" aria-label={`Commande ${commande.numero}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="min-w-0">
           <h3 className="break-words font-medium">Commande {commande.numero}</h3>

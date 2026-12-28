@@ -921,7 +921,7 @@ export default function BanquePage() {
               des opérations. Cette clé sera chiffrée sur le serveur.
             </DialogDescription>
           </DialogHeader>
-          <form
+          <form onChange={() => setErreur(null)}
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault()

@@ -16,6 +16,8 @@
  * air en France métropolitaine.
  */
 
+import { formatNombre } from '@/lib/format-utils'
+
 export type PonteRefName = 'marans' | 'sussex' | 'pondeuse_standard' | 'canard' | 'caille'
 
 /**
@@ -75,6 +77,12 @@ export function resolvePonteRef(especeNom: string | null | undefined): PonteRefN
   return 'pondeuse_standard'
 }
 
+/** « 32 pondeuses », et leur moyenne quand le cheptel a changé dans la période : c'est elle que le taux divise. */
+export function libellePondeuses(nb: number, moyenne: number | null | undefined): string {
+  const pluriel = (n: number) => `${formatNombre(n, 1)} pondeuse${n >= 2 ? 's' : ''}`
+  return moyenne != null && moyenne !== nb ? `${pluriel(nb)}, ${formatNombre(moyenne, 1)} en moyenne` : pluriel(nb)
+}
+
 /** Nombre de jours civils de la fenêtre glissante de référence du taux de ponte. */
 export const FENETRE_PONTE_JOURS = 7
 
@@ -120,6 +128,12 @@ export function oeufsAttendusJour(
   return Math.round((effectif * tauxPonteJour(especeNom, date)) / 100)
 }
 
+/** Jours civils de [start, end], bornes comprises : une fin à 23 h 59 n'en ajoute pas un, un changement d'heure non plus. */
+function joursInclus(start: Date, end: Date): number {
+  const jour = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())
+  return Math.max(1, Math.round((jour(end) - jour(start)) / 86_400_000) + 1)
+}
+
 /**
  * Taux moyen attendu en % sur une période [start, end] (inclus).
  * Moyenne quotidienne des taux mensuels — utile pour comparer un taux
@@ -132,11 +146,10 @@ export function tauxPonteAttenduPeriode(
 ): number {
   const key = resolvePonteRef(especeNom)
   const table = TAUX_PONTE_PAR_MOIS[key]
-  const days = Math.max(1, Math.ceil((end.getTime() - start.getTime()) / 86_400_000) + 1)
+  const days = joursInclus(start, end)
   let sum = 0
   for (let i = 0; i < days; i++) {
-    const d = new Date(start.getTime() + i * 86_400_000)
-    sum += table[d.getMonth()] ?? 0
+    sum += table[new Date(start.getFullYear(), start.getMonth(), start.getDate() + i).getMonth()] ?? 0
   }
   return Math.round((sum / days) * 100) / 100
 }
@@ -153,7 +166,7 @@ export function oeufsAttendusPeriode(
   if (effectif <= 0) return 0
   return Math.round(
     effectif * (tauxPonteAttenduPeriode(especeNom, start, end) / 100) *
-      Math.max(1, Math.ceil((end.getTime() - start.getTime()) / 86_400_000) + 1)
+      joursInclus(start, end)
   )
 }
 

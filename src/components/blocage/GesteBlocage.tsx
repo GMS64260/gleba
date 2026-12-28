@@ -52,7 +52,7 @@ export function GesteBlocage({ geste, nom, onClose, onFait }: { geste: Geste; no
   return (
     <Dialog open onOpenChange={(o) => { if (!o && !enCours.current) onClose() }}>
       <DialogContent className="max-w-md">
-        <form onSubmit={enregistrer} className="space-y-4">
+        <form onChange={() => setErreur(null)} onSubmit={enregistrer} className="space-y-4">
           <DialogHeader>
             <DialogTitle>{bloquer ? "Bloquer ce lot" : supprime ? "Clore ce blocage" : "Lever le blocage"}</DialogTitle>
             <DialogDescription>

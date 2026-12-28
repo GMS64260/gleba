@@ -247,6 +247,8 @@ interface ProductionBois extends LigneCiblee {
   factureCouverte?: boolean
   notes: string | null
   arbre: Arbre | null
+  /** Lot bloqué à la main (`src/lib/blocage`) : ni vente ni don. */
+  blocage?: { date: string; motif: string } | null
 }
 
 const DESTINATIONS_UTILISATION = [
@@ -1965,6 +1967,7 @@ function ProductionBoisSubTab() {
                       <TableCell className="text-right">{p.poidsKg ? libellePoidsBois(p.poidsKg) : "-"}</TableCell>
                       <TableCell className="text-right">
                         <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=bois:${p.id}`}>Préparer un BL</Link>
+                        {p.blocage && <span className="block text-xs text-red-700">Lot bloqué : {p.blocage.motif}</span>}
                         <div className="flex justify-end gap-1">
                           {p.type === "abattage" && (
                             <Button
@@ -1978,7 +1981,7 @@ function ProductionBoisSubTab() {
                               Replanter
                             </Button>
                           )}
-                          <Button variant="outline" size="sm" disabled={p.stockDisponibleCommercial != null} onClick={() => openVenteDialog(p)}>
+                          <Button variant="outline" size="sm" disabled={p.stockDisponibleCommercial != null || !!p.blocage} onClick={() => openVenteDialog(p)}>
                             <Euro className="h-4 w-4 mr-1" />
                             Vendre
                           </Button>

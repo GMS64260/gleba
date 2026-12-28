@@ -197,7 +197,7 @@ function Dossier({ operation, symbole, montant, onClose, onSaved, onDeleted, onP
           </DialogFooter>
         </>
       ) : (
-        <form onSubmit={enregistrer} className="space-y-4">
+        <form onChange={() => setErreur(null)} onSubmit={enregistrer} className="space-y-4">
           <div>
             <Label htmlFor={`${id}-jour`}>{operation.fait ? "Date de réalisation *" : "Date prévue *"}</Label>
             <Input id={`${id}-jour`} type="date" required className="h-11" max={operation.fait ? todayLocalISO() : undefined} value={saisie.jour} onChange={(e) => noter({ jour: e.target.value })} />

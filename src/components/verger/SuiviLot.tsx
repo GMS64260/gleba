@@ -235,7 +235,7 @@ function PasserEnFiches({ lot, onFait, onClose }: { lot: LotSuivi; onFait: () =>
         <DialogTitle className="pr-6">Passer « {lot.nom} » en fiches</DialogTitle>
         <DialogDescription>Chaque arbre reçoit sa fiche et son calendrier. Les récoltes et travaux passés restent sur le lot.</DialogDescription>
       </DialogHeader>
-      <form onSubmit={(e) => { e.preventDefault(); void demander(plan === null) }} className="space-y-4">
+      <form onChange={() => setErreur(null)} onSubmit={(e) => { e.preventDefault(); void demander(plan === null) }} className="space-y-4">
         <div className="grid grid-cols-2 gap-3">
           <div>
             <Label htmlFor={`${id}-nombre`}>Nombre de fiches *</Label>

@@ -20,6 +20,9 @@ import { PATCH as LEVER } from '@/app/api/tracabilite/blocages/[id]/route'
 import { DELETE as SUPPRIMER_RECOLTE, PATCH as CHANGER_RECOLTE, PUT as CORRIGER_RECOLTE } from '@/app/api/recoltes/[id]/route'
 import { POST as CONSOMMER } from '@/app/api/consommations/route'
 import { DELETE as ANNULER_PERTE, POST as PERDRE } from '@/app/api/arbres/transformations/[id]/pertes/route'
+import { GET as LIRE_TRAITES } from '@/app/api/elevage/collectes-lait/route'
+import { GET as LIRE_CAVE } from '@/app/api/elevage/affinage/route'
+import { GET as LIRE_BOIS } from '@/app/api/arbres/bois/route'
 import { chargerMouvementsLait } from '@/lib/elevage/bilan-lait'
 import { chargerCatalogueStock } from '@/lib/commercial/catalogue-stock'
 import type { ContenuDocument } from '@/lib/commercial/regles'
@@ -98,6 +101,11 @@ describe.skipIf(!active)('lot suspect', () => {
     const autre = await db.collecteLait.create({ data: { userId: auth.id, animalId: animal.id, date: midi(-1), traite: 'Soir', quantiteLitres: 4 } })
     await bloquer('lait', autre.id)
     expect((await lire(await FABRIQUER(req('elevage/lots-fromage', 'POST', { dateFabrication: jour(), typeFromage: 'Frais', volumeLaitUtiliseL: 4, nbPieces: 4, poidsTotalKg: 0.4, collecteIds: [autre.id] })), 409)).error).toContain('bloquée')
+    // Les listes où elles se choisissent le disent avant le refus (QA cmy7nbox1).
+    const traites: { id: string; blocage: { date: string; motif: string } | null }[] = await lire(await LIRE_TRAITES(req(`elevage/collectes-lait?from=${jour(-5)}&to=${jour()}`)))
+    expect(traites.map((c) => [c.id, c.blocage?.date])).toEqual([[autre.id, jour()], [collecte.id, jour()]])
+    const enCave: { id: string; blocage: string | null }[] = await lire(await LIRE_CAVE(req('elevage/affinage')))
+    expect(enCave.find((l) => l.id === fromage.id)!.blocage).toContain('bloqué')
     // Non transformée : Gleba dit qu'il ne sait pas où ce lait est passé.
     expect((await suivre('lait', autre.id)).inconnus[0]).toContain('n’est rattachée à aucune fabrication')
 
@@ -297,6 +305,14 @@ describe.skipIf(!active)('lot suspect', () => {
     expect(t.lot).toMatchObject({ produit: 10, restant: 3 })
     expect(t.sorties.map((s) => [s.canal, s.quantite]).sort()).toEqual([['Bon de livraison', 1], ['Vente directe', 6]])
     expect(t.inconnus).toEqual([])
+  })
+
+  it('un lot de bois bloqué l’est aussi dans la liste où il se vend', async () => {
+    const lot = (statut: string) => db.productionBois.create({ data: { userId: auth.id, date: midi(-2), type: 'elagage', poidsKg: 40, statut } })
+    const [bloque, sain] = [await lot('en_stock'), await lot('en_stock')]
+    await bloquer('bois', bloque.id)
+    const lus: { id: number; blocage: { motif: string } | null }[] = await lire(await LIRE_BOIS(req('arbres/bois')))
+    expect(lus.map((l) => [l.id, !!l.blocage?.motif]).sort((a, b) => Number(a[0]) - Number(b[0]))).toEqual([[bloque.id, true], [sain.id, false]])
   })
 
   it('une traite bloquée encore au tank ne compte plus dans le lait disponible', async () => {

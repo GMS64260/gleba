@@ -30,6 +30,7 @@ import prisma from '@/lib/prisma'
 import { indicateursEconomieLait } from '@/lib/elevage/economie-lait'
 import { auCentime, montantsPaieTtc } from '@/lib/elevage/paie-lait'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
+import { chargerCheptelAuJour, finAnneePassee } from '@/lib/elevage/effectif-au-jour.server'
 import { chargerVentesFromage } from '@/lib/elevage/ventes-fromage'
 import { ErreurVentilationFromage, type PieceEcarteeFromage } from '@/lib/elevage/economie-lait-ventes'
 import { ErreurDevisesIncompatibles } from '@/lib/comptabilite/totaux-devise'
@@ -215,10 +216,16 @@ export async function GET(request: NextRequest) {
     const effectifLot = (l: { id: number; quantiteActuelle: number }) =>
       effectifsLots.get(l.id)?.effectifCalcule ?? (l.quantiteActuelle || 0)
     const animauxHorsLot = animaux.filter((a) => a.statut === 'actif' && a.lotId == null)
-    const tetesLaitieres =
+    // QA cmy7okwdr — la part des charges communes d'une année passée suit le
+    // cheptel de son 31 décembre, pas les arrivées et départs venus depuis.
+    const finPassee = finAnneePassee(annee)
+    const cheptelFin = finPassee ? await chargerCheptelAuJour(userId, finPassee) : null
+    const tetesLaitieresFin = cheptelFin && cheptelFin.lots.reduce((s, l) => s + (lotsLaitiers.has(l.id) ? l.collectif : 0), 0)
+      + cheptelFin.animaux.filter((a) => animauxLaitiers.has(a.id)).length
+    const tetesLaitieres = tetesLaitieresFin ??
       animauxHorsLot.filter((a) => animauxLaitiers.has(a.id)).length +
       lots.filter((l) => lotsLaitiers.has(l.id)).reduce((s, l) => s + effectifLot(l), 0)
-    const tetesTotales =
+    const tetesTotales = cheptelFin?.total ??
       animauxHorsLot.length + lots.reduce((s, l) => s + effectifLot(l), 0)
     const partGlobaleLaitiere = tetesTotales > 0 ? tetesLaitieres / tetesTotales : 0
 

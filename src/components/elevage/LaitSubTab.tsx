@@ -107,7 +107,11 @@ type Collecte = {
     motif: string | null
     finAttenteLait: string
   } | null
+  /** Traite bloquée à la main (`src/lib/blocage`), depuis ce jour. */
+  blocage?: { date: string; motif: string } | null
 }
+/** Même règle que l'enregistrement : le blocage retient les fabrications faites à partir de son jour. */
+const traiteBloquee = (c: Pick<Collecte, "blocage">, dateFabrication: string) => !!c.blocage && c.blocage.date <= dateFabrication
 type AttenteLaitActive = {
   traitement: string
   cible: { type: "animal" | "lot"; id: number | null; label: string }
@@ -1360,7 +1364,7 @@ export function DialogueAnalysesCollecte(props: {
           </DialogDescription>
         </DialogHeader>
         <LienSuiviLot type="lait" id={collecte.id} nom={`de la traite du ${jour}, ${collecte.traite.toLowerCase()}`}>Où est passé ce lait, et blocage</LienSuiviLot>
-        <form className="space-y-3" onSubmit={enregistrer} noValidate>
+        <form onChange={() => setErreur(null)} className="space-y-3" onSubmit={enregistrer} noValidate>
           <div className="space-y-1">
             <Label htmlFor="analyse-cellules">Cellules (milliers par mL)</Label>
             <ChampDecimal id="analyse-cellules" value={cellules} onValeur={setCellules} placeholder="ex. 650" />
@@ -1731,8 +1735,8 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
         if (annule) return
         const dispo = (data || []).filter((c: Collecte) => !c.lotFromageId && !c.ecarteAttente)
         setCollectesDispo(dispo)
-        // Une collecte cochée qui sort de la fenêtre n'est plus comptée.
-        setSelection((prev) => new Set(dispo.filter((c: Collecte) => prev.has(c.id)).map((c: Collecte) => c.id)))
+        // Une collecte cochée qui sort de la fenêtre, ou bloquée, n'est plus comptée.
+        setSelection((prev) => new Set(dispo.filter((c: Collecte) => prev.has(c.id) && !traiteBloquee(c, form.dateFabrication)).map((c: Collecte) => c.id)))
       })
       // « Aucune collecte » ferait fabriquer sans lait : une lecture ratée se dit.
       .catch(() => { if (!annule) setCollectesNonLues(true) })
@@ -1898,7 +1902,7 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
 
         <div className="mt-4">
           <div className="flex items-center justify-between mb-2">
-            <Label>Collectes disponibles ({collectesDispo.length})</Label>
+            <Label>Collectes disponibles ({collectesDispo.filter((c) => !traiteBloquee(c, form.dateFabrication)).length})</Label>
             <span className="text-sm font-semibold text-blue-700">
               Volume sélection : {formatNombre(volumeSelection, 2)} L
             </span>
@@ -1916,11 +1920,15 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
             ) : (
               <table className="w-full text-xs">
                 <tbody>
-                  {collectesDispo.map((c) => (
-                    <tr key={c.id} className="border-b hover:bg-slate-50">
+                  {collectesDispo.map((c) => {
+                    const bloquee = traiteBloquee(c, form.dateFabrication)
+                    return (
+                    <tr key={c.id} className={`border-b ${bloquee ? "text-slate-600" : "hover:bg-slate-50"}`}>
                       <td className="p-2">
                         <input
                           type="checkbox"
+                          disabled={bloquee}
+                          aria-describedby={bloquee ? `traite-bloquee-${c.id}` : undefined}
                           aria-label={`Utiliser la collecte du ${jourAffiche(c.date)}, ${c.traite}, ${formatNombre(Number(c.quantiteLitres), 2)} L`}
                           checked={selection.has(c.id)}
                           onChange={(e) => {
@@ -1935,10 +1943,16 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
                       <td className="p-2">{c.traite}</td>
                       <td className="p-2">
                         {c.animal ? c.animal.nom || c.animal.identifiant : c.lot ? c.lot.nom || `Lot #${c.lot.id}` : "—"}
+                        {bloquee && (
+                          <span id={`traite-bloquee-${c.id}`} className="block text-red-700">
+                            Bloquée depuis le {jourAffiche(c.blocage!.date)} : {c.blocage!.motif}
+                          </span>
+                        )}
                       </td>
                       <td className="p-2 text-right font-semibold">{formatNombre(Number(c.quantiteLitres), 2)} L</td>
                     </tr>
-                  ))}
+                    )
+                  })}
                 </tbody>
               </table>
             )}

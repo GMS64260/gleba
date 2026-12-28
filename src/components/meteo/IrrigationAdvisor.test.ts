@@ -30,6 +30,19 @@ describe("IrrigationAdvisor sans culture", () => {
     expect(screen.getByText("Aucune culture en place à analyser · Les Prés")).toBeTruthy()
   })
 
+  it("ne montre pas une altitude en guise de profondeur, et garde station, date et tendance", async () => {
+    nappe = () => Response.json({
+      station: { code: "S2", commune: "Les Brouzils", departement: "Vendée", distance_km: 3.1 },
+      nappe: { niveauActuel: 69.2, profondeurActuelle: null, profondeurIncoherente: true, tendance: "hausse", variationMensuelle: 0.59, dateReleve: new Date().toISOString().slice(0, 10) },
+    })
+    afficher()
+    expect(await screen.findByText(/Profondeur indisponible/)).toBeTruthy()
+    expect(screen.getByText(/Nappe : Les Brouzils/)).toBeTruthy()
+    expect(screen.getByTitle("En hausse")).toBeTruthy()
+    expect(document.body.textContent).toContain("+0,59 m/mois")
+    expect(document.body.textContent).not.toContain("69,2")
+  })
+
   it("dit que la nappe est indisponible", async () => {
     nappe = () => new Response(null, { status: 503 })
     afficher()

@@ -41,6 +41,7 @@ import { BulkActions } from "@/components/calendrier/BulkActions"
 import { SoinDetailDialog } from "@/components/elevage/SoinDetailDialog"
 import { libelleTypeSoin } from "@/lib/elevage/types-soin"
 import { todayLocalISO, formatNombre, symboleDevise } from "@/lib/format-utils"
+import { libellePondeuses } from "@/lib/elevage/taux-ponte"
 import { useDevise } from "@/hooks/use-devise"
 import type { BilanLait } from "@/lib/elevage/bilan-lait"
 import {
@@ -130,6 +131,7 @@ interface DashboardData {
     tauxMortalite: number
     tauxPonte: number | null
     nbPondeuses: number
+    pondeusesMoyenne?: number | null
     activiteOeufs: boolean
     fcr: number | null
     consoAlimentsKg: number
@@ -987,10 +989,10 @@ export function DashboardTab({ year }: DashboardTabProps) {
                 <CardHeader className="pb-1 pt-3 px-4">
                   <CardDescription
                     className="text-xs flex items-center gap-1 cursor-help"
-                    title="Taux observé sur les 7 derniers jours (fenêtre glissante). Il évolue à chaque nouvelle collecte récente — c'est attendu. La référence « attendu période » indique le taux théorique de saison."
+                    title="Œufs ramassés sur 7 jours, rapportés aux pondeuses présentes chacun de ces jours. Il évolue à chaque nouvelle collecte. La référence « attendu période » indique le taux théorique de saison."
                   >
                     <Egg className="h-3 w-3" />
-                    Taux de ponte (7 derniers jours)
+                    Taux de ponte (7 derniers jours{year < new Date().getFullYear() ? ` de ${year}` : ""})
                   </CardDescription>
                   <CardTitle className={`text-2xl ${data.stats.tauxPonte >= 70 ? 'text-green-600' : data.stats.tauxPonte >= 50 ? 'text-amber-600' : 'text-red-600'}`}>
                     {formatNombre(data.stats.tauxPonte, 3)}%
@@ -998,7 +1000,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                 </CardHeader>
                 <CardContent className="pb-3 px-4">
                   <p className="text-xs text-muted-foreground">
-                    {data.stats.nbPondeuses} pondeuses
+                    {libellePondeuses(data.stats.nbPondeuses, data.stats.pondeusesMoyenne)}
                     {data.stats.tauxPonteSaisonAttendu != null && (
                       <> — attendu période ≈ {formatNombre(data.stats.tauxPonteSaisonAttendu, 3)}%</>
                     )}

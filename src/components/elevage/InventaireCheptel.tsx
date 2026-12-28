@@ -109,7 +109,7 @@ export function InventaireCheptel() {
       {d && (
         <>
           <p role="status"><span className="text-lg font-semibold">{formatNombre(d.total)} {d.total > 1 ? "animaux" : "animal"}</span> <span className="text-sm text-muted-foreground">le {jourEnLettres(d.date)}, dont {formatNombre(d.animaux.length)} avec une fiche.</span></p>
-          <form onSubmit={figer}>
+          <form onChange={() => setErreurEnvoi(null)} onSubmit={figer}>
             <ZoneSaisie espace="space-y-5">
               <div className="space-y-5">
                 {d.lots.length > 0 && (

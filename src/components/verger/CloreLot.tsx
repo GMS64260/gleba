@@ -81,7 +81,7 @@ export function CloreLot({ lot, onFait }: { lot: LotAClore; onFait: () => void |
               Pour un lot arraché, mort ou vendu en entier. Ses {nombreArbres(lot.effectif)} ne comptent plus dans le verger et ses travaux prévus sortent des tâches. Récoltes, travaux, traitements et bois sont conservés.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={clore} noValidate className="space-y-4">
+          <form onChange={() => setRefus(null)} onSubmit={clore} noValidate className="space-y-4">
             <div>
               <Label htmlFor={id}>Dernier jour en place *</Label>
               <Input id={id} type="date" required max={todayLocalISO()} value={date} aria-invalid={refus ? true : undefined} aria-describedby={refus ? `${id}-refus ${id}-aide` : `${id}-aide`}

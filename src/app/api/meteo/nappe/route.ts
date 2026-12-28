@@ -65,6 +65,7 @@ export async function GET(request: NextRequest) {
       nappe: {
         niveauActuel: nappeInfo.niveauActuel,
         profondeurActuelle: nappeInfo.profondeurActuelle,
+        profondeurIncoherente: nappeInfo.profondeurIncoherente,
         tendance: nappeInfo.tendance,
         variationMensuelle: nappeInfo.variationMensuelle,
         dateReleve: nappeInfo.dateReleve,

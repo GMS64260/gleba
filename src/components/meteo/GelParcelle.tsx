@@ -137,8 +137,8 @@ function GelPret({ gel }: { gel: Extract<Gel, { etat: "pret" }> }) {
           <span>{LIBELLE_MEDIANE}</span>
           <span>{LIBELLE_PRUDENCE}</span>
         </div>
-        <LigneRepere titre="Dernière gelée de printemps" repere={gelee.printemps} sens="avant le" />
-        <LigneRepere titre="Première gelée d'automne" repere={gelee.automne} sens="après le" />
+        <LigneRepere titre="Dernière gelée de printemps" repere={gelee.printemps} sens={SENS_PRINTEMPS} />
+        <LigneRepere titre="Première gelée d'automne" repere={gelee.automne} sens={SENS_AUTOMNE} />
       </div>
 
       <ul className="space-y-1.5 text-ardoise">
@@ -178,13 +178,16 @@ function GelPret({ gel }: { gel: Extract<Gel, { etat: "pret" }> }) {
 
 const LIBELLE_MEDIANE = "Une année sur deux"
 const LIBELLE_PRUDENCE = "Neuf années sur dix"
+/** Le jour affiché est compris : c'est la date d'une gelée réellement mesurée (`rang`, `gel.ts`). */
+const SENS_PRINTEMPS = "au plus tard le"
+const SENS_AUTOMNE = "au plus tôt le"
 
 /**
  * Un repère de gel et ses deux dates. Sur téléphone, le titre prend la ligne et
  * chaque date porte son libellé ; à partir de `sm`, les libellés montent dans
  * l'en-tête de colonnes (masqué aux lecteurs d'écran, qui gardent ceux d'ici).
  */
-function LigneRepere({ titre, repere, sens }: { titre: string; repere: RepereGel; sens: "avant le" | "après le" }) {
+function LigneRepere({ titre, repere, sens }: { titre: string; repere: RepereGel; sens: string }) {
   const valeur = (index: number | null, vide: string) =>
     index === null ? <span className="font-normal text-ardoise">{vide}</span> : `${sens} ${libelleCase(index)}`
   return (

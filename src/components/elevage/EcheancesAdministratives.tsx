@@ -73,7 +73,7 @@ function Ligne({ e, onTraiter, onJoindre, onModifier }: { e: EcheanceVue; onTrai
         <PastilleEtat etat={retard ? "critique" : ouverte ? "attention" : faite ? "ok" : "neutre"} libelle={retard ? "En retard" : ouverte ? "À faire" : `${faite ? "Faite" : "Annulée"}${e.clotureLe ? ` le ${jourAffiche(e.clotureLe)}` : ""}`} />
       </div>
       <p className="text-sm text-muted-foreground">
-        {[LIBELLES_CATEGORIE[e.categorie] ?? e.categorie, `avant le ${jourAffiche(e.dateEcheance)}`, e.responsable, e.annuelle && "chaque année"].filter(Boolean).join(" · ")}
+        {[LIBELLES_CATEGORIE[e.categorie] ?? e.categorie, `au plus tard le ${jourAffiche(e.dateEcheance)}`, e.responsable, e.annuelle && "chaque année"].filter(Boolean).join(" · ")}
       </p>
       {e.notes && <p className="whitespace-pre-line break-words text-sm text-muted-foreground">{e.notes}</p>}
       {!ouverte && e.suivante && <p className="text-sm text-muted-foreground">Prochaine échéance notée : {jourAffiche(e.suivante.dateEcheance)}</p>}
@@ -113,7 +113,7 @@ function ModifierEcheance({ e, responsables, onClose, onEnregistree }: { e: Eche
   return (
     <Dialog open onOpenChange={(ouvert) => !ouvert && onClose()}>
       <DialogContent className="max-w-lg">
-        <form onSubmit={enregistrer} className="space-y-4">
+        <form onChange={() => setErreur(null)} onSubmit={enregistrer} className="space-y-4">
           <DialogHeader><DialogTitle>Modifier l’échéance</DialogTitle><DialogDescription>Pour changer la date limite, reportez l’échéance : l’ancienne date reste dans l’historique.</DialogDescription></DialogHeader>
           <div className="grid gap-3 sm:grid-cols-2"><Champs id="echeance-modif" s={s} changer={(c) => setS((v) => ({ ...v, ...c }))} responsables={responsables} /></div>
           <div><Label htmlFor="echeance-modif-notes">Notes</Label><Input id="echeance-modif-notes" maxLength={5000} value={s.notes} onChange={(ev) => setS((v) => ({ ...v, notes: ev.target.value }))} /></div>
@@ -158,7 +158,7 @@ export function EcheancesAdministratives({ echeances, creer, envoi, bloque, erre
         {peutEcrire && (
           <form className="grid gap-3 sm:grid-cols-2" onSubmit={async (e) => { e.preventDefault(); if (await creer({ ...s })) setS(VIDE) }}>
             <Champs id="echeance" s={s} changer={(c) => setS((v) => ({ ...v, ...c }))} responsables={responsables} />
-            <div><Label htmlFor="echeance-date">À faire avant le *</Label><Input id="echeance-date" type="date" required value={s.dateEcheance} onChange={(e) => setS((v) => ({ ...v, dateEcheance: e.target.value }))} /></div>
+            <div><Label htmlFor="echeance-date">À faire au plus tard le *</Label><Input id="echeance-date" type="date" required value={s.dateEcheance} onChange={(e) => setS((v) => ({ ...v, dateEcheance: e.target.value }))} /></div>
             <Button type="submit" className="self-end" disabled={bloque}>{envoi ? "Ajout…" : "Ajouter l’échéance"}</Button>
           </form>
         )}

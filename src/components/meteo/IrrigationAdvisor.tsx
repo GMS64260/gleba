@@ -95,6 +95,7 @@ interface NappeData {
   nappe: {
     niveauActuel: number | null
     profondeurActuelle: number | null
+    profondeurIncoherente?: boolean
     tendance: "hausse" | "baisse" | "stable" | "inconnue"
     variationMensuelle: number | null
     dateReleve: string | null
@@ -467,6 +468,9 @@ function BlocNappe({ data: nappeData, indisponible }: { data: NappeData | null; 
                     Relevé du {jourAffiche(nappeData.nappe.dateReleve)}
                     {isStale && ` — ${ageMois} mois, ne pas utiliser pour piloter l'arrosage`}
                   </p>
+                )}
+                {nappeData.nappe.profondeurIncoherente && (
+                  <p className="text-xs text-slate-600">Profondeur indisponible : la station publie la même valeur que l’altitude de l’eau.</p>
                 )}
               </div>
             </div>

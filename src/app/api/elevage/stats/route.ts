@@ -11,18 +11,12 @@ import { finComparaisonN1 } from '@/lib/kpi/types'
 import { calculerStockOeufs } from '@/lib/stocks-helpers'
 import { computeStockOeufsParLots } from '@/lib/elevage/stock-oeufs-lots'
 import { chargerBilanLait, decalerJour, jourParis } from '@/lib/elevage/bilan-lait'
-import { fenetrePonteGlissante, tauxPonteAttenduPeriode } from '@/lib/elevage/taux-ponte'
+import { fenetrePonteGlissante } from '@/lib/elevage/taux-ponte'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
-import { mortalitesLots } from '@/lib/elevage/effectif-au-jour.server'
-import {
-  ageEntreePonteJours,
-  calculerTetesNonPondeuses,
-  effectifPondeuses,
-  nominatifPondeur,
-  SELECT_NOMINATIF_PONDEUR_HORS_LOT,
-  whereNominatifsPondeursHorsLot,
-  WHERE_ESPECE_PONDEUSE,
-} from '@/lib/elevage/pondeuses'
+import { chargerCheptelAuJour, finAnneePassee, mortalitesLots } from '@/lib/elevage/effectif-au-jour.server'
+import { pondeusesParJour, tauxPontePeriode } from '@/lib/elevage/pondeuses-datees.server'
+import { jourLocalISO } from '@/lib/jour-civil'
+import { whereNominatifsPondeursHorsLot, WHERE_ESPECE_PONDEUSE } from '@/lib/elevage/pondeuses'
 import {
   aUneActiviteOeufsDashboard,
   agregerProductionsLaitieresDashboard,
@@ -72,8 +66,8 @@ export async function GET(request: NextRequest) {
       stockOeufsLots,
       mortsAvecFiche,
       mortsEnLots,
-      nominatifsPondeursHorsLot,
-      lotsPondeusesDetail,
+      fichesPondeusesHorsLot,
+      lotsPondeursActifs,
       totalConsommationAliments,
     ] = await Promise.all([
       // Animaux actifs
@@ -220,31 +214,9 @@ export async function GET(request: NextRequest) {
       }),
       mortalitesLots(userId, annee),
 
-      // Les pondeuses suivies individuellement hors lot actif ne sont pas
-      // dans l'effectif reconstitué des lots. Même règle d'âge et de sexe,
-      // même lecture que l'assistant (`whereNominatifsPondeursHorsLot`).
-      prisma.animal.findMany({
-        where: whereNominatifsPondeursHorsLot(userId),
-        select: SELECT_NOMINATIF_PONDEUR_HORS_LOT,
-      }),
-
-      // BUG #5 — Lots pondeuses détaillés (espèce + effectif) pour le
-      // calcul du taux attendu pondéré par race. Marans et Sussex ont
-      // des saisonnalités différentes ; on ne peut pas se contenter
-      // d'un coef global pour tout le cheptel.
-      prisma.lotAnimaux.findMany({
-        where: {
-          userId,
-          statut: 'actif',
-          especeAnimale: WHERE_ESPECE_PONDEUSE,
-        },
-        select: {
-          id: true,
-          quantiteInitiale: true,
-          quantiteActuelle: true,
-          especeAnimale: { select: { nom: true, dureeElevage: true } },
-        },
-      }),
+      // Fiches et lots d'une espèce pondeuse : l'écran montre alors les tuiles d'œufs.
+      prisma.animal.count({ where: whereNominatifsPondeursHorsLot(userId) }),
+      prisma.lotAnimaux.count({ where: { userId, statut: 'actif', especeAnimale: WHERE_ESPECE_PONDEUSE } }),
 
       // Total consommation aliments annee (kg)
       prisma.consommationAliment.aggregate({
@@ -319,26 +291,6 @@ export async function GET(request: NextRequest) {
       if (prods.some((p) => p.includes('viande'))) profil.viande = true
     }
 
-    // Métriques calculées (effectif reconstitué : `effectifsLots` plus haut).
-    // QA cmv5jfsol — les poussins nés dans le lot (et les fiches mâles ou trop
-    // jeunes) ne pondent pas : retranchés de l'effectif pondeur, donc du taux
-    // observé et de l'attendu (helper partagé avec /lots et /taches).
-    // Âge des jeunes lu à la même borne que la fenêtre de ponte plus bas :
-    // aujourd'hui pour l'année courante, fin d'année pour une année passée.
-    const referencePonte = annee === new Date().getFullYear() ? new Date() : endOfYear
-    const tetesNonPondeuses = await calculerTetesNonPondeuses(userId, lotsPondeusesDetail, referencePonte)
-    const effectifLotPondeur = (lot: { id: number; quantiteActuelle: number }) =>
-      effectifPondeuses(
-        effectifsLots.get(lot.id)?.effectifCalcule ?? lot.quantiteActuelle,
-        tetesNonPondeuses.get(lot.id),
-      )
-    const pondeusesIndividuelles = nominatifsPondeursHorsLot.filter((animal) =>
-      nominatifPondeur(animal, ageEntreePonteJours(animal.especeAnimale), referencePonte),
-    )
-    const nbPondeuses = lotsPondeusesDetail.reduce(
-      (somme, lot) => somme + effectifLotPondeur(lot),
-      pondeusesIndividuelles.length,
-    )
     const nbOeufsAnnee = productionOeufsAnnee._sum.quantite || 0
     const nbOeufsAnneePrecedente = productionOeufsAnneePrecedente._sum.quantite || 0
     const ventesTotal = ventesAnnee._sum.prixTotal || 0
@@ -346,10 +298,10 @@ export async function GET(request: NextRequest) {
     const consoAlimentsKg = totalConsommationAliments._sum.quantite || 0
     const poidsCarcasseTotal = abattagesAnnee._sum.poidsCarcasse || 0
     const activiteOeufs = aUneActiviteOeufsDashboard({
-      animauxPondeursActifs: nominatifsPondeursHorsLot.length,
+      animauxPondeursActifs: fichesPondeusesHorsLot,
       // Le contrat produit parle d'un lot pondeur actif, indépendamment de son
-      // effectif courant. `lotsPondeusesDetail` contient aussi les lots à zéro.
-      lotsPondeursActifs: lotsPondeusesDetail.length,
+      // effectif courant : un lot à zéro compte.
+      lotsPondeursActifs,
       oeufsProduitsAnnee: nbOeufsAnnee,
     })
 
@@ -378,27 +330,18 @@ export async function GET(request: NextRequest) {
       _sum: { quantite: true },
     })
     const nbOeufs7j = productionOeufs7j._sum.quantite || 0
-    const tauxObserve7j =
-      nbPondeuses > 0 ? (nbOeufs7j / (nbPondeuses * fenetre.jours)) * 100 : 0
 
-    // Taux attendu pondéré par espèce (chaque lot tire son propre coef).
-    let sommeAttenduPondere = 0
-    let effectifPondeur = 0
-    for (const lot of lotsPondeusesDetail) {
-      const q = effectifLotPondeur(lot)
-      if (q <= 0) continue
-      const tx = tauxPonteAttenduPeriode(lot.especeAnimale.nom, periodStart, periodEnd)
-      sommeAttenduPondere += q * tx
-      effectifPondeur += q
-    }
-    for (const animal of pondeusesIndividuelles) {
-      sommeAttenduPondere += tauxPonteAttenduPeriode(animal.especeAnimale.nom, periodStart, periodEnd)
-      effectifPondeur += 1
-    }
-    const tauxPonteAttendu =
-      effectifPondeur > 0 ? Math.round((sommeAttenduPondere / effectifPondeur) * 10) / 10 : null
-
-    const tauxPonte = nbPondeuses > 0 ? Math.round(tauxObserve7j * 10) / 10 : null
+    // QA cmy7okwdr — chaque pondeuse compte pour ses jours de présence : un lot
+    // arrivé ou parti depuis ne change plus le taux d'une période passée. Les
+    // jeunes et les mâles ne pondent pas (QA cmv5jfsol), et l'attendu suit la
+    // saison de chaque espèce (Marans et Sussex n'ont pas la même).
+    const dernierJour = jourLocalISO(periodEnd)
+    const pondeuses = await pondeusesParJour(userId, Array.from({ length: fenetre.jours }, (_, i) => decalerJour(dernierJour, i + 1 - fenetre.jours)))
+    // « N pondeuses » : le dernier jour de la période, comme l'écran Lots pour aujourd'hui.
+    const nbPondeuses = pondeuses.at(-1)?.total ?? 0
+    const ponte = tauxPontePeriode(pondeuses, nbOeufs7j)
+    const tauxPonte = ponte?.observe ?? null
+    const tauxPonteAttendu = ponte?.attendu ?? null
 
     // Compat : `tauxPonteRatio` (observé / attendu) reste utile pour les
     // anciens écrans qui comparent ratio plutôt qu'écart.
@@ -427,13 +370,15 @@ export async function GET(request: NextRequest) {
     // compteur a baissé sans date ni nombre de morts diluait le taux (6 chèvres
     // dont 1 morte et 100 poules : 0,9 % au lieu de 14,3 %, alerte muette).
     const mortaliteAnnee = mortsAvecFiche + mortsEnLots.tetes
-    const totalAnimauxEver = animauxActifs + mortaliteAnnee + mortsEnLots.presentes
+    const fin = finAnneePassee(annee)
+    const fichesPresentes = fin ? (await chargerCheptelAuJour(userId, fin)).animaux.length : animauxActifs
+    const totalAnimauxEver = fichesPresentes + mortaliteAnnee + mortsEnLots.presentes
     const tauxMortalite = totalAnimauxEver > 0
       ? (mortaliteAnnee / totalAnimauxEver) * 100
       : 0
 
     // PROMPT 17 — KPI lait
-    const fenetreLait = fenetrePonteGlissante(new Date(), 30)
+    const fenetreLait = fenetrePonteGlissante(annee === now.getFullYear() ? now : endOfYear, 30)
     // Bilan matière du lait (2026-11-03) : remplace « lait sans lot de
     // fromage », qui ignorait ventes et livraisons. 30 jours jusqu'à
     // aujourd'hui (ou la fin de l'année demandée), comme la moyenne voisine.
@@ -493,13 +438,15 @@ export async function GET(request: NextRequest) {
         // Nouvelles métriques
         mortaliteAnnee,
         tauxMortalite: Math.round(tauxMortalite * 10) / 10,
-        tauxPonte: tauxPonte !== null ? Math.round(tauxPonte * 10) / 10 : null,
+        tauxPonte,
         // BUG #5 — tauxPonteAttendu désormais en % de pondeuses qui pondent
         // (cohérent avec tauxPonte), calculé sur fenêtre 7 j glissants
         // et pondéré par espèce.
         tauxPonteSaisonAttendu: tauxPonteAttendu,
         tauxPonteRatio,
         nbPondeuses,
+        // Différente de `nbPondeuses` quand le cheptel a changé dans la période.
+        pondeusesMoyenne: ponte?.moyenne ?? null,
         activiteOeufs,
         nbOeufsPeriode7j: nbOeufs7j,
         fcr: fcr !== null ? Math.round(fcr * 100) / 100 : null,

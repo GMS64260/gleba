@@ -146,7 +146,7 @@ function ResteDeCommande({ c, aujourdhui, onReporter, onSolder }: {
     }
   }
   return (
-    <form onSubmit={valider} noValidate className="space-y-4">
+    <form onChange={() => setErreur("")} onSubmit={valider} noValidate className="space-y-4">
       <p className="text-sm">{c.suivi.filter((p) => p.reste > 0).map((p) => `${p.produit} : ${formatQuantite(p.reste, p.unite)}`).join(", ")}</p>
       <fieldset className="space-y-1">
         <legend className="sr-only">Que devient le reste ?</legend>

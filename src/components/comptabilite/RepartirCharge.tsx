@@ -77,6 +77,9 @@ function Partage({ depenseId, peutEcrire, onClose, onChange }: { depenseId: numb
   const parts = nombres.filter((p) => p.valeur > 0)
   const total = parts.reduce((s, p) => s + p.valeur, 0)
   const apercu = lu && parts.length > 0 ? repartirCharge(lu.depense.montant, { base, parts }, devise === "XPF" ? 0 : 2) : null
+  // Dit pendant la saisie : une répartition qui dépasse ne se présente pas comme valide.
+  const exces = base === "pourcentage" && total > 100.000001 ? `Les parts font ${formatNombre(total, 2)} %, soit ${formatNombre(total - 100, 2)} % de trop.`
+    : lu && apercu?.depasse ? `Les parts font ${euros(total)}, soit ${euros(total - Math.abs(lu.depense.montant))} de trop.` : null
   const mesures = base === "heures" || base === "surface" ? lu?.mesures[base] : undefined
 
   const envoyer = async (methode: "PUT" | "DELETE") => {
@@ -85,8 +88,7 @@ function Partage({ depenseId, peutEcrire, onClose, onChange }: { depenseId: numb
       if (nombres.some((p) => !(p.valeur >= 0))) return setErreur("Indiquez des nombres positifs.")
       if (parts.length === 0) return setErreur("Indiquez la part d’au moins un atelier.")
       if (!periodeLisible) return setErreur("La fin de la période vient avant son début.")
-      if (base === "pourcentage" && total > 100.000001) return setErreur(`Les parts font ${formatNombre(total, 2)} %. Elles ne peuvent pas dépasser 100 %.`)
-      if (apercu?.depasse) return setErreur(`Les parts font ${euros(total)}, plus que la dépense.`)
+      if (exces) return setErreur(exces)
     }
     if (lu.active && !motif.trim()) return setErreur(methode === "PUT" ? "Indiquez pourquoi la répartition change." : "Indiquez pourquoi vous retirez ce partage.")
     setEnvoi(true)
@@ -115,7 +117,7 @@ function Partage({ depenseId, peutEcrire, onClose, onChange }: { depenseId: numb
       {!!panne && !lu && <EchecChargement message="Cette dépense n’a pas pu être lue." onReessayer={() => void recharger()} />}
       {!lu && !panne && <Skeleton className="h-40 w-full" />}
       {lu && periode && (
-        <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); void envoyer("PUT") }}>
+        <form onChange={() => setErreur(null)} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); void envoyer("PUT") }}>
           <fieldset disabled={!peutEcrire} className="space-y-4">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               <div className="col-span-2 sm:col-span-1">
@@ -137,12 +139,12 @@ function Partage({ depenseId, peutEcrire, onClose, onChange }: { depenseId: numb
                       <ChampDecimal id={`${id}-${a}`} value={valeurs[a]} onValeur={(v) => setValeurs((x) => ({ ...x, [a]: v }))} />
                       <span className="w-6 text-sm text-muted-foreground">{UNITES_BASE[base] || symboleDevise(devise)}</span>
                     </div>
-                    <span className="col-start-2 text-sm tabular-nums sm:col-start-3 sm:text-right">{apercu && apercu.parAtelier[a] !== 0 ? euros(apercu.parAtelier[a]) : ""}</span>
+                    <span className="col-start-2 text-sm tabular-nums sm:col-start-3 sm:text-right">{apercu && !exces && apercu.parAtelier[a] !== 0 ? euros(apercu.parAtelier[a]) : ""}</span>
                     {mesures && (
                       <p className="col-span-full text-sm text-muted-foreground">
                         {note == null ? (base === "heures" ? "Aucune durée notée sur la période." : "Surface non connue.") : <>
                           Noté dans Gleba : {formatNombre(note, 1)} {UNITES_BASE[base]}{" "}
-                          {peutEcrire && <button type="button" className="px-1 py-2 text-primary underline sm:py-0" aria-label={`Reprendre ${formatNombre(note, 1)} ${UNITES_BASE[base]} pour ${nom}`} onClick={() => setValeurs((x) => ({ ...x, [a]: enTexte(note) }))}>Reprendre</button>}
+                          {peutEcrire && <button type="button" className="px-1 py-2 text-primary underline sm:py-0" aria-label={`Reprendre ${formatNombre(note, 1)} ${UNITES_BASE[base]} pour ${nom}`} onClick={() => { setValeurs((x) => ({ ...x, [a]: enTexte(note) })); setErreur(null) }}>Reprendre</button>}
                         </>}
                       </p>
                     )}
@@ -151,7 +153,7 @@ function Partage({ depenseId, peutEcrire, onClose, onChange }: { depenseId: numb
               })}
             </ul>
             {lu.active?.depasse && <p className="text-sm text-amber-800">La dépense a baissé depuis ce partage : ses montants sont réduits à proportion. Corrigez-les.</p>}
-            {apercu && <p role="status" className="text-sm">{apercu.parAtelier.autre !== 0 ? <>Non affecté : <strong>{euros(apercu.parAtelier.autre)}</strong>, laissé dans les frais généraux.</> : "Toute la charge est affectée."}</p>}
+            {apercu && <p role="status" className={exces ? "text-sm text-destructive" : "text-sm"}>{exces ? (erreur === exces ? "" : exces) : apercu.parAtelier.autre !== 0 ? <>Non affecté : <strong>{euros(apercu.parAtelier.autre)}</strong>, laissé dans les frais généraux.</> : "Toute la charge est affectée."}</p>}
             {lu.active && peutEcrire && <div><Label htmlFor={`${id}-motif`}>Pourquoi ce changement *</Label><Input id={`${id}-motif`} maxLength={300} value={motif} onChange={(e) => setMotif(e.target.value)} /></div>}
           </fieldset>
           {erreur && <p role="alert" className="text-sm text-destructive">{erreur}</p>}

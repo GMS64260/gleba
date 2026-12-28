@@ -10,13 +10,13 @@ import { bornesPeriode } from '@/lib/api/dates-filtre'
 import prisma from '@/lib/prisma'
 import { oeufsAttendusJour } from '@/lib/elevage/taux-ponte'
 import {
-  calculerTetesNonPondeuses,
-  effectifPondeuses,
   effectifsPondeursLots,
   estEspecePondeuse,
   WHERE_ESPECE_PONDEUSE,
 } from '@/lib/elevage/pondeuses'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
+import { pondeusesParJour } from '@/lib/elevage/pondeuses-datees.server'
+import { jourLocalISO } from '@/lib/jour-civil'
 import { chargerFenetresMiseBas } from '@/lib/elevage/fenetre-mise-bas'
 import { remiseVente } from '@/lib/elevage/attentes'
 import { sqlSoinAnimalPresent, whereSoinAnimalPresent, injectionsHorsSoinsListes } from '@/lib/elevage/soins-a-faire'
@@ -309,18 +309,13 @@ export async function GET(request: NextRequest) {
     // (lib/elevage/taux-ponte.ts) qui ajuste au mois courant et à la race
     // (Marans, Sussex, etc.).
     const refDate = end < now ? end : now
-    // QA cmv5jfsol — même effectif pondeur que /stats et /lots : effectif
-    // reconstitué du lot (et non plus `quantiteActuelle` brut, qui ignore les
-    // fiches nominatives rattachées) moins les jeunes nés dans le lot et les
-    // fiches mâles ou trop jeunes. L'effectif reconstitué est celui déjà
-    // calculé pour retenir les lots vivants.
+    // Même effectif pondeur que /stats, le jour de référence : les pondeuses
+    // présentes ce jour-là, fiches hors lot comprises, sans les jeunes ni les
+    // mâles (QA cmv5jfsol). Une semaine passée ne compte ni les arrivées ni les
+    // départs venus depuis (QA cmy7okwdr).
     const lotsPondeurs = lotsActifs.filter(l => estEspecePondeuse(l.especeAnimale.production, l.especeAnimale.type))
-    const tetesNonPondeuses = await calculerTetesNonPondeuses(userId, lotsPondeurs, refDate)
-    let estimationOeufsJour = lotsPondeurs.reduce((sum, lot) => sum + oeufsAttendusJour(
-      effectifPondeuses(effectifLot(lot), tetesNonPondeuses.get(lot.id)),
-      lot.especeAnimale.nom,
-      refDate,
-    ), 0)
+    const [pondeusesDuJour] = await pondeusesParJour(userId, [jourLocalISO(refDate)])
+    let estimationOeufsJour = pondeusesDuJour.especes.reduce((sum, e) => sum + oeufsAttendusJour(e.pondeuses, e.nom, refDate), 0)
 
     // Bug #9 — Si on dispose d'un historique significatif (>= 14 jours
     // avec ponte), on pondère 50/50 avec la moyenne observée pour ne pas
@@ -461,15 +456,12 @@ export async function GET(request: NextRequest) {
         estimationOeufsJour: Math.round(estimationOeufsJour),
         // Bug #9 — origine de l'estimation pour rendre la valeur lisible.
         estimationSource,
-        nbLotsPondeuses: lotsActifs.filter(l =>
-          l.especeAnimale.production === 'oeufs' || l.especeAnimale.production === 'mixte'
-        ).length,
+        nbLotsPondeuses: lotsPondeurs.length,
         // Flag cheptel : au moins un atelier ponte (lot OU animal individuel).
         // Indépendant de la semaine → l'UI n'a pas à masquer les KPI œufs faute
         // de collecte sur la période consultée.
         aPonte:
-          animauxPondeurs > 0 ||
-          lotsActifs.some(l => l.especeAnimale.production === 'oeufs' || l.especeAnimale.production === 'mixte'),
+          animauxPondeurs > 0 || lotsPondeurs.length > 0,
       },
     })
   } catch (error) {

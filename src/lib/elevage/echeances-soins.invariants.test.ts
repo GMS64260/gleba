@@ -15,6 +15,7 @@ vi.mock('@/lib/auth-utils', () => ({
   requireAuthApi: vi.fn().mockResolvedValue({ session: { user: { id: 'ferme-test' } }, error: null }),
 }))
 vi.mock('@/lib/elevage/attentes-query', () => ({ chargerAttentesConsolidees: vi.fn().mockResolvedValue([]) }))
+vi.mock('@/lib/elevage/pondeuses-datees.server', () => ({ pondeusesParJour: vi.fn(async (_u: string, jours: string[]) => jours.map((jour) => ({ jour, total: 0, especes: [] }))) }))
 vi.mock('@/lib/elevage/fenetre-mise-bas', () => ({ chargerFenetresMiseBas: vi.fn().mockResolvedValue([]) }))
 vi.mock('@/lib/prisma', () => ({
   default: {

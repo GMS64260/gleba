@@ -91,7 +91,7 @@ export function FormulaireCommande({ initiale, produits, aujourdhui, onEnregistr
   }
 
   return (
-    <form onSubmit={soumettre} noValidate className="space-y-4">
+    <form onChange={() => setErreur("")} onSubmit={soumettre} noValidate className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <Label htmlFor="commande-client">Client *</Label>

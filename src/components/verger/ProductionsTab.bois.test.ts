@@ -95,3 +95,10 @@ it("un lien vers le bois ouvre le bois, pas les récoltes de fruits (FB-I21D3Q)"
   fireEvent.mouseDown(fruits); fireEvent.click(fruits)
   await waitFor(() => expect(window.location.search).toBe("?tab=productions&sub=recoltes"))
 })
+
+it("un lot bloqué dit pourquoi et ne se vend pas", async () => {
+  lots = [{ ...lot, blocage: { date: "2026-12-02", motif: "Bois traité par erreur" } }]
+  await ouvrirBois()
+  expect((await screen.findAllByText("Lot bloqué : Bois traité par erreur")).length).toBeGreaterThan(0)
+  for (const vendre of screen.getAllByRole("button", { name: "Vendre" })) expect((vendre as HTMLButtonElement).disabled).toBe(true)
+})

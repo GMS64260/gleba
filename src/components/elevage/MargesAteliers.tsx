@@ -205,7 +205,7 @@ function Choix({ annee, cible, especes, onClose, onChange }: { annee: number; ci
         <DialogTitle>D’où viennent ces montants ?</DialogTitle>
         <DialogDescription>{cible.titre}. Le total de l’élevage ne change pas.</DialogDescription>
       </DialogHeader>
-      <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); void envoyer() }}>
+      <form onChange={() => setErreur(null)} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); void envoyer() }}>
         {parts.map((p, i) => (
           <div key={i} className="flex items-end gap-2">
             <div className="min-w-0 flex-1">

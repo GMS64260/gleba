@@ -97,3 +97,26 @@ describe("date limite d'une nouvelle fabrication", () => {
     expect(creer().disabled).toBe(true)
   })
 })
+
+describe("traite bloquée (QA cmy7nbox1)", () => {
+  const traite = (id: string, plus: object = {}) => ({ id, date: "2026-12-18T00:00:00.000Z", traite: "Matin", quantiteLitres: 10, animal: { id: 1, nom: `Bique ${id}`, identifiant: null }, lot: null, lotFromageId: null, ...plus })
+  const ouvrirAvec = async (collectes: object[]) => {
+    fetchMock.mockImplementation(async (url) => Response.json({ data: String(url).startsWith("/api/elevage/collectes-lait") ? collectes : [] }))
+    ouvrir()
+    await screen.findByText("Bique saine")
+  }
+
+  it("se montre avec son motif, sans se choisir ni se compter", async () => {
+    await ouvrirAvec([traite("saine"), traite("suspecte", { blocage: { date: "2026-12-18", motif: "Odeur suspecte" } })])
+    expect(screen.getByText("Collectes disponibles (1)")).toBeTruthy()
+    const [saine, suspecte] = screen.getAllByRole("checkbox") as HTMLInputElement[]
+    expect([saine.disabled, suspecte.disabled]).toEqual([false, true])
+    expect(document.getElementById(suspecte.getAttribute("aria-describedby")!)!.textContent).toContain("Bloquée depuis le 18/12/2026 : Odeur suspecte")
+  })
+
+  it("reste disponible pour une fabrication d'avant le blocage", async () => {
+    await ouvrirAvec([traite("saine"), traite("suspecte", { blocage: { date: "2026-12-20", motif: "Odeur suspecte" } })])
+    expect(screen.getByText("Collectes disponibles (2)")).toBeTruthy()
+    expect(screen.queryByText(/Bloquée depuis/)).toBeNull()
+  })
+})
