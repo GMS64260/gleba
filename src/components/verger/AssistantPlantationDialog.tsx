@@ -8,6 +8,8 @@
  * Conçu pour les replantations forestières, haies, agroforesterie, vergers.
  */
 
+import { ListeRepliable } from "@/components/ui/liste-repliable"
+import { jourAffiche } from "@/lib/jour-civil"
 import { budgetAutomatique, CHAMPS_NOMBRE_CAMPAGNE, motifRefusCampagne, type ChampNombreCampagne } from "@/lib/verger/saisie-campagne"
 import * as React from "react"
 import type { EspeceTypeVerger } from "@/lib/validations/espece"
@@ -52,6 +54,7 @@ import { libelleForesterie } from "@/lib/verger/libelles-foresterie"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { formatNombre } from "@/lib/format-utils"
 import { apresChangementDeChoix } from "@/lib/saisie/changement-de-choix"
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 
 const TYPES_PROJET: Array<{ value: TypeFormation; label: string; icon: React.ComponentType<{ className?: string }>; description: string }> = [
   { value: "forestier_futaie", label: "Futaie forestière", icon: Trees, description: "Bois d'œuvre, cycle long (50-150 ans). Ex : chêne, hêtre, douglas." },
@@ -322,6 +325,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
   const estReplantation = state.nature === "replantation_apres_coupe" || state.nature === "replantation_apres_mortalite"
 
   const handleSubmit = async () => {
+    if (saisieInvalide()) return
     setSubmitting(true)
     try {
       // Résolution du nom d'essence à persister selon la source sélectionnée.
@@ -660,7 +664,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                             <SelectItem value="_none">Aucune coupe</SelectItem>
                             {coupes.slice(0, 30).map((c) => (
                               <SelectItem key={c.id} value={String(c.id)}>
-                                {new Date(c.date).toLocaleDateString("fr-FR")}
+                                {jourAffiche(c.date)}
                                 {c.arbre || c.lotArbres ? ` — ${cibleDe(c).libelle}` : ""}
                                 {c.volumeM3 ? ` (${formatNombre(c.volumeM3, 3)} m³)` : ""}
                               </SelectItem>
@@ -1025,7 +1029,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                           <div key={idx} className="flex items-center gap-2 text-xs">
                             <Check className="h-3 w-3 text-green-600 flex-shrink-0" />
                             <span className="text-muted-foreground w-24 flex-shrink-0">
-                              {etapeDate.toLocaleDateString("fr-FR")}
+                              {jourAffiche(etapeDate)}
                             </span>
                             <span>{etape.libelle}</span>
                           </div>
@@ -1107,7 +1111,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                   <Recap label="Label de provenance" value={state.labelProvenance || "—"} />
                   <Recap label="Nombre de plants" value={state.nombrePlants ? Number(state.nombrePlants).toLocaleString("fr-FR") : "—"} />
                   <Recap label="Densité" value={state.densitePlantsParHa ? `${formatNombre(Number(state.densitePlantsParHa))}/ha` : "—"} />
-                  <Recap label="Date plantation" value={state.datePlantationPrevue ? new Date(state.datePlantationPrevue).toLocaleDateString("fr-FR") : "—"} />
+                  <Recap label="Date plantation" value={state.datePlantationPrevue ? jourAffiche(state.datePlantationPrevue) : "—"} />
                   <Recap label="Budget" value={state.budgetPrevu ? `${formatNombre(Number(state.budgetPrevu), 2)} €` : "—"} />
                 </CardContent>
               </Card>
@@ -1138,13 +1142,14 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                       {aides.length} aide{aides.length > 1 ? "s" : ""} financière{aides.length > 1 ? "s" : ""} compatible{aides.length > 1 ? "s" : ""} avec votre projet
                     </p>
                     <ul className="space-y-1 text-xs">
-                      {aides.slice(0, 4).map((a) => (
+                      <ListeRepliable elements={aides} limite={4} nom="aides" enveloppe={(bouton) => <li>{bouton}</li>}>
+                        {(a) => (
                         <li key={a.id} className="flex items-start gap-2">
                           <Badge variant="outline" className="text-xs flex-shrink-0">{NIVEAU_LIBELLE[a.niveau]}</Badge>
                           <span><strong>{a.nom}</strong> — {a.tauxAide || "Voir conditions"}</span>
                         </li>
-                      ))}
-                      {aides.length > 4 && <li className="text-muted-foreground">+ {aides.length - 4} autres</li>}
+                        )}
+                      </ListeRepliable>
                     </ul>
                     <p className="text-xs mt-2 text-amber-800">
                       → Consulter le catalogue complet depuis la page &quot;Aides à la plantation&quot;.

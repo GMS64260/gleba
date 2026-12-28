@@ -6,11 +6,13 @@
  * vendable ensuite par BL ou facture depuis « Ajouter depuis mes stocks ».
  */
 
+import { jourAffiche } from "@/lib/jour-civil"
 import * as React from "react"
 import Link from "next/link"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { SelectNatif } from "@/components/ui/select-natif"
@@ -64,7 +66,7 @@ const PRODUITS_SUGGERES = ["Jus", "Compote", "Confiture", "Cidre", "Purée", "Fr
 const nombre = nombreSaisi
 const disponible = (lot: LotFruit) => lot.stockDisponibleCommercial ?? lot.quantite
 const nomLotFruit = (lot: LotFruit) =>
-  `${cibleDe(lot).espece || cibleDe(lot).nom} · ${cibleDe(lot).nom} · ${new Date(lot.date).toLocaleDateString("fr-FR")}${lot.numLot ? ` · ${lot.numLot}` : ""}`
+  `${cibleDe(lot).espece || cibleDe(lot).nom} · ${cibleDe(lot).nom} · ${jourAffiche(lot.date)}${lot.numLot ? ` · ${lot.numLot}` : ""}`
 
 function formulaireVierge(lotInitialId?: number | null) {
   return {
@@ -174,8 +176,11 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
       const { res } = reponse
       if (!res.ok) throw new Error(reponse.json.error || `Erreur ${res.status}`)
       const data = reponse.json as unknown as Pick<LotTransforme, "produit" | "numLot" | "quantite" | "unite" | "warnings">
-      toast({ title: "Produit transformé en stock", description: `${data.produit} · lot ${data.numLot} : ${fmt(data.quantite)} ${data.unite}. Vendez-le par BL ou facture depuis « Ajouter depuis mes stocks ».` })
-      if (data.warnings?.length) toast({ title: "Vente à vérifier", description: data.warnings.join(" "), variant: "destructive" })
+      // Un seul message tient à l'écran : le second remplaçait la confirmation.
+      const enStock = `${data.produit} · lot ${data.numLot} : ${fmt(data.quantite)} ${data.unite}.`
+      toast(data.warnings?.length
+        ? { title: "Produit transformé en stock, vente à vérifier", description: `${enStock} ${data.warnings.join(" ")}`, variant: "destructive", duration: 60_000 }
+        : { title: "Produit transformé en stock", description: `${enStock} Vendez-le par BL ou facture depuis « Ajouter depuis mes stocks ».` })
       onOpenChange(false)
       onCree?.()
     } catch (err) {
@@ -252,7 +257,7 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
             </div>
             <div>
               <Label htmlFor="transfo-date">Date de transformation</Label>
-              <Input id="transfo-date" type="date" max={todayLocalISO()} value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} />
+              <Input id="transfo-date" type="date" required max={todayLocalISO()} value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} />
             </div>
             <div>
               <Label htmlFor="transfo-ddm">À consommer avant</Label>
@@ -275,7 +280,7 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
           </div>
           <div>
             <Label htmlFor="transfo-notes">Notes</Label>
-            <Input id="transfo-notes" value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} />
+            <Textarea id="transfo-notes" rows={2} value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} />
           </div>
           <Button type="submit" className="w-full" disabled={envoi || lots.length === 0}>
             {envoi ? "Enregistrement..." : "Mettre le produit en stock"}
@@ -362,7 +367,7 @@ export function ProduitsTransformesSubTab() {
               <TableBody>
                 {lots.map(lot => (
                   <TableRow key={lot.id}>
-                    <TableCell>{new Date(lot.date).toLocaleDateString("fr-FR")}</TableCell>
+                    <TableCell>{jourAffiche(lot.date)}</TableCell>
                     <TableCell>
                       <div className="font-medium">{lot.produit}</div>
                       {lot.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}
@@ -377,7 +382,7 @@ export function ProduitsTransformesSubTab() {
                         <div key={s.id}>{fmt(s.quantite)} {s.unite} · {s.fruit ? `${cibleDe(s.fruit).espece || cibleDe(s.fruit).nom} (${s.fruit.numLot ?? s.sourceNom})` : s.sourceNom}</div>
                       ))}
                     </TableCell>
-                    <TableCell>{lot.datePeremption ? new Date(lot.datePeremption).toLocaleDateString("fr-FR") : "-"}</TableCell>
+                    <TableCell>{lot.datePeremption ? jourAffiche(lot.datePeremption) : "-"}</TableCell>
                     <TableCell className="text-right">
                       {lot.stockDisponibleCommercial > 0 && (
                         <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=transforme:${lot.id}`}>Préparer un BL</Link>

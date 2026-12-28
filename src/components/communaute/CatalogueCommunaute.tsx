@@ -1,5 +1,6 @@
 "use client"
 
+import { jourAffiche } from "@/lib/jour-civil"
 import * as React from "react"
 import { LienCommunaute as Link, naviguerCommunaute } from "./LienCommunaute"
 import { useSearchParams } from "next/navigation"
@@ -129,7 +130,7 @@ export function CatalogueCommunaute() {
           )}
           <section className="border-t border-lin pt-6" aria-labelledby="ameliorations-recentes">
             <div className="flex items-center gap-3"><BookOpen className="h-5 w-5 text-sauge" aria-hidden /><h2 id="ameliorations-recentes" className="font-display text-2xl">Dernières améliorations publiées</h2></div>
-            {data.contributionsRecentes.length ? <ul className="mt-4 divide-y divide-lin">{data.contributionsRecentes.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-4"><Link href={`${cheminFicheVegetal(item.espece.id)}#communaute-fiche`} className="min-w-0 text-sm font-medium text-foret underline-offset-4 hover:underline">{item.espece.nom} · {TITRES_SECTIONS[item.section as SectionEncyclopedie] || "Fiche"}</Link><span className="min-w-0 max-w-full break-words text-xs text-ardoise">Par {item.signature} · {new Date(item.createdAt).toLocaleDateString("fr-FR")}</span></li>)}</ul> : <p className="mt-3 text-sm text-ardoise">Les premières corrections relues et publiées apparaîtront ici. Une source ou une précision peut déjà faire avancer une fiche.</p>}
+            {data.contributionsRecentes.length ? <ul className="mt-4 divide-y divide-lin">{data.contributionsRecentes.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-4"><Link href={`${cheminFicheVegetal(item.espece.id)}#communaute-fiche`} className="min-w-0 text-sm font-medium text-foret underline-offset-4 hover:underline">{item.espece.nom} · {TITRES_SECTIONS[item.section as SectionEncyclopedie] || "Fiche"}</Link><span className="min-w-0 max-w-full break-words text-xs text-ardoise">Par {item.signature} · {jourAffiche(item.createdAt)}</span></li>)}</ul> : <p className="mt-3 text-sm text-ardoise">Les premières corrections relues et publiées apparaîtront ici. Une source ou une précision peut déjà faire avancer une fiche.</p>}
           </section>
         </>
       ) : null}

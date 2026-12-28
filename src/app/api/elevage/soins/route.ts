@@ -1,5 +1,6 @@
 import { apresDemain, MESSAGE_SOIN_FAIT_FUTUR } from '@/lib/interventions/date-realisee'
 import { jourCivilStocke } from '@/lib/jour-civil'
+import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import { jourChange } from '@/lib/elevage/chronologie'
 import { creerSoinAnimal, materialiserRappelSoinFait } from '@/lib/elevage/creation-soin'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
@@ -20,6 +21,7 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { Prisma, type SoinAnimal } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
@@ -31,12 +33,14 @@ import { chargerReferenceDelais, retenirDelais } from '@/lib/elevage/delais-rete
 import { lireInjections, synchroniserInjections, fenetresAttenteDepuisInjections } from '@/lib/elevage/injections-protocole'
 import { MESSAGE_REOUVERTURE_PAR_INJECTION, reouvertureParInjection } from '@/lib/elevage/injections'
 import { dateSoinRetenue } from '@/lib/elevage/date-soin'
+import { dateRegistreSoin, filtrePeriodeRegistreSoins } from '@/lib/elevage/date-registre-soin'
 import { lotMedicamentPerime, refusUnitePrelevement } from '@/lib/elevage/stock-medicament'
 // Review caprin 2026-07-22 — écartement du lait recalculé depuis la vérité
 // (recompute-from-truth), cross-granularité individu↔lot et symétrique
 // POST/PATCH/DELETE. Cf. src/lib/elevage/attente-lait.ts.
 import { ciblesLaitAffectees, resyncEcartementLait } from '@/lib/elevage/attente-lait'
 import { champFromagesEcartes, fromagesTouchesParEcartement, type SignalementFromages } from '@/lib/elevage/fromages-lait-ecarte'
+import { rappelsDuSoin } from '@/lib/elevage/rappels-soin.server'
 import { fenetreSoin, restituerPrelevement, supprimerSoin } from '@/lib/elevage/suppression-soin'
 import { controlerAnnulation, journaliserAnnulationSoin, MESSAGE_ANNULATION_REQUISE } from '@/lib/elevage/annulation-soin'
 import { whereSoinAnimalPresent } from '@/lib/elevage/soins-a-faire'
@@ -69,7 +73,7 @@ export async function GET(request: NextRequest) {
     const fait = searchParams.get('fait')
     const rappels = searchParams.get('rappels') === '1'
     const filiere = searchParams.get('filiere')
-    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), 1000)
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), PLAFOND_LISTE)
     // `annee=all` : toutes les années (liste de gestion d'un historique
     // ressaisi, signalement 2026-09-27). Sinon l'exercice demandé, ou l'année
     // civile courante.
@@ -87,7 +91,8 @@ export async function GET(request: NextRequest) {
       ? { userId: session.user.id, fait: false }
       : toutesAnnees
         ? { userId: session.user.id }
-        : { userId: session.user.id, date: { gte: yearStart, lte: yearEnd } }
+        // Un soin à faire se range à son échéance, comme au registre : planifié le 3 janvier, il sortait en décembre.
+        : { userId: session.user.id, AND: [filtrePeriodeRegistreSoins({ gte: yearStart, lte: yearEnd })] }
     if (animalId) where.animalId = parseInt(animalId)
     if (lotId) where.lotId = parseInt(lotId)
     if (type) where.type = type
@@ -107,10 +112,12 @@ export async function GET(request: NextRequest) {
     // 20/05, 24/07…) : un carnet sanitaire se lit en chronologie. Tri par
     // date décroissante — les rappels planifiés, datés de leur échéance,
     // remontent naturellement en tête.
+    // L'ordre dépend de `fait` : les dates sont lues d'abord, les fiches ensuite.
+    const ordre = (await prisma.soinAnimal.findMany({ where, select: { id: true, fait: true, date: true, datePrevue: true } }))
+      .sort((a, b) => dateRegistreSoin(b).getTime() - dateRegistreSoin(a).getTime() || b.id - a.id)
+    const rang = new Map((rappels ? ordre : ordre.slice(0, limit)).map((soin, i) => [soin.id, i]))
     const soins = await prisma.soinAnimal.findMany({
-      where,
-      orderBy: [{ date: 'desc' }, { id: 'desc' }],
-      ...(rappels ? {} : { take: limit }),
+      where: { userId: session.user.id, id: { in: [...rang.keys()] } },
       include: {
         // statut/sexe/dateSortie : un soin d'un animal sorti reste modifiable,
         // le sélecteur de l'écran annonce l'état de sa cible.
@@ -129,6 +136,7 @@ export async function GET(request: NextRequest) {
         },
       },
     })
+    soins.sort((a, b) => rang.get(a.id)! - rang.get(b.id)!)
     const injections = soins.length > 0
       ? await prisma.$queryRaw<Array<{ id: string; soinId: number; numero: number; datePrevue: Date; dateRealisee: Date | null; statut: string }>>`
           SELECT id, soin_id AS "soinId", numero, date_prevue AS "datePrevue",
@@ -157,7 +165,7 @@ export async function GET(request: NextRequest) {
       // soins (300 brebis vaccinées deux fois) était tronqué de ses plus anciens.
       meta: {
         year: annee,
-        total: rappels || soins.length < limit ? soins.length : await prisma.soinAnimal.count({ where }),
+        total: ordre.length,
         affiches: soins.length,
       },
     })
@@ -171,7 +179,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
   try {
@@ -433,6 +443,7 @@ export async function PATCH(request: NextRequest) {
 
     let delaisModifies = taChange
     let rappelCree: number | null = null
+    let rappelsSuivis = 0
     let fromagesEcartes: SignalementFromages | null = null
     const soin = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
@@ -568,11 +579,24 @@ export async function PATCH(request: NextRequest) {
         (jourCivilStocke(rappelDemande) ?? '') > (jourCivilStocke(dateSoinFinale) ?? ''),
       )
       if (rappelAMaterialiser) updateData.datePrevue = null
+      // Soin passé sur le bon animal, ou dont le produit est corrigé : ses rappels
+      // encore à faire le suivent, avec les délais d'attente de la bonne espèce.
+      const champsSuivis = ['animalId', 'lotId', 'type', 'produit', 'produitId'] as const
+      const aSuivre = champsSuivis.some((champ) => updateData[champ] !== undefined && updateData[champ] !== existing[champ])
+        ? await rappelsDuSoin(tx, session.user.id, existing) : []
       const updated = await tx.soinAnimal.update({
         where: { id },
         data: { ...updateData, ...INCREMENT_VERSION },
         include: { animal: true, lot: true, produitVeterinaire: true },
       })
+      if (aSuivre.length > 0) {
+        const { animalId, lotId, type, produit, produitId, tempsAttenteLaitJ, tempsAttenteViandeJ, tempsAttenteOeufsJ, delaiAttenteSource } = updated
+        await tx.soinAnimal.updateMany({
+          where: { userId: session.user.id, fait: false, id: { in: aSuivre.map((r) => r.id) } },
+          data: { animalId, lotId, type, produit, produitId, tempsAttenteLaitJ, tempsAttenteViandeJ, tempsAttenteOeufsJ, delaiAttenteSource, ...INCREMENT_VERSION },
+        })
+        rappelsSuivis = aSuivre.length
+      }
       if (rappelAMaterialiser && rappelDemande) rappelCree = await materialiserRappelSoinFait(tx, session.user.id, updated, rappelDemande)
       let finalSoin = updated
 
@@ -640,7 +664,7 @@ export async function PATCH(request: NextRequest) {
     invalidateKpi(session.user.id)
 
     // `rappel` : même champ que la création, l'écran annonce le rappel planifié.
-    return NextResponse.json({ data: soin, ...(rappelCree != null ? { rappel: { id: rappelCree } } : {}), ...champFromagesEcartes(fromagesEcartes) })
+    return NextResponse.json({ data: soin, ...(rappelCree != null ? { rappel: { id: rappelCree } } : {}), ...(rappelsSuivis > 0 ? { info: rappelsSuivis > 1 ? `Ses ${rappelsSuivis} rappels prévus suivent.` : 'Son rappel prévu suit.' } : {}), ...champFromagesEcartes(fromagesEcartes) })
   } catch (error) {
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     if (error instanceof RefusDelaisSousVerrou) {
@@ -690,19 +714,20 @@ export async function DELETE(request: NextRequest) {
     if (Number.isNaN(soinId)) return NextResponse.json({ error: 'ID invalide' }, { status: 400 })
     // C9 : un soin administré ne s'efface que pour une erreur de saisie
     // motivée, transmise dans le corps ({ annulation: { nature, motif } }).
-    const corps = await request.json().catch(() => null) as { annulation?: unknown } | null
+    const corps = await request.json().catch(() => null) as { annulation?: unknown; rappels?: unknown } | null
     const resultat = await supprimerSoin(session.user.id, soinId, {
       annulation: corps?.annulation,
+      rappels: corps?.rappels,
       acteurId: session.user.acteurId ?? session.user.id,
     })
     if (!resultat.ok) {
       return NextResponse.json(
-        { error: resultat.error, ...('code' in resultat ? { code: resultat.code } : {}) },
+        { error: resultat.error, ...('code' in resultat ? { code: resultat.code } : {}), ...('rappels' in resultat ? { rappels: resultat.rappels } : {}) },
         { status: resultat.status },
       )
     }
 
-    return NextResponse.json({ success: true, ...champFromagesEcartes(resultat.fromagesEcartes) })
+    return NextResponse.json({ success: true, rappelsAnnules: resultat.rappelsAnnules.length, ...champFromagesEcartes(resultat.fromagesEcartes) })
   } catch (error) {
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('DELETE /api/elevage/soins error:', error)

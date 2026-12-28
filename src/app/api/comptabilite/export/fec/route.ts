@@ -29,6 +29,7 @@ import { chargerFecReglements, verifierDeviseFec } from '@/lib/comptabilite/banq
 import { deviseFactureReglement } from '@/lib/comptabilite/devise-reglement'
 import { deviseDuTerritoire } from '@/lib/territoires'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
+import { chargerAvoirsPrecedents } from '@/lib/comptabilite/avoirs-precedents.server'
 
 export async function GET(request: NextRequest) {
   try { return await exporterFec(request) }
@@ -390,6 +391,7 @@ async function exporterFec(request: NextRequest) {
   // la facture corrigée au même taux, enfin les mots du libellé
   // (`lignesFacturePourFec`).
   const contexteCategories = await chargerContexteCategorieFec(prisma, userId, [...factures, ...facturesOrigine])
+  const avoirsPrecedents = await chargerAvoirsPrecedents(prisma, userId, factures)
   const lignesOrigine = new Map(facturesOrigine.map((o) => [o.id, lignesFacturePourFec(o, contexteCategories)]))
 
   const facturesIn = factures.map((f) => ({
@@ -406,7 +408,7 @@ async function exporterFec(request: NextRequest) {
     totauxParTauxTva: f.totauxParTauxTva as Record<string, { ht: number; tva: number }> | null,
     modePaiement: f.modePaiement,
     lignes: lignesFacturePourFec(f, contexteCategories,
-      f.type === 'avoir' && f.factureOrigineId != null ? lignesOrigine.get(f.factureOrigineId) ?? [] : undefined),
+      f.type === 'avoir' && f.factureOrigineId != null ? lignesOrigine.get(f.factureOrigineId) ?? [] : undefined, avoirsPrecedents(f.id)),
   }))
 
   // Régime hors champ TVA française (293B, non-assujetti, TGC) : pas de ligne
@@ -426,6 +428,8 @@ async function exporterFec(request: NextRequest) {
       exercice,
       // Écritures de l'exercice seulement : pas de journal d'à-nouveaux.
       sansANouveaux: true,
+      // Aucune validation d'écriture dans Gleba : ValidDate reprend la date de l'écriture.
+      validationAFaire: true,
       nbEcritures: new Set(lignes.map((l) => l.EcritureNum)).size,
       nbLignes: lignes.length,
       validation,

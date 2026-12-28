@@ -21,8 +21,8 @@ import { DELETE as supprimerArbre } from '@/app/api/arbres/[id]/route'
 import { POST as creerOperation } from '@/app/api/arbres/operations/route'
 import { DELETE as supprimerOperation } from '@/app/api/arbres/operations/[id]/route'
 import { DELETE as supprimerCampagne, PUT as modifierCampagne } from '@/app/api/arbres/campagnes/[id]/route'
-import { DELETE as supprimerRecolte } from '@/app/api/arbres/recoltes/[id]/route'
-import { DELETE as supprimerBois } from '@/app/api/arbres/bois/[id]/route'
+import { DELETE as supprimerRecolte, PATCH as modifierRecolte } from '@/app/api/arbres/recoltes/[id]/route'
+import { DELETE as supprimerBois, PATCH as modifierBois } from '@/app/api/arbres/bois/[id]/route'
 import { POST as creerDepense } from '@/app/api/comptabilite/depenses-manuelles/route'
 import { GET as aideCa3 } from '@/app/api/comptabilite/tva/ca3/route'
 import { createVenteFromProductionBois, createVenteFromRecolteArbre } from '@/lib/auto-compta'
@@ -145,8 +145,14 @@ describe.skipIf(!active)('écritures automatiques du verger', () => {
       expect(await totaux()).toEqual([220, 110])
       await f.lire(await supprimerCampagne(requete(`arbres/campagnes/${campagne.id}`, 'DELETE'), id(campagne.id)), 200)
       expect(await totaux()).toEqual([0, 110])
+      // Un lot vendu ne s'efface pas avec sa vente : elle s'annule d'abord (2026-12-27).
+      await f.lire(await supprimerRecolte(requete(`arbres/recoltes/${recolte.id}`, 'DELETE'), id(recolte.id)), 409)
+      await f.lire(await supprimerBois(requete(`arbres/bois/${bois.id}`, 'DELETE'), id(bois.id)), 409)
+      expect(await totaux()).toEqual([0, 110])
+      await f.lire(await modifierRecolte(requete(`arbres/recoltes/${recolte.id}`, 'PATCH', { statut: 'en_stock' }), id(recolte.id)), 200)
       await f.lire(await supprimerRecolte(requete(`arbres/recoltes/${recolte.id}`, 'DELETE'), id(recolte.id)), 200)
       expect(await totaux()).toEqual([0, 80])
+      await f.lire(await modifierBois(requete(`arbres/bois/${bois.id}`, 'PATCH', { statut: 'en_stock' }), id(bois.id)), 200)
       await f.lire(await supprimerBois(requete(`arbres/bois/${bois.id}`, 'DELETE'), id(bois.id)), 200)
       expect(await totaux()).toEqual([0, 0])
     })

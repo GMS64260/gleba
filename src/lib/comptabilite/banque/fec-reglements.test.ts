@@ -142,9 +142,11 @@ describe('versements Stripe au FEC', () => {
     direct = compte('stripe-direct', true),
     banque = compte('banque', false)
   // Encaissements : rapprochés en entier sur le premier compte, jamais sur le second.
+  const jourVente = new Date('2026-05-02')
+  const regle = (centimes: number, annuleLe: Date | null = null) => ({ montantCentimes: BigInt(centimes), date: jourVente, annuleLe })
   const commerciaux = [
-    { compteId: rapproche.id, brutCentimes: BigInt(10000), reglements: [{ montantCentimes: BigInt(6000) }, { montantCentimes: BigInt(4000) }] },
-    { compteId: direct.id, brutCentimes: BigInt(5000), reglements: [] },
+    { compteId: rapproche.id, date: jourVente, brutCentimes: BigInt(10000), reglements: [regle(6000), regle(4000)] },
+    { compteId: direct.id, date: jourVente, brutCentimes: BigInt(5000), reglements: [] as Array<ReturnType<typeof regle>> },
   ]
   beforeEach(() => {
     vi.clearAllMocks()
@@ -186,13 +188,46 @@ describe('versements Stripe au FEC', () => {
   })
 
   it('écarte aussi un compte dont un seul encaissement reste à rapprocher, ou sans encaissement', async () => {
-    commerciaux[0].reglements = [{ montantCentimes: BigInt(6000) }]
+    commerciaux[0].reglements = [regle(6000)]
     expect((await chargerFecReglements('u1', debut, fin)).mouvementsInternes).toEqual([])
-    commerciaux[0].reglements = [{ montantCentimes: BigInt(10000) }]
+    commerciaux[0].reglements = [regle(10000)]
     mocks.operations.mockImplementation(async (q: { where: { famille: { in?: string[] } } }) =>
       q.where.famille.in ? [op('po-seul', compte('stripe-vide', true), -100, 'payout')] : [])
     mocks.virements.mockResolvedValue([])
     expect((await chargerFecReglements('u1', debut, fin)).mouvementsInternes).toEqual([])
+  })
+
+  // Fiche du 2026-12-27 : départ le 31 décembre, arrivée le 2 janvier, une vente
+  // de mars non rapprochée : 580 restait ouvert de 97 €.
+  it('garde les deux côtés d’un virement à cheval sur deux exercices, quoi qu’il arrive ensuite', async () => {
+    const depart = { ...op('depart', rapproche, -9700, 'payout'), date: new Date('2025-12-31T10:00:00Z') },
+      arrivee = { ...op('arrivee', banque, 9700, 'releve'), date: new Date('2026-01-02T12:00:00Z') }
+    const ventes = (annuleLe: Date | null) => [
+      { compteId: rapproche.id, date: new Date('2025-12-28'), brutCentimes: BigInt(10000), reglements: [{ montantCentimes: BigInt(10000), date: new Date('2025-12-28'), annuleLe }] },
+      { compteId: rapproche.id, date: new Date('2026-03-04'), brutCentimes: BigInt(2500), reglements: [] },
+    ]
+    const cotes = async (annee: number, annuleLe: Date | null = null) => {
+      const borne = { debut: new Date(`${annee}-01-01`), fin: new Date(`${annee}-12-31T23:59:59Z`) }
+      mocks.operations.mockImplementation(async (q: { where: { famille: { in?: string[]; notIn?: string[] } } }) =>
+        q.where.famille.in ? [depart].filter((o) => o.date >= borne.debut && o.date <= borne.fin) : q.where.famille.notIn ? ventes(annuleLe) : [])
+      mocks.virements.mockResolvedValue([{ operationSortie: depart, operationEntree: arrivee, operationSortieId: 'depart', operationEntreeId: 'arrivee' }])
+      return (await chargerFecReglements('u1', borne.debut, borne.fin)).mouvementsInternes.map((m) => m.id)
+    }
+    expect([await cotes(2025), await cotes(2026)]).toEqual([['depart'], ['arrivee']])
+    // Annulé après la clôture : l'année close ne change pas, son autre côté non plus.
+    expect([await cotes(2025, new Date('2026-02-01')), await cotes(2026, new Date('2026-02-01'))]).toEqual([['depart'], ['arrivee']])
+    // Annulé dans l'année du départ : aucun des deux côtés.
+    expect([await cotes(2025, new Date('2025-12-30')), await cotes(2026, new Date('2025-12-30'))]).toEqual([[], []])
+  })
+
+  it('un dépôt d’espèces vide la caisse et remplit la banque, sans recette', async () => {
+    mocks.virements.mockResolvedValue([])
+    mocks.operations.mockImplementation(async (q: { where: { famille: unknown } }) => q.where.famille === 'especes' ? [op('depot', banque, 30000, 'especes')] : [])
+    const journal = await chargerFecReglements('u1', debut, fin)
+    const lignes = genererFec({ ventes: [], depenses: [], factures: [], ...journal, exercice: 2026 })
+    expect([solde(lignes, '512000'), solde(lignes, '530100'), solde(lignes, '580000')]).toEqual([300, -300, 0])
+    expect(lignes.filter((l) => l.CompteNum === '530100').map((l) => l.JournalCode)).toEqual(['CA'])
+    expect(validerEquilibre(lignes).equilibre).toBe(true)
   })
 
   it('n’exporte pas un virement dont un côté est exclu', async () => {

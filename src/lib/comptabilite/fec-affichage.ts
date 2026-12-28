@@ -25,3 +25,11 @@ export function formatMontantFec(montant: number): string {
  */
 export const AVERTISSEMENT_FEC_SANS_A_NOUVEAUX =
   "Ce fichier contient les écritures de l'exercice, sans les à-nouveaux (créances, dettes et trésorerie reportées de l'exercice précédent). Votre comptable doit les ajouter avant tout dépôt."
+
+/** Au réel simplifié agricole, le FEC garde la TVA au compte 445700 dès la vente (revue du 2026-12-28). */
+export const AVERTISSEMENT_FEC_TVA_ENCAISSEMENT =
+  "Au réel simplifié agricole, ce fichier porte la TVA de vos ventes au compte 445700 à la date de la vente. L'aide à la TVA et le bilan ne la comptent qu'au paiement de vos clients. Pour les ventes encore impayées, votre comptable passe cette TVA au compte 445800."
+
+/** Seconde limite du fichier : Gleba n'a pas de validation des écritures (revue du 2026-12-27). */
+export const AVERTISSEMENT_FEC_A_VALIDER =
+  "Fichier préparatoire : Gleba n'enregistre pas la date de validation des écritures. La colonne ValidDate reprend la date de l'écriture. Votre comptable valide les écritures avant tout dépôt."

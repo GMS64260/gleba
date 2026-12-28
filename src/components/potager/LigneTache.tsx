@@ -10,6 +10,7 @@
  * Les deux composants de l'accueil s'importent par leur fichier : un index
  * du dossier entraînerait tout l'accueil dans le bundle des modules.
  */
+import { libelleJourCivil } from "@/lib/jour-civil"
 import * as React from "react"
 import { CalendarClock } from "lucide-react"
 
@@ -79,7 +80,7 @@ export function LigneTache({
   const dateLisible =
     datePrevue && !Number.isNaN(datePrevue.getTime())
       // Étape faite : sa date est celle de la réalisation, plus une échéance.
-      ? `${fait ? "Fait le" : "Prévu le"} ${datePrevue.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })}`
+      ? `${fait ? "Fait le" : "Prévu le"} ${libelleJourCivil(datePrevue, { day: "2-digit", month: "2-digit" })}`
       : ""
   return (
     <LigneRegistre

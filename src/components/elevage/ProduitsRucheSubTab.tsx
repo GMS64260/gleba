@@ -2,6 +2,7 @@
 
 import { BesoinsBoutique } from "@/components/elevage/BesoinsBoutique"
 import * as React from "react"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import { ArrowDownToLine, Package, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
@@ -46,7 +47,7 @@ import { todayLocalISO } from "@/lib/format-utils"
 import { rangeeAilleurs } from "@/lib/rangement-annee"
 import { confirmDialog } from "@/lib/global-dialog"
 import { ChampNombre } from "@/components/ui/champ-decimal"
-import { jourCivilStocke } from "@/lib/jour-civil"
+import { jourCivilStocke, jourAffiche } from "@/lib/jour-civil"
 
 interface ProductionRuche {
   /** Version de fiche, renvoyée à la modification. */
@@ -159,6 +160,9 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
   const versionLigne = useVersionFiche()
   const [productions, setProductions] = React.useState<ProductionRuche[]>([])
   const [stats, setStats] = React.useState<StatProduitRuche[]>([])
+  const [aVenir, setAVenir] = React.useState<StatProduitRuche[]>([])
+  // Lecture ratée : ce n'est pas « aucune récolte », qui invite à ressaisir.
+  const [nonLu, setNonLu] = React.useState(false)
   const [stocks, setStocks] = React.useState<StockRuche[]>([])
   const [mouvements, setMouvements] = React.useState<MouvementStockRuche[]>([])
   const [lots, setLots] = React.useState<LotApicole[]>([])
@@ -170,29 +174,36 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
   const [formData, setFormData] = React.useState(formInitial)
   const [sortieData, setSortieData] = React.useState(sortieInitiale)
 
+  const derniereDemande = useDerniereDemande()
   const fetchData = React.useCallback(async () => {
+    const actuelle = derniereDemande()
     setIsLoading(true)
     try {
       const response = await fetch(`/api/elevage/production-ruche?annee=${effectiveYear}${toutAfficher ? "&limit=tout" : ""}`)
       const result = await response.json().catch(() => ({}))
+      if (!actuelle()) return
       if (!response.ok) throw new Error(result?.error || "Impossible de charger les récoltes")
       setProductions(result.data ?? [])
       setStats(result.stats ?? [])
+      setAVenir(result.aVenir ?? [])
+      setNonLu(false)
       setStocks(result.stocks ?? [])
       setMouvements(result.mouvements ?? [])
       setLots(result.lots ?? [])
       setRuches(result.ruches ?? [])
       setNbRecoltesAnnee(typeof result.meta?.total === "number" ? result.meta.total : null)
     } catch (cause) {
+      if (!actuelle()) return
+      setNonLu(true)
       toast({
         variant: "destructive",
         title: "Produits de la ruche",
         description: cause instanceof Error ? cause.message : "Impossible de charger les récoltes",
       })
     } finally {
-      setIsLoading(false)
+      if (actuelle()) setIsLoading(false)
     }
-  }, [effectiveYear, toutAfficher, toast])
+  }, [effectiveYear, toutAfficher, toast, derniereDemande])
 
   React.useEffect(() => {
     fetchData()
@@ -405,6 +416,16 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
         </div>
       ) : null}
 
+      {!isLoading && nonLu && (
+        <div role="alert" className="space-y-2 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+          <p>
+            Les récoltes de la ruche n’ont pas pu être lues.{" "}
+            {productions.length > 0 ? "La liste affichée date de la dernière lecture." : "Celles déjà enregistrées ne sont pas perdues : ne les ressaisissez pas."}
+          </p>
+          <Button type="button" variant="outline" className="min-h-11 sm:min-h-9" onClick={fetchData}>Réessayer</Button>
+        </div>
+      )}
+
       {!isLoading && stats.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="font-medium">Récolté en {effectiveYear} :</span>
@@ -414,6 +435,13 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
             </Badge>
           ))}
         </div>
+      )}
+
+      {!isLoading && aVenir.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          Saisi pour une date à venir, pas encore compté :{" "}
+          {aVenir.map((stat) => `${PRODUITS_RUCHE_LABELS[stat.produit]} ${formatQuantite(stat.quantite)} ${stat.unite}`).join(", ")}.
+        </p>
       )}
 
       <div className="flex flex-wrap items-center justify-end gap-2">
@@ -541,7 +569,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                 />
               </div>
               <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" onClick={() => setIsSortieDialogOpen(false)}>
+                <Button type="button" variant="outline" onClick={() => { setIsSortieDialogOpen(false); setSortieData(sortieInitiale()) }}>
                   Annuler
                 </Button>
                 <Button type="submit" disabled={isSubmitting}>
@@ -685,7 +713,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
               </div>
 
               <div className="flex flex-wrap justify-end gap-2 pt-2">
-                <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
+                <Button type="button" variant="outline" onClick={() => { setIsDialogOpen(false); resetForm() }}>
                   Annuler
                 </Button>
                 <Button type="submit" disabled={isSubmitting}>
@@ -701,7 +729,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
         <div className="space-y-3">
           {[0, 1, 2].map((item) => <Skeleton key={item} className="h-16" />)}
         </div>
-      ) : productions.length === 0 ? (
+      ) : productions.length === 0 && nonLu ? null : productions.length === 0 ? (
         <Card>
           <CardContent className="py-10 text-center">
             <Package className="mx-auto mb-3 h-10 w-10 text-amber-600" />
@@ -730,7 +758,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                     {actions(production)}
                   </div>
                   <div className="space-y-1 text-sm text-muted-foreground">
-                    <p>{new Date(production.date).toLocaleDateString("fr-FR")}</p>
+                    <p>{jourAffiche(production.date)}</p>
                     <p>{production.lot?.nom || production.lot?.especeAnimale.nom || (production.animal && libelleRuche(production.animal)) || "Sans ruche rattachée"}</p>
                     {production.numeroLot && <p>Lot : {production.numeroLot}</p>}
                     {production.notes && <p className="whitespace-pre-wrap text-foreground">{production.notes}</p>}
@@ -756,7 +784,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                 <TableBody>
                   {productions.map((production) => (
                     <TableRow key={production.id}>
-                      <TableCell>{new Date(production.date).toLocaleDateString("fr-FR")}</TableCell>
+                      <TableCell>{jourAffiche(production.date)}</TableCell>
                       <TableCell>
                         <Badge variant="outline">{PRODUITS_RUCHE_LABELS[production.produit]}</Badge>
                       </TableCell>
@@ -807,7 +835,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                     {LIBELLES_SORTIE[mouvement.type]} · {PRODUITS_RUCHE_LABELS[mouvement.produit]}
                   </p>
                   <p className="text-sm text-muted-foreground">
-                    {new Date(mouvement.date).toLocaleDateString("fr-FR")} ·{" "}
+                    {jourAffiche(mouvement.date)} ·{" "}
                     {formatQuantite(mouvement.quantite)} {mouvement.unite}
                     {mouvement.notes ? ` · ${mouvement.notes}` : ""}
                   </p>

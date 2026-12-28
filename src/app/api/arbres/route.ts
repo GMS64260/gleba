@@ -1,6 +1,7 @@
 import { filtreArbresVivants } from "@/lib/verger/arbres-vivants"
 import { verifierSuiviIndividuel } from '@/lib/verger/suivi-individuel'
 import { ErreurVerger } from '@/lib/verger/erreur'
+import { lireMesures, MESURES_ARBRE } from '@/lib/verger/mesures'
 /**
  * API Routes pour les Arbres et arbustes
  * GET /api/arbres - Liste des arbres
@@ -8,6 +9,7 @@ import { ErreurVerger } from '@/lib/verger/erreur'
  */
 
 import { NextRequest, NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import prisma from "@/lib/prisma"
 import { createDepenseFromAchatArbre } from "@/lib/auto-compta"
 import { verrouillerStockCommercial } from "@/lib/stocks/verrou-commercial"
@@ -143,7 +145,9 @@ export async function GET(request: NextRequest) {
 }
 
 // POST /api/arbres
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 
@@ -209,6 +213,7 @@ export async function POST(request: NextRequest) {
       body.gpsLat == null || body.gpsLat === "" ? null : Number(body.gpsLat)
     const gpsLng =
       body.gpsLng == null || body.gpsLng === "" ? null : Number(body.gpsLng)
+    const mesures = lireMesures(body, MESURES_ARBRE)
     // Même message circonstancié qu'au PUT : nommer le champ et la valeur plutôt
     // qu'un « invalides » que l'utilisateur ne peut pas relier à sa saisie.
     const erreurGps = messageErreurCoordonnees(gpsLat, gpsLng)
@@ -240,7 +245,10 @@ export async function POST(request: NextRequest) {
 
     let parcelleGeoId = body.parcelleGeoId || null
     let parcelleAttribueeAuto = false
-    if (parcelleGeoId) {
+    // « Aucune parcelle » choisie à l'écran n'est pas une parcelle oubliée.
+    if (body.sansParcelle === true) {
+      parcelleGeoId = null
+    } else if (parcelleGeoId) {
       const parcelle = await prisma.parcelleGeo.findFirst({
         where: { id: parcelleGeoId, userId: session!.user.id },
       })
@@ -284,17 +292,14 @@ export async function POST(request: NextRequest) {
         portGreffe: normaliserLibelle(body.portGreffe),
         fournisseur: normaliserLibelle(body.fournisseur),
         dateAchat: dateAchat.value ?? null,
-        prixAchat: body.prixAchat ? parseFloat(body.prixAchat) : null,
+        prixAchat: mesures.prixAchat ?? null,
         datePlantation: datePlantation.value ?? null,
-        age: body.age || null,
+        age: mesures.age ?? null,
         posX: body.posX ?? 0,
         posY: body.posY ?? 0,
-        envergure: body.envergure ?? 2,
-        envergureAdulte:
-          body.envergureAdulte != null && body.envergureAdulte !== ""
-            ? parseFloat(body.envergureAdulte)
-            : null,
-        hauteur: body.hauteur || null,
+        envergure: mesures.envergure ?? 2,
+        envergureAdulte: mesures.envergureAdulte ?? null,
+        hauteur: mesures.hauteur ?? null,
         etat: body.etat || null,
         pollinisateur: body.pollinisateur || null,
         couleur: body.couleur || null,
@@ -309,17 +314,17 @@ export async function POST(request: NextRequest) {
           body.productif !== undefined
             ? body.productif
             : productifParDefaut(especeResolue.espece, body.datePlantation),
-        anneeProduction: body.anneeProduction ? parseInt(body.anneeProduction) : null,
-        rendementMoyen: body.rendementMoyen ? parseFloat(body.rendementMoyen) : null,
+        anneeProduction: mesures.anneeProduction ?? null,
+        rendementMoyen: mesures.rendementMoyen ?? null,
         // Nouveaux champs verger enrichi
         formeTaille: body.formeTaille || null,
         vigueur: body.vigueur || null,
-        distancePlantation: body.distancePlantation ? parseFloat(body.distancePlantation) : null,
-        distanceRang: body.distanceRang ? parseFloat(body.distanceRang) : null,
+        distancePlantation: mesures.distancePlantation ?? null,
+        distanceRang: mesures.distanceRang ?? null,
         orientationRang: body.orientationRang || null,
         dateGreffe: dateGreffe.value ?? null,
         typeGreffe: body.typeGreffe || null,
-        heuresFroidRequis: body.heuresFroidRequis ? parseInt(body.heuresFroidRequis) : null,
+        heuresFroidRequis: mesures.heuresFroidRequis ?? null,
         floraison: body.floraison || null,
         groupePollinisation: body.groupePollinisation || null,
         autofertile: body.autofertile || false,
@@ -329,7 +334,7 @@ export async function POST(request: NextRequest) {
         parcelleGeoId,
         // PROMPT 10 — porte-greffe FK + circonférence + GPS
         porteGreffeId: body.porteGreffeId || null,
-        circonferenceCm: body.circonferenceCm != null ? parseFloat(body.circonferenceCm) : null,
+        circonferenceCm: mesures.circonferenceCm ?? null,
         gpsLat,
         gpsLng,
       },

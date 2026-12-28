@@ -13,7 +13,7 @@ import BanquePage from './page'
 const operation = {
   id: 'op1', compteId: 'c1', reference: 'csv:1', libelle: 'CB STATION FICTIVE', date: '2026-10-12T12:00:00.000Z', famille: 'releve',
   brut: -240, frais: 0, montant: -240, statut: 'comptabilisee', aVerifier: false, motifExclusion: null,
-  restePrincipal: 240, resteFrais: 0, virementId: null, virementRapproche: false,
+  restePrincipal: 240, resteFrais: 0, virementId: null, virementRapproche: false, especes: false, reglements: [],
 }
 const cible = (id: number, libelle: string, total: number, regle: number, detaille: boolean) => ({
   type: 'DepenseManuelle', id, libelle, sens: 'decaissement', devise: 'EUR', detaille, montantTotal: total, montantRegle: regle, resteAPayer: total - regle,

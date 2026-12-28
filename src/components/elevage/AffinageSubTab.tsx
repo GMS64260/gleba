@@ -14,6 +14,7 @@ import { Warehouse, ArrowDownToLine, AlertTriangle, Pencil } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
@@ -132,7 +133,9 @@ export function AffinageSubTab() {
     if (!sortie) return
     // D386 — « 2,50 » se lit comme « 2.50 » (le champ numérique avalait la virgule).
     const nbPieces = Number(form.nbPieces) || 0
-    const poidsKg = lireNombreSaisi(form.poidsKg) || 0
+    const poidsLu = lireNombreSaisi(form.poidsKg)
+    if (Number.isNaN(poidsLu)) { toast({ variant: "destructive", title: "Poids à vérifier", description: "Ce poids est illisible. Exemple de saisie : 1,6. Rien n’est sorti de la cave." }); return }
+    const poidsKg = poidsLu ?? 0
 
     // Une VENTE passe par l'endpoint ventes (type 'fromage') : il décrémente la
     // cave, enregistre la recette en compta ET trace le lot — une seule action.
@@ -322,7 +325,7 @@ export function AffinageSubTab() {
           </DialogHeader>
           <div className="grid gap-3">
             <div className="grid grid-cols-2 gap-3">
-              <div><Label htmlFor="sortie-cave-date">Date</Label><Input id="sortie-cave-date" type="date" min={sortie ? jourCivilStocke(sortie.dateFabrication) ?? undefined : undefined} max={form.type === "sortie_vente" ? demainLocalISO() : todayLocalISO()} value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
+              <div><Label htmlFor="sortie-cave-date">Date</Label><Input id="sortie-cave-date" type="date" required min={sortie ? jourCivilStocke(sortie.dateFabrication) ?? undefined : undefined} max={form.type === "sortie_vente" ? demainLocalISO() : todayLocalISO()} value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
               <div><Label htmlFor="sortie-cave-type">Type</Label><select id="sortie-cave-type" className="block h-10 w-full rounded-md border border-slate-300 px-2 bg-white" value={form.type} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value }))}>{TYPES_SORTIE.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}</select></div>
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -352,7 +355,7 @@ export function AffinageSubTab() {
                 )}
               </>
             ) : (
-              <div><Label>Notes</Label><Input value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} /></div>
+              <div><Label>Notes</Label><Textarea rows={2} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} /></div>
             )}
           </div>
           <div className="flex justify-end gap-2 mt-2">

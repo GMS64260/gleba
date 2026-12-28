@@ -229,12 +229,16 @@ export function entetesRapportExport(facture: Parameters<typeof acheteurDeFactur
 
 /**
  * Prépare l'export structuré d'une facture : refuse un brouillon (pas de numéro
- * définitif), exige l'identité de l'exploitation, charge la facture d'origine
+ * définitif) et une pièce annulée (le fichier la dirait encore à payer), exige l'identité de l'exploitation, charge la facture d'origine
  * d'un avoir. Commun aux routes UBL et Factur-X.
  */
 export async function preparerExportFacture(facture: FacturePourExport, userId: string, format: "UBL" | "Factur-X"): Promise<PreparationExport> {
   if (facture.statut === "brouillon") {
     return { ok: false, status: 400, error: `Un brouillon n'a pas de numéro définitif : émettez la facture avant l'export ${format}` }
+  }
+  if (facture.statut === "annulee") {
+    const quoi = facture.type === "avoir" ? `Cet avoir est annulé : l’export ${format} le donnerait pour valable.` : `Cette facture est annulée : l’export ${format} la donnerait encore à payer.`
+    return { ok: false, status: 409, error: `${quoi} Son PDF, marqué annulé, reste disponible.` }
   }
   let emetteur: EmetteurSnapshot | null
   try {

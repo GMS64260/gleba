@@ -9,6 +9,7 @@ import { champsFruitiers } from "@/lib/verger/champs-fruitiers"
  */
 
 import { NextRequest, NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { ETAPES_TYPES, datePrevueEtapeType, type TypeFormation } from "@/data/essences-forestieres"
@@ -54,7 +55,9 @@ export async function GET(request: NextRequest) {
 }
 
 // POST /api/arbres/campagnes
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 

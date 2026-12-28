@@ -11,6 +11,7 @@ export function slugify(input: string): string {
     .replace(/^-+|-+$/g, "") // retire tirets début/fin
     .replace(/-{2,}/g, "-") // déduplique tirets
     .slice(0, 60)
+    .replace(/-$/, "") // la coupe peut tomber juste après un tiret : l'adresse proposée était refusée
 }
 
 /** Vérifie qu'un slug est conforme : minuscules, alphanumérique + tirets, 3-60 chars */

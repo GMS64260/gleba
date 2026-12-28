@@ -18,6 +18,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import prisma from "@/lib/prisma"
 import { createDepenseFromAchatArbre } from "@/lib/auto-compta"
 import { verrouillerStockCommercial } from "@/lib/stocks/verrou-commercial"
@@ -29,7 +30,9 @@ import { planCopiesArbre } from "@/lib/verger/duplication-arbre"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { verifierSuiviIndividuel } from "@/lib/verger/suivi-individuel"
 
-export async function POST(
+export const POST = creationRejouable(creer)
+
+async function creer(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {

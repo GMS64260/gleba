@@ -9,7 +9,8 @@ import { getKpiCompta } from '@/lib/kpi'
 import { bornesExerciceKpi, chargerFacturesRevenus, chargerLignesDepensesDevise, chargerMensuelComptaParDevise, whereVentesRevenus } from '@/lib/kpi/compta'
 import { arrondiEuros, lignesAuCentime } from './arrondi'
 import { LIGNES_DETAIL } from './detail-vente'
-import { partsFacturesSansVente } from './parts-factures-sans-vente'
+import { partsFactures, rangementEcriture } from './parts-factures-sans-vente'
+import { chargerMontantsFigesConsommations, coutConsommation } from '@/lib/elevage/cout-consommation'
 import { partsDuDetail } from './ventes-en-ligne'
 import { chargerCategoriesVendues } from './categories-vendues.server'
 import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
@@ -17,6 +18,7 @@ import { monnaieImpayee, ventilerImpayeesParDevise } from '@/lib/comptabilite/ve
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import { monnaieVente, monnaieCommande, SELECT_CONTEXTE_FISCAL_VENTE } from '@/lib/comptabilite/devise-vente'
 import {
+  avecDeviseVersee,
   chargerDevisesDossiers,
   chargerMonnaiesDepenses,
   chargerMonnaiesVentesBrutes,
@@ -28,13 +30,10 @@ import {
 } from '@/lib/comptabilite/devise-ecritures'
 import { estPresent, soustraireParDevise, sommerParDevise, totalSiUneDevise, type TotalDevise } from '@/lib/comptabilite/totaux-devise'
 import { collecteTvaFrancaise, getTerritoire, type Devise } from '@/lib/territoires'
-import { chargerAvoirsBois } from '@/lib/comptabilite/avoirs-bois.server'
 import { chargerEncoursCompta } from '@/lib/comptabilite/encours'
 import { selectPrixFertilisant, valeurFertilisation } from '@/lib/comptabilite/valorisation-fertilisation'
 import { atelierIntervention, depensesIntervention, SOURCES_DEPENSE_INTERVENTION } from '@/lib/interventions/couts'
-import { montantVenteFruit, periodeVenteVerger } from '@/lib/verger/montant-vente'
 import { STATUTS_COMMANDES_EN_ATTENTE } from '@/lib/comptabilite/alertes'
-import { cleSource } from '@/lib/comptabilite/suivi-ecriture'
 
 const MOIS_LABELS = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Jun', 'Jul', 'Aoû', 'Sep', 'Oct', 'Nov', 'Déc']
 
@@ -164,17 +163,12 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   // (`kpiCompta.revenusParModuleYtd`), sur les mêmes écritures que le total.
   // Les lectures brutes ci-dessous ne servent qu'aux graphiques par catégorie.
   const [
-    ventesElevage,
-    recoltesArbresPrix,
-    venteBois,
-    recoltesPotagerVendues,
     ecrituresVentes,
     // DÉPENSES
     depensesSoins,
     depensesOperations,
     consommationsAliments,
     fertilisations,
-    achatsLots,
     achatsAnimaux,
     achatsArbres,
     campagnesPlantation,
@@ -186,44 +180,10 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     stocksBasGraines,
     commandesEnAttente,
   ] = await Promise.all([
-    // Ventes élevage (audit compta 2026-06 : exclure les annulées). Lues une
-    // à une : chacune garde la devise de sa facture ou de son miroir.
-    prisma.venteProduit.findMany({
-      where: { userId, date: { gte: startOfYear, lte: fin }, annule: false },
-      select: { id: true, type: true, prixTotal: true, factureId: true },
-    }),
-
-    // Récoltes d'arbres vendues, à la date de vente comme leur écriture : des
-    // pommes d'octobre vendues en janvier comptent dans l'année de la vente.
-    prisma.recolteArbre.findMany({
-      where: { userId, ...periodeVenteVerger(startOfYear, fin), statut: 'vendu' },
-      select: { id: true, quantite: true, prixKg: true, prixTotal: true, date: true, factureId: true },
-    }),
-
-    // DEV3 #5 - Audit Marc : statut='vendu' (canonique) ; toute ligne avec
-    // prixVente renseigné et destination « vente » est aussi captée.
-    prisma.productionBois.findMany({
-      where: {
-        userId,
-        prixVente: { not: null },
-        AND: [
-          periodeVenteVerger(startOfYear, fin),
-          { OR: [{ statut: 'vendu' }, { destination: { in: ['vente', 'Vente'] } }] },
-        ],
-      },
-      select: { id: true, prixVente: true, factureId: true },
-    }),
-
-    // Récoltes potager vendues
-    prisma.recolte.findMany({
-      where: { userId, statut: 'vendu', dateVente: { gte: startOfYear, lte: fin }, prixTotal: { not: null } },
-      select: { id: true, quantite: true, prixKg: true, prixTotal: true, dateVente: true, factureId: true },
-    }),
-
     // Toutes les ventes écrites en comptabilité, saisies ou automatiques.
     prisma.venteManuelle.findMany({
       where: whereVentesRevenus(userId, startOfYear, fin),
-      select: { categorie: true, montant: true, auto: true, sourceType: true, sourceId: true, lignes: LIGNES_DETAIL, ...SELECT_CONTEXTE_FISCAL_VENTE },
+      select: { ...SELECT_IDENTITE_DEPENSE, categorie: true, montant: true, lignes: LIGNES_DETAIL, ...SELECT_CONTEXTE_FISCAL_VENTE },
     }),
 
     // Soins animaux (coût analytique)
@@ -258,16 +218,12 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
       include: { fertilisant: { select: selectPrixFertilisant(userId) } },
     }),
 
-    // Achats lots animaux
-    prisma.lotAnimaux.findMany({
-      where: { userId, dateArrivee: { gte: startOfYear, lte: fin }, prixAchatTotal: { not: null } },
-      select: { id: true, prixAchatTotal: true },
-    }),
-
-    // Achats animaux individuels
-    prisma.animal.findMany({
-      where: { userId, dateArrivee: { gte: startOfYear, lte: fin }, prixAchat: { not: null }, prixAchatInclusDansLot: false },
-      select: { id: true, prixAchat: true },
+    // Achats d'animaux, en lot ou un par un : leur écriture, datée comme au
+    // total. La fiche peut perdre sa date d'arrivée ; l'achat quittait alors
+    // l'atelier Élevage (revue du 2026-12-27).
+    prisma.depenseManuelle.findMany({
+      where: { userId, date: { gte: startOfYear, lte: fin }, auto: true, sourceType: { in: ['achat_animal', 'achat_animal_individuel'] } },
+      select: { sourceType: true, sourceId: true, montant: true },
     }),
 
     // Achats arbres (verger), datés comme leur miroir : achat, sinon
@@ -337,20 +293,12 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   // ========================================
   // DEVISES DES ÉCRITURES
   // ========================================
-  // Ventes d'atelier : facture liée, sinon miroir, sinon devise courante.
   // Dépenses : dossier de règlement figé, sinon devise courante. Les coûts
   // analytiques (soins, aliments, fertilisations) n'ont jamais de règlement.
-  const [monnaiesVentes, devisesDossiers, ecrituresInterventions] = await Promise.all([
-    chargerMonnaiesVentesBrutes(userId, [
-      ...ventesElevage.map((v) => ({ sourceType: 'vente_produit' as const, id: v.id, factureId: v.factureId })),
-      ...recoltesArbresPrix.map((r) => ({ sourceType: 'recolte_arbre' as const, id: r.id, factureId: r.factureId })),
-      ...venteBois.map((b) => ({ sourceType: 'production_bois' as const, id: b.id, factureId: b.factureId })),
-      ...recoltesPotagerVendues.map((r) => ({ sourceType: 'recolte' as const, id: r.id, factureId: r.factureId })),
-    ], devise),
+  const [devisesDossiers, ecrituresInterventions, montantsFiges] = await Promise.all([
     chargerDevisesDossiers(userId, [
       ...depensesManuellesParModule.map(cleDossierDepense),
-      ...achatsLots.map((l) => cleDossierDepenseSource('achat_animal', l.id)),
-      ...achatsAnimaux.map((a) => cleDossierDepenseSource('achat_animal_individuel', a.id)),
+      ...achatsAnimaux.map((a) => cleDossierDepenseSource(a.sourceType!, a.sourceId!)),
       ...depensesOperations.map((o) => cleDossierDepenseSource('operation_arbre', o.id)),
       ...interventionsAvecCout.flatMap((i) => SOURCES_DEPENSE_INTERVENTION.map((source) => cleDossierDepenseSource(source, i.id))),
       ...achatsArbres.map((a) => cleDossierDepenseSource('achat_arbre', a.id)),
@@ -360,6 +308,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
       where: { userId, date: { gte: startOfYear, lte: fin }, auto: true, sourceType: { in: [...SOURCES_DEPENSE_INTERVENTION] } },
       select: { sourceId: true, sourceType: true, module: true },
     }),
+    chargerMontantsFigesConsommations(prisma, userId, consommationsAliments.map((c) => c.id)),
   ])
   const monnaieDossier = (cle: string) => monnaieParCle(cle, devisesDossiers, devise)
   const travailAPart = new Set(ecrituresInterventions.filter((e) => e.sourceType === 'intervention_travail').map((e) => e.sourceId))
@@ -379,10 +328,8 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
 
   // Coûts analytiques : chacun au centime avant la somme, comme leur ligne dans Transactions.
   const coutSoins = depensesSoins.reduce((sum, s) => sum + arrondiEuros(s.cout ?? 0), 0)
-  const depensesAliments = consommationsAliments.reduce((sum, c) => {
-    const prix = c.aliment.userStocks[0]?.coutUnitaire ?? c.aliment.userStocks[0]?.prix ?? c.aliment.prix ?? 0
-    return sum + arrondiEuros(c.quantite * prix)
-  }, 0)
+  // Au prix de la consommation, gardé par son écriture : un nouveau tarif ne réécrit pas les mois passés.
+  const depensesAliments = consommationsAliments.reduce((sum, c) => sum + arrondiEuros(coutConsommation(c, montantsFiges)), 0)
   const depensesFertilisation = fertilisations.reduce((sum, f) => sum + arrondiEuros(valeurFertilisation(f) ?? 0), 0)
 
   // Ticket cmvflua2x — revenus par module = ventilation de la SSOT, sur les
@@ -398,8 +345,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   const lignesDepensesModules: Array<{ module: keyof Modules; montant: number; monnaie: Devise | null }> = lignesAuCentime([
     { module: 'elevage' as const, montant: coutSoins, monnaie: devise },
     { module: 'elevage' as const, montant: depensesAliments, monnaie: devise },
-    ...achatsLots.map((l) => ({ module: 'elevage' as const, montant: l.prixAchatTotal || 0, monnaie: monnaieDossier(cleDossierDepenseSource('achat_animal', l.id)) })),
-    ...achatsAnimaux.map((a) => ({ module: 'elevage' as const, montant: a.prixAchat || 0, monnaie: monnaieDossier(cleDossierDepenseSource('achat_animal_individuel', a.id)) })),
+    ...achatsAnimaux.map((a) => ({ module: 'elevage' as const, montant: a.montant || 0, monnaie: monnaieDossier(cleDossierDepenseSource(a.sourceType!, a.sourceId!)) })),
     ...depensesOperations.map((o) => ({ module: 'verger' as const, montant: o.cout || 0, monnaie: monnaieDossier(cleDossierDepenseSource('operation_arbre', o.id)) })),
     ...achatsArbres.map((a) => ({ module: 'verger' as const, montant: a.prixAchat || 0, monnaie: monnaieDossier(cleDossierDepenseSource('achat_arbre', a.id)) })),
     ...campagnesPlantation.map((c) => ({ module: 'verger' as const, montant: c.coutReel || 0, monnaie: monnaieDossier(cleDossierDepenseSource('campagne_plantation', c.id)) })),
@@ -451,94 +397,27 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     }
   })
 
-  // Revenus par catégorie : chaque écriture garde sa devise avant toute
-  // agrégation (facture liée, miroir, vente manuelle) ; une part de catégorie
-  // n'additionne jamais deux devises.
-  const libelleCategorieVente = (categorie: string) =>
-    categorie === 'legumes' ? 'Légumes' :
-    categorie === 'animal_vivant' || categorie === 'animaux_vivants' ? 'Animaux' :
-    categorie === 'service' ? 'Services' :
-    categorie === 'indemnite' ? 'Indemnités' :
-    categorie === 'produits_ruche' ? 'Produits de la ruche' :
-    // Clés de la boutique et du détail des ventes : une seule part avec les ventes saisies à la main.
-    categorie === 'transformations' || categorie === 'produits_transformes' ? 'Transformation' :
-    categorie.startsWith('bois_') ? 'Bois' :
-    categorie.charAt(0).toUpperCase() + categorie.slice(1)
-  const libelleTypeElevage = (type: string) =>
-    type === 'oeufs' ? 'Oeufs' :
-    type === 'viande' ? 'Viande' :
-    type === 'animal_vivant' ? 'Animaux' :
-    type === 'miel' ? 'Miel' :
-    type === 'cire' ? 'Cire' :
-    type === 'propolis' ? 'Propolis' :
-    type === 'pollen' ? 'Pollen' :
-    type === 'gelee_royale' ? 'Gelée royale' :
-    type === 'autre_ruche' ? 'Autre produit de la ruche' : type
-  // Avoirs de l'exercice sur une facture qui porte du bois : la part « Bois »
-  // suit le total et le module Verger, qui les déduisent déjà (FB-8Y5FFX).
-  const partsAvoirsBois = (await chargerAvoirsBois(userId, { date: { gte: startOfYear, lte: fin } }))
-    .map((a) => ({ categorie: 'Bois', couleur: COLORS.bois, montant: -a.montant, monnaie: a.monnaie }))
-  // D395 — factures saisies sans vente d'atelier : absentes des sources ci-dessous.
+  // Revenus par catégorie : les pièces du total, une fois chacune
+  // (`parts-factures-sans-vente.ts`). Chacune garde sa devise avant toute
+  // agrégation ; une part de catégorie n'additionne jamais deux devises.
+  const couleurDe = (cle: string) => COLORS[cle as keyof typeof COLORS] ?? COLORS.autre
   const facturesExercice = await chargerFacturesRevenus(userId, startOfYear, fin)
-  const partsFactures = partsFacturesSansVente(
-    facturesExercice,
-    (f) => monnaieFacture(f.emetteurSnapshot, f.date),
-    (cle) => COLORS[cle as keyof typeof COLORS] ?? COLORS.autre,
-  )
-  // Avoirs sur une vente facturée hors bois : déduits de la catégorie vendue,
-  // comme ils le sont du total.
-  const categoriesVendues = await chargerCategoriesVendues(userId, facturesExercice)
-  const partsAvoirsVentes = facturesExercice.flatMap((f) => {
-    const vendue = f.type === 'avoir' && f.factureOrigineId != null ? categoriesVendues.get(f.factureOrigineId) : undefined
-    if (!vendue) return []
-    const cle = vendue === 'recolte' ? 'legumes' : vendue === 'fruit' ? 'fruits' : vendue
-    return [{
-      categorie: vendue === 'recolte' ? 'Légumes (récoltes)' : vendue === 'fruit' ? 'Fruits' : libelleTypeElevage(vendue),
-      couleur: COLORS[cle as keyof typeof COLORS] || COLORS.autre,
-      montant: -(Number(f.totalTTC) || 0),
-      monnaie: monnaieFacture(f.emetteurSnapshot, f.date),
-    }]
-  })
-  // Une vente écrite par un atelier est déjà lue dans cet atelier. Si sa source
-  // a disparu (récolte supprimée), il ne reste que l'écriture, et le total la compte.
-  const ventesLues = new Set([
-    ...ventesElevage.map((v) => cleSource('vente_produit', v.id)),
-    ...recoltesArbresPrix.map((r) => cleSource('recolte_arbre', r.id)),
-    ...recoltesPotagerVendues.map((r) => cleSource('recolte', r.id)),
-    ...venteBois.map((b) => cleSource('production_bois', b.id)),
+  const idsVentesElevage = ecrituresVentes.flatMap((v) => (v.auto && v.sourceType === 'vente_produit' && v.sourceId != null ? [v.sourceId] : []))
+  const [categoriesVendues, ventesElevage, ventesEcrites] = await Promise.all([
+    chargerCategoriesVendues(userId, facturesExercice),
+    idsVentesElevage.length ? prisma.venteProduit.findMany({ where: { userId, id: { in: idsVentesElevage } }, select: { id: true, type: true } }) : [],
+    avecDeviseVersee(userId, ecrituresVentes, devise),
   ])
-  const ventesSansAutreLigne = ecrituresVentes.filter((v) => !v.auto || !v.sourceType || v.sourceId === null || !ventesLues.has(cleSource(v.sourceType, v.sourceId)))
+  const typeVenteElevage = new Map(ventesElevage.map((v) => [v.id, v.type]))
   const partsCategorie: Array<{ categorie: string; montant: number; couleur: string; monnaie: Devise | null }> = lignesAuCentime([
-    ...ventesElevage.map((v) => ({
-      categorie: libelleTypeElevage(v.type),
-      montant: v.prixTotal || 0,
-      couleur: COLORS[v.type as keyof typeof COLORS] || COLORS.autre,
-      monnaie: monnaieVenteBrute(monnaiesVentes, { sourceType: 'vente_produit', id: v.id }, devise),
-    })),
-    ...recoltesArbresPrix.map((r) => ({
-      categorie: 'Fruits', montant: montantVenteFruit(r), couleur: COLORS.fruits,
-      monnaie: monnaieVenteBrute(monnaiesVentes, { sourceType: 'recolte_arbre', id: r.id }, devise),
-    })),
-    ...recoltesPotagerVendues.map((r) => ({
-      categorie: 'Légumes (récoltes)', montant: r.prixTotal || (r.quantite * (r.prixKg || 0)), couleur: COLORS.legumes,
-      monnaie: monnaieVenteBrute(monnaiesVentes, { sourceType: 'recolte', id: r.id }, devise),
-    })),
-    ...venteBois.map((b) => ({
-      categorie: 'Bois', montant: b.prixVente || 0, couleur: COLORS.bois,
-      monnaie: monnaieVenteBrute(monnaiesVentes, { sourceType: 'production_bois', id: b.id }, devise),
-    })),
-    ...partsAvoirsBois,
-    ...partsAvoirsVentes,
-    ...partsFactures,
+    ...partsFactures(facturesExercice, categoriesVendues, (f) => monnaieFacture(f.emetteurSnapshot, f.date), couleurDe),
     // Un panier se partage entre ses produits (`detail-vente.ts`), comme ses ateliers.
-    ...ventesSansAutreLigne.flatMap((v) => {
+    ...ventesEcrites.flatMap((v) => {
       const parts: ReadonlyArray<{ categorie: string; montant: number }> = partsDuDetail(v) ?? [v]
-      return parts.map((part) => ({
-        categorie: libelleCategorieVente(part.categorie),
-        montant: part.montant || 0,
-        couleur: COLORS[part.categorie as keyof typeof COLORS] || COLORS.autre,
-        monnaie: monnaieVente(v, devise),
-      }))
+      return parts.map((part) => {
+        const { categorie, couleur } = rangementEcriture({ ...v, categorie: part.categorie }, typeVenteElevage.get(v.sourceId ?? -1))
+        return { categorie, montant: part.montant || 0, couleur: couleurDe(couleur), monnaie: monnaieVente(v, devise) }
+      })
     }),
   ], 'montant')
   // Une catégorie, une part : la viande vendue en direct et celle des

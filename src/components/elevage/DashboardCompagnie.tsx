@@ -11,6 +11,7 @@
  * cf. docs/elevage-modes-phase0-spec.md
  */
 
+import { jourAffiche } from "@/lib/jour-civil"
 import * as React from "react"
 import Link from "next/link"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -216,7 +217,7 @@ export function DashboardCompagnie({ year }: { year: number }) {
                 .map((s) => (
                   <li key={s.id} className="flex items-center justify-between py-1.5">
                     <span>{s.femelle?.nom || s.femelle?.identifiant || `#${s.femelle?.id}`}</span>
-                    <span className="text-muted-foreground">{new Date(s.dateMiseBasAttendue).toLocaleDateString("fr-FR")}</span>
+                    <span className="text-muted-foreground">{jourAffiche(s.dateMiseBasAttendue)}</span>
                   </li>
                 ))}
             </ul>
@@ -242,7 +243,7 @@ export function DashboardCompagnie({ year }: { year: number }) {
                         <span className="text-muted-foreground"> · {s.type}{s.produit ? ` (${s.produit})` : ""}</span>
                       </span>
                       <span className={enRetard ? "text-red-700 font-medium" : "text-muted-foreground"}>
-                        {echeance(s).toLocaleDateString("fr-FR")}
+                        {jourAffiche(echeance(s))}
                       </span>
                     </li>
                   )

@@ -5,6 +5,7 @@
 
 import { NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
+import { oublierCreations } from '@/lib/api/creation-traces'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { getUserId, refusSiPasProprietaire } from '@/lib/exploitation/garde-session'
 import { MESSAGES_REFUS_DEMO, refusSiCompteDemo } from '@/lib/demo-garde'
@@ -61,6 +62,7 @@ export async function DELETE() {
       // du 2026-10-30). Puis les produits transformés jamais livrés, issus de
       // ces fruits.
       await tx.mouvementStockCommercial.deleteMany({ where: { userId, nature: { not: 'livraison' } } })
+      await oublierCreations(tx, userId)
       const lotsTransformes = await tx.lotTransforme.deleteMany({ where: { userId } })
 
       // 1. Irrigations planifiées (dépendent de cultures)

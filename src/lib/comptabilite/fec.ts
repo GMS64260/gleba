@@ -167,7 +167,9 @@ function ecritureBase(
     EcritureLib: libelle.slice(0, 200),
     EcritureLet: '',
     DateLet: '',
-    ValidDate: ymd(new Date()),
+    // Gleba n'enregistre pas la validation des écritures : la date de l'écriture, la même à chaque
+    // téléchargement, et l'écran dit que le fichier reste à valider (`AVERTISSEMENT_FEC_A_VALIDER`).
+    ValidDate: ymd(date),
     Montantdevise: '',
     Idevise: '',
   }
@@ -441,7 +443,7 @@ export function genererFec(input: {
   for (const m of input.mouvementsInternes ?? []) {
     if (input.exercice && m.date.getFullYear() !== input.exercice) continue
     const sortie = m.sens === 'sortie', montant = Math.abs(m.montant)
-    ecritures.push({ journal: 'BQ', date: m.date, pieceRef: m.piece, libelle: 'Virement entre comptes · ' + m.compteTresorerie.lib,
+    ecritures.push({ journal: m.compteTresorerie.num === COMPTES_BILAN.caisse ? 'CA' : 'BQ', date: m.date, pieceRef: m.piece, libelle: 'Virement entre comptes · ' + m.compteTresorerie.lib,
       lignes: [
         { compteNum: m.compteTresorerie.num, compteLib: m.compteTresorerie.lib, debit: sortie ? 0 : montant, credit: sortie ? montant : 0 },
         { compteNum: '580000', compteLib: 'Virements internes', debit: sortie ? montant : 0, credit: sortie ? 0 : montant },

@@ -5,6 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { lireNombreObservation, NombreObservationInvalide } from "@/lib/verger/nombre-observation"
@@ -40,7 +41,9 @@ export async function GET(_request: NextRequest, { params }: Params) {
   return NextResponse.json(observations)
 }
 
-export async function POST(request: NextRequest, { params }: Params) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest, { params }: Params) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 
@@ -90,9 +93,20 @@ export async function POST(request: NextRequest, { params }: Params) {
     throw error
   }
 
+  const plants = campagne.nombrePlants
+  const compte = (nbVivants ?? 0) + (nbMorts ?? 0) + (nbManquants ?? 0)
+  // Zéro plant est un effectif, pas un effectif inconnu : 30 morts sur une
+  // campagne de 0 plant donnaient 0 % et divisaient la moyenne du verger
+  // (fiche du 2026-12-27). Seul un effectif vide laisse compter librement.
+  if (plants === 0 && compte > 0) {
+    return NextResponse.json(
+      { error: "Cette campagne compte 0 plant : corrigez d’abord son nombre de plants, puis saisissez le comptage.", champ: nbVivants ? "nbVivants" : nbMorts ? "nbMorts" : "nbManquants" },
+      { status: 400 },
+    )
+  }
   // D44 (2026-11-24) : 50 vivants sur 40 plants passaient et donnaient 125 % de
   // reprise, recopiés sur la campagne et dans la moyenne du verger.
-  if (nbVivants !== null && campagne.nombrePlants && campagne.nombrePlants > 0 && nbVivants > campagne.nombrePlants) {
+  if (nbVivants !== null && plants !== null && nbVivants > plants) {
     return NextResponse.json(
       {
         error: `Plus de plants vivants (${nbVivants}) que de plants plantés (${campagne.nombrePlants}) : corrigez le nombre de plants de la campagne ou le comptage.`,
@@ -104,8 +118,7 @@ export async function POST(request: NextRequest, { params }: Params) {
   // Le comptage entier ne dépasse pas la plantation : 4 vivants et 1 mort sur
   // 4 plants donnaient 100 % de reprise (équipe debug, D126). Un regarnissage
   // est une campagne distincte, il n'est pas borné par celle-ci.
-  const compte = (nbVivants ?? 0) + (nbMorts ?? 0) + (nbManquants ?? 0)
-  if (campagne.nombrePlants && campagne.nombrePlants > 0 && compte > campagne.nombrePlants) {
+  if (plants !== null && compte > plants) {
     return NextResponse.json(
       {
         error: `Le comptage (${nbVivants ?? 0} vivants, ${nbMorts ?? 0} morts, ${nbManquants ?? 0} manquants, soit ${compte}) dépasse les ${campagne.nombrePlants} plants de la campagne.`,
@@ -122,8 +135,8 @@ export async function POST(request: NextRequest, { params }: Params) {
     // vivants/(vivants+morts+manquants) surestimait le taux dès que des plants
     // disparus n'étaient pas comptés. On ne retombe sur la somme observée que
     // si la campagne n'a pas de nombre de plants renseigné.
-    if (campagne.nombrePlants && campagne.nombrePlants > 0) {
-      tauxReprise = Math.round((nbVivants / campagne.nombrePlants) * 1000) / 10
+    if (plants !== null) {
+      if (plants > 0) tauxReprise = Math.round((nbVivants / plants) * 1000) / 10
     } else {
       const total = nbVivants + (nbMorts || 0) + (nbManquants || 0)
       if (total > 0) {

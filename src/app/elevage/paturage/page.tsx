@@ -1,5 +1,6 @@
 "use client"
 
+import { jourAffiche } from "@/lib/jour-civil"
 import * as React from "react"
 import Link from "next/link"
 import { ArrowLeft, Droplets, Fence, Leaf, MoveRight } from "lucide-react"
@@ -16,13 +17,13 @@ import { formatSurface } from "@/components/parcelles/parcelle-constants"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { formatNombre } from "@/lib/format-utils"
 
-type Lot = { id: number; nom: string | null; quantiteActuelle: number; parcelleGeoId: string | null; especeAnimale: { nom: string } }
+type Lot = { id: number; nom: string | null; rucher?: boolean; quantiteActuelle: number; parcelleGeoId: string | null; especeAnimale: { nom: string } }
 type Paddock = { id: string; nom: string; surface: number | null; disponibiliteFourragereKgMsHa: number | null; eauDisponible: boolean | null; etatCloture: string | null; lots: Array<Lot & { tetesPresentes?: number }>; totalTetes: number; animauxIndividuels?: number; ugb: number; chargementUgbHa: number | null; joursOccupation: number | null; occupeeDepuis?: string | null; joursRepos: number | null; fourrageDisponibleKgMs: number | null }
 
 /** « 12 j », ou la date d'entrée au-delà d'un an : « 2 430 j » ne dit rien à personne. */
 function dureeOccupation(p: Paddock): string {
   if (p.joursOccupation == null) return p.totalTetes > 0 ? 'Durée inconnue' : 'Libre'
-  return p.joursOccupation > 365 && p.occupeeDepuis ? `Depuis le ${new Date(p.occupeeDepuis).toLocaleDateString('fr-FR')}` : `${p.joursOccupation} j`
+  return p.joursOccupation > 365 && p.occupeeDepuis ? `Depuis le ${jourAffiche(p.occupeeDepuis)}` : `${p.joursOccupation} j`
 }
 
 /** Réglages d'un paddock, tels que le formulaire les écrit. */
@@ -48,7 +49,8 @@ function CartePaddock({ p, onEnregistre }: { p: Paddock; onEnregistre: () => Pro
   const modifie = (Object.keys(brouillon) as Array<keyof Reglages>).some((k) => brouillon[k] !== enregistres[k])
   const changer = (champ: keyof Reglages) => (valeur: string) => setBrouillon((b) => ({ ...b, [champ]: valeur }))
 
-  async function enregistrer() {
+  async function enregistrer(e: React.FormEvent) {
+    e.preventDefault()
     if (enCours) return
     // Seuls les champs modifiés ici partent : renvoyer les trois réécrivait,
     // depuis un onglet ancien, un état de l'eau changé ailleurs (équipe debug, D281).
@@ -89,12 +91,13 @@ function CartePaddock({ p, onEnregistre }: { p: Paddock; onEnregistre: () => Pro
       </div>
       <CardDescription>{p.surface != null ? formatSurface(p.surface) : '—'} · {formatNombre(p.ugb, 2)} UGB · {p.chargementUgbHa != null ? formatNombre(p.chargementUgbHa, 2) : '—'} UGB/ha</CardDescription>
     </CardHeader>
-    <CardContent className="space-y-3">
+    {/* Un vrai formulaire : une quantité illisible arrête l'envoi au lieu d'effacer la mesure. */}
+    <CardContent><form onSubmit={enregistrer} className="space-y-3">
       <div className="grid grid-cols-2 gap-2 text-sm">
         <div className="rounded bg-emerald-50 p-2"><div className="text-muted-foreground">Occupation</div><strong>{dureeOccupation(p)}</strong></div>
         <div className="rounded bg-amber-50 p-2"><div className="text-muted-foreground">Repos</div><strong>{p.joursRepos == null ? '—' : `${p.joursRepos} j`}</strong></div>
       </div>
-      {p.lots.map(l => <div className="break-words text-sm" key={l.id}>{l.nom || `Lot #${l.id}`} · {l.especeAnimale.nom} · {l.tetesPresentes ?? l.quantiteActuelle}</div>)}
+      {p.lots.map(l => <div className="break-words text-sm" key={l.id}>{l.nom || `Lot #${l.id}`} · {l.especeAnimale.nom} · {l.rucher ? `${l.quantiteActuelle} ruche${l.quantiteActuelle > 1 ? 's' : ''}` : l.tetesPresentes ?? l.quantiteActuelle}</div>)}
       {p.animauxIndividuels ? <div className="text-sm">{p.animauxIndividuels > 1 ? `${p.animauxIndividuels} animaux suivis individuellement` : '1 animal suivi individuellement'}</div> : null}
       <div>
         <Label htmlFor={`${id}-fourrage`} className="flex gap-1"><Leaf aria-hidden="true" className="h-4 w-4" />Fourrage kg MS/ha</Label>
@@ -111,8 +114,8 @@ function CartePaddock({ p, onEnregistre }: { p: Paddock; onEnregistre: () => Pro
         </div>
       </div>
       {modifie && <p className="text-sm text-amber-800">Modifications non enregistrées.</p>}
-      <Button variant="outline" className="w-full" aria-label={`Mettre à jour ${p.nom}`} disabled={enCours} onClick={enregistrer}>{enCours ? 'Enregistrement…' : 'Mettre à jour'}</Button>
-    </CardContent>
+      <Button type="submit" variant="outline" className="w-full" aria-label={`Mettre à jour ${p.nom}`} disabled={enCours}>{enCours ? 'Enregistrement…' : 'Mettre à jour'}</Button>
+    </form></CardContent>
   </Card>
 }
 

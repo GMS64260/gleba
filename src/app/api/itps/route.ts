@@ -5,6 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import prisma from '@/lib/prisma'
 import { createITPSchema } from '@/lib/validations'
 import {
@@ -280,7 +281,9 @@ export async function GET(request: NextRequest) {
 // - Admin : crée un ITP du catalogue Gleba officiel (userId null).
 // - Utilisateur : crée un ITP perso (userId = lui), proposé à la communauté
 //   (partageCommunaute=true) ou gardé privé (false).
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
   const isAdmin = session!.user.role === 'ADMIN'

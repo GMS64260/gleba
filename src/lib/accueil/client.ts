@@ -4,6 +4,7 @@
  */
 
 import { messageErreurReponse } from "@/lib/api-erreur"
+import { jourLocalISO } from "@/lib/jour-civil"
 import { PAS_DE_CONNEXION } from "@/lib/reseau-fr"
 
 import type { MutationLigne } from "./mutations"
@@ -45,21 +46,23 @@ export function annulerMutation(m: MutationLigne) {
  * (l'unité est figée côté serveur) puis culture marquée récoltée, comme la page
  * Tâches. `reponse` est celle du serveur : unité figée, délai avant récolte.
  * Le succès est vérifié avant de marquer « fait » (pas de faux succès).
+ * `jour` : « AAAA-MM-JJ » à la ferme. L'instant du clic, un soir aux Antilles,
+ * tombait le lendemain à Paris, donc hors du délai avant récolte.
  * Une fois la récolte créée, la réponse est toujours un succès : la dire
  * refusée faisait ressaisir la même quantité. Le serveur marque déjà la
  * culture à la création : si le second appel échoue, `avertissement` dit
  * seulement de ne pas ressaisir.
  */
 export async function noterRecolte(
-  saisie: Pick<SaisieRecolte, "cultureId" | "especeId">,
+  saisie: Pick<SaisieRecolte, "cultureId" | "especeId"> & { unite?: string },
   quantite: number,
-  jour: Date = new Date(),
+  jour: string = jourLocalISO(new Date()),
 ): Promise<{ ok: true; recolteId: number | null; reponse: unknown; avertissement?: string } | { ok: false; error: string }> {
   try {
     const res = await fetch("/api/recoltes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cultureId: saisie.cultureId, especeId: saisie.especeId, date: jour.toISOString(), quantite }),
+      body: JSON.stringify({ cultureId: saisie.cultureId, especeId: saisie.especeId, date: jour, quantite, ...(saisie.unite ? { uniteAttendue: saisie.unite } : {}) }),
     })
     if (!res.ok) return { ok: false, error: await messageErreurReponse(res) }
     const json = await res.json().catch(() => null)

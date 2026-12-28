@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   productionCreate: vi.fn(),
   productionUpdate: vi.fn(),
   productionFindMany: vi.fn(),
+  productionCount: vi.fn().mockResolvedValue(612),
   productionAggregate: vi.fn(),
   reconstituerEffectifsLots: vi.fn(),
   sortiesFindMany: vi.fn().mockResolvedValue([]),
@@ -32,7 +33,7 @@ vi.mock("@/lib/elevage/effectif", () => ({ reconstituerEffectifsLots: mocks.reco
 vi.mock("@/lib/prisma", () => ({
   default: {
     lotAnimaux: { findFirst: mocks.lotFindFirst },
-    productionOeuf: { findFirst: mocks.productionFindFirst, create: mocks.productionCreate, update: mocks.productionUpdate, findMany: mocks.productionFindMany, aggregate: mocks.productionAggregate },
+    productionOeuf: { findFirst: mocks.productionFindFirst, create: mocks.productionCreate, update: mocks.productionUpdate, findMany: mocks.productionFindMany, aggregate: mocks.productionAggregate, count: mocks.productionCount },
     animal: { findFirst: vi.fn() },
     // La correction et la suppression passent par une transaction sous verrou.
     $transaction: (fn: (tx: unknown) => unknown) => fn({
@@ -74,7 +75,10 @@ it("`annee=all` lit toutes les années : le bandeau « Premiers pas » ne revien
   mocks.productionAggregate.mockResolvedValue({ _count: 1, _sum: { quantite: 20 } })
   const res = await GET(new NextRequest("http://localhost/api/elevage/production-oeufs?annee=all&limit=1"))
   expect(res.status).toBe(200)
-  expect((await res.json()).data).toHaveLength(1)
+  const lu = await res.json()
+  expect(lu.data).toHaveLength(1)
+  // Liste coupée : le nombre réel est annoncé, sinon une collecte ancienne semble perdue.
+  expect(lu.meta).toMatchObject({ total: 612, affiches: 1 })
   expect(mocks.productionFindMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { userId: "user-1", date: {} }, take: 1 }))
   expect(Object.keys(mocks.productionAggregate.mock.lastCall![0].where.date)).toEqual(["lte"])
 })

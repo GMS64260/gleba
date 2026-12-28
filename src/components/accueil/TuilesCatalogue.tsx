@@ -6,6 +6,7 @@ import { ChatCircleDots, CloudSun, Coins, Drop, MapTrifold, MoonStars, Package, 
 
 import { LIEN_CALENDRIER_LUNAIRE } from "@/components/lunaire/lecture"
 import { ouvrirAssistant } from "@/lib/accueil/evenements"
+import { libelleJourCivil } from "@/lib/jour-civil"
 import type { CarteAccueil, JournalAccueil, StocksAccueil, TresorerieAccueil, VentesAccueil } from "@/lib/accueil/types"
 import type { VergerAccueil } from "@/lib/accueil/verger"
 import { formatNombre, formatMontantDevise } from "@/lib/format-utils"
@@ -45,8 +46,8 @@ function Squelette({ lignes = 2, libelle }: { lignes?: number; libelle: string }
   )
 }
 
-const DATE_COURTE = new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit" })
-const DATE_JOUR = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "short" })
+const dateCourte = (date: string) => libelleJourCivil(date, { day: "2-digit", month: "2-digit" }) ?? ""
+const dateJour = (date: string) => libelleJourCivil(date, { weekday: "short", day: "numeric", month: "short" }) ?? ""
 
 // ── Résultat et créances ────────────────────────────────────────────────
 
@@ -115,7 +116,7 @@ export function TuileTresorerie({ tresorerie, chargement, rang }: PropsCommunes 
                 role="listitem"
                 etat={etatCreance(c.retardJours)}
                 titre={c.client}
-                meta={[c.numero, c.retardJours > 0 ? `échue depuis ${c.retardJours} j` : c.echeance ? `échéance le ${DATE_COURTE.format(new Date(c.echeance))}` : "", montantPiece(c.montant, c.monnaie, t.devise)]}
+                meta={[c.numero, c.retardJours > 0 ? `échue depuis ${c.retardJours} j` : c.echeance ? `échéance le ${dateCourte(c.echeance)}` : "", montantPiece(c.montant, c.monnaie, t.devise)]}
                 pastille={<PastilleEtat etat={etatCreance(c.retardJours)} libelle={c.retardJours > 0 ? "À relancer" : "À encaisser"} className="hidden sm:inline-flex" />}
                 action={{ libelle: "Ouvrir", href: "/comptabilite/factures?tab=impayees" }}
               />
@@ -172,7 +173,7 @@ export function TuileVerger({ verger, chargement, rang }: PropsCommunes & { verg
               titre={lot.libelle}
               meta={[
                 `${lot.nbArbres} ${lot.nbArbres > 1 ? "arbres" : "arbre"}${lot.nbArbres <= 3 ? ` : ${lot.arbres.join(", ")}` : ""}`,
-                lot.fenetre ? `fenêtre ${lot.fenetre}` : lot.echeance ? `prévu le ${DATE_COURTE.format(new Date(lot.echeance))}` : "",
+                lot.fenetre ? `fenêtre ${lot.fenetre}` : lot.echeance ? `prévu le ${dateCourte(lot.echeance)}` : "",
               ]}
               pastille={<PastilleEtat etat={lot.enRetard ? "critique" : "attention"} libelle={lot.enRetard ? "En retard" : "À faire"} className="hidden sm:inline-flex" />}
               action={{ libelle: "Ouvrir", href: "/verger?tab=calendrier" }}
@@ -276,7 +277,7 @@ export function TuileVentes({ ventes, chargement, rang }: PropsCommunes & { vent
               role="listitem"
               etat={x.paye ? "ok" : "attention"}
               titre={x.description}
-              meta={[DATE_COURTE.format(new Date(x.date)), x.client ?? "", montantPiece(x.montant, x.monnaie, v.devise)]}
+              meta={[dateCourte(x.date), x.client ?? "", montantPiece(x.montant, x.monnaie, v.devise)]}
               pastille={x.paye ? undefined : <PastilleEtat etat="attention" libelle="À encaisser" className="hidden sm:inline-flex" />}
             />
           ))}
@@ -320,7 +321,7 @@ export function TuileJournal({ journal, chargement, rang }: PropsCommunes & { jo
               role="listitem"
               etat="ok"
               titre={<span className="capitalize">{e.titre}</span>}
-              meta={[DATE_JOUR.format(new Date(e.date)), e.detail ?? ""]}
+              meta={[dateJour(e.date), e.detail ?? ""]}
               action={{ libelle: "Ouvrir", href: e.href }}
             />
           ))}

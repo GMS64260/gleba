@@ -14,7 +14,7 @@ import { stockEstDenombrable, type ArticleStockCommercial } from '@/lib/commerci
 import { uniteVenteFromage } from '@/lib/elevage/cave-fromage'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { PRODUITS_RUCHE, PRODUITS_RUCHE_LABELS, tauxTvaProduitRucheParDefaut, uniteProduitRucheParDefaut, type ProduitRuche } from '@/lib/elevage/produits-ruche'
-import { champsStockLie, cleFruits, cleStockLie, commandableStockLie, ErreurStockLie, libelleFruits, lireModeStockLie, lireStockLie, quantiteStockLie, refStockLie, stockLieRetenu, TYPES_A_PRODUIRE, validerModeStockLie, validerStockLie, type ChampsStockLie, type ModeStockLie, type StockLie } from './stock-lie'
+import { champsStockLie, cleFruits, cleStockLie, commandableStockLie, ErreurStockLie, libelleFruits, lireModeStockLie, lireStockLie, pasStockLie, quantiteStockLie, refStockLie, respectePasStockLie, stockLieRetenu, TYPES_A_PRODUIRE, validerModeStockLie, validerStockLie, type ChampsStockLie, type ModeStockLie, type StockLie } from './stock-lie'
 
 /** `lots` : lots qui composent le stock, du plus ancien au plus récent (fromage, fruits). */
 export interface EtatStockLie { type: string; ref: string; nom: string; unite: string; disponible: number; retenu: number; tauxTVA: number; lots?: Array<{ id: string; disponible: number }> }
@@ -70,6 +70,22 @@ export function commandableProduitLie(etats: Map<string, EtatStockLie>, lie: Sto
   const etat = etats.get(cleStockLie(lie))
   // Un stock compté à la pièce ne se vend que par unités entières, quelle que soit l'unité de vente.
   return etat ? commandableStockLie(etat.disponible, etat.retenu, lie.conditionnement, uniteEntiereBoutique(uniteVente) || stockEstDenombrable(etat.unite)) : 0
+}
+
+/** Pas de quantité que la vitrine propose pour un produit relié : ce que son stock sait sortir. */
+export function pasProduitLie(etats: Map<string, EtatStockLie>, lie: StockLie): number {
+  const unite = etats.get(cleStockLie(lie))?.unite
+  return pasStockLie(lie.conditionnement, unite ? stockEstDenombrable(unite) : lie.type === 'oeufs' || lie.type === 'fromage')
+}
+
+/** Lignes dont la quantité ne correspond à aucune sortie possible du stock lié, avec le pas à respecter. */
+export function lignesHorsPasStockLie<L extends { quantite: number } & ChampsStockLie>(etats: Map<string, EtatStockLie>, lignes: L[]): Array<{ ligne: L; pas: number }> {
+  return lignes.flatMap((ligne) => {
+    const lie = lireStockLie(ligne)
+    if (!lie) return []
+    const pas = pasProduitLie(etats, lie)
+    return respectePasStockLie(ligne.quantite, pas) ? [] : [{ ligne, pas }]
+  })
 }
 
 /**

@@ -175,6 +175,20 @@ export function especeBaseId(especeAnimaleId: string): string {
   return baseConnue(especeAnimaleId.split("_")[0]) ?? especeAnimaleId
 }
 
+/** Espèce de base connue d'un identifiant d'espèce ; `undefined` pour un profil personnel non reconnu. */
+export const especeBaseConnue = (especeAnimaleId: string | null | undefined): string | undefined =>
+  especeAnimaleId ? baseConnue(especeAnimaleId.split("_")[0]) : undefined
+
+/** Espèces de base nourries par chaque profil du calculateur de ration. */
+export const FAMILLES_PROFIL_RATION: Record<string, readonly string[]> = {
+  caprin: ["chevre", "bouc", "chevreau"],
+  ovin: ["brebis", "belier", "mouton", "agneau"],
+  bovin: ["vache", "taureau", "veau"],
+  porcin: ["cochon", "porc", "porcelet"],
+  volaille: ["poule", "poulet", "canard", "oie", "dinde", "pintade", "caille"],
+  lapin: ["lapin"],
+}
+
 /** Espèces de base qui se reproduisent entre elles : noms d'une même espèce, et croisements d'élevage. */
 const FAMILLES_REPRODUCTION: readonly (readonly string[])[] = [
   ["brebis", "belier", "mouton", "agneau"],

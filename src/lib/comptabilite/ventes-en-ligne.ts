@@ -24,6 +24,7 @@ import { commandeDeLEcriture } from './cle-reglement'
 import { LIGNES_DETAIL, montantsDepuisTtc, type LigneDetail } from './detail-vente'
 import { bucketModuleCompta, MODULES_COMPTA, type ModuleCompta } from './modules'
 import type { PartAtelier, VenteAVentiler } from './ventilation-revenus'
+import { taxeComprise } from './ventilation-ttc'
 
 type Lecteur = Prisma.TransactionClient | PrismaClient
 
@@ -58,13 +59,13 @@ const ATELIER_PAR_TYPE_STOCK = {
   oeufs: 'elevage', ruche: 'elevage', fromage: 'elevage', boutique: null,
 } as const satisfies Record<TypeStockCommercial, ModuleCompta | null>
 
-/** Atelier d'une ligne reliée à un stock, `null` sans lien. Celui gardé à l'émission d'une facture passe avant la fiche. */
+/** Atelier d'une ligne : celui gardé à l'émission de la facture, sinon celui de son stock ; `null` sans l'un ni l'autre. */
 export function atelierLienStock(
   ligne: ReferenceArticleStock & { atelier?: string | null },
   produits: ReadonlyMap<string, Parameters<typeof atelierProduitBoutique>[0]>,
 ): ModuleCompta | null {
-  if (!ligne.articleStockType) return null
   if (ligne.atelier) return bucketModuleCompta(ligne.atelier)
+  if (!ligne.articleStockType) return null
   if (ligne.articleStockType === 'boutique') return atelierProduitBoutique(produits.get(ligne.articleStockId ?? '') ?? {})
   return ATELIER_PAR_TYPE_STOCK[ligne.articleStockType as TypeStockCommercial] ?? 'autre'
 }
@@ -96,6 +97,8 @@ export function detailVenteCommande(
   lignes: readonly LigneCommandee[],
   figees: ReadonlyArray<{ ligneId?: number; produitId: number | null; categorie: string | null; tauxBp: number }> = [],
   gardees: readonly LigneDetail[] = [],
+  /** Date à laquelle ces taux ont été figés : elle dit comment leur taxe s'arrondit. */
+  figeesLe?: string,
 ): LigneDetail[] {
   const vendues = lignes.filter((l) => l.total > 0).sort((a, b) => a.id - b.id)
   const totaux = vendues.map((l) => arrondiCentimes(l.total))
@@ -112,7 +115,7 @@ export function detailVenteCommande(
     }
     return {
       ordre, libelle: l.nom, atelier, categorie, recolteId, quantite: l.quantite, unite: l.unite,
-      ...montantsDepuisTtc(totaux[ordre], figee ? figee.tauxBp / 100 : vente.tauxTVA),
+      ...(figee ? montantsDepuisTtc(totaux[ordre], figee.tauxBp / 100, taxeComprise(totaux[ordre], figee.tauxBp, figeesLe)) : montantsDepuisTtc(totaux[ordre], vente.tauxTVA)),
     }
   })
 }

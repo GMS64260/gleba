@@ -326,8 +326,8 @@ function CreerCulturesContent() {
 
         {/* Actions */}
         {(culturesACreer.length > 0 || selectedIds.size > 0) && (
-          <div className="flex items-center justify-between mb-4 p-4 bg-white rounded-lg border">
-            <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4 p-4 bg-white rounded-lg border">
+            <div className="flex min-w-0 items-center gap-4">
               {culturesACreer.length > 0 && (
                 <Checkbox
                   checked={toutesCochees}
@@ -340,6 +340,7 @@ function CreerCulturesContent() {
               </span>
             </div>
             <Button
+              className="h-auto min-h-9 whitespace-normal"
               onClick={handleCreate}
               disabled={selectedIds.size === 0 || isCreating}
             >

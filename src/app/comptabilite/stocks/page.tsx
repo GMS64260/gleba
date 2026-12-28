@@ -71,6 +71,7 @@ interface Reconciliation {
   parStatutTexte: Record<string, string>
 }
 
+const CATEGORIE_RECOLTES = 'Récoltes en stock'
 const STATUTS_RECOLTE: Record<string, string> = { en_stock: 'En stock', vendu: 'Vendu', livre: 'Livré', consomme: 'Consommé', perte: 'Perdu' }
 
 export default function StocksPage() {
@@ -281,7 +282,7 @@ export default function StocksPage() {
         {/* Bug cmp8sqkh2 (Marc 2026-05-16) — Conciliation Récoltes potager
             pour expliquer l'écart entre dashboard et stocks (90 kg récoltés
             ≠ 85 kg en stock = 5 kg vendus/donnés). */}
-        {reconciliation && reconciliation.aDesRecoltes && (
+        {reconciliation && reconciliation.aDesRecoltes && (selectedModule === 'all' || selectedModule === 'potager') && !alertesSeulement && (
           <Card className="mb-6 border-violet-200 bg-violet-50/50">
             <CardHeader className="pb-2">
               <CardTitle className="text-sm">
@@ -303,8 +304,8 @@ export default function StocksPage() {
               </div>
               <p className="text-xs text-violet-700 mt-2">
                 Le total récolté du tableau de bord inclut les récoltes en stock,
-                vendues, données ou perdues. La table « Récoltes en stock »
-                ci-dessous ne montre que celles qui sont encore en stock.
+                vendues, données ou perdues.{filteredStocks.some((s) => s.categorie === CATEGORIE_RECOLTES) && <> La table « {CATEGORIE_RECOLTES} »
+                ci-dessous ne montre que celles qui sont encore en stock.</>}
               </p>
             </CardContent>
           </Card>

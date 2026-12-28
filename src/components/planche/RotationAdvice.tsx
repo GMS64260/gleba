@@ -21,22 +21,26 @@ export function RotationAdvice({ plancheId, year }: RotationAdviceProps) {
   const targetYear = year || new Date().getFullYear()
 
   useEffect(() => {
+    // Le conseil d'une autre année ou d'une autre planche, arrivé après coup, est écarté.
+    let perimee = false
     async function fetchAdvice() {
       try {
         setLoading(true)
+        setError(null)
         const res = await fetch(
           `/api/planches/${encodeURIComponent(plancheId)}/rotation-advice?year=${targetYear}`
         )
         if (!res.ok) throw new Error('Erreur lors du chargement')
         const data = await res.json()
-        setAdvice(data)
+        if (!perimee) setAdvice(data)
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Erreur inconnue')
+        if (!perimee) setError(err instanceof Error ? err.message : 'Erreur inconnue')
       } finally {
-        setLoading(false)
+        if (!perimee) setLoading(false)
       }
     }
     fetchAdvice()
+    return () => { perimee = true }
   }, [plancheId, targetYear])
 
   if (loading) {

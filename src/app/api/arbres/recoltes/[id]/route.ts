@@ -32,6 +32,7 @@ import { invalidateKpi } from "@/lib/kpi/cache"
 import { annulerFactureLiee } from "@/lib/facture-utils"
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { MESSAGE_PLUS_EN_STOCK } from '@/lib/recolte/lignee'
+import { etatVuPerime, messageFicheChangee, vueLot } from '@/lib/api/etat-vu'
 import { estNumeroLotAuto, genererNumeroLot } from "@/lib/recolte/lot"
 import { prochainNumeroLotVerger } from '@/lib/verger/numero-lot'
 import { alerteSaisonRecolteArbre, chargerPeriodesRecolteVarietes, retirerMarqueSaison } from "@/lib/verger/saison-recolte-arbre"
@@ -380,7 +381,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     const promis = corpsRefusStockPromis(err)
     if (promis) return NextResponse.json(promis.corps, { status: promis.status })
     if (err instanceof ErreurCommerciale) return NextResponse.json({ error: err.message }, { status: err.status })
-    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ, code: err.code, ...err.details }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     if (String(err).includes('STOCK_COMMERCIAL_LIE')) return NextResponse.json({ error: 'Ce lot est lié à un document commercial. Actualisez les stocks.' }, { status: 409 })
     console.error('PATCH /api/arbres/recoltes/[id] error:', err)
@@ -418,8 +419,15 @@ export async function DELETE(request: NextRequest, { params }: Params) {
       if (sorties.fige) throw new ErreurReglement('Ce lot est lié à un document commercial. Conservez ses mouvements de stock.')
       // Un produit transformé garde la trace de ses fruits (2026-10-30).
       if (sorties.sorties.some(m => m.nature === NATURE_TRANSFORMATION)) throw new ErreurReglement('Ces fruits ont servi à un produit transformé. Annulez d’abord la transformation depuis Productions > Produits transformés.')
-      // Une application annule sa saisie : jamais avec la vente ou la perte notée à l'écran entre-temps.
-      if (new URL(request.url).searchParams.get('prudent') === '1' && (courante.statut !== 'en_stock' || sorties.sorties.length)) throw new ErreurReglement(MESSAGE_PLUS_EN_STOCK)
+      // La suppression ne se propose que sur un lot en stock : vendu ou sorti en
+      // entier depuis, il s'annule d'abord. Une question restée ouverte effaçait
+      // la vente et sa recette (fiche du 2026-12-27).
+      if (courante.statut !== 'en_stock') throw new ErreurReglement(MESSAGE_PLUS_EN_STOCK)
+      // Une application annule sa saisie : jamais avec la perte notée à l'écran entre-temps.
+      if (new URL(request.url).searchParams.get('prudent') === '1' && sorties.sorties.length) throw new ErreurReglement(MESSAGE_PLUS_EN_STOCK)
+      if (etatVuPerime(request, vueLot({ statut: courante.statut, reste: courante.stockDisponibleCommercial ?? courante.quantite, sorties: sorties.sorties.length }))) {
+        throw new ErreurReglement(messageFicheChangee('Cette récolte'))
+      }
       if (sorties.sorties.length) await tx.mouvementStockCommercial.deleteMany({ where: { userId: session!.user.id, id: { in: sorties.sorties.map(m => m.id) } } })
       if (courante.factureId) {
         const liee = await annulerFactureLiee(tx, session!.user.id, courante.factureId)

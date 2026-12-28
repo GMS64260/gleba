@@ -20,6 +20,7 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
  */
 
 import { NextRequest, NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { createDepenseFromOperationArbre } from "@/lib/auto-compta"
@@ -34,7 +35,15 @@ type Action = (typeof ACTIONS)[number]
 /** Garde-fou : au-delà, c'est une erreur d'appel, pas un geste utilisateur. */
 const MAX_IDS = 1000
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+/** Jour de la ferme, dit par l'écran : à Fort-de-France, 19 h 30 le 31 décembre est déjà le lendemain à l'heure du serveur. */
+function jourDuGeste(saisi: unknown, maintenant: Date): Date {
+  const jour = typeof saisi === "string" && /^\d{4}-\d{2}-\d{2}$/.test(saisi) ? new Date(`${saisi}T00:00:00.000Z`) : null
+  return jour && Math.abs(jour.getTime() - maintenant.getTime()) < 2 * 86_400_000 ? jour : maintenant
+}
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 
@@ -87,7 +96,7 @@ export async function POST(request: NextRequest) {
         throw new ErreurVerger(`${negatives > 1 ? `${negatives} opérations sélectionnées portent` : 'Une opération sélectionnée porte'} un coût négatif. Corrigez ce coût dans Verger > Opérations, puis recommencez.`, 400, 'cout')
       }
       const cibleIds = cibles.map((operation) => operation.id)
-      const maintenant = new Date()
+      const maintenant = jourDuGeste(body?.jour, new Date())
       if (action === 'fait') for (const operation of cibles) exigerLotEnPlace(operation.lotArbres, maintenant)
       await tx.operationArbre.updateMany({
         where: { id: { in: cibleIds }, userId },

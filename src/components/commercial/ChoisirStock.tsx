@@ -8,8 +8,15 @@ import { SelectNatif } from '@/components/ui/select-natif'
 import { cleArticle, type ArticleStockCommercial } from '@/lib/commercial/stock-types'
 import { contientTexte } from '@/lib/recherche/texte'
 
-export function prixHTDuStock(a: ArticleStockCommercial, sansTaxe: boolean) {
-  return a.prixTTC == null ? null : Math.round(a.prixTTC / (sansTaxe ? 1 : 1 + a.tauxTVA / 100) * 10000) / 10000
+/**
+ * Prix unitaire hors taxes d'un article du stock, dont le prix est TTC. Exact :
+ * arrondi à quatre décimales, 7 € TTC en faisaient 7,01 sur la facture.
+ * `fermeSansTaxe` : la ferme ne facture pas de TVA, son prix de vente est le
+ * prix à payer. L'exonération d'un client n'y entre pas : il paie le prix hors
+ * taxes, qu'il soit choisi avant ou après l'article (revue du 2026-12-27).
+ */
+export function prixHTDuStock(a: ArticleStockCommercial, fermeSansTaxe: boolean) {
+  return a.prixTTC == null ? null : a.prixTTC / (fermeSansTaxe ? 1 : 1 + a.tauxTVA / 100)
 }
 
 export function ChoisirStock({ onChoisir, preselection, dateEffet }: { onChoisir: (a: ArticleStockCommercial) => void; preselection?: string; dateEffet?: string }) {

@@ -328,6 +328,17 @@ export function csvRowToAnimalUpdate(
   return payload
 }
 
+/** Groupes de lignes de numéros différents qui mettraient à jour le même animal (identifiant masqué complété deux fois). */
+export function lignesVisantLeMemeAnimal<L extends { idExistant?: number; row: { identifiant: string } }>(lignes: readonly L[]): L[][] {
+  const groupes = new Map<number, L[]>()
+  for (const ligne of lignes) {
+    if (ligne.idExistant === undefined) continue
+    groupes.set(ligne.idExistant, [...(groupes.get(ligne.idExistant) ?? []), ligne])
+  }
+  // Le même numéro deux fois est déjà signalé comme doublon du fichier.
+  return [...groupes.values()].filter((g) => new Set(g.map((l) => cleCanonique(l.row.identifiant))).size > 1)
+}
+
 /**
  * Lignes encore à importer après un envoi partiel : celles qui n'ont pas été
  * enregistrées, dans leur ordre d'origine. Comparaison par identité d'objet :

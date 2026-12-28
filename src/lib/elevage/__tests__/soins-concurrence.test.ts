@@ -28,7 +28,7 @@ vi.mock('@/lib/prisma', () => {
   const tx = {
     $executeRaw: (...a: unknown[]) => { mocks.executeRaw(...a); return Promise.resolve(1) },
     $queryRaw: async () => [{ id: 'inj-1', numero: 1, datePrevue: new Date('2026-11-12T08:00:00Z'), dateRealisee: new Date('2026-11-12T08:00:00Z'), statut: 'realisee' }],
-    soinAnimal: { findFirst: async () => ({ ...administre }), delete: mocks.supprime, update: mocks.update },
+    soinAnimal: { findFirst: async () => ({ ...administre }), findMany: async () => [], delete: mocks.supprime, update: mocks.update },
     injectionSoin: { findMany: async () => [{ numero: 1, datePrevue: new Date('2026-11-12T08:00:00Z'), dateRealisee: new Date('2026-11-12T08:00:00Z'), statut: 'realisee' }] },
     annulationSoinAnimal: { create: mocks.journal },
     stockMedicamentElevage: { findFirst: async () => ({ quantite: 5, notes: null }), update: vi.fn() },

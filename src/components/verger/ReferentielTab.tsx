@@ -6,6 +6,7 @@
  */
 
 import * as React from "react"
+import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { useExploitation } from "@/hooks/use-exploitation"
 import Link from "next/link"
 import { useSession } from "next-auth/react"
@@ -706,21 +707,24 @@ function PorteGreffesReferentiel() {
     { accessorKey: "vigueur", header: "Vigueur", cell: ({ getValue }) => `${getValue()}/5` },
     { accessorKey: "precocite", header: "Précocité", cell: ({ getValue }) => `${getValue()}/5` },
     {
-      accessorKey: "especesCompatibles",
+      // La recherche lit ce que la colonne montre : les noms, pas les clés du référentiel.
+      id: "especesCompatibles",
+      accessorFn: (pg) => pg.especesCompatiblesLibelles ?? pg.especesCompatibles ?? [],
       header: "Espèces compatibles",
-      cell: ({ row }) => {
-        const arr = row.original.especesCompatiblesLibelles ?? row.original.especesCompatibles ?? []
+      cell: ({ getValue }) => {
+        const arr = getValue() as string[]
         if (arr.length === 0) return <span className="text-muted-foreground">—</span>
-        return <span className="text-xs">{arr.slice(0, 3).join(", ")}{arr.length > 3 ? ` +${arr.length - 3}` : ""}</span>
+        return <span className="text-xs"><ListeRepliable elements={arr} limite={3} nom="éléments" separateur=", ">{(nom) => nom}</ListeRepliable></span>
       },
     },
     {
-      accessorKey: "sensibilites",
+      id: "sensibilites",
+      accessorFn: (pg) => (pg.sensibilites ?? []).map(humaniseSlug),
       header: "Sensibilités",
       cell: ({ getValue }) => {
-        const arr = (getValue() as string[]) ?? []
+        const arr = getValue() as string[]
         if (arr.length === 0) return <span className="text-muted-foreground">—</span>
-        return <span className="text-xs">{arr.map(humaniseSlug).join(", ")}</span>
+        return <span className="text-xs">{arr.join(", ")}</span>
       },
     },
     { accessorKey: "drageonnement", header: "Drageonne", cell: ({ getValue }) => (getValue() ? "Oui" : "Non") },
@@ -831,11 +835,12 @@ function BioagresseursReferentiel() {
       cell: ({ getValue }) => (((getValue() as string[]) ?? []).join(", ") || "—"),
     },
     {
-      accessorKey: "methodesPbi",
+      id: "methodesPbi",
+      accessorFn: (b) => (b.methodesPbi ?? []).map(humaniseSlug),
       header: "Méthodes biocontrôle",
       cell: ({ getValue }) => {
-        const arr = ((getValue() as string[]) ?? []).slice(0, 3)
-        return arr.length > 0 ? arr.map(humaniseSlug).join(", ") : "—"
+        const arr = getValue() as string[]
+        return arr.length > 0 ? <ListeRepliable elements={arr} limite={3} nom="éléments" separateur=", ">{(nom) => nom}</ListeRepliable> : "—"
       },
     },
     {
@@ -843,7 +848,7 @@ function BioagresseursReferentiel() {
       header: "Cibles",
       cell: ({ getValue }) => {
         const arr = (getValue() as string[]) ?? []
-        return <span className="text-xs">{arr.slice(0, 3).join(", ")}{arr.length > 3 ? ` +${arr.length - 3}` : ""}</span>
+        return <span className="text-xs"><ListeRepliable elements={arr} limite={3} nom="éléments" separateur=", ">{(nom) => nom}</ListeRepliable></span>
       },
     },
   ]
@@ -912,16 +917,16 @@ function EssencesReferentiel() {
     { accessorKey: "hauteurM", header: "Hauteur (m)", cell: ({ getValue }) => `${formatNombre(Number(getValue()), 2)} m` },
     { accessorKey: "croissance", header: "Croissance" },
     {
-      accessorKey: "roles",
+      id: "roles",
+      accessorFn: (e) => (e.roles ?? []).map((r) => libelleForesterie(r)),
       header: "Rôles écologiques",
       cell: ({ getValue }) => {
-        const arr = (getValue() as string[]) ?? []
+        const arr = getValue() as string[]
         return (
           <div className="flex flex-wrap gap-1">
-            {arr.slice(0, 3).map((r) => (
-              <Badge key={r} variant="outline" className="text-[10px] py-0">{libelleForesterie(r)}</Badge>
-            ))}
-            {arr.length > 3 && <span className="text-xs text-muted-foreground">+{arr.length - 3}</span>}
+            <ListeRepliable elements={arr} limite={3} nom="éléments">
+              {(r) => <Badge key={r} variant="outline" className="text-[10px] py-0">{r}</Badge>}
+            </ListeRepliable>
           </div>
         )
       },
@@ -1024,17 +1029,17 @@ function EssencesForestieresReferentiel() {
       cell: ({ getValue }) => libelleForesterie(getValue() as string),
     },
     {
-      accessorKey: "usages",
+      id: "usages",
+      accessorFn: (e) => (e.usages ?? []).map((u) => libelleForesterie(u)),
       header: "Usages",
       cell: ({ getValue }) => {
-        const arr = (getValue() as string[]) ?? []
+        const arr = getValue() as string[]
         if (arr.length === 0) return <span className="text-muted-foreground">—</span>
         return (
           <div className="flex flex-wrap gap-1">
-            {arr.slice(0, 3).map((u) => (
-              <Badge key={u} variant="outline" className="text-[10px] py-0">{libelleForesterie(u)}</Badge>
-            ))}
-            {arr.length > 3 && <span className="text-xs text-muted-foreground">+{arr.length - 3}</span>}
+            <ListeRepliable elements={arr} limite={3} nom="éléments">
+              {(u) => <Badge key={u} variant="outline" className="text-[10px] py-0">{u}</Badge>}
+            </ListeRepliable>
           </div>
         )
       },

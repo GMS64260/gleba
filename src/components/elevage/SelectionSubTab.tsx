@@ -9,6 +9,7 @@
  * Le pedigree complet reste accessible depuis la fiche de l'animal.
  */
 
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import type { ReponseConsanguinite } from "@/lib/reproduction"
 import * as React from "react"
 import { ouvrirApercu } from "@/lib/apercu-document"
@@ -30,7 +31,7 @@ import { peuventSeReproduire } from "@/lib/elevage/espece-base"
 import { choixValable } from "@/lib/saisie/choix-valable"
 import type { TypeTestSante } from "@/lib/elevage/tests-sante"
 import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
-import { jourCivilStocke } from "@/lib/jour-civil"
+import { jourCivilStocke, jourAffiche } from "@/lib/jour-civil"
 
 type Animal = { id: number; nom: string | null; identifiant: string | null; sexe: string | null; race: string | null; especeAnimale?: { id: string; nom?: string | null; filiere: string | null } | null }
 type TestSante = { id: string; animalId: number; type: string; resultat: string | null; laboratoire: string | null; reference: string | null; date: string | null; notes: string | null }
@@ -240,7 +241,7 @@ export function SelectionSubTab() {
   }
 
   const savePed = async () => {
-    if (isSavingPed || !pedPour || pedPour !== testAnimalId) return
+    if (isSavingPed || !pedPour || pedPour !== testAnimalId || saisieInvalide()) return
     setIsSavingPed(true)
     try {
       const res = await fetch("/api/elevage/pedigree", {
@@ -335,7 +336,7 @@ export function SelectionSubTab() {
                       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
                         <Badge variant="outline" className="text-xs">{typeLabel(t.type)}</Badge>
                         <span className="font-medium break-words">{t.resultat || "—"}</span>
-                        <span className="min-w-0 break-words text-xs text-muted-foreground">{[t.laboratoire, t.reference, t.date ? new Date(t.date).toLocaleDateString("fr-FR") : null].filter(Boolean).join(" · ")}</span>
+                        <span className="min-w-0 break-words text-xs text-muted-foreground">{[t.laboratoire, t.reference, t.date ? jourAffiche(t.date) : null].filter(Boolean).join(" · ")}</span>
                       </div>
                       {peutEcrire && <Button variant="ghost" size="sm" className="shrink-0 text-red-600" onClick={() => supprimerTest(t)} aria-label={`Supprimer le test ${typeLabel(t.type)}`}><Trash2 className="h-4 w-4" /></Button>}
                     </div>

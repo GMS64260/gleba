@@ -69,6 +69,23 @@ export function libelleJourCivil(
   return new Date(`${jour}T12:00:00.000Z`).toLocaleDateString("fr-FR", { ...options, timeZone: "UTC" })
 }
 
+/** Année du jour civil stocké : « 1er janvier 2027 » reste en 2027 vu des Antilles. `null` sans date lisible. */
+export function anneeCivile(date: Date | string | null | undefined): number | null {
+  const jour = jourCivilStocke(date)
+  return jour ? Number(jour.slice(0, 4)) : null
+}
+
+/** Mois du jour civil stocké, de 0 à 11 comme `getMonth`. `null` sans date lisible. */
+export function moisCivil(date: Date | string | null | undefined): number | null {
+  const jour = jourCivilStocke(date)
+  return jour ? Number(jour.slice(5, 7)) - 1 : null
+}
+
+/** « 27/12/2026 », le même dans tous les fuseaux ; `absent` si la date manque ou est illisible. */
+export function jourAffiche(date: Date | string | null | undefined, absent = ""): string {
+  return libelleJourCivil(date, { day: "2-digit", month: "2-digit", year: "numeric" }) ?? absent
+}
+
 /** « 1er janvier 2027 » : `Intl` écrit « 1 janvier 2027 ». */
 export function jourEnLettres(
   date: Date | string | null | undefined,

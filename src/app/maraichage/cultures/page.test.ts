@@ -29,7 +29,7 @@ describe("Page Cultures : dates des actions confirmées", () => {
     const fetchMock = vi.fn((url: string, options?: RequestInit) => {
       if (url === "/api/cultures/63" && options?.method === "PATCH") return patch()
       if (url === "/api/cultures?page=1&pageSize=50") return Promise.resolve(Response.json({
-        data: [{ ...culture, etat: "Planifiée", type: "legume", quantite: 100,
+        data: [{ ...culture, etat: culture.recolteFaite ? "En récolte" : culture.plantationFaite ? "Plantée" : culture.semisFait ? "Semée" : "Planifiée", type: "legume", quantite: 100,
           espece: { id: "laitue-test", nom: "Laitue témoin", famille: null },
           variete: { id: "batavia-test", nom: "Batavia témoin" },
           planche: { id: "planche-test", nom: "Planche témoin" }, _count: { recoltes: 2 },
@@ -74,7 +74,8 @@ describe("Page Cultures : dates des actions confirmées", () => {
       expect(cellule("Récoltes")).toBe("2")
       expect(cellule("Plants")).toBe("100")
     }
-    expect(fetchMock).toHaveBeenCalledTimes(4)
+    // Chaque action relit la liste : une ligne qui quitte le filtre en sort (fiche du 2026-12-27).
+    expect(fetchMock).toHaveBeenCalledTimes(7)
 
     patch.mockResolvedValueOnce(Response.json({ error: "Des récoltes sont déjà enregistrées." }, { status: 409 }))
     fireEvent.click(within(ligne).getByRole("button", { name: "Annuler le semis fait — confirmation requise" }))

@@ -21,6 +21,7 @@ import { prixFertilisant, selectPrixFertilisant, valeurFertilisation } from '@/l
 import { atelierIntervention, depensesIntervention, libelleDepenseIntervention, type DepenseIntervention } from '@/lib/interventions/couts'
 import type { Devise } from '@/lib/territoires'
 import { cibleDe, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
+import { chargerMontantsFigesConsommations, coutConsommation } from '@/lib/elevage/cout-consommation'
 
 /**
  * Miroirs comptables automatiques dont aucune table d'origine n'est relue par
@@ -342,12 +343,10 @@ export async function GET(request: NextRequest) {
       })
     })
 
-    // ConsommationAliment -> dépenses (prix per-user avec fallback global)
+    // ConsommationAliment -> dépenses, au prix gardé le jour de la consommation (C14)
+    const coutsFiges = await chargerMontantsFigesConsommations(prisma, userId, consommationsAliments.map(c => c.id))
     consommationsAliments.forEach(c => {
-      const userPrix = c.aliment.userStocks?.[0]?.coutUnitaire
-        ?? c.aliment.userStocks?.[0]?.prix
-        ?? c.aliment.prix
-      const montant = c.quantite * (userPrix || 0)
+      const montant = coutConsommation(c, coutsFiges)
       if (montant > 0) {
         expenses.push({
           id: `aliment-${c.id}`,
@@ -358,7 +357,7 @@ export async function GET(request: NextRequest) {
           description: `Aliment ${c.aliment.nom} ${c.lot?.nom || ''}`.trim(),
           quantite: c.quantite,
           unite: 'kg',
-          prixUnitaire: userPrix,
+          prixUnitaire: c.quantite > 0 ? montant / c.quantite : null,
           montant,
           fournisseur: null,
           paye: null,

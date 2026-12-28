@@ -1,3 +1,4 @@
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { filtreArbresVivants } from "@/lib/verger/arbres-vivants"
 /**
  * API Routes pour les Parcelles Géoréférencées
@@ -143,7 +144,9 @@ export async function GET() {
 }
 
 // POST /api/carte - Créer une nouvelle parcelle
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 

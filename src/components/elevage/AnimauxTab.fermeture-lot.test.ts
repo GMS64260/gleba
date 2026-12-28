@@ -63,7 +63,7 @@ it("ferme un lot saisi en nombre, sur une seconde confirmation, et date la sorti
   expect(m.confirmer.mock.calls[1][0]).toContain("compte encore 50 têtes")
   expect(corps).toEqual([
     { id: 7, statut: "termine" },
-    { id: 7, statut: "termine", forcerCloture: true, dateReforme: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) },
+    { id: 7, statut: "termine", forcerCloture: true, dateReforme: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) },
   ])
 })
 

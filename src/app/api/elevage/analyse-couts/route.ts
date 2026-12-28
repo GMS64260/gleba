@@ -8,6 +8,7 @@ import { libelleAtelierVentes } from '@/lib/elevage/types-vente'
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import { monnaieVente, SELECT_CONTEXTE_FISCAL_VENTE } from '@/lib/comptabilite/devise-vente'
+import { avecDeviseVersee } from '@/lib/comptabilite/devise-ecritures'
 import { chargerPartsVentesEnLigne, SELECT_VENTE_EN_LIGNE } from '@/lib/comptabilite/ventes-en-ligne'
 
 const round = (value: number) => Math.round(value * 100) / 100
@@ -186,7 +187,7 @@ export async function GET(request: NextRequest) {
     // Suite de FB-LW35SX : une vente en ligne ou au marché dit de quel atelier
     // vient chaque produit, pas de quel lot. Une ligne à part, sans partage.
     const devise = deviseCouranteExploitation(exploitation)
-    const autreDevise = new Set(miroirs.filter((m) => monnaieVente(m, devise) !== devise).map((m) => m.id))
+    const autreDevise = new Set((await avecDeviseVersee(userId, miroirs, devise)).filter((m) => monnaieVente(m, devise) !== devise).map((m) => m.id))
     const partsElevage = [...await chargerPartsVentesEnLigne(prisma, userId, miroirs)].flatMap(([id, parts]) => parts.filter((p) => p.module === 'elevage').map((p) => ({ id, montant: p.montant })))
     // Deux devises ne s'additionnent jamais : les ventes d'une autre devise sont laissées de côté, l'écran le dit.
     const partsComptees = partsElevage.filter((p) => !autreDevise.has(p.id))

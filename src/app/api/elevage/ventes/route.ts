@@ -10,12 +10,14 @@ import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { enrichirVentesElevageReglements } from '@/lib/comptabilite/projection-reglements'
 import { Prisma, type VenteProduit } from '@prisma/client'
 import { lireAnnee } from '@/lib/api/annee'
+import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import {
   StockFromageError,
   refusVenteFromage,
@@ -64,6 +66,8 @@ import { libelleTypeVente } from '@/lib/elevage/types-vente'
 import { formatNombre } from '@/lib/format-utils'
 import { avertissementAttenteLaitVente } from '@/lib/elevage/avertissement-lait-vente'
 import { STATUT_ACTIF, effacementSortieSiActif } from '@/lib/elevage/sortie-animal'
+import { bornesPeriode } from '@/lib/api/dates-filtre'
+import { categorieFecVenteElevage } from '@/lib/comptabilite/categorie-fec'
 
 // Plafond d'une vente unitaire, à la saisie comme à la correction.
 const SEUIL_VENTE_PRODUIT = 100_000
@@ -77,19 +81,14 @@ export async function GET(request: NextRequest) {
     const type = searchParams.get('type')
     const dateDebut = searchParams.get('dateDebut')
     const dateFin = searchParams.get('dateFin')
-    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), 1000)
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), PLAFOND_LISTE)
     // Revue 2026-09-28 : `annee=all` pour la liste de gestion d'un historique.
     const { annee, bornes } = lireAnnee(searchParams)
 
     const where: Prisma.VenteProduitWhereInput = { userId: session.user.id, annule: { not: true } }
     if (bornes) where.date = { ...bornes }
     if (type) where.type = type
-    if (dateDebut || dateFin) {
-      const date: Prisma.DateTimeFilter = { ...bornes }
-      if (dateDebut) date.gte = new Date(dateDebut)
-      if (dateFin) date.lte = new Date(dateFin)
-      where.date = date
-    }
+    if (dateDebut || dateFin) where.date = { ...bornes, ...bornesPeriode(dateDebut, dateFin) }
     // Filtre par statut de paiement
     const payeParam = searchParams.get('paye')
     if (payeParam !== null) {
@@ -98,7 +97,7 @@ export async function GET(request: NextRequest) {
 
     const ventes = await prisma.venteProduit.findMany({
       where,
-      orderBy: { date: 'desc' },
+      orderBy: [{ date: 'desc' }, { id: 'desc' }],
       take: limit,
       include: {
         destination: true,
@@ -141,7 +140,7 @@ export async function GET(request: NextRequest) {
           return { ...s, quantite: unites.length === 1 ? s.quantiteParUnite[unites[0]] : null, unite: unites.length === 1 ? unites[0] : null }
         }),
       },
-      meta: { year: annee, total: ventes.length },
+      meta: { year: annee, total: stats._count, affiches: ventes.length },
     })
   } catch (error) {
     const conflitCaisse = messageConflitStockCaisse(error)
@@ -156,7 +155,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 
@@ -865,7 +866,7 @@ export async function PATCH(request: NextRequest) {
           type: 'facture', neeDUneVente: true,
           clientId: body.clientId || null,
           clientNom: (updateData.client !== undefined ? updateData.client : existing.client) || undefined,
-          date: dateF,
+          date: dateF, jourVente: dateF,
           // Libellé du produit, pas sa clé technique : la facture imprimait
           // « Vente de animal_vivant - … » ou « gelee_royale - … ».
           objet: descF ? `Vente — ${libelleTypeVente(typeF)} — ${descF}` : `Vente — ${libelleTypeVente(typeF)}`,
@@ -886,6 +887,7 @@ export async function PATCH(request: NextRequest) {
             montantHT: totalHT,
             montantTVA: totalTVA,
             montantTTC: totalFinal,
+            categorieComptable: categorieFecVenteElevage(typeF), atelier: 'elevage',
           }],
         })
 

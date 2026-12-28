@@ -7,10 +7,12 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { Prisma } from '@prisma/client'
 import { creerMouvementCheptel, ErreurMouvementCheptel, mouvementSchema, recalerPosition, verrouillerCible } from '@/lib/elevage/creation-mouvement-cheptel'
+import { bornesPeriode } from '@/lib/api/dates-filtre'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -25,11 +27,7 @@ export async function GET(request: NextRequest) {
   const where: Prisma.MouvementCheptelWhereInput = { userId: session.user.id }
   if (animalId) where.animalId = parseInt(animalId, 10)
   if (lotId) where.lotId = parseInt(lotId, 10)
-  if (from || to) {
-    where.date = {}
-    if (from) where.date.gte = new Date(from)
-    if (to) where.date.lte = new Date(to)
-  }
+  if (from || to) where.date = bornesPeriode(from, to)
 
   const mouvements = await prisma.mouvementCheptel.findMany({
     where,
@@ -45,7 +43,9 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ data: mouvements })
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 

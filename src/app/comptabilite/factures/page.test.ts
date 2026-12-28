@@ -163,7 +163,7 @@ async function commencerAvoir() {
 
 async function remplirAvoir(montant: string) {
   const panneau = await commencerAvoir()
-  fireEvent.change(panneau.getByPlaceholderText('0.00'), { target: { value: montant } })
+  fireEvent.change(panneau.getByPlaceholderText('0,00'), { target: { value: montant } })
   return panneau
 }
 
@@ -250,7 +250,7 @@ describe('Avoir : répartition annoncée et date', () => {
     await ouvrir()
     const panneau = await remplirAvoir('1 500,50')
     expect(panneau.getByLabelText("Aperçu de l'avoir").textContent?.replace(/\s/g, ' ')).toContain("Total TTC de l'avoir : 1 500,50 €")
-    const montant = panneau.getByPlaceholderText<HTMLInputElement>('0.00')
+    const montant = panneau.getByPlaceholderText<HTMLInputElement>('0,00')
     fireEvent.change(montant, { target: { value: '1500,50,' } })
     const creer = panneau.getByRole<HTMLButtonElement>('button', { name: "Créer l'avoir" })
     expect([montant.getAttribute('aria-invalid'), creer.disabled, panneau.getByRole('alert').textContent]).toEqual(['true', true, 'Un montant ne se lit pas. Exemple : 1500,50.'])

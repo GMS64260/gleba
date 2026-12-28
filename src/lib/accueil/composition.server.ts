@@ -39,6 +39,7 @@ import { ventilerRevenusParDevise } from "@/lib/comptabilite/ventilation-revenus
 import { chargerCheptelEnStock } from "@/lib/elevage/stock-cheptel"
 import { deviseCouranteExploitation, monnaieFacture } from "@/lib/comptabilite/devise-reglement"
 import { monnaieVente, SELECT_CONTEXTE_FISCAL_VENTE } from "@/lib/comptabilite/devise-vente"
+import { avecDeviseVersee, SELECT_IDENTITE_DEPENSE } from "@/lib/comptabilite/devise-ecritures"
 import { monnaieImpayee } from "@/lib/comptabilite/ventilation-impayees"
 import { sommerParDevise, totalSiUneDevise, type TotalDevise } from "@/lib/comptabilite/totaux-devise"
 
@@ -651,7 +652,7 @@ export async function composerAujourdhui(
             const [dernieres, dernieresFactures, ventesMois, facturesMois] = await Promise.all([
               prisma.venteManuelle.findMany({
                 where: { userId },
-                select: { id: true, date: true, description: true, montant: true, clientNom: true, paye: true, client: { select: { nom: true } }, ...SELECT_CONTEXTE_FISCAL_VENTE },
+                select: { ...SELECT_IDENTITE_DEPENSE, date: true, description: true, montant: true, clientNom: true, paye: true, client: { select: { nom: true } }, ...SELECT_CONTEXTE_FISCAL_VENTE },
                 orderBy: { date: "desc" },
                 take: LIGNES_TUILE,
               }),
@@ -665,7 +666,7 @@ export async function composerAujourdhui(
               chargerFacturesRevenus(userId, debutMois, finJour),
             ])
             const lignes = [
-              ...lignesAuCentime(dernieres, "montant").map((v) => ({
+              ...lignesAuCentime(await avecDeviseVersee(userId, dernieres, devise), "montant").map((v) => ({
                 id: `vente-${v.id}`,
                 date: v.date,
                 description: v.description,
@@ -689,7 +690,7 @@ export async function composerAujourdhui(
             // Total du mois devise par devise (pièce : devise figée ; vente sans
             // contexte figé : devise courante), jamais additionnées.
             const totalMoisParDevise = ventilerRevenusParDevise(
-              lignesAuCentime(ventesMois, "montant"), facturesMois,
+              lignesAuCentime(await avecDeviseVersee(userId, ventesMois, devise), "montant"), facturesMois,
               (v) => monnaieVente(v, devise),
               (f) => monnaieFacture(f.emetteurSnapshot, f.date),
               devise,

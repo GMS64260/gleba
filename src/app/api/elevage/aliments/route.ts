@@ -7,11 +7,38 @@
 
 import { finJourCivil } from '@/lib/jour-civil'
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { Prisma } from '@prisma/client'
 import { MESSAGE_ALIMENT_INACCESSIBLE, alimentAccessible } from '@/lib/elevage/aliment-accessible'
+import { lireNombreSaisi } from '@/lib/saisie/nombre'
+import { formatNombre } from '@/lib/format-utils'
 import { SELECT_FOURNISSEUR_SANS_BANQUE } from '@/lib/comptabilite/fournisseur-public'
+
+const LIBELLES_MESURES = {
+  stock: 'Stock', prix: 'Prix', stockMin: 'Seuil d’alerte', proteines: 'Protéines', energie: 'Énergie', ufl: 'UFL', pdin: 'PDIN', pdie: 'PDIE', uel: 'UEL',
+}
+type Mesure = keyof typeof LIBELLES_MESURES
+
+/**
+ * Vide ou null : non renseigné ; absent : non modifié. Illisible ou négatif :
+ * refusé. « 12,5. » devenait null et effaçait le stock, « -15 » s'enregistrait
+ * (revue du 2026-12-27).
+ */
+function lireMesures<C extends Mesure>(brutes: Record<C, unknown>): { mesures: Partial<Record<C, number | null>> } | { refus: NextResponse } {
+  const mesures: Partial<Record<C, number | null>> = {}
+  for (const champ of Object.keys(brutes) as C[]) {
+    const brut = brutes[champ]
+    if (brut === undefined) continue
+    const lu = typeof brut === 'string' || typeof brut === 'number' || brut === null ? lireNombreSaisi(brut) : NaN
+    if (lu !== null && !(lu >= 0)) {
+      return { refus: NextResponse.json({ error: `${LIBELLES_MESURES[champ]} : valeur illisible ou négative. Indiquez un nombre, par exemple 12,5. Rien n’a été enregistré.`, champ }, { status: 400 }) }
+    }
+    mesures[champ] = lu
+  }
+  return { mesures }
+}
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -132,7 +159,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 
@@ -156,8 +185,6 @@ export async function POST(request: NextRequest) {
       fournisseurId,
       description,
     } = body
-    const num = (v: unknown) => (v === "" || v == null ? null : parseFloat(v as string))
-
     if (!id || !nom) {
       return NextResponse.json(
         { error: 'ID et nom requis' },
@@ -165,9 +192,9 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const parsedStock = stock ? parseFloat(stock) : null
-    const parsedPrix = prix ? parseFloat(prix) : null
-    const parsedStockMin = stockMin ? parseFloat(stockMin) : null
+    const lues = lireMesures({ stock, prix, stockMin, proteines, energie, ufl, pdin, pdie, uel })
+    if ('refus' in lues) return lues.refus
+    const { stock: parsedStock = null, prix: parsedPrix = null, stockMin: parsedStockMin = null, ...valeurs } = lues.mesures
 
     if (fournisseurId) {
       const fournisseur = await prisma.fournisseur.findFirst({
@@ -186,12 +213,7 @@ export async function POST(request: NextRequest) {
           nom,
           type,
           especesCibles,
-          proteines: proteines ? parseFloat(proteines) : null,
-          energie: energie ? parseFloat(energie) : null,
-          ufl: num(ufl),
-          pdin: num(pdin),
-          pdie: num(pdie),
-          uel: num(uel),
+          ...valeurs,
           prix: parsedPrix,
           fournisseurId,
           description,
@@ -202,14 +224,14 @@ export async function POST(request: NextRequest) {
           fournisseur: { select: SELECT_FOURNISSEUR_SANS_BANQUE },
         },
       }),
-      // Aussi créer le stock per-user si un stock est fourni
-      ...(parsedStock !== null ? [
+      // Le seuil d'alerte seul compte aussi : sans stock saisi, il était perdu.
+      ...(parsedStock !== null || parsedStockMin !== null ? [
         prisma.userStockAliment.create({
           data: {
             userId,
             alimentId: id,
             stock: parsedStock,
-            dateStock: new Date(),
+            dateStock: parsedStock !== null ? new Date() : null,
             stockMin: parsedStockMin,
             prix: parsedPrix,
           },
@@ -233,6 +255,11 @@ export async function POST(request: NextRequest) {
   }
 }
 
+/** Stock modifié (distribution, achat, autre onglet) depuis l'ouverture de la correction. */
+class StockChange extends Error {
+  constructor(readonly stockActuel: number | null) { super(`Le stock a changé pendant votre saisie : il est maintenant ${stockActuel === null ? 'non renseigné' : `de ${formatNombre(stockActuel, 3)} kg`}. Vérifiez votre quantité, puis validez de nouveau.`) }
+}
+
 export async function PATCH(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
@@ -251,20 +278,21 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: MESSAGE_ALIMENT_INACCESSIBLE, champ: 'id' }, { status: 404 })
     }
 
-    // Audit #91 : le front envoie null quand le champ est vide → parseFloat(null)
-    // = NaN persisté (casse ensuite les totaux). On convertit proprement :
-    // vide/null/invalide → null, sinon le nombre.
-    const num = (v: unknown): number | null => {
-      if (v === undefined || v === null || v === '') return null
-      const n = parseFloat(String(v))
-      return Number.isNaN(n) ? null : n
-    }
-    const stockN = stock !== undefined ? num(stock) : undefined
-    const prixN = prix !== undefined ? num(prix) : undefined
-    const stockMinN = stockMin !== undefined ? num(stockMin) : undefined
+    const lues = lireMesures({ stock, prix, stockMin })
+    if ('refus' in lues) return lues.refus
+    const { stock: stockN, prix: prixN, stockMin: stockMinN } = lues.mesures
+    // `stockLu` : solde affiché quand la correction a commencé. Une distribution
+    // saisie entre-temps ne doit pas être annulée par la correction.
+    const stockLu = Object.prototype.hasOwnProperty.call(body, 'stockLu') ? lireNombreSaisi(body.stockLu) : undefined
 
     // Mettre à jour le stock per-user via upsert
-    const userStock = await prisma.userStockAliment.upsert({
+    const userStock = await prisma.$transaction(async (tx) => {
+    if (stockN !== undefined && stockLu !== undefined) {
+      await tx.$queryRaw`SELECT stock FROM user_stock_aliments WHERE user_id = ${userId} AND aliment_id = ${id} FOR UPDATE`
+      const actuel = (await tx.userStockAliment.findUnique({ where: { userId_alimentId: { userId, alimentId: id } }, select: { stock: true } }))?.stock ?? null
+      if (actuel === null ? stockLu !== null : stockLu === null || Math.abs(actuel - stockLu) > 1e-6) throw new StockChange(actuel)
+    }
+    return tx.userStockAliment.upsert({
       where: { userId_alimentId: { userId, alimentId: id } },
       create: {
         userId,
@@ -281,9 +309,11 @@ export async function PATCH(request: NextRequest) {
         dateStock: stock !== undefined ? new Date() : undefined,
       },
     })
+    })
 
     return NextResponse.json({ data: userStock })
   } catch (error) {
+    if (error instanceof StockChange) return NextResponse.json({ error: error.message, code: 'STOCK_CHANGE', stockActuel: error.stockActuel }, { status: 409 })
     console.error('PATCH /api/elevage/aliments error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la mise à jour', details: "Erreur interne du serveur" },

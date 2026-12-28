@@ -13,12 +13,11 @@ describe('avertissements d’une récolte créée', () => {
     expect(toast).toHaveBeenCalledWith({ title: 'Stock déjà compté', description: comptage, duration: 30_000 })
   })
 
-  it('délai avant récolte et comptage : le comptage rejoint le dernier délai', () => {
+  it('plusieurs délais et un comptage : un seul message les dit tous', () => {
     const toast = vi.fn()
     signalerAvertissementsRecolte({ warnings: ['Délai A', 'Délai B'], avertissementComptage: comptage }, toast)
-    expect(toast).toHaveBeenCalledTimes(2)
-    expect(toast).toHaveBeenNthCalledWith(1, expect.objectContaining({ title: 'Délai avant récolte', description: 'Délai A' }))
-    expect(toast).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'destructive', title: 'Délai avant récolte', description: `Délai B ${comptage}` }))
+    expect(toast).toHaveBeenCalledTimes(1)
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', title: 'Délai avant récolte', description: `Délai A Délai B ${comptage}` }))
   })
 
   it('rien à signaler : aucun toast', () => {

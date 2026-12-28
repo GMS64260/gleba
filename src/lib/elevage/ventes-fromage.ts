@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import { chargerVentesCaisseFromage } from '@/lib/caisse/ventes-fromage-caisse'
+import { refAnnulationCommande } from '@/lib/comptabilite/cle-reglement'
 import { projeterVentesBoutiqueFromage } from './ventes-fromage-boutique'
 import { projeterVentesFromage, type PeriodeVentesFromage, type PieceEcarteeFromage } from './economie-lait-ventes'
 
@@ -71,11 +72,17 @@ async function chargerVentesBoutiqueFromage(db: Prisma.TransactionClient, userId
     where: { userId, fromageId: { not: null }, commandeBoutique: { userId }, ligneCommandeBoutiqueId: { in: lignes.map(l => l.ligneCommandeBoutiqueId!) } },
     select: { fromageId: true, date: true, quantite: true, unite: true, poidsKg: true, commandeBoutiqueId: true, ligneCommandeBoutiqueId: true,
       ligneCommandeBoutique: { select: { total: true } },
-      commandeBoutique: { select: { statut: true, venteManuelleId: true, createdAt: true } } },
+      commandeBoutique: { select: { venteManuelleId: true, createdAt: true } } },
   })
+  // La vente d'une commande annulée reste en décembre ; l'écriture qui la reprend porte la date de janvier.
+  const annulations = new Map((await db.venteManuelle.findMany({
+    where: { userId, sourceType: 'commande_boutique', sourceRef: { in: [...new Set(mouvements.flatMap(m => m.commandeBoutiqueId == null ? [] : [refAnnulationCommande(m.commandeBoutiqueId)]))] } },
+    select: { sourceRef: true, date: true },
+  })).map(v => [v.sourceRef, v.date]))
   return projeterVentesBoutiqueFromage(mouvements.flatMap(m => m.fromageId == null || m.commandeBoutiqueId == null || m.ligneCommandeBoutiqueId == null || !m.commandeBoutique || !m.ligneCommandeBoutique ? [] : [{
     lotFromageId: m.fromageId, date: m.date, quantite: m.quantite, unite: m.unite, poidsKg: m.poidsKg,
     commandeId: m.commandeBoutiqueId, ligneId: m.ligneCommandeBoutiqueId, totalLigne: m.ligneCommandeBoutique.total,
-    recette: m.commandeBoutique.statut !== 'annulee' && m.commandeBoutique.venteManuelleId != null ? m.commandeBoutique.createdAt : null,
+    recette: m.commandeBoutique.venteManuelleId != null ? m.commandeBoutique.createdAt : null,
+    annulee: annulations.get(refAnnulationCommande(m.commandeBoutiqueId)) ?? null,
   }])).filter(v => demandes.has(v.lotFromageId))
 }

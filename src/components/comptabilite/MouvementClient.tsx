@@ -48,7 +48,7 @@ export function ChampsMouvement({ valeur, onChange, libelleMode, libelleDate, sa
       {valeur.modeReglement && (
         <div className="space-y-1.5 sm:flex-1">
           <Label htmlFor={`${id}-date`}>{libelleDate}</Label>
-          <Input id={`${id}-date`} type="date" className="min-h-11 sm:min-h-9" max={todayLocalISO()} value={valeur.date} onChange={(e) => onChange({ ...valeur, date: e.target.value })} />
+          <Input id={`${id}-date`} type="date" required className="min-h-11 sm:min-h-9" max={todayLocalISO()} value={valeur.date} onChange={(e) => onChange({ ...valeur, date: e.target.value })} />
         </div>
       )}
       {children}

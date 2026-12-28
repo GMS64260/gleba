@@ -74,11 +74,14 @@ export function motifMiseBasAvantSaillie(dateMiseBas: Date | string, dateSaillie
   return `Mise-bas du ${jourFr(miseBas)} : cette date précède la saillie choisie (${jourFr(saillie)}). Choisissez une autre saillie ou corrigez la date.`
 }
 
-/** Vrai si la date tombe après aujourd'hui (jours civils) : une pesée, un soin fait, une collecte ne se datent pas dans le futur. */
-export function estApresAujourdhui(date: Date | string | null | undefined, maintenant = new Date()): boolean {
-  const jour = jourCivilStocke(date)
-  const aujourdhui = jourCivilStocke(maintenant)
-  return !!jour && !!aujourdhui && jour > aujourdhui
+/** Message de refus si la saillie est redatée après la mise-bas qui la clôt ou la gestation qu'elle a donnée, sinon `null`. */
+export function motifSaillieApresSuites(dateSaillie: Date | string, suites: { miseBas?: Date | string | null; gestation?: Date | string | null }): string | null {
+  const saillie = jourCivilStocke(dateSaillie)
+  const miseBas = jourCivilStocke(suites.miseBas)
+  const gestation = jourCivilStocke(suites.gestation)
+  if (saillie && miseBas && saillie > miseBas) return `Saillie du ${jourFr(saillie)} : cette date suit la mise-bas qui lui est rattachée (${jourFr(miseBas)}). Corrigez d'abord la naissance, ou gardez une date antérieure.`
+  if (saillie && gestation && saillie > gestation) return `Saillie du ${jourFr(saillie)} : cette date suit la confirmation de gestation (${jourFr(gestation)}). Corrigez l'une des deux dates.`
+  return null
 }
 
 /** Message de refus si la fin précède le début (jours civils), sinon `null` (D151, D154). */
@@ -118,6 +121,17 @@ export function motifSaillieAvantNaissance(
   if (!jour || !naissance || jour > naissance) return null
   const sujet = role === 'femelle' ? 'la femelle est née' : 'le mâle est né'
   return `Saillie du ${jourFr(jour)} : ${sujet} le ${jourFr(naissance)}. Corrigez l'une des deux dates.`
+}
+
+/**
+ * Message de refus si la pesée précède la naissance connue de l'animal, sinon
+ * `null`. L'arrivée n'est pas regardée : un poids relevé chez le vendeur reste juste.
+ */
+export function motifPeseeAvantNaissance(datePesee: Date | string, animal: Presence): string | null {
+  const jour = jourCivilStocke(datePesee)
+  const naissance = jourCivilStocke(animal.dateNaissance)
+  if (!jour || !naissance || jour >= naissance) return null
+  return `Pesée du ${jourFr(jour)} : l'animal est né le ${jourFr(naissance)}. La date de pesée va du ${jourFr(naissance)} à aujourd'hui.`
 }
 
 /** Lève un refus 422 si l'événement précède l'entrée du sujet. */

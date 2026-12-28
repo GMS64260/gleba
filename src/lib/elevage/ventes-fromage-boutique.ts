@@ -1,14 +1,15 @@
 import type { VenteDirecteFromage } from './economie-lait-ventes'
 
-/** `recette` : date de la recette de la commande, `null` si elle n'en a pas (non payée, annulée). */
-export type MouvementBoutiqueFromage = { lotFromageId: string; date: Date; quantite: number; unite: string; poidsKg: number | null; commandeId: number; ligneId: number; totalLigne: number; recette: Date | null }
+/** `recette` : date de la recette de la commande, `null` si elle n'en a pas. `annulee` : date de l'écriture qui la reprend. */
+export type MouvementBoutiqueFromage = { lotFromageId: string; date: Date; quantite: number; unite: string; poidsKg: number | null; commandeId: number; ligneId: number; totalLigne: number; recette: Date | null; annulee?: Date | null }
 
 /**
  * Quantités à la date de chaque mouvement de cave (sortie positive, retour
  * d'annulation négatif). Montant de la ligne à la date de la recette de la
  * commande, réparti entre les lots servis au prorata des pièces sorties, au
- * centime, le dernier lot prenant le reste. Une commande annulée n'a plus de
- * recette : ses sorties et ses retours s'annulent, le montant est nul.
+ * centime, le dernier lot prenant le reste. Une commande annulée garde sa
+ * recette à sa date et la reprend à celle de l'annulation, comme Transactions :
+ * +30 € en décembre, −30 € en janvier (revue du 2026-12-27).
  */
 export function projeterVentesBoutiqueFromage(mouvements: MouvementBoutiqueFromage[]): VenteDirecteFromage[] {
   const resultat: VenteDirecteFromage[] = []
@@ -18,7 +19,7 @@ export function projeterVentesBoutiqueFromage(mouvements: MouvementBoutiqueFroma
     parLigne.set(m.ligneId, [...(parLigne.get(m.ligneId) ?? []), m])
   }
   for (const liste of parLigne.values()) {
-    const { recette, totalLigne, commandeId } = liste[0]
+    const { recette, annulee, totalLigne, commandeId } = liste[0]
     if (!recette) continue
     const sorties = new Map<string, { quantite: number; unite: string }>()
     for (const m of liste) {
@@ -34,7 +35,9 @@ export function projeterVentesBoutiqueFromage(mouvements: MouvementBoutiqueFroma
     lots.forEach(([lotFromageId, s], i) => {
       const centimes = i === lots.length - 1 ? resteCentimes : Math.round(Math.round(totalLigne * 100) * s.quantite / totalSorti)
       resteCentimes -= centimes
-      resultat.push({ source: `boutique:${commandeId}`, lotFromageId, date: recette, unite: s.unite, quantite: 0, poidsKg: null, montant: centimes / 100 })
+      const part = { source: `boutique:${commandeId}`, lotFromageId, unite: s.unite, quantite: 0, poidsKg: null }
+      resultat.push({ ...part, date: recette, montant: centimes / 100 })
+      if (annulee) resultat.push({ ...part, date: annulee, montant: -centimes / 100 })
     })
   }
   return resultat

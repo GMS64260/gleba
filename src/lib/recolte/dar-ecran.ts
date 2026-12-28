@@ -20,11 +20,11 @@ export function avertissementComptageRecolte(reponse: unknown): string | null {
 export function signalerAvertissementsRecolte(reponse: unknown, toast: Toast): void {
   const delais = avertissementsRecolte(reponse)
   const comptage = avertissementComptageRecolte(reponse)
-  // Un seul toast est visible à la fois : le comptage rejoint le dernier
-  // délai avant récolte, il ne le remplace jamais.
-  delais.forEach((description, i) => {
-    const avecComptage = comptage && i === delais.length - 1 ? `${description} ${comptage}` : description
-    toast({ variant: 'destructive', title: 'Délai avant récolte', description: avecComptage, duration: 60_000 })
-  })
+  // Un seul toast est visible à la fois : tous les délais et le comptage partent
+  // ensemble, un message par délai ne laissait lire que le dernier.
+  if (delais.length > 0) {
+    const description = [...delais, comptage].filter(Boolean).join(' ')
+    toast({ variant: 'destructive', title: 'Délai avant récolte', description, duration: 60_000 })
+  }
   if (comptage && delais.length === 0) toast({ title: 'Stock déjà compté', description: comptage, duration: 30_000 })
 }

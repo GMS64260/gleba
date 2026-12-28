@@ -5,6 +5,7 @@
  * Semis, plantation, traitements, recoltes, etc.
  */
 
+import { jourAffiche } from "@/lib/jour-civil"
 import { useAffichageProgressif } from "@/hooks/use-affichage-progressif"
 import { lireJson, useChargement } from "@/hooks/use-chargement"
 import { BORNES_FILTRE, jourDeFiltre } from "@/lib/saisie/jour-de-filtre"
@@ -40,6 +41,8 @@ import { AppHeader } from "@/components/shell/AppHeader"
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
 import { libelleCulture } from "@/lib/cultures/label"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { CHAMPS_SEMENCES_VIDES, ErreurChampIntervention, UtilisationPhytoFields, type ErreurSaisieIntervention } from "@/components/phyto/UtilisationPhytoFields"
 import { refusUtilisation, UTILISATION_SEMIS_TRAITE, UTILISATION_TRAITEMENT_SEMENCES } from "@/lib/tracabilite/utilisation-semences"
 import { ZntFieldset } from "@/components/phyto/ZntFieldset"
@@ -74,6 +77,7 @@ import {
   X,
 } from "lucide-react"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { avecEtatVu, vueVersion } from "@/lib/api/etat-vu"
 
 // ============================================================
 // Types
@@ -263,7 +267,7 @@ function jourSaisi(iso: string): string {
 }
 
 function formatDate(dateStr: string) {
-  return new Date(dateStr).toLocaleDateString("fr-FR")
+  return jourAffiche(dateStr)
 }
 
 function formatDuration(minutes: number | null) {
@@ -512,30 +516,16 @@ export default function InterventionsPage() {
   // Data fetching
   // ============================================================
 
-  const fetchReferenceData = React.useCallback(async () => {
-    try {
-      const [cultRes, plRes] = await Promise.all([
-        fetch("/api/cultures?pageSize=500"),
-        fetch("/api/planches?pageSize=500"),
-      ])
-      if (cultRes.ok) {
-        const data = await cultRes.json()
-        setCultures(data.data || data || [])
-      }
-      if (plRes.ok) {
-        const data = await plRes.json()
-        setPlanches(data.data || data || [])
-      }
-    } catch {
-      // Non-blocking - reference data is optional
-    }
-  }, [])
+  // Planche absente de la liste (non lue, ou au-delà de 500) : son nom enregistré, jamais son identifiant.
+  const nomPlancheOuverte = (ref: string) => (editingIntervention?.plancheId && valeurOptionPlancheRef(editingIntervention.plancheId, planches) === ref ? editingIntervention.plancheNom : null) ?? "Planche enregistrée"
 
-  React.useEffect(() => {
-    if (session?.user) {
-      fetchReferenceData()
-    }
-  }, [session?.user, fetchReferenceData])
+  const connecte = !!session?.user
+  const listes = useListesDeChoix(React.useCallback(async () => connecte
+    ? lireListesDeChoix({
+        "cultures": { url: "/api/cultures?pageSize=500", recevoir: (json) => setCultures(lignesDe<Culture>(json)) },
+        "planches": { url: "/api/planches?pageSize=500", recevoir: (json) => setPlanches(lignesDe<Planche>(json)) },
+      })
+    : [], [connecte]))
 
   // ============================================================
   // Actions
@@ -728,7 +718,7 @@ export default function InterventionsPage() {
         body: JSON.stringify({
           id: intervention.id,
           fait: true,
-          date: new Date().toISOString(),
+          date: todayLocalISO(),
         }),
       })
       if (res.ok) {
@@ -756,7 +746,7 @@ export default function InterventionsPage() {
     setArrosageAComplete(intervention.irrigationId)
     setForm({
       ...emptyForm,
-      date: intervention.date ? new Date(intervention.date).toLocaleDateString("sv-SE") : todayLocalISO(),
+      date: intervention.date ? jourSaisi(intervention.date) : todayLocalISO(),
       type: "arrosage",
       cultureId: intervention.cultureId?.toString() || "",
       plancheId: valeurOptionPlancheRef(intervention.plancheId, planches),
@@ -789,16 +779,19 @@ export default function InterventionsPage() {
     }
   }
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (fiche: Pick<Intervention, "id" | "version">) => {
+    // La version affichée part avec la réponse : corrigée ou réalisée depuis, l'intervention n'est pas emportée.
+    const url = `/api/interventions?id=${fiche.id}`
     if (!(await confirmDialog("Supprimer cette intervention ?"))) return
 
     try {
-      const res = await fetch(`/api/interventions?id=${id}`, { method: "DELETE" })
+      const res = await fetch(typeof fiche.version === "number" ? avecEtatVu(url, vueVersion(fiche)) : url, { method: "DELETE" })
       if (res.ok) {
         toast({ title: "Supprimé", description: "Intervention supprimée" })
         fetchInterventions()
       } else {
         const corps = await res.json().catch(() => null)
+        if (res.status === 409 || res.status === 404) fetchInterventions()
         throw new Error(corps?.error || "Impossible de supprimer l'intervention.")
       }
     } catch (e) {
@@ -1070,6 +1063,8 @@ export default function InterventionsPage() {
                     </div>
                   </div>
 
+                  <ListesNonLues listes={listes} />
+
                   {/* Row 2: Culture, Planche */}
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div>
@@ -1083,6 +1078,10 @@ export default function InterventionsPage() {
                         className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
                       >
                         <option value="">-- Aucune --</option>
+                        {/* Liste non lue, ou de plus de 500 cultures : la valeur enregistrée reste affichée. */}
+                        {form.cultureId && !cultures.some((c) => String(c.id) === form.cultureId) && (
+                          <option value={form.cultureId}>Culture n° {form.cultureId}</option>
+                        )}
                         {cultures.map((c) => (
                           <option key={c.id} value={c.id}>
                             {libelleCultureUnique(c)}
@@ -1102,6 +1101,9 @@ export default function InterventionsPage() {
                         className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
                       >
                         <option value="">-- Aucune --</option>
+                        {form.plancheId && !planches.some((p) => p.id === form.plancheId) && (
+                          <option value={form.plancheId}>{nomPlancheOuverte(form.plancheId)}</option>
+                        )}
                         {planches.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.nom || p.id}
@@ -1980,7 +1982,7 @@ export default function InterventionsPage() {
                                       variant="ghost"
                                       size="sm"
                                       className="h-7 px-2 text-red-700 hover:text-red-800 hover:bg-red-50"
-                                      onClick={() => handleDelete(intervention.id)}
+                                      onClick={() => handleDelete(intervention)}
                                       title="Supprimer"
                                       aria-label={`Supprimer : ${nomLigne}`}
                                     >

@@ -34,9 +34,11 @@ import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import { exigerReponse } from "@/lib/elevage/liste-non-chargee"
 import { CANAL_HORS_GLEBA, declarationATraiter } from "@/lib/elevage/declarations-constantes"
 import { SyntheseSanitaireCheptel } from "@/components/elevage/SyntheseSanitaireCheptel"
-import { ChampNombre } from "@/components/ui/champ-decimal"
-import { formatNombre } from "@/lib/format-utils"
-import { jourCivilStocke } from "@/lib/jour-civil"
+import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
+import { lireNombreSaisi, versSaisieNombre } from "@/lib/saisie/nombre"
+import { formatNombre, todayLocalISO } from "@/lib/format-utils"
+import { lotMedicamentPerime } from "@/lib/elevage/stock-medicament"
+import { jourCivilStocke, jourAffiche } from "@/lib/jour-civil"
 
 type Produit = { id: string; nom: string; amm: string | null; especesCibles?: string[] }
 
@@ -323,6 +325,9 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
   })
   const [stockForm, setStockForm] = React.useState(STOCK_VIDE)
   const [isSavingStock, setIsSavingStock] = React.useState(false)
+  const [correction, setCorrection] = React.useState<{ stock: Stock; quantite: string; datePeremption: string } | null>(null)
+  const [correctionEnCours, setCorrectionEnCours] = React.useState(false)
+  const [erreurCorrection, setErreurCorrection] = React.useState<string | null>(null)
   const [proForm, setProForm] = React.useState({ type: "", datePrevue: dateISO(), organisme: "", notes: "" })
   const [isSavingPro, setIsSavingPro] = React.useState(false)
   const [numeroEde, setNumeroEde] = React.useState("")
@@ -490,7 +495,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
       const ajout = reponse?.ajout as { avant: number; ajoute: number; apres: number; unite?: string } | undefined
       setStockOpen(false); await reload()
       toast(ajout
-        ? { title: 'Lot complété', description: `Ce lot était déjà en pharmacie : ${formatNombre(ajout.ajoute, 3)} ${ajout.unite ?? stockForm.unite} ajouté(s) aux ${formatNombre(ajout.avant, 3)} restants, soit ${formatNombre(ajout.apres, 3)} ${ajout.unite ?? stockForm.unite}. Pour corriger une quantité, modifiez le lot.` }
+        ? { title: 'Lot complété', description: `Ce lot était déjà en pharmacie : ${formatNombre(ajout.ajoute, 3)} ${ajout.unite ?? stockForm.unite} ajouté(s) aux ${formatNombre(ajout.avant, 3)} restants, soit ${formatNombre(ajout.apres, 3)} ${ajout.unite ?? stockForm.unite}. Pour corriger une quantité, utilisez le crayon du lot.` }
         : { title: 'Stock de médicament enregistré' })
     } finally {
       setIsSavingStock(false)
@@ -508,6 +513,8 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
       if (!res.ok) return toast({ variant: 'destructive', title: 'Échéance non enregistrée', description: (await res.json()).error })
       setProOpen(false); await reload()
       toast({ title: 'Prophylaxie ajoutée à l’agenda' })
+    } catch {
+      toast({ variant: 'destructive', title: 'Échéance non enregistrée', description: 'Vérifiez votre connexion, puis réessayez.' })
     } finally {
       setIsSavingPro(false)
     }
@@ -773,31 +780,53 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
     await reload()
   }
 
-  async function corrigerPeremption(s: Stock) {
-    const saisie = window.prompt(
-      `Nouvelle date de péremption du lot ${s.numeroLot} (AAAA-MM-JJ, vide pour effacer) :`,
-      jourCivilStocke(s.datePeremption) ?? '',
-    )
-    if (saisie === null) return
-    const valeur = saisie.trim()
-    if (valeur && !/^\d{4}-\d{2}-\d{2}$/.test(valeur)) {
-      toast({ variant: 'destructive', title: 'Date invalide', description: 'Format attendu : AAAA-MM-JJ.' })
-      return
+  const ouvrirCorrection = (s: Stock) => {
+    setCorrection({ stock: s, quantite: versSaisieNombre(s.quantite), datePeremption: jourCivilStocke(s.datePeremption) ?? '' })
+    setErreurCorrection(null)
+  }
+
+  // Quantité et péremption du lot, quel qu'il soit : seule la péremption se
+  // corrigeait, et le message d'ajout renvoyait à une correction introuvable.
+  async function corrigerLot(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (!correction || correctionEnCours) return
+    const champDate = e.currentTarget.elements.namedItem('peremption') as HTMLInputElement | null
+    if (champDate?.validity?.badInput) return setErreurCorrection('Date de péremption incomplète : saisissez jj/mm/aaaa.')
+    const quantite = lireNombreSaisi(correction.quantite)
+    if (quantite === null || !(quantite >= 0)) return setErreurCorrection('Indiquez la quantité réellement en stock (0 si le flacon est vide).')
+    const { stock } = correction
+    setCorrectionEnCours(true)
+    setErreurCorrection(null)
+    try {
+      const res = await fetch('/api/elevage/stock-medicaments', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: stock.id,
+          ...(quantite !== stock.quantite ? { quantite, quantiteLue: stock.quantite } : {}),
+          datePeremption: correction.datePeremption || null,
+        }),
+      })
+      const payload = await res.json().catch(() => null)
+      if (!res.ok) {
+        setErreurCorrection(payload?.error || 'La correction n’a pas été enregistrée.')
+        if (res.status === 409) await reload()
+        return
+      }
+      setCorrection(null)
+      toast({ title: 'Lot corrigé', description: `${stock.numeroLot} : ${formatNombre(quantite, 3)} ${stock.unite} en stock.` })
+      await reload()
+    } catch {
+      setErreurCorrection('La réponse n’est pas arrivée. Fermez, relisez le lot, puis recommencez si besoin.')
+    } finally {
+      setCorrectionEnCours(false)
     }
-    const res = await fetch('/api/elevage/stock-medicaments', {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: s.id, datePeremption: valeur || null }),
-    })
-    const payload = await res.json().catch(() => null)
-    if (!res.ok) {
-      toast({ variant: 'destructive', title: 'Correction impossible', description: payload?.error || `HTTP ${res.status}` })
-      return
-    }
-    toast({ title: 'Péremption corrigée' })
-    await reload()
   }
 
   async function supprimerStock(s: Stock) {
+    if (!(await confirmDialog(
+      `Supprimer définitivement le lot ${s.numeroLot} (${s.produit?.nom || s.produitId}), ${formatNombre(s.quantite, 3)} ${s.unite} en stock ? Pour un flacon jeté ou périmé, choisissez plutôt la mise au rebut : la ligne reste au registre.`,
+      { title: "Supprimer le lot", confirmLabel: "Supprimer le lot", variant: "destructive" },
+    ))) return
     const res = await fetch(`/api/elevage/stock-medicaments?id=${encodeURIComponent(s.id)}`, { method: 'DELETE' })
     if (res.ok) {
       toast({ title: 'Lot supprimé' })
@@ -1318,7 +1347,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
                       </Badge>
                     </div>
                     <div className="mt-1 text-sm text-muted-foreground">
-                      Événement le {new Date(declaration.dateEvenement).toLocaleDateString('fr-FR')}
+                      Événement le {jourAffiche(declaration.dateEvenement)}
                       {' · '}échéance le {new Date(declaration.dateEcheance).toLocaleDateString('fr-FR', { timeZone: 'UTC' })}
                       {' · '}{declaration.organisme}
                     </div>
@@ -1385,10 +1414,10 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
                 {declaration.transmisAt && (
                   <div className="text-sm text-muted-foreground">
                     {horsGleba ? (
-                      <>Déjà déclarée en dehors de Gleba · indiqué le {new Date(declaration.transmisAt).toLocaleDateString('fr-FR')}</>
+                      <>Déjà déclarée en dehors de Gleba · indiqué le {jourAffiche(declaration.transmisAt)}</>
                     ) : (
                       <>
-                        Transmise le {new Date(declaration.transmisAt).toLocaleDateString('fr-FR')}
+                        Transmise le {jourAffiche(declaration.transmisAt)}
                         {declaration.canalTransmission ? ` via ${declaration.canalTransmission}` : ''}
                         {declaration.referenceTransmission ? ` · preuve ${declaration.referenceTransmission}` : ''}
                       </>
@@ -1698,7 +1727,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
                         {LABELS_TYPE_JUSTIFICATIF_EQUARRISSAGE[justificatif.typeDocument]}
                       </span>
                       <Badge variant="secondary">
-                        {new Date(justificatif.dateEnlevement).toLocaleDateString("fr-FR")}
+                        {jourAffiche(justificatif.dateEnlevement)}
                       </Badge>
                       {justificatif.archivedAt && <Badge variant="outline">Archivé</Badge>}
                     </div>
@@ -1860,7 +1889,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
                         {mortalite.identifiant || mortalite.nom || `Animal #${mortalite.id}`}
                       </span>
                       {" · "}{mortalite.especeNom}
-                      {mortalite.dateSortie ? ` · ${new Date(mortalite.dateSortie).toLocaleDateString("fr-FR")}` : ""}
+                      {mortalite.dateSortie ? ` · ${jourAffiche(mortalite.dateSortie)}` : ""}
                       {mortalite.causeSortie ? ` · ${mortalite.causeSortie}` : ""}
                       {mortalite.horsExercice ? " · déjà rattaché à ce bon" : ""}
                     </span>
@@ -1986,7 +2015,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
                       {LABELS_TYPE_JUSTIFICATIF_ALIMENT[justificatif.typeDocument]}
                     </span>
                     <Badge variant="secondary">
-                      {new Date(justificatif.dateDocument).toLocaleDateString("fr-FR")}
+                      {jourAffiche(justificatif.dateDocument)}
                     </Badge>
                     {justificatif.archivedAt && <Badge variant="outline">Archivé</Badge>}
                   </div>
@@ -2224,13 +2253,30 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
         </DialogContent></Dialog>
       </CardHeader>
       <CardContent><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Produit</TableHead><TableHead>Lot</TableHead><TableHead>Stock</TableHead><TableHead>Péremption</TableHead><TableHead>Ordonnance</TableHead><TableHead /></TableRow></TableHeader><TableBody>
-        {stocks.map(s => { const expire = s.quantite > 0 && !!s.datePeremption && new Date(s.datePeremption) < new Date(); /* lot au rebut (stock à zéro) : plus d'alerte de péremption */ return <TableRow key={s.id}><TableCell>{s.produit?.nom || s.produitId}</TableCell><TableCell>{s.numeroLot}</TableCell><TableCell>{formatNombre(s.quantite, 3)} {s.unite}</TableCell><TableCell className={expire ? 'text-red-700 font-medium' : ''}>{s.datePeremption ? new Date(s.datePeremption).toLocaleDateString('fr-FR') : '—'} {expire && <AlertTriangle className="inline h-4 w-4" />}</TableCell><TableCell>{s.ordonnanceUrl ? <a className="underline" href={s.ordonnanceUrl} target="_blank" rel="noreferrer">Ouvrir</a> : '—'}</TableCell><TableCell className="whitespace-nowrap">{s.datePeremption && <Button size="icon" variant="ghost" disabled={!peutEcrire} onClick={() => corrigerPeremption(s)} aria-label="Corriger la date de péremption" title="Corriger la date de péremption"><Pencil className="h-4 w-4" /></Button>}{s.quantite > 0 && <Button size="icon" variant="ghost" disabled={!peutEcrire} onClick={() => mettreAuRebut(s)} aria-label="Mettre au rebut (stock à zéro)" title="Mettre au rebut (stock à zéro)"><Archive className="h-4 w-4" /></Button>}<Button size="icon" variant="ghost" disabled={!peutEcrire} onClick={() => supprimerStock(s)} aria-label="Supprimer" title="Supprimer"><Trash2 className="h-4 w-4" /></Button></TableCell></TableRow> })}
+        {stocks.map(s => { const expire = s.quantite > 0 && lotMedicamentPerime(s.datePeremption, todayLocalISO()); /* lot au rebut (stock à zéro) : plus d'alerte de péremption */ return <TableRow key={s.id}><TableCell>{s.produit?.nom || s.produitId}</TableCell><TableCell>{s.numeroLot}</TableCell><TableCell>{formatNombre(s.quantite, 3)} {s.unite}</TableCell><TableCell className={expire ? 'text-red-700 font-medium' : ''}>{s.datePeremption ? jourAffiche(s.datePeremption) : '—'} {expire && <AlertTriangle className="inline h-4 w-4" />}</TableCell><TableCell>{s.ordonnanceUrl ? <a className="underline" href={s.ordonnanceUrl} target="_blank" rel="noreferrer">Ouvrir</a> : '—'}</TableCell><TableCell className="whitespace-nowrap"><Button size="icon" variant="ghost" disabled={!peutEcrire} onClick={() => ouvrirCorrection(s)} aria-label={`Corriger le lot ${s.numeroLot}`} title="Corriger la quantité ou la péremption"><Pencil className="h-4 w-4" /></Button>{s.quantite > 0 && <Button size="icon" variant="ghost" disabled={!peutEcrire} onClick={() => mettreAuRebut(s)} aria-label={`Mettre au rebut le lot ${s.numeroLot} (stock à zéro)`} title="Mettre au rebut (stock à zéro)"><Archive className="h-4 w-4" /></Button>}<Button size="icon" variant="ghost" disabled={!peutEcrire} onClick={() => supprimerStock(s)} aria-label={`Supprimer le lot ${s.numeroLot}`} title="Supprimer"><Trash2 className="h-4 w-4" /></Button></TableCell></TableRow> })}
         {!stocks.length && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">Pharmacie non inventoriée</TableCell></TableRow>}
       </TableBody></Table></div></CardContent>
     </Card>
+    <Dialog open={correction !== null} onOpenChange={(ouvert) => { if (!ouvert && !correctionEnCours) setCorrection(null) }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Corriger le lot {correction?.stock.numeroLot}</DialogTitle>
+          <DialogDescription>{correction?.stock.produit?.nom}. Les soins déjà enregistrés sur ce lot ne changent pas ; la correction est notée sur le lot.</DialogDescription>
+        </DialogHeader>
+        {correction && <form onSubmit={corrigerLot} className="space-y-3">
+          <div><Label htmlFor="correction-quantite">Quantité en stock ({correction.stock.unite})</Label><ChampDecimal id="correction-quantite" value={correction.quantite} onValeur={(quantite) => setCorrection((c) => c && { ...c, quantite })} /></div>
+          <div><Label htmlFor="correction-peremption">Péremption</Label><Input id="correction-peremption" name="peremption" type="date" value={correction.datePeremption} onChange={(ev) => { const datePeremption = ev.target.value; setCorrection((c) => c && { ...c, datePeremption }) }} /></div>
+          {erreurCorrection && <p role="alert" className="text-sm text-destructive">{erreurCorrection}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setCorrection(null)} disabled={correctionEnCours}>Annuler</Button>
+            <Button type="submit" disabled={correctionEnCours}>{correctionEnCours ? "Enregistrement…" : "Corriger le lot"}</Button>
+          </div>
+        </form>}
+      </DialogContent>
+    </Dialog>
 
     <Card><CardHeader className="flex-row items-start justify-between gap-3"><div><CardTitle>{caps.productionRente ? "Prophylaxies et contrôles" : "Rappels sanitaires & contrôles"}</CardTitle><CardDescription>{caps.productionRente ? "Échéances réglementaires, visites et dépistages." : "Rappels de vaccination, vermifuge et visites vétérinaires."}</CardDescription></div>
       <Dialog open={proOpen} onOpenChange={setProOpen}><DialogTrigger asChild><Button size="sm"><Plus className="h-4 w-4 mr-1" />Échéance</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>Planifier une prophylaxie</DialogTitle></DialogHeader><form onSubmit={savePro} className="space-y-3"><div><Label>Type</Label><Input required value={proForm.type} onChange={e => setProForm(f => ({ ...f, type: e.target.value }))} placeholder={caps.productionRente ? "Brucellose, visite sanitaire…" : "Vaccination, vermifuge, visite véto…"} /></div><div><Label>Date prévue</Label><Input required type="date" value={proForm.datePrevue} onChange={e => setProForm(f => ({ ...f, datePrevue: e.target.value }))} /></div><div><Label>Organisme / vétérinaire</Label><Input value={proForm.organisme} onChange={e => setProForm(f => ({ ...f, organisme: e.target.value }))} /></div><div><Label>Notes</Label><Textarea value={proForm.notes} onChange={e => setProForm(f => ({ ...f, notes: e.target.value }))} /></div><Button type="submit" disabled={isSavingPro}>{isSavingPro ? "Enregistrement..." : "Planifier"}</Button></form></DialogContent></Dialog>
-    </CardHeader><CardContent className="space-y-2">{prophylaxies.map(p => <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div><div className="font-medium">{p.type}</div><div className="text-sm text-muted-foreground">{new Date(p.datePrevue).toLocaleDateString('fr-FR')} · {p.organisme || 'organisme à préciser'}</div></div><div className="flex items-center gap-2"><Badge variant={p.statut === 'realisee' ? 'default' : 'secondary'}>{p.statut === 'realisee' ? 'Réalisée' : 'À faire'}</Badge>{p.statut !== 'realisee' && <Button size="sm" variant="outline" disabled={!peutEcrire} onClick={() => realisee(p)}><Check className="h-4 w-4 mr-1" />Réalisée</Button>}</div></div>)}{!prophylaxies.length && <p className="text-center text-muted-foreground py-8">Aucune prophylaxie planifiée</p>}</CardContent></Card>
+    </CardHeader><CardContent className="space-y-2">{prophylaxies.map(p => <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div><div className="font-medium">{p.type}</div><div className="text-sm text-muted-foreground">{jourAffiche(p.datePrevue)} · {p.organisme || 'organisme à préciser'}</div></div><div className="flex items-center gap-2"><Badge variant={p.statut === 'realisee' ? 'default' : 'secondary'}>{p.statut === 'realisee' ? 'Réalisée' : 'À faire'}</Badge>{p.statut !== 'realisee' && <Button size="sm" variant="outline" disabled={!peutEcrire} onClick={() => realisee(p)}><Check className="h-4 w-4 mr-1" />Réalisée</Button>}</div></div>)}{!prophylaxies.length && <p className="text-center text-muted-foreground py-8">Aucune prophylaxie planifiée</p>}</CardContent></Card>
   </div>
 }

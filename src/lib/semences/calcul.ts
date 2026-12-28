@@ -151,6 +151,18 @@ export function defaultGrainesParGramme(especeNom: string | null | undefined): n
   return null
 }
 
+/**
+ * Mode de propagation retenu quand l'espèce n'en déclare pas : une plantation
+ * prévue veut des plants à produire, sinon la graine va en place.
+ *
+ * « Semences » et « Plants » avaient chacun leur défaut : la même courge était un
+ * semis direct sur l'un et 29 plants à commander sur l'autre (fiche du 2026-12-27).
+ */
+export function modeDeSemisRetenu(modeSemis: string | null | undefined, plantationPrevue: boolean): { mode: string; deduit: boolean } {
+  if (modeSemis) return { mode: modeSemis, deduit: false }
+  return { mode: plantationPrevue ? 'plant_repique' : 'graine_directe', deduit: true }
+}
+
 /** Graines/g de la variété, à défaut la valeur indicative de son espèce : règle du besoin comme du stock. */
 export function grainesParGrammeRetenues(
   nbGrainesG: number | null | undefined,

@@ -1,5 +1,6 @@
 "use client"
 
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import { compterDescendance } from "@/lib/elevage/descendance"
 import { useDevise } from "@/hooks/use-devise"
 
@@ -38,6 +39,9 @@ import { libelleTypeSoin } from "@/lib/elevage/types-soin"
 import { formatNombre, formatMontantDevise, todayLocalISO } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
+import { jourCivilStocke, jourAffiche } from "@/lib/jour-civil"
 
 const STATUT_COLORS: Record<string, string> = {
   actif: "bg-green-100 text-green-800",
@@ -252,7 +256,7 @@ export default function AnimalDetailPage() {
           s.motif,
           s.description,
           s.cout ? formatMontant(s.cout) : null,
-          s.fait ? null : `prévu le ${new Date(s.datePrevue ?? s.date).toLocaleDateString("fr-FR")}`,
+          s.fait ? null : `prévu le ${jourAffiche(s.datePrevue ?? s.date)}`,
           s.viaLot ? "soin de lot" : null,
         ].filter(Boolean).join(" - "),
         notes: s.notes,
@@ -294,7 +298,7 @@ export default function AnimalDetailPage() {
         title: `${s.type} — ${s.statut}`,
         detail: [
           s.male ? (s.male.nom || s.male.identifiant) : s.pereExterneRef,
-          s.statut === "Gestante" ? `mise-bas attendue le ${new Date(s.dateMiseBasAttendue).toLocaleDateString("fr-FR")}` : null,
+          s.statut === "Gestante" ? `mise-bas attendue le ${jourAffiche(s.dateMiseBasAttendue)}` : null,
         ].filter(Boolean).join(" - "),
       })
     })
@@ -405,7 +409,7 @@ export default function AnimalDetailPage() {
               const remise = (ts: number) => {
                 const x = new Date(ts)
                 x.setDate(x.getDate() + 1)
-                return x.toLocaleDateString('fr-FR')
+                return jourAffiche(x)
               }
               return (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
@@ -439,7 +443,7 @@ export default function AnimalDetailPage() {
                 </CardHeader>
                 <CardContent className="pb-3 px-4">
                   <p className="text-xs text-muted-foreground">
-                    {animal.dateNaissance ? `Né(e) le ${new Date(animal.dateNaissance).toLocaleDateString('fr-FR')}` : 'Date inconnue'}
+                    {animal.dateNaissance ? `Né(e) le ${jourAffiche(animal.dateNaissance)}` : 'Date inconnue'}
                   </p>
                 </CardContent>
               </Card>
@@ -555,12 +559,12 @@ export default function AnimalDetailPage() {
                     {gestation && (
                       <div className="rounded-md bg-pink-50 border border-pink-200 p-3 text-sm space-y-1">
                         <p>
-                          <span className="font-medium">Mise-bas prévue le {new Date(gestation.dateMiseBasAttendue).toLocaleDateString('fr-FR')}</span>
-                          {' '}({gestation.type} du {new Date(gestation.date).toLocaleDateString('fr-FR')}
+                          <span className="font-medium">Mise-bas prévue le {jourAffiche(gestation.dateMiseBasAttendue)}</span>
+                          {' '}({gestation.type} du {jourAffiche(gestation.date)}
                           {gestation.male ? ` avec ${gestation.male.nom || gestation.male.identifiant}` : gestation.pereExterneRef ? ` avec ${gestation.pereExterneRef}` : ''})
                         </p>
                         {gestation.dateTarissementPrevue && (
-                          <p className="text-pink-800">Tarissement à prévoir le {new Date(gestation.dateTarissementPrevue).toLocaleDateString('fr-FR')} (J-60)</p>
+                          <p className="text-pink-800">Tarissement à prévoir le {jourAffiche(gestation.dateTarissementPrevue)} (J-60)</p>
                         )}
                       </div>
                     )}
@@ -570,7 +574,7 @@ export default function AnimalDetailPage() {
                         <ul className="text-sm space-y-0.5">
                           {saillies.slice(0, 6).map((s) => (
                             <li key={s.id} className="flex flex-wrap items-center gap-x-2 text-slate-700">
-                              <span>{new Date(s.date).toLocaleDateString('fr-FR')}</span>
+                              <span>{jourAffiche(s.date)}</span>
                               <span className="text-slate-500">{s.type}</span>
                               {(s.male || s.pereExterneRef) && (
                                 <span className="text-slate-500">{s.male ? (s.male.nom || s.male.identifiant) : s.pereExterneRef}</span>
@@ -587,7 +591,7 @@ export default function AnimalDetailPage() {
                         <ul className="text-sm space-y-0.5">
                           {animal.naissancesMere.slice(0, 6).map((n) => (
                             <li key={n.id} className="text-slate-700">
-                              {new Date(n.date).toLocaleDateString('fr-FR')} : {n.nombreNes} né{n.nombreNes > 1 ? 's' : ''}, {n.nombreVivants} vivant{n.nombreVivants > 1 ? 's' : ''}
+                              {jourAffiche(n.date)} : {n.nombreNes} né{n.nombreNes > 1 ? 's' : ''}, {n.nombreVivants} vivant{n.nombreVivants > 1 ? 's' : ''}
                               {n.nombreMales != null || n.nombreFemelles != null ? ` (${n.nombreMales || 0}M/${n.nombreFemelles || 0}F)` : ''}
                             </li>
                           ))}
@@ -600,7 +604,7 @@ export default function AnimalDetailPage() {
             })()}
 
             {/* GAP P1 — Pesées & croissance (GMQ) */}
-            <PeseesCard animalId={animal.id} onChange={relirePoids} />
+            <PeseesCard animalId={animal.id} dateNaissance={animal.dateNaissance} onChange={relirePoids} />
 
             {/* Timeline chronologique */}
             <Card>
@@ -625,7 +629,7 @@ export default function AnimalDetailPage() {
                             <div className="flex items-center gap-2">
                               <span className="text-sm font-medium">{event.title}</span>
                               <span className="text-xs text-muted-foreground">
-                                {new Date(event.date).toLocaleDateString('fr-FR')}
+                                {jourAffiche(event.date)}
                               </span>
                             </div>
                             {event.detail && (
@@ -670,7 +674,7 @@ export default function AnimalDetailPage() {
 // ============================================================
 type PeseeRow = { id: string; date: string; poidsKg: number; gmq: number | null; notes: string | null }
 
-function PeseesCard({ animalId, onChange }: { animalId: number; onChange: () => void }) {
+function PeseesCard({ animalId, dateNaissance, onChange }: { animalId: number; dateNaissance?: string | null; onChange: () => void }) {
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [data, setData] = React.useState<PeseeRow[]>([])
@@ -679,27 +683,39 @@ function PeseesCard({ animalId, onChange }: { animalId: number; onChange: () => 
   const [date, setDate] = React.useState(() => todayLocalISO())
   const [poids, setPoids] = React.useState("")
   const [saving, setSaving] = React.useState(false)
+  const [nonLu, setNonLu] = React.useState(false)
+  const derniereDemande = useDerniereDemande()
 
   const reload = React.useCallback(() => {
+    const actuelle = derniereDemande()
     setLoading(true)
     fetch(`/api/elevage/pesees?animalId=${animalId}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (j) { setData(j.data || []); setGmqGlobal(j.gmqGlobal ?? null) } })
-      .finally(() => setLoading(false))
-  }, [animalId])
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("lecture"))))
+      .then((j) => { if (actuelle()) { setData(j.data || []); setGmqGlobal(j.gmqGlobal ?? null); setNonLu(false) } })
+      .catch(() => { if (actuelle()) setNonLu(true) })
+      .finally(() => { if (actuelle()) setLoading(false) })
+  }, [animalId, derniereDemande])
   React.useEffect(() => { reload() }, [reload])
 
+  const zoneSaisie = React.useRef<HTMLDivElement>(null)
   const ajouter = async () => {
-    const p = parseFloat(poids)
-    if (!(p > 0)) { toast({ variant: "destructive", title: "Poids invalide" }); return }
+    if (saisieInvalide(zoneSaisie.current)) return
+    const p = lireNombreSaisi(poids)
+    if (p === null || !(p > 0)) { toast({ variant: "destructive", title: "Poids invalide", description: "Exemple de saisie : 42,5" }); return }
     setSaving(true)
-    const res = await fetch("/api/elevage/pesees", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ animalId, date, poidsKg: p }),
-    })
-    setSaving(false)
-    if (res.ok) { setPoids(""); toast({ title: "Pesée enregistrée" }); reload(); onChange() }
-    else { const j = await res.json().catch(() => ({})); toast({ variant: "destructive", title: "Erreur", description: j.error }) }
+    try {
+      const res = await fetch("/api/elevage/pesees", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ animalId, date, poidsKg: p }),
+      })
+      if (res.ok) { setPoids(""); toast({ title: "Pesée enregistrée" }); reload(); onChange() }
+      else { const j = await res.json().catch(() => ({})); toast({ variant: "destructive", title: "Pesée non enregistrée", description: j.error }) }
+    } catch {
+      toast({ variant: "destructive", title: "Pesée non confirmée", description: "La réponse n'est pas arrivée : relisez la liste avant de recommencer." })
+      reload()
+    } finally {
+      setSaving(false)
+    }
   }
   const supprimer = async (id: string) => {
     if (!window.confirm("Supprimer cette pesée ?")) return
@@ -719,13 +735,15 @@ function PeseesCard({ animalId, onChange }: { animalId: number; onChange: () => 
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
-        {peutEcrire && <div className="flex flex-wrap items-end gap-2">
-          <div><Label className="text-xs">Date</Label><Input type="date" max={todayLocalISO()} value={date} onChange={(e) => setDate(e.target.value)} className="h-9 w-40" /></div>
-          <div><Label className="text-xs">Poids (kg)</Label><ChampNombre step="any" min="0" value={poids} onChange={(e) => setPoids(e.target.value)} className="h-9 w-28" placeholder="0" /></div>
+        {peutEcrire && <div ref={zoneSaisie} className="flex flex-wrap items-end gap-2">
+          <div><Label htmlFor="pesee-date" className="text-xs">Date</Label><Input id="pesee-date" type="date" required min={jourCivilStocke(dateNaissance) ?? undefined} max={todayLocalISO()} value={date} onChange={(e) => setDate(e.target.value)} className="h-9 w-40" /></div>
+          <div><Label htmlFor="pesee-poids" className="text-xs">Poids (kg)</Label><ChampNombre id="pesee-poids" step="any" min="0" value={poids} onChange={(e) => setPoids(e.target.value)} className="h-9 w-28" placeholder="0" /></div>
           <Button size="sm" onClick={ajouter} disabled={saving}>Ajouter</Button>
         </div>}
         {loading ? (
           <Skeleton className="h-16 w-full" />
+        ) : nonLu ? (
+          <p role="alert" className="text-sm text-amber-800">Les pesées n’ont pas pu être lues. <button type="button" className="underline" onClick={reload}>Réessayer</button></p>
         ) : data.length === 0 ? (
           <p className="text-sm text-slate-500">Aucune pesée enregistrée. Ajoutez-en pour suivre la croissance (gain moyen quotidien).</p>
         ) : (
@@ -737,10 +755,10 @@ function PeseesCard({ animalId, onChange }: { animalId: number; onChange: () => 
               <tbody>
                 {[...data].reverse().map((p) => (
                   <tr key={p.id} className="border-b hover:bg-slate-50">
-                    <td className="p-1.5">{new Date(p.date).toLocaleDateString("fr-FR")}</td>
+                    <td className="p-1.5">{jourAffiche(p.date)}</td>
                     <td className="p-1.5 text-right font-medium">{formatNombre(p.poidsKg, 3)} kg</td>
                     <td className="p-1.5 text-right text-slate-500">{p.gmq != null ? `${p.gmq > 0 ? "+" : ""}${p.gmq} g/j` : "—"}</td>
-                    <td className="p-1.5 text-right">{peutEcrire && <button onClick={() => supprimer(p.id)} className="text-red-500 hover:text-red-700" title="Supprimer" aria-label={`Supprimer la pesée du ${new Date(p.date).toLocaleDateString("fr-FR")}`}>&times;</button>}</td>
+                    <td className="p-1.5 text-right">{peutEcrire && <button onClick={() => supprimer(p.id)} className="text-red-500 hover:text-red-700" title="Supprimer" aria-label={`Supprimer la pesée du ${jourAffiche(p.date)}`}>&times;</button>}</td>
                   </tr>
                 ))}
               </tbody>

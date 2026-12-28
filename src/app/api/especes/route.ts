@@ -5,6 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { ESPECE_TYPES_VERGER } from '@/lib/validations/espece'
 import prisma from '@/lib/prisma'
 import { createEspeceSchema } from '@/lib/validations'
@@ -254,7 +255,9 @@ export async function GET(request: NextRequest) {
 // - Admin : crée une espèce du catalogue Gleba officiel (userId null).
 // - Utilisateur : crée une espèce perso (userId = lui), proposée à la communauté
 //   (partageCommunaute=true) ou gardée privée (false).
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
   const isAdmin = session!.user.role === 'ADMIN'

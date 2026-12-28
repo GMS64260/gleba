@@ -42,6 +42,7 @@ vi.mock("@/lib/prisma", () => ({
     venteManuelle: { findMany: mocks.miroirsFindMany },
     exploitation: { findUnique: mocks.exploitationFindUnique },
     depenseManuelle: { findMany: vi.fn(async () => []) },
+    cibleReglement: { findMany: async () => [] },
   },
 }))
 
@@ -154,15 +155,15 @@ describe("GET /api/elevage/analyse-couts — coûts unitaires par atelier", () =
     expect(json.ateliers.find((a: { code: string }) => a.code === "lait_non_ventile").revenus.paiesLait).toBe(1057.12)
   })
 
-  it.each([0.3, 0])("valorise l'aliment au prix de la ferme (%s €), dans l'atelier comme dans le lot", async (coutUnitaire) => {
+  it.each([0.3, 0])("valorise l'aliment au prix de la ferme (%s €), dans l'atelier comme dans le lot", async (prix) => {
     mocks.consommationFindMany.mockResolvedValue([{
       lotId: 1, animalId: null, lot: { especeAnimaleId: "poule" }, animal: null,
-      quantite: 100, aliment: { prix: 0.8, userStocks: [{ coutUnitaire, prix: 0.5 }] },
+      quantite: 100, aliment: { prix: 0.8, userStocks: [{ coutUnitaire: 0.5, prix }] },
     }])
     const json = await (await GET(request())).json()
     const coutLot = json.data[0].couts.alimentation
     const coutAtelier = json.ateliers.find((a: { code: string }) => a.code === "poule").couts.alimentation
-    expect(coutAtelier).toBe(100 * coutUnitaire)
+    expect(coutAtelier).toBe(100 * prix)
     expect(coutLot).toBe(coutAtelier)
   })
 

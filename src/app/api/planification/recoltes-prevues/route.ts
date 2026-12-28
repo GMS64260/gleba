@@ -55,6 +55,12 @@ export async function GET(request: NextRequest) {
       })),
     }))
 
+    // Une espèce sans rendement compte pour zéro dans tous les totaux : l'écran
+    // les annonce partiels et mène à sa fiche.
+    const especesSansRendement = [...new Set(recoltesPrevues.flatMap((r) => r.especes.filter((e) => e.rendementInconnu).map((e) => e.especeId)))]
+      .map((id) => ({ id, nom: especeNomMap.get(id) ?? id }))
+      .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'))
+
     const projectionAnnee = recoltesPrevues.reduce((sum, r) => sum + r.totalKg, 0)
     const surfaceTotale = recoltesPrevues.reduce((sum, r) => sum + r.totalSurface, 0)
 
@@ -116,6 +122,7 @@ export async function GET(request: NextRequest) {
         projectionParUnite,
         projectionRotationsParUnite: detailPrevues.projectionSuggestionsParUnite,
         totalAttenduParUnite,
+        especesSansRendement,
         surfaceTotale: Math.round(surfaceTotale * 100) / 100,
         meilleurePeriode: meilleurePeriode.periode,
         meilleureQuantite: Math.round(meilleurePeriode.totalKg * 100) / 100,

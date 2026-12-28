@@ -19,6 +19,7 @@ import { POST as creerDepense } from '@/app/api/comptabilite/depenses-manuelles/
 import { POST as creerFacture } from '@/app/api/comptabilite/factures/route'
 import { POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
 import { PATCH as modifierVenteElevage, POST as vendreElevage } from '@/app/api/elevage/ventes/route'
+import { createVenteFromProductionBois, createVenteFromRecolte, createVenteFromRecolteArbre, createVenteFromVenteProduit } from '@/lib/auto-compta'
 import { enregistrerReglement } from '@/lib/comptabilite/reglements'
 import { calculerStatsExercice } from '@/lib/comptabilite/stats-exercice'
 import { getKpiCompta } from '@/lib/kpi'
@@ -164,10 +165,11 @@ describe.skipIf(!BASE_JETABLE)('bilan et statistiques à une même date', () => 
     const date = new Date('2026-12-29T09:00:00.000Z')
     const espece = await prisma.espece.create({ data: { id: `Radis-${userId}`, nom: 'Radis', type: 'legume', rendement: 2, uniteRendement: 'kg_m2', userId } })
     const arbre = await prisma.arbre.create({ data: { userId, nom: 'Noyer fictif', type: 'fruitier', posX: 0, posY: 0 } })
-    await prisma.venteProduit.create({ data: { userId, date, type: 'miel', quantite: 1, unite: 'kg', prixUnitaire: 10, prixTotal: 10 } })
-    await prisma.recolte.create({ data: { userId, especeId: espece.id, date, dateVente: date, quantite: 1, unite: 'kg', statut: 'vendu', prixTotal: 11 } })
-    await prisma.recolteArbre.create({ data: { userId, arbreId: arbre.id, date, dateVente: date, quantite: 1, statut: 'vendu', prixTotal: 12 } })
-    await prisma.productionBois.create({ data: { userId, arbreId: arbre.id, date, dateVente: date, type: 'elagage', statut: 'vendu', prixVente: 13 } })
+    // Chaque vente avec l'écriture que sa route lui crée : le graphique lit les pièces du total (revue du 2026-12-27).
+    await createVenteFromVenteProduit(userId, await prisma.venteProduit.create({ data: { userId, date, type: 'miel', quantite: 1, unite: 'kg', prixUnitaire: 10, prixTotal: 10 } }))
+    await createVenteFromRecolte(userId, await prisma.recolte.create({ data: { userId, especeId: espece.id, date, dateVente: date, quantite: 1, unite: 'kg', statut: 'vendu', prixTotal: 11 } }))
+    await createVenteFromRecolteArbre(userId, await prisma.recolteArbre.create({ data: { userId, arbreId: arbre.id, date, dateVente: date, quantite: 1, statut: 'vendu', prixTotal: 12 } }))
+    await createVenteFromProductionBois(userId, await prisma.productionBois.create({ data: { userId, arbreId: arbre.id, date, dateVente: date, type: 'elagage', statut: 'vendu', prixVente: 13 } }))
     await prisma.operationArbre.create({ data: { userId, arbreId: arbre.id, date, type: 'taille', cout: 14, fait: true } })
     await prisma.intervention.create({ data: { userId, date, type: 'irrigation', fait: true, intrantCout: 15, coutTotal: 15 } })
     const lire = async () => {

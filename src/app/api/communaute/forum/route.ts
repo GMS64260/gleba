@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import prisma from "@/lib/prisma"
 import { getActeurId } from "@/lib/exploitation/garde-session"
 import { membreEncyclopedie, corpsInvalide, ENTETES_PRIVES } from "@/lib/encyclopedie/http"
@@ -12,7 +13,9 @@ export async function GET(request: Request) {
   try { return NextResponse.json(await listerForum(new URL(request.url).searchParams, getActeurId(session), session.user.role === "ADMIN"), { headers: ENTETES_PRIVES }) }
   catch (e) { return reponseErreurEncyclopedie(e) }
 }
-export async function POST(request: Request) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: Request) {
   const { error, session } = await membreEncyclopedie(request, "discussion")
   if (error) return error
   const body = sujetForumSchema.safeParse(await request.json().catch(() => null))

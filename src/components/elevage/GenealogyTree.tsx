@@ -6,7 +6,9 @@
  */
 
 import Link from "next/link"
+import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { Badge } from "@/components/ui/badge"
+import { anneeCivile } from "@/lib/jour-civil"
 
 interface GenealogyNode {
   id: number
@@ -203,7 +205,8 @@ export function GenealogyTree({ animal }: { animal: AnimalForTree }) {
           <>
             <Connector vertical />
             <div className="flex items-start justify-center gap-2 flex-wrap">
-              {animal.enfants.slice(0, 8).map((enfant) => (
+              <ListeRepliable elements={animal.enfants} limite={8} nom="descendants">
+                {(enfant) => (
                 <Link key={enfant.id} href={`/elevage/animaux/${enfant.id}`}>
                   <Badge
                     variant="outline"
@@ -215,17 +218,13 @@ export function GenealogyTree({ animal }: { animal: AnimalForTree }) {
                     <span className="ml-1">{NodeLabel(enfant)}</span>
                     {enfant.dateNaissance && (
                       <span className="ml-1 text-muted-foreground">
-                        ({new Date(enfant.dateNaissance).getFullYear()})
+                        ({anneeCivile(enfant.dateNaissance)})
                       </span>
                     )}
                   </Badge>
                 </Link>
-              ))}
-              {animal.enfants.length > 8 && (
-                <Badge variant="outline" className="text-xs text-muted-foreground">
-                  +{animal.enfants.length - 8} autres
-                </Badge>
               )}
+              </ListeRepliable>
             </div>
           </>
         )}

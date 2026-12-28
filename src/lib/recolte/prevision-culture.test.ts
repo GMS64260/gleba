@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dateDuReste, resteARecolter, surfacePrevisionCulture, type OccupantPlanche } from './prevision-culture'
+import { dateDuReste, resteARecolter, surfaceOccupeeCulture, surfacePrevisionCulture, type OccupantPlanche } from './prevision-culture'
 
 const planche = { surface: 10, largeur: 1, longueur: 10 }
 const d = (jour: string) => new Date(`${jour}T12:00:00`)
@@ -21,6 +21,32 @@ describe('reste à récolter', () => {
     expect(dateDuReste(fenetre, d('2026-09-01'))).toBeNull()
     expect(dateDuReste({ dateRecolte: d('2026-06-01'), finRecolte: null }, d('2026-06-10'))).toBeNull()
     expect(dateDuReste({ dateRecolte: null, finRecolte: null }, d('2026-07-15'))).toBeNull()
+  })
+})
+
+describe('relais et surface occupée (revue du 2026-12-28)', () => {
+  // Radis arrachés le 17 juin, haricots plantés le 15 : deux jours ensemble.
+  const radis = c(1, { dateSemis: d('2026-04-01'), dateRecolte: d('2026-06-17') })
+  const haricot = c(2, { dateSemis: d('2026-06-15'), dateRecolte: d('2026-09-15') })
+  it('deux jours de relais ne coupent pas la planche en deux', () => {
+    for (const x of [radis, haricot]) {
+      expect(surfacePrevisionCulture(x, [radis, haricot])).toBe(10)
+      expect(surfaceOccupeeCulture(x, [radis, haricot])).toBe(10)
+    }
+  })
+  it('un vrai partage compte le temps qu’il dure', () => {
+    const longue = c(1, { dateSemis: d('2026-04-01'), dateRecolte: d('2026-09-28') })
+    const courte = c(2, { dateSemis: d('2026-07-01'), dateRecolte: d('2026-09-28') })
+    // 91 jours seule, 89 jours à deux : 7,5 m² en moyenne ; la prévision garde le moment le plus chargé.
+    expect(surfaceOccupeeCulture(longue, [longue, courte])).toBeCloseTo(7.53, 1)
+    expect(surfaceOccupeeCulture(courte, [longue, courte])).toBe(5)
+    expect(surfacePrevisionCulture(longue, [longue, courte])).toBe(5)
+  })
+  it('une culture très courte au milieu d’une longue partage bien la planche', () => {
+    const tomate = c(1, { dateSemis: d('2026-04-01'), dateRecolte: d('2026-09-28') })
+    const cresson = c(2, { dateSemis: d('2026-05-01'), dateRecolte: d('2026-05-15') })
+    expect(surfaceOccupeeCulture(cresson, [tomate, cresson])).toBe(5)
+    expect(surfaceOccupeeCulture(tomate, [tomate, cresson])).toBeGreaterThan(9.5)
   })
 })
 

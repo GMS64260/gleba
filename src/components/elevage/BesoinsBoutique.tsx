@@ -1,12 +1,13 @@
 "use client"
 
+import { libelleJourCivil } from "@/lib/jour-civil"
 import * as React from "react"
 import { useExploitation } from "@/hooks/use-exploitation"
 import { useModules } from "@/hooks/use-modules"
 import type { BesoinAProduire } from "@/lib/boutique/stock-lie-disponible"
 
 const nombre = (v: number) => new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 3 }).format(v)
-const jour = (iso: string) => new Date(iso).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })
+const jour = (iso: string) => (libelleJourCivil(iso, { weekday: "long", day: "numeric", month: "long" }) ?? "")
 
 type Props = { type?: "oeufs" | "ruche"; recharge?: unknown }
 type Lecture = { etat: "chargement" } | { etat: "erreur"; message: string } | { etat: "succes"; besoins: BesoinAProduire[] }

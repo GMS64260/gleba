@@ -4,11 +4,13 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { livraisonLaitSchema } from '@/lib/validations/livraison-lait'
 import { corpsLaitIndisponible, jourParis, LaitIndisponibleError, verifierDisponibiliteLait } from '@/lib/elevage/bilan-lait'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
+import { apresDemain } from '@/lib/interventions/date-realisee'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -28,15 +30,24 @@ export async function GET(request: NextRequest) {
   })
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
   try {
     const parsed = livraisonLaitSchema.safeParse(await request.json())
     if (!parsed.success) {
-      return NextResponse.json({ error: 'Données invalides', details: parsed.error.flatten() }, { status: 400 })
+      // Le message du champ (« centilitre près », « milliers/mL »…) dit quoi corriger.
+      const champs = parsed.error.flatten().fieldErrors
+      const precision = champs.litres?.[0] ?? champs.cellules?.[0] ?? champs.germes?.[0]
+      return NextResponse.json({ error: precision ?? 'Données invalides', details: parsed.error.flatten() }, { status: 400 })
     }
     const d = parsed.data
+    // Du lait livré demain comptait dans la paie du mois et vidait le tank du jour.
+    if (apresDemain(d.date)) {
+      return NextResponse.json({ error: 'Une livraison ne peut pas être datée après aujourd’hui.', champ: 'date' }, { status: 422 })
+    }
     // Bilan matière du lait (2026-11-03) : une livraison qui dépasse le lait
     // collecté sur 7 jours demande confirmation (422 confirmable).
     // Revue du 2026-12-19 : contrôle et écriture sous le verrou du compte, que

@@ -136,6 +136,19 @@ export function refusDateAvoir(origine: { numero: string; date: Date | string },
     : null
 }
 
+/**
+ * Refus d'une échéance antérieure à la facture, ou `null`. Émise ainsi, la
+ * facture ne s'exportait plus (BR-FR : échéance après émission). Le même jour
+ * passe ; une pièce payée à l'émission, un avoir ou un acompte n'en dépendent
+ * pas, comme dans `validerFactureStructuree` (revue du 2026-12-27).
+ */
+export function refusEcheance(f: { type?: string | null; statut?: string | null; date: Date | string; dateEcheance?: Date | string | null }): string | null {
+  if (!f.dateEcheance || ["avoir", "acompte"].includes(f.type ?? "") || ["payee", "annulee"].includes(f.statut ?? "")) return null
+  return formatJourPiece(f.dateEcheance) && formatJourPiece(f.date) && dateIsoFacture(f.dateEcheance).padStart(10, "0") < dateIsoFacture(f.date).padStart(10, "0")
+    ? `L’échéance (${formatJourPiece(f.dateEcheance)}) précède la date de la facture (${formatJourPiece(f.date)}). Choisissez le même jour ou plus tard.`
+    : null
+}
+
 /** AAAAMMJJ (CII, format 102). */
 export function date102Facture(d: Date | string): string {
   const j = jourFacture(d)

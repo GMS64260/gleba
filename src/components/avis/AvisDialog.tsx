@@ -7,6 +7,7 @@
  * + liste des avis + formulaire à saisie progressive (reprise → notes ★ → commentaire).
  */
 
+import { libelleJourCivil } from "@/lib/jour-civil"
 import * as React from "react"
 import Link from "next/link"
 import { useSession } from "next-auth/react"
@@ -462,7 +463,7 @@ export function AvisDialog({ refType, refId, nom, open, onOpenChange, onSaved }:
                       {a.commentaire && <p className="mt-1.5 whitespace-pre-wrap break-words">{a.commentaire}</p>}
                       {!demo && <GaleriePhotosAvis photos={a.photos ?? []} />}
                       {a.nbTemoignages > (a.temoignages?.length ?? 0) && <p className="mt-3 text-xs text-muted-foreground">Les {a.temoignages?.length ?? 0} derniers témoignages sur {a.nbTemoignages} sont affichés.</p>}
-                      {(a.temoignages ?? []).length > 0 && <div className="mt-3 space-y-3 border-t pt-3">{a.temoignages.map(temoignage => <div key={temoignage.id} className="rounded-lg bg-muted/30 p-3"><p className="font-medium">Récolte du {new Date(temoignage.dateRecolte).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}</p>{temoignage.quantite !== null && <p className="mt-1 text-xs text-emerald-800">{temoignage.quantite.toLocaleString("fr-FR")} {temoignage.unite}</p>}{temoignage.commentaire && <p className="mt-2 whitespace-pre-wrap break-words">{temoignage.commentaire}</p>}{!demo && <GaleriePhotosAvis photos={temoignage.photos} />}{temoignage.isMine && personnel && <Button type="button" variant="ghost" size="sm" className="mt-2 text-red-700" onClick={() => retirerTemoignage(temoignage.id)}><Trash2 className="mr-1.5 h-4 w-4" aria-hidden />Retirer ce partage</Button>}</div>)}</div>}
+                      {(a.temoignages ?? []).length > 0 && <div className="mt-3 space-y-3 border-t pt-3">{a.temoignages.map(temoignage => <div key={temoignage.id} className="rounded-lg bg-muted/30 p-3"><p className="font-medium">Récolte du {(libelleJourCivil(temoignage.dateRecolte, { day: "numeric", month: "long", year: "numeric" }) ?? "")}</p>{temoignage.quantite !== null && <p className="mt-1 text-xs text-emerald-800">{temoignage.quantite.toLocaleString("fr-FR")} {temoignage.unite}</p>}{temoignage.commentaire && <p className="mt-2 whitespace-pre-wrap break-words">{temoignage.commentaire}</p>}{!demo && <GaleriePhotosAvis photos={temoignage.photos} />}{temoignage.isMine && personnel && <Button type="button" variant="ghost" size="sm" className="mt-2 text-red-700" onClick={() => retirerTemoignage(temoignage.id)}><Trash2 className="mr-1.5 h-4 w-4" aria-hidden />Retirer ce partage</Button>}</div>)}</div>}
                     </div>
                   ))}
                 </div>

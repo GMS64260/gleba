@@ -23,7 +23,7 @@ export function ReglementVente({ value, onChange }: { value: Paiement; onChange:
         <div><Label htmlFor={`${id}-mode`}>Mode du règlement *</Label><SelectNatif id={`${id}-mode`} value={value.modeReglement} onChange={e => onChange({ ...value, modeReglement: e.target.value })}>
           <option value="">Choisir un mode</option>{MODES_REGLEMENT.filter(m => m !== 'À crédit').map(m => <option key={m} value={m}>{m}</option>)}
         </SelectNatif></div>
-        <div><Label htmlFor={`${id}-date`}>Date du règlement *</Label><Input id={`${id}-date`} type="date" max={todayLocalISO()} value={value.datePaiement} onChange={e => onChange({ ...value, datePaiement: e.target.value })} /></div>
+        <div><Label htmlFor={`${id}-date`}>Date du règlement *</Label><Input id={`${id}-date`} type="date" required max={todayLocalISO()} value={value.datePaiement} onChange={e => onChange({ ...value, datePaiement: e.target.value })} /></div>
       </div>
       {!value.modeReglement && <p className="text-xs text-muted-foreground">Choisissez le mode du règlement, ou décochez « Règlement reçu » pour une vente à crédit.</p>}
     </> : <p className="text-xs text-muted-foreground">Vente à crédit : elle restera à encaisser. Vous pourrez saisir ses versements dans Comptabilité &gt; Règlements.</p>}

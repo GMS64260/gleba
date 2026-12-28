@@ -144,7 +144,7 @@ describe("Tournée : formulaire accessible et libellés français", () => {
     fireEvent.change(formulaire.getByLabelText("Première échéance"), { target: { value: "2026-12-01T09:30" } })
     expect(titre.validity.valid).toBe(true)
     const corps = await enregistrer(dialogue)
-    expect(corps).toMatchObject({ titre: "Contrôle fictif corrigé", description: "Description fictive corrigée", prochaineEcheance: "2026-12-01T09:30" })
+    expect(corps).toMatchObject({ titre: "Contrôle fictif corrigé", description: "Description fictive corrigée", prochaineEcheance: new Date("2026-12-01T09:30").toISOString() })
 
     fireEvent.click(screen.getByRole("button", { name: "Nouvelle tâche" }))
     const rouvert = within(await screen.findByRole("dialog", { name: "Nouvelle tâche terrain" }))

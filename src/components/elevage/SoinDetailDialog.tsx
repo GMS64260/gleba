@@ -12,6 +12,7 @@
  * bouton explicite. Composant partagé par CalendrierTab et DashboardTab.
  */
 
+import { jourAffiche } from "@/lib/jour-civil"
 import * as React from "react"
 import { Stethoscope, Syringe, CalendarClock, Check } from "lucide-react"
 import {
@@ -147,7 +148,7 @@ export function SoinDetailDialog({
               <span className="text-muted-foreground flex items-center gap-1">
                 <CalendarClock className="h-3.5 w-3.5" /> Rappel planifié
               </span>
-              <span className="font-medium text-right">{rappel.toLocaleDateString("fr-FR")}</span>
+              <span className="font-medium text-right">{jourAffiche(rappel)}</span>
             </div>
           )}
           {(soin.remiseVenteLait || soin.remiseVenteOeufs || soin.remiseVenteViande) && (
@@ -157,7 +158,7 @@ export function SoinDetailDialog({
                 <div className="flex justify-between gap-4">
                   <span className="text-muted-foreground">Lait</span>
                   <span className="font-medium">
-                    {new Date(soin.remiseVenteLait).toLocaleDateString("fr-FR")}
+                    {jourAffiche(soin.remiseVenteLait)}
                   </span>
                 </div>
               )}
@@ -165,7 +166,7 @@ export function SoinDetailDialog({
                 <div className="flex justify-between gap-4">
                   <span className="text-muted-foreground">Œufs</span>
                   <span className="font-medium">
-                    {new Date(soin.remiseVenteOeufs).toLocaleDateString("fr-FR")}
+                    {jourAffiche(soin.remiseVenteOeufs)}
                   </span>
                 </div>
               )}
@@ -173,7 +174,7 @@ export function SoinDetailDialog({
                 <div className="flex justify-between gap-4">
                   <span className="text-muted-foreground">Viande</span>
                   <span className="font-medium">
-                    {new Date(soin.remiseVenteViande).toLocaleDateString("fr-FR")}
+                    {jourAffiche(soin.remiseVenteViande)}
                   </span>
                 </div>
               )}

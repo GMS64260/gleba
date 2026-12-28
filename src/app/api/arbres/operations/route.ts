@@ -9,6 +9,7 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
  */
 
 import { NextRequest, NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { contexteOperationTraitement } from "@/lib/tracabilite/contexte-registre"
@@ -20,6 +21,7 @@ import { lireDelaiEtNatureDeclares } from "@/lib/phyto/delai-avant-recolte"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
 import { lireEffectifConcerne, lireRefCible, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { lireMesures, MESURES_OPERATION } from "@/lib/verger/mesures"
 import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
 import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
 
@@ -109,7 +111,9 @@ export async function GET(request: NextRequest) {
 }
 
 // POST /api/arbres/operations
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 
@@ -152,6 +156,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: lectureCout.refus, champ: lectureCout.champ }, { status: 400 })
     }
 
+    const mesures = lireMesures(body, MESURES_OPERATION)
     const fait = body.fait !== undefined ? Boolean(body.fait) : true
     const datePrevue = body.datePrevue ? new Date(body.datePrevue) : null
     if (datePrevue && Number.isNaN(datePrevue.getTime())) {
@@ -205,24 +210,24 @@ export async function POST(request: NextRequest) {
         produit: body.produit || null,
         dar: body.type === "traitement" ? delai.dar ?? null : null,
         natureProduit: body.type === "traitement" ? delai.natureProduit ?? null : null,
-        quantite: body.quantite || null,
+        quantite: mesures.quantite ?? null,
         unite: body.unite || null,
         cout: lectureCout.cout ?? null,
         datePrevue,
         fait,
         notes: body.notes || null,
-        dureeMinutes: body.dureeMinutes ? parseInt(body.dureeMinutes) : null,
-        nbPersonnes: body.nbPersonnes ? parseInt(body.nbPersonnes) : undefined,
+        dureeMinutes: mesures.dureeMinutes ?? null,
+        nbPersonnes: mesures.nbPersonnes ?? undefined,
         recurrence: body.recurrence || null,
         saisonRecommandee: body.saisonRecommandee || null,
         // DEV3 #6 — opérateur, temps, météo, matériel
         operateurId: operateur.operateurId,
-        tempsHeures: body.tempsHeures != null ? parseFloat(body.tempsHeures) : null,
-        temperatureC: body.temperatureC != null ? parseFloat(body.temperatureC) : null,
-        ventKmh: body.ventKmh != null ? parseFloat(body.ventKmh) : null,
-        hygrometriePct: body.hygrometriePct != null ? parseInt(body.hygrometriePct) : null,
+        tempsHeures: mesures.tempsHeures ?? null,
+        temperatureC: mesures.temperatureC ?? null,
+        ventKmh: mesures.ventKmh ?? null,
+        hygrometriePct: mesures.hygrometriePct ?? null,
         pluie24h: body.pluie24h != null ? Boolean(body.pluie24h) : null,
-        pluie24hMm: body.pluie24hMm != null ? parseFloat(body.pluie24hMm) : null,
+        pluie24hMm: mesures.pluie24hMm ?? null,
         materiel: Array.isArray(body.materiel) ? body.materiel : [],
         ...(contexte ?? {}),
       },

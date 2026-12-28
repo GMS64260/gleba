@@ -29,6 +29,8 @@ vi.mock('@/lib/prisma', () => {
     $executeRaw: vi.fn(async () => 1),
     soinAnimal: {
       findFirst: mocks.soinFindFirst,
+      // Rappels du soin encore à faire : couverts sur PostgreSQL.
+      findMany: vi.fn(async () => []),
       delete: vi.fn(async (args: unknown) => { mocks.ordre.push('delete'); return mocks.soinDelete(args) }),
     },
     injectionSoin: { findMany: mocks.injectionFindMany },

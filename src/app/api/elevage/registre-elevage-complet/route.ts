@@ -574,6 +574,15 @@ export async function GET(request: NextRequest) {
   if (ordonnancesManquantes) {
     manques.push(`${ordonnancesManquantes} ordonnance(s) obligatoire(s) non référencée(s)`)
   }
+  // Sans date d'arrivée ni naissance, l'entrée ne figure dans aucun mouvement du registre.
+  const animauxSansEntree = animaux.filter((a) => a.statut === "actif" && !a.dateArrivee && !a.dateNaissance && !a.ficheNaissance).length
+  if (animauxSansEntree) {
+    manques.push(`${animauxSansEntree} animal(aux) sans date d’arrivée ni de naissance : leur entrée manque au registre`)
+  }
+  const lotsSansArrivee = lots.filter((l) => l.statut === "actif" && !l.dateArrivee).length
+  if (lotsSansArrivee) {
+    manques.push(`${lotsSansArrivee} lot(s) sans date d’arrivée : leur entrée manque au registre`)
+  }
   if (sortiesSansDestination) {
     manques.push(`${sortiesSansDestination} sortie(s) sans établissement ou exploitation de destination`)
   }

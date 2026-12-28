@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   arbreFindFirst: vi.fn(),
   arbreFindMany: vi.fn(),
   arbreCreate: vi.fn(),
-  lotFindFirst: vi.fn(),
+  lotFindMany: vi.fn(),
   createDepenseFromAchatArbre: vi.fn(),
   genererCalendrierEntretien: vi.fn(),
 }))
@@ -21,7 +21,7 @@ vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock("@/lib/prisma", () => {
   const db = {
     arbre: { findFirst: mocks.arbreFindFirst, findMany: mocks.arbreFindMany, create: mocks.arbreCreate },
-    lotArbres: { findFirst: mocks.lotFindFirst },
+    lotArbres: { findMany: mocks.lotFindMany },
   }
   return { default: { ...db, $transaction: (fn: (tx: typeof db) => unknown) => fn(db) } }
 })
@@ -51,7 +51,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
   mocks.arbreFindFirst.mockResolvedValue(source)
-  mocks.lotFindFirst.mockResolvedValue(null)
+  mocks.lotFindMany.mockResolvedValue([])
   mocks.arbreFindMany.mockResolvedValue([{ nom: "Pommier" }])
   mocks.genererCalendrierEntretien.mockResolvedValue(true)
   let id = 100
@@ -92,10 +92,10 @@ describe("POST /api/arbres/[id]/dupliquer — achat", () => {
 
 it("refuse de créer des arbres vivants d'une espèce déjà suivie en lot sur la parcelle", async () => {
   mocks.arbreFindFirst.mockResolvedValue({ ...source, etat: "mort" })
-  mocks.lotFindFirst.mockResolvedValue({ id: 3 })
+  mocks.lotFindMany.mockResolvedValue([{ espece: source.espece.toUpperCase() }])
   const res = await POST(requete({ nombre: 2 }), params)
   expect(res.status).toBe(409)
   expect((await res.json()).error).toContain("déjà suivie en lot")
-  expect(mocks.lotFindFirst.mock.calls[0][0].where).toMatchObject({ userId: "user-1", parcelleGeoId: "p1" })
+  expect(mocks.lotFindMany.mock.calls[0][0].where).toMatchObject({ userId: "user-1", parcelleGeoId: "p1" })
   expect(mocks.arbreCreate).not.toHaveBeenCalled()
 })

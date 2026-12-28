@@ -163,8 +163,9 @@ describe('GET /api/comptabilite/stats — revenus par catégorie de l’élevage
       { categorie: 'lait', montant: 9000 },
       { categorie: 'viande', montant: 300 },
       { categorie: 'animal_vivant', montant: 1200 },
-      // Déjà lue avec les ventes d'élevage ci-dessus.
+      // Écritures des deux ventes d'élevage ci-dessus.
       { categorie: 'viande', montant: 100, auto: true, sourceType: 'vente_produit', sourceId: 1 },
+      { categorie: 'animal_vivant', montant: 150, auto: true, sourceType: 'vente_produit', sourceId: 2 },
       // Récolte supprimée depuis : seule son écriture reste, et le total la compte.
       { categorie: 'legumes', montant: 28, auto: true, sourceType: 'recolte', sourceId: 900 },
     ])
@@ -172,7 +173,7 @@ describe('GET /api/comptabilite/stats — revenus par catégorie de l’élevage
     const j = await (await GET(new NextRequest(`http://localhost/api/comptabilite/stats?year=${annee}`))).json()
 
     const parts = Object.fromEntries(j.charts.revenusParCategorie.map((r: { categorie: string; montant: number }) => [r.categorie, r.montant]))
-    expect(parts).toEqual({ Viande: 400, Animaux: 1350, Lait: 9000, Légumes: 28 })
+    expect(parts).toEqual({ Viande: 400, Animaux: 1350, Lait: 9000, 'Légumes (récoltes)': 28 })
   })
 
   it('réunit les conserves de la boutique et celles saisies à la main dans une seule part', async () => {
@@ -220,6 +221,7 @@ describe('GET /api/comptabilite/stats — revenus par catégorie, devise figée 
     mocks.ventesManuelles.mockResolvedValue([
       { categorie: 'legumes', montant: 12.5, contexteFiscal: { version: 1, regimeTva: 'reel-normal', territoire: 'METROPOLE', devise: 'EUR', date: '2026-05-01T00:00:00.000Z' } },
       { categorie: 'legumes', montant: 3000 },
+      { categorie: 'oeufs', montant: 500, auto: true, sourceType: 'vente_produit', sourceId: 1 },
     ])
     const j = await (await GET(new NextRequest(`http://localhost/api/comptabilite/stats?year=${annee}`))).json()
     const legumes = j.charts.revenusParCategorie.find((r: { categorie: string }) => r.categorie === 'Légumes')
@@ -234,24 +236,22 @@ describe('GET /api/comptabilite/stats — revenus par catégorie, devise figée 
 // devise avant toute agrégation, et chaque montant agrégé a son voisin.
 describe('GET /api/comptabilite/stats — devise figée des écritures (tour 2)', () => {
   it('une vente d’atelier facturée garde la devise de sa facture : pas de part « Oeufs » EUR + XPF', async () => {
-    mocks.ventesElevage.mockImplementation(async (args: { take?: number }) => args.take ? [] : [
-      { id: 1, type: 'oeufs', prixTotal: 105.5, factureId: 10 },
-      { id: 2, type: 'oeufs', prixTotal: 1000, factureId: null },
-    ])
-    // La lecture des avoirs sur le bois (part « Bois ») ne reçoit pas la facture de la vente.
-    mocks.factures.mockImplementation(async (args: { where?: { type?: string } }) => args.where?.type === 'avoir' || !(args.where as { id?: unknown } | undefined)?.id // ni la lecture des factures de l'exercice (D395)
-      ? []
-      : [{ id: 10, statut: 'emise', date: new Date(annee, 9, 1), emetteurSnapshot: { devise: 'EUR' } }])
+    // Une vente facturée (en euros) n'a plus d'écriture ; l'autre a la sienne.
+    mocks.ventesElevage.mockImplementation(async (args: { take?: number; where?: { factureId?: unknown } }) => args.take ? [] : args.where?.factureId ? [{ factureId: 10, type: 'oeufs' }] : [{ id: 2, type: 'oeufs' }])
+    mocks.ventesManuelles.mockResolvedValue([{ categorie: 'oeufs', montant: 1000, auto: true, sourceType: 'vente_produit', sourceId: 2 }])
+    mocks.factures.mockImplementation(async (args: { where?: { date?: unknown } }) => args.where?.date
+      ? [{ id: 10, type: 'facture', statut: 'emise', totalTTC: 105.5, factureOrigineId: null, date: new Date(annee, 9, 1), emetteurSnapshot: { devise: 'EUR' }, lignes: [], _count: { ventesProduits: 1 } }]
+      : [])
     const j = await (await GET(new NextRequest(`http://localhost/api/comptabilite/stats?year=${annee}`))).json()
     const oeufs = j.charts.revenusParCategorie.find((r: { categorie: string }) => r.categorie === 'Oeufs')
     expect(oeufs).toMatchObject({ montant: null, montantParDevise: [{ monnaie: 'EUR', total: 105.5 }, { monnaie: 'XPF', total: 1000 }] })
     // Factures lues dans l'exploitation seulement.
-    expect(mocks.factures.mock.calls[0][0].where).toEqual({ userId: 'u1', id: { in: [10] } })
+    for (const [args] of mocks.factures.mock.calls) expect(args.where.userId).toBe('u1')
   })
 
   it('une dépense réglée garde la devise de son dossier de règlement (ferme passée en XPF)', async () => {
     mocks.depensesCategories.mockImplementation(async (args: { where: { comptable?: boolean; auto?: unknown } }) =>
-      args.where.comptable === true || args.where.auto ? [depense(8, 'materiel', 100, 'autre')] : [])
+      args.where.comptable === true || typeof args.where.auto === 'object' ? [depense(8, 'materiel', 100, 'autre')] : [])
     mocks.cibles.mockResolvedValue([{ cle: 'depense:manuel:8', dossier: { devise: 'EUR' } }])
     const j = await (await GET(new NextRequest(`http://localhost/api/comptabilite/stats?year=${annee}`))).json()
     expect(mocks.cibles.mock.calls[0][0].where).toMatchObject({ userId: 'u1', dossier: { userId: 'u1' } })

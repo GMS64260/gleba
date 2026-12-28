@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client"
 import { NextRequest, NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import { requireAuthApi } from "@/lib/auth-utils"
 import {
   acteurReglementaire,
@@ -101,7 +102,9 @@ async function verifierParentLieu(
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 

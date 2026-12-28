@@ -16,6 +16,8 @@ import { lireDelaiEtNatureDeclares } from "@/lib/phyto/delai-avant-recolte"
 import { MESSAGE_COUT_NEGATIF, lireCoutOperation } from "@/lib/verger/cout-operation"
 import { effectifRealise, lireEffectifConcerne, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { lireMesures, MESURES_OPERATION } from "@/lib/verger/mesures"
+import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueTravail } from "@/lib/api/etat-vu"
 import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
 import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
 import {
@@ -146,6 +148,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
         include: { lotArbres: { select: { nom: true, closLe: true, effectif: true } } },
       })
       if (!existing) return null
+      const mesures = lireMesures(body, MESURES_OPERATION, existing)
       // Fait ou redaté après l'arrachage : refusé. Solder, annoter ou décocher reste permis.
       const decochee = body.fait === false && existing.fait
       if (!decochee && ((body.fait === true && !existing.fait) || body.date)) exigerLotEnPlace(existing.lotArbres, nouvelleDate ?? existing.date)
@@ -190,7 +193,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
         produit: body.produit,
         dar: delai.dar,
         natureProduit: delai.natureProduit,
-        quantite: body.quantite,
+        quantite: mesures.quantite,
         unite: body.unite,
         cout: lectureCout.cout,
         datePrevue: body.datePrevue !== undefined ? (body.datePrevue ? new Date(body.datePrevue) : null) : undefined,
@@ -204,17 +207,17 @@ export async function PUT(request: NextRequest, { params }: Params) {
               : undefined,
         fait: body.fait,
         notes: body.notes,
-        dureeMinutes: body.dureeMinutes !== undefined ? (body.dureeMinutes ? parseInt(body.dureeMinutes) : null) : undefined,
-        nbPersonnes: body.nbPersonnes !== undefined ? (body.nbPersonnes ? parseInt(body.nbPersonnes) : null) : undefined,
+        dureeMinutes: mesures.dureeMinutes,
+        nbPersonnes: mesures.nbPersonnes,
         recurrence: body.recurrence !== undefined ? (body.recurrence || null) : undefined,
         saisonRecommandee: body.saisonRecommandee !== undefined ? (body.saisonRecommandee || null) : undefined,
         // DEV3 #6 — champs acceptés par le POST mais absents du PUT jusqu'ici
-        tempsHeures: body.tempsHeures !== undefined ? (body.tempsHeures != null ? parseFloat(body.tempsHeures) : null) : undefined,
-        temperatureC: body.temperatureC !== undefined ? (body.temperatureC != null ? parseFloat(body.temperatureC) : null) : undefined,
-        ventKmh: body.ventKmh !== undefined ? (body.ventKmh != null ? parseFloat(body.ventKmh) : null) : undefined,
-        hygrometriePct: body.hygrometriePct !== undefined ? (body.hygrometriePct != null ? parseInt(body.hygrometriePct) : null) : undefined,
+        tempsHeures: mesures.tempsHeures,
+        temperatureC: mesures.temperatureC,
+        ventKmh: mesures.ventKmh,
+        hygrometriePct: mesures.hygrometriePct,
         pluie24h: body.pluie24h !== undefined ? (body.pluie24h != null ? Boolean(body.pluie24h) : null) : undefined,
-        pluie24hMm: body.pluie24hMm !== undefined ? (body.pluie24hMm != null ? parseFloat(body.pluie24hMm) : null) : undefined,
+        pluie24hMm: mesures.pluie24hMm,
         materiel: Array.isArray(body.materiel) ? body.materiel : undefined,
       },
       include: {
@@ -301,6 +304,9 @@ export async function DELETE(request: NextRequest, { params }: Params) {
       // réalisée entre-temps est un traitement du registre, à journaliser.
       const existing = await tx.operationArbre.findFirst({ where: { id: operationId, userId: session!.user.id } })
       if (!existing) return false
+      // La question portait sur ce que l'écran montrait : faite, datée ou
+      // chiffrée depuis, elle emporterait un travail et une dépense jamais vus.
+      if (etatVuPerime(request, vueTravail(existing))) throw new ErreurVerger(messageFicheChangee('Cette opération'), 409, undefined, CODE_FICHE_CHANGEE)
       if (operationAuRegistre(existing)) {
         await journaliserRectificationPhyto(tx, {
           userId: session!.user.id,
@@ -324,6 +330,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
     invalidateKpi(session!.user.id)
     return NextResponse.json({ success: true })
   } catch (err) {
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, code: err.code }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("DELETE /api/arbres/operations/[id] error:", err)
     return NextResponse.json(

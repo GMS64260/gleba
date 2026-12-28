@@ -5,6 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { getActeurId, getUserId } from '@/lib/exploitation/garde-session'
@@ -12,7 +13,9 @@ import { AVIS_REF_TYPES, type AvisRefType } from '@/lib/avis/types'
 import { resolveEntreesSignalees } from '@/lib/signalements'
 import { estVisibleReferentiel } from '@/lib/referentiel-communaute'
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
   // Auteur du signalement : la personne, pas l'exploitation.

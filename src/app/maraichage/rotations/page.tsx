@@ -4,8 +4,10 @@
  * Page Rotations - Plans de rotation des cultures
  */
 
+import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { telechargerCsv } from "@/app/maraichage/planification/export-csv"
 import * as React from "react"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
@@ -163,7 +165,9 @@ export default function RotationsPage() {
   const pageSize = 50
 
   // Charger les données
+  const derniereDemande = useDerniereDemande()
   const fetchData = React.useCallback(async () => {
+    const actuelle = derniereDemande()
     setIsLoading(true)
     setErreur(false)
     try {
@@ -171,9 +175,11 @@ export default function RotationsPage() {
       const response = await fetch(url)
       if (!response.ok) throw new Error("Erreur lors du chargement")
       const result = await response.json()
+      if (!actuelle()) return
       setData(result.data)
       setPageCount(result.totalPages)
     } catch {
+      if (!actuelle()) return
       setErreur(true)
       toast({
         variant: "destructive",
@@ -181,9 +187,9 @@ export default function RotationsPage() {
         description: "Impossible de charger les rotations",
       })
     } finally {
-      setIsLoading(false)
+      if (actuelle()) setIsLoading(false)
     }
-  }, [pageIndex, toast])
+  }, [pageIndex, toast, derniereDemande])
 
   React.useEffect(() => {
     fetchData()
@@ -297,7 +303,8 @@ export default function RotationsPage() {
                   Une rotation active sans planche rattachée n&apos;a aucun effet. Rattachez-la à au moins une planche depuis sa page d&apos;édition.
                 </p>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {orphelines.slice(0, 5).map((r) => (
+                  <ListeRepliable elements={orphelines} limite={5} nom="rotations">
+                    {(r) => (
                     <Link
                       key={r.id}
                       href={`/maraichage/rotations/${encodeURIComponent(r.id)}`}
@@ -305,12 +312,8 @@ export default function RotationsPage() {
                     >
                       {r.id} →
                     </Link>
-                  ))}
-                  {orphelines.length > 5 && (
-                    <span className="text-xs text-amber-700 self-center">
-                      +{orphelines.length - 5} autres
-                    </span>
-                  )}
+                    )}
+                  </ListeRepliable>
                 </div>
                 <Link
                   href={`/maraichage/rotations/${encodeURIComponent(first.id)}`}

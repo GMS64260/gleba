@@ -8,6 +8,7 @@ import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVersionLue } from '@/lib/api/version-fiche'
@@ -19,6 +20,7 @@ import {
 } from '@/lib/comptabilite/vente-reservation'
 import { invalidateKpi } from '@/lib/kpi'
 import { modeMouvementSchema, mouvementClientSchema } from '@/lib/validations/mouvement-client'
+import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 
 const STATUTS = ['attente', 'confirmee', 'livree', 'annulee']
 
@@ -44,7 +46,8 @@ function montantOptionnel(value: unknown, libelle: string): number | null {
   if (!Number.isFinite(montant) || montant < 0) {
     throw new ReservationValidationError(`${libelle} invalide`)
   }
-  return montant
+  // Au centime dès la saisie : un acompte de 30,005 € et son solde de 89,995 € faisaient 120,01 € (revue du 2026-12-27).
+  return arrondiEuros(montant)
 }
 
 function dateOptionnelle(value: unknown): Date | null {
@@ -173,7 +176,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
   const userId = session!.user.id
@@ -338,13 +343,16 @@ export async function DELETE(request: NextRequest) {
   try {
     const id = new URL(request.url).searchParams.get('id')
     if (!id) return NextResponse.json({ error: 'id requis' }, { status: 400 })
-    const existing = await prisma.reservationElevage.findFirst({ where: { id, userId }, select: { id: true, statut: true } })
-    if (!existing) return NextResponse.json({ error: 'Réservation introuvable' }, { status: 404 })
-    await prisma.$transaction(async (tx) => {
+    const supprimee = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
-      await supprimerRecettesReservation(tx, userId, existing)
-      await tx.reservationElevage.delete({ where: { id } })
+      // Son statut se lit sous le verrou : il décide de ce qui peut quitter les comptes.
+      const existing = await tx.reservationElevage.findFirst({ where: { id, userId }, select: { id: true, statut: true } })
+      if (!existing) return false
+      await supprimerRecettesReservation(tx, session!.user.acteurId ?? userId, userId, existing)
+      await tx.reservationElevage.delete({ where: { id, userId } })
+      return true
     })
+    if (!supprimee) return NextResponse.json({ error: 'Réservation introuvable' }, { status: 404 })
     invalidateKpi(userId)
     return NextResponse.json({ success: true })
   } catch (e) {

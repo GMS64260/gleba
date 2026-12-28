@@ -12,6 +12,7 @@
 import { arrondiCentimes, arrondiEuros } from './arrondi'
 import { repartirAuProrata } from './categorie-fec'
 import { compteVente } from './plan-comptable-agricole'
+import { taxeComprise } from './ventilation-ttc'
 
 /** Détail à joindre à une vente dont on lit l'atelier ou le compte, dans l'ordre de la pièce. */
 export const LIGNES_DETAIL = {
@@ -38,10 +39,9 @@ export interface LigneDetail {
   montantTTC: number
 }
 
-/** Montants d'une ligne : TVA tirée du TTC au centime, HT par différence. Même calcul que la commande et le ticket. */
+/** Montants d'une ligne en TTC, à la taxe déjà calculée pour la commande ou le ticket ; sans elle, `taxeComprise`. */
 export function montantsDepuisTtc(ttcCentimes: number, tauxTVA: number, tvaCentimes?: number) {
-  const taux = Math.round(tauxTVA * 100)
-  const tva = tvaCentimes ?? Math.round((ttcCentimes * taux) / (10_000 + taux))
+  const tva = tvaCentimes ?? taxeComprise(ttcCentimes, Math.round(tauxTVA * 100))
   return { tauxTVA, montantHT: (ttcCentimes - tva) / 100, montantTVA: tva / 100, montantTTC: ttcCentimes / 100 }
 }
 

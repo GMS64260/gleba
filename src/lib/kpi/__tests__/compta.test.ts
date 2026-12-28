@@ -57,7 +57,8 @@ describe('getKpiCompta', () => {
     mocked.venteManuelle.findMany.mockImplementation(async (q: { where: { date: { gte: Date } } }) => n1(q)
       ? [{ date: new Date('2025-03-01'), montant: 800 }, { date: new Date('2025-09-01'), montant: 700 }]
       : [{ montant: 1000, module: 'potager', categorie: 'legumes' }])
-    mocked.facture.findMany.mockImplementation(async (q: { where: { date: { gte: Date } } }) => n1(q) ? [] : [
+    // Sans période : les avoirs émis avant celui-ci, aucun.
+    mocked.facture.findMany.mockImplementation(async (q: { where: { date: { gte: Date } } }) => !q.where.date || n1(q) ? [] : [
       { id: 1, type: 'facture', totalTTC: 500, factureOrigineId: null, date: new Date('2026-02-01'), emetteurSnapshot: { devise: 'EUR' }, lignes: [], _count: {} },
       { id: 2, type: 'avoir', totalTTC: 100, factureOrigineId: 1, date: new Date('2026-02-02'), emetteurSnapshot: { devise: 'EUR' }, lignes: [], _count: {} }, // soustrait
     ])

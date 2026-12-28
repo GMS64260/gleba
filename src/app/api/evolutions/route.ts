@@ -5,6 +5,7 @@
  */
 
 import { NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { getActeurId } from "@/lib/exploitation/garde-session"
 import { signatureEvolution } from "@/lib/evolutions/signature"
@@ -64,7 +65,9 @@ export async function GET(request: Request) {
   return NextResponse.json({ evolutions: data })
 }
 
-export async function POST(request: Request) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: Request) {
   const { error, session } = await requireAuthApi(request)
   if (error) return error
 

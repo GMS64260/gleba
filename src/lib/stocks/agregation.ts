@@ -12,6 +12,8 @@
  *    depuis les dernières ventes.
  */
 
+import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+
 export interface StockItem {
   id: string
   module: string
@@ -43,8 +45,9 @@ export function computeStocksTotaux(stocks: StockItem[]): StocksTotaux {
     const cle = s.module in items ? s.module : 'autre'
     items[cle]++
     if (s.valeur != null && Number.isFinite(s.valeur)) {
-      total += s.valeur
-      parModule[cle] += s.valeur
+      // La ligne au centime d'abord : trois fois 1,005 € affichent 1,01 € et font 3,03 €.
+      total += arrondiEuros(s.valeur)
+      parModule[cle] += arrondiEuros(s.valeur)
     }
   }
   return {
@@ -66,19 +69,19 @@ export function computeStocksTotaux(stocks: StockItem[]): StocksTotaux {
 
 /**
  * Moyenne des prix d'une série de ventes (filtre les nuls / négatifs /
- * non finis). Retourne null si aucun prix exploitable.
+ * non finis). Retourne null si aucun prix exploitable. Non arrondie : 5 € la
+ * douzaine font 0,41666… € l'œuf, et 1 200 œufs 500 €, pas 504 (revue du
+ * 2026-12-27). C'est la valeur du stock qui s'arrondit.
  */
 export function moyennePrix(prix: (number | null | undefined)[]): number | null {
   const valides = prix.filter(
     (p): p is number => typeof p === 'number' && p > 0 && Number.isFinite(p)
   )
   if (valides.length === 0) return null
-  return round2(valides.reduce((s, p) => s + p, 0) / valides.length)
+  return valides.reduce((s, p) => s + p, 0) / valides.length
 }
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100
-}
+const round2 = arrondiEuros
 
 /**
  * Arrondi d'affichage d'une quantité de stock.

@@ -12,12 +12,14 @@
 
 import type { Exploitation, Prisma, PrismaClient } from '@prisma/client'
 import { serviceAutorise } from '@/lib/abonnement/serveur'
+import { quantiteDePiece } from '@/lib/commercial/precision-quantite'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { acheteurPiece } from '@/lib/comptabilite/acheteur-piece'
 import { factureSansTaxe, REGIMES_TVA_TOUS } from '@/lib/territoires'
 import { mentionDeRegime } from '@/lib/comptabilite/fiscalite-emission'
 import { classementsAGarder } from '@/lib/comptabilite/categorie-fec-lecture'
 import { suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
+import { chargerHistoriqueRegimeTva, regimeTvaAu } from '@/lib/comptabilite/regime-tva-historique'
 import { cleFacture } from '@/lib/comptabilite/cle-reglement'
 import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
 
@@ -35,9 +37,19 @@ export interface LigneFactureInput {
   montantTVA: number
   montantTTC: number
   statutBio?: string | null
+  /** Compte et atelier d'une vente facturée directement : gardés, ils survivent au retour en stock du lot (C08, revue du 2026-12-27). */
+  categorieComptable?: string | null
+  atelier?: string | null
 }
 
 export interface CreerFactureParams {
+  /**
+   * Jour de la vente ou de la livraison : la TVA suit le régime en vigueur ce
+   * jour-là (CGI, art. 269 ; BOI-TVA-DECLA-40-10-20), pas celui du jour de la
+   * facture. Pour les pièces dont Gleba calcule les montants depuis une vente
+   * ou un bon ; une facture saisie à la main garde le régime du jour.
+   */
+  jourVente?: Date | null
   cleCreationStock?: string | null
   userId: string
   type: string // 'facture' | 'avoir' | 'acompte'
@@ -174,13 +186,13 @@ export async function snapshotEmetteurForEmission(tx: PrismaTx, userId: string):
 export async function emetteurEtFiscalitePiece(
   tx: PrismaTx,
   userId: string,
-  piece: { type: string; factureOrigineId?: number | null },
+  piece: { type: string; factureOrigineId?: number | null; jourVente?: Date | null },
   etape: 'brouillon' | 'emission' = 'emission',
 ): Promise<{ emetteur: EmetteurSnapshot | null; sansTaxe: boolean }> {
   if (piece.type !== 'avoir') {
     const emetteur = etape === 'brouillon'
       ? await snapshotEmetteur(tx, userId)
-      : await snapshotEmetteurForEmission(tx, userId)
+      : await emetteurAu(tx, userId, piece.jourVente)
     return { emetteur, sansTaxe: factureSansTaxe(emetteur?.regimeTva) }
   }
   if (!piece.factureOrigineId) throw new ErreurCommerciale('Un avoir doit référencer sa facture d’origine.', 400)
@@ -199,6 +211,14 @@ export async function emetteurEtFiscalitePiece(
   const emetteur = { ...(origine.emetteur_snapshot as EmetteurSnapshot), devise }
   const regime = (REGIMES_TVA_TOUS as readonly unknown[]).includes(emetteur.regimeTva) ? emetteur.regimeTva : null
   return { emetteur, sansTaxe: regime ? factureSansTaxe(regime) : !origine.taxee }
+}
+
+/** Émetteur d'une pièce émise aujourd'hui, au régime de TVA du jour de la vente. */
+export async function emetteurAu(tx: PrismaTx, userId: string, jourVente: Date | null | undefined): Promise<EmetteurSnapshot> {
+  const emetteur = await snapshotEmetteurForEmission(tx, userId)
+  if (!jourVente) return emetteur
+  const regimeTva = regimeTvaAu(await chargerHistoriqueRegimeTva(tx, userId), jourVente, emetteur.regimeTva)
+  return regimeTva && regimeTva !== emetteur.regimeTva ? { ...emetteur, regimeTva: regimeTva as EmetteurSnapshot['regimeTva'] } : emetteur
 }
 
 /** Instantané émetteur seul (émission d'un brouillon) : voir `emetteurEtFiscalitePiece`. */
@@ -450,6 +470,30 @@ export async function annulerFactureLiee(
 }
 
 /**
+ * Vente qui quitte sa facture (remise en stock, suppression) : la ligne garde le
+ * compte, l'atelier et le lot que cette vente lui donnait. Une facture émise
+ * avant le 2026-12-27 ne les portait pas : son exercice, même clos, passait des
+ * légumes aux « autres produits », et sa culture perdait son revenu (revue du
+ * 2026-12-28).
+ */
+export async function garderClassementFacture(
+  db: PrismaTx, userId: string, factureId: number,
+  garde: { articleStockType: string; articleStockId: string; categorieComptable: string; atelier: string },
+): Promise<void> {
+  const lignes = await db.ligneFacture.findMany({
+    where: { factureId, facture: { userId } },
+    select: { id: true, articleStockType: true, categorieComptable: true, atelier: true }, take: 2,
+  })
+  // Une vente facturée directement n'a qu'une ligne. Ailleurs, rien ne dit laquelle est la sienne.
+  if (lignes.length !== 1 || lignes[0].articleStockType) return
+  const { id, categorieComptable, atelier } = lignes[0]
+  await db.ligneFacture.update({ where: { id }, data: {
+    articleStockType: garde.articleStockType, articleStockId: garde.articleStockId,
+    categorieComptable: categorieComptable ?? garde.categorieComptable, atelier: atelier ?? garde.atelier,
+  } })
+}
+
+/**
  * Crée une facture dans une transaction Prisma.
  * Gère la numérotation séquentielle avec lock FOR UPDATE (PROMPT 14B).
  */
@@ -485,7 +529,7 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
   // Identité complète de l'acheteur figée sur la pièce (BX03), comme l'émetteur.
   const { clientId, exonere: clientExonere, fige: acheteurComplet, instantane: acheteur } = await acheteurPiece(tx, params.userId, {
     type: params.type, factureOrigineId: params.factureOrigineId, clientId: params.clientId,
-    clientNom: params.clientNom, clientAdresse: params.clientAdresse,
+    clientNom: params.clientNom, clientAdresse: params.clientAdresse, brouillon: statut === 'brouillon',
   })
 
   // Audit compta 2026-06 : un émetteur en franchise en base (art. 293 B) ne
@@ -552,7 +596,8 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
         create: lignes.map((l, index) => ({
           ordre: index,
           description: l.description,
-          quantite: l.quantite,
+          // Une vente peut en porter davantage (0,36166 stère) : l'export de sa facture était refusé.
+          quantite: quantiteDePiece(l.quantite),
           unite: l.unite,
           prixUnitaire: l.prixUnitaire,
           tauxTVA: l.tauxTVA,
@@ -562,8 +607,8 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
           statutBio: l.statutBio ?? null,
           articleStockType: l.articleStockType ?? null,
           articleStockId: l.articleStockId ?? null,
-          categorieComptable: classements[index]?.categorieComptable ?? null,
-          atelier: classements[index]?.atelier ?? null,
+          categorieComptable: l.categorieComptable ?? classements[index]?.categorieComptable ?? null,
+          atelier: l.atelier ?? classements[index]?.atelier ?? null,
         })),
       },
     },

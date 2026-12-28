@@ -9,8 +9,10 @@
 
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { finJourCivil } from '@/lib/jour-civil'
-import { estApresAujourdhui } from '@/lib/elevage/chronologie'
+import { motifPeseeAvantNaissance } from '@/lib/elevage/chronologie'
+import { apresDemain } from '@/lib/interventions/date-realisee'
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
 import type { Prisma } from '@prisma/client'
@@ -83,7 +85,9 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ data, gmqGlobal, nb: pesees.length })
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
   try {
@@ -96,9 +100,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Animal introuvable dans votre cheptel.' }, { status: 400 })
     }
     // Une pesée de demain remplaçait le poids courant de l'animal (équipe debug, D135).
-    if (estApresAujourdhui(d.date)) {
+    if (apresDemain(d.date)) {
       return NextResponse.json({ error: 'Une pesée ne peut pas être datée après aujourd’hui.', champ: 'date' }, { status: 422 })
     }
+    const animal = await prisma.animal.findFirst({ where: { id: d.animalId, userId: session.user.id }, select: { dateNaissance: true } })
+    const avantNaissance = animal ? motifPeseeAvantNaissance(d.date, animal) : null
+    if (avantNaissance) return NextResponse.json({ error: avantNaissance, champ: 'date' }, { status: 422 })
     const pesee = await prisma.$transaction(async (tx) => {
       const saved = await tx.pesee.create({
         data: { userId: session.user.id, animalId: d.animalId, date: d.date, poidsKg: d.poidsKg, notes: d.notes ?? null },

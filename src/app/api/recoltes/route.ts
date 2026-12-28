@@ -5,6 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import prisma from '@/lib/prisma'
 import { facturesCouvertes } from '@/lib/facture-utils'
 import { creerRecoltes } from '@/lib/recolte/creation'
@@ -16,6 +17,7 @@ import { ajouterQuantite, arrondirQuantites, partKg, type QuantiteParUnite } fro
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { chargerPrixVentesMoyens, valoriserLot } from '@/lib/recolte/valorisation'
 import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
+import { bornesPeriode } from '@/lib/api/dates-filtre'
 
 // GET /api/recoltes
 export async function GET(request: NextRequest) {
@@ -77,18 +79,22 @@ export async function GET(request: NextRequest) {
 
     if (annee) {
       const year = parseInt(annee)
-      where.date = {
-        gte: new Date(year, 0, 1),
-        lt: new Date(year + 1, 0, 1),
-      }
+      const bornes = { gte: new Date(year, 0, 1), lt: new Date(year + 1, 0, 1) }
+      if (searchParams.get('anneeSur') === 'sortie') {
+        // Une récolte d'août vendue en janvier appartient aux ventes de
+        // janvier : rangée à l'année de sa récolte, elle manquait à leur
+        // chiffre d'affaires (fiche du 2026-12-27).
+        const sortie = (champ: 'dateVente' | 'dateSortie', statut: Prisma.RecolteWhereInput) => [
+          { ...statut, [champ]: bornes },
+          { ...statut, [champ]: null, date: bornes },
+        ]
+        where.AND = [
+          ...(Array.isArray(where.AND) ? where.AND : []),
+          { OR: [...sortie('dateVente', { statut: 'vendu' }), ...sortie('dateSortie', { statut: { not: 'vendu' } })] },
+        ]
+      } else where.date = bornes
     } else if (dateFrom || dateTo) {
-      where.date = {}
-      if (dateFrom) {
-        where.date.gte = new Date(dateFrom)
-      }
-      if (dateTo) {
-        where.date.lte = new Date(dateTo)
-      }
+      where.date = bornesPeriode(dateFrom, dateTo)
     }
 
     // Requête avec comptage
@@ -200,7 +206,9 @@ export async function GET(request: NextRequest) {
 }
 
 // POST /api/recoltes
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
   try {

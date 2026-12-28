@@ -4,6 +4,7 @@
 
 'use client'
 
+import { tvaALEncaissement } from '@/lib/comptabilite/tva-encaissement'
 import * as React from 'react'
 import Link from 'next/link'
 import { ArrowLeft, Download, FileText, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react'
@@ -12,7 +13,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/hooks/use-toast'
 import { formatNombre } from '@/lib/format-utils'
-import { AVERTISSEMENT_FEC_SANS_A_NOUVEAUX, formatMontantFec } from '@/lib/comptabilite/fec-affichage'
+import { AVERTISSEMENT_FEC_A_VALIDER, AVERTISSEMENT_FEC_SANS_A_NOUVEAUX, AVERTISSEMENT_FEC_TVA_ENCAISSEMENT, formatMontantFec } from '@/lib/comptabilite/fec-affichage'
 
 interface ValidationFec {
   exercice: number
@@ -39,9 +40,13 @@ export default function ExportPage() {
   const [check, setCheck] = React.useState<ValidationFec | null>(null)
   const [loading, setLoading] = React.useState(false)
   const [exploitationOk, setExploitationOk] = React.useState<boolean | null>(null)
+  const [tvaEncaissement, setTvaEncaissement] = React.useState(false)
 
   React.useEffect(() => {
-    fetch('/api/exploitation').then((r) => r.json()).then(({ data }) => setExploitationOk(!!data)).catch(() => setExploitationOk(false))
+    fetch('/api/exploitation').then((r) => r.json()).then(({ data }) => {
+      setExploitationOk(!!data)
+      setTvaEncaissement(tvaALEncaissement(data?.regimeTva, data?.optionTvaDebits))
+    }).catch(() => setExploitationOk(false))
   }, [])
 
   const lancerCheck = async () => {
@@ -112,6 +117,14 @@ export default function ExportPage() {
             <p role="note" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
               {AVERTISSEMENT_FEC_SANS_A_NOUVEAUX}
             </p>
+            <p role="note" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              {AVERTISSEMENT_FEC_A_VALIDER}
+            </p>
+            {tvaEncaissement && (
+              <p role="note" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                {AVERTISSEMENT_FEC_TVA_ENCAISSEMENT}
+              </p>
+            )}
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex items-end gap-3">

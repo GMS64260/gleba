@@ -7,6 +7,8 @@
 
 import { Prisma } from '@prisma/client'
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
+import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
@@ -43,7 +45,7 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url)
     const annee = searchParams.get('annee')
     const filiere = searchParams.get('filiere')
-    const limit = parseInt(searchParams.get('limit') || '100')
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), PLAFOND_LISTE)
     const userId = session.user.id
 
     const where: Record<string, unknown> = { userId }
@@ -75,7 +77,7 @@ export async function GET(request: NextRequest) {
           lot: { select: { id: true, nom: true, especeAnimale: { select: { id: true, nom: true, filiere: true } } } },
           petits: { orderBy: { numero: 'asc' } },
         },
-        orderBy: { date: 'desc' },
+        orderBy: [{ date: 'desc' }, { id: 'desc' }],
         take: limit,
       }),
 
@@ -135,7 +137,9 @@ function refusLotAutreEspece(): NextResponse {
   )
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 
@@ -359,10 +363,20 @@ export async function PATCH(request: NextRequest) {
       ? parsed.data.date
       : existing.date
 
-    // Une mise-bas rattachée à une saillie ne se redate pas avant elle (D106).
-    if (existing.saillieId && dateRetenue !== existing.date) {
-      const saillie = await prisma.saillie.findFirst({ where: { id: existing.saillieId, userId }, select: { date: true } })
-      const refusSaillie = saillie ? motifMiseBasAvantSaillie(dateRetenue, saillie.date) : null
+    // Une mise-bas rattachée à une saillie ne se redate pas avant elle (D106),
+    // et reste celle de la femelle saillie : la saillie resterait close pour une autre.
+    const mereChange = (parsed.data.mereId ?? null) !== existing.mereId
+    if (existing.saillieId && (dateRetenue !== existing.date || mereChange)) {
+      const saillie = await prisma.saillie.findFirst({ where: { id: existing.saillieId, userId }, select: { date: true, femelleId: true, femelle: { select: { nom: true, identifiant: true } } } })
+      if (saillie && mereChange && saillie.femelleId !== (parsed.data.mereId ?? null)) {
+        const femelle = saillie.femelle?.nom || saillie.femelle?.identifiant || `n° ${saillie.femelleId}`
+        return NextResponse.json({
+          error: `Cette mise bas clôt une saillie de ${femelle} : sa mère ne peut pas changer ici. Tant que ses petits n’ont pas de fiche, supprimez cette naissance (la saillie sera rouverte) et enregistrez-la pour la bonne mère ; sinon, corrigez la mère sur la fiche de chaque petit.`,
+          champ: 'mereId',
+          code: 'MISE_BAS_LIEE_A_UNE_SAILLIE',
+        }, { status: 409 })
+      }
+      const refusSaillie = saillie && dateRetenue !== existing.date ? motifMiseBasAvantSaillie(dateRetenue, saillie.date) : null
       if (refusSaillie) return NextResponse.json({ error: refusSaillie, champ: 'date' }, { status: 422 })
     }
 

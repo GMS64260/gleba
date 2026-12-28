@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { chargerMontantsFigesConsommations, coutConsommation, prixDuJourAliment } from '../cout-consommation'
 
 describe('coût d’une consommation d’aliment', () => {
-  const aliment = { prix: 0.5, userStocks: [{ prix: 0.6, coutUnitaire: 0.8 }] }
+  const aliment = { prix: 0.5, userStocks: [{ prix: 0.8, coutUnitaire: 0.6 }] }
 
   it('retient le montant figé à la saisie, pas le prix du jour', () => {
     // 100 kg saisis quand l'aliment coûtait 0,40 €/kg ; il en coûte 0,80 aujourd'hui.
@@ -11,11 +11,13 @@ describe('coût d’une consommation d’aliment', () => {
     expect(coutConsommation({ id: 2, quantite: 100, aliment }, figes)).toBe(80)
   })
 
-  it('prix du jour : coût unitaire du stock, puis son prix, puis le catalogue ; zéro est un prix', () => {
+  // Le coût unitaire vient d'une migration de mai 2026 : lu en premier, il gardait
+  // 390 €/kg à une orge corrigée depuis à 0,39 € (contre-revue du 2026-12-28).
+  it('prix du jour : prix affiché dans Alimentation, puis ancien coût unitaire, puis catalogue ; zéro est un prix', () => {
     expect(prixDuJourAliment(aliment)).toBe(0.8)
-    expect(prixDuJourAliment({ prix: 0.5, userStocks: [{ prix: 0.6, coutUnitaire: null }] })).toBe(0.6)
+    expect(prixDuJourAliment({ prix: 0.5, userStocks: [{ prix: null, coutUnitaire: 0.6 }] })).toBe(0.6)
     expect(prixDuJourAliment({ prix: 0.5, userStocks: [] })).toBe(0.5)
-    expect(prixDuJourAliment({ prix: 0.5, userStocks: [{ prix: 0.6, coutUnitaire: 0 }] })).toBe(0)
+    expect(prixDuJourAliment({ prix: 0.5, userStocks: [{ prix: 0, coutUnitaire: 0.6 }] })).toBe(0)
     expect(prixDuJourAliment(null)).toBe(0)
   })
 

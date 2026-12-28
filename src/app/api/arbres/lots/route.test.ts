@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  requireAuthApi: vi.fn(), parcelleFindFirst: vi.fn(), arbreFindFirst: vi.fn(),
+  requireAuthApi: vi.fn(), parcelleFindFirst: vi.fn(), arbreFindMany: vi.fn(),
   lotFindFirst: vi.fn(), lotCreate: vi.fn(), lotUpdate: vi.fn(), lotDelete: vi.fn(),
   recoltes: vi.fn(), operations: vi.fn(), observations: vi.fn(), bois: vi.fn(), verrou: vi.fn(), transaction: vi.fn(),
 }))
@@ -13,7 +13,7 @@ import { POST, PATCH, DELETE } from './route'
 import { NextRequest } from 'next/server'
 
 const tx = {
-  parcelleGeo: { findFirst: mocks.parcelleFindFirst }, arbre: { findFirst: mocks.arbreFindFirst },
+  parcelleGeo: { findFirst: mocks.parcelleFindFirst }, arbre: { findMany: mocks.arbreFindMany },
   lotArbres: { findFirst: mocks.lotFindFirst, create: mocks.lotCreate, update: mocks.lotUpdate, delete: mocks.lotDelete },
   recolteArbre: { count: mocks.recoltes }, operationArbre: { count: mocks.operations },
   observationSante: { count: mocks.observations }, productionBois: { count: mocks.bois },
@@ -29,7 +29,7 @@ beforeEach(() => {
   mocks.transaction.mockImplementation(async (callback) => callback(tx))
   mocks.verrou.mockResolvedValue(undefined)
   mocks.parcelleFindFirst.mockResolvedValue({ id: 'p1', usage: 'verger', couches: [] })
-  mocks.arbreFindFirst.mockResolvedValue(null)
+  mocks.arbreFindMany.mockResolvedValue([{ espece: 'Pommier' }])
   mocks.lotFindFirst.mockResolvedValue(lot)
   mocks.lotCreate.mockResolvedValue(lot)
   mocks.lotUpdate.mockResolvedValue(lot)
@@ -51,34 +51,42 @@ describe('mutations /api/arbres/lots sous le verrou partagé du suivi', () => {
     const response = await POST(request(lot))
     expect(response.status).toBe(201)
     expect(mocks.lotCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ effectif: 20, userId: 'user-1' }) }))
-    expect(mocks.arbreFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ userId: 'user-1', parcelleGeoId: 'p1' }) }))
+    expect(mocks.arbreFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ userId: 'user-1', parcelleGeoId: 'p1' }) }))
     expect(mocks.verrou).toHaveBeenCalledWith(tx, 'user-1')
-    expect(mocks.verrou.mock.invocationCallOrder[0]).toBeLessThan(mocks.arbreFindFirst.mock.invocationCallOrder[0])
+    expect(mocks.verrou.mock.invocationCallOrder[0]).toBeLessThan(mocks.arbreFindMany.mock.invocationCallOrder[0])
+  })
+
+  // Un lot corrigé sur place n'est pas recontrôlé : seul un changement de parcelle ou d'espèce l'est.
+  const deplace = (method: string) => method === 'PATCH' ? { ...lot, parcelleGeoId: 'p2' } : lot
+  it('PATCH corrige l’effectif malgré un double suivi déjà en place', async () => {
+    mocks.arbreFindMany.mockResolvedValue([{ nom: 'Olivier 1', espece: 'OLIVIER' }])
+    expect((await PATCH(request({ ...lot, effectif: 18 }, 'PATCH'))).status).toBe(200)
+    expect(mocks.lotUpdate).toHaveBeenCalled()
   })
 
   it.each(['POST', 'PATCH'])('%s ne cherche le conflit que parmi les arbres vivants', async (method) => {
-    await (method === 'POST' ? POST : PATCH)(request(lot, method))
-    expect(mocks.arbreFindFirst.mock.calls[0][0].where).toMatchObject({
+    await (method === 'POST' ? POST : PATCH)(request(deplace(method), method))
+    expect(mocks.arbreFindMany.mock.calls[0][0].where).toMatchObject({
       userId: 'user-1', dateSuppression: null, OR: [{ etat: null }, { etat: { not: 'mort' } }],
     })
   })
 
   it.each(['POST', 'PATCH'])('%s refuse un conflit individuel relu sous verrou', async (method) => {
-    mocks.arbreFindFirst.mockResolvedValue({ id: 4 })
-    const response = await (method === 'POST' ? POST : PATCH)(request(lot, method))
+    mocks.arbreFindMany.mockResolvedValue([{ espece: 'OLIVIER' }])
+    const response = await (method === 'POST' ? POST : PATCH)(request(deplace(method), method))
     expect(response.status).toBe(409)
     expect(mocks.lotCreate).not.toHaveBeenCalled()
     expect(mocks.lotUpdate).not.toHaveBeenCalled()
-    expect(mocks.verrou.mock.invocationCallOrder[0]).toBeLessThan(mocks.arbreFindFirst.mock.invocationCallOrder[0])
+    expect(mocks.verrou.mock.invocationCallOrder[0]).toBeLessThan(mocks.arbreFindMany.mock.invocationCallOrder[0])
   })
 
   it('PATCH relit aussi les champs conservés après acquisition du verrou', async () => {
-    mocks.lotFindFirst.mockResolvedValue({ ...lot, effectif: 32, espece: 'Pommier' })
+    mocks.lotFindFirst.mockResolvedValue({ ...lot, effectif: 32, espece: 'Cerisier' })
     const response = await PATCH(request({ id: 1, notes: 'Observation corrigée' }, 'PATCH'))
     expect(response.status).toBe(200)
     expect(mocks.verrou.mock.invocationCallOrder[0]).toBeLessThan(mocks.lotFindFirst.mock.invocationCallOrder[0])
     expect(mocks.lotUpdate).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 1, userId: 'user-1' }, data: expect.objectContaining({ effectif: 32, espece: 'Pommier', notes: 'Observation corrigée' }),
+      where: { id: 1, userId: 'user-1' }, data: expect.objectContaining({ effectif: 32, espece: 'Cerisier', notes: 'Observation corrigée' }),
     }))
   })
 

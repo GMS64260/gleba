@@ -6,6 +6,7 @@
  * le référentiel canonique fournit les fiches, le forum porte les échanges.
  */
 
+import { libelleJourCivil } from "@/lib/jour-civil"
 import * as React from "react"
 import { LienCommunaute as Link, naviguerCommunaute } from "@/components/communaute/LienCommunaute"
 import Image from "next/image"
@@ -104,7 +105,7 @@ const INTRODUCTIONS: Record<OngletCommunaute, { titre: string; description: stri
 }
 
 function fmtDate(s: string) {
-  return new Date(s).toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" })
+  return (libelleJourCivil(s, { day: "2-digit", month: "short", year: "numeric" }) ?? "")
 }
 
 export default function CommunautePage() {

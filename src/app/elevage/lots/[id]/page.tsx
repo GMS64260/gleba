@@ -1,5 +1,6 @@
 "use client"
 
+import { jourAffiche } from "@/lib/jour-civil"
 import { useDevise } from "@/hooks/use-devise"
 import { formatNombre, formatMontantDevise } from "@/lib/format-utils"
 
@@ -179,7 +180,7 @@ export default function LotDetailPage() {
                       {lot.dateArrivee && (
                         <span className="flex items-center gap-1">
                           <Calendar className="h-3 w-3" />
-                          Depuis le {new Date(lot.dateArrivee).toLocaleDateString("fr-FR")}
+                          Depuis le {jourAffiche(lot.dateArrivee)}
                         </span>
                       )}
                       {lot.parcelleGeo && (
@@ -268,7 +269,7 @@ export default function LotDetailPage() {
                       {lot.mouvementsEconomiques.map((mouvement) => (
                         <li key={mouvement.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
                           <span className="w-24 text-xs text-muted-foreground">
-                            {new Date(mouvement.date).toLocaleDateString("fr-FR")}
+                            {jourAffiche(mouvement.date)}
                           </span>
                           <span className="min-w-0 flex-1">{mouvement.libelle}</span>
                           <span className={`font-semibold ${mouvement.type === "recette" ? "text-emerald-700" : "text-red-700"}`}>
@@ -334,7 +335,7 @@ export default function LotDetailPage() {
                           </TableCell>
                           <TableCell className="text-right">{a.poidsActuel ? `${formatNombre(a.poidsActuel, 3)} kg` : "-"}</TableCell>
                           <TableCell className="text-muted-foreground text-sm">
-                            {a.dateNaissance ? new Date(a.dateNaissance).toLocaleDateString("fr-FR") : "-"}
+                            {a.dateNaissance ? jourAffiche(a.dateNaissance) : "-"}
                           </TableCell>
                         </TableRow>
                       ))}

@@ -7,6 +7,7 @@
  */
 import { NextRequest, NextResponse } from "next/server"
 import { requireAuthApi } from "@/lib/auth-utils"
+import { bornesPeriode } from "@/lib/api/dates-filtre"
 import { getTachesVerger } from "@/lib/taches-verger"
 
 export async function GET(request: NextRequest) {
@@ -22,10 +23,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Les paramètres start et end sont requis" }, { status: 400 })
     }
 
-    const taches = await getTachesVerger(session!.user.id, {
-      start: new Date(start),
-      end: new Date(end),
-    })
+    const { gte, lte } = bornesPeriode(start, end)
+    if (!gte || !lte || Number.isNaN(gte.getTime()) || Number.isNaN(lte.getTime())) {
+      return NextResponse.json({ error: "Les paramètres start et end sont illisibles" }, { status: 400 })
+    }
+    const taches = await getTachesVerger(session!.user.id, { start: gte, end: lte })
     return NextResponse.json(taches)
   } catch (err) {
     console.error("GET /api/arbres/taches error:", err)

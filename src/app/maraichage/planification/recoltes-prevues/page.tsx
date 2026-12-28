@@ -7,6 +7,7 @@
 import * as React from "react"
 import { Suspense } from "react"
 import Link from "next/link"
+import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { useAnneePlanification, useChargementPlanification } from "@/hooks/use-annee-planification"
 import {
   ErreurChargementPlanification,
@@ -36,6 +37,7 @@ import {
 } from "@/components/ui/table"
 import { Skeleton } from "@/components/ui/skeleton"
 import { quantiteInfobulle } from "./infobulle"
+import { EspecePrevue, TotauxPartiels, type EspeceSansRendement } from "./rendement-manquant"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import {
   arrondirQuantites,
@@ -55,6 +57,7 @@ interface RecoltePrevue {
     especeCouleur: string | null
     quantite: number
     quantiteParUnite?: QuantiteParUnite
+    rendementInconnu?: boolean
     surface: number
   }[]
   totalKg: number
@@ -76,6 +79,7 @@ interface Stats {
   projectionRotationsParUnite?: QuantiteParUnite
   totalAttenduParUnite?: QuantiteParUnite
   meilleureQuantiteParUnite?: QuantiteParUnite
+  especesSansRendement?: EspeceSansRendement[]
   surfaceTotale: number
   meilleurePeriode: string
   meilleureQuantite: number
@@ -215,6 +219,8 @@ function RecoltesPrevuesContent() {
           />
         )}
 
+        <TotauxPartiels especes={stats?.especesSansRendement} />
+
         {/* Onglets */}
         <div className="flex gap-2 mb-4">
           <Link href={`/maraichage/planification/recoltes-prevues?annee=${annee}`}>
@@ -296,34 +302,19 @@ function RecoltesPrevuesContent() {
                       key={r.periode}
                       // Mois vide = aucune quantité, toutes unités comprises : un
                       // mois de fleurs en tiges a un total en kilos nul.
-                      className={quantitesNonNulles(r.totalParUnite ?? {}).length === 0 ? "opacity-50" : ""}
+                      className={quantitesNonNulles(r.totalParUnite ?? {}).length === 0 && !r.especes.some((e) => e.rendementInconnu) ? "opacity-50" : ""}
                     >
                       <TableCell className="font-medium">{r.periode}</TableCell>
                       <TableCell>
                         <div className="flex flex-wrap gap-1">
-                          {r.especes.slice(0, 5).map((e) => (
-                            <Badge
-                              key={e.especeId}
-                              variant="outline"
-                              className="text-xs"
-                              style={{
-                                borderColor: e.especeCouleur || undefined,
-                                backgroundColor: e.especeCouleur ? `${e.especeCouleur}20` : undefined,
-                              }}
-                            >
-                              {e.especeNom ?? e.especeId}:{" "}
-                              {formatQuantiteParUnite(e.quantiteParUnite ?? {})}
-                            </Badge>
-                          ))}
-                          {r.especes.length > 5 && (
-                            <Badge variant="secondary" className="text-xs">
-                              +{r.especes.length - 5}
-                            </Badge>
-                          )}
+                          <ListeRepliable elements={r.especes} limite={5} nom="espèces">
+                            {(e) => <EspecePrevue key={e.especeId} espece={e} />}
+                          </ListeRepliable>
                         </div>
                       </TableCell>
                       <TableCell className="text-right font-medium">
                         {formatQuantiteParUnite(r.totalParUnite ?? {})}
+                        {r.especes.some((e) => e.rendementInconnu) && <span className="block text-xs font-normal text-amber-800">total partiel</span>}
                       </TableCell>
                       <TableCell className="text-right">
                         {formatNombre(r.totalSurface, 1)}

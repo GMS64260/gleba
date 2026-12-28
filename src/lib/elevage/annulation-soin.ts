@@ -27,6 +27,7 @@
  */
 
 import type { Prisma } from '@prisma/client'
+import type { RappelAFaire } from './rappels-soin.server'
 
 export const NATURES_ANNULATION = ['erreur_saisie', 'administre'] as const
 export type NatureAnnulation = (typeof NATURES_ANNULATION)[number]
@@ -46,7 +47,7 @@ export const MOTIF_MAX = 500
  * levé dans la transaction pour l'annuler, rendu tel quel par l'appelant.
  */
 export class RefusSousVerrou extends Error {
-  constructor(public readonly resultat: { ok: false; status: number; error: string; code?: string }) {
+  constructor(public readonly resultat: { ok: false; status: number; error: string; code?: string; rappels?: RappelAFaire[] }) {
     super(resultat.error)
   }
 }

@@ -57,9 +57,9 @@ export function libelleVolumeBois(volumeM3: number): string {
   return `${formatNombre(volumeM3, 4)} m³`
 }
 
-/** Poids d'un lot en écriture française : « 35,5 kg ». */
+/** Poids d'un lot en écriture française : « 35,5 kg », au gramme comme le stock (« 2,125 kg »). */
 export function libellePoidsBois(poidsKg: number): string {
-  return `${formatNombre(poidsKg, 2)} kg`
+  return `${formatNombre(poidsKg, 3)} kg`
 }
 
 export interface LotBoisLibelle {
